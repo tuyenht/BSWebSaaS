@@ -92,9 +92,13 @@ final class ForgotPassword extends Component
         return false;
     }
 
+    /** An IPv6 address counts by its /64 network: one line holds a whole /64 and can pick any of it. */
     public static function fastKey(string $prefix): string
     {
-        return $prefix.sha1((string) request()->ip());
+        $ip = (string) request()->ip();
+        $packed = str_contains($ip, ':') ? @inet_pton($ip) : false;
+
+        return $prefix.sha1(is_string($packed) && strlen($packed) === 16 ? bin2hex(substr($packed, 0, 8)).'::/64' : $ip);
     }
 
     private function answer(): void

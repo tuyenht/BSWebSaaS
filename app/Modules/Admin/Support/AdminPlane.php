@@ -10,6 +10,7 @@ use Closure;
 use DateTimeInterface;
 use Illuminate\Routing\UrlGenerator;
 use Illuminate\Support\Facades\Log;
+use RuntimeException;
 
 /**
  * Resolves which admin plane the current request is on so the shared auth components/views
@@ -81,14 +82,15 @@ final class AdminPlane
         $host = app(SiteResolver::class)->platformSubdomainFor($site->id());
 
         if ($host === null) {
-            // Should not happen (the subdomain is made with the site and cannot be removed). The
-            // member still gets a working link, on the host asked on.
-            Log::warning('Account link built on the request host: the website has no verified platform subdomain.', [
+            // Should not happen (the subdomain is made with the site and cannot be removed). Every
+            // other host of a website is its owner's own domain, so no link is built on it: the ask
+            // fails rather than send the secret there.
+            Log::error('Account link refused: the website has no verified platform subdomain.', [
                 'site_id' => $site->id(),
                 'host' => request()->getHost(),
             ]);
 
-            return $build($url);
+            throw new RuntimeException('No platform host to build an account link on.');
         }
 
         // A copy that builds on the subdomain, so the origin never reaches the URLs the rest of

@@ -426,14 +426,14 @@ it('mails the reset link asked on the platform console on the console, as before
         ->and($link)->toStartWith(route('platform.password.reset'));
 });
 
-it('falls back to the host asked on, with a warning, when the website has no verified platform subdomain', function (): void {
+it('builds no reset link on the website\'s own domain when it has no verified platform subdomain', function (): void {
     $member = amMember();
     amOnHost(amCustomDomain());
     DB::connection('pgsql_admin')->table('domains')->where('hostname', 'a.test')->update(['verified_at' => null]);
     Log::spy();
 
-    expect(parse_url(amMailedResetLink($member), PHP_URL_HOST))->toBe('cong-ty-a.vn');
-    Log::shouldHaveReceived('warning')->withArgs(fn (string $message, array $context): bool => ($context['site_id'] ?? null) === 1)->once();
+    expect(fn () => amMailedResetLink($member))->toThrow(RuntimeException::class);
+    Log::shouldHaveReceived('error')->withArgs(fn (string $message, array $context): bool => ($context['site_id'] ?? null) === 1)->once();
 });
 
 it('opens the mailed reset link on the platform subdomain for the member, who resets there', function (): void {
@@ -467,8 +467,24 @@ it('builds the verification link of a sign-in on a website\'s own domain on its 
     expect(parse_url($link, PHP_URL_HOST))->toBe('a.test')
         ->and(parse_url(url('/admin/login'), PHP_URL_HOST))->toBe('cong-ty-a.vn');
 
+    // Signed for the subdomain: the same link moved onto the website's own domain is refused.
+    $this->get(str_replace('://a.test', '://cong-ty-a.vn', $link))->assertForbidden();
+    expect($member->fresh()?->hasVerifiedEmail())->toBeFalse();
+
     $this->get($link)->assertRedirect();
     expect($member->fresh()?->hasVerifiedEmail())->toBeTrue();
+});
+
+it('counts the tries of an IPv6 address by its /64 network', function (): void {
+    $keyFor = function (string $ip): string {
+        request()->server->set('REMOTE_ADDR', $ip);
+
+        return ForgotPassword::fastKey('t:');
+    };
+
+    expect($keyFor('2001:db8:1:2::1'))->toBe($keyFor('2001:db8:1:2:ffff::9'))
+        ->and($keyFor('2001:db8:1:3::1'))->not->toBe($keyFor('2001:db8:1:2::1'))
+        ->and($keyFor('203.0.113.7'))->not->toBe($keyFor('203.0.113.8'));
 });
 
 it('lets one address start only a few floored replies a minute, refusing the rest at once on both pages', function (): void {
