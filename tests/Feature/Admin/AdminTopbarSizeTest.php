@@ -44,9 +44,12 @@ it('sizes every topbar icon button as a main control, 44 on touch', function ():
     $buttons = array_filter($buttons, fn (Element $button): bool => $button->getAttribute('aria-haspopup') !== 'true');
     expect($buttons)->toHaveCount(8);
     foreach ($buttons as $button) {
-        expect(explode(' ', (string) $button->getAttribute('class')))
-            ->toContain('size-control', 'any-pointer-coarse:size-hit')
-            ->not->toContain('size-10');
+        $classes = explode(' ', (string) $button->getAttribute('class'));
+        // The language button is the board's wide one (.tb-lb): a main control high, at least as wide, 44 on touch.
+        $button->getAttribute('aria-label') === __('admin.language')
+            ? expect($classes)->toContain('h-control', 'min-w-control', 'any-pointer-coarse:h-hit', 'any-pointer-coarse:min-w-hit')
+            : expect($classes)->toContain('size-control', 'any-pointer-coarse:size-hit');
+        expect($classes)->not->toContain('size-10');
     }
 });
 
