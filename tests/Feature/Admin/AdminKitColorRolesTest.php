@@ -133,10 +133,10 @@ it('paints the editor\'s «Trạng thái duyệt» panel with the status text ro
 
     // a raw hex colour as ink is fixed in the light look and unreadable in the dark one
     expect($source)->not->toMatch('/#[0-9a-fA-F]{3,8}\b/')
-        ->and($source)->toContain('text-admin-success-text')
-        ->toContain('text-admin-warning-text')
-        ->toContain('text-admin-info-text')
-        ->toContain('text-admin-danger-text')
+        ->and($source)->toContain('text-success-text')
+        ->toContain('text-warning-text')
+        ->toContain('text-info-text')
+        ->toContain('text-danger-text')
         // the ring of the published step follows the success role too
-        ->toContain('color-mix(in_oklab,var(--color-admin-success)_16%,transparent)');
+        ->toContain('color-mix(in_oklab,var(--color-success-base)_16%,transparent)');
 });
