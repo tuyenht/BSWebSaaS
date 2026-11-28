@@ -517,8 +517,6 @@
     }
 }
 
-/* A box that draws one control around a bare field (the list search: icon + input inside a
-   bordered label) carries the shared focus ring on the box, not on the field inside it. */
 /* A row of tabs that wraps instead of scrolling (the boards' tab rows: every tab is seen whole, no
    hidden tab to guess at, no arrows or fades). Each wrapped row has its own 1px bottom line across the
    row: every tab draws it under itself, reaching left to the row's edge and right by a shadow (ink
@@ -563,6 +561,8 @@
     }
 }
 
+/* A box that draws one control around a bare field (the list search: icon + input inside a
+   bordered label) carries the shared focus ring on the box, not on the field inside it. */
 @utility focus-ring-within {
     &:has(:focus-visible) {
         outline: var(--focus-ring-width) solid var(--color-focus);
