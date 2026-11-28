@@ -4,6 +4,13 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support;
 
+use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Context\SiteResolver;
+use Closure;
+use DateTimeInterface;
+use Illuminate\Routing\UrlGenerator;
+use Illuminate\Support\Facades\Log;
+
 /**
  * Resolves which admin plane the current request is on so the shared auth components/views
  * (login, 2FA + email-OTP challenges) can redirect within the right plane:
@@ -31,5 +38,66 @@ final class AdminPlane
     public static function route(string $name, array $parameters = []): string
     {
         return route(self::prefix().'.'.$name, $parameters);
+    }
+
+    /**
+     * A mailed link that carries a secret for the shared sign-in account (a reset token). The
+     * account opens every website, so on a website the link is built on the site's platform
+     * subdomain, never on the host the request came in on: a customer's own domain is pointed by
+     * its owner, who could point it at another server and read the secret when the member clicks.
+     * The subdomain serves the same website, so the page there checks the same membership. On the
+     * platform console it is the console's own link.
+     *
+     * @param  array<string, mixed>  $parameters
+     */
+    public static function accountRoute(string $name, array $parameters = []): string
+    {
+        return self::onAccountHost(fn (UrlGenerator $url): string => $url->route(self::prefix().'.'.$name, $parameters));
+    }
+
+    /**
+     * accountRoute() for a signed link that expires (the email verification), signed for the host
+     * it is built on.
+     *
+     * @param  array<string, mixed>  $parameters
+     */
+    public static function accountSignedRoute(string $name, DateTimeInterface $expiration, array $parameters = []): string
+    {
+        return self::onAccountHost(fn (UrlGenerator $url): string => $url->temporarySignedRoute(self::prefix().'.'.$name, $expiration, $parameters));
+    }
+
+    /**
+     * @param  Closure(UrlGenerator): string  $build
+     */
+    private static function onAccountHost(Closure $build): string
+    {
+        $url = app(UrlGenerator::class);
+        $site = app(CurrentSite::class);
+
+        if (! $site->hasId()) {
+            return $build($url);
+        }
+
+        $host = app(SiteResolver::class)->platformSubdomainFor($site->id());
+
+        if ($host === null) {
+            // Should not happen (the subdomain is made with the site and cannot be removed). The
+            // member still gets a working link, on the host asked on.
+            Log::warning('Account link built on the request host: the website has no verified platform subdomain.', [
+                'site_id' => $site->id(),
+                'host' => request()->getHost(),
+            ]);
+
+            return $build($url);
+        }
+
+        // A copy that builds on the subdomain, so the origin never reaches the URLs the rest of
+        // this request (one Octane worker) builds. setRequest() gives the copy its own route
+        // generator: the shared one reads the root of the original.
+        $onSubdomain = clone $url;
+        $onSubdomain->setRequest(request());
+        $onSubdomain->useOrigin(request()->getScheme().'://'.$host);
+
+        return $build($onSubdomain);
     }
 }

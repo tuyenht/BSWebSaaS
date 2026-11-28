@@ -92,6 +92,25 @@ final readonly class SiteResolver
         return $resolved !== null && $resolved->siteId === $siteId ? $resolved->primaryHost : null;
     }
 
+    /**
+     * The site's platform subdomain: the one address of the site that the platform owns (made with
+     * the site, verified from birth, never pointed by the customer's DNS). A link that carries a
+     * secret for the shared sign-in account is built here, never on a customer's own domain, whose
+     * owner could point it at another server and read the secret when the member clicks. Null when
+     * the site has none that is verified.
+     */
+    public function platformSubdomainFor(int $siteId): ?string
+    {
+        $host = Domain::query()
+            ->where('site_id', $siteId)
+            ->where('kind', 'subdomain')
+            ->whereNotNull('verified_at')
+            ->orderBy('id')
+            ->value('hostname');
+
+        return is_string($host) && $host !== '' ? $host : null;
+    }
+
     /** Drop what is remembered about these hosts — call after any write to `domains`. */
     public function forget(string ...$hosts): void
     {

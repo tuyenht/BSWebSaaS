@@ -95,10 +95,11 @@ final class ForgotPassword extends Component
 
         // The link is composed HERE, in the request — the queued notification runs in a worker
         // with no request host, which could pick neither the right plane (admin ↔ platform route
-        // names) nor the right absolute host. Queuing also keeps the SMTP send out of the reply
-        // time, under the floor above.
+        // names) nor the website. On a website it points at the platform's own address for the site,
+        // not the host asked on (see AdminPlane::accountRoute). Queuing also keeps the SMTP send out
+        // of the reply time, under the floor above.
         Password::sendResetLink(['email' => $this->email], function (User $user, string $token): void {
-            $notification = (new ResetPasswordLinkNotification(AdminPlane::route('password.reset', [
+            $notification = (new ResetPasswordLinkNotification(AdminPlane::accountRoute('password.reset', [
                 'token' => $token,
                 'email' => $user->getEmailForPasswordReset(),
             ])))->forCurrentSite();

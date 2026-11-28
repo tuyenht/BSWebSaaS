@@ -18,11 +18,13 @@ use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Auth\Notifications\VerifyEmail;
+use Illuminate\Http\Request;
 use Illuminate\Mail\Events\MessageSending;
 use Illuminate\Mail\Transport\ArrayTransport;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Password;
@@ -349,3 +351,122 @@ it('answers every reset attempt on a website after the same floor, whoever the a
     expect($box->floors)->toBe([ForgotPassword::REPLY_FLOOR_US])
         ->and(Hash::check('a-fresh-secure-pass', $member->fresh()?->password ?? ''))->toBe($who === 'member, right link');
 })->with(['unknown address', 'not a member', 'member, wrong link', 'member, right link']);
+
+/*
+ * A link carrying a secret for the shared account is built on the site's platform subdomain, never
+ * on a customer's own domain: that domain's owner could point it at another server and read the
+ * token when the member clicks.
+ */
+
+/** Site 1 also answers on its owner's own domain, which is its primary address. */
+function amCustomDomain(): string
+{
+    $admin = DB::connection('pgsql_admin')->table('domains');
+    $admin->where('hostname', 'a.test')->update(['is_primary' => false]);
+    $admin->insert([
+        'site_id' => 1, 'hostname' => 'cong-ty-a.vn', 'kind' => 'custom', 'is_primary' => true, 'is_redirect' => false,
+        'verified_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    return 'cong-ty-a.vn';
+}
+
+/** The request the next component call is made on. */
+function amOnHost(string $host): void
+{
+    app()->instance('request', Request::create('http://'.$host.'/admin/forgot-password'));
+}
+
+/** Asks «Quên mật khẩu» for the user (on site 1 unless $site is null) and returns the mailed link. */
+function amMailedResetLink(User $user, ?int $site = 1): string
+{
+    Notification::fake();
+    $ask = fn () => Livewire::test(ForgotPassword::class)->set('email', $user->email)->call('submit')->assertSet('sent', true);
+    $site === null ? $ask() : app(Tenancy::class)->enter($site, $ask);
+
+    $link = null;
+    Notification::assertSentTo($user, ResetPasswordLinkNotification::class, function (ResetPasswordLinkNotification $mail) use (&$link): bool {
+        $link = (new ReflectionProperty($mail, 'resetUrl'))->getValue($mail);
+
+        return true;
+    });
+
+    return is_string($link) ? $link : '';
+}
+
+it('mails the reset link asked on a website\'s own domain on the website\'s platform subdomain', function (): void {
+    $member = amMember();
+    amOnHost(amCustomDomain());
+
+    $link = amMailedResetLink($member);
+
+    expect(parse_url($link, PHP_URL_HOST))->toBe('a.test')
+        ->and(parse_url($link, PHP_URL_PATH))->toBe('/admin/reset-password')
+        // The rest of the request still builds on the host it came in on.
+        ->and(parse_url(url('/admin/login'), PHP_URL_HOST))->toBe('cong-ty-a.vn')
+        ->and(parse_url(route('admin.login'), PHP_URL_HOST))->toBe('cong-ty-a.vn');
+});
+
+it('mails the reset link asked on the platform subdomain on that subdomain', function (): void {
+    $member = amMember();
+    amCustomDomain();
+    amOnHost('a.test');
+
+    expect(parse_url(amMailedResetLink($member), PHP_URL_HOST))->toBe('a.test');
+});
+
+it('mails the reset link asked on the platform console on the console, as before', function (): void {
+    $user = User::factory()->create();
+    $console = (string) config('tenancy.platform_host');
+    amOnHost($console);
+
+    $link = amMailedResetLink($user, site: null);
+
+    expect(parse_url($link, PHP_URL_HOST))->toBe($console)
+        ->and($link)->toStartWith(route('platform.password.reset'));
+});
+
+it('falls back to the host asked on, with a warning, when the website has no verified platform subdomain', function (): void {
+    $member = amMember();
+    amOnHost(amCustomDomain());
+    DB::connection('pgsql_admin')->table('domains')->where('hostname', 'a.test')->update(['verified_at' => null]);
+    Log::spy();
+
+    expect(parse_url(amMailedResetLink($member), PHP_URL_HOST))->toBe('cong-ty-a.vn');
+    Log::shouldHaveReceived('warning')->withArgs(fn (string $message, array $context): bool => ($context['site_id'] ?? null) === 1)->once();
+});
+
+it('opens the mailed reset link on the platform subdomain for the member, who resets there', function (): void {
+    fakePwnedVerifier();
+    $member = amMember();
+    amOnHost(amCustomDomain());
+    $link = amMailedResetLink($member);
+
+    $this->get($link)->assertOk()->assertSee($member->email);
+
+    parse_str((string) parse_url($link, PHP_URL_QUERY), $query);
+    amOnHost('a.test');
+    app(Tenancy::class)->enter(1, function () use ($query): void {
+        Livewire::test(ResetPassword::class)
+            ->set('token', $query['token'] ?? '')->set('email', $query['email'] ?? '')
+            ->set('password', 'a-fresh-secure-pass')->set('password_confirmation', 'a-fresh-secure-pass')
+            ->call('resetPassword')
+            ->assertHasNoErrors();
+    });
+
+    expect(Hash::check('a-fresh-secure-pass', $member->fresh()?->password ?? ''))->toBeTrue();
+});
+
+it('builds the verification link of a sign-in on a website\'s own domain on its platform subdomain, and it verifies there', function (): void {
+    $member = amMember();
+    $member->forceFill(['email_verified_at' => null])->save();
+    amOnHost(amCustomDomain());
+
+    $link = app(Tenancy::class)->enter(1, fn (): string => (string) call_user_func(VerifyEmail::$createUrlCallback, $member));
+
+    expect(parse_url($link, PHP_URL_HOST))->toBe('a.test')
+        ->and(parse_url(url('/admin/login'), PHP_URL_HOST))->toBe('cong-ty-a.vn');
+
+    $this->get($link)->assertRedirect();
+    expect($member->fresh()?->hasVerifiedEmail())->toBeTrue();
+});
