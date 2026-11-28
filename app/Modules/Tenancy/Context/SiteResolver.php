@@ -37,6 +37,8 @@ final readonly class SiteResolver
 
     private const int MISS_TTL = 60;
 
+    private const string SUBDOMAIN_KEY = 'tenancy:subdomain:v1:';
+
     public function __construct(private Cache $cache) {}
 
     public function resolve(string $host): ?ResolvedHost
@@ -101,6 +103,13 @@ final readonly class SiteResolver
      */
     public function platformSubdomainFor(int $siteId): ?string
     {
+        // Remembered a while (one invite run asks it per address): the subdomain is made with the
+        // site and cannot be removed or renamed; forgetSite() drops it too.
+        $known = $this->cache->get(self::SUBDOMAIN_KEY.$siteId);
+        if (is_string($known) && $known !== '') {
+            return $known;
+        }
+
         $host = Domain::query()
             ->where('site_id', $siteId)
             ->where('kind', 'subdomain')
@@ -108,7 +117,12 @@ final readonly class SiteResolver
             ->orderBy('id')
             ->value('hostname');
 
-        return is_string($host) && $host !== '' ? $host : null;
+        if (! is_string($host) || $host === '') {
+            return null;
+        }
+        $this->cache->put(self::SUBDOMAIN_KEY.$siteId, $host, self::HIT_TTL);
+
+        return $host;
     }
 
     /** Drop what is remembered about these hosts — call after any write to `domains`. */
@@ -144,6 +158,7 @@ final readonly class SiteResolver
      */
     public function forgetSite(int $siteId): void
     {
+        $this->cache->forget(self::SUBDOMAIN_KEY.$siteId);
         $this->forget(...Cast::strings(Domain::query()->where('site_id', $siteId)->pluck('hostname')->all()));
     }
 

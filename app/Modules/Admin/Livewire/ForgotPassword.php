@@ -5,7 +5,9 @@ namespace App\Modules\Admin\Livewire;
 use App\Modules\Admin\Livewire\Concerns\FocusesAuthField;
 use App\Modules\Admin\Livewire\Concerns\SwitchesLocale;
 use App\Modules\Admin\Notifications\ResetPasswordLinkNotification;
+use App\Modules\Admin\Support\AccountHostMissing;
 use App\Modules\Admin\Support\AdminPlane;
+use App\Modules\Admin\Support\ClientAddress;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Http\Middleware\EnsureTenantMember;
@@ -92,18 +94,14 @@ final class ForgotPassword extends Component
         return false;
     }
 
-    /** An IPv6 address counts by its /64 network: one line holds a whole /64 and can pick any of it. */
     public static function fastKey(string $prefix): string
     {
-        $ip = (string) request()->ip();
-        $packed = str_contains($ip, ':') ? @inet_pton($ip) : false;
-
-        return $prefix.sha1(is_string($packed) && strlen($packed) === 16 ? bin2hex(substr($packed, 0, 8)).'::/64' : $ip);
+        return $prefix.sha1(ClientAddress::current());
     }
 
     private function answer(): void
     {
-        $ip = (string) request()->ip();
+        $ip = ClientAddress::current();
         $key = 'admin-forgot:'.sha1(Str::lower($this->email).'|'.$ip);
         $ipKey = 'admin-forgot-ip:'.sha1($ip);
 
@@ -132,15 +130,19 @@ final class ForgotPassword extends Component
         // names) nor the website. On a website it points at the platform's own address for the site,
         // not the host asked on (see AdminPlane::accountRoute). Queuing also keeps the SMTP send out
         // of the reply time, under the floor above.
-        Password::sendResetLink(['email' => $this->email], function (User $user, string $token): void {
-            $notification = (new ResetPasswordLinkNotification(AdminPlane::accountRoute('password.reset', [
-                'token' => $token,
-                'email' => $user->getEmailForPasswordReset(),
-            ])))->forCurrentSite();
-            $notification->actorId = $user->id;
+        try {
+            Password::sendResetLink(['email' => $this->email], function (User $user, string $token): void {
+                $notification = (new ResetPasswordLinkNotification(AdminPlane::accountRoute('password.reset', [
+                    'token' => $token,
+                    'email' => $user->getEmailForPasswordReset(),
+                ])))->forCurrentSite();
+                $notification->actorId = $user->id;
 
-            $user->notify($notification);
-        });
+                $user->notify($notification);
+            });
+        } catch (AccountHostMissing) {
+            // No safe host for the link (logged where it was refused): the same reply as everyone.
+        }
 
         $this->sentResponse();
     }

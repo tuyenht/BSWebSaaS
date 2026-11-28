@@ -10,7 +10,6 @@ use Closure;
 use DateTimeInterface;
 use Illuminate\Routing\UrlGenerator;
 use Illuminate\Support\Facades\Log;
-use RuntimeException;
 
 /**
  * Resolves which admin plane the current request is on so the shared auth components/views
@@ -90,7 +89,7 @@ final class AdminPlane
                 'host' => request()->getHost(),
             ]);
 
-            throw new RuntimeException('No platform host to build an account link on.');
+            throw new AccountHostMissing('No platform host to build an account link on.');
         }
 
         // A copy that builds on the subdomain, so the origin never reaches the URLs the rest of

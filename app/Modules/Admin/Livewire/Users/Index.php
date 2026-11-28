@@ -8,6 +8,7 @@ use App\Modules\Admin\Livewire\Users\Concerns\LimitsMemberCategories;
 use App\Modules\Admin\Livewire\Users\Concerns\ManagesInvitations;
 use App\Modules\Admin\Livewire\Users\Concerns\SelectsMembers;
 use App\Modules\Admin\Notifications\MemberInvitationNotification;
+use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\FirstHints;
 use App\Modules\Admin\Support\Mail\MailTemplates;
 use App\Modules\Admin\Support\Members\InvitationDirectory;
@@ -1363,7 +1364,7 @@ final class Index extends Component
         $expiresAt = app(SiteTime::class)->forDisplay($invitation->expires_at);
 
         $notification = (new MemberInvitationNotification(
-            acceptUrl: route('admin.invitations.accept', ['token' => $issued->token]),
+            acceptUrl: AdminPlane::accountRoute('invitations.accept', ['token' => $issued->token]),
             siteName: $siteName,
             inviterName: $actor->name,
             roles: $roles,

@@ -4,9 +4,12 @@ use App\Modules\Admin\Listeners\SetTenantReplyTo;
 use App\Modules\Admin\Livewire\ForgotPassword;
 use App\Modules\Admin\Livewire\Login;
 use App\Modules\Admin\Livewire\ResetPassword;
+use App\Modules\Admin\Livewire\Users\Index as UsersIndex;
 use App\Modules\Admin\Notifications\EmailChangeCodeNotification;
 use App\Modules\Admin\Notifications\EmailOtpNotification;
+use App\Modules\Admin\Notifications\MemberInvitationNotification;
 use App\Modules\Admin\Notifications\ResetPasswordLinkNotification;
+use App\Modules\Admin\Support\ClientAddress;
 use App\Modules\Admin\Support\Mail\MailSendContext;
 use App\Modules\Admin\Support\MailHostGuard;
 use App\Modules\Admin\Support\PlatformSettings;
@@ -15,6 +18,8 @@ use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Admin\Support\TenantMailer;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Rbac\Models\Role;
+use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Auth\Notifications\VerifyEmail;
@@ -426,13 +431,18 @@ it('mails the reset link asked on the platform console on the console, as before
         ->and($link)->toStartWith(route('platform.password.reset'));
 });
 
-it('builds no reset link on the website\'s own domain when it has no verified platform subdomain', function (): void {
+it('sends no reset link from the website\'s own domain when it has no verified platform subdomain, with the same reply', function (): void {
     $member = amMember();
     amOnHost(amCustomDomain());
     DB::connection('pgsql_admin')->table('domains')->where('hostname', 'a.test')->update(['verified_at' => null]);
+    Notification::fake();
     Log::spy();
 
-    expect(fn () => amMailedResetLink($member))->toThrow(RuntimeException::class);
+    app(Tenancy::class)->enter(1, fn () => Livewire::test(ForgotPassword::class)
+        ->set('email', $member->email)->call('submit')
+        ->assertSet('sent', true)->assertHasNoErrors());
+
+    Notification::assertNothingSent();
     Log::shouldHaveReceived('error')->withArgs(fn (string $message, array $context): bool => ($context['site_id'] ?? null) === 1)->once();
 });
 
@@ -505,4 +515,34 @@ it('lets one address start only a few floored replies a minute, refusing the res
     }
 
     expect($box->floors)->toHaveCount(20);
+});
+
+it('mails an invitation asked on the website\'s own domain with its link on the platform subdomain', function (): void {
+    Notification::fake();
+    $owner = User::factory()->create();
+    app(Tenancy::class)->enter(1, function () use ($owner): void {
+        $tpl = PermissionRegistry::tenantRoleTemplates('corporate')['owner'];
+        $role = Role::findOrCreate('owner', PermissionRegistry::GUARD);
+        $role->forceFill(['level' => $tpl['level'], 'is_system' => true])->save();
+        $role->syncPermissions($tpl['permissions'] === '*' ? PermissionRegistry::TENANT_PERMISSIONS : $tpl['permissions']);
+        $owner->assignRole($role);
+        $viewer = PermissionRegistry::tenantRoleTemplates('corporate')['viewer'];
+        Role::findOrCreate('viewer', PermissionRegistry::GUARD)->forceFill(['level' => $viewer['level'], 'is_system' => true])->save();
+    });
+    app(TeamContext::class)->forget();
+    amOnHost(amCustomDomain());
+
+    app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($owner->fresh())->test(UsersIndex::class)
+        ->set('inviteEmail', 'moi-'.Str::random(6).'@example.test')->set('inviteRoles', ['viewer'])
+        ->call('sendInvites'));
+
+    Notification::assertSentOnDemand(MemberInvitationNotification::class, function (MemberInvitationNotification $note, array $channels, object $notifiable): bool {
+        return parse_url((string) $note->toMail($notifiable)->actionUrl, PHP_URL_HOST) === 'a.test';
+    });
+});
+
+it('counts an IPv4 address written in IPv6 form as that IPv4 address', function (): void {
+    expect(ClientAddress::bucket('::ffff:203.0.113.7'))->toBe('203.0.113.7')
+        ->and(ClientAddress::bucket('::ffff:203.0.113.7'))->not->toBe(ClientAddress::bucket('::ffff:203.0.113.8'))
+        ->and(ClientAddress::bucket('not an address'))->toBe('not an address');
 });
