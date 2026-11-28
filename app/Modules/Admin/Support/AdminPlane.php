@@ -67,6 +67,17 @@ final class AdminPlane
     }
 
     /**
+     * Whether account links can be built here: always on the console; on a website once it has a
+     * verified platform subdomain. Ask it before writing anything a link would carry (a token).
+     */
+    public static function hasAccountHost(): bool
+    {
+        $site = app(CurrentSite::class);
+
+        return ! $site->hasId() || app(SiteResolver::class)->platformSubdomainFor($site->id()) !== null;
+    }
+
+    /**
      * @param  Closure(UrlGenerator): string  $build
      */
     private static function onAccountHost(Closure $build): string

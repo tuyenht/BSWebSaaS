@@ -88,7 +88,7 @@ final class Login extends Component
             return null;
         }
 
-        $key = 'admin-login:'.sha1(Str::lower($this->email).'|'.$ip);
+        $key = 'admin-login:'.sha1(Str::lower($this->email).'|'.ClientAddress::bucket($ip));
         $ipKey = 'admin-login-ip:'.sha1(ClientAddress::bucket($ip));
 
         // Two ceilings: MAX_ATTEMPTS per email+IP (targeted) and MAX_IP_ATTEMPTS failed attempts per IP

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Livewire\Users\Concerns;
 
+use App\Modules\Admin\Support\AccountHostMissing;
 use App\Modules\Admin\Support\Mail\MailTemplates;
 use App\Modules\Admin\Support\Members\InvitationDirectory;
 use App\Modules\Admin\Support\Members\MemberDirectory;
@@ -84,6 +85,10 @@ trait ManagesInvitations
             $this->mailInvitation($issued, $this->actor(), $this->siteName($siteId), $this->mailRoles($roles));
         } catch (AuthorizationException) {
             $this->say(__('admin.role_change_denied'), 'error');
+
+            return;
+        } catch (AccountHostMissing) {
+            $this->say(__('admin.members.inv_resend_no_host'), 'error');
 
             return;
         } catch (InvitationRejectedException $e) {

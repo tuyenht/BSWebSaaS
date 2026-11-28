@@ -8,6 +8,7 @@ use App\Modules\Admin\Livewire\Users\Concerns\LimitsMemberCategories;
 use App\Modules\Admin\Livewire\Users\Concerns\ManagesInvitations;
 use App\Modules\Admin\Livewire\Users\Concerns\SelectsMembers;
 use App\Modules\Admin\Notifications\MemberInvitationNotification;
+use App\Modules\Admin\Support\AccountHostMissing;
 use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\FirstHints;
 use App\Modules\Admin\Support\Mail\MailTemplates;
@@ -593,6 +594,8 @@ final class Index extends Component
                 $results[] = ['email' => $email, 'ok' => false, 'text' => __('rbac.invitation.error_'.$e->reason)];
             } catch (CategoryScopeRejectedException $e) {
                 $results[] = ['email' => $email, 'ok' => false, 'text' => __('admin.members.inv_sc_err_'.$e->reason)];
+            } catch (AccountHostMissing) {
+                $results[] = ['email' => $email, 'ok' => false, 'text' => __('admin.members.inv_res_no_host')];
             }
         }
         $this->inviteResults = $results;

@@ -5,13 +5,13 @@ namespace App\Modules\Admin\Livewire;
 use App\Modules\Admin\Livewire\Concerns\FocusesAuthField;
 use App\Modules\Admin\Livewire\Concerns\SwitchesLocale;
 use App\Modules\Admin\Notifications\ResetPasswordLinkNotification;
-use App\Modules\Admin\Support\AccountHostMissing;
 use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\ClientAddress;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Http\Middleware\EnsureTenantMember;
 use App\Modules\Tenancy\Context\CurrentSite;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
@@ -130,19 +130,28 @@ final class ForgotPassword extends Component
         // names) nor the website. On a website it points at the platform's own address for the site,
         // not the host asked on (see AdminPlane::accountRoute). Queuing also keeps the SMTP send out
         // of the reply time, under the floor above.
-        try {
-            Password::sendResetLink(['email' => $this->email], function (User $user, string $token): void {
-                $notification = (new ResetPasswordLinkNotification(AdminPlane::accountRoute('password.reset', [
-                    'token' => $token,
-                    'email' => $user->getEmailForPasswordReset(),
-                ])))->forCurrentSite();
-                $notification->actorId = $user->id;
+        // Asked before the broker writes a token: with no safe host for the link, the member's
+        // earlier link stays valid and the refusal is recorded; the reply is the same as everyone's.
+        if (! AdminPlane::hasAccountHost()) {
+            Log::error('Account link refused: the website has no verified platform subdomain.', [
+                'site_id' => app(CurrentSite::class)->id(),
+                'host' => request()->getHost(),
+            ]);
+            Audit::record('auth.password.reset_send_failed', ['actor_label' => $this->email]);
+            $this->sentResponse();
 
-                $user->notify($notification);
-            });
-        } catch (AccountHostMissing) {
-            // No safe host for the link (logged where it was refused): the same reply as everyone.
+            return;
         }
+
+        Password::sendResetLink(['email' => $this->email], function (User $user, string $token): void {
+            $notification = (new ResetPasswordLinkNotification(AdminPlane::accountRoute('password.reset', [
+                'token' => $token,
+                'email' => $user->getEmailForPasswordReset(),
+            ])))->forCurrentSite();
+            $notification->actorId = $user->id;
+
+            $user->notify($notification);
+        });
 
         $this->sentResponse();
     }

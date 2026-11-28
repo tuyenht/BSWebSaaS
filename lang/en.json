@@ -1562,6 +1562,8 @@
     "admin.members.inv_send": "Invite to the website",
     "admin.members.inv_res_title": "Sent :ok of :n invitations",
     "admin.members.inv_res_ok": "invitation sent, valid for :days days.",
+    "admin.members.inv_res_no_host": "invitation not sent: this website has no platform address yet. Please tell support.",
+    "admin.members.inv_resend_no_host": "The invitation was not sent again: this website has no platform address yet. Please tell support.",
     "admin.members.inv_again": "Invite more",
     "admin.members.inv_done": "Done",
     "admin.members.noperm_title": "You do not have permission to manage members",

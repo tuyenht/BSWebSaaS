@@ -444,6 +444,8 @@ it('sends no reset link from the website\'s own domain when it has no verified p
 
     Notification::assertNothingSent();
     Log::shouldHaveReceived('error')->withArgs(fn (string $message, array $context): bool => ($context['site_id'] ?? null) === 1)->once();
+    // Asked before the broker: no token was written, so an earlier link would still work.
+    expect(DB::connection('pgsql_admin')->table((string) config('auth.passwords.users.table'))->where('email', $member->email)->exists())->toBeFalse();
 });
 
 it('opens the mailed reset link on the platform subdomain for the member, who resets there', function (): void {
@@ -517,8 +519,9 @@ it('lets one address start only a few floored replies a minute, refusing the res
     expect($box->floors)->toHaveCount(20);
 });
 
-it('mails an invitation asked on the website\'s own domain with its link on the platform subdomain', function (): void {
-    Notification::fake();
+/** A site-1 owner who may invite, with the viewer role ready to grant. */
+function amInviter(): User
+{
     $owner = User::factory()->create();
     app(Tenancy::class)->enter(1, function () use ($owner): void {
         $tpl = PermissionRegistry::tenantRoleTemplates('corporate')['owner'];
@@ -530,6 +533,13 @@ it('mails an invitation asked on the website\'s own domain with its link on the 
         Role::findOrCreate('viewer', PermissionRegistry::GUARD)->forceFill(['level' => $viewer['level'], 'is_system' => true])->save();
     });
     app(TeamContext::class)->forget();
+
+    return $owner;
+}
+
+it('mails an invitation asked on the website\'s own domain with its link on the platform subdomain', function (): void {
+    Notification::fake();
+    $owner = amInviter();
     amOnHost(amCustomDomain());
 
     app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($owner->fresh())->test(UsersIndex::class)
@@ -539,6 +549,21 @@ it('mails an invitation asked on the website\'s own domain with its link on the 
     Notification::assertSentOnDemand(MemberInvitationNotification::class, function (MemberInvitationNotification $note, array $channels, object $notifiable): bool {
         return parse_url((string) $note->toMail($notifiable)->actionUrl, PHP_URL_HOST) === 'a.test';
     });
+});
+
+it('tells the admin in plain words when an invitation cannot be mailed for want of a platform address', function (): void {
+    Notification::fake();
+    $owner = amInviter();
+    amOnHost(amCustomDomain());
+    DB::connection('pgsql_admin')->table('domains')->where('hostname', 'a.test')->update(['verified_at' => null]);
+
+    app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($owner->fresh())->test(UsersIndex::class)
+        ->set('inviteEmail', 'moi-'.Str::random(6).'@example.test')->set('inviteRoles', ['viewer'])
+        ->call('sendInvites')
+        ->assertSet('inviteResults.0.ok', false)
+        ->assertSet('inviteResults.0.text', __('admin.members.inv_res_no_host')));
+
+    Notification::assertNothingSent();
 });
 
 it('counts an IPv4 address written in IPv6 form as that IPv4 address', function (): void {
