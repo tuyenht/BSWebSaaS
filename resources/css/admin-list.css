@@ -1546,10 +1546,14 @@
        (below 600; some lists to 768 or 900). As in the meta line, each dot hangs in the gap before
        its piece and a dot that would open a line falls left of the line box and is clipped away, so
        a wrapped line never starts with «·». A status pill takes no dot before it (the boards'
-       .sx-nd): no dot is ever drawn inside the pill. */
+       .sx-nd): no dot is ever drawn inside the pill. The gap each side of a dot is the boards' 8px
+       (.sx-seps --sx-dg), which is also how far the clip lets a piece reach left of the line: the
+       shared focus ring (2px + 2px offset) stays whole. The line holds words only: a piece you can
+       press (a chip, a button) and its hit area never stand in it (the block library's language
+       chips sit in the region cell). */
     .list-line {
         --list-dw: 0.5em;
-        --list-dg: 0.25rem;
+        --list-dg: 0.5rem;
         display: none;
         flex-wrap: wrap;
         align-items: center;
@@ -1830,10 +1834,13 @@
             display: flex;
         }
 
-        /* The block library (board 28): the card shows the reference code on its own line, then
-           "region · usage"; «Sửa» fills its row beside ⋮. */
+        /* The block library (board 28 .bl-row below 1024): the card shows the reference code on its own
+           line, then "region · VI EN JA · N nơi" (the language chips after the region, each piece after
+           the first with a «·» before it, as the board's), then «Sửa» filling its row beside ⋮, drawn
+           with the field edge (.bl-ed: border-input, no fill). */
         .list-rows[data-kind='facts'][data-card='acts'][data-cols='blocks'] .list-c-f {
             display: flex;
+            align-self: center;
             align-items: center;
             flex: 0 1 auto;
         }
@@ -1842,12 +1849,65 @@
             flex: 1 1 100%;
         }
 
+        .list-rows[data-kind='facts'][data-card='acts'][data-cols='blocks'] .list-c-f2 {
+            flex-wrap: wrap;
+            column-gap: 0.5rem;
+        }
+
         .list-rows[data-kind='facts'][data-card='acts'][data-cols='blocks'] .list-c-f2::before {
             content: none;
         }
 
+        .list-rows[data-kind='facts'][data-card='acts'][data-cols='blocks'] .list-c-f2 > .list-m {
+            display: inline-flex;
+            align-items: center;
+        }
+
+        .list-rows[data-kind='facts'][data-card='acts'][data-cols='blocks'] .list-c-f2 > .list-m::before {
+            width: auto;
+            margin-inline: 0 0.5rem;
+        }
+
         .list-rows[data-kind='facts'][data-card='acts'][data-cols='blocks'] .list-c-act [data-row-btn] {
             flex: 1 1 auto;
+            border: 1px solid var(--color-border-input);
+        }
+
+        /* The forms list (board 15 .bm-row below 768): the name and its line take the card's width,
+           then one row with the switch at the left and «Sửa · ⋮» at the right; when the two do not
+           fit, «Sửa · ⋮» drops under the switch, still at the right. The switch under the name is
+           the one drawn from 768. */
+        .list-rows[data-kind='facts'][data-card='acts'][data-cols='forms'] .list-c-main {
+            flex: 1 1 100%;
+        }
+
+        /* !important: the switch-row utility sits in a later layer and would win. */
+        .list-rows[data-kind='facts'][data-card='acts'][data-cols='forms'] .list-c-main [data-sw='name'] {
+            display: none !important;
+        }
+
+        .list-rows[data-kind='facts'][data-card='acts'][data-cols='forms'] .list-c-st {
+            order: 3;
+            align-self: center;
+        }
+
+        .list-rows[data-kind='facts'][data-card='acts'][data-cols='forms'] .list-c-act {
+            order: 4;
+            flex: 0 0 auto;
+            align-self: center;
+            margin-inline-start: auto;
+        }
+    }
+
+    /* The block library shows its language chips on the card only (above); the forms list draws its
+       switch under the name from 768, so its card switch (the st cell) is not drawn there. */
+    .list-rows[data-kind='facts'][data-cols='blocks'] .list-c-f2 > .list-m {
+        display: none;
+    }
+
+    @container list (width >= 48rem) {
+        .list-rows[data-kind='facts'][data-cols='forms'] .list-c-st {
+            display: none;
         }
     }
 

@@ -51,7 +51,19 @@ it('keeps the status pill and the row buttons on a card-acts card below 768', fu
         ->toMatch('/'.preg_quote($sel, '/').' \.list-line \{\s*display: flex;/')
         // the block library also shows its code, region and usage on the card, «Sửa» filling its row
         ->toMatch('/'.preg_quote($sel, '/').'\[data-cols=\'blocks\'\] \.list-c-f \{\s*display: flex;/')
-        ->toMatch('/'.preg_quote($sel, '/').'\[data-cols=\'blocks\'\] \.list-c-f2::before \{\s*content: none;/');
+        ->toMatch('/'.preg_quote($sel, '/').'\[data-cols=\'blocks\'\] \.list-c-f2::before \{\s*content: none;/')
+        // its language chips follow the region in the region cell; «Sửa» takes the field edge (board 28 .bl-ed)
+        ->toMatch('/'.preg_quote($sel, '/').'\[data-cols=\'blocks\'\] \.list-c-f2 > \.list-m \{\s*display: inline-flex;/')
+        ->toMatch('/'.preg_quote($sel, '/').'\[data-cols=\'blocks\'\] \.list-c-act \[data-row-btn\] \{\s*flex: 1 1 auto;\s*border: 1px solid var\(--color-border-input\);/')
+        // the forms list (board 15): name full width, then the switch at the left and «Sửa · ⋮» pushed right
+        ->toMatch('/'.preg_quote($sel, '/').'\[data-cols=\'forms\'\] \.list-c-main \{\s*flex: 1 1 100%;/')
+        ->toMatch('/'.preg_quote($sel, '/').'\[data-cols=\'forms\'\] \.list-c-main \[data-sw=\'name\'\] \{\s*display: none !important;/')
+        ->toMatch('/'.preg_quote($sel, '/').'\[data-cols=\'forms\'\] \.list-c-st \{\s*order: 3;/')
+        ->toMatch('/'.preg_quote($sel, '/').'\[data-cols=\'forms\'\] \.list-c-act \{\s*order: 4;\s*flex: 0 0 auto;\s*align-self: center;\s*margin-inline-start: auto;/');
+
+    // outside the card: the block chips are not drawn, nor the forms' second switch from 768
+    expect(phoneCardCss())->toMatch("/\\.list-rows\\[data-kind='facts'\\]\\[data-cols='blocks'\\] \\.list-c-f2 > \\.list-m \\{\\s*display: none;/")
+        ->toMatch("/@container list \\(width >= 48rem\\) \\{\\s*\\.list-rows\\[data-kind='facts'\\]\\[data-cols='forms'\\] \\.list-c-st \\{\\s*display: none;/");
 
     // the plain facts card still hides the row buttons (boards 03, 20): the opt-in is what keeps them
     expect(phoneCardCss())->toMatch("/@container list \\(width < 37\\.5rem\\) \\{.*?\\.list-rows\\[data-kind='facts'\\] \\.list-c-act \\[data-row-btn\\] \\{\\s*display: none !important;/s");
@@ -87,6 +99,8 @@ it('never starts a wrapped card line with «·» and never draws one inside a st
 
     expect($css)->not->toContain('.list-line > * + *::before')
         ->toMatch('/\.list-line \{[^}]*clip-path: inset\(-100vh -100vw -100vh calc\(-1 \* var\(--list-dg\)\)\);/')
+        // the boards' 8px each side of the dot (.sx-seps), which is also how far a piece may reach left of the line
+        ->toMatch('/\.list-line \{\s*--list-dw: 0\.5em;\s*--list-dg: 0\.5rem;/')
         ->toMatch('/\.list-line > \*::before \{\s*content: \'·\';\s*display: inline-block;\s*width: var\(--list-dw\);\s*margin-inline: calc\(-1 \* \(var\(--list-dw\) \+ var\(--list-dg\)\)\) var\(--list-dg\);/')
         ->toMatch('/\.list-line > \[data-s\]::before \{\s*content: none;/');
 
@@ -103,4 +117,23 @@ it('shows a tree row\'s missing translations as the note alone below 900 and the
 
     // the categories draw their languages inside the tree's sub line
     expect(phoneCardView('categories/index'))->toMatch('/<x-slot:sub>\s*<span class="list-meta mt-0">.*?<x-bs-admin::list\.langs /s');
+});
+
+it('keeps the card line to words: no piece you press, and no hit area for its clip to cut, stands in it', function (): void {
+    $views = new RecursiveIteratorIterator(new RecursiveDirectoryIterator(base_path('app/Modules/Admin/resources/views')));
+    $lines = 0;
+    foreach ($views as $file) {
+        if (! str_ends_with((string) $file, '.blade.php')) {
+            continue;
+        }
+        preg_match_all('/<p class="list-line[^"]*">(.*?)<\/p>/s', (string) file_get_contents((string) $file), $found);
+        foreach ($found[1] as $line) {
+            $lines++;
+            expect($line)->not->toContain('<button')->not->toContain('<a ')->not->toContain('x-bs-admin::button')
+                ->not->toContain('x-bs-admin::list.langs')->not->toContain('hit-area');
+        }
+    }
+
+    // the boards that draw one: blocks moved its chips out, the others draw text
+    expect($lines)->toBeGreaterThanOrEqual(7);
 });

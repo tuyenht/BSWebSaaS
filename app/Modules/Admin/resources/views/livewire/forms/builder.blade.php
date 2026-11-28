@@ -117,7 +117,16 @@
                                     <span>{{ $leads ?? trans_choice('form_builder.leads_n', 0, ['n' => 0]) }}</span>
                                     <span @class(['text-warning-text' => $mail === null])>{{ $mail ?? __('form_builder.mail_none') }}</span>
                                 </p>
-                                <button type="button" role="switch" class="switch-row" aria-checked="{{ $row['active'] ? 'true' : 'false' }}"
+                                {{-- the switch under the name from 768; below 768 the card draws it on the buttons' row (the st cell) --}}
+                                <button type="button" role="switch" class="switch-row" data-sw="name" aria-checked="{{ $row['active'] ? 'true' : 'false' }}"
+                                    aria-label="{{ __('form_builder.switch_aria', ['name' => $row['name']]) }}"
+                                    wire:click="setActive({{ Js::from($row['ulid']) }}, {{ $row['active'] ? 'false' : 'true' }})" wire:loading.attr="disabled" wire:target="setActive">
+                                    {{ $row['active'] ? __('form_builder.on') : __('form_builder.off') }}
+                                </button>
+                            </x-bs-admin::list.cell>
+                            {{-- board 15 below 768: the switch at the left of the card's last row, «Sửa · ⋮» at its right (.bm-swc) --}}
+                            <x-bs-admin::list.cell col="st">
+                                <button type="button" role="switch" class="switch-row" data-sw="card" aria-checked="{{ $row['active'] ? 'true' : 'false' }}"
                                     aria-label="{{ __('form_builder.switch_aria', ['name' => $row['name']]) }}"
                                     wire:click="setActive({{ Js::from($row['ulid']) }}, {{ $row['active'] ? 'false' : 'true' }})" wire:loading.attr="disabled" wire:target="setActive">
                                     {{ $row['active'] ? __('form_builder.on') : __('form_builder.off') }}
@@ -135,7 +144,7 @@
                             </x-bs-admin::list.cell>
                             <x-bs-admin::list.cell col="act">
                                 <x-bs-admin::list.actions :name="$row['name']" :title="__('form_builder.more_aria', ['name' => $row['name']])">
-                                    <x-bs-admin::button size="sm" variant="soft" color="primary" :href="$href" data-row-btn
+                                    <x-bs-admin::button size="sm" variant="outline" color="neutral" :href="$href" data-row-btn
                                         :aria-label="__('form_builder.edit_aria', ['name' => $row['name']])">
                                         <x-bs-admin::icon name="ri-pencil" class="size-4" /> {{ __('form_builder.edit') }}
                                     </x-bs-admin::button>
