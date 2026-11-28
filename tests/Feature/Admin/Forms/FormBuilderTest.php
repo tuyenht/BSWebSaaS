@@ -12,6 +12,7 @@ use App\Modules\Forms\Support\FormDraft;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
+use Dom\HTMLDocument;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Livewire\Livewire;
@@ -730,4 +731,36 @@ it('never turns on another site\'s form from the inbox', function (): void {
             ->assertSet('toastTone', 'error');
     });
     app(Tenancy::class)->enter(2, fn () => expect(Form::query()->find($other->id)?->status)->toBe('disabled'));
+});
+
+it('draws a form\'s card as the board does: its switch on the buttons\' row below 768, under the name from 768, «Sửa» outlined', function (): void {
+    $manager = builderManager();
+    seedBuilderForm(1, 'bao-gia', 'Yêu cầu báo giá', 'disabled');
+
+    $html = $this->actingAs($manager)->get('http://a.test/admin/form-builder')->assertOk()->getContent();
+    $dom = HTMLDocument::createFromString((string) $html, LIBXML_NOERROR);
+    $list = $dom->querySelector('.list-rows[data-kind="facts"][data-cols="forms"]');
+    expect($list)->not->toBeNull()->and($list->getAttribute('data-card'))->toBe('acts');
+
+    $row = $list->querySelector('.list-r:not(.list-hd)');
+    $cells = [];
+    foreach ($row->children as $cell) {
+        preg_match('/\blist-c-(\w+)/', (string) $cell->getAttribute('class'), $m);
+        $cells[] = $m[1] ?? '?';
+    }
+    // name (with its line and the wide switch), the card's switch, the two facts, the buttons
+    expect($cells)->toBe(['main', 'st', 'f1', 'f2', 'act']);
+
+    $name = $row->querySelector('.list-c-main [role="switch"][data-sw="name"]');
+    $card = $row->querySelector('.list-c-st > [role="switch"][data-sw="card"]');
+    expect($name)->not->toBeNull()->and($card)->not->toBeNull()
+        ->and($row->querySelectorAll('[role="switch"]')->length)->toBe(2);
+    foreach (['aria-checked', 'aria-label', 'wire:click'] as $attr) {
+        expect($card->getAttribute($attr))->toBe($name->getAttribute($attr));
+    }
+    expect($card->getAttribute('aria-checked'))->toBe('false');
+
+    // «Sửa» is the board's plain button (.sx-btn: the field edge on the card fill), ⋮ beside it
+    $edit = $row->querySelector('.list-c-act [data-row-btn]');
+    expect((string) $edit->getAttribute('class'))->toContain('border-border-input')->toContain('bg-surface')->not->toMatch('#(^|\s)bg-admin-primary/10(\s|$)#');
 });
