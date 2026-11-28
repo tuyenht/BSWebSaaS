@@ -68,6 +68,7 @@ use App\Modules\Cms\Taxonomy\TaxonomyRules;
 use App\Modules\Cms\Validation\DisplayDateNotAfterToday;
 use App\Modules\Cms\Validation\EntryContentRules;
 use App\Modules\Cms\Validation\ExpiryTime;
+use App\Modules\Cms\Validation\ValidPageJson;
 use App\Modules\Identity\Models\User;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Services\MediaUrlResolver;
@@ -1282,6 +1283,28 @@ final class Editor extends Component
     }
 
     /**
+     * «Mở trình dựng toàn màn hình» (board 27) on content not saved yet: the frame shows the page the way
+     * the website draws it, which needs a saved record, so it is saved first through the draft's own save
+     * (autosave's path: rights, checks, the stale question). With no title yet the title field says why
+     * and nothing is saved. Returns the frame's address once there is a record; null leaves the builder
+     * closed (the browser takes the focus to the field to fix).
+     */
+    public function openBuilder(): ?string
+    {
+        $this->authorizeEditing();
+        if ($this->ulid === null) {
+            if (trim($this->title) === '') {
+                $this->addError('title', __('entries.pb.needs_title'));
+
+                return null;
+            }
+            $this->saveItself(false);
+        }
+
+        return $this->ulid !== null ? route('admin.entries.builder-preview', ['ulid' => $this->ulid]) : null;
+    }
+
+    /**
      * The draft's own save (see autosave). `$quiet`: a field still to fix leaves what is shown as it is; run
      * again from «Giữ bản của tôi» (not quiet) the reasons show, as a member's own press expects.
      */
@@ -2371,7 +2394,8 @@ final class Editor extends Component
             'listUrl' => route('admin.entries.index', $this->sectionKey !== null ? ['section' => $this->sectionKey] : []),
             'note' => $this->saveNote(),
             'actions' => $actions,
-            'leave' => $this->leaveWords($actions),
+            'leave' => $leave = $this->leaveWords($actions),
+            'builder' => $this->builderShell($liveRow, $leave),
             'changes' => $this->changeCount(),
             'pill' => $this->statusPill(),
             'liveUrl' => $this->liveUrl(),
@@ -3454,6 +3478,45 @@ final class Editor extends Component
             'save' => (string) __('entries.ed.leave_save'),
             'discard' => (string) __('entries.ed.leave_discard'),
             'method' => $actions['secondary'] !== null ? 'save' : $actions['primaryAction'],
+        ];
+    }
+
+    /**
+     * What the full-screen builder's frame says around the page (board 27): the website's address for its
+     * heading, the context note (L1: what «Lưu & thu nhỏ» does to live content), the save it runs (the
+     * leave dialog's), «Trang này» (blocks and size against the save's ceilings, from the form in hand:
+     * no query), the frame's address, and the theme link for a member who may change the website's look.
+     *
+     * @param  array{body: string, save: string, discard: string, method: string}  $leave
+     * @return array{host: string, address: string, note: string|null, live: bool, save: string, count: int, kb: int, over: bool, maxBlocks: int, maxKb: int, preview: string|null, theme: string|null}
+     */
+    private function builderShell(?Entry $liveRow, array $leave): array
+    {
+        $body = $this->prose
+            ? (EntryProseBody::isBlank($this->bodyHtml) ? [] : [['type' => EntryProseBody::TYPE, 'props' => $this->proseLook + ['html' => $this->bodyHtml]]])
+            : $this->blocks;
+        $bytes = $body === [] ? 0 : strlen((string) json_encode($body, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+        $live = $this->ulid !== null && $this->status === EntryStatus::Published->value;
+        $unit = mb_strtolower($this->unit());
+
+        return [
+            'host' => SeoFields::publicHost(),
+            'address' => $this->liveUrl() ?? $this->address['base'].($this->isHome ? '' : $this->slug),
+            'note' => match (true) {
+                ! $live => null,
+                // live content held back (a workflow, no right to publish, a change waiting) has its live row
+                $liveRow !== null => Cast::string(__('entries.pb.note_review')),
+                default => Cast::string(__('entries.pb.note_live', ['unit' => $unit])),
+            },
+            'live' => $live,
+            'save' => $leave['method'],
+            'count' => count($body),
+            'kb' => $bytes === 0 ? 0 : max(1, (int) ceil($bytes / 1024)),
+            'over' => count($body) > ValidPageJson::MAX_BLOCKS || $bytes > ValidPageJson::MAX_BYTES,
+            'maxBlocks' => ValidPageJson::MAX_BLOCKS,
+            'maxKb' => intdiv(ValidPageJson::MAX_BYTES, 1024),
+            'preview' => $this->ulid !== null ? route('admin.entries.builder-preview', ['ulid' => $this->ulid]) : null,
+            'theme' => $this->user()->can('settings.manage') ? route('admin.settings.appearance') : null,
         ];
     }
 

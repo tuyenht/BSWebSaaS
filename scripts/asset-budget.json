@@ -8,6 +8,10 @@
       "js": 0,
       "css": 2654
     },
+    "resources/css/admin-builder.css": {
+      "js": 0,
+      "css": 3249
+    },
     "resources/css/storefront.css": {
       "js": 0,
       "css": 11284
@@ -101,7 +105,7 @@
       "css": 0
     },
     "resources/js/sf-builder-bridge.js": {
-      "js": 219,
+      "js": 684,
       "css": 0
     },
     "resources/js/sf-footer-rot.js": {
@@ -208,6 +212,10 @@
     },
     "resources/js/admin-email-template.js": {
       "js": 3312,
+      "css": 0
+    },
+    "resources/js/admin-builder.js": {
+      "js": 4579,
       "css": 0
     },
     "resources/js/admin-media-drawer.js": {

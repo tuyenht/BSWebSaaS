@@ -307,7 +307,9 @@ it('refuses a request over 400 KB and blocks past the body’s ceiling plus the 
     bpRefused(bpPost($editor, $ulid, $atMargin, headers: ['Content-Length' => (string) (strlen($atMargin) + 1024)]), 422);
 });
 
-it('lets a member preview 120 times a minute on a site, then answers 429 with the wait, and keeps another member’s count apart', function (): void {
+it('lets a member preview 40 times a minute on a site, then answers 429 with the wait, and keeps another member’s count apart', function (): void {
+    // the builder sends at most one a 2 s (admin-builder.js): 40 bounds a page of 100 data blocks for one member
+    expect(BuilderPreviewController::PER_MINUTE)->toBe(40);
     $ulid = bpDraft();
     $editor = bpMember();
     $colleague = bpMember();

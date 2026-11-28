@@ -1,0 +1,155 @@
+// The full-screen page builder (resources/js/admin-builder.js): which frame messages it believes, how
+// the page is scaled into the middle column, the search that ignores Vietnamese marks, the pacing of
+// preview loads, and what an empty written body is. `node --test tests/js/admin-builder.test.mjs`.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { blankHtml, CODES, fit, fold, makeNonce, pacer, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
+
+const ORIGIN = 'https://admin.example.test';
+const shownWin = { name: 'shown' };
+const loadingWin = { name: 'loading' };
+const frames = { shown: { win: shownWin, nonce: 'a'.repeat(32) }, loading: { win: loadingWin, nonce: 'b'.repeat(32) } };
+const ctx = { origin: ORIGIN, frames, count: 3 };
+const msg = (data, { origin = ORIGIN, source = shownWin } = {}) => ({ origin, source, data });
+
+test('believes a shown page only from this origin, from the frame on screen, with its nonce', () => {
+    const ok = { type: 'scroll', nonce: 'a'.repeat(32), i: 1, off: 20 };
+    assert.deepEqual(trusted(msg(ok), ctx), ok);
+    assert.equal(trusted(msg(ok, { origin: 'https://evil.test' }), ctx), null, 'another origin');
+    assert.equal(trusted(msg(ok, { origin: 'null' }), ctx), null, 'a sandboxed page');
+    assert.equal(trusted(msg(ok, { source: loadingWin }), ctx), null, 'the frame still loading');
+    assert.equal(trusted(msg(ok, { source: {} }), ctx), null, 'some other window');
+    assert.equal(trusted(msg({ ...ok, nonce: 'b'.repeat(32) }), ctx), null, 'the loading frame’s nonce');
+    assert.equal(trusted(msg({ ...ok, nonce: undefined }), ctx), null, 'no nonce');
+    assert.equal(trusted(msg({ ...ok, type: 'eval' }), ctx), null, 'a type not listed');
+    assert.equal(trusted(msg({ ...ok, type: 'eval', rects: [[0, 0, 1, 1]] }), ctx), null, 'a type not listed, shaped like one that is');
+    assert.equal(trusted(msg('scroll'), ctx), null, 'not an object');
+    assert.equal(trusted(null, ctx), null);
+});
+
+test('takes ready and error only from the frame loading, with that load’s nonce', () => {
+    const ready = { type: 'ready', nonce: 'b'.repeat(32), n: 3, height: 2400 };
+    assert.deepEqual(trusted(msg(ready, { source: loadingWin }), ctx), ready);
+    assert.equal(trusted(msg(ready, { source: shownWin }), ctx), null, 'the frame on screen');
+    assert.equal(trusted(msg({ ...ready, nonce: 'a'.repeat(32) }, { source: shownWin }), ctx), null, 'the frame on screen, with its own nonce');
+    assert.equal(trusted(msg({ type: 'scroll', nonce: 'b'.repeat(32), i: 0, off: 0 }, { source: loadingWin }), ctx), null, 'a page still loading does not report');
+    assert.equal(trusted(msg({ ...ready, nonce: 'a'.repeat(32) }, { source: loadingWin }), ctx), null, 'an older load');
+    assert.equal(trusted(msg(ready, { source: loadingWin }), { ...ctx, frames: { shown: frames.shown, loading: null } }), null, 'nothing loading');
+
+    const err = { type: 'error', nonce: 'b'.repeat(32), code: 429, retry: 30 };
+    assert.deepEqual(trusted(msg(err, { source: loadingWin }), ctx), err);
+});
+
+test('drops numbers out of range or not whole', () => {
+    const at = (data, source = shownWin) => trusted(msg({ nonce: source === shownWin ? 'a'.repeat(32) : 'b'.repeat(32), ...data }, { source }), ctx);
+    assert.equal(at({ type: 'ready', n: 4, height: 10 }, loadingWin), null, 'more blocks than the page has');
+    assert.equal(at({ type: 'ready', n: 1.5, height: 10 }, loadingWin), null);
+    assert.equal(at({ type: 'ready', n: 1, height: -1 }, loadingWin), null);
+    assert.equal(at({ type: 'ready', n: '1', height: 10 }, loadingWin), null, 'a string');
+    assert.equal(at({ type: 'scroll', i: 1, off: Number.NaN }), null);
+    assert.equal(at({ type: 'scroll', i: 1, off: 1e12 }), null);
+    assert.equal(at({ type: 'select', i: 3 }), null, 'past the last block');
+    assert.notEqual(at({ type: 'select', i: 2 }), null);
+    assert.equal(at({ type: 'insert', at: 4 }), null);
+    assert.equal(at({ type: 'key', key: 'Enter' }), null);
+    assert.notEqual(at({ type: 'key', key: 'Escape' }), null);
+    assert.equal(at({ type: 'rects', rects: [[0, 0, 10]] }), null);
+    assert.equal(at({ type: 'rects', rects: [[0, 0, 10, 10], [0, 0, 1, 1], [0, 0, 1, 1], [0, 0, 1, 1]] }), null, 'more rects than blocks');
+    assert.notEqual(at({ type: 'rects', rects: [[0, 0, 10, 10]] }), null);
+});
+
+test('knows only the refusal codes the preview gives, and a wait only with 429', () => {
+    const at = (data) => trusted(msg({ type: 'error', nonce: 'b'.repeat(32), ...data }, { source: loadingWin }), ctx);
+    for (const code of CODES) {
+        assert.notEqual(at({ code, retry: code === 429 ? 5 : 0 }), null, String(code));
+    }
+    assert.equal(at({ code: 500, retry: 0 }), null);
+    assert.equal(at({ code: 429, retry: 0 }), null, 'a 429 says how long');
+    assert.equal(at({ code: 429, retry: 301 }), null);
+    assert.equal(at({ code: 422, retry: 5 }), null, 'a wait without 429');
+});
+
+test('keeps the device width and scales down, never up, to the room there is', () => {
+    assert.deepEqual(WIDTHS, { desktop: 1080, tablet: 834, phone: 390 });
+    assert.deepEqual(fit(1200, 700, 1080), { s: 1, percent: 100, height: 700 });
+    const half = fit(540, 600, 1080);
+    assert.equal(half.s, 0.5);
+    assert.equal(half.percent, 50);
+    assert.equal(half.height, 1200, 'once scaled the frame fills the room’s height');
+    assert.equal(fit(695, 500, 834).percent, 83);
+    assert.equal(fit(0, 500, 390).s, 1, 'no room measured yet');
+    assert.equal(fit(390, 10, 390).height, 240, 'never lower than a usable frame');
+});
+
+test('finds blocks without Vietnamese marks and in any case', () => {
+    assert.equal(fold('Thư viện ảnh'), 'thu vien anh');
+    assert.equal(fold('ĐỘI NGŨ'), 'doi ngu');
+    assert.ok(fold('Liên hệ & bản đồ').includes(fold('lien he')));
+    assert.equal(fold(null), '');
+});
+
+test('makes a new 32-digit hex nonce for each load', () => {
+    let k = 0;
+    const source = { getRandomValues: (a) => a.fill(k++ * 17 % 256) };
+    const one = makeNonce(source);
+    assert.match(one, /^[0-9a-f]{32}$/);
+    assert.notEqual(makeNonce(source), one);
+    assert.match(makeNonce(), /^[0-9a-f]{32}$/);
+});
+
+test('waits for the typing to stop and keeps two seconds between loads', () => {
+    let now = 0;
+    const timers = [];
+    const p = pacer({
+        now: () => now,
+        later: (f, ms) => {
+            const t = { f, at: now + ms, live: true };
+            timers.push(t);
+            return t;
+        },
+        cancel: (t) => {
+            if (t) {
+                t.live = false;
+            }
+        },
+        gap: 2000,
+    });
+    const runs = [];
+    const tick = (to) => {
+        now = to;
+        for (const t of timers) {
+            if (t.live && t.at <= now) {
+                t.live = false;
+                t.f();
+            }
+        }
+    };
+
+    p.ask(600, () => runs.push(now));
+    tick(300);
+    p.ask(600, () => runs.push(now)); // a later keystroke restarts the wait
+    tick(899);
+    assert.deepEqual(runs, []);
+    tick(900);
+    assert.deepEqual(runs, [900]);
+
+    p.ask(0, () => runs.push(now)); // straight after: held to the gap
+    tick(1000);
+    assert.deepEqual(runs, [900]);
+    tick(2900);
+    assert.deepEqual(runs, [900, 2900]);
+
+    p.ask(600, () => runs.push(now));
+    p.stop();
+    tick(10000);
+    assert.deepEqual(runs, [900, 2900], 'stopped');
+});
+
+test('reads a written body with nothing to see as empty', () => {
+    assert.equal(blankHtml(''), true);
+    assert.equal(blankHtml('<p>&nbsp;</p><p><br></p>'), true);
+    assert.equal(blankHtml('<p>​</p>'), true);
+    assert.equal(blankHtml('<p>Chào</p>'), false);
+    assert.equal(blankHtml('<p><img src="a.jpg"></p>'), false);
+    assert.equal(blankHtml('<hr>'), false);
+});
