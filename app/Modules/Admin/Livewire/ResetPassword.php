@@ -12,6 +12,7 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use Illuminate\Contracts\Auth\CanResetPassword;
 use Illuminate\Support\Facades\Password;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Illuminate\Support\Timebox;
 use Illuminate\Validation\Rules\Password as PasswordRule;
@@ -60,6 +61,12 @@ final class ResetPassword extends Component
         // Every way out below (an unknown address, not a member here, no link or an expired one, a
         // wrong token, a reset done) answers after the same floor, so the reply time tells nobody
         // whether an address has an account, a link waiting or a place on this website.
+        if (ForgotPassword::tooFast('admin-reset-ip-minute:')) {
+            $this->addError('email', __('auth.too_many_attempts', ['seconds' => RateLimiter::availableIn(ForgotPassword::fastKey('admin-reset-ip-minute:'))]));
+
+            return null;
+        }
+
         return app(Timebox::class)->call(fn (): mixed => $this->attempt(), ForgotPassword::REPLY_FLOOR_US);
     }
 
