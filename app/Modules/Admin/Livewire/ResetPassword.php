@@ -51,6 +51,13 @@ final class ResetPassword extends Component
 
     public function resetPassword(): mixed
     {
+        // First, before the checks: the new password's breach check calls out and holds a worker too.
+        if (ForgotPassword::tooFast('admin-reset-ip-minute:')) {
+            $this->addError('email', __('auth.too_many_attempts', ['seconds' => RateLimiter::availableIn(ForgotPassword::fastKey('admin-reset-ip-minute:'))]));
+
+            return null;
+        }
+
         // The email shows as "Account" on this page too: name it the same way in its error message.
         $this->validateOrFocus([
             'token' => 'required',
@@ -61,12 +68,6 @@ final class ResetPassword extends Component
         // Every way out below (an unknown address, not a member here, no link or an expired one, a
         // wrong token, a reset done) answers after the same floor, so the reply time tells nobody
         // whether an address has an account, a link waiting or a place on this website.
-        if (ForgotPassword::tooFast('admin-reset-ip-minute:')) {
-            $this->addError('email', __('auth.too_many_attempts', ['seconds' => RateLimiter::availableIn(ForgotPassword::fastKey('admin-reset-ip-minute:'))]));
-
-            return null;
-        }
-
         return app(Timebox::class)->call(fn (): mixed => $this->attempt(), ForgotPassword::REPLY_FLOOR_US);
     }
 
