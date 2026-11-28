@@ -12,6 +12,7 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use Illuminate\Contracts\Auth\CanResetPassword;
 use Illuminate\Support\Facades\Password;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Illuminate\Support\Timebox;
 use Illuminate\Validation\Rules\Password as PasswordRule;
@@ -50,6 +51,13 @@ final class ResetPassword extends Component
 
     public function resetPassword(): mixed
     {
+        // First, before the checks: the new password's breach check calls out and holds a worker too.
+        if (ForgotPassword::tooFast('admin-reset-ip-minute:')) {
+            $this->addError('email', __('auth.too_many_attempts', ['seconds' => RateLimiter::availableIn(ForgotPassword::fastKey('admin-reset-ip-minute:'))]));
+
+            return null;
+        }
+
         // The email shows as "Account" on this page too: name it the same way in its error message.
         $this->validateOrFocus([
             'token' => 'required',

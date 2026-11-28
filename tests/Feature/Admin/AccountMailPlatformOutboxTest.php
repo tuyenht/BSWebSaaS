@@ -470,3 +470,23 @@ it('builds the verification link of a sign-in on a website\'s own domain on its 
     $this->get($link)->assertRedirect();
     expect($member->fresh()?->hasVerifiedEmail())->toBeTrue();
 });
+
+it('lets one address start only a few floored replies a minute, refusing the rest at once on both pages', function (): void {
+    Notification::fake();
+    fakePwnedVerifier();
+    $box = amTimebox();
+    $forgot = fn () => Livewire::test(ForgotPassword::class)->set('email', 'nobody-'.Str::random(8).'@example.test')->call('submit');
+    $reset = fn () => Livewire::test(ResetPassword::class)
+        ->set('token', Str::random(64))->set('email', 'nobody-'.Str::random(8).'@example.test')
+        ->set('password', 'a-fresh-secure-pass')->set('password_confirmation', 'a-fresh-secure-pass')
+        ->call('resetPassword');
+
+    foreach ([$forgot, $reset] as $page) {
+        foreach (range(1, 10) as $i) {
+            $page();
+        }
+        $page()->assertHasErrors('email')->assertSee(Str::before(__('auth.too_many_attempts'), ':seconds'));
+    }
+
+    expect($box->floors)->toHaveCount(20);
+});

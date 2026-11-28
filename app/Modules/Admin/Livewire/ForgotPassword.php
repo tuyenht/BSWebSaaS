@@ -45,6 +45,9 @@ final class ForgotPassword extends Component
     /** Every reply waits at least this long (microseconds); see submit(). */
     public const int REPLY_FLOOR_US = 1_000_000;
 
+    /** Floored replies one source address may start per minute, on each of the two pages. */
+    private const int FLOORS_PER_IP_MINUTE = 10;
+
     private const int MAX_PER_IP = 20;     // reset requests per source IP per hour (spray guard)
 
     public string $email = '';
@@ -64,7 +67,34 @@ final class ForgotPassword extends Component
         // tells nobody whether an address has an account or belongs to this website. The floor sits
         // well above the slowest way (one Argon2id hash of the token, its row, the queue push, and
         // the broker's own 200 ms box).
+        if (self::tooFast('admin-forgot-ip-minute:')) {
+            $this->addError('email', __('auth.too_many_attempts', ['seconds' => RateLimiter::availableIn(self::fastKey('admin-forgot-ip-minute:'))]));
+
+            return;
+        }
+
         app(Timebox::class)->call(fn () => $this->answer(), self::REPLY_FLOOR_US);
+    }
+
+    /**
+     * The floor holds a server worker for its whole length, so one address may not start more than a
+     * few in a minute. The key is the address alone (never the account), so this quick refusal tells
+     * nothing about who has an account.
+     */
+    public static function tooFast(string $prefix): bool
+    {
+        $key = self::fastKey($prefix);
+        if (RateLimiter::tooManyAttempts($key, self::FLOORS_PER_IP_MINUTE)) {
+            return true;
+        }
+        RateLimiter::hit($key, 60);
+
+        return false;
+    }
+
+    public static function fastKey(string $prefix): string
+    {
+        return $prefix.sha1((string) request()->ip());
     }
 
     private function answer(): void
