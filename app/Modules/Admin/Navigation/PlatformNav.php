@@ -2,6 +2,7 @@
 
 namespace App\Modules\Admin\Navigation;
 
+use App\Modules\Admin\Support\Plans\PlanAccess;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Support\PlatformAccess;
 use Illuminate\Contracts\Auth\Authenticatable;
@@ -31,7 +32,8 @@ final readonly class PlatformNav
      * The console's top-level screens, the ones the shell board (shell-screens.js) marks `lvl1`:
      * customers, websites and the support sign-ins. Below 600px (and on a short landscape screen)
      * such a screen sits 12px under the bar and its trail steps aside: the way back is the menu. The
-     * plans screen is not one: its «Thêm gói» has no short form on the board.
+     * plans screen joins them while it shows «Thêm gói», whose short form is «+ Thêm» (the shell's
+     * `(on && short) || lvl1`): an operator who cannot edit plans sees no button, so no short head.
      */
     private const TOP_LEVEL_SCREENS = ['platform.tenants.index', 'platform.sites.index', 'platform.support.index'];
 
@@ -67,7 +69,11 @@ final readonly class PlatformNav
     /** Whether this request is one of the top-level screens, whose trail is hidden on phones. */
     public function onTopLevelScreen(): bool
     {
-        return request()->routeIs(...self::TOP_LEVEL_SCREENS);
+        if (request()->routeIs(...self::TOP_LEVEL_SCREENS)) {
+            return true;
+        }
+
+        return request()->routeIs('platform.plans.index') && app(PlanAccess::class)->plans(auth()->user());
     }
 
     /**

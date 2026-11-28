@@ -512,10 +512,11 @@ it('leaves the console screens on the shared screen head to it, and hides the tr
     foreach (['/tenants', '/sites', '/plans', '/audit'] as $path) {
         expect($get($path)[1])->toBeNull($path);
     }
-    // customers and websites are the board's lvl1 screens; plans («Thêm gói», no short form) and the log are not
+    // customers and websites are the board's lvl1 screens; plans is one while it shows «Thêm gói»
+    // (short form «+ Thêm», board 30); the log is not
     expect($get('/tenants')[0])->toContain(...$top)
         ->and($get('/sites')[0])->toContain(...$top)
-        ->and($get('/plans')[0])->not->toContain('max-[599.98px]:pt-3')
+        ->and($get('/plans')[0])->toContain(...$top)
         ->and($get('/audit')[0])->not->toContain('max-[599.98px]:pt-3');
 
     // the support sign-ins (lvl1): ⌂ › Đăng nhập hỗ trợ, stepping aside below 600px and on a short landscape screen
@@ -530,4 +531,19 @@ it('leaves the console screens on the shared screen head to it, and hides the tr
         ->and(platformShellClasses($notifications))->not->toContain('max-[599.98px]:hidden')
         ->and($classes)->not->toContain('max-[599.98px]:pt-3')
         ->and($get('/settings/email')[1])->toBeNull();
+});
+
+it('keeps the plans screen off the short head for an operator who cannot add a plan', function (): void {
+    app()->setLocale('vi');
+    $host = (string) config('tenancy.platform_host');
+    $operator = User::factory()->create();
+    // support may open the console but not edit plans
+    app(PlatformAccess::class)->onPlatform(fn () => $operator->assignRole('support'));
+    app(PlatformAccess::class)->forgetMemo();
+    $html = (string) $this->actingAs($operator->fresh())->withSession(['locale' => 'vi'])->get("http://{$host}/plans")->assertOk()->getContent();
+    [$classes] = shellMainAndTrail($html);
+
+    // no «Thêm gói» for this operator, so no «+ Thêm» short head (board 30, shell `(on && short) || lvl1`)
+    expect($html)->not->toContain(route('platform.plans.create'))
+        ->and($classes)->not->toContain('max-[599.98px]:pt-3');
 });
