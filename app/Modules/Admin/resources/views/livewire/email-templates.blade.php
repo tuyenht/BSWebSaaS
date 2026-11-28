@@ -31,6 +31,8 @@
             fold(s) { return String(s || '').normalize('NFC').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').trim(); },
             hit(el) { const q = this.fold(this.q); return q === '' || this.fold(el.dataset.hay).includes(q); },
             asked() { return this.fold(this.q) !== ''; },
+            {{-- the filter changes on the server, after this data was set: read which empty state is drawn --}}
+            emptyLine() { const line = this.$root.querySelector('[data-empty=both]') ? @js(__('admin.mt_empty_both', ['q' => ':q'])) : @js(__('admin.mt_empty_q', ['q' => ':q'])); return line.replace(':q', () => this.q.trim()); },
             none() { return this.asked() && ! Array.from($el.querySelectorAll('[data-hay]')).some((r) => this.hit(r)); },
             anyIn(g) { return Array.from(g.querySelectorAll('[data-hay]')).some((r) => this.hit(r)); },
         }">
@@ -39,8 +41,8 @@
                     <label class="flex min-h-control min-w-0 flex-[1_1_260px] items-center gap-2 rounded-md border border-border-strong bg-surface px-3 focus-within:outline-2 focus-within:outline-offset-1 focus-within:outline-primary-text any-pointer-coarse:min-h-hit">
                         <x-bs-admin::icon name="ri-search" class="{{ $sm }} text-text-muted" />
                         <span class="sr-only">{{ __('admin.mt_search_aria') }}</span>
-                        <input type="search" x-model="q" {{-- focus-ring-ok: the search box draws the ring (focus-within) --}} placeholder="{{ __('admin.mt_search') }}" autocomplete="off"
-                               class="min-w-0 flex-1 self-stretch border-0 bg-transparent p-0 text-[calc(0.84375rem+var(--user-text-boost))] text-text outline-none placeholder:text-placeholder">
+                        <input type="search" x-model="q" placeholder="{{ __('admin.mt_search') }}" autocomplete="off"
+                               class="min-w-0 flex-1 self-stretch border-0 bg-transparent p-0 text-[calc(0.84375rem+var(--user-text-boost))] text-text outline-none placeholder:text-placeholder"> {{-- focus-ring-ok: the search box draws the ring (focus-within) --}}
                     </label>
                 @endif
                 <div role="group" aria-label="{{ __('admin.mt_filter_aria') }}" class="me-auto inline-flex min-w-0 max-w-full flex-wrap overflow-hidden rounded-md border border-border-strong">
@@ -116,12 +118,14 @@
                 </div>
             @endif
 
+            {{-- A screen reader hears the empty result too (the shared live line). --}}
+            <x-bs-admin::sr-live x-text="none() ? emptyLine() : ''" />
             @if ($filter === 'all')
-                <div wire:key="tpl-empty-q" x-show="none()" x-cloak class="px-9 py-9 text-center text-[calc(0.84375rem+var(--user-text-boost))] leading-relaxed text-text-muted" data-empty="q" role="status">
+                <div wire:key="tpl-empty-q" x-show="none()" x-cloak class="px-9 py-9 text-center text-[calc(0.84375rem+var(--user-text-boost))] leading-relaxed text-text-muted" data-empty="q">
                     <span x-text="@js(__('admin.mt_empty_q', ['q' => ':q'])).replace(':q', () => q.trim())">{{ __('admin.mt_empty_q', ['q' => '']) }}</span>
                 </div>
             @else
-                <div wire:key="tpl-empty-both" x-show="none()" x-cloak class="px-9 py-8 text-center text-[calc(0.84375rem+var(--user-text-boost))] leading-relaxed text-text-muted" data-empty="both" role="status">
+                <div wire:key="tpl-empty-both" x-show="none()" x-cloak class="px-9 py-8 text-center text-[calc(0.84375rem+var(--user-text-boost))] leading-relaxed text-text-muted" data-empty="both">
                     <span x-text="@js(__('admin.mt_empty_both', ['q' => ':q'])).replace(':q', () => q.trim())">{{ __('admin.mt_empty_both', ['q' => '']) }}</span><br>
                     <button type="button" class="{{ $tlink }} mt-[9px] text-[calc(0.8125rem+var(--user-text-boost))] font-semibold" wire:click="setFilter('all')">
                         <x-bs-admin::icon name="ri-close-circle" class="{{ $xs }}" />{{ __('admin.mt_clear_filter_keep_q') }}
