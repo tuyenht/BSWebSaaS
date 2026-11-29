@@ -556,14 +556,17 @@ it('tells the admin in plain words when an invitation cannot be mailed for want 
     $owner = amInviter();
     amOnHost(amCustomDomain());
     DB::connection('pgsql_admin')->table('domains')->where('hostname', 'a.test')->update(['verified_at' => null]);
+    $email = 'moi-'.Str::random(6).'@example.test';
 
     app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($owner->fresh())->test(UsersIndex::class)
-        ->set('inviteEmail', 'moi-'.Str::random(6).'@example.test')->set('inviteRoles', ['viewer'])
+        ->set('inviteEmail', $email)->set('inviteRoles', ['viewer'])
         ->call('sendInvites')
-        ->assertSet('inviteResults.0.ok', false)
-        ->assertSet('inviteResults.0.text', __('admin.members.inv_res_no_host')));
+        ->assertHasErrors(['inviteEmail'])
+        ->assertSee(__('admin.members.inv_res_no_host')));
 
     Notification::assertNothingSent();
+    // Refused before anything is written: no invitation waits on a link nobody received.
+    expect(DB::connection('pgsql_admin')->table('invitations')->where('email', $email)->exists())->toBeFalse();
 });
 
 it('counts an IPv4 address written in IPv6 form as that IPv4 address', function (): void {

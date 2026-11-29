@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Livewire\Users\Concerns;
 
-use App\Modules\Admin\Support\AccountHostMissing;
+use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\Mail\MailTemplates;
 use App\Modules\Admin\Support\Members\InvitationDirectory;
 use App\Modules\Admin\Support\Members\MemberDirectory;
@@ -70,6 +70,12 @@ trait ManagesInvitations
 
             return;
         }
+        // nor when the site has no platform address for the link (AdminPlane::accountRoute)
+        if (! AdminPlane::hasAccountHost()) {
+            $this->say(__('admin.members.inv_resend_no_host'), 'error');
+
+            return;
+        }
         // the roles in full: the grant check reads each one's guard and permissions
         $roles = $invitation->roles()->get()->all();
         if ($roles === []) {
@@ -85,10 +91,6 @@ trait ManagesInvitations
             $this->mailInvitation($issued, $this->actor(), $this->siteName($siteId), $this->mailRoles($roles));
         } catch (AuthorizationException) {
             $this->say(__('admin.role_change_denied'), 'error');
-
-            return;
-        } catch (AccountHostMissing) {
-            $this->say(__('admin.members.inv_resend_no_host'), 'error');
 
             return;
         } catch (InvitationRejectedException $e) {
