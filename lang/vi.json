@@ -857,6 +857,7 @@
     "admin.mt_off_word": "đang tắt",
     "admin.mt_sys_note": "Thư hệ thống — nội dung do nền tảng quản lý nên chỉ xem được. Thư gửi bằng ngôn ngữ chính của website.",
     "admin.mt_sys_note_i18n": "Thư hệ thống — nội dung do nền tảng quản lý nên chỉ xem được.",
+    "admin.mt_sys_note_secure": "Thư hệ thống — vì an toàn, thư này luôn gửi từ hộp thư của nền tảng nên chỉ xem được, không sửa được.",
     "admin.mt_no_i18n": "Thư này chỉ gửi cho bạn nên không cần dịch — soạn một bản là đủ.",
     "admin.mt_langs_aria": "Ngôn ngữ của mẫu",
     "admin.mt_src_lang": "Ngôn ngữ nguồn",
