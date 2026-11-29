@@ -81,6 +81,10 @@ final class EmailTemplates extends Component
     #[Locked]
     public string $fromAddress = '';
 
+    /** The platform outbox's address, the «Từ» of the mails that always leave from it (PLATFORM_SENT). */
+    #[Locked]
+    public string $platformFromAddress = '';
+
     public function boot(): void
     {
         // The livewire/update endpoint bypasses route middleware: the Email page's own checks again.
@@ -89,10 +93,11 @@ final class EmailTemplates extends Component
         abort_unless(app(CurrentSite::class)->hasId(), 403);
     }
 
-    public function mount(string $fromName = '', string $fromAddress = ''): void
+    public function mount(string $fromName = '', string $fromAddress = '', string $platformFromAddress = ''): void
     {
         $this->fromName = $fromName;
         $this->fromAddress = $fromAddress;
+        $this->platformFromAddress = $platformFromAddress;
     }
 
     public function setFilter(string $filter): void
@@ -440,12 +445,17 @@ final class EmailTemplates extends Component
             }
         }
 
+        $platformSent = in_array($key, MailTemplateCatalog::PLATFORM_SENT, true);
+
         return [
             ...$row,
             'subject' => $text['subject'],
             'body' => $text['body'],
             'fromDefault' => $text['fromDefault'],
             'editable' => $t['kind'] !== MailTemplateCatalog::SYSTEM,
+            'platformSent' => $platformSent,
+            // the preview's «Từ» address: a mail that always leaves from the platform's outbox shows that sender
+            'fromAddress' => $platformSent && $this->platformFromAddress !== '' ? $this->platformFromAddress : $this->fromAddress,
             'i18n' => $t['i18n'],
             'languages' => $languages,
             'langName' => Locales::label($this->lang),

@@ -481,7 +481,7 @@
 
             <div id="em-panel-tpl" role="tabpanel" aria-labelledby="em-tab-tpl" class="flex flex-col gap-[18px]"
                  @if ($tab !== 'tpl') hidden @endif x-bind:hidden="tab !== 'tpl'">
-                <livewire:admin.email-templates wire:key="em-templates" :from-name="$sender['name'] ?? ''" :from-address="$sender['address'] ?? ''" />
+                <livewire:admin.email-templates wire:key="em-templates" :from-name="$sender['name'] ?? ''" :from-address="$sender['address'] ?? ''" :platform-from-address="$platformFrom" />
             </div>
 
             <div id="em-panel-sign" role="tabpanel" aria-labelledby="em-tab-sign" class="flex flex-col gap-[18px]"

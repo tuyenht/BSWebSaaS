@@ -857,6 +857,7 @@
     "admin.mt_off_word": "off",
     "admin.mt_sys_note": "A system mail — the platform manages its wording, so it can only be viewed. It is sent in the website’s main language.",
     "admin.mt_sys_note_i18n": "A system mail — the platform manages its wording, so it can only be viewed.",
+    "admin.mt_sys_note_secure": "A system mail — for safety it always leaves from the platform's mailbox, so it can only be viewed, not edited.",
     "admin.mt_no_i18n": "This mail goes only to you, so it needs no translation — one version is enough.",
     "admin.mt_langs_aria": "Template languages",
     "admin.mt_src_lang": "Source language",
