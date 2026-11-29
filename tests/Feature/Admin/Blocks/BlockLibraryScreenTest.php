@@ -19,6 +19,7 @@ use App\Modules\Tenancy\Context\SiteLocale as SiteLocaleContext;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Models\SiteLocale;
+use Dom\HTMLDocument;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\DB;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
@@ -442,4 +443,36 @@ it('takes the focus into each «Khối dùng chung» dialog, keeps it there and 
     // the form dialogs keep what had the focus when they opened and focus it again when they close
     $modal = Blade::render('<x-bs-admin::modal model="open" title="Sửa"><p>Nội dung</p></x-bs-admin::modal>');
     expect($modal)->toContain('this.opener = document.activeElement', 'back.focus()');
+});
+
+it('draws a block\'s card in the board\'s order: code, then region with its language chips, then usage, and «Sửa» on its own row', function (): void {
+    $editor = blockLibraryUser(1, 'editor');
+    app(Tenancy::class)->enter(1, fn () => SiteLocale::query()->create(['locale' => 'en', 'is_default' => false, 'enabled' => true]));
+    libraryBlock(1, 'chan-trang', 'Chân trang chung', 'footer', 'published', ['vi']);
+
+    $html = $this->actingAs($editor)->get('http://a.test/admin/blocks')->assertOk()->getContent();
+    $dom = HTMLDocument::createFromString((string) $html, LIBXML_NOERROR);
+    $list = $dom->querySelector('.list-rows[data-kind="facts"][data-cols="blocks"]');
+    expect($list)->not->toBeNull()->and($list->getAttribute('data-card'))->toBe('acts');
+
+    $row = $list->querySelector('.list-r:not(.list-hd)');
+    $cells = [];
+    foreach ($row->children as $cell) {
+        preg_match('/\blist-c-(\w+)/', (string) $cell->getAttribute('class'), $m);
+        $cells[] = $m[1] ?? '?';
+    }
+    expect($cells)->toBe(['main', 'f1', 'f2', 'f3', 'st', 'act']);
+
+    // the language chips stand after the region, in its cell, never in the name cell or a card line
+    $f2 = $row->querySelector('.list-c-f2');
+    expect(trim((string) $f2->firstElementChild?->textContent))->toBe(__('blocks.region.footer'))
+        ->and($f2->lastElementChild?->matches('.list-m[data-for="langs"]'))->toBeTrue()
+        ->and($f2->querySelector('.list-m[data-for="langs"] .list-lc'))->not->toBeNull()
+        ->and($f2->querySelector('.list-lmiss'))->toBeNull()
+        ->and($row->querySelector('.list-c-main .list-m[data-for="langs"]'))->toBeNull()
+        ->and($dom->querySelectorAll('.list-line')->length)->toBe(0);
+
+    // «Sửa» is drawn without a fill (the card adds the field edge, board .bl-ed), ⋮ beside it
+    $edit = $row->querySelector('.list-c-act [data-row-btn]');
+    expect((string) $edit->getAttribute('class'))->toContain('text-accent')->not->toMatch('#(^|\s)bg-admin-primary/10(\s|$)#');
 });

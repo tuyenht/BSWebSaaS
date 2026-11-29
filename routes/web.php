@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Admin\Http\Controllers\AccessRequestController;
+use App\Modules\Admin\Http\Controllers\BuilderPreviewController;
 use App\Modules\Admin\Http\Controllers\FacebookDataDeletionController;
 use App\Modules\Admin\Http\Controllers\HintPreferenceController;
 use App\Modules\Admin\Http\Controllers\LeadExportController;
@@ -147,10 +148,20 @@ Route::domain((string) config('tenancy.platform_host'))
             return back(fallback: route('platform.login'));
         })->name('platform.locale');
 
+        // The console host's front page: a signed-in member goes on to the console; a visitor (and the
+        // Google/Facebook app reviews, which need a public page saying what the app is) gets the intro.
+        Route::get('/', function () {
+            if (Auth::check()) {
+                return redirect()->route('platform.tenants.index');
+            }
+
+            return view('admin::platform-intro');
+        })->name('platform.dashboard');
+
         // A website's admin address typed on the console host. This host carries no website, so the
         // tenant admin routes would answer "not found": «/admin» means the console's first page (a
         // guest signs in on the way and lands there after).
-        Route::get('/'.config('admin.prefix', 'admin'), fn () => redirect()->route('platform.dashboard'))
+        Route::get('/'.config('admin.prefix', 'admin'), fn () => redirect()->route('platform.tenants.index'))
             ->name('platform.admin-address');
     });
 
@@ -169,8 +180,6 @@ Route::domain((string) config('tenancy.platform_host'))
 Route::domain((string) config('tenancy.platform_host'))
     ->middleware([AddServerTiming::class, 'web', 'auth', 'auth.session', 'platform', SetLocale::class, TrackSignedInDevice::class])
     ->group(function (): void {
-        Route::get('/', fn () => redirect()->route('platform.tenants.index'))->name('platform.dashboard');
-
         // Operator tenant management (read-only). `tenants` is GLOBAL (D6) — queried with no
         // tenant context; addressed by ulid (D2, never the raw id).
         Route::get('/tenants', Index::class)->name('platform.tenants.index');
@@ -373,6 +382,13 @@ Route::prefix(config('admin.prefix', 'admin'))
         // «Xem trước»: the real storefront page of a page or post of this site, whatever its status, for
         // whoever may open it (EntryPolicy::preview): never cached or indexed, its forms switched off.
         Route::get('/content/{ulid}/preview', [StorefrontController::class, 'preview'])->middleware('can:entries.view')->name('admin.entries.preview');
+        // The page builder's preview frame: the same page drawn from the editor's UNSAVED blocks (a
+        // multipart form posted into the frame), for whoever may edit the entry; writes nothing, at most
+        // BuilderPreviewController::PER_MINUTE a minute per member and site, every refusal a small page
+        // the frame's script reports to the editor.
+        Route::post('/content/{ulid}/builder-preview', BuilderPreviewController::class)
+            ->middleware('throttle:'.BuilderPreviewController::LIMITER)
+            ->name(BuilderPreviewController::ROUTE);
 
         // Chuyên mục (?section=…): the component re-checks taxonomies.manage on every request (boot) and per method.
         Route::get('/taxonomies', CategoriesIndex::class)->middleware('can:taxonomies.manage')->name('admin.taxonomies.index');
