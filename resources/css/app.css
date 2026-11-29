@@ -163,6 +163,8 @@
     --color-topbar-fg-strong: var(--color-text);  /* user name, search text */
     --color-topbar-fg-hover: var(--color-text-strong); /* platform nav link hover text */
     --color-topbar-hover: #f3f6f9;                /* item hover bg */
+    --color-topbar-button-hover: #f3f6f9;         /* icon button under the pointer (board 01 .tb-ib:hover, --tb-hv) */
+    --color-topbar-press: rgb(0 0 0 / 0.2);       /* icon button while pressed (board 01 .tb-ib:active) */
     --color-topbar-brand: var(--color-text-strong); /* platform console brand name */
     --color-topbar-search: #f3f3f9;               /* clearly contrasts the white topbar (owner 06/07) */
     --color-topbar-search-fg: var(--color-text);
@@ -514,6 +516,50 @@
         &::before {
             transition: none;
         }
+    }
+}
+
+/* A row of tabs that wraps instead of scrolling (the boards' tab rows: every tab is seen whole, no
+   hidden tab to guess at, no arrows or fades). Each wrapped row has its own 1px bottom line across the
+   row: every tab draws it under itself, reaching left to the row's edge and right by a shadow (ink
+   overflow: it never scrolls and is never pressed), cut by the row's sideways clip; ::after carries the
+   last row's line to the right edge. The line sits under the tabs, so the chosen tab's 2px line covers
+   it. A name longer than the row wraps inside its tab. */
+@utility tab-rows {
+    display: flex;
+    flex-wrap: wrap;
+    overflow-x: clip;
+    overflow-y: visible;
+    isolation: isolate;
+
+    & > [role='tab'] {
+        position: relative;
+        flex: 0 1 auto;
+        max-width: 100%;
+        overflow-wrap: anywhere;
+        text-align: start;
+    }
+
+    & > [role='tab']::before {
+        content: '';
+        position: absolute;
+        left: -100vw;
+        right: 0;
+        bottom: -2px;
+        height: 1px;
+        background: var(--color-border);
+        box-shadow: 100vw 0 0 var(--color-border);
+        z-index: -1;
+        pointer-events: none;
+    }
+
+    &::after {
+        content: '';
+        flex: 1 1 0;
+        min-width: 0;
+        align-self: stretch;
+        background: linear-gradient(var(--color-border), var(--color-border)) left bottom / 100% 1px no-repeat;
+        pointer-events: none;
     }
 }
 

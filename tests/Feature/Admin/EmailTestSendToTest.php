@@ -26,6 +26,9 @@ use Tests\Fixtures\FakeDns;
  */
 
 beforeEach(function (): void {
+    // Noon in the websites' time zone (GMT+7): a test that sends a day's worth of mails a minute
+    // apart stays inside one day, whatever the hour the suite runs at.
+    Carbon::setTestNow(Carbon::parse('2026-11-28 05:00:00', 'UTC'));
     config(['admin.encryption_key' => 'base64:'.base64_encode('0123456789abcdef0123456789abcdef')]);
     truncateRbac();
     seedTenancy();
@@ -48,6 +51,7 @@ beforeEach(function (): void {
 });
 
 afterEach(function (): void {
+    Carbon::setTestNow();
     DB::connection('pgsql_admin')->statement('truncate site_settings, platform_settings restart identity cascade');
 });
 
