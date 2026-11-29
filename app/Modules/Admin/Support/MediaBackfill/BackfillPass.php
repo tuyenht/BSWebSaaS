@@ -20,7 +20,7 @@ use stdClass;
  * (or a file of the wrong type) is left as it is and counted as unmatched with a few samples.
  *
  * A pass built with $clearUnmatchedCovers (the history's walk, when the run is told to) does one
- * thing more: a cover with no id whose old key names no file of the website, the Trash included, is
+ * thing more: a cover with no id whose old key names no library row of the website, the Trash included, is
  * counted as cleared, with a few samples, and cover() tells the caller to remove the key (a restored
  * version then opens with no cover). An outside address is still kept and a key of a file still
  * converted; nothing is ever pointed at another picture.

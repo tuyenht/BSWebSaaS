@@ -47,8 +47,8 @@ use Throwable;
  * first real run. A value already in the new shape is never touched; one that names no file of
  * the website, or a file of another type, is left as it is and counted as unmatched.
  *
- * Only when asked ($clearRevisionCovers): a revision's cover with no id whose old key names no file
- * of the website (the Trash included) loses that key from the snapshot, counted as cleared, the rest
+ * Only when asked ($clearRevisionCovers): a revision's cover with no id whose old key names no library
+ * row of the website (the Trash included) loses that key from the snapshot, counted as cleared, the rest
  * of the snapshot as it was; restoring that version then opens with no cover and the editor picks
  * one. The key is never pointed at another picture, and no other place (an entry's cover, a pending
  * change's) is cleared.
@@ -172,7 +172,7 @@ final readonly class MediaRefsBackfill
 
     /**
      * Converts (or with $apply false only counts) the website's places; with $clearRevisionCovers it
-     * also clears (or counts) the revision covers whose old key names no file of the website.
+     * also clears (or counts) the revision covers whose old key names no library row of the website.
      *
      * @return array{lines: array<string, Line>, rows: array<string, int>, covers: array{inserted: int, deleted: int}|null}
      */

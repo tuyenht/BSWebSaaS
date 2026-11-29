@@ -32,7 +32,7 @@ use Throwable;
  * --apply writes.
  *
  * --clear-unmatched-revision-covers (off by default) also removes, from the history's versions
- * only, an old cover key that names no file of the website (the Trash included): such a version
+ * only, an old cover key that names no library row of the website (the Trash included): such a version
  * then restores with no cover and the editor picks one. A dry run counts these as cleared, with
  * samples; an entry's own cover and a pending change's are never cleared.
  * The numbers also go to a JSON file (--output, else under storage/app/media-refs-by-id/).
@@ -51,7 +51,7 @@ final class MediaRefsById extends Command
         {--site= : The website\'s code or id, or "all"}
         {--dry-run : Only count, write nothing (the default)}
         {--apply : Write the converted references}
-        {--clear-unmatched-revision-covers : Remove a revision\'s old cover key that names no file of the website (with --apply; counted in a dry run)}
+        {--clear-unmatched-revision-covers : Remove a revision\'s old cover key that names no library row of the website (with --apply; counted in a dry run)}
         {--output= : The JSON file the numbers go to (default: storage/app/media-refs-by-id/<time>-<mode>.json)}';
 
     #[\Override]
@@ -112,7 +112,7 @@ final class MediaRefsById extends Command
         File::put($path, json_encode($report, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)."\n");
 
         $totals = $report['totals'];
-        $this->line("Total: {$totals['converted']} converted, {$totals['unmatched']} unmatched, {$totals['cleared']} old revision cover keys cleared, {$totals['found']} file addresses left in places only counted, {$totals['stale']} old keys kept beside the new shape, {$totals['skipped']} blocks of an unknown type, {$totals['trash_stops_showing']} pictures in the Trash that stop showing, {$totals['failed_sites']} websites failed.");
+        $this->line("Total: {$totals['converted']} converted, {$totals['unmatched']} unmatched, {$totals['found']} file addresses left in places only counted, {$totals['stale']} old keys kept beside the new shape, {$totals['skipped']} blocks of an unknown type, {$totals['trash_stops_showing']} pictures in the Trash that stop showing, {$totals['failed_sites']} websites failed, {$totals['cleared']} old revision cover keys cleared.");
         $this->line("Numbers written to {$path}.");
         if (! $apply) {
             $this->line('Nothing was written. Run again with --apply to convert.');
