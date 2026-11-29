@@ -12,6 +12,7 @@ use App\Modules\Rbac\Models\Invitation;
 use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteFeature;
 use Carbon\CarbonImmutable;
@@ -398,4 +399,22 @@ it('mails and withdraws nothing while support staff are signed in as the member'
 
     $after = invTabRow('tam@example.test');
     expect($after->token_hash)->toBe($row->token_hash)->and($after->revoked_at)->toBeNull();
+});
+
+it('mails no new link for an invitation, and keeps the old one, while the site has no platform address', function (): void {
+    $owner = invTabMember('owner');
+    invTabMember('viewer');
+    invTabInvite($owner, 'nohost@example.test');
+    $row = invTabRow('nohost@example.test');
+    $this->travel(InviteMember::RESEND_COOLDOWN_SECONDS + 1)->seconds();
+    DB::connection('pgsql_admin')->table('domains')->where('site_id', 1)->where('kind', 'subdomain')->update(['verified_at' => null]);
+    app(SiteResolver::class)->forgetSite(1);
+    Notification::fake();
+
+    invTabPage($owner, fn (Testable $page) => $page
+        ->call('resendInvitation', $row->ulid)
+        ->assertSet('toast', __('admin.members.inv_resend_no_host')));
+
+    Notification::assertNothingSent();
+    expect(invTabRow('nohost@example.test')?->token_hash)->toBe($row->token_hash);
 });
