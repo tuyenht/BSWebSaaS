@@ -19,6 +19,12 @@ use stdClass;
  * already in the new shape is counted and never touched; a value that names no file of the website
  * (or a file of the wrong type) is left as it is and counted as unmatched with a few samples.
  *
+ * A pass built with $clearUnmatchedCovers (the history's walk, when the run is told to) does one
+ * thing more: a cover with no id whose old key names no file of the website, the Trash included, is
+ * counted as cleared, with a few samples, and cover() tells the caller to remove the key (a restored
+ * version then opens with no cover). An outside address is still kept and a key of a file still
+ * converted; nothing is ever pointed at another picture.
+ *
  * The old shapes: a storage key, or an address on the media host whose path is one (an address
  * the page froze, MediaUrlResolver::keyFromUrl, query string dropped). A glyph name or an outside
  * address is no file and is kept.
@@ -30,12 +36,12 @@ use stdClass;
  *
  * Built per batch, so it is Octane-safe.
  *
- * @phpstan-type Line array{converted: int, already: int, kept: int, unmatched: int, trashed: int, found: int, stale: int, skipped: int, samples: list<string>, trashed_samples: list<string>, notes: list<string>}
+ * @phpstan-type Line array{converted: int, already: int, kept: int, unmatched: int, trashed: int, found: int, stale: int, skipped: int, cleared: int, samples: list<string>, trashed_samples: list<string>, cleared_samples: list<string>, notes: list<string>}
  */
 final class BackfillPass
 {
     /** The counters of a line (Line without its sample lists). */
-    public const array COUNTERS = ['converted', 'already', 'kept', 'unmatched', 'trashed', 'found', 'stale', 'skipped'];
+    public const array COUNTERS = ['converted', 'already', 'kept', 'unmatched', 'trashed', 'found', 'stale', 'skipped', 'cleared'];
 
     /** @var array<string, true> the storage keys the old shapes name (collect) */
     public array $keys = [];
@@ -43,7 +49,7 @@ final class BackfillPass
     /** @var list<int> media ids the current row now names by row (resolve), for the usage index */
     public array $named = [];
 
-    /** Values the current row had converted (resolve). */
+    /** Values the current row had converted or cleared (resolve). */
     public int $changed = 0;
 
     /** @var array<string, Line> */
@@ -51,7 +57,7 @@ final class BackfillPass
 
     private ?MediaRefs $refs = null;
 
-    public function __construct(private readonly MediaUrlResolver $urls) {}
+    public function __construct(private readonly MediaUrlResolver $urls, private readonly bool $clearUnmatchedCovers = false) {}
 
     /** The second walk: values are converted from $refs and counted. */
     public function resolve(MediaRefs $refs): void
@@ -68,11 +74,13 @@ final class BackfillPass
     }
 
     /**
-     * A cover (entries, a draft's shared fields, a revision snapshot): the media id it now names, or
-     * null to leave it. $coverId set means the new shape: counted, never touched; an old key still
-     * beside it is counted as stale (the readers take the id; the key is left for the contract).
+     * A cover (entries, a draft's shared fields, a revision snapshot): the media id it now names,
+     * false to remove its old key (only a pass built with $clearUnmatchedCovers, for a key that names
+     * no file of the website), or null to leave it. $coverId set means the new shape: counted, never
+     * touched; an old key still beside it is counted as stale (the readers take the id; the key is
+     * left for the contract).
      */
-    public function cover(string $place, mixed $coverId, mixed $value): ?int
+    public function cover(string $place, mixed $coverId, mixed $value): int|false|null
     {
         if ($coverId !== null && $coverId !== '') {
             if (is_string($value) && $this->keyOf($value) !== null) {
@@ -85,6 +93,15 @@ final class BackfillPass
         }
         if (! is_string($value) || $value === '') {
             return null;
+        }
+        if ($this->clearUnmatchedCovers && $this->refs !== null) {
+            $key = $this->keyOf($value);
+            if ($key !== null && $this->refs->byKey($key) === null) {
+                $this->tally($place, 'cleared', $value);
+                $this->changed++;
+
+                return false;
+            }
         }
 
         return $this->find($place, $value, null)?->id;
@@ -317,7 +334,7 @@ final class BackfillPass
         return $key !== null && preg_match(MediaKey::CLEAN_PATH_PATTERN, $key) === 1 && preg_match('/\.[A-Za-z0-9]+\z/D', $key) === 1 ? $key : null;
     }
 
-    /** @param  'converted'|'already'|'kept'|'unmatched'|'trashed'|'found'|'stale'|'skipped'  $what */
+    /** @param  'converted'|'already'|'kept'|'unmatched'|'trashed'|'found'|'stale'|'skipped'|'cleared'  $what */
     private function tally(string $place, string $what, ?string $sample = null): void
     {
         $line = $this->lines[$place] ?? self::emptyLine();
@@ -326,6 +343,7 @@ final class BackfillPass
             $list = match ($what) {
                 'unmatched' => 'samples',
                 'trashed' => 'trashed_samples',
+                'cleared' => 'cleared_samples',
                 default => 'notes',
             };
             $line[$list] = self::sampled($line[$list], $sample);
@@ -349,6 +367,6 @@ final class BackfillPass
     /** @return Line */
     public static function emptyLine(): array
     {
-        return ['converted' => 0, 'already' => 0, 'kept' => 0, 'unmatched' => 0, 'trashed' => 0, 'found' => 0, 'stale' => 0, 'skipped' => 0, 'samples' => [], 'trashed_samples' => [], 'notes' => []];
+        return ['converted' => 0, 'already' => 0, 'kept' => 0, 'unmatched' => 0, 'trashed' => 0, 'found' => 0, 'stale' => 0, 'skipped' => 0, 'cleared' => 0, 'samples' => [], 'trashed_samples' => [], 'cleared_samples' => [], 'notes' => []];
     }
 }

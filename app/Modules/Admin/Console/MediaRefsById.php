@@ -30,6 +30,11 @@ use Throwable;
  * A cover, block picture or brand image among those stops showing once converted (as block
  * pictures already do), so that number is printed apart, per website, before anything is written.
  * --apply writes.
+ *
+ * --clear-unmatched-revision-covers (off by default) also removes, from the history's versions
+ * only, an old cover key that names no file of the website (the Trash included): such a version
+ * then restores with no cover and the editor picks one. A dry run counts these as cleared, with
+ * samples; an entry's own cover and a pending change's are never cleared.
  * The numbers also go to a JSON file (--output, else under storage/app/media-refs-by-id/).
  *
  * One website failing is reported and the rest still run; the command then ends with a failure
@@ -46,6 +51,7 @@ final class MediaRefsById extends Command
         {--site= : The website\'s code or id, or "all"}
         {--dry-run : Only count, write nothing (the default)}
         {--apply : Write the converted references}
+        {--clear-unmatched-revision-covers : Remove a revision\'s old cover key that names no file of the website (with --apply; counted in a dry run)}
         {--output= : The JSON file the numbers go to (default: storage/app/media-refs-by-id/<time>-<mode>.json)}';
 
     #[\Override]
@@ -54,6 +60,7 @@ final class MediaRefsById extends Command
     public function handle(Tenancy $tenancy, MediaRefsBackfill $backfill): int
     {
         $apply = $this->option('apply') === true;
+        $clearRevisionCovers = $this->option('clear-unmatched-revision-covers') === true;
         if ($apply && $this->option('dry-run') === true) {
             $this->error('Refused: --dry-run and --apply together. Give one of them.');
 
@@ -74,12 +81,12 @@ final class MediaRefsById extends Command
 
         $mode = $apply ? 'apply' : 'dry-run';
         $this->line($apply ? 'Converting media references to library rows.' : 'Dry run: counting media references to convert; nothing is written.');
-        $report = ['mode' => $mode, 'started_at' => now()->toIso8601String(), 'sites' => [], 'totals' => ['converted' => 0, 'unmatched' => 0, 'found' => 0, 'stale' => 0, 'skipped' => 0, 'trash_stops_showing' => 0, 'failed_sites' => 0]];
+        $report = ['mode' => $mode, 'started_at' => now()->toIso8601String(), 'sites' => [], 'totals' => ['converted' => 0, 'unmatched' => 0, 'found' => 0, 'stale' => 0, 'skipped' => 0, 'trash_stops_showing' => 0, 'failed_sites' => 0, 'cleared' => 0]];
         $failed = false;
         foreach ($sites as $siteId) {
             $code = Cast::string(Site::withTrashed()->whereKey($siteId)->value('code'));
             try {
-                $result = $backfill->site($siteId, $apply);
+                $result = $backfill->site($siteId, $apply, $clearRevisionCovers);
             } catch (Throwable $e) {
                 $failed = true;
                 $report['sites'][$siteId] = ['code' => $code, 'error' => $e->getMessage()];
@@ -91,7 +98,7 @@ final class MediaRefsById extends Command
             $hidden = self::trashShown($result['lines']);
             $report['sites'][$siteId] = ['code' => $code, 'trash_stops_showing' => $hidden] + $result;
             $report['totals']['converted'] += array_sum(array_column($result['lines'], 'converted'));
-            foreach (['unmatched', 'found', 'stale', 'skipped'] as $counter) {
+            foreach (['unmatched', 'found', 'stale', 'skipped', 'cleared'] as $counter) {
                 $report['totals'][$counter] += array_sum(array_column($result['lines'], $counter));
             }
             $report['totals']['trash_stops_showing'] += $hidden;
@@ -105,7 +112,7 @@ final class MediaRefsById extends Command
         File::put($path, json_encode($report, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)."\n");
 
         $totals = $report['totals'];
-        $this->line("Total: {$totals['converted']} converted, {$totals['unmatched']} unmatched, {$totals['found']} file addresses left in places only counted, {$totals['stale']} old keys kept beside the new shape, {$totals['skipped']} blocks of an unknown type, {$totals['trash_stops_showing']} pictures in the Trash that stop showing, {$totals['failed_sites']} websites failed.");
+        $this->line("Total: {$totals['converted']} converted, {$totals['unmatched']} unmatched, {$totals['cleared']} old revision cover keys cleared, {$totals['found']} file addresses left in places only counted, {$totals['stale']} old keys kept beside the new shape, {$totals['skipped']} blocks of an unknown type, {$totals['trash_stops_showing']} pictures in the Trash that stop showing, {$totals['failed_sites']} websites failed.");
         $this->line("Numbers written to {$path}.");
         if (! $apply) {
             $this->line('Nothing was written. Run again with --apply to convert.');
@@ -143,8 +150,8 @@ final class MediaRefsById extends Command
             $this->line('  nothing names a file.');
         } else {
             $this->table(
-                ['Place', 'Converted', 'Already by row', 'Kept (glyph / outside)', 'Unmatched', 'In the Trash', 'Found (not converted)', 'Stale', 'Skipped'],
-                array_map(static fn (string $place, array $line): array => [$place, $line['converted'], $line['already'], $line['kept'], $line['unmatched'], $line['trashed'], $line['found'], $line['stale'], $line['skipped']], array_keys($lines), $lines),
+                ['Place', 'Converted', 'Already by row', 'Kept (glyph / outside)', 'Unmatched', 'In the Trash', 'Found (not converted)', 'Stale', 'Skipped', 'Cleared'],
+                array_map(static fn (string $place, array $line): array => [$place, $line['converted'], $line['already'], $line['kept'], $line['unmatched'], $line['trashed'], $line['found'], $line['stale'], $line['skipped'], $line['cleared']], array_keys($lines), $lines),
             );
         }
         foreach ($lines as $place => $line) {
@@ -153,6 +160,9 @@ final class MediaRefsById extends Command
             }
             foreach ($line['trashed_samples'] as $sample) {
                 $this->warn("  in the Trash in {$place}: {$sample}");
+            }
+            foreach ($line['cleared_samples'] as $sample) {
+                $this->warn("  cleared in {$place}: {$sample}");
             }
             foreach ($line['notes'] as $note) {
                 $this->warn("  in {$place}: {$note}");
