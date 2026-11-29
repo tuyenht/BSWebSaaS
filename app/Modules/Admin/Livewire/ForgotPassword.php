@@ -6,10 +6,12 @@ use App\Modules\Admin\Livewire\Concerns\FocusesAuthField;
 use App\Modules\Admin\Livewire\Concerns\SwitchesLocale;
 use App\Modules\Admin\Notifications\ResetPasswordLinkNotification;
 use App\Modules\Admin\Support\AdminPlane;
+use App\Modules\Admin\Support\ClientAddress;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Http\Middleware\EnsureTenantMember;
 use App\Modules\Tenancy\Context\CurrentSite;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
@@ -94,12 +96,12 @@ final class ForgotPassword extends Component
 
     public static function fastKey(string $prefix): string
     {
-        return $prefix.sha1((string) request()->ip());
+        return $prefix.sha1(ClientAddress::current());
     }
 
     private function answer(): void
     {
-        $ip = (string) request()->ip();
+        $ip = ClientAddress::current();
         $key = 'admin-forgot:'.sha1(Str::lower($this->email).'|'.$ip);
         $ipKey = 'admin-forgot-ip:'.sha1($ip);
 
@@ -125,10 +127,24 @@ final class ForgotPassword extends Component
 
         // The link is composed HERE, in the request — the queued notification runs in a worker
         // with no request host, which could pick neither the right plane (admin ↔ platform route
-        // names) nor the right absolute host. Queuing also keeps the SMTP send out of the reply
-        // time, under the floor above.
+        // names) nor the website. On a website it points at the platform's own address for the site,
+        // not the host asked on (see AdminPlane::accountRoute). Queuing also keeps the SMTP send out
+        // of the reply time, under the floor above.
+        // Asked before the broker writes a token: with no safe host for the link, the member's
+        // earlier link stays valid and the refusal is recorded; the reply is the same as everyone's.
+        if (! AdminPlane::hasAccountHost()) {
+            Log::error('Account link refused: the website has no verified platform subdomain.', [
+                'site_id' => app(CurrentSite::class)->id(),
+                'host' => request()->getHost(),
+            ]);
+            Audit::record('auth.password.reset_send_failed', ['actor_label' => $this->email]);
+            $this->sentResponse();
+
+            return;
+        }
+
         Password::sendResetLink(['email' => $this->email], function (User $user, string $token): void {
-            $notification = (new ResetPasswordLinkNotification(AdminPlane::route('password.reset', [
+            $notification = (new ResetPasswordLinkNotification(AdminPlane::accountRoute('password.reset', [
                 'token' => $token,
                 'email' => $user->getEmailForPasswordReset(),
             ])))->forCurrentSite();

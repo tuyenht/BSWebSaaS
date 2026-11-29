@@ -99,7 +99,6 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
-use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\ServiceProvider;
 use Livewire\Blaze\Blaze;
@@ -233,9 +232,11 @@ final class AdminServiceProvider extends ServiceProvider
         // the queued ResetPasswordLinkNotification with a request-built URL (plane + host resolve
         // only in the request; a worker has neither).
 
-        // Branded, i18n email-verification link (signed; verified BEFORE login completes).
-        VerifyEmail::createUrlUsing(fn (User $notifiable): string => URL::temporarySignedRoute(
-            AdminPlane::prefix().'.verification.verify',
+        // Branded, i18n email-verification link (signed; verified BEFORE login completes). The link
+        // alone verifies the account (no session is asked), so on a website it points at the
+        // platform's own address for the site, like the reset link.
+        VerifyEmail::createUrlUsing(fn (User $notifiable): string => AdminPlane::accountSignedRoute(
+            'verification.verify',
             now()->addMinutes(Cast::int(config('auth.verification.expire'), 60)),
             ['id' => $notifiable->getKey(), 'hash' => sha1($notifiable->getEmailForVerification())],
         ));

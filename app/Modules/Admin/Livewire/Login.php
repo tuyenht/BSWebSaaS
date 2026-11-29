@@ -4,7 +4,9 @@ namespace App\Modules\Admin\Livewire;
 
 use App\Modules\Admin\Livewire\Concerns\FocusesAuthField;
 use App\Modules\Admin\Livewire\Concerns\SwitchesLocale;
+use App\Modules\Admin\Support\AccountHostMissing;
 use App\Modules\Admin\Support\AdminPlane;
+use App\Modules\Admin\Support\ClientAddress;
 use App\Modules\Admin\Support\EmailOtp;
 use App\Modules\Admin\Support\LoginTurnstile;
 use App\Modules\Admin\Support\TenantMailer;
@@ -86,8 +88,8 @@ final class Login extends Component
             return null;
         }
 
-        $key = 'admin-login:'.sha1(Str::lower($this->email).'|'.$ip);
-        $ipKey = 'admin-login-ip:'.sha1($ip);
+        $key = 'admin-login:'.sha1(Str::lower($this->email).'|'.ClientAddress::bucket($ip));
+        $ipKey = 'admin-login-ip:'.sha1(ClientAddress::bucket($ip));
 
         // Two ceilings: MAX_ATTEMPTS per email+IP (targeted) and MAX_IP_ATTEMPTS failed attempts per IP
         // across every email (spraying). Whichever trips first blocks the attempt.
@@ -164,7 +166,11 @@ final class Login extends Component
             if (! RateLimiter::tooManyAttempts($verifyKey, 6)) {
                 RateLimiter::hit($verifyKey, 3600);
                 app(TenantMailer::class)->applyPlatform();
-                $user->sendEmailVerificationNotification();
+                try {
+                    $user->sendEmailVerificationNotification();
+                } catch (AccountHostMissing) {
+                    // No safe host for the link (logged where it was refused): the usual line below.
+                }
             }
             $this->refreshChallenge();
             $this->addError('email', __('auth.email_unverified'));

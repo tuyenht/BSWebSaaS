@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Livewire\Users\Concerns;
 
+use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\Mail\MailTemplates;
 use App\Modules\Admin\Support\Members\InvitationDirectory;
 use App\Modules\Admin\Support\Members\MemberDirectory;
@@ -66,6 +67,12 @@ trait ManagesInvitations
         // a new link would replace the old one and reach nobody: «Lời mời thành viên» is off
         if (app(MailTemplates::class)->isOff('team_invite')) {
             $this->say(__('admin.members.inv_mail_off'), 'error');
+
+            return;
+        }
+        // nor when the site has no platform address for the link (AdminPlane::accountRoute)
+        if (! AdminPlane::hasAccountHost()) {
+            $this->say(__('admin.members.inv_resend_no_host'), 'error');
 
             return;
         }

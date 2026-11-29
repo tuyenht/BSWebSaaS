@@ -4,9 +4,12 @@ use App\Modules\Admin\Listeners\SetTenantReplyTo;
 use App\Modules\Admin\Livewire\ForgotPassword;
 use App\Modules\Admin\Livewire\Login;
 use App\Modules\Admin\Livewire\ResetPassword;
+use App\Modules\Admin\Livewire\Users\Index as UsersIndex;
 use App\Modules\Admin\Notifications\EmailChangeCodeNotification;
 use App\Modules\Admin\Notifications\EmailOtpNotification;
+use App\Modules\Admin\Notifications\MemberInvitationNotification;
 use App\Modules\Admin\Notifications\ResetPasswordLinkNotification;
+use App\Modules\Admin\Support\ClientAddress;
 use App\Modules\Admin\Support\Mail\MailSendContext;
 use App\Modules\Admin\Support\MailHostGuard;
 use App\Modules\Admin\Support\PlatformSettings;
@@ -15,14 +18,18 @@ use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Admin\Support\TenantMailer;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Rbac\Models\Role;
+use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Auth\Notifications\VerifyEmail;
+use Illuminate\Http\Request;
 use Illuminate\Mail\Events\MessageSending;
 use Illuminate\Mail\Transport\ArrayTransport;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Password;
@@ -350,6 +357,148 @@ it('answers every reset attempt on a website after the same floor, whoever the a
         ->and(Hash::check('a-fresh-secure-pass', $member->fresh()?->password ?? ''))->toBe($who === 'member, right link');
 })->with(['unknown address', 'not a member', 'member, wrong link', 'member, right link']);
 
+/*
+ * A link carrying a secret for the shared account is built on the site's platform subdomain, never
+ * on a customer's own domain: that domain's owner could point it at another server and read the
+ * token when the member clicks.
+ */
+
+/** Site 1 also answers on its owner's own domain, which is its primary address. */
+function amCustomDomain(): string
+{
+    $admin = DB::connection('pgsql_admin')->table('domains');
+    $admin->where('hostname', 'a.test')->update(['is_primary' => false]);
+    $admin->insert([
+        'site_id' => 1, 'hostname' => 'cong-ty-a.vn', 'kind' => 'custom', 'is_primary' => true, 'is_redirect' => false,
+        'verified_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    return 'cong-ty-a.vn';
+}
+
+/** The request the next component call is made on. */
+function amOnHost(string $host): void
+{
+    app()->instance('request', Request::create('http://'.$host.'/admin/forgot-password'));
+}
+
+/** Asks «Quên mật khẩu» for the user (on site 1 unless $site is null) and returns the mailed link. */
+function amMailedResetLink(User $user, ?int $site = 1): string
+{
+    Notification::fake();
+    $ask = fn () => Livewire::test(ForgotPassword::class)->set('email', $user->email)->call('submit')->assertSet('sent', true);
+    $site === null ? $ask() : app(Tenancy::class)->enter($site, $ask);
+
+    $link = null;
+    Notification::assertSentTo($user, ResetPasswordLinkNotification::class, function (ResetPasswordLinkNotification $mail) use (&$link): bool {
+        $link = (new ReflectionProperty($mail, 'resetUrl'))->getValue($mail);
+
+        return true;
+    });
+
+    return is_string($link) ? $link : '';
+}
+
+it('mails the reset link asked on a website\'s own domain on the website\'s platform subdomain', function (): void {
+    $member = amMember();
+    amOnHost(amCustomDomain());
+
+    $link = amMailedResetLink($member);
+
+    expect(parse_url($link, PHP_URL_HOST))->toBe('a.test')
+        ->and(parse_url($link, PHP_URL_PATH))->toBe('/admin/reset-password')
+        // The rest of the request still builds on the host it came in on.
+        ->and(parse_url(url('/admin/login'), PHP_URL_HOST))->toBe('cong-ty-a.vn')
+        ->and(parse_url(route('admin.login'), PHP_URL_HOST))->toBe('cong-ty-a.vn');
+});
+
+it('mails the reset link asked on the platform subdomain on that subdomain', function (): void {
+    $member = amMember();
+    amCustomDomain();
+    amOnHost('a.test');
+
+    expect(parse_url(amMailedResetLink($member), PHP_URL_HOST))->toBe('a.test');
+});
+
+it('mails the reset link asked on the platform console on the console, as before', function (): void {
+    $user = User::factory()->create();
+    $console = (string) config('tenancy.platform_host');
+    amOnHost($console);
+
+    $link = amMailedResetLink($user, site: null);
+
+    expect(parse_url($link, PHP_URL_HOST))->toBe($console)
+        ->and($link)->toStartWith(route('platform.password.reset'));
+});
+
+it('sends no reset link from the website\'s own domain when it has no verified platform subdomain, with the same reply', function (): void {
+    $member = amMember();
+    amOnHost(amCustomDomain());
+    DB::connection('pgsql_admin')->table('domains')->where('hostname', 'a.test')->update(['verified_at' => null]);
+    Notification::fake();
+    Log::spy();
+
+    app(Tenancy::class)->enter(1, fn () => Livewire::test(ForgotPassword::class)
+        ->set('email', $member->email)->call('submit')
+        ->assertSet('sent', true)->assertHasNoErrors());
+
+    Notification::assertNothingSent();
+    Log::shouldHaveReceived('error')->withArgs(fn (string $message, array $context): bool => ($context['site_id'] ?? null) === 1)->once();
+    // Asked before the broker: no token was written, so an earlier link would still work.
+    expect(DB::connection('pgsql_admin')->table((string) config('auth.passwords.users.table'))->where('email', $member->email)->exists())->toBeFalse();
+});
+
+it('opens the mailed reset link on the platform subdomain for the member, who resets there', function (): void {
+    fakePwnedVerifier();
+    $member = amMember();
+    amOnHost(amCustomDomain());
+    $link = amMailedResetLink($member);
+
+    $this->get($link)->assertOk()->assertSee($member->email);
+
+    parse_str((string) parse_url($link, PHP_URL_QUERY), $query);
+    amOnHost('a.test');
+    app(Tenancy::class)->enter(1, function () use ($query): void {
+        Livewire::test(ResetPassword::class)
+            ->set('token', $query['token'] ?? '')->set('email', $query['email'] ?? '')
+            ->set('password', 'a-fresh-secure-pass')->set('password_confirmation', 'a-fresh-secure-pass')
+            ->call('resetPassword')
+            ->assertHasNoErrors();
+    });
+
+    expect(Hash::check('a-fresh-secure-pass', $member->fresh()?->password ?? ''))->toBeTrue();
+});
+
+it('builds the verification link of a sign-in on a website\'s own domain on its platform subdomain, and it verifies there', function (): void {
+    $member = amMember();
+    $member->forceFill(['email_verified_at' => null])->save();
+    amOnHost(amCustomDomain());
+
+    $link = app(Tenancy::class)->enter(1, fn (): string => (string) call_user_func(VerifyEmail::$createUrlCallback, $member));
+
+    expect(parse_url($link, PHP_URL_HOST))->toBe('a.test')
+        ->and(parse_url(url('/admin/login'), PHP_URL_HOST))->toBe('cong-ty-a.vn');
+
+    // Signed for the subdomain: the same link moved onto the website's own domain is refused.
+    $this->get(str_replace('://a.test', '://cong-ty-a.vn', $link))->assertForbidden();
+    expect($member->fresh()?->hasVerifiedEmail())->toBeFalse();
+
+    $this->get($link)->assertRedirect();
+    expect($member->fresh()?->hasVerifiedEmail())->toBeTrue();
+});
+
+it('counts the tries of an IPv6 address by its /64 network', function (): void {
+    $keyFor = function (string $ip): string {
+        request()->server->set('REMOTE_ADDR', $ip);
+
+        return ForgotPassword::fastKey('t:');
+    };
+
+    expect($keyFor('2001:db8:1:2::1'))->toBe($keyFor('2001:db8:1:2:ffff::9'))
+        ->and($keyFor('2001:db8:1:3::1'))->not->toBe($keyFor('2001:db8:1:2::1'))
+        ->and($keyFor('203.0.113.7'))->not->toBe($keyFor('203.0.113.8'));
+});
+
 it('lets one address start only a few floored replies a minute, refusing the rest at once on both pages', function (): void {
     Notification::fake();
     fakePwnedVerifier();
@@ -368,4 +517,60 @@ it('lets one address start only a few floored replies a minute, refusing the res
     }
 
     expect($box->floors)->toHaveCount(20);
+});
+
+/** A site-1 owner who may invite, with the viewer role ready to grant. */
+function amInviter(): User
+{
+    $owner = User::factory()->create();
+    app(Tenancy::class)->enter(1, function () use ($owner): void {
+        $tpl = PermissionRegistry::tenantRoleTemplates('corporate')['owner'];
+        $role = Role::findOrCreate('owner', PermissionRegistry::GUARD);
+        $role->forceFill(['level' => $tpl['level'], 'is_system' => true])->save();
+        $role->syncPermissions($tpl['permissions'] === '*' ? PermissionRegistry::TENANT_PERMISSIONS : $tpl['permissions']);
+        $owner->assignRole($role);
+        $viewer = PermissionRegistry::tenantRoleTemplates('corporate')['viewer'];
+        Role::findOrCreate('viewer', PermissionRegistry::GUARD)->forceFill(['level' => $viewer['level'], 'is_system' => true])->save();
+    });
+    app(TeamContext::class)->forget();
+
+    return $owner;
+}
+
+it('mails an invitation asked on the website\'s own domain with its link on the platform subdomain', function (): void {
+    Notification::fake();
+    $owner = amInviter();
+    amOnHost(amCustomDomain());
+
+    app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($owner->fresh())->test(UsersIndex::class)
+        ->set('inviteEmail', 'moi-'.Str::random(6).'@example.test')->set('inviteRoles', ['viewer'])
+        ->call('sendInvites'));
+
+    Notification::assertSentOnDemand(MemberInvitationNotification::class, function (MemberInvitationNotification $note, array $channels, object $notifiable): bool {
+        return parse_url((string) $note->toMail($notifiable)->actionUrl, PHP_URL_HOST) === 'a.test';
+    });
+});
+
+it('tells the admin in plain words when an invitation cannot be mailed for want of a platform address', function (): void {
+    Notification::fake();
+    $owner = amInviter();
+    amOnHost(amCustomDomain());
+    DB::connection('pgsql_admin')->table('domains')->where('hostname', 'a.test')->update(['verified_at' => null]);
+    $email = 'moi-'.Str::random(6).'@example.test';
+
+    app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($owner->fresh())->test(UsersIndex::class)
+        ->set('inviteEmail', $email)->set('inviteRoles', ['viewer'])
+        ->call('sendInvites')
+        ->assertHasErrors(['inviteEmail'])
+        ->assertSee(__('admin.members.inv_res_no_host')));
+
+    Notification::assertNothingSent();
+    // Refused before anything is written: no invitation waits on a link nobody received.
+    expect(DB::connection('pgsql_admin')->table('invitations')->where('email', $email)->exists())->toBeFalse();
+});
+
+it('counts an IPv4 address written in IPv6 form as that IPv4 address', function (): void {
+    expect(ClientAddress::bucket('::ffff:203.0.113.7'))->toBe('203.0.113.7')
+        ->and(ClientAddress::bucket('::ffff:203.0.113.7'))->not->toBe(ClientAddress::bucket('::ffff:203.0.113.8'))
+        ->and(ClientAddress::bucket('not an address'))->toBe('not an address');
 });

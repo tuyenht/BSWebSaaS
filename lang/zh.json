@@ -1568,6 +1568,8 @@
     "admin.members.inv_send": "邀请加入网站",
     "admin.members.inv_res_title": "已发送 :ok / :n 份邀请",
     "admin.members.inv_res_ok": "邀请已发送，有效期 :days 天。",
+    "admin.members.inv_res_no_host": "邀请未发送：该网站在平台上尚无地址。请联系客服。",
+    "admin.members.inv_resend_no_host": "邀请未能重新发送：该网站在平台上尚无地址。请联系客服。",
     "admin.members.inv_again": "继续邀请",
     "admin.members.inv_done": "完成",
     "admin.members.noperm_title": "您没有管理成员的权限",

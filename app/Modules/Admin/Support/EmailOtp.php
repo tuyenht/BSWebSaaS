@@ -34,7 +34,7 @@ final class EmailOtp
     public function send(User $user): bool
     {
         $idKey = 'email-otp-send:'.Cast::int($user->getAuthIdentifier());
-        $ipKey = 'email-otp-send-ip:'.sha1((string) request()->ip());
+        $ipKey = 'email-otp-send-ip:'.sha1(ClientAddress::current());
 
         $accountCapped = RateLimiter::tooManyAttempts($idKey, self::MAX_SENDS_PER_HOUR);
         if ($accountCapped || RateLimiter::tooManyAttempts($ipKey, self::MAX_SENDS_PER_HOUR_PER_IP)) {
