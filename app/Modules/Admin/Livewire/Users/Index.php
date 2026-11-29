@@ -8,6 +8,7 @@ use App\Modules\Admin\Livewire\Users\Concerns\LimitsMemberCategories;
 use App\Modules\Admin\Livewire\Users\Concerns\ManagesInvitations;
 use App\Modules\Admin\Livewire\Users\Concerns\SelectsMembers;
 use App\Modules\Admin\Notifications\MemberInvitationNotification;
+use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\FirstHints;
 use App\Modules\Admin\Support\Mail\MailTemplates;
 use App\Modules\Admin\Support\Members\InvitationDirectory;
@@ -562,6 +563,12 @@ final class Index extends Component
         // the invitation's link exists only in its mail: with «Lời mời thành viên» off, no invitation is made
         if (app(MailTemplates::class)->isOff('team_invite')) {
             $this->addError('inviteEmail', __('admin.members.inv_mail_off'));
+
+            return;
+        }
+        // nor when the site has no platform address for the link (AdminPlane::accountRoute): it would reach nobody
+        if (! AdminPlane::hasAccountHost()) {
+            $this->addError('inviteEmail', __('admin.members.inv_res_no_host'));
 
             return;
         }
@@ -1363,7 +1370,7 @@ final class Index extends Component
         $expiresAt = app(SiteTime::class)->forDisplay($invitation->expires_at);
 
         $notification = (new MemberInvitationNotification(
-            acceptUrl: route('admin.invitations.accept', ['token' => $issued->token]),
+            acceptUrl: AdminPlane::accountRoute('invitations.accept', ['token' => $issued->token]),
             siteName: $siteName,
             inviterName: $actor->name,
             roles: $roles,

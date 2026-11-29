@@ -273,20 +273,32 @@ it('never sends a website\'s wording in the reset or verification mail: those go
 });
 
 it('shows the reset and verification mails as «Hệ thống»: view only, never saved', function (): void {
+    mailTplModules('contacts');
     $admin = mailTplAdmin();
 
     app(Tenancy::class)->enter(1, function () use ($admin): void {
-        $c = Livewire::actingAs($admin)->test(EmailTemplates::class)
+        $c = Livewire::actingAs($admin)->test(EmailTemplates::class, ['fromName' => 'An Vinh', 'fromAddress' => 'lienhe@anvinh.test', 'platformFromAddress' => 'no-reply@nen-tang.test'])
             ->assertSee(__('admin.mt_n_reset'));
         foreach (['reset' => MAIL_TPL_RESET_BODY, 'verify' => '<p><a href="{verify_url}">Xác minh</a></p>'] as $key => $body) {
+            // always sent from the platform's outbox: its note says why, its preview shows that sender
             $c->call('open', $key)
                 ->assertSet('editing', $key)
-                ->assertSee(__('admin.mt_sys_note_i18n'))
+                ->assertSee(__('admin.mt_sys_note_secure'))
+                ->assertDontSee(__('admin.mt_sys_note_i18n'))
+                ->assertSee('&lt;no-reply@nen-tang.test&gt;', false)
+                ->assertDontSee('lienhe@anvinh.test')
                 ->call('save', 'Website đã sửa', $body)
                 ->assertSet('toastTone', 'error')
                 ->call('close');
         }
         expect(MailTemplate::query()->count())->toBe(0);
+
+        // another system mail keeps the website's sender and the plain note
+        Livewire::actingAs($admin)->test(EmailTemplates::class, ['fromName' => 'An Vinh', 'fromAddress' => 'lienhe@anvinh.test', 'platformFromAddress' => 'no-reply@nen-tang.test'])
+            ->call('open', 'ntf_contact')
+            ->assertSee(__('admin.mt_sys_note'))
+            ->assertDontSee(__('admin.mt_sys_note_secure'))
+            ->assertSee('&lt;lienhe@anvinh.test&gt;', false);
     });
 });
 

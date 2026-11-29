@@ -47,6 +47,12 @@ use Throwable;
  * first real run. A value already in the new shape is never touched; one that names no file of
  * the website, or a file of another type, is left as it is and counted as unmatched.
  *
+ * Only when asked ($clearRevisionCovers): a revision's cover with no id whose old key names no library
+ * row of the website (the Trash included) loses that key from the snapshot, counted as cleared, the rest
+ * of the snapshot as it was; restoring that version then opens with no cover and the editor picks
+ * one. The key is never pointed at another picture, and no other place (an entry's cover, a pending
+ * change's) is cleared.
+ *
  * Rows are read BATCH at a time per tenant transaction, in the order of an index that leads with
  * site_id (WALKS), so a batch reads about BATCH rows of the website, not all of them. The page is
  * read without a lock and the walk's cursor taken from that read. In a real run the rows of it that
@@ -165,21 +171,22 @@ final readonly class MediaRefsBackfill
     public function __construct(private Tenancy $tenancy, private ComponentRegistry $registry, private MediaUrlResolver $urls) {}
 
     /**
-     * Converts (or with $apply false only counts) the website's places.
+     * Converts (or with $apply false only counts) the website's places; with $clearRevisionCovers it
+     * also clears (or counts) the revision covers whose old key names no library row of the website.
      *
      * @return array{lines: array<string, Line>, rows: array<string, int>, covers: array{inserted: int, deleted: int}|null}
      */
-    public function site(int $siteId, bool $apply): array
+    public function site(int $siteId, bool $apply, bool $clearRevisionCovers = false): array
     {
         $lines = [];
         $rows = [];
         $this->entries($siteId, $apply, $lines, $rows);
         foreach (self::DOCS as $place => [$table, $column, $owner, $ownerColumn]) {
-            $this->docs($siteId, $apply, $place, $table, $column, $owner, $ownerColumn, $lines, $rows);
+            $this->docs($siteId, $apply, $place, $table, $column, $owner, $ownerColumn, $clearRevisionCovers && $place === 'entry_revisions', $lines, $rows);
         }
         $this->brand($siteId, $apply, $lines, $rows);
         foreach (self::COUNTED as $place => [$table, $column]) {
-            $this->docs($siteId, false, $place, $table, $column, null, null, $lines, $rows);
+            $this->docs($siteId, false, $place, $table, $column, null, null, false, $lines, $rows);
         }
         $covers = $apply ? $this->tenancy->enter($siteId, static fn (): array => EntryCoverUsage::reconcileSite($siteId)) : null;
 
@@ -205,7 +212,10 @@ final readonly class MediaRefsBackfill
             $read = static function (stdClass $row) use ($pass): ?int {
                 $cover = isset($row->cover) ? json_decode(Cast::string($row->cover), true) : null;
 
-                return $pass->cover('entries cover', $row->cover_media_id ?? null, $cover);
+                // this pass never clears an entry's own cover, so the answer is an id or null
+                $id = $pass->cover('entries cover', $row->cover_media_id ?? null, $cover);
+
+                return is_int($id) ? $id : null;
             };
             foreach ($found as $row) {
                 $read($row);
@@ -338,12 +348,13 @@ final readonly class MediaRefsBackfill
     /**
      * One JSON place: each row's document walked, rewritten whole when anything in it was converted.
      * A COUNTED place ($owner null and not in DOCS) and the settings rows that hold no blocks or mask
-     * are only read for the file addresses they name.
+     * are only read for the file addresses they name. With $clearCovers a cover whose old key names
+     * no file of the website loses that key (BackfillPass::cover).
      *
      * @param  array<string, Line>  $lines
      * @param  array<string, int>  $rows
      */
-    private function docs(int $siteId, bool $apply, string $place, string $table, string $column, ?string $owner, ?string $ownerColumn, array &$lines, array &$rows): void
+    private function docs(int $siteId, bool $apply, string $place, string $table, string $column, ?string $owner, ?string $ownerColumn, bool $clearCovers, array &$lines, array &$rows): void
     {
         $extra = match ($table) {
             'entry_translations' => ', entry_id',
@@ -359,8 +370,8 @@ final readonly class MediaRefsBackfill
         };
         $counted = isset(self::COUNTED[$place]);
 
-        $this->walk($siteId, $table, "id, {$column}::text AS doc{$extra}", $filter, [], $apply && ! $counted, function (array $found) use ($siteId, $apply, $place, $table, $owner, $ownerColumn, $counted): array {
-            $pass = new BackfillPass($this->urls);
+        $this->walk($siteId, $table, "id, {$column}::text AS doc{$extra}", $filter, [], $apply && ! $counted, function (array $found) use ($siteId, $apply, $place, $table, $owner, $ownerColumn, $counted, $clearCovers): array {
+            $pass = new BackfillPass($this->urls, $clearCovers);
             foreach ($found as $row) {
                 $this->visit($place, $counted, $row, $pass);
             }
@@ -646,15 +657,18 @@ final readonly class MediaRefsBackfill
         }
     }
 
-    /** A cover pair held in $holder (cover_media_id beside meta.image_url). */
+    /** A cover pair held in $holder (cover_media_id beside meta.image_url): converted, or its key cleared (BackfillPass::cover). */
     private function cover(string $place, stdClass $holder, BackfillPass $pass): void
     {
         $meta = $holder->meta ?? null;
         $id = $pass->cover("{$place} cover", $holder->cover_media_id ?? null, $meta instanceof stdClass ? ($meta->image_url ?? null) : null);
-        if ($id !== null && $meta instanceof stdClass) {
-            $holder->cover_media_id = $id;
-            unset($meta->image_url);
+        if ($id === null || ! $meta instanceof stdClass) {
+            return;
         }
+        if ($id !== false) {
+            $holder->cover_media_id = $id;
+        }
+        unset($meta->image_url);
     }
 
     /** A slot map: slot → NONE or locale → {"blocks": […]} (LayoutSlots::blockLists). */
@@ -805,7 +819,7 @@ final readonly class MediaRefsBackfill
             foreach (BackfillPass::COUNTERS as $counter) {
                 $old[$counter] += $line[$counter];
             }
-            foreach (['samples', 'trashed_samples', 'notes'] as $list) {
+            foreach (['samples', 'trashed_samples', 'cleared_samples', 'notes'] as $list) {
                 $old[$list] = array_slice(array_values(array_unique([...$old[$list], ...$line[$list]])), 0, 5);
             }
             $sum[$place] = $old;

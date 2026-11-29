@@ -75,6 +75,15 @@ final class MailTemplateCatalog
         ],
     ];
 
+    /**
+     * Mails that always leave from the platform's outbox, whatever the website set up (they carry a
+     * secret for the shared sign-in account: TenantMailer::applyPlatform). Their preview shows that
+     * sender, and their note says why they cannot be edited.
+     *
+     * @var list<string>
+     */
+    public const array PLATFORM_SENT = ['verify', 'reset'];
+
     /** Switches an action needs on (see the class note). @var list<string> */
     public const array NEEDED = ['team_invite'];
 

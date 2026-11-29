@@ -247,7 +247,7 @@
             {{-- Languages, or why there is one --}}
             @if (! $editor['editable'])
                 <p class="m-0 flex min-w-0 items-center gap-2 text-[calc(0.78125rem+var(--user-text-boost))] leading-normal text-text-muted">
-                    <x-bs-admin::icon name="ri-shield-check" class="{{ $sm }}" /><span>{{ __($editor['i18n'] ? 'admin.mt_sys_note_i18n' : 'admin.mt_sys_note') }}</span>
+                    <x-bs-admin::icon name="ri-shield-check" class="{{ $sm }}" /><span>{{ __($editor['platformSent'] ? 'admin.mt_sys_note_secure' : ($editor['i18n'] ? 'admin.mt_sys_note_i18n' : 'admin.mt_sys_note')) }}</span>
                 </p>
             @elseif (! $editor['i18n'])
                 <p class="m-0 flex min-w-0 items-center gap-2 text-[calc(0.78125rem+var(--user-text-boost))] leading-normal text-text-muted">
@@ -378,7 +378,7 @@
                  class="rounded-md border border-border-strong bg-bg p-7 @max-[35rem]:p-3">
                 <div class="mx-auto max-w-[600px] overflow-hidden rounded-md border border-border-strong bg-surface shadow-card">
                     <div class="border-b border-border bg-surface-muted px-[26px] py-3.5 @max-[35rem]:px-4">
-                        <div class="text-[calc(0.8125rem+var(--user-text-boost))] text-text-muted [overflow-wrap:anywhere]">{{ __('admin.mt_from') }} <span class="font-semibold text-text-strong">{{ $fromName }}</span>@if ($fromAddress !== '') &lt;{{ $fromAddress }}&gt;@endif</div>
+                        <div class="text-[calc(0.8125rem+var(--user-text-boost))] text-text-muted [overflow-wrap:anywhere]">{{ __('admin.mt_from') }} <span class="font-semibold text-text-strong">{{ $fromName }}</span>@if ($editor['fromAddress'] !== '') &lt;{{ $editor['fromAddress'] }}&gt;@endif</div>
                         <div class="mt-[3px] text-[calc(0.84375rem+var(--user-text-boost))] font-semibold text-text-strong [overflow-wrap:anywhere]" x-text="pv.subject">{{ $editor['preview']['subject'] ?? '' }}</div>
                     </div>
                     <div class="p-[26px] font-[Arial,Helvetica,sans-serif] text-[calc(1rem+var(--user-text-boost))] leading-normal text-text [overflow-wrap:anywhere] @max-[35rem]:p-4 [&_ol]:list-decimal [&_ol]:ps-6 [&_p]:mb-4 [&_ul]:list-disc [&_ul]:ps-6">
