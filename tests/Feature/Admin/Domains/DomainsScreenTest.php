@@ -597,9 +597,10 @@ it('reads the screen on a flat query budget and never asks DNS while drawing it'
 
     // One read of the names, one yes/no on names served elsewhere, the notices, the site's
     // entitlement (2, remembered for the request: the page and the admin nav share it), the settings
-    // menu's read of whether Email and Tích hợp are set up (its «Chưa cấu hình» dot; measured +1 here) —
-    // never one per name.
-    expect($one)->toBeLessThanOrEqual(13)
+    // menu's read of whether Email and Tích hợp are set up (its «Chưa cấu hình» dot; measured +1 here),
+    // the shell's read of the plan's domain limit (a screen with «Thêm tên miền» sits as a top-level
+    // screen; measured +1) — never one per name.
+    expect($one)->toBeLessThanOrEqual(14)
         ->and($four)->toBe($one)
         ->and($this->dns->lookups)->toBe(0);
 });

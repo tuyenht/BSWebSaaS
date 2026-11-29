@@ -6,6 +6,7 @@ use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Http\Middleware\SetCurrentSite;
+use Dom\HTMLDocument;
 use Illuminate\Http\Exceptions\ThrottleRequestsException;
 use Illuminate\Http\Request;
 use Illuminate\Log\Events\MessageLogged;
@@ -335,6 +336,21 @@ it('shows a fault with a short reference and support, and nothing internal', fun
     assertNoLeak($html);
 });
 
+it('draws no trail on an error page inside the frame, so nothing repeats its heading', function (): void {
+    errorMember('editor', ['entries.view']);
+    $member = errorMember('media-only', ['media.view']);
+    $trails = fn (string $html): int => count(HTMLDocument::createFromString($html, LIBXML_NOERROR)->querySelectorAll('nav[aria-label="'.__('admin.breadcrumb').'"]'));
+
+    $fault = (string) $this->actingAs($member)->get('http://a.test/admin/_fault/boom')->assertStatus(500)->getContent();
+    $busy = (string) $this->actingAs($member)->get('http://a.test/admin/_fault/busy')->assertStatus(429)->getContent();
+    $noperm = (string) $this->actingAs($member)->get('http://a.test/admin/content')->assertForbidden()->getContent();
+
+    foreach (['e500' => $fault, 'rate' => $busy, 'noperm' => $noperm] as $page => $html) {
+        expect($html)->toContain('data-te-page="'.$page.'"')->toContain('bsSession(') // inside the frame…
+            ->and($trails($html))->toBe(0, $page);                                     // …with no trail
+    }
+});
+
 it('writes the reference on the page to the log, and gives a later abort(500) its own', function (): void {
     $member = errorMember();
     $earlier = null;
@@ -480,7 +496,7 @@ it('sends the website admin address typed on the console host to the console', f
     // The console host carries no website, so «/admin» there means the console: signed in it opens
     // the console, a guest signs in and then lands on the console (not on a "not found" page).
     foreach (['/admin', '/admin/'] as $path) {
-        $this->actingAs($operator)->get($platform.$path)->assertRedirect(route('platform.dashboard'));
+        $this->actingAs($operator)->get($platform.$path)->assertRedirect(route('platform.tenants.index'));
     }
     // A deeper «/admin/…» there is an unknown console address: back to the console with a notice.
     foreach (['/admin/content', '/admin/login'] as $path) {
@@ -492,9 +508,9 @@ it('sends the website admin address typed on the console host to the console', f
 
     auth()->logout();
     $this->flushSession();
-    $this->get($platform.'/admin')->assertRedirect(route('platform.dashboard'));
-    $this->get(route('platform.dashboard'))->assertRedirect(route('platform.login'));
-    expect(session('url.intended'))->toBe(route('platform.dashboard'));
+    $this->get($platform.'/admin')->assertRedirect(route('platform.tenants.index'));
+    $this->get(route('platform.tenants.index'))->assertRedirect(route('platform.login'));
+    expect(session('url.intended'))->toBe(route('platform.tenants.index'));
     // …and a guest's deeper address is "not found", with no sign-in asked for.
     $this->flushSession();
     $this->withHeaders(navigation())->get($platform.'/admin/content')->assertNotFound();
