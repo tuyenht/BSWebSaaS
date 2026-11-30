@@ -79,6 +79,8 @@ final class ScreenGuide
             'faq' => 2,
             'list' => ['search', 'order'],
             'fill' => ['scope' => 'list'],
+            // a member who only sees the categories reads that the order is not theirs to change
+            'off' => ['order' => 'taxonomies.manage'],
         ],
         // the product categories: the same tree, its questions only the keyboard keys
         'catalog_cats' => [
@@ -88,6 +90,8 @@ final class ScreenGuide
             'words' => 'cats',
             'list' => ['search', 'order'],
             'fill' => ['scope' => 'list'],
+            // a member who only sees the categories reads that the order is not theirs to change
+            'off' => ['order' => 'taxonomies.manage'],
         ],
         'menus' => [
             'perms' => [['menus.manage', 'p1']],

@@ -34,47 +34,43 @@
 </body>
 </html>
 @else
+@php($noticeLang = \App\Modules\Storefront\Http\Controllers\StorefrontController::notFoundLocale(request()) ?? \App\Modules\Storefront\Support\ErrorPageBrand::locale(request()))
 <!doctype html>
-<html lang="vi">
+<html lang="{{ $noticeLang }}">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Không tìm thấy trang — {{ $brandName }}</title>
+    <title>{{ __('storefront.not_found.title', [], $noticeLang) }} — {{ $brandName }}</title>
     <meta name="robots" content="noindex">
     @vite(['resources/css/storefront.css'])
 </head>
 <body>
     {{--
         Minimal header — $brand and $menu are not available in error views (the
-        StorefrontController did not run). The name comes from the request host (this
-        site's name, the platform brand on the operator host), so every tenant's visitors
-        see their own site — never another tenant's brand — and there is never an English
-        dead-end on a VN-language site.
+        StorefrontController did not run, or refused a scanner's path before reading any of the
+        site's data). The name comes from the request host (this site's name, the platform brand on
+        the operator host), so every tenant's visitors see their own site — never another tenant's
+        brand. The words are in the language the storefront resolved for the address when it got
+        that far (the site's own default, or the /{locale} prefix), else the address's prefix, else
+        Vietnamese.
     --}}
     <header class="site-header" role="banner">
-        <a class="site-header__brand" href="/" aria-label="Về trang chủ">
-            <span style="font-weight:900;font-size:1.25rem;letter-spacing:0.04em;">
-                {{ $brandName }}
-            </span>
+        <a class="site-header__brand" href="/" aria-label="{{ __('storefront.not_found.home', [], $noticeLang) }}">
+            <strong>{{ $brandName }}</strong>
         </a>
     </header>
 
     <main>
         <div class="error-page">
             <p class="error-page__code" aria-hidden="true">404</p>
-            <h1 class="error-page__title">Không tìm thấy trang</h1>
-            <p class="error-page__message">
-                Trang bạn đang tìm kiếm không tồn tại hoặc đã được chuyển đi.
-                Vui lòng kiểm tra lại đường dẫn hoặc quay về trang chủ.
-            </p>
-            <a class="error-page__cta" href="/">Trang chủ</a>
+            <h1 class="error-page__title">{{ __('storefront.not_found.title', [], $noticeLang) }}</h1>
+            <p class="error-page__message">{{ __('storefront.not_found.message', [], $noticeLang) }}</p>
+            <a class="error-page__cta" href="/">{{ __('storefront.home', [], $noticeLang) }}</a>
         </div>
     </main>
 
     <footer class="site-footer" role="contentinfo">
-        <div class="site-footer__bottom">
-            &copy; {{ now()->year }} {{ $brandName }}. Bảo lưu mọi quyền.
-        </div>
+        <div class="site-footer__bottom">{{ __('storefront.rights', ['year' => now()->year, 'name' => $brandName], $noticeLang) }}</div>
     </footer>
 </body>
 </html>

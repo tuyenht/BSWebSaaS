@@ -56,6 +56,9 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
  */
 final readonly class StorefrontController
 {
+    /** The request attribute that carries the resolved language to the plain 404 view. */
+    public const string NOT_FOUND_LOCALE = 'storefront.not_found_locale';
+
     public function __construct(
         private RouteResolver $resolver,
         private PageRenderer $renderer,
@@ -86,6 +89,10 @@ final readonly class StorefrontController
         // looked up for them is a stored redirect (checked with the same call as any other path);
         // without one they get the plain 404 before any content, settings or menus are read.
         $dotted = str_contains(rawurldecode($requestPath), '.');
+        // …except the address of a page of the website this one replaced (`/gioi-thieu.html`,
+        // `/san-pham.aspx`): a visitor followed an old link, so without a redirect it gets the
+        // site's own 404 page, as any other missing page does.
+        $oldPage = $dotted && self::looksLikeOldPage(rawurldecode($requestPath));
 
         $default = $this->locale->default();
 
@@ -93,7 +100,9 @@ final readonly class StorefrontController
 
         if ($redirectTo !== null) {
             // A default-locale prefix before a dotted path (`/vi//evil.example/x`) is refused, never rewritten.
-            abort_if($dotted, 404);
+            if ($dotted) {
+                return $this->dottedNotFound($request, $oldPage, $locale, $default, $requestPath, $path);
+            }
 
             return redirect()->to($redirectTo, 301);
         }
@@ -110,7 +119,9 @@ final readonly class StorefrontController
             }
 
             $moved = $locale === $default ? $this->resolver->heldElsewhere($this->formerLocales($default), $path, routes: false) : null;
-            abort_if($moved === null, 404);
+            if ($moved === null) {
+                return $this->dottedNotFound($request, $oldPage, $locale, $default, $requestPath, $path);
+            }
 
             return redirect()->to($this->paths->publicUrl($path, $moved), 301);
         }
@@ -191,6 +202,45 @@ final readonly class StorefrontController
     private function notFound(array $chrome): Response
     {
         return $this->notFoundPage->respond($chrome);
+    }
+
+    /**
+     * The language the storefront resolved for a path it refused with the plain 404 (a scanner's
+     * path), for the plain 404 view to speak; null when the storefront did not get that far.
+     */
+    public static function notFoundLocale(Request $request): ?string
+    {
+        $locale = $request->attributes->get(self::NOT_FOUND_LOCALE);
+
+        return is_string($locale) && $locale !== '' ? $locale : null;
+    }
+
+    /**
+     * The 404 for a path with a dot and no stored redirect. An old website's page address gets the
+     * site's own 404 page, in its language (the same work as any other missing page, no more); a
+     * scanner's path gets the plain 404 before any content, settings or menus are read, its words in
+     * the language resolved for the address.
+     */
+    private function dottedNotFound(Request $request, bool $oldPage, string $locale, string $default, string $requestPath, string $path): Response
+    {
+        app()->setLocale($locale);
+        if ($oldPage) {
+            return $this->notFound($this->chrome($locale, $default, $requestPath, null, $path));
+        }
+        $request->attributes->set(self::NOT_FOUND_LOCALE, $locale);
+
+        abort(404);
+    }
+
+    /**
+     * Whether a path with a dot reads as a page address of an older website: words joined by
+     * hyphens in every segment and one page extension at the end (`.html`, `.htm`, `.shtml`, `.asp`,
+     * `.aspx`, `.jsp`). A dot anywhere else, a hidden file, an empty segment or any other extension
+     * (`.php`, `.env`, `.bak`, `.xml`…) is a scanner's.
+     */
+    private static function looksLikeOldPage(string $decodedPath): bool
+    {
+        return preg_match('#\A(?:/[\pL\pN_~-]+)+\.(?:html?|shtml|aspx?|jsp)\z#iu', $decodedPath) === 1;
     }
 
     /**

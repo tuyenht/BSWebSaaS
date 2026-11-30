@@ -51,13 +51,14 @@ it('lists pages for a user who can view entries', function (): void {
     });
 });
 
-it('denies viewing without the entries.view permission', function (): void {
+it('shows the no-permission card without the entries.view permission, and refuses every later request', function (): void {
     $user = User::factory()->create();
 
     app(Tenancy::class)->enter(1, function () use ($user): void {
         grantRole($user, 'nobody', []);
 
-        Livewire::actingAs($user->fresh())->test(Index::class)->assertForbidden();
+        Livewire::actingAs($user->fresh())->test(Index::class)->assertSeeHtml('data-state="noperm"')
+            ->set('search', 'a')->assertForbidden();
     });
 });
 
