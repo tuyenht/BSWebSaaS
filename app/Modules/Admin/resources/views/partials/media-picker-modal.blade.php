@@ -116,13 +116,13 @@
                     <span class="min-w-0 flex-1 text-[12.5px] text-text-muted max-[599.98px]:order-[-2] max-[599.98px]:basis-full">{{ $words['note'] ?? __('media.picker_footer_hint') }}</span>
                 @endif
                 <button type="button" wire:click="closeImagePicker"
-                        class="shrink-0 rounded-lg border border-border-strong bg-surface px-4 py-[9px] text-[13px] font-medium text-body-text max-[599.98px]:min-h-control max-[599.98px]:min-w-fit max-[599.98px]:flex-[1_1_0]">{{ __('media.picker_cancel') }}</button>
+                        class="shrink-0 rounded-lg border border-border-strong bg-surface px-4 py-[9px] text-[13px] font-medium text-text max-[599.98px]:min-h-control max-[599.98px]:min-w-fit max-[599.98px]:flex-[1_1_0]">{{ __('media.picker_cancel') }}</button>
                 @if ($pickCount === 0)
-                    <span id="mp-ihint" role="status" aria-live="polite" class="absolute size-px overflow-hidden" x-bind:class="hint ? 'static! size-auto! overflow-visible! max-[599.98px]:order-[-1] max-[599.98px]:basis-full' : ''"><span x-show="hint" x-cloak class="inline-flex items-center gap-1.5 text-[12.5px] font-semibold leading-normal text-admin-warning-text"><x-bs-admin::icon name="ri-information" class="size-ic shrink-0" />{{ __('media.picker_pick_first') }}</span></span>
+                    <span id="mp-ihint" role="status" aria-live="polite" class="absolute size-px overflow-hidden" x-bind:class="hint ? 'static! size-auto! overflow-visible! max-[599.98px]:order-[-1] max-[599.98px]:basis-full' : ''"><span x-show="hint" x-cloak class="inline-flex items-center gap-1.5 text-[12.5px] font-semibold leading-normal text-warning-text"><x-bs-admin::icon name="ri-information" class="size-ic shrink-0" />{{ __('media.picker_pick_first') }}</span></span>
                 @endif
                 <button type="button"
                         @if ($pickCount === 0) x-on:click="hint = true" x-bind:aria-describedby="hint ? 'mp-ihint' : null" @else wire:click="insertPicked" @endif
-                        class="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg border px-[18px] py-[9px] text-[13px] font-semibold max-[599.98px]:min-h-control max-[599.98px]:min-w-fit max-[599.98px]:flex-[1_1_0] {{ $pickCount === 0 ? 'border-accent bg-surface text-accent hover:bg-accent/8' : 'border-admin-primary bg-admin-primary text-white' }}">
+                        class="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg border px-[18px] py-[9px] text-[13px] font-semibold max-[599.98px]:min-h-control max-[599.98px]:min-w-fit max-[599.98px]:flex-[1_1_0] {{ $pickCount === 0 ? 'border-primary-text bg-surface text-primary-text hover:bg-primary-text/8' : 'border-primary bg-primary text-white' }}">
                     <x-bs-admin::icon name="ri-check" class="size-[15px]" />
                     {{ $imagePickerMode === 'gallery' && $pickCount > 1
                         ? __('media.picker_insert_count', ['count' => $pickCount])

@@ -383,20 +383,20 @@
                 <div class="flex flex-col gap-3 text-body text-text" data-rd-csv>
                     @if (! $csvReady)
                         <p class="m-0">{{ __('admin.rd.csv_how') }}</p>
-                        <pre class="m-0 whitespace-pre-wrap rounded border border-border bg-surface-muted p-2.5 font-mono text-caption text-heading [overflow-wrap:anywhere]" dir="ltr">ngon_ngu,dia_chi_cu,dia_chi_moi,kieu
+                        <pre class="m-0 whitespace-pre-wrap rounded border border-border bg-surface-muted p-2.5 font-mono text-caption text-text-strong [overflow-wrap:anywhere]" dir="ltr">ngon_ngu,dia_chi_cu,dia_chi_moi,kieu
 vi,/san-pham-cu,/san-pham,301
 en,/old-page,/en/about,301</pre>
-                        <label class="relative inline-flex min-h-control cursor-pointer items-center gap-1.5 self-start rounded border border-border-input bg-surface px-3 text-body font-semibold text-body-text hover:bg-surface-hover has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-primary-text">
+                        <label class="relative inline-flex min-h-control cursor-pointer items-center gap-1.5 self-start rounded border border-border-input bg-surface px-3 text-body font-semibold text-text hover:bg-surface-hover has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-primary-text">
                             <x-bs-admin::icon name="ri-upload-2" class="size-ic shrink-0" />{{ __('admin.rd.csv_pick') }}
                             <input type="file" accept=".csv,text/csv" wire:model="csvFile" class="absolute size-px overflow-hidden opacity-0"
                                 @if ($csvFileErr !== '') aria-invalid="true" aria-describedby="rd-csv-err" @endif>
                         </label>
-                        <p class="m-0 text-small text-text-muted" wire:loading wire:target="csvFile" role="status">{{ __('admin.rd.csv_reading') }}</p>
+                        <p class="m-0 text-small text-text-muted" wire:loading wire:target="csvFile">{{ __('admin.rd.csv_reading') }}</p>
                         @if ($csvFileErr !== '')
                             <x-bs-admin::field-error id="rd-csv-err">{{ $csvFileErr }}</x-bs-admin::field-error>
                         @endif
                     @else
-                        <div class="flex flex-wrap gap-1.5" role="status">
+                        <div class="flex flex-wrap gap-1.5">
                             <x-bs-admin::badge color="success" soft pill><x-bs-admin::icon name="ri-checkbox-circle" class="size-3.5 shrink-0" />{{ __('admin.rd.csv_ok_n', ['n' => $num($csvOkN)]) }}</x-bs-admin::badge>
                             @if ($csvErrN > 0)
                                 <x-bs-admin::badge color="danger" soft pill><x-bs-admin::icon name="ri-error-warning" class="size-3.5 shrink-0" />{{ __('admin.rd.csv_err_n', ['n' => $num($csvErrN)]) }}</x-bs-admin::badge>
@@ -420,7 +420,7 @@ en,/old-page,/en/about,301</pre>
                                         <span class="min-w-0 font-mono text-text-strong [overflow-wrap:anywhere]" dir="ltr">{{ $o['from'] }}</span>
                                         <span aria-hidden="true">→</span><span class="sr-only">{{ __('admin.rd.to_sr') }}</span>
                                         <span class="min-w-0 font-mono text-primary-text [overflow-wrap:anywhere]" dir="ltr">{{ $o['to'] }}</span>
-                                        <span class="text-body-muted">{{ __('admin.rd.kind_'.$o['code']) }}</span>
+                                        <span class="text-text-muted">{{ __('admin.rd.kind_'.$o['code']) }}</span>
                                     </li>
                                 @endforeach
                                 @if ($csvOkN > count($csvOk))

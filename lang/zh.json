@@ -6907,6 +6907,7 @@
     "admin.rd.csv_err_kind": "类型“:kind”不可用 — 请填写 301（永久转移）或 302（临时转移）。",
     "admin.rd.csv_err_busy": "此旧地址已有重定向 — 请修改或删除这一行。",
     "admin.rd.csv_done": "已导入 :n 条重定向。",
+    "admin.rd.csv_done_skipped": "已导入 :n 条重定向，跳过 :m 条有问题的行。",
     "admin.rd.csv_none": "没有导入任何行。",
     "admin.rd.csv_failed": "暂时无法读取文件。请几分钟后重试。",
     "admin.audit.act.cms.redirect.external_added": "添加跳转到其他网站",

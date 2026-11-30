@@ -6907,6 +6907,7 @@
     "admin.rd.csv_err_kind": "kiểu “:kind” không dùng được — ghi 301 (chuyển hẳn) hoặc 302 (chuyển tạm).",
     "admin.rd.csv_err_busy": "địa chỉ cũ này đã có chuyển hướng — sửa hoặc bỏ dòng này.",
     "admin.rd.csv_done": "Đã nhập :n chuyển hướng.",
+    "admin.rd.csv_done_skipped": "Đã nhập :n chuyển hướng, bỏ qua :m dòng lỗi.",
     "admin.rd.csv_none": "Không có dòng nào được nhập.",
     "admin.rd.csv_failed": "Chưa đọc được tệp lúc này. Hãy thử lại sau ít phút.",
     "admin.audit.act.cms.redirect.external_added": "Thêm chuyển hướng sang website khác",

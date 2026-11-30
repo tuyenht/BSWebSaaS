@@ -6907,6 +6907,7 @@
     "admin.rd.csv_err_kind": "種類「:kind」は使えません — 301（恒久的な移動）か 302（一時的な移動）を書いてください。",
     "admin.rd.csv_err_busy": "この旧アドレスにはすでにリダイレクトがあります — この行を直すか削除してください。",
     "admin.rd.csv_done": ":n 件のリダイレクトを取り込みました。",
+    "admin.rd.csv_done_skipped": ":n 件のリダイレクトを取り込み、問題のある :m 行を飛ばしました。",
     "admin.rd.csv_none": "取り込んだ行はありません。",
     "admin.rd.csv_failed": "いまはファイルを読み込めませんでした。数分後にもう一度お試しください。",
     "admin.audit.act.cms.redirect.external_added": "別サイトへの転送を追加",

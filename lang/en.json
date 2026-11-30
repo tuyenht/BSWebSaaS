@@ -6907,6 +6907,7 @@
     "admin.rd.csv_err_kind": "the kind “:kind” cannot be used — write 301 (moved for good) or 302 (moved for now).",
     "admin.rd.csv_err_busy": "this old address already has a redirect — change or remove this line.",
     "admin.rd.csv_done": "Imported :n redirects.",
+    "admin.rd.csv_done_skipped": "Imported :n redirects, skipped :m lines with a problem.",
     "admin.rd.csv_none": "No line was imported.",
     "admin.rd.csv_failed": "The file could not be read just now. Try again in a few minutes.",
     "admin.audit.act.cms.redirect.external_added": "Added a redirect to another website",

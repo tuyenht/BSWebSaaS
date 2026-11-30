@@ -113,7 +113,7 @@ it('previews a file’s good rows and each skipped one with why, writes nothing,
         expect(Redirect::query()->count())->toBe(1);
 
         $page->call('importCsv')->assertSet('csvOpen', false)->assertSet('csvFile', null)
-            ->assertSet('toast', __('admin.rd.csv_done', ['n' => '4']));
+            ->assertSet('toast', __('admin.rd.csv_done_skipped', ['n' => '4', 'm' => '7']));
     });
 
     expect(rimpRows(1))->toBe([
@@ -215,7 +215,7 @@ it('checks the file again on import, skipping a row taken since the preview', fu
         $page = Livewire::actingAs($admin)->test(Redirects::class)->call('openCsv')
             ->set('csvFile', rimpFile("vi,/mot,/dich-1,301\nvi,/hai,/dich-2,301\n"))->assertSet('csvOkN', 2);
         Redirect::query()->create(['locale' => 'vi', 'from_path' => '/hai', 'to_path' => '/khac', 'status_code' => 301, 'source' => Redirect::SOURCE_MANUAL]);
-        $page->call('importCsv')->assertSet('toast', __('admin.rd.csv_done', ['n' => '1']));
+        $page->call('importCsv')->assertSet('toast', __('admin.rd.csv_done_skipped', ['n' => '1', 'm' => '1']));
     });
 
     expect(array_column(rimpRows(1), 'to', 'from'))->toBe(['/hai' => '/khac', '/mot' => '/dich-1']);

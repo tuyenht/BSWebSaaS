@@ -436,7 +436,12 @@ final class Redirects extends Component
         $this->csvOpen = false;
         $this->cursor = '';
         $n = count($result['ok']);
-        $this->notify($n > 0 ? __('admin.rd.csv_done', ['n' => $this->num($n)]) : __('admin.rd.csv_none'), $n > 0 ? 'success' : 'info');
+        $skipped = count($result['errors']);
+        $this->notify(match (true) {
+            $n === 0 => __('admin.rd.csv_none'),
+            $skipped > 0 => __('admin.rd.csv_done_skipped', ['n' => $this->num($n), 'm' => $this->num($skipped)]),
+            default => __('admin.rd.csv_done', ['n' => $this->num($n)]),
+        }, $n > 0 ? 'success' : 'info');
     }
 
     // ── Trash, restore, kind ────────────────────────────────────────────────
