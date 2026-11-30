@@ -1,14 +1,7 @@
-<div class="flex flex-col gap-4">
-    <header class="flex flex-col gap-1">
-        <h1 class="m-0 min-w-0 text-[calc(1.25rem+var(--user-text-boost))] font-semibold leading-snug text-text-strong [overflow-wrap:anywhere]">{{ __('admin.roles.title') }}</h1>
-    </header>
-
-    <x-bs-admin::state-card :title="__('admin.roles.noperm_title')">
-        <p>{{ $myRole !== null ? __('admin.roles.noperm_text', ['role' => $myRole]) : __('admin.roles.noperm_text_plain') }}</p>
-        <x-slot:actions>
-            <x-bs-admin::button variant="outline" color="secondary" :href="route('admin.dashboard')">
-                <x-bs-admin::icon name="ri-home-4" class="size-4" /> {{ __('admin.members.noperm_back') }}
-            </x-bs-admin::button>
-        </x-slot:actions>
-    </x-bs-admin::state-card>
-</div>
+{{-- Board «Nhóm quyền»: the shared no-permission screen, in the roles screen's words. --}}
+@include('admin::livewire.noperm', [
+    'title' => __('admin.roles.title'),
+    'heading' => __('admin.roles.noperm_title'),
+    'text' => $myRole !== null ? __('admin.roles.noperm_text', ['role' => $myRole]) : __('admin.roles.noperm_text_plain'),
+    'backIcon' => 'ri-home-4',
+])
