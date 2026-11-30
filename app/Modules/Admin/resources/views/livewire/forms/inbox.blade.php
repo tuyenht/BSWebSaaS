@@ -195,7 +195,7 @@
 
     <x-bs-admin::screen-head :title="__('leads.title')" gap="0.5rem" :crumb="[['label' => __('leads.title')]]"
         :desc="__('leads.desc')" :mdesc="__('leads.mdesc')"
-        :desc-link="auth()->user()?->can('forms.manage') ? ['label' => __('form_builder.title'), 'url' => route('admin.form-builder.index'), 'icon' => 'ri-file-list-3'] : null"
+        :desc-link="auth()->user()?->can('forms.manage') ? ['label' => __('form_builder.title'), 'url' => route('admin.form-builder.index'), 'icon' => 'ri-survey'] : null"
         :guide="\App\Modules\Admin\Support\Guide\ScreenGuide::print('leads', __('leads.title'))">
         @if ($canManage && ! $failed)
             <x-slot:more>

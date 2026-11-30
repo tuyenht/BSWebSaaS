@@ -15,6 +15,7 @@ use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
 use Dom\HTMLDocument;
+use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Number;
 use Livewire\Livewire;
@@ -66,6 +67,15 @@ function lipPage(User $author, string $title): Entry
     return $entry;
 }
 
+/** The path data the shared icon component draws for one icon name. */
+function lipIconPath(string $name): string
+{
+    $html = (string) Blade::render('<x-bs-admin::icon :name="$n" />', ['n' => $name]);
+    preg_match('/ d="([^"]+)"/', $html, $m);
+
+    return $m[1] ?? 'none';
+}
+
 function lipDom(string $html): HTMLDocument
 {
     return HTMLDocument::createFromString($html, LIBXML_NOERROR);
@@ -87,6 +97,16 @@ describe('the leads inbox (board 16)', function (): void {
             ->and($new?->getAttribute('data-pin'))->toBe('1')
             ->and($new?->querySelector('[data-hot]')?->textContent)->toContain('2')
             ->and($new?->querySelector('[data-hot]')?->getAttribute('class'))->toContain('bg-admin-primary');
+    });
+
+    it('ends the description with the «Biểu mẫu» link under the board\'s form icon', function (): void {
+        lipLead();
+        $dom = lipDom((string) $this->actingAs(lipOwner())->get('http://a.test/admin/forms')->assertOk()->getContent());
+
+        $link = $dom->querySelector('a[data-guide="desc-link"]');
+        expect(trim((string) $link?->textContent))->toBe(__('form_builder.title'))
+            ->and($link?->getAttribute('href'))->toEndWith('/admin/form-builder')
+            ->and($link?->innerHTML)->toContain(lipIconPath('ri-survey'));
     });
 
     it('draws «Mới» with no number and not filled when no lead waits', function (): void {
@@ -219,8 +239,12 @@ it('draws a tab row\'s line in the strong border', function (): void {
     $tabs = (string) $this->blade('<x-bs-admin::tabs :tabs="[\'a\' => \'A\', \'b\' => \'B\']" />');
     $kind = (string) $this->blade('<x-bs-admin::kind-tabs :tabs="[[\'key\' => \'a\', \'label\' => \'A\'], [\'key\' => \'b\', \'label\' => \'B\']]" active="a" model="k" label="L" panel="p" />');
 
+    $count = (string) $this->blade('<x-bs-admin::count-tabs :tabs="[[\'key\' => \'a\', \'label\' => \'A\', \'count\' => 2]]" active="a" model="k" label="L" panel="p" />');
+
     expect(lipDom($tabs)->querySelector('[role="tablist"]')?->getAttribute('class'))->toContain('border-border-strong')
-        ->and(lipDom($kind)->querySelector('[role="tablist"]')?->getAttribute('class'))->toContain('border-border-strong');
+        ->and(lipDom($kind)->querySelector('[role="tablist"]')?->getAttribute('class'))->toContain('border-border-strong')
+        // the count tabs' line is drawn by app.css tab-rows in --color-border: the row reads it as the strong one
+        ->and(lipDom($count)->querySelector('[role="tablist"]')?->getAttribute('class'))->toContain('[--color-border:var(--color-border-strong)]');
 });
 
 it('borders the ⋮ of a tree row whose buttons are bordered, and shows the block library\'s pencil alone in the table', function (): void {
