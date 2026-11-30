@@ -59,9 +59,7 @@ final class Detail extends Component
 
     /** The embedded «Tên miền» tab changed a name: the render reads the site again, header included. */
     #[On('site-domains-changed')]
-    public function domainsChanged(): void
-    {
-    }
+    public function domainsChanged(): void {}
 
     public function updatedTab(): void
     {
