@@ -58,7 +58,7 @@
             <div class="mt-1.5 flex flex-wrap gap-1.5">
                 <x-bs-admin::status-pill :status="$tenant->status">{{ __('admin.customers_status_'.$tenant->status) }}</x-bs-admin::status-pill>
                 <span class="inline-flex min-h-7 items-center gap-1.5 rounded-full bg-primary/7 px-2 py-0.5 text-small font-semibold text-primary-text">
-                    <x-bs-admin::icon name="ri-price-tag-3" class="size-[calc(0.875rem+var(--user-text-boost))] shrink-0" />
+                    <x-bs-admin::icon name="ri-price-tag-3" class="size-ic-sm shrink-0" />
                     {{ $plan === null ? __('admin.customers_no_plan') : __('admin.customers_plan_tag', ['plan' => $plan->name]) }}
                 </span>
             </div>
@@ -186,7 +186,7 @@
                         <ul class="m-0 list-none p-0">
                             @foreach ($history as $h)
                                 <li class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2.5 gap-y-0.5 border-b border-border py-2 text-body last:border-b-0" wire:key="kh-h-{{ $loop->index }}">
-                                    <x-bs-admin::icon name="ri-history" class="row-span-2 mt-0.5 size-[calc(1rem+var(--user-text-boost))] shrink-0 text-text-muted" />
+                                    <x-bs-admin::icon name="ri-history" class="row-span-2 mt-0.5 size-ic shrink-0 text-text-muted" />
                                     <span class="text-text-strong [overflow-wrap:anywhere]">{{ $historyText($h) }}</span>
                                     <span class="text-small text-text-muted [overflow-wrap:anywhere]">{{ $historyAt($h) }} · {{ $h['actor'] ?? __('admin.customers_history_system') }}</span>
                                 </li>
