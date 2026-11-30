@@ -55,7 +55,7 @@ afterEach(function (): void {
 
 it('answers an upload sent to a screen that takes no files as a bad request, not as our fault', function (): void {
     // Scanners post Livewire's start-upload call to the sign-in and forgotten-password screens.
-    // Livewire refuses it; that is a bad request from outside, so it is neither counted nor mailed.
+    // Livewire refuses it; that is a bad request from outside, so it is neither counted nor mailed; one warning line keeps it visible.
     $probe = new MissingFileUploadsTraitException(new class
     {
         public function getName(): string
@@ -64,13 +64,18 @@ it('answers an upload sent to a screen that takes no files as a bad request, not
         }
     });
 
+    Log::spy();
+
     report($probe);
     sendMonitoringNotices();
-    $response = app(ExceptionHandler::class)->render(Request::create('/livewire/update', 'POST'), $probe);
+    $response = app(ExceptionHandler::class)->render(Request::create('http://a.test/livewire/update', 'POST'), $probe);
 
     expect(monitoringMails())->toBe([])
         ->and(monitoringCounts())->toBe([])
         ->and($response->getStatusCode())->toBe(400);
+    // Still visible: one warning line, never an error.
+    Log::shouldHaveReceived('warning')->once()->withArgs(fn (string $line, array $context): bool => str_contains($context['refused'], '[admin.login]') && $context['host'] === 'a.test');
+    Log::shouldNotHaveReceived('error');
 });
 
 it('groups errors by where they happen, not by their message', function (): void {
