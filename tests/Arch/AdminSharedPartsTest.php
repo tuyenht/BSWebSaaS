@@ -39,6 +39,18 @@ const ADMIN_HAND_BUILT_PARTS = [
     // look, .sx-ud): the draft lives in the browser, which the shared dialog (it counts wire:model
     // fields and calls the page's own save) does not read
     'email-templates.blade.php' => [1, 0, 0],
+    // the page builder (board 27): the frame's scale line «Đang xem khung … ở tỷ lệ …%», its loading veil
+    // and the frame's error read out, all drawn on the frame as the board draws them
+    'entries/partials/builder/frame.blade.php' => [0, 3, 0],
+    // «Trang này»: the red line under the counts when the page is past what a save accepts (board 27:819)
+    'entries/partials/builder/page-card.blade.php' => [0, 1, 0],
+    // the block library's «no block matches» line under the search, read out as the list empties
+    'entries/partials/builder/rail.blade.php' => [0, 1, 0],
+    // the builder itself: a full-screen layer over the editor with its own top bar and three columns,
+    // which neither the modal (a dimmed, centred dialog) nor the drawer (a side panel) draws
+    'entries/partials/builder/shell.blade.php' => [1, 0, 0],
+    // the top bar's save state read out («Đã lưu …»), a live line beside the save button as the board draws it
+    'entries/partials/builder/toolbar.blade.php' => [0, 1, 0],
     // error lines under the button editor's fields
     'entries/partials/button-action.blade.php' => [0, 9, 0],
     'entries/partials/workflow-status.blade.php' => [1, 0, 0],

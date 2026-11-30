@@ -32,6 +32,8 @@ function adminColor(token, fallback = undefined) {
  *   sign-out arrow in a red circle, or the globe in a green circle (a post goes live on the website).
  * @param {boolean} [opts.focusCancel] open focused on Cancel; by default only a destructive dialog does, so
  *   a question whose second Enter must not make the change (a shortcut opened it) asks for it.
+ * @param {string} [opts.deny] a third button between the two (e.g. «Thoát không lưu»); with it the answer is
+ *   'confirm', 'deny' or false instead of true / false, and on a phone the three buttons stack.
  */
 async function bsConfirm(opts = {}) {
     const { default: Swal } = await import('sweetalert2');
@@ -52,7 +54,20 @@ async function bsConfirm(opts = {}) {
         cancelButtonColor: adminColor('--color-text-faint', '#adb5bd'),
         reverseButtons: true, // Cancel on the left, primary action on the right (platform norm)
         focusCancel: opts.focusCancel ?? danger, // a destructive dialog opens focused on Cancel, not the delete button
+        // a third answer between the two: the two that do not go on drawn as outlines, the one that
+        // drops something in the danger colour (admin-builder.css)
+        ...(opts.deny ? {
+            showDenyButton: true,
+            denyButtonText: opts.deny,
+            cancelButtonColor: adminColor('--color-surface', '#fff'),
+            denyButtonColor: adminColor('--color-surface', '#fff'),
+            customClass: { actions: 'bs-swal-stack', cancelButton: 'bs-swal-out', denyButton: 'bs-swal-out bs-swal-out--danger' },
+        } : {}),
     });
+
+    if (opts.deny) {
+        return result.isConfirmed ? 'confirm' : (result.isDenied ? 'deny' : false);
+    }
 
     return result.isConfirmed;
 }

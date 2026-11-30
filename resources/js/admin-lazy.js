@@ -34,6 +34,7 @@ const PARTS = {
     bsSocialKeys: () => import('./admin-social.js'),
     bsEmailSig: () => import('./admin-email-signature.js'),
     bsEmailTpl: () => import('./admin-email-template.js'),
+    bsBuilder: () => import('./admin-builder.js'),
 };
 
 export function makeLazy({ parts, alpine, reload }) {

@@ -40,7 +40,7 @@
     <x-bs-admin::settings-shell active="redirects" card="tight">
         @if (! $failed)
             <x-slot:aside>
-                <x-bs-admin::button color="primary" id="rd-add" class="shrink-0" wire:click="openAdd" :label="__('admin.rd.add')" :short="__('admin.rd.add_short')"
+                <x-bs-admin::button color="primary" id="rd-add" data-guide="add" class="shrink-0" wire:click="openAdd" :label="__('admin.rd.add')" :short="__('admin.rd.add_short')"
                     :title="__('admin.rd.add_title')">
                     <x-bs-admin::icon name="ri-add" class="size-4" />
                 </x-bs-admin::button>
@@ -121,10 +121,10 @@
 
         <section aria-label="{{ __('admin.rd.list_label') }}" class="min-w-0 min-[600px]:rounded-md min-[600px]:border min-[600px]:border-border min-[600px]:bg-surface min-[600px]:shadow-card">
           <div class="@container/lt flex min-w-0 flex-col">
-            <x-bs-admin::group-row class="px-2" :groups="$groups" :active="$tab" model="tab" :label="__('admin.rd.tabs_label')" />
+            <x-bs-admin::group-row class="px-2" :groups="$groups" :active="$tab" model="tab" :label="__('admin.rd.tabs_label')" data-guide="tabs" />
             <div class="flex flex-wrap items-center gap-3 pb-3 min-[600px]:px-4 min-[600px]:pt-4">
                 <div class="min-w-0 flex-[1_1_12rem] text-body min-[900px]:max-w-[30em]">
-                    <x-bs-admin::search id="rd-search" :label="__('admin.rd.search_label')" placeholder="/gioi-thieu"
+                    <x-bs-admin::search id="rd-search" data-guide="search" :label="__('admin.rd.search_label')" placeholder="/gioi-thieu"
                         :clear-label="__('admin.rd.search_clear')" clear-action="clearSearch" :clear-on="$q !== ''"
                         maxlength="{{ RedirectDirectory::SEARCH_MAX }}" wire:model.live.debounce.300ms="search" />
                 </div>
@@ -197,7 +197,7 @@
                         @endphp
                         <x-bs-admin::list.row wire:key="rd-{{ $key }}" :selected="$on">
                             <x-bs-admin::list.cell col="chk">
-                                <x-bs-admin::list.check :checked="$on" :label="__('admin.rd.sel_one', ['from' => $r['from']])" wire:click="togglePick({{ Js::from([$key]) }})" />
+                                <x-bs-admin::list.check :checked="$on" :label="__('admin.rd.sel_one', ['from' => $r['from']])" wire:click="togglePick({{ Js::from([$key]) }})" data-guide="row-check" />
                             </x-bs-admin::list.cell>
                             <x-bs-admin::list.cell col="main">
                                 <div class="flex min-w-0 flex-col gap-0.5">
@@ -249,7 +249,7 @@
                                             <x-bs-admin::icon name="ri-arrow-go-back" class="size-4" /> {{ __('admin.rd.restore') }}
                                         </x-bs-admin::button>
                                     @else
-                                        <x-bs-admin::button size="sm" variant="soft" color="primary" data-row-btn :aria-label="__('admin.rd.edit_aria', ['from' => $r['from']])" wire:click="openEdit({{ Js::from($key) }})">
+                                        <x-bs-admin::button size="sm" variant="soft" color="primary" data-row-btn data-guide="row-edit" :aria-label="__('admin.rd.edit_aria', ['from' => $r['from']])" wire:click="openEdit({{ Js::from($key) }})">
                                             <x-bs-admin::icon name="ri-pencil" class="size-4" /> {{ __('admin.rd.edit') }}
                                         </x-bs-admin::button>
                                     @endif

@@ -57,8 +57,8 @@
                     <x-bs-admin::button size="sm" variant="outline" color="secondary" wire:click="openBlockImagePicker('{{ $i }}.props.bg_image')">{{ __('entries.look_image_change') }}</x-bs-admin::button>
                     <x-bs-admin::button size="sm" variant="outline" color="secondary" wire:click="removeLookImage({{ $i }})">{{ __('entries.look_image_remove') }}</x-bs-admin::button>
                 </div>
-                <div class="block-look__setting" role="group" aria-labelledby="look-{{ $i }}-overlay">
-                    <span class="block-look__label" id="look-{{ $i }}-overlay">{{ __('entries.look_overlay') }}</span>
+                <div class="block-look__setting" role="group" aria-labelledby="{{ $idp ?? '' }}look-{{ $i }}-overlay">
+                    <span class="block-look__label" id="{{ $idp ?? '' }}look-{{ $i }}-overlay">{{ __('entries.look_overlay') }}</span>
                     <div class="seg">
                         @foreach (['0', '75', '90'] as $value)
                             <button type="button" wire:click="setLook({{ $i }}, 'overlay', '{{ $value }}')" aria-pressed="{{ ($props['overlay'] ?? '0') === $value ? 'true' : 'false' }}">{{ __('entries.look_overlay_'.$value) }}</button>
@@ -77,8 +77,8 @@
     <fieldset class="block-look__group">
         <legend>{{ __('entries.look_layout') }}</legend>
         @foreach ($look['split'] ? ['spacing_top', 'spacing_bottom'] : ['spacing'] as $row)
-            <div class="block-look__setting" role="group" aria-labelledby="look-{{ $i }}-{{ $row }}">
-                <span class="block-look__label" id="look-{{ $i }}-{{ $row }}">{{ __('entries.look_'.$row) }}</span>
+            <div class="block-look__setting" role="group" aria-labelledby="{{ $idp ?? '' }}look-{{ $i }}-{{ $row }}">
+                <span class="block-look__label" id="{{ $idp ?? '' }}look-{{ $i }}-{{ $row }}">{{ __('entries.look_'.$row) }}</span>
                 <div class="seg">
                     @foreach (['none', 's', 'm', 'l', 'xl'] as $value)
                         <button type="button" wire:click="setLook({{ $i }}, '{{ $row }}', '{{ $value }}')" aria-pressed="{{ $pressed($row === 'spacing' ? 'spacing_top' : $row, $value) }}">{{ __('entries.look_spacing_'.$value) }}</button>
@@ -90,8 +90,8 @@
             <p class="block-look__hint">{{ __('entries.look_spacing_unset') }}</p>
         @endif
         @foreach ($choiceRow as $prop => $values)
-            <div class="block-look__setting" role="group" aria-labelledby="look-{{ $i }}-{{ $prop }}">
-                <span class="block-look__label" id="look-{{ $i }}-{{ $prop }}">{{ __('entries.look_'.$prop) }}</span>
+            <div class="block-look__setting" role="group" aria-labelledby="{{ $idp ?? '' }}look-{{ $i }}-{{ $prop }}">
+                <span class="block-look__label" id="{{ $idp ?? '' }}look-{{ $i }}-{{ $prop }}">{{ __('entries.look_'.$prop) }}</span>
                 <div class="seg">
                     @foreach ($values as $value)
                         <button type="button" wire:click="setLook({{ $i }}, '{{ $prop }}', '{{ $value }}')" aria-pressed="{{ ($props[$prop] ?? $values[$prop === 'width' ? 1 : 0]) === $value ? 'true' : 'false' }}">{{ __('entries.look_'.$prop.'_'.$value) }}</button>
@@ -111,16 +111,16 @@
     {{-- wire:ignore.self: a choice re-renders the panel, and the section stays as the user left it. --}}
     <details class="block-look__group" wire:ignore.self>
         <summary>{{ __('entries.look_advanced') }} <span class="block-look__hint">{{ $summary }}</span></summary>
-        <div class="block-look__setting" role="group" aria-labelledby="look-{{ $i }}-hide_on">
-            <span class="block-look__label" id="look-{{ $i }}-hide_on">{{ __('entries.look_hide_on') }}</span>
+        <div class="block-look__setting" role="group" aria-labelledby="{{ $idp ?? '' }}look-{{ $i }}-hide_on">
+            <span class="block-look__label" id="{{ $idp ?? '' }}look-{{ $i }}-hide_on">{{ __('entries.look_hide_on') }}</span>
             <div class="seg">
                 @foreach (['none', 'desktop', 'mobile'] as $value)
                     <button type="button" wire:click="setLook({{ $i }}, 'hide_on', '{{ $value }}')" aria-pressed="{{ $hideOn === $value ? 'true' : 'false' }}">{{ __('entries.look_hide_on_'.$value) }}</button>
                 @endforeach
             </div>
         </div>
-        <div class="block-look__setting" role="group" aria-labelledby="look-{{ $i }}-motion">
-            <span class="block-look__label" id="look-{{ $i }}-motion">{{ __('entries.look_motion') }}</span>
+        <div class="block-look__setting" role="group" aria-labelledby="{{ $idp ?? '' }}look-{{ $i }}-motion">
+            <span class="block-look__label" id="{{ $idp ?? '' }}look-{{ $i }}-motion">{{ __('entries.look_motion') }}</span>
             <div class="seg">
                 @foreach (['auto', 'none', 'fade', 'rise'] as $value)
                     <button type="button" wire:click="setLook({{ $i }}, 'motion', '{{ $value }}')" aria-pressed="{{ $motion === $value ? 'true' : 'false' }}">{{ __('entries.look_motion_'.$value) }}</button>

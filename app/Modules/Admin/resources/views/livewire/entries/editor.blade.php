@@ -298,9 +298,15 @@
 
                     @if ($showBuilder)
                         <div x-show="tab === 'builder'" x-cloak class="flex flex-col gap-3 px-5 pt-4 pb-5">
-                            <div>
-                                <p class="m-0 text-body font-semibold text-text-strong">{{ __($isPage ? 'entries.ed.builder_head' : 'entries.ed.builder_head_post', ['n' => $prose ? ($proseBlank ? 0 : 1) : count($blocks)]) }}</p>
-                                <p class="m-0 mt-0.5 text-small text-text-muted">{{ __('entries.ed.builder_sub', ['lang' => $localeLabel]) }}</p>
+                            <div class="flex flex-wrap items-start justify-between gap-3">
+                                <div class="min-w-0">
+                                    <p class="m-0 text-body font-semibold text-text-strong">{{ __($isPage ? 'entries.ed.builder_head' : 'entries.ed.builder_head_post', ['n' => $prose ? ($proseBlank ? 0 : 1) : count($blocks)]) }}</p>
+                                    <p class="m-0 mt-0.5 text-small text-text-muted">{{ __('entries.ed.builder_sub', ['lang' => $localeLabel]) }}</p>
+                                </div>
+                                {{-- the full-screen builder (builder/shell): a new page is saved first, so its frame has an address --}}
+                                <x-bs-admin::button size="sm" class="shrink-0" data-pb-open x-on:click="$dispatch('bs-builder-open', { opener: $el })">
+                                    <x-bs-admin::icon name="ri-fullscreen" :class="$glyph" /> {{ __('entries.pb.open') }}
+                                </x-bs-admin::button>
                             </div>
                             @if ($prose)
                                 @if (! $proseBlank)
@@ -836,6 +842,12 @@
         <x-bs-admin::preview-dialog :url="$frame['preview']['url']" :unit="$unit" />
     @endif
 
+    @if ($showBuilder)
+        @assets
+            @vite('resources/css/admin-builder.css')
+        @endassets
+        @include('admin::livewire.entries.partials.builder.shell')
+    @endif
     <x-bs-admin::unsaved-dialog :count="$changes" :label="$frame['title']" :save="$leave['method']" discard="discardChanges" :body="$leave['body']" :save-label="$leave['save']" :discard-label="$leave['discard']" />
 
     @if ($stale !== null)
