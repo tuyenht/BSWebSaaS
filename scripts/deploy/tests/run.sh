@@ -175,6 +175,8 @@ fresh() { # fresh <target>: a new fake prod at OLD, its fake DB files, profile a
     echo 'col|sites|extra|text|null' > "$FAKE/catalog-add-2100_01_01_000000_add_col"
     echo 'idx|sites|sites_extra_idx|valid' > "$FAKE/catalog-add-2100_01_01_000100_add_idx"
     echo 1 > "$FAKE/oneoff-count"; echo 2 > "$FAKE/pre-count"
+    mkdir -p "$PROD/storage/logs"   # an old line of each kind: from before the run, never counted
+    printf '[2026-01-01 00:00:00] production.ERROR: cached plan must not change result type\n[2026-01-01 00:00:00] production.CRITICAL: The superuser database password is loaded\n' > "$PROD/storage/logs/laravel.log"
     printf '/bai-1\n/bai-2\n' > "$FAKE/pages"; echo 404 > "$FAKE/code_bai-1"   # release_pages keeps the first that opens
     cat > "$S/profile" <<EOF
 PROD=$PROD PREFIX=fake_deploy_ COMPOSE_PROJECT=fake-deploy BK=$S/bk SECRETS=$S/secret.env DEPLOY_RUNS=$RUNS
@@ -446,6 +448,28 @@ fresh "$FULL"; touch "$FAKE/fail-reload-once"; launch
 echo 500 > "$FAKE/code_bai-2"; launch 7
 ok '[ "$RC" = 1 ] && says "DỪNG (bước 8)" && ! says "Code trên đĩa đã đổi" && ! says "NGAY"' "a step-8 stop after a passing guard does not say the code is half-updated"
 rm -f "$FAKE/code_bai-2"
+
+echo "== step 8 reads the app's own log file"
+fresh "$FULL"; echo '[2026-01-02 00:00:00] production.ERROR: SQLSTATE[0A000]: cached plan must not change result type' > "$FAKE/log-on-reload"; launch
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 8)" && says "cached plan"' "a cached-plan error the reload left in laravel.log stops step 8"
+fresh "$FULL"; echo '[2026-01-02 00:00:00] production.CRITICAL: The superuser database password is loaded in a production app process' > "$FAKE/log-on-reload"; launch
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 8)" && says "mật khẩu superuser"' "a superuser-password warning in laravel.log stops step 8"
+fresh "$FULL"; printf '[2026-01-02 00:00:00] production.ERROR: no mail for someone@example.test\n[2026-01-02 00:00:00] production.WARNING: w\n' > "$FAKE/log-on-reload"; launch
+ok '[ "$RC" = 0 ] && says "nhật ký app từ lúc nạp lại: 1" && says "no mail for <email>" && ! says "someone@example.test"' "another error is counted and shown with the address masked, and does not stop the run"
+fresh "$FULL"; launch
+ok '[ "$RC" = 0 ] && says "nhật ký app từ lúc nạp lại: 0"' "lines from before the run are not counted"
+fresh "$FULL"; echo "stderr=? debug" > "$FAKE/log-channel"; launch
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 0)" && head_is "$OLD"' "an app that logs elsewhere stops the run before anything changes"
+fresh "$FULL"; echo "single=/app/storage/logs/laravel.log critical" > "$FAKE/log-channel"; launch
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 0)" && head_is "$OLD"' "a log level that drops errors stops the run before anything changes"
+fresh "$FULL"; rm "$PROD/storage/logs/laravel.log"; launch
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 0)" && head_is "$OLD"' "a missing log file stops the run before anything changes"
+fresh "$FULL"; touch "$FAKE/fail-reload-once"; launch; : > "$PROD/storage/logs/laravel.log"
+echo '[2026-01-02 00:00:00] production.ERROR: cached plan must not change result type' > "$FAKE/log-on-reload"; launch 7
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 8)" && says "cached plan"' "a log emptied between two attempts is still read"
+
+fresh "$FULL"; launch; rm "$PROD/storage/logs/laravel.log"; launch rollback
+ok '[ "$RC" = 0 ] && head_is "$OLD"' "a rollback goes on without the log file"
 
 echo "== lock timeout: retried, PgBouncer restarted after every attempt"
 fresh "$FULL"; echo 1 > "$FAKE/lockfail-2100_01_01_000000_add_col"; launch

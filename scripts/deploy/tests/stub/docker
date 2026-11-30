@@ -27,6 +27,7 @@ artisan() {
         --version) echo "Laravel Framework 13.1.0" ;;
         octane:reload) if [ -e "$FAKE/fail-reload-once" ]; then rm -f "$FAKE/fail-reload-once"; echo "reload failed"; exit 1; fi
             if [ -e "$FAKE/fail-reload-after-sync" ] && grep -q "artisan rbac:sync" "$FAKE/calls.log" 2>/dev/null; then rm -f "$FAKE/fail-reload-after-sync"; echo "reload failed"; exit 1; fi
+            if [ -e "$FAKE/log-on-reload" ]; then cat "$FAKE/log-on-reload" >> "$FAKE_PROD/storage/logs/laravel.log"; fi
             echo "ok $1" ;;
         view:clear|view:cache|optimize|rbac:sync|media:reconcile-content-usage|fake:oneoff|fake:pre) echo "ok $1" ;;
         list) # a long list with the command near the top, like the real one: a reader that stops at the match cuts the writer off
@@ -105,7 +106,7 @@ case "$1" in
                 *) echo "stub docker: pg no answer: $*" >&2; exit 3 ;;
             esac ;;
             *:php) if [ "$2" = artisan ]; then shift 2; artisan "$@"
-                   elif [ "$2" = -r ]; then case "$3" in *"echo 1"*) echo 1 ;; *config.php*) echo unset ;; *) exit 3 ;; esac
+                   elif [ "$2" = -r ]; then case "$3" in *"echo 1"*) echo 1 ;; *logging*) if [ -e "$FAKE/log-channel" ]; then cat "$FAKE/log-channel"; else echo "single=/app/storage/logs/laravel.log debug"; fi ;; *config.php*) echo unset ;; *) exit 3 ;; esac
                    else exit 3; fi ;;
             *:curl) shift; curl_sim "$@" ;;
             *:composer) echo "Nothing to install, update or remove" ;;
