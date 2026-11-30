@@ -96,7 +96,7 @@ describe('the leads inbox (board 16)', function (): void {
             // pinned: the row's «Khác ▾» never takes it, at 1366 or any width
             ->and($new?->getAttribute('data-pin'))->toBe('1')
             ->and($new?->querySelector('[data-hot]')?->textContent)->toContain('2')
-            ->and($new?->querySelector('[data-hot]')?->getAttribute('class'))->toContain('bg-admin-primary');
+            ->and($new?->querySelector('[data-hot]')?->getAttribute('class'))->toContain('bg-primary text-white');
     });
 
     it('ends the description with the «Biểu mẫu» link under the board\'s form icon', function (): void {
@@ -228,10 +228,10 @@ it('words the order step as locked for a member who only sees the categories', f
         ->and($order($theirs)['v'][0]['text'])->toBe(__('guide.cats.order_off'));
 })->with(['cats', 'catalog_cats']);
 
-it('places a sticky reader under the admin top bar', function (string $view): void {
+it('places a sticky reader under the admin top bar (the top bar height token)', function (string $view): void {
     $src = (string) file_get_contents(base_path("app/Modules/Admin/resources/views/livewire/{$view}.blade.php"));
 
-    expect($src)->toContain('lg:sticky lg:top-[calc(var(--spacing-header)+1rem)]')
+    expect($src)->toContain('lg:sticky lg:top-[calc(var(--topbar-height)+1rem)]')
         ->not->toContain('lg:sticky lg:top-4');
 })->with(['entries/review-inbox', 'forms/editor']);
 

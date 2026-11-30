@@ -134,7 +134,7 @@
                 @elseif ($n !== null)
                     <span @if ($group['hot'] ?? false) data-hot @endif @class([
                         'inline-flex min-w-5 items-center justify-center rounded-full px-1.5 text-caption font-semibold leading-normal',
-                        'bg-admin-primary text-white' => $group['hot'] ?? false,
+                        'bg-primary text-white' => $group['hot'] ?? false,
                         'bg-surface-hover text-text' => ! $on && ! ($group['hot'] ?? false),
                         'bg-primary/10 text-primary-text' => $on && ! ($group['hot'] ?? false),
                     ])>{{ $n }}</span>
