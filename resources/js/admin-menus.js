@@ -1217,6 +1217,17 @@ if (typeof window !== 'undefined' && window.Alpine) {
             draft() {
                 return buildDraft(this.items, JSON.parse(this.saved), this.menu.version);
             },
+            // the items left without a name the menu can show: the head's «N lỗi · Xem lỗi đầu tiên»
+            invalidCount() {
+                return this.items.filter((it) => this.labelErr(it)).length;
+            },
+            firstInvalid() {
+                const bad = this.items.find((it) => this.labelErr(it));
+                if (bad) {
+                    this.sel = bad.key;
+                    this.focusItem(bad.key);
+                }
+            },
             async save() {
                 if (!this.menu || this.saveBusy || !this.dirty().n || this.locked()) {
                     return;

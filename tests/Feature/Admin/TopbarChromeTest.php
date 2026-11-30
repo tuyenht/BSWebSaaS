@@ -483,20 +483,26 @@ function shellMainAndTrail(string $html): array
 }
 
 it('keeps the library\'s trail on phones for a member who may not upload: no «Tải lên», not top-level', function (): void {
+    $headTrail = fn (string $html) => platformShellDom($html)->querySelector('[data-screen-head] > nav[aria-label="'.__('admin.breadcrumb').'"]');
     $viewer = User::factory()->create();
     app(Tenancy::class)->enter(1, fn () => grantRole($viewer, 'media-looker', ['media.view']));
-    [$classes, $trail] = shellMainAndTrail((string) $this->actingAs($viewer->fresh())->withSession(['locale' => 'vi'])->get('http://a.test/admin/media')->assertOk()->getContent());
+    $html = (string) $this->actingAs($viewer->fresh())->withSession(['locale' => 'vi'])->get('http://a.test/admin/media')->assertOk()->getContent();
+    [$classes, $trail] = shellMainAndTrail($html);
 
+    // the library draws its trail in its own head; the shell none, and <main> is not marked top-level
     expect($classes)->not->toContain('max-[599.98px]:pt-3')
-        ->and($trail)->not->toBeNull()
-        ->and(platformShellClasses($trail))->not->toContain('max-[599.98px]:hidden');
+        ->and($trail)->toBeNull()
+        ->and($headTrail($html))->not->toBeNull()
+        ->and(platformShellDom($html)->querySelector('main')?->hasAttribute('data-top-level'))->toBeFalse();
 
-    // one who may upload gets the board's top-level head
+    // one who may upload gets the board's top-level head: 12px under the bar, the trail stepping aside on phones
     $uploader = User::factory()->create();
     app(Tenancy::class)->enter(1, fn () => grantRole($uploader, 'media-sender', ['media.view', 'media.upload']));
-    [$classes, $trail] = shellMainAndTrail((string) $this->actingAs($uploader->fresh())->withSession(['locale' => 'vi'])->get('http://a.test/admin/media')->assertOk()->getContent());
+    $html = (string) $this->actingAs($uploader->fresh())->withSession(['locale' => 'vi'])->get('http://a.test/admin/media')->assertOk()->getContent();
+    [$classes] = shellMainAndTrail($html);
     expect($classes)->toContain('max-[599.98px]:pt-3', '[@media(max-height:500px)]:pt-3')
-        ->and(platformShellClasses($trail))->toContain('max-[599.98px]:hidden');
+        ->and($headTrail($html))->not->toBeNull()
+        ->and(platformShellDom($html)->querySelector('main')?->hasAttribute('data-top-level'))->toBeTrue();
 });
 
 it('leaves the console screens on the shared screen head to it, and hides the trail on phones on a top-level screen', function (): void {
@@ -508,9 +514,13 @@ it('leaves the console screens on the shared screen head to it, and hides the tr
     $get = fn (string $path): array => shellMainAndTrail((string) $this->actingAs($operator->fresh())->withSession(['locale' => 'vi'])->get("http://{$host}{$path}")->assertOk()->getContent());
     $top = ['max-[599.98px]:pt-3', '[@media(max-height:500px)]:pt-3'];
 
-    // customers, websites, plans and the audit log draw their trail in their own head: the shell none
+    // customers, websites, plans and the audit log draw their trail in their own head: the shell none,
+    // so each page has exactly one trail
     foreach (['/tenants', '/sites', '/plans', '/audit'] as $path) {
-        expect($get($path)[1])->toBeNull($path);
+        $html = (string) $this->actingAs($operator->fresh())->withSession(['locale' => 'vi'])->get("http://{$host}{$path}")->assertOk()->getContent();
+        expect($get($path)[1])->toBeNull($path)
+            ->and(platformShellDom($html)->querySelectorAll('nav[aria-label="'.__('admin.breadcrumb').'"]'))->toHaveCount(1, $path)
+            ->and(platformShellDom($html)->querySelector('[data-screen-head] > nav[aria-label="'.__('admin.breadcrumb').'"]'))->not->toBeNull($path);
     }
     // customers and websites are the board's lvl1 screens; plans is one while it shows «Thêm gói»
     // (short form «+ Thêm», board 30); the log is not

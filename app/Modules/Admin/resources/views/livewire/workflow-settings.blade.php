@@ -46,24 +46,21 @@
     <script type="application/json" data-wf-state>@json($state)</script>
 
     <div class="flex max-w-295 flex-col gap-4">
-        {{-- Breadcrumb, title, description, reload --}}
-        <div class="flex flex-wrap items-start gap-4">
-            <div class="flex min-w-0 flex-[1_1_20rem] flex-col">
-                <nav aria-label="{{ __('admin.breadcrumb') }}" class="flex flex-wrap items-center gap-1 text-caption text-text-muted">
-                    <span>{{ __('admin.wf.crumb_settings') }}</span>
-                    <x-bs-admin::icon name="ri-arrow-right-s" :class="$glyph" />
-                    <span aria-current="page" class="text-text-strong">{{ __('admin.workflow_settings') }}</span>
-                </nav>
-                <h1 class="mt-1.5 mb-1 text-[calc(1.25rem+var(--user-text-boost))] font-semibold leading-snug text-text-strong">{{ __('admin.workflow_settings') }}</h1>
-                <p class="m-0 text-small leading-relaxed text-text-muted [text-wrap:pretty]">{{ __('admin.wf.desc') }}</p>
-            </div>
-            <div class="flex flex-wrap gap-2 min-[37.5rem]:mt-5.5">
-                <x-bs-admin::button variant="outline" color="secondary" wire:click="$refresh" wire:loading.attr="disabled" wire:target="$refresh">
-                    <x-bs-admin::icon name="ri-refresh" :class="$glyph" />
-                    <span>{{ __('admin.wf.reload') }}</span>
-                </x-bs-admin::button>
-            </div>
-        </div>
+        {{-- The shared screen head: the trail, the name, «Hướng dẫn», «Tải lại», the unsaved cluster (the board's
+             shellSave: «Chưa lưu · Bỏ thay đổi · Lưu thay đổi», from 600px; below, the bar at the bottom), the line
+             about the screen --}}
+        <x-bs-admin::screen-head :title="__('admin.workflow_settings')"
+            :crumb="[['label' => __('admin.wf.crumb_settings'), 'url' => route('admin.settings')], ['label' => __('admin.workflow_settings')]]"
+            :desc="__('admin.wf.desc')"
+            :guide="\App\Modules\Admin\Support\Guide\ScreenGuide::print('workflow', __('admin.workflow_settings'))">
+            <x-bs-admin::button variant="outline" color="secondary" wire:click="$refresh" wire:loading.attr="disabled" wire:target="$refresh" data-guide="reload">
+                <x-bs-admin::icon name="ri-refresh" :class="$glyph" />
+                <span>{{ __('admin.wf.reload') }}</span>
+            </x-bs-admin::button>
+            <x-slot:save>
+                <x-bs-admin::head-save wire:ignore dirty="dirtyCount() > 0" busy="busy" save="save()" reset="discard()" />
+            </x-slot:save>
+        </x-bs-admin::screen-head>
 
         {{-- Why the last save was refused: stays until a save goes through or it is closed --}}
         @if ($saveError !== '')
@@ -205,14 +202,14 @@
                                             </span>
                                         </span>
                                         <span wire:ignore.self class="wf-view" x-show="row({{ $k }}).template" {!! $hidden(! $has) !!}>
-                                            <button type="button" x-on:click="openPick({{ $k }})"
+                                            <button type="button" x-on:click="openPick({{ $k }})" data-guide="row-diagram"
                                                     class="inline-flex min-h-control items-center text-left text-caption font-semibold text-primary-text hover:underline any-pointer-coarse:min-h-hit">{{ __('admin.wf.view_steps') }}</button>
                                         </span>
                                         <span wire:ignore.self class="wf-none text-[calc(0.78125rem+var(--user-text-boost))] leading-normal text-text-muted" x-show="! row({{ $k }}).template" {!! $hidden($has) !!}>{{ __('admin.wf.none') }}</span>
                                     </span>
 
                                     <span class="wf-c3">
-                                        <button wire:ignore.self type="button" role="switch" class="switch-row"
+                                        <button wire:ignore.self type="button" role="switch" class="switch-row" data-guide="row-switch"
                                                 x-show="row({{ $k }}).template" {!! $hidden(! $has) !!}
                                                 aria-checked="{{ $row['active'] ? 'true' : 'false' }}" x-bind:aria-checked="row({{ $k }}).active ? 'true' : 'false'"
                                                 aria-label="{{ __('admin.wf.switch_label', ['name' => $row['label'], 'state' => $stateWord]) }}" x-bind:aria-label="switchLabel({{ $k }})"
@@ -227,9 +224,9 @@
 
                                     <span class="wf-c4">
                                         <span wire:ignore.self class="wf-narrow" x-show="row({{ $k }}).template" {!! $hidden(! $has) !!}>
-                                            <x-bs-admin::button variant="outline" color="secondary" size="sm" x-on:click="openPick({{ $k }})">{{ __('admin.wf.view_steps_short') }}</x-bs-admin::button>
+                                            <x-bs-admin::button variant="outline" color="secondary" size="sm" x-on:click="openPick({{ $k }})" data-guide="row-diagram-s">{{ __('admin.wf.view_steps_short') }}</x-bs-admin::button>
                                         </span>
-                                        <x-bs-admin::button variant="outline" color="secondary" size="sm" class="wf-change" x-on:click="openPick({{ $k }})">
+                                        <x-bs-admin::button variant="outline" color="secondary" size="sm" class="wf-change" data-guide="row-pick" x-on:click="openPick({{ $k }})">
                                             <x-bs-admin::icon wire:ignore.self name="ri-add" class="{{ $smallGlyph }}" x-show="! row({{ $k }}).template" :style="$has ? 'display: none' : null" />
                                             <x-bs-admin::icon wire:ignore.self name="ri-repeat-2" class="{{ $smallGlyph }}" x-show="row({{ $k }}).template" :style="$has ? null : 'display: none'" />
                                             <span wire:ignore x-text="row({{ $k }}).template ? @js(__('admin.wf.change')) : @js(__('admin.wf.choose'))">{{ $has ? __('admin.wf.change') : __('admin.wf.choose') }}</span>
@@ -244,15 +241,15 @@
             @endif
         </div>
 
-        {{-- Staged changes: discard or save them all at once --}}
+        {{-- Staged changes on a phone: discard or save them all at once (from 600px the head's cluster does) --}}
         <div wire:ignore.self x-show="dirtyCount() > 0" style="display: none"
-             class="sticky bottom-4 z-10 flex flex-wrap items-center gap-3 rounded-md border border-border bg-surface px-4 py-3 shadow-card">
+             class="sticky bottom-4 z-10 flex flex-wrap items-center gap-3 rounded-md border border-border bg-surface px-4 py-3 shadow-card min-[600px]:hidden">
             <p class="m-0 flex items-center gap-1.5 text-small font-semibold text-warning-text">
                 <x-bs-admin::icon name="ri-error-warning" :class="$glyph" />{{ __('admin.wf.dirty') }}
             </p>
             <span class="ml-auto flex flex-wrap gap-2 max-[37.5rem]:w-full max-[37.5rem]:*:flex-[1_1_8.75rem]">
                 <x-bs-admin::button wire:ignore.self variant="outline" color="secondary" x-on:click="discard()" x-bind:disabled="busy">{{ __('admin.wf.discard') }}</x-bs-admin::button>
-                <x-bs-admin::button wire:ignore.self color="primary" x-on:click="save()" x-bind:disabled="busy" x-bind:aria-busy="busy ? 'true' : 'false'">
+                <x-bs-admin::button wire:ignore.self color="primary" x-on:click="save()" x-bind:disabled="busy" x-bind:aria-busy="busy ? 'true' : 'false'" data-guide="save-b">
                     <x-bs-admin::icon name="ri-save-3" :class="$glyph" />
                     <span>{{ __('admin.wf.save') }}</span>
                 </x-bs-admin::button>

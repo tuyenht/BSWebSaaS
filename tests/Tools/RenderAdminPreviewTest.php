@@ -285,6 +285,18 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     });
     $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$page->ulid.'/edit')->assertOk()->getContent();
     file_put_contents($dir.'/editor.html', $html);
+    // «Trình dựng» over the same page (board 27): its layer is drawn with the editor and opened by its own
+    // script, so axe reads it in the editor's screen; beside it the frame's page for those blocks, which
+    // scripts/admin/builder-check.mjs answers the frame's form with (the static copy has no back end).
+    expect($html)->toContain('data-pb-host', 'aria-labelledby="pb-h1"', 'data-pb-open', 'data-ref-open="rail"');
+    // (the unsafe link the editor shows a problem for would be refused, as a save refuses it: a safe one here)
+    $pageBlocks = app(Tenancy::class)->enter(1, fn (): array => $page->translations()->where('locale', 'vi')->firstOrFail()->body['blocks']);
+    $pageBlocks[1]['props']['button_url_do'] = ['k' => 'url', 'url' => 'https://example.com/lien-he', 'blank' => true];
+    $frame = $this->actingAs($owner)->post('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$page->ulid.'/builder-preview', [
+        'locale' => 'vi', 'title' => 'Dịch vụ', 'blocks' => json_encode($pageBlocks, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 'nonce' => str_repeat('0', 32),
+    ])->assertOk()->getContent();
+    expect($frame)->toContain('data-pb-i="4"', 'name="bs-pb"');
+    file_put_contents($dir.'/editor-builder-frame.html', $frame);
 
     // Khách liên hệ: the inbox and one quote lead, whose answers sit under the form's labels and
     // whose ticked consent box shows the sentence stored with the lead.
@@ -1966,5 +1978,5 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect(file_get_contents($dir.'/lead-trashed-toast.html'))->toContain(e(__('leads.toast_trashed')), 'undoLast')
         ->and(file_get_contents($dir.'/leads-trash.html'))->toContain('Lê Văn Tùng', e(__('leads.trash_days_left', ['n' => LeadTrash::daysLeft(now()->subDays(12), now())])))
         ->and(file_get_contents($dir.'/lead-trash-detail.html'))->toContain('data-state="in-trash"', 'restoreLead(');
-    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 178);
+    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 179);
 });
