@@ -88,7 +88,7 @@
         <x-bs-admin::screen-head :title="__('categories.title', ['section' => $label])"
             :crumb="[['label' => $label, 'url' => $listUrl], ['label' => $u('crumb')]]"
             :desc="$products ? $u('desc_products') : $u('desc_posts', ['section' => $lowerLabel])"
-            :guide="\App\Modules\Admin\Support\Guide\ScreenGuide::print($products ? 'catalog_cats' : 'cats', __('categories.title', ['section' => $label]))">
+            :guide="\App\Modules\Admin\Support\Guide\ScreenGuide::print($products ? 'catalog_cats' : 'cats', __('categories.title', ['section' => $label]), fill: ['list' => $support || $limitNames === null ? '' : implode(', ', $limitNames)])">
             <x-bs-admin::button class="shrink-0" x-on:click="openAdd(null)" aria-disabled="{{ $off }}" :title="$offWhy" data-guide="add"
                 :label="$u('add')" :short="__('admin.list.add_short')">
                 <x-bs-admin::icon name="ri-add" class="size-4" />
@@ -138,7 +138,7 @@
                 <x-bs-admin::alert color="warning" icon="ri-user-shared" role="note">{{ $u('support_banner') }}</x-bs-admin::alert>
             @endif
             @if ($role)
-                <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-small text-text-muted @max-[56.24rem]:order-last" role="note">
+                <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-small text-text-muted @max-[56.24rem]:order-last" role="note" @if (! $support && $limitNames !== null) data-guide="scope" @endif>
                     <x-bs-admin::icon name="ri-shield-user" class="size-4 shrink-0" />
                     <x-bs-admin::badge soft pill color="primary">{{ $role }}</x-bs-admin::badge>
                     <x-bs-admin::button size="sm" variant="ghost" color="primary" x-on:click="roleOpen = !roleOpen" x-bind:aria-expanded="roleOpen.toString()">
@@ -203,7 +203,7 @@
                         <span class="w-[calc(13rem+var(--user-text-boost)*8)] shrink-0 text-right">{{ $u('col_act') }}</span>
                     </div>
 
-                    <x-bs-admin::tree host move="treeMove" narrow-step="1.25rem" :label="$u('tree_label', ['section' => $lowerLabel])" :max-depth="$depth" :noun="$u('tree_noun')">
+                    <x-bs-admin::tree host move="treeMove" narrow-step="1.25rem" data-guide="rows" :label="$u('tree_label', ['section' => $lowerLabel])" :max-depth="$depth" :noun="$u('tree_noun')">
                         @foreach ($rows as $r)
                             @php
                                 $n = $r['node'];

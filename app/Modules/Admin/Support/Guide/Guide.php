@@ -58,14 +58,17 @@ final class Guide
     }
 
     /**
-     * A step: one or more ways to read it, each on its own element; the first one shown wins.
+     * A step: one or more ways to read it, each on its own element; the first one shown wins. A
+     * listed-only step (`tour` false: the design's steps without «Chỉ cho tôi») is read in the drawer
+     * alone, without its button, and a tour of the part passes it by; it is still listed only while its
+     * element shows.
      *
      * @param  list<array{target: string, title: string, text: string}>  $variants
      * @return array<string, mixed>
      */
-    public static function step(string $id, array $variants, bool $intro = false): array
+    public static function step(string $id, array $variants, bool $intro = false, bool $tour = true): array
     {
-        return ['id' => $id, 'intro' => $intro, 'v' => array_map(
+        return ['id' => $id, 'intro' => $intro, 'tour' => $tour, 'v' => array_map(
             fn (array $v): array => ['t' => $v['target'], 'title' => $v['title'], 'text' => $v['text']],
             $variants,
         )];

@@ -241,7 +241,7 @@
                 <x-bs-admin::tool-row class="@min-[56.25rem]/lt:min-w-0 @min-[56.25rem]/lt:flex-[1_1_auto] @min-[56.25rem]/lt:flex-wrap @min-[56.25rem]/lt:gap-3">
                     @if ($canManage && $pageUlids !== [])
                         <div class="min-w-0 @min-[56.25rem]/lt:hidden">
-                            <x-bs-admin::list.check :checked="$allState" :label="$selLabel" :aria-label="$selAria" visible wire:click="{{ $selectCall }}" />
+                            <x-bs-admin::list.check :checked="$allState" :label="$selLabel" :aria-label="$selAria" visible wire:click="{{ $selectCall }}" data-guide="bulk-all" />
                         </div>
                     @endif
                     <x-bs-admin::filter-panel class="ms-auto flex-nowrap min-[900px]:min-w-0 min-[900px]:shrink min-[900px]:flex-wrap @min-[56.25rem]/lt:ms-0 @min-[56.25rem]/lt:min-w-0 @min-[56.25rem]/lt:shrink @min-[56.25rem]/lt:flex-wrap" :sections="$sections"
@@ -395,7 +395,7 @@ JS, ['@ULID@' => (string) Js::from($product->ulid)]) : '{}';
                     <x-bs-admin::list.row wire:key="{{ $rowKey }}" data-row-ulid="{{ $product->ulid }}" :selected="in_array($product->ulid, $picked, true)" :data-name="$quickEdit ? $name : null" :data-slug="$quickEdit ? ($slugLeaf ?? '') : null" x-data="{{ $rowX }}">
                         @if ($canManage)
                             <x-bs-admin::list.cell col="chk">
-                                <x-bs-admin::list.check :checked="in_array($product->ulid, $picked, true)" :label="__('catalog.bulk_sel_named', ['name' => $name])" wire:click="toggleSelect(['{{ $product->ulid }}'])" />
+                                <x-bs-admin::list.check :checked="in_array($product->ulid, $picked, true)" :label="__('catalog.bulk_sel_named', ['name' => $name])" wire:click="toggleSelect(['{{ $product->ulid }}'])" data-guide="row-check" />
                             </x-bs-admin::list.cell>
                         @endif
                         <x-bs-admin::list.cell col="main">

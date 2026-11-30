@@ -148,9 +148,9 @@ it('gives every screen guide its words in the four admin languages, none left as
     }
 })->with(['vi', 'en', 'ja', 'zh']);
 
-it('points every guide step at a mark its screen draws', function (): void {
-    // the screen's own views, beside the shared components every screen draws from (the row ⋮, the
-    // filter buttons, the save cluster, the Settings frame)
+it('points every guide step at a mark its screen draws, counting a shared part\'s marks only where the screen uses that part', function (): void {
+    // the screen's own views; the partials they @include and the shared components (<x-bs-admin::…>) they use,
+    // and those the components use in turn, add their marks — a component the screen does not use adds none
     $views = base_path('app/Modules/Admin/resources/views/');
     $own = [
         'dashboard' => ['livewire/dashboard.blade.php'],
@@ -181,16 +181,71 @@ it('points every guide step at a mark its screen draws', function (): void {
 
         return $out;
     };
-    $shared = $marks(implode('', array_map('file_get_contents', glob($views.'components/{,*/}*.blade.php', GLOB_BRACE) ?: [])));
+    // what a view draws, through what it includes and the components it uses
+    $drawn = function (string $file, array &$seen = []) use (&$drawn, $views, $marks): array {
+        if (isset($seen[$file]) || ! is_file($views.$file)) {
+            return [];
+        }
+        $seen[$file] = true;
+        $source = (string) file_get_contents($views.$file);
+        $out = $marks($source);
+        preg_match_all('/<x-bs-admin::([a-z0-9.-]+)/', $source, $tags);
+        foreach (array_unique($tags[1]) as $tag) {
+            $path = 'components/'.str_replace('.', '/', $tag);
+            array_push($out, ...$drawn($path.'.blade.php', $seen), ...$drawn($path.'/index.blade.php', $seen));
+        }
+        preg_match_all("/@include\\('admin::([a-z0-9._-]+)'/", $source, $inc);
+        foreach (array_unique($inc[1]) as $view) {
+            array_push($out, ...$drawn(str_replace('.', '/', $view).'.blade.php', $seen));
+        }
+
+        return $out;
+    };
 
     $targets = ScreenGuide::targets();
     expect(array_keys($targets))->toEqualCanonicalizing(array_keys($own));
     foreach ($targets as $screen => $list) {
-        $drawn = [...$shared, ...$marks(implode('', array_map(fn (string $f): string => (string) file_get_contents($views.$f), $own[$screen])))];
+        $seen = [];
+        $on = [];
+        foreach ($own[$screen] as $file) {
+            array_push($on, ...$drawn($file, $seen));
+        }
         foreach ($list as $target) {
-            expect(in_array($target, $drawn, true))->toBeTrue($screen.' → '.$target);
+            expect(in_array($target, $on, true))->toBeTrue($screen.' → '.$target);
         }
     }
+});
+
+it('marks the steps the boards list without «Chỉ cho tôi» as listed-only, words a locked control as locked, and names a member\'s categories', function (): void {
+    $owner = shOwner();
+    $steps = fn (array $g): array => collect($g['parts'][0]['steps'])->keyBy('id')->all();
+
+    [$products, $redirects, $customers, $cats, $scoped] = app(Tenancy::class)->enter(1, fn (): array => [
+        ScreenGuide::for('products', $owner, 'X')->toArray($owner, 1),
+        ScreenGuide::section('redirects', $owner, 'X', true)->toArray($owner, 1),
+        ScreenGuide::for('customers', $owner, 'X')->toArray($owner, 1),
+        ScreenGuide::for('cats', $owner, 'X')->toArray($owner, 1),
+        ScreenGuide::for('catalog_cats', $owner, 'X', null, null, ['list' => 'Tin tức, Sự kiện'])->toArray($owner, 1),
+    ]);
+
+    $p = $steps($products);
+    expect($p['add']['tour'])->toBeTrue()
+        ->and($p['search']['tour'])->toBeFalse()
+        ->and($p['bulk']['tour'])->toBeFalse()
+        // the phone's select-all box first, then a row's box, each with its own words
+        ->and(array_column($p['bulk']['v'], 't'))->toBe(['bulk-all', 'row-check'])
+        ->and(array_column($p['bulk']['v'], 'text'))->toBe([__('guide.products.bulk_all'), __('guide.products.bulk')])
+        ->and($steps($redirects)['bulk']['tour'])->toBeFalse()
+        ->and($steps($redirects)['add']['tour'])->toBeTrue()
+        // a website owner may not change a customer's plan: the step says the control is locked
+        ->and($steps($customers)['plan']['v'][0]['text'])->toBe(__('guide.customers.plan_off'))
+        ->and($steps($customers)['plan']['tour'])->toBeFalse()
+        // the scope step only for a member who works in a few categories, naming them
+        ->and($steps($cats))->not->toHaveKey('scope')
+        ->and($steps($cats)['order']['tour'])->toBeFalse()
+        ->and($steps($scoped)['scope']['tour'])->toBeTrue()
+        ->and($steps($scoped)['scope']['v'][0]['text'])->toBe(__('guide.cats.scope', ['list' => 'Tin tức, Sự kiện']))
+        ->and(array_key_first($steps($scoped)))->toBe('scope');
 });
 
 it('tells the dashboard\'s role box whether the website goes through an approval flow', function (): void {

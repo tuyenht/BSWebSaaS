@@ -197,7 +197,7 @@
                         @endphp
                         <x-bs-admin::list.row wire:key="rd-{{ $key }}" :selected="$on">
                             <x-bs-admin::list.cell col="chk">
-                                <x-bs-admin::list.check :checked="$on" :label="__('admin.rd.sel_one', ['from' => $r['from']])" wire:click="togglePick({{ Js::from([$key]) }})" />
+                                <x-bs-admin::list.check :checked="$on" :label="__('admin.rd.sel_one', ['from' => $r['from']])" wire:click="togglePick({{ Js::from([$key]) }})" data-guide="row-check" />
                             </x-bs-admin::list.cell>
                             <x-bs-admin::list.cell col="main">
                                 <div class="flex min-w-0 flex-col gap-0.5">

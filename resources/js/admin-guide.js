@@ -167,7 +167,7 @@ function build() {
                 for (const v of s.v || []) {
                     const e = target(v.t);
                     if (e) {
-                        return { e, raw: nrm(v.title), title: rich(v.title, e), text: rich(v.text, e), tour: true, ch: ch.id, intro: !!s.intro };
+                        return { e, raw: nrm(v.title), title: rich(v.title, e), text: rich(v.text, e), tour: s.tour !== false, ch: ch.id, intro: !!s.intro };
                     }
                 }
                 return null;
@@ -179,8 +179,10 @@ function build() {
     });
     return { list: chs.flatMap((c) => c.list), chapters: chs };
 }
-// the steps listed in the drawer: the numbered ones (the opening one is the role box, said above)
+// the steps listed in the drawer: the numbered ones (the opening one is the role box, said above). A
+// listed-only step (tour: false) is read in the drawer alone: no «Chỉ cho tôi», and a tour passes it by.
 const listed = (ch) => ch.list.filter((s) => !s.intro);
+const toured = (l) => l.filter((s) => s.tour);
 const chIdx = (chs, id) => chs.findIndex((c) => c.id === id);
 const chSeen = () => {
     const v = load(memo(CKEY))[slot()];
@@ -386,14 +388,15 @@ export function openPanel(btn, opt = {}) {
         chs.forEach((ch, ci) => {
             const st = listed(ch);
             const N = st.length;
+            const R = toured(st).length;
             const on = ch.id === openId;
             const bid = 'bg-ch-' + ci;
             h += '<section class="bg-ch"><h3 class="bg-chh"><button type="button" class="bg-cht" aria-expanded="' + on + '" aria-controls="' + bid + '"><span>' +
                 esc(say('part', { n: ci + 1, title: '\u0000' })).replace('\u0000', ch.title) + ' · ' + esc(stepsOf(N)) +
                 (seen.indexOf(ch.id) >= 0 ? '<span class="bg-seen">' + icon('check') + esc(say('seen')) + '</span>' : '') + '</span>' + icon('down') + '</button></h3><div class="bg-chb" id="' + bid + '"' + (on ? '' : ' hidden') + '>';
-            h += '<ol>' + st.map((s, i) => '<li><b>' + say('title_sep', { title: s.title }) + '</b> ' + s.text + showBtn(ch.id, i, s.raw) + '</li>').join('') + '</ol>';
-            if (N) {
-                h += '<button class="bg-go" type="button" data-ch="' + esc(ch.id) + '">' + icon('cursor') + esc(runOf(N)) + '</button>';
+            h += '<ol>' + st.map((s, i) => '<li><b>' + say('title_sep', { title: s.title }) + '</b> ' + s.text + (s.tour ? showBtn(ch.id, i, s.raw) : '') + '</li>').join('') + '</ol>';
+            if (R) {
+                h += '<button class="bg-go" type="button" data-ch="' + esc(ch.id) + '">' + icon('cursor') + esc(runOf(R)) + '</button>';
             }
             h += '</div></section>';
         });
@@ -1043,7 +1046,7 @@ function place(dir) {
     arm(s.e);
 }
 function runChapter(b, i) {
-    const l = b.chapters[i].list;
+    const l = toured(b.chapters[i].list);
     list = l.filter((x) => x.intro).concat(l.filter((x) => !x.intro)); // the opening step runs before step 1
     if (!list.length) {
         dropTour();

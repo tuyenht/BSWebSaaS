@@ -182,7 +182,7 @@
     $card = 'min-w-0 rounded-md border border-border bg-surface shadow-card';
     $h2 = 'm-0 text-[calc(1.125rem+var(--user-text-boost))] font-semibold leading-snug text-text-strong [overflow-wrap:anywhere]';
 @endphp
-<div class="leads group/kl @container/kl flex flex-col gap-4 max-[599.98px]:gap-2" data-open="{{ $opened ? '1' : '0' }}"
+<div class="leads group/kl @container/kl flex flex-col gap-4 max-[599.98px]:gap-2 [@media(max-height:500px)]:gap-2" data-open="{{ $opened ? '1' : '0' }}"
      x-on:leads-export-ready.window="window.location.assign($event.detail.url)">
 
     <x-bs-admin::screen-head :title="__('leads.title')" gap="0.5rem" :crumb="[['label' => __('leads.title')]]"
@@ -349,7 +349,7 @@
                 @if ($rows->count() < $matchN && $rows->count() < \App\Modules\Admin\Livewire\Forms\Inbox::MAX_ROWS)
                     <div class="flex flex-wrap items-center justify-center gap-2 border-t border-border p-3 text-small text-text-muted">
                         <span>{{ __('leads.shown_of', ['n' => $num($rows->count()), 'm' => $fmt($countOf($matchN))]) }}</span>
-                        <x-bs-admin::button variant="outline" color="secondary" wire:click="loadMore">
+                        <x-bs-admin::button variant="outline" color="secondary" wire:click="loadMore" data-guide="older">
                             <x-bs-admin::icon name="ri-arrow-down" class="size-4" /> {{ __('leads.load_more') }}
                         </x-bs-admin::button>
                     </div>

@@ -248,7 +248,7 @@
         {{-- Loại website: read only --}}
         <section id="loai-website" class="flex scroll-mt-4 flex-col gap-3" aria-labelledby="plans-types-h">
             <div class="flex flex-col gap-1">
-                <h2 id="plans-types-h" class="m-0 text-[calc(1.25rem+var(--user-text-boost))] font-semibold leading-snug text-text-strong">{{ __('admin.plans_types_title') }}</h2>
+                <h2 id="plans-types-h" data-guide="types" class="m-0 text-[calc(1.25rem+var(--user-text-boost))] font-semibold leading-snug text-text-strong">{{ __('admin.plans_types_title') }}</h2>
                 <p class="m-0 max-w-[72ch] text-body text-text-muted">{{ __('admin.plans_types_desc') }}</p>
             </div>
             @if ($failed)
