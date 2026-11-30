@@ -22,7 +22,6 @@ use Livewire\Features\SupportFileUploads\FileUploadConfiguration;
 use Livewire\Features\SupportFileUploads\FileUploadController;
 use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
 use Livewire\Livewire;
-use PHPUnit\Framework\ExpectationFailedException;
 
 /*
  * «Nhập từ tệp» on «Chuyển hướng»: a CSV file of redirects (language, old address, new address,
@@ -395,10 +394,12 @@ it('refuses every step of an upload to a member who may not manage settings, bef
         ] as $call) {
             Livewire::actingAs($user)->test(Redirects::class)->call(...$call)->assertForbidden();
         }
-        // the browser's whole upload (start, store, finish): refused at its first step, after which the
-        // test client has no state left to send, so it never ends in a success
+        // set() runs the browser's whole upload (start, store, finish), refused at its start. What the
+        // test client then does with the later steps is no answer of the server's (a 404 here, an
+        // exception there), so only "never a success" is checked; the day-old file below shows that
+        // no step ran Livewire's cleanup.
         $page = Livewire::actingAs($user)->test(Redirects::class);
-        expect(fn () => $page->set('csvFile', rimpFile("vi,/a,/b,301\n"))->assertSuccessful())->toThrow(ExpectationFailedException::class);
+        expect(fn () => $page->set('csvFile', rimpFile("vi,/a,/b,301\n"))->assertSuccessful())->toThrow(Exception::class);
     });
 
     expect(FileUploadConfiguration::storage()->exists($old))->toBeTrue()
