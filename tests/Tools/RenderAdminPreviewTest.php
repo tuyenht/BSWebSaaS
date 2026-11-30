@@ -1189,8 +1189,13 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect($html)->toContain('Khánh thành nhà xưởng gia công', 'data-role-note', 'Kiến thức › Gia công CNC', 'loading="lazy"', 'data-img="0"');
     // No file stands behind the two cover rows: the page names the preview server's pictures instead.
     $swap = static fn (string $page): string => (string) preg_replace('~s/library/(logo-sm|logo-light)-[0-9a-f]{12}\.png~', 'images/admin/$1.png', $page);
+    // Both cover rows are drawn, each by its own stored address (the sidebar logo holds the swapped path
+    // without a width, so that path alone would prove nothing).
+    expect($html)->toContain('s/library/logo-sm-', 's/library/logo-light-');
     $html = $swap($html);
-    expect($html)->toContain('images/admin/logo-sm.png');
+    expect($html)->toContain('/images/admin/logo-sm.png?w=', '/images/admin/logo-light.png?w=')
+        ->not->toContain('s/library/logo-sm-')
+        ->not->toContain('s/library/logo-light-');
     file_put_contents($dir.'/post-list.html', $html);
 
     // The same list's other states for axe: a search that matches nothing («Bỏ lọc»), and the
