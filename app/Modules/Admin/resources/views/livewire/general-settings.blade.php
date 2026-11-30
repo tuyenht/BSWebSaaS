@@ -98,7 +98,7 @@
 
                             @if ($kind === 'note')
                                 <p class="col-span-full flex items-start gap-2 rounded-md border border-info-text/30 bg-info-soft px-3 py-2.5 text-caption leading-relaxed text-info-text" role="note">
-                                    <x-bs-admin::icon name="ri-information" class="mt-px size-[min(1.5rem,calc(0.875rem+var(--user-text-boost)))] shrink-0" />
+                                    <x-bs-admin::icon name="ri-information" class="mt-px size-ic-sm shrink-0" />
                                     <span class="min-w-0">{{ $key === 'region_note' ? __('admin.gs.region_note', ['name' => $nameOf($defaultLocale)]) : __('admin.gs.'.$key) }}</span>
                                 </p>
                                 @continue
@@ -112,7 +112,7 @@
                                             <button type="button" class="hit-area-row inline-flex items-center gap-1 self-start text-caption text-text-muted hover:text-primary-text"
                                                     x-on:click="info = info === '{{ $infoId }}' ? null : '{{ $infoId }}'" x-bind:aria-expanded="info === '{{ $infoId }}' ? 'true' : 'false'"
                                                     aria-controls="{{ $infoId }}" aria-label="{{ __('admin.gs.detail_aria', ['label' => __('admin.gs.f.'.$key)]) }}">
-                                                <x-bs-admin::icon name="ri-information" class="size-[min(1.5rem,calc(0.875rem+var(--user-text-boost)))]" />{{ __('admin.gs.detail') }}
+                                                <x-bs-admin::icon name="ri-information" class="size-ic-sm" />{{ __('admin.gs.detail') }}
                                             </button>
                                             <div id="{{ $infoId }}" role="note" x-show="info === '{{ $infoId }}'" x-cloak
                                                  class="rounded-lg border border-border bg-surface px-3 py-2.5 text-caption leading-relaxed text-text [overflow-wrap:break-word]">{{ $hint }}</div>
@@ -139,7 +139,7 @@
                                         <button type="button" class="hit-area inline-flex size-control shrink-0 items-center justify-center rounded-md text-text-muted hover:text-primary-text aria-expanded:text-primary-text max-md:size-7"
                                                 x-on:click="info = info === '{{ $infoId }}' ? null : '{{ $infoId }}'" x-bind:aria-expanded="info === '{{ $infoId }}' ? 'true' : 'false'"
                                                 aria-controls="{{ $infoId }}" aria-label="{{ __('admin.gs.info_aria') }}">
-                                            <x-bs-admin::icon name="ri-information" class="size-[min(1.5rem,calc(0.875rem+var(--user-text-boost)))]" />
+                                            <x-bs-admin::icon name="ri-information" class="size-ic-sm" />
                                         </button>
                                     @endif
                                 </span>

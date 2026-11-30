@@ -22,7 +22,7 @@
             <span class="min-w-0 flex-[1_1_12.5rem] text-text-strong [overflow-wrap:anywhere]">{{ $row['name'] }}</span>
             <span class="shrink-0 whitespace-nowrap text-text">{{ $row['from'] }} <span aria-hidden="true">→</span><span class="sr-only">,</span> {{ $row['to'] }}</span>
             <span class="{{ $tone }} inline-flex shrink-0 items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--c)_11%,var(--color-surface))] px-2 py-0.5 text-small font-semibold text-(color:--c)">
-                <x-bs-admin::icon :name="$icon" class="size-[calc(0.875rem+var(--user-text-boost))] shrink-0" />{{ __($word) }}
+                <x-bs-admin::icon :name="$icon" class="size-ic-sm shrink-0" />{{ __($word) }}
             </span>
         </li>
     @endforeach

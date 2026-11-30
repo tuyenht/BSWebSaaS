@@ -229,7 +229,7 @@
         @if ($delAlt)
             <x-slot:alt>
                 <x-bs-admin::button variant="outline" color="secondary" wire:click="switchOffInstead">
-                    <x-bs-admin::icon name="ri-pause-circle" class="size-[calc(1rem+var(--user-text-boost))]" /> {{ __('form_builder.del_off') }}
+                    <x-bs-admin::icon name="ri-pause-circle" class="size-ic" /> {{ __('form_builder.del_off') }}
                 </x-bs-admin::button>
             </x-slot:alt>
         @endif

@@ -81,7 +81,7 @@
                                     'border-[#212529] shadow-[inset_0_0_0_2px_var(--color-surface)]' => $sw['on'],
                                     'border-black/10' => ! $sw['on'],
                                 ])>
-                            @if ($sw['on'])<x-bs-admin::icon name="ri-check" class="size-[calc(1rem+var(--user-text-boost))]" />@endif
+                            @if ($sw['on'])<x-bs-admin::icon name="ri-check" class="size-ic" />@endif
                         </button>
                     @endforeach
                 </div>

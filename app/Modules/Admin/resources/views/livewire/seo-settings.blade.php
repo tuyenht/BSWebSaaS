@@ -119,7 +119,7 @@
 
                             @if ($kind === 'note')
                                 <p class="{{ $noteBox }}" role="note">
-                                    <x-bs-admin::icon name="ri-information" class="mt-px size-[min(1.5rem,calc(0.875rem+var(--user-text-boost)))] shrink-0" />
+                                    <x-bs-admin::icon name="ri-information" class="mt-px size-ic-sm shrink-0" />
                                     @if ($key === 'domain_note' && $domainsLink !== null)
                                         <span class="min-w-0">{{ __('admin.seoset.domain_note_before') }}<a href="{{ $domainsLink }}" wire:navigate class="hit-area-row font-semibold underline underline-offset-2">{{ __('admin.seoset.domain_note_link') }}</a>{{ __('admin.seoset.domain_note_after') }}</span>
                                     @else
@@ -211,7 +211,7 @@
                                             <button type="button" class="hit-area-row inline-flex items-center gap-1 self-start text-caption text-text-muted hover:text-primary-text"
                                                     x-on:click="info = info === '{{ $infoId }}' ? null : '{{ $infoId }}'" x-bind:aria-expanded="info === '{{ $infoId }}' ? 'true' : 'false'"
                                                     aria-controls="{{ $infoId }}" aria-label="{{ __('admin.gs.detail_aria', ['label' => __('admin.seoset.f.'.$key)]) }}">
-                                                <x-bs-admin::icon name="ri-information" class="size-[min(1.5rem,calc(0.875rem+var(--user-text-boost)))]" />{{ __('admin.gs.detail') }}
+                                                <x-bs-admin::icon name="ri-information" class="size-ic-sm" />{{ __('admin.gs.detail') }}
                                             </button>
                                             <div id="{{ $infoId }}" role="note" x-show="info === '{{ $infoId }}'" x-cloak class="{{ $infoBox }}">{{ $hint }}</div>
                                         @endif
@@ -296,7 +296,7 @@
                                         <button type="button" class="hit-area inline-flex size-control shrink-0 items-center justify-center rounded-md text-text-muted hover:text-primary-text aria-expanded:text-primary-text max-md:size-7"
                                                 x-on:click="info = info === '{{ $infoId }}' ? null : '{{ $infoId }}'" x-bind:aria-expanded="info === '{{ $infoId }}' ? 'true' : 'false'"
                                                 aria-controls="{{ $infoId }}" aria-label="{{ __('admin.gs.info_aria') }}">
-                                            <x-bs-admin::icon name="ri-information" class="size-[min(1.5rem,calc(0.875rem+var(--user-text-boost)))]" />
+                                            <x-bs-admin::icon name="ri-information" class="size-ic-sm" />
                                         </button>
                                     @endif
                                 </span>
@@ -341,7 +341,7 @@
                             </div>
                             @if ($key === 'robots' && $robotsNote !== null)
                                 <p class="{{ $noteBox }}" role="note" data-robots-note>
-                                    <x-bs-admin::icon name="ri-information" class="mt-px size-[min(1.5rem,calc(0.875rem+var(--user-text-boost)))] shrink-0" />
+                                    <x-bs-admin::icon name="ri-information" class="mt-px size-ic-sm shrink-0" />
                                     <span class="min-w-0">{{ $robotsNote }}</span>
                                 </p>
                             @endif
