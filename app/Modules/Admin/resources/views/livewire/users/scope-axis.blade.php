@@ -15,7 +15,7 @@
         <div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 text-small text-text">
             <span class="min-w-0 [overflow-wrap:anywhere]">{{ $a['limText'] }}</span>
             @if ($a['liftLocked'])
-                <x-bs-admin::button size="sm" variant="outline" color="secondary" aria-disabled="true" class="aria-disabled:opacity-60"><x-bs-admin::icon name="ri-lock-unlock" class="size-4" /> {{ __('admin.members.sc_lift') }}</x-bs-admin::button>
+                <x-bs-admin::button size="sm" variant="outline" color="secondary" aria-disabled="true"><x-bs-admin::icon name="ri-lock-unlock" class="size-4" /> {{ __('admin.members.sc_lift') }}</x-bs-admin::button>
             @else
                 <x-bs-admin::button size="sm" variant="outline" color="secondary" wire:click="$set('{{ $prefix }}Scope.{{ $ax }}', 'all')"><x-bs-admin::icon name="ri-lock-unlock" class="size-4" /> {{ __('admin.members.sc_lift') }}</x-bs-admin::button>
             @endif
@@ -23,17 +23,17 @@
         </div>
     @endif
     @if ($a['radios'])
-        <label @class(['flex min-h-hit items-center gap-2.5', 'cursor-pointer text-text-strong' => ! $a['allDis'], 'cursor-not-allowed text-text-muted' => $a['allDis']])>
-            <input type="radio" name="{{ $radio }}" value="all" wire:model.live="{{ $prefix }}Scope.{{ $ax }}" @checked($a['mode'] === 'all') @disabled($a['allDis']) class="size-4.5 shrink-0 accent-primary-text">
+        <x-bs-admin::option-row plain :disabled="$a['allDis']">
+            <input type="radio" name="{{ $radio }}" value="all" wire:model.live="{{ $prefix }}Scope.{{ $ax }}" @checked($a['mode'] === 'all') @disabled($a['allDis'])>
             <span>{{ $a['words']['all'] }}</span>
-        </label>
+        </x-bs-admin::option-row>
         @if ($a['allWhy'])
             <p class="m-0 -mt-1.5 mb-1 ms-7 text-small text-text-muted">{{ __('admin.members.inv_sc_own') }}</p>
         @endif
-        <label @class(['flex min-h-hit items-center gap-2.5', 'cursor-pointer text-text-strong' => ! $a['onlyDis'], 'cursor-not-allowed text-text-muted' => $a['onlyDis']])>
-            <input type="radio" name="{{ $radio }}" value="only" wire:model.live="{{ $prefix }}Scope.{{ $ax }}" @checked($a['mode'] === 'only') @disabled($a['onlyDis']) class="size-4.5 shrink-0 accent-primary-text">
+        <x-bs-admin::option-row plain :disabled="$a['onlyDis']">
+            <input type="radio" name="{{ $radio }}" value="only" wire:model.live="{{ $prefix }}Scope.{{ $ax }}" @checked($a['mode'] === 'only') @disabled($a['onlyDis'])>
             <span>{{ $a['words']['only'] }}</span>
-        </label>
+        </x-bs-admin::option-row>
         @if ($a['tree'])
             <div class="ms-7 flex min-w-0 flex-col gap-1.5">
                 <x-bs-admin::search :label="$a['words']['q']" :placeholder="$a['words']['ph']" wire:model.live.debounce.250ms="{{ $prefix }}CatQ.{{ $ax }}" maxlength="100" />

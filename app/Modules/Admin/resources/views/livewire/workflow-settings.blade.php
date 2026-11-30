@@ -447,10 +447,8 @@
                     <div class="flex flex-wrap justify-end gap-2 border-t border-border bg-surface-muted px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] max-[599.98px]:*:flex-[1_1_8.75rem]">
                         <x-bs-admin::button variant="outline" color="secondary" x-on:click="up = null">{{ __('admin.wf.up_later') }}</x-bs-admin::button>
                         @if ($upgradeUrl !== null && $tpl['need'] !== null)
-                            <x-bs-admin::button color="primary" :href="$upgradeUrl" :navigate="false">
-                                <x-bs-admin::icon name="ri-arrow-right-up" :class="$glyph" />
-                                <span>{{ __('admin.wf.up_go', ['plan' => $tpl['need']]) }}</span>
-                            </x-bs-admin::button>
+                            {{-- the plan dialog's main button (board «Quy trình duyệt» .qd-pri): the shared plan lock, as a primary button --}}
+                            <x-bs-admin::plan-lock size="md" tone="primary" icon="ri-arrow-right-up" :href="$upgradeUrl" :label="__('admin.wf.up_go', ['plan' => $tpl['need']])" />
                         @endif
                     </div>
                 </div>
