@@ -3,6 +3,7 @@
 use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Admin\Support\Builder\PageTemplateLibrary;
 use App\Modules\Admin\Support\Builder\TemplateMedia;
+use App\Modules\Admin\Support\EntryProseBody;
 use App\Modules\Admin\Support\Locales;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Validation\ValidPageJson;
@@ -198,7 +199,7 @@ it('inserts the Vietnamese template in another language too, saying it is to be 
 it('keeps a written body as the first block and gives copied photos their alt text', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $member = ptlMember();
-        $page = ptlPage($member, [['type' => 'richtext', 'props' => ['html' => '<p>Lời giới thiệu riêng</p>']]]);
+        $page = ptlPage($member, [['type' => EntryProseBody::TYPE, 'props' => ['html' => '<p>Lời giới thiệu riêng</p>']]]);
         $template = ptlWithPictures();
 
         $component = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid])
@@ -209,7 +210,7 @@ it('keeps a written body as the first block and gives copied photos their alt te
 
         $blocks = $component->get('blocks');
         expect($blocks)->toHaveCount(1 + count($template['blocks']))
-            ->and($blocks[0]['type'])->toBe('richtext')
+            ->and($blocks[0]['type'])->toBe(EntryProseBody::TYPE)
             ->and((string) ($blocks[0]['props']['html'] ?? ''))->toContain('Lời giới thiệu riêng');
 
         $library = app(PageTemplateLibrary::class);
