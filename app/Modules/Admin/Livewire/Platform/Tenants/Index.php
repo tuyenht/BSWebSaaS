@@ -6,13 +6,13 @@ use App\Modules\Admin\Support\Customers\CustomerDirectory;
 use App\Modules\Admin\Support\Customers\CustomerPermissions;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\UserPreferences;
-use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\BoundedRead;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteTime;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Str;
 use Illuminate\View\View;
@@ -211,9 +211,9 @@ final class Index extends Component
     /** The member's highest platform group as people read it (the no-permission card names it), or null. */
     private static function platformRole(User $user): ?string
     {
-        $role = app(PlatformAccess::class)->onPlatform(fn (): mixed => $user->roles()->orderByDesc('level')->first());
+        $role = app(PlatformAccess::class)->onPlatform(fn (): ?Model => $user->roles()->orderByDesc('level')->first(['roles.name', 'roles.is_system']));
 
-        return $role instanceof Role ? RoleLabel::for($role) : null;
+        return $role === null ? null : RoleLabel::forName(Cast::string($role->getAttribute('name')), (bool) $role->getAttribute('is_system'));
     }
 
     private function member(): User

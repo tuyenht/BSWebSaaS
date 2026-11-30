@@ -3,11 +3,12 @@
 namespace App\Modules\Admin\Livewire\Platform\Sites;
 
 use App\Modules\Identity\Models\User;
-use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Rbac\Support\RoleLabel;
+use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\VietnameseFold;
 use App\Modules\Tenancy\Models\Site;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\View\View;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Url;
@@ -63,11 +64,11 @@ final class Index extends Component
     {
         if (! $this->mayView()) {
             $user = auth()->user();
-            $role = $user instanceof User ? app(PlatformAccess::class)->onPlatform(fn (): mixed => $user->roles()->orderByDesc('level')->first()) : null;
+            $role = $user instanceof User ? app(PlatformAccess::class)->onPlatform(fn (): ?Model => $user->roles()->orderByDesc('level')->first(['roles.name', 'roles.is_system'])) : null;
             $view = view('admin::livewire.noperm', [
                 'title' => __('admin.platform_sites'),
                 'heading' => __('admin.state.sites_title'),
-                'text' => $role instanceof Role ? __('admin.state.sites_text', ['role' => RoleLabel::for($role)]) : __('admin.state.sites_text_plain'),
+                'text' => $role !== null ? __('admin.state.sites_text', ['role' => RoleLabel::forName(Cast::string($role->getAttribute('name')), (bool) $role->getAttribute('is_system'))]) : __('admin.state.sites_text_plain'),
                 'align' => 'start',
                 'back' => false,
             ]);
