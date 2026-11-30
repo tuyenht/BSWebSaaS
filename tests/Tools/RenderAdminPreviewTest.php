@@ -1613,7 +1613,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $viewer = User::factory()->create(['name' => 'Lê Văn Xem']);
     app(Tenancy::class)->enter(1, fn () => grantRole($viewer, 'media-viewer', ['media.view']));
     $errors = [
-        'error-noperm' => [$viewer, '/admin/content', 403],
+        'error-noperm' => [$viewer, '/admin/menus', 403],
         'error-notfound' => [$owner, '/admin/content/01JZZZZZZZZZZZZZZZZZZZZZZZ/edit', 404],
         'error-e500' => [$owner, '/admin/_preview-fault/boom', 500],
         'error-rate' => [$owner, '/admin/_preview-fault/busy', 429],

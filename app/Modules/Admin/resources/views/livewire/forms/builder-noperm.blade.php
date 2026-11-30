@@ -4,19 +4,17 @@
     </header>
 
     {{-- A member whose role cannot change forms: no form is read for them. --}}
-    <x-bs-admin::card flush role="status" data-state="noperm" class="min-w-0 p-6 text-center">
-        <x-bs-admin::icon name="ri-shield-keyhole" class="mx-auto size-8 text-text-muted" />
-        <h2 class="m-0 mt-2 text-[calc(1.125rem+var(--user-text-boost))] font-semibold text-text-strong">{{ __('form_builder.noperm_title') }}</h2>
-        <p class="m-0 mt-1 text-body text-text-muted">
+    <x-bs-admin::state-card :title="__('form_builder.noperm_title')" icon="ri-shield-keyhole">
+        <p>
             {{ $role !== null ? __('form_builder.noperm_text', ['role' => $role]) : __('form_builder.noperm_text_plain') }}
             @if ($manageRoles !== [])
                 {{ __('form_builder.noperm_who', ['roles' => implode(', ', $manageRoles)]) }}
             @endif
         </p>
         @if ($canView)
-            <p class="m-0 mt-1 text-body text-text-muted">{{ __('form_builder.noperm_view') }}</p>
+            <p>{{ __('form_builder.noperm_view') }}</p>
         @endif
-        <div class="mt-4 flex flex-wrap justify-center gap-2">
+        <x-slot:actions>
             @if ($canView)
                 <x-bs-admin::button color="primary" :href="route('admin.forms.index')">
                     <x-bs-admin::icon name="ri-mail" class="size-4" /> {{ __('form_builder.open_contacts') }}
@@ -25,6 +23,6 @@
             <x-bs-admin::button variant="outline" color="secondary" :href="route('admin.dashboard')">
                 <x-bs-admin::icon name="ri-home-4" class="size-4" /> {{ __('form_builder.back_home') }}
             </x-bs-admin::button>
-        </div>
-    </x-bs-admin::card>
+        </x-slot:actions>
+    </x-bs-admin::state-card>
 </div>

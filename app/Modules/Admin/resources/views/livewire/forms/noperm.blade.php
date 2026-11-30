@@ -4,18 +4,18 @@
     </header>
 
     {{-- A member whose role cannot see leads: no lead, name or phone number is read for them. --}}
-    <x-bs-admin::card flush role="status" data-state="noperm" class="min-w-0 p-6 text-center">
-        <x-bs-admin::icon name="ri-lock-2" class="mx-auto size-8 text-text-muted" />
-        <h2 class="m-0 mt-2 text-[calc(1.125rem+var(--user-text-boost))] font-semibold text-text-strong">{{ __('leads.noperm_title') }}</h2>
-        <p class="m-0 mt-1 text-body text-text-muted">
+    <x-bs-admin::state-card :title="__('leads.noperm_title')">
+        <p>
             {{ $role !== null ? __('leads.noperm_text', ['role' => $role]) : __('leads.noperm_text_plain') }}
             @if ($viewRoles !== [])
                 {{ __('leads.noperm_who', ['roles' => implode(', ', $viewRoles)]) }}
             @endif
             {{ __('leads.noperm_ask') }}
         </p>
-        <x-bs-admin::button variant="outline" color="secondary" class="mt-4" :href="route('admin.dashboard')">
-            <x-bs-admin::icon name="ri-home-4" class="size-4" /> {{ __('leads.noperm_back') }}
-        </x-bs-admin::button>
-    </x-bs-admin::card>
+        <x-slot:actions>
+            <x-bs-admin::button variant="outline" color="secondary" :href="route('admin.dashboard')">
+                <x-bs-admin::icon name="ri-home-4" class="size-4" /> {{ __('leads.noperm_back') }}
+            </x-bs-admin::button>
+        </x-slot:actions>
+    </x-bs-admin::state-card>
 </div>

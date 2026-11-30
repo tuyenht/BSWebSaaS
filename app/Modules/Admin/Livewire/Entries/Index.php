@@ -54,6 +54,7 @@ use App\Modules\Cms\Validation\EntryContentRules;
 use App\Modules\Identity\Models\User;
 use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Media\Support\MediaRefs;
+use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\ConcurrencyError;
 use App\Modules\Shared\Support\Slugger;
@@ -81,6 +82,7 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Js;
 use Illuminate\Support\Str;
@@ -342,16 +344,27 @@ final class Index extends Component
     ];
 
     /**
-     * Every request of this screen — the first render, each action and each live property change — is
-     * refused once the member may no longer see entries: the livewire/update endpoint skips route middleware.
+     * Every later request of this screen — each action and each live property change, through the
+     * livewire/update endpoint, which skips route middleware — is refused once the member may not see
+     * entries. The first one draws them the no-permission card instead (mount, render), from the same
+     * decision: nothing of the list is read for them, and nothing they send back is run.
      */
-    public function boot(): void
+    public function hydrate(): void
     {
         $this->authorize('viewAny', Entry::class);
     }
 
+    /** Whether this member's role may see entries at all (the screen's one read decision). */
+    private function mayView(): bool
+    {
+        return Gate::allows('viewAny', Entry::class);
+    }
+
     public function mount(?string $section = null): void
     {
+        if (! $this->mayView()) {
+            return;
+        }
         $this->section = $section ?? request()->query('section');
         // #[Url] hydrates perPage directly from the query string during mount, which bypasses
         // updatedPerPage() below (that hook only fires on a later property *change*, not this
@@ -2929,6 +2942,16 @@ final class Index extends Component
 
     public function render(): View
     {
+        if (! $this->mayView()) {
+            return view('admin::livewire.noperm', [
+                'title' => __('admin.state.entries_h1'),
+                'heading' => __('admin.state.entries_title'),
+                'text' => ($role = RoleLabel::topOf($this->actingUser())) !== null
+                    ? __('admin.state.entries_text', ['role' => $role])
+                    : __('admin.state.entries_text_plain'),
+            ]);
+        }
+
         $this->clean();
         // The list's statements are planned for this website's own numbers. PgBouncer keeps
         // prepared statements, and a plan Postgres makes once for every website (a generic plan)
