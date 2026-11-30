@@ -3,12 +3,14 @@
 use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Admin\Support\Builder\PageTemplateLibrary;
 use App\Modules\Admin\Support\Builder\TemplateMedia;
+use App\Modules\Admin\Support\Locales;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Validation\ValidPageJson;
 use App\Modules\Identity\Models\User;
 use App\Modules\Media\Models\Media;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\SiteLocale;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 use Livewire\Livewire;
@@ -171,6 +173,52 @@ it('says what to replace and the legal note when a template is applied', functio
             ->assertHasNoErrors()
             ->assertDispatched('bs-toast', fn (string $name, array $params): bool => str_contains($params['text'], __('entries.tpl.applied', ['name' => $noted['label']]))
                 && str_contains($params['text'], (string) $noted['note']));
+    });
+});
+
+it('inserts the Vietnamese template in another language too, saying it is to be translated', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $member = ptlMember();
+        SiteLocale::query()->create(['locale' => 'en', 'enabled' => true, 'is_public' => false, 'is_default' => false]);
+        $page = ptlPage($member, [['type' => 'hero', 'props' => ['heading' => 'Đầu trang']]]);
+        $page->translations()->create(['locale' => 'en', 'title' => 'Sample page', 'slug' => 'sample-page', 'status' => 'draft', 'body' => ['blocks' => [['type' => 'hero', 'props' => ['heading' => 'Top']]]]]);
+        $template = ptlWithPictures();
+
+        $component = Livewire::withQueryParams(['locale' => 'en'])->actingAs($member)->test(Editor::class, ['ulid' => $page->ulid])
+            ->call('applyPageTemplate', $template['key'])
+            ->assertHasNoErrors()
+            ->assertDispatched('bs-toast', fn (string $name, array $params): bool => str_contains($params['text'], __('entries.tpl.translate', ['lang' => Locales::label('en')])));
+
+        expect($component->get('locale'))->toBe('en')
+            ->and($component->get('blocks'))->toHaveCount(1 + count($template['blocks']))
+            ->and($component->get('blocks')[0]['props']['heading'] ?? null)->toBe('Top');
+    });
+});
+
+it('keeps a written body as the first block and gives copied photos their alt text', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $member = ptlMember();
+        $page = ptlPage($member, [['type' => 'richtext', 'props' => ['html' => '<p>Lời giới thiệu riêng</p>']]]);
+        $template = ptlWithPictures();
+
+        $component = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid])
+            ->assertSet('prose', true)
+            ->call('applyPageTemplate', $template['key'])
+            ->assertHasNoErrors()
+            ->assertSet('prose', false);
+
+        $blocks = $component->get('blocks');
+        expect($blocks)->toHaveCount(1 + count($template['blocks']))
+            ->and($blocks[0]['type'])->toBe('richtext')
+            ->and((string) ($blocks[0]['props']['html'] ?? ''))->toContain('Lời giới thiệu riêng');
+
+        $library = app(PageTemplateLibrary::class);
+        $withAlt = array_filter($library->slots(), fn (array $slot): bool => $slot['alt'] !== '');
+        $ids = app(TemplateMedia::class)->place(array_keys($withAlt), $member->id, true);
+        foreach ($ids as $slot => $id) {
+            expect(Media::query()->findOrFail($id)->alt['vi'] ?? null)->toBe($withAlt[$slot]['alt']);
+        }
+        expect($ids)->not->toBe([]);
     });
 });
 

@@ -1,7 +1,7 @@
 {{-- «Mẫu trang dựng sẵn» of «Trình dựng» (board 27), opened by the card at the head of «Thêm Khối»
      (bs-tpl-pick): every template of the platform's library (PageTemplateLibrary), by group, two to a
-     row, each with its glyph, name and what it holds, and a badge when it carries a note to read before
-     publishing. The search ignores Vietnamese marks and ranks the templates as the library's own search
+     row, each with its glyph, name and what it holds, «· ⚠ có lưu ý trước khi đăng» after it when it carries
+     a note to read before publishing. The search ignores Vietnamese marks and ranks the templates as the library's own search
      does — the whole search in the name, then every word starting a word of the name, then each word in
      the name — the groups by their best template (CSS order; every card is drawn once, here). Alpine part bsTplPick
      (admin-builder.js, loaded lazily). A card
@@ -56,10 +56,7 @@
                                 <span class="tpl-pick__ic" aria-hidden="true"><x-bs-admin::icon :name="\Illuminate\Support\Str::beforeLast($tplItem['icon'], '-line')" class="size-[calc(1.25rem+var(--user-text-boost)*0.5)]" /></span>
                                 <span class="tpl-pick__tx">
                                     <span class="tpl-pick__n">{{ $tplItem['label'] }}</span>
-                                    <span class="tpl-pick__d">{{ $tplItem['desc'] }}</span>
-                                    @if ($tplItem['note'] !== null)
-                                        <span class="tpl-pick__note"><x-bs-admin::icon name="ri-error-warning" class="size-3.5 shrink-0" />{{ __('entries.tpl.note_badge') }}</span>
-                                    @endif
+                                    <span class="tpl-pick__d">{{ $tplItem['desc'] }}@if ($tplItem['note'] !== null) · ⚠ {{ __('entries.tpl.note_badge') }}@endif</span>
                                     <span class="tpl-pick__go" x-show="busy === @js($tplItem['key'])" style="display: none">{{ __('entries.tpl.going') }}</span>
                                 </span>
                             </button>
