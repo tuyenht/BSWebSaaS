@@ -22,6 +22,7 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\View\View;
 use Livewire\Attributes\Layout;
 use Livewire\Component;
+use Livewire\Livewire;
 
 /**
  * "Tổng quan" — the website admin's first screen after signing in. Each card shows only what the
@@ -132,6 +133,10 @@ final class Dashboard extends Component
         $mine = $isWriter ? $this->read(fn (): array => $reader->mine($user, $workflowOn)) : null;
         $recent = $user->can('entries.view') ? $this->read(fn (): array => $reader->recent($user, $editor)) : null;
 
+        // The guide's role box names the website's approval flows, on the first draw only (the guide part
+        // keeps what it printed through redraws); null when they cannot be read, so the box says nothing of them.
+        $guideWorkflows = Livewire::isLivewireRequest() ? null : $this->read(fn (): array => $reader->workflowNames())['data'];
+
         $this->afterRetry(['todo' => $todo, 'start' => $start, 'storage' => $storage['read'] ?? null, 'review' => $review, 'mine' => $mine, 'recent' => $recent], $editor);
 
         $view = view('admin::livewire.dashboard', [
@@ -144,6 +149,7 @@ final class Dashboard extends Component
             'review' => $review,
             'mine' => $mine,
             'workflowOn' => $workflowOn,
+            'guideWorkflows' => $guideWorkflows,
             'recent' => $recent,
             'editor' => $editor,
             'canCreate' => $user->can('entries.create'),

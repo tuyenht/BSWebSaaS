@@ -1,0 +1,835 @@
+// The full-screen page builder over the content editor (board 27, Alpine.data 'bsBuilder', started by
+// the shared lazy loader): top bar, «Thêm Khối» / «Bố cục» on the left, the page in a frame in the
+// middle, the selected block's form on the right. Every change still goes through the editor's own
+// Livewire methods (addBlock, moveUp, moveDown, removeBlock, clearProse, the save the leave dialog
+// runs); this part only shows the page and keeps the view state (selection, panel, frame size).
+//
+// The frame is the website's own page drawn from the unsaved blocks: a hidden multipart form posts
+// them to admin.entries.builder-preview into the hidden one of two frames, which takes the place of
+// the shown one when its page says `ready` with the nonce of that load (no white flash; the old page
+// stays usable meanwhile). A refused load is a small page that says `error` with its code. A message
+// is believed only from this origin, from the frame it names, with that frame's nonce, of a listed
+// type and with whole numbers in range; anything else is dropped without a word. Loads wait 600 ms
+// after the last keystroke and at least 2 s after the one before (the server allows 40 a minute),
+// and none is sent when what would be sent did not change.
+//
+// The page is drawn at the device's true width (1080 / 834 / 390) and scaled down with a transform
+// inside a clipping box when the middle column is narrower, so the page inside never re-flows and
+// the column never scrolls sideways.
+
+export const WIDTHS = { desktop: 1080, tablet: 834, phone: 390 };
+export const CODES = [403, 404, 413, 419, 422, 429, 500, 503]; // BuilderFrameError::CODES
+export const DEBOUNCE = 600;
+export const GAP = 2000;
+export const TIMEOUT = 8000;
+const SLOW = 300;
+const TYPES = ['ready', 'rects', 'select', 'insert', 'scroll', 'key', 'error'];
+const KEEP = 'bswebsaas:pb:device';
+const MAX_PX = 10_000_000;
+
+/** Lower case, no Vietnamese marks: «Tìm khối» finds «Thư viện ảnh» from «thu vien». */
+export function fold(s) {
+    return String(s ?? '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').trim();
+}
+
+/** 128 random bits as 32 lower-case hex digits, new for every load of the frame. */
+export function makeNonce(source = globalThis.crypto) {
+    const bytes = new Uint8Array(16);
+    source.getRandomValues(bytes);
+
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * The frame's scale and height: the page keeps its device width, scaled down (never up) to the room
+ * there is; its own height is the room's height divided by the scale, so once scaled it fills it.
+ */
+export function fit(roomWidth, roomHeight, width) {
+    const s = width > 0 && roomWidth > 0 ? Math.min(1, roomWidth / width) : 1;
+
+    return { s, percent: Math.round(s * 100), height: Math.max(240, Math.floor(Math.max(0, roomHeight) / s)) };
+}
+
+const whole = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
+
+/**
+ * The data of a message the editor may act on, or null. `frames.shown` / `frames.loading` are
+ * { win, nonce } of the frame on screen and the one loading; `count` is the number of blocks.
+ */
+export function trusted(event, { origin, frames, count }) {
+    if (!event || event.origin !== origin) {
+        return null;
+    }
+    const d = event.data;
+    if (!d || typeof d !== 'object' || !TYPES.includes(d.type) || typeof d.nonce !== 'string') {
+        return null;
+    }
+    const from = (f) => !!f && !!f.win && event.source === f.win && d.nonce === f.nonce;
+    // a load's answer comes from the frame loading; what a shown page reports comes from the shown frame
+    if (d.type === 'ready' || d.type === 'error' ? !from(frames.loading) : !from(frames.shown)) {
+        return null;
+    }
+    switch (d.type) {
+        case 'ready':
+            return whole(d.n, 0, count) && whole(d.height, 0, MAX_PX) ? d : null;
+        case 'error':
+            return CODES.includes(d.code) && (d.code === 429 ? whole(d.retry, 1, 300) : d.retry === 0) ? d : null;
+        case 'scroll':
+            return whole(d.i, 0, count) && whole(d.off, 0, MAX_PX) ? d : null;
+        case 'select':
+            return whole(d.i, 0, count - 1) ? d : null;
+        case 'insert':
+            return whole(d.at, 0, count) ? d : null;
+        case 'key':
+            return d.key === 'Escape' || d.key === 'Tab' ? d : null;
+        default:
+            return Array.isArray(d.rects) && d.rects.length <= count
+                && d.rects.every((r) => Array.isArray(r) && r.length === 4 && r.every((n) => whole(n, 0, MAX_PX))) ? d : null;
+    }
+}
+
+/**
+ * When the next load may go: `ask(delay, run)` runs it `delay` ms from now (a later ask replaces an
+ * earlier one) but never sooner than `gap` ms after the last run.
+ */
+export function pacer({ now = () => Date.now(), later = (f, ms) => setTimeout(f, ms), cancel = (t) => clearTimeout(t), gap = GAP } = {}) {
+    let timer = null;
+    let last = -Infinity;
+
+    return {
+        ask(delay, run) {
+            cancel(timer);
+            const wait = Math.max(0, delay, last + gap - now());
+            timer = later(() => {
+                timer = null;
+                last = now();
+                run();
+            }, wait);
+        },
+        stop() {
+            cancel(timer);
+            timer = null;
+        },
+    };
+}
+
+/** True when a written body has nothing a visitor would see (as EntryProseBody::isBlank). */
+export function blankHtml(html) {
+    const s = String(html ?? '');
+    if (/<(?:img|iframe|hr|table)\b/i.test(s)) {
+        return false;
+    }
+
+    return s.replace(/<[^>]*>/g, '').replace(/&nbsp;|&#160;|[\s ​]/g, '') === '';
+}
+
+// The right panel's forms are drawn by the editor only while the builder is open (Editor::openBuilder /
+// closeBuilder; `drawn()` reads data-pb-forms off the last redraw). Those calls are answered whenever
+// the server answers, so after each answer and each redraw this asks again what should be drawn: a
+// close still on its way when the builder reopens, or an open still on its way when it closes, is put
+// right once it lands. One call at a time. A call answered without the change it asked for (a refusal,
+// a reply that drew nothing) is not sent again by itself until the builder opens or closes again or
+// the member presses «Thử lại», so no redraw starts a loop; a call that never reached the server
+// (status null: offline, cancelled) is tried again at the next redraw. `told(status)` hears why an
+// open failed while the builder is open (0: no answer), and null once that no longer holds.
+export function formsKeeper({ drawn, call, told }) {
+    let want = false;
+    let busy = false;
+    let held = null;
+    let lost = false;
+    const run = () => {
+        if (drawn() === want) {
+            held = null;
+            lost = false;
+            told(null);
+
+            return;
+        }
+        if (busy || held === want) {
+            return;
+        }
+        const asked = want;
+        busy = true;
+        Promise.resolve()
+            .then(() => call(asked))
+            .then(
+                () => {
+                    busy = false;
+                    if (drawn() !== asked) {
+                        held = asked;
+                    }
+                    run();
+                },
+                (e) => {
+                    busy = false;
+                    const status = e && Number.isInteger(e.status) ? e.status : null;
+                    held = asked;
+                    lost = status === null;
+                    if (asked && want) {
+                        told(status ?? 0);
+                    }
+                    if (!lost) {
+                        run();
+                    }
+                },
+            );
+    };
+
+    return {
+        // the builder opened (true) or closed (false)
+        sync(open) {
+            if (open !== want) {
+                want = open;
+                held = null;
+                lost = false;
+            }
+            run();
+        },
+        // a redraw of the editor landed
+        redrawn() {
+            if (lost) {
+                held = null;
+                lost = false;
+            }
+            run();
+        },
+        retry() {
+            held = null;
+            lost = false;
+            run();
+        },
+    };
+}
+
+function keptDevice() {
+    try {
+        const v = window.localStorage.getItem(KEEP);
+
+        return v && WIDTHS[v] ? v : 'desktop';
+    } catch {
+        return 'desktop';
+    }
+}
+
+function keepDevice(v) {
+    try {
+        window.localStorage.setItem(KEEP, v);
+    } catch {
+        // a private window: the frame size is not remembered, nothing else changes
+    }
+}
+
+const focusables = 'a[href], button:not([disabled]), input:not([disabled]):not([type=hidden]), select:not([disabled]), textarea:not([disabled]), iframe, [tabindex]:not([tabindex="-1"])';
+// on screen and reachable: a closed drawer is only hidden (visibility), its parts still have boxes
+const shownEl = (el) => !!el && el.getClientRects().length > 0 && !el.closest('[inert]') && window.getComputedStyle(el).visibility !== 'hidden';
+
+export function builder(cfg) {
+    return {
+        open: false,
+        drawer: null,
+        tab: 'lib',
+        sel: null,
+        q: '',
+        device: 'desktop',
+        menu: false,
+        busy: false,
+        count: 0,
+        view: 'empty',
+        state: 'idle',
+        slow: false,
+        code: 0,
+        retryIn: 0,
+        scale: 1,
+        line: '',
+        st: 'saved',
+        stText: '',
+        address: '',
+        preview: cfg.preview || null,
+        opener: null,
+        frames: { a: { win: null, nonce: null }, b: { win: null, nonce: null } },
+        shown: null,
+        loading: null,
+        lastPrint: null,
+        scroll: null,
+        formsErr: null,
+
+        init() {
+            this.device = keptDevice();
+            this.forms = formsKeeper({
+                drawn: () => this.$refs.live?.dataset.pbForms === '1',
+                call: (open) => (open ? this.$wire.openBuilder() : this.$wire.closeBuilder()),
+                told: (status) => {
+                    this.formsErr = status;
+                },
+            });
+            this.count = this.liveCount();
+            this.pace = pacer();
+            this._msg = (e) => this.message(e);
+            this._pop = () => {
+                if (this.open && !new URL(window.location.href).searchParams.has('builder')) {
+                    this.close(false);
+                }
+            };
+            this._open = (e) => this.start(e.detail && e.detail.opener);
+            window.addEventListener('message', this._msg);
+            window.addEventListener('popstate', this._pop);
+            window.addEventListener('bs-builder-open', this._open);
+            const lw = window.Livewire;
+            if (lw && typeof lw.hook === 'function') {
+                this._off = lw.hook('commit', ({ component, succeed }) => {
+                    if (component && this.$wire && component.id === this.$wire.$id) {
+                        succeed(() => requestAnimationFrame(() => this.changed()));
+                    }
+                });
+            }
+            if (typeof ResizeObserver === 'function') {
+                this._ro = new ResizeObserver(() => this.fitFrame());
+                this._ro.observe(this.$refs.center);
+            }
+            this.watchSave();
+            if (this.preview && new URL(window.location.href).searchParams.get('builder') === '1') {
+                this.$nextTick(() => this.start(null, false));
+            }
+        },
+
+        destroy() {
+            window.removeEventListener('message', this._msg);
+            window.removeEventListener('popstate', this._pop);
+            window.removeEventListener('bs-builder-open', this._open);
+            if (typeof this._off === 'function') {
+                this._off();
+            }
+            if (this._ro) {
+                this._ro.disconnect();
+            }
+            if (this._mo) {
+                this._mo.disconnect();
+            }
+            this.pace.stop();
+            clearTimeout(this._timer);
+            clearTimeout(this._slow);
+            document.documentElement.classList.remove('pb-lock');
+        },
+
+        liveCount() {
+            const n = Number.parseInt(this.$refs.live?.dataset.pbCount ?? '0', 10);
+
+            return Number.isNaN(n) ? 0 : n;
+        },
+
+        say(key, words = {}) {
+            return String(cfg.say[key] ?? '').replace(/:(\w+)/g, (m, k) => (k in words ? String(words[k]) : m));
+        },
+
+        // «Mở trình dựng toàn màn hình»: content not saved yet is saved first (Editor::openBuilder); saved
+        // content opens at once, and the same call has the editor draw every block's form for the right
+        // panel (it draws none while the builder is closed).
+        async start(opener, push = true) {
+            if (this.open || this.busy) {
+                return;
+            }
+            this.opener = opener || document.activeElement;
+            if (!this.preview) {
+                this.busy = true;
+                let url = null;
+                try {
+                    url = await this.$wire.openBuilder();
+                } catch {
+                    url = null;
+                }
+                this.busy = false;
+                if (!url) {
+                    requestAnimationFrame(() => {
+                        const bad = Array.from(document.querySelectorAll('[aria-invalid="true"]:not([disabled])')).find(shownEl);
+                        (bad || document.getElementById('entry-title'))?.focus();
+                    });
+
+                    return;
+                }
+                this.preview = url;
+            }
+            this.open = true;
+            this.forms.sync(true);
+            document.documentElement.classList.add('pb-lock');
+            if (push) {
+                // after the first save's own address change (Editor::persist replaces the URL)
+                requestAnimationFrame(() => {
+                    const u = new URL(window.location.href);
+                    u.searchParams.set('builder', '1');
+                    window.history.pushState({ ...(window.history.state || {}), bsBuilder: 1 }, '', u);
+                });
+            }
+            this.count = this.liveCount();
+            this.$nextTick(() => {
+                this.fitFrame();
+                this.load();
+                this.$refs.h1fo?.focus();
+            });
+        },
+
+        // Leaving the builder: the browser's Back closes it as «Thu nhỏ» does, with the changes kept.
+        close(back = true) {
+            if (!this.open) {
+                return;
+            }
+            this.open = false;
+            this.drawer = null;
+            this.menu = false;
+            this.pace.stop();
+            document.documentElement.classList.remove('pb-lock');
+            this.forms.sync(false);
+            if (back) {
+                if (window.history.state && window.history.state.bsBuilder) {
+                    window.history.back();
+                } else {
+                    const u = new URL(window.location.href);
+                    u.searchParams.delete('builder');
+                    window.history.replaceState(window.history.state, '', u);
+                }
+            }
+            const o = this.opener;
+            this.opener = null;
+            this.$nextTick(() => {
+                (shownEl(o) ? o : document.querySelector('[data-pb-open]'))?.focus();
+            });
+        },
+
+        changes() {
+            const n = Number.parseInt(this.$refs.live?.dataset.pbChanges ?? '0', 10);
+
+            return Number.isNaN(n) ? 0 : n;
+        },
+
+        // «Thu nhỏ»: unsent typing goes first, so the count is true; live content with changes asks.
+        async shrink() {
+            if (this.busy) {
+                return;
+            }
+            try {
+                await this.$wire.$commit();
+            } catch {
+                // offline: the editor's own bar says so; the question below still guards the changes
+            }
+            if (this.changes() > 0 && this.$refs.live?.dataset.pbLive === '1') {
+                // «Còn thay đổi chưa lưu»: «Ở lại» / «Thoát không lưu» (the changes stay in the editor,
+                // unsaved; its own leave question still guards them) / «Lưu & thoát»
+                const answer = await window.bsConfirm({
+                    icon: 'warning',
+                    danger: false,
+                    title: this.say('leave_title'),
+                    text: this.say('leave_text'),
+                    confirm: this.say('leave_save'),
+                    deny: this.say('leave_nosave'),
+                    cancel: this.say('leave_stay'),
+                    focusCancel: false,
+                });
+                if (answer === 'confirm') {
+                    await this.saveShrink();
+                } else if (answer === 'deny') {
+                    this.close();
+                }
+
+                return;
+            }
+            this.close();
+        },
+
+        // «Lưu & thu nhỏ» / «Lưu & thoát»: the save the editor's leave dialog runs; closes once nothing
+        // is left to save and no field is in error, else stays with the focus on the field to fix.
+        async saveShrink() {
+            if (this.busy) {
+                return;
+            }
+            this.busy = true;
+            let sent = true;
+            try {
+                await this.$wire[this.$refs.live?.dataset.pbSave || 'save']();
+            } catch {
+                sent = false;
+            }
+            this.busy = false;
+            if (sent && this.changes() === 0 && !document.querySelector('[data-entry-editor] [aria-invalid="true"]')) {
+                this.close();
+
+                return;
+            }
+            requestAnimationFrame(() => {
+                const bad = Array.from(this.$root.querySelectorAll('[aria-invalid="true"]:not([disabled])')).find(shownEl);
+                (bad || this.$refs.status)?.focus();
+            });
+        },
+
+        // A Livewire update of the editor landed: read the new count, keep the selection in range, reload.
+        changed() {
+            this.count = this.liveCount();
+            if (this.sel !== null && this.sel >= this.count) {
+                this.sel = this.count > 0 ? this.count - 1 : null;
+            }
+            this.forms.redrawn();
+            if (this.open) {
+                this.load();
+            }
+        },
+
+        // the right panel's forms could not be drawn (formsKeeper): why, in the words the frame's refusals use
+        formsText() {
+            return [403, 404, 419].includes(this.formsErr) ? this.say('err_' + this.formsErr) : this.say('forms_err');
+        },
+
+        formsRetry() {
+            this.formsErr = null;
+            this.forms.retry();
+        },
+
+        typed() {
+            if (this.open) {
+                this.pace.ask(DEBOUNCE, () => this.post());
+            }
+        },
+
+        load() {
+            this.pace.ask(0, () => this.post());
+        },
+
+        retry() {
+            this.lastPrint = null;
+            this.state = 'idle';
+            this.pace.ask(0, () => this.post());
+        },
+
+        blocksNow() {
+            const w = this.$wire;
+            if (w.prose) {
+                const html = String(w.bodyHtml ?? '');
+
+                return blankHtml(html) ? [] : [{ type: 'richtext_html', props: { ...(w.proseLook || {}), html } }];
+            }
+            const b = w.blocks;
+
+            return Array.isArray(b) ? b : Object.values(b || {});
+        },
+
+        post() {
+            if (!this.open || !this.preview) {
+                return;
+            }
+            const blocks = this.blocksNow();
+            if (blocks.length === 0) {
+                this.view = 'empty';
+                this.state = 'idle';
+                this.lastPrint = null;
+
+                return;
+            }
+            const json = JSON.stringify(blocks);
+            const print = `${this.$wire.locale}\n${this.$wire.title}\n${json}`;
+            if (print === this.lastPrint && this.state !== 'error') {
+                return;
+            }
+            this.lastPrint = print;
+            this.view = 'frame';
+            const slot = this.shown === 'a' ? 'b' : 'a';
+            const nonce = makeNonce();
+            this.frames[slot] = { win: this.$refs['frame_' + slot].contentWindow, nonce };
+            this.loading = slot;
+            const form = this.$refs.form;
+            form.elements.locale.value = this.$wire.locale;
+            form.elements.title.value = this.$wire.title;
+            form.elements.blocks.value = json;
+            form.elements.nonce.value = nonce;
+            form.target = 'pb-frame-' + slot;
+            // where the page was: the frame's script scrolls back there before it says ready
+            form.action = this.preview + (this.scroll ? `#pb=${this.scroll.i}.${this.scroll.off}` : '');
+            form.submit();
+            clearTimeout(this._timer);
+            clearTimeout(this._slow);
+            this.slow = false;
+            this.state = 'loading';
+            this._slow = setTimeout(() => {
+                this.slow = this.state === 'loading';
+            }, SLOW);
+            this._timer = setTimeout(() => this.failed(0, 0), TIMEOUT);
+        },
+
+        failed(code, retry) {
+            clearTimeout(this._timer);
+            clearTimeout(this._slow);
+            this.loading = null;
+            this.slow = false;
+            this.state = 'error';
+            this.code = code;
+            this.retryIn = retry;
+        },
+
+        errText() {
+            if (this.code === 429) {
+                return this.say('err_429', { s: this.retryIn });
+            }
+
+            return this.say(this.code ? 'err_' + this.code : 'err_time');
+        },
+
+        message(event) {
+            const d = trusted(event, {
+                origin: window.location.origin,
+                frames: { shown: this.shown ? this.frames[this.shown] : null, loading: this.loading ? this.frames[this.loading] : null },
+                count: Math.max(this.count, 1),
+            });
+            if (!d) {
+                return;
+            }
+            if (d.type === 'ready') {
+                clearTimeout(this._timer);
+                clearTimeout(this._slow);
+                this.shown = this.loading;
+                this.loading = null;
+                this.slow = false;
+                this.state = 'ready';
+            } else if (d.type === 'error') {
+                this.failed(d.code, d.retry);
+            } else if (d.type === 'scroll') {
+                this.scroll = { i: d.i, off: d.off };
+            } else if (d.type === 'key' && d.key === 'Escape') {
+                this.escape();
+            }
+        },
+
+        setDevice(v) {
+            if (!WIDTHS[v]) {
+                return;
+            }
+            this.device = v;
+            this.menu = false;
+            keepDevice(v);
+            this.$nextTick(() => this.fitFrame());
+        },
+
+        deviceLabel() {
+            return this.say('dev_' + this.device);
+        },
+
+        fitFrame() {
+            const c = this.$refs.center;
+            if (!c || !this.open) {
+                return;
+            }
+            const cs = window.getComputedStyle(c);
+            const roomW = c.clientWidth - Number.parseFloat(cs.paddingLeft || '0') - Number.parseFloat(cs.paddingRight || '0');
+            const line = this.$refs.line ? this.$refs.line.offsetHeight : 0;
+            const roomH = c.clientHeight - Number.parseFloat(cs.paddingTop || '0') - Number.parseFloat(cs.paddingBottom || '0') - line - 8;
+            const w = WIDTHS[this.device];
+            const f = fit(roomW, roomH, w);
+            this.scale = f.s;
+            const stage = this.$refs.stage;
+            stage.style.setProperty('--pb-w', w + 'px');
+            stage.style.setProperty('--pb-h', f.height + 'px');
+            stage.style.setProperty('--pb-s', String(f.s));
+            this.line = this.say('scale', { device: this.deviceLabel(), w, n: f.percent });
+        },
+
+        // The left and right panels are drawers at 1023px and below: open one, its close button takes the
+        // focus; closing gives the focus back to the button that opened it.
+        openDrawer(side, from) {
+            this._drawerFrom = from || document.activeElement;
+            this.drawer = side;
+            this.menu = false;
+            this.$nextTick(() => this.$refs[side === 'left' ? 'leftClose' : 'rightClose']?.focus());
+        },
+
+        closeDrawer() {
+            if (!this.drawer) {
+                return;
+            }
+            this.drawer = null;
+            const o = this._drawerFrom;
+            this._drawerFrom = null;
+            this.$nextTick(() => {
+                if (shownEl(o)) {
+                    o.focus();
+                }
+            });
+        },
+
+        // «⋯»: opens on its first item; Escape or Tab closes it with the focus back on «⋯».
+        toggleMenu() {
+            this.menu = !this.menu;
+            if (this.menu) {
+                this.$nextTick(() => this.$refs.menu?.querySelector('[aria-checked="true"]')?.focus());
+            }
+        },
+
+        menuKey(e) {
+            const items = Array.from(this.$refs.menu.querySelectorAll('[role^=menuitem]'));
+            const at = items.indexOf(document.activeElement);
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                e.preventDefault();
+                items[(at + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus();
+            } else if (e.key === 'Home' || e.key === 'End') {
+                e.preventDefault();
+                items[e.key === 'Home' ? 0 : items.length - 1]?.focus();
+            } else if (e.key === 'Escape' || e.key === 'Tab') {
+                if (e.key === 'Escape') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                }
+                this.menu = false;
+                this.$refs.more?.focus();
+            }
+        },
+
+        hit(type) {
+            const q = fold(this.q);
+
+            return q === '' || fold((cfg.lib || {})[type]).includes(q);
+        },
+
+        hits(types) {
+            return types.filter((t) => this.hit(t)).length;
+        },
+
+        pick(i) {
+            this.sel = this.sel === i ? null : i;
+            if (this.sel !== null && window.matchMedia('(max-width: 1023px)').matches) {
+                this.closeDrawer();
+            }
+        },
+
+        deselect() {
+            const was = this.sel;
+            this.sel = null;
+            this.$nextTick(() => this.$root.querySelector(`[data-pb-pick="${was}"]`)?.focus());
+        },
+
+        async add(type) {
+            if (this.busy) {
+                return;
+            }
+            this.busy = true;
+            try {
+                await this.$wire.addBlock(type);
+            } finally {
+                this.busy = false;
+            }
+            this.count = this.liveCount();
+            this.sel = this.count > 0 ? this.count - 1 : null;
+        },
+
+        async move(i, step) {
+            if (this.busy) {
+                return;
+            }
+            this.busy = true;
+            try {
+                await this.$wire[step < 0 ? 'moveUp' : 'moveDown'](i);
+                if (this.sel === i) {
+                    this.sel = Math.max(0, Math.min(this.liveCount() - 1, i + step));
+                }
+            } finally {
+                this.busy = false;
+            }
+            this.$nextTick(() => {
+                const to = this.$root.querySelector(`[data-pb-move="${i + step}:${step}"]`);
+                (shownEl(to) && !to.disabled ? to : this.$root.querySelector(`[data-pb-pick="${i + step}"]`))?.focus();
+            });
+        },
+
+        async remove(i) {
+            this.busy = true;
+            try {
+                await this.$wire.removeBlock(i);
+            } finally {
+                this.busy = false;
+            }
+            if (this.sel === i) {
+                this.sel = null;
+            } else if (this.sel !== null && this.sel > i) {
+                this.sel--;
+            }
+            this.$nextTick(() => {
+                const n = this.liveCount();
+                const to = n > 0 ? this.$root.querySelector(`[data-pb-pick="${Math.min(i, n - 1)}"]`) : this.$refs.tabLib;
+                to?.focus();
+            });
+        },
+
+        // The save state beside the title (the editor's own pill: saved, waiting, saving, offline, error),
+        // read where the editor draws it so both always say the same.
+        watchSave() {
+            const bar = document.querySelector('[data-entry-editor] .ped-bar');
+            if (!bar) {
+                return;
+            }
+            const read = () => {
+                const pills = Array.from(bar.querySelectorAll('.bs-save-state[data-s]'));
+                const pill = pills.reverse().find((p) => p.style.display !== 'none' && p.getAttribute('data-s')) || null;
+                if (pill) {
+                    this.st = pill.getAttribute('data-s');
+                    this.stText = (pill.querySelector('.bs-save-state-l')?.textContent || '').trim();
+                }
+            };
+            read();
+            this._mo = new MutationObserver(read);
+            this._mo.observe(bar, { subtree: true, childList: true, attributes: true, characterData: true, attributeFilter: ['data-s', 'style'] });
+        },
+
+        statusPress() {
+            if (this.st === 'offline') {
+                document.querySelector('[data-entry-editor] .ped-retry')?.click();
+            } else if (this.st === 'error') {
+                Array.from(this.$root.querySelectorAll('[aria-invalid="true"]')).find(shownEl)?.focus();
+            }
+        },
+
+        escape() {
+            if (this.menu) {
+                this.menu = false;
+                this.$refs.more?.focus();
+            } else if (this.drawer) {
+                this.closeDrawer();
+            } else if (this.sel !== null) {
+                this.deselect();
+            }
+        },
+
+        stops() {
+            return Array.from(this.$refs.ov.querySelectorAll(focusables)).filter((el) => shownEl(el) && !el.hasAttribute('data-pb-edge'));
+        },
+
+        edge() {
+            this.stops()[0]?.focus();
+        },
+
+        // Escape walks back one step; Tab stays inside the builder (a dialog over the page) unless
+        // another dialog is on top of it (a picker opened from a field takes the keys itself).
+        key(e) {
+            if (e.key === 'Escape' && !e.defaultPrevented) {
+                if (this.menu || this.drawer || this.sel !== null) {
+                    e.preventDefault();
+                }
+                this.escape();
+
+                return;
+            }
+            if (e.key !== 'Tab') {
+                return;
+            }
+            const all = this.stops();
+            if (all.length === 0) {
+                return;
+            }
+            const first = all[0];
+            const last = all[all.length - 1];
+            if (e.shiftKey && document.activeElement === first) {
+                e.preventDefault();
+                last.focus();
+            } else if (!e.shiftKey && document.activeElement === last) {
+                e.preventDefault();
+                first.focus();
+            }
+        },
+    };
+}
+
+if (typeof window !== 'undefined' && window.Alpine) {
+    window.Alpine.data('bsBuilder', builder);
+}
