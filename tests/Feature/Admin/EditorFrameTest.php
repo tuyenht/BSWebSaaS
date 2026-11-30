@@ -556,15 +556,17 @@ describe('products', function (): void {
         });
     });
 
-    it('shows the address before the slug inside the field, not a bare slash', function (): void {
+    it('shows the path before the slug inside the field and the whole address under it (board 07)', function (): void {
         $member = frameMember(['catalog.view', 'catalog.manage']);
 
         app(Tenancy::class)->enter(1, function () use ($member): void {
             $c = Livewire::actingAs($member)->test(ProductEditor::class);
             $base = $c->get('address')['base'];
+            $path = substr($base, (int) strpos($base, '/'));
 
             expect($base)->toContain('/');
-            $c->assertSeeHtml('dir="ltr">'.e($base).'</span>');
+            $c->assertSeeHtml('dir="ltr">'.e($path).'</span>');
+            $c->set('slug', 'dia-phay')->assertSeeHtml('>https://'.e($base).'dia-phay</span>');
         });
     });
 });

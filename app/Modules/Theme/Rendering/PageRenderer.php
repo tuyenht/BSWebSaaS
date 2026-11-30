@@ -594,6 +594,8 @@ final readonly class PageRenderer
         /** @var view-string $layout a theme layout name (TemplateResolver) */
         $layout = $this->templates->layoutFor('product');
         $extra = StorefrontChrome::withTrail($this->withSlots($extra));
+        // A picture's size and alignment from the image sheet are drawn as a page's are.
+        $descriptionHtml = RichHtml::sheetPictures($descriptionHtml);
         // Videos stored in the description render as the click-to-load façade (VideoFacades).
         ['html' => $descriptionHtml, 'videos' => $videos] = $this->videos->render($descriptionHtml);
         // A specification table gets the same narrow-column layout as one in a post body.

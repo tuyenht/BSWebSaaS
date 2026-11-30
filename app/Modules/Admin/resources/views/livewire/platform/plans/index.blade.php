@@ -77,17 +77,9 @@
                                 <x-bs-admin::badge :soft="true" color="primary"><x-bs-admin::icon name="ri-check" class="size-3.5" />{{ __('admin.plans_inv_now') }}</x-bs-admin::badge>
                             @endif
                         </figcaption>
-                        <div class="flex items-start gap-2.5 rounded border border-border bg-surface p-3" aria-hidden="true">
-                            <x-bs-admin::icon name="ri-lock" class="mt-0.5 size-5 shrink-0 text-text-muted" />
-                            <div class="flex min-w-0 flex-col gap-1 text-caption">
-                                <b class="text-text-strong">{{ PlanFeatureText::name('rbac.custom_roles') }}</b>
-                                @if ($on)
-                                    <span class="text-text-muted">{{ __('admin.plans_inv_mock_on') }}</span>
-                                    <span class="inline-flex items-center gap-1 font-semibold text-primary-text"><x-bs-admin::icon name="ri-arrow-right-up" class="size-4" />{{ __('admin.plans_inv_mock_cta') }}</span>
-                                @else
-                                    <span class="text-text-muted">{{ __('admin.plans_inv_mock_off') }}</span>
-                                @endif
-                            </div>
+                        {{-- a picture of what a website sees (board «Gói & tính năng» .gt-mock): the shared plan lock, its button drawn, not a link --}}
+                        <div class="rounded border border-border bg-surface px-3 py-2.5" aria-hidden="true">
+                            <x-bs-admin::plan-lock :title="PlanFeatureText::name('rbac.custom_roles')" lock="ri-lock" icon="ri-arrow-right-up" tone="accent" :mock="$on" :href="false" :label="__('admin.plans_inv_mock_cta')">{{ $on ? __('admin.plans_inv_mock_on') : __('admin.plans_inv_mock_off') }}</x-bs-admin::plan-lock>
                         </div>
                         <p class="{{ $sub }}">{{ $on ? __('admin.plans_inv_note_on') : __('admin.plans_inv_note_off') }}</p>
                     </figure>

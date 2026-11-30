@@ -1,6 +1,8 @@
 @php
     use App\Modules\Admin\Livewire\SeoSettings;
+    use App\Modules\Admin\Support\LangBar;
     use App\Modules\Admin\Support\SeoFields;
+    use App\Modules\Tenancy\Context\SiteLocale;
     use App\Modules\Theme\Theming\SiteSeo;
     use Illuminate\Support\Js;
 
@@ -16,12 +18,18 @@
     // The title template's "+ Tên trang" / "+ Tên website" buttons add their placeholder at the
     // end of the draft in the browser and send it like a typed and left field.
     $glyph = 'size-[min(1.5rem,calc(1rem+var(--user-text-boost)))] shrink-0';
-    $localeNames = (array) config('locales.labels');
-    $nameOf = static fn (string $lc): string => (string) ($localeNames[$lc] ?? strtoupper($lc));
     $multi = count($locales) > 1;
     $onSource = $lang === $defaultLocale;
     $lockShared = $multi && ! $onSource;
     $limits = SeoFields::LIMITS;
+
+    // The language bar: each language's state from how many of its own fields hold words.
+    $langRows = [];
+    foreach ($i18nDraft as $lc => $row) {
+        $langRows[$lc] = ['done' => count(array_filter($row, static fn (string $v): bool => trim($v) !== '')), 'mark' => null, 'live' => false];
+    }
+    $langBar = LangBar::items($langRows, $locales, $defaultLocale, app(SiteLocale::class)->public(), $lang,
+        count(reset($i18nDraft) ?: []), static fn (): string => '#');
 
     // Placeholders the title template's buttons add: [placeholder, label key, accessible-name key].
     $inserts = [['%tieu-de%', 'admin.seoset.ins.page', 'admin.seoset.ins.page_aria'], ['%ten-website%', 'admin.seoset.ins.site', 'admin.seoset.ins.site_aria']];
@@ -61,24 +69,9 @@
 
         <x-bs-admin::settings-stamp :stamp="$stamp" />
 
-        {{-- The language being edited (only on a site with more than one) --}}
+        {{-- The language being edited (only on a site with more than one): the shared language bar, switching in place --}}
         @if ($multi)
-            <div class="flex flex-wrap items-center gap-2.5 rounded-md border border-border-strong bg-surface-muted px-2.5 py-1.5 max-md:py-1">
-                <x-bs-admin::icon name="ri-translate-2" class="{{ $glyph }} text-text-muted" title="{{ __('admin.gs.lang_title') }}" />
-                <div role="group" aria-label="{{ __('admin.gs.lang_title') }}" class="flex min-w-0 flex-wrap items-center gap-1.5 p-px">
-                    @foreach ($locales as $lc)
-                        <button type="button" wire:click="setLang({{ Js::from($lc) }})" aria-pressed="{{ $lc === $lang ? 'true' : 'false' }}" lang="{{ $lc }}"
-                                @class(['hit-area-row inline-flex min-h-control-row items-center gap-1.5 rounded-md border px-2.5 text-small font-medium',
-                                    'border-primary-text bg-surface text-primary-text shadow-[inset_0_0_0_1px_var(--color-primary-text)]' => $lc === $lang,
-                                    'border-border-input bg-surface text-text hover:bg-surface-hover' => $lc !== $lang])>
-                            {{ $nameOf($lc) }}
-                            @if ($lc === $defaultLocale)
-                                <x-bs-admin::icon name="ri-star-fill" class="size-[min(1.5rem,calc(0.75rem+var(--user-text-boost)))] shrink-0 text-warning-base" title="{{ __('admin.gs.lang_src') }}" />
-                            @endif
-                        </button>
-                    @endforeach
-                </div>
-            </div>
+            <x-bs-admin::lang-bar :langs="$langBar" :manage="route('admin.settings.languages')" pick="setLang" />
         @endif
 
         @if ($errorCount > 0)
@@ -162,7 +155,7 @@
                                         <p id="{{ $limitId }}" class="mt-0.5 text-small leading-normal text-pretty text-text-muted">{{ $aiCard['limit'] }}</p>
                                     @endif
                                     <x-slot:actions>
-                                        <x-bs-admin::button variant="outline" color="secondary" wire:click="recheck" class="aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
+                                        <x-bs-admin::button variant="outline" color="secondary" wire:click="recheck"
                                             :aria-disabled="$waiting ? 'true' : 'false'" :aria-describedby="$aiCard['limited'] ? $limitId : null">
                                             @if ($aiCard['busy'])
                                                 <x-bs-admin::icon name="ri-loader-4" :class="$glyph.' animate-spin motion-reduce:animate-none'" /><span>{{ __('admin.seoset.ai.running') }}</span>

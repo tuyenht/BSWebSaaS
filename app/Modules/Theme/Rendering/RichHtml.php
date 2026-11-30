@@ -367,6 +367,40 @@ final readonly class RichHtml
         return str_replace(self::DROPPED, '', $out);
     }
 
+    /**
+     * A product body's pictures (RichTextSanitizer::full, sanitized on write) drawn as a page's are: the
+     * size and alignment the image sheet set become the same classes RichHtml::pictures gives a library
+     * picture, so the prose styles size, align and float both alike. A picture the sheet never touched
+     * (neither attribute) stays exactly as stored; a value outside the lists falls back to the default.
+     */
+    public static function sheetPictures(string $html): string
+    {
+        if (stripos($html, 'data-size') === false && stripos($html, 'data-align') === false) {
+            return $html;
+        }
+
+        return preg_replace_callback('~<img\b([^>]*?)\s?/?>~i', static function (array $match): string {
+            preg_match_all('~\s([a-z][a-z-]*)="([^"]*)"~', $match[1], $pairs, PREG_SET_ORDER);
+            $attributes = [];
+            foreach ($pairs as [, $name, $value]) {
+                $attributes[$name] = $value;
+            }
+            if (! isset($attributes['data-size']) && ! isset($attributes['data-align'])) {
+                return $match[0];
+            }
+
+            $size = in_array($attributes['data-size'] ?? null, RichTextSanitizer::IMAGE_SIZES, true) ? $attributes['data-size'] : 'full';
+            $align = in_array($attributes['data-align'] ?? null, RichTextSanitizer::IMAGE_ALIGNS, true) ? $attributes['data-align'] : 'center';
+            $tag = '<img class="sf-prose__img sf-prose__img--'.$size.' sf-prose__img--'.$align.'"';
+            // the stored values are sanitized output, already escaped: printed as they are
+            foreach (array_diff_key($attributes, ['class' => true, 'data-size' => true, 'data-align' => true]) as $name => $value) {
+                $tag .= ' '.$name.'="'.$value.'"';
+            }
+
+            return $tag.'>';
+        }, $html) ?? $html;
+    }
+
     private static function positiveInt(string $raw): ?int
     {
         $id = filter_var($raw, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);

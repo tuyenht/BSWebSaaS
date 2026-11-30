@@ -176,9 +176,10 @@
                             </x-bs-admin::list.cell>
                             <x-bs-admin::list.cell col="act">
                                 <x-bs-admin::list.actions :name="$row['name']" :title="__('blocks.more_aria', ['name' => $row['name']])">
-                                    <x-bs-admin::button size="sm" variant="ghost" color="primary" wire:click="openEdit({{ $ulid }})" data-row-btn aria-haspopup="dialog"
+                                    <x-bs-admin::button size="sm" variant="ghost" color="primary" wire:click="openEdit({{ $ulid }})" data-row-btn aria-haspopup="dialog" class="@min-[48rem]/list:size-control-row @min-[48rem]/list:shrink-0 @min-[48rem]/list:px-0"
                                         title="{{ __('blocks.edit_tip') }}" :aria-label="__('blocks.edit_aria', ['name' => $row['name']])">
-                                        <x-bs-admin::icon name="ri-edit-2" class="size-4" /> {{ __('blocks.edit') }}
+                                        {{-- the table draws the pencil alone (board 28 .bl-ed, its name and tip as before); the card keeps the word --}}
+                                        <x-bs-admin::icon name="ri-edit-2" class="size-4" /><span class="@min-[48rem]/list:hidden">{{ __('blocks.edit') }}</span>
                                     </x-bs-admin::button>
                                     <x-slot:menu>
                                         <p class="list-mh m-0" aria-hidden="true">{{ __('blocks.more_aria', ['name' => $row['name']]) }}</p>
