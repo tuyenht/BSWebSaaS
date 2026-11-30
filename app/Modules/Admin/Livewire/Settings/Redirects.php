@@ -17,6 +17,7 @@ use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
+use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -29,6 +30,8 @@ use Livewire\Attributes\Locked;
 use Livewire\Attributes\Renderless;
 use Livewire\Attributes\Url;
 use Livewire\Component;
+use Livewire\Features\SupportEvents\Event;
+use Livewire\Features\SupportFileUploads\FileUploadConfiguration;
 use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
 use Livewire\Features\SupportFileUploads\WithFileUploads;
 
@@ -63,6 +66,8 @@ final class Redirects extends Component
     use WithFileUploads {
         _startUpload as private uploadStart;
         _finishUpload as private uploadFinish;
+        _uploadErrored as private uploadErrored;
+        _removeUpload as private uploadRemove;
     }
 
     public const string PREFS = 'settings.redirects';
@@ -398,12 +403,54 @@ final class Redirects extends Component
         $this->uploadStart($name, $fileInfo, $isMultiple);
     }
 
-    /** $tmpPath: the signed reference(s) of the stored file, passed on untouched (Livewire checks them). */
+    /**
+     * $tmpPath: the signed reference(s) of the stored file, passed on untouched (Livewire checks them).
+     * A file chosen while another one's preview shows replaces it: the earlier file is deleted once
+     * the new one is taken.
+     */
     public function _finishUpload(string $name, mixed $tmpPath, bool $isMultiple, bool $append = true): void
     {
         $this->authorized();
         abort_unless($name === 'csvFile' && ! $isMultiple, 403);
+        $before = $this->csvFile;
         $this->uploadFinish($name, $tmpPath, $isMultiple, $append);
+        if ($before instanceof TemporaryUploadedFile && $before->getFilename() !== $this->csvFileName()) {
+            self::deleteUpload($before);
+        }
+    }
+
+    /**
+     * The upload endpoint refused the file. With its reasons (the file is over the 1 MB the endpoint
+     * takes, or arrived broken: config/livewire.php) the screen says what to do in the dialog's own
+     * words, like the size check on a file it reads; without them, Livewire's own message.
+     */
+    public function _uploadErrored(string $name, mixed $errorsInJson, bool $isMultiple): void
+    {
+        $this->authorized();
+        abort_unless($name === 'csvFile' && ! $isMultiple, 403);
+        $this->csvReset();
+        $refused = is_string($errorsInJson) ? json_decode($errorsInJson, true) : null;
+        if (is_array($refused) && is_array($refused['errors'] ?? null) && $refused['errors'] !== []) {
+            $event = $this->dispatch('upload:errored', name: $name);
+            if ($event instanceof Event) {
+                $event->self();
+            }
+            $this->csvError = (string) __('admin.rd.csv_err_size');
+
+            return;
+        }
+        $this->uploadErrored($name, null, $isMultiple);
+    }
+
+    public function _removeUpload(string $name, mixed $tmpFilename): void
+    {
+        $this->authorized();
+        abort_unless($name === 'csvFile', 403);
+        $file = $this->csvFile;
+        $this->uploadRemove($name, $tmpFilename);
+        if ($file instanceof TemporaryUploadedFile && $this->csvFileName() === null) {
+            self::deleteUpload($file);
+        }
     }
 
     /** The file arrived: show what an import would do now. */
@@ -674,9 +721,25 @@ final class Redirects extends Component
     private function dropCsvFile(): void
     {
         if ($this->csvFile instanceof TemporaryUploadedFile) {
-            $this->csvFile->delete();
+            self::deleteUpload($this->csvFile);
         }
         $this->csvFile = null;
+    }
+
+    /** The chosen file's name on the temporary disk, read afresh (a Livewire call may have replaced it). */
+    private function csvFileName(): ?string
+    {
+        return $this->csvFile?->getFilename();
+    }
+
+    /** A temporary upload and the note of its name and type Livewire keeps beside it ('<file>.json'). */
+    private static function deleteUpload(TemporaryUploadedFile $file): void
+    {
+        $file->delete();
+        $storage = FileUploadConfiguration::storage();
+        if ($storage instanceof Filesystem) {
+            $storage->delete(Cast::string(FileUploadConfiguration::path($file->getFilename().'.json')));
+        }
     }
 
     /**

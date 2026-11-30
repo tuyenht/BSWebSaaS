@@ -1,6 +1,8 @@
 <?php
 
 use App\Modules\Admin\Livewire\Settings\Redirects;
+use App\Modules\Admin\Providers\AdminServiceProvider;
+use App\Modules\Admin\Support\Redirects\RedirectBook;
 use App\Modules\Admin\Support\Redirects\RedirectImport;
 use App\Modules\Cms\Models\Redirect;
 use App\Modules\Cms\Routing\RedirectRules;
@@ -9,11 +11,18 @@ use App\Modules\Tenancy\Actions\OverrideSiteFeature;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\Tenancy;
+use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Database\Events\TransactionBeginning;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Lang;
+use Illuminate\Support\Facades\URL;
+use Livewire\Features\SupportFileUploads\FileUploadConfiguration;
+use Livewire\Features\SupportFileUploads\FileUploadController;
 use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
 use Livewire\Livewire;
+use PHPUnit\Framework\ExpectationFailedException;
 
 /*
  * «Nhập từ tệp» on «Chuyển hướng»: a CSV file of redirects (language, old address, new address,
@@ -64,6 +73,36 @@ function rimpRows(int $site): array
 function rimpLine(int $line, string $problem): string
 {
     return __('admin.rd.csv_line', ['line' => $line, 'problem' => $problem]);
+}
+
+/** A file stored the way the upload endpoint stores one: its signed reference, as the browser sends it on. */
+function rimpStored(string $csv): string
+{
+    FileUploadConfiguration::storage();
+
+    return (string) (new FileUploadController)->validateAndStore([rimpFile($csv)], FileUploadConfiguration::disk())->first();
+}
+
+/** A temporary upload stored $hours ago (its path on the temporary disk). */
+function rimpAged(string $name, int $hours): string
+{
+    $storage = FileUploadConfiguration::storage();
+    $path = FileUploadConfiguration::path($name);
+    $storage->put($path, 'x');
+    touch($storage->path($path), now()->subHours($hours)->getTimestamp());
+
+    return $path;
+}
+
+/** Whether a temporary upload and the name/type note Livewire keeps beside it are still stored. */
+function rimpKept(TemporaryUploadedFile $file): array
+{
+    $storage = FileUploadConfiguration::storage();
+
+    return [
+        'file' => $storage->exists(FileUploadConfiguration::path($file->getFilename())),
+        'note' => $storage->exists(FileUploadConfiguration::path($file->getFilename().'.json')),
+    ];
 }
 
 it('previews a file’s good rows and each skipped one with why, writes nothing, then imports the good ones', function (): void {
@@ -339,4 +378,169 @@ it('reads the redirects its checks follow in a few queries, still catching a loo
     });
 
     expect(rimpRows(1))->toHaveCount(1);
+});
+
+it('refuses every step of an upload to a member who may not manage settings, before anything runs', function (string $role): void {
+    $user = blockLibraryUser(1, $role);
+    $signed = rimpStored("vi,/a,/b,301\n");
+    // Livewire clears day-old uploads when it takes one: a refused call must not get that far
+    $old = rimpAged('cu-'.$role.'.csv', 25);
+
+    rimpIn(function () use ($user, $signed): void {
+        foreach ([
+            ['_finishUpload', 'csvFile', [$signed], false],
+            ['_uploadErrored', 'csvFile', json_encode(['errors' => ['files.0' => ['too big']]]), false],
+            ['_uploadErrored', 'csvFile', null, false],
+            ['_removeUpload', 'csvFile', 'x.csv'],
+        ] as $call) {
+            Livewire::actingAs($user)->test(Redirects::class)->call(...$call)->assertForbidden();
+        }
+        // the browser's whole upload (start, store, finish): refused at its first step, after which the
+        // test client has no state left to send, so it never ends in a success
+        $page = Livewire::actingAs($user)->test(Redirects::class);
+        expect(fn () => $page->set('csvFile', rimpFile("vi,/a,/b,301\n"))->assertSuccessful())->toThrow(ExpectationFailedException::class);
+    });
+
+    expect(FileUploadConfiguration::storage()->exists($old))->toBeTrue()
+        ->and(rimpRows(1))->toBe([]);
+})->with(['editor', 'viewer']);
+
+it('takes a finished upload, its error or its removal for its own file field only', function (): void {
+    $admin = blockLibraryUser(1, 'admin');
+    $signed = rimpStored("vi,/a,/b,301\n");
+
+    rimpIn(function () use ($admin, $signed): void {
+        foreach ([
+            ['_finishUpload', 'search', [$signed], false],
+            ['_finishUpload', 'csvFile', [$signed], true],
+            ['_uploadErrored', 'search', null, false],
+            ['_removeUpload', 'search', 'x.csv'],
+        ] as $call) {
+            Livewire::actingAs($admin)->test(Redirects::class)->call(...$call)->assertForbidden();
+        }
+    });
+});
+
+it('says a file the upload refused is over 1 MB in the dialog’s own words', function (): void {
+    $admin = blockLibraryUser(1, 'admin');
+
+    rimpIn(fn () => Livewire::actingAs($admin)->test(Redirects::class)->call('openCsv')
+        ->call('_uploadErrored', 'csvFile', json_encode(['errors' => ['files.0' => ['The files.0 field must not be greater than 1024 kilobytes.']]]), false)
+        ->assertSet('csvError', __('admin.rd.csv_err_size'))->assertSee(__('admin.rd.csv_err_size'))
+        ->assertHasNoErrors()->assertDispatched('upload:errored', name: 'csvFile'));
+});
+
+it('deletes a chosen file with the note Livewire keeps beside it, when another is chosen, removed or the dialog closed', function (): void {
+    $admin = blockLibraryUser(1, 'admin');
+
+    rimpIn(function () use ($admin): void {
+        $page = Livewire::actingAs($admin)->test(Redirects::class)->call('openCsv')
+            ->set('csvFile', rimpFile("vi,/mot,/dich-1,301\n"))->assertSet('csvOkN', 1);
+        $first = $page->get('csvFile');
+        expect(rimpKept($first))->toBe(['file' => true, 'note' => true]);
+
+        // another file while the first one's preview shows: the first is gone, the second previewed
+        $page->set('csvFile', rimpFile("vi,/hai,/dich-2,301\nvi,/ba,/dich-3,301\n"))->assertSet('csvOkN', 2);
+        $second = $page->get('csvFile');
+        expect($second->getFilename())->not->toBe($first->getFilename())
+            ->and(rimpKept($first))->toBe(['file' => false, 'note' => false])
+            ->and(rimpKept($second))->toBe(['file' => true, 'note' => true]);
+
+        // the dialog closed
+        $page->call('closeCsv')->assertSet('csvFile', null);
+        expect(rimpKept($second))->toBe(['file' => false, 'note' => false]);
+
+        // Livewire's own remove
+        $page->call('openCsv')->set('csvFile', rimpFile("vi,/bon,/dich-4,301\n"));
+        $third = $page->get('csvFile');
+        $page->call('_removeUpload', 'csvFile', $third->getFilename())->assertSet('csvFile', null);
+        expect(rimpKept($third))->toBe(['file' => false, 'note' => false]);
+    });
+
+    expect(rimpRows(1))->toBe([]);
+});
+
+it('stores at most 1 MB through the upload endpoint, on its own disk, a few files a minute per member', function (): void {
+    $admin = blockLibraryUser(1, 'admin');
+    FileUploadConfiguration::storage();
+    $url = 'http://a.test'.URL::temporarySignedRoute('livewire.upload-file', now()->addMinutes(5), [], false);
+    // as Livewire's script sends it: a form with the file, answered in JSON
+    $send = fn (int $kb) => $this->actingAs($admin)->withHeader('Accept', 'application/json')
+        ->post($url, ['files' => [UploadedFile::fake()->create('chuyen-huong.csv', $kb, 'text/csv')]]);
+
+    $send(1025)->assertStatus(422)->assertJsonValidationErrors('files.0');
+    $send(1024)->assertOk()->assertJsonCount(1, 'paths');
+    expect(config('livewire.temporary_file_upload.disk'))->toBe('livewire-tmp')
+        ->and(config('filesystems.disks.livewire-tmp'))->toMatchArray(['driver' => 'local', 'root' => storage_path('app/livewire-tmp')]);
+
+    // the same signed address sent again: a few files a minute, then refused until the minute passes
+    foreach (range(3, AdminServiceProvider::UPLOADS_PER_MINUTE) as $ignored) {
+        $send(1)->assertOk();
+    }
+    $send(1)->assertStatus(429);
+    $this->travel(61)->seconds();
+    $send(1)->assertOk();
+});
+
+it('deletes the temporary uploads stored over a day ago, every hour', function (): void {
+    $old = rimpAged('cu.csv', 25);
+    $oldNote = rimpAged('cu.csv.json', 25);
+    $fresh = rimpAged('moi.csv', 23);
+    $storage = FileUploadConfiguration::storage();
+
+    $this->artisan('uploads:purge-temporary')->expectsOutputToContain('Deleted 2 temporary upload file(s)')->assertSuccessful();
+
+    expect($storage->exists($old))->toBeFalse()->and($storage->exists($oldNote))->toBeFalse()->and($storage->exists($fresh))->toBeTrue();
+    $this->artisan('uploads:purge-temporary')->expectsOutputToContain('Deleted 0 temporary upload file(s)')->assertSuccessful();
+
+    $event = collect(app(Schedule::class)->events())->first(fn ($e): bool => str_contains((string) $e->command, 'uploads:purge-temporary'));
+    expect($event)->not->toBeNull()
+        ->and($event->expression)->toBe('0 * * * *')
+        ->and($event->withoutOverlapping)->toBeTrue();
+});
+
+it('writes a file’s rows with no savepoint for each, still auditing each redirect to another website', function (): void {
+    $admin = blockLibraryUser(1, 'admin');
+    rimpIn(fn () => app(OverrideSiteFeature::class)->handle(RedirectRules::EXTERNAL_FEATURE, true));
+    $lines = [
+        ...array_map(fn (int $i): string => "vi,/noi-{$i},/dich-{$i},301", range(1, 80)),
+        ...array_map(fn (int $i): string => "vi,/ngoai-{$i},https://partner.example/{$i},302", range(1, 20)),
+    ];
+
+    rimpIn(function () use ($admin, $lines): void {
+        $page = Livewire::actingAs($admin)->test(Redirects::class)->call('openCsv');
+        $begun = 0;
+        Event::listen(TransactionBeginning::class, function () use (&$begun): void {
+            $begun++;
+        });
+
+        $page->set('csvFile', rimpFile(implode("\n", $lines)."\n"))->assertSet('csvOkN', 100)->assertSet('csvErrN', 0);
+        // the run's own transaction and the screen's reads: never one per row
+        expect($begun)->toBeLessThan(10)
+            ->and(Redirect::query()->count())->toBe(0)
+            ->and(DB::connection('pgsql_admin')->table('audit_logs')->count())->toBe(0);
+
+        $begun = 0;
+        $page->call('importCsv')->assertSet('toast', __('admin.rd.csv_done', ['n' => '100']));
+        expect($begun)->toBeLessThan(10);
+    });
+
+    expect(rimpRows(1))->toHaveCount(100)
+        ->and(DB::connection('pgsql_admin')->table('audit_logs')->where('action', RedirectBook::AUDIT_ADDED)->count())->toBe(20);
+});
+
+it('adds nothing at an address taken meanwhile, leaving the import’s transaction usable', function (): void {
+    rimpIn(function (): void {
+        Redirect::query()->create(['locale' => 'vi', 'from_path' => '/da-co', 'to_path' => '/a', 'status_code' => 301, 'source' => Redirect::SOURCE_MANUAL]);
+        $book = app(RedirectBook::class);
+
+        expect($book->addInTransaction('vi', '/da-co', '/b', 301, ['a.test']))->toBeNull()
+            ->and(Redirect::query()->where('from_path', '/da-co')->value('to_path'))->toBe('/a');
+        $added = $book->addInTransaction('vi', '/moi', '/c', 302, ['a.test']);
+        expect($added)->toBeInstanceOf(Redirect::class)
+            ->and($added->site_id)->toBe(1)->and($added->ulid)->not->toBeEmpty()->and($added->status_code)->toBe(302)
+            ->and($added->source)->toBe(Redirect::SOURCE_MANUAL);
+    });
+
+    expect(array_column(rimpRows(1), 'to', 'from'))->toBe(['/da-co' => '/a', '/moi' => '/c']);
 });

@@ -80,8 +80,10 @@ return Application::configure(basePath: dirname(__DIR__))
         });
     })
     ->withExceptions(function (Exceptions $exceptions): void {
+        // Livewire's upload endpoint is called by its script, which reads a refused file's reasons
+        // from a 422 JSON answer (a redirect back would reach it as a page, not as the refusal).
         $exceptions->shouldRenderJsonWhen(
-            fn (Request $request) => $request->is('api/*'),
+            fn (Request $request) => $request->is('api/*') || $request->routeIs('livewire.upload-file'),
         );
 
         // Livewire refuses a start-upload call on a screen that takes no files. Only a request we did

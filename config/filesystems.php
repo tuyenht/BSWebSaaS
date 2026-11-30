@@ -38,6 +38,16 @@ return [
             'report' => false,
         ],
 
+        // Livewire's temporary uploads (config/livewire.php): the files a screen receives before it
+        // reads them (the redirect import's CSV), on this server and apart from every other file, so
+        // the hourly `uploads:purge-temporary` empties only them. Never served.
+        'livewire-tmp' => [
+            'driver' => 'local',
+            'root' => storage_path('app/livewire-tmp'),
+            'throw' => false,
+            'report' => false,
+        ],
+
         'public' => [
             'driver' => 'local',
             'root' => storage_path('app/public'),

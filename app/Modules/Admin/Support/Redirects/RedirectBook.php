@@ -10,11 +10,13 @@ use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Routing\RedirectRules;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\SafeLink;
+use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use LogicException;
 
 /**
  * The changes the «Chuyển hướng» screen makes to the current site's redirects: add or edit one,
@@ -253,6 +255,52 @@ final class RedirectBook
     }
 
     /**
+     * Add a redirect inside the caller's open transaction, with no savepoint of its own: the file
+     * import writes up to RedirectImport::MAX_ROWS rows in one transaction, and a subtransaction per
+     * row (save()'s) would pile up in it past what PostgreSQL keeps in memory per transaction (64).
+     * The insert does nothing on a conflict (ON CONFLICT DO NOTHING, on the live unique index of the
+     * site, language and old address): an address taken meanwhile gives null and leaves the
+     * transaction usable, where save() needs its savepoint to survive the unique violation. The row
+     * is stamped with the current site as the model would on create (the site scope and RLS), and a
+     * redirect to another website is audited in the same transaction, as save() does.
+     *
+     * The caller checks problems() first, with the same $external.
+     *
+     * @param  list<string>  $hosts
+     */
+    public function addInTransaction(string $locale, string $fromRaw, string $toRaw, int $code, array $hosts, bool $external = false): ?Redirect
+    {
+        $from = $this->oldPath($fromRaw, $locale, $hosts);
+        $to = $this->target($toRaw, $locale, $hosts, $external);
+        $code = in_array($code, Redirect::STATUS_CODES, true) ? $code : 301;
+        if ($from === null || $to === null || $this->rules->reservedFrom($from)) {
+            return null;
+        }
+        if (DB::connection()->transactionLevel() === 0) {
+            throw new LogicException('addInTransaction() needs a transaction the caller holds open.');
+        }
+
+        $site = app(CurrentSite::class);
+        $query = Redirect::query();
+        $values = $query->fillForInsert([[
+            'locale' => $locale, 'from_path' => $from, 'to_path' => $to, 'status_code' => $code,
+            'source' => Redirect::SOURCE_MANUAL,
+            // what creating() would stamp: the site, the key
+            'site_id' => $site->hasId() ? $site->id() : null, 'ulid' => (string) Str::ulid(),
+        ]]);
+        $inserted = $query->getQuery()->insertOrIgnoreReturning($values, ['*'])->all();
+        if ($inserted === []) {
+            return null;
+        }
+        $row = Redirect::query()->hydrate($inserted)->firstOrFail();
+        if (RedirectRules::isExternal($row)) {
+            $this->audit(self::AUDIT_ADDED, $row, null, inTransaction: true);
+        }
+
+        return $row;
+    }
+
+    /**
      * Move rows in service to the trash.
      *
      * @param  list<string>  $ulids
@@ -398,11 +446,12 @@ final class RedirectBook
      *
      * @param  self::AUDIT_*  $action
      * @param  array<string, mixed>|null  $was  the row's values before an edit
+     * @param  bool  $inTransaction  written in the caller's open transaction, with no savepoint
      */
-    private function audit(string $action, Redirect $row, ?array $was): void
+    private function audit(string $action, Redirect $row, ?array $was, bool $inTransaction = false): void
     {
         $removed = in_array($action, [self::AUDIT_TRASHED, self::AUDIT_PURGED], true);
-        Audit::recordOrFail($action, [
+        $context = [
             'auditable_type' => Redirect::class,
             'auditable_id' => $row->getKey(),
             'meta' => array_filter([
@@ -416,7 +465,13 @@ final class RedirectBook
                 'status_code' => $row->status_code,
                 'before' => $was,
             ], fn (mixed $v): bool => $v !== null),
-        ]);
+        ];
+        // in the caller's open transaction with no savepoint (addInTransaction), or in its own
+        if ($inTransaction) {
+            Audit::recordInTransaction($action, $context);
+        } else {
+            Audit::recordOrFail($action, $context);
+        }
     }
 
     /**

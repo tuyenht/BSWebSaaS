@@ -20,7 +20,7 @@ use Throwable;
  *
  * The file is judged by what it holds, never by its name or the type the browser gave: at most
  * MAX_BYTES, UTF-8 text with no control characters (finfo must call it text), at most MAX_ROWS rows.
- * Each row goes through the same checks and the same write as the add dialog (RedirectBook): the
+ * Each row goes through the add dialog's checks and is written as it writes one (RedirectBook): the
  * old address must be on this website and not a sign-in or system path, the new one a page of this
  * website, or another website's https address only while the caller says the website may, no
  * address taken twice and no loop. Rows are checked and written one after another inside ONE
@@ -28,11 +28,13 @@ use Throwable;
  * file is caught as well). The preview runs exactly that and rolls it back; the import commits it.
  * The redirects those checks follow are read up front in a few batched queries (RedirectLookup), so
  * a file costs about one write per good row, not a read per row and per step of a chain; the unique
- * index on the old address stays the last word on a row taken meanwhile.
+ * index on the old address stays the last word on a row taken meanwhile. A row is written with no
+ * savepoint of its own (RedirectBook::addInTransaction: an insert that does nothing on a conflict),
+ * so MAX_ROWS rows never pile up subtransactions in the one transaction.
  *
- * Every row is written through the Redirect model, so its site is the current site (the site scope
- * and RLS); the transaction starts only when the database session's site is the current site, and
- * every row written is checked to belong to it: a row can never land in another site.
+ * Every row is stamped with the current site as the Redirect model would (the site scope and RLS);
+ * the transaction starts only when the database session's site is the current site, and every row
+ * written is checked to belong to it: a row can never land in another site.
  */
 final readonly class RedirectImport
 {
@@ -237,7 +239,7 @@ final readonly class RedirectImport
         if ($problems !== []) {
             return [(string) ($problems['from'] ?? $problems['to'] ?? ''), null];
         }
-        $saved = $this->book->save(null, $locale, $from, $to, $code, $hosts, $external);
+        $saved = $this->book->addInTransaction($locale, $from, $to, $code, $hosts, $external);
 
         return $saved === null ? [(string) __('admin.rd.csv_err_busy'), null] : ['', $saved];
     }
