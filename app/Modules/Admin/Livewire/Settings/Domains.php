@@ -56,6 +56,10 @@ final class Domains extends Component
     #[Locked]
     public ?string $siteUlid = null;
 
+    /** Drawn inside the console's website page (its «Tên miền» tab), which already has the title. */
+    #[Locked]
+    public bool $embedded = false;
+
     public bool $addOpen = false;
 
     #[Locked]
@@ -125,10 +129,11 @@ final class Domains extends Component
     /** This request's read of the site's names; every change goes through domains(), which drops it. */
     private ?DomainOverview $overviewMemo = null;
 
-    public function mount(?string $ulid = null): void
+    public function mount(?string $ulid = null, bool $embedded = false): void
     {
         if ($ulid !== null) {
             $this->siteUlid = $ulid;
+            $this->embedded = $embedded;
             $this->authorizeView();
             $this->site();
         } else {

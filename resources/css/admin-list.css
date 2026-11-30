@@ -1806,6 +1806,25 @@
         }
     }
 
+    /* data-cols="sites" (the console's website list): the status column holds "Đang hoạt động" on one
+       line and the actions column holds «Mở website» + ⋮ side by side at every text size (board 04
+       .wn-row); the customer column shares the room with the name. */
+    @container list (width >= 48rem) {
+        .list-rows[data-kind='facts'][data-cols='sites'] .list-c-f1 {
+            flex: 1 1 0;
+            min-width: 7.5rem;
+        }
+
+        .list-rows[data-kind='facts'][data-cols='sites'] .list-c-st {
+            flex: 0 0 max(10rem, calc(9.2 * var(--text-body)));
+            min-width: 0;
+        }
+
+        .list-rows[data-kind='facts'][data-cols='sites'] .list-c-act {
+            flex: 0 0 max(12.5rem, calc(10.5 * var(--text-body)));
+        }
+    }
+
     /* data-cols="invites" (the members screen's invitations): the state is the chosen tab, so from
        768 the status column is not drawn (below 768 the card keeps it at its top right, and its
        line carries the times in words, board 22 .tv-icardm); the sent and end times hold "dd/mm/yyyy hh:mm" on one line at every text size, the end
