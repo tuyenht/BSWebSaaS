@@ -483,14 +483,11 @@ html.pb-lock body {
         box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-primary-text) 16%, transparent);
     }
 
+    /* sized by the shared `field` utility (control height, 44 on touch, the user's body text) */
     & input {
         flex: 1;
         min-width: 0;
-        min-height: var(--spacing-control);
-        border: 0;
-        background: transparent;
-        font: inherit;
-        font-size: var(--text-small);
+        padding-inline: 0;
         color: var(--color-text);
         outline: none;
     }
@@ -601,7 +598,7 @@ html.pb-lock body {
         display: inline-flex;
     }
 
-    @media (pointer: coarse) {
+    @media (any-pointer: coarse) {
         display: inline-flex;
     }
 }

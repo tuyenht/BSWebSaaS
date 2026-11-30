@@ -44,7 +44,7 @@
         <label class="pb-search">
             <x-bs-admin::icon name="ri-search" class="size-4 shrink-0 text-text-muted" />
             <span class="sr-only">{{ __('entries.pb.search_label') }}</span>
-            <input type="search" x-model="q" placeholder="{{ __('entries.pb.search') }}" autocomplete="off" x-on:keydown.escape.stop="q = ''">
+            <input type="search" class="field border-0 bg-transparent" x-model="q" placeholder="{{ __('entries.pb.search') }}" autocomplete="off" x-on:keydown.escape.stop="q = ''">
         </label>
         <div class="flex flex-col gap-2">
             @foreach ($groups as $group)
