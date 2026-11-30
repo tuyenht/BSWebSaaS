@@ -5,7 +5,7 @@
     $customer = $site->tenant;
     $created = $siteTime->forDisplay($site->created_at)?->locale(app()->getLocale())->isoFormat('L') ?? '—';
     $planName = $plan === null ? __('admin.customers_no_plan') : ($plan->is_active ? $plan->name : __('admin.customers_plan_legacy', ['plan' => $plan->name]));
-    $domainState = SiteDirectory::domainState($site->domains);
+    $domainState = SiteDirectory::domainState($site);
     $card = 'min-w-0 rounded-md border border-border bg-surface shadow-card';
     $cardHead = 'flex flex-wrap items-center gap-2 border-b border-border px-4 py-3';
     $h2 = 'm-0 flex-auto text-[calc(1rem+var(--user-text-boost))] font-semibold text-text-strong';

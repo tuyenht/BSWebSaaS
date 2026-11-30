@@ -6,7 +6,6 @@ namespace App\Modules\Admin\Support\Sites;
 
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\VietnameseFold;
-use App\Modules\Tenancy\Models\Domain;
 use App\Modules\Tenancy\Models\Plan;
 use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\SiteType;
@@ -139,14 +138,13 @@ final class SiteDirectory
 
     /**
      * The address a website is reached at: its main name once it is served, else its platform address.
-     *
-     * @param  iterable<Domain>  $domains
+     * Reads the website's eager-loaded domains (DOMAIN_COLUMNS).
      */
-    public static function servedHost(iterable $domains): ?string
+    public static function servedHost(Site $site): ?string
     {
         $primary = null;
         $platform = null;
-        foreach ($domains as $domain) {
+        foreach ($site->domains as $domain) {
             if ($domain->verified_at === null || $domain->is_redirect) {
                 continue;
             }
@@ -163,13 +161,11 @@ final class SiteDirectory
 
     /**
      * The address shown under a website's name: its main name, else its first one.
-     *
-     * @param  iterable<Domain>  $domains
      */
-    public static function shownHost(iterable $domains): ?string
+    public static function shownHost(Site $site): ?string
     {
         $first = null;
-        foreach ($domains as $domain) {
+        foreach ($site->domains as $domain) {
             if ($domain->is_primary) {
                 return $domain->hostname;
             }
@@ -185,13 +181,12 @@ final class SiteDirectory
      * waiting to be pointed (`wait`), one pointed by the server's number (`ip`); null when none needs
      * a word. Read from the columns the domain engine keeps (DomainGroups reads the same ones).
      *
-     * @param  iterable<Domain>  $domains
      * @return array{state: string, days: int}|null
      */
-    public static function domainState(iterable $domains): ?array
+    public static function domainState(Site $site): ?array
     {
         $found = [];
-        foreach ($domains as $domain) {
+        foreach ($site->domains as $domain) {
             if ($domain->kind !== 'custom' || $domain->is_redirect) {
                 continue;
             }
@@ -245,7 +240,10 @@ final class SiteDirectory
             $matching->union(Site::query()->withTrashed()->select('id')->where('code', $needle));
         }
         if (str_contains($needle, '.')) {
-            $matching->union(Domain::query()->select('site_id')->whereRaw('lower(hostname::text) LIKE ?', [$like]));
+            // through the website's own relation: an operator's search of the list by part of an address,
+            // never a hostname turned into a website for a request (that stays with SiteResolver)
+            $matching->union(Site::query()->withTrashed()->select('id')
+                ->whereHas('domains', fn (Builder $q) => $q->whereRaw('lower(hostname::text) LIKE ?', [$like])));
         }
 
         return $query->whereIn('sites.id', $matching);

@@ -83,8 +83,8 @@ final class Detail extends Component
         $view = view('admin::livewire.platform.sites.detail', [
             'site' => $site,
             'plan' => $plan,
-            'host' => SiteDirectory::shownHost($site->domains),
-            'served' => SiteDirectory::servedHost($site->domains),
+            'host' => SiteDirectory::shownHost($site),
+            'served' => SiteDirectory::servedHost($site),
             'typeName' => SiteDirectory::typeName($site->siteType),
             'siteTime' => app(SiteTime::class),
             'canOpenCustomers' => $permissions->canOpenCustomers($user),

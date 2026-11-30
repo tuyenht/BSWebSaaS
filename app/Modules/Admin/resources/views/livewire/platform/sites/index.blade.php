@@ -146,9 +146,9 @@
                         @php
                             $href = route('platform.sites.show', $site->ulid);
                             $statusLabel = __('admin.psites.status_'.$site->status);
-                            $host = SiteDirectory::shownHost($site->domains);
-                            $served = SiteDirectory::servedHost($site->domains);
-                            $ds = SiteDirectory::domainState($site->domains);
+                            $host = SiteDirectory::shownHost($site);
+                            $served = SiteDirectory::servedHost($site);
+                            $ds = SiteDirectory::domainState($site);
                             $customer = $site->tenant;
                             $customerName = $customer?->name ?? '';
                             // a customer with no plan reads «Chưa có gói» alone, not «Gói Chưa có gói»
