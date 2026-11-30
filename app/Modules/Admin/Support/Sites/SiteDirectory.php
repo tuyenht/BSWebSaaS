@@ -60,7 +60,7 @@ final class SiteDirectory
     {
         $anchorUlid = $before !== '' ? $before : $after;
         $newer = $before !== '';
-        $anchor = $anchorUlid === '' ? null : Site::query()->where('ulid', $anchorUlid)->value('id');
+        $anchor = $anchorUlid === '' ? null : Site::query()->withTrashed()->where('ulid', $anchorUlid)->value('id');
         if ($anchor === null) {
             $newer = false;
         }
@@ -231,7 +231,7 @@ final class SiteDirectory
             return $query;
         }
 
-        $like = '%'.VietnameseFold::like($needle).'%';
+        $like = VietnameseFold::like($needle);
         // each condition is its own lookup, joined by UNION, so each is served by its own index
         $matching = Site::query()->withTrashed()->select('id')->whereRaw(VietnameseFold::sql('name').' LIKE ?', [$like])
             ->union(Site::query()->withTrashed()->select('id')->whereIn('tenant_id',

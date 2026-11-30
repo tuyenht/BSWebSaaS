@@ -52,6 +52,9 @@ use Throwable;
  */
 final class Domains extends Component
 {
+    /** Dispatched (embedded only) after a change, so the website page re-reads its address. */
+    public const string CHANGED = 'site-domains-changed';
+
     /** The site, when the platform console opened the page; null on the site's own admin. */
     #[Locked]
     public ?string $siteUlid = null;
@@ -128,6 +131,9 @@ final class Domains extends Component
 
     /** This request's read of the site's names; every change goes through domains(), which drops it. */
     private ?DomainOverview $overviewMemo = null;
+
+    /** A change was handed to SiteDomains in this request and the website page has not been told yet. */
+    private bool $touched = false;
 
     public function mount(?string $ulid = null, bool $embedded = false): void
     {
@@ -246,6 +252,7 @@ final class Domains extends Component
         $this->addedName = $name;
         $this->addStep = 2;
         $this->seen[$name] = 'wait';
+        $this->announceChange();
     }
 
     public function closeAdd(): void
@@ -793,6 +800,19 @@ final class Domains extends Component
             $change($group);
         } catch (DomainChangeRejectedException $e) {
             $this->flash($this->rejectionMessage($e->getMessage()), 'error');
+
+            return;
+        }
+
+        $this->announceChange();
+    }
+
+    /** Inside the website page the address in its header must follow a change made in this tab. */
+    private function announceChange(): void
+    {
+        if ($this->embedded && $this->touched) {
+            $this->touched = false;
+            $this->dispatch(self::CHANGED);
         }
     }
 
@@ -903,6 +923,7 @@ final class Domains extends Component
     private function domains(): SiteDomains
     {
         $this->overviewMemo = null;
+        $this->touched = true;
 
         return app(SiteDomains::class);
     }

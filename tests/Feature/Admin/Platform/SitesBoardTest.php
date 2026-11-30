@@ -2,6 +2,7 @@
 
 use App\Modules\Admin\Livewire\Platform\Sites\Detail;
 use App\Modules\Admin\Livewire\Platform\Sites\Index;
+use App\Modules\Admin\Livewire\Settings\Domains;
 use App\Modules\Admin\Support\Sites\SiteDirectory;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
@@ -359,4 +360,65 @@ it('answers an unknown website address with the not-found card', function (): vo
         ->assertNotFound()
         ->assertSee(__('admin.psites.notfound_title'))
         ->assertSee(__('admin.psites.notfound_cta'));
+});
+
+it('keeps the shown columns and the page size per member and gives them back on a fresh page', function (): void {
+    $a = wsStaff('super_admin');
+    $b = wsStaff('super_admin');
+
+    Livewire::actingAs($a)->test(Index::class)
+        ->assertSet('cols', Index::DEFAULT_COLS)->assertSet('per', 20)
+        ->set('cols', ['kh', 'type'])->set('per', 50);
+
+    Livewire::actingAs($a->fresh())->test(Index::class)->assertSet('cols', ['kh', 'type'])->assertSet('per', 50);
+    Livewire::actingAs($b->fresh())->test(Index::class)->assertSet('cols', Index::DEFAULT_COLS)->assertSet('per', 20);
+});
+
+it('continues after a page whose last row was moved to the trash meanwhile', function (): void {
+    for ($i = 0; $i < 12; $i++) {
+        wsSite(sprintf('Trang %02d', $i));
+    }
+    $directory = app(SiteDirectory::class);
+    $first = $directory->page('', '', [], [], 10, '', '');
+    $anchor = (string) $first['older'];
+    DB::connection('pgsql_admin')->table('sites')->where('ulid', $anchor)->update(['deleted_at' => now()]);
+
+    $next = $directory->page('', '', [], [], 10, $anchor, '');
+
+    expect($next['rows'])->toHaveCount(4)
+        ->and($next['rows']->pluck('name')->all())->not->toContain(...$first['rows']->pluck('name')->take(3)->all());
+});
+
+it('refreshes the website page header after a change in its embedded domain tab', function (): void {
+    $ulid = wsSite('Trang tên miền', host: 'cu.test');
+    $id = wsSiteId($ulid);
+    $staff = wsStaff('super_admin');
+
+    $detail = Livewire::actingAs($staff)->test(Detail::class, ['ulid' => $ulid])->assertSee('cu.test');
+
+    $admin = DB::connection('pgsql_admin');
+    $admin->table('domains')->where('site_id', $id)->update(['is_primary' => false]);
+    $admin->table('domains')->insert([
+        'site_id' => $id, 'hostname' => 'moi.test', 'kind' => 'custom', 'is_primary' => true,
+        'verified_at' => now(), 'ssl_status' => 'active', 'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    $detail->dispatch('site-domains-changed')->assertSee('moi.test');
+});
+
+it('tells the website page when the embedded domain tab changed something, and only then', function (): void {
+    $ulid = wsSite('Trang tên miền', host: 'cu.test');
+    $id = wsSiteId($ulid);
+    $admin = DB::connection('pgsql_admin');
+    $admin->table('domains')->insert([
+        ['site_id' => $id, 'hostname' => 'moi.test', 'kind' => 'custom', 'is_primary' => false, 'is_redirect' => false, 'verified_at' => now(), 'ssl_status' => 'active', 'created_at' => now(), 'updated_at' => now()],
+        ['site_id' => $id, 'hostname' => 'www.moi.test', 'kind' => 'custom', 'is_primary' => false, 'is_redirect' => true, 'verified_at' => now(), 'ssl_status' => 'active', 'created_at' => now(), 'updated_at' => now()],
+    ]);
+    $staff = wsStaff('super_admin');
+
+    Livewire::actingAs($staff)->test(Domains::class, ['ulid' => $ulid, 'embedded' => true])
+        ->call('askPrimary', 'moi.test')->assertNotDispatched('site-domains-changed')
+        ->call('confirmOk')->assertDispatched('site-domains-changed');
+
+    expect((bool) $admin->table('domains')->where('hostname', 'moi.test')->value('is_primary'))->toBeTrue();
 });

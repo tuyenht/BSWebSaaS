@@ -15,6 +15,7 @@ use Illuminate\Support\HtmlString;
 use Illuminate\View\View;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
+use Livewire\Attributes\On;
 use Livewire\Attributes\Url;
 use Livewire\Component;
 
@@ -54,6 +55,12 @@ final class Detail extends Component
         }
         $this->ulid = $ulid;
         $this->clean();
+    }
+
+    /** The embedded «Tên miền» tab changed a name: the render reads the site again, header included. */
+    #[On('site-domains-changed')]
+    public function domainsChanged(): void
+    {
     }
 
     public function updatedTab(): void
