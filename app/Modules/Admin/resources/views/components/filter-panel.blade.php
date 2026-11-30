@@ -38,8 +38,12 @@
     // $activeNarrow: the count below 900px when it differs — a list whose status groups have their own row from 900
     //            and live in the sheet below adds a chosen group there only (canvas fN / fNm). The button shows
     //            and is named by the count of its width; its tint follows $active.
-    // $splitAt: array{wide: string, narrow: string} — the classes that hide the wide / the narrow count, when the two
-    //            part at another width than the 900px screen (the media library's folder column, a container width).
+    // $splitAt: array{wide?: string, narrow?: string, one?: string, sections?: string} — wide / narrow: the classes that
+    //            hide the wide / the narrow count, when the two part at another width than the 900px screen (the media
+    //            library's folder column, a container width). one / sections: classes that also show the one «Lọc» button
+    //            and hide the section buttons from 900px, where the list is too narrow for them (the leads list beside
+    //            the lead being read, board 16): there the «Lọc» button opens its sections as a panel under it, not
+    //            as a sheet from the bottom — no dimmed page, no title row, one column, the footer as below.
     // $tally: the host's public bool that asks for the groups' own counts — a list whose counts cost a pass over its
     //            rows reads them only while the Filter sheet or a section's panel is open (the media library). Opening
     //            one turns it on (one request); once none is open it turns off with no request of its own, so the next
@@ -57,6 +61,8 @@
     $split = $narrow !== $active;
     $hideWide = $splitAt['wide'] ?? 'max-[899.98px]:hidden';
     $hideNarrow = $splitAt['narrow'] ?? 'min-[900px]:hidden';
+    $oneAt = $splitAt['one'] ?? null;
+    $wideP = fn (string $classes): string => $oneAt === null ? '' : $classes;
     $badge = 'inline-flex min-w-5 items-center justify-center rounded-full bg-primary px-1.5 text-caption font-bold leading-5 text-white';
     // stable across renders: a live update that renamed the radio groups could drop the checked state and focus
     $uid = substr(md5(implode('|', array_map(fn (array $s): string => $s['key'].':'.$s['model'], $sections))), 0, 8);
@@ -105,7 +111,7 @@
 <div {{ $attributes->merge(['class' => 'list-filters flex min-w-0 shrink-0 flex-wrap items-center gap-2']) }}>
     @foreach (array_filter($view, fn (array $s): bool => ! ($s['sheet'] ?? false)) as $section)
         {{-- data-guide: a screen's guide step «Lọc» points at the first one shown (below 900, the «Lọc» button) --}}
-        <div class="relative hidden shrink-0 min-[900px]:block {{ $section['class'] ?? '' }}" data-guide="filter-button" data-lf-host
+        <div class="relative hidden shrink-0 min-[900px]:block {{ trim(($section['class'] ?? '').' '.($splitAt['sections'] ?? '')) }}" data-guide="filter-button" data-lf-host
              x-data="{
                  open: false,
                  tally(on) { {{ $tallyJs }} },
@@ -147,12 +153,13 @@
         </div>
     @endforeach
 
-    <div class="relative shrink-0 min-[900px]:hidden" data-guide="filter-button" data-lf-host
+    <div class="{{ trim('relative shrink-0 min-[900px]:hidden '.($oneAt ?? '')) }}" data-guide="filter-button" data-lf-host
          x-data="{
-             open: false, cols: 1, cur: null, pin: null, prog: 0,
+             open: false, cols: 1, cur: null, pin: null, prog: 0, wide: false,
              tally(on) { {{ $tallyJs }} },
              // two columns once the screen is at least 29 body-text widths wide; decided on opening and on resize only
-             decide() { const fs = parseFloat(getComputedStyle(this.$refs.panel).fontSize) || 14; this.cols = window.innerWidth / fs >= 29 ? 2 : 1; },
+             // from 900 (a list that keeps this button there) a panel under the button: one column, nothing held
+             decide() { const fs = parseFloat(getComputedStyle(this.$refs.panel).fontSize) || 14; this.wide = window.innerWidth >= 900; this.cols = ! this.wide && window.innerWidth / fs >= 29 ? 2 : 1; },
              show() { this.decide(); this.open = true; this.tally(true); this.whenShown(() => { this.mark(); this.focusables().find((el) => this.$refs.scroll.contains(el))?.focus(); }); },
              hide(back = true) { if (! this.open) return; this.open = false; this.tally(false); if (back) this.$refs.button.focus(); },
              // x-show reveals the sheet a moment after open turns true, so wait until it is on screen
@@ -167,7 +174,9 @@
              trap(e) { const f = this.focusables(); if (! f.length) return; const first = f[0], last = f[f.length - 1]; if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); } else if (! e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); } },
          }"
          @keydown.escape.prevent.stop="hide()"
-         @resize.window="open && (window.innerWidth >= 900 ? hide(false) : decide())">
+         @click.outside="wide && hide(false)"
+         @focusout="wide && $event.relatedTarget && ! $root.contains($event.relatedTarget) && hide(false)"
+         @resize.window="open && (! $refs.button.getClientRects().length ? hide(false) : decide())">
         <button type="button" x-ref="button" data-lf
                 @click="open ? hide() : show()"
                 :aria-expanded="open ? 'true' : 'false'" aria-controls="{{ $panelId }}"
@@ -193,12 +202,12 @@
             @endunless
         </button>
 
-        <div x-show="open" x-cloak @click="hide()" class="fixed inset-0 z-60 bg-[rgb(15_18_30/0.45)]" aria-hidden="true"></div>
+        <div x-show="open" x-cloak @click="hide()" class="fixed inset-0 z-60 bg-[rgb(15_18_30/0.45)]{{ $wideP(' min-[900px]:hidden') }}" aria-hidden="true"></div>
         <div x-show="open" x-cloak x-ref="panel" id="{{ $panelId }}"
-             role="dialog" aria-modal="true" aria-labelledby="{{ $panelId }}-t"
-             @keydown.tab="trap($event)"
-             class="fixed inset-x-0 bottom-0 z-60 flex max-h-[75dvh] flex-col rounded-t-xl border-t border-border bg-surface text-body shadow-lg">
-            <div class="flex shrink-0 items-center gap-2 border-b border-border py-1 pe-1 ps-3.5">
+             role="dialog" aria-modal="true" :aria-modal="wide ? 'false' : 'true'" aria-labelledby="{{ $panelId }}-t"
+             @keydown.tab="wide || trap($event)"
+             class="fixed inset-x-0 bottom-0 z-60 flex max-h-[75dvh] flex-col rounded-t-xl border-t border-border bg-surface text-body shadow-lg{{ $wideP(' min-[900px]:absolute min-[900px]:inset-x-auto min-[900px]:bottom-auto min-[900px]:end-0 min-[900px]:top-full min-[900px]:mt-1.5 min-[900px]:max-h-[min(27.5rem,70vh)] min-[900px]:w-[min(22.5rem,calc(100vw-2rem))] min-[900px]:rounded-md min-[900px]:border') }}">
+            <div class="flex shrink-0 items-center gap-2 border-b border-border py-1 pe-1 ps-3.5{{ $wideP(' min-[900px]:hidden') }}">
                 <p id="{{ $panelId }}-t" class="m-0 min-w-0 flex-1 text-[calc(1rem+var(--user-text-boost))] font-semibold leading-snug text-text-strong">{{ __('admin.list.filter_panel_title') }}</p>
                 <button type="button" @click="hide()"
                         aria-label="{{ __('admin.list.close_filter_panel') }}" title="{{ __('admin.list.close_filter_panel') }}"

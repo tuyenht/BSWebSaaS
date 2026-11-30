@@ -27,12 +27,20 @@
     $pill = 'inline-flex min-h-[1.375rem] items-center gap-1 whitespace-nowrap rounded-full px-2 text-caption font-semibold leading-snug';
 
     // Status groups: every lead but spam, then each status (spam last), and the Trash at the far end,
-    // never in "Khác".
+    // never in "Khác". As board 16 draws the row: «Tất cả» without a number, «Mới» always in the row
+    // with its number filled in the accent while new leads wait (none while there are none). The Filter
+    // sheet's «Trạng thái» names every group with its number.
     $groups = [];
+    $sheetGroups = [];
     foreach (LeadListQuery::TABS as $key) {
-        $groups[] = ['key' => $key, 'label' => __('leads.tab_'.$key), 'count' => $countOf($counts[$key] ?? 0)];
+        $n = $counts[$key] ?? 0;
+        $sheetGroups[] = ['value' => $key, 'label' => __('leads.tab_'.$key), 'count' => $countOf($n)];
+        $groups[] = ['key' => $key, 'label' => __('leads.tab_'.$key),
+            'count' => match (true) { $key === 'all', $key === 'new' && $n === 0 => null, default => $countOf($n) },
+            'pin' => $key === 'new', 'hot' => $key === 'new' && $n > 0];
     }
     $groups[] = ['key' => LeadListQuery::TRASH, 'label' => __('leads.tab_trash'), 'count' => $countOf($counts[LeadListQuery::TRASH] ?? 0), 'trash' => true];
+    $sheetGroups[] = ['value' => LeadListQuery::TRASH, 'label' => __('leads.tab_trash'), 'count' => $countOf($counts[LeadListQuery::TRASH] ?? 0)];
     $groupLabel = $tab === 'all' ? null : __('leads.tab_'.$tab);
 
     // A form's name in the member's language (its first name otherwise).
@@ -54,7 +62,7 @@
     $sections = [
         ['key' => 'status', 'label' => __('leads.f_status'), 'icon' => 'ri-flag', 'model' => 'tab', 'value' => $tab, 'default' => 'all',
             'sheet' => true, 'class' => 'min-[900px]:hidden',
-            'options' => array_map(fn (array $g): array => ['value' => $g['key'], 'label' => $g['label'], 'count' => $g['count']], $groups)],
+            'options' => $sheetGroups],
     ];
     if ($formOptions !== []) {
         $sections[] = ['key' => 'form', 'label' => __('leads.f_form'), 'icon' => 'ri-survey', 'model' => 'formF', 'multiple' => true, 'value' => $formF,
@@ -187,7 +195,7 @@
 
     <x-bs-admin::screen-head :title="__('leads.title')" gap="0.5rem" :crumb="[['label' => __('leads.title')]]"
         :desc="__('leads.desc')" :mdesc="__('leads.mdesc')"
-        :desc-link="auth()->user()?->can('forms.manage') ? ['label' => __('form_builder.title'), 'url' => route('admin.form-builder.index'), 'icon' => 'ri-file-list-3'] : null"
+        :desc-link="auth()->user()?->can('forms.manage') ? ['label' => __('form_builder.title'), 'url' => route('admin.form-builder.index'), 'icon' => 'ri-survey'] : null"
         :guide="\App\Modules\Admin\Support\Guide\ScreenGuide::print('leads', __('leads.title'))">
         @if ($canManage && ! $failed)
             <x-slot:more>
@@ -261,14 +269,17 @@
             <div class="flex flex-wrap items-center gap-x-3 gap-y-2 p-3">
                 <div class="min-w-0 flex-[1_1_13.75rem]">
                     <x-bs-admin::search id="leads-search" :label="__('leads.search_label')" :placeholder="__('leads.search_hint')"
-                        :clear-label="__('leads.search_clear')" clear-action="$set('search', '')" :clear-on="trim($search) !== ''" wire:model.live.debounce.300ms="search" data-guide="search" />
+                        :clear-label="__('leads.search_clear')" clear-action="$set('search', '')" :clear-on="trim($search) !== ''" kbd wire:model.live.debounce.300ms="search" data-guide="search" />
                 </div>
                 @if ($canManage && $rowUlids !== [] && ! $inTrash)
                     <div class="min-w-0">
                         <x-bs-admin::list.check :checked="$allState" :label="__('leads.select_all')" :aria-label="__('leads.select_all_aria', ['n' => $num(count($rowUlids))])" visible wire:click="{{ $selectCall }}" />
                     </div>
                 @endif
+                {{-- From 940 (the screen's own width) the list is the narrow column beside the lead: its filters
+                     fold into the one «Lọc» button there too, opening as a panel under it (board 16) --}}
                 <x-bs-admin::filter-panel class="ms-auto" :sections="$sections" :active="$filterCount" :active-narrow="$filterCount + ($tab !== 'all' ? 1 : 0)"
+                    :split-at="['one' => '@min-[58.75rem]/kl:block', 'sections' => '@min-[58.75rem]/kl:hidden']"
                     clear="clearAllFilters" :clear-closes="true" :results="__('leads.show_n', ['n' => $fmt($countOf($matchN))])" :label="__('admin.list.filter')" />
             </div>
 
@@ -280,7 +291,7 @@
                 <x-bs-admin::list.bulk :label="__('leads.bulk_region')" :status="__('leads.bulk_selected', ['count' => $num($pickedN)])" :clear-label="__('leads.bulk_clear')" :skip="$bulkSkip">
                     @foreach ($bulk as $action)
                         <x-bs-admin::button size="sm" variant="soft" color="primary" :title="$action['title']" aria-disabled="{{ $action['ok'] > 0 ? 'false' : 'true' }}"
-                            class="aria-disabled:opacity-60" x-on:click="{{ $action['ok'] > 0 ? '$wire.'.$action['call'].'()' : '' }}">
+                            x-on:click="{{ $action['ok'] > 0 ? '$wire.'.$action['call'].'()' : '' }}">
                             <x-bs-admin::icon :name="$action['icon']" class="size-4" /> {{ $action['label'] }}
                         </x-bs-admin::button>
                     @endforeach
@@ -358,7 +369,7 @@
         </section>
 
         {{-- The lead being read: a column of its own from 940px (it scrolls inside), the whole screen below once opened. --}}
-        <section aria-label="{{ __('leads.detail_label') }}" class="{{ $card }} flex flex-col @max-[58.74rem]/kl:group-data-[open=0]/kl:hidden @min-[58.75rem]/kl:sticky @min-[58.75rem]/kl:top-[calc(var(--topbar-height)+1rem)] @min-[58.75rem]/kl:max-h-[calc(100dvh-var(--topbar-height)-2rem)]">
+        <section aria-label="{{ __('leads.detail_label') }}" class="{{ $card }} flex flex-col @max-[58.74rem]/kl:group-data-[open=0]/kl:hidden @min-[58.75rem]/kl:sticky @min-[58.75rem]/kl:top-[calc(var(--topbar-height)+var(--support-bar-h,0px)+1rem)] @min-[58.75rem]/kl:max-h-[calc(100dvh-var(--topbar-height)-var(--support-bar-h,0px)-2rem)]">
             @if ($d !== null)
                 <div class="px-2 pt-2 @min-[58.75rem]/kl:hidden">
                     <x-bs-admin::button variant="ghost" color="secondary" wire:click="closeLead" x-init="$el.focus({ preventScroll: true })">
@@ -423,13 +434,18 @@
                     @elseif ($canManage)
                         <div class="flex flex-col gap-1.5">
                             <span class="text-small font-medium text-text-strong" id="leads-st-label">{{ __('leads.status_label') }}</span>
-                            <div role="radiogroup" aria-labelledby="leads-st-label" class="flex min-w-0 flex-wrap gap-2 self-start">
+                            {{-- The shared segmented choice (board 16 .kl-stbox .sx-seg): one frame, the three steps side by
+                                 side, each drawn at the row-control height with a 40 / 44 hit area (the shared `seg`); they wrap when the frame is too narrow. A radio group: one Tab stop on the
+                                 chosen step, ← → (↑ ↓) choose the next one, as a radio group does. --}}
+                            <div role="radiogroup" aria-labelledby="leads-st-label" class="seg self-start" data-lead-status
+                                 x-on:keydown="const d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[$event.key]; if (! d) return; $event.preventDefault(); const b = [...$el.querySelectorAll('[role=radio]')], n = b[(Math.max(0, b.indexOf(document.activeElement)) + d + b.length) % b.length]; n.focus(); n.click()">
                                 @foreach ($segs as [$key, $icon])
-                                    <x-bs-admin::button variant="outline" color="secondary" role="radio" aria-checked="{{ $d['status'] === $key ? 'true' : 'false' }}"
-                                        class="min-h-hit aria-checked:border-primary-text aria-checked:bg-primary-soft aria-checked:font-semibold aria-checked:text-primary-text"
+                                    @php $isSt = $d['status'] === $key; @endphp
+                                    <button type="button" role="radio" aria-checked="{{ $isSt ? 'true' : 'false' }}" tabindex="{{ $isSt ? '0' : '-1' }}"
+                                        class="inline-flex items-center justify-center gap-1.5 aria-checked:bg-surface aria-checked:font-semibold aria-checked:text-primary-text aria-checked:shadow-[0_1px_2px_rgb(56_65_74/0.15),inset_0_0_0_1px_color-mix(in_srgb,var(--color-primary-text)_45%,transparent)]"
                                         wire:click="setStatus({{ Js::from($open->ulid) }}, {{ Js::from($key) }})">
-                                        <x-bs-admin::icon :name="$icon" class="size-4" /> {{ __('leads.st_'.$key) }}
-                                    </x-bs-admin::button>
+                                        <x-bs-admin::icon :name="$icon" class="size-4 shrink-0" />{{ __('leads.st_'.$key) }}
+                                    </button>
                                 @endforeach
                             </div>
                         </div>

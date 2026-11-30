@@ -258,17 +258,14 @@
                 :chips="$chips" :clear="$filtering ? 'clearAllFilters' : null" />
 
             @if ($tab === 'trash')
-                <div class="mb-3 flex items-start gap-2.5 rounded-md border border-border bg-surface-muted px-3 py-2 text-caption text-text min-[600px]:mx-4">
-                    <x-bs-admin::icon name="ri-time" class="mt-px size-[min(1.5rem,calc(1rem+var(--user-text-boost)))] shrink-0 text-info-text" />
-                    <span class="min-w-0 flex-1">{{ __('catalog.trash_auto_note', ['days' => \App\Modules\Catalog\Support\ProductTrash::DAYS]) }}</span>
-                </div>
+                <x-bs-admin::trash-note class="min-[600px]:mx-4" :text="__('catalog.trash_auto_note', ['days' => \App\Modules\Catalog\Support\ProductTrash::DAYS])" />
             @endif
 
             @if ($pickedN > 0 && $bulk !== [])
                 <x-bs-admin::list.bulk :label="__('catalog.bulk_region')" :status="__('catalog.bulk_selected', ['count' => $num($pickedN)])" :clear-label="__('catalog.bulk_clear')" :skip="$bulkSkip">
                     @foreach ($bulk as $action)
                         <x-bs-admin::button size="sm" variant="soft" :color="$action['color']" :title="$action['title']" aria-disabled="{{ $action['ok'] > 0 ? 'false' : 'true' }}"
-                            class="aria-disabled:opacity-60" x-on:click="{{ $action['click'] }}">
+                            x-on:click="{{ $action['click'] }}">
                             <x-bs-admin::icon :name="$action['icon']" class="size-4" /> {{ $action['label'] }}
                         </x-bs-admin::button>
                     @endforeach
