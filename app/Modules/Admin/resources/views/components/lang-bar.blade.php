@@ -60,9 +60,10 @@
         $go = fn (array $l, string $close): \Illuminate\View\ComponentAttributeBag => new \Illuminate\View\ComponentAttributeBag(match (true) {
             $l['current'] => ['x-on:click.prevent' => $close],
             $pick !== null => ['wire:click' => $pick.'('.$Js::from($l['code']).')', 'x-on:click' => 'close(false)'],
-            default => ['href' => $l['href'], 'wire:navigate' => true, 'x-on:click' => 'pick($el)', ...$switch($l)],
+            default => ['wire:navigate' => true, 'x-on:click' => 'pick($el)', ...$switch($l)],
         });
         $tag = $pick !== null ? 'button' : 'a';
+        $open = fn (array $l): string => $pick !== null ? 'button type="button"' : 'a href="'.e($l['href']).'"';
         $config = [
             'focus' => $focus,
             'compact' => $compact,
@@ -78,7 +79,7 @@
             <span class="lb-ic" title="{{ __('admin.lb.icon_tip') }}"><x-bs-admin::icon name="ri-translate-2" class="{{ $glyph }}" /></span>
             <div class="lb-pills" x-ref="pills">
                 @foreach ($langs as $l)
-                    <{{ $tag }} @if ($pick !== null) type="button" @elseif ($l['current']) href="{{ $l['href'] }}" @endif class="lb-pill" data-lb-pill="{{ $l['code'] }}" data-k="{{ $l['kind'] }}" @if ($l['source'] || $l['current']) data-keep @endif
+                    <{!! $open($l) !!} class="lb-pill" data-lb-pill="{{ $l['code'] }}" data-k="{{ $l['kind'] }}" @if ($l['source'] || $l['current']) data-keep @endif
                        title="{{ $tip($l) }}" aria-label="{{ $tip($l) }}" x-bind:hidden="cut.includes({{ $Js::from($l['code']) }})"
                        @if ($l['current']) aria-current="true" @endif {{ $go($l, 'close(false)') }}>
                         <span class="lb-dot" data-k="{{ $l['kind'] }}" aria-hidden="true"></span>
@@ -122,7 +123,7 @@
                     <div class="lb-list" role="menu" aria-label="{{ __('admin.lb.menu') }}" x-ref="menu"
                          x-on:keydown.down.prevent="step(1)" x-on:keydown.up.prevent="step(-1)" x-on:keydown.home.prevent="edge(false)" x-on:keydown.end.prevent="edge(true)">
                         @foreach ($langs as $l)
-                            <{{ $tag }} @if ($pick !== null) type="button" @elseif ($l['current']) href="{{ $l['href'] }}" @endif role="menuitemradio" aria-checked="{{ $l['current'] ? 'true' : 'false' }}" tabindex="{{ $l['current'] ? '0' : '-1' }}"
+                            <{!! $open($l) !!} role="menuitemradio" aria-checked="{{ $l['current'] ? 'true' : 'false' }}" tabindex="{{ $l['current'] ? '0' : '-1' }}"
                                @class(['lb-it', 'cursor-pointer text-start' => $pick !== null]) data-lb-row="{{ $l['code'] }}" x-show="hit({{ $Js::from($l['code']) }})"
                                {{ $go($l, 'close(true)') }}>
                                 <span class="lb-dot" data-k="{{ $l['kind'] }}" aria-hidden="true"></span>
