@@ -9,6 +9,7 @@ use App\Modules\Admin\Support\Entries\SectionBranch;
 use App\Modules\Admin\Support\Leads\LeadListQuery;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
+use App\Modules\Cms\Models\MenuAssignment;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Forms\Models\Form;
@@ -21,6 +22,7 @@ use App\Modules\Tenancy\Context\SiteIdentity;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Domains\DomainGroup;
 use App\Modules\Tenancy\Domains\DomainGroups;
+use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Workflow\Models\Workflow;
 use App\Modules\Workflow\Services\ReviewQueue;
@@ -140,8 +142,9 @@ final class DashboardReader
 
     /**
      * "Bắt đầu với website của bạn": each first task the member may do, and whether the site
-     * already shows it done. Read from what the site holds — the business identity (phone and
-     * address, logo), the home page's saved versions, a domain of its own that points here.
+     * already shows it done, in the board's order. Read from what the site holds — the business
+     * identity (phone and address, logo), a language chosen beside the first one, the home page's
+     * saved versions, a menu put in a place of the website, a domain of its own that points here.
      *
      * @param  list<DomainGroup>|null  $groups  the site's names, when the member may manage them
      * @return list<array{key: string, done: bool, url: string}>
@@ -156,11 +159,22 @@ final class DashboardReader
             $logo = isset(Cast::arr($identity['media_ids'] ?? null)['logo']);
             $steps[] = ['key' => 'general', 'done' => $phone && $address, 'url' => route('admin.settings.general')];
             $steps[] = ['key' => 'logo', 'done' => $logo, 'url' => route('admin.settings.seo')];
+            // «Chọn ngôn ngữ», where the plan allows a language beside the first one (its `locales.max` counts the
+            // default, as the languages screen does): done once the website writes in a second language. On a
+            // one-language plan there is nothing to choose, so the step is not offered and the list can finish.
+            if (max(1, (int) app(Entitlement::class)->featureValue('locales.max')) > 1) {
+                $steps[] = ['key' => 'langs', 'done' => count(app(SiteLocale::class)->enabled()) > 1, 'url' => route('admin.settings.languages')];
+            }
         }
 
         $home = $this->homePage();
         if ($home instanceof Entry && Gate::forUser($user)->allows('update', $home)) {
             $steps[] = ['key' => 'home', 'done' => (bool) $home->getAttribute('revisions_exists'), 'url' => route('admin.entries.edit', ['ulid' => $home->ulid])];
+        }
+
+        // «Sắp xếp trình đơn», where the website has menus: done once a menu is put in a place of the website
+        if ($user->can('menus.manage') && in_array('menus', app(Entitlement::class)->entitledModuleKeys(), true)) {
+            $steps[] = ['key' => 'menus', 'done' => MenuAssignment::query()->whereNotNull('menu_id')->exists(), 'url' => route('admin.menus.index')];
         }
 
         if ($groups !== null) {

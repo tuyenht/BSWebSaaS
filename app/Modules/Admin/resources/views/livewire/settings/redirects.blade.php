@@ -10,7 +10,7 @@
     // language and the source on a line under it, Sửa / Khôi phục and ⋮ at its bottom right) and a
     // table row from 900. Addresses are code-like text: monospace, wrapped anywhere, never clipped.
     $num = fn (int $n): string => Number::format($n, locale: app()->getLocale());
-    $glyph = 'size-[calc(1rem+var(--user-text-boost))] shrink-0';
+    $glyph = 'size-ic shrink-0';
 @endphp
 <div>
     @if (! $allowed)
@@ -138,6 +138,9 @@
                         :active="$active" :active-narrow="$active + ($tab !== RedirectDirectory::TAB_LIVE ? 1 : 0)"
                         :results="__('admin.rd.f_see', ['n' => $num($matched)])" clear="clearFilters" />
                     <x-bs-admin::sort-menu :options="$sorts" :active="$sort" :lit="$sort !== RedirectDirectory::SORT_NEW" set="setSort" />
+                    <x-bs-admin::button variant="outline" color="secondary" wire:click="openCsv" aria-haspopup="dialog" data-rd-csv-open>
+                        <x-bs-admin::icon name="ri-upload-2" class="size-ic shrink-0" /> {{ __('admin.rd.csv_open') }}
+                    </x-bs-admin::button>
                 </div>
             </div>
 
@@ -155,7 +158,7 @@
                             <x-bs-admin::icon name="ri-arrow-go-back" class="size-4" /> {{ __('admin.rd.bulk_restore', ['n' => $num($pickN)]) }}
                         </x-bs-admin::button>
                     @else
-                        <x-bs-admin::button size="sm" variant="soft" color="primary" aria-disabled="{{ $tempN === 0 ? 'true' : 'false' }}" class="aria-disabled:opacity-60" wire:click="makePickedPermanent">
+                        <x-bs-admin::button size="sm" variant="soft" color="primary" aria-disabled="{{ $tempN === 0 ? 'true' : 'false' }}" wire:click="makePickedPermanent">
                             <x-bs-admin::icon name="ri-arrow-right-double" class="size-4" /> {{ __('admin.rd.bulk_301', ['n' => $num($tempN)]) }}
                         </x-bs-admin::button>
                         <x-bs-admin::button size="sm" variant="soft" color="danger" wire:click="trashPicked">
@@ -368,6 +371,73 @@
                     <x-bs-admin::button color="primary" wire:click="save" wire:loading.attr="aria-busy" wire:target="save">
                         <x-bs-admin::icon name="ri-save-3" class="size-4" /> {{ __('admin.rd.ed_save') }}
                     </x-bs-admin::button>
+                </x-slot:footer>
+            </x-bs-admin::modal>
+        @endif
+
+        {{-- «Nhập từ tệp»: the file's rows are checked as the add dialog checks one, and shown before
+             anything is written — the rows that will be added, and each one that will be skipped, with why --}}
+        @if ($csvOpen)
+            @php($csvFileErr = $csvError !== '' ? $csvError : $errors->first('csvFile'))
+            <x-bs-admin::modal model="csvOpen" :title="__('admin.rd.csv_title')" :close-label="__('admin.rd.csv_close')">
+                <div class="flex flex-col gap-3 text-body text-text" data-rd-csv>
+                    @if (! $csvReady)
+                        <p class="m-0">{{ __('admin.rd.csv_how') }}</p>
+                        <pre class="m-0 whitespace-pre-wrap rounded border border-border bg-surface-muted p-2.5 font-mono text-caption text-text-strong [overflow-wrap:anywhere]" dir="ltr">{{ __('admin.rd.csv_sample') }}</pre>
+                        <label class="relative inline-flex min-h-control cursor-pointer items-center gap-1.5 self-start rounded border border-border-input bg-surface px-3 text-body font-semibold text-text hover:bg-surface-hover has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-primary-text">
+                            <x-bs-admin::icon name="ri-upload-2" class="size-ic shrink-0" />{{ __('admin.rd.csv_pick') }}
+                            <input type="file" accept=".csv,text/csv" wire:model="csvFile" class="absolute size-px overflow-hidden opacity-0"
+                                @if ($csvFileErr !== '') aria-invalid="true" aria-describedby="rd-csv-err" @endif>
+                        </label>
+                        <p class="m-0 text-small text-text-muted" wire:loading wire:target="csvFile">{{ __('admin.rd.csv_reading') }}</p>
+                        @if ($csvFileErr !== '')
+                            <x-bs-admin::field-error id="rd-csv-err">{{ $csvFileErr }}</x-bs-admin::field-error>
+                        @endif
+                    @else
+                        <div class="flex flex-wrap gap-1.5">
+                            <x-bs-admin::badge color="success" soft pill><x-bs-admin::icon name="ri-checkbox-circle" class="size-3.5 shrink-0" />{{ __('admin.rd.csv_ok_n', ['n' => $num($csvOkN)]) }}</x-bs-admin::badge>
+                            @if ($csvErrN > 0)
+                                <x-bs-admin::badge color="danger" soft pill><x-bs-admin::icon name="ri-error-warning" class="size-3.5 shrink-0" />{{ __('admin.rd.csv_err_n', ['n' => $num($csvErrN)]) }}</x-bs-admin::badge>
+                            @endif
+                        </div>
+                        @if ($csvErrs !== [])
+                            <ul class="m-0 flex list-none flex-col gap-1.5 p-0" aria-label="{{ __('admin.rd.csv_err_list') }}">
+                                @foreach ($csvErrs as $e)
+                                    <li class="flex items-start gap-1.5 text-small text-danger-text"><x-bs-admin::icon name="ri-close-circle" class="mt-0.5 size-ic-sm shrink-0" /><span class="min-w-0 [overflow-wrap:anywhere]">{{ $e }}</span></li>
+                                @endforeach
+                                @if ($csvErrN > count($csvErrs))
+                                    <li class="text-small text-text-muted">{{ __('admin.rd.csv_more', ['n' => $num($csvErrN - count($csvErrs))]) }}</li>
+                                @endif
+                            </ul>
+                        @endif
+                        @if ($csvOk !== [])
+                            <ul class="m-0 list-none rounded border border-border p-0" aria-label="{{ __('admin.rd.csv_ok_list') }}">
+                                @foreach ($csvOk as $o)
+                                    <li class="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-border px-2.5 py-1.5 text-small first:border-t-0">
+                                        <x-bs-admin::lang-chip :code="$o['locale']" />
+                                        <span class="min-w-0 font-mono text-text-strong [overflow-wrap:anywhere]" dir="ltr">{{ $o['from'] }}</span>
+                                        <span aria-hidden="true">→</span><span class="sr-only">{{ __('admin.rd.to_sr') }}</span>
+                                        <span class="min-w-0 font-mono text-primary-text [overflow-wrap:anywhere]" dir="ltr">{{ $o['to'] }}</span>
+                                        <span class="text-text-muted">{{ __('admin.rd.kind_'.$o['code']) }}</span>
+                                    </li>
+                                @endforeach
+                                @if ($csvOkN > count($csvOk))
+                                    <li class="border-t border-border px-2.5 py-1.5 text-small text-text-muted">{{ __('admin.rd.csv_more', ['n' => $num($csvOkN - count($csvOk))]) }}</li>
+                                @endif
+                            </ul>
+                        @endif
+                        @if ($csvError !== '')
+                            <x-bs-admin::field-error>{{ $csvError }}</x-bs-admin::field-error>
+                        @endif
+                    @endif
+                </div>
+                <x-slot:footer>
+                    <x-bs-admin::button variant="outline" color="secondary" wire:click="closeCsv">{{ __('admin.cancel') }}</x-bs-admin::button>
+                    @if ($csvReady && $csvOkN > 0)
+                        <x-bs-admin::button color="primary" wire:click="importCsv" wire:loading.attr="aria-busy" wire:target="importCsv">
+                            {{ __('admin.rd.csv_import', ['n' => $num($csvOkN)]) }}
+                        </x-bs-admin::button>
+                    @endif
                 </x-slot:footer>
             </x-bs-admin::modal>
         @endif

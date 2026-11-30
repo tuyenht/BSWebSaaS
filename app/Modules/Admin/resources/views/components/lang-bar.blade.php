@@ -2,6 +2,7 @@
     'langs' => [],
     'manage' => null,
     'focus' => null,
+    'pick' => null,
 ])
 @php
     // The language bar of an editor that writes one version per language (board 07 «Bài viết / Trang —
@@ -13,6 +14,12 @@
     // shared unsaved-changes dialog, in the words of a switch (data-ud-*). $manage: the site's
     // languages settings, or null for a member who may not change them. $focus: the id of the field
     // that takes the focus when a version has been opened from this bar.
+    //
+    // $pick: a page that holds every language in one form (the Settings pages, board 01) switches the
+    // language in place instead: each language is a button calling this Livewire method with its code,
+    // and nothing is left unsaved by the switch. An item may then carry its own words: `state` (its
+    // state's name) and `fields` (how much of it is filled). The `note` slot replaces the line under the
+    // bar (empty: no line), the `row` slot adds to the bar's row before its count.
     //
     // Wide: one pill per language (a status dot, the name, a star on the source), the open version's
     // state, then how many versions are complete. When the pills do not all fit, the last ones
@@ -30,10 +37,11 @@
         $source = collect($langs)->firstWhere('source', true) ?? $cur;
         $full = count(array_filter($langs, fn (array $l): bool => $l['done'] >= $l['total']));
         $short = count(array_filter($langs, fn (array $l): bool => ! $l['source'] && $l['done'] < $l['total']));
-        $state = fn (array $l): string => __('admin.lb.k_'.$l['kind']);
-        $tip = fn (array $l): string => __('admin.lb.pill_tip', ['lang' => $l['label'], 'state' => $state($l), 'fields' => __('admin.lb.fields', ['done' => $l['done'], 'total' => $l['total']])])
+        $state = fn (array $l): string => $l['state'] ?? __('admin.lb.k_'.$l['kind']);
+        $fields = fn (array $l): string => $l['fields'] ?? __('admin.lb.fields', ['done' => $l['done'], 'total' => $l['total']]);
+        $tip = fn (array $l): string => __('admin.lb.pill_tip', ['lang' => $l['label'], 'state' => $state($l), 'fields' => $fields($l)])
             .($l['public'] ? '' : ' · '.__('admin.lb.not_public'));
-        $note = match ($cur['kind']) {
+        $noteText = match ($cur['kind']) {
             'source' => __('admin.lb.n_source', ['code' => strtoupper($cur['code'])]).($short > 0 ? ' '.__('admin.lb.n_source_missing', ['count' => $short]) : ''),
             'stale' => __('admin.lb.n_stale', ['lang' => $cur['label']]),
             'empty' => $cur['source'] ? __('admin.lb.n_partial', ['lang' => $cur['label'], 'count' => $cur['total']]) : __('admin.lb.n_empty', ['lang' => $cur['label'], 'source' => $source['label']]),
@@ -43,11 +51,19 @@
         $tone = match ($cur['kind']) { 'stale' => 'danger', 'empty', 'partial' => 'warning', default => 'plain' };
         $noteIcon = match ($cur['kind']) { 'source' => 'ri-star-fill', 'stale', 'partial' => 'ri-error-warning', 'empty' => 'ri-translate-2', default => 'ri-checkbox-circle' };
         // A narrow bar shows the note's first part and «Xem thêm» (the board's short note).
-        $noteHead = preg_match('/\s—\s|\.(\s|$)/u', $note, $m, PREG_OFFSET_CAPTURE) === 1 ? substr($note, 0, $m[0][1]) : $note;
-        $noteFolds = trim($noteHead) !== '' && rtrim(trim($noteHead), '.') !== rtrim(trim($note), '.');
+        $noteHead = preg_match('/\s—\s|\.(\s|$)/u', $noteText, $m, PREG_OFFSET_CAPTURE) === 1 ? substr($noteText, 0, $m[0][1]) : $noteText;
+        $noteFolds = trim($noteHead) !== '' && rtrim(trim($noteHead), '.') !== rtrim(trim($noteText), '.');
         $compact = count($langs) > \App\Modules\Admin\Support\LangBar::PILLS_MAX;
         $search = count($langs) >= \App\Modules\Admin\Support\LangBar::SEARCH_FROM;
         $switch = fn (array $l): array => \App\Modules\Admin\Support\LangBar::switchWords($cur['label'], $l['label']);
+        // what a language does when chosen: its version's page (a link), or the switch in place ($pick)
+        $go = fn (array $l, string $close): \Illuminate\View\ComponentAttributeBag => new \Illuminate\View\ComponentAttributeBag(match (true) {
+            $l['current'] => ['x-on:click.prevent' => $close],
+            $pick !== null => ['wire:click' => $pick.'('.$Js::from($l['code']).')', 'x-on:click' => 'close(false)'],
+            default => ['wire:navigate' => true, 'x-on:click' => 'pick($el)', ...$switch($l)],
+        });
+        $tag = $pick !== null ? 'button' : 'a';
+        $open = fn (array $l): string => $pick !== null ? 'button type="button"' : 'a href="'.e($l['href']).'"';
         $config = [
             'focus' => $focus,
             'compact' => $compact,
@@ -63,15 +79,15 @@
             <span class="lb-ic" title="{{ __('admin.lb.icon_tip') }}"><x-bs-admin::icon name="ri-translate-2" class="{{ $glyph }}" /></span>
             <div class="lb-pills" x-ref="pills">
                 @foreach ($langs as $l)
-                    <a href="{{ $l['href'] }}" class="lb-pill" data-lb-pill="{{ $l['code'] }}" data-k="{{ $l['kind'] }}" @if ($l['source'] || $l['current']) data-keep @endif
+                    <{!! $open($l) !!} class="lb-pill" data-lb-pill="{{ $l['code'] }}" data-k="{{ $l['kind'] }}" @if ($l['source'] || $l['current']) data-keep @endif
                        title="{{ $tip($l) }}" aria-label="{{ $tip($l) }}" x-bind:hidden="cut.includes({{ $Js::from($l['code']) }})"
-                       @if ($l['current']) aria-current="true" x-on:click.prevent="close(false)" @else wire:navigate x-on:click="pick($el)" {{ new \Illuminate\View\ComponentAttributeBag($switch($l)) }} @endif>
+                       @if ($l['current']) aria-current="true" @endif {{ $go($l, 'close(false)') }}>
                         <span class="lb-dot" data-k="{{ $l['kind'] }}" aria-hidden="true"></span>
                         <span class="lb-nm">{{ $l['label'] }}</span>
                         @if ($l['source'])
                             <span class="lb-star" title="{{ __('admin.lb.source_tip') }}"><x-bs-admin::icon name="ri-star-fill" class="{{ $glyph }}" /></span>
                         @endif
-                    </a>
+                    </{{ $tag }}>
                 @endforeach
             </div>
             <div class="lb-anchor" x-ref="anchor" x-on:focusout="leave($event)">
@@ -107,9 +123,9 @@
                     <div class="lb-list" role="menu" aria-label="{{ __('admin.lb.menu') }}" x-ref="menu"
                          x-on:keydown.down.prevent="step(1)" x-on:keydown.up.prevent="step(-1)" x-on:keydown.home.prevent="edge(false)" x-on:keydown.end.prevent="edge(true)">
                         @foreach ($langs as $l)
-                            <a href="{{ $l['href'] }}" role="menuitemradio" aria-checked="{{ $l['current'] ? 'true' : 'false' }}" tabindex="{{ $l['current'] ? '0' : '-1' }}"
-                               class="lb-it" data-lb-row="{{ $l['code'] }}" x-show="hit({{ $Js::from($l['code']) }})"
-                               @if ($l['current']) x-on:click.prevent="close(true)" @else wire:navigate x-on:click="pick($el)" {{ new \Illuminate\View\ComponentAttributeBag($switch($l)) }} @endif>
+                            <{!! $open($l) !!} role="menuitemradio" aria-checked="{{ $l['current'] ? 'true' : 'false' }}" tabindex="{{ $l['current'] ? '0' : '-1' }}"
+                               @class(['lb-it', 'cursor-pointer text-start' => $pick !== null]) data-lb-row="{{ $l['code'] }}" x-show="hit({{ $Js::from($l['code']) }})"
+                               {{ $go($l, 'close(true)') }}>
                                 <span class="lb-dot" data-k="{{ $l['kind'] }}" aria-hidden="true"></span>
                                 <span class="lb-it-tx">
                                     <span class="lb-it-nm">{{ $l['label'] }}</span>
@@ -118,8 +134,8 @@
                                 @if ($l['source'])
                                     <span class="lb-star" title="{{ __('admin.lb.source_tip') }}"><x-bs-admin::icon name="ri-star-fill" class="{{ $glyph }}" /></span>
                                 @endif
-                                <span class="lb-it-n" title="{{ __('admin.lb.fields', ['done' => $l['done'], 'total' => $l['total']]) }}">{{ $l['done'] }}/{{ $l['total'] }}</span>
-                            </a>
+                                <span class="lb-it-n" title="{{ $fields($l) }}">{{ $l['done'] }}/{{ $l['total'] }}</span>
+                            </{{ $tag }}>
                         @endforeach
                     </div>
                     @if ($manage !== null)
@@ -135,6 +151,7 @@
                 </x-bs-admin::lang-panel>
             </div>
             <span class="lb-chip" data-k="{{ $cur['kind'] }}"><span class="lb-dot" data-k="{{ $cur['kind'] }}" aria-hidden="true"></span>{{ $state($cur) }}</span>
+            {{ $row ?? '' }}
             <span class="lb-gap" aria-hidden="true"></span>
             <span class="lb-div" aria-hidden="true"></span>
             <span class="lb-prog" title="{{ __('admin.lb.prog_tip', ['done' => $full, 'total' => count($langs)]) }}">
@@ -143,9 +160,12 @@
                 <span class="sr-only">{{ __('admin.lb.prog_tip', ['done' => $full, 'total' => count($langs)]) }}</span>
             </span>
         </div>
+        @isset($note)
+            {{ $note }}
+        @else
         <div class="lb-note" id="lb-note" data-tone="{{ $tone }}" x-bind:data-open="noteOpen ? '' : null">
             <x-bs-admin::icon :name="$noteIcon" class="{{ $glyph }} lb-note-i" />
-            <span class="lb-note-full">{{ $note }}</span>
+            <span class="lb-note-full">{{ $noteText }}</span>
             @if ($noteFolds)
                 <span class="lb-note-head">{{ $noteHead }}</span>
                 <button type="button" class="lb-note-tg" aria-expanded="false" x-bind:aria-expanded="noteOpen ? 'true' : 'false'" aria-controls="lb-note" x-on:click="noteOpen = ! noteOpen">
@@ -154,5 +174,6 @@
                 </button>
             @endif
         </div>
+        @endisset
     </div>
 @endif

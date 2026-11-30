@@ -140,7 +140,7 @@
                                     <span class="contents" x-data="{ left: {{ $coolLeft }}, t: null }"
                                           x-init="if (left > 0) t = setInterval(() => { left = Math.max(0, left - 1); if (! left) clearInterval(t) }, 1000)">
                                         <x-bs-admin::button size="sm" variant="soft" color="primary" data-row-btn id="inv-resend-{{ $inv->ulid }}"
-                                            aria-disabled="{{ $why !== null ? 'true' : 'false' }}" ::aria-disabled="{{ $why !== null ? 'true' : 'left > 0' }}" class="aria-disabled:opacity-60"
+                                            aria-disabled="{{ $why !== null ? 'true' : 'false' }}" ::aria-disabled="{{ $why !== null ? 'true' : 'left > 0' }}"
                                             :aria-label="__('admin.members.inv_resend_aria', ['email' => $inv->email])"
                                             wire:click="resendInvitation({{ Js::from($inv->ulid) }})">
                                             <x-bs-admin::icon name="ri-mail-send" class="size-4" />
@@ -149,7 +149,7 @@
                                     </span>
                                 @elseif ($canInvite && $k === 'revoked')
                                     <x-bs-admin::button size="sm" variant="soft" color="primary" data-row-btn id="inv-reinvite-{{ $inv->ulid }}"
-                                        aria-disabled="{{ $locked || $full ? 'true' : 'false' }}" class="aria-disabled:opacity-60"
+                                        aria-disabled="{{ $locked || $full ? 'true' : 'false' }}"
                                         :aria-label="__('admin.members.inv_reinvite_aria', ['email' => $inv->email])"
                                         wire:click="reinvite({{ Js::from($inv->ulid) }})">
                                         <x-bs-admin::icon name="ri-user-add" class="size-4" /> {{ __('admin.members.inv_reinvite') }}
@@ -200,7 +200,7 @@
                                 <h2 class="m-0 text-[calc(1.125rem+var(--user-text-boost))] font-semibold text-text-strong">{{ __('admin.members.inv_empty_title') }}</h2>
                                 <p class="m-0 max-w-[62ch] text-body text-text-muted">{{ __('admin.members.inv_empty_text', ['days' => InviteMember::VALID_DAYS]) }}</p>
                                 @if ($canInvite)
-                                    <x-bs-admin::button color="primary" class="mt-2 aria-disabled:opacity-60" aria-disabled="{{ $inviteWhy !== null ? 'true' : 'false' }}" :title="$inviteWhy" wire:click="openInvite">
+                                    <x-bs-admin::button color="primary" class="mt-2" aria-disabled="{{ $inviteWhy !== null ? 'true' : 'false' }}" :title="$inviteWhy" wire:click="openInvite">
                                         <x-bs-admin::icon name="ri-user-add" class="size-4" /> {{ __('admin.members.invite') }}
                                     </x-bs-admin::button>
                                 @endif

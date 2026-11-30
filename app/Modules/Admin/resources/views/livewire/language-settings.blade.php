@@ -31,9 +31,8 @@
                 @endif
             </span>
             @if ($supportMail !== '')
-                <x-bs-admin::button variant="outline" color="neutral" :href="'mailto:'.$supportMail" :navigate="false">
-                    <x-bs-admin::icon name="ri-customer-service-2" class="size-4" /> {{ __('admin.lng.support') }}
-                </x-bs-admin::button>
+                {{-- the plan's way on: here the board's «Liên hệ hỗ trợ», since the languages are sold by the support desk --}}
+                <x-bs-admin::plan-lock size="md" icon="ri-customer-service-2" :href="'mailto:'.$supportMail" :label="__('admin.lng.support')" />
             @endif
         </div>
     @endif
