@@ -491,9 +491,10 @@ it('gives the table a «Ngôn ngữ» column on a website with more than one lan
     $dom = HTMLDocument::createFromString((string) $html, LIBXML_NOERROR);
     $list = $dom->querySelector('.list-rows[data-kind="facts"][data-cols="blocks"]');
 
-    // board 28 .bl-tbl: the cards stand two to a row up to the table, which says how many languages it holds
+    // board 28 .bl-tbl: the cards stand two to a row up to the table, whose languages column takes a
+    // share of the row as the board's does (sized in the stylesheet, nothing written on the list)
     expect($list->hasAttribute('data-grid'))->toBeTrue()
-        ->and((string) $list->getAttribute('style'))->toContain('--list-lcn: 3');
+        ->and($list->hasAttribute('style'))->toBeFalse();
 
     $heads = [];
     foreach ($list->querySelectorAll('.list-hd > [role="columnheader"]') as $head) {

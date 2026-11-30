@@ -4,7 +4,6 @@
     'busy' => null,
     'cardActs' => false,
     'cardGrid' => false,
-    'langs' => null,
 ])
 @php
     // The shared record list (stylesheet: resources/css/admin-list.css). It is a size container:
@@ -33,14 +32,11 @@
     // card's top right, the buttons and ⋮ on a row of their own at the bottom (boards 15, 22 «Lời mời», 28);
     // without it a card shows only ⋮ beside the name, the row buttons left to the menu (boards 03, 20).
     // `card-grid` on such a list sets its cards two to a row from a 600 list to a 1024 one, each drawn
-    // as its phone card, and starts its table at 1024 (board 28 .bl-tbl). `langs` is the number of
-    // website languages a languages column (list.cell col="lc", list.langs inside) holds chips for, so
-    // the column stands as wide in every row and under its header.
+    // as its phone card, and starts its table at 1024 (board 28 .bl-tbl).
     // Sizes live in the stylesheet only.
     $busyTargets = $busy === null ? [] : array_values(array_filter(array_map('trim', explode(',', $busy))));
-    $langCount = is_int($langs) && $langs > 1 ? $langs : null;
 @endphp
-<div @if (in_array($kind, ['facts', 'catalog', 'posts'], true)) data-kind="{{ $kind }}" @endif @if ($cardActs && $kind === 'facts') data-card="acts" @endif @if ($cardGrid && $cardActs && $kind === 'facts') data-grid @endif @if ($langCount !== null) style="--list-lcn: {{ $langCount }}" @endif {{ $attributes->merge(['class' => 'list-rows'.($busyTargets !== [] ? ' relative' : '')]) }}
+<div @if (in_array($kind, ['facts', 'catalog', 'posts'], true)) data-kind="{{ $kind }}" @endif @if ($cardActs && $kind === 'facts') data-card="acts" @endif @if ($cardGrid && $cardActs && $kind === 'facts') data-grid @endif {{ $attributes->merge(['class' => 'list-rows'.($busyTargets !== [] ? ' relative' : '')]) }}
     @if ($busyTargets !== []) x-data="bsListState({{ \Illuminate\Support\Js::from($busyTargets) }})" @endif>
     @isset($select)
         <div class="list-selbar">{{ $select }}</div>

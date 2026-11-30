@@ -1727,17 +1727,21 @@
         }
     }
 
-    /* A facts list's languages column (list.cell col="lc", list.langs inside): from the table on it is
-       as wide as the chips of the list's `langs` website languages (at most four: more give way to one
-       summary button), so it stands as wide in every row and under its header. The chips' own «·» of
-       the meta line is not drawn: on the card the cell takes the facts' «·» before it. */
+    /* A facts list's languages column (list.cell col="lc", list.langs inside): from the table on it
+       takes a share of the row like the board's 1fr column (board 28 .bl-hd), never narrower than
+       3.45 control rows at the default text size (7.75rem: kept there at the larger sizes, where the
+       other columns' least widths grow, so a 1024 list still holds the blocks table), and its chips
+       wrap inside it, so however many languages the website has and at every text size the row fits
+       the list. The chips' own «·» of the meta line is not drawn: on the card the cell takes the
+       facts' «·» before it. */
     .list-rows[data-kind='facts'] .list-c-lc > .list-m::before {
         content: none;
     }
 
     @container list (width >= 48rem) {
         .list-rows[data-kind='facts'] .list-c-lc {
-            flex: 0 0 calc(min(var(--list-lcn, 2), 4) * (4.25rem + 3 * var(--user-text-boost)) + (min(var(--list-lcn, 2), 4) - 1) * 0.75rem);
+            flex: 1 1 0;
+            min-width: min(calc(3.45 * var(--spacing-control-row)), 7.75rem);
         }
     }
 
@@ -1745,7 +1749,7 @@
        .bl-tbl): from a 600 list to a 1024 one the rows are cards in two columns, each one a `list`
        size container of its own, so what is inside a card lays out by the card's width (below 600:
        the list's phone card, the same card as on a phone); the table starts at 1024. A card is
-       bordered and rounded, its lines from the top (a taller neighbour does not spread them), the
+       bordered and rounded, 0.75rem inside, its pieces centred on their line (board .bl-row), the
        empty state takes both columns. The row's own rules still read the
        list's width, so the table's row rules (from 768) are undone here; grid-column undoes the
        table grid's (from 900). */
@@ -1768,12 +1772,11 @@
             display: flex;
             grid-column: auto;
             flex-wrap: wrap;
-            align-content: flex-start;
-            align-items: flex-start;
+            align-items: center;
             column-gap: 0.5rem;
             row-gap: 0.375rem;
             min-height: 0;
-            padding: 0.625rem 0.75rem;
+            padding: 0.75rem;
             border: 1px solid var(--color-border);
             border-radius: 0.375rem;
         }
@@ -1965,8 +1968,7 @@
 
     /* data-cols="blocks" (the block library, board 28 .bl-hd/.bl-row): its table (from 1024, card-grid)
        shares the room as the board's columns do (name 2.1, code 1.5, region 1.1, usage 0.8, status
-       0.9), each kept to a least width; the languages column keeps the width of its chips (above),
-       the actions the pencil and ⋮. */
+       0.9, languages 1 above), each kept to a least width; the actions the pencil and ⋮. */
     @container list (width >= 64rem) {
         .list-rows[data-kind='facts'][data-cols='blocks'] .list-c-main {
             flex: 2.1 1 0;

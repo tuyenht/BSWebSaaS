@@ -136,15 +136,20 @@ it('keeps the card line to words: no piece you press, and no hit area for its cl
     expect($lines)->toBeGreaterThanOrEqual(7);
 });
 
-it('marks a card-acts facts list whose cards stand two to a row, and says how many languages its column holds', function (): void {
-    $grid = (string) $this->blade('<x-bs-admin::list kind="facts" card-acts card-grid :langs="3" label="L"></x-bs-admin::list>');
+it('marks a card-acts facts list whose cards stand two to a row, and leaves its style to the caller', function (): void {
+    $grid = (string) $this->blade('<x-bs-admin::list kind="facts" card-acts card-grid style="max-width: 80rem" label="L"></x-bs-admin::list>');
     $noActs = (string) $this->blade('<x-bs-admin::list kind="facts" card-grid label="L"></x-bs-admin::list>');
     $plain = (string) $this->blade('<x-bs-admin::list kind="facts" card-acts label="L"></x-bs-admin::list>');
     $lc = (string) $this->blade('<x-bs-admin::list.cell col="lc">VI</x-bs-admin::list.cell>');
 
-    expect($grid)->toContain('data-grid')->toContain('style="--list-lcn: 3"')
+    // the list writes no style of its own (sizes live in the stylesheet), so a caller's style is its only one
+    preg_match('/<div[^>]*\bclass="list-rows[^>]*>/', $grid, $open);
+    expect($grid)->toContain('data-grid')
+        ->and(substr_count($open[0] ?? '', 'style='))->toBe(1)
+        ->and($open[0] ?? '')->toContain('max-width: 80rem')
+        ->and((string) file_get_contents(base_path('app/Modules/Admin/resources/views/components/list/index.blade.php')))->not->toContain('style=')
         ->and($noActs)->not->toContain('data-grid')
-        ->and($plain)->not->toContain('data-grid')->not->toContain('--list-lcn')
+        ->and($plain)->not->toContain('data-grid')->not->toContain('style=')
         // the languages column is a fact column: on the card it joins the facts line with «·»
         ->and($lc)->toContain('class="list-c list-c-lc list-c-f"');
 });
@@ -160,7 +165,16 @@ it('sets a card-grid list\'s cards two to a row from a 600 list to a 1024 one, e
         ->toMatch('/'.preg_quote($g, '/').' \.list-r:not\(\.list-hd\) \{\s*container: list \/ inline-size;/')
         ->toMatch('/'.preg_quote($g, '/').' \.list-r:has\(> \.list-c-full\) \{\s*grid-column: 1 \/ -1;/');
 
-    // the languages column of the table: chips only, the cell's own «·» on the card, never the meta line's
+    // a card as the board's .bl-row: 0.75rem inside, its pieces centred on their line
+    expect($band)->toMatch('/'.preg_quote($g, '/').' \.list-r:not\(\.list-hd\) \{[^}]*\balign-items: center;[^}]*\bpadding: 0\.75rem;/')
+        ->not->toContain('align-content');
+
+    // the languages column of the table: chips only, the cell's own «·» on the card, never the meta line's;
+    // it shares the row like the board's 1fr column (never narrower than 3.45 control rows, kept to 7.75rem
+    // at the larger text sizes) and its chips wrap, so no count of languages at any text size pushes the
+    // row past the list
     expect(phoneCardCss())->toMatch("/\\.list-rows\\[data-kind='facts'\\] \\.list-c-lc > \\.list-m::before \\{\\s*content: none;/")
-        ->toMatch("/\\.list-rows\\[data-kind='facts'\\] \\.list-c-lc \\{\\s*flex: 0 0 calc\\(min\\(var\\(--list-lcn, 2\\), 4\\)/");
+        ->toMatch("/@container list \\(width >= 48rem\\) \\{\\s*\\.list-rows\\[data-kind='facts'\\] \\.list-c-lc \\{\\s*flex: 1 1 0;\\s*min-width: min\\(calc\\(3\\.45 \\* var\\(--spacing-control-row\\)\\), 7\\.75rem\\);\\s*\\}/")
+        ->toMatch('/\.list-lcg \{[^}]*flex-wrap: wrap;/')
+        ->not->toContain('--list-lcn');
 });
