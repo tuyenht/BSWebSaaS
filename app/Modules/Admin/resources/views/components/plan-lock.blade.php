@@ -53,7 +53,7 @@
     @endif
 @endif
 @if ($mock)
-    <span data-plan-lock-cta {{ $ctaAttrs->class(['inline-flex w-max max-w-full min-h-control-row items-center gap-1.5 rounded border border-accent px-2.5 font-semibold text-accent', 'mt-1' => $row && $layout === 'stack']) }}>
+    <span data-plan-lock-cta {{ $ctaAttrs->class(['inline-flex w-max max-w-full min-h-control-row items-center gap-1.5 rounded border border-primary-text px-2.5 font-semibold text-primary-text', 'mt-1' => $row && $layout === 'stack']) }}>
         @if ($icon)<x-bs-admin::icon :name="$icon" :class="$glyph" />@endif<span>{{ $words }}</span>
     </span>
 @elseif ($to !== false && $to !== '')

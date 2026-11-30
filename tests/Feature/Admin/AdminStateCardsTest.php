@@ -205,7 +205,7 @@ it('draws the plan lock\'s bordered «Xem gói nâng cấp» to the support mail
     expect($off)->toContain('Chưa bật.')->not->toContain('data-plan-lock-cta');
 
     $mock = Blade::render('<x-bs-admin::plan-lock title="Nhóm quyền tùy chỉnh" tone="accent" icon="ri-arrow-right-up" mock :href="false">Tạo nhóm riêng.</x-bs-admin::plan-lock>');
-    expect($mock)->toContain('<b class="text-text-strong">Nhóm quyền tùy chỉnh</b>')->toContain('border-accent')
+    expect($mock)->toContain('<b class="text-text-strong">Nhóm quyền tùy chỉnh</b>')->toContain('border-primary-text')
         ->toContain('data-plan-lock-cta')->not->toContain('href=');
 });
 
@@ -218,7 +218,7 @@ it('draws a checkbox row and a radio row with the same classes', function (): vo
     $box = $classOf(Blade::render('<x-bs-admin::option-row><input type="checkbox" value="a"><span>A</span></x-bs-admin::option-row>'));
     $radio = $classOf(Blade::render('<x-bs-admin::option-row><input type="radio" name="r" value="a"><span>A</span></x-bs-admin::option-row>'));
 
-    expect($box)->toBe($radio)->toContain('border-border-strong')->toContain('has-checked:border-accent')->toContain(e('[&>input]:size-4.5'));
+    expect($box)->toBe($radio)->toContain('border-border-strong')->toContain('has-checked:border-primary-text')->toContain(e('[&>input]:size-4.5'));
 });
 
 it('counts six first steps on a new website, the languages and the menus turning done from what it holds', function (): void {

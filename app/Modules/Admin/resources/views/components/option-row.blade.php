@@ -14,7 +14,7 @@
     $tag = $as === 'div' ? 'div' : 'label';
     $classes = [
         'flex min-h-hit min-w-0 gap-2.5 [&>input]:size-4.5 [&>input]:shrink-0 [&>input]:accent-primary-text',
-        'items-start rounded-md border border-border-strong px-3 py-2.5 has-checked:border-accent has-checked:bg-accent/6 [&>input]:mt-0.5' => ! $plain,
+        'items-start rounded-md border border-border-strong px-3 py-2.5 has-checked:border-primary-text has-checked:bg-primary-text/6 [&>input]:mt-0.5' => ! $plain,
         'items-center [&>input]:m-0' => $plain,
         'cursor-pointer text-text-strong' => $tag === 'label' && ! $disabled,
         'cursor-not-allowed text-text-muted' => $disabled,
