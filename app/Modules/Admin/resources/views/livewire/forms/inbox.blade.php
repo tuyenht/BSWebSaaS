@@ -185,7 +185,7 @@
 <div class="leads group/kl @container/kl flex flex-col gap-4 max-[599.98px]:gap-2" data-open="{{ $opened ? '1' : '0' }}"
      x-on:leads-export-ready.window="window.location.assign($event.detail.url)">
 
-    <x-bs-admin::screen-head :title="__('leads.title')" top :crumb="[['label' => __('leads.title')]]"
+    <x-bs-admin::screen-head :title="__('leads.title')" gap="0.5rem" :crumb="[['label' => __('leads.title')]]"
         :desc="__('leads.desc')" :mdesc="__('leads.mdesc')"
         :desc-link="auth()->user()?->can('forms.manage') ? ['label' => __('form_builder.title'), 'url' => route('admin.form-builder.index'), 'icon' => 'ri-file-list-3'] : null"
         :guide="\App\Modules\Admin\Support\Guide\ScreenGuide::print('leads', __('leads.title'))">

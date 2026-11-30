@@ -1,5 +1,5 @@
 <div>
-    <x-bs-admin::screen-head class="mb-4" :title="__('admin.platform_sites')" top
+    <x-bs-admin::screen-head class="mb-4" gap="0px" :title="__('admin.platform_sites')"
         :crumb="[['label' => __('admin.platform_sites')]]"
         :desc="__('admin.psites.desc')" :mdesc="__('admin.psites.mdesc')"
         :guide="\App\Modules\Admin\Support\Guide\ScreenGuide::print('sites', __('admin.platform_sites'))" />

@@ -165,7 +165,7 @@
      x-on:media-upload-opened.window="$nextTick(() => document.getElementById('media-up-h')?.focus())"
      x-on:keydown.slash.window="if (! ['INPUT','TEXTAREA','SELECT'].includes($event.target.tagName) && ! $event.target.isContentEditable) { $event.preventDefault(); document.getElementById('media-search')?.focus() }">
 
-    <x-bs-admin::screen-head :title="__('media.lib.title')" top :crumb="[['label' => __('media.lib.title')]]"
+    <x-bs-admin::screen-head :title="__('media.lib.title')" :crumb="[['label' => __('media.lib.title')]]"
         :desc="__('media.lib.desc_long')" :mdesc="__('media.lib.desc_short')"
         :guide="\App\Modules\Admin\Support\Guide\ScreenGuide::print('media', __('media.lib.title'))">
         @if ($canUpload && ! $uploadOpen && ! $failed && ($counts['all'] + $counts['trash']) > 0)

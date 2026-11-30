@@ -68,11 +68,13 @@
     </svg>
 
     <div class="mx-auto flex w-full max-w-[1400px] flex-col gap-4">
-        <x-bs-admin::screen-head :title="__('menus.title')" top :crumb="[['label' => __('menus.title')]]" :desc="$u('intro')"
+        <x-bs-admin::screen-head :title="__('menus.title')" :crumb="[['label' => __('menus.title')]]" :desc="$u('intro')"
             :guide="\App\Modules\Admin\Support\Guide\ScreenGuide::print('menus', __('menus.title'))">
             <x-slot:save>
                 <x-bs-admin::head-save dirty="screen === 'data' && dirty().n > 0" busy="saveBusy" save="save()" reset="reset()"
-                    :why="'support ? '.$j($supWhy).' : \'\''" :saving="$u('saving')">
+                    :why="'support ? '.$j($supWhy).' : \'\''" :saving="$u('saving')"
+                    :tip="'dirty().n ? dirty().text : '.$j($u('nothing_to_save'))" :reset-tip="$u('reset_tip')"
+                    invalid="screen === 'data' ? invalidCount() : 0" first-error="firstInvalid()">
                     <x-bs-admin::button variant="outline" color="secondary" :href="$siteUrl" :navigate="false" target="_blank" rel="noopener"
                         data-guide="site" title="{{ $u('open_site_tip') }}">
                         <x-bs-admin::icon name="ri-external-link" class="size-4" />{{ $u('open_site') }}

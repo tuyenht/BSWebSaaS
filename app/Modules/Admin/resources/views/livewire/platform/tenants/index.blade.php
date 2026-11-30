@@ -66,7 +66,7 @@
     $hiddenCols = count(Index::COLS) - count($cols);
 @endphp
 <div class="flex flex-col gap-4">
-    <x-bs-admin::screen-head :title="__('admin.platform_tenants')" top
+    <x-bs-admin::screen-head :title="__('admin.platform_tenants')"
         :crumb="[['label' => __('admin.platform_tenants')]]"
         :desc="__('admin.customers_desc')" :mdesc="__('admin.customers_mdesc')"
         :guide="\App\Modules\Admin\Support\Guide\ScreenGuide::print('customers', __('admin.platform_tenants'))" />

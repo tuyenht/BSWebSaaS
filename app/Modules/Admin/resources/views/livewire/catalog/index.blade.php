@@ -155,7 +155,7 @@
 @endphp
 <div class="catalog-index flex flex-col gap-3">
 
-    <x-bs-admin::screen-head :title="$title" top
+    <x-bs-admin::screen-head :title="$title" gap="0.75rem"
         :crumb="[['label' => $title, 'url' => route('admin.catalog.index')], ['label' => __('admin.list')]]"
         :desc="__('catalog.desc')" :mdesc="__('catalog.mdesc')"
         :guide="\App\Modules\Admin\Support\Guide\ScreenGuide::print('products', $title)">

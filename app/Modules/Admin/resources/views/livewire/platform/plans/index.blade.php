@@ -31,7 +31,7 @@
             </div>
         </div>
     @else
-        <x-bs-admin::screen-head :title="__('admin.platform_plans')" top :crumb="[['label' => __('admin.platform_plans')]]"
+        <x-bs-admin::screen-head :title="__('admin.platform_plans')" :crumb="[['label' => __('admin.platform_plans')]]"
             :desc="__('admin.plans_desc')"
             :guide="\App\Modules\Admin\Support\Guide\ScreenGuide::print('plans', __('admin.platform_plans'))">
             @if ($canPlans)

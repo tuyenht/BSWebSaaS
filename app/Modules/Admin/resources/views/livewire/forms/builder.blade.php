@@ -38,7 +38,7 @@
     $summary = __('form_builder.match_of', ['n' => $num($matched), 'm' => $num($total)]);
 @endphp
 <div class="flex flex-col gap-4" x-data="{ pick: false }">
-    <x-bs-admin::screen-head :title="__('form_builder.title')" top :crumb="[['label' => __('form_builder.title')]]"
+    <x-bs-admin::screen-head :title="__('form_builder.title')" :crumb="[['label' => __('form_builder.title')]]"
         :desc="__('form_builder.desc')" :mdesc="__('form_builder.desc_short')"
         :desc-link="auth()->user()?->can('forms.view') ? ['label' => __('admin.contacts'), 'url' => route('admin.forms.index'), 'icon' => 'ri-mail'] : null"
         :guide="\App\Modules\Admin\Support\Guide\ScreenGuide::print('forms', __('form_builder.title'))">

@@ -23,21 +23,25 @@ use Livewire\Livewire;
  * of the list), p<i> (what permission i allows), <step>_t and <step> (a step's title and text, where
  * [[@]] is the label the marked control carries), q<i> / a<i> (a question and its answer). A Settings
  * section reads guide.settings.* for the parts every section shares and guide.settings_<section>.* for
- * its own steps and questions; its purpose is the section's own description (admin.set.desc.*).
+ * its own steps and questions; its purpose is the section's own description (admin.set.desc.*). A
+ * screen with `words` reads any key it lacks from that screen's words (the product categories, whose
+ * tree is the post categories' own).
  */
 final class ScreenGuide
 {
     /**
      * perms: [ability (several joined by "|": any of them), the key of what it allows]; steps: id =>
-     * the data-guide mark(s) it points at, the first one shown wins; faq: how many questions.
+     * the data-guide mark(s) it points at, the first one shown wins; faq: how many questions; wf: the
+     * screen speaks of the website's approval flow in its role box (the dashboard); words: see above.
      *
-     * @var array<string, array{perms: list<array{0: string, 1: string}>, steps: array<string, string|list<string>>, faq: int}>
+     * @var array<string, array{perms: list<array{0: string, 1: string}>, steps: array<string, string|list<string>>, faq: int, wf?: bool, words?: string}>
      */
     private const SCREENS = [
         'dashboard' => [
             'perms' => [['entries.create', 'p1'], ['entries.publish', 'p2'], ['entries.approve', 'p3'], ['users.invite', 'p4']],
-            'steps' => ['todo' => 'dash-todo', 'start' => 'dash-start', 'review' => 'dash-review', 'mine' => 'dash-mine', 'quick' => 'dash-quick', 'help' => 'dash-help'],
+            'steps' => ['todo' => 'dash-todo', 'start' => 'dash-start', 'review' => 'dash-review', 'returned' => 'dash-returned', 'mine' => 'dash-mine', 'quick' => 'dash-quick', 'help' => 'dash-help'],
             'faq' => 2,
+            'wf' => true,
         ],
         'customers' => [
             'perms' => [['platform.billing.manage', 'p1']],
@@ -47,6 +51,7 @@ final class ScreenGuide
         'sites' => [
             'perms' => [['platform.sites.manage', 'p1'], ['platform.sites.impersonate', 'p2']],
             'steps' => ['search' => 'search', 'status' => 'filter', 'open' => 'row-open'],
+            // the board's second question (a website's own language limit) waits for that control on the website page
             'faq' => 1,
         ],
         'products' => [
@@ -57,7 +62,14 @@ final class ScreenGuide
         'cats' => [
             'perms' => [['taxonomies.manage', 'p1']],
             'steps' => ['add' => 'add', 'chips' => 'chips', 'edit' => 'row-edit', 'child' => 'row-child', 'more' => 'row-more', 'search' => 'search'],
+            'faq' => 2,
+        ],
+        // the product categories: the same tree, its questions only the keyboard keys
+        'catalog_cats' => [
+            'perms' => [['taxonomies.manage', 'p1']],
+            'steps' => ['add' => 'add', 'chips' => 'chips', 'edit' => 'row-edit', 'child' => 'row-child', 'more' => 'row-more', 'search' => 'search'],
             'faq' => 1,
+            'words' => 'cats',
         ],
         'menus' => [
             'perms' => [['menus.manage', 'p1']],
@@ -81,7 +93,7 @@ final class ScreenGuide
         ],
         'workflow' => [
             'perms' => [['platform.workflows.manage', 'p1']],
-            'steps' => ['switch' => 'row-switch', 'pick' => 'row-pick', 'reload' => 'reload'],
+            'steps' => ['switch' => 'row-switch', 'pick' => 'row-pick', 'diagram' => ['row-diagram', 'row-diagram-s'], 'save' => ['save', 'save-b'], 'reload' => 'reload'],
             'faq' => 2,
         ],
         'members' => [
@@ -92,12 +104,12 @@ final class ScreenGuide
         'audit' => [
             'perms' => [],
             'steps' => ['search' => 'search', 'filter' => 'filter-button', 'support' => 'support'],
-            'faq' => 1,
+            'faq' => 2,
         ],
         'plans' => [
             'perms' => [['platform.billing.manage', 'p1']],
             'steps' => ['add' => 'add', 'sold' => 'row-switch', 'more' => 'row-more'],
-            'faq' => 2,
+            'faq' => 3,
         ],
     ];
 
@@ -108,14 +120,32 @@ final class ScreenGuide
      * @var array<string, array{steps: array<string, string|list<string>>, faq: int}>
      */
     private const SECTIONS = [
-        'domains' => ['steps' => ['add' => 'add', 'more' => 'row-more'], 'faq' => 2],
-        'redirects' => ['steps' => ['add' => 'add', 'search' => 'search', 'more' => 'row-more'], 'faq' => 1],
+        'domains' => ['steps' => ['add' => 'add', 'list' => 'list-head', 'next' => 'row-next', 'more' => 'row-more'], 'faq' => 2],
+        'redirects' => ['steps' => ['add' => 'add', 'tabs' => 'tabs', 'filter' => 'filter-button', 'edit' => 'row-edit', 'more' => 'row-more', 'search' => 'search'], 'faq' => 1],
     ];
 
     /** @return list<string> the screens with a plain guide */
     public static function screens(): array
     {
         return array_keys(self::SCREENS);
+    }
+
+    /**
+     * Every mark a screen's steps point at, for the check that each one is drawn somewhere.
+     *
+     * @return array<string, list<string>>
+     */
+    public static function targets(): array
+    {
+        $out = [];
+        foreach (self::SCREENS as $screen => $def) {
+            $out[$screen] = array_merge(...array_map(fn (string|array $t): array => (array) $t, array_values($def['steps'])));
+        }
+        foreach (self::SECTIONS as $section => $def) {
+            $out['settings.'.$section] = array_merge(['set-info', 'set-search', 'save'], ...array_map(fn (string|array $t): array => (array) $t, array_values($def['steps'])));
+        }
+
+        return $out;
     }
 
     /** @return list<string> the Settings sections with steps of their own */
@@ -129,15 +159,18 @@ final class ScreenGuide
      * null on the redraws that follow (the part keeps what it printed through them, wire:ignore) and for
      * nobody signed in. `only` names the steps the screen draws this time, when it leaves whole parts
      * out for a member (the dashboard's cards), so the guide never names a part the member cannot see.
+     * `workflows` names the website's active approval flows on a screen that speaks of them (none: it
+     * publishes straight away; null: not known, so the role box says nothing of them).
      *
      * @param  list<string>|null  $only
+     * @param  list<string>|null  $workflows
      * @return array<string, mixed>|null
      */
-    public static function print(string $screen, string $title, ?array $only = null): ?array
+    public static function print(string $screen, string $title, ?array $only = null, ?array $workflows = null): ?array
     {
         $user = self::firstDrawUser();
 
-        return $user === null ? null : self::for($screen, $user, $title, $only)->toArray($user, self::siteId());
+        return $user === null ? null : self::for($screen, $user, $title, $only, $workflows)->toArray($user, self::siteId());
     }
 
     /**
@@ -154,15 +187,20 @@ final class ScreenGuide
 
     /**
      * @param  list<string>|null  $only
+     * @param  list<string>|null  $workflows
      */
-    public static function for(string $screen, User $user, string $title, ?array $only = null): Guide
+    public static function for(string $screen, User $user, string $title, ?array $only = null, ?array $workflows = null): Guide
     {
         $def = self::SCREENS[$screen] ?? ['perms' => [], 'steps' => [], 'faq' => 0];
-        $t = fn (string $key): string => self::t($screen, $key);
-        $role = self::role($user, $def['perms'], $t);
+        $words = $def['words'] ?? null;
+        $t = fn (string $key): string => $words !== null && ! Lang::has('guide.'.$screen.'.'.$key) ? self::t($words, $key) : self::t($screen, $key);
+        $flows = ($def['wf'] ?? false) ? $workflows : null;
+        $role = self::role($user, $def['perms'], $t, $flows);
         $steps = $only === null ? $def['steps'] : array_intersect_key($def['steps'], array_flip($only));
 
-        $guide = new Guide($screen, $title, $screen.'|'.($role['name'] ?? '-'), $role, $t('purpose'));
+        // the scenario the first-visit offer remembers: a change of role or of approval flow offers it again
+        $scenario = $screen.'|'.($role['name'] ?? '-').($flows === null ? '' : '|'.($flows === [] ? '-' : implode(',', $flows)));
+        $guide = new Guide($screen, $title, $scenario, $role, $t('purpose'));
         $guide->part('main', Cast::string(__('guide.screen.part_main')), self::steps($steps, $t));
 
         return $guide->faq(self::questions($def['faq'], $t));
@@ -184,19 +222,22 @@ final class ScreenGuide
             $saves ? self::steps(['save' => 'save'], $shared) : [],
         ));
 
-        return $guide->faq(array_merge($saves ? self::questions(1, $shared) : [], self::questions($own['faq'], $mine)));
+        return $guide->faq(array_merge($saves ? self::questions(3, $shared) : [], self::questions($own['faq'], $mine)));
     }
 
     /**
      * The role box: the member's highest role and what the screen's permissions let them do, joined
      * (the first letter lowered, as it follows "nhóm quyền X:"); a member holding none of them reads
      * the screen's "none" words. No role box for someone with no role here (platform staff on a website).
+     * With the website's approval flows known, the note says whether posts go through one, and with
+     * none, sending for review and approving are left out: there is no step for them.
      *
      * @param  list<array{0: string, 1: string}>  $perms
      * @param  \Closure(string): string  $t
+     * @param  list<string>|null  $flows
      * @return array{name: string, may: string, note: string}|null
      */
-    private static function role(User $user, array $perms, \Closure $t): ?array
+    private static function role(User $user, array $perms, \Closure $t, ?array $flows = null): ?array
     {
         $name = RoleLabel::topOf($user);
         if ($name === null) {
@@ -204,6 +245,9 @@ final class ScreenGuide
         }
         $may = [];
         foreach ($perms as [$abilities, $key]) {
+            if ($flows === [] && in_array($abilities, ['entries.approve', 'entries.submit'], true)) {
+                continue;
+            }
             foreach (explode('|', $abilities) as $ability) {
                 if ($user->can($ability)) {
                     $may[] = $t($key);
@@ -215,7 +259,11 @@ final class ScreenGuide
         return [
             'name' => $name,
             'may' => GuideText::lower($may === [] ? $t('none') : implode(Cast::string(__('guide.list.sep')), $may)),
-            'note' => Cast::string(__('guide.screen.note')),
+            'note' => Cast::string(__('guide.screen.note')).match (true) {
+                $flows === null => '',
+                $flows === [] => ' '.Cast::string(__('guide.screen.wf_off')),
+                default => ' '.Cast::string(__('guide.screen.wf_on', ['flows' => implode(Cast::string(__('guide.list.sep')), $flows)])),
+            },
         ];
     }
 

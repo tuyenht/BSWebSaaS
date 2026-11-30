@@ -159,7 +159,7 @@
          list), the title row (the name, then the (?) guide and the main button as one group at the end of the row),
          then one line on what the list holds. Below 600, or on a short landscape screen, the way back is the menu, so
          the trail gives its room to the list and the line under the name is its short phone wording. --}}
-    <x-bs-admin::screen-head :title="$pageTitle" title-id="entries-title" top
+    <x-bs-admin::screen-head :title="$pageTitle" gap="0.75rem" title-id="entries-title"
         :crumb="[
             ['label' => $sectionLabel, 'url' => route('admin.entries.index', $sectionKey ? ['section' => $sectionKey] : [])],
             ['label' => __('admin.list')],

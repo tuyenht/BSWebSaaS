@@ -121,7 +121,7 @@
 
         <section aria-label="{{ __('admin.rd.list_label') }}" class="min-w-0 min-[600px]:rounded-md min-[600px]:border min-[600px]:border-border min-[600px]:bg-surface min-[600px]:shadow-card">
           <div class="@container/lt flex min-w-0 flex-col">
-            <x-bs-admin::group-row class="px-2" :groups="$groups" :active="$tab" model="tab" :label="__('admin.rd.tabs_label')" />
+            <x-bs-admin::group-row class="px-2" :groups="$groups" :active="$tab" model="tab" :label="__('admin.rd.tabs_label')" data-guide="tabs" />
             <div class="flex flex-wrap items-center gap-3 pb-3 min-[600px]:px-4 min-[600px]:pt-4">
                 <div class="min-w-0 flex-[1_1_12rem] text-body min-[900px]:max-w-[30em]">
                     <x-bs-admin::search id="rd-search" data-guide="search" :label="__('admin.rd.search_label')" placeholder="/gioi-thieu"
@@ -249,7 +249,7 @@
                                             <x-bs-admin::icon name="ri-arrow-go-back" class="size-4" /> {{ __('admin.rd.restore') }}
                                         </x-bs-admin::button>
                                     @else
-                                        <x-bs-admin::button size="sm" variant="soft" color="primary" data-row-btn :aria-label="__('admin.rd.edit_aria', ['from' => $r['from']])" wire:click="openEdit({{ Js::from($key) }})">
+                                        <x-bs-admin::button size="sm" variant="soft" color="primary" data-row-btn data-guide="row-edit" :aria-label="__('admin.rd.edit_aria', ['from' => $r['from']])" wire:click="openEdit({{ Js::from($key) }})">
                                             <x-bs-admin::icon name="ri-pencil" class="size-4" /> {{ __('admin.rd.edit') }}
                                         </x-bs-admin::button>
                                     @endif

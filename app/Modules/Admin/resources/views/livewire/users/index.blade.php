@@ -88,7 +88,7 @@
         'names' => $skipped->map(fn ($u): string => __($u->id === $me->id ? 'admin.members.skip_you' : 'admin.members.skip_level', ['name' => $u->name]))->implode('; ')]);
 @endphp
 <div class="flex flex-col gap-4">
-    <x-bs-admin::screen-head :title="__('admin.members.title')" top :crumb="[['label' => __('admin.members.title')]]"
+    <x-bs-admin::screen-head :title="__('admin.members.title')" :crumb="[['label' => __('admin.members.title')]]"
         :desc="__('admin.members.desc')" :mdesc="__('admin.members.mdesc')"
         :guide="\App\Modules\Admin\Support\Guide\ScreenGuide::print('members', __('admin.members.title'))">
         @if ($canInvite)

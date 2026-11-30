@@ -120,7 +120,7 @@
     // The guide's steps: the cards this member sees (the help card always), so it never names a hidden one.
     $guideSteps = array_keys(array_filter([
         'todo' => $todoItems !== [] || $todoFailed, 'start' => $startShow, 'review' => $review !== null,
-        'mine' => $mine !== null, 'quick' => $quick !== [], 'help' => true,
+        'returned' => $wr !== null && $wr['returned'] !== [], 'mine' => $mine !== null, 'quick' => $quick !== [], 'help' => true,
     ]));
 
     // The line under the name: today's picture of the website, its name in bold.
@@ -129,9 +129,9 @@
 <div class="@container/tq mx-auto flex w-full max-w-[80rem] flex-col gap-4"
      x-data x-on:dash-focus.window="$nextTick(() => (document.getElementById($event.detail.id) ?? document.getElementById('tq-h1'))?.focus())">
     {{-- The shared screen head: the board draws no trail here (the first screen), the name, «Hướng dẫn» and the line about today. --}}
-    <x-bs-admin::screen-head :title="__('admin.dashboard')" title-id="tq-h1" top
+    <x-bs-admin::screen-head :title="__('admin.dashboard')" title-id="tq-h1"
         :desc="$headDesc"
-        :guide="\App\Modules\Admin\Support\Guide\ScreenGuide::print('dashboard', __('admin.dashboard'), $guideSteps)" />
+        :guide="\App\Modules\Admin\Support\Guide\ScreenGuide::print('dashboard', __('admin.dashboard'), $guideSteps, $guideWorkflows)" />
 
     {{-- 1 · Việc cần làm hôm nay --}}
     @if ($todoItems !== [] || $todoFailed)
@@ -405,7 +405,7 @@
                                 </div>
                             @endif
                             @if ($wr['returned'] !== [])
-                                <div class="flex flex-col gap-2">
+                                <div class="flex flex-col gap-2" data-guide="dash-returned">
                                     <h3 id="tq-h-ret" class="text-body font-semibold text-text-strong">{{ __('dash.wr_returned_title') }}</h3>
                                     <div class="rounded-md border border-border">
                                         @foreach ($wr['returned'] as $r)

@@ -58,7 +58,7 @@
     $cell = 'min-w-0 shrink-0 [overflow-wrap:anywhere]';
 @endphp
 <div class="flex flex-col gap-4">
-    <x-bs-admin::screen-head :title="__('admin.platform_audit')" top :crumb="[['label' => __('admin.platform_audit')]]"
+    <x-bs-admin::screen-head :title="__('admin.platform_audit')" :crumb="[['label' => __('admin.platform_audit')]]"
         :desc="__('admin.audit.intro')" :mdesc="__('admin.audit.mdesc')"
         :guide="\App\Modules\Admin\Support\Guide\ScreenGuide::print('audit', __('admin.platform_audit'))" />
 

@@ -185,7 +185,7 @@
             </div>
         </header>
 
-        <main @class(['flex-1 p-4 lg:p-6', 'max-[599.98px]:pt-3 [@media(max-height:500px)]:pt-3' => $topLevel])>
+        <main @class(['flex-1 p-4 lg:p-6', 'max-[599.98px]:pt-3 [@media(max-height:500px)]:pt-3' => $topLevel]) @if ($topLevel) data-top-level @endif>
             @include('admin::partials.session-guard')
             {{-- One trail per page: none where the screen draws its own header or trail. --}}
             @if ($trail !== [])

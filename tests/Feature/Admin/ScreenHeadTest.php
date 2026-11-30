@@ -1,6 +1,8 @@
 <?php
 
 use App\Modules\Admin\Support\Guide\ScreenGuide;
+use App\Modules\Forms\Models\Form;
+use App\Modules\Forms\Models\FormSubmission;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Registry\PermissionRegistry;
@@ -146,6 +148,70 @@ it('gives every screen guide its words in the four admin languages, none left as
     }
 })->with(['vi', 'en', 'ja', 'zh']);
 
+it('points every guide step at a mark its screen draws', function (): void {
+    // the screen's own views, beside the shared components every screen draws from (the row ⋮, the
+    // filter buttons, the save cluster, the Settings frame)
+    $views = base_path('app/Modules/Admin/resources/views/');
+    $own = [
+        'dashboard' => ['livewire/dashboard.blade.php'],
+        'customers' => ['livewire/platform/tenants/index.blade.php'],
+        'sites' => ['livewire/platform/sites/index.blade.php'],
+        'products' => ['livewire/catalog/index.blade.php'],
+        'cats' => ['livewire/categories/index.blade.php'],
+        'catalog_cats' => ['livewire/categories/index.blade.php'],
+        'menus' => ['livewire/menus/index.blade.php'],
+        'media' => ['livewire/media/library.blade.php'],
+        'forms' => ['livewire/forms/builder.blade.php'],
+        'leads' => ['livewire/forms/inbox.blade.php'],
+        'workflow' => ['livewire/workflow-settings.blade.php'],
+        'members' => ['livewire/users/index.blade.php'],
+        'audit' => ['livewire/platform/audit/index.blade.php'],
+        'plans' => ['livewire/platform/plans/index.blade.php'],
+        'settings.domains' => ['livewire/settings/domains.blade.php', 'livewire/settings/domains-body.blade.php'],
+        'settings.redirects' => ['livewire/settings/redirects.blade.php'],
+    ];
+    $marks = function (string $source): array {
+        preg_match_all('/data-guide="([^"]*)"/', $source, $m);
+        $out = [];
+        foreach ($m[1] as $value) {
+            // a mark chosen in Blade ({{ $head ? 'more' : 'row-more' }}) names each of its choices
+            preg_match_all("/'([a-z0-9-]+)'/", $value, $q);
+            array_push($out, ...(str_contains($value, '{{') ? $q[1] : [$value]));
+        }
+
+        return $out;
+    };
+    $shared = $marks(implode('', array_map('file_get_contents', glob($views.'components/{,*/}*.blade.php', GLOB_BRACE) ?: [])));
+
+    $targets = ScreenGuide::targets();
+    expect(array_keys($targets))->toEqualCanonicalizing(array_keys($own));
+    foreach ($targets as $screen => $list) {
+        $drawn = [...$shared, ...$marks(implode('', array_map(fn (string $f): string => (string) file_get_contents($views.$f), $own[$screen])))];
+        foreach ($list as $target) {
+            expect(in_array($target, $drawn, true))->toBeTrue($screen.' → '.$target);
+        }
+    }
+});
+
+it('tells the dashboard\'s role box whether the website goes through an approval flow', function (): void {
+    $owner = shOwner();
+
+    [$on, $off, $other] = app(Tenancy::class)->enter(1, fn (): array => [
+        ScreenGuide::for('dashboard', $owner, 'X', null, ['Hai bước'])->toArray($owner, 1),
+        ScreenGuide::for('dashboard', $owner, 'X', null, [])->toArray($owner, 1),
+        ScreenGuide::for('members', $owner, 'X', null, [])->toArray($owner, 1),
+    ]);
+
+    expect($on['role']['note'])->toBe(__('guide.screen.note').' '.__('guide.screen.wf_on', ['flows' => 'Hai bước']))
+        ->and($on['role']['may'])->toContain(__('guide.dashboard.p3'))
+        // publishing straight away: no approving to speak of
+        ->and($off['role']['note'])->toBe(__('guide.screen.note').' '.__('guide.screen.wf_off'))
+        ->and($off['role']['may'])->not->toContain(__('guide.dashboard.p3'))->toContain(__('guide.dashboard.p1'))
+        ->and($off['scenario'])->not->toBe($on['scenario'])
+        // a screen that does not speak of the flow says nothing of it
+        ->and($other['role']['note'])->toBe(__('guide.screen.note'));
+});
+
 it('tells the member what their role lets them do on the screen, and prints the guide on the first draw only', function (): void {
     $owner = shOwner();
 
@@ -195,6 +261,20 @@ it('draws the shared head with «Hướng dẫn» on the website screens moved o
     'Thành viên' => ['/users', 'admin.members.title'],
 ]);
 
+it('keeps one trail, the head\'s, with a lead open in the leads inbox', function (): void {
+    $lead = app(Tenancy::class)->enter(1, function (): FormSubmission {
+        $form = Form::query()->firstOrCreate(['key' => 'contact'], ['name' => ['vi' => 'Liên hệ']]);
+
+        return FormSubmission::query()->create(['form_id' => $form->id, 'data' => ['name' => 'Khách'], 'name' => 'Khách', 'status' => 'new']);
+    });
+    $html = (string) $this->actingAs(shOwner())->get('http://a.test/admin/forms/'.$lead->ulid)->assertOk()->getContent();
+    $dom = HTMLDocument::createFromString($html, LIBXML_NOERROR);
+
+    expect($dom->querySelectorAll('nav[aria-label="'.__('admin.breadcrumb').'"]'))->toHaveCount(1)
+        ->and($dom->querySelector('[data-screen-head] > nav[aria-label="'.__('admin.breadcrumb').'"]'))->not->toBeNull()
+        ->and($dom->querySelector('main > nav[aria-label="'.__('admin.breadcrumb').'"]'))->toBeNull();
+});
+
 it('brings Trình đơn the unsaved cluster and its board sentence', function (): void {
     $html = (string) $this->actingAs(shOwner())->get('http://a.test/admin/menus')->assertOk()->getContent();
     $head = HTMLDocument::createFromString($html, LIBXML_NOERROR)->querySelector('[data-screen-head]');
@@ -232,7 +312,10 @@ it('draws the shared head with «Hướng dẫn» on the console screens moved o
     expect($head)->not->toBeNull($path)
         ->and(trim((string) $head?->querySelector('h1')?->textContent))->toBe(__($title))
         ->and($head?->querySelector('[data-guide-open]'))->not->toBeNull($path)
-        ->and($head?->querySelector('[data-screen-desc]'))->not->toBeNull($path);
+        ->and($head?->querySelector('[data-screen-desc]'))->not->toBeNull($path)
+        // one trail on the page, the head's own: the console shell (PlatformNav::trail) steps aside
+        ->and(HTMLDocument::createFromString($html, LIBXML_NOERROR)->querySelectorAll('nav[aria-label="'.__('admin.breadcrumb').'"]'))->toHaveCount(1, $path)
+        ->and(HTMLDocument::createFromString($html, LIBXML_NOERROR)->querySelector('[data-screen-head] > nav[aria-label="'.__('admin.breadcrumb').'"]'))->not->toBeNull($path);
 })->with([
     'Khách hàng' => ['/tenants', 'admin.platform_tenants'],
     'Website' => ['/sites', 'admin.platform_sites'],

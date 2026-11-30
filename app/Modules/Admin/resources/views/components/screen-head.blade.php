@@ -4,8 +4,12 @@
     'titleId' => null,
     // the trail after ⌂: [['label' => string, 'url' => ?string], …], the last entry the screen; [] = no trail
     'crumb' => [],
-    // a top-level or list screen: below 600 (and on a short landscape screen) its trail steps aside, the menu is the way back
+    // a head drawn outside the admin layout (the component gallery) that stands for a top-level screen: below 600
+    // (and on a short landscape screen) its trail steps aside. On a real screen the layout decides (main[data-top-level],
+    // admin-chrome.css), from the same rule as the shell's (AdminNav / PlatformNav onTopLevelScreen).
     'top' => false,
+    // the gap the screen's stack puts under the head on a phone, so a top-level screen's head ends 12px above what follows
+    'gap' => '1rem',
     // the line under the name; `mdesc` is its short phone wording, shown instead below 600 (and on a short landscape screen)
     'desc' => null,
     'mdesc' => null,
@@ -25,7 +29,7 @@
     $hasShort = $mdesc !== null && (string) $mdesc !== '';
     $sm = 'max-[599.98px]:hidden [@media(max-height:500px)]:hidden';
 @endphp
-<header {{ $attributes->merge(['class' => 'flex flex-col gap-1']) }} data-screen-head>
+<header {{ $attributes->merge(['class' => 'flex flex-col gap-1', 'style' => '--screen-head-gap: '.$gap]) }} data-screen-head>
     @if ($crumb !== [])
         <x-bs-admin::breadcrumb data-guide="crumb" @class([$sm => $top]) :items="$crumb" />
     @endif
