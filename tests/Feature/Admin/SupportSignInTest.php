@@ -593,10 +593,12 @@ it('locks the support switch on «Bảo mật & Nâng cao» during a support ses
 
     // the action itself is refused too, whatever the page draws
     expect(preg_match('/wire:snapshot="([^"]*advanced-settings[^"]*)"/', $page, $m))->toBe(1);
-    $this->withHeader('User-Agent', SUPPORT_UA)->withHeader('X-Livewire', '1')->postJson('http://a.test/livewire/update', ['components' => [[
+    $refused = $this->withHeader('User-Agent', SUPPORT_UA)->withHeader('X-Livewire', '1')->postJson('http://a.test/livewire/update', ['components' => [[
         'snapshot' => html_entity_decode($m[1]), 'updates' => [],
         'calls' => [['method' => 'toggleSupport', 'params' => [], 'metadata' => []]],
     ]]])->assertForbidden();
+    // refused by the support lock itself, not by an ended session (which is a 403 too)
+    expect($refused->exception?->getMessage())->toBe(__('admin.support.locked'));
     expect(fn () => asMember($owner, true, fn () => app(SupportAccess::class)->set($owner, false)))
         ->toThrow(AuthorizationException::class);
     expect(app(Tenancy::class)->enter(1, fn (): bool => app(SupportAccess::class)->allowed()))->toBeTrue()
