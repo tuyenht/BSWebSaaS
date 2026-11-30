@@ -392,6 +392,20 @@ test('ranks the template whose name holds the whole search first, without marks'
     assert.equal(rankTemplates(rows, 'khong co nganh nay xyz').n, 0);
 });
 
+test('ranks by the whole search in the name, then words starting a word, then words inside, then the order', () => {
+    const rows = {
+        e: ['nhahang', 'nhahang', 2], // both words inside, «hang» starts no word: 2 × 10
+        a: ['bao hanh nha', 'bao hanh nha', 0], // «hang» nowhere: not a match
+        b: ['hang nha', 'hang nha', 0], // every word starts a word: 50 + 2 × 10
+        c: ['nha hang', 'nha hang', 1], // the whole search: 100 + 50 + 2 × 10
+        d: ['khac', 'khac nha hang', 2], // only in the description: 0
+        f: ['nhahang moi', 'nhahang moi', 2], // the same as e, later in the library: after it
+    };
+    const v = rankTemplates(rows, 'nha hang');
+    assert.deepEqual(Object.keys(v.order).sort((x, y) => v.order[x] - v.order[y]), ['c', 'b', 'e', 'f', 'd']);
+    assert.deepEqual(Object.keys(v.gorder).sort((x, y) => v.gorder[x] - v.gorder[y]), ['1', '0', '2']);
+});
+
 test('closes the dialog when the editor inserted the template, keeps it open with the reason when not', async () => {
     const cfg = { rows: libRows(), say: { none: 'none :q', hits: ':n', going: 'going', failed: 'failed' } };
     const part = tplPick(cfg);
