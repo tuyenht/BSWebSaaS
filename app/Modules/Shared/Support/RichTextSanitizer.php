@@ -15,7 +15,8 @@ use HTMLPurifier_HTMLDefinition;
  * admin-rich-editor island is one shared module). Runs ON WRITE so the DB only ever stores clean
  * HTML and the storefront can render the field raw (its CSP is the second net). Three profiles:
  * `basic` for short teaser fields, `full` for product bodies (headings, sub/sup for technical
- * units, blockquote, tables, LIBRARY images by URL, youtube/vimeo embeds via SafeIframe, plus a
+ * units, blockquote, tables, LIBRARY images by URL with the image sheet's caption, size, alignment
+ * and link, youtube/vimeo embeds via SafeIframe, plus a
  * small inline-style allowlist — HTMLPurifier filters style at the CSS-property level, which is
  * why it was chosen over symfony/html-sanitizer), and `cms` for page/post bodies: `full` with
  * images that name a library picture by id instead of an address (figure/figcaption +
@@ -40,7 +41,13 @@ final class RichTextSanitizer
         .'h2[style],h3[style],h4[style],h5[style],blockquote[style],table[style],thead,tbody,tr,td[style|colspan|rowspan],th[style|colspan|rowspan|scope],span[style],'
         .'div[class],iframe[src|width|height|allowfullscreen|allow|loading]';
 
-    private const string FULL_ALLOWED = self::TEXT_ALLOWED.',img[src|alt|width|height]';
+    /**
+     * A product body also keeps the picture the writing frame's image sheet sets (board 06 «Thuộc tính
+     * ảnh»): its address, a caption (figure/figcaption), a link (a[href], held to URI.AllowedSchemes)
+     * and the same enumerated size and alignment as a CMS picture — attributes checked against their
+     * lists on the img alone, never a class, so nothing else can carry them.
+     */
+    private const string FULL_ALLOWED = self::TEXT_ALLOWED.',figure,figcaption,img[src|alt|width|height|data-size|data-align]';
 
     /** The CMS allow-list, `tag[attr|attr]` comma-separated (RichHtml reads it to recognise clean output). */
     public const string CMS_ALLOWED = self::TEXT_ALLOWED.',figure,figcaption,img[data-media-id|data-size|data-align|alt]';
@@ -64,7 +71,7 @@ final class RichTextSanitizer
 
     public function full(string $html): string
     {
-        return $this->purifier('full', self::FULL_ALLOWED)->purify($html);
+        return $this->purifier('full', self::FULL_ALLOWED, sheetImages: true)->purify($html);
     }
 
     /** A page or post body's formatted text (the `html` prop of a page-builder block). */
@@ -73,12 +80,12 @@ final class RichTextSanitizer
         return $this->purifier('cms', self::CMS_ALLOWED, libraryImages: true)->purify($html);
     }
 
-    private function purifier(string $profile, string $allowed, bool $libraryImages = false): HTMLPurifier
+    private function purifier(string $profile, string $allowed, bool $libraryImages = false, bool $sheetImages = false): HTMLPurifier
     {
-        return $this->purifiers[$profile] ??= new HTMLPurifier($this->config($allowed, $libraryImages));
+        return $this->purifiers[$profile] ??= new HTMLPurifier($this->config($allowed, $libraryImages, $sheetImages));
     }
 
-    private function config(string $allowed, bool $libraryImages): HTMLPurifier_Config
+    private function config(string $allowed, bool $libraryImages, bool $sheetImages): HTMLPurifier_Config
     {
         $config = HTMLPurifier_Config::createDefault();
         $config->set('HTML.Allowed', $allowed);
@@ -99,7 +106,7 @@ final class RichTextSanitizer
         // player's fullscreen/lazy/permission hints survive sanitizing. Bump the revision when a
         // custom definition below changes.
         $config->set('HTML.DefinitionID', 'bsweb-richtext-'.md5($allowed));
-        $config->set('HTML.DefinitionRev', 2);
+        $config->set('HTML.DefinitionRev', 3);
         $definition = $config->maybeGetRawHTMLDefinition();
         if ($definition !== null) {
             $definition->addAttribute('iframe', 'allowfullscreen', 'Bool');
@@ -107,6 +114,9 @@ final class RichTextSanitizer
             $definition->addAttribute('iframe', 'loading', 'Enum#lazy,eager');
             if ($libraryImages) {
                 self::libraryImages($definition);
+            }
+            if ($sheetImages) {
+                self::sheetImages($definition);
             }
         }
         if ($libraryImages) {
@@ -128,8 +138,7 @@ final class RichTextSanitizer
     private static function libraryImages(HTMLPurifier_HTMLDefinition $definition): void
     {
         // A caption lives only inside a figure: it joins no content set, so anywhere else it is unwrapped.
-        $definition->addElement('figure', 'Block', 'Optional: figcaption | Flow', 'Common');
-        $definition->addElement('figcaption', false, 'Flow', 'Common');
+        self::figure($definition);
         $definition->addElement('img', 'Inline', 'Empty', 'Common', [
             // Purifier expands each module's attributes before merging the next, so the stock
             // img's `src*`/`alt*` are already plain `src`/`alt` here: false removes, a type replaces.
@@ -140,6 +149,25 @@ final class RichTextSanitizer
             'data-size' => new HTMLPurifier_AttrDef_Enum(self::IMAGE_SIZES),
             'data-align' => new HTMLPurifier_AttrDef_Enum(self::IMAGE_ALIGNS),
         ]);
+    }
+
+    /**
+     * The product picture as the image sheet leaves it: the stock img (its address required, held to
+     * http/https like every link) with the CMS picture's size and alignment lists, inside an optional
+     * figure whose caption, as in the CMS profile, lives only there.
+     */
+    private static function sheetImages(HTMLPurifier_HTMLDefinition $definition): void
+    {
+        self::figure($definition);
+        $definition->addAttribute('img', 'data-size', new HTMLPurifier_AttrDef_Enum(self::IMAGE_SIZES));
+        $definition->addAttribute('img', 'data-align', new HTMLPurifier_AttrDef_Enum(self::IMAGE_ALIGNS));
+    }
+
+    /** A figure (a caption first or last, any flow content) and its caption, which joins no content set. */
+    private static function figure(HTMLPurifier_HTMLDefinition $definition): void
+    {
+        $definition->addElement('figure', 'Block', 'Optional: figcaption | Flow', 'Common');
+        $definition->addElement('figcaption', false, 'Flow', 'Common');
     }
 
     /**

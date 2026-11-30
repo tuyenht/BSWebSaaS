@@ -52,6 +52,12 @@
         'minutes' => __('admin.rte.minutes'), 'pick' => __('admin.rte.block_pick'),
         'colorText' => __('admin.rte.color_text_one'), 'colorBg' => __('admin.rte.color_bg_one'),
         'sheet' => ['para' => __('admin.rte.g_style'), 'size' => __('admin.rte.size'), 'color' => __('admin.rte.color')],
+        'img' => [
+            'titleNew' => __('admin.rte.img_title_new'), 'titleEdit' => __('admin.rte.img_title_edit'), 'unnamed' => __('admin.rte.img_unnamed'),
+            'save' => __('admin.rte.img_save'), 'insert' => __('admin.rte.img_insert'),
+            'saved' => __('admin.rte.img_saved'), 'inserted' => __('admin.rte.img_inserted'), 'removed' => __('admin.rte.img_removed'),
+            'hint' => ['big' => __('admin.rte.img_hint_big'), 'left' => __('admin.rte.img_hint_left'), 'right' => __('admin.rte.img_hint_right'), 'center' => __('admin.rte.img_hint_center')],
+        ],
         'blocks' => [
             'p' => __('admin.rte.b_p'), 'h' => __('admin.rte.b_h'), 'blockquote' => __('admin.rte.b_quote'),
             'li' => __('admin.rte.b_li'), 'oli' => __('admin.rte.b_oli'), 'td' => __('admin.rte.b_td'), 'th' => __('admin.rte.b_th'),
@@ -90,7 +96,8 @@
         ]],
     ];
 @endphp
-<div wire:ignore class="rte" data-rte="{{ $target }}" data-rte-words="{{ json_encode($words, JSON_UNESCAPED_UNICODE) }}">
+{{-- In the writing area a picture shows the size and alignment its sheet gave it (the website lets text run round a Vừa or Nhỏ one). --}}
+<div wire:ignore class="rte [&_.jodit-wysiwyg_img]:cursor-pointer [&_.jodit-wysiwyg_img[data-size]]:block [&_.jodit-wysiwyg_img[data-size=full]]:w-full [&_.jodit-wysiwyg_img[data-size=lg]]:w-3/4 [&_.jodit-wysiwyg_img[data-size=md]]:w-1/2 [&_.jodit-wysiwyg_img[data-size=sm]]:w-1/3 [&_.jodit-wysiwyg_img[data-align=center]]:mx-auto [&_.jodit-wysiwyg_img[data-align=right]]:ms-auto [&_.jodit-wysiwyg_figcaption]:mt-1.5 [&_.jodit-wysiwyg_figcaption]:text-caption [&_.jodit-wysiwyg_figcaption]:text-text-muted [&_.jodit-wysiwyg_figure:has(img[data-align=center])_figcaption]:text-center [&_.jodit-wysiwyg_figure:has(img[data-align=right])_figcaption]:text-end" data-rte="{{ $target }}" data-rte-words="{{ json_encode($words, JSON_UNESCAPED_UNICODE) }}">
     <div class="rte-frame">
         <div class="rte-tbw" data-rows="1">
             <div class="rte-tbs">
@@ -216,6 +223,66 @@
             @foreach ($chars as $c)
                 <button type="button" data-rte-char="{{ $c }}" title="{{ __('admin.rte.char_one', ['c' => $c]) }}">{{ $c }}</button>
             @endforeach
+        </div>
+    </dialog>
+
+    {{-- The image sheet (design 06 «Thuộc tính ảnh»): opens once a picture is chosen in «Chọn ảnh», and on a
+         click on a picture in the text. Description, caption, link, size and alignment; admin-rich-editor-image.js
+         writes the picture the way both server profiles keep it. --}}
+    <dialog class="m-auto w-[560px] max-w-[calc(100%-32px)] max-h-[calc(100dvh-48px)] flex-col overflow-hidden rounded-lg border-0 bg-surface p-0 text-text shadow-[0_12px_32px_rgb(56_65_74/0.22)] backdrop:bg-[rgb(52_58_64/0.5)] open:flex" data-rte-img aria-labelledby="rte-img-t-{{ $target }}">
+        <div class="flex flex-none items-center gap-3 border-b border-border px-[18px] py-[15px]">
+            <span class="flex size-[34px] flex-none items-center justify-center rounded-lg bg-primary-soft text-accent" aria-hidden="true"><x-bs-admin::icon name="ri-image-2" class="size-[1.1em]" /></span>
+            <span class="min-w-0 font-semibold text-text-strong" id="rte-img-t-{{ $target }}" data-rte-img-title></span>
+            <button type="button" class="hit-area ms-auto flex-none text-text-muted hover:text-text" data-rte-close title="{{ __('admin.rte.close_esc') }}" aria-label="{{ __('admin.rte.close') }}"><x-bs-admin::icon name="ri-close" class="size-5" /></button>
+        </div>
+        <div class="flex min-h-0 flex-col gap-3.5 overflow-auto px-[18px] py-4">
+            <div class="flex flex-wrap items-start gap-3.5">
+                <img src="data:," alt="" class="aspect-video w-[132px] flex-none rounded-md border border-border bg-surface-hover object-cover" data-rte-img-thumb>
+                <div class="flex min-w-0 flex-[1_1_220px] flex-col gap-2">
+                    <span class="truncate text-small" data-rte-img-name></span>
+                    <div class="flex flex-wrap gap-2">
+                        <x-bs-admin::button data-rte-img-pick title="{{ __('admin.rte.img_pick_title') }}"><x-bs-admin::icon name="ri-image-add" class="size-[1.15em]" /><span data-rte-img-pick-t>{{ __('admin.rte.img_change') }}</span></x-bs-admin::button>
+                    </div>
+                </div>
+            </div>
+            <div class="flex flex-col gap-1.5">
+                <label for="rte-img-alt-{{ $target }}" class="text-small font-medium">{{ __('admin.rte.img_alt') }}</label>
+                <input id="rte-img-alt-{{ $target }}" type="text" class="field block w-full rounded border border-border-input bg-surface px-3 text-text placeholder:text-placeholder transition-colors focus:border-primary-text" data-rte-img-alt placeholder="{{ __('admin.rte.img_alt_ph') }}">
+            </div>
+            <div class="flex flex-col gap-1.5">
+                <label for="rte-img-cap-{{ $target }}" class="text-small font-medium">{{ __('admin.rte.img_caption') }}</label>
+                <input id="rte-img-cap-{{ $target }}" type="text" class="field block w-full rounded border border-border-input bg-surface px-3 text-text placeholder:text-placeholder transition-colors focus:border-primary-text" data-rte-img-caption placeholder="{{ __('admin.rte.img_caption_ph') }}">
+            </div>
+            <div class="flex flex-col gap-1.5">
+                <label for="rte-img-link-{{ $target }}" class="text-small font-medium">{{ __('admin.rte.img_link') }}</label>
+                <input id="rte-img-link-{{ $target }}" type="url" inputmode="url" autocomplete="url" class="field block w-full rounded border border-border-input bg-surface px-3 text-text placeholder:text-placeholder transition-colors focus:border-primary-text aria-invalid:border-danger-text" data-rte-img-link placeholder="https://" aria-invalid="false">
+                <p id="rte-img-link-e-{{ $target }}" class="flex items-start gap-1.5 text-caption text-danger-text [overflow-wrap:anywhere]" data-rte-img-link-e role="alert" hidden><x-bs-admin::icon name="ri-error-warning" class="mt-px size-4 flex-none" /><span>{{ __('admin.rte.img_link_bad') }}</span></p>
+            </div>
+            <div class="flex flex-wrap gap-4">
+                <div class="flex min-w-0 flex-[1_1_240px] flex-col gap-1.5">
+                    <span class="text-small font-medium" id="rte-img-sz-l-{{ $target }}">{{ __('admin.rte.img_size') }}</span>
+                    <div class="flex flex-wrap gap-1.5" role="group" aria-labelledby="rte-img-sz-l-{{ $target }}">
+                        @foreach (['full' => '100%', 'lg' => '75%', 'md' => '50%', 'sm' => '33%'] as $size => $width)
+                            <x-bs-admin::button variant="outline" color="neutral" size="sm" aria-pressed="false" data-rte-img-size="{{ $size }}" title="{{ __('admin.rte.img_size_title', ['w' => $width]) }}">{{ __('admin.rte.img_size_'.$size) }}</x-bs-admin::button>
+                        @endforeach
+                    </div>
+                </div>
+                <div class="flex min-w-0 flex-[1_1_240px] flex-col gap-1.5">
+                    <span class="text-small font-medium" id="rte-img-al-l-{{ $target }}">{{ __('admin.rte.img_align') }}</span>
+                    <div class="flex flex-wrap gap-2" role="group" aria-labelledby="rte-img-al-l-{{ $target }}">
+                        @foreach (['left' => 'ri-align-left', 'center' => 'ri-align-center', 'right' => 'ri-align-right'] as $align => $icon)
+                            <x-bs-admin::button variant="outline" color="neutral" aria-pressed="false" data-rte-img-align="{{ $align }}" title="{{ __('admin.rte.img_align_'.$align.'_title') }}"><x-bs-admin::icon :name="$icon" class="size-[1.15em]" />{{ __('admin.rte.img_align_'.$align) }}</x-bs-admin::button>
+                        @endforeach
+                    </div>
+                    <span class="text-caption text-text-muted [overflow-wrap:anywhere]" data-rte-img-hint aria-live="polite"></span>
+                </div>
+            </div>
+        </div>
+        <div class="flex flex-none flex-wrap items-center gap-2.5 border-t border-border bg-surface-muted px-[18px] py-[13px]">
+            <span class="min-w-0 flex-[1_1_150px] text-caption text-text-muted">{{ __('admin.rte.img_reopen') }}</span>
+            <x-bs-admin::button variant="outline" color="danger" data-rte-img-remove hidden><x-bs-admin::icon name="ri-delete-bin" class="size-[1.15em]" />{{ __('admin.rte.img_remove') }}</x-bs-admin::button>
+            <x-bs-admin::button variant="outline" color="neutral" data-rte-close>{{ __('admin.rte.cancel') }}</x-bs-admin::button>
+            <x-bs-admin::button data-rte-img-ok><x-bs-admin::icon name="ri-check" class="size-[1.15em]" /><span data-rte-img-ok-t>{{ __('admin.rte.img_save') }}</span></x-bs-admin::button>
         </div>
     </dialog>
 </div>

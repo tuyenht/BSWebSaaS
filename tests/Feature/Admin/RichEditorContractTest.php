@@ -43,7 +43,7 @@ const RICH_MENUS = ['para' => 'paragraph', 'size' => 'fontsize', 'color' => 'bru
 /** Plugins a button needs to be USABLE, not merely clickable. */
 const JODIT_COMPANION_PLUGINS = [
     'table' => ['select-cells', 'resize-cells', 'table-keyboard-navigation'],
-    'libraryImage' => ['resizer', 'image-properties'],
+    'embedVideo' => ['resizer'],
 ];
 
 function richEditorSource(): string
