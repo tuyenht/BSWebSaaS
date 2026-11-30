@@ -18,7 +18,7 @@ use Illuminate\Http\Request;
 // PHP's built-in defaults put a call's arguments in an exception's trace and, since 8.5, build such a
 // trace for a fatal error too. Collecting the arguments while a magic method (a facade) is being entered
 // can read freed memory holding request bytes (CVE-2026-129474, fixed in PHP 8.5.13). Without arguments
-// no trace reads them, whatever builds it (a fatal error, a worker's timeout signal); without a trace for
+// no exception or fatal-error trace reads them, whatever raises it; without a trace for
 // fatal errors the published path is closed a second time. Set before the application is built: a worker
 // keeps both for every request it serves, and artisan, Horizon and the scheduler load this file too.
 // Fatal-error traces may return once PHP is 8.5.13 or newer; arguments stay off, as they can hold

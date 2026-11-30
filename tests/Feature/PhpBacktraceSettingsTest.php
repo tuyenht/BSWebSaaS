@@ -10,7 +10,7 @@ use Symfony\Component\Process\Process;
  * them without a php.ini: the PHP that runs the tests may have them off already.
  */
 
-it('turns off call arguments in traces and traces for fatal errors, for web workers and commands alike', function (): void {
+it('turns off call arguments in traces and traces for fatal errors', function (): void {
     $code = <<<'PHP'
         require $argv[1].'/vendor/autoload.php';
         $before = ini_get('zend.exception_ignore_args').ini_get('fatal_error_backtraces');
