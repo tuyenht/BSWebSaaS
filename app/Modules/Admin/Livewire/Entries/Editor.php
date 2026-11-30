@@ -68,6 +68,7 @@ use App\Modules\Cms\Taxonomy\TaxonomyRules;
 use App\Modules\Cms\Validation\DisplayDateNotAfterToday;
 use App\Modules\Cms\Validation\EntryContentRules;
 use App\Modules\Cms\Validation\ExpiryTime;
+use App\Modules\Cms\Validation\ValidPageJson;
 use App\Modules\Identity\Models\User;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Services\MediaUrlResolver;
@@ -206,6 +207,14 @@ final class Editor extends Component
      */
     #[Locked]
     public array $langBar = [];
+
+    /**
+     * Whether the full-screen builder is open (openBuilder / closeBuilder, or an address with ?builder=1):
+     * only then is every block's form drawn a second time in its right panel, so an editor that never
+     * opens it draws each form once.
+     */
+    #[Locked]
+    public bool $builderOpen = false;
 
     /**
      * Primary category id (posts only; index 0 of entry_taxonomies drives the URL): the first of
@@ -710,6 +719,8 @@ final class Editor extends Component
         $this->saved = $this->tracked();
         $this->guideDue = true;
         $this->readLangBar($entry);
+        // an address with ?builder=1 opens a saved entry in the builder (a new one is saved first: openBuilder)
+        $this->builderOpen = $this->ulid !== null && request()->query('builder') === '1';
 
         if ($this->governingWorkflow() !== null) {
             $this->loadTrail($entry->id);
@@ -1282,15 +1293,58 @@ final class Editor extends Component
     }
 
     /**
+     * «Mở trình dựng toàn màn hình» (board 27). Content not saved yet is saved first: the frame shows the
+     * page the way the website draws it, which needs a saved record, so the draft's own save runs
+     * (autosave's path: rights, checks), asked for even when nothing was typed. Whatever keeps it from
+     * saving is said where the member fixes it: no title yet on the title field; a page or a category
+     * outside the member's category limits on the category field (a post) or above the form (a page),
+     * in the words EntryPolicy::fileUnder gives; a field a save refuses on that field. Returns the
+     * frame's address once there is a record, and from then on every block's form is drawn for the
+     * builder's right panel; null leaves the builder closed (the browser takes the focus to the field
+     * to fix).
+     */
+    public function openBuilder(): ?string
+    {
+        $this->authorizeEditing();
+        if ($this->ulid === null) {
+            if (trim($this->title) === '') {
+                $this->builderOpen = false;
+                $this->addError('title', __('entries.pb.needs_title'));
+
+                return null;
+            }
+            $filing = Gate::inspect('fileUnder', [Entry::class, $this->type, $this->type === 'post' ? $this->categoryId : null]);
+            if ($filing->denied()) {
+                $this->builderOpen = false;
+                $this->addError($this->type === 'post' ? 'categoryId' : 'workflow', Cast::string($filing->message()));
+
+                return null;
+            }
+            $this->saveItself(false, true);
+        }
+        $this->builderOpen = $this->ulid !== null;
+
+        return $this->ulid !== null ? route('admin.entries.builder-preview', ['ulid' => $this->ulid]) : null;
+    }
+
+    /** «Thu nhỏ», «Lưu & thu nhỏ», Back: the builder closed, its copy of every block's form is no longer drawn. */
+    public function closeBuilder(): void
+    {
+        $this->authorizeEditing();
+        $this->builderOpen = false;
+    }
+
+    /**
      * The draft's own save (see autosave). `$quiet`: a field still to fix leaves what is shown as it is; run
      * again from «Giữ bản của tôi» (not quiet) the reasons show, as a member's own press expects.
+     * `$asked`: the member asked for the save (openBuilder), so it runs even with nothing typed.
      */
-    private function saveItself(bool $quiet): void
+    private function saveItself(bool $quiet, bool $asked = false): void
     {
         if ($this->stale !== null || ($this->ulid !== null && $this->status !== EntryStatus::Draft->value)) {
             return;
         }
-        if ($this->textChanges() === 0 || ($this->ulid === null && ! $this->worthKeeping())) {
+        if (! $asked && ($this->textChanges() === 0 || ($this->ulid === null && ! $this->worthKeeping()))) {
             return;
         }
         if ($this->ulid === null && ! Gate::allows('fileUnder', [Entry::class, $this->type, $this->type === 'post' ? $this->categoryId : null])) {
@@ -2370,7 +2424,8 @@ final class Editor extends Component
             'listUrl' => route('admin.entries.index', $this->sectionKey !== null ? ['section' => $this->sectionKey] : []),
             'note' => $this->saveNote(),
             'actions' => $actions,
-            'leave' => $this->leaveWords($actions),
+            'leave' => $leave = $this->leaveWords($actions),
+            'builder' => $this->builderShell($liveRow, $leave),
             'changes' => $this->changeCount(),
             'pill' => $this->statusPill(),
             'liveUrl' => $this->liveUrl(),
@@ -3452,6 +3507,45 @@ final class Editor extends Component
             'save' => (string) __('entries.ed.leave_save'),
             'discard' => (string) __('entries.ed.leave_discard'),
             'method' => $actions['secondary'] !== null ? 'save' : $actions['primaryAction'],
+        ];
+    }
+
+    /**
+     * What the full-screen builder's frame says around the page (board 27): the website's address for its
+     * heading, the context note (L1: what «Lưu & thu nhỏ» does to live content), the save it runs (the
+     * leave dialog's), «Trang này» (blocks and size against the save's ceilings, from the form in hand:
+     * no query), the frame's address, and the theme link for a member who may change the website's look.
+     *
+     * @param  array{body: string, save: string, discard: string, method: string}  $leave
+     * @return array{host: string, address: string, note: string|null, live: bool, save: string, count: int, kb: int, over: bool, maxBlocks: int, maxKb: int, preview: string|null, theme: string|null}
+     */
+    private function builderShell(?Entry $liveRow, array $leave): array
+    {
+        $body = $this->prose
+            ? (EntryProseBody::isBlank($this->bodyHtml) ? [] : [['type' => EntryProseBody::TYPE, 'props' => $this->proseLook + ['html' => $this->bodyHtml]]])
+            : $this->blocks;
+        $bytes = $body === [] ? 0 : strlen((string) json_encode($body, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+        $live = $this->ulid !== null && $this->status === EntryStatus::Published->value;
+        $unit = mb_strtolower($this->unit());
+
+        return [
+            'host' => SeoFields::publicHost(),
+            'address' => $this->liveUrl() ?? $this->address['base'].($this->isHome ? '' : $this->slug),
+            'note' => match (true) {
+                ! $live => null,
+                // live content held back (a workflow, no right to publish, a change waiting) has its live row
+                $liveRow !== null => Cast::string(__('entries.pb.note_review')),
+                default => Cast::string(__('entries.pb.note_live', ['unit' => $unit])),
+            },
+            'live' => $live,
+            'save' => $leave['method'],
+            'count' => count($body),
+            'kb' => $bytes === 0 ? 0 : max(1, (int) ceil($bytes / 1024)),
+            'over' => count($body) > ValidPageJson::MAX_BLOCKS || $bytes > ValidPageJson::MAX_BYTES,
+            'maxBlocks' => ValidPageJson::MAX_BLOCKS,
+            'maxKb' => intdiv(ValidPageJson::MAX_BYTES, 1024),
+            'preview' => $this->ulid !== null ? route('admin.entries.builder-preview', ['ulid' => $this->ulid]) : null,
+            'theme' => $this->user()->can('settings.manage') ? route('admin.settings.appearance') : null,
         ];
     }
 

@@ -270,16 +270,24 @@ function shellTrailCount(string $html): int
     return count(HTMLDocument::createFromString($html, LIBXML_NOERROR)->querySelectorAll('nav[aria-label="'.__('admin.breadcrumb').'"]'));
 }
 
-it('leads a menu page with the shell trail from the active menu entry and its child', function (): void {
+it('leads a menu page with one trail from the active menu entry and its child, the shell\'s or the screen head\'s', function (): void {
     app()->setLocale('vi');
     $owner = User::query()->firstWhere('email', 'owner@anvinh.test');
     $posts = app(Tenancy::class)->enter(1, fn () => ContentSection::query()->where('key', 'posts')->firstOrFail());
     expect($posts->taxonomy_id)->not->toBeNull();
 
-    // a leaf: ⌂ › Thư viện ảnh & tệp
-    $html = (string) $this->actingAs($owner)->withSession(['locale' => 'vi'])->get('http://anvinh.platform.test/admin/media')->assertOk()->getContent();
+    // a leaf: ⌂ › Khối dùng chung
+    $html = (string) $this->actingAs($owner)->withSession(['locale' => 'vi'])->get('http://anvinh.platform.test/admin/blocks')->assertOk()->getContent();
     $dom = HTMLDocument::createFromString($html, LIBXML_NOERROR);
     $trail = $dom->querySelector('main > nav[aria-label="'.__('admin.breadcrumb').'"]');
+    expect(shellTrailCount($html))->toBe(1)
+        ->and($trail?->querySelector('a[aria-label="'.__('admin.dashboard').'"]')?->getAttribute('href'))->toBe(route('admin.dashboard'))
+        ->and(trim((string) $trail?->querySelector('[aria-current="page"]')?->textContent))->toBe(__('blocks.title'));
+
+    // a screen on the shared screen head draws the same trail in its head, and the shell none: ⌂ › Thư viện ảnh & tệp
+    $html = (string) $this->actingAs($owner)->withSession(['locale' => 'vi'])->get('http://anvinh.platform.test/admin/media')->assertOk()->getContent();
+    $dom = HTMLDocument::createFromString($html, LIBXML_NOERROR);
+    $trail = $dom->querySelector('[data-screen-head] > nav[aria-label="'.__('admin.breadcrumb').'"]');
     expect(shellTrailCount($html))->toBe(1)
         ->and($trail?->querySelector('a[aria-label="'.__('admin.dashboard').'"]')?->getAttribute('href'))->toBe(route('admin.dashboard'))
         ->and(trim((string) $trail?->querySelector('[aria-current="page"]')?->textContent))->toBe('Thư viện ảnh & tệp');
@@ -287,7 +295,7 @@ it('leads a menu page with the shell trail from the active menu entry and its ch
     // a child: ⌂ › Tin tức › Chuyên mục, the entry linking to its own list
     $html = (string) $this->actingAs($owner)->withSession(['locale' => 'vi'])->get('http://anvinh.platform.test/admin/taxonomies?section=posts')->assertOk()->getContent();
     $dom = HTMLDocument::createFromString($html, LIBXML_NOERROR);
-    $trail = $dom->querySelector('main > nav[aria-label="'.__('admin.breadcrumb').'"]');
+    $trail = $dom->querySelector('[data-screen-head] > nav[aria-label="'.__('admin.breadcrumb').'"]');
     $label = app(Tenancy::class)->enter(1, fn (): string => $posts->localizedLabel());
     expect(shellTrailCount($html))->toBe(1)
         ->and(trim((string) $trail?->querySelector('a.underline')?->textContent))->toBe($label)
@@ -302,7 +310,7 @@ it('draws no shell trail on the dashboard, and one trail only where the screen d
 
     expect(shellTrailCount($get('/admin')))->toBe(0);
 
-    foreach (['/admin/settings/email', '/admin/content?section=posts'] as $path) {
+    foreach (['/admin/settings/email', '/admin/content?section=posts', '/admin/media'] as $path) {
         $dom = HTMLDocument::createFromString($get($path), LIBXML_NOERROR);
         expect($dom->querySelectorAll('nav[aria-label="'.__('admin.breadcrumb').'"]'))->toHaveCount(1, $path)
             ->and($dom->querySelector('main > nav[aria-label="'.__('admin.breadcrumb').'"]'))->toBeNull()
@@ -310,23 +318,33 @@ it('draws no shell trail on the dashboard, and one trail only where the screen d
     }
 });
 
-it('hides the shell trail on phones on a top-level screen and keeps it elsewhere', function (): void {
+it('hides the trail on phones on a top-level screen and keeps it elsewhere', function (): void {
     $owner = User::query()->firstWhere('email', 'owner@anvinh.test');
-    $classes = function (string $path) use ($owner): array {
+    $dom = function (string $path) use ($owner): HTMLDocument {
         $html = (string) $this->actingAs($owner)->withSession(['locale' => 'vi'])->get('http://anvinh.platform.test'.$path)->assertOk()->getContent();
-        $trail = HTMLDocument::createFromString($html, LIBXML_NOERROR)->querySelector('main > nav[aria-label="'.__('admin.breadcrumb').'"]');
-        expect($trail)->not->toBeNull($path);
 
-        return explode(' ', (string) $trail?->getAttribute('class'));
+        return HTMLDocument::createFromString($html, LIBXML_NOERROR);
     };
 
-    // the board's top-level screens (lvl1 or a short main button): the way back on a phone is the menu
+    // the board's top-level screens (lvl1 or a short main button): the way back on a phone is the menu.
+    // They draw their trail in the shared screen head, and the layout marks <main>, so the trail steps
+    // aside below 600px (and on a short landscape screen) whatever Livewire redraws (admin-chrome.css).
     foreach (['/admin/media', '/admin/users', '/admin/taxonomies?section=posts'] as $path) {
-        expect($classes($path))->toContain('max-[599.98px]:hidden', '[@media(max-height:500px)]:hidden');
+        $page = $dom($path);
+        expect($page->querySelectorAll('nav[aria-label="'.__('admin.breadcrumb').'"]'))->toHaveCount(1, $path)
+            ->and($page->querySelector('[data-screen-head] > nav[aria-label="'.__('admin.breadcrumb').'"]'))->not->toBeNull($path)
+            ->and($page->querySelector('main')?->hasAttribute('data-top-level'))->toBeTrue($path);
     }
-    // the others keep it at every width
+    expect((string) file_get_contents(resource_path('css/admin-chrome.css')))
+        ->toMatch('~@media \(max-width: 599\.98px\), \(max-height: 500px\) \{\s*main\[data-top-level\] \[data-screen-head\] > nav \{\s*display: none;~');
+
+    // the others keep the shell trail at every width
     foreach (['/admin/notifications', '/admin/roles'] as $path) {
-        expect($classes($path))->not->toContain('max-[599.98px]:hidden');
+        $page = $dom($path);
+        $trail = $page->querySelector('main > nav[aria-label="'.__('admin.breadcrumb').'"]');
+        expect($trail)->not->toBeNull($path)
+            ->and(explode(' ', (string) $trail?->getAttribute('class')))->not->toContain('max-[599.98px]:hidden')
+            ->and($page->querySelector('main')?->hasAttribute('data-top-level'))->toBeFalse($path);
     }
 });
 

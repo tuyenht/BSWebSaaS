@@ -40,7 +40,10 @@ use Symfony\Component\HttpFoundation\Response;
  * is BuilderFrameError's small page, so the frame's script can tell the editor; what the middleware
  * raise (403, 404, 413, 419, 429, 503) and a fault of ours (500) get it from AdminErrorPages.
  *
- * At most PER_MINUTE previews a minute per member and site (LIMITER, AdminServiceProvider).
+ * At most PER_MINUTE previews a minute per member and site (LIMITER, AdminServiceProvider). The
+ * builder itself waits 600 ms after the last keystroke and 2 s after its previous load, so it stays
+ * under the limit; the limit bounds a page of 100 data blocks (about 440 queries a load) to about
+ * 18,000 queries a minute for one member.
  */
 final readonly class BuilderPreviewController
 {
@@ -48,7 +51,7 @@ final readonly class BuilderPreviewController
 
     public const string LIMITER = 'builder-preview';
 
-    public const int PER_MINUTE = 120;
+    public const int PER_MINUTE = 40;
 
     /** The largest request accepted (bytes): a full body sent as multipart/form-data fits well under it. */
     public const int MAX_REQUEST_BYTES = 409_600;

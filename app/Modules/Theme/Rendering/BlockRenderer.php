@@ -315,12 +315,31 @@ final readonly class BlockRenderer
     }
 
     /**
-     * $html with `data-pb-i="$place"` on its first element (not a style, script, link, template, meta
-     * or noscript one). A block that draws nothing stays nothing.
+     * $html with `data-pb-i="$place"` on its first element. What comes before it is passed over whole:
+     * comments, <script>, <style>, <template> and <noscript> elements with what they hold (a JSON-LD
+     * script ahead of a block holds markup-like text that is no element), and <link> / <meta> tags. A
+     * block that draws nothing, or whose leading element is never closed, stays as it is.
      */
-    private static function marked(string $html, int $place): string
+    public static function marked(string $html, int $place): string
     {
-        return (string) preg_replace('/<(?!(?:style|script|link|template|meta|noscript)\b)([a-zA-Z][a-zA-Z0-9-]*)(?=[\s\/>])/', '<$1 data-pb-i="'.$place.'"', $html, 1);
+        $skip = 'script|style|template|noscript';
+        $at = 0;
+        // a comment | a whole skipped element | a link or meta tag | a comment or skipped element never
+        // closed (2: give up) | an element's name (3: mark it)
+        $pattern = '~<(?:!--.*?-->|('.$skip.')\\b[^>]*>.*?</\\1\\s*>|(?:link|meta)\\b[^>]*>|(!--|(?:'.$skip.')\\b)|(?!(?:link|meta)\\b)([a-zA-Z][a-zA-Z0-9-]*)(?=[\\s/>]))~si';
+        while (preg_match($pattern, $html, $m, PREG_OFFSET_CAPTURE | PREG_UNMATCHED_AS_NULL, $at) === 1) {
+            if ($m[2][0] !== null) {
+                break;
+            }
+            if ($m[3][0] !== null) {
+                $end = $m[3][1] + strlen($m[3][0]);
+
+                return substr($html, 0, $end).' data-pb-i="'.$place.'"'.substr($html, $end);
+            }
+            $at = $m[0][1] + strlen((string) $m[0][0]);
+        }
+
+        return $html;
     }
 
     /**

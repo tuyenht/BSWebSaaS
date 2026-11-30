@@ -340,10 +340,13 @@ trait EditsButtonActions
         return $phone !== '' ? $phone : trim(Cast::string($identity['hotline'] ?? ''));
     }
 
-    /** Put focus back on a part of the button's control after the redraw (the clicked part is gone). */
+    /**
+     * Put focus back on a part of the button's control after the redraw (the clicked part is gone): the
+     * copy on screen, the form under the block's row or the full-screen builder's (its ids start `pb-`).
+     */
     private function focusButton(string $path, string $part): void
     {
         $id = 'btn-act-'.ButtonActions::fid($path).'-'.$part;
-        $this->js('setTimeout(() => document.getElementById('.json_encode($id).')?.focus(), 30)');
+        $this->js('setTimeout(() => ['.json_encode('pb-'.$id).', '.json_encode($id).'].map((i) => document.getElementById(i)).find((el) => el && el.getClientRects().length > 0)?.focus(), 30)');
     }
 }
