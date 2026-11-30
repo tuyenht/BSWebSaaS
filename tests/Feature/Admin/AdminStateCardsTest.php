@@ -14,6 +14,7 @@ use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\SiteLocale as SiteLocales;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\SiteFeature;
 use App\Modules\Tenancy\Models\SiteLocale;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\DB;
@@ -53,6 +54,18 @@ function scStaff(string $role): User
     app(PlatformAccess::class)->forgetMemo();
 
     return $user->fresh() ?? $user;
+}
+
+/** The website's plan allows this many languages, the default one included. */
+function scLocales(int $max): void
+{
+    app(Tenancy::class)->enter(1, fn () => SiteFeature::query()->updateOrCreate(['feature_key' => 'locales.max'], ['value' => $max]));
+}
+
+/** The keys of the «Bắt đầu» steps a member is offered on website 1, in order. */
+function scStepKeys(User $member): array
+{
+    return app(Tenancy::class)->enter(1, fn (): array => array_column(app(DashboardReader::class)->startSteps($member, []), 'key'));
 }
 
 function scPlatform(): string
@@ -223,6 +236,7 @@ it('draws a checkbox row and a radio row with the same classes', function (): vo
 
 it('counts six first steps on a new website, the languages and the menus turning done from what it holds', function (): void {
     $member = scMember('owner-like', ['settings.manage', 'entries.view', 'entries.edit.any', 'menus.manage', 'domains.manage']);
+    scLocales(2);
     DB::connection('pgsql_admin')->table('site_modules')->insert(['site_id' => 1, 'module_key' => 'menus', 'enabled' => true, 'created_at' => now(), 'updated_at' => now()]);
 
     app(Tenancy::class)->enter(1, function () use ($member): void {
@@ -249,6 +263,7 @@ it('counts six first steps on a new website, the languages and the menus turning
 
 it('shows «0/6» on a new website for whoever runs it', function (): void {
     $member = scMember('owner-like', ['settings.manage', 'entries.view', 'entries.edit.any', 'menus.manage', 'domains.manage']);
+    scLocales(2);
     DB::connection('pgsql_admin')->table('site_modules')->insert(['site_id' => 1, 'module_key' => 'menus', 'enabled' => true, 'created_at' => now(), 'updated_at' => now()]);
     app(Tenancy::class)->enter(1, function (): void {
         $home = Entry::query()->create(['type' => 'page', 'status' => 'published', 'published_at' => now()]);
@@ -261,4 +276,40 @@ it('shows «0/6» on a new website for whoever runs it', function (): void {
         ->assertSee(__('dash.step_langs'))->assertSee(__('dash.step_menus'))
         ->assertSee('href="'.route('admin.settings.languages').'"', false)
         ->assertSee('href="'.route('admin.menus.index').'"', false);
+});
+
+it('offers no «Chọn ngôn ngữ» on a one-language plan, so the list can finish', function (): void {
+    $member = scMember('owner-like', ['settings.manage', 'entries.view', 'entries.edit.any', 'menus.manage', 'domains.manage']);
+    DB::connection('pgsql_admin')->table('site_modules')->insert(['site_id' => 1, 'module_key' => 'menus', 'enabled' => true, 'created_at' => now(), 'updated_at' => now()]);
+    app(Tenancy::class)->enter(1, function (): void {
+        $home = Entry::query()->create(['type' => 'page', 'status' => 'published', 'published_at' => now()]);
+        $home->translations()->create(['locale' => 'vi', 'title' => 'Trang chủ', 'slug' => 'trang-chu', 'status' => 'published', 'body' => ['blocks' => []]]);
+        SiteRoute::query()->create(['locale' => 'vi', 'path' => '/', 'entry_id' => $home->id]);
+    });
+
+    // the plan's default: one language, the website's own
+    expect(scStepKeys($member))->toBe(['general', 'logo', 'home', 'menus', 'domain']);
+    $this->actingAs($member)->get('http://a.test/admin')->assertOk()
+        ->assertSee(__('dash.start_progress', ['done' => 0, 'total' => 5]))
+        ->assertDontSee(__('dash.step_langs'));
+
+    scLocales(1);
+    expect(scStepKeys($member))->not->toContain('langs');
+
+    scLocales(3);
+    expect(scStepKeys($member))->toBe(['general', 'logo', 'langs', 'home', 'menus', 'domain']);
+});
+
+it('offers each «Bắt đầu» step only to a member who may do it, the menus only where the website has them', function (): void {
+    scLocales(2);
+    $all = ['settings.manage', 'entries.view', 'entries.edit.any', 'menus.manage', 'domains.manage'];
+
+    // the website has no menus module: no «Sắp xếp trình đơn», whatever the member may do
+    expect(scStepKeys(scMember('owner-like', $all)))->not->toContain('menus');
+
+    DB::connection('pgsql_admin')->table('site_modules')->insert(['site_id' => 1, 'module_key' => 'menus', 'enabled' => true, 'created_at' => now(), 'updated_at' => now()]);
+    app()->forgetScopedInstances();   // a new request: the module memo starts empty
+    expect(scStepKeys(scMember('all-steps', $all)))->toContain('menus', 'langs')
+        ->and(scStepKeys(scMember('no-menus', array_values(array_diff($all, ['menus.manage'])))))->not->toContain('menus')->toContain('langs')
+        ->and(scStepKeys(scMember('no-settings', array_values(array_diff($all, ['settings.manage'])))))->not->toContain('langs', 'general', 'logo')->toContain('menus');
 });

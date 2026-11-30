@@ -159,8 +159,12 @@ final class DashboardReader
             $logo = isset(Cast::arr($identity['media_ids'] ?? null)['logo']) || isset(Cast::arr($identity['legacy_images'] ?? null)['logo']);
             $steps[] = ['key' => 'general', 'done' => $phone && $address, 'url' => route('admin.settings.general')];
             $steps[] = ['key' => 'logo', 'done' => $logo, 'url' => route('admin.settings.seo')];
-            // «Chọn ngôn ngữ»: done once the website writes in a language beside its first one
-            $steps[] = ['key' => 'langs', 'done' => count(app(SiteLocale::class)->enabled()) > 1, 'url' => route('admin.settings.languages')];
+            // «Chọn ngôn ngữ», where the plan allows a language beside the first one (its `locales.max` counts the
+            // default, as the languages screen does): done once the website writes in a second language. On a
+            // one-language plan there is nothing to choose, so the step is not offered and the list can finish.
+            if (max(1, (int) app(Entitlement::class)->featureValue('locales.max')) > 1) {
+                $steps[] = ['key' => 'langs', 'done' => count(app(SiteLocale::class)->enabled()) > 1, 'url' => route('admin.settings.languages')];
+            }
         }
 
         $home = $this->homePage();
