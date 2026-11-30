@@ -11,15 +11,16 @@
 @if ($showImagePicker && ($mp['open'] ?? false))
     @php($canUpload = auth()->user()?->can('media.upload') ?? false)
     @php($words = $mp['words'] ?? null)
-    <div class="fixed inset-0 z-90 flex items-center justify-center bg-black/50 p-4"
+    <div class="fixed inset-0 z-90 flex items-center justify-center bg-black/50 p-4 max-[599.98px]:p-0"
          role="dialog" aria-modal="true" aria-label="{{ __('media.picker_title') }}"
          x-data="{ back: null, home: null, init() { const a = document.activeElement; this.back = a; this.home = a && a.closest ? a.closest('[data-picker-home]') : null; }, destroy() { const b = this.back, h = this.home, seen = (e) => e && e.isConnected && e.getClientRects().length > 0; setTimeout(() => { if (seen(b)) { b.focus(); return; } if (! h || ! h.isConnected) { return; } const f = [...h.querySelectorAll('[data-picker-focus]')].find(seen) || [...h.querySelectorAll('button:not([disabled])')].find(seen); if (f) { f.focus(); } }, 0); } }"
          x-on:keydown.escape.window="$wire.closeImagePicker()"
          wire:click.self="closeImagePicker">
         {{-- Responsive envelope (handoff Fidelity): caps at 1040×660 but shrinks to the viewport
-             (minus a 16px gutter each side) on any smaller screen — 360, 768, 1280, 1920 all fit
-             with no horizontal overflow. Inner panes carry their own breakpoints. --}}
-        <div x-trap="true" class="flex h-[min(660px,calc(100dvh-2rem))] w-[min(1040px,calc(100vw-2rem))] flex-col overflow-hidden rounded-[14px] border border-border-strong bg-surface text-sm text-text shadow-[0_24px_60px_-22px_rgba(56,65,74,0.4)]">
+             (minus a 16px gutter each side) on any smaller screen — 768, 1280, 1920 all fit
+             with no horizontal overflow. Below 600px (design 13, phones) it fills the screen with
+             no gutter, edge or rounding. Inner panes carry their own breakpoints. --}}
+        <div x-trap="true" class="flex h-[min(660px,calc(100dvh-2rem))] w-[min(1040px,calc(100vw-2rem))] flex-col overflow-hidden rounded-[14px] border border-border-strong bg-surface text-sm text-text shadow-[0_24px_60px_-22px_rgba(56,65,74,0.4)] max-[599.98px]:h-dvh max-[599.98px]:w-full max-[599.98px]:rounded-none max-[599.98px]:border-0">
 
             {{-- Header --}}
             <div class="flex shrink-0 items-center justify-between gap-4 px-5 pb-[9px] pt-[15px]">
@@ -86,16 +87,21 @@
                             class="shrink-0 rounded-lg border border-border-strong bg-surface px-4 py-[9px] text-[13px] font-medium text-body-text">{{ __('media.picker_cancel') }}</button>
                 </div>
             @else
-            <div class="flex shrink-0 items-center gap-3.5 border-t border-border bg-surface px-[18px] py-3">
+            {{-- Below 600px (design 13): what is chosen (or the note) takes its own line, the reminder the
+                 next, and the two buttons share the last one above the phone's home bar. With nothing
+                 chosen the main button stays a button (outlined): a tap says «Chọn một ảnh trước»
+                 instead of doing nothing. --}}
+            <div class="relative flex shrink-0 items-center gap-3.5 border-t border-border bg-surface px-[18px] py-3 max-[599.98px]:flex-wrap max-[599.98px]:pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))]"
+                 x-data="{ hint: false }">
                 @if ($urlPick)
-                    <div class="flex min-w-0 flex-1 items-center gap-2.5">
+                    <div class="flex min-w-0 flex-1 items-center gap-2.5 max-[599.98px]:order-[-2] max-[599.98px]:basis-full">
                         <span class="size-8 overflow-hidden rounded-[7px] border-2 border-white shadow-sm">
                             <img src="{{ $pickerUrlPreview['url'] }}" alt="" class="size-full object-cover" onerror="this.style.display='none'">
                         </span>
                         <span class="text-[12.5px] text-body-muted">{{ __('media.picker_footer_selected', ['count' => 1]) }}</span>
                     </div>
                 @elseif ($pickerSelected !== [])
-                    <div class="flex min-w-0 flex-1 items-center gap-2.5">
+                    <div class="flex min-w-0 flex-1 items-center gap-2.5 max-[599.98px]:order-[-2] max-[599.98px]:basis-full">
                         <div class="flex pl-2">
                             @foreach ($mp['selectedPreview'] as $m)
                                 <span class="-ml-2 size-8 overflow-hidden rounded-[7px] border-2 border-white shadow-sm" wire:key="selprev-{{ $m->id }}">
@@ -107,12 +113,16 @@
                         <span class="text-[12.5px] text-body-muted">{{ __('media.picker_footer_selected', ['count' => count($pickerSelected)]) }}</span>
                     </div>
                 @else
-                    <span class="min-w-0 flex-1 text-[12.5px] text-text-muted">{{ $words['note'] ?? __('media.picker_footer_hint') }}</span>
+                    <span class="min-w-0 flex-1 text-[12.5px] text-text-muted max-[599.98px]:order-[-2] max-[599.98px]:basis-full">{{ $words['note'] ?? __('media.picker_footer_hint') }}</span>
                 @endif
                 <button type="button" wire:click="closeImagePicker"
-                        class="shrink-0 rounded-lg border border-border-strong bg-surface px-4 py-[9px] text-[13px] font-medium text-body-text">{{ __('media.picker_cancel') }}</button>
-                <button type="button" wire:click="insertPicked" @disabled($pickCount === 0)
-                        class="inline-flex shrink-0 items-center gap-1.5 rounded-lg border-0 px-[18px] py-[9px] text-[13px] font-semibold text-white {{ $pickCount === 0 ? 'cursor-not-allowed bg-placeholder' : 'bg-admin-primary' }}">
+                        class="shrink-0 rounded-lg border border-border-strong bg-surface px-4 py-[9px] text-[13px] font-medium text-text max-[599.98px]:min-h-control max-[599.98px]:min-w-fit max-[599.98px]:flex-[1_1_0]">{{ __('media.picker_cancel') }}</button>
+                @if ($pickCount === 0)
+                    <span id="mp-ihint" role="status" aria-live="polite" class="absolute size-px overflow-hidden" x-bind:class="hint ? 'static! size-auto! overflow-visible! max-[599.98px]:order-[-1] max-[599.98px]:basis-full' : ''"><span x-show="hint" x-cloak class="inline-flex items-center gap-1.5 text-[12.5px] font-semibold leading-normal text-warning-text"><x-bs-admin::icon name="ri-information" class="size-ic shrink-0" />{{ __('media.picker_pick_first') }}</span></span>
+                @endif
+                <button type="button"
+                        @if ($pickCount === 0) x-on:click="hint = true" x-bind:aria-describedby="hint ? 'mp-ihint' : null" @else wire:click="insertPicked" @endif
+                        class="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg border px-[18px] py-[9px] text-[13px] font-semibold max-[599.98px]:min-h-control max-[599.98px]:min-w-fit max-[599.98px]:flex-[1_1_0] {{ $pickCount === 0 ? 'border-primary-text bg-surface text-primary-text hover:bg-primary-text/8' : 'border-primary bg-primary text-white' }}">
                     <x-bs-admin::icon name="ri-check" class="size-[15px]" />
                     {{ $imagePickerMode === 'gallery' && $pickCount > 1
                         ? __('media.picker_insert_count', ['count' => $pickCount])

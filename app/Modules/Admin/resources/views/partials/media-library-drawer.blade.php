@@ -274,7 +274,7 @@
                 </span>
                 <x-bs-admin::button variant="outline" color="secondary" x-on:click="hide()">{{ __('admin.close') }}</x-bs-admin::button>
                 @if ($d['canEdit'])
-                    <x-bs-admin::button color="primary" x-bind:aria-disabled="(n === 0).toString()" class="aria-disabled:opacity-60" x-on:click="n > 0 && $wire.saveDetail()">
+                    <x-bs-admin::button color="primary" x-bind:aria-disabled="(n === 0).toString()" x-on:click="n > 0 && $wire.saveDetail()">
                         <span wire:loading.remove wire:target="saveDetail" class="inline-flex"><x-bs-admin::icon name="ri-save-3" class="size-4" /></span>
                         <span wire:loading wire:target="saveDetail" class="inline-flex"><x-bs-admin::icon name="ri-loader-4" class="size-4 animate-spin motion-reduce:animate-none" /></span>
                         <span wire:loading.remove wire:target="saveDetail">{{ __('media.drw.save') }}</span>
