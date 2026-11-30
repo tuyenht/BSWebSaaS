@@ -365,7 +365,8 @@
 }
 
 /* A segmented choice: one soft frame holding the options of one setting side by side, the chosen
-   one raised on the surface in the brand ink and bold (aria-pressed). Each option is drawn at the
+   one raised on the surface in the brand ink and bold (aria-pressed on a button group, aria-checked
+   on a radio group). Each option is drawn at the
    row-control size (36 / 40 / 44px) and reaches 40 / 44px with a mouse and 44px on touch through
    the shared transparent row hit area. Options wrap to a new line when the frame is too narrow; the
    gap between lines leaves room for that hit area, so one never covers the option below it. */
@@ -403,7 +404,7 @@
         color: var(--color-text);
     }
 
-    & > button[aria-pressed='true'] {
+    & > button:is([aria-pressed='true'], [aria-checked='true']) {
         background: var(--color-surface);
         /* The thin brand edge keeps the chosen option clear on the dark scheme, where the surface
            and the frame are close in tone. */
