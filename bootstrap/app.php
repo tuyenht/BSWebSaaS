@@ -14,6 +14,8 @@ use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Request;
+use Livewire\Features\SupportFileUploads\MissingFileUploadsTraitException;
+use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -79,6 +81,14 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(
             fn (Request $request) => $request->is('api/*'),
+        );
+
+        // Livewire refuses a start-upload call on a screen that takes no files. Only a request we did
+        // not build sends one (scanners probe the sign-in screens), so it is a bad request from
+        // outside, not our fault: answered 400, and never logged, counted or mailed.
+        $exceptions->map(
+            MissingFileUploadsTraitException::class,
+            fn (MissingFileUploadsTraitException $e): BadRequestHttpException => new BadRequestHttpException(previous: $e),
         );
 
         // Production error notices (app/Modules/Monitoring): count the fault and tell the operator.
