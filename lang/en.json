@@ -590,6 +590,7 @@
     "entries.pb.err_500": "Something went wrong on the server, so the preview could not be shown — not because of anything you did. Try again in a few minutes.",
     "entries.pb.err_503": "The website is under maintenance, so it cannot be previewed. Try again in a few minutes.",
     "entries.pb.err_time": "The preview did not finish loading. Check the connection and try again.",
+    "entries.pb.forms_err": "The blocks’ settings could not be loaded. Check the connection, then press «Try again».",
     "entries.pb.leave_title": "There are unsaved changes",
     "entries.pb.leave_text": "You are leaving the builder with unsaved changes. Choose what to do:",
     "entries.pb.leave_stay": "Stay",

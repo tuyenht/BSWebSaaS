@@ -590,6 +590,7 @@
     "entries.pb.err_500": "服务器出错，暂时无法预览，并非您的操作导致。请几分钟后重试。",
     "entries.pb.err_503": "网站正在维护，暂时无法预览。请几分钟后重试。",
     "entries.pb.err_time": "预览未能加载完成。请检查网络连接后重试。",
+    "entries.pb.forms_err": "未能加载各区块的编辑项。请检查网络连接，然后点击“重试”。",
     "entries.pb.leave_title": "有未保存的更改",
     "entries.pb.leave_text": "您将在有未保存更改时离开构建器。请选择处理方式：",
     "entries.pb.leave_stay": "留下",

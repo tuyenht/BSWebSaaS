@@ -11,7 +11,7 @@
 @php
     $pbUnit = mb_strtolower($unit);
     $pbSay = [];
-    foreach (['err_413', 'err_419', 'err_422', 'err_429', 'err_500', 'err_503', 'err_time', 'scale', 'dev_desktop', 'dev_tablet', 'dev_phone', 'search_none', 'leave_title', 'leave_text', 'leave_stay', 'leave_nosave', 'leave_save'] as $pbKey) {
+    foreach (['err_413', 'err_419', 'err_422', 'err_429', 'err_500', 'err_503', 'err_time', 'forms_err', 'scale', 'dev_desktop', 'dev_tablet', 'dev_phone', 'search_none', 'leave_title', 'leave_text', 'leave_stay', 'leave_nosave', 'leave_save'] as $pbKey) {
         $pbSay[$pbKey] = __('entries.pb.'.$pbKey);
     }
     $pbSay['err_403'] = __('entries.pb.err_403', ['unit' => $pbUnit]);

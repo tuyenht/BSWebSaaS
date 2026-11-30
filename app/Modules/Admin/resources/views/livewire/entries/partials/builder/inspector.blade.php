@@ -18,6 +18,17 @@
         </button>
     </span>
 
+    {{-- the forms could not be drawn (formsKeeper in admin-builder.js): why, and «Thử lại» --}}
+    <span class="pb-vh" aria-live="assertive" x-text="formsErr !== null ? formsText() : ''"></span>
+    <div class="shrink-0 px-[15px] pt-[15px]" x-show="formsErr !== null" style="display: none">
+        <section class="pb-card">
+            <p class="pb-card__x flex items-start gap-2"><x-bs-admin::icon name="ri-error-warning" class="size-5 shrink-0 text-danger-text" /><span x-text="formsErr !== null ? formsText() : ''"></span></p>
+            <x-bs-admin::button variant="outline" color="secondary" size="sm" x-on:click="formsRetry()">
+                <x-bs-admin::icon name="ri-refresh" class="size-4" /> {{ __('catalog.ed.retry') }}
+            </x-bs-admin::button>
+        </section>
+    </div>
+
     @if (! $prose && $builderOpen)
         @foreach ($blocks as $i => $block)
             @php

@@ -590,6 +590,7 @@
     "entries.pb.err_500": "Máy chủ gặp lỗi nên chưa xem trước được — không phải do bạn. Thử lại sau ít phút.",
     "entries.pb.err_503": "Website đang bảo trì nên chưa xem trước được. Thử lại sau ít phút.",
     "entries.pb.err_time": "Xem trước chưa tải xong. Kiểm tra kết nối mạng rồi thử lại.",
+    "entries.pb.forms_err": "Chưa tải được phần chỉnh nội dung của các khối. Kiểm tra kết nối mạng rồi bấm «Thử lại».",
     "entries.pb.leave_title": "Còn thay đổi chưa lưu",
     "entries.pb.leave_text": "Bạn đang rời trình dựng khi có thay đổi chưa lưu. Chọn cách xử lý:",
     "entries.pb.leave_stay": "Ở lại",

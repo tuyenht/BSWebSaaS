@@ -153,6 +153,38 @@ it('refuses to open the builder for a member whose edit right is gone', function
     });
 });
 
+it('refuses to close the builder for a member whose edit right is gone', function (): void {
+    $editor = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($editor): void {
+        grantRole($editor, 'editor', ['entries.view', 'entries.create', 'entries.edit.any']);
+        $page = pbPage($editor);
+        $c = Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid])->call('openBuilder')->assertSet('builderOpen', true);
+
+        grantRole($editor, 'editor', ['entries.view']);
+        app(TeamContext::class)->forget();
+        $c->call('closeBuilder')->assertForbidden();
+    });
+});
+
+it('keeps the builder shut for a page not saved yet, from ?builder=1 or an open that stops early', function (): void {
+    $editor = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($editor): void {
+        grantRole($editor, 'editor', ['entries.view', 'entries.create', 'entries.edit.any']);
+
+        $c = Livewire::withQueryParams(['builder' => '1'])->actingAs($editor->fresh())->test(Editor::class)
+            ->assertSet('builderOpen', false);
+        expect($c->html())->toContain('data-pb-forms="0"');
+
+        // an open that stops before the save (no title yet) leaves no block form drawn
+        $c->call('openBuilder')->assertReturned(null)->assertHasErrors(['title'])
+            ->assertSet('builderOpen', false);
+        expect($c->html())->toContain('data-pb-forms="0"')
+            ->and(Entry::query()->count())->toBe(0);
+    });
+});
+
 it('saves with what the leave dialog runs and says in its bar what a save does to the website', function (): void {
     $editor = User::factory()->create();
     $writer = User::factory()->create();
@@ -356,7 +388,9 @@ it('has a text for every refusal the preview frame can name, and the builder bel
         }
         // a refused support session or lost rights, said plainly, naming what is edited
         expect($say['err_403'])->toBe(__('entries.pb.err_403', ['unit' => 'trang']))
-            ->and($say['err_403'])->not->toContain(':unit', '403');
+            ->and($say['err_403'])->not->toContain(':unit', '403')
+            // the right panel's forms not drawn for a reason with no text of its own (formsKeeper)
+            ->and($say['forms_err'])->toBe(__('entries.pb.forms_err'));
     });
 });
 

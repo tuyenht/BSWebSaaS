@@ -1,10 +1,10 @@
 // The full-screen page builder (resources/js/admin-builder.js): which frame messages it believes, how
 // the page is scaled into the middle column, the search that ignores Vietnamese marks, the pacing of
-// preview loads, and what an empty written body is; and what the frame's own script
-// (resources/js/sf-builder-bridge.js) tells it. `node --test tests/js/admin-builder.test.mjs`.
+// preview loads, what an empty written body is, how the right panel's forms follow the builder opening
+// and closing; and what the frame's own script (resources/js/sf-builder-bridge.js) tells it. `node --test tests/js/admin-builder.test.mjs`.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { blankHtml, CODES, fit, fold, makeNonce, pacer, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
+import { blankHtml, CODES, fit, fold, formsKeeper, makeNonce, pacer, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
 
 const ORIGIN = 'https://admin.example.test';
 const shownWin = { name: 'shown' };
@@ -188,6 +188,146 @@ async function bridge(t, marks) {
 
     return { sent, fire: (type, e) => (on[type] ?? []).forEach((f) => f(e)) };
 }
+
+// The editor as formsKeeper sees it: each call waits until the test answers it; an answered open or
+// close redraws data-pb-forms as the server would (when `draws` lets it), before the promise settles.
+function fakeEditor({ draws = true } = {}) {
+    const st = { drawn: false, calls: [], told: [], waiting: [] };
+    st.keeper = formsKeeper({
+        drawn: () => st.drawn,
+        call: (open) => {
+            st.calls.push(open);
+
+            return new Promise((resolve, reject) => {
+                st.waiting.push({
+                    ok: () => {
+                        if (draws) {
+                            st.drawn = open;
+                        }
+                        resolve(open ? '/preview' : undefined);
+                    },
+                    fail: (status) => reject({ status, body: null, json: null, errors: null }),
+                });
+            });
+        },
+        told: (status) => st.told.push(status),
+    });
+    st.answer = async (how = 'ok', status = null) => {
+        const w = st.waiting.shift();
+        assert.ok(w, 'a call is waiting');
+        if (how === 'ok') {
+            w.ok();
+        } else {
+            w.fail(status);
+        }
+        await settle();
+    };
+
+    return st;
+}
+const settle = () => new Promise((r) => setImmediate(r));
+
+test('a close still on its way when the builder reopens is put right once it lands', async () => {
+    const ed = fakeEditor();
+    ed.keeper.sync(true);
+    await settle();
+    await ed.answer();
+    assert.equal(ed.drawn, true);
+
+    ed.keeper.sync(false); // «Thu nhỏ»
+    await settle();
+    ed.keeper.sync(true); // opened again before the close was answered: the forms still read as drawn
+    await settle();
+    assert.deepEqual(ed.calls, [true, false], 'one call at a time');
+    await ed.answer(); // the close lands: nothing drawn while the builder is open
+    assert.equal(ed.drawn, false);
+    assert.deepEqual(ed.calls, [true, false, true], 'asks for the forms again');
+    await ed.answer();
+    assert.equal(ed.drawn, true);
+    ed.keeper.redrawn();
+    await settle();
+    assert.deepEqual(ed.calls, [true, false, true], 'nothing more once it matches');
+});
+
+test('an open still on its way when the builder closes is undone once it lands', async () => {
+    const ed = fakeEditor();
+    ed.keeper.sync(true);
+    await settle();
+    ed.keeper.sync(false);
+    await settle();
+    await ed.answer(); // the open lands after the builder closed
+    assert.deepEqual(ed.calls, [true, false]);
+    await ed.answer();
+    assert.equal(ed.drawn, false, 'not drawn twice until a reload');
+    assert.ok(!ed.told.some((s) => s !== null), 'no error said');
+});
+
+test('a refused open says why, asks no more by itself, and «Thử lại» asks again', async () => {
+    const ed = fakeEditor();
+    ed.keeper.sync(true);
+    await settle();
+    await ed.answer('fail', 403);
+    assert.deepEqual(ed.told, [403], 'the panel says why instead of staying blank');
+    for (let i = 0; i < 3; i++) {
+        ed.keeper.redrawn();
+        await settle();
+    }
+    assert.deepEqual(ed.calls, [true], 'no redraw starts a loop');
+
+    ed.keeper.retry();
+    await settle();
+    assert.deepEqual(ed.calls, [true, true]);
+    await ed.answer();
+    assert.equal(ed.drawn, true);
+    assert.equal(ed.told.at(-1), null, 'the error goes once the forms are there');
+});
+
+test('an open that never reached the server says so and goes again at the next redraw', async () => {
+    const ed = fakeEditor();
+    ed.keeper.sync(true);
+    await settle();
+    await ed.answer('fail', null);
+    assert.deepEqual(ed.told, [0], 'no answer: the connection text');
+    await settle();
+    assert.deepEqual(ed.calls, [true], 'not tried again at once');
+    ed.keeper.redrawn(); // the connection is back: an update of the editor landed
+    await settle();
+    assert.deepEqual(ed.calls, [true, true]);
+    await ed.answer();
+    assert.equal(ed.drawn, true);
+    assert.equal(ed.told.at(-1), null);
+});
+
+test('a refused close says nothing, and a closed builder never asks for the forms', async () => {
+    const ed = fakeEditor();
+    ed.keeper.sync(true);
+    await settle();
+    await ed.answer();
+    ed.keeper.sync(false);
+    await settle();
+    await ed.answer('fail', 403);
+    assert.ok(!ed.told.some((s) => s !== null), 'a closed builder shows no error');
+    ed.keeper.redrawn();
+    await settle();
+    assert.deepEqual(ed.calls, [true, false]);
+});
+
+test('a reply that draws nothing is not asked again on every redraw', async () => {
+    const ed = fakeEditor({ draws: false });
+    ed.keeper.sync(true);
+    await settle();
+    await ed.answer();
+    for (let i = 0; i < 5; i++) {
+        ed.keeper.redrawn();
+        await settle();
+    }
+    assert.deepEqual(ed.calls, [true]);
+    ed.keeper.sync(false);
+    await settle();
+    ed.keeper.sync(true); // opening again asks once more
+    await settle();
+    assert.deepEqual(ed.calls, [true, true]);
+});
 
 test('the frame says ready with the editor’s blocks it drew: a shared block’s blocks count as the one reference', async (t) => {
     // block 0, then a shared block (place 1) that brought three blocks, then block 2

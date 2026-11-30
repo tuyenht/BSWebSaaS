@@ -123,6 +123,84 @@ export function blankHtml(html) {
     return s.replace(/<[^>]*>/g, '').replace(/&nbsp;|&#160;|[\s ​]/g, '') === '';
 }
 
+// The right panel's forms are drawn by the editor only while the builder is open (Editor::openBuilder /
+// closeBuilder; `drawn()` reads data-pb-forms off the last redraw). Those calls are answered whenever
+// the server answers, so after each answer and each redraw this asks again what should be drawn: a
+// close still on its way when the builder reopens, or an open still on its way when it closes, is put
+// right once it lands. One call at a time. A call answered without the change it asked for (a refusal,
+// a reply that drew nothing) is not sent again by itself until the builder opens or closes again or
+// the member presses «Thử lại», so no redraw starts a loop; a call that never reached the server
+// (status null: offline, cancelled) is tried again at the next redraw. `told(status)` hears why an
+// open failed while the builder is open (0: no answer), and null once that no longer holds.
+export function formsKeeper({ drawn, call, told }) {
+    let want = false;
+    let busy = false;
+    let held = null;
+    let lost = false;
+    const run = () => {
+        if (drawn() === want) {
+            held = null;
+            lost = false;
+            told(null);
+
+            return;
+        }
+        if (busy || held === want) {
+            return;
+        }
+        const asked = want;
+        busy = true;
+        Promise.resolve()
+            .then(() => call(asked))
+            .then(
+                () => {
+                    busy = false;
+                    if (drawn() !== asked) {
+                        held = asked;
+                    }
+                    run();
+                },
+                (e) => {
+                    busy = false;
+                    const status = e && Number.isInteger(e.status) ? e.status : null;
+                    held = asked;
+                    lost = status === null;
+                    if (asked && want) {
+                        told(status ?? 0);
+                    }
+                    if (!lost) {
+                        run();
+                    }
+                },
+            );
+    };
+
+    return {
+        // the builder opened (true) or closed (false)
+        sync(open) {
+            if (open !== want) {
+                want = open;
+                held = null;
+                lost = false;
+            }
+            run();
+        },
+        // a redraw of the editor landed
+        redrawn() {
+            if (lost) {
+                held = null;
+                lost = false;
+            }
+            run();
+        },
+        retry() {
+            held = null;
+            lost = false;
+            run();
+        },
+    };
+}
+
 function keptDevice() {
     try {
         const v = window.localStorage.getItem(KEEP);
@@ -173,9 +251,17 @@ export function builder(cfg) {
         loading: null,
         lastPrint: null,
         scroll: null,
+        formsErr: null,
 
         init() {
             this.device = keptDevice();
+            this.forms = formsKeeper({
+                drawn: () => this.$refs.live?.dataset.pbForms === '1',
+                call: (open) => (open ? this.$wire.openBuilder() : this.$wire.closeBuilder()),
+                told: (status) => {
+                    this.formsErr = status;
+                },
+            });
             this.count = this.liveCount();
             this.pace = pacer();
             this._msg = (e) => this.message(e);
@@ -261,10 +347,9 @@ export function builder(cfg) {
                     return;
                 }
                 this.preview = url;
-            } else if (this.$refs.live?.dataset.pbForms !== '1') {
-                this.$wire.openBuilder().catch(() => {});
             }
             this.open = true;
+            this.forms.sync(true);
             document.documentElement.classList.add('pb-lock');
             if (push) {
                 // after the first save's own address change (Editor::persist replaces the URL)
@@ -292,9 +377,7 @@ export function builder(cfg) {
             this.menu = false;
             this.pace.stop();
             document.documentElement.classList.remove('pb-lock');
-            if (this.$refs.live?.dataset.pbForms === '1') {
-                this.$wire.closeBuilder().catch(() => {});
-            }
+            this.forms.sync(false);
             if (back) {
                 if (window.history.state && window.history.state.bsBuilder) {
                     window.history.back();
@@ -382,9 +465,20 @@ export function builder(cfg) {
             if (this.sel !== null && this.sel >= this.count) {
                 this.sel = this.count > 0 ? this.count - 1 : null;
             }
+            this.forms.redrawn();
             if (this.open) {
                 this.load();
             }
+        },
+
+        // the right panel's forms could not be drawn (formsKeeper): why, in the words the frame's refusals use
+        formsText() {
+            return [403, 404, 419].includes(this.formsErr) ? this.say('err_' + this.formsErr) : this.say('forms_err');
+        },
+
+        formsRetry() {
+            this.formsErr = null;
+            this.forms.retry();
         },
 
         typed() {

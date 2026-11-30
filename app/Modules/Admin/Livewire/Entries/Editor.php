@@ -719,7 +719,8 @@ final class Editor extends Component
         $this->saved = $this->tracked();
         $this->guideDue = true;
         $this->readLangBar($entry);
-        $this->builderOpen = request()->query('builder') === '1';
+        // an address with ?builder=1 opens a saved entry in the builder (a new one is saved first: openBuilder)
+        $this->builderOpen = $this->ulid !== null && request()->query('builder') === '1';
 
         if ($this->governingWorkflow() !== null) {
             $this->loadTrail($entry->id);
@@ -1307,12 +1308,14 @@ final class Editor extends Component
         $this->authorizeEditing();
         if ($this->ulid === null) {
             if (trim($this->title) === '') {
+                $this->builderOpen = false;
                 $this->addError('title', __('entries.pb.needs_title'));
 
                 return null;
             }
             $filing = Gate::inspect('fileUnder', [Entry::class, $this->type, $this->type === 'post' ? $this->categoryId : null]);
             if ($filing->denied()) {
+                $this->builderOpen = false;
                 $this->addError($this->type === 'post' ? 'categoryId' : 'workflow', Cast::string($filing->message()));
 
                 return null;
@@ -1327,6 +1330,7 @@ final class Editor extends Component
     /** «Thu nhỏ», «Lưu & thu nhỏ», Back: the builder closed, its copy of every block's form is no longer drawn. */
     public function closeBuilder(): void
     {
+        $this->authorizeEditing();
         $this->builderOpen = false;
     }
 
