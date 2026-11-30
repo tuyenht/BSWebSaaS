@@ -14,9 +14,11 @@ use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Theme\Chrome\StorefrontCsp;
 use App\Modules\Theme\Components\BlockReference;
 use Carbon\CarbonImmutable;
+use Illuminate\Cache\Events\WritingKey;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Foundation\Vite;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\HtmlString;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
@@ -209,6 +211,26 @@ it('writes nothing to the content tables: no translation, revision, route, view 
     expect(json_encode($saved->body, JSON_UNESCAPED_UNICODE))->toContain('Bản đã lưu của trang.')->not->toContain('Bản chưa lưu');
 });
 
+it('keeps the unsaved blocks out of the cache: nothing it writes holds them, and a warm preview writes no key at all', function (): void {
+    $ulid = bpDraft();
+    $editor = bpMember();
+    $written = [];
+    Event::listen(WritingKey::class, static function (WritingKey $event) use (&$written): void {
+        $written[] = ['key' => $event->key, 'value' => serialize($event->value)];
+    });
+
+    bpPost($editor, $ulid, [bpText('Đoạn nháp thứ nhất')], ['title' => 'Tiêu đề nháp thứ nhất'])->assertOk()->assertSee('Đoạn nháp thứ nhất');
+    foreach ($written as $write) {
+        expect($write['value'])->not->toContain('Đoạn nháp thứ nhất')->not->toContain('Tiêu đề nháp thứ nhất');
+    }
+
+    // once the site's own lookups are warm, drawing other unsaved blocks stores nothing
+    bpFresh();
+    $written = [];
+    bpPost($editor, $ulid, [bpText('Đoạn nháp thứ hai'), ['type' => 'cta', 'props' => ['heading' => 'Nút nháp']]])->assertOk()->assertSee('Đoạn nháp thứ hai');
+    expect($written)->toBe([]);
+});
+
 it('takes a full page of Vietnamese text sent as multipart/form-data, which URL-encoding would have made too large', function (): void {
     $ulid = bpDraft();
     $editor = bpMember();
@@ -307,7 +329,9 @@ it('refuses a request over 400 KB and blocks past the body’s ceiling plus the 
     bpRefused(bpPost($editor, $ulid, $atMargin, headers: ['Content-Length' => (string) (strlen($atMargin) + 1024)]), 422);
 });
 
-it('lets a member preview 120 times a minute on a site, then answers 429 with the wait, and keeps another member’s count apart', function (): void {
+it('lets a member preview 40 times a minute on a site, then answers 429 with the wait, and keeps another member’s count apart', function (): void {
+    // the builder sends at most one a 2 s (admin-builder.js): 40 bounds a page of 100 data blocks for one member
+    expect(BuilderPreviewController::PER_MINUTE)->toBe(40);
     $ulid = bpDraft();
     $editor = bpMember();
     $colleague = bpMember();
@@ -417,6 +441,11 @@ it('gives a shared block’s blocks the place of the reference, and leaves an em
         ->toContain('<div data-pb-i="2" data-pb-empty="draft"></div>')
         ->toContain('<div data-pb-i="3" data-pb-empty="gone"></div>')
         ->and(substr_count($html, 'data-pb-i="4"'))->toBe(1);
+    // the frame's script says `ready` with the distinct places (sf-builder-bridge.js), which the editor
+    // checks against its own count of blocks: more marks than blocks, never more places
+    preg_match_all('/ data-pb-i="(\d+)"/', $html, $marks);
+    expect(count($marks[1]))->toBe(count($blocks) + 1)
+        ->and(array_values(array_unique($marks[1])))->toBe(['0', '1', '2', '3', '4']);
 
     bpFresh();
     $public = (string) $this->get('http://a.test/')->assertOk()->getContent();
