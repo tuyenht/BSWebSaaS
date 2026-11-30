@@ -95,7 +95,7 @@
                                     $call = match ($act['do']) { 'diff' => 'openChangeDiff', 'apply' => 'askApplyChange', 'discard' => 'askDiscardChange', 'return' => 'openChangeReturn', default => 'moveChange' };
                                 @endphp
                                 @if ($act['why'] !== null)
-                                    <x-bs-admin::button variant="outline" color="secondary" size="sm" class="aria-disabled:cursor-not-allowed aria-disabled:opacity-60" aria-disabled="true" title="{{ $act['why'] }}"
+                                    <x-bs-admin::button variant="outline" color="secondary" size="sm" aria-disabled="true" title="{{ $act['why'] }}"
                                                         data-change-act="{{ $act['do'] }}" x-data x-on:click="$bsToast({{ Js::from(['text' => $act['why'], 'stay' => true, 'close' => __('admin.close')]) }})">
                                         <x-bs-admin::icon :name="$act['icon']" :class="$glyph" /> {{ $act['label'] }}
                                     </x-bs-admin::button>
@@ -184,27 +184,11 @@
                     </p>
                     @error('title') <p id="entry-title-e" class="{{ $error }}">{{ $message }}</p> @enderror
 
-                    <div class="mt-3.5">
-                        @if ($pageHome)
-                            {{-- The Home page is the website's root: its link is shown, locked, never changed (Editor::updatedSlug) --}}
-                            <span id="entry-slug-l" class="{{ $label }} mb-1.5">{{ __('entries.ed.slug') }}</span>
-                            <p class="m-0 flex min-h-(--spacing-control) items-center gap-1.5 rounded-md border border-dashed border-border-input bg-surface-muted px-3 font-mono text-body text-text-muted">
-                                <span dir="ltr">{{ $homePath }}</span><x-bs-admin::icon name="ri-lock" class="size-4 shrink-0" />
-                            </p>
-                            <p id="entry-slug-h" class="mt-1.5 mb-0 flex items-start gap-1.5 text-caption text-text-muted">
-                                <x-bs-admin::icon name="ri-lock" class="mt-0.5 size-3.5 shrink-0" />{{ __('entries.ed.slug_home_hint') }}
-                            </p>
-                        @else
-                            {{-- Left empty, the link is made from the title as the field is left (Editor::updatedSlug) --}}
-                            <label for="entry-slug" class="{{ $label }} mb-1.5">{{ __('entries.ed.slug') }}</label>
-                            <input type="text" id="entry-slug" wire:model.live.blur="slug" dir="ltr" autocomplete="off" spellcheck="false"
-                                   aria-describedby="entry-slug-h @error('slug') entry-slug-e @enderror" @error('slug') aria-invalid="true" @enderror class="field {{ $fieldLook }}">
-                            @error('slug') <p id="entry-slug-e" class="{{ $error }}">{{ $message }}</p> @enderror
-                            <p id="entry-slug-h" class="mt-1.5 mb-0 flex items-start gap-1.5 text-caption text-text-muted">
-                                <x-bs-admin::icon name="ri-magic" class="mt-0.5 size-3.5 shrink-0" />{{ __('entries.ed.slug_hint') }}
-                            </p>
-                        @endif
-                    </div>
+                    {{-- Left empty, the link is made from the title as the field is left; the Home page's is locked (Editor::updatedSlug) --}}
+                    <x-bs-admin::slug-field id="entry-slug" class="mt-3.5" :label="__('entries.ed.slug')" :base="$address['base']" :live="$liveUrl"
+                        :saved="$saved['slug'] ?? ''" :value="$slug" :locale="$locale" :chip="$multiLocale ? strtoupper($locale) : null"
+                        :home="$pageHome ? $homePath : null" :home-hint="__('entries.ed.slug_home_hint')"
+                        :hint="__('entries.ed.slug_hint')" :placeholder="__('entries.ed.slug_ph')" :held="$tagsHeld" />
                 </section>
 
                 <x-bs-admin::seo-fields excerpt="excerpt" part="excerpt" :kind="$type" :address="$address" :locale="$locale" :multi-locale="$multiLocale" id="entry-seo" />

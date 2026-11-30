@@ -20,7 +20,7 @@
 @endphp
 <div role="tablist" aria-label="{{ $label }}"
      x-on:keydown="if (! ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes($event.key)) return; const t = [...$el.querySelectorAll('[role=tab]')], i = Math.max(0, t.indexOf(document.activeElement)), k = $event.key, n = k === 'Home' ? 0 : k === 'End' ? t.length - 1 : (i + (k === 'ArrowRight' ? 1 : -1) + t.length) % t.length; $event.preventDefault(); t[n].focus(); t[n].click()"
-     {{ $attributes->merge(['class' => 'flex gap-1 border-b border-border']) }}>
+     {{ $attributes->merge(['class' => 'flex gap-1 border-b border-border-strong']) }}>
     @foreach ($tabs as $tab)
         @php $on = $tab['key'] === $active; @endphp
         <button type="button" role="tab" id="{{ $panel }}-tab-{{ $tab['key'] }}" aria-controls="{{ $panel }}"

@@ -296,7 +296,7 @@
         </div>
 
         {{-- Xem trước — khách thấy: the draft as the visitor will see it; nothing in it can be pressed. --}}
-        <aside class="min-w-0 flex-[1_1_300px] lg:sticky lg:top-4" aria-labelledby="bm-pv-h">
+        <aside class="min-w-0 flex-[1_1_300px] lg:sticky lg:top-[calc(var(--topbar-height)+var(--support-bar-h,0px)+1rem)]" aria-labelledby="bm-pv-h">
             <section class="{{ $card }}">
                 <div class="{{ $head }}">
                     <h2 id="bm-pv-h" class="{{ $h2 }}">{{ __('form_builder.preview_title') }}</h2>

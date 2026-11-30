@@ -60,10 +60,7 @@
                 <h2 class="m-0 text-[calc(1rem+var(--user-text-boost))] font-semibold text-text-strong">{{ __('admin.pl.lock_title') }}</h2>
                 <p class="m-0 text-text-muted">{{ $upsell ? __('admin.pl.lock_up') : __('admin.pl.lock_off') }}</p>
                 @if ($upsell && $supportMail !== '')
-                    <x-bs-admin::button variant="outline" color="neutral" :href="'mailto:'.$supportMail" :navigate="false">
-                        <x-bs-admin::icon name="ri-vip-crown" :class="$glyph" />
-                        <span>{{ __('admin.pl.lock_upgrade') }}</span>
-                    </x-bs-admin::button>
+                    <x-bs-admin::plan-lock size="md" icon="ri-vip-crown" :href="'mailto:'.$supportMail" :label="__('admin.pl.lock_upgrade')" />
                 @endif
             </div>
         @else

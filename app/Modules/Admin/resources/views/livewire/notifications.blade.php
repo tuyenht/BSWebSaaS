@@ -30,7 +30,7 @@
         <div class="ml-auto flex max-w-full flex-wrap gap-2 @max-[32.4375rem]/tb:flex-[1_1_100%]">
             <x-bs-admin::button :wire:click="$platform ? null : 'readAll'" class="@max-[32.4375rem]/tb:w-full"
                                 :aria-disabled="$allOff ? 'true' : null" :aria-describedby="$allOff ? 'tb-allwhy' : null">
-                <x-bs-admin::icon name="ri-check-double" class="size-[calc(1rem+var(--user-text-boost))]" /><span>{{ __('admin.bell.read_all') }}</span>
+                <x-bs-admin::icon name="ri-check-double" class="size-ic" /><span>{{ __('admin.bell.read_all') }}</span>
             </x-bs-admin::button>
         </div>
     </div>
@@ -55,7 +55,7 @@
             @endunless
         </div>
         <p class="flex items-center gap-1.5 px-4 py-2 text-small text-text-muted">
-            <x-bs-admin::icon name="ri-time" class="size-[calc(1rem+var(--user-text-boost))] shrink-0" /><span>{{ __('admin.ntf.keep') }}</span>
+            <x-bs-admin::icon name="ri-time" class="size-ic shrink-0" /><span>{{ __('admin.ntf.keep') }}</span>
         </p>
 
         <div id="tb-panel" role="tabpanel" aria-labelledby="tb-tab-{{ $tab }}">
@@ -64,7 +64,7 @@
                     <span class="flex flex-wrap items-center gap-x-3 gap-y-2">
                         <span class="min-w-0 flex-[1_1_15rem]" x-text="failed === 'load' ? @js(__('admin.bell.error_load')) : @js(__('admin.bell.error_save'))"></span>
                         <x-bs-admin::button variant="outline" color="neutral" class="max-w-full" x-on:click="again()">
-                            <x-bs-admin::icon name="ri-refresh" class="size-[calc(1rem+var(--user-text-boost))]" /><span>{{ __('admin.bell.retry') }}</span>
+                            <x-bs-admin::icon name="ri-refresh" class="size-ic" /><span>{{ __('admin.bell.retry') }}</span>
                         </x-bs-admin::button>
                     </span>
                 </x-bs-admin::alert>
@@ -83,7 +83,7 @@
             <div wire:loading.remove wire:target="show">
                 @if ($empty !== null)
                     <div class="m-4 flex flex-col items-center gap-2 rounded-md border border-dashed border-border-strong px-4 py-8 text-center">
-                        <x-bs-admin::icon :name="$empty['icon']" class="size-[calc(2rem+var(--user-text-boost))] text-text-muted" />
+                        <x-bs-admin::icon :name="$empty['icon']" class="size-ic-xl text-text-muted" />
                         <p class="text-[calc(1rem+var(--user-text-boost))] font-semibold leading-[1.4] text-text-strong [overflow-wrap:anywhere]">{{ $empty['title'] }}</p>
                         <p class="max-w-[52ch] text-body text-text-muted [text-wrap:pretty]">{{ $empty['desc'] }}</p>
                         @if ($empty['btn'] !== null)
@@ -109,7 +109,7 @@
                                          'bg-surface' => ! $item['unread'],
                                      ])>
                                     <span class="inline-flex size-10 shrink-0 items-center justify-center rounded-full @max-[37.4375rem]/tb:size-9 {{ $tones[$item['tone']] ?? $tones['info'] }}" aria-hidden="true">
-                                        <x-bs-admin::icon :name="$item['icon']" class="size-[calc(1.1875rem+var(--user-text-boost))]" />
+                                        <x-bs-admin::icon :name="$item['icon']" class="size-ic-lg" />
                                     </span>
                                     <div class="min-w-0">
                                         <p @class(['text-text-strong [overflow-wrap:anywhere] [text-wrap:pretty]', 'font-semibold' => $item['unread']])>{{ $item['text'] }}</p>
@@ -124,7 +124,7 @@
                                         </div>
                                         @if ($item['denied'])
                                             <p class="mt-1.5 flex items-start gap-1.5 text-small text-warning-text">
-                                                <x-bs-admin::icon name="ri-lock" class="mt-0.5 size-[calc(1rem+var(--user-text-boost))] shrink-0" /><span>{{ __('admin.ntf.denied') }}</span>
+                                                <x-bs-admin::icon name="ri-lock" class="mt-0.5 size-ic shrink-0" /><span>{{ __('admin.ntf.denied') }}</span>
                                             </p>
                                         @endif
                                     </div>
@@ -133,13 +133,13 @@
                                             <x-bs-admin::button variant="outline" color="neutral" size="sm" :href="$item['url']" :navigate="false" data-open x-on:click="follow($event, '{{ $item['ulid'] }}')"
                                                aria-label="{{ __('admin.ntf.act_aria', ['act' => $item['act'], 'text' => $item['text']]) }}"
                                                class="max-w-full max-w-[13.75rem] @max-[37.4375rem]/tb:min-w-0 @max-[37.4375rem]/tb:max-w-none @max-[37.4375rem]/tb:flex-[1_1_auto]">
-                                                <span class="min-w-0 truncate">{{ $item['act'] }}</span><x-bs-admin::icon name="ri-arrow-right-s" class="size-[calc(1rem+var(--user-text-boost))] shrink-0" />
+                                                <span class="min-w-0 truncate">{{ $item['act'] }}</span><x-bs-admin::icon name="ri-arrow-right-s" class="size-ic shrink-0" />
                                             </x-bs-admin::button>
                                         @endif
                                         @if ($item['unread'] && ! $supporting)
                                             <x-bs-admin::button variant="ghost" size="sm" wire:click="read('{{ $item['ulid'] }}')"
                                                                 aria-label="{{ __('admin.ntf.read_aria', ['text' => $item['text']]) }}">
-                                                <x-bs-admin::icon name="ri-check" class="size-[calc(1rem+var(--user-text-boost))]" /><span>{{ __('admin.ntf.read') }}</span>
+                                                <x-bs-admin::icon name="ri-check" class="size-ic" /><span>{{ __('admin.ntf.read') }}</span>
                                             </x-bs-admin::button>
                                         @endif
                                     </div>
@@ -150,7 +150,7 @@
                     <div class="flex flex-col items-center gap-1.5 border-t border-border px-4 pb-4 pt-3 text-center text-small text-text-muted">
                         @if ($more)
                             <x-bs-admin::button variant="outline" color="neutral" class="max-w-full" wire:click="more" wire:loading.attr="aria-busy" wire:target="more">
-                                <x-bs-admin::icon name="ri-arrow-down" class="size-[calc(1rem+var(--user-text-boost))]" /><span>{{ __('admin.ntf.more') }}</span>
+                                <x-bs-admin::icon name="ri-arrow-down" class="size-ic" /><span>{{ __('admin.ntf.more') }}</span>
                             </x-bs-admin::button>
                             <span>{{ __('admin.ntf.shown', ['shown' => $shown, 'total' => $totalLabel]) }}</span>
                         @else
