@@ -2,6 +2,7 @@
 
 namespace App\Modules\Admin\Livewire\Entries;
 
+use App\Modules\Admin\Livewire\Concerns\AppliesPageTemplates;
 use App\Modules\Admin\Livewire\Concerns\EditsBlockList;
 use App\Modules\Admin\Livewire\Concerns\EditsButtonActions;
 use App\Modules\Admin\Livewire\Concerns\EditsJobCard;
@@ -136,6 +137,7 @@ use Throwable;
 #[Layout('admin::layouts.app')]
 final class Editor extends Component
 {
+    use AppliesPageTemplates;
     use AuthorizesRequests;
     use EditsBlockList;
     use EditsButtonActions;

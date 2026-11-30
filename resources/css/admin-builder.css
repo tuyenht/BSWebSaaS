@@ -411,6 +411,23 @@ html.pb-lock body {
         border-color: color-mix(in srgb, var(--color-primary-text) 35%, var(--color-surface));
         background: color-mix(in srgb, var(--color-primary-text) 4%, var(--color-surface));
     }
+
+    /* «Mẫu trang dựng sẵn» (board 27:479-483): dashed on the muted surface, a solid brand glyph square */
+    &.pb-lib--tpl {
+        margin-bottom: 10px;
+        border-style: dashed;
+        border-color: var(--color-border-strong);
+        background: var(--color-surface-muted);
+
+        .pb-lib__ic {
+            background: var(--color-primary);
+            color: var(--color-on-primary);
+        }
+
+        .pb-lib__n {
+            color: var(--color-primary-text);
+        }
+    }
 }
 
 .pb-lib__ic {
@@ -1069,4 +1086,96 @@ html.pb-lock body {
     .pb-props-s {
         display: inline;
     }
+}
+
+/* «Mẫu trang dựng sẵn» dialog (board 27:954-978, builder/templates): groups in caps, two cards a row
+   from 600px, each with a tinted 40px glyph square, its name and what it holds. The search reorders
+   groups and cards with `order`. */
+.tpl-pick__gh {
+    margin: 6px 0 0;
+    font-size: var(--text-caption);
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+    color: var(--color-text-muted);
+}
+
+.tpl-pick__grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+
+    @media (min-width: 600px) {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+.tpl-pick__card {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    min-height: var(--spacing-hit);
+    padding: 14px;
+    border: 1px solid var(--color-border);
+    border-radius: 10px;
+    background: var(--color-surface);
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+    transition: border-color 0.12s, background-color 0.12s;
+
+    &:hover {
+        border-color: var(--color-primary-text);
+        background: var(--color-surface-hover);
+    }
+
+    &[aria-busy='true'] {
+        cursor: progress;
+    }
+}
+
+.tpl-pick__ic {
+    width: 40px;
+    height: 40px;
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 9px;
+    background: color-mix(in srgb, var(--color-primary-text) 10%, var(--color-surface));
+    color: var(--color-primary-text);
+}
+
+.tpl-pick__tx {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.tpl-pick__n {
+    font-size: var(--text-body);
+    font-weight: 700;
+    color: var(--color-text-strong);
+}
+
+.tpl-pick__d {
+    margin-top: 2px;
+    font-size: var(--text-caption);
+    line-height: 1.5;
+    color: var(--color-text-muted);
+}
+
+.tpl-pick__note,
+.tpl-pick__go {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin-top: 6px;
+    font-size: var(--text-caption);
+    font-weight: 600;
+    color: var(--color-warning-text);
+}
+
+.tpl-pick__go {
+    color: var(--color-primary-text);
 }
