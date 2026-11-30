@@ -322,7 +322,7 @@
                 <x-bs-admin::button variant="outline" color="secondary" x-on:click="hide()">{{ __('admin.cancel') }}</x-bs-admin::button>
                 <x-bs-admin::button color="primary" data-adv-ask-ok aria-disabled="true" x-bind:aria-disabled="ack ? 'false' : 'true'"
                                     :title="__('admin.adv.cd.ask_ok_need')" x-bind:title="ack ? {{ \Illuminate\Support\Js::from(__('admin.adv.cd.ask_ok_title')) }} : {{ \Illuminate\Support\Js::from(__('admin.adv.cd.ask_ok_need')) }}"
-                                    class="aria-disabled:cursor-not-allowed aria-disabled:opacity-60" x-on:click="if (ack) { $wire.save(true); }"
+                                    x-on:click="if (ack) { $wire.save(true); }"
                                     wire:loading.attr="aria-busy" wire:target="save">
                     <x-bs-admin::icon name="ri-save-3" class="{{ $glyph }}" />{{ __('admin.adv.cd.ask_ok') }}
                 </x-bs-admin::button>

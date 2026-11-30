@@ -33,7 +33,7 @@
                         class="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-border px-4 py-3">
                         <div class="flex min-w-0 flex-[1_1_280px] flex-col gap-1">
                             <span class="inline-flex max-w-full items-center gap-1 self-start rounded-full bg-[color-mix(in_srgb,var(--color-secondary-text)_10%,var(--color-surface))] px-2 py-0.5 text-caption font-semibold text-secondary-text [overflow-wrap:anywhere]">
-                                <x-bs-admin::icon name="ri-git-pull-request" class="size-[calc(0.875rem+var(--user-text-boost))]" />{{ __('admin.inbox.chg_title') }}
+                                <x-bs-admin::icon name="ri-git-pull-request" class="size-ic-sm" />{{ __('admin.inbox.chg_title') }}
                             </span>
                             <b class="text-body font-semibold text-text-strong [overflow-wrap:anywhere]">{{ $row['title'] }}</b>
                             <span class="text-small leading-normal text-text-muted [overflow-wrap:anywhere]">{{ $row['meta'] }}</span>
@@ -59,7 +59,7 @@
                         </div>
                         @if ($row['why'] !== null)
                             <span class="flex flex-[1_1_100%] items-start gap-1.5 text-small text-text-muted" data-chg-why>
-                                <x-bs-admin::icon name="ri-lock" class="mt-[3px] size-[calc(0.875rem+var(--user-text-boost))] shrink-0" />{{ $row['why'] }}
+                                <x-bs-admin::icon name="ri-lock" class="mt-[3px] size-ic-sm shrink-0" />{{ $row['why'] }}
                             </span>
                         @endif
                     </li>

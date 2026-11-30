@@ -65,7 +65,7 @@
             </div>
         @else
             <div class="flex items-start gap-2.5 rounded-md border border-border bg-surface px-3.5 py-2.75 text-small leading-relaxed">
-                <x-bs-admin::icon name="ri-information" class="mt-px size-[min(1.5rem,calc(1rem+var(--user-text-boost)))] shrink-0 text-primary-text" />
+                <x-bs-admin::icon name="ri-information" class="mt-px size-ic shrink-0 text-primary-text" />
                 <span class="min-w-0">{!! __('admin.pl.info', ['primary' => '<b>'.e(__('admin.pl.info_primary')).'</b>']) !!}</span>
             </div>
 

@@ -433,7 +433,7 @@ JS, ['@ULID@' => (string) Js::from($product->ulid)]) : '{}';
                                                 @unless ($trashed)
                                                     <button type="button" class="list-cpy" title="{{ __('catalog.copy_slug') }}" aria-label="{{ __('catalog.copy_slug_aria', ['url' => $fullShown]) }}"
                                                         x-on:click="copy({{ Js::from($fullUrl) }})">
-                                                        <x-bs-admin::icon name="ri-file-copy" class="size-[calc(1rem+var(--user-text-boost))]" />
+                                                        <x-bs-admin::icon name="ri-file-copy" class="size-ic" />
                                                     </button>
                                                 @endunless
                                             </span>
@@ -493,7 +493,7 @@ JS, ['@ULID@' => (string) Js::from($product->ulid)]) : '{}';
                                 @if ($oldText !== null)<span class="sp-old">{{ $oldText }}</span>@endif
                             </x-bs-admin::list.cell>
                             <x-bs-admin::list.cell col="stock">
-                                <span class="sp-stk" data-k="{{ $stockKind }}"><x-bs-admin::icon :name="$stockIcon" class="size-[calc(1rem+var(--user-text-boost))] shrink-0" />{{ $stockText }}</span>
+                                <span class="sp-stk" data-k="{{ $stockKind }}"><x-bs-admin::icon :name="$stockIcon" class="size-ic shrink-0" />{{ $stockText }}</span>
                             </x-bs-admin::list.cell>
                         @endif
                         <x-bs-admin::list.cell col="badge">

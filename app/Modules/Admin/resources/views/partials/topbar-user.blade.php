@@ -35,7 +35,7 @@
                 <span class="block text-caption leading-tight text-topbar-fg">{{ $roleLabel }}</span>
             @endif
         </span>
-        <x-bs-admin::icon name="ri-arrow-down-s" class="hidden size-[min(1.5rem,calc(1rem+var(--user-text-boost)))] shrink-0 text-topbar-fg lg:block" />
+        <x-bs-admin::icon name="ri-arrow-down-s" class="hidden size-ic shrink-0 text-topbar-fg lg:block" />
     </button>
 
     <div x-show="userOpen" @click.outside="userOpen = false" @keydown.escape.window="userOpen = false"
