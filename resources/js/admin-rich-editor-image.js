@@ -103,3 +103,76 @@ export function applyImage(img, values) {
 export function removeImage(img) {
     unitOf(img).outer.remove();
 }
+
+/**
+ * The sheet itself, drawn once per writing frame when the frame starts, so its markup is not part of
+ * every page and every Livewire answer. `parts` is the frame's `<template data-rte-img-parts>`: one
+ * shared admin button of each look (`data-p` opt, out, danger, main) and the icons (`data-i`), so the
+ * sheet keeps the component library's looks; `w` holds its words (rich-editor `words.img`), `id` the
+ * frame's target, which the ids of the fields and titles end in. Returns the `<dialog>`.
+ */
+export function buildImageSheet(parts, w, id) {
+    const part = (sel) => parts.content.querySelector(sel).cloneNode(true);
+    const t = (s) => esc(s ?? '');
+    const icon = (name, cls) => {
+        const svg = part(`[data-i="${name}"]`);
+        svg.removeAttribute('data-i');
+        svg.setAttribute('class', cls);
+
+        return svg.outerHTML;
+    };
+    const btn = (look, attrs, inner) => {
+        const b = part(`[data-p="${look}"]`);
+        b.removeAttribute('data-p');
+        for (const [k, v] of Object.entries(attrs)) {
+            b.setAttribute(k, v);
+        }
+        b.innerHTML = inner;
+
+        return b.outerHTML;
+    };
+    const glyph = 'size-[1.15em]';
+    const label = 'text-small font-medium';
+    const field = 'field block w-full rounded border border-border-input bg-surface px-3 text-text placeholder:text-placeholder transition-colors focus:border-primary-text';
+    const input = (key, extra = '') =>
+        `<div class="flex flex-col gap-1.5"><label for="rte-img-${key}-${t(id)}" class="${label}">${t(w[key])}</label>` +
+        `<input id="rte-img-${key}-${t(id)}" type="text" class="${field}" data-rte-img-${key === 'cap' ? 'caption' : key} placeholder="${t(w[`${key}Ph`])}">${extra}</div>`;
+    const sizes = SIZES.map((s) => btn('opt', { 'data-rte-img-size': s, title: (w.sizeTitles || {})[s] || '' }, t((w.sizes || {})[s]))).join('');
+    const aligns = ALIGNS.map((a) => btn('out', { 'aria-pressed': 'false', 'data-rte-img-align': a, title: (w.alignTitles || {})[a] || '' }, icon(`ri-align-${a}`, glyph) + t((w.aligns || {})[a]))).join('');
+
+    const dlg = parts.ownerDocument.createElement('dialog');
+    dlg.className = 'm-auto w-[560px] max-w-[calc(100%-32px)] max-h-[calc(100dvh-48px)] flex-col overflow-hidden rounded-lg border-0 bg-surface p-0 text-text shadow-[0_12px_32px_rgb(56_65_74/0.22)] backdrop:bg-[rgb(52_58_64/0.5)] open:flex';
+    dlg.setAttribute('data-rte-img', '');
+    dlg.setAttribute('aria-labelledby', `rte-img-t-${id}`);
+    dlg.innerHTML =
+        `<div class="flex flex-none items-center gap-3 border-b border-border px-[18px] py-[15px]">` +
+        `<span class="flex size-[34px] flex-none items-center justify-center rounded-lg bg-primary-soft text-primary-text" aria-hidden="true">${icon('ri-image-2', 'size-[1.1em]')}</span>` +
+        `<span class="min-w-0 font-semibold text-text-strong" id="rte-img-t-${t(id)}" data-rte-img-title></span>` +
+        `<button type="button" class="hit-area ms-auto flex-none text-text-muted hover:text-text" data-rte-close title="${t(w.closeEsc)}" aria-label="${t(w.close)}">${icon('ri-close', 'size-5')}</button>` +
+        `</div><div class="flex min-h-0 flex-col gap-3.5 overflow-auto px-[18px] py-4">` +
+        `<div class="flex flex-wrap items-start gap-3.5"><img src="data:," alt="" class="aspect-video w-[132px] flex-none rounded-md border border-border bg-surface-hover object-cover" data-rte-img-thumb>` +
+        `<div class="flex min-w-0 flex-[1_1_220px] flex-col gap-2"><span class="truncate text-small" data-rte-img-name></span><div class="flex flex-wrap gap-2">` +
+        btn('main', { 'data-rte-img-pick': '', title: w.pickTitle || '' }, `${icon('ri-image-add', glyph)}<span data-rte-img-pick-t>${t(w.change)}</span>`) +
+        `</div></div></div>${input('alt')}${input('cap')}` +
+        input('link', `<p id="rte-img-link-e-${t(id)}" class="flex items-start gap-1.5 text-caption text-danger-text [overflow-wrap:anywhere]" data-rte-img-link-e role="alert" hidden>${icon('ri-error-warning', 'mt-px size-4 flex-none')}<span>${t(w.linkBad)}</span></p>`) +
+        `<div class="flex flex-wrap gap-4"><div class="flex min-w-0 flex-[1_1_240px] flex-col gap-1.5"><span class="${label}" id="rte-img-sz-l-${t(id)}">${t(w.size)}</span>` +
+        `<div class="flex flex-wrap gap-1.5" role="group" aria-labelledby="rte-img-sz-l-${t(id)}">${sizes}</div></div>` +
+        `<div class="flex min-w-0 flex-[1_1_240px] flex-col gap-1.5"><span class="${label}" id="rte-img-al-l-${t(id)}">${t(w.align)}</span>` +
+        `<div class="flex flex-wrap gap-2" role="group" aria-labelledby="rte-img-al-l-${t(id)}">${aligns}</div>` +
+        `<span class="text-caption text-text-muted [overflow-wrap:anywhere]" data-rte-img-hint aria-live="polite"></span></div></div></div>` +
+        `<div class="flex flex-none flex-wrap items-center gap-2.5 border-t border-border bg-surface-muted px-[18px] py-[13px]">` +
+        `<span class="min-w-0 flex-[1_1_150px] text-caption text-text-muted">${t(w.reopen)}</span>` +
+        btn('danger', { 'data-rte-img-remove': '', hidden: '' }, icon('ri-delete-bin', glyph) + t(w.remove)) +
+        btn('out', { 'data-rte-close': '' }, t(w.cancel)) +
+        btn('main', { 'data-rte-img-ok': '' }, `${icon('ri-check', glyph)}<span data-rte-img-ok-t>${t(w.save)}</span>`) +
+        `</div>`;
+    // the link field takes the address keyboard and the browser's address suggestions
+    const link = dlg.querySelector('[data-rte-img-link]');
+    link.type = 'url';
+    link.setAttribute('inputmode', 'url');
+    link.setAttribute('autocomplete', 'url');
+    link.setAttribute('aria-invalid', 'false');
+    link.classList.add('aria-invalid:border-danger-text');
+
+    return dlg;
+}

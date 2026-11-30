@@ -122,13 +122,11 @@
         </button>
     </div>
 
-    <p class="{{ $note }} bg-success-soft text-success-text" x-show="todo" x-cloak aria-live="polite">
+    {{-- the 301 notice: before the save what will happen, after it what was done --}}
+    <p class="{{ $note }} bg-success-soft text-success-text" x-show="todo || moved !== null" x-cloak role="status">
         <x-bs-admin::icon name="ri-route" class="{{ $glyph }}" />
-        <span class="min-w-0 [overflow-wrap:anywhere]">{{ $todo[0] }}<code class="{{ $code }}" dir="ltr" x-text="live"></code>{{ $todo[1] ?? '' }}<code class="{{ $code }}" dir="ltr" x-text="url"></code>{{ $todo[2] ?? '' }}</span>
-    </p>
-    <p class="{{ $note }} bg-success-soft text-success-text" x-show="moved !== null && ! todo" x-cloak role="status">
-        <x-bs-admin::icon name="ri-route" class="{{ $glyph }}" />
-        <span class="min-w-0 [overflow-wrap:anywhere]">{{ $done[0] }}<code class="{{ $code }}" dir="ltr" x-text="moved?.from"></code>{{ $done[1] ?? '' }}<code class="{{ $code }}" dir="ltr" x-text="moved?.to"></code>{{ $done[2] ?? '' }}</span>
+        <span class="min-w-0 [overflow-wrap:anywhere]" x-show="todo">{{ $todo[0] }}<code class="{{ $code }}" dir="ltr" x-text="live"></code>{{ $todo[1] ?? '' }}<code class="{{ $code }}" dir="ltr" x-text="url"></code>{{ $todo[2] ?? '' }}</span>
+        <span class="min-w-0 [overflow-wrap:anywhere]" x-show="moved !== null && ! todo">{{ $done[0] }}<code class="{{ $code }}" dir="ltr" x-text="moved?.from"></code>{{ $done[1] ?? '' }}<code class="{{ $code }}" dir="ltr" x-text="moved?.to"></code>{{ $done[2] ?? '' }}</span>
     </p>
     @if ($locale !== $default)
         <p class="{{ $note }} bg-info-soft text-info-text">

@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
-import { ALIGNS, SIZES, applyImage, imageHtml, linkOk, readImage, removeImage, unitOf } from '../../resources/js/admin-rich-editor-image.js';
+import { ALIGNS, SIZES, applyImage, buildImageSheet, imageHtml, linkOk, readImage, removeImage, unitOf } from '../../resources/js/admin-rich-editor-image.js';
 
 const { document } = new JSDOM('<!doctype html><html><body></body></html>').window;
 
@@ -108,4 +108,62 @@ test('leaves a link that holds more than the picture where it is', () => {
     const { link, outer } = unitOf(body.querySelector('img'));
     assert.equal(link, null);
     assert.equal(outer.tagName, 'IMG');
+});
+
+// The sheet is drawn from the page's parts (one shared admin button of each look, the icons) and words.
+function parts() {
+    const tpl = document.createElement('template');
+    const looks = ['opt', 'out', 'danger', 'main'].map((p) => `<button type="button" class="look-${p}" data-p="${p}"${p === 'opt' ? ' aria-pressed="false"' : ''}></button>`);
+    const icons = ['ri-image-2', 'ri-close', 'ri-image-add', 'ri-error-warning', 'ri-align-left', 'ri-align-center', 'ri-align-right', 'ri-delete-bin', 'ri-check']
+        .map((i) => `<svg class="size-5" data-i="${i}"><path d="M0 0"/></svg>`);
+    tpl.innerHTML = looks.join('') + icons.join('');
+
+    return tpl;
+}
+const words = {
+    close: 'Đóng', closeEsc: 'Đóng (Esc)', change: 'Đổi ảnh', pickTitle: 'Chọn ảnh khác', alt: 'Mô tả ảnh', altPh: 'Ví dụ', cap: 'Chú thích', capPh: 'Ảnh: …',
+    link: 'Liên kết', linkPh: 'https://', linkBad: 'Liên kết cần https://', size: 'Cỡ', align: 'Căn ảnh', reopen: 'Bấm vào ảnh', remove: 'Xóa ảnh', cancel: 'Hủy', save: 'Lưu',
+    sizes: { full: 'Tràn khung', lg: 'Lớn', md: 'Vừa', sm: 'Nhỏ' }, sizeTitles: { full: 'Rộng 100%', lg: 'Rộng 75%', md: 'Rộng 50%', sm: 'Rộng 33%' },
+    aligns: { left: 'Trái', center: 'Giữa', right: 'Phải' }, alignTitles: { left: 'Căn trái', center: 'Căn giữa', right: 'Căn phải' },
+};
+
+test('draws the sheet with every field named, in the shared button looks', () => {
+    const dlg = buildImageSheet(parts(), words, 'bodyHtml');
+    assert.equal(dlg.tagName, 'DIALOG');
+    assert.equal(dlg.getAttribute('aria-labelledby'), 'rte-img-t-bodyHtml');
+    assert.ok(dlg.querySelector('#rte-img-t-bodyHtml[data-rte-img-title]'));
+    for (const [key, data] of [['alt', 'alt'], ['cap', 'caption'], ['link', 'link']]) {
+        const input = dlg.querySelector(`[data-rte-img-${data}]`);
+        assert.equal(input.id, `rte-img-${key}-bodyHtml`);
+        assert.equal(dlg.querySelector(`label[for="${input.id}"]`).textContent, words[key]);
+        assert.equal(input.placeholder, words[`${key}Ph`]);
+    }
+    const link = dlg.querySelector('[data-rte-img-link]');
+    assert.equal(link.type, 'url');
+    assert.equal(link.getAttribute('aria-invalid'), 'false');
+    assert.equal(dlg.querySelector('[data-rte-img-link-e]').id, 'rte-img-link-e-bodyHtml');
+    assert.equal(dlg.querySelector('[data-rte-img-link-e]').hidden, true);
+    assert.deepEqual([...dlg.querySelectorAll('[data-rte-img-size]')].map((b) => [b.dataset.rteImgSize, b.textContent, b.title, b.className, b.getAttribute('aria-pressed')]),
+        SIZES.map((s) => [s, words.sizes[s], words.sizeTitles[s], 'look-opt', 'false']));
+    assert.deepEqual([...dlg.querySelectorAll('[data-rte-img-align]')].map((b) => [b.dataset.rteImgAlign, b.textContent, b.title, b.className, b.getAttribute('aria-pressed')]),
+        ALIGNS.map((a) => [a, words.aligns[a], words.alignTitles[a], 'look-out', 'false']));
+    for (const group of dlg.querySelectorAll('[role="group"]')) {
+        assert.ok(dlg.querySelector(`#${group.getAttribute('aria-labelledby')}`).textContent.length > 0);
+    }
+    assert.equal(dlg.querySelector('[data-rte-img-remove]').className, 'look-danger');
+    assert.equal(dlg.querySelector('[data-rte-img-remove]').hidden, true);
+    assert.equal(dlg.querySelector('[data-rte-img-ok]').className, 'look-main');
+    assert.equal(dlg.querySelector('[data-rte-img-pick]').className, 'look-main');
+    assert.equal(dlg.querySelectorAll('[data-rte-close]').length, 2);
+    assert.equal(dlg.querySelector('[data-p], [data-i]'), null);
+});
+
+test('draws the words as text, never as markup', () => {
+    const dlg = buildImageSheet(parts(), { ...words, alt: '<img src=x onerror=alert(1)>', sizes: { full: '<b>x</b>' }, closeEsc: '" onclick="alert(1)' }, 'a"b');
+    assert.equal(dlg.querySelector('label[for^="rte-img-alt-"]').textContent, '<img src=x onerror=alert(1)>');
+    assert.equal(dlg.querySelector('[data-rte-img-size="full"]').textContent, '<b>x</b>');
+    assert.equal(dlg.querySelector('[data-rte-close]').getAttribute('title'), '" onclick="alert(1)');
+    assert.equal(dlg.querySelectorAll('img').length, 1);
+    assert.equal(dlg.querySelector('[onclick], [onerror]'), null);
+    assert.equal(dlg.querySelector('[data-rte-img-alt]').id, 'rte-img-alt-a"b');
 });

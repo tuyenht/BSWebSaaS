@@ -28,7 +28,7 @@
 import { Jodit } from 'jodit';
 import 'jodit/es2021/jodit.min.css';
 import { countWords, linkVerdict, moveInlineStyles, readMinutes } from './admin-rich-editor-text.js';
-import { applyImage, imageHtml, linkOk as imageLinkOk, readImage, removeImage } from './admin-rich-editor-image.js';
+import { applyImage, buildImageSheet, imageHtml, linkOk as imageLinkOk, readImage, removeImage } from './admin-rich-editor-image.js';
 // The bare `jodit` entry (esm/index.js → esm/plugins/index.js) ships only the "essential"
 // plugins. Every tool whose command lives outside that set must import its plugin here, or the
 // button renders but silently no-ops on click.
@@ -232,6 +232,11 @@ function mountFrame(wrap) {
     const linkNote = q('[data-rte-link-note]');
     const linkOkBtn = q('[data-rte-link-ok]');
     const charsDlg = q('[data-rte-chars]');
+    // the image sheet is drawn here, once, from the parts and words the page sends (board 06)
+    const imgParts = q('template[data-rte-img-parts]');
+    if (imgParts && !q('[data-rte-img]')) {
+        imgParts.after(buildImageSheet(imgParts, words.img || {}, q('[data-rich-editor]').dataset.richTarget || ''));
+    }
     const imgDlg = q('[data-rte-img]');
     const imgIn = {
         alt: q('[data-rte-img-alt]'),
