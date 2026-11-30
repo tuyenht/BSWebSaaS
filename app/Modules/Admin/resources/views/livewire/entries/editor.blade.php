@@ -831,6 +831,9 @@
             @vite('resources/css/admin-builder.css')
         @endassets
         @include('admin::livewire.entries.partials.builder.shell')
+        @if ($builderOpen)
+            @include('admin::livewire.entries.partials.builder.templates')
+        @endif
     @endif
     <x-bs-admin::unsaved-dialog :count="$changes" :label="$frame['title']" :save="$leave['method']" discard="discardChanges" :body="$leave['body']" :save-label="$leave['save']" :discard-label="$leave['discard']" />
 

@@ -830,6 +830,119 @@ export function builder(cfg) {
     };
 }
 
+/**
+ * «Mẫu trang dựng sẵn» (builder/templates): which templates match a search and in what order, as
+ * PageTemplateLibrary::search ranks them. `rows` maps each key, in the library's order, to
+ * [folded name, folded name + description + group, group index]. Every word must be in the second;
+ * the best first: the whole search in the name (100), every word starting a word of the name (50),
+ * 10 for each word in the name; ties keep the library's order. Groups go by their best template.
+ */
+export function rankTemplates(rows, query) {
+    const q = fold(query);
+    const words = q === '' ? [] : q.split(/\s+/);
+    const hits = {};
+    const best = {};
+    Object.keys(rows).forEach((k, at) => {
+        const [name, hay, g] = rows[k];
+        if (!words.every((w) => hay.includes(w))) {
+            return;
+        }
+        let s = 0;
+        if (words.length > 0) {
+            const toks = name.split(/[^a-z0-9]+/);
+            s = (name.includes(q) ? 100 : 0) + (words.every((w) => toks.some((t) => t.startsWith(w))) ? 50 : 0) + 10 * words.filter((w) => name.includes(w)).length;
+        }
+        hits[k] = { s, at };
+        if (!(g in best) || s > best[g].s) {
+            best[g] = { s, at };
+        }
+    });
+    const rank = (m) => {
+        const o = {};
+        Object.keys(m).sort((a, b) => m[b].s - m[a].s || m[a].at - m[b].at).forEach((k, i) => {
+            o[k] = i;
+        });
+        return o;
+    };
+
+    return { order: rank(hits), gorder: rank(best), n: Object.keys(hits).length };
+}
+
+/**
+ * The template dialog: open on bs-tpl-pick, a card inserts its template through the editor
+ * (applyPageTemplate) and the dialog closes; a refusal stays open with its reason.
+ */
+export function tplPick(cfg) {
+    return {
+        tp: false,
+        q: '',
+        busy: null,
+        error: '',
+        v: { order: {}, gorder: {}, n: 0 },
+
+        init() {
+            this.$watch('q', () => {
+                this.calc();
+                this.error = '';
+            });
+            this.calc();
+        },
+
+        open() {
+            this.q = '';
+            this.error = '';
+            this.calc();
+            this.tp = true;
+        },
+
+        calc() {
+            this.v = rankTemplates(cfg.rows, this.q);
+        },
+
+        shown(k) {
+            return k in this.v.order;
+        },
+
+        live() {
+            if (this.busy !== null) {
+                return cfg.say.going;
+            }
+            if (this.error !== '') {
+                return this.error;
+            }
+
+            return this.v.n === 0 ? cfg.say.none.replace(':q', this.q.trim()) : cfg.say.hits.replace(':n', this.v.n);
+        },
+
+        none() {
+            return cfg.say.none.replace(':q', this.q.trim());
+        },
+
+        async apply(k) {
+            if (this.busy !== null) {
+                return;
+            }
+            this.busy = k;
+            this.error = '';
+            let r = null;
+            try {
+                r = await this.$wire.applyPageTemplate(k);
+            } catch {
+                r = null;
+            } finally {
+                this.busy = null;
+            }
+            if (r && typeof r.at === 'number') {
+                this.tp = false;
+
+                return;
+            }
+            this.error = r && typeof r.error === 'string' ? r.error : cfg.say.failed;
+        },
+    };
+}
+
 if (typeof window !== 'undefined' && window.Alpine) {
     window.Alpine.data('bsBuilder', builder);
+    window.Alpine.data('bsTplPick', tplPick);
 }

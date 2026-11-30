@@ -1,0 +1,267 @@
+<?php
+
+use App\Modules\Admin\Livewire\Entries\Editor;
+use App\Modules\Admin\Support\Builder\PageTemplateLibrary;
+use App\Modules\Admin\Support\Builder\TemplateMedia;
+use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Validation\ValidPageJson;
+use App\Modules\Identity\Models\User;
+use App\Modules\Media\Models\Media;
+use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Tenancy\Context\Tenancy;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\Validator;
+use Livewire\Livewire;
+
+/*
+ * «Mẫu trang dựng sẵn» of «Trình dựng» (board 27, PR #1154 task 1): the platform's template library
+ * in database/page-templates — every template and block preset is a valid page once its pictures are
+ * this website's library pictures; a template goes at the end of the page, never replacing it; its
+ * pictures are copied into the library once; `:brand` is the platform's brand; the search ignores
+ * Vietnamese marks and puts the best name first.
+ */
+
+beforeEach(function (): void {
+    truncateRbac();
+    seedTenancy();
+    $this->artisan('rbac:sync')->assertSuccessful();
+    app(TeamContext::class)->forget();
+    app()->setLocale('vi');
+    Storage::fake('r2');
+    config(['media.storage_enforce' => false]);
+});
+
+/** A member of the current site with the page editor's rights, and media.upload when $upload (call inside the site's tenancy: roles are per site). */
+function ptlMember(bool $upload = true): User
+{
+    $user = User::factory()->create();
+    grantRole($user, $upload ? 'tpl-editor' : 'tpl-writer', ['entries.view', 'entries.create', 'entries.edit.any', ...($upload ? ['media.view', 'media.upload'] : [])]);
+
+    return $user->fresh() ?? $user;
+}
+
+/** A draft page of the current site with $blocks. */
+function ptlPage(User $by, array $blocks): Entry
+{
+    $entry = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'author_id' => $by->id, 'meta' => []]);
+    $entry->translations()->create(['locale' => 'vi', 'title' => 'Trang mẫu', 'slug' => 'trang-mau', 'status' => 'draft', 'body' => ['blocks' => $blocks]]);
+
+    return $entry->fresh() ?? $entry;
+}
+
+/** The key of the first template whose name is $label. */
+function ptlKey(string $label): string
+{
+    $found = array_values(array_filter(app(PageTemplateLibrary::class)->templates(), fn (array $t): bool => $t['label'] === $label));
+    expect($found)->not->toBe([], "no template named {$label}");
+
+    return $found[0]['key'];
+}
+
+/** The first template that has pictures, with its blocks. */
+function ptlWithPictures(): array
+{
+    $library = app(PageTemplateLibrary::class);
+    foreach ($library->templates() as $card) {
+        $template = $library->template($card['key']);
+        if ($template !== null && TemplateMedia::slotsIn($template['blocks']) !== []) {
+            return $template;
+        }
+    }
+    throw new RuntimeException('no template with pictures');
+}
+
+it('reads every template and block preset of the library, each with blocks', function (): void {
+    $library = app(PageTemplateLibrary::class);
+
+    expect($library->templates())->toHaveCount(55)
+        ->and($library->presets())->toHaveCount(28);
+    foreach ($library->templates() as $card) {
+        expect($card['key'])->toStartWith('template:')
+            ->and($library->template($card['key'])['blocks'] ?? [])->not->toBe([]);
+    }
+    foreach ($library->presets() as $card) {
+        expect($card['key'])->toStartWith('preset:')
+            ->and($library->preset($card['key'])['blocks'] ?? [])->not->toBe([]);
+    }
+    expect($library->template('template:not-there'))->toBeNull();
+});
+
+it('passes ValidPageJson for all 55 templates and 28 presets once their pictures are library pictures', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $member = ptlMember();
+        $library = app(PageTemplateLibrary::class);
+        $ids = app(TemplateMedia::class)->place(array_keys($library->slots()), $member->id, true);
+        expect($ids)->toHaveCount(count($library->slots()));
+
+        $failures = [];
+        $cards = [...$library->templates(), ...$library->presets()];
+        foreach ($cards as $card) {
+            $item = str_starts_with($card['key'], 'template:') ? $library->template($card['key']) : $library->preset($card['key']);
+            $blocks = TemplateMedia::resolve($item['blocks'] ?? [], $ids);
+            expect(json_encode($blocks))->not->toContain('"media":"')->not->toContain(PageTemplateLibrary::BRAND);
+            $validator = Validator::make(['blocks' => $blocks], ['blocks' => [app(ValidPageJson::class)]]);
+            if ($validator->fails()) {
+                $failures[] = $card['key'].': '.implode(' | ', $validator->errors()->all());
+            }
+        }
+
+        expect($failures)->toBe([])
+            ->and(count($cards))->toBe(83);
+    });
+});
+
+it('puts the best name first in the search, without Vietnamese marks', function (): void {
+    $library = app(PageTemplateLibrary::class);
+
+    expect($library->search('nha hang')[0]['keys'][0])->toBe(ptlKey('Nhà hàng / quán cà phê'))
+        ->and($library->search('Nhà hàng')[0]['keys'][0])->toBe(ptlKey('Nhà hàng / quán cà phê'))
+        ->and($library->search('nha khoa')[0]['keys'][0])->toBe(ptlKey('Nha khoa'))
+        ->and($library->search('khong co nganh nay xyz'))->toBe([])
+        ->and(array_sum(array_map(fn (array $g): int => count($g['keys']), $library->search(''))))->toBe(55);
+});
+
+it('names the platform brand in place of :brand (white-label)', function (): void {
+    config(['admin.brand.name' => 'Thương Hiệu Thử']);
+    $library = app(PageTemplateLibrary::class);
+    $all = json_encode(array_map(fn (array $card): mixed => $library->template($card['key']), $library->templates()), JSON_UNESCAPED_UNICODE);
+
+    expect($all)->not->toContain(':brand')->toContain('Thương Hiệu Thử');
+});
+
+it('inserts a template at the end of the page, never replacing it, its pictures from the library', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $member = ptlMember();
+        $template = ptlWithPictures();
+        $page = ptlPage($member, [['type' => 'hero', 'props' => ['heading' => 'Đầu trang']]]);
+        $n = count($template['blocks']);
+
+        $component = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid])
+            ->call('applyPageTemplate', $template['key'])
+            ->assertHasNoErrors()
+            ->assertDispatched('bs-toast');
+
+        $blocks = $component->get('blocks');
+        expect($blocks)->toHaveCount(1 + $n)
+            ->and($blocks[0]['type'])->toBe('hero')
+            ->and($blocks[0]['props']['heading'] ?? null)->toBe('Đầu trang')
+            ->and(array_column(array_slice($blocks, 1), 'type'))->toBe(array_column($template['blocks'], 'type'))
+            ->and(json_encode($blocks))->not->toContain('"media":"');
+
+        $slots = TemplateMedia::slotsIn($template['blocks']);
+        $copied = Media::query()->count();
+        expect($copied)->toBeGreaterThan(0)->toBeLessThanOrEqual(count($slots));
+
+        // a second time: the same pictures again, none copied twice
+        $component->call('applyPageTemplate', $template['key'])->assertHasNoErrors();
+        expect($component->get('blocks'))->toHaveCount(1 + 2 * $n)
+            ->and(Media::query()->count())->toBe($copied);
+    });
+});
+
+it('says what to replace and the legal note when a template is applied', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $member = ptlMember();
+        $library = app(PageTemplateLibrary::class);
+        $noted = array_values(array_filter($library->templates(), fn (array $t): bool => $t['note'] !== null))[0];
+        $page = ptlPage($member, []);
+
+        Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid])
+            ->call('applyPageTemplate', $noted['key'])
+            ->assertHasNoErrors()
+            ->assertDispatched('bs-toast', fn (string $name, array $params): bool => str_contains($params['text'], __('entries.tpl.applied', ['name' => $noted['label']]))
+                && str_contains($params['text'], (string) $noted['note']));
+    });
+});
+
+it('refuses a member who may not upload pictures when the template needs new ones, and changes nothing', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $writer = ptlMember(upload: false);
+        $template = ptlWithPictures();
+        $page = ptlPage($writer, [['type' => 'hero', 'props' => ['heading' => 'Đầu trang']]]);
+
+        $component = Livewire::actingAs($writer)->test(Editor::class, ['ulid' => $page->ulid])
+            ->call('applyPageTemplate', $template['key'])
+            ->assertHasErrors('blocks');
+        expect($component->get('blocks'))->toHaveCount(1)
+            ->and($component->get('blocks')[0]['props']['heading'] ?? null)->toBe('Đầu trang');
+
+        expect(Media::query()->count())->toBe(0);
+    });
+});
+
+it('lets that member apply it once the pictures are in the library', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $editor = ptlMember();
+        $writer = ptlMember(upload: false);
+        $template = ptlWithPictures();
+        app(TemplateMedia::class)->place(TemplateMedia::slotsIn($template['blocks']), $editor->id, true);
+        $copied = Media::query()->count();
+        $page = ptlPage($writer, []);
+
+        Livewire::actingAs($writer)->test(Editor::class, ['ulid' => $page->ulid])
+            ->call('applyPageTemplate', $template['key'])
+            ->assertHasNoErrors();
+
+        expect(Media::query()->count())->toBe($copied);
+    });
+});
+
+it('refuses a template whose picture is in the library Trash', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $member = ptlMember();
+        $template = ptlWithPictures();
+        $ids = app(TemplateMedia::class)->place(TemplateMedia::slotsIn($template['blocks']), $member->id, true);
+        Media::query()->whereKey(array_values($ids)[0])->firstOrFail()->delete();
+        $page = ptlPage($member, []);
+
+        $component = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid])
+            ->call('applyPageTemplate', $template['key'])
+            ->assertHasErrors('blocks');
+        expect($component->get('blocks'))->toBe([]);
+    });
+});
+
+it('refuses a key that is not a template', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $member = ptlMember();
+        $page = ptlPage($member, [['type' => 'hero', 'props' => ['heading' => 'Đầu trang']]]);
+
+        $component = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid])
+            ->call('applyPageTemplate', 'template:khong-co')
+            ->assertHasErrors('blocks')
+            ->call('applyPageTemplate', ['template:x'])
+            ->assertHasErrors('blocks');
+        expect($component->get('blocks'))->toHaveCount(1)
+            ->and($component->get('blocks')[0]['props']['heading'] ?? null)->toBe('Đầu trang');
+    });
+});
+
+it('refuses a member who may only view the page', function (): void {
+    $viewer = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($viewer): void {
+        $member = ptlMember();
+        grantRole($viewer, 'viewer', ['entries.view']);
+        $page = ptlPage($member, []);
+
+        Livewire::actingAs($viewer->fresh())->test(Editor::class, ['ulid' => $page->ulid])->assertForbidden();
+    });
+});
+
+it('draws the card in the builder rail and the dialog with every template while the builder is open', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $member = ptlMember();
+        $page = ptlPage($member, [['type' => 'hero', 'props' => ['heading' => 'Đầu trang']]]);
+
+        Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid])
+            ->assertSeeHtml('data-tpl-open')
+            ->assertSee(__('entries.pb.tpl_card'))
+            ->assertDontSeeHtml('data-tpl-picker')
+            ->call('openBuilder')
+            ->assertSeeHtml('data-tpl-picker')
+            ->assertSeeHtml('data-bs-lazy="bsTplPick"')
+            ->assertSeeHtml('data-tpl="'.ptlKey('Nha khoa').'"')
+            ->assertSee(__('entries.tpl.sub_append'));
+    });
+});
