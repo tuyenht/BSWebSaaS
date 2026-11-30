@@ -264,6 +264,8 @@ it('offers nothing to ask where there is nothing to ask: the list itself, a lone
     $alone = $this->actingAs($lone)->get('http://a.test/admin/content')->assertOk()->getContent();
 
     askMember('admin', 70, '*');
+    // the control: once someone runs the website, the same member is offered the request
+    $offered = $this->actingAs($lone)->get('http://a.test/admin/content')->assertOk()->getContent();
     $editor = askMember('editor', 50, ['entries.view']);
     $list = $this->actingAs($editor)->get('http://a.test/admin/content')->assertOk()->getContent();
     $this->actingAs($editor)->post('http://a.test/admin/access-requests', askFor('admin.entries.index'))->assertStatus(422);
@@ -273,7 +275,8 @@ it('offers nothing to ask where there is nothing to ask: the list itself, a lone
     app(PlatformAccess::class)->forgetMemo();
     $sites = $this->actingAs($billing)->get('http://'.config('tenancy.platform_host').'/sites')->assertOk()->getContent();
 
-    expect($alone)->toContain('data-state="noperm"')->not->toContain('name="screen"')
+    expect($offered)->toContain('name="screen" value="admin.entries.index"')
+        ->and($alone)->toContain('data-state="noperm"')->not->toContain('name="screen"')
         ->and($list)->not->toContain('data-state="noperm"')->not->toContain('name="screen"')
         ->and($sites)->toContain('data-state="noperm"')->not->toContain('name="screen"')->not->toContain(__('errors.noperm.request'));
 });
