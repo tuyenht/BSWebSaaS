@@ -11,7 +11,6 @@
     $label = CleanupDialog::label($month);
     $danger = 'flex items-start gap-2 rounded border border-danger-base/25 bg-danger-soft px-4 py-3 text-body text-danger-text';
     $info = 'flex items-start gap-2 rounded border border-info-base/25 bg-info-soft px-4 py-3 text-body text-info-text';
-    $off = 'aria-disabled:cursor-not-allowed aria-disabled:opacity-60';
     $noneText = __('admin.audit.purge.none_text', ['months' => AuditMonths::MANUAL_FLOOR_MONTHS])
         .($oldest === null ? '' : ' '.__('admin.audit.purge.none_oldest', ['oldest' => CleanupDialog::label($oldest), 'from' => CleanupDialog::label((string) $oldestFrom)]));
 @endphp
@@ -73,15 +72,13 @@
                               @if ($pickError) aria-describedby="audit-cleanup-pick-err" @endif>
                         <legend class="float-left mb-1.5 w-full p-0 text-small font-semibold text-text-strong">{{ __('admin.audit.purge.legend') }}</legend>
                         @foreach ($removable as $m)
-                            <label wire:key="audit-cleanup-{{ $m['month'] }}"
-                                   class="flex min-h-hit cursor-pointer items-start gap-2.5 rounded-md border border-border-strong px-3 py-2.5 has-checked:border-primary-text has-checked:bg-primary-text/6">
-                                <input type="radio" name="audit-cleanup-month" value="{{ $m['month'] }}" wire:model.live="month"
-                                       class="mt-0.5 size-4.5 shrink-0 accent-primary">
+                            <x-bs-admin::option-row wire:key="audit-cleanup-{{ $m['month'] }}">
+                                <input type="radio" name="audit-cleanup-month" value="{{ $m['month'] }}" wire:model.live="month">
                                 <span class="flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-3 [overflow-wrap:anywhere]">
                                     <b class="font-semibold text-text-strong">{{ __('admin.audit.purge.month', ['month' => CleanupDialog::label($m['month'])]) }}</b>
                                     <span class="text-text-muted">{{ __('admin.audit.purge.estimate', ['n' => $num($m['rows_estimate'])]) }}</span>
                                 </span>
-                            </label>
+                            </x-bs-admin::option-row>
                         @endforeach
                     </fieldset>
                     @if ($pickError)
@@ -131,7 +128,7 @@
                     </p>
                     @unless ($monthRefused)
                         <div>
-                            <x-bs-admin::button variant="ghost" x-on:click="if (! busy) toPick()" class="{{ $off }}"
+                            <x-bs-admin::button variant="ghost" x-on:click="if (! busy) toPick()"
                                                 wire:loading.attr="aria-disabled" wire:target="purge">
                                 <x-bs-admin::icon name="ri-arrow-left" class="size-4" />{{ __('admin.audit.purge.back') }}
                             </x-bs-admin::button>
@@ -170,14 +167,14 @@
                     <x-bs-admin::button x-on:click="hide()">{{ __('admin.close') }}</x-bs-admin::button>
                 @elseif ($pick)
                     <x-bs-admin::button variant="outline" color="secondary" x-on:click="hide()">{{ __('admin.cancel') }}</x-bs-admin::button>
-                    <x-bs-admin::button x-on:click="next()" class="{{ $off }}" :aria-disabled="$loading ? 'true' : 'false'">
+                    <x-bs-admin::button x-on:click="next()" :aria-disabled="$loading ? 'true' : 'false'">
                         {{ __('admin.audit.purge.next') }}<x-bs-admin::icon name="ri-arrow-right" class="size-4" />
                     </x-bs-admin::button>
                 @else
-                    <x-bs-admin::button variant="outline" color="secondary" x-on:click="hide()" class="{{ $off }}"
+                    <x-bs-admin::button variant="outline" color="secondary" x-on:click="hide()"
                                         wire:loading.attr="aria-disabled" wire:target="purge">{{ __('admin.cancel') }}</x-bs-admin::button>
                     {{-- disabled while counting, deleting, or once the month itself was refused --}}
-                    <x-bs-admin::button color="danger" x-on:click="go()" class="{{ $off }}"
+                    <x-bs-admin::button color="danger" x-on:click="go()"
                                         x-bind:aria-disabled="busy || $wire.exact === null || $wire.monthRefused ? 'true' : 'false'">
                         <x-bs-admin::icon name="ri-delete-bin" class="size-4" wire:loading.remove wire:target="purge" />
                         <x-bs-admin::icon name="ri-loader-4" class="size-4 animate-spin motion-reduce:animate-none" wire:loading wire:target="purge" />
