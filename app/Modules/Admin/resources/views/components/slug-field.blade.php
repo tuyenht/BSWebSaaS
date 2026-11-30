@@ -100,7 +100,7 @@
             <input type="text" id="{{ $id }}" wire:model.live.blur="{{ $model }}" @readonly($readonly) dir="ltr" spellcheck="false" autocomplete="off"
                    placeholder="{{ $placeholder }}"
                    aria-describedby="{{ $id }}-h {{ $id }}-u @error($model) {{ $id }}-e @enderror" @error($model) aria-invalid="true" @enderror
-                   class="field min-w-[10ch] flex-1 border-0 bg-transparent ps-0.5 pe-3 font-mono text-small text-text">
+                   class="field min-w-[10ch] flex-1 border-0 bg-transparent ps-0.5 pe-3 font-mono text-text">
         </div>
         @error($model) <p id="{{ $id }}-e" class="mt-1.5 mb-0 flex items-start gap-1.5 text-small text-danger-text" role="alert"><x-bs-admin::icon name="ri-error-warning" class="{{ $glyph }}" /><span>{{ $message }}</span></p> @enderror
         @if ($hint)
@@ -112,11 +112,11 @@
     <div id="{{ $id }}-u" class="mt-2 flex min-w-0 items-center gap-1.5 text-caption text-text-muted" x-show="url !== ''" @if ($now === '') style="display: none" @endif>
         <x-bs-admin::icon name="ri-global" class="size-[1.15em] shrink-0" />
         <a x-show="open" x-bind:href="url" href="{{ $now }}" target="_blank" rel="noopener" title="{{ __('entries.ed.slug_open') }}" @unless ($isOpen) style="display: none" @endunless
-           class="hit-area min-w-0 truncate text-accent no-underline hover:underline" dir="ltr" x-text="url">{{ $now }}</a>
+           class="hit-area min-w-0 truncate text-primary-text no-underline hover:underline" dir="ltr" x-text="url">{{ $now }}</a>
         <span x-show="open" class="inline-flex shrink-0" @unless ($isOpen) style="display: none" @endunless><x-bs-admin::icon name="ri-external-link" class="size-[1.05em]" /></span>
         <span x-show="! open" class="min-w-0 truncate" dir="ltr" x-text="url" @if ($isOpen) style="display: none" @endif>{{ $now }}</span>
         <span x-show="live === null" class="inline-flex shrink-0 items-center gap-1 whitespace-nowrap" @if ($liveFull !== null) style="display: none" @endif><x-bs-admin::icon name="ri-lock-2" class="size-[1.05em]" />{{ __('entries.ed.slug_not_live') }}</span>
-        <button type="button" class="hit-area inline-flex size-6 shrink-0 items-center justify-center rounded text-text-muted hover:bg-surface-hover hover:text-accent"
+        <button type="button" class="hit-area inline-flex size-6 shrink-0 items-center justify-center rounded text-text-muted hover:bg-surface-hover hover:text-primary-text"
                 title="{{ __('entries.ed.slug_copy') }}" aria-label="{{ __('entries.ed.slug_copy') }}" x-on:click="copy()">
             <x-bs-admin::icon name="ri-file-copy" class="size-[1.1em]" />
         </button>

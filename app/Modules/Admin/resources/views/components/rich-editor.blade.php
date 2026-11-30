@@ -231,7 +231,7 @@
          writes the picture the way both server profiles keep it. --}}
     <dialog class="m-auto w-[560px] max-w-[calc(100%-32px)] max-h-[calc(100dvh-48px)] flex-col overflow-hidden rounded-lg border-0 bg-surface p-0 text-text shadow-[0_12px_32px_rgb(56_65_74/0.22)] backdrop:bg-[rgb(52_58_64/0.5)] open:flex" data-rte-img aria-labelledby="rte-img-t-{{ $target }}">
         <div class="flex flex-none items-center gap-3 border-b border-border px-[18px] py-[15px]">
-            <span class="flex size-[34px] flex-none items-center justify-center rounded-lg bg-primary-soft text-accent" aria-hidden="true"><x-bs-admin::icon name="ri-image-2" class="size-[1.1em]" /></span>
+            <span class="flex size-[34px] flex-none items-center justify-center rounded-lg bg-primary-soft text-primary-text" aria-hidden="true"><x-bs-admin::icon name="ri-image-2" class="size-[1.1em]" /></span>
             <span class="min-w-0 font-semibold text-text-strong" id="rte-img-t-{{ $target }}" data-rte-img-title></span>
             <button type="button" class="hit-area ms-auto flex-none text-text-muted hover:text-text" data-rte-close title="{{ __('admin.rte.close_esc') }}" aria-label="{{ __('admin.rte.close') }}"><x-bs-admin::icon name="ri-close" class="size-5" /></button>
         </div>
