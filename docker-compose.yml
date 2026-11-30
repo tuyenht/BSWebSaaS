@@ -133,7 +133,7 @@ services:
         condition: service_healthy
 
   valkey:
-    # Valkey 8.1.11, pinned like PostgreSQL: a moving tag is rebuilt in place.
+    # Valkey 8.1.12, pinned like PostgreSQL: a moving tag is rebuilt in place.
     image: valkey/valkey:8.1.12-alpine@sha256:9971099af41c36e887aabdfe22b80c0fe45df949163dfc9cb434febc57cfc3fc
     container_name: bsweb_dev_valkey
     restart: unless-stopped
