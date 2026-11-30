@@ -18,15 +18,15 @@
         </button>
     </span>
 
-    {{-- the forms could not be drawn (formsKeeper in admin-builder.js): why, and «Thử lại» --}}
-    <span class="pb-vh" aria-live="assertive" x-text="formsErr !== null ? formsText() : ''"></span>
+    {{-- the forms could not be drawn (formsKeeper in admin-builder.js): why, and «Thử lại». An alert only
+         while it says something: the page is not drawn with an error box in it --}}
     <div class="shrink-0 px-[15px] pt-[15px]" x-show="formsErr !== null" style="display: none">
-        <section class="pb-card">
-            <p class="pb-card__x flex items-start gap-2"><x-bs-admin::icon name="ri-error-warning" class="size-5 shrink-0 text-danger-text" /><span x-text="formsErr !== null ? formsText() : ''"></span></p>
+        <x-bs-admin::alert color="danger" icon="ri-error-warning" role="" x-bind:role="formsErr !== null ? 'alert' : null">
+            <p class="m-0 mb-2" x-text="formsErr !== null ? formsText() : ''"></p>
             <x-bs-admin::button variant="outline" color="secondary" size="sm" x-on:click="formsRetry()">
                 <x-bs-admin::icon name="ri-refresh" class="size-4" /> {{ __('catalog.ed.retry') }}
             </x-bs-admin::button>
-        </section>
+        </x-bs-admin::alert>
     </div>
 
     @if (! $prose && $builderOpen)
