@@ -399,12 +399,12 @@ it('shows a member who may only view no write control', function (): void {
         listSeed();
         Product::query()->where('sku', 'DP-1')->firstOrFail()->delete();
 
-        Livewire::actingAs($viewer->fresh())->test(Index::class)
-            ->assertSee('Mũi khoan thép gió dài')
-            ->assertDontSee(__('catalog.create_new'))
-            ->assertDontSee(__('catalog.trash_tab'))
-            ->assertDontSee(__('catalog.edit_action'))
-            ->assertDontSee(__('catalog.menu_trash'));
+        $page = Livewire::actingAs($viewer->fresh())->test(Index::class)->assertSee('Mũi khoan thép gió dài');
+        // the screen guide's words are not controls: its common questions name «Thêm sản phẩm» for everyone
+        $controls = (string) preg_replace('~<script type="application/json" data-guide-ctx>.*?</script>~s', '', $page->html());
+        foreach (['catalog.create_new', 'catalog.trash_tab', 'catalog.edit_action', 'catalog.menu_trash'] as $key) {
+            expect($controls)->not->toContain(e(__($key)));
+        }
 
         // the Trash is for who manages: asking for it shows the whole list instead
         Livewire::withQueryParams(['trash' => '1'])->actingAs($viewer->fresh())->test(Index::class)
