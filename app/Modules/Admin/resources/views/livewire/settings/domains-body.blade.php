@@ -54,7 +54,7 @@
             $addLocked = $full || $locked;
         @endphp
         <div class="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border px-4 py-3">
-            <h2 id="tm-h-list" class="m-0 min-w-0 flex-[1_1_13.75rem] text-[calc(1rem+var(--user-text-boost))] font-semibold leading-snug text-text-strong">{{ __('admin.domains_card_title') }}</h2>
+            <h2 id="tm-h-list" data-guide="list-head" class="m-0 min-w-0 flex-[1_1_13.75rem] text-[calc(1rem+var(--user-text-boost))] font-semibold leading-snug text-text-strong">{{ __('admin.domains_card_title') }}</h2>
             <span class="text-small text-text-muted">{{ $limit === 0 ? __('admin.domains_none_in_plan') : __('admin.domains_used', ['u' => $overview->used, 'l' => $limit]) }}</span>
             @if ($manage && $limit > 0 && ! $inFrame)
                 <x-bs-admin::button wire:click="openAdd" class="@max-[37.4999rem]:w-full"
@@ -146,7 +146,7 @@
                             <x-bs-admin::icon name="ri-loader-4" :class="$glyph.' animate-spin motion-reduce:animate-none'" />{{ __('admin.domains_busy_check') }}
                         </span>
                         @if ($next)
-                            <x-bs-admin::button variant="outline" color="primary" size="sm" class="@max-[37.4999rem]:flex-1" wire:click="{{ $next[0] }}({{ Js::from($g->name) }})"
+                            <x-bs-admin::button variant="outline" color="primary" size="sm" class="@max-[37.4999rem]:flex-1" data-guide="row-next" wire:click="{{ $next[0] }}({{ Js::from($g->name) }})"
                                 wire:loading.attr="disabled" wire:target="{{ $next[0] }}({{ Js::from($g->name) }})"
                                 :aria-disabled="$locked ? 'true' : null">
                                 <x-bs-admin::icon :name="$next[1]" :class="$glyph" />

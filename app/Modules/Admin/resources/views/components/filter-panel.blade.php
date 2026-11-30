@@ -104,7 +104,8 @@
 @endphp
 <div {{ $attributes->merge(['class' => 'list-filters flex min-w-0 shrink-0 flex-wrap items-center gap-2']) }}>
     @foreach (array_filter($view, fn (array $s): bool => ! ($s['sheet'] ?? false)) as $section)
-        <div class="relative hidden shrink-0 min-[900px]:block {{ $section['class'] ?? '' }}" data-lf-host
+        {{-- data-guide: a screen's guide step «Lọc» points at the first one shown (below 900, the «Lọc» button) --}}
+        <div class="relative hidden shrink-0 min-[900px]:block {{ $section['class'] ?? '' }}" data-guide="filter-button" data-lf-host
              x-data="{
                  open: false,
                  tally(on) { {{ $tallyJs }} },
