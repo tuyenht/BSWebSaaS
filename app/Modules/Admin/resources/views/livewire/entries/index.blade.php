@@ -169,7 +169,7 @@
         {{-- Only with the right to create; a member limited to some categories gets the page list's button locked,
              with the reason (a page has no category). --}}
         @if ($addLock)
-            <x-bs-admin::button color="primary" class="shrink-0 aria-disabled:cursor-not-allowed aria-disabled:opacity-60" data-guide="add" aria-disabled="true" :title="$addLock"
+            <x-bs-admin::button color="primary" class="shrink-0" data-guide="add" aria-disabled="true" :title="$addLock"
                 :aria-label="__('entries.add_'.$type).' — '.$addLock" x-on:click="$bsToast({{ $lockToast($addLock) }})"
                 :label="__('entries.add_'.$type)" :short="__('admin.list.add_short')">
                 <x-bs-admin::icon name="ri-lock" class="size-4" />
@@ -366,7 +366,7 @@
                             };
                         @endphp
                         <x-bs-admin::button size="sm" variant="soft" :color="$action['color']" :title="$action['title']" data-bulk="{{ $action['key'] }}"
-                            aria-disabled="{{ $action['ok'] > 0 ? 'false' : 'true' }}" class="aria-disabled:opacity-60" x-on:click="{{ $click }}">
+                            aria-disabled="{{ $action['ok'] > 0 ? 'false' : 'true' }}" x-on:click="{{ $click }}">
                             <x-bs-admin::icon :name="$action['icon']" class="size-4" /> {{ $action['label'] }}
                         </x-bs-admin::button>
                     @endforeach
@@ -396,6 +396,9 @@
                         </x-bs-admin::button>
                     @endif
                 </div>
+            @endif
+            @if ($tab === 'trash')
+                <x-bs-admin::trash-note class="@max-[56.25rem]/lt:order-3" :text="__('entries.trash_note', ['days' => $num(\App\Modules\Cms\Support\EntryTrash::days())])" />
             @endif
             <template x-ref="tick"><x-bs-admin::icon name="ri-check" class="list-box-i" /></template>
             <div x-ref="rows" data-fold-wait class="min-w-0 @max-[56.25rem]/lt:order-3 max-[599.98px]:rounded-md max-[599.98px]:border max-[599.98px]:border-border max-[599.98px]:bg-surface max-[599.98px]:[&_.list-g]:border-t-0">
@@ -780,7 +783,7 @@
                                             <x-bs-admin::icon name="ri-lock" class="size-4" /> {{ __('admin.view') }}
                                         </x-bs-admin::button>
                                     @else
-                                        <x-bs-admin::button size="sm" variant="soft" color="secondary" class="aria-disabled:cursor-not-allowed aria-disabled:opacity-60" aria-disabled="true" data-guide="row-view" :title="$out"
+                                        <x-bs-admin::button size="sm" variant="soft" color="secondary" aria-disabled="true" data-guide="row-view" :title="$out"
                                             :aria-label="__('entries.locked_view_named', ['title' => $title, 'why' => $outWhy])" x-on:click="$bsToast({{ $lockToast($out) }})">
                                             <x-bs-admin::icon name="ri-lock" class="size-4" /> {{ __('admin.view') }}
                                         </x-bs-admin::button>
@@ -838,7 +841,7 @@
                                             {{-- locked (the Home page; a colleague's record for a member who may remove only their own): the reason in a bubble on tap, hover or focus, taking no room --}}
                                             <span class="list-x" data-x="xt">
                                                 <x-bs-admin::list.lock-tip :why="$trashLock">
-                                                    <x-bs-admin::button size="sm" variant="outline" color="danger" aria-disabled="true" data-locked class="aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
+                                                    <x-bs-admin::button size="sm" variant="outline" color="danger" aria-disabled="true" data-locked
                                                         :aria-label="__('entries.row_btn_named', ['action' => __('entries.action_trash'), 'title' => $title]).' — '.$trashLock">
                                                         <x-bs-admin::icon name="ri-delete-bin" class="size-4" /> {{ __('entries.row_trash') }}
                                                     </x-bs-admin::button>

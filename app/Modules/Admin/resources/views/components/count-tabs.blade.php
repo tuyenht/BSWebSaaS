@@ -18,6 +18,8 @@
     // number of tabs: the row wraps instead of scrolling (the boards' tab rows, «Thông báo» included),
     // so every tab is seen whole; each row has its own bottom line across the width, under the chosen
     // tab's 2px line (app.css tab-rows). A name longer than the row wraps inside its tab.
+    // That line is the strong border, as the other tab rows' (tabs, kind-tabs): app.css tab-rows draws it in
+    // --color-border, so the row reads that token as the strong one (no tab or count bubble inside draws it).
     //
     // $tabs: list<array{key: string, label: string, count?: int|string|null}>; a string count is shown as given ("99+")
     $ids ??= $panel.'-tab';
@@ -28,7 +30,7 @@
 @endphp
 <div role="tablist" aria-label="{{ $label }}"
      x-on:keydown="if (! ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes($event.key)) return; const t = [...$el.querySelectorAll('[role=tab]')], i = t.indexOf(document.activeElement); if (i < 0) return; const k = $event.key, n = k === 'Home' ? 0 : k === 'End' ? t.length - 1 : (i + (k === 'ArrowRight' ? 1 : -1) + t.length) % t.length; $event.preventDefault(); t[n].focus(); t[n].click()"
-     {{ $attributes->merge(['class' => 'tab-rows min-w-0 items-end gap-0.5']) }}>
+     {{ $attributes->merge(['class' => 'tab-rows min-w-0 items-end gap-0.5 [--color-border:var(--color-border-strong)]']) }}>
     @foreach ($tabs as $tab)
         @php $on = $tab['key'] === $active; @endphp
         <button type="button" role="tab" id="{{ $ids }}-{{ $tab['key'] }}" aria-controls="{{ $panel }}" title="{{ $tab['label'] }}"
