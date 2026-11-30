@@ -445,7 +445,7 @@ it('takes the focus into each «Khối dùng chung» dialog, keeps it there and 
     expect($modal)->toContain('this.opener = document.activeElement', 'back.focus()');
 });
 
-it('draws a block\'s card in the board\'s order: code, then region with its language chips, then usage, and «Sửa» on its own row', function (): void {
+it('draws a block\'s card in the board\'s order: code, then region, its language chips, then usage, and «Sửa» on its own row', function (): void {
     $editor = blockLibraryUser(1, 'editor');
     app(Tenancy::class)->enter(1, fn () => SiteLocale::query()->create(['locale' => 'en', 'is_default' => false, 'enabled' => true]));
     libraryBlock(1, 'chan-trang', 'Chân trang chung', 'footer', 'published', ['vi']);
@@ -461,18 +461,68 @@ it('draws a block\'s card in the board\'s order: code, then region with its lang
         preg_match('/\blist-c-(\w+)/', (string) $cell->getAttribute('class'), $m);
         $cells[] = $m[1] ?? '?';
     }
-    expect($cells)->toBe(['main', 'f1', 'f2', 'f3', 'st', 'act']);
+    expect($cells)->toBe(['main', 'f1', 'f2', 'lc', 'f3', 'st', 'act']);
 
-    // the language chips stand after the region, in its cell, never in the name cell or a card line
+    // the language chips stand in their own cell after the region, never in the name cell or a card line
     $f2 = $row->querySelector('.list-c-f2');
-    expect(trim((string) $f2->firstElementChild?->textContent))->toBe(__('blocks.region.footer'))
-        ->and($f2->lastElementChild?->matches('.list-m[data-for="langs"]'))->toBeTrue()
-        ->and($f2->querySelector('.list-m[data-for="langs"] .list-lc'))->not->toBeNull()
-        ->and($f2->querySelector('.list-lmiss'))->toBeNull()
+    $lc = $row->querySelector('.list-c-lc');
+    expect(trim((string) $f2->textContent))->toBe(__('blocks.region.footer'))
+        ->and($f2->querySelector('.list-m[data-for="langs"]'))->toBeNull()
+        ->and($lc->firstElementChild?->matches('.list-m[data-for="langs"]'))->toBeTrue()
+        ->and($lc->querySelector('.list-lc'))->not->toBeNull()
+        ->and($lc->querySelector('.list-lmiss'))->toBeNull()
         ->and($row->querySelector('.list-c-main .list-m[data-for="langs"]'))->toBeNull()
         ->and($dom->querySelectorAll('.list-line')->length)->toBe(0);
 
     // «Sửa» is drawn without a fill (the card adds the field edge, board .bl-ed), ⋮ beside it
     $edit = $row->querySelector('.list-c-act [data-row-btn]');
     expect((string) $edit->getAttribute('class'))->toContain('text-accent')->not->toMatch('#(^|\s)bg-admin-primary/10(\s|$)#');
+});
+
+it('gives the table a «Ngôn ngữ» column on a website with more than one language, and sets its cards two to a row', function (): void {
+    $editor = blockLibraryUser(1, 'editor');
+    app(Tenancy::class)->enter(1, function (): void {
+        SiteLocale::query()->create(['locale' => 'en', 'is_default' => false, 'enabled' => true]);
+        SiteLocale::query()->create(['locale' => 'ja', 'is_default' => false, 'enabled' => true]);
+    });
+    libraryBlock(1, 'chan-trang', 'Chân trang chung', 'footer', 'published', ['vi', 'en']);
+
+    $html = $this->actingAs($editor)->get('http://a.test/admin/blocks')->assertOk()->getContent();
+    $dom = HTMLDocument::createFromString((string) $html, LIBXML_NOERROR);
+    $list = $dom->querySelector('.list-rows[data-kind="facts"][data-cols="blocks"]');
+
+    // board 28 .bl-tbl: the cards stand two to a row up to the table, which says how many languages it holds
+    expect($list->hasAttribute('data-grid'))->toBeTrue()
+        ->and((string) $list->getAttribute('style'))->toContain('--list-lcn: 3');
+
+    $heads = [];
+    foreach ($list->querySelectorAll('.list-hd > [role="columnheader"]') as $head) {
+        $heads[] = trim((string) $head->textContent);
+    }
+    expect($heads)->toBe([__('blocks.col_name'), __('blocks.col_key'), __('blocks.col_region'), __('blocks.col_langs'), __('blocks.col_usage'), __('blocks.col_status'), __('admin.actions')])
+        ->and($list->querySelector('.list-hd > .list-c-lc')?->getAttribute('class'))->toContain('list-c-f');
+
+    // one chip per website language, the missing one drawn to be added, each opening that language's editor
+    $chips = $list->querySelectorAll('.list-r:not(.list-hd) .list-c-lc .list-lc');
+    $states = [];
+    foreach ($chips as $chip) {
+        preg_match('/[?&]locale=(\w+)/', (string) $chip->getAttribute('href'), $lc);
+        $states[$lc[1] ?? '?'] = $chip->getAttribute('data-s');
+    }
+    expect($chips->length)->toBe(3)
+        ->and($states)->toEqual(['vi' => 'src', 'en' => 'full', 'ja' => 'empty']);
+});
+
+it('leaves the «Ngôn ngữ» column out on a website with one language', function (): void {
+    $editor = blockLibraryUser(1, 'editor');
+    libraryBlock(1, 'chan-trang', 'Chân trang chung', 'footer', 'published', ['vi']);
+
+    $html = $this->actingAs($editor)->get('http://a.test/admin/blocks')->assertOk()->getContent();
+    $dom = HTMLDocument::createFromString((string) $html, LIBXML_NOERROR);
+    $list = $dom->querySelector('.list-rows[data-kind="facts"][data-cols="blocks"]');
+
+    expect($list->hasAttribute('data-grid'))->toBeTrue()
+        ->and($list->hasAttribute('style'))->toBeFalse()
+        ->and($list->querySelector('.list-c-lc'))->toBeNull()
+        ->and($list->querySelectorAll('.list-hd > [role="columnheader"]')->length)->toBe(6);
 });

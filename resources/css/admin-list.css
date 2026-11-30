@@ -1727,6 +1727,63 @@
         }
     }
 
+    /* A facts list's languages column (list.cell col="lc", list.langs inside): from the table on it is
+       as wide as the chips of the list's `langs` website languages (at most four: more give way to one
+       summary button), so it stands as wide in every row and under its header. The chips' own «·» of
+       the meta line is not drawn: on the card the cell takes the facts' «·» before it. */
+    .list-rows[data-kind='facts'] .list-c-lc > .list-m::before {
+        content: none;
+    }
+
+    @container list (width >= 48rem) {
+        .list-rows[data-kind='facts'] .list-c-lc {
+            flex: 0 0 calc(min(var(--list-lcn, 2), 4) * (4.25rem + 3 * var(--user-text-boost)) + (min(var(--list-lcn, 2), 4) - 1) * 0.75rem);
+        }
+    }
+
+    /* A facts list whose cards stand two to a row (list kind="facts" card-acts card-grid; board 28
+       .bl-tbl): from a 600 list to a 1024 one the rows are cards in two columns, each one a `list`
+       size container of its own, so what is inside a card lays out by the card's width (below 600:
+       the list's phone card, the same card as on a phone); the table starts at 1024. A card is
+       bordered and rounded, its lines from the top (a taller neighbour does not spread them), the
+       empty state takes both columns. The row's own rules still read the
+       list's width, so the table's row rules (from 768) are undone here; grid-column undoes the
+       table grid's (from 900). */
+    @container list (37.5rem <= width < 64rem) {
+        .list-rows[data-kind='facts'][data-card='acts'][data-grid] .list-g {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 0.75rem;
+            padding: 0.75rem;
+        }
+
+        .list-rows[data-kind='facts'][data-card='acts'][data-grid] .list-hd {
+            display: none;
+        }
+
+        .list-rows[data-kind='facts'][data-card='acts'][data-grid] .list-r:not(.list-hd) {
+            container: list / inline-size;
+            --list-tap: var(--spacing-hit);
+            --list-nlh: calc((0.9375rem + var(--user-text-boost)) * 1.45);
+            display: flex;
+            grid-column: auto;
+            flex-wrap: wrap;
+            align-content: flex-start;
+            align-items: flex-start;
+            column-gap: 0.5rem;
+            row-gap: 0.375rem;
+            min-height: 0;
+            padding: 0.625rem 0.75rem;
+            border: 1px solid var(--color-border);
+            border-radius: 0.375rem;
+        }
+
+        .list-rows[data-kind='facts'][data-card='acts'][data-grid] .list-r:has(> .list-c-full) {
+            grid-column: 1 / -1;
+            border: 0;
+        }
+    }
+
     /* data-cols="people" (the members list): the roles column shares the room with the name, and
        the status and actions columns are sized by the body text so "Đang hoạt động" stays on one
        line and a labelled button + ⋮ fits beside it at every text size (board 22). */
@@ -1835,7 +1892,7 @@
         }
 
         /* The block library (board 28 .bl-row below 1024): the card shows the reference code on its own
-           line, then "region · VI EN JA · N nơi" (the language chips after the region, each piece after
+           line, then "region · VI EN JA · N nơi" (the languages cell after the region, each piece after
            the first with a «·» before it, as the board's), then «Sửa» filling its row beside ⋮, drawn
            with the field edge (.bl-ed: border-input, no fill). */
         .list-rows[data-kind='facts'][data-card='acts'][data-cols='blocks'] .list-c-f {
@@ -1849,23 +1906,8 @@
             flex: 1 1 100%;
         }
 
-        .list-rows[data-kind='facts'][data-card='acts'][data-cols='blocks'] .list-c-f2 {
-            flex-wrap: wrap;
-            column-gap: 0.5rem;
-        }
-
         .list-rows[data-kind='facts'][data-card='acts'][data-cols='blocks'] .list-c-f2::before {
             content: none;
-        }
-
-        .list-rows[data-kind='facts'][data-card='acts'][data-cols='blocks'] .list-c-f2 > .list-m {
-            display: inline-flex;
-            align-items: center;
-        }
-
-        .list-rows[data-kind='facts'][data-card='acts'][data-cols='blocks'] .list-c-f2 > .list-m::before {
-            width: auto;
-            margin-inline: 0 0.5rem;
         }
 
         .list-rows[data-kind='facts'][data-card='acts'][data-cols='blocks'] .list-c-act [data-row-btn] {
@@ -1899,12 +1941,8 @@
         }
     }
 
-    /* The block library shows its language chips on the card only (above); the forms list draws its
-       switch under the name from 768, so its card switch (the st cell) is not drawn there. */
-    .list-rows[data-kind='facts'][data-cols='blocks'] .list-c-f2 > .list-m {
-        display: none;
-    }
-
+    /* The forms list draws its switch under the name from 768, so its card switch (the st cell) is not
+       drawn there. */
     @container list (width >= 48rem) {
         .list-rows[data-kind='facts'][data-cols='forms'] .list-c-st {
             display: none;
@@ -1922,6 +1960,42 @@
         .list-rows[data-kind='facts'][data-cols='forms'] .list-c-f2 {
             flex: 0 1 15rem;
             min-width: 10rem;
+        }
+    }
+
+    /* data-cols="blocks" (the block library, board 28 .bl-hd/.bl-row): its table (from 1024, card-grid)
+       shares the room as the board's columns do (name 2.1, code 1.5, region 1.1, usage 0.8, status
+       0.9), each kept to a least width; the languages column keeps the width of its chips (above),
+       the actions the pencil and ⋮. */
+    @container list (width >= 64rem) {
+        .list-rows[data-kind='facts'][data-cols='blocks'] .list-c-main {
+            flex: 2.1 1 0;
+            min-width: 9rem;
+        }
+
+        .list-rows[data-kind='facts'][data-cols='blocks'] .list-c-f1 {
+            flex: 1.5 1 0;
+            min-width: calc(3.5 * var(--spacing-control-row));
+        }
+
+        .list-rows[data-kind='facts'][data-cols='blocks'] .list-c-f2 {
+            flex: 1.1 1 0;
+            min-width: calc(5rem + 3 * var(--user-text-boost));
+        }
+
+        .list-rows[data-kind='facts'][data-cols='blocks'] .list-c-f3 {
+            flex: 0.8 1 0;
+            min-width: calc(5rem + 3 * var(--user-text-boost));
+        }
+
+        /* "Đã xuất bản" stays on one line at every text size */
+        .list-rows[data-kind='facts'][data-cols='blocks'] .list-c-st {
+            flex: 0.9 1 0;
+            min-width: max(8.75rem, calc(9 * var(--text-body)));
+        }
+
+        .list-rows[data-kind='facts'][data-cols='blocks'] .list-c-act {
+            flex: 0 0 calc(3 * var(--spacing-control-row) + 0.25rem);
         }
     }
 

@@ -4767,6 +4767,7 @@
     "blocks.col_name": "区块名称",
     "blocks.col_key": "引用代码",
     "blocks.col_region": "使用区域",
+    "blocks.col_langs": "语言",
     "blocks.col_usage": "使用于",
     "blocks.col_status": "状态",
     "blocks.updated": "更新于 :day",

@@ -4767,6 +4767,7 @@
     "blocks.col_name": "ブロック名",
     "blocks.col_key": "参照コード",
     "blocks.col_region": "使用エリア",
+    "blocks.col_langs": "言語",
     "blocks.col_usage": "使用箇所",
     "blocks.col_status": "ステータス",
     "blocks.updated": "更新 :day",
