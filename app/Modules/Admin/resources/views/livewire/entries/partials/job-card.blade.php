@@ -15,7 +15,6 @@
     $pillAccent = 'border-primary-text bg-surface font-semibold text-primary-text';
     $hint = 'm-0 text-caption text-text-muted [overflow-wrap:anywhere]';
     $boxLabel = 'text-[calc(0.75rem+var(--user-text-boost))] font-semibold text-text';
-    $quiet = 'aria-disabled:cursor-not-allowed aria-disabled:opacity-60';
 @endphp
 <section id="entry-job" class="{{ $card }}" aria-labelledby="entry-job-h" data-entry-job x-show="more" x-cloak
          x-data="{
@@ -103,7 +102,7 @@
             <span class="text-caption text-text-muted">{{ __('entries.ed.job_add') }}</span>
             @foreach ($jobCard['suggestions'] as $suggestion)
                 @if ($jobCard['full'])
-                    <x-bs-admin::button variant="outline" color="neutral" size="sm" class="{{ $quiet }}" aria-disabled="true" title="{{ $suggestion['tip'] }}"
+                    <x-bs-admin::button variant="outline" color="neutral" size="sm" aria-disabled="true" title="{{ $suggestion['tip'] }}"
                                         x-on:click="$dispatch('bs-toast', { text: {{ \Illuminate\Support\Js::from(__('entries.ed.job_full', ['max' => \App\Modules\Cms\Support\JobFacts::FACTS_MAX])) }} })">
                         <x-bs-admin::icon name="ri-add" :class="$glyph" />{{ $suggestion['label'] }}
                     </x-bs-admin::button>
