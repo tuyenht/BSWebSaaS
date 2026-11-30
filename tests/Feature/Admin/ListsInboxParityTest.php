@@ -181,7 +181,7 @@ describe('the leads inbox (board 16)', function (): void {
             ->and($label?->getAttribute('x-on:keydown.slash.window'))->not->toContain("document.querySelector('[aria-modal=true]')");
     });
 
-    it('folds the filters into the one «Lọc» button from 940 of the screen, opening as a panel under it', function (): void {
+    it('folds the filters into the one «Lọc» button from 940 of the screen, opening as a panel under it from 600', function (): void {
         lipLead();
         $dom = lipDom((string) $this->actingAs(lipOwner())->get('http://a.test/admin/forms')->assertOk()->getContent());
 
@@ -191,7 +191,8 @@ describe('the leads inbox (board 16)', function (): void {
             expect($section->getAttribute('class'))->toContain('@min-[58.75rem]/kl:hidden');
         }
         $panel = $one?->querySelector('[role="dialog"]');
-        expect($panel?->getAttribute('class'))->toContain('min-[900px]:absolute')->toContain('min-[900px]:top-full')
+        // the board draws the panel under the button from 600 (the sheet from the bottom below 600 only)
+        expect($panel?->getAttribute('class'))->toContain('min-[600px]:absolute')->toContain('min-[600px]:top-full')->not->toContain('min-[900px]:absolute')
             ->and($panel?->getAttribute(':aria-modal'))->toBe("wide ? 'false' : 'true'");
     });
 });
@@ -204,7 +205,7 @@ it('keeps the other lists\' filter buttons as they were', function (): void {
         $dom = lipDom(Livewire::actingAs($user->fresh())->test(EntriesIndex::class)->html());
 
         expect($dom->querySelector('[data-guide="filter-button"]:has(> button[data-lf])')?->getAttribute('class'))->toBe('relative shrink-0 min-[900px]:hidden')
-            ->and($dom->querySelector('[data-guide="filter-button"] [role="dialog"]')?->getAttribute('class'))->not->toContain('min-[900px]:absolute');
+            ->and($dom->querySelector('[data-guide="filter-button"] [role="dialog"]')?->getAttribute('class'))->not->toContain('min-[900px]:absolute')->not->toContain('min-[600px]:absolute');
     });
 });
 

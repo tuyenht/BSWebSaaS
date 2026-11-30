@@ -7,6 +7,7 @@
     'clearCloses' => false,
     'label' => null,
     'splitAt' => null,
+    'sheet' => 'phone',
     'tally' => null,
 ])
 @php
@@ -14,7 +15,8 @@
     // - From 900px (K69 moved it from 1024, as board 05 draws it): one light button per section (icon + name + ▾; tinted pill, outlined in the accent colour while it
     //   filters or is open), each opening that section's own small panel.
     // - Below 900px: one "Lọc" button (with how many conditions are on) opening the Filter sheet from the bottom of the
-    //   screen: "Bộ lọc" + ✕, every section, [Bỏ lọc] [Xem N …]. Status groups come first when the list has them (they
+    //   screen (below 600 only on most lists, a panel under the button from 600: $sheet): "Bộ lọc" + ✕, every section,
+    //   [Bỏ lọc] [Xem N …]. Status groups come first when the list has them (they
     //   live here below 900px), "Hiện trên thẻ" last. The sheet has two columns when the screen is at least 29 body-text
     //   widths wide: on the left one button per section saying in words what it is set to ("Ảnh, Tài liệu PDF"; nothing
     //   chosen → "Tất cả", dimmed); a tap scrolls the right column to that section. One column: each section's heading
@@ -44,6 +46,10 @@
     //            and hide the section buttons from 900px, where the list is too narrow for them (the leads list beside
     //            the lead being read, board 16): there the «Lọc» button opens its sections as a panel under it, not
     //            as a sheet from the bottom — no dimmed page, no title row, one column, the footer as below.
+    // $sheet: where the «Lọc» button opens the Filter sheet, as the list's board draws it — 'phone' (default, most
+    //            boards): the sheet below 600 only; from 600 to 900 the button opens its sections as the panel under it
+    //            (as for $splitAt['one']), kept inside the list's tool row. 'narrow' (posts, pages, products, the media
+    //            library): the sheet everywhere below 900, two columns when wide enough.
     // $tally: the host's public bool that asks for the groups' own counts — a list whose counts cost a pass over its
     //            rows reads them only while the Filter sheet or a section's panel is open (the media library). Opening
     //            one turns it on (one request); once none is open it turns off with no request of its own, so the next
@@ -62,7 +68,13 @@
     $hideWide = $splitAt['wide'] ?? 'max-[899.98px]:hidden';
     $hideNarrow = $splitAt['narrow'] ?? 'min-[900px]:hidden';
     $oneAt = $splitAt['one'] ?? null;
-    $wideP = fn (string $classes): string => $oneAt === null ? '' : $classes;
+    // the width from which the «Lọc» button opens a panel under it rather than the sheet (none: always the sheet)
+    $panelFrom = $sheet === 'narrow' ? ($oneAt === null ? null : 900) : 600;
+    $wideP = fn (string $at600, string $at900): string => match ($panelFrom) {
+        600 => $at600,
+        900 => $at900,
+        default => '',
+    };
     $badge = 'inline-flex min-w-5 items-center justify-center rounded-full bg-primary px-1.5 text-caption font-bold leading-5 text-white';
     // stable across renders: a live update that renamed the radio groups could drop the checked state and focus
     $uid = substr(md5(implode('|', array_map(fn (array $s): string => $s['key'].':'.$s['model'], $sections))), 0, 8);
@@ -159,8 +171,11 @@
              tally(on) { {{ $tallyJs }} },
              // two columns once the screen is at least 29 body-text widths wide; decided on opening and on resize only
              // from 900 (a list that keeps this button there) a panel under the button: one column, nothing held
-             decide() { const fs = parseFloat(getComputedStyle(this.$refs.panel).fontSize) || 14; this.wide = window.innerWidth >= 900; this.cols = ! this.wide && window.innerWidth / fs >= 29 ? 2 : 1; },
-             show() { this.decide(); this.open = true; this.tally(true); this.whenShown(() => { this.mark(); this.focusables().find((el) => this.$refs.scroll.contains(el))?.focus(); }); },
+             decide() { const fs = parseFloat(getComputedStyle(this.$refs.panel).fontSize) || 14; this.wide = window.matchMedia('(min-width: {{ $panelFrom ?? 900 }}px)').matches; this.cols = ! this.wide && window.innerWidth / fs >= 29 ? 2 : 1; },
+             // below 900 the panel hangs from the end of the list's tool row, never wider than the row (the button
+             // may sit anywhere in it, or have wrapped to its start)
+             place() { const p = this.$refs.panel; p.style.insetInlineEnd = ''; p.style.maxWidth = ''; if (! this.wide || window.matchMedia('(min-width: 900px)').matches) return; const row = this.$root.closest('.list-filters')?.parentElement?.getBoundingClientRect(), lo = Math.max(8, row ? row.left : 0), hi = Math.min(window.innerWidth - 8, row ? row.right : window.innerWidth); p.style.maxWidth = (hi - lo) + 'px'; const r = p.getBoundingClientRect(), dx = Math.max(hi - r.right, lo - r.left); if (Math.abs(dx) > 0.5) p.style.insetInlineEnd = -dx + 'px'; },
+             show() { this.decide(); this.open = true; this.tally(true); this.whenShown(() => { this.place(); this.mark(); this.focusables().find((el) => this.$refs.scroll.contains(el))?.focus(); }); },
              hide(back = true) { if (! this.open) return; this.open = false; this.tally(false); if (back) this.$refs.button.focus(); },
              // x-show reveals the sheet a moment after open turns true, so wait until it is on screen
              whenShown(fn, tries = 20) { this.$refs.panel.getClientRects().length || ! tries ? fn() : setTimeout(() => this.whenShown(fn, tries - 1), 16); },
@@ -176,7 +191,7 @@
          @keydown.escape.prevent.stop="hide()"
          @click.outside="wide && hide(false)"
          @focusout="wide && $event.relatedTarget && ! $root.contains($event.relatedTarget) && hide(false)"
-         @resize.window="open && (! $refs.button.getClientRects().length ? hide(false) : decide())">
+         @resize.window="open && (! $refs.button.getClientRects().length ? hide(false) : (decide(), place()))">
         <button type="button" x-ref="button" data-lf
                 @click="open ? hide() : show()"
                 :aria-expanded="open ? 'true' : 'false'" aria-controls="{{ $panelId }}"
@@ -202,12 +217,15 @@
             @endunless
         </button>
 
-        <div x-show="open" x-cloak @click="hide()" class="fixed inset-0 z-60 bg-[rgb(15_18_30/0.45)]{{ $wideP(' min-[900px]:hidden') }}" aria-hidden="true"></div>
+        <div x-show="open" x-cloak @click="hide()" class="fixed inset-0 z-60 bg-[rgb(15_18_30/0.45)]{{ $wideP(' min-[600px]:hidden', ' min-[900px]:hidden') }}" aria-hidden="true"></div>
         <div x-show="open" x-cloak x-ref="panel" id="{{ $panelId }}"
              role="dialog" aria-modal="true" :aria-modal="wide ? 'false' : 'true'" aria-labelledby="{{ $panelId }}-t"
              @keydown.tab="wide || trap($event)"
-             class="fixed inset-x-0 bottom-0 z-60 flex max-h-[75dvh] flex-col rounded-t-xl border-t border-border bg-surface text-body shadow-lg{{ $wideP(' min-[900px]:absolute min-[900px]:inset-x-auto min-[900px]:bottom-auto min-[900px]:end-0 min-[900px]:top-full min-[900px]:mt-1.5 min-[900px]:max-h-[min(27.5rem,70vh)] min-[900px]:w-[min(22.5rem,calc(100vw-2rem))] min-[900px]:rounded-md min-[900px]:border') }}">
-            <div class="flex shrink-0 items-center gap-2 border-b border-border py-1 pe-1 ps-3.5{{ $wideP(' min-[900px]:hidden') }}">
+             class="fixed inset-x-0 bottom-0 z-60 flex max-h-[75dvh] flex-col rounded-t-xl border-t border-border bg-surface text-body shadow-lg{{ $wideP(
+                 ' min-[600px]:absolute min-[600px]:inset-x-auto min-[600px]:bottom-auto min-[600px]:end-0 min-[600px]:top-full min-[600px]:mt-1.5 min-[600px]:max-h-[min(27.5rem,70vh)] min-[600px]:w-[min(22.5rem,calc(100vw-2rem))] min-[600px]:rounded-md min-[600px]:border',
+                 ' min-[900px]:absolute min-[900px]:inset-x-auto min-[900px]:bottom-auto min-[900px]:end-0 min-[900px]:top-full min-[900px]:mt-1.5 min-[900px]:max-h-[min(27.5rem,70vh)] min-[900px]:w-[min(22.5rem,calc(100vw-2rem))] min-[900px]:rounded-md min-[900px]:border',
+             ) }}">
+            <div class="flex shrink-0 items-center gap-2 border-b border-border py-1 pe-1 ps-3.5{{ $wideP(' min-[600px]:hidden', ' min-[900px]:hidden') }}">
                 <p id="{{ $panelId }}-t" class="m-0 min-w-0 flex-1 text-[calc(1rem+var(--user-text-boost))] font-semibold leading-snug text-text-strong">{{ __('admin.list.filter_panel_title') }}</p>
                 <button type="button" @click="hide()"
                         aria-label="{{ __('admin.list.close_filter_panel') }}" title="{{ __('admin.list.close_filter_panel') }}"

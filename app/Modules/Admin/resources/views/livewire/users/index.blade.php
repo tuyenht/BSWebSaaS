@@ -142,7 +142,7 @@
                 </div>
             @endif
             @if ($sections !== [])
-                <x-bs-admin::filter-panel class="shrink-0 flex-nowrap min-[900px]:ms-auto" :sections="$sections" :label="__('admin.list.filter')"
+                <x-bs-admin::filter-panel sheet="phone" class="shrink-0 flex-nowrap min-[900px]:ms-auto" :sections="$sections" :label="__('admin.list.filter')"
                     :active="count($groups)" :results="__('admin.members.f_see', ['n' => $num($matched), 'unit' => $unit])" clear="clearGroups" />
             @endif
         </div>

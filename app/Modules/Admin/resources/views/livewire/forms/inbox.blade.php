@@ -280,7 +280,7 @@
                 @endif
                 {{-- From 940 (the screen's own width) the list is the narrow column beside the lead: its filters
                      fold into the one «Lọc» button there too, opening as a panel under it (board 16) --}}
-                <x-bs-admin::filter-panel class="ms-auto" :sections="$sections" :active="$filterCount" :active-narrow="$filterCount + ($tab !== 'all' ? 1 : 0)"
+                <x-bs-admin::filter-panel sheet="phone" class="ms-auto" :sections="$sections" :active="$filterCount" :active-narrow="$filterCount + ($tab !== 'all' ? 1 : 0)"
                     :split-at="['one' => '@min-[58.75rem]/kl:block', 'sections' => '@min-[58.75rem]/kl:hidden']"
                     clear="clearAllFilters" :clear-closes="true" :results="__('leads.show_n', ['n' => $fmt($countOf($matchN))])" :label="__('admin.list.filter')" />
             </div>
