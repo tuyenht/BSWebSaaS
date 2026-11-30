@@ -15,12 +15,14 @@ use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Request;
 
-// PHP's built-in defaults put a call's arguments in every backtrace and, since 8.5, build one for a
-// fatal error too. Collecting those arguments while a magic method (a facade) is being entered can read
-// freed memory holding request bytes (CVE-2026-129474, fixed in PHP 8.5.13); either setting alone closes
-// that path. Set here, before anything else runs: a worker keeps them for every request it serves, and
-// artisan, Horizon and the scheduler load this file too. Arguments stay out of logged traces as well,
-// where they could hold personal data. Not to be undone once PHP is upgraded.
+// PHP's built-in defaults put a call's arguments in an exception's trace and, since 8.5, build such a
+// trace for a fatal error too. Collecting the arguments while a magic method (a facade) is being entered
+// can read freed memory holding request bytes (CVE-2026-129474, fixed in PHP 8.5.13). Without arguments
+// no trace reads them, whatever builds it (a fatal error, a worker's timeout signal); without a trace for
+// fatal errors the published path is closed a second time. Set before the application is built: a worker
+// keeps both for every request it serves, and artisan, Horizon and the scheduler load this file too.
+// Fatal-error traces may return once PHP is 8.5.13 or newer; arguments stay off, as they can hold
+// personal data.
 ini_set('zend.exception_ignore_args', '1');
 ini_set('fatal_error_backtraces', '0');
 

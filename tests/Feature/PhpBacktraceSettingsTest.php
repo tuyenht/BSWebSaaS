@@ -2,26 +2,32 @@
 
 declare(strict_types=1);
 
+use Symfony\Component\Process\Process;
+
 /*
- * The app turns off the two PHP settings a fatal error needs to read a call's arguments from memory it
- * may have freed (bootstrap/app.php): a backtrace holds no arguments, and a fatal error builds none.
+ * Loading the application turns off the two PHP settings a fatal error needs to read a call's arguments
+ * from memory it may have freed (bootstrap/app.php). A PHP of its own with both settings on, as PHP has
+ * them without a php.ini: the PHP that runs the tests may have them off already.
  */
 
-it('collects no call arguments in a backtrace and builds none for a fatal error', function (): void {
-    expect(ini_get('zend.exception_ignore_args'))->toBe('1')
-        ->and(ini_get('fatal_error_backtraces'))->toBe('0');
+it('turns off call arguments in traces and traces for fatal errors, for web workers and commands alike', function (): void {
+    $code = <<<'PHP'
+        require $argv[1].'/vendor/autoload.php';
+        $before = ini_get('zend.exception_ignore_args').ini_get('fatal_error_backtraces');
+        require $argv[1].'/bootstrap/app.php';
+        $thrown = (fn (string $value): Throwable => new RuntimeException('x'))('a visitor wrote this');
+        echo json_encode([
+            'before' => $before,
+            'after' => ini_get('zend.exception_ignore_args').ini_get('fatal_error_backtraces'),
+            'args' => isset($thrown->getTrace()[0]['args']),
+        ]);
+        PHP;
+    $process = new Process([PHP_BINARY, '-d', 'zend.exception_ignore_args=0', '-d', 'fatal_error_backtraces=1', '-r', $code, '--', base_path()]);
+    $process->mustRun();
 
-    $secret = fn (string $value): Throwable => new RuntimeException('no arguments kept');
-    $frame = $secret('a visitor wrote this')->getTrace()[0];
-
-    expect($frame)->not->toHaveKey('args');
+    expect(json_decode($process->getOutput(), true))->toBe(['before' => '01', 'after' => '10', 'args' => false]);
 });
 
-it('sets both before the application is built, so every worker and command starts with them', function (): void {
-    $code = (string) file_get_contents(base_path('bootstrap/app.php'));
-    $built = strpos($code, 'return Application::configure(');
-
-    foreach (["ini_set('zend.exception_ignore_args', '1');", "ini_set('fatal_error_backtraces', '0');"] as $line) {
-        expect(strpos($code, $line))->toBeInt()->toBeLessThan($built);
-    }
+it('keeps both off in the running application', function (): void {
+    expect(ini_get('zend.exception_ignore_args').ini_get('fatal_error_backtraces'))->toBe('10');
 });
