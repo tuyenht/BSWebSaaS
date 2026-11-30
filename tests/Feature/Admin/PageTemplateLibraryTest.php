@@ -124,6 +124,30 @@ it('puts the best name first in the search, without Vietnamese marks', function 
         ->and(array_sum(array_map(fn (array $g): int => count($g['keys']), $library->search(''))))->toBe(55);
 });
 
+it('ranks by the whole search in the name, then words starting a word, then words inside, then the order', function (): void {
+    $dir = sys_get_temp_dir().'/ptl-'.bin2hex(random_bytes(6));
+    mkdir($dir);
+    $item = fn (string $key, string $group, string $label, string $desc = ''): array => ['key' => $key, 'group' => $group, 'label' => $label, 'desc' => $desc, 'icon' => 'ri-file-line', 'body' => ['vi' => []]];
+    file_put_contents($dir.'/templates.json', json_encode(['items' => [
+        $item('e', 'G3', 'Nhàhàng'),
+        $item('a', 'G1', 'Bảo hành nhà'),
+        $item('b', 'G1', 'Hàng nhà'),
+        $item('c', 'G2', 'Nhà hàng'),
+        $item('d', 'G3', 'Khác', 'nhà hàng'),
+        $item('f', 'G3', 'Nhàhàng mới'),
+    ]], JSON_UNESCAPED_UNICODE));
+
+    $found = (new PageTemplateLibrary($dir))->search('nha hang');
+    array_map(unlink(...), glob($dir.'/*') ?: []);
+    rmdir($dir);
+
+    expect($found)->toBe([
+        ['group' => 'G2', 'keys' => ['c']],
+        ['group' => 'G1', 'keys' => ['b']],
+        ['group' => 'G3', 'keys' => ['e', 'f', 'd']],
+    ]);
+});
+
 it('names the platform brand in place of :brand (white-label)', function (): void {
     config(['admin.brand.name' => 'Thương Hiệu Thử']);
     $library = app(PageTemplateLibrary::class);
