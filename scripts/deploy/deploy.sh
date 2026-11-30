@@ -763,7 +763,7 @@ s8() {
     # printed, not a stop: a visitor's bad request can log an error too. Time and level only: a message can hold
     # personal data
     log=$(log_since) || die "không đọc được phần nhật ký app từ lúc nạp lại"
-    x=$(grep -aE '^\[[^]]+\] [a-zA-Z]+\.(ERROR|CRITICAL|ALERT|EMERGENCY):' <<< "$log" | cut -d: -f1-3 | sed -E 's/(\] [a-zA-Z]+\.[A-Z]+).*/\1/' || true)
+    x=$(LC_ALL=C sed -nE 's/^(\[[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\] (production|laravel)\.(ERROR|CRITICAL|ALERT|EMERGENCY)):.*/\1/p' <<< "$log") || die "không lọc được nhật ký app"
     echo "Dòng lỗi trong nhật ký app từ lúc nạp lại: $(grep -c . <<< "$x" || true)"
     tail -n 5 <<< "$x"
     echo "     (nội dung: $PROD/storage/logs/laravel.log, giờ UTC)"

@@ -477,7 +477,13 @@ ok '[ "$RC" = 0 ] && says "bước 8 kiểm nơi ghi nhật ký"' "no config cac
 fresh "$FULL"; touch "$FAKE/log-gone-on-reload"; launch
 ok '[ "$RC" = 1 ] && says "DỪNG (bước 8)" && says "không đọc được"' "a log that vanished by step 8 stops the run instead of reading as no errors"
 fresh "$FULL"; echo 'PHP Fatal error: cached plan must not change result type' > "$FAKE/logs-fake_deploy_horizon"; launch
-ok '[ "$RC" = 1 ] && says "DỪNG (bước 8)"' "what a container printed itself is still read"
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 8)" && says "cached plan"' "what a container printed itself is still read"
+fresh "$FULL"; echo 'PHP Fatal error: cached plan must not change result type' > "$FAKE/logs-err-fake_deploy_horizon"; launch
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 8)" && says "cached plan"' "what a container printed to stderr is read too"
+fresh "$FULL"; printf '[Nguyen Van A 0901234567 a@b.test] x.ERROR: hi\n[Nguyen Van A a@b.test] production.ERROR: hi\n[2026-01-02 00:00:00] someone.ERROR: secret\n[2026-01-02 00:00:00] production.ERROR: \xff secret a@b.test\n' > "$FAKE/log-on-reload"; launch
+ok '[ "$RC" = 0 ] && ! says "a@b.test" && ! says "Nguyen Van A" && ! says "someone.ERROR" && says "nhật ký app từ lúc nạp lại: 1"' "a forged or odd line prints no message text"
+fresh "$FULL"; touch "$FAKE/fail-reload-once"; launch; echo "daily=/app/storage/logs/laravel.log debug" > "$FAKE/log-channel"; launch
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 8)" && ! says "DỪNG (bước 0)"' "a resume with the new code already in place is not stopped at step 0 by the log setting"
 fresh "$FULL"; touch "$FAKE/logs-fail"; launch
 ok '[ "$RC" = 1 ] && says "DỪNG (bước 8)" && says "không đọc được docker logs"' "docker logs that cannot be read stops step 8 instead of reading as no errors"
 fresh "$FULL"; launch; rm "$PROD/storage/logs/laravel.log"; launch rollback
