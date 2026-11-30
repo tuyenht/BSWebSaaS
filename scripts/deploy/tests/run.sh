@@ -455,7 +455,7 @@ ok '[ "$RC" = 1 ] && says "DỪNG (bước 8)" && says "cached plan"' "a cached-
 fresh "$FULL"; echo '[2026-01-02 00:00:00] production.CRITICAL: The superuser database password is loaded in a production app process' > "$FAKE/log-on-reload"; launch
 ok '[ "$RC" = 1 ] && says "DỪNG (bước 8)" && says "mật khẩu superuser"' "a superuser-password warning in laravel.log stops step 8"
 fresh "$FULL"; printf '[2026-01-02 00:00:00] production.ERROR: no mail for someone@example.test\n[2026-01-02 00:00:00] production.WARNING: w\n' > "$FAKE/log-on-reload"; launch
-ok '[ "$RC" = 0 ] && says "nhật ký app từ lúc nạp lại: 1" && says "no mail for <email>" && ! says "someone@example.test"' "another error is counted and shown with the address masked, and does not stop the run"
+ok '[ "$RC" = 0 ] && says "nhật ký app từ lúc nạp lại: 1" && says "[2026-01-02 00:00:00] production.ERROR" && ! says "no mail for"' "another error is counted and shown by time and level only, and does not stop the run"
 fresh "$FULL"; launch
 ok '[ "$RC" = 0 ] && says "nhật ký app từ lúc nạp lại: 0"' "lines from before the run are not counted"
 fresh "$FULL"; echo "stderr=? debug" > "$FAKE/log-channel"; launch
@@ -468,6 +468,16 @@ fresh "$FULL"; touch "$FAKE/fail-reload-once"; launch; : > "$PROD/storage/logs/l
 echo '[2026-01-02 00:00:00] production.ERROR: cached plan must not change result type' > "$FAKE/log-on-reload"; launch 7
 ok '[ "$RC" = 1 ] && says "DỪNG (bước 8)" && says "cached plan"' "a log emptied between two attempts is still read"
 
+fresh "$FULL"; echo "daily=/app/storage/logs/laravel.log debug" > "$FAKE/log-channel-after-reload"; launch
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 8)" && says "không ghi cảnh báo và lỗi"' "a config that starts logging elsewhere stops step 8"
+fresh "$FULL"; echo no-cache > "$FAKE/log-channel-after-reload"; launch
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 8)" && says "chưa có cấu hình lưu sẵn"' "no config cache after the reload stops step 8"
+fresh "$FULL"; echo no-cache > "$FAKE/log-channel"; echo "single=/app/storage/logs/laravel.log debug" > "$FAKE/log-channel-after-reload"; launch
+ok '[ "$RC" = 0 ] && says "bước 8 kiểm nơi ghi nhật ký"' "no config cache before the run is noted, not a stop"
+fresh "$FULL"; touch "$FAKE/log-gone-on-reload"; launch
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 8)" && says "không đọc được"' "a log that vanished by step 8 stops the run instead of reading as no errors"
+fresh "$FULL"; echo 'PHP Fatal error: cached plan must not change result type' > "$FAKE/logs-fake_deploy_horizon"; launch
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 8)"' "what a container printed itself is still read"
 fresh "$FULL"; launch; rm "$PROD/storage/logs/laravel.log"; launch rollback
 ok '[ "$RC" = 0 ] && head_is "$OLD"' "a rollback goes on without the log file"
 

@@ -394,8 +394,9 @@ s0() {
     case "$head" in "$OLD") ;; "$TARGET") echo "Code đã ở đích (chạy lại sau một lần dừng)."; MIXED=1 ;; *) die "prod ở commit lạ $head (cần $OLD)" ;; esac
     docker image inspect "$IMAGE" >/dev/null || die "chưa có image $IMAGE"
     [ -s "$SECRETS" ] || die "thiếu tệp mật khẩu superuser cho bước migrate"
-    [ "$head" != "$OLD" ] || log_channel   # a resume may find no config cache; step 8 asks again
     for x in app horizon scheduler pg pgbouncer valkey; do expect "container $PREFIX$x đang chạy" "$(docker inspect -f '{{.State.Running}}' "$PREFIX$x")" "true"; done
+    # a run stopped halfway may have left no config cache; step 8 asks again and then insists
+    if [ "$head" = "$OLD" ]; then log_channel || note "chưa có cấu hình lưu sẵn của app: bước 8 kiểm nơi ghi nhật ký"; fi
     runs=$(gh run list -R "$REPO" --workflow ci.yml --commit "$TARGET" --json event,status,conclusion) || die "không đọc được CI trên GitHub (gh)"
     x=$(printf '%s' "$runs" | jq -r 'if length > 0 and all(.status == "completed" and .conclusion == "success") and any(.event == "schedule" or .event == "workflow_dispatch") then "xanh" else "chưa" end')
     expect "CI đầy đủ trên ${TARGET:0:8}" "$x" "xanh"
@@ -622,10 +623,11 @@ s6() {
 # The app, Horizon and the scheduler all log to one file on the host; docker logs carries no line of Laravel's
 # log. So step 8 reads what the file gained since step 7 noted its size, and first makes sure the app still logs
 # there: a check of a log nobody writes to always passes.
-log_channel() { # dies unless the cached config logs errors to that file
+log_channel() { # dies unless the cached config logs errors to that file; returns 1 when there is no config cache
     local x lv=
-    x=$(docker exec "${PREFIX}app" php -r '$c = @include "/app/bootstrap/cache/config.php"; $l = $c["logging"] ?? []; $ch = $l["channels"] ?? []; $d = $l["default"] ?? ""; foreach (($ch[$d]["driver"] ?? "") === "stack" ? $ch[$d]["channels"] : [$d] as $k) { echo $ch[$k]["driver"] ?? "?", "=", $ch[$k]["path"] ?? "?", " ", $ch[$k]["level"] ?? "debug", "\n"; }') \
+    x=$(docker exec "${PREFIX}app" php -r '$c = @include "/app/bootstrap/cache/config.php"; if (! is_array($c)) { echo "no-cache\n"; exit; } $l = $c["logging"] ?? []; $ch = $l["channels"] ?? []; $d = $l["default"] ?? ""; foreach (($ch[$d]["driver"] ?? "") === "stack" ? $ch[$d]["channels"] : [$d] as $k) { echo $ch[$k]["driver"] ?? "?", "=", $ch[$k]["path"] ?? "?", " ", $ch[$k]["level"] ?? "debug", "\n"; }') \
         || die "không đọc được cấu hình nhật ký của app"
+    [ "$x" != no-cache ] || return 1
     lv=$(sed -nE 's#^single=/app/storage/logs/laravel\.log ##p' <<< "$x")
     case "$lv" in debug|info|notice|warning) echo "OK   app ghi nhật ký vào storage/logs/laravel.log, mức $lv" ;;
         *) die "app không ghi cảnh báo và lỗi vào storage/logs/laravel.log (cấu hình: ${x//$'\n'/; }): bước 8 không có nhật ký để kiểm" ;;
@@ -726,9 +728,10 @@ s7() {
     date +%s > "$STATE/data-ok"
 }
 s8() {
-    local x p want c css added removed log
+    local t7 x p want c css added removed log
     need_state t7 7; need_state data-ok 7; need_state log-from 7
     fresh "$STATE/t7" "Mốc nạp lại của bước 7" "Chạy lại dòng tmux với \"7\""
+    t7=$(cat "$STATE/t7")
     while read -r p want; do expect "trang $p (trước: $want)" "$(code "$p" '%{http_code}')" "$want"; done < "$STATE/pages-before"
     for p in / /admin/login; do expect "trang $p" "$(code "$p" '%{http_code}')" "200"; done
     css=$(jq -er '."resources/css/storefront.css".file' "$PROD/public/build/manifest.json")
@@ -739,7 +742,7 @@ s8() {
     removed=$(comm -23 "$STATE/schedule-before" "$STATE/schedule-after" | joinw)
     expect "lịch chạy thêm" "$added" "$(printf '%s\n' "${SCHEDULE_ADDED[@]}" | sort | joinw)"
     expect "lịch chạy bớt" "$removed" "$(printf '%s\n' "${SCHEDULE_REMOVED[@]}" | sort | joinw)"
-    log_channel
+    log_channel || die "app chưa có cấu hình lưu sẵn: không biết app ghi nhật ký vào đâu"
     log=$(log_since) || die "không đọc được phần nhật ký app từ lúc nạp lại"
     x=$(grep -ac 'superuser database password' <<< "$log" || true)
     expect "cảnh báo mật khẩu superuser từ lúc nạp lại" "$x" "0"
@@ -750,13 +753,19 @@ s8() {
         expect "$PREFIX$c: mật khẩu trong env/.env" "$x" "env= dotenv-lines=0"
         x=$(docker exec "$PREFIX$c" php -r '$c = @include "/app/bootstrap/cache/config.php"; echo empty($c["database"]["connections"]["pgsql_admin"]["password"]) ? "unset" : "SET";')
         expect "$PREFIX$c: mật khẩu trong config cache" "$x" "unset"
+        # what a process prints before the logger exists (a crash at start) is only here
+        x=$(docker logs --since "$t7" "$PREFIX$c" 2>&1 | grep -c 'cached plan must not change result type' || true)
+        expect "lỗi 'cached plan' $PREFIX$c in ra từ lúc nạp lại" "$x" "0"
+        echo "Dòng lỗi $PREFIX$c in ra từ lúc nạp lại: $(docker logs --since "$t7" "$PREFIX$c" 2>&1 | grep -ciE 'error|exception|fatal' || true)"
     done
     if declare -F release_smoke >/dev/null; then release_smoke; fi
-    # printed, not a stop: a visitor's bad request can log an error too. Addresses are masked, the line is cut
+    # printed, not a stop: a visitor's bad request can log an error too. Time and level only: a message can hold
+    # personal data
     log=$(log_since) || die "không đọc được phần nhật ký app từ lúc nạp lại"
-    x=$(grep -aE '^\[[^]]+\] [a-zA-Z]+\.(ERROR|CRITICAL|ALERT|EMERGENCY):' <<< "$log" || true)
+    x=$(grep -aE '^\[[^]]+\] [a-zA-Z]+\.(ERROR|CRITICAL|ALERT|EMERGENCY):' <<< "$log" | cut -d: -f1-3 | sed -E 's/(\] [a-zA-Z]+\.[A-Z]+).*/\1/' || true)
     echo "Dòng lỗi trong nhật ký app từ lúc nạp lại: $(grep -c . <<< "$x" || true)"
-    sed -E 's/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+/<email>/g' <<< "$x" | tail -n 5 | cut -c1-200
+    tail -n 5 <<< "$x"
+    echo "     (nội dung: $PROD/storage/logs/laravel.log, giờ UTC)"
 }
 rollback() { # CODE only: the schema stays (expand-only migrations; step 4 proved the old code runs on it)
     local head p
