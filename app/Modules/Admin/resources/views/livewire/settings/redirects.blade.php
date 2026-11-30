@@ -383,9 +383,7 @@
                 <div class="flex flex-col gap-3 text-body text-text" data-rd-csv>
                     @if (! $csvReady)
                         <p class="m-0">{{ __('admin.rd.csv_how') }}</p>
-                        <pre class="m-0 whitespace-pre-wrap rounded border border-border bg-surface-muted p-2.5 font-mono text-caption text-text-strong [overflow-wrap:anywhere]" dir="ltr">ngon_ngu,dia_chi_cu,dia_chi_moi,kieu
-vi,/san-pham-cu,/san-pham,301
-en,/old-page,/en/about,301</pre>
+                        <pre class="m-0 whitespace-pre-wrap rounded border border-border bg-surface-muted p-2.5 font-mono text-caption text-text-strong [overflow-wrap:anywhere]" dir="ltr">{{ __('admin.rd.csv_sample') }}</pre>
                         <label class="relative inline-flex min-h-control cursor-pointer items-center gap-1.5 self-start rounded border border-border-input bg-surface px-3 text-body font-semibold text-text hover:bg-surface-hover has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-primary-text">
                             <x-bs-admin::icon name="ri-upload-2" class="size-ic shrink-0" />{{ __('admin.rd.csv_pick') }}
                             <input type="file" accept=".csv,text/csv" wire:model="csvFile" class="absolute size-px overflow-hidden opacity-0"

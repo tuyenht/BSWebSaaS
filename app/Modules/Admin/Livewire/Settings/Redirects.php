@@ -374,6 +374,18 @@ final class Redirects extends Component
     }
 
     /**
+     * The dialog closed in the browser (Escape, the backdrop, its ×) sets csvOpen through entangle
+     * without calling closeCsv(): the chosen file is deleted and the preview cleared here too.
+     */
+    public function updatedCsvOpen(bool $open): void
+    {
+        $this->authorized();
+        if (! $open) {
+            $this->csvReset();
+        }
+    }
+
+    /**
      * Only this screen's own file field may start an upload, and only for a member with the right.
      *
      * @param  list<array{name: string, size: int, type: string}>  $fileInfo

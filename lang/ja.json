@@ -6889,6 +6889,7 @@
     "admin.rd.csv_title": "ファイルからリダイレクトを取り込む",
     "admin.rd.csv_close": "取り込み画面を閉じる",
     "admin.rd.csv_how": "1 行に 1 件のリダイレクトを、4 列で書きます：言語 · 旧アドレス · 新アドレス · 種類（301 = 恒久的な移動、302 = 一時的な移動）。1 行目は列名です。Excel から CSV で保存すれば使えます。",
+    "admin.rd.csv_sample": "言語,旧アドレス,新アドレス,種類\nvi,/san-pham-cu,/san-pham,301\nen,/old-page,/en/about,301",
     "admin.rd.csv_pick": "CSV ファイルを選ぶ",
     "admin.rd.csv_reading": "ファイルを読み込んでいます…",
     "admin.rd.csv_ok_n": ":n 行は取り込めます",

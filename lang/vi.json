@@ -6889,6 +6889,7 @@
     "admin.rd.csv_title": "Nhập chuyển hướng từ tệp",
     "admin.rd.csv_close": "Đóng hộp Nhập chuyển hướng",
     "admin.rd.csv_how": "Mỗi dòng một chuyển hướng, gồm 4 cột: ngôn ngữ · địa chỉ cũ · địa chỉ mới · kiểu (301 = chuyển hẳn, 302 = chuyển tạm). Dòng đầu là tên cột. Lưu từ Excel dạng CSV là được.",
+    "admin.rd.csv_sample": "ngon_ngu,dia_chi_cu,dia_chi_moi,kieu\nvi,/san-pham-cu,/san-pham,301\nen,/old-page,/en/about,301",
     "admin.rd.csv_pick": "Chọn tệp CSV",
     "admin.rd.csv_reading": "Đang đọc tệp…",
     "admin.rd.csv_ok_n": ":n dòng hợp lệ",

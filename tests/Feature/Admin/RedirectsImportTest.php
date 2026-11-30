@@ -11,6 +11,8 @@ use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Lang;
+use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
 use Livewire\Livewire;
 
 /*
@@ -238,4 +240,103 @@ it('starts an upload for its own file field only', function (): void {
 
     rimpIn(fn () => Livewire::actingAs($admin)->test(Redirects::class)
         ->call('_startUpload', 'search', [['name' => 'a.csv', 'size' => 10, 'type' => 'text/csv']], false)->assertForbidden());
+});
+
+it('takes the first row as the column names only when it cannot be a redirect, and reports it otherwise', function (string $csv, int $ok, array $errs, ?string $firstFrom): void {
+    $admin = blockLibraryUser(1, 'admin');
+
+    rimpIn(function () use ($admin, $csv, $ok, $errs, $firstFrom): void {
+        $page = Livewire::actingAs($admin)->test(Redirects::class)->call('openCsv')->set('csvFile', rimpFile($csv))
+            ->assertSet('csvError', '')->assertSet('csvOkN', $ok)->assertSet('csvErrN', count($errs));
+
+        expect($page->get('csvErrs'))->toBe($errs);
+        if ($firstFrom !== null) {
+            expect($page->get('csvOk')[0]['from'])->toBe($firstFrom);
+        }
+    });
+})->with([
+    // an address needs no "/": the first row is a redirect, not the column names
+    'no column names, the first old address without a slash' => fn () => ["vi,gioi-thieu.html,/gioi-thieu,301\nvi,/b-cu,/b-moi,301\n", 2, [], '/gioi-thieu.html'],
+    'one row, default language, old address without a slash' => fn () => [",gioi-thieu.html,/gioi-thieu,301\n", 1, [], '/gioi-thieu.html'],
+    // a language that is off is still a redirect row: reported with its line, never dropped
+    'a first row in a language that is off' => fn () => ["fr,gioi-thieu.html,/x,301\nvi,/a-cu,/a-moi,301\n", 1, [rimpLine(1, __('admin.rd.csv_err_lang', ['lang' => 'fr', 'list' => 'vi, en']))], '/a-cu'],
+    // the column names are found on the first line that is not blank
+    'column names after a blank line' => fn () => ["\nngon_ngu,dia_chi_cu,dia_chi_moi,kieu\nvi,/a-cu,/a-moi,301\n", 1, [], '/a-cu'],
+    'semicolon column names after a blank line' => fn () => ["\r\nngon_ngu;dia_chi_cu;dia_chi_moi;kieu\r\nvi;/a-cu;/a-moi;302\r\n", 1, [], '/a-cu'],
+]);
+
+it('shows a sample in the admin’s language that the import reads as column names and two rows', function (string $locale): void {
+    $admin = blockLibraryUser(1, 'admin');
+    $sample = __('admin.rd.csv_sample', [], $locale);
+
+    expect(Lang::has('admin.rd.csv_sample', $locale, false))->toBeTrue();
+
+    rimpIn(fn () => Livewire::actingAs($admin)->test(Redirects::class)->call('openCsv')
+        ->set('csvFile', rimpFile($sample."\n"))
+        ->assertSet('csvError', '')->assertSet('csvOkN', 2)->assertSet('csvErrN', 0));
+})->with(['vi', 'en', 'ja', 'zh']);
+
+it('shows the sample from the language file, not written into the screen', function (): void {
+    $admin = blockLibraryUser(1, 'admin');
+
+    rimpIn(fn () => Livewire::actingAs($admin)->test(Redirects::class)->call('openCsv')
+        ->assertSee(__('admin.rd.csv_sample')));
+
+    $view = (string) file_get_contents(base_path('app/Modules/Admin/resources/views/livewire/settings/redirects.blade.php'));
+    expect($view)->not->toContain('ngon_ngu')->not->toContain('/san-pham-cu');
+});
+
+it('deletes the chosen file and clears the preview when the dialog is closed in the browser', function (): void {
+    $admin = blockLibraryUser(1, 'admin');
+
+    rimpIn(function () use ($admin): void {
+        $page = Livewire::actingAs($admin)->test(Redirects::class)->call('openCsv')
+            ->set('csvFile', rimpFile("vi,/mot,/dich-1,301\n"))->assertSet('csvReady', true);
+        $file = $page->get('csvFile');
+        expect($file)->toBeInstanceOf(TemporaryUploadedFile::class)->and($file->exists())->toBeTrue();
+
+        // Escape, the backdrop or the × set csvOpen through entangle; no method is called
+        $page->set('csvOpen', false)
+            ->assertSet('csvFile', null)->assertSet('csvReady', false)->assertSet('csvOkN', 0)->assertSet('csvOk', []);
+
+        expect($file->exists())->toBeFalse();
+    });
+
+    expect(rimpRows(1))->toBe([]);
+});
+
+it('refuses closing the dialog through its state to a member who may not manage settings', function (): void {
+    $user = blockLibraryUser(1, 'viewer');
+
+    rimpIn(fn () => Livewire::actingAs($user)->test(Redirects::class)->set('csvOpen', false)->assertForbidden());
+});
+
+it('reads the redirects its checks follow in a few queries, still catching a loop through a saved one or inside the file', function (): void {
+    $admin = blockLibraryUser(1, 'admin');
+    rimpIn(fn () => Redirect::query()->create(['locale' => 'vi', 'from_path' => '/da-co', 'to_path' => '/chuoi-1', 'status_code' => 301, 'source' => Redirect::SOURCE_MANUAL]));
+
+    // a chain written backwards: each row's new address already leads on, up to the length a loop check follows
+    $lines = array_map(fn (int $i): string => "vi,/c-{$i},/c-".($i + 1).',301', range(100, 1));
+    $lines[] = 'vi,/chuoi-1,/da-co,301';
+    $lines[] = 'vi,/c-101,/c-95,301';
+    $lines[] = 'vi,/da-co,/khac,301';
+
+    rimpIn(function () use ($admin, $lines): void {
+        $page = Livewire::actingAs($admin)->test(Redirects::class)->call('openCsv');
+        $queries = 0;
+        DB::listen(function () use (&$queries): void {
+            $queries++;
+        });
+        $page->set('csvFile', rimpFile(implode("\n", $lines)."\n"))->assertSet('csvOkN', 100)->assertSet('csvErrN', 3);
+
+        // one write per good row and a handful of reads, never one read per row and per step
+        expect($queries)->toBeLessThan(100 + 25);
+        expect($page->get('csvErrs'))->sequence(
+            fn ($e) => $e->toStartWith('Dòng 101: ')->toContain('/chuoi-1 → /da-co → /chuoi-1'),
+            fn ($e) => $e->toStartWith('Dòng 102: ')->toContain('/c-101 → /c-95 → /c-96'),
+            fn ($e) => $e->toBe(rimpLine(103, __('admin.rd.err_taken', ['to' => '/chuoi-1']))),
+        );
+    });
+
+    expect(rimpRows(1))->toHaveCount(1);
 });

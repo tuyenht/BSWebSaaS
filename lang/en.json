@@ -6889,6 +6889,7 @@
     "admin.rd.csv_title": "Import redirects from a file",
     "admin.rd.csv_close": "Close the import box",
     "admin.rd.csv_how": "One redirect per line, in 4 columns: language · old address · new address · kind (301 = moved for good, 302 = moved for now). The first line holds the column names. Saving from Excel as CSV works.",
+    "admin.rd.csv_sample": "language,old_address,new_address,kind\nvi,/san-pham-cu,/san-pham,301\nen,/old-page,/en/about,301",
     "admin.rd.csv_pick": "Choose a CSV file",
     "admin.rd.csv_reading": "Reading the file…",
     "admin.rd.csv_ok_n": ":n good lines",

@@ -6889,6 +6889,7 @@
     "admin.rd.csv_title": "从文件导入重定向",
     "admin.rd.csv_close": "关闭导入窗口",
     "admin.rd.csv_how": "每行一条重定向，共 4 列：语言 · 旧地址 · 新地址 · 类型（301 = 永久转移，302 = 临时转移）。第一行是列名。从 Excel 另存为 CSV 即可。",
+    "admin.rd.csv_sample": "语言,旧地址,新地址,类型\nvi,/san-pham-cu,/san-pham,301\nen,/old-page,/en/about,301",
     "admin.rd.csv_pick": "选择 CSV 文件",
     "admin.rd.csv_reading": "正在读取文件…",
     "admin.rd.csv_ok_n": ":n 行有效",

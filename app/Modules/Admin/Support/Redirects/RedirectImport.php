@@ -26,6 +26,9 @@ use Throwable;
  * address taken twice and no loop. Rows are checked and written one after another inside ONE
  * transaction, so a later row is checked against the earlier ones (a duplicate or a loop inside the
  * file is caught as well). The preview runs exactly that and rolls it back; the import commits it.
+ * The redirects those checks follow are read up front in a few batched queries (RedirectLookup), so
+ * a file costs about one write per good row, not a read per row and per step of a chain; the unique
+ * index on the old address stays the last word on a row taken meanwhile.
  *
  * Every row is written through the Redirect model, so its site is the current site (the site scope
  * and RLS); the transaction starts only when the database session's site is the current site, and
@@ -63,8 +66,9 @@ final readonly class RedirectImport
     }
 
     /**
-     * The rows of a file's content, or what is wrong with it as a whole. The first row is skipped
-     * when it is the column names (its old address holds no "/"). The cells are split on the
+     * The rows of a file's content, or what is wrong with it as a whole. The first row that is not
+     * blank is skipped when it is the column names (isHeader); any other row is a redirect, and a
+     * row that cannot be one is reported with its line, never dropped. The cells are split on the
      * separator the first row uses most: a comma, a semicolon (Excel in some languages) or a tab.
      *
      * @return array{error: string}|array{rows: list<array{line: int, cells: list<string>}>}
@@ -86,7 +90,8 @@ final readonly class RedirectImport
             return ['error' => (string) __('admin.rd.csv_err_type')];
         }
 
-        $first = strtok($bytes, "\n");
+        // the first line that is not blank (a file may open with an empty line)
+        $first = preg_match('/^[^\n]*\S[^\n]*$/m', $bytes, $m) === 1 ? $m[0] : '';
         $counts = [',' => substr_count($first, ','), ';' => substr_count($first, ';'), "\t" => substr_count($first, "\t")];
         arsort($counts);
         $separator = (string) array_key_first($counts);
@@ -101,6 +106,7 @@ final readonly class RedirectImport
 
         $rows = [];
         $line = 0;
+        $headerSlot = true;
         try {
             while (($cells = fgetcsv($stream, null, $separator, '"', '')) !== false) {
                 $line++;
@@ -108,8 +114,11 @@ final readonly class RedirectImport
                 if (implode('', $cells) === '') {
                     continue;
                 }
-                if ($line === 1 && ! str_contains($cells[1] ?? '', '/')) {
-                    continue;
+                if ($headerSlot) {
+                    $headerSlot = false;
+                    if ($this->isHeader($cells)) {
+                        continue;
+                    }
                 }
                 if (count($rows) === self::MAX_ROWS) {
                     return ['error' => (string) __('admin.rd.csv_err_rows', ['max' => self::MAX_ROWS])];
@@ -121,6 +130,24 @@ final readonly class RedirectImport
         }
 
         return $rows === [] ? ['error' => (string) __('admin.rd.csv_err_empty')] : ['rows' => $rows];
+    }
+
+    /**
+     * Whether a row is the column names, not a redirect: its first cell is a word that is neither an
+     * enabled language nor shaped like a language code («ngon_ngu», «language», «言語»), and its old
+     * address holds no "/". A first row of «vi,gioi-thieu.html,…» or «,gioi-thieu.html,…» is a
+     * redirect (an address needs no "/"), and «fr,…» is one with a language that is off, reported.
+     *
+     * @param  list<string>  $cells
+     */
+    private function isHeader(array $cells): bool
+    {
+        $lang = strtolower($cells[0] ?? '');
+
+        return $lang !== ''
+            && ! in_array($lang, $this->locales->enabled(), true)
+            && preg_match('/\A[a-z]{2,3}(?:[-_][a-z0-9]{2,8})?\z/', $lang) !== 1
+            && ! str_contains($cells[1] ?? '', '/');
     }
 
     /**
@@ -144,11 +171,22 @@ final readonly class RedirectImport
         $enabled = $this->locales->enabled();
         $default = $this->locales->default();
         $ok = $errors = [];
+        $lookup = new RedirectLookup;
         $connection = DB::connection();
         $connection->beginTransaction();
         try {
+            // the redirects the rows' checks follow, read in a few queries rather than per row and step
+            $wanted = [];
             foreach ($rows as $row) {
-                [$problem, $saved] = $this->one($row['cells'], $enabled, $default, $hosts, $external);
+                $locale = count($row['cells']) >= 3 ? $this->locale($row['cells'][0], $default) : '';
+                if (in_array($locale, $enabled, true)) {
+                    $wanted[] = [$locale, $row['cells'][1], $row['cells'][2]];
+                }
+            }
+            $this->book->preload($lookup, $wanted, $hosts);
+
+            foreach ($rows as $row) {
+                [$problem, $saved] = $this->one($row['cells'], $enabled, $default, $hosts, $external, $lookup);
                 if ($saved === null) {
                     $errors[] = (string) __('admin.rd.csv_line', ['line' => $row['line'], 'problem' => $problem]);
 
@@ -157,6 +195,7 @@ final readonly class RedirectImport
                 if ($saved->site_id !== $siteId) {
                     throw new RuntimeException('A redirect was written outside the current site.');
                 }
+                $lookup->put($saved->locale, $saved->from_path, $saved->to_path);
                 $ok[] = ['locale' => $saved->locale, 'from' => $saved->from_path, 'to' => $saved->to_path, 'code' => $saved->status_code];
             }
             $write ? $connection->commit() : $connection->rollBack();
@@ -177,7 +216,7 @@ final readonly class RedirectImport
      * @param  list<string>  $hosts
      * @return array{0: string, 1: Redirect|null}
      */
-    private function one(array $cells, array $enabled, string $default, array $hosts, bool $external): array
+    private function one(array $cells, array $enabled, string $default, array $hosts, bool $external, RedirectLookup $lookup): array
     {
         if (count($cells) < 3) {
             return [(string) __('admin.rd.csv_err_cols'), null];
@@ -185,7 +224,7 @@ final readonly class RedirectImport
         [$lang, $from, $to] = $cells;
         $kind = $cells[3] ?? '';
 
-        $locale = $lang === '' ? $default : strtolower($lang);
+        $locale = $this->locale($lang, $default);
         if (! in_array($locale, $enabled, true)) {
             return [(string) __('admin.rd.csv_err_lang', ['lang' => $lang, 'list' => implode(', ', $enabled)]), null];
         }
@@ -194,12 +233,18 @@ final readonly class RedirectImport
         }
         $code = $kind === '302' ? 302 : 301;
 
-        $problems = $this->book->problems(null, $locale, $from, $to, $hosts, $external);
+        $problems = $this->book->problems(null, $locale, $from, $to, $hosts, $external, $lookup);
         if ($problems !== []) {
             return [(string) ($problems['from'] ?? $problems['to'] ?? ''), null];
         }
         $saved = $this->book->save(null, $locale, $from, $to, $code, $hosts, $external);
 
         return $saved === null ? [(string) __('admin.rd.csv_err_busy'), null] : ['', $saved];
+    }
+
+    /** A row's language: the website's default when the cell is empty. */
+    private function locale(string $lang, string $default): string
+    {
+        return $lang === '' ? $default : strtolower($lang);
     }
 }
