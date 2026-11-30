@@ -4767,6 +4767,7 @@
     "blocks.col_name": "Block name",
     "blocks.col_key": "Reference code",
     "blocks.col_region": "Region",
+    "blocks.col_langs": "Languages",
     "blocks.col_usage": "Used in",
     "blocks.col_status": "Status",
     "blocks.updated": "Updated :day",
