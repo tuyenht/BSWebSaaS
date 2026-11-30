@@ -2951,7 +2951,7 @@ final class Index extends Component
                     ? __('admin.state.entries_text', ['role' => $role])
                     : __('admin.state.entries_text_plain'),
                 // «Nhờ cấp quyền», as the 403 page offered it before this screen drew its own card
-                'ask' => AdminErrorPages::accessRequest(request()),
+                'askAccess' => AdminErrorPages::accessRequest(request()),
             ]);
         }
 

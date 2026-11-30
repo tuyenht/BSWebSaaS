@@ -5,10 +5,11 @@
      board has one · $icon = the card's icon (default the lock) · $align = the card's board layout (center | start)
      · $open = a way on to what the member may still see ['url', 'icon', 'label'], drawn first as the main button
      · $back = whether «Về Tổng quan» leads on (a console card on the boards has none) · $backIcon = its icon,
-     as the screen's board draws it · $ask = the 403 page's «Nhờ cấp quyền» (AdminErrorPages::accessRequest),
-     drawn first with the same partial when the member may ask for this screen, with its sent / no-more line. --}}
+     as the screen's board draws it · $askAccess = the 403 page's «Nhờ cấp quyền» (AdminErrorPages::accessRequest),
+     drawn first with the same partial when the member may ask for this screen, with its sent / no-more line
+     (a name of its own, type-checked: a screen that @includes this view hands it all of its own variables). --}}
 <div class="flex flex-col gap-4">
-    @php($ask ??= null)
+    @php($ask = is_array($askAccess ?? null) ? $askAccess : null)
     <x-bs-admin::screen-head :title="$title" :guide="false" />
 
     <x-bs-admin::state-card :title="$heading" :icon="$icon ?? 'ri-lock-2'" :align="$align ?? 'center'">
