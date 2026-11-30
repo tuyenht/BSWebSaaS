@@ -218,6 +218,14 @@ return new class extends Migration {
         DB::statement('CREATE INDEX CONCURRENTLY IF NOT EXISTS sites_extra_idx ON sites (name)');
     }
 };"; git -C "$SRC" add -A && gitc -m connread; CONNREAD=$(git -C "$SRC" rev-parse HEAD)
+branch t-connvar; w database/migrations/2300_01_01_000000_add_col_and_idx.php "<?php
+return new class extends Migration {
+    public \$withinTransaction = false;
+    public function up(): void {
+        Schema::connection(\"{\$this->name(config('database.admin'))}\")->table('sites', fn (\$t) => \$t->text('extra')->nullable());
+        DB::statement('CREATE INDEX CONCURRENTLY IF NOT EXISTS sites_extra_idx ON sites (extra)');
+    }
+};"; git -C "$SRC" add -A && gitc -m connvar; CONNVAR=$(git -C "$SRC" rev-parse HEAD)
 branch t-recreate; w database/migrations/2300_01_01_000000_add_col_and_idx.php "<?php
 return new class extends Migration {
     public \$withinTransaction = false;
@@ -540,6 +548,8 @@ fresh "$ESCAPES"; release "${CC_REL[@]}"; launch
 ok '[ "$RC" = 1 ] && says "tách làm hai tệp"' "a column change written with PHP \\n and \\t escapes is refused"
 fresh "$CONNNL"; release "${CC_REL[@]}"; launch
 ok '[ "$RC" = 1 ] && says "tách làm hai tệp"' "a column change whose connection call ends its line is refused"
+fresh "$CONNVAR"; release "${CC_REL[@]}"; launch
+ok '[ "$RC" = 1 ] && says "tách làm hai tệp"' "a connection named by a string with braces is still seen"
 fresh "$CONNREAD"; release "${CC_REL[@]}"; launch
 ok '! says "tách làm hai tệp"' "a connection read beside a query builder call on another connection is not a column change"
 fresh "$RECREATE"; release "${CC_REL[@]}"; launch

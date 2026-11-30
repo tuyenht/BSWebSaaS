@@ -214,6 +214,8 @@ mig_flags() { # mig_flags <git dir> <commit> <name> → space list of: raw nonad
     grep -qE '\$withinTransaction[[:space:]]*=[[:space:]]*false' <<< "$t" && f="$f concurrent"
     echo "${f# }"
 }
+# an optional connection(…)-> call, its parentheses balanced two levels deep
+SCHEMA_CONN='(connection\(([^()]|\(([^()]|\([^()]*\))*\))*\)[[:space:]]*->[[:space:]]*)?'
 mig_colchange() { # mig_colchange <git dir> <commit> <name>: true when the file changes the columns of an existing
     # table that stays (the cached-plan error needs a table whose result columns change): Schema::table, dropColumns,
     # whenTableHasColumn/whenTableDoesntHaveColumn (also through Schema::connection(…)), or raw SQL that adds, drops,
@@ -222,9 +224,9 @@ mig_colchange() { # mig_colchange <git dir> <commit> <name>: true when the file 
     local t r=1
     t=$(mig_scan "$@"); t=${t//$'\n'/ }; t=${t//$'\t'/ }; t=${t//\\n/ }; t=${t//\\t/ }   # also PHP's written \n \t
     shopt -s nocasematch
-    [[ $t =~ Schema::(connection\([^;{]*\)[[:space:]]*->[[:space:]]*)?(table|dropColumns|whenTableHasColumn|whenTableDoesntHaveColumn)\( ]] && r=0
+    [[ $t =~ Schema::${SCHEMA_CONN}(table|dropColumns|whenTableHasColumn|whenTableDoesntHaveColumn)\( ]] && r=0
     # a table dropped or renamed and then created again under a name the pooled plans still point at
-    [[ $t =~ Schema::(connection\([^;{]*\)[[:space:]]*->[[:space:]]*)?(drop|dropIfExists|rename)\( && $t =~ Schema::(connection\([^;{]*\)[[:space:]]*->[[:space:]]*)?create\( ]] && r=0
+    [[ $t =~ Schema::${SCHEMA_CONN}(drop|dropIfExists|rename)\( && $t =~ Schema::${SCHEMA_CONN}create\( ]] && r=0
     [[ $t =~ (ADD|DROP|ALTER|RENAME)[[:space:]]+COLUMN[[:space:]] ]] && r=0
     shopt -u nocasematch
     return $r
