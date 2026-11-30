@@ -74,6 +74,19 @@ function ptlWithPictures(): array
     throw new RuntimeException('no template with pictures');
 }
 
+it('keeps the library files white-label: the brand only as :brand, every picture with its file', function (): void {
+    $dir = base_path('database/page-templates');
+    $raw = (string) file_get_contents($dir.'/templates.json').file_get_contents($dir.'/block-presets.json').file_get_contents($dir.'/sample-registry.json');
+    $platform = PageTemplateLibrary::brand();
+
+    expect($raw)->toContain(PageTemplateLibrary::BRAND)
+        ->and($platform === '' || ! str_contains($raw, $platform))->toBeTrue('the platform brand is written out instead of :brand')
+        ->and(file_exists($dir.'/pack.json'))->toBeFalse('the library is not a content pack');
+    foreach (app(PageTemplateLibrary::class)->slots() as $slot => $file) {
+        expect(is_file($file['path']))->toBeTrue("slot {$slot} has no file");
+    }
+});
+
 it('reads every template and block preset of the library, each with blocks', function (): void {
     $library = app(PageTemplateLibrary::class);
 
