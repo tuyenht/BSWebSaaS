@@ -728,7 +728,7 @@ s7() {
     date +%s > "$STATE/data-ok"
 }
 s8() {
-    local t7 x p want c css added removed log
+    local t7 x p want c css added removed log out
     need_state t7 7; need_state data-ok 7; need_state log-from 7
     fresh "$STATE/t7" "Mốc nạp lại của bước 7" "Chạy lại dòng tmux với \"7\""
     t7=$(cat "$STATE/t7")
@@ -754,9 +754,10 @@ s8() {
         x=$(docker exec "$PREFIX$c" php -r '$c = @include "/app/bootstrap/cache/config.php"; echo empty($c["database"]["connections"]["pgsql_admin"]["password"]) ? "unset" : "SET";')
         expect "$PREFIX$c: mật khẩu trong config cache" "$x" "unset"
         # what a process prints before the logger exists (a crash at start) is only here
-        x=$(docker logs --since "$t7" "$PREFIX$c" 2>&1 | grep -c 'cached plan must not change result type' || true)
+        out=$(docker logs --since "$t7" "$PREFIX$c" 2>&1) || die "không đọc được docker logs của $PREFIX$c"
+        x=$(grep -ac 'cached plan must not change result type' <<< "$out" || true)
         expect "lỗi 'cached plan' $PREFIX$c in ra từ lúc nạp lại" "$x" "0"
-        echo "Dòng lỗi $PREFIX$c in ra từ lúc nạp lại: $(docker logs --since "$t7" "$PREFIX$c" 2>&1 | grep -ciE 'error|exception|fatal' || true)"
+        echo "Dòng lỗi $PREFIX$c in ra từ lúc nạp lại: $(grep -aciE 'error|exception|fatal' <<< "$out" || true)"
     done
     if declare -F release_smoke >/dev/null; then release_smoke; fi
     # printed, not a stop: a visitor's bad request can log an error too. Time and level only: a message can hold

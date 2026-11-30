@@ -478,6 +478,8 @@ fresh "$FULL"; touch "$FAKE/log-gone-on-reload"; launch
 ok '[ "$RC" = 1 ] && says "DỪNG (bước 8)" && says "không đọc được"' "a log that vanished by step 8 stops the run instead of reading as no errors"
 fresh "$FULL"; echo 'PHP Fatal error: cached plan must not change result type' > "$FAKE/logs-fake_deploy_horizon"; launch
 ok '[ "$RC" = 1 ] && says "DỪNG (bước 8)"' "what a container printed itself is still read"
+fresh "$FULL"; touch "$FAKE/logs-fail"; launch
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 8)" && says "không đọc được docker logs"' "docker logs that cannot be read stops step 8 instead of reading as no errors"
 fresh "$FULL"; launch; rm "$PROD/storage/logs/laravel.log"; launch rollback
 ok '[ "$RC" = 0 ] && head_is "$OLD"' "a rollback goes on without the log file"
 
