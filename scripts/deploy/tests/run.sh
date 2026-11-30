@@ -467,6 +467,8 @@ ok '[ "$RC" = 1 ] && says "DỪNG (bước 0)" && head_is "$OLD"' "a missing log
 fresh "$FULL"; touch "$FAKE/fail-reload-once"; launch; : > "$PROD/storage/logs/laravel.log"
 echo '[2026-01-02 00:00:00] production.ERROR: cached plan must not change result type' > "$FAKE/log-on-reload"; launch 7
 ok '[ "$RC" = 1 ] && says "DỪNG (bước 8)" && says "cached plan"' "a log emptied between two attempts is still read"
+fresh "$FULL"; touch "$FAKE/log-emptied-on-reload"; echo '[2026-01-02 00:00:00] production.ERROR: cached plan must not change result type' > "$FAKE/log-on-reload"; launch
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 8)" && says "cached plan" && [ "$(stat -c %s "$PROD/storage/logs/laravel.log")" -lt "$(cat "$RUNS"/*/log-from)" ]' "a log emptied after its size was noted is read from its start"
 
 fresh "$FULL"; echo "daily=/app/storage/logs/laravel.log debug" > "$FAKE/log-channel-after-reload"; launch
 ok '[ "$RC" = 1 ] && says "DỪNG (bước 8)" && says "không ghi cảnh báo và lỗi"' "a config that starts logging elsewhere stops step 8"
