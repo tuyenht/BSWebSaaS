@@ -91,7 +91,7 @@
                 {{-- always in the page, so a screen reader hears the line when it appears --}}
                 <p id="customers-search-hint" role="status" class="m-0 empty:hidden">@if ($searchNoLetters)<span class="mt-1.5 flex items-start gap-1.5 text-small text-text-muted"><x-bs-admin::icon name="ri-information" class="mt-0.5 size-4 shrink-0" /><span>{{ __('admin.customers_search_no_letters') }}</span></span>@endif</p>
             </div>
-            <x-bs-admin::filter-panel sheet="phone" class="shrink-0 flex-nowrap min-[900px]:ms-auto" :sections="$sections" :label="__('admin.list.filter')"
+            <x-bs-admin::filter-panel opens="dropdown" class="shrink-0 flex-nowrap min-[900px]:ms-auto" :sections="$sections" :label="__('admin.list.filter')"
                 :active="count($chosenPlans)" :active-narrow="count($chosenPlans) + ($tab !== 'all' ? 1 : 0)"
                 :results="__('admin.customers_filter_see', ['n' => $num($matched)])" clear="clearFilters" />
             {{-- Cột (from 900): Khách hàng and Trạng thái always show. Opening focuses the first choice; Esc puts focus back. --}}

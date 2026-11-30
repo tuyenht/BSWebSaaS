@@ -84,7 +84,7 @@
                     <x-bs-admin::search id="blocks-search" :label="__('blocks.search_label')" :placeholder="__('blocks.search_placeholder')"
                         maxlength="100" wire:model.live.debounce.300ms="search" />
                 </div>
-                <x-bs-admin::filter-panel sheet="phone" class="shrink-0 flex-nowrap min-[900px]:ms-auto" :sections="$sections" :label="__('admin.list.filter')"
+                <x-bs-admin::filter-panel opens="dropdown" class="shrink-0 flex-nowrap min-[900px]:ms-auto" :sections="$sections" :label="__('admin.list.filter')"
                     :active="0" :active-narrow="$narrowActive"
                     :results="__('blocks.filter_see', ['n' => $num($matched)])" clear="clearFilters" clear-closes />
             </div>

@@ -134,7 +134,7 @@
                     </div>
                 @endif
                 <div class="flex shrink-0 flex-nowrap items-center gap-2 min-[900px]:ms-auto">
-                    <x-bs-admin::filter-panel sheet="phone" class="flex-nowrap" :sections="$sections" :label="__('admin.list.filter')"
+                    <x-bs-admin::filter-panel opens="dropdown" class="flex-nowrap" :sections="$sections" :label="__('admin.list.filter')"
                         :active="$active" :active-narrow="$active + ($tab !== RedirectDirectory::TAB_LIVE ? 1 : 0)"
                         :results="__('admin.rd.f_see', ['n' => $num($matched)])" clear="clearFilters" />
                     <x-bs-admin::sort-menu :options="$sorts" :active="$sort" :lit="$sort !== RedirectDirectory::SORT_NEW" set="setSort" />

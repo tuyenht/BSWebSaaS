@@ -77,7 +77,7 @@
                     <x-bs-admin::search id="support-search" :label="__('admin.support.list.search_label')" :placeholder="__('admin.support.list.search_hint')"
                         maxlength="100" wire:model.live.debounce.300ms="search" />
                 </div>
-                <x-bs-admin::filter-panel sheet="phone" class="shrink-0 flex-nowrap" :sections="$sections" :label="__('admin.list.filter')"
+                <x-bs-admin::filter-panel opens="dropdown" class="shrink-0 flex-nowrap" :sections="$sections" :label="__('admin.list.filter')"
                     :active="$active" :active-narrow="$active + ($tab !== SupportSessions::TAB_ALL ? 1 : 0)"
                     :results="__('admin.support.list.see', ['n' => $num($matched)])" clear="clearFilters" />
                 <x-bs-admin::cols-menu class="ms-auto hidden min-[900px]:block" id="support-cols" :options="$colLabels" :selected="$cols"
