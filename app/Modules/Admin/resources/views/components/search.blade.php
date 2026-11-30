@@ -16,10 +16,12 @@
     // touch; the focus ring sits on the box. Extra attributes (wire:model.live.debounce, id, autofocus) go on the <input>.
     // `kbd` (canvas .sx-search kbd, board 16): the «/» key puts the cursor in the field from anywhere on the
     // screen but another field, and a small «/» at the end of the box says so; a touch screen has no key
-    // to press, so the mark is not drawn there (the key still works on a keyboard attached to it).
+    // to press, so the mark is not drawn there (the key still works on a keyboard attached to it). It stays
+    // quiet with Ctrl, Cmd or Alt held (the browser's and the screen reader's own shortcuts) and while any
+    // dialog is open — every aria-modal one on the page is checked, since a hidden sheet may come first.
 @endphp
 <label class="flex min-h-control min-w-0 items-center gap-2 rounded border border-border-input bg-surface ps-3 pe-1 text-body focus-ring-within transition-colors any-pointer-coarse:min-h-hit focus-within:border-primary-text"
-    @if ($kbd) x-data x-on:keydown.slash.window="if (! $event.target.closest?.('input, textarea, select, [contenteditable]:not([contenteditable=false])') && ! document.querySelector('[aria-modal=true]')?.checkVisibility?.()) { $event.preventDefault(); $el.querySelector('input').focus() }" @endif>
+    @if ($kbd) x-data x-on:keydown.slash.window="if ($event.ctrlKey || $event.metaKey || $event.altKey) { return; } if (! $event.target.closest?.('input, textarea, select, [contenteditable]:not([contenteditable=false])') && ! [...document.querySelectorAll('[aria-modal=true]')].some((d) => d.getClientRects().length > 0)) { $event.preventDefault(); $el.querySelector('input').focus() }" @endif>
     <x-bs-admin::icon name="ri-search" class="size-4 shrink-0 text-text-muted" />
     <input
         type="search"

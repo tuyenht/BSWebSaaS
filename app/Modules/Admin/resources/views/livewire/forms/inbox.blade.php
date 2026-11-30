@@ -277,7 +277,7 @@
                     </div>
                 @endif
                 {{-- From 940 (the screen's own width) the list is the narrow column beside the lead: its filters
-                     fold into the one «Lọc» button there too, opening as a panel under it (board 16 K69.3) --}}
+                     fold into the one «Lọc» button there too, opening as a panel under it (board 16) --}}
                 <x-bs-admin::filter-panel class="ms-auto" :sections="$sections" :active="$filterCount" :active-narrow="$filterCount + ($tab !== 'all' ? 1 : 0)"
                     :split-at="['one' => '@min-[58.75rem]/kl:block', 'sections' => '@min-[58.75rem]/kl:hidden']"
                     clear="clearAllFilters" :clear-closes="true" :results="__('leads.show_n', ['n' => $fmt($countOf($matchN))])" :label="__('admin.list.filter')" />
@@ -369,7 +369,7 @@
         </section>
 
         {{-- The lead being read: a column of its own from 940px (it scrolls inside), the whole screen below once opened. --}}
-        <section aria-label="{{ __('leads.detail_label') }}" class="{{ $card }} flex flex-col @max-[58.74rem]/kl:group-data-[open=0]/kl:hidden @min-[58.75rem]/kl:sticky @min-[58.75rem]/kl:top-[calc(var(--topbar-height)+1rem)] @min-[58.75rem]/kl:max-h-[calc(100dvh-var(--topbar-height)-2rem)]">
+        <section aria-label="{{ __('leads.detail_label') }}" class="{{ $card }} flex flex-col @max-[58.74rem]/kl:group-data-[open=0]/kl:hidden @min-[58.75rem]/kl:sticky @min-[58.75rem]/kl:top-[calc(var(--topbar-height)+var(--support-bar-h,0px)+1rem)] @min-[58.75rem]/kl:max-h-[calc(100dvh-var(--topbar-height)-var(--support-bar-h,0px)-2rem)]">
             @if ($d !== null)
                 <div class="px-2 pt-2 @min-[58.75rem]/kl:hidden">
                     <x-bs-admin::button variant="ghost" color="secondary" wire:click="closeLead" x-init="$el.focus({ preventScroll: true })">
@@ -435,14 +435,14 @@
                         <div class="flex flex-col gap-1.5">
                             <span class="text-small font-medium text-text-strong" id="leads-st-label">{{ __('leads.status_label') }}</span>
                             {{-- The shared segmented choice (board 16 .kl-stbox .sx-seg): one frame, the three steps side by
-                                 side, each 44 tall; they wrap when the frame is too narrow. A radio group: one Tab stop on the
+                                 side, each drawn at the row-control height with a 40 / 44 hit area (the shared `seg`); they wrap when the frame is too narrow. A radio group: one Tab stop on the
                                  chosen step, ← → (↑ ↓) choose the next one, as a radio group does. --}}
                             <div role="radiogroup" aria-labelledby="leads-st-label" class="seg self-start" data-lead-status
                                  x-on:keydown="const d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[$event.key]; if (! d) return; $event.preventDefault(); const b = [...$el.querySelectorAll('[role=radio]')], n = b[(Math.max(0, b.indexOf(document.activeElement)) + d + b.length) % b.length]; n.focus(); n.click()">
                                 @foreach ($segs as [$key, $icon])
                                     @php $isSt = $d['status'] === $key; @endphp
                                     <button type="button" role="radio" aria-checked="{{ $isSt ? 'true' : 'false' }}" tabindex="{{ $isSt ? '0' : '-1' }}"
-                                        class="inline-flex min-h-hit items-center justify-center gap-1.5 aria-checked:bg-surface aria-checked:font-semibold aria-checked:text-primary-text aria-checked:shadow-[0_1px_2px_rgb(56_65_74/0.15),inset_0_0_0_1px_color-mix(in_srgb,var(--color-primary-text)_45%,transparent)]"
+                                        class="inline-flex items-center justify-center gap-1.5 aria-checked:bg-surface aria-checked:font-semibold aria-checked:text-primary-text aria-checked:shadow-[0_1px_2px_rgb(56_65_74/0.15),inset_0_0_0_1px_color-mix(in_srgb,var(--color-primary-text)_45%,transparent)]"
                                         wire:click="setStatus({{ Js::from($open->ulid) }}, {{ Js::from($key) }})">
                                         <x-bs-admin::icon :name="$icon" class="size-4 shrink-0" />{{ __('leads.st_'.$key) }}
                                     </button>

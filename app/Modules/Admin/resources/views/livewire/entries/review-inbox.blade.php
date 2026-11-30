@@ -306,7 +306,7 @@
             <section aria-label="{{ __('admin.inbox.reading') }}" data-guide="reader" data-inbox-reader x-data="bsSeoFields({{ $Js::from($seoConfig) }})"
                      x-trap.inert.noscroll.noautofocus.noreturn="narrow && $wire.detail" x-bind:role="narrow && $wire.detail ? 'dialog' : null"
                      x-bind:aria-modal="narrow && $wire.detail ? 'true' : null" @class([
-                'flex min-w-0 flex-col bg-surface lg:sticky lg:top-[calc(var(--topbar-height)+1rem)] lg:max-h-[calc(100dvh-var(--topbar-height)-2rem)] lg:rounded-md lg:border lg:border-border lg:shadow-card',
+                'flex min-w-0 flex-col bg-surface lg:sticky lg:top-[calc(var(--topbar-height)+var(--support-bar-h,0px)+1rem)] lg:max-h-[calc(100dvh-var(--topbar-height)-var(--support-bar-h,0px)-2rem)] lg:rounded-md lg:border lg:border-border lg:shadow-card',
                 'max-lg:fixed max-lg:inset-0 max-lg:z-50 max-lg:pt-[env(safe-area-inset-top)] max-lg:ps-[env(safe-area-inset-left)] max-lg:pe-[env(safe-area-inset-right)]' => $detail,
                 'max-lg:hidden' => ! $detail,
             ])>

@@ -117,7 +117,7 @@ describe('the leads inbox (board 16)', function (): void {
             ->and($dom->querySelector('button[data-g="new"] [data-hot]'))->toBeNull();
     });
 
-    it('chooses the lead\'s status in one segmented radio group, each step 44 tall, one Tab stop', function (): void {
+    it('chooses the lead\'s status in one segmented radio group, each step at the shared segment size, one Tab stop', function (): void {
         $lead = lipLead();
         $dom = lipDom((string) $this->actingAs(lipOwner())->get('http://a.test/admin/forms/'.$lead->ulid)->assertOk()->getContent());
 
@@ -129,7 +129,8 @@ describe('the leads inbox (board 16)', function (): void {
             ->and($radios?->length)->toBe(3);
         $stops = 0;
         foreach ($radios ?? [] as $radio) {
-            expect($radio->getAttribute('class'))->toContain('min-h-hit');
+            // the shared `seg` sizes each step (row-control height, 40 / 44 hit area); a height class here would be overridden
+            expect($radio->getAttribute('class'))->not->toContain('min-h-');
             $stops += $radio->getAttribute('tabindex') === '0' ? 1 : 0;
         }
         expect($stops)->toBe(1)
@@ -148,7 +149,11 @@ describe('the leads inbox (board 16)', function (): void {
             ->and($label?->getAttribute('x-on:keydown.slash.window'))->toContain("querySelector('input').focus()")
             // never while typing in another field or with a dialog open
             ->and($label?->getAttribute('x-on:keydown.slash.window'))->toContain('input, textarea, select')
-            ->and($label?->getAttribute('x-on:keydown.slash.window'))->toContain('[aria-modal=true]');
+            // nor with Ctrl, Cmd or Alt held: those keys belong to the browser and the screen reader
+            ->and($label?->getAttribute('x-on:keydown.slash.window'))->toStartWith('if ($event.ctrlKey || $event.metaKey || $event.altKey) { return; }')
+            // any open dialog stops it, not only the first one in the page (the leads screen's hidden filter sheet comes first)
+            ->and($label?->getAttribute('x-on:keydown.slash.window'))->toContain("[...document.querySelectorAll('[aria-modal=true]')].some((d) => d.getClientRects().length > 0)")
+            ->and($label?->getAttribute('x-on:keydown.slash.window'))->not->toContain("document.querySelector('[aria-modal=true]')");
     });
 
     it('folds the filters into the one «Lọc» button from 940 of the screen, opening as a panel under it', function (): void {
@@ -228,12 +233,14 @@ it('words the order step as locked for a member who only sees the categories', f
         ->and($order($theirs)['v'][0]['text'])->toBe(__('guide.cats.order_off'));
 })->with(['cats', 'catalog_cats']);
 
-it('places a sticky reader under the admin top bar (the top bar height token)', function (string $view): void {
+it('places a sticky reader under the admin top bar and a support session\'s bar above it', function (string $view, string $at): void {
     $src = (string) file_get_contents(base_path("app/Modules/Admin/resources/views/livewire/{$view}.blade.php"));
 
-    expect($src)->toContain('lg:sticky lg:top-[calc(var(--topbar-height)+1rem)]')
-        ->not->toContain('lg:sticky lg:top-4');
-})->with(['entries/review-inbox', 'forms/editor']);
+    expect($src)->toContain($at.':sticky '.$at.':top-[calc(var(--topbar-height)+var(--support-bar-h,0px)+1rem)]')
+        ->not->toContain('top-[calc(var(--topbar-height)+1rem)]')
+        ->not->toContain(':top-4')
+        ->not->toContain('100dvh-var(--topbar-height)-2rem');
+})->with([['entries/review-inbox', 'lg'], ['forms/editor', 'lg'], ['forms/inbox', '@min-[58.75rem]/kl']]);
 
 it('draws a tab row\'s line in the strong border', function (): void {
     $tabs = (string) $this->blade('<x-bs-admin::tabs :tabs="[\'a\' => \'A\', \'b\' => \'B\']" />');
