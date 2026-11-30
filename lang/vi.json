@@ -4767,6 +4767,7 @@
     "blocks.col_name": "Tên khối",
     "blocks.col_key": "Mã tham chiếu",
     "blocks.col_region": "Vùng dùng",
+    "blocks.col_langs": "Ngôn ngữ",
     "blocks.col_usage": "Dùng ở",
     "blocks.col_status": "Trạng thái",
     "blocks.updated": "Cập nhật :day",
