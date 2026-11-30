@@ -47,7 +47,7 @@
       "props": {
        "heading": "Chế tác tinh hoa – nâng tầm chính xác",
        "paragraphs": [
-        "Bảo Sơn tự hào mang đến các giải pháp toàn diện về thiết kế và gia công đồ gá, jig, khuôn mẫu và các chi tiết máy công nghệ cao.",
+        ":brand tự hào mang đến các giải pháp toàn diện về thiết kế và gia công đồ gá, jig, khuôn mẫu và các chi tiết máy công nghệ cao.",
         "Với đội ngũ kỹ sư dày dạn kinh nghiệm, hệ thống máy móc CNC hiện đại và quy trình quản lý chất lượng nghiêm ngặt theo tiêu chuẩn ISO 9001:2015, chúng tôi cam kết mỗi sản phẩm xuất xưởng đều đạt đúng dung sai trên bản vẽ, đáp ứng các yêu cầu kỹ thuật khắt khe của khách hàng trong và ngoài nước."
        ],
        "image_url": {
@@ -82,7 +82,7 @@
       "type": "features",
       "props": {
        "heading": "Dịch vụ của chúng tôi",
-       "description": "Với đội ngũ kỹ sư giàu kinh nghiệm và hệ thống máy móc hiện đại, Bảo Sơn cung cấp các giải pháp gia công toàn diện, đáp ứng các yêu cầu kỹ thuật khắt khe.",
+       "description": "Với đội ngũ kỹ sư giàu kinh nghiệm và hệ thống máy móc hiện đại, :brand cung cấp các giải pháp gia công toàn diện, đáp ứng các yêu cầu kỹ thuật khắt khe.",
        "variant": "icon-cards",
        "bg": "tint",
        "layout": "auto",
@@ -157,7 +157,7 @@
       "type": "entry_grid",
       "props": {
        "heading": "Dự án nổi bật",
-       "description": "Những dự án thực tế là minh chứng rõ nét cho năng lực và cam kết của Bảo Sơn về chất lượng.",
+       "description": "Những dự án thực tế là minh chứng rõ nét cho năng lực và cam kết của :brand về chất lượng.",
        "taxonomy_slug": "du-an",
        "limit": 8,
        "variant": "project-cards",
@@ -171,7 +171,7 @@
       "type": "entry_grid",
       "props": {
        "heading": "Tin tức & Sự kiện",
-       "description": "Luôn cập nhật những thông tin mới nhất về hoạt động của Bảo Sơn cũng như các xu hướng nổi bật trong ngành cơ khí chế tạo.",
+       "description": "Luôn cập nhật những thông tin mới nhất về hoạt động của :brand cũng như các xu hướng nổi bật trong ngành cơ khí chế tạo.",
        "taxonomy_slug": "tin-tuc",
        "limit": 3,
        "variant": "news-cards",
@@ -185,7 +185,7 @@
       "type": "cta",
       "props": {
        "heading": "Sẵn sàng nâng tầm dự án của bạn?",
-       "text": "Hãy để các chuyên gia của Bảo Sơn tư vấn giải pháp cơ khí chính xác phù hợp.",
+       "text": "Hãy để các chuyên gia của :brand tư vấn giải pháp cơ khí chính xác phù hợp.",
        "button_label": "Liên hệ ngay",
        "button_url": "/lien-he",
        "variant": "rounded",
@@ -305,14 +305,14 @@
        "heading": "Thư ngỏ từ Ban lãnh đạo",
        "paragraphs": [
         "Kính gửi Quý Chủ đầu tư và Khách hàng!",
-        "Lời đầu tiên, thay mặt Ban lãnh đạo Công ty TNHH Thương mại và Dịch vụ Thiết kế Gia công Cơ khí Bảo Sơn, chúng tôi xin gửi lời chúc sức khỏe, thành đạt, hạnh phúc và lời cảm ơn chân thành tới Quý khách hàng đã, đang và sẽ hợp tác với công ty.",
-        "Được thành lập với sự năng động, sáng tạo và nỗ lực của tập thể cán bộ, công nhân viên, cùng sự hợp tác của Quý vị, Bảo Sơn không ngừng lớn mạnh và phát triển trong lĩnh vực thiết kế và gia công đồ gá, khuôn mẫu.",
-        "Đội ngũ kỹ thuật viên của Bảo Sơn giàu kinh nghiệm, có khả năng tư vấn chuyên sâu, tinh thần kỷ luật, đoàn kết và trách nhiệm cao trong chế tạo cơ khí chính xác, gia công khuôn mẫu và đồ gá. Với chiến lược tập trung đầu tư máy móc, trang thiết bị hiện đại cùng kinh nghiệm và ý tưởng sáng tạo trong thiết kế, chúng tôi luôn đáp ứng và làm hài lòng mọi nhu cầu của khách hàng.",
-        "Chúng tôi lấy chất lượng sản phẩm, dịch vụ và sự hài lòng của Quý khách hàng làm tôn chỉ hành động. Đồng hành cùng sự phát triển của Bảo Sơn là sự thịnh vượng của Quý khách hàng; vì vậy Bảo Sơn luôn chào đón sự hợp tác của các doanh nghiệp trên cả nước, trên cơ sở chia sẻ lợi ích và cùng hướng tới sự phát triển bền vững, lâu dài.",
+        "Lời đầu tiên, thay mặt Ban lãnh đạo Công ty Cơ khí :brand, chúng tôi xin gửi lời chúc sức khỏe, thành đạt, hạnh phúc và lời cảm ơn chân thành tới Quý khách hàng đã, đang và sẽ hợp tác với công ty.",
+        "Được thành lập với sự năng động, sáng tạo và nỗ lực của tập thể cán bộ, công nhân viên, cùng sự hợp tác của Quý vị, :brand không ngừng lớn mạnh và phát triển trong lĩnh vực thiết kế và gia công đồ gá, khuôn mẫu.",
+        "Đội ngũ kỹ thuật viên của :brand giàu kinh nghiệm, có khả năng tư vấn chuyên sâu, tinh thần kỷ luật, đoàn kết và trách nhiệm cao trong chế tạo cơ khí chính xác, gia công khuôn mẫu và đồ gá. Với chiến lược tập trung đầu tư máy móc, trang thiết bị hiện đại cùng kinh nghiệm và ý tưởng sáng tạo trong thiết kế, chúng tôi luôn đáp ứng và làm hài lòng mọi nhu cầu của khách hàng.",
+        "Chúng tôi lấy chất lượng sản phẩm, dịch vụ và sự hài lòng của Quý khách hàng làm tôn chỉ hành động. Đồng hành cùng sự phát triển của :brand là sự thịnh vượng của Quý khách hàng; vì vậy :brand luôn chào đón sự hợp tác của các doanh nghiệp trên cả nước, trên cơ sở chia sẻ lợi ích và cùng hướng tới sự phát triển bền vững, lâu dài.",
         "Chúng tôi hy vọng nhận được sự hợp tác của Quý vị.",
         "Xin trân trọng cảm ơn!",
         "Ban Giám đốc",
-        "Công ty Cơ khí Bảo Sơn"
+        "Công ty Cơ khí :brand"
        ],
        "image_url": {
         "media": "about-letter"
@@ -325,7 +325,7 @@
       "type": "features",
       "props": {
        "heading": "Định hướng phát triển",
-       "description": "Với phương châm “Chính xác – Đúng hẹn – Tận tâm”, Bảo Sơn phát triển theo bốn tiêu chí: chuyên nghiệp, chất lượng, uy tín, tiến bộ.",
+       "description": "Với phương châm “Chính xác – Đúng hẹn – Tận tâm”, :brand phát triển theo bốn tiêu chí: chuyên nghiệp, chất lượng, uy tín, tiến bộ.",
        "variant": "icon-head",
        "bg": "tint",
        "items": [
@@ -405,7 +405,7 @@
       "props": {
        "heading": "Cam kết chất lượng theo tiêu chuẩn quốc tế",
        "paragraphs": [
-        "Hệ thống quản lý chất lượng của Bảo Sơn được chứng nhận phù hợp tiêu chuẩn ISO 9001:2015.",
+        "Hệ thống quản lý chất lượng của :brand được chứng nhận phù hợp tiêu chuẩn ISO 9001:2015.",
         "Số chứng nhận: [Số chứng nhận] · Cấp bởi [Tổ chức chứng nhận]",
         "Hiệu lực đến [ngày hết hạn]",
         "Phạm vi: gia công rèn, dập, hàn; sản xuất đồ gá, khuôn mẫu"
@@ -423,7 +423,7 @@
       "type": "cta",
       "props": {
        "heading": "Tham quan nhà máy",
-       "text": "Đặt lịch khảo sát năng lực thực tế cùng đội ngũ kỹ sư Bảo Sơn.",
+       "text": "Đặt lịch khảo sát năng lực thực tế cùng đội ngũ kỹ sư :brand.",
        "button_label": "Đặt lịch tham quan",
        "button_url": "/lien-he",
        "variant": "rounded",
@@ -637,7 +637,7 @@
       "type": "cta",
       "props": {
        "heading": "Tham quan nhà máy",
-       "text": "Đặt lịch khảo sát năng lực thực tế cùng đội ngũ kỹ sư Bảo Sơn.",
+       "text": "Đặt lịch khảo sát năng lực thực tế cùng đội ngũ kỹ sư :brand.",
        "button_label": "Đặt lịch tham quan",
        "button_url": "/lien-he",
        "variant": "rounded",
@@ -661,7 +661,7 @@
       "type": "page_header",
       "props": {
        "title": "Chứng chỉ & thành tựu",
-       "subtitle": "Chứng nhận ISO 9001:2015, đối tác và các dự án Bảo Sơn đã thực hiện",
+       "subtitle": "Chứng nhận ISO 9001:2015, đối tác và các dự án :brand đã thực hiện",
        "image_url": {
         "media": "inspect-1"
        }
@@ -672,7 +672,7 @@
       "props": {
        "heading": "Chứng nhận ISO 9001:2015",
        "paragraphs": [
-        "Hệ thống quản lý chất lượng của Bảo Sơn được đánh giá và chứng nhận phù hợp với các yêu cầu của tiêu chuẩn ISO 9001:2015.",
+        "Hệ thống quản lý chất lượng của :brand được đánh giá và chứng nhận phù hợp với các yêu cầu của tiêu chuẩn ISO 9001:2015.",
         "Số chứng nhận: [Số chứng nhận]",
         "Tổ chức chứng nhận: [Tổ chức chứng nhận]",
         "Hiệu lực: [từ ngày] – [đến ngày]",
@@ -687,7 +687,7 @@
      {
       "type": "partners",
       "props": {
-       "heading": "Đối tác đã tin tưởng Bảo Sơn",
+       "heading": "Đối tác đã tin tưởng :brand",
        "layout": "grid",
        "logos": [
         {
@@ -733,7 +733,7 @@
       "type": "entry_grid",
       "props": {
        "heading": "Dự án đã thực hiện",
-       "description": "Một số dự án Jig & đồ gá, khuôn mẫu và chi tiết máy Bảo Sơn đã thực hiện cho khách hàng.",
+       "description": "Một số dự án Jig & đồ gá, khuôn mẫu và chi tiết máy :brand đã thực hiện cho khách hàng.",
        "taxonomy_slug": "du-an",
        "limit": 3,
        "variant": "project-cards",
@@ -746,7 +746,7 @@
       "type": "cta",
       "props": {
        "heading": "Tham quan nhà máy",
-       "text": "Đặt lịch khảo sát năng lực thực tế cùng đội ngũ kỹ sư Bảo Sơn.",
+       "text": "Đặt lịch khảo sát năng lực thực tế cùng đội ngũ kỹ sư :brand.",
        "button_label": "Đặt lịch tham quan",
        "button_url": "/lien-he",
        "variant": "rounded",
@@ -779,7 +779,7 @@
      {
       "type": "cta",
       "props": {
-       "heading": "Hồ sơ năng lực Bảo Sơn",
+       "heading": "Hồ sơ năng lực :brand",
        "text": "Thông tin công ty, thư ngỏ, tầm nhìn và giá trị cốt lõi, chứng nhận chất lượng, đối tác, sản phẩm tiêu biểu, nhà xưởng và danh sách máy móc, thiết bị.",
        "button_label": "Tải hồ sơ năng lực",
        "button_url_do": {
@@ -816,7 +816,7 @@
       "type": "cta",
       "props": {
        "heading": "Tham quan nhà máy",
-       "text": "Đặt lịch khảo sát năng lực thực tế cùng đội ngũ kỹ sư Bảo Sơn.",
+       "text": "Đặt lịch khảo sát năng lực thực tế cùng đội ngũ kỹ sư :brand.",
        "button_label": "Đặt lịch tham quan",
        "button_url": "/lien-he",
        "variant": "rounded",
@@ -849,7 +849,7 @@
      {
       "type": "partners",
       "props": {
-       "heading": "Những đối tác đã tin tưởng Bảo Sơn",
+       "heading": "Những đối tác đã tin tưởng :brand",
        "layout": "grid",
        "logos": [
         {
@@ -898,7 +898,7 @@
       "type": "features",
       "props": {
        "heading": "Lĩnh vực khách hàng",
-       "description": "Jig, đồ gá, khuôn mẫu và chi tiết máy Bảo Sơn chế tạo đang phục vụ dây chuyền sản xuất của các ngành:",
+       "description": "Jig, đồ gá, khuôn mẫu và chi tiết máy :brand chế tạo đang phục vụ dây chuyền sản xuất của các ngành:",
        "items": [
         {
          "title": "Ô tô & xe máy",
@@ -923,8 +923,8 @@
      {
       "type": "cta",
       "props": {
-       "heading": "Hợp tác cùng Bảo Sơn",
-       "text": "Doanh nghiệp cần nhà cung cấp gia công cơ khí, hoặc đơn vị muốn trở thành nhà cung cấp vật tư, thiết bị cho Bảo Sơn.",
+       "heading": "Hợp tác cùng :brand",
+       "text": "Doanh nghiệp cần nhà cung cấp gia công cơ khí, hoặc đơn vị muốn trở thành nhà cung cấp vật tư, thiết bị cho :brand.",
        "button_label": "Tôi cần gia công",
        "button_url": "/lien-he",
        "button2_label": "Đăng ký nhà cung cấp",
@@ -995,7 +995,7 @@
       "type": "page_header",
       "props": {
        "title": "Cảm ơn bạn đã gửi yêu cầu!",
-       "subtitle": "Bảo Sơn đã nhận thông tin. Kỹ sư phụ trách sẽ liên hệ lại với bạn trong thời gian sớm nhất.",
+       "subtitle": ":brand đã nhận thông tin. Kỹ sư phụ trách sẽ liên hệ lại với bạn trong thời gian sớm nhất.",
        "mark": "check",
        "pattern": "on"
       }
@@ -1093,7 +1093,7 @@
       "props": {
        "heading": "Về chính sách này",
        "paragraphs": [
-        "Chính sách này cho biết website của Cơ Khí Chính Xác Bảo Sơn thu thập những thông tin cá nhân nào, dùng vào việc gì, lưu trong bao lâu, chia sẻ với ai và bạn có những quyền gì đối với thông tin của mình. Chính sách được soạn theo quy định của pháp luật Việt Nam về bảo vệ dữ liệu cá nhân."
+        "Chính sách này cho biết website của Cơ Khí Chính Xác :brand thu thập những thông tin cá nhân nào, dùng vào việc gì, lưu trong bao lâu, chia sẻ với ai và bạn có những quyền gì đối với thông tin của mình. Chính sách được soạn theo quy định của pháp luật Việt Nam về bảo vệ dữ liệu cá nhân."
        ]
       }
      },
@@ -1103,7 +1103,7 @@
        "heading": "Đơn vị chịu trách nhiệm về thông tin của bạn",
        "paragraphs": [
         "**[Tên công ty đầy đủ theo giấy đăng ký kinh doanh]**\nMã số doanh nghiệp: [Mã số doanh nghiệp]\nĐịa chỉ: [Địa chỉ trụ sở]\nĐiện thoại: 0900 000 000 · Email: [Email liên hệ]",
-        "Công ty trên (gọi tắt là “Bảo Sơn” hoặc “chúng tôi”) quyết định mục đích và cách xử lý thông tin cá nhân thu thập qua website này."
+        "Công ty trên (gọi tắt là “:brand” hoặc “chúng tôi”) quyết định mục đích và cách xử lý thông tin cá nhân thu thập qua website này."
        ]
       }
      },
@@ -1151,7 +1151,7 @@
         "Chúng tôi không chia sẻ thông tin cá nhân của bạn với bên khác vì mục đích thương mại. Thông tin chỉ đi qua các đơn vị cung cấp dịch vụ kỹ thuật cần để website hoạt động:",
         "Đơn vị cung cấp nền tảng website và máy chủ: lưu trữ dữ liệu và vận hành website.",
         "Cloudflare: mạng phân phối nội dung, bảo vệ website và kiểm tra chống thư rác cho biểu mẫu.",
-        "Dịch vụ thư điện tử: chuyển thông báo có yêu cầu mới đến hộp thư của Bảo Sơn.",
+        "Dịch vụ thư điện tử: chuyển thông báo có yêu cầu mới đến hộp thư của :brand.",
         "Các đơn vị này chỉ xử lý thông tin để cung cấp dịch vụ cho chúng tôi. Một số đơn vị có máy chủ đặt ở nước ngoài, nên thông tin có thể được xử lý ngoài lãnh thổ Việt Nam.",
         "Ngoài ra, chúng tôi chỉ cung cấp thông tin cho cơ quan nhà nước có thẩm quyền khi pháp luật yêu cầu."
        ]

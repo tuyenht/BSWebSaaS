@@ -14,6 +14,8 @@ Xuất ngày 30/11/2026 từ bản mẫu canvas (bảng 27 «Trình dựng trang
 | `media.json` | `{"slots":[…]}` — 76 ảnh: `slot`, `file`, `alt.vi`, `decorative`, `license` |
 | `media/` | Tệp ảnh (≈4,7 MB): 57 ảnh minh hoạ tự vẽ (51 .jpg + 6 logo mẫu .png, `decorative: true`, alt để trống), 19 ảnh Pexels (.webp, có alt, giấy phép Pexels — dùng thương mại không cần ghi nguồn) |
 
+**Thương hiệu mẫu = `:brand`** (white-label, CLAUDE.md §0): mẫu không viết cứng tên thương hiệu nào. Khi áp mẫu, thay `:brand` bằng `config('admin.brand.name')` (mặc định «Bảo Sơn», đổi qua `ADMIN_BRAND_NAME`) — trong cả body lẫn các chuỗi của `sample-registry.json` trước khi so khớp, để «Cơ khí Chính xác :brand» vẫn bị chặn đăng tới khi khách đổi.
+
 Ảnh trong khối ghi `{"media": "<slot>"}`. Khi áp mẫu: chép ảnh vào thư viện ảnh của website **một lần** (trùng tệp thì dùng lại), rồi thay `{"media": slot}` bằng ảnh thư viện theo cách repo đang làm với content-packs.
 
 ## Luật chặn khi đăng (bản mẫu đang chạy đúng như vậy)
@@ -34,6 +36,6 @@ Kiểm khi **đăng** (`PublishEntry`, kể cả `PublishScheduledEntry`), **kh�
 
 ## Quy tắc nội dung đã áp (để giữ khi sửa gói)
 
-- Không nhắc tên, số liệu, logo, ảnh, tệp của khách hàng thật. Thương hiệu mẫu là «Bảo Sơn» theo ngành (vd. «Cơ khí Chính xác Bảo Sơn»); mọi chuỗi chứa «Bảo Sơn» nằm trong `err`. Pháp nhân, mã số doanh nghiệp, địa chỉ, email, số chứng nhận là ô giữ chỗ — **không** dùng pháp nhân thật của Bảo Sơn.
+- Không nhắc tên, số liệu, logo, ảnh, tệp của khách hàng thật. Thương hiệu mẫu là `:brand` theo ngành (vd. «Cơ khí Chính xác :brand»); mọi chuỗi chứa `:brand` nằm trong `err`. Pháp nhân, mã số doanh nghiệp, địa chỉ, email, số chứng nhận là ô giữ chỗ — **không** dùng pháp nhân thật của đơn vị vận hành nền tảng.
 - Ảnh nền hero (chữ trái): vật trang trí nằm trong 22% bên phải. Ảnh nền băng chuyển ảnh (chữ giữa): cột giữa 13–87% ngang × 20–80% dọc để trơn (các ảnh `sl-*`, `food-hero*`, `city-hero*`, `sea-hero`, `farm`).
 - Mẫu y tế, nha khoa, spa, chăm sóc người cao tuổi, điện mặt trời có `note` pháp lý.
