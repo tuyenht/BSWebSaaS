@@ -546,7 +546,7 @@
     "entries.pb.rail": "ブロック追加とレイアウト",
     "entries.pb.tab_lib": "ブロックを追加",
     "entries.pb.tab_outline": "レイアウト",
-    "entries.pb.lib_hint": "ブロックを押すとページの最後に追加されます — 並べ替えは「レイアウト」で（ドラッグ、または上へ／下へボタン）。",
+    "entries.pb.lib_hint": "ブロックを押すとページの最後に追加されます — 並べ替えは「レイアウト」の上へ／下へボタンで。",
     "entries.pb.each": "個別のブロック",
     "entries.pb.search": "ブロックを検索…",
     "entries.pb.search_label": "ブロックを検索",

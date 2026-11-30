@@ -546,7 +546,7 @@
     "entries.pb.rail": "Thêm khối và bố cục",
     "entries.pb.tab_lib": "Thêm Khối",
     "entries.pb.tab_outline": "Bố cục",
-    "entries.pb.lib_hint": "Bấm một khối để thêm vào cuối trang — sắp xếp ở «Bố cục» (kéo hoặc nút Lên / Xuống).",
+    "entries.pb.lib_hint": "Bấm một khối để thêm vào cuối trang — sắp xếp ở «Bố cục» bằng nút Lên / Xuống.",
     "entries.pb.each": "Từng khối",
     "entries.pb.search": "Tìm khối…",
     "entries.pb.search_label": "Tìm khối",

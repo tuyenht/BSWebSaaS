@@ -546,7 +546,7 @@
     "entries.pb.rail": "Add blocks and layout",
     "entries.pb.tab_lib": "Add blocks",
     "entries.pb.tab_outline": "Layout",
-    "entries.pb.lib_hint": "Press a block to add it at the end of the page — arrange it in «Layout» (drag, or the Up / Down buttons).",
+    "entries.pb.lib_hint": "Press a block to add it at the end of the page — arrange it in «Layout» with the Up / Down buttons.",
     "entries.pb.each": "Single blocks",
     "entries.pb.search": "Find a block…",
     "entries.pb.search_label": "Find a block",

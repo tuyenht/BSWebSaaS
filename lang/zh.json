@@ -546,7 +546,7 @@
     "entries.pb.rail": "添加区块与布局",
     "entries.pb.tab_lib": "添加区块",
     "entries.pb.tab_outline": "布局",
-    "entries.pb.lib_hint": "点击区块即可添加到页面末尾——在“布局”中排序（拖动或上移/下移按钮）。",
+    "entries.pb.lib_hint": "点击区块即可添加到页面末尾——在“布局”中用上移/下移按钮排序。",
     "entries.pb.each": "单个区块",
     "entries.pb.search": "查找区块…",
     "entries.pb.search_label": "查找区块",

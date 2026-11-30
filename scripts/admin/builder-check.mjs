@@ -269,8 +269,8 @@ try {
         }
     }
 
-    // the board's widths, each with the device that fits it
-    for (const [w, h, device] of [[1080, 880, 'desktop'], [834, 1024, 'tablet'], [390, 844, 'phone']]) {
+    // the board's widths and the admin's 768, each with the device that fits it
+    for (const [w, h, device] of [[1080, 880, 'desktop'], [834, 1024, 'tablet'], [768, 1024, 'tablet'], [390, 844, 'phone']]) {
         await open(w, h);
         await setDevice(device);
         await sleep(300);

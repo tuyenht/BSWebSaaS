@@ -101,15 +101,14 @@ html.pb-lock body {
     color: var(--color-text-strong);
 }
 
+/* the page's name under the title at 1023px and below, wrapping rather than cut (27:48, :69) */
 .pb-title__pn {
     display: none;
-    max-width: 16rem;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
+    line-height: 1.35;
     font-size: var(--text-caption);
     font-weight: 600;
-    color: var(--color-text);
+    color: var(--color-primary-text);
 }
 
 .pb-title__s {
@@ -973,11 +972,19 @@ html.pb-lock body {
 
 /* ---- 1023px and below: panels become drawers (27:1300) ----------------------------------- */
 @media (max-width: 1023px) {
+    .pb-title {
+        flex: 1 1 140px;
+        min-width: 0;
+    }
+
+    .pb-title__h {
+        overflow-wrap: anywhere;
+    }
+
     .pb-title__pn {
         display: block;
     }
 
-    .pb-title__s,
     .pb-wide,
     .pb-devseg {
         display: none;

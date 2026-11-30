@@ -14,9 +14,11 @@ use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Theme\Chrome\StorefrontCsp;
 use App\Modules\Theme\Components\BlockReference;
 use Carbon\CarbonImmutable;
+use Illuminate\Cache\Events\WritingKey;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Foundation\Vite;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\HtmlString;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
@@ -207,6 +209,26 @@ it('writes nothing to the content tables: no translation, revision, route, view 
     expect($writes)->toBe([]);
     $saved = app(Tenancy::class)->enter(1, fn () => EntryTranslation::query()->where('entry_id', Entry::query()->where('ulid', $ulid)->value('id'))->sole());
     expect(json_encode($saved->body, JSON_UNESCAPED_UNICODE))->toContain('Bản đã lưu của trang.')->not->toContain('Bản chưa lưu');
+});
+
+it('keeps the unsaved blocks out of the cache: nothing it writes holds them, and a warm preview writes no key at all', function (): void {
+    $ulid = bpDraft();
+    $editor = bpMember();
+    $written = [];
+    Event::listen(WritingKey::class, static function (WritingKey $event) use (&$written): void {
+        $written[] = ['key' => $event->key, 'value' => serialize($event->value)];
+    });
+
+    bpPost($editor, $ulid, [bpText('Đoạn nháp thứ nhất')], ['title' => 'Tiêu đề nháp thứ nhất'])->assertOk()->assertSee('Đoạn nháp thứ nhất');
+    foreach ($written as $write) {
+        expect($write['value'])->not->toContain('Đoạn nháp thứ nhất')->not->toContain('Tiêu đề nháp thứ nhất');
+    }
+
+    // once the site's own lookups are warm, drawing other unsaved blocks stores nothing
+    bpFresh();
+    $written = [];
+    bpPost($editor, $ulid, [bpText('Đoạn nháp thứ hai'), ['type' => 'cta', 'props' => ['heading' => 'Nút nháp']]])->assertOk()->assertSee('Đoạn nháp thứ hai');
+    expect($written)->toBe([]);
 });
 
 it('takes a full page of Vietnamese text sent as multipart/form-data, which URL-encoding would have made too large', function (): void {
