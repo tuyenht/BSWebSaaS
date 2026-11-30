@@ -265,7 +265,7 @@ analyse() {
     for m in "${MIGRATIONS[@]}"; do
         FLAGS[$m]=$(mig_flags "$g" "$TARGET" "$m")
         case " ${FLAGS[$m]} " in *" concurrent "*)
-            ! mig_colchange "$g" "$TARGET" "$m" || die "migration $m vừa đổi cột của bảng vừa chạy ngoài giao dịch (\$withinTransaction = false): tách làm hai tệp, tệp đầu chỉ có lệnh đổi cột ngắn, chỉ mục CONCURRENTLY sang tệp sau. Để chung thì suốt lúc dựng chỉ mục, truy vấn qua PgBouncer vào bảng đó báo lỗi «cached plan» cho tới khi PgBouncer khởi động lại (.claude/rules/migrations.md)"
+            ! mig_colchange "$g" "$TARGET" "$m" || die "migration $m chạy ngoài giao dịch (\$withinTransaction = false) và đổi cột của bảng, hoặc dùng Schema::connection (công cụ không đọc được phần sau nó: viết lại bằng Schema:: thường). Nếu đổi cột: tách làm hai tệp, tệp đầu chỉ có lệnh đổi cột ngắn, chỉ mục CONCURRENTLY sang tệp sau. Để chung thì suốt lúc dựng chỉ mục, truy vấn qua PgBouncer vào bảng đó báo lỗi «cached plan» cho tới khi PgBouncer khởi động lại (.claude/rules/migrations.md)"
         esac
         case " ${FLAGS[$m]} " in *" raw "*|*" nonadd "*)
             [ -n "${MIG_OK[$m]:-}" ] || die "migration $m có SQL viết tay hoặc thay đổi không chỉ thêm (${FLAGS[$m]}): tệp khai báo phải ghi lý do trong MIG_OK"

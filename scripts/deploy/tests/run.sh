@@ -218,6 +218,14 @@ return new class extends Migration {
         DB::statement('CREATE INDEX CONCURRENTLY IF NOT EXISTS sites_extra_idx ON sites (name)');
     }
 };"; git -C "$SRC" add -A && gitc -m connread; CONNREAD=$(git -C "$SRC" rev-parse HEAD)
+branch t-space; w database/migrations/2300_01_01_000000_add_col_and_idx.php "<?php
+return new class extends Migration {
+    public \$withinTransaction = false;
+    public function up(): void {
+        Schema::table ('sites', fn (\$t) => \$t->text('extra')->nullable());
+        DB::statement('CREATE INDEX CONCURRENTLY IF NOT EXISTS sites_extra_idx ON sites (extra)');
+    }
+};"; git -C "$SRC" add -A && gitc -m space; SPACE=$(git -C "$SRC" rev-parse HEAD)
 branch t-connvar; w database/migrations/2300_01_01_000000_add_col_and_idx.php "<?php
 return new class extends Migration {
     public \$withinTransaction = false;
@@ -548,10 +556,12 @@ fresh "$ESCAPES"; release "${CC_REL[@]}"; launch
 ok '[ "$RC" = 1 ] && says "tách làm hai tệp"' "a column change written with PHP \\n and \\t escapes is refused"
 fresh "$CONNNL"; release "${CC_REL[@]}"; launch
 ok '[ "$RC" = 1 ] && says "tách làm hai tệp"' "a column change whose connection call ends its line is refused"
+fresh "$SPACE"; release "${CC_REL[@]}"; launch
+ok '[ "$RC" = 1 ] && says "tách làm hai tệp"' "a space before the parenthesis does not hide a column change"
 fresh "$CONNVAR"; release "${CC_REL[@]}"; launch
 ok '[ "$RC" = 1 ] && says "tách làm hai tệp"' "a connection named by a string with braces is still seen"
 fresh "$CONNREAD"; release "${CC_REL[@]}"; launch
-ok '[ "$RC" = 1 ] && says "tách làm hai tệp"' "any Schema::connection beside CONCURRENTLY is refused, a read too: what follows it cannot be read reliably"
+ok '[ "$RC" = 1 ] && says "dùng Schema::connection"' "any Schema::connection beside CONCURRENTLY is refused, a read too, and the stop says why"
 fresh "$RECREATE"; release "${CC_REL[@]}"; launch
 ok '[ "$RC" = 1 ] && says "tách làm hai tệp"' "a table renamed and created again under its name is refused"
 FL=$(for i in $(seq 1 30); do bash "$HERE/../deploy.sh" flags "$SRC" "$BIG" | awk -F'\t' '$1=="2300_01_01_000000_add_col_and_idx" {print $2}'; done | sort -u | tr '\n' ';')
