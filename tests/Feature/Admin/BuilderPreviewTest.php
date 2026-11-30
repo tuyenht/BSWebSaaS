@@ -441,6 +441,11 @@ it('gives a shared block’s blocks the place of the reference, and leaves an em
         ->toContain('<div data-pb-i="2" data-pb-empty="draft"></div>')
         ->toContain('<div data-pb-i="3" data-pb-empty="gone"></div>')
         ->and(substr_count($html, 'data-pb-i="4"'))->toBe(1);
+    // the frame's script says `ready` with the distinct places (sf-builder-bridge.js), which the editor
+    // checks against its own count of blocks: more marks than blocks, never more places
+    preg_match_all('/ data-pb-i="(\d+)"/', $html, $marks);
+    expect(count($marks[1]))->toBe(count($blocks) + 1)
+        ->and(array_values(array_unique($marks[1])))->toBe(['0', '1', '2', '3', '4']);
 
     bpFresh();
     $public = (string) $this->get('http://a.test/')->assertOk()->getContent();

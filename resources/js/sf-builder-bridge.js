@@ -6,9 +6,12 @@
 //
 // A drawn page first goes back to where the previous one was (`#pb=<block>.<pixels>` on the address
 // the editor posted to: that many pixels below the top of that block, data-pb-i), then says `ready`
-// with how many blocks it drew and its height; after that it reports where it is scrolled to
-// (`scroll`, at most once a frame) so the next version opens at the same place, and passes Escape
-// on (the builder's own Escape steps back while the focus is in the page).
+// with how many of the editor's blocks it drew (distinct data-pb-i: every block a shared block brings
+// carries its reference's place, so one reference of three blocks is one) and its height; after that
+// it reports where it is scrolled to (`scroll`, at most once a frame) so the next version opens at the
+// same place, and passes Escape on (the builder's own Escape steps back while the focus is in the
+// page) unless the page used it: a widget that took it (defaultPrevented, seen on window after the
+// page's own listeners) or the focus inside an open dialog of the page (the photo viewer, the menu).
 const nonce = document.querySelector('meta[name="bs-pb"]')?.content;
 const error = document.querySelector('meta[name="bs-pb-error"]');
 
@@ -52,7 +55,7 @@ if (nonce && window.parent !== window && error) {
 
     const ready = () => {
         restore();
-        send({ type: 'ready', n: blocks().length, height: Math.round(document.documentElement.scrollHeight) });
+        send({ type: 'ready', n: new Set(blocks().map((el) => el.dataset.pbI)).size, height: Math.round(document.documentElement.scrollHeight) });
         window.addEventListener('scroll', () => {
             if (!queued) {
                 queued = true;
@@ -67,8 +70,8 @@ if (nonce && window.parent !== window && error) {
         ready();
     }
 
-    document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape') {
+    window.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && !e.defaultPrevented && !e.target?.closest?.('dialog[open],[role="dialog"]:not([hidden])')) {
             send({ type: 'key', key: 'Escape' });
         }
     });

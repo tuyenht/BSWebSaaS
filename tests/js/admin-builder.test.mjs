@@ -1,6 +1,7 @@
 // The full-screen page builder (resources/js/admin-builder.js): which frame messages it believes, how
 // the page is scaled into the middle column, the search that ignores Vietnamese marks, the pacing of
-// preview loads, and what an empty written body is. `node --test tests/js/admin-builder.test.mjs`.
+// preview loads, and what an empty written body is; and what the frame's own script
+// (resources/js/sf-builder-bridge.js) tells it. `node --test tests/js/admin-builder.test.mjs`.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { blankHtml, CODES, fit, fold, makeNonce, pacer, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
@@ -60,10 +61,12 @@ test('drops numbers out of range or not whole', () => {
 
 test('knows only the refusal codes the preview gives, and a wait only with 429', () => {
     const at = (data) => trusted(msg({ type: 'error', nonce: 'b'.repeat(32), ...data }, { source: loadingWin }), ctx);
+    assert.deepEqual(CODES, [403, 404, 413, 419, 422, 429, 500, 503], 'BuilderFrameError::CODES');
     for (const code of CODES) {
         assert.notEqual(at({ code, retry: code === 429 ? 5 : 0 }), null, String(code));
     }
-    assert.equal(at({ code: 500, retry: 0 }), null);
+    assert.equal(at({ code: 418, retry: 0 }), null, 'a code the preview never gives');
+    assert.equal(at({ code: 0, retry: 0 }), null);
     assert.equal(at({ code: 429, retry: 0 }), null, 'a 429 says how long');
     assert.equal(at({ code: 429, retry: 301 }), null);
     assert.equal(at({ code: 422, retry: 5 }), null, 'a wait without 429');
@@ -152,4 +155,69 @@ test('reads a written body with nothing to see as empty', () => {
     assert.equal(blankHtml('<p>Chào</p>'), false);
     assert.equal(blankHtml('<p><img src="a.jpg"></p>'), false);
     assert.equal(blankHtml('<hr>'), false);
+});
+
+// The frame's script, run against a stand-in page: `marks` are the data-pb-i of its marked elements in
+// order; what it posts to the editor is collected, and its window listeners can be fired until the
+// test ends (the script reads `window` when it sends).
+let runs = 0;
+async function bridge(t, marks) {
+    const sent = [];
+    const on = {};
+    const els = marks.map((i, k) => ({ dataset: { pbI: String(i) }, getBoundingClientRect: () => ({ top: k * 100 }) }));
+    const parent = { postMessage: (m, to) => sent.push({ m, to }) };
+    globalThis.window = {
+        parent,
+        location: { origin: ORIGIN, hash: '' },
+        scrollY: 0,
+        scrollTo() {},
+        addEventListener: (type, f) => (on[type] ??= []).push(f),
+    };
+    globalThis.document = {
+        readyState: 'complete',
+        documentElement: { scrollHeight: 900 },
+        querySelector: (q) => (q === 'meta[name="bs-pb"]' ? { content: 'b'.repeat(32) } : null),
+        querySelectorAll: () => els,
+        addEventListener() {},
+    };
+    t.after(() => {
+        delete globalThis.window;
+        delete globalThis.document;
+    });
+    await import(`../../resources/js/sf-builder-bridge.js?run=${++runs}`);
+
+    return { sent, fire: (type, e) => (on[type] ?? []).forEach((f) => f(e)) };
+}
+
+test('the frame says ready with the editor’s blocks it drew: a shared block’s blocks count as the one reference', async (t) => {
+    // block 0, then a shared block (place 1) that brought three blocks, then block 2
+    const { sent } = await bridge(t, [0, 1, 1, 1, 2]);
+    const ready = sent.find((s) => s.m.type === 'ready');
+    assert.equal(ready.m.n, 3);
+    assert.equal(ready.to, ORIGIN, 'only to this origin');
+    assert.deepEqual(trusted({ origin: ORIGIN, source: loadingWin, data: ready.m }, ctx), ready.m,
+        'a page whose shared block holds several blocks is believed (three blocks in the editor)');
+
+    // a page of one shared block of two blocks: one block in the editor
+    const one = (await bridge(t, [0, 0])).sent.find((s) => s.m.type === 'ready');
+    assert.equal(one.m.n, 1);
+    assert.notEqual(trusted({ origin: ORIGIN, source: loadingWin, data: one.m }, { ...ctx, count: 1 }), null);
+});
+
+test('the frame passes Escape on only when the page itself did not use it', async (t) => {
+    const { sent, fire } = await bridge(t, [0]);
+    const keys = () => sent.filter((s) => s.m.type === 'key').length;
+    const outside = { closest: () => null };
+    const inDialog = { closest: (q) => (q.includes('dialog[open]') ? {} : null) };
+
+    fire('keydown', { key: 'Escape', defaultPrevented: false, target: outside });
+    assert.equal(keys(), 1);
+    fire('keydown', { key: 'Escape', defaultPrevented: true, target: outside });
+    assert.equal(keys(), 1, 'a widget of the page took it');
+    fire('keydown', { key: 'Escape', defaultPrevented: false, target: inDialog });
+    assert.equal(keys(), 1, 'the focus is in an open dialog of the page (the photo viewer)');
+    fire('keydown', { key: 'Enter', defaultPrevented: false, target: outside });
+    assert.equal(keys(), 1, 'only Escape');
+    fire('keydown', { key: 'Escape', defaultPrevented: false, target: null });
+    assert.equal(keys(), 2, 'a key with no element target still steps back');
 });

@@ -18,7 +18,7 @@
 // the column never scrolls sideways.
 
 export const WIDTHS = { desktop: 1080, tablet: 834, phone: 390 };
-export const CODES = [404, 413, 419, 422, 429];
+export const CODES = [403, 404, 413, 419, 422, 429, 500, 503]; // BuilderFrameError::CODES
 export const DEBOUNCE = 600;
 export const GAP = 2000;
 export const TIMEOUT = 8000;
@@ -235,7 +235,9 @@ export function builder(cfg) {
             return String(cfg.say[key] ?? '').replace(/:(\w+)/g, (m, k) => (k in words ? String(words[k]) : m));
         },
 
-        // «Mở trình dựng toàn màn hình»: content not saved yet is saved first (Editor::openBuilder).
+        // «Mở trình dựng toàn màn hình»: content not saved yet is saved first (Editor::openBuilder); saved
+        // content opens at once, and the same call has the editor draw every block's form for the right
+        // panel (it draws none while the builder is closed).
         async start(opener, push = true) {
             if (this.open || this.busy) {
                 return;
@@ -259,6 +261,8 @@ export function builder(cfg) {
                     return;
                 }
                 this.preview = url;
+            } else if (this.$refs.live?.dataset.pbForms !== '1') {
+                this.$wire.openBuilder().catch(() => {});
             }
             this.open = true;
             document.documentElement.classList.add('pb-lock');
@@ -288,6 +292,9 @@ export function builder(cfg) {
             this.menu = false;
             this.pace.stop();
             document.documentElement.classList.remove('pb-lock');
+            if (this.$refs.live?.dataset.pbForms === '1') {
+                this.$wire.closeBuilder().catch(() => {});
+            }
             if (back) {
                 if (window.history.state && window.history.state.bsBuilder) {
                     window.history.back();

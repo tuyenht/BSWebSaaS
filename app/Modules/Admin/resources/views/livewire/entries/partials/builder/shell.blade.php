@@ -6,13 +6,15 @@
      (Escape steps back, Tab stays inside). Alpine part bsBuilder (admin-builder.js, loaded lazily);
      wire:ignore.self keeps its state across the editor's redraws while its children follow them. The
      hidden span carries what changes with each redraw (blocks, changes, the save the leave question
-     runs). Takes the editor's view data. --}}
+     runs, whether the blocks' forms are drawn: only while the builder is open). Takes the editor's view
+     data. --}}
 @php
     $pbUnit = mb_strtolower($unit);
     $pbSay = [];
-    foreach (['err_413', 'err_419', 'err_422', 'err_429', 'err_time', 'scale', 'dev_desktop', 'dev_tablet', 'dev_phone', 'search_none', 'leave_title', 'leave_text', 'leave_stay', 'leave_nosave', 'leave_save'] as $pbKey) {
+    foreach (['err_413', 'err_419', 'err_422', 'err_429', 'err_500', 'err_503', 'err_time', 'scale', 'dev_desktop', 'dev_tablet', 'dev_phone', 'search_none', 'leave_title', 'leave_text', 'leave_stay', 'leave_nosave', 'leave_save'] as $pbKey) {
         $pbSay[$pbKey] = __('entries.pb.'.$pbKey);
     }
+    $pbSay['err_403'] = __('entries.pb.err_403', ['unit' => $pbUnit]);
     $pbSay['err_404'] = __('entries.pb.err_404', ['unit' => $pbUnit]);
     $pbLib = [];
     foreach ($availableTypes as $pbType) {
@@ -21,7 +23,7 @@
     $pbCfg = ['preview' => $builder['preview'], 'say' => $pbSay, 'lib' => $pbLib];
 @endphp
 <div x-ignore wire:ignore.self data-bs-lazy="bsBuilder" x-data="bsBuilder(@js($pbCfg))" data-pb-host>
-    <span x-ref="live" hidden data-pb-count="{{ $builder['count'] }}" data-pb-changes="{{ $changes }}"
+    <span x-ref="live" hidden data-pb-count="{{ $builder['count'] }}" data-pb-changes="{{ $changes }}" data-pb-forms="{{ $builderOpen ? '1' : '0' }}"
           data-pb-live="{{ $builder['live'] ? '1' : '0' }}" data-pb-save="{{ $builder['save'] }}"></span>
     <div class="pb-ov" x-ref="ov" x-show="open" style="display: none" role="dialog" aria-modal="true" aria-labelledby="pb-h1"
          x-bind:data-drawer="drawer" x-on:keydown="key($event)" x-on:input="typed()" x-on:change="typed()">

@@ -3,8 +3,9 @@
      (builder/block-form, ids prefixed `pb-`, no «Lên» / «Xuống»: the rows move blocks); a shared block
      says what it is and opens in the block library. With nothing chosen: where the website's colours
      and type are set (for a member who may change them), «Trang này» and how to choose a block. Every
-     block's form is drawn and only the chosen one shown, so choosing needs no round trip. A drawer at
-     1023px and below. Takes $builder, $blocks, $kinds, $schemas, $looks, $blockImageUrls,
+     block's form is drawn while the builder is open ($builderOpen: never for an editor that does not
+     open it) and only the chosen one shown, so choosing needs no round trip. A drawer at 1023px and
+     below. Takes $builder, $builderOpen, $blocks, $kinds, $schemas, $looks, $blockImageUrls,
      $goneProducts, $refs, $prose and $localeLabel. --}}
 @php
     $idp = 'pb-';
@@ -17,7 +18,7 @@
         </button>
     </span>
 
-    @unless ($prose)
+    @if (! $prose && $builderOpen)
         @foreach ($blocks as $i => $block)
             @php
                 $i = (int) $i;
@@ -58,7 +59,7 @@
                 </div>
             </div>
         @endforeach
-    @endunless
+    @endif
 
     <div class="pb-sc p-[15px]" x-show="sel === null">
         @if ($builder['theme'])

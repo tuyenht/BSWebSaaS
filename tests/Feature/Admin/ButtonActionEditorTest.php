@@ -77,9 +77,8 @@ it('opens the list of the seven kinds, the current one checked; the form kind is
             $c->assertSee($kind);
         }
         $c->assertDontSee('Mở biểu mẫu');
-        // the block's form is drawn twice: under its row and in the full-screen builder's right panel
-        expect(substr_count($c->html(), 'role="radio"'))->toBe(2 * 7)
-            ->and(substr_count($c->html(), 'aria-checked="true"'))->toBe(2);
+        expect(substr_count($c->html(), 'role="radio"'))->toBe(7)
+            ->and(substr_count($c->html(), 'aria-checked="true"'))->toBe(1);
     });
 });
 

@@ -1,15 +1,20 @@
 <?php
 
 use App\Modules\Admin\Livewire\Entries\Editor;
+use App\Modules\Admin\Support\Builder\BuilderFrameError;
 use App\Modules\Admin\Support\SeoFields;
 use App\Modules\Cms\Actions\PublishEntry;
 use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\MemberCategoryScope;
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Validation\ValidPageJson;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Tenancy\Context\SiteLocale as SiteLanguages;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
+use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Workflow\Actions\InstantiateWorkflow;
 use Illuminate\Support\Js;
@@ -108,6 +113,29 @@ it('saves a new page before it opens, hands back its preview address, and asks f
         // a saved page opens on the address it has: no second row
         $c->call('openBuilder')->assertReturned(route('admin.entries.builder-preview', ['ulid' => $page->ulid]));
         expect(Entry::query()->count())->toBe(1);
+    });
+});
+
+it('says why a new page cannot open the builder when it lies outside the member’s category limits, saving nothing', function (): void {
+    $limited = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($limited): void {
+        grantRole($limited, 'editor', ['entries.view', 'entries.create', 'entries.edit.any']);
+        $cat = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 0]);
+        MemberCategoryScope::query()->create(['user_id' => $limited->id, 'taxonomy_id' => $cat->id]);
+        app(CategoryScopes::class)->forget();
+        $why = app(CategoryScopes::class)->refusal($limited->fresh());
+
+        // a member limited to some categories writes no page: the reason shows above the form, the builder stays shut
+        Livewire::actingAs($limited->fresh())->test(Editor::class)
+            ->set('title', 'Dịch vụ')
+            ->call('openBuilder')
+            ->assertReturned(null)
+            ->assertHasErrors(['workflow'])
+            ->assertSee($why)
+            ->assertSet('builderOpen', false);
+        expect($why)->not->toBe('')
+            ->and(Entry::query()->count())->toBe(0);
     });
 });
 
@@ -244,6 +272,31 @@ it('asks «Xóa khối?» before a block of «Bố cục» goes, and moves block
     });
 });
 
+it('draws no block form for the builder while it is shut, and every one once it opens', function (): void {
+    $editor = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($editor): void {
+        grantRole($editor, 'editor', ['entries.view', 'entries.create', 'entries.edit.any']);
+        $page = pbPage($editor, [['type' => 'hero', 'props' => ['heading' => 'Một']], ['type' => 'cta', 'props' => ['heading' => 'Hai']]]);
+        $forms = fn (string $html): int => substr_count($html, 'wire:key="pb-insp-');
+
+        $c = Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid])->assertSet('builderOpen', false);
+        expect($forms($c->html()))->toBe(0)
+            ->and($c->html())->not->toContain('id="pb-look-0-')
+            ->and($c->html())->toContain('data-pb-forms="0"', 'id="look-0-', 'id="look-1-');
+
+        $c->call('openBuilder')->assertSet('builderOpen', true);
+        expect($forms($c->html()))->toBe(2)->and($c->html())->toContain('data-pb-forms="1"', 'id="pb-look-1-');
+
+        $c->call('closeBuilder')->assertSet('builderOpen', false);
+        expect($forms($c->html()))->toBe(0);
+
+        // an address with ?builder=1 opens the builder at once: its forms come with the first draw
+        $open = Livewire::withQueryParams(['builder' => '1'])->actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid]);
+        expect($open->get('builderOpen'))->toBeTrue()->and($forms($open->html()))->toBe(2);
+    });
+});
+
 it('draws each block’s form a second time for the builder with ids of its own', function (): void {
     $editor = User::factory()->create();
 
@@ -251,7 +304,7 @@ it('draws each block’s form a second time for the builder with ids of its own'
         grantRole($editor, 'editor', ['entries.view', 'entries.create', 'entries.edit.any']);
         $page = pbPage($editor, [['type' => 'hero', 'props' => ['heading' => 'Một']]]);
 
-        $html = Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid])->html();
+        $html = Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid])->call('openBuilder')->html();
         preg_match_all('~\sid="([^"]+)"~', $html, $ids);
         $twice = array_keys(array_filter(array_count_values($ids[1]), fn (int $n): bool => $n > 1));
 
@@ -260,6 +313,50 @@ it('draws each block’s form a second time for the builder with ids of its own'
             ->and($html)->toContain('id="look-0-')
             // the builder's copy has no «Lên trên» / «Xuống dưới»: its rows move blocks
             ->and(substr_count($html, 'wire:click="moveUp(0)"'))->toBe(1);
+    });
+});
+
+it('opens another language from the builder’s chips through the unsaved-changes question, in the words of a switch', function (): void {
+    $editor = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($editor): void {
+        grantRole($editor, 'editor', ['entries.view', 'entries.create', 'entries.edit.any']);
+        SiteLocale::query()->updateOrCreate(['locale' => 'en'], ['is_default' => false, 'enabled' => true, 'is_public' => true]);
+        app(SiteLanguages::class)->forget();
+        $page = pbPage($editor, [['type' => 'hero', 'props' => ['heading' => 'Chào']]]);
+
+        $html = Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid])->set('title', 'Đang gõ dở')->html();
+        $en = e(route('admin.entries.edit', ['ulid' => $page->ulid, 'locale' => 'en']).'&builder=1');
+        $body = e(__('admin.lb.sw_body', ['from' => __('entries.language_vi'), 'to' => __('entries.language_en')]));
+
+        // a wire:navigate link with the switch's words: the shared dialog stands between the typed text and it
+        expect(preg_match('/<a href="'.preg_quote($en, '/').'" class="pb-seg__b"[^>]*wire:navigate[^>]*data-ud-body="'.preg_quote($body, '/').'"/', $html))->toBe(1)
+            ->and(preg_match('/class="pb-seg__b"[^>]*data-ud-save="'.preg_quote(e(__('admin.lb.sw_save')), '/').'" data-ud-discard="'.preg_quote(e(__('admin.lb.sw_discard')), '/').'"/', $html))->toBe(1)
+            // the open language is not a way out
+            ->and(preg_match('/class="pb-seg__b"[^>]*aria-current="true"[^>]*>/', $html, $open))->toBe(1)
+            ->and($open[0])->not->toContain('wire:navigate')->toContain('x-on:click.prevent');
+    });
+});
+
+it('has a text for every refusal the preview frame can name, and the builder believes each of them', function (): void {
+    $editor = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($editor): void {
+        grantRole($editor, 'editor', ['entries.view', 'entries.create', 'entries.edit.any']);
+        $page = pbPage($editor, [['type' => 'hero', 'props' => ['heading' => 'Chào']]]);
+        $c = Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid]);
+        // the builder's words, as @js hands them to it: JSON.parse('<the JSON, written as a string>')
+        preg_match('/x-data="bsBuilder\(JSON\.parse\(\'(.*?)\'\)\)" data-pb-host/s', $c->html(), $m);
+        $say = json_decode((string) json_decode('"'.($m[1] ?? '').'"', flags: JSON_THROW_ON_ERROR), true, flags: JSON_THROW_ON_ERROR)['say'];
+        preg_match('/export const CODES = \[([^\]]*)\]/', (string) file_get_contents(resource_path('js/admin-builder.js')), $js);
+
+        expect(array_map('intval', explode(',', $js[1] ?? '')))->toBe(BuilderFrameError::CODES);
+        foreach (BuilderFrameError::CODES as $code) {
+            expect($say['err_'.$code] ?? '')->not->toBe('', (string) $code);
+        }
+        // a refused support session or lost rights, said plainly, naming what is edited
+        expect($say['err_403'])->toBe(__('entries.pb.err_403', ['unit' => 'trang']))
+            ->and($say['err_403'])->not->toContain(':unit', '403');
     });
 });
 

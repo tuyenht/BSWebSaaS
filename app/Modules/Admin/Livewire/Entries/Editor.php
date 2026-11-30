@@ -209,6 +209,14 @@ final class Editor extends Component
     public array $langBar = [];
 
     /**
+     * Whether the full-screen builder is open (openBuilder / closeBuilder, or an address with ?builder=1):
+     * only then is every block's form drawn a second time in its right panel, so an editor that never
+     * opens it draws each form once.
+     */
+    #[Locked]
+    public bool $builderOpen = false;
+
+    /**
      * Primary category id (posts only; index 0 of entry_taxonomies drives the URL): the first of
      * categoryIds, kept in step with it. Set on its own (the earlier one-category picker), it files
      * the post under that one category alone.
@@ -711,6 +719,7 @@ final class Editor extends Component
         $this->saved = $this->tracked();
         $this->guideDue = true;
         $this->readLangBar($entry);
+        $this->builderOpen = request()->query('builder') === '1';
 
         if ($this->governingWorkflow() !== null) {
             $this->loadTrail($entry->id);
@@ -1283,11 +1292,15 @@ final class Editor extends Component
     }
 
     /**
-     * «Mở trình dựng toàn màn hình» (board 27) on content not saved yet: the frame shows the page the way
-     * the website draws it, which needs a saved record, so it is saved first through the draft's own save
-     * (autosave's path: rights, checks, the stale question). With no title yet the title field says why
-     * and nothing is saved. Returns the frame's address once there is a record; null leaves the builder
-     * closed (the browser takes the focus to the field to fix).
+     * «Mở trình dựng toàn màn hình» (board 27). Content not saved yet is saved first: the frame shows the
+     * page the way the website draws it, which needs a saved record, so the draft's own save runs
+     * (autosave's path: rights, checks), asked for even when nothing was typed. Whatever keeps it from
+     * saving is said where the member fixes it: no title yet on the title field; a page or a category
+     * outside the member's category limits on the category field (a post) or above the form (a page),
+     * in the words EntryPolicy::fileUnder gives; a field a save refuses on that field. Returns the
+     * frame's address once there is a record, and from then on every block's form is drawn for the
+     * builder's right panel; null leaves the builder closed (the browser takes the focus to the field
+     * to fix).
      */
     public function openBuilder(): ?string
     {
@@ -1298,22 +1311,36 @@ final class Editor extends Component
 
                 return null;
             }
-            $this->saveItself(false);
+            $filing = Gate::inspect('fileUnder', [Entry::class, $this->type, $this->type === 'post' ? $this->categoryId : null]);
+            if ($filing->denied()) {
+                $this->addError($this->type === 'post' ? 'categoryId' : 'workflow', Cast::string($filing->message()));
+
+                return null;
+            }
+            $this->saveItself(false, true);
         }
+        $this->builderOpen = $this->ulid !== null;
 
         return $this->ulid !== null ? route('admin.entries.builder-preview', ['ulid' => $this->ulid]) : null;
+    }
+
+    /** «Thu nhỏ», «Lưu & thu nhỏ», Back: the builder closed, its copy of every block's form is no longer drawn. */
+    public function closeBuilder(): void
+    {
+        $this->builderOpen = false;
     }
 
     /**
      * The draft's own save (see autosave). `$quiet`: a field still to fix leaves what is shown as it is; run
      * again from «Giữ bản của tôi» (not quiet) the reasons show, as a member's own press expects.
+     * `$asked`: the member asked for the save (openBuilder), so it runs even with nothing typed.
      */
-    private function saveItself(bool $quiet): void
+    private function saveItself(bool $quiet, bool $asked = false): void
     {
         if ($this->stale !== null || ($this->ulid !== null && $this->status !== EntryStatus::Draft->value)) {
             return;
         }
-        if ($this->textChanges() === 0 || ($this->ulid === null && ! $this->worthKeeping())) {
+        if (! $asked && ($this->textChanges() === 0 || ($this->ulid === null && ! $this->worthKeeping()))) {
             return;
         }
         if ($this->ulid === null && ! Gate::allows('fileUnder', [Entry::class, $this->type, $this->type === 'post' ? $this->categoryId : null])) {

@@ -2,10 +2,10 @@
      what a save does to the website (the editor's own save route: $builder['note']), with «Thu nhỏ»
      (back to the editor, the changes kept) and «Lưu & thu nhỏ». Then the bar: the page's one h1 (the
      visible title is the same words, hidden from readers), the language of the content (each chip
-     opens that language's editor, in the builder), the frame size, the save state (the editor's own
-     pill, mirrored) and «⋯» (at 1023px and below, where the size buttons and both panels fold away:
-     the panels open as drawers from «Khối» / «Thuộc tính»). Takes $builder, $frame, $langBar, $title
-     and $unit from the editor. --}}
+     opens that language's editor, in the builder, through the shared unsaved-changes question), the
+     frame size, the save state (the editor's own pill, mirrored) and «⋯» (at 1023px and below, where
+     the size buttons and both panels fold away: the panels open as drawers from «Khối» / «Thuộc
+     tính»). Takes $builder, $frame, $langBar, $title and $unit from the editor. --}}
 @php
     $tbGlyph = 'size-[calc(0.9375rem+var(--user-text-boost)*0.5)] shrink-0';
     $devices = ['desktop' => 'ri-computer', 'tablet' => 'ri-tablet', 'phone' => 'ri-smartphone'];
@@ -37,11 +37,14 @@
     @if (count($langBar) > 1)
         <div class="pb-tbc">
             <span class="pb-lbl pb-wide" aria-hidden="true"><x-bs-admin::icon name="ri-translate-2" class="size-[calc(0.8125rem+var(--user-text-boost)*0.5)]" />{{ __('entries.pb.content') }}</span>
+            @php $tbFrom = collect($langBar)->firstWhere('current', true)['label'] ?? ''; @endphp
             <nav class="pb-seg" aria-label="{{ __('entries.pb.lang_group') }}">
                 @foreach ($langBar as $lang)
                     @php $langHref = $lang['href'].(str_contains($lang['href'], '?') ? '&' : '?').'builder=1'; @endphp
+                    {{-- as the editor's language bar: another version opens in place (wire:navigate), and with
+                         changes unsaved the shared unsaved-changes dialog asks first, in the words of a switch --}}
                     <a href="{{ $langHref }}" class="pb-seg__b" title="{{ __('entries.pb.lang_title', ['lang' => $lang['label']]) }}"
-                       @if ($lang['current']) aria-current="true" @endif>{{ strtoupper($lang['code']) }}<span class="sr-only"> · {{ $lang['label'] }}</span></a>
+                       @if ($lang['current']) aria-current="true" x-on:click.prevent @else wire:navigate {{ new \Illuminate\View\ComponentAttributeBag(\App\Modules\Admin\Support\LangBar::switchWords($tbFrom, $lang['label'])) }} @endif>{{ strtoupper($lang['code']) }}<span class="sr-only"> · {{ $lang['label'] }}</span></a>
                 @endforeach
             </nav>
         </div>
