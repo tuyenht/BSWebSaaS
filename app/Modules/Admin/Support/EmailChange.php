@@ -114,7 +114,7 @@ final class EmailChange
         $id = Cast::int($user->getKey());
         $caps = [
             'account' => ['email-change-send:'.$id, self::MAX_SENDS_PER_HOUR],
-            'ip' => ['email-change-send-ip:'.sha1((string) request()->ip()), self::MAX_SENDS_PER_HOUR_PER_IP],
+            'ip' => ['email-change-send-ip:'.sha1(ClientAddress::current()), self::MAX_SENDS_PER_HOUR_PER_IP],
             // one cap per direction: another account naming this address as its new one must not
             // stop the codes this address's own member needs for a second step
             'address' => ['email-change-send-to:'.($toNew ? 'new:' : 'current:').sha1(Str::lower($to)), self::MAX_SENDS_PER_HOUR_PER_ADDRESS],

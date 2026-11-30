@@ -2,7 +2,7 @@
   "entries": {
     "resources/css/app.css": {
       "js": 0,
-      "css": 56254
+      "css": 57958
     },
     "resources/css/admin-account.css": {
       "js": 0,
@@ -227,7 +227,7 @@
       "css": 0
     },
     "resources/js/admin-bell.js": {
-      "js": 758,
+      "js": 952,
       "css": 1264
     },
     "resources/js/admin-floating-contact-icon.js": {
@@ -235,7 +235,7 @@
       "css": 0
     },
     "resources/js/admin-notifications.js": {
-      "js": 674,
+      "js": 867,
       "css": 0
     },
     "resources/js/admin-guide.js": {

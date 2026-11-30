@@ -10,6 +10,7 @@ use App\Modules\Notifications\Support\NotificationSearchText;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
+use Dom\HTMLDocument;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -481,4 +482,22 @@ it('reads a search in a fixed number of queries, one walk of the reader\'s notic
     npCall($page, 'more');
     expect($sql)->toHaveCount(4)
         ->and(collect($sql)->filter(fn (string $q): bool => str_contains($q, '"search_text"'))->count())->toBe(1);
+});
+
+it('draws the tabs as the board does: rows that wrap, each with its line, above the search in the same bar', function (): void {
+    $user = npMember();
+    npNotice($user, 1);
+
+    $dom = HTMLDocument::createFromString(npPage($user)->html(), LIBXML_NOERROR);
+    $tabs = $dom->querySelector('[role="tablist"]');
+    $bar = $tabs?->parentElement;
+    $class = (string) $tabs?->getAttribute('class');
+
+    // board c-thong-bao: the tab rows wrap (never scroll sideways) and each row is underlined; the bar's own line runs under the search
+    expect($tabs)->not->toBeNull()
+        ->and($class)->toContain('tab-rows')->not->toContain('overflow-x-auto')
+        ->and($tabs->querySelectorAll('[role="tab"]')->length)->toBeGreaterThan(1)
+        ->and((string) $tabs->querySelector('[role="tab"]')?->getAttribute('class'))->not->toContain('whitespace-nowrap')->not->toContain('shrink-0')
+        ->and((string) $bar?->getAttribute('class'))->toContain('border-b')
+        ->and($bar?->querySelector('input[type="search"]'))->not->toBeNull();
 });

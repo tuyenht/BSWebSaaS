@@ -273,20 +273,32 @@ it('never sends a website\'s wording in the reset or verification mail: those go
 });
 
 it('shows the reset and verification mails as «Hệ thống»: view only, never saved', function (): void {
+    mailTplModules('contacts');
     $admin = mailTplAdmin();
 
     app(Tenancy::class)->enter(1, function () use ($admin): void {
-        $c = Livewire::actingAs($admin)->test(EmailTemplates::class)
+        $c = Livewire::actingAs($admin)->test(EmailTemplates::class, ['fromName' => 'An Vinh', 'fromAddress' => 'lienhe@anvinh.test', 'platformFromAddress' => 'no-reply@nen-tang.test'])
             ->assertSee(__('admin.mt_n_reset'));
         foreach (['reset' => MAIL_TPL_RESET_BODY, 'verify' => '<p><a href="{verify_url}">Xác minh</a></p>'] as $key => $body) {
+            // always sent from the platform's outbox: its note says why, its preview shows that sender
             $c->call('open', $key)
                 ->assertSet('editing', $key)
-                ->assertSee(__('admin.mt_sys_note_i18n'))
+                ->assertSee(__('admin.mt_sys_note_secure'))
+                ->assertDontSee(__('admin.mt_sys_note_i18n'))
+                ->assertSee('&lt;no-reply@nen-tang.test&gt;', false)
+                ->assertDontSee('lienhe@anvinh.test')
                 ->call('save', 'Website đã sửa', $body)
                 ->assertSet('toastTone', 'error')
                 ->call('close');
         }
         expect(MailTemplate::query()->count())->toBe(0);
+
+        // another system mail keeps the website's sender and the plain note
+        Livewire::actingAs($admin)->test(EmailTemplates::class, ['fromName' => 'An Vinh', 'fromAddress' => 'lienhe@anvinh.test', 'platformFromAddress' => 'no-reply@nen-tang.test'])
+            ->call('open', 'ntf_contact')
+            ->assertSee(__('admin.mt_sys_note'))
+            ->assertDontSee(__('admin.mt_sys_note_secure'))
+            ->assertSee('&lt;lienhe@anvinh.test&gt;', false);
     });
 });
 
@@ -557,4 +569,55 @@ it('holds test mails at the per-minute cap, sending nothing', function (): void 
     });
     Mail::assertNothingSent();
     Mail::assertNothingOutgoing();
+});
+
+describe('the list on the board', function (): void {
+    it('shows the search box only when the catalog has more templates than the limit', function (): void {
+        $admin = mailTplAdmin();
+        mailTplModules('users', 'contacts');
+
+        app(Tenancy::class)->enter(1, function () use ($admin): void {
+            Livewire::actingAs($admin)->test(EmailTemplates::class)
+                ->assertDontSee(__('admin.mt_search_aria'));
+
+            config(['admin.mail_template_search_from' => 3]);
+            Livewire::actingAs($admin)->test(EmailTemplates::class)
+                ->assertSee(__('admin.mt_search_aria'))
+                ->assertSeeHtml('placeholder="'.__('admin.mt_search').'"')
+                ->assertSee(__('admin.mt_empty_q', ['q' => '']))
+                ->assertDontSee(__('admin.mt_empty_both', ['q' => '']))
+                ->assertSeeHtml('data-hay="'.__('admin.mt_n_welcome').' '.__('admin.mt_w_welcome').'"')
+                ->call('setFilter', 'off')
+                ->assertSee(__('admin.mt_empty_both', ['q' => '']))
+                ->assertSee(__('admin.mt_clear_filter_keep_q'))
+                ->assertDontSee(__('admin.mt_empty_q', ['q' => '']));
+        });
+    });
+
+    it('shows «Đã sửa» on an edited switch row but not on a locked row, and the row block opens the editor', function (): void {
+        $admin = mailTplAdmin();
+
+        app(Tenancy::class)->enter(1, function () use ($admin): void {
+            $store = app(MailTemplateStore::class);
+            $store->put('pwchanged', 'vi', 'C', '<p>Chào</p>');
+            Livewire::actingAs($admin)->test(EmailTemplates::class)
+                ->assertDontSee(__('admin.mt_b_edited'))
+                ->assertSeeHtml('after:absolute after:inset-0');
+
+            $store->put('welcome', 'vi', 'W', '<p>Chào</p>');
+            Livewire::actingAs($admin)->test(EmailTemplates::class)
+                ->assertSee(__('admin.mt_b_edited'));
+        });
+    });
+
+    it('tells the screen that unsaved changes were discarded', function (): void {
+        $admin = mailTplAdmin();
+
+        app(Tenancy::class)->enter(1, function () use ($admin): void {
+            Livewire::actingAs($admin)->test(EmailTemplates::class)
+                ->call('discarded')
+                ->assertSet('toast', __('admin.mt_discarded'))
+                ->assertSet('toastTone', 'success');
+        });
+    });
 });

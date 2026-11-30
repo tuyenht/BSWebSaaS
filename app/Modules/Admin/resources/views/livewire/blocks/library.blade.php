@@ -115,7 +115,7 @@
             @endif
 
             <div class="min-w-0 max-[599.98px]:rounded-md max-[599.98px]:border max-[599.98px]:border-border max-[599.98px]:bg-surface max-[599.98px]:[&_.list-g]:border-t-0">
-                <x-bs-admin::list kind="facts" data-cols="blocks" :label="__('blocks.list_label')" busy="search,tab,region,clearFilters,clearSearch,loadMore">
+                <x-bs-admin::list kind="facts" card-acts data-cols="blocks" :label="__('blocks.list_label')" busy="search,tab,region,clearFilters,clearSearch,loadMore">
                     @if ($rows !== [])
                         <x-bs-admin::list.head>
                             <x-bs-admin::list.cell head col="main">{{ __('blocks.col_name') }}</x-bs-admin::list.cell>
@@ -143,12 +143,6 @@
                                         <span class="text-caption text-text-muted">{{ __('blocks.updated', ['day' => $row['updated']]) }}</span>
                                     </div>
                                 </div>
-                                @if ($multi)
-                                    <p class="list-line m-0">
-                                        <x-bs-admin::list.langs :locales="$locales" :source="$defaultLocale" :name="$row['name']" :has="$row['locales']"
-                                            :href="fn (string $lc): string => route('admin.blocks.edit', ['ulid' => $row['ulid'], 'locale' => $lc])" />
-                                    </p>
-                                @endif
                             </x-bs-admin::list.cell>
                             <x-bs-admin::list.cell col="f1">
                                 <span class="inline-flex min-w-0 max-w-full items-center gap-1.5">
@@ -159,7 +153,14 @@
                                     </button>
                                 </span>
                             </x-bs-admin::list.cell>
-                            <x-bs-admin::list.cell col="f2"><span class="text-text-muted">{{ $regionLabel($row['region']) }}</span></x-bs-admin::list.cell>
+                            {{-- the region, then (on the card, board 28) the language chips after it: «Chân trang · VI EN JA» --}}
+                            <x-bs-admin::list.cell col="f2">
+                                <span class="text-text-muted">{{ $regionLabel($row['region']) }}</span>
+                                @if ($multi)
+                                    <x-bs-admin::list.langs :locales="$locales" :source="$defaultLocale" :name="$row['name']" :has="$row['locales']" :note="false"
+                                        :href="fn (string $lc): string => route('admin.blocks.edit', ['ulid' => $row['ulid'], 'locale' => $lc])" />
+                                @endif
+                            </x-bs-admin::list.cell>
                             <x-bs-admin::list.cell col="f3">
                                 <button type="button" wire:click="showUsage({{ $ulid }})" title="{{ __('blocks.usage_tip') }}" aria-haspopup="dialog"
                                     @class([
@@ -175,7 +176,7 @@
                             </x-bs-admin::list.cell>
                             <x-bs-admin::list.cell col="act">
                                 <x-bs-admin::list.actions :name="$row['name']" :title="__('blocks.more_aria', ['name' => $row['name']])">
-                                    <x-bs-admin::button size="sm" variant="soft" color="primary" wire:click="openEdit({{ $ulid }})" data-row-btn aria-haspopup="dialog"
+                                    <x-bs-admin::button size="sm" variant="ghost" color="primary" wire:click="openEdit({{ $ulid }})" data-row-btn aria-haspopup="dialog"
                                         title="{{ __('blocks.edit_tip') }}" :aria-label="__('blocks.edit_aria', ['name' => $row['name']])">
                                         <x-bs-admin::icon name="ri-edit-2" class="size-4" /> {{ __('blocks.edit') }}
                                     </x-bs-admin::button>
