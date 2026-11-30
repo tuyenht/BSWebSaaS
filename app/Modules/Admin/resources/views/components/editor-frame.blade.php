@@ -95,7 +95,7 @@
                     <x-bs-admin::icon name="ri-eye" :class="$glyph" /> {{ __('admin.editor.preview') }}<span class="sr-only"> {{ __('entries.btn_new_tab') }}</span>
                 </x-bs-admin::button>
             @elseif ($preview['why'] ?? null)
-                <x-bs-admin::button variant="outline" color="secondary" class="ped-pv shrink-0 aria-disabled:cursor-not-allowed aria-disabled:opacity-60" data-guide="preview" aria-disabled="true"
+                <x-bs-admin::button variant="outline" color="secondary" class="ped-pv shrink-0" data-guide="preview" aria-disabled="true"
                                     title="{{ $preview['why'] }}" x-on:click="$bsToast({{ $toast($preview['why']) }})">
                     <x-bs-admin::icon name="ri-eye" :class="$glyph" /> {{ __('admin.editor.preview') }}
                 </x-bs-admin::button>

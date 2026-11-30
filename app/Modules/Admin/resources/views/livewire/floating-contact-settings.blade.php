@@ -51,13 +51,6 @@
             'title' => $nameOf($lc).' — '.$label.' · '.__('admin.fc.lang_count', ['done' => $done, 'all' => $filled]).($pub ? '' : ' · '.__('admin.fc.st_hidden'))];
     }
     $cur = $langInfo[$lang] ?? reset($langInfo);
-    $complete = count(array_filter($langInfo, fn (array $l): bool => $l['done'] >= $filled));
-    $prog = $complete.'/'.count($langInfo);
-    $dotClass = static fn (string $kind): string => match ($kind) {
-        'src', 'ok' => 'bg-success-base',
-        'partial' => 'bg-warning-base',
-        default => 'border-[1.5px] border-dashed border-text-faint',
-    };
     $missingLangs = count(array_filter($langInfo, fn (array $l): bool => ! $l['src'] && $l['done'] < $filled));
     // On the source language the bar first explains what the source is, with "Đã hiểu"; once the
     // member has put that away it lives in the section's (i) note and only the live part stays (how
@@ -76,7 +69,12 @@
     $noteOk = $cur['src'] && ! $srcHintOk;
     $leftInBar = $cur['src'] && $srcHintOk && $missingText !== '';
     $noteTone = $note === null ? '' : ['warning' => 'bg-warning-soft text-warning-text', 'src' => 'bg-primary-soft text-text', 'ok' => 'bg-success-soft text-success-text'][$note['tone']];
-    $manyLangs = count($locales) > 5;
+    // the shared bar's items (LangBar::items' shape), in this page's words
+    $langBar = array_values(array_map(fn (array $l): array => [
+        'code' => $l['code'], 'label' => $l['name'], 'kind' => ['src' => 'source', 'ok' => 'saved'][$l['kind']] ?? $l['kind'],
+        'done' => $l['done'], 'total' => $filled, 'href' => '#', 'current' => $l['code'] === $cur['code'], 'source' => $l['src'], 'public' => $l['pub'], 'live' => false,
+        'state' => $l['label'], 'fields' => __('admin.fc.lang_count', ['done' => $l['done'], 'all' => $filled]),
+    ], $langInfo));
 
     // A channel's errors that no field on screen shows: on a switched-off row every field but the
     // name is folded away; on a row switched on, only the labels of the other languages are.
@@ -136,96 +134,27 @@
          x-data="{ ico: null }"
          x-on:fc-first-error.window="$nextTick(() => { const el = $el.querySelector('[aria-invalid=true]'); if (! el) { return; } const g = el.closest('[data-fc-ico]'); if (g) { ico = g.dataset.fcIco; } const d = el.closest('details'); if (d) { d.open = true; } $nextTick(() => el.focus()); })">
 
-        {{-- Language of the hover labels (only on a site with more than one) --}}
+        {{-- Language of the hover labels (only on a site with more than one): the shared language bar, switching in
+             place, with this page's own words for a language's state and its line under the bar --}}
         @if (count($locales) > 1)
-            <div class="rounded-md border border-border-strong bg-surface-muted">
-                <div class="flex flex-wrap items-center gap-2.5 px-2.5 py-1.5 max-md:py-1">
-                    <x-bs-admin::icon name="ri-translate-2" class="size-[min(1.5rem,calc(1rem+var(--user-text-boost)))] shrink-0 text-text-muted" title="{{ __('admin.fc.lang_icon_title') }}" />
-
-                    @unless ($manyLangs)
-                        <div role="group" aria-label="{{ __('admin.fc.lang_icon_title') }}" class="hidden min-w-0 flex-wrap items-center gap-1.5 p-px @min-[40rem]/fc:flex">
-                            @foreach ($langInfo as $l)
-                                <button type="button" wire:click="setLang({{ Js::from($l['code']) }})" aria-pressed="{{ $l['code'] === $lang ? 'true' : 'false' }}" title="{{ $l['title'] }}"
-                                        @class(['hit-area-row inline-flex min-h-control-row items-center gap-1.5 rounded-md border px-2.5 text-small font-medium',
-                                            'border-primary-text bg-surface text-primary-text shadow-[inset_0_0_0_1px_var(--color-primary-text)]' => $l['code'] === $lang,
-                                            'border-border-input bg-surface text-text hover:bg-surface-hover' => $l['code'] !== $lang])>
-                                    <span class="size-2 shrink-0 rounded-full {{ $dotClass($l['kind']) }}" aria-hidden="true"></span>{{ $l['name'] }}
-                                    @if ($l['src'])
-                                        <x-bs-admin::icon name="ri-star-fill" class="size-[min(1.5rem,calc(0.75rem+var(--user-text-boost)))] shrink-0 text-warning-base" title="{{ __('admin.fc.lang_src') }}" />
-                                    @endif
-                                </button>
-                            @endforeach
-                        </div>
-                    @endunless
-
-                    {{-- The current language and every language with its state: the only picker on a narrow page or a site with many languages --}}
-                    <div x-data="{ open: false, q: '' }" x-on:keydown.escape="if (open) { open = false; $refs.opener.focus() }" x-on:click.outside="open = false"
-                         @class(['relative flex', '@min-[40rem]/fc:hidden' => ! $manyLangs])>
-                        <button type="button" x-ref="opener" x-on:click="open = ! open" x-bind:aria-expanded="open ? 'true' : 'false'" aria-haspopup="true" title="{{ $cur['title'] }}"
-                                class="hit-area-row inline-flex min-h-control-row items-center gap-1.5 rounded-md border border-primary-text bg-surface px-2.5 text-small font-medium text-primary-text">
-                            <span class="size-2 shrink-0 rounded-full {{ $dotClass($cur['kind']) }}" aria-hidden="true"></span>
-                            <span>{{ $cur['name'] }}</span>
-                            <span class="text-caption font-bold uppercase text-text-muted">{{ $cur['code'] }}</span>
-                            @if ($cur['src'])
-                                <x-bs-admin::icon name="ri-star-fill" class="size-[min(1.5rem,calc(0.75rem+var(--user-text-boost)))] shrink-0 text-warning-base" title="{{ __('admin.fc.lang_src') }}" />
-                            @endif
-                            <x-bs-admin::icon name="ri-arrow-down-s" class="{{ $glyph }} text-text-muted" />
-                        </button>
-                        <div x-show="open" x-cloak x-transition.opacity.duration.100ms
-                             class="absolute top-[calc(100%+6px)] left-0 z-90 max-h-[21.25rem] w-max max-w-[min(18.5rem,calc(100vw-2rem))] min-w-60 overflow-y-auto rounded-lg border border-border-strong bg-surface p-1.5 shadow-lg">
-                            <div class="flex items-baseline justify-between gap-2.5 px-2 pt-2 pb-1.5">
-                                <span class="text-caption font-bold tracking-[.04em] text-text-muted uppercase">{{ __('admin.fc.lang_panel_title') }}</span>
-                                <span class="text-caption whitespace-nowrap text-text-muted">{{ __('admin.fc.lang_prog', ['prog' => $prog]) }}</span>
-                            </div>
-                            @if (count($locales) >= 6)
-                                <label class="field mx-1 mb-1.5 flex items-center gap-2 rounded-md border border-border-input bg-surface px-2.5 focus-ring-within">
-                                    <x-bs-admin::icon name="ri-search" class="{{ $glyph }} text-text-muted" />
-                                    <input type="search" x-model="q" placeholder="{{ __('admin.fc.lang_search') }}" aria-label="{{ __('admin.fc.lang_search') }}"
-                                           class="min-w-0 flex-1 border-0 bg-transparent text-body text-text-strong outline-0">
-                                </label>
-                            @endif
-                            @foreach ($langInfo as $l)
-                                <button type="button" wire:click="setLang({{ Js::from($l['code']) }})" x-on:click="open = false" aria-pressed="{{ $l['code'] === $lang ? 'true' : 'false' }}"
-                                        x-show="q === '' || {{ Js::from(mb_strtolower($l['name'].' '.$l['code'])) }}.includes(q.toLowerCase())"
-                                        @class(['flex min-h-menu-row w-full flex-wrap items-center gap-x-2.5 gap-y-0.5 rounded-md px-2.5 py-1.5 text-start hover:bg-surface-hover any-pointer-coarse:min-h-menu-row-touch',
-                                            'bg-primary-soft' => $l['code'] === $lang])>
-                                    <span class="size-2 shrink-0 rounded-full {{ $dotClass($l['kind']) }}" aria-hidden="true"></span>
-                                    <span class="flex min-w-0 flex-[1_1_8.75rem] flex-col gap-px">
-                                        <span @class(['text-small text-text-strong', 'font-semibold' => $l['code'] === $lang])>{{ $l['name'] }}</span>
-                                        <span class="text-caption text-text-muted">{{ $l['label'] }}{{ $l['pub'] ? '' : ' · '.__('admin.fc.st_hidden') }}</span>
-                                    </span>
-                                    <span class="ms-auto text-caption whitespace-nowrap text-text-muted">{{ __('admin.fc.lang_count', ['done' => $l['done'], 'all' => $filled]) }}</span>
-                                </button>
-                            @endforeach
-                            <div class="lb-pf">
-                                <a href="{{ route('admin.settings.languages') }}" wire:navigate class="lb-manage">
-                                    <x-bs-admin::icon name="ri-settings-3" class="{{ $glyph }}" />
-                                    <span>{{ __('admin.lb.manage') }}</span>
-                                </a>
-                            </div>
-                        </div>
-                    </div>
-
-                    <span class="hidden items-center gap-1.5 text-caption text-text-muted @min-[50rem]/fc:inline-flex">
-                        <span class="size-2 shrink-0 rounded-full {{ $dotClass($cur['kind']) }}" aria-hidden="true"></span>{{ $cur['label'] }}
-                    </span>
+            <x-bs-admin::lang-bar :langs="$langBar" :manage="route('admin.settings.languages')" pick="setLang">
+                <x-slot:row>
                     @if ($leftInBar)
                         <span class="min-w-0 flex-[1_1_8em] text-caption leading-[1.35] text-text-muted [overflow-wrap:break-word] [text-wrap:pretty] md:hidden" data-lang-left>{{ $missingText }}</span>
                     @endif
-                    <span @class(['min-w-2 flex-auto', 'max-md:hidden' => $leftInBar])></span>
-                    <span @class(['h-5 w-px shrink-0 bg-border-strong', 'max-md:hidden' => $leftInBar]) aria-hidden="true"></span>
-                    <span class="shrink-0 text-caption whitespace-nowrap text-text-muted" title="{{ __('admin.fc.lang_prog_title') }}">{{ $prog }}</span>
-                </div>
-                @if ($note !== null)
-                    <div @class(['flex items-start gap-2 border-t border-border px-3 py-2 text-caption leading-normal '.$noteTone, 'flex-wrap gap-y-1.5' => $noteOk, 'max-md:hidden' => $leftInBar])>
-                        <x-bs-admin::icon :name="$note['icon']" class="mt-px size-[min(1.5rem,calc(0.875rem+var(--user-text-boost)))] shrink-0" />
-                        <span @class(['min-w-0', 'flex-[1_1_14em]' => $noteOk])>{{ $note['text'] }}</span>
-                        @if ($noteOk)
-                            <x-bs-admin::hint-ok :key="FirstHints::LANG_SOURCE" class="ms-auto" />
-                        @endif
-                    </div>
-                @endif
-            </div>
+                </x-slot:row>
+                <x-slot:note>
+                    @if ($note !== null)
+                        <div @class(['flex items-start gap-2 border-t border-border px-3 py-2 text-caption leading-normal '.$noteTone, 'flex-wrap gap-y-1.5' => $noteOk, 'max-md:hidden' => $leftInBar])>
+                            <x-bs-admin::icon :name="$note['icon']" class="mt-px size-[min(1.5rem,calc(0.875rem+var(--user-text-boost)))] shrink-0" />
+                            <span @class(['min-w-0', 'flex-[1_1_14em]' => $noteOk])>{{ $note['text'] }}</span>
+                            @if ($noteOk)
+                                <x-bs-admin::hint-ok :key="FirstHints::LANG_SOURCE" class="ms-auto" />
+                            @endif
+                        </div>
+                    @endif
+                </x-slot:note>
+            </x-bs-admin::lang-bar>
         @endif
 
         <div class="grid items-start gap-5 @min-[56rem]/fc:grid-cols-[minmax(0,1fr)_minmax(0,26.25rem)]">
