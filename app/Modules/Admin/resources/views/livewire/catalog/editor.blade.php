@@ -114,34 +114,10 @@
                         </div>
 
                         <div x-show="more" x-cloak>
-                            <label for="catalog-slug" class="{{ $label }} mb-1.5">
-                                <span>{{ __('catalog.card_opt_slug') }}</span>
-                                @if ($chip)
-                                    <span class="rounded-sm bg-primary-soft px-1.5 text-caption font-bold text-primary-text" title="{{ __('admin.seo.locale_chip_title') }}">{{ $chip }}</span>
-                                @endif
-                            </label>
-                            {{-- the address before the slug sits inside the field, as the board draws it; a long one wraps --}}
-                            <div class="flex min-w-0 flex-wrap items-center rounded-md border border-border-input bg-surface-muted px-3 focus-within:border-primary-text has-aria-invalid:border-danger-text">
-                                <span class="min-w-0 max-w-full pe-0.5 font-mono text-small leading-snug text-text-muted [overflow-wrap:anywhere]" dir="ltr">{{ $address['base'] }}</span>
-                                <input type="text" id="catalog-slug" wire:model.live.blur="slug" @readonly(! $canEdit) dir="ltr" spellcheck="false" autocomplete="off"
-                                       aria-describedby="catalog-slug-h @error('slug') catalog-slug-e @enderror" @error('slug') aria-invalid="true" @enderror
-                                       class="field min-w-0 flex-1 border-0 bg-transparent px-1 font-mono text-text">
-                            </div>
-                            @error('slug') <p id="catalog-slug-e" class="{{ $error }}" x-init="setMore(true)">{{ $message }}</p> @enderror
-                            @if ($liveUrl !== null && ($saved['slug'] ?? '') !== '')
-                                <p class="mt-1.5 flex items-start gap-1.5 text-small text-warning-text" x-show="$wire.slug !== @js($saved['slug'])" x-cloak>
-                                    <x-bs-admin::icon name="ri-route" class="mt-0.5 {{ $glyph }}" />
-                                    <span>{{ __('catalog.ed.slug_moves', ['old' => $liveUrl]) }}</span>
-                                </p>
-                            @endif
-                            <div id="catalog-slug-h" class="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
-                                <span class="min-w-0 text-caption text-text-muted [overflow-wrap:anywhere]" dir="ltr" x-text="previewAddress">{{ $address['base'].$slug }}</span>
-                                @if ($liveUrl !== null)
-                                    <x-bs-admin::button variant="ghost" size="sm" :href="'//'.$liveUrl" :navigate="false" target="_blank" rel="noopener">
-                                        <x-bs-admin::icon name="ri-external-link" :class="$glyph" /> {{ __('catalog.view_on_site') }}
-                                    </x-bs-admin::button>
-                                @endif
-                            </div>
+                            <x-bs-admin::slug-field id="catalog-slug" :label="__('catalog.card_opt_slug')" :base="$address['base']" :live="$liveUrl"
+                                :saved="$saved['slug'] ?? ''" :value="$slug" :locale="$locale" :chip="$chip" :readonly="! $canEdit"
+                                :hint="__('catalog.ed.slug_hint')" :placeholder="__('catalog.ed.slug_ph')" />
+                            @error('slug') <span hidden x-init="setMore(true)"></span> @enderror
                         </div>
 
                         <div x-show="more" x-cloak>
@@ -303,19 +279,19 @@
                                 <div class="ped-tb" role="toolbar" aria-label="{{ __('catalog.ed.img_toolbar') }}" x-show="sel !== null" x-cloak>
                                     <span>{{ __('catalog.ed.img_selected') }} <strong x-text="w.pos.replace(':i', sel + 1).replace(':n', {{ $imgN }})"></strong></span>
                                     <x-bs-admin::button variant="outline" color="secondary" size="sm" data-ped-up x-bind:aria-disabled="{{ json_encode($upOff) }}.includes(sel).toString()" x-bind:title="sel === 0 ? w.upFirst : ({{ json_encode($upOff) }}.includes(sel) ? w.fixed : w.up)"
-                                                        x-on:click="$el.getAttribute('aria-disabled') !== 'true' && act('moveImage', sel - 1)" class="aria-disabled:opacity-60">
+                                                        x-on:click="$el.getAttribute('aria-disabled') !== 'true' && act('moveImage', sel - 1)">
                                         <x-bs-admin::icon name="ri-arrow-left" :class="$glyph" /> {{ __('catalog.gallery_move_up') }}
                                     </x-bs-admin::button>
                                     <x-bs-admin::button variant="outline" color="secondary" size="sm" data-ped-down x-bind:aria-disabled="{{ json_encode($downOff) }}.includes(sel).toString()" x-bind:title="sel === {{ $imgN - 1 }} ? w.downLast : ({{ json_encode($downOff) }}.includes(sel) ? w.fixed : w.down)"
-                                                        x-on:click="$el.getAttribute('aria-disabled') !== 'true' && act('moveImage', sel + 1)" class="aria-disabled:opacity-60">
+                                                        x-on:click="$el.getAttribute('aria-disabled') !== 'true' && act('moveImage', sel + 1)">
                                         <x-bs-admin::icon name="ri-arrow-right" :class="$glyph" /> {{ __('catalog.gallery_move_down') }}
                                     </x-bs-admin::button>
                                     <x-bs-admin::button variant="outline" color="secondary" size="sm" data-ped-cover x-bind:aria-disabled="(sel === 0).toString()" x-bind:title="sel === 0 ? w.coverIs : w.cover"
-                                                        x-on:click="$el.getAttribute('aria-disabled') !== 'true' && act('setCover')" class="aria-disabled:opacity-60">
+                                                        x-on:click="$el.getAttribute('aria-disabled') !== 'true' && act('setCover')">
                                         <x-bs-admin::icon name="ri-star" :class="$glyph" /> {{ __('catalog.ed.img_set_cover') }}
                                     </x-bs-admin::button>
                                     <x-bs-admin::button variant="outline" color="danger" size="sm" data-ped-rm aria-disabled="{{ $keepCover ? 'true' : 'false' }}" title="{{ $keepCover ? __('catalog.ed.video_keep_image') : __('catalog.ed.img_remove_why') }}"
-                                                        x-on:click="$el.getAttribute('aria-disabled') !== 'true' && act('removeImage')" class="aria-disabled:opacity-60">
+                                                        x-on:click="$el.getAttribute('aria-disabled') !== 'true' && act('removeImage')">
                                         <x-bs-admin::icon name="ri-close-circle" :class="$glyph" /> {{ __('catalog.ed.img_remove') }}
                                     </x-bs-admin::button>
                                 </div>
@@ -323,13 +299,13 @@
                             @if ($editShared && $galleryVideos !== [])
                                 <div class="ped-tb" role="toolbar" aria-label="{{ __('catalog.ed.img_toolbar') }}" x-show="selV !== null" x-cloak>
                                     <span>{{ __('catalog.ed.img_selected') }} <strong x-text="@js(__('catalog.ed.video_pos')).replace(':i', selV + 1).replace(':n', {{ count($galleryVideos) }})"></strong></span>
-                                    <x-bs-admin::button variant="outline" color="secondary" size="sm" aria-disabled="true" title="{{ __('catalog.ed.video_fixed') }}" class="aria-disabled:opacity-60">
+                                    <x-bs-admin::button variant="outline" color="secondary" size="sm" aria-disabled="true" title="{{ __('catalog.ed.video_fixed') }}">
                                         <x-bs-admin::icon name="ri-arrow-left" :class="$glyph" /> {{ __('catalog.gallery_move_up') }}
                                     </x-bs-admin::button>
-                                    <x-bs-admin::button variant="outline" color="secondary" size="sm" aria-disabled="true" title="{{ __('catalog.ed.video_fixed') }}" class="aria-disabled:opacity-60">
+                                    <x-bs-admin::button variant="outline" color="secondary" size="sm" aria-disabled="true" title="{{ __('catalog.ed.video_fixed') }}">
                                         <x-bs-admin::icon name="ri-arrow-right" :class="$glyph" /> {{ __('catalog.gallery_move_down') }}
                                     </x-bs-admin::button>
-                                    <x-bs-admin::button variant="outline" color="secondary" size="sm" aria-disabled="true" title="{{ __('catalog.ed.video_no_cover') }}" class="aria-disabled:opacity-60">
+                                    <x-bs-admin::button variant="outline" color="secondary" size="sm" aria-disabled="true" title="{{ __('catalog.ed.video_no_cover') }}">
                                         <x-bs-admin::icon name="ri-star" :class="$glyph" /> {{ __('catalog.ed.img_set_cover') }}
                                     </x-bs-admin::button>
                                     <x-bs-admin::button variant="outline" color="danger" size="sm" title="{{ __('catalog.ed.img_remove_why') }}" x-on:click="dropV()">
@@ -361,7 +337,7 @@
                                         <div class="{{ $moneyBox }}"><input id="ped-yt-t" x-model="title" x-on:keydown.enter.prevent="go()" type="text" autocomplete="off" maxlength="{{ \App\Modules\Media\Models\Media::TITLE_MAX_LENGTH }}" class="field min-w-0 flex-1 border-0 bg-transparent px-3 text-text placeholder:text-placeholder"
                                                placeholder="{{ __('catalog.ed.yt_title_ph') }}" aria-describedby="ped-yt-o" @disabled($imgN === 0)></div>
                                     </div>
-                                    <x-bs-admin::button variant="outline" color="secondary" aria-disabled="{{ $imgN === 0 ? 'true' : 'false' }}" title="{{ $imgN === 0 ? __('catalog.ed.yt_off_why') : __('catalog.ed.yt_add_why') }}" x-on:click="go()" class="aria-disabled:opacity-60">
+                                    <x-bs-admin::button variant="outline" color="secondary" aria-disabled="{{ $imgN === 0 ? 'true' : 'false' }}" title="{{ $imgN === 0 ? __('catalog.ed.yt_off_why') : __('catalog.ed.yt_add_why') }}" x-on:click="go()">
                                         <x-bs-admin::icon name="ri-video-add" :class="$glyph" /> {{ __('catalog.ed.yt_add') }}
                                     </x-bs-admin::button>
                                 </div>
