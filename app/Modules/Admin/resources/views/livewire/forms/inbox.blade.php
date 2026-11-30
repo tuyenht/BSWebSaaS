@@ -271,8 +271,10 @@
                     <x-bs-admin::search id="leads-search" :label="__('leads.search_label')" :placeholder="__('leads.search_hint')"
                         :clear-label="__('leads.search_clear')" clear-action="$set('search', '')" :clear-on="trim($search) !== ''" kbd wire:model.live.debounce.300ms="search" data-guide="search" />
                 </div>
+                {{-- In the narrow column beside the lead (from 940 of the screen) search and «Lọc» share the row and
+                     «Chọn tất cả» drops under them (board 16 .kl-tools then .kl-selall) --}}
                 @if ($canManage && $rowUlids !== [] && ! $inTrash)
-                    <div class="min-w-0">
+                    <div class="min-w-0 @min-[58.75rem]/kl:order-last @min-[58.75rem]/kl:basis-full" data-lead-pick-all>
                         <x-bs-admin::list.check :checked="$allState" :label="__('leads.select_all')" :aria-label="__('leads.select_all_aria', ['n' => $num(count($rowUlids))])" visible wire:click="{{ $selectCall }}" />
                     </div>
                 @endif
@@ -435,14 +437,14 @@
                         <div class="flex flex-col gap-1.5">
                             <span class="text-small font-medium text-text-strong" id="leads-st-label">{{ __('leads.status_label') }}</span>
                             {{-- The shared segmented choice (board 16 .kl-stbox .sx-seg): one frame, the three steps side by
-                                 side, each drawn at the row-control height with a 40 / 44 hit area (the shared `seg`); they wrap when the frame is too narrow. A radio group: one Tab stop on the
+                                 side, each drawn at the row-control height with a 40 / 44 hit area (the shared `seg`, which also draws the chosen one from aria-checked); they wrap when the frame is too narrow. A radio group: one Tab stop on the
                                  chosen step, ← → (↑ ↓) choose the next one, as a radio group does. --}}
                             <div role="radiogroup" aria-labelledby="leads-st-label" class="seg self-start" data-lead-status
                                  x-on:keydown="const d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[$event.key]; if (! d) return; $event.preventDefault(); const b = [...$el.querySelectorAll('[role=radio]')], n = b[(Math.max(0, b.indexOf(document.activeElement)) + d + b.length) % b.length]; n.focus(); n.click()">
                                 @foreach ($segs as [$key, $icon])
                                     @php $isSt = $d['status'] === $key; @endphp
                                     <button type="button" role="radio" aria-checked="{{ $isSt ? 'true' : 'false' }}" tabindex="{{ $isSt ? '0' : '-1' }}"
-                                        class="inline-flex items-center justify-center gap-1.5 aria-checked:bg-surface aria-checked:font-semibold aria-checked:text-primary-text aria-checked:shadow-[0_1px_2px_rgb(56_65_74/0.15),inset_0_0_0_1px_color-mix(in_srgb,var(--color-primary-text)_45%,transparent)]"
+                                        class="inline-flex items-center justify-center gap-1.5"
                                         wire:click="setStatus({{ Js::from($open->ulid) }}, {{ Js::from($key) }})">
                                         <x-bs-admin::icon :name="$icon" class="size-4 shrink-0" />{{ __('leads.st_'.$key) }}
                                     </button>
