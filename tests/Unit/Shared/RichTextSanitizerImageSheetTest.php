@@ -166,3 +166,13 @@ it('strips svg, math, scripts and frames wherever the sheet puts them', function
     'noscript break-out' => ['<noscript><p title="</noscript><img src=x onerror=alert(1)>"></noscript>', 'onerror'],
     'comment break-out' => ['<!--><img src=x onerror=alert(1)>-->', 'onerror'],
 ]);
+
+it('draws a product picture with an unknown size or alignment at the defaults, and never keeps a stored class', function (): void {
+    expect(RichHtml::sheetPictures('<img src="x" data-size="zz" data-align="qq" class="evil">'))
+        ->toBe('<img class="sf-prose__img sf-prose__img--full sf-prose__img--center" src="x">');
+});
+
+it('draws a product picture\'s size and alignment as the prose classes, dropping a stored class', function (): void {
+    expect(RichHtml::sheetPictures('<p><img src="https://files.test/a.png" alt="a" data-size="sm" data-align="right" class="evil" /></p>'))
+        ->toBe('<p><img class="sf-prose__img sf-prose__img--sm sf-prose__img--right" src="https://files.test/a.png" alt="a"></p>');
+});
