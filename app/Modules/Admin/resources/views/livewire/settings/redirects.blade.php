@@ -158,7 +158,7 @@
                             <x-bs-admin::icon name="ri-arrow-go-back" class="size-4" /> {{ __('admin.rd.bulk_restore', ['n' => $num($pickN)]) }}
                         </x-bs-admin::button>
                     @else
-                        <x-bs-admin::button size="sm" variant="soft" color="primary" aria-disabled="{{ $tempN === 0 ? 'true' : 'false' }}" class="aria-disabled:opacity-60" wire:click="makePickedPermanent">
+                        <x-bs-admin::button size="sm" variant="soft" color="primary" aria-disabled="{{ $tempN === 0 ? 'true' : 'false' }}" wire:click="makePickedPermanent">
                             <x-bs-admin::icon name="ri-arrow-right-double" class="size-4" /> {{ __('admin.rd.bulk_301', ['n' => $num($tempN)]) }}
                         </x-bs-admin::button>
                         <x-bs-admin::button size="sm" variant="soft" color="danger" wire:click="trashPicked">

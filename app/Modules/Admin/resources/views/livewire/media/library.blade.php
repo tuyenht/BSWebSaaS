@@ -571,7 +571,7 @@
             <x-slot:footer>
                 <x-bs-admin::button variant="outline" color="secondary" wire:click="cancelMove">{{ __('media.lib.cancel') }}</x-bs-admin::button>
                 @php $moveName = $moveTo === '-' ? __('media.lib.unfiled') : $folders->firstWhere('slug', $moveTo)?->name; @endphp
-                <x-bs-admin::button color="primary" aria-disabled="{{ $moveTo === '' ? 'true' : 'false' }}" class="aria-disabled:opacity-60" wire:click="confirmMove">
+                <x-bs-admin::button color="primary" aria-disabled="{{ $moveTo === '' ? 'true' : 'false' }}" wire:click="confirmMove">
                     <x-bs-admin::icon name="ri-folder-transfer" class="size-4" />{{ $moveTo === '' || $moveName === null ? __('media.lib.move_pick') : __('media.lib.move_ok', ['n' => $num($targetN), 'folder' => $moveName]) }}
                 </x-bs-admin::button>
             </x-slot:footer>
@@ -653,7 +653,7 @@
             </fieldset>
             <x-slot:footer>
                 <x-bs-admin::button variant="outline" color="secondary" wire:click="cancelReparent">{{ __('media.lib.cancel') }}</x-bs-admin::button>
-                <x-bs-admin::button color="primary" aria-disabled="{{ $reparentTo === '' ? 'true' : 'false' }}" class="aria-disabled:opacity-60" wire:click="confirmReparent">
+                <x-bs-admin::button color="primary" aria-disabled="{{ $reparentTo === '' ? 'true' : 'false' }}" wire:click="confirmReparent">
                     <x-bs-admin::icon name="ri-folder-transfer" class="size-4" />{{ $reparentTo === '' ? __('media.lib.reparent_pick') : ($reparentTo === '-' ? __('media.lib.reparent_ok_top') : __('media.lib.reparent_ok', ['folder' => $intoName ?? ''])) }}
                 </x-bs-admin::button>
             </x-slot:footer>
