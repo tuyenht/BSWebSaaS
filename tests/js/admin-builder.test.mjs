@@ -3,8 +3,9 @@
 // preview loads, what an empty written body is, how the right panel's forms follow the builder opening
 // and closing; and what the frame's own script (resources/js/sf-builder-bridge.js) tells it. `node --test tests/js/admin-builder.test.mjs`.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { blankHtml, CODES, fit, fold, formsKeeper, makeNonce, pacer, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
+import { blankHtml, CODES, fit, fold, formsKeeper, makeNonce, pacer, rankTemplates, tplPick, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
 
 const ORIGIN = 'https://admin.example.test';
 const shownWin = { name: 'shown' };
@@ -360,4 +361,55 @@ test('the frame passes Escape on only when the page itself did not use it', asyn
     assert.equal(keys(), 1, 'only Escape');
     fire('keydown', { key: 'Escape', defaultPrevented: false, target: null });
     assert.equal(keys(), 2, 'a key with no element target still steps back');
+});
+
+// «Mẫu trang dựng sẵn» (builder/templates): the dialog's search ranks as PageTemplateLibrary::search does,
+// over the real library; a card inserts through the editor and closes, a refusal stays open with its reason.
+
+const LIB = JSON.parse(readFileSync(new URL('../../database/page-templates/templates.json', import.meta.url), 'utf8')).items;
+const libRows = () => {
+    const groups = [];
+    const rows = {};
+    LIB.forEach((t) => {
+        if (!groups.includes(t.group)) {
+            groups.push(t.group);
+        }
+        rows[t.key] = [fold(t.label), fold(`${t.label} ${t.desc} ${t.group}`), groups.indexOf(t.group)];
+    });
+    return rows;
+};
+const keyOf = (label) => LIB.find((t) => t.label === label).key;
+const first = (v) => Object.keys(v.order).find((k) => v.order[k] === 0);
+
+test('ranks the template whose name holds the whole search first, without marks', () => {
+    const rows = libRows();
+    assert.equal(first(rankTemplates(rows, 'nha hang')), keyOf('Nhà hàng / quán cà phê'));
+    assert.equal(first(rankTemplates(rows, 'Nhà hàng')), keyOf('Nhà hàng / quán cà phê'));
+    assert.equal(first(rankTemplates(rows, 'nha khoa')), keyOf('Nha khoa'));
+    const nhaHang = rankTemplates(rows, 'nha hang');
+    assert.equal(nhaHang.gorder[rows[keyOf('Nhà hàng / quán cà phê')][2]], 0, 'its group comes first');
+    assert.equal(rankTemplates(rows, '').n, LIB.length, 'an empty search lists every template');
+    assert.equal(rankTemplates(rows, 'khong co nganh nay xyz').n, 0);
+});
+
+test('closes the dialog when the editor inserted the template, keeps it open with the reason when not', async () => {
+    const cfg = { rows: libRows(), say: { none: 'none :q', hits: ':n', going: 'going', failed: 'failed' } };
+    const part = tplPick(cfg);
+    part.$watch = () => {};
+    part.$wire = { applyPageTemplate: async () => ({ at: 3 }) };
+    part.open();
+    await part.apply(keyOf('Nha khoa'));
+    assert.equal(part.tp, false);
+
+    part.$wire = { applyPageTemplate: async () => ({ error: 'Ảnh trong Thùng rác' }) };
+    part.open();
+    await part.apply(keyOf('Nha khoa'));
+    assert.equal(part.tp, true);
+    assert.equal(part.error, 'Ảnh trong Thùng rác');
+    assert.equal(part.live(), 'Ảnh trong Thùng rác');
+
+    part.$wire = { applyPageTemplate: async () => { throw new Error('offline'); } };
+    await part.apply(keyOf('Nha khoa'));
+    assert.equal(part.error, 'failed');
+    assert.equal(part.busy, null);
 });

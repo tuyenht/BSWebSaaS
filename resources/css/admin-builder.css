@@ -1165,17 +1165,9 @@ html.pb-lock body {
     color: var(--color-text-muted);
 }
 
-.tpl-pick__note,
 .tpl-pick__go {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
     margin-top: 6px;
     font-size: var(--text-caption);
     font-weight: 600;
-    color: var(--color-warning-text);
-}
-
-.tpl-pick__go {
     color: var(--color-primary-text);
 }

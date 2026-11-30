@@ -9539,7 +9539,7 @@
     "entries.tpl.search_ph": "Search by industry or need — e.g. spa, booking, export…",
     "entries.tpl.none": "No template matches “:q” — try another word, or close this box and add blocks one by one.",
     "entries.tpl.hits": ":n templates",
-    "entries.tpl.note_badge": "Has a note to read before publishing",
+    "entries.tpl.note_badge": "has a note to read before publishing",
     "entries.tpl.going": "Inserting the template…",
     "entries.tpl.close": "Close the page templates box",
     "entries.tpl.err_title": "The template was not inserted",
