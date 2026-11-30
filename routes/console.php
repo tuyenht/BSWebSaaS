@@ -29,6 +29,10 @@ Schedule::command('entries:purge-trash')->daily()->withoutOverlapping();
 // Empty each site's redirect Trash of redirects removed more than 30 days ago (Redirect::TRASH_DAYS).
 Schedule::command('redirects:purge-trash')->daily()->withoutOverlapping();
 
+// Delete Livewire's temporary uploads stored over a day ago (the redirect import's CSV files, on their
+// own local disk: config/livewire.php), so a file sent and never read does not stay on the server.
+Schedule::command('uploads:purge-temporary')->hourly()->withoutOverlapping();
+
 // Empty each site's «Khách liên hệ» Trash of leads moved there more than 30 days ago (LeadTrash::DAYS),
 // with their search words and the bell's notices of them.
 Schedule::command('leads:purge-trash')->daily()->withoutOverlapping();

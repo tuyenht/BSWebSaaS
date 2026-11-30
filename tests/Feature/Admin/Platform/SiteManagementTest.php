@@ -61,10 +61,11 @@ it('shows a site detail by ulid with its domains', function (): void {
         ->assertDontSee(__('admin.default_locale'));
 });
 
-it('forbids billing (no sites.view) from the sites page', function (): void {
+it('shows billing (no sites.view) the sites page\'s no-permission card, and no website', function (): void {
     $host = (string) config('tenancy.platform_host');
 
-    $this->actingAs(siteOperator('billing'))->get("http://{$host}/sites")->assertForbidden();
+    $this->actingAs(siteOperator('billing'))->get("http://{$host}/sites")->assertOk()
+        ->assertSee('data-state="noperm"', false)->assertDontSee('a.test');
 });
 
 it('lists sites without an N+1 on domain/tenant/site_type', function (): void {

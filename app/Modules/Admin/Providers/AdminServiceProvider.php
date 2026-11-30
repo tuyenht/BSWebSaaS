@@ -7,6 +7,7 @@ use App\Modules\Admin\Console\EnsureMailMonths;
 use App\Modules\Admin\Console\FillPdfPages;
 use App\Modules\Admin\Console\MediaRefsById;
 use App\Modules\Admin\Console\PruneMailLogs;
+use App\Modules\Admin\Console\PurgeTemporaryUploads;
 use App\Modules\Admin\Console\ReconcileBlockUsage;
 use App\Modules\Admin\Console\ReconcileContentUsage;
 use App\Modules\Admin\Console\RecoverSiteOwnerCommand;
@@ -114,6 +115,14 @@ use Symfony\Component\Mailer\Transport\Smtp\EsmtpTransport;
  */
 final class AdminServiceProvider extends ServiceProvider
 {
+    /** Livewire's upload endpoint (config/livewire.php `temporary_file_upload.middleware`). */
+    public const string UPLOAD_LIMITER = 'livewire-uploads';
+
+    /** Files one member (or, signed out, one address) may send to it a minute, and an hour. */
+    public const int UPLOADS_PER_MINUTE = 5;
+
+    public const int UPLOADS_PER_HOUR = 30;
+
     public function register(): void
     {
         // Feature modules (Forms' lead notice) send tenant mail through the Shared contract; the
@@ -136,11 +145,23 @@ final class AdminServiceProvider extends ServiceProvider
         View::addNamespace('admin', $this->app->basePath('app/Modules/Admin/resources/views'));
 
         if ($this->app->runningInConsole()) {
-            $this->commands([CheckSocialApps::class, FillPdfPages::class, MediaRefsById::class, ReconcileBlockUsage::class, ReconcileContentUsage::class, RecoverSiteOwnerCommand::class, RekeySiteMedia::class, EnsureMailMonths::class, PruneMailLogs::class]);
+            $this->commands([CheckSocialApps::class, FillPdfPages::class, MediaRefsById::class, ReconcileBlockUsage::class, ReconcileContentUsage::class, RecoverSiteOwnerCommand::class, RekeySiteMedia::class, EnsureMailMonths::class, PruneMailLogs::class, PurgeTemporaryUploads::class]);
         }
 
         // Meta's data-deletion callback and its status page: per IP, a burst Meta never needs.
         RateLimiter::for(FacebookDataDeletionController::LIMITER, static fn (Request $request): Limit => Limit::perMinute(30)->by((string) $request->ip()));
+        // Livewire's upload endpoint: its signed address can be sent again while it lasts (5 minutes),
+        // so each member (or address) may store only a few files a minute and an hour; every file is
+        // at most 1 MB (config/livewire.php) and gone after a day (`uploads:purge-temporary`).
+        RateLimiter::for(self::UPLOAD_LIMITER, static function (Request $request): array {
+            $who = Cast::int($request->user()?->getAuthIdentifier());
+            $key = $who > 0 ? 'user:'.$who : 'ip:'.$request->ip();
+
+            return [
+                Limit::perMinute(self::UPLOADS_PER_MINUTE)->by('minute:'.$key),
+                Limit::perHour(self::UPLOADS_PER_HOUR)->by('hour:'.$key),
+            ];
+        });
         // The page builder's preview frame: per member and website (the browser already batches what it
         // sends, so normal use stays well under it).
         RateLimiter::for(BuilderPreviewController::LIMITER, static function (Request $request): Limit {

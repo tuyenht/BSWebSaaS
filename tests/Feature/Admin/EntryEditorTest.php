@@ -198,12 +198,13 @@ it('lists only the current site pages', function (): void {
     });
 });
 
-it('forbids a member without entries.view from the page list', function (): void {
+it('shows a member without entries.view the list\'s no-permission card instead of the pages', function (): void {
     $tenancy = app(Tenancy::class);
     $member = User::factory()->create();
     $tenancy->enter(1, fn () => grantRole($member, 'media-only', ['media.view']));
 
-    $this->actingAs($member)->get('http://a.test/admin/content')->assertForbidden();
+    $this->actingAs($member)->get('http://a.test/admin/content')->assertOk()
+        ->assertSee('data-state="noperm"', false)->assertDontSee('data-te-page="noperm"', false);
 });
 
 it('forbids an author from editing another author\'s page (scope own)', function (): void {
