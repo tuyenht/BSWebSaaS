@@ -34,6 +34,11 @@ Kiểm khi **đăng** (`PublishEntry`, kể cả `PublishScheduledEntry`), **kh�
 
 Đăng hẹn giờ: kiểm lúc đặt lịch và lúc chạy; lúc chạy bị chặn thì giữ nháp, không đăng, báo người đặt lịch.
 
+## Nguồn chuẩn và cách sửa
+- Từ khi vào repo, **các tệp trong thư mục này là nguồn chuẩn** của kho mẫu. Sửa trực tiếp JSON và ảnh ở đây, qua PR như mọi thay đổi khác.
+- Script đã xuất lần đầu từ canvas không lưu trong repo (chạy một lần, đường dẫn riêng của phiên làm việc). Khi bảng 27 trên canvas thêm hoặc đổi mẫu, chép phần đổi vào các tệp này theo đúng định dạng bên trên: `:brand` thay cho tên thương hiệu, ảnh là `{"media": "<slot>"}` có dòng trong `media.json`.
+- Bộ kiểm giữ các quy tắc khi sửa: `tests/Feature/Admin/PageTemplateLibraryTest.php` (từ PR #1157) — mọi mẫu và khối qua `ValidPageJson`, không viết thẳng tên thương hiệu, mỗi slot có tệp, không có `pack.json`.
+
 ## Quy tắc nội dung đã áp (để giữ khi sửa gói)
 
 - Không nhắc tên, số liệu, logo, ảnh, tệp của khách hàng thật. Thương hiệu mẫu là `:brand` theo ngành (vd. «Cơ khí Chính xác :brand»); mọi chuỗi chứa `:brand` nằm trong `err`. Pháp nhân, mã số doanh nghiệp, địa chỉ, email, số chứng nhận là ô giữ chỗ — **không** dùng pháp nhân thật của đơn vị vận hành nền tảng.
