@@ -2,6 +2,7 @@
 
 namespace App\Modules\Admin\Livewire\Entries;
 
+use App\Modules\Admin\Errors\AdminErrorPages;
 use App\Modules\Admin\Support\CategoryTree;
 use App\Modules\Admin\Support\Entries\EntryListFilter;
 use App\Modules\Admin\Support\Entries\EntryListGuide;
@@ -2949,6 +2950,8 @@ final class Index extends Component
                 'text' => ($role = RoleLabel::topOf($this->actingUser())) !== null
                     ? __('admin.state.entries_text', ['role' => $role])
                     : __('admin.state.entries_text_plain'),
+                // «Nhờ cấp quyền», as the 403 page offered it before this screen drew its own card
+                'ask' => AdminErrorPages::accessRequest(request()),
             ]);
         }
 

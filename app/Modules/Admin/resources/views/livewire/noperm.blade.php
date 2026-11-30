@@ -5,8 +5,10 @@
      board has one · $icon = the card's icon (default the lock) · $align = the card's board layout (center | start)
      · $open = a way on to what the member may still see ['url', 'icon', 'label'], drawn first as the main button
      · $back = whether «Về Tổng quan» leads on (a console card on the boards has none) · $backIcon = its icon,
-     as the screen's board draws it. --}}
+     as the screen's board draws it · $ask = the 403 page's «Nhờ cấp quyền» (AdminErrorPages::accessRequest),
+     drawn first with the same partial when the member may ask for this screen, with its sent / no-more line. --}}
 <div class="flex flex-col gap-4">
+    @php($ask ??= null)
     <x-bs-admin::screen-head :title="$title" :guide="false" />
 
     <x-bs-admin::state-card :title="$heading" :icon="$icon ?? 'ri-lock-2'" :align="$align ?? 'center'">
@@ -14,8 +16,17 @@
         @if (($more ?? null) !== null)
             <p>{{ $more }}</p>
         @endif
-        @if (($open ?? null) !== null || ($back ?? true))
+        @if ($ask !== null && $ask['ok'] !== null)
+            <p>{{ $ask['ok'] }}</p>
+        @endif
+        @if ($ask !== null && $ask['why'] !== null)
+            <p id="noperm-why">{{ $ask['why'] }}</p>
+        @endif
+        @if ($ask !== null || ($open ?? null) !== null || ($back ?? true))
             <x-slot:actions>
+                @if ($ask !== null)
+                    @include('admin::errors.partials.access-request', ['ask' => $ask, 'whyId' => $ask['why'] !== null ? 'noperm-why' : null])
+                @endif
                 @if (($open ?? null) !== null)
                     <x-bs-admin::button color="primary" :href="$open['url']">
                         <x-bs-admin::icon :name="$open['icon']" class="size-4" /> {{ $open['label'] }}

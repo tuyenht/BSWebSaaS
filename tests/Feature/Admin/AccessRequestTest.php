@@ -221,6 +221,63 @@ it('has nothing to ask on the platform host', function (): void {
     expect($site)->toBe('settings.manage')->and($platform)->toBeNull();
 });
 
+it('offers "Nhờ cấp quyền" on the content list\'s own no-permission card, as the 403 page did', function (): void {
+    askMember('owner', 90, '*');
+    askMember('admin', 70, '*');
+    $member = askMember('media-only', 10, ['media.view']);
+
+    $html = $this->actingAs($member)->get('http://a.test/admin/content?section=post')->assertOk()->getContent();
+
+    expect($html)
+        ->toContain('data-state="noperm"')
+        ->toContain('action="'.route('admin.access.request', absolute: false).'"')
+        ->toContain('name="screen" value="admin.entries.index"')
+        ->toContain('name="back" value="/admin/content?section=post"')
+        ->toContain(__('errors.noperm.request'))
+        ->toContain(e(__('errors.noperm.request_title', ['to' => __('rbac.role.owner').', '.__('rbac.role.admin')])))
+        ->toContain(e(__('admin.state.back')));
+});
+
+it('asks for entries.view on this website from the content list\'s card, then reads "Đã gửi yêu cầu" there', function (): void {
+    $admin = askMember('admin', 70, '*');
+    $otherSite = askMember('admin', 70, '*', 2);
+    $member = askMember('media-only', 10, ['media.view']);
+
+    $this->actingAs($member)->post('http://a.test/admin/access-requests', askFor('admin.entries.index', '/admin/content'))
+        ->assertStatus(303)->assertRedirect('/admin/content');
+
+    $notice = app(Tenancy::class)->enter(1, fn () => SiteNotification::query()->where('user_id', $admin->id)->sole());
+    expect($notice->data)->toEqual([
+        'actor' => $member->name, 'requester' => $member->ulid, 'screen' => __('errors.screen.content'), 'permission' => 'entries.view',
+    ])->and(askNotices($otherSite, 2))->toBe([]);
+
+    $html = $this->actingAs($member)->get('http://a.test/admin/content')->assertOk()->getContent();
+    expect($html)->toContain('data-state="noperm"')
+        ->toContain(__('errors.noperm.requested'))
+        ->toContain('aria-disabled="true"')
+        ->toContain(e(__('errors.noperm.sent', ['to' => __('rbac.role.admin')])))
+        ->not->toContain('name="screen"');
+});
+
+it('offers nothing to ask where there is nothing to ask: the list itself, a lone member, the platform\'s cards', function (): void {
+    $lone = askMember('media-only', 10, ['media.view']);
+    $alone = $this->actingAs($lone)->get('http://a.test/admin/content')->assertOk()->getContent();
+
+    askMember('admin', 70, '*');
+    $editor = askMember('editor', 50, ['entries.view']);
+    $list = $this->actingAs($editor)->get('http://a.test/admin/content')->assertOk()->getContent();
+    $this->actingAs($editor)->post('http://a.test/admin/access-requests', askFor('admin.entries.index'))->assertStatus(422);
+
+    $billing = User::factory()->create();
+    app(PlatformAccess::class)->onPlatform(fn () => $billing->assignRole('billing'));
+    app(PlatformAccess::class)->forgetMemo();
+    $sites = $this->actingAs($billing)->get('http://'.config('tenancy.platform_host').'/sites')->assertOk()->getContent();
+
+    expect($alone)->toContain('data-state="noperm"')->not->toContain('name="screen"')
+        ->and($list)->not->toContain('data-state="noperm"')->not->toContain('name="screen"')
+        ->and($sites)->toContain('data-state="noperm"')->not->toContain('name="screen"')->not->toContain(__('errors.noperm.request'));
+});
+
 it('goes back only to an address of this admin', function (): void {
     askMember('admin', 70, '*');
     $member = askMember('media-only', 10, ['media.view']);
