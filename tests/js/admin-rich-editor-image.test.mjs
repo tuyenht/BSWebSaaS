@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
-import { ALIGNS, SIZES, applyImage, buildImageSheet, imageHtml, linkOk, readImage, removeImage, unitOf } from '../../resources/js/admin-rich-editor-image.js';
+import { ALIGNS, SIZES, applyImage, buildImageSheet, fileName, imageHtml, linkOk, readImage, removeImage, unitOf } from '../../resources/js/admin-rich-editor-image.js';
 
 const { document } = new JSDOM('<!doctype html><html><body></body></html>').window;
 
@@ -108,6 +108,33 @@ test('leaves a link that holds more than the picture where it is', () => {
     const { link, outer } = unitOf(body.querySelector('img'));
     assert.equal(link, null);
     assert.equal(outer.tagName, 'IMG');
+});
+
+test('leaves a figure that holds more than the picture where it is: a change or a removal touches that picture alone', () => {
+    const html = '<figure><img src="a.png" alt="a"><img src="b.png" alt="b"><figcaption>c</figcaption></figure>';
+    let body = doc(html);
+    const second = body.querySelectorAll('img')[1];
+    assert.equal(unitOf(second).figure, null);
+    assert.equal(unitOf(second).outer, second);
+    assert.equal(readImage(second).caption, '');
+    removeImage(second);
+    assert.equal(body.innerHTML, '<figure><img src="a.png" alt="a"><figcaption>c</figcaption></figure>');
+
+    body = doc(html);
+    applyImage(body.querySelectorAll('img')[1], { alt: 'b', size: 'md', align: 'left' });
+    assert.equal(body.innerHTML, '<figure><img src="a.png" alt="a"><img src="b.png" alt="b" data-size="md" data-align="left"><figcaption>c</figcaption></figure>');
+
+    body = doc('<figure><img src="a.png"> chữ <figcaption>c</figcaption></figure>');
+    assert.equal(unitOf(body.querySelector('img')).figure, null);
+    // its own figure (the picture, its link, one caption) is still the unit
+    body = doc('<figure>\n<a href="/x"><img src="a.png"></a>\n<figcaption>c</figcaption></figure>');
+    assert.equal(unitOf(body.querySelector('img')).outer.tagName, 'FIGURE');
+});
+
+test('names a picture by its file name, even one whose address holds a malformed escape', () => {
+    assert.equal(fileName('https://files.test/may%20phay.png?w=1#x'), 'may phay.png');
+    assert.equal(fileName('https://files.test/a%zz.png'), 'a%zz.png');
+    assert.equal(fileName(''), '');
 });
 
 // The sheet is drawn from the page's parts (one shared admin button of each look, the icons) and words.

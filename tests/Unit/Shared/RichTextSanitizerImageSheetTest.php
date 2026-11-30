@@ -83,7 +83,10 @@ it('drops a size or an alignment outside the sheet\'s lists in the product profi
 });
 
 it('keeps a caption only inside a figure in the product profile', function (): void {
-    expect(sheetSanitizer()->full('<p><figcaption>lạc</figcaption></p>'))->toBe('<p>lạc</p>');
+    $figure = '<figure><img src="https://files.test/a.png" alt="a" /><figcaption>c</figcaption></figure>';
+
+    expect(sheetSanitizer()->full('<p><figcaption>lạc</figcaption></p>'))->toBe('<p>lạc</p>')
+        ->and(sheetSanitizer()->full($figure))->toBe($figure);
 });
 
 it('never keeps a link or picture address with a script scheme', function (string $profile, string $dirty): void {

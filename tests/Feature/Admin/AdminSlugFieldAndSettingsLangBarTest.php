@@ -147,6 +147,32 @@ describe('the shared address field', function (): void {
                 ->and($after['saved'])->toBe('gioi-thieu-moi');
         });
     });
+
+    it('promises no 301 while the saves go into a pending change, which leaves the live address where it is', function (): void {
+        $publisher = slugBarMember();
+        // no right to publish: a save on live content goes into its pending change (SaveEntryDraft::holdsBack)
+        $writer = User::factory()->create();
+        app(Tenancy::class)->enter(1, fn () => grantRole($writer, 'slug-bar-writer', ['entries.view', 'entries.create', 'entries.edit.any']));
+        $writer = $writer->fresh() ?? $writer;
+        $held = fn (string $html): string => preg_match('/<div[^>]*data-slug-field[^>]*data-held="([01])"/', $html, $m) === 1 ? $m[1] : '?';
+
+        app(Tenancy::class)->enter(1, function () use ($publisher, $writer, $held): void {
+            $page = slugBarPage($publisher, 've-chung-toi');
+
+            // a publisher's «Cập nhật» moves the address: the notice before the save is offered
+            expect($held(Livewire::actingAs($publisher)->test(EntryEditor::class, ['ulid' => $page->ulid])->html()))->toBe('0');
+
+            $c = Livewire::actingAs($writer)->test(EntryEditor::class, ['ulid' => $page->ulid]);
+            $before = slugBarField($c->html())['live'];
+            expect($held($c->html()))->toBe('1');
+
+            $c->set('slug', 'gioi-thieu-moi')->call('save')->assertHasNoErrors();
+            $after = $c->html();
+
+            expect(slugBarField($after)['live'])->toBe($before)->toEndWith('/ve-chung-toi')
+                ->and($held($after))->toBe('1');
+        });
+    });
 });
 
 describe('the Settings pages on the shared language bar', function (): void {

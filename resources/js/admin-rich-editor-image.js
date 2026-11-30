@@ -9,7 +9,7 @@
 //
 // the link and the caption optional; without a caption there is no figure. The size is a share of the
 // text column (full 100%, lg 75%, md 50%, sm 33%) and the alignment where a narrower picture sits; the
-// website draws both (RichHtml for pages, the same attributes for products).
+// website draws both with the same classes (RichHtml::pictures for pages, RichHtml::sheetPictures for products).
 
 /** The sizes and alignments of the sheet, in its order (RichTextSanitizer::IMAGE_SIZES / IMAGE_ALIGNS). */
 export const SIZES = ['full', 'lg', 'md', 'sm'];
@@ -25,6 +25,16 @@ export function linkOk(value) {
     return s === '' || /^(?:https?:\/\/[^\s/]\S*|\/(?!\/)\S*)$/i.test(s);
 }
 
+/** A picture's file name as people read it, from its address; a malformed escape (a%zz.png) is shown as it is. */
+export function fileName(src) {
+    const raw = String(src ?? '').split(/[?#]/)[0].split('/').pop() || '';
+    try {
+        return decodeURIComponent(raw);
+    } catch {
+        return raw;
+    }
+}
+
 /** The parts of the picture an img belongs to: the link around it, the figure around those. */
 export function unitOf(img) {
     const parent = img.parentElement;
@@ -33,7 +43,14 @@ export function unitOf(img) {
     const link = parent && parent.tagName === 'A' && alone(parent) ? parent : null;
     const inner = link || img;
     const up = inner.parentElement;
-    const figure = up && up.tagName === 'FIGURE' ? up : null;
+    // a figure is the picture's own only when it holds the picture and at most one caption: one that
+    // holds more (two pictures, words) stays, and a change or a removal touches this picture alone
+    const own = (fig) => {
+        const kids = [...fig.childNodes].filter((n) => n !== inner && !(n.nodeType === 3 && n.textContent.trim() === '') && n.nodeType !== 8);
+
+        return kids.length <= 1 && kids.every((n) => n.nodeType === 1 && n.tagName === 'FIGCAPTION');
+    };
+    const figure = up && up.tagName === 'FIGURE' && own(up) ? up : null;
 
     return { img, link, figure, outer: figure || inner };
 }

@@ -13,6 +13,7 @@
     'hint' => null,        // the line under the field (how a blank one is made)
     'placeholder' => null,
     'readonly' => false,
+    'held' => false,       // a save goes into the pending change (EditsPendingChange): the live address moves only when that is applied
 ])
 @php
     // ONE address field for every editor that gives content its own address (board 07 «Đường dẫn», used
@@ -20,7 +21,8 @@
     // field, the slug, then the whole address with «Mở trang» in a new tab and «Sao chép», or «có hiệu lực
     // sau khi đăng» while nothing is published. A live version whose address changes says, before the save,
     // that a 301 redirect will keep the old one working, and after the save that it was made (publishing
-    // writes it: RouteSync). A version in another language than the website's main one says its prefix;
+    // writes it: RouteSync). While the saves go into a pending change the save moves nothing, so the
+    // promise is not made; once the change is applied the live address moves and the notice says so. A version in another language than the website's main one says its prefix;
     // Japanese and Chinese ask for a Latin address.
     $Js = \Illuminate\Support\Js::class;
     // every address is shown whole, as visitors open it (https:// first)
@@ -51,23 +53,25 @@
         'fail' => __('entries.ed.slug_copy_fail'),
     ];
 @endphp
-<div {{ $attributes->merge(['class' => 'min-w-0']) }} data-slug-field data-live="{{ $liveFull }}" data-saved="{{ $saved }}"
+<div {{ $attributes->merge(['class' => 'min-w-0']) }} data-slug-field data-live="{{ $liveFull }}" data-saved="{{ $saved }}" data-held="{{ $held ? '1' : '0' }}"
      x-data="{
         ...{{ $Js::from($config) }},
+        held: {{ $held ? 'true' : 'false' }},
         moved: null,
         get slug() { return this.home !== null ? '' : String($wire.{{ $model }} ?? '').trim() },
         get url() { return this.home !== null ? this.home : (this.slug === '' ? '' : this.base + this.slug) },
         get open() { return this.live !== null && this.url === this.live },
-        get todo() { return this.home === null && this.live !== null && this.saved !== '' && this.slug !== '' && this.url !== this.live },
+        get todo() { return ! this.held && this.home === null && this.live !== null && this.saved !== '' && this.slug !== '' && this.url !== this.live },
         init() {
             new MutationObserver(() => {
                 const now = this.$el.dataset.live || null;
                 this.saved = this.$el.dataset.saved || '';
+                this.held = this.$el.dataset.held === '1';
                 if (now !== this.live) {
                     this.moved = this.live !== null && now !== null ? { from: this.live, to: now } : null;
                     this.live = now;
                 }
-            }).observe(this.$el, { attributes: true, attributeFilter: ['data-live', 'data-saved'] });
+            }).observe(this.$el, { attributes: true, attributeFilter: ['data-live', 'data-saved', 'data-held'] });
         },
         copy() {
             const say = (text) => document.dispatchEvent(new CustomEvent('bs-toast', { detail: { text } }));

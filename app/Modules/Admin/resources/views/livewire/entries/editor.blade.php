@@ -188,7 +188,7 @@
                     <x-bs-admin::slug-field id="entry-slug" class="mt-3.5" :label="__('entries.ed.slug')" :base="$address['base']" :live="$liveUrl"
                         :saved="$saved['slug'] ?? ''" :value="$slug" :locale="$locale" :chip="$multiLocale ? strtoupper($locale) : null"
                         :home="$pageHome ? $homePath : null" :home-hint="__('entries.ed.slug_home_hint')"
-                        :hint="__('entries.ed.slug_hint')" :placeholder="__('entries.ed.slug_ph')" />
+                        :hint="__('entries.ed.slug_hint')" :placeholder="__('entries.ed.slug_ph')" :held="$tagsHeld" />
                 </section>
 
                 <x-bs-admin::seo-fields excerpt="excerpt" part="excerpt" :kind="$type" :address="$address" :locale="$locale" :multi-locale="$multiLocale" id="entry-seo" />

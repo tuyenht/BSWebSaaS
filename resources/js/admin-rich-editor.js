@@ -28,7 +28,7 @@
 import { Jodit } from 'jodit';
 import 'jodit/es2021/jodit.min.css';
 import { countWords, linkVerdict, moveInlineStyles, readMinutes } from './admin-rich-editor-text.js';
-import { applyImage, buildImageSheet, imageHtml, linkOk as imageLinkOk, readImage, removeImage } from './admin-rich-editor-image.js';
+import { applyImage, buildImageSheet, fileName, imageHtml, linkOk as imageLinkOk, readImage, removeImage } from './admin-rich-editor-image.js';
 // The bare `jodit` entry (esm/index.js → esm/plugins/index.js) ships only the "essential"
 // plugins. Every tool whose command lives outside that set must import its plugin here, or the
 // button renders but silently no-ops on click.
@@ -657,7 +657,7 @@ function mountFrame(wrap) {
         q('[data-rte-img-ok-t]').textContent = edit ? imgW.save : imgW.insert;
         q('[data-rte-img-remove]').hidden = !edit;
         q('[data-rte-img-thumb]').src = img.src;
-        q('[data-rte-img-name]').textContent = img.alt || decodeURIComponent(img.src.split(/[?#]/)[0].split('/').pop() || '') || imgW.unnamed;
+        q('[data-rte-img-name]').textContent = img.alt || fileName(img.src) || imgW.unnamed;
         for (const k of ['alt', 'caption', 'link']) {
             imgIn[k].value = img[k];
         }
