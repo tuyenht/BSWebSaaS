@@ -214,8 +214,7 @@ branch t-connread; w database/migrations/2300_01_01_000000_add_col_and_idx.php "
 return new class extends Migration {
     public \$withinTransaction = false;
     public function up(): void {
-        if (Schema::connection('pgsql_admin')->hasTable('sites')) { echo 1; }
-        DB::connection('pgsql_admin')->table('sites')->count();
+        if (Schema::connection('pgsql_admin')->hasTable('sites')) { DB::connection('pgsql_admin')->table('sites')->count(); }
         DB::statement('CREATE INDEX CONCURRENTLY IF NOT EXISTS sites_extra_idx ON sites (name)');
     }
 };"; git -C "$SRC" add -A && gitc -m connread; CONNREAD=$(git -C "$SRC" rev-parse HEAD)

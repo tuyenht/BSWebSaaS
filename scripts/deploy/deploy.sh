@@ -222,9 +222,9 @@ mig_colchange() { # mig_colchange <git dir> <commit> <name>: true when the file 
     local t r=1
     t=$(mig_scan "$@"); t=${t//$'\n'/ }; t=${t//$'\t'/ }; t=${t//\\n/ }; t=${t//\\t/ }   # also PHP's written \n \t
     shopt -s nocasematch
-    [[ $t =~ Schema::(connection\([^;]*\)[[:space:]]*->[[:space:]]*)?(table|dropColumns|whenTableHasColumn|whenTableDoesntHaveColumn)\( ]] && r=0
+    [[ $t =~ Schema::(connection\([^;{]*\)[[:space:]]*->[[:space:]]*)?(table|dropColumns|whenTableHasColumn|whenTableDoesntHaveColumn)\( ]] && r=0
     # a table dropped or renamed and then created again under a name the pooled plans still point at
-    [[ $t =~ Schema::(connection\([^;]*\)[[:space:]]*->[[:space:]]*)?(drop|dropIfExists|rename)\( && $t =~ Schema::(connection\([^;]*\)[[:space:]]*->[[:space:]]*)?create\( ]] && r=0
+    [[ $t =~ Schema::(connection\([^;{]*\)[[:space:]]*->[[:space:]]*)?(drop|dropIfExists|rename)\( && $t =~ Schema::(connection\([^;{]*\)[[:space:]]*->[[:space:]]*)?create\( ]] && r=0
     [[ $t =~ (ADD|DROP|ALTER|RENAME)[[:space:]]+COLUMN[[:space:]] ]] && r=0
     shopt -u nocasematch
     return $r
