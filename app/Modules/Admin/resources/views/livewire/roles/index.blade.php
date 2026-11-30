@@ -31,7 +31,7 @@
                 @if (! $failed)
                     @if ($createWhy !== null)
                         {{-- named by its words (on phones «Thêm» and the full label), the reason in its title --}}
-                        <x-bs-admin::button color="primary" class="shrink-0 aria-disabled:cursor-not-allowed aria-disabled:opacity-60" data-guide="add" aria-disabled="true" :title="$createWhy"
+                        <x-bs-admin::button color="primary" class="shrink-0" data-guide="add" aria-disabled="true" :title="$createWhy"
                             x-on:click="$bsToast({{ $lockToast($createWhy) }})"
                             :label="__('admin.roles.create')" :short="__('admin.list.add_short')">
                             <x-bs-admin::icon name="ri-lock" class="size-4" />
@@ -135,7 +135,7 @@
                     <span class="min-w-0 flex-[1_1_15rem]">{{ $viewed['note'] }}</span>
                     @if ($viewed['copyable'])
                         @if ($createWhy !== null)
-                            <x-bs-admin::button variant="outline" color="secondary" class="aria-disabled:cursor-not-allowed aria-disabled:opacity-60" aria-disabled="true" aria-describedby="roles-dup-why"
+                            <x-bs-admin::button variant="outline" color="secondary" aria-disabled="true" aria-describedby="roles-dup-why"
                                 x-on:click="$bsToast({{ $lockToast($createWhy) }})">
                                 <x-bs-admin::icon name="ri-file-copy" class="size-4" /> {{ __('admin.roles.copy_custom') }}
                             </x-bs-admin::button>
@@ -298,7 +298,7 @@
                 @endif
             </span>
             <x-bs-admin::button variant="outline" color="secondary" class="max-[29.99rem]:flex-1" wire:click="backToList">{{ __('admin.cancel') }}</x-bs-admin::button>
-            <x-bs-admin::button color="primary" id="roles-save" class="max-[29.99rem]:flex-1 aria-disabled:cursor-not-allowed aria-disabled:opacity-60" wire:click="save" wire:loading.attr="aria-busy" wire:target="save"
+            <x-bs-admin::button color="primary" id="roles-save" class="max-[29.99rem]:flex-1" wire:click="save" wire:loading.attr="aria-busy" wire:target="save"
                 :aria-disabled="$editor['saveOff'] ? 'true' : null">
                 <x-bs-admin::icon name="ri-save-3" class="size-4" /> {{ $editor['new'] ? __('admin.roles.save_new') : __('admin.roles.save') }}
             </x-bs-admin::button>
@@ -318,14 +318,20 @@
     @else
         @if (! $planOn)
             <x-bs-admin::alert color="info" icon="ri-lock-2" role="note" class="[overflow-wrap:anywhere]">
-                <span class="text-text">
+                <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+                    <span class="min-w-0 flex-[1_1_15rem] text-text">
+                        @if ($upsell)
+                            <b class="text-text-strong">{{ __('admin.roles.plan_up_title') }}</b> {{ __('admin.roles.plan_up_text') }}
+                        @else
+                            <b class="text-text-strong">{{ __('admin.roles.plan_off_title') }}</b> {{ __('admin.roles.plan_off_text') }}
+                        @endif
+                        @if ($custom > 0) {{ __('admin.roles.plan_kept') }}@endif
+                    </span>
+                    {{-- the board's «Xem gói nâng cấp» beside the line, only when there is a plan to offer --}}
                     @if ($upsell)
-                        <b class="text-text-strong">{{ __('admin.roles.plan_up_title') }}</b> {{ __('admin.roles.plan_up_text') }}
-                    @else
-                        <b class="text-text-strong">{{ __('admin.roles.plan_off_title') }}</b> {{ __('admin.roles.plan_off_text') }}
+                        <x-bs-admin::plan-lock size="md" class="shrink-0" />
                     @endif
-                    @if ($custom > 0) {{ __('admin.roles.plan_kept') }}@endif
-                </span>
+                </div>
             </x-bs-admin::alert>
         @endif
 
@@ -455,7 +461,7 @@
                 @if ($planOn)
                     <div class="mt-4 flex justify-center">
                         @if ($writeLock !== null)
-                            <x-bs-admin::button color="primary" class="aria-disabled:cursor-not-allowed aria-disabled:opacity-60" aria-disabled="true" :title="$writeLock" x-on:click="$bsToast({{ $lockToast($writeLock) }})">
+                            <x-bs-admin::button color="primary" aria-disabled="true" :title="$writeLock" x-on:click="$bsToast({{ $lockToast($writeLock) }})">
                                 <x-bs-admin::icon name="ri-lock" class="size-4" /> {{ __('admin.roles.create') }}
                             </x-bs-admin::button>
                         @else

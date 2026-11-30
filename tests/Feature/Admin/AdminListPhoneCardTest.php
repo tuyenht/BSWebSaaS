@@ -52,8 +52,7 @@ it('keeps the status pill and the row buttons on a card-acts card below 768', fu
         // the block library also shows its code, region and usage on the card, «Sửa» filling its row
         ->toMatch('/'.preg_quote($sel, '/').'\[data-cols=\'blocks\'\] \.list-c-f \{\s*display: flex;/')
         ->toMatch('/'.preg_quote($sel, '/').'\[data-cols=\'blocks\'\] \.list-c-f2::before \{\s*content: none;/')
-        // its language chips follow the region in the region cell; «Sửa» takes the field edge (board 28 .bl-ed)
-        ->toMatch('/'.preg_quote($sel, '/').'\[data-cols=\'blocks\'\] \.list-c-f2 > \.list-m \{\s*display: inline-flex;/')
+        // «Sửa» takes the field edge (board 28 .bl-ed)
         ->toMatch('/'.preg_quote($sel, '/').'\[data-cols=\'blocks\'\] \.list-c-act \[data-row-btn\] \{\s*flex: 1 1 auto;\s*border: 1px solid var\(--color-border-input\);/')
         // the forms list (board 15): name full width, then the switch at the left and «Sửa · ⋮» pushed right
         ->toMatch('/'.preg_quote($sel, '/').'\[data-cols=\'forms\'\] \.list-c-main \{\s*flex: 1 1 100%;/')
@@ -61,9 +60,8 @@ it('keeps the status pill and the row buttons on a card-acts card below 768', fu
         ->toMatch('/'.preg_quote($sel, '/').'\[data-cols=\'forms\'\] \.list-c-st \{\s*order: 3;/')
         ->toMatch('/'.preg_quote($sel, '/').'\[data-cols=\'forms\'\] \.list-c-act \{\s*order: 4;\s*flex: 0 0 auto;\s*align-self: center;\s*margin-inline-start: auto;/');
 
-    // outside the card: the block chips are not drawn, nor the forms' second switch from 768
-    expect(phoneCardCss())->toMatch("/\\.list-rows\\[data-kind='facts'\\]\\[data-cols='blocks'\\] \\.list-c-f2 > \\.list-m \\{\\s*display: none;/")
-        ->toMatch("/@container list \\(width >= 48rem\\) \\{\\s*\\.list-rows\\[data-kind='facts'\\]\\[data-cols='forms'\\] \\.list-c-st \\{\\s*display: none;/");
+    // outside the card: the forms' second switch from 768 is not drawn
+    expect(phoneCardCss())->toMatch("/@container list \\(width >= 48rem\\) \\{\\s*\\.list-rows\\[data-kind='facts'\\]\\[data-cols='forms'\\] \\.list-c-st \\{\\s*display: none;/");
 
     // the plain facts card still hides the row buttons (boards 03, 20): the opt-in is what keeps them
     expect(phoneCardCss())->toMatch("/@container list \\(width < 37\\.5rem\\) \\{.*?\\.list-rows\\[data-kind='facts'\\] \\.list-c-act \\[data-row-btn\\] \\{\\s*display: none !important;/s");
@@ -136,4 +134,47 @@ it('keeps the card line to words: no piece you press, and no hit area for its cl
 
     // the boards that draw one: blocks moved its chips out, the others draw text
     expect($lines)->toBeGreaterThanOrEqual(7);
+});
+
+it('marks a card-acts facts list whose cards stand two to a row, and leaves its style to the caller', function (): void {
+    $grid = (string) $this->blade('<x-bs-admin::list kind="facts" card-acts card-grid style="max-width: 80rem" label="L"></x-bs-admin::list>');
+    $noActs = (string) $this->blade('<x-bs-admin::list kind="facts" card-grid label="L"></x-bs-admin::list>');
+    $plain = (string) $this->blade('<x-bs-admin::list kind="facts" card-acts label="L"></x-bs-admin::list>');
+    $lc = (string) $this->blade('<x-bs-admin::list.cell col="lc">VI</x-bs-admin::list.cell>');
+
+    // the list writes no style of its own (sizes live in the stylesheet), so a caller's style is its only one
+    preg_match('/<div[^>]*\bclass="list-rows[^>]*>/', $grid, $open);
+    expect($grid)->toContain('data-grid')
+        ->and(substr_count($open[0] ?? '', 'style='))->toBe(1)
+        ->and($open[0] ?? '')->toContain('max-width: 80rem')
+        ->and((string) file_get_contents(base_path('app/Modules/Admin/resources/views/components/list/index.blade.php')))->not->toContain('style=')
+        ->and($noActs)->not->toContain('data-grid')
+        ->and($plain)->not->toContain('data-grid')->not->toContain('style=')
+        // the languages column is a fact column: on the card it joins the facts line with «·»
+        ->and($lc)->toContain('class="list-c list-c-lc list-c-f"');
+});
+
+it('sets a card-grid list\'s cards two to a row from a 600 list to a 1024 one, each drawn as its phone card, the table from 1024', function (): void {
+    $band = phoneCardBand('/* A facts list whose cards stand two to a row', '/* data-cols="people"');
+    $g = ".list-rows[data-kind='facts'][data-card='acts'][data-grid]";
+
+    expect($band)->toContain('@container list (37.5rem <= width < 64rem)')
+        ->toMatch('/'.preg_quote($g, '/').' \.list-g \{\s*display: grid;\s*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);\s*gap: 0\.75rem;\s*padding: 0\.75rem;/')
+        ->toMatch('/'.preg_quote($g, '/').' \.list-hd \{\s*display: none;/')
+        // each card is a list container of its own, so what is inside lays out by the card's width (below 600)
+        ->toMatch('/'.preg_quote($g, '/').' \.list-r:not\(\.list-hd\) \{\s*container: list \/ inline-size;/')
+        ->toMatch('/'.preg_quote($g, '/').' \.list-r:has\(> \.list-c-full\) \{\s*grid-column: 1 \/ -1;/');
+
+    // a card as the board's .bl-row: 0.75rem inside, its pieces centred on their line
+    expect($band)->toMatch('/'.preg_quote($g, '/').' \.list-r:not\(\.list-hd\) \{[^}]*\balign-items: center;[^}]*\bpadding: 0\.75rem;/')
+        ->not->toContain('align-content');
+
+    // the languages column of the table: chips only, the cell's own «·» on the card, never the meta line's;
+    // it shares the row like the board's 1fr column (never narrower than 3.45 control rows, kept to 7.75rem
+    // at the larger text sizes) and its chips wrap, so no count of languages at any text size pushes the
+    // row past the list
+    expect(phoneCardCss())->toMatch("/\\.list-rows\\[data-kind='facts'\\] \\.list-c-lc > \\.list-m::before \\{\\s*content: none;/")
+        ->toMatch("/@container list \\(width >= 48rem\\) \\{\\s*\\.list-rows\\[data-kind='facts'\\] \\.list-c-lc \\{\\s*flex: 1 1 0;\\s*min-width: min\\(calc\\(3\\.45 \\* var\\(--spacing-control-row\\)\\), 7\\.75rem\\);\\s*\\}/")
+        ->toMatch('/\.list-lcg \{[^}]*flex-wrap: wrap;/')
+        ->not->toContain('--list-lcn');
 });

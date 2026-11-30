@@ -115,12 +115,15 @@
             @endif
 
             <div class="min-w-0 max-[599.98px]:rounded-md max-[599.98px]:border max-[599.98px]:border-border max-[599.98px]:bg-surface max-[599.98px]:[&_.list-g]:border-t-0">
-                <x-bs-admin::list kind="facts" card-acts data-cols="blocks" :label="__('blocks.list_label')" busy="search,tab,region,clearFilters,clearSearch,loadMore">
+                <x-bs-admin::list kind="facts" card-acts card-grid data-cols="blocks" :label="__('blocks.list_label')" busy="search,tab,region,clearFilters,clearSearch,loadMore">
                     @if ($rows !== [])
                         <x-bs-admin::list.head>
                             <x-bs-admin::list.cell head col="main">{{ __('blocks.col_name') }}</x-bs-admin::list.cell>
                             <x-bs-admin::list.cell head col="f1">{{ __('blocks.col_key') }}</x-bs-admin::list.cell>
                             <x-bs-admin::list.cell head col="f2">{{ __('blocks.col_region') }}</x-bs-admin::list.cell>
+                            @if ($multi)
+                                <x-bs-admin::list.cell head col="lc">{{ __('blocks.col_langs') }}</x-bs-admin::list.cell>
+                            @endif
                             <x-bs-admin::list.cell head col="f3">{{ __('blocks.col_usage') }}</x-bs-admin::list.cell>
                             <x-bs-admin::list.cell head col="st">{{ __('blocks.col_status') }}</x-bs-admin::list.cell>
                             <x-bs-admin::list.cell head col="act">{{ __('admin.actions') }}</x-bs-admin::list.cell>
@@ -153,14 +156,17 @@
                                     </button>
                                 </span>
                             </x-bs-admin::list.cell>
-                            {{-- the region, then (on the card, board 28) the language chips after it: «Chân trang · VI EN JA» --}}
                             <x-bs-admin::list.cell col="f2">
                                 <span class="text-text-muted">{{ $regionLabel($row['region']) }}</span>
-                                @if ($multi)
+                            </x-bs-admin::list.cell>
+                            {{-- the languages column (board 28, on a website with more than one): a chip per language,
+                                 each opening that version; on the card it follows the region: «Chân trang · VI EN JA» --}}
+                            @if ($multi)
+                                <x-bs-admin::list.cell col="lc">
                                     <x-bs-admin::list.langs :locales="$locales" :source="$defaultLocale" :name="$row['name']" :has="$row['locales']" :note="false"
                                         :href="fn (string $lc): string => route('admin.blocks.edit', ['ulid' => $row['ulid'], 'locale' => $lc])" />
-                                @endif
-                            </x-bs-admin::list.cell>
+                                </x-bs-admin::list.cell>
+                            @endif
                             <x-bs-admin::list.cell col="f3">
                                 <button type="button" wire:click="showUsage({{ $ulid }})" title="{{ __('blocks.usage_tip') }}" aria-haspopup="dialog"
                                     @class([
@@ -176,9 +182,10 @@
                             </x-bs-admin::list.cell>
                             <x-bs-admin::list.cell col="act">
                                 <x-bs-admin::list.actions :name="$row['name']" :title="__('blocks.more_aria', ['name' => $row['name']])">
-                                    <x-bs-admin::button size="sm" variant="ghost" color="primary" wire:click="openEdit({{ $ulid }})" data-row-btn aria-haspopup="dialog"
+                                    <x-bs-admin::button size="sm" variant="ghost" color="primary" wire:click="openEdit({{ $ulid }})" data-row-btn aria-haspopup="dialog" class="@min-[48rem]/list:size-control-row @min-[48rem]/list:shrink-0 @min-[48rem]/list:px-0"
                                         title="{{ __('blocks.edit_tip') }}" :aria-label="__('blocks.edit_aria', ['name' => $row['name']])">
-                                        <x-bs-admin::icon name="ri-edit-2" class="size-4" /> {{ __('blocks.edit') }}
+                                        {{-- the table draws the pencil alone (board 28 .bl-ed, its name and tip as before); the card keeps the word --}}
+                                        <x-bs-admin::icon name="ri-edit-2" class="size-4" /><span class="@min-[48rem]/list:hidden">{{ __('blocks.edit') }}</span>
                                     </x-bs-admin::button>
                                     <x-slot:menu>
                                         <p class="list-mh m-0" aria-hidden="true">{{ __('blocks.more_aria', ['name' => $row['name']]) }}</p>

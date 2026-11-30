@@ -415,7 +415,7 @@ final class AdminErrorPages
                 'primary' => $member ? self::action(__('errors.back_dashboard'), 'ri-dashboard', self::home()) : null,
             ]);
 
-        $ask = $member ? $this->accessRequest($request, $user) : null;
+        $ask = self::accessRequest($request);
         if ($ask === null) {
             return $page;
         }
@@ -424,39 +424,46 @@ final class AdminErrorPages
         $page['primary'] = null;
         $page['secondary'] = [self::action(__('errors.back_dashboard'), 'ri-dashboard', self::home())];
         $page['request'] = $ask;
-        if ($ask['state'] === 'sent') {
-            $page['ok'] = __('errors.noperm.sent', ['to' => $ask['to']]);
-        } elseif ($ask['state'] === 'limited') {
-            $page['why'] = __('errors.noperm.limited', ['count' => AccessRequests::PER_DAY]);
-        }
+        $page['ok'] = $ask['ok'];
+        $page['why'] = $ask['why'];
 
         return $page;
     }
 
     /**
-     * The "Nhờ cấp quyền" button of the no-permission page: where it posts, the screen it names,
-     * the address to come back to, its state and who it tells — null when there is nothing to ask.
+     * The "Nhờ cấp quyền" button of a no-permission page (the 403 page, or a screen's own
+     * no-permission card): where it posts, the screen it names (this request's route), the address
+     * to come back to, its state, who it tells, and the line that says it was sent (ok) or why no
+     * more go out today (why) — null when there is nothing to ask, or the user is not a member here.
      *
-     * @return array{url: string, screen: string, back: string, state: string, to: string}|null
+     * @return array{url: string, screen: string, back: string, state: string, to: string, ok: string|null, why: string|null}|null
      */
-    private function accessRequest(Request $request, User $user): ?array
+    public static function accessRequest(Request $request): ?array
     {
+        $user = Auth::user();
+        if (! $user instanceof User || $request->attributes->get('admin.member') !== true) {
+            return null;
+        }
         $screen = (string) $request->route()?->getName();
         $requests = app(AccessRequests::class);
         if ($requests->askable($user, $screen) === null) {
             return null;
         }
-        $to = $requests->recipients($user);
-        if ($to === []) {
+        $names = $requests->recipients($user);
+        if ($names === []) {
             return null; // nobody else runs this website: there is no one to ask
         }
+        $state = $requests->state($user, $screen);
+        $to = implode(', ', $names);
 
         return [
             'url' => route('admin.access.request', absolute: false),
             'screen' => $screen,
             'back' => self::safeReturnPath($request, $request->getRequestUri()) ?? self::home(),
-            'state' => $requests->state($user, $screen),
-            'to' => implode(', ', $to),
+            'state' => $state,
+            'to' => $to,
+            'ok' => $state === 'sent' ? Cast::string(__('errors.noperm.sent', ['to' => $to])) : null,
+            'why' => $state === 'limited' ? Cast::string(__('errors.noperm.limited', ['count' => AccessRequests::PER_DAY])) : null,
         ];
     }
 

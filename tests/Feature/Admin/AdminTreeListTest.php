@@ -149,7 +149,8 @@ it('shows a locked row: the reason beside the name, a greyed grip, and no drag',
         ->and($html)->toContain('draggable="false"')
         ->and($html)->toContain('<span class="tree-grip" aria-hidden="true"  data-off="1"  title="Lê Hoàng Phúc đang sửa">')
         ->and($html)->toContain('<span>Lê Hoàng Phúc đang sửa</span>')
-        ->and($html)->toContain('<div role="gridcell" class="tree-c tree-c-act"><button type="button">Sửa</button></div>');
+        ->and($html)->toContain('class="tree-c tree-c-act [&amp;:has(&gt;.border-border-input)_.list-more&gt;button]:border ')
+        ->and($html)->toContain('"><button type="button">Sửa</button></div>');
 });
 
 it('draws a still tree with no behaviour: plain names, no drag, the drag states in place', function (): void {
