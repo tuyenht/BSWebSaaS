@@ -1,5 +1,6 @@
 <?php
 
+use Dom\Element;
 use Dom\HTMLDocument;
 
 /*
@@ -26,7 +27,7 @@ function fpsParts(string $html): array
     $dom = HTMLDocument::createFromString($html, LIBXML_NOERROR);
     $one = $dom->querySelector('[data-guide="filter-button"]:has(> button[data-lf])');
     $panel = $one?->querySelector('[role="dialog"]');
-    $scrim = array_values(array_filter(iterator_to_array($one?->children ?? []), fn (Dom\Element $el): bool => $el->getAttribute('aria-hidden') === 'true'))[0] ?? null;
+    $scrim = array_values(array_filter(iterator_to_array($one?->children ?? []), fn (Element $el): bool => $el->getAttribute('aria-hidden') === 'true'))[0] ?? null;
 
     return [
         'scrim' => (string) $scrim?->getAttribute('class'),
