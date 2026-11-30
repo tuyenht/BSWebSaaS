@@ -230,7 +230,7 @@ branch t-recreate; w database/migrations/2300_01_01_000000_add_col_and_idx.php "
 return new class extends Migration {
     public \$withinTransaction = false;
     public function up(): void {
-        Schema::connection(config('database.admin'))->rename('sites', 'sites_old');
+        Schema::rename('sites', 'sites_old');
         Schema::create('sites', fn (\$t) => \$t->id());
         DB::statement('CREATE INDEX CONCURRENTLY IF NOT EXISTS sites_extra_idx ON sites (extra)');
     }
@@ -551,9 +551,9 @@ ok '[ "$RC" = 1 ] && says "tách làm hai tệp"' "a column change whose connect
 fresh "$CONNVAR"; release "${CC_REL[@]}"; launch
 ok '[ "$RC" = 1 ] && says "tách làm hai tệp"' "a connection named by a string with braces is still seen"
 fresh "$CONNREAD"; release "${CC_REL[@]}"; launch
-ok '! says "tách làm hai tệp"' "a connection read beside a query builder call on another connection is not a column change"
+ok '[ "$RC" = 1 ] && says "tách làm hai tệp"' "any Schema::connection beside CONCURRENTLY is refused, a read too: what follows it cannot be read reliably"
 fresh "$RECREATE"; release "${CC_REL[@]}"; launch
-ok '[ "$RC" = 1 ] && says "tách làm hai tệp"' "a table renamed and created again under its name (through a nested connection call) is refused"
+ok '[ "$RC" = 1 ] && says "tách làm hai tệp"' "a table renamed and created again under its name is refused"
 FL=$(for i in $(seq 1 30); do bash "$HERE/../deploy.sh" flags "$SRC" "$BIG" | awk -F'\t' '$1=="2300_01_01_000000_add_col_and_idx" {print $2}'; done | sort -u | tr '\n' ';')
 ok '[ "$FL" = "raw nonadd table concurrent;" ]' "a 200 KB migration gets the same flags on 30 runs (no flag lost to an early grep exit)"
 fresh "$BIG"; release "${CC_REL[@]}"; launch

@@ -214,19 +214,18 @@ mig_flags() { # mig_flags <git dir> <commit> <name> → space list of: raw nonad
     grep -qE '\$withinTransaction[[:space:]]*=[[:space:]]*false' <<< "$t" && f="$f concurrent"
     echo "${f# }"
 }
-# an optional connection(…)-> call, its parentheses balanced two levels deep
-SCHEMA_CONN='(connection\(([^()]|\(([^()]|\([^()]*\))*\))*\)[[:space:]]*->[[:space:]]*)?'
 mig_colchange() { # mig_colchange <git dir> <commit> <name>: true when the file changes the columns of an existing
     # table that stays (the cached-plan error needs a table whose result columns change): Schema::table, dropColumns,
-    # whenTableHasColumn/whenTableDoesntHaveColumn (also through Schema::connection(…)), or raw SQL that adds, drops,
-    # alters or renames a COLUMN. Matched in bash on the whole file, newlines folded: no pipe, so no early exit of
-    # grep under pipefail. Row security, storage settings, constraints, a new or dropped table do not count
+    # whenTableHasColumn/whenTableDoesntHaveColumn, any Schema::connection (what it goes on to do cannot be read
+    # reliably, so it counts), or raw SQL that adds, drops, alters or renames a COLUMN. Matched in bash on the whole
+    # file, newlines folded: no pipe, so no early exit of grep under pipefail. Row security, storage settings,
+    # constraints, a new or dropped table do not count
     local t r=1
     t=$(mig_scan "$@"); t=${t//$'\n'/ }; t=${t//$'\t'/ }; t=${t//\\n/ }; t=${t//\\t/ }   # also PHP's written \n \t
     shopt -s nocasematch
-    [[ $t =~ Schema::${SCHEMA_CONN}(table|dropColumns|whenTableHasColumn|whenTableDoesntHaveColumn)\( ]] && r=0
+    [[ $t =~ Schema::(connection|table|dropColumns|whenTableHasColumn|whenTableDoesntHaveColumn)[[:space:]]*\( ]] && r=0
     # a table dropped or renamed and then created again under a name the pooled plans still point at
-    [[ $t =~ Schema::${SCHEMA_CONN}(drop|dropIfExists|rename)\( && $t =~ Schema::${SCHEMA_CONN}create\( ]] && r=0
+    [[ $t =~ Schema::(drop|dropIfExists|rename)[[:space:]]*\( && $t =~ Schema::create[[:space:]]*\( ]] && r=0
     [[ $t =~ (ADD|DROP|ALTER|RENAME)[[:space:]]+COLUMN[[:space:]] ]] && r=0
     shopt -u nocasematch
     return $r
