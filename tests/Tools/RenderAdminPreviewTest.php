@@ -1630,6 +1630,20 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $html = $this->actingAs($viewer)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/general')->assertForbidden()->getContent();
     expect($html)->toContain('class="te-ok"');
     file_put_contents($dir.'/error-noperm-sent.html', $html);
+    // The content list for a member whose role may not see it: the screen's own no-permission card, not a 403
+    $this->flushSession();
+    $html = $this->actingAs($viewer)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content')->assertOk()->getContent();
+    expect($html)->toContain('data-state="noperm"');
+    file_put_contents($dir.'/list-noperm.html', $html);
+    // The platform's websites list for the billing group, which may not see websites: the console card
+    $billing = User::factory()->create(['name' => 'Phạm Thu Ngân']);
+    app(PlatformAccess::class)->onPlatform(fn () => $billing->assignRole('billing'));
+    app(PlatformAccess::class)->forgetMemo();
+    $this->flushSession();
+    $platform = 'http://'.config('tenancy.platform_host');
+    $html = $this->actingAs($billing)->get($platform.'/sites')->assertOk()->getContent();
+    expect($html)->toContain('data-state="noperm"');
+    file_put_contents($dir.'/sites-noperm.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
     // The product editor read only, for a member who may only see products (no new member: the plan's limit).
     app(Tenancy::class)->enter(1, fn () => grantRole($viewer, 'cat-viewer', ['catalog.view']));
     $this->flushSession();
@@ -1978,5 +1992,5 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect(file_get_contents($dir.'/lead-trashed-toast.html'))->toContain(e(__('leads.toast_trashed')), 'undoLast')
         ->and(file_get_contents($dir.'/leads-trash.html'))->toContain('Lê Văn Tùng', e(__('leads.trash_days_left', ['n' => LeadTrash::daysLeft(now()->subDays(12), now())])))
         ->and(file_get_contents($dir.'/lead-trash-detail.html'))->toContain('data-state="in-trash"', 'restoreLead(');
-    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 179);
+    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 181);
 });

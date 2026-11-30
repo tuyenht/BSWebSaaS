@@ -99,6 +99,12 @@ it('draws the content list\'s no-permission card for a member without entries.vi
         ->toContain(e(__('admin.state.back')))
         ->not->toContain('data-te-page="noperm"')
         ->and($reads)->toBe([]);
+
+    // the card costs a handful of statements (the member, their role), never the list's
+    $queries = app(Tenancy::class)->enter(1, fn (): int => countQueries(
+        fn () => Livewire::actingAs($member)->test(EntriesIndex::class)->assertSeeHtml('data-state="noperm"'),
+    ));
+    expect($queries)->toBeLessThan(15);
 });
 
 it('still refuses every later request of the content list to that member', function (string $method, array $args): void {
@@ -146,6 +152,9 @@ it('draws the customers card for a platform member whose group may not see custo
         ->toContain(e(__('admin.state.tenants_title')))
         ->toContain(e(__('admin.state.tenants_text', ['role' => __('rbac.role.support')])))
         ->and($reads)->toBe([]);
+
+    $queries = countQueries(fn () => Livewire::actingAs($staff)->test(TenantsIndex::class)->assertSeeHtml('data-state="noperm"'));
+    expect($queries)->toBeLessThan(15);
 
     Livewire::actingAs($staff)->test(TenantsIndex::class)->assertSeeHtml('data-state="noperm"')
         ->set('search', 'a')->assertForbidden();
