@@ -74,7 +74,7 @@
         </details>
         @if ($manage)
             <div class="flex flex-wrap items-center gap-2">
-                <x-bs-admin::button variant="ghost" color="primary" size="sm" wire:click="requestHelp({{ \Illuminate\Support\Js::from($group->name) }})" :aria-disabled="$locked ? 'true' : null">
+                <x-bs-admin::button variant="ghost" color="primary" size="sm" wire:click="requestHelp({{ \Illuminate\Support\Js::from($group->name) }})" :aria-disabled="$locked ? 'true' : null" data-guide="help">
                     <x-bs-admin::icon name="ri-customer-service-2" class="size-[calc(1rem+var(--user-text-boost))]" />
                     <span>{{ __('admin.domains_point_help_btn') }}</span>
                 </x-bs-admin::button>

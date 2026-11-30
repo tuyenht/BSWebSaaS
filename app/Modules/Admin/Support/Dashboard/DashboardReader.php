@@ -295,6 +295,22 @@ final class DashboardReader
     }
 
     /**
+     * The names of the website's active approval flows, each once, for the guide's role box («Website
+     * đang bật quy trình duyệt …»; none = it publishes straight away): the flows the review card read
+     * when it did, else one read of the names alone.
+     *
+     * @return list<string>
+     */
+    public function workflowNames(): array
+    {
+        $names = $this->workflows !== null
+            ? $this->workflows->pluck('name')
+            : Workflow::query()->where('is_active', true)->orderBy('applies_to_type')->pluck('name');
+
+        return array_values(array_unique(array_map(Cast::string(...), $names->all())));
+    }
+
+    /**
      * The active approval flows (ReviewQueue's own read, kept for the review card and the stage
      * names: one read for the three).
      *

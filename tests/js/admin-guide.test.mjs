@@ -33,6 +33,8 @@ const ctx = {
         { id: 'find', title: 'Tìm bài', steps: [
             { id: 'more-tabs', intro: false, v: [on('tabs-more', 'Khác', 'Nút này gom các trạng thái ít dùng: [[@menu]]. Chọn một mục thì mục đó hiện lên hàng tab.')] },
             { id: 'cols', intro: false, v: [on('cols', 'Cột', 'Bấm [[@]] để chọn cột.')] },
+            // a step the drawer lists without «Chỉ cho tôi», which a tour passes by
+            { id: 'older', intro: false, tour: false, v: [on('older', 'Xem bài cũ hơn', 'Bấm [[@]] ở cuối danh sách.')] },
         ] },
     ],
     ui,
@@ -43,7 +45,7 @@ const dom = new JSDOM(
         '<button type="button" data-guide-open aria-expanded="false">Hướng dẫn</button>' +
         '<section data-guide="role">Vai trò</section><button type="button" data-guide="add">Thêm bài viết</button>' +
         '<div data-guide="search" hidden><input></div><button type="button" data-guide="sort-wide" hidden>Sắp xếp</button>' +
-        '<button type="button" data-guide="sort">Mới nhất ▾</button><button type="button" data-guide="cols">Cột · menu</button>' +
+        '<button type="button" data-guide="sort">Mới nhất ▾</button><button type="button" data-guide="cols">Cột · menu</button><button type="button" data-guide="older">Tải thêm</button>' +
         // a group row's «Khác», hidden while every group fits; its menu shows only the groups that do not
         '<div hidden data-more-w><button type="button" data-guide="tabs-more" aria-haspopup="menu" aria-controls="gm-1">Khác</button></div>' +
         '<div id="gm-1" role="menu" style="display:none"><button type="button" role="menuitemradio" style="display:none"><span>Tất cả</span></button>' +
@@ -130,6 +132,19 @@ test('«Chỉ cho tôi» shows one step, «Tiếp» skips a step that is not on 
     assert.equal(g.state().card, null);
     assert.equal(document.activeElement, g.state().panel.querySelector('.bg-show[data-ch="main"][data-i="1"]'));
     assert.equal(localStorage.getItem('bs-guide-ch:m1'), null);
+    esc();
+});
+
+test('a listed-only step is read in the drawer with no «Chỉ cho tôi» and left out of the part\'s count to run', () => {
+    g.openPanel(opener, { ch: 'find' });
+    const part = g.state().panel.querySelector('#bg-ch-1');
+    const items = [...part.querySelectorAll('li')];
+
+    assert.deepEqual(items.map((li) => li.querySelector('b').textContent), ['Cột:', 'Xem bài cũ hơn:']);
+    assert.match(items[1].textContent, /Bấm «Tải thêm» ở cuối danh sách\./);
+    assert.ok(items[0].querySelector('.bg-show'));
+    assert.equal(items[1].querySelector('.bg-show'), null);
+    assert.equal(part.querySelector('.bg-go').textContent, 'Đi qua 1 bước');
     esc();
 });
 
@@ -262,12 +277,12 @@ test('the dimmed page neither scrolls nor takes a press: a press on it is «Đ�
 test('the «Khác» step shows only while its button does, and names the groups its menu holds', () => {
     const titles = () => [...g.state().panel.querySelectorAll('#bg-ch-1 li')].map((li) => li.querySelector('b').textContent);
     g.openPanel(opener);
-    assert.deepEqual(titles(), ['Cột:']);
+    assert.deepEqual(titles(), ['Cột:', 'Xem bài cũ hơn:']);
     esc();
 
     $('[data-more-w]').hidden = false;
     g.openPanel(opener);
-    assert.deepEqual(titles(), ['Khác:', 'Cột:']);
+    assert.deepEqual(titles(), ['Khác:', 'Cột:', 'Xem bài cũ hơn:']);
     assert.match(g.state().panel.querySelector('#bg-ch-1 li').textContent, /Nút này gom các trạng thái ít dùng: bản nháp, riêng tư\. Chọn một mục/);
     esc();
     $('[data-more-w]').hidden = true;

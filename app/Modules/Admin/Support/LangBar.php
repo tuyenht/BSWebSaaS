@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support;
 
+use App\Modules\Shared\Support\Cast;
 use Carbon\CarbonImmutable;
 use Closure;
 use Illuminate\Support\Facades\Lang;
@@ -57,6 +58,22 @@ final class LangBar
         $key = 'entries.language_'.$code;
 
         return Lang::has($key) ? (string) __($key) : Locales::label($code);
+    }
+
+    /**
+     * What the shared unsaved-changes dialog says when a link opens another language's version with
+     * changes unsaved (data-ud-*, read by admin-unsaved.js): the words of a switch, from $from to $to.
+     * The language bar's links and the full-screen builder's language chips carry them.
+     *
+     * @return array{data-ud-body: string, data-ud-save: string, data-ud-discard: string}
+     */
+    public static function switchWords(string $from, string $to): array
+    {
+        return [
+            'data-ud-body' => Cast::string(__('admin.lb.sw_body', ['from' => $from, 'to' => $to])),
+            'data-ud-save' => Cast::string(__('admin.lb.sw_save')),
+            'data-ud-discard' => Cast::string(__('admin.lb.sw_discard')),
+        ];
     }
 
     /**

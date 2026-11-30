@@ -39,7 +39,7 @@ use Illuminate\Database\Eloquent\Builder;
 final readonly class ValidPageJson implements ValidationRule
 {
     /** A page composes a bounded number of sections; reject pathological bodies. */
-    private const int MAX_BLOCKS = 100;
+    public const int MAX_BLOCKS = 100;
 
     /**
      * Serialized body byte ceiling (~256KB) — keeps entry_translations.body + render sane. Measured

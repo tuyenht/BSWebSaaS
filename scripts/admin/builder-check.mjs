@@ -1,0 +1,350 @@
+// Browser check of the full-screen page builder over the content editor, on the admin preview copy
+// (RenderAdminPreviewTest renders it, scripts/admin-preview/serve.mjs serves it and answers the frame's
+// form with the frame page saved beside it). One headless Chrome, driven over the DevTools protocol with
+// real key presses and clicks:
+//
+//   - opens at ?builder=1 and draws the page in the frame, at 1366 / 1024 / 768 / 390 / 320;
+//   - no horizontal scroll (page, layer, toolbar, middle column: scrollWidth = clientWidth);
+//   - the frame keeps the device width (innerWidth 1080 / 834 / 390) and is scaled into the column;
+//   - Tab runs toolbar → left panel → middle → right panel in that order, stays in the layer and wraps,
+//     every stop with a visible focus ring;
+//   - at 1023px and below each panel is a drawer: its close button takes the focus, Escape closes it
+//     and the focus goes back to the button that opened it;
+//   - «Thu nhỏ» on live content with changes asks «Còn thay đổi chưa lưu» (three answers), Escape stays;
+//   - «Khối dùng chung» opens «Chèn khối dùng chung» over the layer;
+//   - text sizes Lớn and Cực lớn, the dark theme, and axe (WCAG 2 A/AA, contrast included) on the open
+//     layer and each dialog; a clean console all along.
+//
+//   node scripts/admin/builder-check.mjs --chrome=<path> [--out=<dir>] [--port=8097]
+//
+// Needs `pnpm run build` and the rendered screens (ADMIN_PREVIEW_DIR, as serve.mjs; in a worktree without
+// vendor/, LIVEWIRE_DIST names another tree's vendor/livewire/livewire/dist). Screenshots go to
+// --out (default storage/app/admin-preview/builder-check), numbers to its results.json.
+// Exit 0 = every check passed, 1 = a check failed, 2 = could not run.
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+const args = process.argv.slice(2);
+const opt = (name, fallback) => (args.find((a) => a.startsWith(`--${name}=`)) ?? `=${fallback}`).split('=').slice(1).join('=');
+const chromePath = opt('chrome', process.env.CHROME_PATH ?? '');
+const out = resolve(opt('out', join(repo, 'storage/app/admin-preview/builder-check')));
+const port = Number(opt('port', '8097'));
+const screens = process.env.ADMIN_PREVIEW_DIR || join(repo, 'storage/app/admin-preview');
+if (chromePath === '' || !existsSync(join(screens, 'editor.html')) || !existsSync(join(screens, 'editor-builder-frame.html'))) {
+    console.error('usage: builder-check.mjs --chrome=<path> [--out=<dir>]  (render the admin preview first)');
+    process.exit(2);
+}
+mkdirSync(out, { recursive: true });
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const results = { checks: [], console: [], axe: [] };
+let failed = false;
+const check = (name, ok, detail = {}) => {
+    results.checks.push({ name, ok, ...detail });
+    if (!ok) {
+        failed = true;
+        console.log(`✗ ${name} ${JSON.stringify(detail)}`);
+    }
+};
+
+const server = spawn(process.execPath, [join(repo, 'scripts/admin-preview/serve.mjs')], { env: { ...process.env, PORT: String(port), ADMIN_PREVIEW_DIR: screens }, stdio: 'ignore' });
+const profile = mkdtempSync(join(tmpdir(), 'builder-check-'));
+let chrome = null;
+// Chrome runs in its own process group (its helpers too): stop the whole group, then remove the profile
+// once nothing writes to it any more.
+const cleanUp = async () => {
+    if (chrome && chrome.exitCode === null && chrome.signalCode === null) {
+        try {
+            process.kill(-chrome.pid, 'SIGKILL');
+        } catch {
+            chrome.kill('SIGKILL');
+        }
+    }
+    server.kill('SIGKILL');
+    for (let i = 0; i < 20; i++) {
+        try {
+            rmSync(profile, { recursive: true, force: true });
+            return;
+        } catch {
+            await sleep(200);
+        }
+    }
+    console.error(`could not remove ${profile}`);
+};
+for (const signal of ['SIGINT', 'SIGTERM']) {
+    process.on(signal, () => { cleanUp().finally(() => process.exit(2)); });
+}
+
+const base = `http://127.0.0.1:${port}`;
+const EDITOR = `${base}/screens/editor.html?builder=1`;
+
+// One page session: calls with a 20 s limit, and the events this check listens to.
+async function connect() {
+    chrome = spawn(chromePath, ['--headless=new', '--no-sandbox', '--remote-debugging-port=0', '--hide-scrollbars=false',
+        '--window-size=1366,900', `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore', detached: true });
+    let devPort = 0;
+    for (let i = 0; i < 50 && !devPort; i++) {
+        await sleep(200);
+        const file = join(profile, 'DevToolsActivePort');
+        devPort = existsSync(file) ? Number(readFileSync(file, 'utf8').split('\n')[0]) : 0;
+    }
+    let tabs = [];
+    for (let i = 0; devPort && i < 50 && !tabs.some((t) => t.type === 'page'); i++) {
+        tabs = await fetch(`http://127.0.0.1:${devPort}/json`).then((r) => r.json()).catch(() => []);
+        if (!tabs.some((t) => t.type === 'page')) { await sleep(200); }
+    }
+    const tab = tabs.find((t) => t.type === 'page');
+    if (!tab) { throw new Error('Chrome did not start'); }
+    const ws = new WebSocket(tab.webSocketDebuggerUrl);
+    await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
+    let id = 0;
+    const pending = new Map();
+    const listeners = [];
+    ws.onmessage = (e) => {
+        const m = JSON.parse(e.data);
+        if (m.id && pending.has(m.id)) {
+            pending.get(m.id)(m);
+            pending.delete(m.id);
+        } else if (m.method) {
+            listeners.forEach((l) => l(m));
+        }
+    };
+    const send = (method, params = {}) => new Promise((ok, fail) => {
+        const i = ++id;
+        const timer = setTimeout(() => { pending.delete(i); fail(new Error(`${method} got no answer in 20 s`)); }, 20000);
+        pending.set(i, (m) => { clearTimeout(timer); m.error ? fail(new Error(`${method}: ${m.error.message}`)) : ok(m.result); });
+        ws.send(JSON.stringify({ id: i, method, params }));
+    });
+    const evaluate = async (expression) => {
+        const r = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+        if (r.exceptionDetails) { throw new Error(`evaluate: ${r.exceptionDetails.exception?.description ?? r.exceptionDetails.text}`); }
+        return r.result?.value;
+    };
+
+    return { send, evaluate, on: (f) => listeners.push(f) };
+}
+
+const page = await connect().catch(async (e) => { console.error(String(e)); await cleanUp(); process.exit(2); });
+const { send, evaluate } = page;
+await send('Page.enable');
+await send('Runtime.enable');
+await send('Log.enable');
+let stage = 'start';
+page.on((m) => {
+    if (m.method === 'Runtime.exceptionThrown') {
+        results.console.push({ stage, kind: 'exception', text: m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text });
+    } else if (m.method === 'Runtime.consoleAPICalled' && ['error', 'warning', 'assert'].includes(m.params.type)) {
+        results.console.push({ stage, kind: m.params.type, text: m.params.args.map((a) => a.value ?? a.description ?? '').join(' ') });
+    } else if (m.method === 'Log.entryAdded' && ['error', 'warning'].includes(m.params.entry.level)) {
+        results.console.push({ stage, kind: m.params.entry.source, text: `${m.params.entry.text} ${m.params.entry.url ?? ''}`.trim() });
+    }
+});
+
+const until = async (expression, what, tries = 60) => {
+    for (let i = 0; i < tries; i++) {
+        if (await evaluate(expression).catch(() => false)) { return true; }
+        await sleep(150);
+    }
+    const state = await evaluate(`(()=>{const h=document.querySelector('[data-pb-host]');const d=h&&window.Alpine?Alpine.$data(h):{};return JSON.stringify({open:d.open,view:d.view,shown:d.shown,err:d.err,preview:d.preview,frames:[...document.querySelectorAll('.pb-fr')].map(f=>{try{return [f.name,f.dataset.on,f.contentDocument&&f.contentDocument.location.href,f.contentDocument&&f.contentDocument.querySelectorAll('[data-pb-i]').length]}catch(e){return [f.name,String(e)]}})})})()`).catch((e) => String(e));
+    throw new Error(`timed out waiting for ${what}: ${state}`);
+};
+const center = (selector) => evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e)return null;e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
+const click = async (selector) => {
+    const p = await center(selector);
+    if (!p) { throw new Error(`nothing to click at ${selector}`); }
+    for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
+        await send('Input.dispatchMouseEvent', { type, x: p.x, y: p.y, button: 'left', clickCount: 1 });
+    }
+};
+const KEYS = { Tab: 9, Escape: 27, Enter: 13 };
+const press = async (key, shift = false) => {
+    const common = { key, code: key, windowsVirtualKeyCode: KEYS[key], nativeVirtualKeyCode: KEYS[key], modifiers: shift ? 8 : 0 };
+    await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...common });
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', ...common });
+    await sleep(40);
+};
+const shot = async (name) => {
+    const r = await send('Page.captureScreenshot', { format: 'png' });
+    writeFileSync(join(out, `${name}.png`), Buffer.from(r.data, 'base64'));
+};
+
+const shown = 'e => !!e && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== "hidden"';
+const frameReady = `(()=>{const f=[...document.querySelectorAll('.pb-fr')].find(f=>f.dataset.on==='true');try{return !!f && f.contentDocument.querySelectorAll('[data-pb-i]').length===5}catch{return false}})()`;
+
+async function open(width, height, { theme = 'light', size = '' } = {}) {
+    stage = `${width}${theme === 'dark' ? '-dark' : ''}${size ? '-' + size : ''}`;
+    await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+    await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }] });
+    await send('Page.navigate', { url: 'about:blank' });
+    await send('Page.navigate', { url: EDITOR });
+    await until('document.readyState === "complete"', 'the editor page');
+    await evaluate(`(()=>{const h=document.documentElement;h.setAttribute('data-bs-theme',${JSON.stringify(theme)});${size ? `h.setAttribute('data-text-size',${JSON.stringify(size)});` : `h.removeAttribute('data-text-size');`}window.dispatchEvent(new Event('resize'));return true})()`);
+    await until(`(${shown})(document.querySelector('.pb-ov'))`, 'the builder layer');
+    await until(frameReady, 'the page in the frame');
+    await sleep(350); // the frame swap and the scale settle
+}
+
+const axeSource = readFileSync(join(repo, 'node_modules/axe-core/axe.min.js'), 'utf8');
+async function axe(name, selector) {
+    if (!(await evaluate('typeof window.axe === "object"'))) {
+        await evaluate(`${axeSource};true`);
+    }
+    const found = await evaluate(`axe.run(document.querySelector(${JSON.stringify(selector)}), { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa'] } })
+        .then(r => r.violations.map(v => ({ id: v.id, impact: v.impact, nodes: v.nodes.slice(0, 5).map(n => n.target.join(' ')) })))`);
+    results.axe.push({ name, violations: found });
+    check(`axe ${name}`, found.length === 0, found.length ? { violations: found } : {});
+}
+
+const noScroll = async (where) => {
+    const m = await evaluate(`(()=>{const r={};const q=(k,s)=>{const e=document.querySelector(s);if(e&&e.getClientRects().length)r[k]=[e.scrollWidth,e.clientWidth]};r.page=[document.documentElement.scrollWidth,document.documentElement.clientWidth];q('layer','.pb-ov');q('toolbar','.pb-tb');q('middle','.pb-center');q('left','#pb-left');q('right','#pb-right');return r})()`);
+    const bad = Object.entries(m).filter(([, [s, c]]) => s > c);
+    check(`no horizontal scroll ${where}`, bad.length === 0, { sizes: m });
+};
+
+const region = `(()=>{const a=document.activeElement;if(!a||!a.closest('.pb-ov'))return 'outside';if(a.closest('.pb-tb, .pb-ctx'))return 'top';if(a.closest('#pb-left'))return 'left';if(a.closest('.pb-center'))return 'middle';if(a.closest('#pb-right'))return 'right';return 'other'})()`;
+// A visible ring on the stop: its own outline or shadow; inside the frame, on the page's focused element.
+const ring = `(()=>{let a=document.activeElement;if(a&&a.tagName==='IFRAME'){try{a=a.contentDocument.activeElement}catch{return true}if(!a||a.tagName==='BODY')return true}const v=a.ownerDocument.defaultView;const on=(e)=>{const s=v.getComputedStyle(e);return (s.outlineStyle!=='none'&&parseFloat(s.outlineWidth)>0)||(s.boxShadow&&s.boxShadow!=='none')};return on(a)||[a.parentElement,a.parentElement?.parentElement].some(e=>e&&e.matches(':focus-within')&&on(e))})()`;
+const label = `(()=>{let a=document.activeElement;if(!a)return '';let w='';if(a.tagName==='IFRAME'){try{a=a.contentDocument.activeElement;w='frame: '}catch{}}return w+(a.getAttribute('aria-label')||a.textContent||a.id||a.tagName).trim().replace(/\\s+/g,' ').slice(0,40)+' .'+String(a.className).split(' ')[0]})()`;
+
+// On the layer's first stop, then Tab and Shift+Tab back to it (real keys, so the ring shows as for a
+// keyboard user); then Tab on until it comes back there, noting the regions passed in order.
+async function tabOrder(where, expect) {
+    await evaluate(`(Alpine.$data(document.querySelector('[data-pb-host]')).stops()[0].focus(), true)`);
+    await press('Tab');
+    await press('Tab', true);
+    const first = await evaluate(label);
+    const startsTop = (await evaluate(region)) === 'top';
+    const seen = [];
+    const noRing = [];
+    let wrapped = false;
+    for (let i = 0; i < 600; i++) {
+        const r = await evaluate(region);
+        if (seen[seen.length - 1] !== r) { seen.push(r); }
+        if (!(await evaluate(ring))) { noRing.push(await evaluate(label)); }
+        await press('Tab');
+        if ((await evaluate(label)) === first && (await evaluate(region)) === 'top') { wrapped = true; break; }
+    }
+    check(`Tab order ${where}`, startsTop && JSON.stringify(seen) === JSON.stringify(expect) && wrapped, { seen, wrapped, first });
+    check(`focus ring on every stop ${where}`, noRing.length === 0, { noRing: [...new Set(noRing)].slice(0, 8) });
+}
+
+async function drawer(where, side, opener) {
+    await click(opener);
+    await sleep(250);
+    const inside = await evaluate(`document.activeElement === document.querySelector(${JSON.stringify(side === 'left' ? '#pb-left .pb-dclose button' : '#pb-right .pb-dclose button')})`);
+    const isOpen = await evaluate(`document.querySelector('.pb-ov').dataset.drawer === ${JSON.stringify(side)}`);
+    await shot(`drawer-${side}-${where}`);
+    await press('Escape');
+    await sleep(250);
+    const closed = await evaluate(`!document.querySelector('.pb-ov').dataset.drawer`);
+    const back = await evaluate(`document.activeElement === document.querySelector(${JSON.stringify(opener)})`);
+    check(`${side} drawer ${where}`, inside && isOpen && closed && back, { focusInside: inside, opened: isOpen, escapeCloses: closed, focusBack: back });
+}
+
+const widthOf = `(()=>{const f=[...document.querySelectorAll('.pb-fr')].find(f=>f.dataset.on==='true');return f.contentWindow.innerWidth})()`;
+const setDevice = (d) => evaluate(`(Alpine.$data(document.querySelector('[data-pb-host]')).setDevice(${JSON.stringify(d)}), true)`);
+
+try {
+    for (const [w, h] of [[1366, 900], [1024, 800], [768, 1024], [390, 844], [320, 640]]) {
+        await open(w, h);
+        await noScroll(`at ${w}`);
+        const sizes = {};
+        for (const [device, want] of [['desktop', 1080], ['tablet', 834], ['phone', 390]]) {
+            await setDevice(device);
+            await sleep(250);
+            sizes[device] = { inner: await evaluate(widthOf), middle: await evaluate(`[document.querySelector('.pb-center').scrollWidth, document.querySelector('.pb-center').clientWidth]`), want };
+        }
+        check(`frame keeps the device width at ${w}`, Object.values(sizes).every((s) => s.inner === s.want && s.middle[0] === s.middle[1]), { sizes });
+        await setDevice('desktop');
+        if (w >= 1024) {
+            await tabOrder(`at ${w}`, ['top', 'left', 'middle', 'right']);
+        } else {
+            await tabOrder(`at ${w}`, ['top', 'middle']);
+            await drawer(`at ${w}`, 'left', '.pb-tb button[x-on\\:click^="openDrawer(\'left\'"]');
+            await drawer(`at ${w}`, 'right', '.pb-tb button[x-on\\:click^="openDrawer(\'right\'"]');
+        }
+    }
+
+    // the board's widths and the admin's 768, each with the device that fits it
+    for (const [w, h, device] of [[1080, 880, 'desktop'], [834, 1024, 'tablet'], [768, 1024, 'tablet'], [390, 844, 'phone']]) {
+        await open(w, h);
+        await setDevice(device);
+        await sleep(300);
+        await shot(`builder-${w}`);
+    }
+
+    await open(1366, 900);
+    await axe('builder 1366 light', '.pb-ov');
+    await shot('builder-1366');
+    await open(1366, 900, { theme: 'dark' });
+    await noScroll('at 1366 dark');
+    await axe('builder 1366 dark', '.pb-ov');
+    await shot('builder-1366-dark');
+    for (const size of ['lg', 'xxl']) {
+        for (const [w, h] of [[1366, 900], [390, 844]]) {
+            await open(w, h, { size });
+            await noScroll(`at ${w} text ${size}`);
+            await shot(`builder-${w}-${size}`);
+        }
+    }
+    await open(390, 844, { theme: 'dark' });
+    await click('.pb-tb button[x-on\\:click^="openDrawer(\'right\'"]');
+    await sleep(250);
+    await axe('builder 390 dark, right drawer', '.pb-ov');
+
+    // «Còn thay đổi chưa lưu»: live content with changes (the editor's redraw would carry both)
+    for (const theme of ['light', 'dark']) {
+        await open(1366, 900, { theme });
+        await evaluate(`(()=>{const s=document.querySelector('[data-pb-host] [x-ref=live]');s.dataset.pbChanges='2';s.dataset.pbLive='1';return true})()`);
+        await click('[x-ref=shrink]');
+        await until(`(${shown})(document.querySelector('.swal2-popup'))`, 'the leave question');
+        await sleep(400);
+        const buttons = await evaluate(`[...document.querySelectorAll('.swal2-actions button')].filter(b=>b.getClientRects().length).map(b=>b.textContent.trim())`);
+        check(`leave question ${theme}`, buttons.length === 3, { buttons });
+        await axe(`leave question ${theme}`, '.swal2-container');
+        await shot(`leave-1366-${theme}`);
+        await press('Escape');
+        await sleep(400);
+        check(`Escape on the leave question stays ${theme}`, await evaluate(`(${shown})(document.querySelector('.pb-ov')) && !document.querySelector('.swal2-popup')`));
+    }
+    await open(390, 844);
+    await evaluate(`(()=>{const s=document.querySelector('[data-pb-host] [x-ref=live]');s.dataset.pbChanges='2';s.dataset.pbLive='1';return true})()`);
+    await click('[x-ref=shrink]');
+    await until(`(${shown})(document.querySelector('.swal2-popup'))`, 'the leave question');
+    await sleep(400);
+    await noScroll('at 390 leave question');
+    await shot('leave-390');
+    await press('Escape');
+
+    // «Chèn khối dùng chung» over the layer, from «Khối dùng chung» in «Thêm Khối»
+    await open(1366, 900);
+    await click('#pb-tab-lib');
+    await sleep(200);
+    await click('[data-ref-open="rail"]');
+    await until(`(${shown})(document.querySelector('[data-ref-picker] [role=dialog]'))`, 'the shared block picker');
+    await sleep(500);
+    const onTop = await evaluate(`(()=>{const d=document.querySelector('[data-ref-picker] [role=dialog]');const r=d.getBoundingClientRect();const e=document.elementFromPoint(r.x+r.width/2,r.y+20);return d.contains(e)})()`);
+    check('shared block picker sits over the layer', onTop);
+    await axe('shared block picker', '[data-ref-picker] [role=dialog]');
+    await shot('shared-picker-1366');
+    await press('Escape');
+    await sleep(300);
+    check('Escape closes the picker, the builder stays', await evaluate(`(${shown})(document.querySelector('.pb-ov')) && !(${shown})(document.querySelector('[data-ref-picker] [role=dialog]'))`));
+} catch (e) {
+    console.error(`could not finish: ${e.message}`);
+    results.error = e.message;
+    failed = true;
+} finally {
+    // the static copy answers Livewire with nothing and has no shared block list: those are the copy's,
+    // not the builder's
+    results.console = results.console.filter((c) => !/sharedBlockChoices|livewire\/update/.test(c.text));
+    check('console clean', results.console.length === 0, { messages: results.console.slice(0, 10) });
+    writeFileSync(join(out, 'results.json'), JSON.stringify(results, null, 2));
+    await cleanUp();
+}
+console.log(`${results.checks.filter((c) => c.ok).length}/${results.checks.length} checks passed · ${out}/results.json`);
+process.exit(failed ? 1 : 0);

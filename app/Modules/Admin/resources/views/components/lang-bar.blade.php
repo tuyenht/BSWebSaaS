@@ -47,11 +47,7 @@
         $noteFolds = trim($noteHead) !== '' && rtrim(trim($noteHead), '.') !== rtrim(trim($note), '.');
         $compact = count($langs) > \App\Modules\Admin\Support\LangBar::PILLS_MAX;
         $search = count($langs) >= \App\Modules\Admin\Support\LangBar::SEARCH_FROM;
-        $switch = fn (array $l): array => [
-            'data-ud-body' => __('admin.lb.sw_body', ['from' => $cur['label'], 'to' => $l['label']]),
-            'data-ud-save' => __('admin.lb.sw_save'),
-            'data-ud-discard' => __('admin.lb.sw_discard'),
-        ];
+        $switch = fn (array $l): array => \App\Modules\Admin\Support\LangBar::switchWords($cur['label'], $l['label']);
         $config = [
             'focus' => $focus,
             'compact' => $compact,
