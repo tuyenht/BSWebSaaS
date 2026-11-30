@@ -805,3 +805,113 @@ it('takes the website\'s write lock before it moves a brand image, so a settings
         ->and($seen)->toBe('55P03')
         ->and(backfillBrand()[1]['logo_media_id'])->toBe($logo->id);
 });
+
+/**
+ * A revision whose cover is an old seed key no file of the website has, beside the places the
+ * clearing must leave: an entry's and a pending change's unmatched cover, a revision naming an
+ * outside address, and one naming a picture in the Trash.
+ *
+ * @return array<string, mixed>
+ */
+function backfillRevisionCovers(): array
+{
+    $old = backfillMedia(1, 'cu-7a8b.jpg', 'image/jpeg', trashed: true);
+    $gone = 'an-vinh/du-an/da-cat-laser.jpg';
+    $body = ['blocks' => [['type' => 'hero', 'props' => ['heading' => 'Chào']]]];
+    $made = app(Tenancy::class)->enter(1, function () use ($gone): array {
+        $post = Entry::query()->create(['type' => 'post', 'status' => 'draft', 'meta' => ['image_url' => $gone]]);
+        $revision = fn (): EntryRevision => EntryRevision::query()->create(['entry_id' => $post->id, 'locale' => 'vi', 'kind' => RevisionKind::Edit, 'snapshot' => ['v' => 1]]);
+
+        return [
+            'post' => $post,
+            'draft' => EntryDraft::query()->create(['entry_id' => $post->id, 'content' => ['v' => 1, 'locales' => ['vi' => ['title' => 'Bản sửa']]]]),
+            'gone' => $revision(), 'outside' => $revision(), 'trashed' => $revision(),
+        ];
+    });
+    backfillWrite('entry_drafts', $made['draft']->id, 'content', ['v' => 1, 'shared' => ['meta' => ['image_url' => $gone]], 'locales' => ['vi' => ['title' => 'Bản sửa']]]);
+    backfillWrite('entry_revisions', $made['gone']->id, 'snapshot', ['v' => 1, 'cover_media_id' => null, 'meta' => ['image_url' => $gone, 'badge' => 'Mới', 'image_alt' => 'Máy cắt'], 'body' => $body]);
+    backfillWrite('entry_revisions', $made['outside']->id, 'snapshot', ['v' => 1, 'meta' => ['image_url' => 'https://cdn.other.test/a.jpg']]);
+    backfillWrite('entry_revisions', $made['trashed']->id, 'snapshot', ['v' => 1, 'meta' => ['image_url' => $old->storage_key]]);
+
+    return $made + ['key' => $gone, 'old' => $old, 'body' => $body];
+}
+
+/** @return array{0: int, 1: string, 2: array<string, mixed>} */
+function backfillRunClearing(bool $apply = false): array
+{
+    $path = storage_path('framework/testing/media-refs-'.Str::random(8).'.json');
+    $exit = Artisan::call('media:refs-by-id', ['--site' => '1', '--apply' => $apply, '--clear-unmatched-revision-covers' => true, '--output' => $path]);
+    $output = Artisan::output();
+    $report = json_decode((string) File::get($path), true);
+    File::delete($path);
+
+    return [$exit, $output, $report];
+}
+
+function backfillSnapshotText(int $revisionId): string
+{
+    return (string) DB::connection('pgsql_admin')->table('entry_revisions')->where('id', $revisionId)->value('snapshot');
+}
+
+it('leaves an unmatched revision cover key as it is without the clearing option', function (): void {
+    $c = backfillRevisionCovers();
+    $before = backfillSnapshotText($c['gone']->id);
+
+    [$exit, $output, $report] = backfillRun(apply: true);
+
+    $line = $report['sites'][1]['lines']['entry_revisions cover'];
+    expect($exit)->toBe(0, $output)
+        ->and($line)->toMatchArray(['unmatched' => 1, 'cleared' => 0, 'converted' => 1, 'kept' => 1])
+        ->and($line['samples'])->toBe([$c['key']])
+        ->and($report['totals']['cleared'])->toBe(0)
+        ->and(backfillSnapshotText($c['gone']->id))->toBe($before);
+});
+
+it('counts an unmatched revision cover key as cleared in a dry run and writes nothing', function (): void {
+    $c = backfillRevisionCovers();
+    $before = backfillSnapshot();
+
+    [$exit, $output, $report] = backfillRunClearing();
+
+    $line = $report['sites'][1]['lines']['entry_revisions cover'];
+    expect($exit)->toBe(0, $output)
+        ->and(backfillSnapshot())->toBe($before)
+        ->and($line)->toMatchArray(['cleared' => 1, 'unmatched' => 0])
+        ->and($line['cleared_samples'])->toBe([$c['key']])
+        ->and($report['totals']['cleared'])->toBe(1)
+        ->and($output)->toContain('cleared in entry_revisions cover: '.$c['key'])
+        ->and($output)->toContain('1 old revision cover keys cleared');
+});
+
+it('removes only the unmatched cover key from a revision snapshot, and a second run clears nothing', function (): void {
+    $c = backfillRevisionCovers();
+
+    [$exit, $output, $report] = backfillRunClearing(apply: true);
+
+    $snapshot = backfillJson('entry_revisions', $c['gone']->id, 'snapshot');
+    expect($exit)->toBe(0, $output)
+        ->and($report['sites'][1]['lines']['entry_revisions cover'])->toMatchArray(['cleared' => 1, 'unmatched' => 0])
+        ->and($snapshot)->toEqual(['v' => 1, 'body' => $c['body'], 'meta' => ['badge' => 'Mới', 'image_alt' => 'Máy cắt'], 'cover_media_id' => null])
+        // a cleared revision names no file, so nothing is added to the usage index for it
+        ->and(DB::connection('pgsql_admin')->table('mediables')->where('site_id', 1)->count())->toBe(0);
+
+    [$exit, $output, $report] = backfillRunClearing();
+    expect($exit)->toBe(0, $output)
+        ->and($report['sites'][1]['lines']['entry_revisions cover'])->toMatchArray(['cleared' => 0, 'unmatched' => 0]);
+});
+
+it('clears only revision covers: an entry\'s and a pending change\'s stay unmatched, an outside address is kept, a file in the Trash converts', function (): void {
+    $c = backfillRevisionCovers();
+
+    [$exit, $output, $report] = backfillRunClearing(apply: true);
+
+    $lines = $report['sites'][1]['lines'];
+    expect($exit)->toBe(0, $output)
+        ->and($lines['entries cover'])->toMatchArray(['unmatched' => 1, 'cleared' => 0])
+        ->and($lines['entry_drafts cover'])->toMatchArray(['unmatched' => 1, 'cleared' => 0])
+        ->and($lines['entry_revisions cover'])->toMatchArray(['cleared' => 1, 'kept' => 1, 'converted' => 1, 'trashed' => 1, 'unmatched' => 0])
+        ->and(backfillJson('entries', $c['post']->id, 'meta'))->toEqual(['image_url' => $c['key']])
+        ->and(backfillJson('entry_drafts', $c['draft']->id, 'content')['shared'])->toEqual(['meta' => ['image_url' => $c['key']]])
+        ->and(backfillJson('entry_revisions', $c['outside']->id, 'snapshot'))->toEqual(['v' => 1, 'meta' => ['image_url' => 'https://cdn.other.test/a.jpg']])
+        ->and(backfillJson('entry_revisions', $c['trashed']->id, 'snapshot'))->toEqual(['v' => 1, 'meta' => [], 'cover_media_id' => $c['old']->id]);
+});

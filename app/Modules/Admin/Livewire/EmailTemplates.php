@@ -50,6 +50,9 @@ final class EmailTemplates extends Component
 
     public const array FILTERS = ['all', 'on', 'off'];
 
+    /** The search box shows when the catalog has more templates than this. */
+    public const int SEARCH_FROM = 8;
+
     /** The board's per-minute and per-day caps on test mails are the Email page's (shared counts). */
     public const int TEST_SENDS_PER_MINUTE = 5;
 
@@ -78,6 +81,10 @@ final class EmailTemplates extends Component
     #[Locked]
     public string $fromAddress = '';
 
+    /** The platform outbox's address, the «Từ» of the mails that always leave from it (PLATFORM_SENT). */
+    #[Locked]
+    public string $platformFromAddress = '';
+
     public function boot(): void
     {
         // The livewire/update endpoint bypasses route middleware: the Email page's own checks again.
@@ -86,10 +93,11 @@ final class EmailTemplates extends Component
         abort_unless(app(CurrentSite::class)->hasId(), 403);
     }
 
-    public function mount(string $fromName = '', string $fromAddress = ''): void
+    public function mount(string $fromName = '', string $fromAddress = '', string $platformFromAddress = ''): void
     {
         $this->fromName = $fromName;
         $this->fromAddress = $fromAddress;
+        $this->platformFromAddress = $platformFromAddress;
     }
 
     public function setFilter(string $filter): void
@@ -118,6 +126,12 @@ final class EmailTemplates extends Component
         $this->editing = null;
         $this->resetErrorBag();
         $this->dispatch('email-tpl-editing', on: false);
+    }
+
+    /** «Bỏ thay đổi và chuyển» in the unsaved-changes question: the one message that the typed text was dropped. */
+    public function discarded(): void
+    {
+        $this->notify(__('admin.mt_discarded'));
     }
 
     /** Another language of the open template (the editor asked about unsaved text first). */
@@ -380,6 +394,7 @@ final class EmailTemplates extends Component
         return view('admin::livewire.email-templates', [
             'groups' => $groups,
             'counts' => $counts,
+            'showSearch' => count($rows) > Cast::int(config('admin.mail_template_search_from', self::SEARCH_FROM)),
             'locked' => $locked,
             'editedCount' => $editedCount,
             'brand' => $brand,
@@ -430,12 +445,17 @@ final class EmailTemplates extends Component
             }
         }
 
+        $platformSent = in_array($key, MailTemplateCatalog::PLATFORM_SENT, true);
+
         return [
             ...$row,
             'subject' => $text['subject'],
             'body' => $text['body'],
             'fromDefault' => $text['fromDefault'],
             'editable' => $t['kind'] !== MailTemplateCatalog::SYSTEM,
+            'platformSent' => $platformSent,
+            // the preview's «Từ» address: a mail that always leaves from the platform's outbox shows that sender
+            'fromAddress' => $platformSent && $this->platformFromAddress !== '' ? $this->platformFromAddress : $this->fromAddress,
             'i18n' => $t['i18n'],
             'languages' => $languages,
             'langName' => Locales::label($this->lang),
