@@ -16,8 +16,8 @@ use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
 
 /*
- * An entry's featured / share picture is named by its storage key inside entries.meta, which no
- * index serves. Its "in use" row (mediables, collection `cover`) is written with every save of the
+ * An entry's featured picture is the row entries.cover_media_id names (these tests used to name it by
+ * its storage key in entries.meta, which no reader follows now). Its "in use" row (mediables, collection `cover`) is written with every save of the
  * entry, so the library counts it on the tile, filters it and lists it in the drawer from that row
  * alone, the same answer in all three, and never reads the entries' meta to do it.
  */
@@ -46,26 +46,28 @@ it('writes the featured picture’s row with the entry, swaps it with the pictur
     $theirs = coverMedia('theirs', 2);
 
     app(Tenancy::class)->enter(1, function () use ($a, $b, $theirs): void {
-        $entry = Entry::query()->create(['type' => 'post', 'status' => 'draft', 'meta' => ['image_url' => $a->storage_key]]);
+        $entry = Entry::query()->create(['type' => 'post', 'status' => 'draft', 'cover_media_id' => $a->id, 'meta' => []]);
         expect(coverRows($entry))->toBe([$a->id]);
 
-        $entry->update(['meta' => ['image_url' => $b->storage_key, 'display_date' => '2026-11-25']]);
+        $entry->update(['cover_media_id' => $b->id, 'meta' => ['display_date' => '2026-11-25']]);
         expect(coverRows($entry))->toBe([$b->id]);
 
         // another meta key changes, the picture does not: no statement on mediables
         DB::flushQueryLog();
         DB::enableQueryLog();
-        $entry->update(['meta' => ['image_url' => $b->storage_key, 'display_date' => '2026-11-26']]);
+        $entry->update(['meta' => ['display_date' => '2026-11-26']]);
         $sql = array_column(DB::getQueryLog(), 'query');
         DB::disableQueryLog();
         expect(implode(' ', $sql))->not->toContain('mediables');
 
-        $entry->update(['meta' => ['display_date' => '2026-11-26']]);
+        $entry->update(['cover_media_id' => null]);
         expect(coverRows($entry))->toBe([]);
 
-        // a key no file of this site has (another site's file, an outside address) writes no row
-        $entry->update(['meta' => ['image_url' => $theirs->storage_key]]);
-        expect(coverRows($entry))->toBe([]);
+        // what meta holds writes no row: a key (this site's or another's), a glyph, an outside address
+        foreach ([$a->storage_key, $theirs->storage_key, 'shield', 'https://cdn.example.test/a.jpg'] as $value) {
+            $entry->update(['meta' => ['image_url' => $value]]);
+            expect(coverRows($entry))->toBe([]);
+        }
     });
 });
 
@@ -74,7 +76,7 @@ it('counts a post’s featured picture on its tile, in the filter and in the dra
     $unused = coverMedia('unused');
 
     app(Tenancy::class)->enter(1, function () use ($cover, $unused): void {
-        Entry::query()->create(['type' => 'post', 'status' => 'published', 'meta' => ['image_url' => $cover->storage_key]]);
+        Entry::query()->create(['type' => 'post', 'status' => 'published', 'cover_media_id' => $cover->id, 'meta' => []]);
         $locator = app(MediaUsageLocator::class);
         $files = Media::query()->whereIn('id', [$cover->id, $unused->id])->orderBy('id')->get();
 
@@ -98,7 +100,7 @@ it('says «Chưa dùng» for the picture of a post in the Trash, keeps it from d
     $cover = coverMedia('cover');
 
     app(Tenancy::class)->enter(1, function () use ($cover): void {
-        $post = Entry::query()->create(['type' => 'post', 'status' => 'published', 'meta' => ['image_url' => $cover->storage_key]]);
+        $post = Entry::query()->create(['type' => 'post', 'status' => 'published', 'cover_media_id' => $cover->id, 'meta' => []]);
         $post->delete();
         $locator = app(MediaUsageLocator::class);
 
@@ -118,7 +120,7 @@ it('rebuilds the featured pictures’ rows of content written past the model, an
 
     [$quiet, $gone] = app(Tenancy::class)->enter(1, function () use ($cover): array {
         $quiet = Entry::query()->create(['type' => 'post', 'status' => 'published', 'meta' => []]);
-        Entry::query()->whereKey($quiet->id)->update(['meta' => json_encode(['image_url' => $cover->storage_key])]);
+        Entry::query()->whereKey($quiet->id)->update(['cover_media_id' => $cover->id]);
         $gone = Entry::query()->create(['type' => 'post', 'status' => 'published', 'meta' => []]);
         Mediable::query()->create(['media_id' => $cover->id, 'mediable_type' => 'entry', 'mediable_id' => $gone->id, 'collection' => EntryCoverUsage::COLLECTION]);
         Entry::query()->whereKey($gone->id)->forceDelete(); // past the model: no observer
@@ -158,8 +160,8 @@ it('rebuilds the cover rows of posts in the Trash too, idempotently, and the Tra
     [$trashed, $live] = app(Tenancy::class)->enter(1, function () use ($cover, $other): array {
         // a post that sat in the Trash before the cover rows existed: written past the model
         $trashed = Entry::query()->create(['type' => 'post', 'status' => 'published', 'meta' => []]);
-        Entry::query()->whereKey($trashed->id)->update(['meta' => json_encode(['image_url' => $cover->storage_key]), 'deleted_at' => now()]);
-        $live = Entry::query()->create(['type' => 'post', 'status' => 'published', 'meta' => ['image_url' => $cover->storage_key]]);
+        Entry::query()->whereKey($trashed->id)->update(['cover_media_id' => $cover->id, 'deleted_at' => now()]);
+        $live = Entry::query()->create(['type' => 'post', 'status' => 'published', 'cover_media_id' => $cover->id, 'meta' => []]);
         // drift on the live post: a stale row naming another file and a purged file's NULL row
         Mediable::query()->where('mediable_id', $live->id)->where('collection', EntryCoverUsage::COLLECTION)->delete();
         foreach ([$other->id, null] as $media) {
@@ -188,7 +190,7 @@ it('rebuilds the cover rows of posts in the Trash too, idempotently, and the Tra
             ->call('trashDetail')
             ->assertSet('askTrashOpen', true);
 
-        // without its row the Trash question still reads the trashed post's meta
+        // without its row the Trash question still reads the trashed post's cover
         Mediable::query()->where('collection', EntryCoverUsage::COLLECTION)->delete();
         $used = Media::query()->whereKey($cover->id);
         app(MediaUsageLocator::class)->constrain($used, true);
@@ -201,14 +203,14 @@ it('keeps the cover row of a post back from the Trash, and makes it match a pict
     $b = coverMedia('b');
 
     app(Tenancy::class)->enter(1, function () use ($a, $b): void {
-        $post = Entry::query()->create(['type' => 'post', 'status' => 'published', 'meta' => ['image_url' => $a->storage_key]]);
+        $post = Entry::query()->create(['type' => 'post', 'status' => 'published', 'cover_media_id' => $a->id, 'meta' => []]);
         $post->delete();
         expect(coverRows($post))->toBe([$a->id]);
         $post->restore();
         expect(coverRows($post))->toBe([$a->id]);
 
         $post->delete();
-        Entry::withTrashed()->whereKey($post->id)->update(['meta' => json_encode(['image_url' => $b->storage_key])]); // past the model
+        Entry::withTrashed()->whereKey($post->id)->update(['cover_media_id' => $b->id]); // past the model
         $post = Entry::withTrashed()->findOrFail($post->id);
         $post->restore();
         expect(coverRows($post))->toBe([$b->id]);
@@ -219,7 +221,7 @@ it('never undoes a cover change that commits while the rebuild runs', function (
     $a = coverMedia('a');
     $b = coverMedia('b');
 
-    $post = app(Tenancy::class)->enter(1, fn (): Entry => Entry::query()->create(['type' => 'post', 'status' => 'published', 'meta' => ['image_url' => $a->storage_key]]));
+    $post = app(Tenancy::class)->enter(1, fn (): Entry => Entry::query()->create(['type' => 'post', 'status' => 'published', 'cover_media_id' => $a->id, 'meta' => []]));
 
     // between the rebuild's INSERT and its DELETE another session saves the post with picture B
     // and commits, its rows swapped as the observer swaps them
@@ -230,7 +232,7 @@ it('never undoes a cover change that commits while the rebuild runs', function (
         }
         $fired = true;
         $other = DB::connection('pgsql_admin');
-        $other->table('entries')->where('id', $post->id)->update(['meta' => json_encode(['image_url' => $b->storage_key])]);
+        $other->table('entries')->where('id', $post->id)->update(['cover_media_id' => $b->id]);
         $other->table('mediables')->where('mediable_id', $post->id)->where('collection', EntryCoverUsage::COLLECTION)->where('media_id', $a->id)->delete();
         $other->table('mediables')->insert(['media_id' => $b->id, 'mediable_type' => 'entry', 'mediable_id' => $post->id,
             'site_id' => 1, 'collection' => EntryCoverUsage::COLLECTION, 'sort_order' => 0, 'created_at' => now(), 'updated_at' => now()]);
@@ -242,16 +244,22 @@ it('never undoes a cover change that commits while the rebuild runs', function (
     app(Tenancy::class)->enter(1, fn () => expect(coverRows($post))->toBe([$b->id]));
 });
 
-it('reads a cover named by id alone, the old key only without an id, in the row, the rebuild and the Trash question', function (): void {
+// A storage key in meta used to write the row when there was no id; it names no picture now.
+it('reads a cover named by id alone, never a key in meta, in the row, the rebuild and the Trash question', function (): void {
     $byId = coverMedia('by-id');
     $byKey = coverMedia('by-key');
     $theirs = coverMedia('theirs', 2);
     $trashed = coverMedia('trashed');
 
     app(Tenancy::class)->enter(1, function () use ($byId, $byKey, $theirs, $trashed): void {
-        // a new id on a post still holding an old key: the id wins
+        // a new id on a post still holding an old key: only the id counts
         $post = Entry::query()->create(['type' => 'post', 'status' => 'draft', 'meta' => ['image_url' => $byKey->storage_key]]);
-        expect(coverRows($post))->toBe([$byKey->id]);
+        expect(coverRows($post))->toBe([]);
+        EntryCoverUsage::reconcileSite(1);
+        expect(coverRows($post))->toBe([]);
+        $keyUsed = Media::query()->whereKey($byKey->id);
+        app(MediaUsageLocator::class)->constrain($keyUsed, true);
+        expect($keyUsed->exists())->toBeFalse();
         $post->update(['cover_media_id' => $byId->id]);
         expect(coverRows($post))->toBe([$byId->id]);
 

@@ -4,6 +4,7 @@ use App\Modules\Cms\Actions\PublishEntry;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Identity\Models\User;
+use App\Modules\Media\Models\Media;
 use App\Modules\Provisioning\Actions\ProvisionSite;
 use App\Modules\Provisioning\Data\ProvisionSiteData;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -173,21 +174,26 @@ it('every storefront layout renders a footer contentinfo landmark', function ():
 
 // ─── og:image per-entry ───────────────────────────────────────────────────────
 
-it('emits og:image for a post that has a featured image in meta', function (): void {
+it('emits og:image for a post that has a featured image', function (): void {
     designProvision();
 
     $site = Site::query()->firstWhere('name', 'An Vinh');
 
-    app(Tenancy::class)->enter($site->id, function (): void {
+    app(Tenancy::class)->enter($site->id, function () use ($site): void {
         $category = Taxonomy::query()->where('vocabulary', 'post_cat')->first();
         $owner = User::query()->firstWhere('email', 'owner@anvinh.test');
 
-        // Post with a featured image key in meta — mirrors SeedAnVinhContent::firstOrCreatePost.
+        // Post with a featured image by its row, as SeedAnVinhContent::firstOrCreatePost writes it (a key in meta is no cover).
+        $cover = Media::query()->create([
+            'collection' => 'library', 'slug' => 'tt-team-building-2024', 'hash' => str_repeat('5', 64),
+            'storage_key' => siteCode($site->id).'/tin-tuc/tt-team-building-2024-5a967c5f98dd.jpg', 'mime' => 'image/jpeg', 'size' => 1024,
+        ]);
         $post = Entry::query()->create([
             'type' => 'post',
             'status' => 'draft',
             'author_id' => $owner->id,
-            'meta' => ['image_url' => 'an-vinh/tin-tuc/tt-team-building-2024-5a967c5f98dd.jpg'],
+            'cover_media_id' => $cover->id,
+            'meta' => [],
         ]);
         $post->translations()->create([
             'locale' => 'vi', 'title' => 'Post with image', 'slug' => 'post-with-image',

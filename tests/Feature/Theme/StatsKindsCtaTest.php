@@ -184,12 +184,13 @@ describe('cta second button and pattern', function (): void {
 
     it('draws a second button that downloads a document of this site', function (): void {
         app(Tenancy::class)->enter(1, function (): void {
-            Media::query()->create([
+            $doc = Media::query()->create([
                 'collection' => 'library', 'slug' => 'ho-so', 'hash' => hash('sha256', 'a/library/ho-so-aaaaaaaaaaaa.pdf'),
                 'storage_key' => 'a/library/ho-so-aaaaaaaaaaaa.pdf', 'disk' => 'r2', 'mime' => 'application/pdf', 'size' => 8_400_000, 'original_filename' => 'Hồ sơ.pdf',
             ]);
 
-            expect(kindsCta(['button2_label' => 'Tải hồ sơ năng lực (PDF)', 'button2_url_do' => ['k' => 'file', 'file' => 'a/library/ho-so-aaaaaaaaaaaa.pdf']]))
+            // named by its row: the file's key in the button names nothing any more
+            expect(kindsCta(['button2_label' => 'Tải hồ sơ năng lực (PDF)', 'button2_url_do' => ['k' => 'file', 'media' => $doc->ulid]]))
                 ->toMatch('~<a class="cta__button cta__button--outline" href="[^"]+/a/library/ho-so-aaaaaaaaaaaa\.pdf" download="">Tải hồ sơ năng lực \(PDF\)</a>~');
         });
     });

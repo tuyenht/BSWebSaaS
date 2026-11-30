@@ -108,22 +108,24 @@ final readonly class SaveEntryDraft
             $content = $change !== null ? $change->content : ['v' => RecordEntryRevision::FORMAT, 'locales' => []];
             $sharedBefore = $content['shared'] ?? $this->liveShared($entry);
             $sharedNow = array_replace($sharedBefore, array_intersect_key($shared, array_flip(EntryDraft::SHARED_FIELDS)));
-            // a cover named by its row decides alone: no old key is kept beside it (EntryCover)
-            if (EntryCover::named($sharedNow['cover_media_id'] ?? null) && is_array($sharedNow['meta'] ?? null)) {
-                unset($sharedNow['meta']['image_url']);
+            // a cover named by its row decides alone, and a storage key in the meta names nothing (EntryCover)
+            if (is_array($sharedNow['meta'] ?? null)) {
+                if (EntryCover::named($sharedNow['cover_media_id'] ?? null)) {
+                    unset($sharedNow['meta']['image_url']);
+                }
+                $sharedNow['meta'] = EntryCover::glyphOrAddressOnly($sharedNow['meta']);
             }
             $held = $content['locales'][$locale] ?? null;
             $textNow = array_replace(
                 is_array($held) ? $held : $this->liveText($entry, $locale),
                 array_intersect_key($text, array_flip(EntryDraft::LOCALE_FIELDS)),
             );
-            // The featured picture (cover_media_id, or an old key in meta.image_url: what every
+            // The featured picture (cover_media_id, or a glyph or address in meta.image_url: what every
             // language's page shows) is every language's: words written for another picture are not
             // carried over to the one this change shows (as the editor's direct save does). This
             // language's — from the change, or live words when the change holds none of its text yet —
             // unless words were sent with it; and every other language's the change holds. A change
-            // brought back to the live picture takes the live words back: they describe it. The same
-            // picture moved from its key to its row is the same picture (EntryCover::same).
+            // brought back to the live picture takes the live words back: they describe it.
             $same = static fn (array $a, array $b): bool => EntryCover::same($a['cover_media_id'] ?? null, $a['meta'] ?? null, $b['cover_media_id'] ?? null, $b['meta'] ?? null);
             $live = ['cover_media_id' => $entry->getAttribute('cover_media_id'), 'meta' => $entry->getAttribute('meta')];
             $nowIsLive = $same($sharedNow, $live);

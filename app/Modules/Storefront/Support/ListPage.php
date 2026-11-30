@@ -256,7 +256,7 @@ final readonly class ListPage
             }
             $route = $post->routes->firstWhere('locale', $locale);
             $unprefixed = $route !== null ? $route->path : $this->paths->forEntry($post, $locale, trim((string) $translation->slug, '/'));
-            // the cover's key from the EntryCover::KEY subselect of the caller's query, else the old meta value
+            // the cover's key from the EntryCover::KEY subselect of the caller's query, else the meta's glyph or address
             $image = EntryCover::value($post);
             $primary = $post->getAttribute('primary_taxonomy_id');
             $published = $time !== null ? DisplayDate::shown($post->meta, $time->forDisplay($post->published_at), $time->zone()) : null;

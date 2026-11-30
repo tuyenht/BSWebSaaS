@@ -61,10 +61,9 @@ class Entry extends Model
     #[\Override]
     protected static function booted(): void
     {
-        // The cover photo (cover_media_id, or the old key in `meta`) is the one part of `meta` the page
+        // The cover photo (cover_media_id, or a glyph or address in `meta`) is the one part of `meta` the page
         // shows (the picture at the top, the share image, the Article image): a new one changes every
-        // language's content. Nothing else in `meta` does, nor a cover moved from its key to its row
-        // (EntryCover::same). getOriginal() still holds the stored value at `saved`.
+        // language's content. Nothing else in `meta` does. getOriginal() still holds the stored value at `saved`.
         static::saved(static function (Entry $entry): void {
             if (($entry->wasChanged('meta') || $entry->wasChanged('cover_media_id'))
                 && ! EntryCover::same($entry->getOriginal('cover_media_id'), $entry->getOriginal('meta'), $entry->cover_media_id, $entry->meta)) {

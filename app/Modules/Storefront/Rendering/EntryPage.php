@@ -79,11 +79,11 @@ final readonly class EntryPage
         $extra['ogType'] = $entry->type === 'post' ? 'article' : 'website';
 
         // Featured image for og:image: the key of the file the entry's cover_media_id names (read
-        // with the entry, EntryCover::KEY), else the raw R2 key in meta['image_url'].
+        // with the entry, EntryCover::KEY).
         // Resolve at 1280 (whitelisted width; Cloudflare Worker serves it via cf.image).
         // Pages without a featured image omit $extra['ogImage'] so head.blade.php
         // falls back to the site-wide brand og_image automatically.
-        // An old cover value may also be a glyph name (no picture: the brand image stands in) or an
+        // Without one the cover may be a glyph name in meta['image_url'] (no picture: the brand image stands in) or an
         // outside web address (kept as it is, like the cover the post itself draws); an address of
         // any other scheme names no share image.
         // The share picture the editor picked for this language comes first (EntryShareImage), then the cover.
