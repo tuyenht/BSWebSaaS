@@ -264,6 +264,13 @@
     /* A small target inside a list's name cell (the quick-edit ✎): 24px with a mouse at the default
        text size, 44px from the next size up; touch takes --spacing-hit. */
     --spacing-tap-cell: min(2.75rem, calc(1.5rem + var(--user-text-boost) * 10));
+    /* Icon sizes that grow with the member's text size, as the words beside them do: `size-ic` for an
+       icon in a line of body text or a button, `-sm` in small text, `-lg` in a list row's badge, `-xl`
+       for the big icon of an empty or error card. */
+    --spacing-ic-sm: calc(0.875rem + var(--user-text-boost));
+    --spacing-ic: calc(1rem + var(--user-text-boost));
+    --spacing-ic-lg: calc(1.1875rem + var(--user-text-boost));
+    --spacing-ic-xl: calc(2rem + var(--user-text-boost));
 }
 
 /* Dense-table font sizes (Velzon fs-* scale): the caption and small roles. */

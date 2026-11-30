@@ -80,17 +80,17 @@ function assertNoLeak(string $html): void
 }
 
 it('shows "no permission" inside the admin frame with the member\'s role and who may', function (): void {
-    errorMember('editor', ['entries.view']);
+    errorMember('editor', ['menus.manage']);
     $member = errorMember('media-only', ['media.view']);
 
-    $html = $this->actingAs($member)->get('http://a.test/admin/content')
+    $html = $this->actingAs($member)->get('http://a.test/admin/menus')
         ->assertForbidden()
         ->assertHeader('Cache-Control', 'no-store, private')
         ->getContent();
 
     expect($html)
         ->toContain('data-te-page="noperm"')
-        ->toContain(e(__('errors.noperm.title', ['screen' => __('errors.screen.content')])))
+        ->toContain(e(__('errors.noperm.title', ['screen' => __('admin.menu_builder')])))
         ->toContain(e(__('errors.noperm.line', ['role' => 'media-only'])))
         ->toContain('te-chip')
         ->toContain('editor')
@@ -122,11 +122,11 @@ it('keeps sending a guest to the sign-in', function (): void {
 it('speaks the member\'s admin language', function (): void {
     $member = errorMember('media-only', ['media.view']);
 
-    $html = $this->actingAs($member)->withSession(['locale' => 'en'])->get('http://a.test/admin/content')
+    $html = $this->actingAs($member)->withSession(['locale' => 'en'])->get('http://a.test/admin/menus')
         ->assertForbidden()->getContent();
 
     $en = json_decode((string) file_get_contents(lang_path('en.json')), true);
-    expect($html)->toContain(e(str_replace(':screen', $en['errors.screen.content'], $en['errors.noperm.title'])));
+    expect($html)->toContain(e(str_replace(':screen', $en['admin.menu_builder'], $en['errors.noperm.title'])));
 });
 
 it('shows "not found" with the trash and the list for a member who may delete', function (): void {
@@ -343,7 +343,7 @@ it('draws no trail on an error page inside the frame, so nothing repeats its hea
 
     $fault = (string) $this->actingAs($member)->get('http://a.test/admin/_fault/boom')->assertStatus(500)->getContent();
     $busy = (string) $this->actingAs($member)->get('http://a.test/admin/_fault/busy')->assertStatus(429)->getContent();
-    $noperm = (string) $this->actingAs($member)->get('http://a.test/admin/content')->assertForbidden()->getContent();
+    $noperm = (string) $this->actingAs($member)->get('http://a.test/admin/menus')->assertForbidden()->getContent();
 
     foreach (['e500' => $fault, 'rate' => $busy, 'noperm' => $noperm] as $page => $html) {
         expect($html)->toContain('data-te-page="'.$page.'"')->toContain('bsSession(') // inside the frame…

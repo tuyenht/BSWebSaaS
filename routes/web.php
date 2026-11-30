@@ -364,7 +364,9 @@ Route::prefix(config('admin.prefix', 'admin'))
 
         // Content CRUD (W4 + post collections). One section-driven set of routes for
         // every entry type (?section=… picks the type); addressed by ulid (D2).
-        Route::get('/content', EntriesIndex::class)->middleware('can:entries.view')->name('admin.entries.index');
+        // no `can:` on the list: a member without entries.view sees the screen's own no-permission card,
+        // drawn from the same ability the component checks again on every later request (hydrate)
+        Route::get('/content', EntriesIndex::class)->name('admin.entries.index');
         // no `can:` here: a member without catalog.view sees the screen's own no-permission card
         Route::get('/catalog', CatalogIndex::class)->name('admin.catalog.index');
         // no `can:` either: the editor shows the plan and no-permission cards itself, a member who may

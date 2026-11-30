@@ -230,9 +230,7 @@
                         </span>
                         <span class="{{ $statSub }}">{{ __($storage['upsell'] ? 'dash.st_lock_up' : 'dash.st_lock_off') }}</span>
                         @if ($storage['upsell'] && $help['mailto'] !== '')
-                            <x-bs-admin::button variant="outline" color="neutral" :href="$help['mailto']" :navigate="false" class="max-w-full shrink-0">
-                                <span>{{ __('dash.st_upgrade') }}</span>
-                            </x-bs-admin::button>
+                            <x-bs-admin::plan-lock size="md" :href="$help['mailto']" :label="__('dash.st_upgrade')" class="shrink-0" />
                         @endif
                     </div>
                 @elseif ($st === null)
