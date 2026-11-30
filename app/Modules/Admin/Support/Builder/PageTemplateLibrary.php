@@ -85,7 +85,8 @@ final class PageTemplateLibrary
     public function slots(): array
     {
         $slots = [];
-        foreach ($this->read('media.json')['slots'] ?? [] as $slot) {
+        $list = $this->read('media.json')['slots'] ?? null;
+        foreach (is_array($list) ? $list : [] as $slot) {
             if (! is_array($slot) || ! is_string($slot['slot'] ?? null) || ! is_string($slot['file'] ?? null)) {
                 continue;
             }
@@ -196,7 +197,8 @@ final class PageTemplateLibrary
             if (($item['key'] ?? null) !== $key) {
                 continue;
             }
-            $body = $item['body'][self::LOCALE] ?? null;
+            $bodies = $item['body'] ?? null;
+            $body = is_array($bodies) ? ($bodies[self::LOCALE] ?? null) : null;
             $brand = self::brand();
             $blocks = [];
             foreach (is_array($body) ? $body : [] as $block) {
@@ -236,7 +238,8 @@ final class PageTemplateLibrary
     private function items(string $file): array
     {
         $items = [];
-        foreach ($this->read($file)['items'] ?? [] as $item) {
+        $list = $this->read($file)['items'] ?? null;
+        foreach (is_array($list) ? $list : [] as $item) {
             if (is_array($item) && is_string($item['key'] ?? null)) {
                 /** @var array<string, mixed> $item */
                 $items[] = $item;
