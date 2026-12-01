@@ -65,6 +65,12 @@ final readonly class PublishChecklist
         private TemplateSamples $samples,
     ) {}
 
+    /** Whether an error refuses publishing (config cms.publish_check.enforce); the list shows either way. */
+    public static function enforced(): bool
+    {
+        return config('cms.publish_check.enforce') === true;
+    }
+
     /**
      * The blocks of each language that would be live once the action is done, with a pending change's
      * bodies in their place when $change is given (applying it is what puts them live). $going: the

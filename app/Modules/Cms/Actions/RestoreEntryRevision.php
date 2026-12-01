@@ -119,7 +119,7 @@ final readonly class RestoreEntryRevision
                 // «Cập nhật» is; a language still a draft keeps its status (EntryContentWriter) and is
                 // restored as it is, one the page lost comes back live
                 $restored = $entry->translationFor($revision->locale);
-                if ($entry->status === EntryStatus::Published->value && ($restored === null || $restored->status === EntryStatus::Published->value)) {
+                if (PublishChecklist::enforced() && $entry->status === EntryStatus::Published->value && ($restored === null || $restored->status === EntryStatus::Published->value)) {
                     $bodies = PublishChecklist::bodiesOf($entry, going: []);
                     $bodies[$revision->locale] = PublishChecklist::blocksIn(['blocks' => $content['blocks']]);
                     $errors = $this->checklist->errors($bodies);

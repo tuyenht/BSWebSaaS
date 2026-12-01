@@ -445,6 +445,8 @@ describe('checking a body on save', function (): void {
     });
 
     it('saves an open change whose placed block was deleted since, and applies it once the block is taken out', function (): void {
+        // with «Kiểm tra trước khi đăng» refusing (config cms.publish_check.enforce); off, it applies as before
+        config(['cms.publish_check.enforce' => true]);
         $user = User::factory()->create();
         app(Tenancy::class)->enter(1, fn () => grantRole($user, 'site-admin', ['entries.view', 'entries.create', 'entries.edit.any', 'entries.publish']));
         app(TeamContext::class)->forget();

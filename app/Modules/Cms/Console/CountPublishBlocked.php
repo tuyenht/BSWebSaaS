@@ -20,10 +20,10 @@ use Throwable;
 final class CountPublishBlocked extends Command
 {
     #[\Override]
-    protected $signature = 'cms:count-publish-blocked {--list : print each page with its first error}';
+    protected $signature = 'cms:count-publish-blocked {--list : print the slug of each page counted}';
 
     #[\Override]
-    protected $description = 'Count the live posts and pages whose next update the check before publishing would refuse (changes nothing)';
+    protected $description = 'Count the live posts and pages whose next update the check before publishing would refuse (reads only; prints counts and slugs, never the content; always exits 0)';
 
     public function handle(Tenancy $tenancy, PublishChecklist $checklist): int
     {
@@ -49,7 +49,12 @@ final class CountPublishBlocked extends Command
 
         $this->info("Refused at their next update: {$total['post']} post(s), {$total['page']} page(s) of {$total['live']} live. Nothing was changed.");
 
-        return $failed > 0 ? self::FAILURE : self::SUCCESS;
+        if ($failed > 0) {
+            $this->warn("{$failed} site(s) could not be read and are not in the count.");
+        }
+
+        // a count, never a gate: a release that prints it goes on whatever it finds
+        return self::SUCCESS;
     }
 
     /** @return array{post: int, page: int, live: int} */
@@ -67,7 +72,10 @@ final class CountPublishBlocked extends Command
                     }
                     $found[$entry->type === 'page' ? 'page' : 'post']++;
                     if ($this->option('list') === true) {
-                        $this->line("  site {$siteId} {$entry->type} {$entry->ulid}: ".count($errors)." error(s) · {$errors[0]['locale']} · {$errors[0]['text']}");
+                        // slugs and counts only: a page's own text stays off the release log
+                        $locales = array_values(array_unique(array_map(static fn (array $error): string => $error['locale'], $errors)));
+                        $slugs = array_map(static fn (string $locale): string => $locale.':'.($entry->translationFor($locale)->slug ?? '-'), $locales);
+                        $this->line("  site {$siteId} {$entry->type} ".implode(' ', $slugs).' · '.count($errors).' error(s)');
                     }
                 }
             });

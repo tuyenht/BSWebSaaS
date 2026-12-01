@@ -46,4 +46,13 @@ return [
         'max_per_site' => (int) env('CMS_BLOCKS_MAX_PER_SITE', 200),
     ],
 
+    // «Kiểm tra trước khi đăng» (owner 01/12): whether an error of the check refuses publishing (every
+    // road that puts content live, «Cập nhật» on a live page and the scheduler included). Off, the
+    // builder's list and its counts still show, and nothing is refused. Set here, never through .env:
+    // a reviewed release turns it on once the owner has seen what `php artisan cms:count-publish-blocked`
+    // prints on production (the owner: run the read-only count before switching it on).
+    'publish_check' => [
+        'enforce' => false,
+    ],
+
 ];

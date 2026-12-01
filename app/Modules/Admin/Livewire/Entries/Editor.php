@@ -4212,7 +4212,7 @@ final class Editor extends Component
             // it before anything is written, the form kept as typed (owner 01/12: «Cập nhật» is publishing)
             // (this language goes live with the save, in the page's status; another one still a draft is
             // not shown to visitors and is not judged)
-            if ($entry->status === EntryStatus::Published->value) {
+            if ($entry->status === EntryStatus::Published->value && PublishChecklist::enforced()) {
                 $bodies = PublishChecklist::bodiesOf($entry, going: []);
                 $bodies[$this->locale] = PublishChecklist::blocksIn(['blocks' => $proseBody ?? $layoutBody ?? $this->blocks]);
                 $errors = app(PublishChecklist::class)->errors($bodies);

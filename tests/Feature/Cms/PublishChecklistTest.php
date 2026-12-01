@@ -55,6 +55,8 @@ beforeEach(function (): void {
     app()->setLocale('vi');
     Cache::flush();
     $this->travelTo(CarbonImmutable::parse('2026-12-01 10:00:00', 'UTC'));
+    // the refusals are what is tested here; the shipped default (off) has a test of its own below
+    config(['cms.publish_check.enforce' => true]);
 });
 
 function pfMember(int $siteId, array $permissions = PF_PUBLISHER): User
@@ -394,8 +396,19 @@ it('counts, read-only, the live posts whose next update the check would refuse',
     pfPost($siteId, [pfCta(PF_SAMPLE)], author: $member);
     $before = app(Tenancy::class)->enter($siteId, fn (): array => [$wrong->fresh()?->status, $wrong->fresh()?->updated_at?->toIso8601String()]);
 
+    $slug = app(Tenancy::class)->enter($siteId, fn (): ?string => $wrong->fresh()?->translationFor('vi')?->slug);
+
+    // slugs and counts only, never the page's text; a count, never a gate
     $this->artisan('cms:count-publish-blocked', ['--list' => true])
-        ->expectsOutputToContain($wrong->ulid)
+        ->expectsOutputToContain("post vi:{$slug} · 1 error(s)")
+        ->expectsOutputToContain('Refused at their next update: 1 post(s), 0 page(s)')
+        ->doesntExpectOutputToContain(PF_SAMPLE)
+        ->doesntExpectOutputToContain($wrong->ulid)
+        ->assertSuccessful();
+
+    // it counts whether or not the check refuses yet: it is what the owner reads before switching it on
+    config(['cms.publish_check.enforce' => false]);
+    $this->artisan('cms:count-publish-blocked')
         ->expectsOutputToContain('Refused at their next update: 1 post(s), 0 page(s)')
         ->assertSuccessful();
 
@@ -467,4 +480,43 @@ it('never takes another site\'s form, category or shared block for one of this s
     app(Tenancy::class)->enter($siteId, function () use ($post): void {
         expect(collect(app(PublishChecklist::class)->errors(PublishChecklist::bodiesOf($post->fresh())))->pluck('index')->all())->toBe([0, 1]);
     });
+});
+
+it('refuses nothing while the check is switched off, as shipped, and still shows its list in the builder', function (): void {
+    // the value config/cms.php ships with, not one set by the test
+    $shipped = (require base_path('config/cms.php'))['publish_check']['enforce'];
+    expect($shipped)->toBeFalse();
+    config(['cms.publish_check.enforce' => $shipped]);
+
+    $siteId = StorefrontCards::site();
+    $member = pfMember($siteId);
+    $post = pfPost($siteId, [pfCta(PF_SAMPLE)], author: $member);
+    $live = pfPost($siteId, [pfCta('Xưởng cơ khí')], 'published', $member);
+    $due = pfPost($siteId, [pfCta('MST '.PF_SLOT)], author: $member);
+
+    app(Tenancy::class)->enter($siteId, function () use ($post, $live, $due, $member): void {
+        // «Đăng» with a sample text goes through
+        app(PublishEntry::class)->handle($post->fresh(), 'vi', $member);
+        expect($post->fresh()->status)->toBe('published');
+
+        // «Cập nhật» of live content with a placeholder is written
+        Livewire::actingAs($member)->test(Editor::class, ['ulid' => $live->ulid])
+            ->set('blocks', [pfCta('MST '.PF_SLOT)])
+            ->call('publish')
+            ->assertSet('refusal', null);
+        expect(pfBody($live)[0]['props']['heading'])->toBe('MST '.PF_SLOT);
+
+        // the builder still lists what should be fixed, its count on the tab
+        Livewire::actingAs($member)->test(Editor::class, ['ulid' => $post->ulid])
+            ->call('openBuilder')
+            ->assertSeeHtml('data-pf="err"')
+            ->assertSeeHtml('data-pf-badge=');
+
+        $due->forceFill(['status' => 'scheduled', 'published_at' => now()->addMinute()])->save();
+    });
+    $this->travel(2)->minutes();
+
+    // a due post holding an error is published on time
+    $this->artisan('entries:publish-due')->assertSuccessful()->expectsOutputToContain('0 entr(y/ies) not published because their content still holds');
+    app(Tenancy::class)->enter($siteId, fn () => expect($due->fresh()?->status)->toBe('published'));
 });

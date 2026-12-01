@@ -38,6 +38,9 @@ final class PublishBlockedException extends AuthorizationException
      */
     public static function guard(Entry $entry, ?EntryDraft $change = null, ?array $going = null): void
     {
+        if (! PublishChecklist::enforced()) {
+            return;
+        }
         $errors = app(PublishChecklist::class)->errors(PublishChecklist::bodiesOf($entry, $change, $going));
         if ($errors !== []) {
             throw new self($errors);
