@@ -167,7 +167,7 @@ describe('the builder', function (): void {
                 ->set('blocks', [['type' => 'features', 'props' => ['heading' => 'Dịch vụ', 'variant' => 'icon-cards', 'items' => [['title' => 'Phay & Tiện CNC', 'text' => 'Theo bản vẽ.', 'icon' => 'adjust']]]]])
                 // the card's form is drawn in the builder's right panel (board 07: none under the editor's rows)
                 ->call('openBuilder')->assertSet('builderOpen', true)
-                ->assertSeeHtml('id="btn-act-0-props-items-0-url"')
+                ->assertSeeHtml('id="pb-btn-act-0-props-items-0-url"')
                 ->assertSee('Khi bấm nút “Phay & Tiện CNC”')
                 ->assertDontSeeHtml('wire:model="blocks.0.props.items.0.url"')
                 ->call('setButtonKind', '0.props.items.0.url', 'page')

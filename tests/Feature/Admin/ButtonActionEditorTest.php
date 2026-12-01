@@ -71,8 +71,8 @@ it('draws the control in place of the bare address field, for every button of th
     app(Tenancy::class)->enter(1, function (): void {
         actionBuilder()
             ->set('blocks', [['type' => 'hero', 'props' => ['heading' => 'Xin chào', 'cta_label' => 'Liên hệ', 'cta2_label' => 'Gọi ngay']]])
-            ->assertSeeHtml('id="btn-act-0-props-cta_url"')
-            ->assertSeeHtml('id="btn-act-0-props-cta2_url"')
+            ->assertSeeHtml('id="pb-btn-act-0-props-cta_url"')
+            ->assertSeeHtml('id="pb-btn-act-0-props-cta2_url"')
             ->assertSee('Khi bấm nút “Liên hệ”')
             ->assertSee('Khi bấm nút “Gọi ngay”')
             ->assertDontSeeHtml('wire:model="blocks.0.props.cta_url"');
@@ -129,7 +129,8 @@ it('shows a problem only once the field is left, and an unsafe link at once', fu
             ->call('setButtonField', '0.props.button_url', 'url', 'javascript:alert(1)')
             ->assertSee('không an toàn nên sẽ bị chặn')
             ->call('setButtonField', '0.props.button_url', 'url', 'https://facebook.com/tencongty')
-            ->assertDontSeeHtml('role="alert"')
+            // no problem left under the control (the builder around it holds live lines of its own)
+            ->assertDontSeeHtml('class="btn-act__err"')
             ->assertSeeHtml('aria-checked="true"')
             ->call('toggleButtonBlank', '0.props.button_url')
             ->assertSet('blocks.0.props.button_url_do.blank', false);
@@ -532,8 +533,8 @@ it('ties the notice of a gone product to its field in plain text, not as an aler
     app(Tenancy::class)->enter(1, function (): void {
         actionBuilder()
             ->set('blocks', [['type' => 'product_grid', 'props' => ['source' => 'picked', 'product_keys' => ['01ARZ3NDEKTSV4RRFFQ69G5FAV']]]])
-            ->assertSeeHtml('aria-describedby="gone-0-0"')
-            ->assertSeeHtml('<span class="error" id="gone-0-0">')
-            ->assertDontSeeHtml('role="alert"');
+            ->assertSeeHtml('aria-describedby="pb-gone-0-0"')
+            ->assertSeeHtml('<span class="error" id="pb-gone-0-0">')
+            ->assertDontSeeHtml('id="pb-gone-0-0" role="alert"');
     });
 });
