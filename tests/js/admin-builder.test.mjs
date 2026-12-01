@@ -1426,6 +1426,13 @@ test('a key held down acts once: Delete takes one block and Ctrl+D makes one cop
     assert.equal(press('other', 'd', { ctrlKey: true, repeat: true }), true, 'the browser\'s own Ctrl+D is kept off too');
     press('other', 'z', { ctrlKey: true, repeat: true });
     assert.deepEqual(did, [['remove', 1, false], ['dup', 1], ['step', -1]], 'one delete, one copy; a held Ctrl+Z goes on stepping back');
+    // a step refused (or its call lost): the repeats stop sending it; a new press tries again
+    b.stepStuck = true;
+    assert.equal(press('other', 'z', { ctrlKey: true, repeat: true }), true);
+    press('other', 'y', { ctrlKey: true, repeat: true });
+    assert.equal(did.length, 3, 'no step for a repeat after a refusal');
+    press('other', 'z', { ctrlKey: true });
+    assert.deepEqual(did.at(-1), ['step', -1]);
 
     // the page in the frame sends nothing for a repeat of Delete or Ctrl+D
     const { w, sent, tell, layer, doc } = await bridge(t, [0, 1]);
@@ -1491,9 +1498,26 @@ test('with the focus dropped on the page\'s body the builder\'s keys still act; 
     assert.equal(press(d.activeElement, 'Tab'), true);
     assert.equal(d.activeElement.id, 'first');
 
-    b.open = false;
+    // a modal open over the builder (the shared-block picker, an x-trap dialog outside the layer) with the
+    // focus dropped on the body: the key is that dialog's, the layout behind it stays as it is
+    const modal = d.createElement('div');
+    modal.setAttribute('aria-modal', 'true');
+    d.body.append(modal);
+    globalThis.window.getComputedStyle = dom.window.getComputedStyle.bind(dom.window);
+    modal.getClientRects = () => [{}];
+    const before = did.length;
+    assert.equal(press(d.body, 'z', { ctrlKey: true }), false);
+    press(d.body, 'Escape');
+    assert.equal(did.length, before, 'nothing done behind the dialog');
+    modal.getClientRects = () => [];
     press(d.body, 'z', { ctrlKey: true });
-    assert.equal(did.length, 3, 'closed: nothing');
+    assert.deepEqual(did.at(-1), ['step', -1], 'once it is closed the keys are the builder\'s again');
+    modal.remove();
+
+    b.open = false;
+    const atClose = did.length;
+    press(d.body, 'z', { ctrlKey: true });
+    assert.equal(did.length, atClose, 'closed: nothing');
 });
 
 test('after «Thêm Khối», «Nhân bản» by Ctrl+D or a step, the focus is never left on the page\'s body', async (t) => {

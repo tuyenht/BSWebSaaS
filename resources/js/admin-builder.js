@@ -326,6 +326,8 @@ export function builder(cfg) {
         toastSeq: 0,
         // what a screen reader hears after «Hoàn tác» / «Làm lại» (x-bs-admin::sr-live)
         said: '',
+        // the last step was refused or its call lost: a held Ctrl+Z does not send it again
+        stepStuck: false,
         dirty: false,
         flushing: null,
         line: '',
@@ -1253,6 +1255,7 @@ export function builder(cfg) {
                 if (Number.isInteger(v) && this.hist === h) {
                     moved(h, dir, v);
                     ok = true;
+                    this.stepStuck = false;
                     this.toast = null;
                     this.count = this.liveCount();
                     this.readNames();
@@ -1265,11 +1268,13 @@ export function builder(cfg) {
                     });
                 } else if (failed !== null) {
                     // the call did not come back: not the step's fault, the history stays as it was
+                    this.stepStuck = true;
                     this.track();
                     this.lost(failed);
                 } else {
                     // the editor refused it: a newer version there (another change came first), or a layout
                     // it does not take
+                    this.stepStuck = true;
                     this.track();
                     const stale = this.$wire.layoutVersion !== base;
                     this.toast = { text: this.say(stale ? (dir < 0 ? 'undo_stale' : 'redo_stale') : 'undo_refused'), tone: 'error', seq: ++this.toastSeq };
@@ -1529,6 +1534,11 @@ export function builder(cfg) {
             if (!this.open || (!loose && ov && !ov.contains(t))) {
                 return;
             }
+            // focus dropped on the body while another dialog is open over the builder (the shared-block
+            // picker): the key is that dialog's, not the layout's behind it
+            if (loose && Array.from(document.querySelectorAll('[aria-modal="true"]')).some((m) => m !== ov && !ov?.contains(m) && shownEl(m))) {
+                return;
+            }
             const mod = (e.ctrlKey || e.metaKey) && !e.altKey;
             const k = typeof e.key === 'string' && e.key.length === 1 ? e.key.toLowerCase() : e.key;
             const box = t instanceof Element ? t.closest('dialog, [role="dialog"], [role="alertdialog"]') : null;
@@ -1537,8 +1547,9 @@ export function builder(cfg) {
                 if (!e.defaultPrevented && !typing(t) && !inDialog) {
                     e.preventDefault();
                     // a key held down repeats: one copy, not one for every repeat (undo and redo may repeat,
-                    // each is one step the other way takes back)
-                    if (!(k === 'd' && e.repeat)) {
+                    // each is one step the other way takes back, until a step is refused or its call lost:
+                    // the repeats do not send it again)
+                    if (!(e.repeat && (k === 'd' || this.stepStuck))) {
                         this.hotkey(k, e.shiftKey);
                     }
                 }
