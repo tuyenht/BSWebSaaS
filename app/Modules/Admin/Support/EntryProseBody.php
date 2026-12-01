@@ -6,6 +6,7 @@ namespace App\Modules\Admin\Support;
 
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Services\MediaUrlResolver;
+use App\Modules\Shared\Support\Cast;
 use App\Modules\Theme\Components\StyleProps;
 use App\Modules\Theme\Rendering\RichHtml;
 
@@ -160,7 +161,7 @@ final readonly class EntryProseBody
         // A tag already in the stored form names its picture by id. The browser never gets an id
         // (forEditor), so one sent back is not trusted: it is kept only when it is a picture of this
         // site's library (the tenant scope and RLS read only this site's rows), Trash included.
-        $own = $sent === [] ? [] : array_flip(array_map('intval', Media::withTrashed()->whereIn('id', array_keys($sent))->pluck('id')->all()));
+        $own = $sent === [] ? [] : array_flip(array_map(Cast::int(...), Media::withTrashed()->whereIn('id', array_keys($sent))->pluck('id')->all()));
 
         $foreign = 0;
         $out = preg_replace_callback(self::IMG, function (array $match) use ($ids, $own, &$foreign): string {
