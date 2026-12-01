@@ -15,6 +15,10 @@
 //     all on Tab; a click on a block chooses it and shows its toolbar; Enter on «Chèn khối vào đây» opens
 //     «Chọn khối để chèn» at that place, Escape closes it;
 //   - «Khối dùng chung» opens «Chèn khối dùng chung» over the layer;
+//   - a block action pressed again while the first is on its way (the editor's updates held back) sends
+//     one removal, not two; «Nhân bản» gives the focus back to the button pressed; a block the editor
+//     answers without a place for (as a full page does) chooses no block; at 900px «Sửa nội dung» and
+//     «Thêm khối» in the editor open the builder with the matching drawer;
 //   - text sizes Lớn and Cực lớn, the dark theme, and axe (WCAG 2 A/AA, contrast included) on the open
 //     layer and each dialog; a clean console all along.
 //
@@ -437,6 +441,121 @@ try {
     await press('Escape');
     await sleep(300);
     check('Escape closes the picker, the builder stays', await evaluate(`(${shown})(document.querySelector('.pb-ov')) && !(${shown})(document.querySelector('[data-ref-picker] [role=dialog]'))`));
+
+    // The block actions, with real clicks. The static copy answers every call of the editor with nothing
+    // (null), as the editor answers a block it refused (a page of 100 blocks).
+    const host = `Alpine.$data(document.querySelector('[data-pb-host]'))`;
+    await open(1366, 900);
+    await click('#pb-tab-lib');
+    await sleep(200);
+    const before = await evaluate(`${host}.sel`);
+    await click('#pb-pane-lib button.pb-lib[x-on\\:click^="add("]');
+    await sleep(800);
+    const added = await evaluate(`({sel:${host}.sel,busy:${host}.busy})`);
+    check('a block the editor gives no place for (a full page) chooses no block', before === null && added.sel === null && added.busy === false, { before, ...added });
+
+    // «Nhân bản» in «Bố cục» and on the toolbar: the button pressed has the focus again once the copy is made
+    // a row's buttons show while the pointer is over the row (or the row holds the focus), as for a member
+    const hoverRow = async (i) => {
+        const p = await center(`li.pb-row[wire\\:key="pb-row-${i}"] .pb-row__b`);
+        if (!p) {
+            throw new Error(`no row ${i} in «Bố cục»`);
+        }
+        await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: p.x, y: p.y });
+        await sleep(150);
+    };
+    await click('#pb-tab-outline');
+    await sleep(200);
+    await hoverRow(1);
+    await click('[data-pb-dup="1"]');
+    await sleep(800);
+    const railDup = await evaluate(`(()=>{const a=document.activeElement;const b=document.querySelector('[data-pb-dup="1"]');return {on:a===b,label:a?.getAttribute('aria-label')??a?.tagName,busy:${host}.busy,disabled:b.disabled,sel:${host}.sel}})()`);
+    check('«Nhân bản» in «Bố cục» keeps the focus on the button pressed', railDup.on, railDup);
+    await clickBlock(1);
+    await until(`(${shown})(document.querySelector('[data-pb-bar]'))`, 'the block toolbar');
+    await click('[data-pb-bar-dup]');
+    await sleep(800);
+    const barDup = await evaluate(`(()=>{const a=document.activeElement;return {on:a===document.querySelector('[data-pb-bar-dup]'),label:a?.getAttribute('aria-label')??a?.tagName}})()`);
+    check('«Nhân bản» on the toolbar keeps the focus on the button pressed', barDup.on, barDup);
+
+    // a removal confirmed, then the same row's «Xóa» pressed twice more while it is on its way (the
+    // editor's update held back): the editor hears one removal, so no other block goes with it
+    const calls = [];
+    const held = [];
+    let hold = true;
+    page.on((m) => {
+        if (m.method !== 'Fetch.requestPaused') {
+            return;
+        }
+        try {
+            for (const c of JSON.parse(m.params.request.postData ?? '{}').components ?? []) {
+                calls.push(...(c.calls ?? []).map((x) => x.method));
+            }
+        } catch {
+            // not an update of the editor
+        }
+        if (hold) {
+            held.push(m.params.requestId);
+        } else {
+            send('Fetch.continueRequest', { requestId: m.params.requestId }).catch(() => {});
+        }
+    });
+    await send('Fetch.enable', { patterns: [{ urlPattern: '*', resourceType: 'Fetch', requestStage: 'Request' }] });
+    const del = 'li.pb-row[wire\\:key="pb-row-2"] .pb-mini--del';
+    const confirmIfAsked = async () => {
+        if (await evaluate(`(${shown})(document.querySelector('.swal2-popup'))`).catch(() => false)) {
+            await sleep(300);
+            await click('.swal2-confirm');
+            await sleep(300);
+        }
+    };
+    await hoverRow(2);
+    await click(del);
+    await until(`(${shown})(document.querySelector('.swal2-popup'))`, 'the delete question');
+    await confirmIfAsked();
+    await until(`${host}.busy === true`, 'the removal on its way');
+    await hoverRow(2);
+    const twice = await center(del);
+    for (const clickCount of [1, 2]) {
+        for (const type of ['mousePressed', 'mouseReleased']) {
+            await send('Input.dispatchMouseEvent', { type, x: twice.x, y: twice.y, button: 'left', clickCount });
+        }
+    }
+    await sleep(600);
+    await confirmIfAsked();
+    hold = false;
+    for (const requestId of held.splice(0)) {
+        await send('Fetch.continueRequest', { requestId }).catch(() => {});
+    }
+    await sleep(1500);
+    await send('Fetch.disable');
+    const removals = calls.filter((c) => c === 'removeBlock').length;
+    check('a removal pressed again while one is on its way sends one, not two', removals === 1, { removals, calls });
+
+    // at 900px (the panels are drawers) «Sửa nội dung» on a block of the editor opens the builder with the
+    // panel holding its form, «Thêm khối» with the panel holding the blocks
+    for (const [opener, side] of [['[data-block-edit="1"]', 'right'], ['[data-block-add-open]', 'left']]) {
+        stage = `900-${side}`;
+        await send('Emulation.setDeviceMetricsOverride', { width: 900, height: 1000, deviceScaleFactor: 1, mobile: false });
+        await send('Page.navigate', { url: 'about:blank' });
+        await send('Page.navigate', { url: `${base}/screens/editor.html` });
+        await until('document.readyState === "complete" && !!window.Alpine', 'the editor page');
+        await sleep(400);
+        // the editor's «Trình dựng» tab holds the block list; each button is scrolled to the middle first, as
+        // a member scrolls, clear of the editor's bar along the bottom
+        const middle = (sel) => evaluate(`(document.querySelector(${JSON.stringify(sel)})?.scrollIntoView({ block: 'center' }), true)`);
+        const tabBuilder = `button[aria-pressed][x-on\\:click="tab = 'builder'"]`;
+        await middle(tabBuilder);
+        await click(tabBuilder);
+        await sleep(300);
+        await middle(opener);
+        await click(opener);
+        await until(`(${shown})(document.querySelector('.pb-ov'))`, 'the builder layer');
+        await sleep(500);
+        const got = await evaluate(`(()=>{const ov=document.querySelector('.pb-ov');const close=document.querySelector(${JSON.stringify(side === 'left' ? '#pb-left .pb-dclose button' : '#pb-right .pb-dclose button')});return {drawer:ov.dataset.drawer??null,focus:document.activeElement===close,active:document.activeElement?.getAttribute('aria-label')??document.activeElement?.tagName,panel:(${shown})(document.querySelector(${JSON.stringify(side === 'left' ? '#pb-left' : '#pb-right')})),sel:${host}.sel,tab:${host}.tab}})()`);
+        check(`at 900 ${opener} opens the ${side} drawer`, got.drawer === side && got.focus && got.panel && (side === 'right' ? got.sel === 1 : got.tab === 'lib'), got);
+        await shot(`open-900-${side}`);
+    }
 } catch (e) {
     console.error(`could not finish: ${e.message}`);
     results.error = e.message;
