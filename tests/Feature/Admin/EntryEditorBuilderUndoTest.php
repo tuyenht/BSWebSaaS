@@ -388,7 +388,7 @@ it('deletes in the builder without asking, «Hoàn tác» and «Làm lại» on 
         expect(substr_count($builder, e(__('entries.ed.del_block_text', ['lang' => 'Tiếng Việt', 'unit' => 'trang']))))->toBe(0);
 
         // the builder says it itself, with «Hoàn tác»; the editor's form still says «Đã xóa khối»
-        $c->call('removeBlock', 0, true)->assertNotDispatched('bs-toast');
+        $c->call('removeBlock', 0, null, true)->assertNotDispatched('bs-toast');
         $c->call('removeBlock', 0)->assertDispatched('bs-toast');
     });
 });

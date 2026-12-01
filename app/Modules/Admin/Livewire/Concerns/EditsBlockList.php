@@ -107,6 +107,7 @@ trait EditsBlockList
         [$blocks[$index - 1], $blocks[$index]] = [$blocks[$index], $blocks[$index - 1]];
         $this->blocks = $blocks;
         $this->lookSplit = [];
+        $this->resetErrorBag('blocks');
         $this->followMove($index, $index - 1);
     }
 
@@ -121,6 +122,7 @@ trait EditsBlockList
         [$blocks[$index], $blocks[$index + 1]] = [$blocks[$index + 1], $blocks[$index]];
         $this->blocks = $blocks;
         $this->lookSplit = [];
+        $this->resetErrorBag('blocks');
         $this->followMove($index, $index + 1);
     }
 

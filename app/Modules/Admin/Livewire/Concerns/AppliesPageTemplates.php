@@ -120,7 +120,7 @@ trait AppliesPageTemplates
     /** @return array{error: string} */
     private function templateRefused(string $why): array
     {
-        $this->addError('blocks', $why);
+        $this->refuseBlocks($why);
 
         return ['error' => $why];
     }

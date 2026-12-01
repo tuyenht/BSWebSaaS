@@ -9,9 +9,12 @@ use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Validation\ValidPageJson;
 use App\Modules\Identity\Models\User;
 use App\Modules\Media\Models\Media;
+use App\Modules\Media\Support\MediaStorage;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\SiteFeature;
 use App\Modules\Tenancy\Models\SiteLocale;
+use App\Modules\Tenancy\Services\SiteCounters;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 use Livewire\Livewire;
@@ -308,6 +311,57 @@ it('refuses a template whose picture is in the library Trash', function (): void
     });
 });
 
+it('counts a template\'s pictures against the website\'s storage: a website that is full gets nothing copied, saying why', function (): void {
+    config(['media.storage_enforce' => true]);
+    $template = ptlWithPictures();
+
+    app(Tenancy::class)->enter(1, function () use ($template): void {
+        SiteFeature::query()->create(['feature_key' => MediaStorage::FEATURE, 'value' => 0]);
+        $member = ptlMember();
+        $page = ptlPage($member, []);
+
+        $component = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid])
+            ->call('applyPageTemplate', $template['key'])
+            ->assertHasErrors('blocks');
+        expect($component->get('blocks'))->toBe([])
+            ->and($component->errors()->first('blocks'))->toBe(__('media.err_storage_full'))
+            ->and(Media::query()->withTrashed()->count())->toBe(0);
+    });
+});
+
+it('copies all of a template\'s pictures or none: one that does not fit takes back those copied before it', function (): void {
+    config(['media.storage_enforce' => true]);
+    $library = app(PageTemplateLibrary::class);
+    $files = $library->slots();
+    $template = null;
+    foreach ($library->templates() as $card) {
+        $candidate = $library->template($card['key']);
+        $slots = $candidate === null ? [] : TemplateMedia::slotsIn($candidate['blocks']);
+        if (count(array_unique(array_map(fn (string $slot): string => (string) hash_file('sha256', $files[$slot]['path']), $slots))) >= 2) {
+            $template = $candidate;
+            break;
+        }
+    }
+    expect($template)->not->toBeNull('no template with two different pictures');
+    $first = (int) filesize($files[TemplateMedia::slotsIn($template['blocks'])[0]]['path']);
+
+    app(Tenancy::class)->enter(1, function () use ($template, $first): void {
+        // room for the first picture only
+        SiteFeature::query()->create(['feature_key' => MediaStorage::FEATURE, 'value' => 1]);
+        app(SiteCounters::class)->add(MediaStorage::BYTES, 1048576 - $first);
+        $member = ptlMember();
+        $page = ptlPage($member, []);
+
+        Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid])
+            ->call('applyPageTemplate', $template['key'])
+            ->assertHasErrors('blocks')
+            ->assertSet('blocks', []);
+        expect(Media::query()->withTrashed()->count())->toBe(0)
+            ->and(Storage::disk('r2')->allFiles())->toBe([])
+            ->and(app(SiteCounters::class)->read([MediaStorage::BYTES])['values'][MediaStorage::BYTES])->toBe(1048576 - $first);
+    });
+});
+
 it('refuses a key that is not a template', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $member = ptlMember();
@@ -332,6 +386,45 @@ it('refuses a member who may only view the page', function (): void {
         $page = ptlPage($member, []);
 
         Livewire::actingAs($viewer->fresh())->test(Editor::class, ['ulid' => $page->ulid])->assertForbidden();
+    });
+});
+
+it('refuses applying a template to a page the member may no longer edit, copying nothing', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $member = User::factory()->create();
+        grantRole($member, 'tpl-own', ['entries.view', 'entries.create', 'entries.edit.own', 'media.view', 'media.upload']);
+        $member = $member->fresh() ?? $member;
+        $page = ptlPage($member, []);
+        $component = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid]);
+
+        // the page handed to another author while the editor is still open: the endpoint asks again
+        Entry::query()->whereKey($page->id)->update(['author_id' => ptlMember()->id]);
+        $before = Media::query()->withTrashed()->count();
+
+        // a refused request keeps no component state, so what it would have inserted cannot be read
+        // back; the copies are what would outlive it
+        $component->call('applyPageTemplate', ptlWithPictures()['key'])->assertForbidden();
+        expect(Media::query()->withTrashed()->count())->toBe($before);
+    });
+});
+
+it('copies a template\'s pictures into each website\'s own library, never taking another website\'s', function (): void {
+    $slots = TemplateMedia::slotsIn(ptlWithPictures()['blocks']);
+    // website B copied them first, then put one in its Trash
+    $theirs = app(Tenancy::class)->enter(2, function () use ($slots): array {
+        $ids = array_values(app(TemplateMedia::class)->place($slots, ptlMember()->id, true));
+        Media::query()->whereKey($ids[0])->firstOrFail()->delete();
+
+        return $ids;
+    });
+    app(TeamContext::class)->forget();
+
+    app(Tenancy::class)->enter(1, function () use ($slots, $theirs): void {
+        $ours = array_values(app(TemplateMedia::class)->place($slots, ptlMember()->id, true));
+
+        expect($ours)->toHaveCount(count($theirs))
+            ->and(array_intersect($ours, $theirs))->toBe([])
+            ->and(Media::query()->whereKey($ours)->pluck('site_id')->unique()->values()->all())->toBe([1]);
     });
 });
 

@@ -88,7 +88,7 @@
                             <span>{{ __('entries.ed.builder_prose_label') }}</span>
                         </span>
                         <span class="pb-act">
-                            <button type="button" class="pb-mini pb-mini--del" title="{{ __('entries.pb.remove') }}" aria-label="{{ __('entries.pb.remove') }}: {{ __('entries.ed.builder_prose_label') }}"
+                            <button type="button" class="pb-mini pb-mini--del" x-bind:disabled="busy" title="{{ __('entries.pb.remove') }}" aria-label="{{ __('entries.pb.remove') }}: {{ __('entries.ed.builder_prose_label') }}"
                                     x-on:click="{{ $askDelete(__('entries.ed.del_prose_text', ['lang' => $localeLabel])) }}.then(ok => ok && $wire.clearProse())">
                                 <x-bs-admin::icon name="ri-delete-bin" :class="$miniGlyph" />
                             </button>

@@ -343,7 +343,12 @@ export function builder(cfg) {
         formsErr: null,
         names: [],
         icons: [],
+        // where the focus goes on the next page drawn, set when a block went in or was removed from the
+        // toolbar; dropped as soon as the member is elsewhere (typing, a panel, a failed load, closing)
         refocus: null,
+        // the chosen block is scrolled into view on the next page drawn that holds it (after «Sửa nội
+        // dung» on a block of the editor, or a block added from «Thêm Khối»)
+        showNext: false,
 
         init() {
             this.device = keptDevice();
@@ -451,7 +456,7 @@ export function builder(cfg) {
         },
 
         // what the page needs to draw its buttons: the blocks' names, the words, the admin's text size
-        hello() {
+        hello(show = false) {
             const root = window.getComputedStyle(document.documentElement);
             const boost = root.getPropertyValue('--user-text-boost').trim();
             const px = Number.parseFloat(boost) * (boost.endsWith('rem') ? Number.parseFloat(root.fontSize) : 1);
@@ -461,7 +466,7 @@ export function builder(cfg) {
                 boost: Number.isFinite(px) ? Math.max(0, Math.min(16, Math.round(px))) : 0,
             });
             this.tell('scale', { s: this.scale });
-            this.tell('select', { i: this.sel, show: false });
+            this.tell('select', { i: this.sel, show });
         },
 
         liveCount() {
@@ -514,17 +519,31 @@ export function builder(cfg) {
             }
             this.count = this.liveCount();
             this.readNames();
-            // «Sửa nội dung» on a block of the editor opens with that block chosen; «Thêm khối» on «Thêm Khối»
+            // «Sửa nội dung» on a block of the editor opens with that block chosen and shown; «Thêm khối» on
+            // «Thêm Khối». At 1023px and below the panels are drawers: the one with the block's form, or
+            // with the blocks to add, opens.
+            let side = null;
             if (Number.isInteger(want.sel) && want.sel >= 0 && want.sel < this.count) {
                 this.sel = want.sel;
                 this.tab = 'outline';
+                this.showNext = true;
+                side = 'right';
             } else if (want.tab === 'lib') {
                 this.tab = 'lib';
+                side = 'left';
+            }
+            // at 1023px and below the panels are drawers: the one asked for opens with the layer, so its close
+            // button is drawn by the time the focus goes to it
+            const drawn = side !== null && window.matchMedia('(max-width: 1023px)').matches;
+            if (drawn) {
+                this.openDrawer(side, this.$refs.h1fo);
             }
             this.$nextTick(() => {
                 this.fitFrame();
                 this.load();
-                this.$refs.h1fo?.focus();
+                if (!drawn) {
+                    this.$refs.h1fo?.focus();
+                }
             });
         },
 
@@ -536,6 +555,8 @@ export function builder(cfg) {
             this.open = false;
             this.drawer = null;
             this.menu = false;
+            this.refocus = null;
+            this.showNext = false;
             this.pace.stop();
             document.documentElement.classList.remove('pb-lock');
             this.forms.sync(false);
@@ -682,8 +703,9 @@ export function builder(cfg) {
 
         // typing in a field of the panel: the field's change goes to the editor when the field is left
         // (flush), a step of its own, never riding along with the next block change («Hoàn tác» would
-        // take it back unsaid)
+        // take it back unsaid); the focus a block going in left for the next page is not taken back
         typed(e) {
+            this.refocus = null;
             if (!(typeof e?.target?.closest === 'function' && e.target.closest('input[type=search]'))) {
                 this.dirty = true;
             }
@@ -758,6 +780,7 @@ export function builder(cfg) {
         },
 
         failed(code, retry) {
+            this.refocus = null;
             clearTimeout(this._timer);
             clearTimeout(this._slow);
             this.loading = null;
@@ -794,10 +817,17 @@ export function builder(cfg) {
                 this.loading = null;
                 this.slow = false;
                 this.state = 'ready';
-                this.hello();
-                const back = this.refocus ?? (inPage && this.sel !== null ? { i: this.sel, ins: false } : null);
+                // the chosen block shown once, by the first page that holds it
+                const show = this.showNext && this.sel !== null && this.sel < d.n;
+                if (show) {
+                    this.showNext = false;
+                }
+                this.hello(show);
+                // a focus set when a block went in or was removed goes on only if nothing took it since
+                const kept = this.refocus !== null && this.focusFree() ? this.refocus : null;
+                this.refocus = null;
+                const back = kept ?? (inPage && this.sel !== null ? { i: this.sel, ins: false } : null);
                 if (back !== null || inPage) {
-                    this.refocus = null;
                     this.$nextTick(() => {
                         this.$refs['frame_' + this.shown]?.focus();
                         if (back !== null) {
@@ -965,11 +995,27 @@ export function builder(cfg) {
             window.dispatchEvent(new CustomEvent('bs-ins-pick', { detail: { at } }));
         },
 
-        // «Nhân bản»: the copy goes right after its block and is chosen
-        async dup(i) {
+        // the focus is still where a block going in or out left it: nowhere, on the page, or on the toolbar
+        focusFree() {
+            const a = document.activeElement;
+
+            return !a || a === document.body || a === this.$refs.frame_a || a === this.$refs.frame_b || !!this.$refs.bar?.contains(a);
+        },
+
+        // the focus went into a panel: the page drawn next does not take it back
+        focusIn(e) {
+            if (e && e.target && typeof e.target.closest === 'function' && e.target.closest('#pb-left, #pb-right')) {
+                this.refocus = null;
+            }
+        },
+
+        // «Nhân bản»: the copy goes right after its block and is chosen; the button pressed (disabled
+        // while the copy is made, which drops the focus) has the focus again
+        async dup(i, fromBar = false) {
             if (this.busy || !Number.isInteger(i)) {
                 return;
             }
+            const was = document.activeElement;
             this.busy = true;
             let at = null;
             try {
@@ -984,6 +1030,21 @@ export function builder(cfg) {
                 this.count = this.liveCount();
                 this.sel = at;
             }
+            this.$nextTick(() => {
+                const a = document.activeElement;
+                if (a && a !== document.body && a !== was) {
+                    // the member moved on meanwhile
+                    return;
+                }
+                const to = fromBar ? this.$refs.bar?.querySelector('[data-pb-bar-dup]') : this.$root.querySelector(`[data-pb-dup="${i}"]`);
+                if (shownEl(to) && !to.disabled) {
+                    to.focus();
+                } else if (fromBar) {
+                    // the toolbar of the copy shows once the page says where it is: the focus goes to it then
+                    this.barWant = true;
+                    this.barFocusNow(false);
+                }
+            });
         },
 
         // the toolbar (board 27 tbKey): Escape, or Shift+Tab on its first button, back to the block's own
@@ -1224,19 +1285,27 @@ export function builder(cfg) {
             this.$nextTick(() => this.$root.querySelector(`[data-pb-pick="${was}"]`)?.focus());
         },
 
+        // «Thêm Khối»: the block goes at the end and is chosen, shown on the next page; a refused one (the
+        // page holds the most blocks: the editor says why) or a lost call chooses nothing
         async add(type) {
             if (this.busy) {
                 return;
             }
             this.busy = true;
+            let at = null;
             try {
                 await this.flush();
-                await this.$wire.addBlock(type);
+                at = await this.$wire.addBlock(type);
+            } catch {
+                at = null;
             } finally {
                 this.busy = false;
             }
-            this.count = this.liveCount();
-            this.sel = this.count > 0 ? this.count - 1 : null;
+            if (Number.isInteger(at)) {
+                this.count = this.liveCount();
+                this.sel = at;
+                this.showNext = true;
+            }
         },
 
         async move(i, step, fromBar = false) {
@@ -1267,7 +1336,8 @@ export function builder(cfg) {
             });
         },
 
-        // «Xóa» (board 27, L13): no question in the builder; «Đã xóa khối “…”» with «Hoàn tác» instead
+        // «Xóa» (board 27, L13): no question in the builder; «Đã xóa khối “…”» with «Hoàn tác» instead.
+        // Once at a time: a second press while one is on its way would remove the block that took its place
         async remove(i, fromBar = false) {
             if (this.busy || !Number.isInteger(i)) {
                 return;
@@ -1279,7 +1349,7 @@ export function builder(cfg) {
             try {
                 await this.flush();
                 before = this.hist?.now.v ?? null;
-                await this.$wire.removeBlock(i, true);
+                await this.$wire.removeBlock(i, null, true);
                 done = true;
             } catch {
                 done = false;

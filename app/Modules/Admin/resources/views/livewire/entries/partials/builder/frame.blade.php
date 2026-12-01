@@ -31,7 +31,7 @@
                 <button type="button" class="pb-btbtn" x-on:click="move(sel, 1, true)" x-bind:disabled="busy || sel >= count - 1" title="{{ __('entries.pb.down') }}" aria-label="{{ __('entries.pb.down') }}" data-pb-bar-down>
                     <x-bs-admin::icon name="ri-arrow-down" class="size-[calc(1rem+var(--user-text-boost))]" />
                 </button>
-                <button type="button" class="pb-btbtn" x-on:click="dup(sel)" x-bind:disabled="busy" title="{{ __('entries.pb.dup') }}" aria-label="{{ __('entries.pb.dup') }}" data-pb-bar-dup>
+                <button type="button" class="pb-btbtn" x-on:click="dup(sel, true)" x-bind:disabled="busy" title="{{ __('entries.pb.dup') }}" aria-label="{{ __('entries.pb.dup') }}" data-pb-bar-dup>
                     <x-bs-admin::icon name="ri-file-copy" class="size-[calc(1rem+var(--user-text-boost))]" />
                 </button>
                 <button type="button" class="pb-btbtn pb-btbtn--del" x-bind:disabled="busy" title="{{ __('entries.pb.remove') }}" aria-label="{{ __('entries.pb.remove') }}" data-pb-bar-del
@@ -83,9 +83,10 @@
         </div>
     </div>
     {{-- why the last change was refused (the page holds the most blocks, the most shared blocks): stays
-         until closed or the next change goes through --}}
+         until closed or the next change goes through; drawn anew for each refusal (its key counts them),
+         so the same reason closed once shows again when it is given again --}}
     @error('blocks')
-        <div class="pb-note" wire:key="pb-note-{{ md5($message) }}" x-data="{ off: false }" x-show="! off" data-pb-note>
+        <div class="pb-note" wire:key="pb-note-{{ $blocksNote }}" x-data="{ off: false }" x-show="! off" data-pb-note>
             <x-bs-admin::alert color="danger" icon="ri-error-warning" class="pb-note__msg">{{ $message }}</x-bs-admin::alert>
             <button type="button" class="pb-ib pb-ib--sq border-0" x-on:click="off = true" title="{{ __('entries.pb.note_close') }}" aria-label="{{ __('entries.pb.note_close') }}">
                 <x-bs-admin::icon name="ri-close" class="size-4" />

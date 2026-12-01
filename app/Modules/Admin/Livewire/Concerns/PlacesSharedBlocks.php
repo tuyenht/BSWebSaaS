@@ -76,23 +76,23 @@ trait PlacesSharedBlocks
     {
         $this->authorizeSharedPlacing();
         if (! is_string($ulid) || strlen($ulid) !== 26 || preg_match(SectionProps::ULID_PATTERN, $ulid) !== 1) {
-            $this->addError('blocks', __('entries.ref.gone_pick'));
+            $this->refuseBlocks(Cast::string(__('entries.ref.gone_pick')));
 
             return null;
         }
         if ($this->sharedCapReached()) {
-            $this->addError('blocks', __('entries.err_block_refs_too_many', ['max' => BlockReference::LIST_MAX]));
+            $this->refuseBlocks(Cast::string(__('entries.err_block_refs_too_many', ['max' => BlockReference::LIST_MAX])));
 
             return null;
         }
         if ($this->blockCount() >= ValidPageJson::MAX_BLOCKS) {
-            $this->addError('blocks', __('entries.pb.err_full', ['max' => ValidPageJson::MAX_BLOCKS]));
+            $this->refuseBlocks(Cast::string(__('entries.pb.err_full', ['max' => ValidPageJson::MAX_BLOCKS])));
 
             return null;
         }
         $block = ContentBlock::query()->where('ulid', strtoupper($ulid))->first(['id', 'ulid', 'name']);
         if (! $block instanceof ContentBlock) {
-            $this->addError('blocks', __('entries.ref.gone_pick'));
+            $this->refuseBlocks(Cast::string(__('entries.ref.gone_pick')));
 
             return null;
         }
@@ -193,6 +193,8 @@ trait PlacesSharedBlocks
     abstract private function leaveProse(): void;
 
     abstract private function blockCount(): int;
+
+    abstract private function refuseBlocks(string $why): void;
 
     /** @param  list<array<string, mixed>>  $new */
     abstract private function placeBlocks(array $new, mixed $at): int;

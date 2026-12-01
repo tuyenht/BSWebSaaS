@@ -57,7 +57,7 @@
         <p class="{{ $refWarn }}" data-k="loc"><x-bs-admin::icon name="ri-translate-2" :class="$refGlyph" />{{ $ref['loc'] }}</p>
     @endif
     @if ($ref === null)
-        <x-bs-admin::button variant="outline" color="danger" size="sm" class="self-start" wire:click="removeBlock({{ $i }})" data-ref-remove aria-label="{{ __('entries.ref.remove_named', ['name' => $refName]) }}">
+        <x-bs-admin::button variant="outline" color="danger" size="sm" class="self-start" wire:click="removeBlock({{ $i }}, {{ \Illuminate\Support\Js::from($refUlid) }})" wire:loading.attr="disabled" wire:target="removeBlock" data-ref-remove aria-label="{{ __('entries.ref.remove_named', ['name' => $refName]) }}">
             <x-bs-admin::icon name="ri-delete-bin" class="size-4" />{{ __('entries.ref.remove') }}
         </x-bs-admin::button>
     @elseif ($refOpen !== null)

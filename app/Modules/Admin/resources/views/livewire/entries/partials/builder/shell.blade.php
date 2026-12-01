@@ -49,7 +49,7 @@
     <span x-ref="live" hidden data-pb-count="{{ $builder['count'] }}" data-pb-changes="{{ $changes }}" data-pb-forms="{{ $builderOpen ? '1' : '0' }}"
           data-pb-live="{{ $builder['live'] ? '1' : '0' }}" data-pb-save="{{ $builder['save'] }}" data-pb-names="{{ json_encode($pbNames, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) }}" data-pb-icons="{{ json_encode($pbIcons, JSON_THROW_ON_ERROR) }}"></span>
     <div class="pb-ov" x-ref="ov" x-show="open" style="display: none" role="dialog" aria-modal="true" aria-labelledby="pb-h1"
-         x-bind:data-drawer="drawer" x-on:keydown="key($event)" x-on:input="typed($event)" x-on:change="flush()" x-on:pointerdown.capture="flush()">
+         x-bind:data-drawer="drawer" x-on:keydown="key($event)" x-on:input="typed($event)" x-on:change="flush()" x-on:pointerdown.capture="flush()" x-on:focusin="focusIn($event)">
         <div class="pb-scrim" x-on:click="closeDrawer()" aria-hidden="true"></div>
         @include('admin::livewire.entries.partials.builder.toolbar')
         <div class="pb-main">
