@@ -278,8 +278,17 @@ it('refuses a text too long for a body on every road before looking anything up'
 
     $result = poSave($road, $long, $this->member);
 
-    expect($result['stored'])->toBeIn([null, '<p>Cũ</p>']);
+    expect($result['refused'])->toBeTrue()->and($result['stored'])->toBeIn([null, '<p>Cũ</p>']);
 })->with('save roads');
+
+it('refuses a text of words too long for a body instead of emptying it', function (string $text): void {
+    $result = poSave('written body', $text, $this->member);
+
+    expect($result)->toBe(['refused' => true, 'stored' => '<p>Cũ</p>']);
+})->with([
+    'a text the tag stripper would empty' => ['<'.str_repeat('chữ ', 90_000)],
+    'more characters than a body may hold' => [str_repeat('<b>', 60_000)],
+]);
 
 it('looks nothing up for a layout with more blocks or more text than a body may hold', function (): void {
     poIn(1, function (): void {

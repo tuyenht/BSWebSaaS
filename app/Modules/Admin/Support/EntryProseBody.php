@@ -48,6 +48,9 @@ final readonly class EntryProseBody
      */
     public const int MAX_SENT_BYTES = ValidPageJson::MAX_BYTES + 65_536;
 
+    /** The longest text forStorage() judges (characters): the same, for a text of many short tags. */
+    private const int MAX_SENT_CHARS = ValidPageJson::MAX_HTML_CHARS + 65_536;
+
     /** The picture attributes the CMS profile keeps besides the id (RichTextSanitizer::cms). */
     private const array KEPT = ['alt', 'data-size', 'data-align'];
 
@@ -105,7 +108,8 @@ final readonly class EntryProseBody
     public function write(string $html, array $look): array
     {
         $stored = $this->forStorage($html);
-        if ($stored['foreign'] === 0 && self::isBlank($stored['html'])) {
+        // A text too long to judge is never a blank one: ValidPageJson refuses it, and nothing is stored.
+        if ($stored['foreign'] === 0 && ! self::tooLong($html) && self::isBlank($stored['html'])) {
             return ['blocks' => [], 'foreign' => 0];
         }
 
@@ -153,7 +157,7 @@ final readonly class EntryProseBody
      */
     public function forStorage(string $html): array
     {
-        if (strlen($html) > self::MAX_SENT_BYTES) {
+        if (self::tooLong($html)) {
             return ['html' => $html, 'foreign' => 0];
         }
 
@@ -166,6 +170,12 @@ final readonly class EntryProseBody
         }
 
         return ['html' => $stored, 'foreign' => $foreign + self::foreignIn($stored, $known)];
+    }
+
+    /** Whether a text is longer than any body may hold; ValidPageJson refuses it, so it is not read. */
+    private static function tooLong(string $html): bool
+    {
+        return strlen($html) > self::MAX_SENT_BYTES || mb_strlen($html) > self::MAX_SENT_CHARS;
     }
 
     /**
