@@ -11,7 +11,7 @@
 
 - **Việc:** `23:02–23:03 (+07)` — chủ dự án chạy `plans/tools/runtime-php8513-prod-261130.sh` (có ghim commit). Prod `c67bdc3a` → `1aba67b7`; app, horizon, scheduler chạy hộp `bsweb/app:prod` = `5f291d7e7708`.
 - **ini đổi:** `zend.exception_ignore_args` 0 → 1, `fatal_error_backtraces` 1 → 0, `session.upload_progress.enabled` 1 → 0.
-- **Hậu kiểm:** log của script không có lỗi app mới; 20 trang khách, `/admin/login`, `/sitemap.xml` và trang đăng nhập `website.baoson.net` → 200. Chưa kiểm: đăng nhập quản trị sau lượt, thời gian 502 thật.
+- **Hậu kiểm:** log của script không có lỗi app mới; 17 trang khách, `/admin/login`, `/sitemap.xml` và trang đăng nhập `website.baoson.net` → 200. Chưa kiểm: đăng nhập quản trị sau lượt, thời gian 502 thật.
 - **Lùi:** `bash plans/tools/runtime-php8513-prod-261130.sh rollback` (chưa chạy thử trên prod). Nếu đã có bản phát hành sau đó thì lùi bằng engine deploy trước, vì lệnh này chỉ trả hộp. Hộp cũ: `bsweb/app:prod-prev` = `24bf541bd6fe`; hộp trước nữa: `bsweb/app:prod-prev-261128` = `9cfc18f2f146`.
 - **Log:** `plans/reports/runtime-php8513-prod-261130-run-20261201-230242.log`.
 
