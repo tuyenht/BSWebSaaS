@@ -400,7 +400,8 @@
         @apply hit-area-row;
     }
 
-    & > button:hover {
+    /* Hover only on options that can change: never the chosen one, never a disabled one. */
+    & > button:hover:not(:disabled, [aria-pressed='true'], [aria-checked='true']) {
         background: var(--color-surface-hover);
     }
 
@@ -419,10 +420,6 @@
         opacity: 0.6;
         cursor: default;
     }
-
-    & > button:disabled:hover {
-        background: transparent;
-    }
 }
 
 /* The soft look of the same control, for the screens whose boards draw it so (the block look panel's
@@ -437,7 +434,7 @@
         color: var(--color-text-muted);
     }
 
-    &.seg > button:hover:not(:disabled) {
+    &.seg > button:hover:not(:disabled, [aria-pressed='true'], [aria-checked='true']) {
         background: transparent;
         color: var(--color-text);
     }
