@@ -194,6 +194,51 @@ it('refuses a copy past the most blocks, or past the most shared blocks', functi
     });
 });
 
+it('copies a block without its anchor, which names one place on the page', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $member = ebbMember();
+        $page = ebbPage($member, [['type' => 'cta', 'props' => ['heading' => 'A', 'anchor_id' => 'lien-he', 'scheme' => 'dark']]]);
+
+        $c = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid])->call('duplicateBlock', 0)->assertReturned(1);
+
+        expect($c->get('blocks')[0]['props'])->toEqual(['heading' => 'A', 'anchor_id' => 'lien-he', 'scheme' => 'dark'])
+            ->and($c->get('blocks')[1]['props'])->toEqual(['heading' => 'A', 'scheme' => 'dark']);
+    });
+});
+
+it('copies a shared block only where shared blocks may be placed', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $member = ebbMember();
+        $shared = ebbShared('goi-ngay', 'Gọi ngay');
+        $page = ebbPage($member, [ebbCta('A'), ['type' => BlockReference::TYPE, 'props' => [BlockReference::PROP => strtoupper($shared->ulid)]]]);
+        DB::connection('pgsql_admin')->table('site_modules')->where('site_id', 1)->where('module_key', 'blocks')->update(['enabled' => false]);
+
+        Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid])->call('duplicateBlock', 1)->assertForbidden();
+        // a block of the page's own is still copied
+        Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid])->call('duplicateBlock', 0)->assertReturned(1);
+    });
+});
+
+it('turns a written body into the first block when a block goes in at a place', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $member = ebbMember();
+        $entry = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'author_id' => $member->id, 'meta' => []]);
+        $entry->translations()->create(['locale' => 'vi', 'title' => 'Văn bản', 'slug' => 'van-ban', 'status' => 'draft',
+            'body' => ['blocks' => [['type' => 'richtext_html', 'props' => ['html' => '<p>Mở đầu</p>']]]]]);
+        $shared = ebbShared('goi-ngay', 'Gọi ngay');
+
+        $c = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $entry->ulid])
+            ->assertSet('prose', true)
+            ->call('addBlock', 'cta', 0)
+            ->assertReturned(0)
+            ->assertSet('prose', false);
+        expect(array_column($c->get('blocks'), 'type'))->toBe(['cta', 'richtext_html']);
+
+        $c2 = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $entry->ulid])->call('insertSharedBlock', $shared->ulid, 5)->assertReturned(1);
+        expect(array_column($c2->get('blocks'), 'type'))->toBe(['richtext_html', BlockReference::TYPE]);
+    });
+});
+
 it('places a shared block at the place chosen on the page', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $member = ebbMember();

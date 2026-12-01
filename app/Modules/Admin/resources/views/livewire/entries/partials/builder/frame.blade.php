@@ -12,7 +12,7 @@
     {{-- board 27:550: the chosen block's toolbar at its real size, floating over the top right of the frame
          (it never moves the page): its glyph and name, «Lên», «Xuống», «Nhân bản», «Xóa» (asks first).
          Escape, or Shift+Tab on its first button, goes back to the block's own button on the page. --}}
-    <div class="pb-btbw" x-show="sel !== null && view === 'frame' && names[sel] !== undefined" style="display: none">
+    <div class="pb-btbw" x-show="sel !== null && view === 'frame' && typeof names[sel] === 'string'" style="display: none">
         <div class="pb-btb" role="toolbar" x-bind:aria-label="names[sel] ?? ''" x-on:keydown="barKey($event)" x-ref="bar" data-pb-bar>
             <span class="pb-btb__n">
                 @foreach (array_unique(array_filter($pbIcons)) as $pbIcon)
@@ -81,7 +81,12 @@
     {{-- why the last change was refused (the page holds the most blocks, the most shared blocks): stays
          until closed or the next change goes through --}}
     @error('blocks')
-        <x-bs-admin::alert color="danger" icon="ri-error-warning" dismissible class="pb-note" wire:key="pb-note-{{ md5($message) }}" data-pb-note>{{ $message }}</x-bs-admin::alert>
+        <div class="pb-note" wire:key="pb-note-{{ md5($message) }}" x-data="{ off: false }" x-show="! off" data-pb-note>
+            <x-bs-admin::alert color="danger" icon="ri-error-warning" class="pb-note__msg">{{ $message }}</x-bs-admin::alert>
+            <button type="button" class="pb-ib pb-ib--sq border-0" x-on:click="off = true" title="{{ __('entries.pb.note_close') }}" aria-label="{{ __('entries.pb.note_close') }}">
+                <x-bs-admin::icon name="ri-close" class="size-4" />
+            </button>
+        </div>
     @enderror
     <form x-ref="form" method="post" enctype="multipart/form-data" class="hidden" aria-hidden="true" wire:ignore>
         <input type="hidden" name="_token" value="{{ csrf_token() }}">

@@ -9635,6 +9635,8 @@
     "entries.pb.preset_gone": "This ready-made block is no longer available — close the box and open it again to pick another one.",
     "entries.pb.preset_full": "A page holds at most :max blocks; this ready-made block has :n, so it cannot be added. Delete some blocks and try again.",
     "entries.pb.ins": "Insert a block here",
+    "entries.pb.ins_at": "Insert a block here, before the :name block",
+    "entries.pb.note_close": "Close the message",
     "entries.pb.end": "Add a block at the end of the page",
     "entries.pb.dup": "Duplicate",
     "entries.ins.title": "Choose a block to insert",

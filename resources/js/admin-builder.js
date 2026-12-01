@@ -247,7 +247,10 @@ export function builder(cfg) {
         address: '',
         preview: cfg.preview || null,
         opener: null,
-        frames: { a: { win: null, nonce: null }, b: { win: null, nonce: null } },
+        frames: { a: { win: null, nonce: null, rev: 0 }, b: { win: null, nonce: null, rev: 0 } },
+        // how many updates of the editor have landed: a page drawn before the last one may show the
+        // blocks at other places, so what is clicked on it is not acted on until the new page is in
+        rev: 0,
         shown: null,
         loading: null,
         lastPrint: null,
@@ -362,7 +365,7 @@ export function builder(cfg) {
             const px = Number.parseFloat(boost) * (boost.endsWith('rem') ? Number.parseFloat(root.fontSize) : 1);
             this.tell('init', {
                 names: this.names.slice(0, MAX_BLOCKS),
-                say: { pick: this.say('pick'), ins: this.say('ins'), end: this.say('end') },
+                say: { pick: this.say('pick'), ins: this.say('ins'), insAt: this.say('ins_at'), end: this.say('end') },
                 boost: Number.isFinite(px) ? Math.max(0, Math.min(16, Math.round(px))) : 0,
             });
             this.tell('scale', { s: this.scale });
@@ -527,6 +530,7 @@ export function builder(cfg) {
 
         // A Livewire update of the editor landed: read the new count, keep the selection in range, reload.
         changed() {
+            this.rev++;
             this.count = this.liveCount();
             this.readNames();
             if (this.sel !== null && this.sel >= this.count) {
@@ -534,7 +538,22 @@ export function builder(cfg) {
             }
             this.forms.redrawn();
             if (this.open) {
+                this.keepRev();
                 this.load();
+            }
+        },
+
+        // what the frame is sent for the blocks as they are now (the language, the title, the blocks)
+        printNow(blocks = this.blocksNow()) {
+            return `${this.$wire.locale}\n${this.$wire.title}\n${JSON.stringify(blocks)}`;
+        },
+
+        // an update that left the blocks as they were: the page on screen (or the one on its way) still
+        // shows them where they are
+        keepRev() {
+            const same = this.frames[this.loading ?? this.shown];
+            if (same && this.lastPrint !== null && this.printNow() === this.lastPrint) {
+                same.rev = this.rev;
             }
         },
 
@@ -588,21 +607,22 @@ export function builder(cfg) {
 
                 return;
             }
-            const json = JSON.stringify(blocks);
-            const print = `${this.$wire.locale}\n${this.$wire.title}\n${json}`;
+            const print = this.printNow(blocks);
             if (print === this.lastPrint && this.state !== 'error') {
+                this.keepRev();
+
                 return;
             }
             this.lastPrint = print;
             this.view = 'frame';
             const slot = this.shown === 'a' ? 'b' : 'a';
             const nonce = makeNonce();
-            this.frames[slot] = { win: this.$refs['frame_' + slot].contentWindow, nonce };
+            this.frames[slot] = { win: this.$refs['frame_' + slot].contentWindow, nonce, rev: this.rev };
             this.loading = slot;
             const form = this.$refs.form;
             form.elements.locale.value = this.$wire.locale;
             form.elements.title.value = this.$wire.title;
-            form.elements.blocks.value = json;
+            form.elements.blocks.value = JSON.stringify(blocks);
             form.elements.nonce.value = nonce;
             form.target = 'pb-frame-' + slot;
             // where the page was: the frame's script scrolls back there before it says ready
@@ -672,10 +692,12 @@ export function builder(cfg) {
                 this.scroll = { i: d.i, off: d.off };
             } else if (d.type === 'key' && d.key === 'Escape') {
                 this.escape(true);
-            } else if (d.type === 'select') {
-                this.choose(d.i, d.kb === true);
-            } else if (d.type === 'insert') {
-                this.insertAt(d.at);
+            } else if ((d.type === 'select' || d.type === 'insert') && this.frames[this.shown].rev === this.rev) {
+                if (d.type === 'select') {
+                    this.choose(d.i, d.kb === true);
+                } else {
+                    this.insertAt(d.at);
+                }
             }
         },
 
@@ -791,7 +813,8 @@ export function builder(cfg) {
 
         // «Chèn khối vào đây» / «Thêm khối vào cuối trang» on the page: «Chọn khối để chèn» for that place
         insertAt(at) {
-            this.refocus = { i: at, ins: true };
+            // where the focus goes once a block went in is set when it went in (bs-ins-done / bs-ref-placed);
+            // a dialog closed without one gives the focus back to the frame, still on this button
             window.dispatchEvent(new CustomEvent('bs-ins-pick', { detail: { at } }));
         },
 

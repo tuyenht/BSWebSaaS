@@ -764,10 +764,14 @@ html.pb-lock body {
     font-size: var(--text-small);
     color: var(--color-text-strong);
     transform: translateX(-50%);
+}
 
-    & > svg {
-        color: var(--color-danger-text);
-    }
+/* the shared message box, laid flat inside the note (the note gives the frame and the close button) */
+.pb-note__msg {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 6px 8px;
+    font-size: inherit;
 }
 
 .pb-scl {

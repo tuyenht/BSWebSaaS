@@ -9635,6 +9635,8 @@
     "entries.pb.preset_gone": "この既製ブロックは見つかりません — 画面を閉じて開き直し、別のブロックを選んでください。",
     "entries.pb.preset_full": "1ページのブロックは最大 :max 個です。この既製ブロックは :n 個あるため追加できません。ブロックを減らしてからもう一度お試しください。",
     "entries.pb.ins": "ここにブロックを挿入",
+    "entries.pb.ins_at": "ここにブロックを挿入（ブロック「:name」の前）",
+    "entries.pb.note_close": "メッセージを閉じる",
     "entries.pb.end": "ページの最後にブロックを追加",
     "entries.pb.dup": "複製",
     "entries.ins.title": "挿入するブロックを選択",

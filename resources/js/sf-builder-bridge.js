@@ -49,7 +49,7 @@ if (nonce && window.parent !== window && error) {
     layer.className = 'pbx';
     let count = 0;
     let names = [];
-    let words = { pick: '', ins: '', end: '' };
+    let words = { pick: '', ins: '', insAt: '', end: '' };
     let chosen = null;
     let boxes = [];
 
@@ -104,12 +104,14 @@ if (nonce && window.parent !== window && error) {
         for (let i = 0; i < count; i++) {
             const ins = button('ins', i);
             ins.lastChild.textContent = words.ins;
-            ins.setAttribute('aria-label', words.ins);
+            // read aloud with the block it goes before, so each place has a name of its own
+            // (a function as the replacement: a `$` in a name stays as typed)
+            ins.setAttribute('aria-label', typeof names[i] === 'string' && words.insAt ? words.insAt.replace(':name', () => names[i]) : words.ins);
             layer.append(ins);
             if (typeof names[i] === 'string') {
                 const pick = button('pick', i);
                 pick.firstChild.textContent = names[i];
-                pick.setAttribute('aria-label', words.pick.replace(':name', names[i]));
+                pick.setAttribute('aria-label', words.pick.replace(':name', () => names[i]));
                 layer.append(pick);
             }
         }
@@ -253,7 +255,7 @@ if (nonce && window.parent !== window && error) {
             // the editor's list is the one that counts: a block that draws nothing here has no box
             count = d.names.length;
             names = d.names.map((n) => (typeof n === 'string' ? n.slice(0, 200) : null));
-            words = { pick: String(d.say.pick ?? ''), ins: String(d.say.ins ?? ''), end: String(d.say.end ?? '') };
+            words = { pick: String(d.say.pick ?? ''), ins: String(d.say.ins ?? ''), insAt: String(d.say.insAt ?? ''), end: String(d.say.end ?? '') };
             layer.style.setProperty('--pbx-b', (Number.isInteger(d.boost) && d.boost >= 0 && d.boost <= 16 ? d.boost : 0) + 'px');
             build();
             choose(chosen, false);

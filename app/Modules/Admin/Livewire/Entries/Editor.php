@@ -1482,6 +1482,10 @@ final class Editor extends Component
             return null;
         }
         $block = $this->blocks[$index];
+        if (BlockReference::is($block)) {
+            // one more place of a shared block: only where shared blocks may be placed at all
+            $this->authorizeSharedPlacing();
+        }
         if (BlockReference::is($block) && SharedBlockPicker::referenceCount($this->blocks) >= BlockReference::LIST_MAX) {
             $this->addError('blocks', __('entries.err_block_refs_too_many', ['max' => BlockReference::LIST_MAX]));
 
@@ -1489,6 +1493,10 @@ final class Editor extends Component
         }
 
         $this->resetErrorBag('blocks');
+        // an anchor names one place on the page: the copy goes without it
+        if (is_array($block['props'] ?? null)) {
+            unset($block['props']['anchor_id']);
+        }
         $at = $this->placeBlocks([$block], $index + 1);
         if ($this->lookSplit[$index] ?? false) {
             $this->lookSplit[$at] = true;

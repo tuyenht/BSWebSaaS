@@ -572,3 +572,14 @@ test('the insert dialog puts a block at its place and tells the builder; a refus
     assert.equal(part.busy, null);
     assert.equal(heard.length, 3, 'nothing heard for a refusal');
 });
+
+test('each «Chèn khối vào đây» is read with the block it goes before; a name is kept as typed', async (t) => {
+    const { tell, layer } = await bridge(t, [0, 1, 2]);
+    tell({ type: 'init', names: ['Ảnh bìa', 'Giá $& $1', null], say: { ...SAY, insAt: 'Chèn khối vào đây, trước khối :name' } });
+    const label = (sel) => layer().querySelector(sel).getAttribute('aria-label');
+    assert.equal(label('.pbx-ins[data-i="0"]'), 'Chèn khối vào đây, trước khối Ảnh bìa');
+    assert.equal(label('.pbx-ins[data-i="1"]'), 'Chèn khối vào đây, trước khối Giá $& $1');
+    assert.equal(label('.pbx-pick[data-i="1"]'), 'Chọn khối Giá $& $1');
+    assert.equal(label('.pbx-ins[data-i="2"]'), 'Chèn khối vào đây', 'written text has no name to read');
+    assert.equal(label('.pbx-end'), null);
+});
