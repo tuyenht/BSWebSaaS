@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Support\Builder;
 
 use App\Modules\Admin\Support\EntryProseBody;
+use App\Modules\Cms\Validation\ValidPageJson;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -24,12 +25,18 @@ final readonly class LayoutForStorage
      */
     public function blocks(array $blocks): array
     {
+        if (self::tooBig($blocks)) {
+            /** @var list<array{type: string, props: array<string, mixed>}> $blocks */
+            return $blocks;
+        }
+
         $prose = app(EntryProseBody::class);
         $foreign = 0;
         foreach ($blocks as $index => $block) {
-            $props = is_array($block) ? ($block['props'] ?? null) : null;
-            if (is_array($block) && ($block['type'] ?? null) === EntryProseBody::TYPE && is_array($props) && is_string($props['html'] ?? null)) {
-                $stored = $prose->forStorage($props['html']);
+            $html = self::html($block);
+            if ($html !== null && is_array($block) && is_array($block['props'])) {
+                $stored = $prose->forStorage($html);
+                $props = $block['props'];
                 $props['html'] = $stored['html'];
                 $block['props'] = $props;
                 $blocks[$index] = $block;
@@ -42,5 +49,26 @@ final readonly class LayoutForStorage
 
         /** @var list<array{type: string, props: array<string, mixed>}> $blocks */
         return $blocks;
+    }
+
+    /**
+     * More blocks, or more formatted text, than a body may hold: no picture is looked up for it, and the
+     * rule every road checks its blocks with (ValidPageJson) refuses it.
+     *
+     * @param  array<array-key, mixed>  $blocks
+     */
+    private static function tooBig(array $blocks): bool
+    {
+        return count($blocks) > ValidPageJson::MAX_BLOCKS
+            || array_sum(array_map(static fn (mixed $block): int => strlen(self::html($block) ?? ''), $blocks)) > EntryProseBody::MAX_SENT_BYTES;
+    }
+
+    /** The formatted text of a block, or null for any other block. */
+    private static function html(mixed $block): ?string
+    {
+        $props = is_array($block) && ($block['type'] ?? null) === EntryProseBody::TYPE ? ($block['props'] ?? null) : null;
+        $html = is_array($props) ? ($props['html'] ?? null) : null;
+
+        return is_string($html) ? $html : null;
     }
 }
