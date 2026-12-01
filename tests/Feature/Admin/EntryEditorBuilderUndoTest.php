@@ -159,25 +159,73 @@ it('refuses a step sent along with a change of its own request (a field\'s chang
     });
 });
 
-it('takes a block\'s number within its limits and turns one past them away, as a save does', function (): void {
+it('puts back a number past its limit within it, as the editor holds a number', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $member = ebuMember();
         $c = Livewire::actingAs($member)->test(Editor::class, ['ulid' => ebuPage($member, [ebuCta('A')])->ulid]);
         $v = $c->get('layoutVersion');
-        $before = $c->get('blocks');
 
         $c->call('restoreLayout', json_encode([['type' => 'entry_grid', 'props' => ['limit' => ListDisplay::LIMIT_MAX + 1]]]), $v)
-            ->assertReturned(null)->assertHasErrors('blocks');
-        expect($c->get('blocks'))->toBe($before)->and($c->get('layoutVersion'))->toBe($v);
-
-        $c->call('restoreLayout', json_encode([['type' => 'entry_grid', 'props' => ['limit' => ListDisplay::LIMIT_MAX]]]), $v)
             ->assertReturned($v + 1)->assertHasNoErrors();
         expect($c->get('blocks.0.type'))->toBe('entry_grid')
             ->and($c->get('blocks.0.props.limit'))->toBe(ListDisplay::LIMIT_MAX);
     });
 });
 
-it('refuses what a save would refuse, keeping the page as it is', function (array|string $layout): void {
+it('puts back a field still being typed in another block, so a deleted block always comes back; the save checks it', function (array $unfinished, bool $saveRefuses): void {
+    $foreign = app(Tenancy::class)->enter(2, function (): array {
+        $block = ContentBlock::query()->create(['key' => 'khac', 'name' => 'Khối site khác', 'region' => 'inline', 'status' => 'published']);
+        $media = StorefrontCards::media('anh-site-khac');
+
+        return ['block' => $block->ulid, 'key' => $media->storage_key];
+    });
+    app(Tenancy::class)->enter(1, function () use ($unfinished, $saveRefuses, $foreign): void {
+        /** @var array{type: string, props: array<string, mixed>} $unfinished */
+        $unfinished = json_decode(str_replace(['@block', '@key'], [$foreign['block'], $foreign['key']], (string) json_encode($unfinished)), true);
+        $member = ebuMember();
+        $c = Livewire::actingAs($member)->test(Editor::class, ['ulid' => ebuPage($member, [ebuCta('A')])->ulid]);
+        // the step the browser kept: the unfinished block, and B before it was deleted
+        $kept = (string) json_encode([$unfinished, ebuCta('B')]);
+        $v = $c->get('layoutVersion');
+
+        $c->call('restoreLayout', $kept, $v)->assertReturned($v + 1)->assertHasNoErrors();
+        expect(array_column($c->get('blocks'), 'type'))->toBe([$unfinished['type'], 'cta'])
+            ->and($c->get('blocks.1.props.heading'))->toBe('B')
+            ->and($c->get('prose'))->toBeFalse();
+
+        $html = (string) json_encode($c->get('blocks'));
+        expect($html)->not->toContain($foreign['key']);
+        if ($saveRefuses) {
+            $c->call('save')->assertHasErrors();
+        }
+    });
+})->with([
+    'a link not finished (javascript:)' => [['type' => 'cta', 'props' => ['heading' => 'x', 'button_url' => 'javascript:alert(document.cookie)']], true],
+    'a shared block gone meanwhile (or another site’s)' => [['type' => BlockReference::TYPE, 'props' => [BlockReference::PROP => '@block']], true],
+    // left out, as on any load of the page (a save could not keep it either); its text comes back
+    'a pasted outside picture' => [['type' => 'richtext_html', 'props' => ['html' => '<p>Ảnh</p><img src="https://files.test/@key" alt="x">']], false],
+]);
+
+it('keeps plain-text blocks as blocks when a step puts them back, never as written text', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $member = ebuMember();
+        $plain = [
+            ['type' => EntryProseBody::PLAIN_TYPE, 'props' => ['heading' => 'Một', 'paragraphs' => ['Đoạn 1']]],
+            ['type' => EntryProseBody::PLAIN_TYPE, 'props' => ['heading' => 'Hai', 'paragraphs' => ['Đoạn 2']]],
+        ];
+        $c = Livewire::actingAs($member)->test(Editor::class, ['ulid' => ebuPage($member, array_merge([ebuCta('A')], $plain))->ulid]);
+        $c->call('removeBlock', 0)->assertSet('prose', false);
+        $kept = ebuSnap($c);
+        $c->call('addBlock', 'cta');
+
+        $c->call('restoreLayout', $kept, $c->get('layoutVersion'))->assertHasNoErrors()
+            ->assertSet('prose', false);
+        expect(array_column($c->get('blocks'), 'type'))->toBe([EntryProseBody::PLAIN_TYPE, EntryProseBody::PLAIN_TYPE])
+            ->and($c->get('blocks.1.props.heading'))->toBe('Hai');
+    });
+});
+
+it('refuses what is not a layout, keeping the page as it is', function (array|string $layout): void {
     $foreign = app(Tenancy::class)->enter(2, function (): array {
         $block = ContentBlock::query()->create(['key' => 'khac', 'name' => 'Khối site khác', 'region' => 'inline', 'status' => 'published']);
         $media = StorefrontCards::media('anh-site-khac');
@@ -200,13 +248,12 @@ it('refuses what a save would refuse, keeping the page as it is', function (arra
     });
 })->with([
     'an unknown block' => [[['type' => 'khong_co_khoi_nay', 'props' => []]]],
-    'a javascript: link' => [[['type' => 'cta', 'props' => ['heading' => 'x', 'button_url' => 'javascript:alert(document.cookie)']]]],
     '101 blocks' => [array_fill(0, 101, ['type' => 'cta', 'props' => ['heading' => 'x']])],
-    'another site’s shared block' => [[['type' => BlockReference::TYPE, 'props' => [BlockReference::PROP => '@block']]]],
-    'another site’s picture' => [[['type' => 'richtext_html', 'props' => ['html' => '<p>Ảnh</p><img src="https://files.test/@key" alt="x">']]]],
     'not a list' => ['{"type":"cta"}'],
     'not JSON' => ['[{"type":'],
     'a block that is not an object' => ['["cta"]'],
+    'props that are not an object' => ['[{"type":"cta","props":"x"}]'],
+    'a block only a side slot may hold' => ['[{"type":"recent_posts","props":{}}]'],
     'past the body\'s ceiling' => [[['type' => 'cta', 'props' => ['heading' => str_repeat('x', 300_000)]]]],
 ]);
 

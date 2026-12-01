@@ -1538,6 +1538,21 @@ final class Editor extends Component
     }
 
     /**
+     * The body as a block list, whatever its blocks are (no written-text reading).
+     *
+     * @param  list<array{type: string, props: array<string, mixed>}>  $blocks
+     */
+    private function openLayout(array $blocks): void
+    {
+        $this->openBlock = null;
+        $this->prose = false;
+        $this->blocks = $this->layoutForEditor($blocks);
+        $this->bodyHtml = '';
+        $this->proseLook = [];
+        $this->converted = false;
+    }
+
+    /**
      * Which editor the body opens in (EntryProseBody::read): the rich editor for a written body, the
      * block list for a layout. Nothing is written: a converted body is saved by the person's save.
      *
@@ -1553,11 +1568,7 @@ final class Editor extends Component
         $this->openBlock = null;
         $prose = app(EntryProseBody::class)->read($blocks);
         if ($prose === null) {
-            $this->prose = false;
-            $this->blocks = $this->layoutForEditor($blocks);
-            $this->bodyHtml = '';
-            $this->proseLook = [];
-            $this->converted = false;
+            $this->openLayout($blocks);
 
             return;
         }
@@ -1602,10 +1613,12 @@ final class Editor extends Component
     /**
      * «Hoàn tác» / «Làm lại» of «Trình dựng»: the layout the browser kept goes back, in one call — only
      * from the version the browser saw ($baseVersion; another change in between, this request's own
-     * field updates included, refuses it: «Trang vừa thay đổi») and only as a save would take it
-     * (ClientLayout: the kinds, links, the most blocks and bytes, this website's pictures and shared
-     * blocks). An empty layout, or one written text, is the written body again (openBody). Returns the
-     * layout's version once put back, or null when refused (nothing changes, the history stays).
+     * field updates included, refuses it: «Trang vừa thay đổi») and only in a layout's shape
+     * (ClientLayout::restorable: the kinds, the most blocks and bytes). A field still being typed in
+     * the step comes back as it was, for the save to check, as it does when typed. An empty layout, or
+     * one formatted-text block, is the written body again (the rule removeBlock follows); plain-text
+     * blocks stay blocks. Returns the layout's version once put back, or null when refused (nothing
+     * changes, the history stays).
      */
     public function restoreLayout(mixed $json, mixed $baseVersion): ?int
     {
@@ -1617,7 +1630,7 @@ final class Editor extends Component
             return null;
         }
         $stored = is_string($json) && strlen($json) <= 2 * ValidPageJson::MAX_BYTES && $this->ulid !== null
-            ? app(ClientLayout::class)->stored($json, $this->ulid)
+            ? app(ClientLayout::class)->restorable($json)
             : null;
         if ($stored === null) {
             $this->addError('blocks', __('entries.pb.undo_refused'));
@@ -1626,7 +1639,12 @@ final class Editor extends Component
         }
 
         $wasProse = $this->prose;
-        $this->openBody($this->normalizeBlocks($stored), whole: false);
+        $layout = $this->normalizeBlocks($stored);
+        if ($layout === [] || (count($layout) === 1 && $layout[0]['type'] === EntryProseBody::TYPE)) {
+            $this->openBody($layout, whole: false);
+        } else {
+            $this->openLayout($layout);
+        }
         $this->lookSplit = [];
         $this->resetErrorBag(['blocks', 'bodyHtml']);
         if ($this->prose) {

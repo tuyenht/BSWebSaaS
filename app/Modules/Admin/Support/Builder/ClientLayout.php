@@ -7,6 +7,8 @@ namespace App\Modules\Admin\Support\Builder;
 use App\Modules\Cms\Validation\EntryContentRules;
 use App\Modules\Cms\Validation\ValidPageJson;
 use App\Modules\Shared\Support\PlainText;
+use App\Modules\Theme\Components\BlockReference;
+use App\Modules\Theme\Components\ComponentRegistry;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
 
@@ -19,7 +21,44 @@ use Illuminate\Validation\ValidationException;
  */
 final readonly class ClientLayout
 {
-    public function __construct(private LayoutForStorage $layout) {}
+    public function __construct(private LayoutForStorage $layout, private ComponentRegistry $registry) {}
+
+    /**
+     * A layout «Hoàn tác» / «Làm lại» puts back into the editor: the editor's own form as the browser
+     * kept it, taken as the editor holds a layout, not as a save stores one. A step may hold a field
+     * still being typed (a half-typed phone, an anchor with no letter yet, a shared block deleted
+     * meanwhile, a pasted outside picture); refusing it would lose the step and every step before it.
+     * Only the shape is checked: a JSON list of objects, of each only its type (a kind a page may
+     * hold) and its props (an object), the most blocks and shared blocks, the body's byte ceiling; the
+     * pictures become this website's library pictures where they are one. What a save checks besides
+     * (links, numbers, references, outside pictures) the save still refuses, as for the same values
+     * typed. Null when the shape is wrong.
+     *
+     * @return list<array{type: string, props: array<string, mixed>}>|null
+     */
+    public function restorable(string $raw): ?array
+    {
+        $decoded = json_decode($raw, true, 64);
+        if (! is_array($decoded) || ! array_is_list($decoded) || count($decoded) > ValidPageJson::MAX_BLOCKS) {
+            return null;
+        }
+        $blocks = [];
+        foreach ($decoded as $block) {
+            $type = is_array($block) ? ($block['type'] ?? null) : null;
+            $props = is_array($block) ? ($block['props'] ?? []) : null;
+            if (! is_string($type) || ! $this->registry->has($type) || $this->registry->slotOnly($type) || ! is_array($props)) {
+                return null;
+            }
+            $blocks[] = ['type' => $type, 'props' => $props];
+        }
+        if (count(array_filter($blocks, BlockReference::is(...))) > BlockReference::LIST_MAX) {
+            return null;
+        }
+        $stored = $this->layout->blocks(PlainText::linesIn($blocks), keepForeign: true);
+        $json = json_encode($stored, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+
+        return $json === false || strlen($json) > ValidPageJson::MAX_BYTES ? null : $stored;
+    }
 
     /**
      * The layout as a save would store it, or null when a save would refuse it.
