@@ -525,3 +525,31 @@ it('refuses nothing while the check is switched off, as shipped, and still shows
     $this->artisan('entries:publish-due')->assertSuccessful()->expectsOutputToContain('0 entr(y/ies) not published because their content still holds');
     app(Tenancy::class)->enter($siteId, fn () => expect($due->fresh()?->status)->toBe('published'));
 });
+
+it('counts on when a site or the list of websites cannot be read, printing no exception text and exiting 0', function (): void {
+    $siteId = StorefrontCards::site();
+    pfPost($siteId, [pfCta(PF_SAMPLE)], 'published', pfMember($siteId));
+    $secret = 'select body from entry_translations where title = \'Bí mật của khách\'';
+
+    // a site cannot be read: its reads fail while the command runs (a database error quotes SQL and bindings)
+    $failing = 'entry_translations';
+    DB::listen(function ($query) use (&$failing, $secret): void {
+        if ($failing !== null && str_contains($query->sql, $failing)) {
+            throw new RuntimeException($secret);
+        }
+    });
+    $this->artisan('cms:count-publish-blocked', ['--list' => true])
+        ->expectsOutputToContain("Site {$siteId} could not be read (RuntimeException).")
+        ->expectsOutputToContain('1 site(s) could not be read and are not in the count.')
+        ->doesntExpectOutputToContain('Bí mật của khách')
+        ->doesntExpectOutputToContain('select body')
+        ->assertSuccessful();
+
+    // the list of websites cannot be read
+    $failing = 'from "sites"';
+    $this->artisan('cms:count-publish-blocked')
+        ->expectsOutputToContain('The list of websites could not be read (only part was counted): RuntimeException.')
+        ->doesntExpectOutputToContain('Bí mật của khách')
+        ->assertSuccessful();
+    $failing = null;
+});
