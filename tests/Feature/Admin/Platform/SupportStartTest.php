@@ -173,6 +173,17 @@ it('is not there on a website\'s own host, whoever is signed in', function (): v
     expect(stIssued())->toBe(0);
 });
 
+it('answers none of the box\'s actions on a website\'s own host, even for a box opened on the console', function (): void {
+    stMember(1, 'owner');
+    $staff = stStaff('super_admin');
+    $box = stBox($staff)->assertSet('isOpen', true)->set('reason', 'Sửa menu');
+
+    $this->app->instance('request', Request::create('http://a.test/admin'));
+
+    $box->call('submit')->assertNotFound();
+    expect(stIssued())->toBe(0);
+});
+
 // ── the members it offers ───────────────────────────────────────────────────────────
 
 it('offers only the website\'s own members: the owner first, then by role, then by name; never the staff member or platform staff', function (): void {
@@ -441,6 +452,12 @@ it('says the session ended on the plain list when there is no box to open again'
     // a refused link with nothing to open again says nothing
     $this->actingAs($staff)->get(stHost().'/support/back?e=link_invalid&s='.stUlid(1))->assertSessionMissing('admin.notice');
 })->with(['nothing pending', 'another website']);
+
+it('tells only staff who may sign in as a customer that a support session ended', function (): void {
+    $this->actingAs(stViewer())->get(stHost().'/support/back?e=ended&s='.stUlid(1))
+        ->assertRedirect(route('platform.sites.index'))
+        ->assertSessionMissing('admin.notice');
+});
 
 it('opens the box again on the website\'s lock when it was switched off or paused meanwhile', function (): void {
     $owner = stMember(1, 'owner');
