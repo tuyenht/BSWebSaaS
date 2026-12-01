@@ -719,12 +719,8 @@ jobs:
 
       - name: Admin a11y (axe · structural WCAG 2A/2AA)
         run: node scripts/admin-preview/axe.mjs
-      - name: TEMP upload admin preview (throwaway branch, never merged)
+      - name: TEMP print admin preview into the log (throwaway branch, never merged)
         if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: admin-preview-html
-          path: |
-            storage/app/admin-preview
-            public/build
-          retention-days: 1
+        run: |
+          ls -la storage/app/admin-preview | grep -E "editor" || true
+          echo "@@PV-BEGIN@@"; tar -C storage/app/admin-preview -czf - editor-templates.html editor.html | base64 -w0; echo; echo "@@PV-END@@"
