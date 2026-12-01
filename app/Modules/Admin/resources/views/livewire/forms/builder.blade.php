@@ -66,7 +66,7 @@
                     <x-bs-admin::search id="forms-search" :label="__('form_builder.search_label')" :placeholder="__('form_builder.search_placeholder')"
                         maxlength="100" wire:model.live.debounce.300ms="search" data-guide="search" />
                 </div>
-                <x-bs-admin::filter-panel class="shrink-0 flex-nowrap min-[900px]:ms-auto" :sections="$sections" :label="__('admin.list.filter')"
+                <x-bs-admin::filter-panel opens="dropdown" class="shrink-0 flex-nowrap min-[900px]:ms-auto" :sections="$sections" :label="__('admin.list.filter')"
                     :active="count($has)" :active-narrow="count($has) + ($tab !== 'all' ? 1 : 0)"
                     :results="__('form_builder.filter_see', ['n' => $num($matched)])" clear="clearFilters" />
             </div>
@@ -229,7 +229,7 @@
         @if ($delAlt)
             <x-slot:alt>
                 <x-bs-admin::button variant="outline" color="secondary" wire:click="switchOffInstead">
-                    <x-bs-admin::icon name="ri-pause-circle" class="size-[calc(1rem+var(--user-text-boost))]" /> {{ __('form_builder.del_off') }}
+                    <x-bs-admin::icon name="ri-pause-circle" class="size-ic" /> {{ __('form_builder.del_off') }}
                 </x-bs-admin::button>
             </x-slot:alt>
         @endif

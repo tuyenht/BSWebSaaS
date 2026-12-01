@@ -244,7 +244,7 @@
                             <x-bs-admin::list.check :checked="$allState" :label="$selLabel" :aria-label="$selAria" visible wire:click="{{ $selectCall }}" data-guide="bulk-all" />
                         </div>
                     @endif
-                    <x-bs-admin::filter-panel class="ms-auto flex-nowrap min-[900px]:min-w-0 min-[900px]:shrink min-[900px]:flex-wrap @min-[56.25rem]/lt:ms-0 @min-[56.25rem]/lt:min-w-0 @min-[56.25rem]/lt:shrink @min-[56.25rem]/lt:flex-wrap" :sections="$sections"
+                    <x-bs-admin::filter-panel opens="sheet" class="ms-auto flex-nowrap min-[900px]:min-w-0 min-[900px]:shrink min-[900px]:flex-wrap @min-[56.25rem]/lt:ms-0 @min-[56.25rem]/lt:min-w-0 @min-[56.25rem]/lt:shrink @min-[56.25rem]/lt:flex-wrap" :sections="$sections"
                         :active="$filterCount" :active-narrow="$filterCountNarrow" clear="clearAllFilters" :clear-closes="true" :results="__('catalog.show_n', ['n' => $fmt($matchCount), 'unit' => $noun])" />
                     <x-bs-admin::sort-menu class="@min-[56.25rem]/lt:ms-auto @min-[56.25rem]/lt:in-data-[below=1]:ms-0" :options="$sortOptions" :active="$sortOn" :lit="! $sortIsDefault" set="setSort" />
                     <x-bs-admin::cols-menu class="hidden @min-[56.25rem]/lt:block" id="catalog-cols" :selected="$cols"
@@ -433,7 +433,7 @@ JS, ['@ULID@' => (string) Js::from($product->ulid)]) : '{}';
                                                 @unless ($trashed)
                                                     <button type="button" class="list-cpy" title="{{ __('catalog.copy_slug') }}" aria-label="{{ __('catalog.copy_slug_aria', ['url' => $fullShown]) }}"
                                                         x-on:click="copy({{ Js::from($fullUrl) }})">
-                                                        <x-bs-admin::icon name="ri-file-copy" class="size-[calc(1rem+var(--user-text-boost))]" />
+                                                        <x-bs-admin::icon name="ri-file-copy" class="size-ic" />
                                                     </button>
                                                 @endunless
                                             </span>
@@ -493,7 +493,7 @@ JS, ['@ULID@' => (string) Js::from($product->ulid)]) : '{}';
                                 @if ($oldText !== null)<span class="sp-old">{{ $oldText }}</span>@endif
                             </x-bs-admin::list.cell>
                             <x-bs-admin::list.cell col="stock">
-                                <span class="sp-stk" data-k="{{ $stockKind }}"><x-bs-admin::icon :name="$stockIcon" class="size-[calc(1rem+var(--user-text-boost))] shrink-0" />{{ $stockText }}</span>
+                                <span class="sp-stk" data-k="{{ $stockKind }}"><x-bs-admin::icon :name="$stockIcon" class="size-ic shrink-0" />{{ $stockText }}</span>
                             </x-bs-admin::list.cell>
                         @endif
                         <x-bs-admin::list.cell col="badge">

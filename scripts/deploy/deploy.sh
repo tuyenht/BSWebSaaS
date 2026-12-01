@@ -151,6 +151,7 @@ class_of() {
         database/content-packs/*) echo content-pack ;;
         database/seeders/*|database/factories/*) echo code ;;
         database/data/*) echo data ;;
+        database/page-templates/*.json|database/page-templates/*.md|database/page-templates/*.jpg|database/page-templates/*.png|database/page-templates/*.webp) echo data ;;
         composer.lock) echo composer-lock ;;
         composer.json) echo composer ;;
         package.json|pnpm-lock.yaml|pnpm-workspace.yaml|.npmrc) echo npm ;;

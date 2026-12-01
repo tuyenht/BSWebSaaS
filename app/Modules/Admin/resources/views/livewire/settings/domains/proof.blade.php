@@ -34,7 +34,7 @@
                 <x-bs-admin::button variant="outline" color="primary" size="sm" wire:click="check({{ \Illuminate\Support\Js::from($group->name) }})"
                     wire:loading.attr="disabled" wire:target="check({{ \Illuminate\Support\Js::from($group->name) }})" data-check-alt
                     :aria-disabled="$locked ? 'true' : null">
-                    <x-bs-admin::icon name="ri-radar" class="size-[calc(1rem+var(--user-text-boost))]" />
+                    <x-bs-admin::icon name="ri-radar" class="size-ic" />
                     <span>{{ __('admin.domains_next_recheck') }}</span>
                 </x-bs-admin::button>
             </div>

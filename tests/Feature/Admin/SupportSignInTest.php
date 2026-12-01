@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Admin\Http\Middleware\EnforceSupportSession;
+use App\Modules\Admin\Livewire\AdvancedSettings;
 use App\Modules\Admin\Notifications\SupportSignInNotification;
 use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Admin\Support\SupportAccess;
@@ -28,10 +29,12 @@ use App\Modules\Tenancy\Models\Site;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Validation\ValidationException;
+use Livewire\Livewire;
 
 /*
  * Support sign-in (design.md v2.33–v2.34): platform staff enter a website's admin AS one of its
@@ -558,4 +561,62 @@ it('names a staff member without a name as support staff, never by their email',
     $staff = User::factory()->create(['name' => '', 'email' => 'nv@platform.test']);
 
     expect(SupportSession::staffLabel($staff))->toBe(__('admin.support.staff'));
+});
+
+// ── the owner's switch on «Bảo mật & Nâng cao» ──────────────────────────────────────
+
+it('lets only the website owner (or a platform operator) switch support sign-in, not every holder of settings.manage', function (): void {
+    $admin = supportMember(1, 'admin');
+    $owner = supportMember(1, 'owner');
+
+    expect(app(Tenancy::class)->enter(1, fn (): bool => Gate::forUser($admin)->allows('settings.manage')))->toBeTrue();
+    expect(fn () => app(Tenancy::class)->enter(1, fn () => app(SupportAccess::class)->set($admin, false)))
+        ->toThrow(AuthorizationException::class);
+    expect(app(Tenancy::class)->enter(1, fn (): bool => app(SupportAccess::class)->allowed()))->toBeTrue()
+        ->and(supportAudit())->not->toContain('settings.support_access.changed');
+
+    app(Tenancy::class)->enter(1, fn () => app(SupportAccess::class)->set($owner, false));
+    app(Tenancy::class)->enter(1, fn () => app(SupportAccess::class)->set(platformStaff('super_admin'), true));
+    expect(app(Tenancy::class)->enter(1, fn (): bool => app(SupportAccess::class)->allowed()))->toBeTrue();
+});
+
+it('locks the support switch on «Bảo mật & Nâng cao» during a support session, even for the owner', function (): void {
+    $owner = supportMember(1, 'owner');
+    enterSupport($this, supportToken(platformStaff('support'), $owner))->assertStatus(303);
+
+    $page = (string) $this->withHeader('User-Agent', SUPPORT_UA)->get('http://a.test/admin/settings/advanced')->assertOk()
+        ->assertSee('Cho phép nhân viên hỗ trợ đăng nhập dưới tên thành viên')
+        ->assertSee('Không làm được việc này khi nhân viên hỗ trợ đang đăng nhập thay thành viên.')
+        ->assertSeeHtml('data-adv-support-locked')
+        ->assertDontSeeHtml('wire:click="toggleSupport"')
+        ->getContent();
+
+    // the action itself is refused too, whatever the page draws
+    expect(preg_match('/wire:snapshot="([^"]*advanced-settings[^"]*)"/', $page, $m))->toBe(1);
+    $refused = $this->withHeader('User-Agent', SUPPORT_UA)->withHeader('X-Livewire', '1')->postJson('http://a.test/livewire/update', ['components' => [[
+        'snapshot' => html_entity_decode($m[1]), 'updates' => [],
+        'calls' => [['method' => 'toggleSupport', 'params' => [], 'metadata' => []]],
+    ]]])->assertForbidden();
+    // refused by the support lock itself, not by an ended session (which is a 403 too)
+    expect($refused->exception?->getMessage())->toBe(__('admin.support.locked'));
+    expect(fn () => asMember($owner, true, fn () => app(SupportAccess::class)->set($owner, false)))
+        ->toThrow(AuthorizationException::class);
+    expect(app(Tenancy::class)->enter(1, fn (): bool => app(SupportAccess::class)->allowed()))->toBeTrue()
+        ->and(supportAudit())->not->toContain('settings.support_access.changed');
+});
+
+it('ends an open support session at its next request once the owner switches support sign-in off on the page', function (): void {
+    $owner = supportMember(1, 'owner');
+    $editor = supportMember(1, 'editor');
+    enterSupport($this, supportToken(platformStaff('support'), $editor))->assertStatus(303);
+    $this->get('http://a.test/admin')->assertOk();
+
+    app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($owner)->test(AdvancedSettings::class)
+        ->call('toggleSupport')->call('save')->assertReturned(true));
+    app('auth')->forgetGuards();
+
+    $this->get('http://a.test/admin')->assertRedirectContains('/admin/login');
+    $this->assertGuest();
+    expect(AuditLog::query()->where('action', 'support.session.ended')->sole()->meta)->toBe(['why' => 'switched_off'])
+        ->and(AuditLog::query()->where('action', 'settings.support_access.changed')->sole()->meta)->toEqual(['enabled' => false, 'was' => true]);
 });

@@ -14,14 +14,14 @@
 @endphp
 <div {{ $attributes->merge(['class' => 'flex flex-wrap items-center gap-2 rounded border border-[color-mix(in_srgb,var(--color-primary-base)_20%,var(--color-surface))] bg-[color-mix(in_srgb,var(--color-primary-base)_6%,var(--color-surface))] px-2.5 py-2']) }}>
     @if ($icon)
-        <x-bs-admin::icon :name="$icon" class="size-[calc(1rem+var(--user-text-boost))] shrink-0 text-primary-text" />
+        <x-bs-admin::icon :name="$icon" class="size-ic shrink-0 text-primary-text" />
     @elseif ($label)
         <span class="text-small text-text-muted">{{ $label }}</span>
     @endif
     <span class="min-w-0 flex-[1_1_10rem] font-mono text-small font-semibold text-text-strong [overflow-wrap:anywhere]">{{ $value }}</span>
     <x-bs-admin::button size="sm" variant="outline" color="primary"
         x-data x-on:click="navigator.clipboard ? navigator.clipboard.writeText({{ \Illuminate\Support\Js::from($value) }}).then(() => {{ $call(true) }}, () => {{ $call(false) }}) : {{ $call(false) }}">
-        <x-bs-admin::icon name="ri-file-copy" class="size-[calc(1rem+var(--user-text-boost))]" />
+        <x-bs-admin::icon name="ri-file-copy" class="size-ic" />
         <span>{{ __('admin.copy') }}</span>
     </x-bs-admin::button>
 </div>
