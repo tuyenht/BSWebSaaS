@@ -314,12 +314,13 @@
         $group = array_values(array_filter(array_keys(\App\Modules\Media\Actions\UploadMedia::MIME_EXT), fn (string $t): bool => $d['image'] ? str_starts_with($t, 'image/') : $t === $m->mime));
     @endphp
     <div wire:key="mrep-{{ $m->ulid }}" x-ignore wire:ignore.self data-bs-lazy="bsMediaReplace"
-         x-data="bsMediaReplace(@js(['ulid' => $m->ulid, 'presign' => route('admin.media.presign'), 'types' => $group, 'max' => \App\Modules\Media\Actions\UploadMedia::MAX_KB * 1024, 'ok' => __('media.drw.replace_ok')]))"
+         x-data="bsMediaReplace(@js(['ulid' => $m->ulid, 'presign' => route('admin.media.presign'), 'types' => $group, 'max' => \App\Modules\Media\Actions\UploadMedia::MAX_KB * 1024, 'ok' => __('media.drw.replace_ok'), 'held' => __('media.drw.replace_held')]))"
          x-on:mdrw-replace-ask.window="show($event.detail)" x-on:media-detail-replaced.window="ended()">
         <x-bs-admin::confirm-dialog state="ask" confirm="choose()" cancel="close()" icon="ri-image-edit" warning change-icon="ri-upload-2">
             @if ($d['useN'] > 0)
                 <x-bs-admin::confirm-line icon="ri-links">{{ __($d['image'] ? 'media.drw.replace_used' : 'media.drw.replace_used_file', ['n' => $d['useN']]) }}</x-bs-admin::confirm-line>
             @endif
+            <div role="status"><div x-show="held" x-cloak><x-bs-admin::confirm-line icon="ri-error-warning"><span x-text="held"></span></x-bs-admin::confirm-line></div></div>
             <x-bs-admin::confirm-line icon="ri-information">{{ __('media.drw.replace_address') }}</x-bs-admin::confirm-line>
         </x-bs-admin::confirm-dialog>
         <input type="file" x-ref="file" class="hidden" tabindex="-1" aria-label="{{ __('media.drw.replace_ok') }}" accept="{{ implode(',', $group) }}" x-on:change="send($event.target.files[0])">

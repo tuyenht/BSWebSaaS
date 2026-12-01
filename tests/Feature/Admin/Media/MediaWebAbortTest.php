@@ -4,6 +4,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Media\Actions\PresignMediaUpload;
 use App\Modules\Media\Actions\TrashMedia;
 use App\Modules\Media\Actions\UploadMedia;
+use App\Modules\Media\Jobs\DropFreedObjects;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Support\MediaStorage;
 use App\Modules\Rbac\Context\TeamContext;
@@ -14,6 +15,7 @@ use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 
 /*
@@ -36,9 +38,19 @@ beforeEach(function (): void {
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
     Storage::fake('r2');
+    Queue::fake([DropFreedObjects::class]);
     config(['media.storage_enforce' => false]); // today's setting: nothing is refused for room
     $this->withoutMiddleware(PreventRequestForgery::class);
 });
+
+/** Runs the looks the upload queued for later at a stored copy that lost its row. */
+function mwabLook(): void
+{
+    $jobs = Queue::pushed(DropFreedObjects::class);
+    test()->travel(16)->minutes();
+    $jobs->each(fn (DropFreedObjects $job) => app()->call([$job, 'handle']));
+    test()->travelBack();
+}
 
 /** A site-1 member holding exactly $rights. */
 function mwabMember(array $rights): User
@@ -123,6 +135,7 @@ it('keeps no stored copy of a new file whose total cannot be written, with the s
         : $this->actingAs($user)->postJson('http://a.test/admin/media/register', ['tempKey' => $tempKey, 'filename' => 'new.png'])
     )->status());
 
+    mwabLook();
     expect($status)->toBe(500) // the endpoint's own «try again»
         ->and(app(Tenancy::class)->enter(1, fn () => Media::withTrashed()->count()))->toBe(0)
         ->and(Storage::disk('r2')->allFiles())->toBe([])

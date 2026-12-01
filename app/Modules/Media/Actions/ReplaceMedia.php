@@ -7,28 +7,31 @@ namespace App\Modules\Media\Actions;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Media\Exceptions\MediaRejectedException;
 use App\Modules\Media\Jobs\CountPdfPages;
+use App\Modules\Media\Jobs\DropFreedObjects;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Services\PdfPages;
 use App\Modules\Media\Support\MediaKey;
 use App\Modules\Media\Support\MediaKeyPrefix;
 use App\Modules\Media\Support\MediaStorage;
+use App\Modules\Media\Support\ObjectClaims;
 use App\Modules\Media\Support\PurgedObjects;
+use App\Modules\Media\Support\RawAddresses;
 use App\Modules\Media\Support\StagedUpload;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
-use Throwable;
 
 /**
  * Puts a new file in the place of one the library holds (design board 12 «Thay tệp»). The row stays
  * (id, ulid, words, folder, uploader), so every place that names it shows the new file; the file gets
- * a new address (ADR-17: other bytes, another key) and the old object is deleted once the change has
- * committed, under the same rule and last look as a file deleted for good (PurgedObjects; a shared
- * seed file stays). Nothing redirects the old address, and copies a browser or the CDN holds live on
- * until they expire: this is not a way to take back a file posted by mistake.
+ * a new address (ADR-17: other bytes, another key). Nothing is deleted here. Pages kept at the edge and
+ * forms left open go on showing the old address, and a text that holds it (a product's description, a
+ * pasted link) does not follow the row: the old object goes later, and only when neither a row nor a
+ * text of the website names it (DropFreedObjects; a shared seed file stays). Nothing redirects the old
+ * address, and copies a browser or the CDN holds live on until they expire: this is not a way to take
+ * back a file posted by mistake.
  *
  * The new file comes through the presigned upload and its one gate (StagedUpload). It must be of the
  * old file's group (a picture for a picture, a file of the same type otherwise: covers and picture
@@ -37,15 +40,24 @@ use Throwable;
  *
  * The caller decides who may: it passes the query of the live row that person may replace (the
  * upload right and the right to delete that file), and the row is read again under its lock through
- * that same query. As the old file goes for good, the caller also refuses support staff signed in
- * for a member. The copy to the new address is made first, so the row's lock is never held across a
- * call to storage; a change that fails or rolls back deletes that copy and keeps the old file. The
- * storage total moves by the difference, as the last write (MediaStorage).
+ * that same query. Someone who may replace only files nobody uses ($onlyUnheld) is refused when a text
+ * of the website holds the file's address, which no list of uses knows about. As the old file goes for
+ * good, the caller also refuses support staff signed in for a member. The copy to the new address is
+ * made first, its key claimed (ObjectClaims), so the row's lock is never held across a call to storage;
+ * the copy of a change that fails or rolls back is handed to the same later look, never deleted here:
+ * another upload of the same bytes may have the same address. The storage total moves by the
+ * difference, as the last write (MediaStorage).
  */
 final readonly class ReplaceMedia
 {
     /** `meta` keys that say where a picture is cropped around: meaningless on one of another size. */
     private const array FOCAL_KEYS = ['focal', 'focal_point'];
+
+    /** The keys a row remembers having given up. */
+    private const int KEPT_KEYS = 10;
+
+    /** A person waits for the search of the website's texts: past this, the file counts as used. */
+    public const int SEARCH_MS = 2_000;
 
     public function __construct(
         private CurrentSite $current,
@@ -53,8 +65,11 @@ final readonly class ReplaceMedia
         private MediaStorage $storage,
     ) {}
 
-    /** @param  Builder<Media>  $allowed  the live file to replace, narrowed to what this person may replace */
-    public function handle(Builder $allowed, string $tempKey): Media
+    /**
+     * @param  Builder<Media>  $allowed  the live file to replace, narrowed to what this person may replace
+     * @param  bool  $onlyUnheld  refuse a file whose address a text of the website holds
+     */
+    public function handle(Builder $allowed, string $tempKey, bool $onlyUnheld = false): Media
     {
         MediaKey::assertConfigured();
 
@@ -67,7 +82,9 @@ final readonly class ReplaceMedia
         try {
             $this->assertFits($before, $upload);
             $key = MediaKey::unique($this->prefix->forNewObject($before->collection), $this->slug($before), $upload->hash, $upload->ext);
+            ObjectClaims::claim($key); // until the row is committed, nobody deletes what is stored there
             if (! $upload->copyTo($key)) {
+                DropFreedObjects::later($this->current->id(), MediaKey::disk(), [$key]); // storage may have stored it all the same
                 throw new MediaRejectedException('storage_failed');
             }
         } finally {
@@ -76,15 +93,15 @@ final readonly class ReplaceMedia
 
         try {
             // in a savepoint of its own: a refusal, or any failed statement, really rolls back, which
-            // drops the new copy and the queued delete of the old file
-            $media = DB::transaction(fn (): Media => $this->swap($allowed, $upload, $key));
+            // hands the new copy over and forgets the old file
+            $media = DB::transaction(function () use ($allowed, $upload, $key, $onlyUnheld): Media {
+                MediaKey::dropOnRollBack($key);
+
+                return $this->swap($allowed, $upload, $key, $onlyUnheld);
+            });
         } catch (UniqueConstraintViolationException $e) {
             // the same bytes were added between the check and the write
-            $this->discard($key);
             throw $this->copyOf($before, $upload->hash) ?? $e;
-        } catch (Throwable $e) {
-            $this->discard($key);
-            throw $e;
         }
 
         if ($media->mime === PdfPages::MIME) {
@@ -95,7 +112,7 @@ final readonly class ReplaceMedia
     }
 
     /** @param  Builder<Media>  $allowed */
-    private function swap(Builder $allowed, StagedUpload $upload, string $key): Media
+    private function swap(Builder $allowed, StagedUpload $upload, string $key, bool $onlyUnheld): Media
     {
         $media = (clone $allowed)->whereNull('deleted_at')->lockForUpdate()->first();
         if (! $media instanceof Media) {
@@ -106,6 +123,9 @@ final readonly class ReplaceMedia
         $this->assertOther($media, $upload);
 
         $oldKey = $media->storage_key;
+        if ($onlyUnheld && RawAddresses::held(RawAddresses::addressesOf($oldKey, $media->meta), self::SEARCH_MS) !== false) {
+            throw new MediaRejectedException('replace_held');
+        }
         $oldSize = $media->size;
         $oldDisk = $media->disk;
         [$freed] = PurgedObjects::freedBy($media);
@@ -118,6 +138,7 @@ final readonly class ReplaceMedia
                 unset($meta[$focal]);
             }
         }
+        $meta[MediaKey::PREVIOUS_KEYS] = self::withKey($meta[MediaKey::PREVIOUS_KEYS] ?? null, $oldKey);
         $media->update([
             'storage_key' => $key,
             'disk' => MediaKey::disk(),
@@ -129,12 +150,11 @@ final readonly class ReplaceMedia
             'height' => $height,
             'meta' => $meta,
         ]);
-        // from here on the row holds the copy: a rollback, of this savepoint or of the request, drops it
-        MediaKey::dropOnRollBack($key);
-
-        // The row keeps `meta.moved_from`, by which older content still finds it, so the old address is
-        // passed as a plain key: the last look must not keep the object because of this row itself.
-        app(PurgedObjects::class)->add($media->getConnection(), $media->site_id, $oldDisk, $freed, null);
+        // The row keeps `meta.moved_from`, by which older content still finds it: the later look does
+        // not count this row itself as naming its old address.
+        $siteId = $media->site_id;
+        $rowId = Cast::int($media->getKey());
+        $media->getConnection()->afterCommit(static fn () => DropFreedObjects::later($siteId, $oldDisk, $freed, $rowId));
 
         Audit::recordOrFail('media.file.replaced', [
             'auditable_type' => Media::class,
@@ -204,17 +224,21 @@ final readonly class ReplaceMedia
     }
 
     /**
-     * Deletes the copy of a replace that did not happen, unless a row names its key by now: an upload
-     * of the same bytes under the same slug gets the same key, and its object is not ours to delete.
+     * The keys the row gave up, $key last with the time of now; each once, only the latest ones.
+     *
+     * @return list<array{key: string, at: int}>
      */
-    private function discard(string $key): void
+    private static function withKey(mixed $kept, string $key): array
     {
-        try {
-            if (! Media::query()->withTrashed()->where('storage_key', $key)->exists()) {
-                Storage::disk(MediaKey::disk())->delete($key);
+        $keys = [];
+        foreach (Cast::arr($kept) as $previous) {
+            $previous = Cast::arr($previous);
+            $old = Cast::string($previous['key'] ?? null);
+            if ($old !== '' && $old !== $key) {
+                $keys[] = ['key' => $old, 'at' => Cast::int($previous['at'] ?? null)];
             }
-        } catch (Throwable $e) {
-            report($e); // a leaked object, never a row without its file
         }
+
+        return [...array_slice($keys, 1 - self::KEPT_KEYS), ['key' => $key, 'at' => (int) now()->getTimestamp()]];
     }
 }

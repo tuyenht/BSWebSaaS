@@ -22,11 +22,10 @@ use App\Modules\Shared\Support\Cast;
  * Between the commit and the delete the key is free again: an upload of the same bytes under the same
  * name gets the same key (MediaKey::unique looks at rows only) and stores its object there. So right
  * before deleting, the website's rows are looked at once more, in the website's context (PurgedObjects:
- * one look for every file a purge batch deletes), and a key a row names by then (trashed or not) is
+ * the looks of one purge batch together), and a key a row names by then (trashed or not) is
  * kept, an old address too when a row names it as its own old address or seed source; when that look
- * fails the objects are kept too (a leak, never a row without its file). What is left is an upload
- * whose object is stored and whose row is not committed yet at that look: its object can still go,
- * and a re-upload of the same bytes puts it back (UploadMedia's self-heal).
+ * fails the objects are kept too (a leak, never a row without its file). An upload whose object is
+ * stored and whose row is not committed yet holds its key (ObjectClaims), so its object is kept too.
  *
  * A row media:rekey-site moved still has its old object at `meta.moved_from` (kept so addresses
  * already shared keep working); a purge removes that one too, so a file deleted for good is gone

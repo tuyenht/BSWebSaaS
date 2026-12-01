@@ -9,6 +9,7 @@ use App\Modules\Media\Services\PdfPages;
 use App\Modules\Media\Support\MediaKey;
 use App\Modules\Media\Support\MediaKeyPrefix;
 use App\Modules\Media\Support\MediaStorage;
+use App\Modules\Media\Support\ObjectClaims;
 use App\Modules\Media\Support\StagedUpload;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
@@ -88,6 +89,7 @@ final readonly class RegisterMediaUpload
         // server's own headers (the client chose the temp object's Content-Type), drop temp.
         $slug = MediaKey::slugFromFilename($filename);
         $finalKey = MediaKey::unique($this->prefix->forNewObject($collection), $slug, $hash, $upload->ext);
+        ObjectClaims::claim($finalKey); // until the row is committed, nobody deletes what is stored there
         // copy() returns bool on this disk ('throw' => false) — unchecked failure would persist
         // a row whose object never existed: an unrenderable orphan the picker shows as broken.
         if (! $upload->copyTo($finalKey)) {

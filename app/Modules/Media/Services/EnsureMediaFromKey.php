@@ -8,6 +8,7 @@ use App\Modules\Media\Models\Media;
 use App\Modules\Media\Support\MediaKey;
 use App\Modules\Media\Support\MediaKeyPrefix;
 use App\Modules\Media\Support\MediaStorage;
+use App\Modules\Media\Support\ObjectClaims;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteDirectory;
 use Illuminate\Support\Facades\Log;
@@ -72,6 +73,7 @@ final readonly class EnsureMediaFromKey
         $key = $this->prefix->forNewObject('library').basename($sourceKey);
         MediaKey::assertCleanPath($key);
 
+        ObjectClaims::claim($key); // until the row is committed, nobody deletes what is stored there
         $disk = Storage::disk(MediaKey::disk());
         if (! $disk->exists($key)) {
             if ($disk->exists($sourceKey)) {

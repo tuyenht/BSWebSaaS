@@ -14,7 +14,9 @@ use App\Modules\Media\Actions\ReplaceMedia;
 use App\Modules\Media\Actions\UploadMedia;
 use App\Modules\Media\Exceptions\MediaRejectedException;
 use App\Modules\Media\Jobs\CountPdfPages;
+use App\Modules\Media\Jobs\DropFreedObjects;
 use App\Modules\Media\Models\Media;
+use App\Modules\Media\Support\MediaKey;
 use App\Modules\Media\Support\MediaStorage;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -23,6 +25,7 @@ use App\Modules\Tenancy\Services\SiteCounters;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
@@ -35,10 +38,10 @@ use Tests\Fixtures\StorefrontCards;
  * «Thay tệp» in the library's file drawer (board 12): the same row gets a new file, under a new
  * address, so every place that names the row shows the new file. The new file passes the checks of a
  * normal upload; it must be of the old file's group (a picture for a picture, a PDF for a PDF) and no
- * copy of a file the library already holds. The old stored file goes for good once the change is
- * committed, so it takes the upload right and the right to delete that file, and support staff signed
- * in for a member never do it. A refused or failed replace leaves the row, the old file and the
- * storage total as they were.
+ * copy of a file the library already holds. The old stored file goes for good, though only later and
+ * when nothing of the website names it any more (DropFreedObjects), so it takes the upload right and
+ * the right to delete that file, and support staff signed in for a member never do it. A refused or
+ * failed replace leaves the row, the old file and the storage total as they were.
  */
 
 beforeEach(function (): void {
@@ -47,6 +50,7 @@ beforeEach(function (): void {
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
     Storage::fake('r2');
+    Queue::fake([DropFreedObjects::class]);
     app()->setLocale('vi');
     config(['media.storage_enforce' => false]);
     DB::connection('pgsql_admin')->table('audit_logs')->where('action', 'media.file.replaced')->delete();
@@ -141,9 +145,22 @@ function rplTotal(string $metric = MediaStorage::BYTES, int $site = 1): int
     return (int) DB::connection('pgsql_admin')->table('site_counters')->where('site_id', $site)->where('metric', $metric)->value('value');
 }
 
-/** What must not change when a replace is refused: the row, both objects' bytes and the total. */
+/** The later look at stored objects: runs what is queued, $minutes after now; how many looks ran. */
+function rplLook(int $minutes = 16): int
+{
+    $jobs = Queue::pushed(DropFreedObjects::class);
+    Queue::fake([DropFreedObjects::class]); // a look that asks for another one queues it here
+    test()->travel($minutes)->minutes();
+    $jobs->each(fn (DropFreedObjects $job) => app()->call([$job, 'handle']));
+    test()->travelBack();
+
+    return $jobs->count();
+}
+
+/** What must not change when a replace is refused: the row, its object's bytes and the total; the later look leaves no other object. */
 function rplExpectUntouched(Media $media, stdClass $before, int $total, string $bytes): void
 {
+    rplLook();
     expect(rplRow($media))->toEqual($before)
         ->and(Storage::disk('r2')->get($media->storage_key))->toBe($bytes)
         ->and(rplTotal())->toBe($total)
@@ -162,6 +179,13 @@ function rplWatchScope(): ArrayObject
     });
 
     return $scoped;
+}
+
+/** A product whose description is $html. Call inside the site. */
+function rplDescribe(string $html): void
+{
+    Product::query()->create(['sku' => 'MO-TA', 'status' => 'draft'])
+        ->translations()->create(['locale' => 'vi', 'name' => 'Máy', 'slug' => 'may-mo-ta', 'description' => $html]);
 }
 
 describe('what a replace changes', function (): void {
@@ -189,12 +213,12 @@ describe('what a replace changes', function (): void {
             ->and($row->hash)->toBe($hash)
             ->and((int) $row->size)->toBe(strlen($new))
             ->and([$row->width, $row->height])->toBe([3, 2])
-            ->and(json_decode($row->meta, true))->toBe(['note' => 'giữ']);
+            ->and(json_decode($row->meta, true))->toMatchArray(['note' => 'giữ']);
         foreach (['slug', 'original_filename', 'alt', 'title', 'folder_id', 'created_by', 'position', 'collection', 'mime', 'created_at', 'deleted_at'] as $kept) {
             expect($row->{$kept})->toEqual($before->{$kept}, $kept);
         }
         expect(Storage::disk('r2')->get($row->storage_key))->toBe($new)
-            ->and(Storage::disk('r2')->exists($before->storage_key))->toBeFalse()
+            ->and(Storage::disk('r2')->get($before->storage_key))->toBe($old) // pages kept at the edge still show it
             ->and(Storage::disk('r2')->exists($temp))->toBeFalse()
             ->and(rplTotal())->toBe(strlen($new));
     });
@@ -213,15 +237,16 @@ describe('what a replace changes', function (): void {
         'a name with no extension' => ['Máy phay', rplGif(2, 2), 'Máy phay.gif'],
     ]);
 
-    it('forgets the focal point only when the picture size changes', function (int $width, array $want): void {
+    it('forgets the focal point only when the picture size changes', function (int $width, int $height, array $want): void {
         $media = rplFile('may.png', rplPng(1, 1), ['meta' => ['focal_point' => [0.2, 0.8], 'seed_source' => 'x/y.png']]);
 
-        rplReplace(rplUser(), $media, rplStage(rplPng($width, 1, 'khác')))->assertSet('toastTone', 'success');
+        rplReplace(rplUser(), $media, rplStage(rplPng($width, $height, 'khác')))->assertSet('toastTone', 'success');
 
-        expect(json_decode(rplRow($media)->meta, true))->toEqual($want);
+        expect(collect((array) json_decode(rplRow($media)->meta, true))->except(MediaKey::PREVIOUS_KEYS)->all())->toEqual($want);
     })->with([
-        'another size' => [2, ['seed_source' => 'x/y.png']],
-        'the same size' => [1, ['focal_point' => [0.2, 0.8], 'seed_source' => 'x/y.png']],
+        'another width' => [2, 1, ['seed_source' => 'x/y.png']],
+        'another height' => [1, 2, ['seed_source' => 'x/y.png']],
+        'the same size' => [1, 1, ['focal_point' => [0.2, 0.8], 'seed_source' => 'x/y.png']],
     ]);
 
     it('counts the pages of a new PDF again, once the change is committed', function (): void {
@@ -230,7 +255,7 @@ describe('what a replace changes', function (): void {
 
         rplReplace(rplUser(), $media, rplStage(rplPdf('%thêm'), name: '01new.pdf'))->assertSet('toastTone', 'success');
 
-        expect(json_decode(rplRow($media)->meta, true))->toBe([]);
+        expect(array_keys((array) json_decode(rplRow($media)->meta, true)))->toBe([MediaKey::PREVIOUS_KEYS]);
         Queue::assertPushed(CountPdfPages::class, 1);
     });
 
@@ -257,11 +282,13 @@ describe('what a replace changes', function (): void {
         $user = rplUser();
         $media = rplFile('may-phay.png', rplPng(1, 1));
 
-        rplReplace($user, $media, rplStage(rplPng(2, 2)));
+        rplReplace($user, $media, rplStage(rplPng(2, 2, 'dài hơn')));
 
         $log = AuditLog::query()->where('action', 'media.file.replaced')->sole();
         expect($log->site_id)->toBe(1)->and($log->actor_id)->toBe($user->id)->and($log->auditable_id)->toBe($media->id)
-            ->and($log->meta)->toMatchArray(['name' => 'may-phay.png', 'from' => $media->storage_key, 'to' => rplRow($media)->storage_key]);
+            ->and($log->meta)->toMatchArray(['name' => 'may-phay.png', 'from' => $media->storage_key, 'to' => rplRow($media)->storage_key,
+                'old_size' => strlen(rplPng(1, 1)), 'new_size' => strlen(rplPng(2, 2, 'dài hơn')),
+            ]);
         foreach (['vi', 'en', 'ja', 'zh'] as $locale) {
             app()->setLocale($locale);
             expect(app(AuditCatalog::class)->label('media.file.replaced'))->not->toBe(__('admin.audit.act_other'))->not->toStartWith('admin.');
@@ -341,7 +368,7 @@ it('shows the new file in every place that uses the row, in one render of each p
 });
 
 describe('the old stored file', function (): void {
-    it('goes only after the commit', function (): void {
+    it('stays through the change, and goes later, when nothing names it any more', function (): void {
         $media = rplFile('may.png', rplPng(1, 1));
         $temp = rplStage(rplPng(2, 2));
 
@@ -349,10 +376,29 @@ describe('the old stored file', function (): void {
             app(ReplaceMedia::class)->handle(Media::query()->whereKey($media->id), $temp);
 
             expect(Media::query()->findOrFail($media->id)->storage_key)->not->toBe($media->storage_key)
-                ->and(Storage::disk('r2')->exists($media->storage_key))->toBeTrue(); // still inside the transaction
+                ->and(Queue::pushed(DropFreedObjects::class))->toHaveCount(0); // asked for only after the commit
         });
 
-        expect(Storage::disk('r2')->exists($media->storage_key))->toBeFalse()
+        expect(rplLook(0))->toBe(1)->and(Storage::disk('r2')->exists($media->storage_key))->toBeTrue();
+    });
+
+    it('is there as long as a page kept at the edge may show it, then goes', function (): void {
+        $media = rplFile('may.png', rplPng(1, 1));
+        rplReplace(rplUser(), $media, rplStage(rplPng(2, 2)))->assertSet('toastTone', 'success');
+
+        $job = Queue::pushed(DropFreedObjects::class)->sole();
+        $due = $job->delay instanceof DateTimeInterface ? $job->delay->getTimestamp() : 0;
+        // a customer domain's pages live up to six minutes at the edge, and a job run early does nothing
+        expect($due)->toBeGreaterThan(now()->addMinutes(6)->getTimestamp());
+        test()->travel(6)->minutes();
+        app()->call([$job, 'handle']);
+        test()->travelBack();
+        expect(Storage::disk('r2')->exists($media->storage_key))->toBeTrue();
+
+        rplLook();
+
+        expect(Queue::pushed(DropFreedObjects::class))->toHaveCount(0)
+            ->and(Storage::disk('r2')->exists($media->storage_key))->toBeFalse()
             ->and(Storage::disk('r2')->exists((string) rplRow($media)->storage_key))->toBeTrue();
     });
 
@@ -402,6 +448,7 @@ describe('the old stored file', function (): void {
 
         rplReplace(rplUser(), $media, rplStage(rplPng(2, 2)))->assertSet('toastTone', 'success');
 
+        rplLook();
         expect(Storage::disk('r2')->exists('seed-demo/library/may-abcd.png'))->toBeTrue()
             ->and(rplRow($media)->storage_key)->toStartWith(siteCode(1).'/may-');
     });
@@ -415,9 +462,163 @@ describe('the old stored file', function (): void {
 
         rplReplace(rplUser(), $media, rplStage(rplPng(2, 2)))->assertSet('toastTone', 'success');
 
+        rplLook();
         expect(Storage::disk('r2')->exists('a/library/may-cu.png'))->toBe($shared)
-            ->and(json_decode(rplRow($media)->meta, true))->toBe(['moved_from' => 'a/library/may-cu.png']); // old content still finds the row
+            ->and(Storage::disk('r2')->exists($media->storage_key))->toBeFalse()
+            ->and(json_decode(rplRow($media)->meta, true))->toMatchArray(['moved_from' => 'a/library/may-cu.png']); // old content still finds the row
     })->with(['no one else' => [false], 'another file' => [true]]);
+
+    it('stays while a product’s description shows it, and goes once the description is edited', function (): void {
+        $media = rplFile('may.png', rplPng(1, 1));
+        $address = 'https://files.example.test/cdn-cgi/image/width=800/'.$media->storage_key;
+        $product = app(Tenancy::class)->enter(1, function () use ($address): Product {
+            $product = Product::query()->create(['sku' => 'VMC-850', 'status' => 'draft']);
+            $product->translations()->create(['locale' => 'vi', 'name' => 'Máy phay', 'slug' => 'may-phay', 'description' => '<p><img src="'.$address.'"></p>']);
+
+            return $product;
+        });
+
+        rplReplace(rplUser(), $media, rplStage(rplPng(2, 2)))->assertSet('toastTone', 'success');
+
+        rplLook();
+        expect(Storage::disk('r2')->get($media->storage_key))->toBe(rplPng(1, 1));
+        rplLook(80);
+        expect(Storage::disk('r2')->get($media->storage_key))->toBe(rplPng(1, 1));
+
+        DB::connection('pgsql_admin')->table('product_translations')->where('product_id', $product->id)->update(['description' => '<p>Không còn ảnh</p>']);
+        rplLook(450);
+        expect(Storage::disk('r2')->exists($media->storage_key))->toBeFalse();
+    });
+
+    it('stays when the row takes it back, and through a second change right after', function (): void {
+        $user = rplUser();
+        $media = rplFile('may.png', rplPng(1, 1));
+        $first = $media->storage_key;
+        rplReplace($user, $media, rplStage(rplPng(2, 2)))->assertSet('toastTone', 'success');
+        $looks = Queue::pushed(DropFreedObjects::class);
+        $this->travel(14)->minutes();
+        rplReplace($user, $media, rplStage(rplPng(1, 1)))->assertSet('toastTone', 'success');
+        expect(rplRow($media)->storage_key)->toBe($first);
+
+        // the first change's look, now that the row holds the file again
+        $this->travel(2)->minutes();
+        $looks->each(fn (DropFreedObjects $job) => app()->call([$job, 'handle']));
+        expect(Storage::disk('r2')->get($first))->toBe(rplPng(1, 1));
+
+        // given up once more: pages made a moment ago show it, whatever the older look was about
+        rplReplace($user, $media, rplStage(rplPng(2, 2)))->assertSet('toastTone', 'success');
+        $this->travel(2)->minutes();
+        $looks->each(fn (DropFreedObjects $job) => app()->call([$job, 'handle']));
+        expect(Storage::disk('r2')->exists($first))->toBeTrue();
+        $this->travelBack();
+
+        rplLook(60);
+        expect(Storage::disk('r2')->exists($first))->toBeFalse()
+            ->and(Storage::disk('r2')->get((string) rplRow($media)->storage_key))->toBe(rplPng(2, 2));
+    });
+
+    it('is remembered by the row under its former address, the latest ten', function (): void {
+        $media = rplFile('may.png', rplPng(1, 1), ['meta' => [MediaKey::PREVIOUS_KEYS => array_map(
+            static fn (int $n): array => ['key' => "a/x-{$n}.png", 'at' => $n], range(1, 12),
+        )]]);
+        $user = rplUser();
+
+        rplReplace($user, $media, rplStage(rplPng(2, 2)))->assertSet('toastTone', 'success');
+        $second = (string) rplRow($media)->storage_key;
+        rplReplace($user, $media, rplStage(rplPng(1, 1)))->assertSet('toastTone', 'success');
+        rplReplace($user, $media, rplStage(rplPng(2, 2)))->assertSet('toastTone', 'success');
+
+        $kept = array_column(json_decode(rplRow($media)->meta, true)[MediaKey::PREVIOUS_KEYS], 'at', 'key');
+        expect(array_keys($kept))->toBe([...array_map(static fn (int $n): string => "a/x-{$n}.png", range(5, 12)), $second, $media->storage_key])
+            ->and($kept[$media->storage_key])->toBeGreaterThan(now()->subMinute()->getTimestamp());
+    });
+
+    it('is never asked for twice by a change that rolled back, and the copy it left goes later', function (): void {
+        $media = rplFile('may.png', rplPng(1, 1));
+        $copy = siteCode(1).'/may-'.substr(hash('sha256', rplPng(2, 2)), 0, 4).'.png';
+        $temp = rplStage(rplPng(2, 2));
+
+        expect(fn () => app(Tenancy::class)->enter(1, function () use ($media, $temp): never {
+            app(ReplaceMedia::class)->handle(Media::query()->whereKey($media->id), $temp);
+            throw new LogicException('later work failed');
+        }))->toThrow(LogicException::class);
+
+        $job = Queue::pushed(DropFreedObjects::class)->sole();
+        expect($job->keys)->toBe([$copy])->and($job->siteId)->toBe(1)->and(Storage::disk('r2')->exists($copy))->toBeTrue();
+        rplLook();
+        expect(Storage::disk('r2')->exists($copy))->toBeFalse()->and(Storage::disk('r2')->exists($media->storage_key))->toBeTrue();
+    });
+});
+
+/*
+ * Two people at once. No change deletes anything while it runs, so whatever the order, an object goes
+ * only by the later look, which keeps everything a committed row names and everything claimed.
+ */
+describe('two changes at once', function (): void {
+    it('keeps the file when the same bytes are sent twice for one row', function (): void {
+        $media = rplFile('may.png', rplPng(1, 1));
+        $bytes = rplPng(2, 2);
+        $key = siteCode(1).'/may-'.substr(hash('sha256', $bytes), 0, 4).'.png';
+        $temp = rplStage($bytes);
+        $raced = false;
+        // the other submit, with the same address, commits before this one's lock
+        DB::listen(function (QueryExecuted $query) use (&$raced, $media, $bytes, $key): void {
+            if (! $raced && str_contains($query->sql, 'pg_advisory_xact_lock_shared')) {
+                $raced = true;
+                DB::connection('pgsql_admin')->table('media')->where('id', $media->id)->update(['storage_key' => $key, 'hash' => hash('sha256', $bytes)]);
+            }
+        });
+
+        rplReplace(rplUser(), $media, $temp)->assertSet('toast', __('media.err_replace_same'));
+
+        expect($raced)->toBeTrue()->and(rplRow($media)->storage_key)->toBe($key);
+        rplLook();
+        expect(Storage::disk('r2')->get($key))->toBe($bytes);
+    });
+
+    it('keeps the file of the winner when an upload and a change of the same bytes meet and the upload rolls back', function (): void {
+        $media = rplFile('may.png', rplPng(1, 1));
+        $bytes = rplPng(2, 2);
+        expect(fn () => app(Tenancy::class)->enter(1, function () use ($bytes): never {
+            app(UploadMedia::class)->handle(UploadedFile::fake()->createWithContent('may.png', $bytes));
+            throw new LogicException('the upload fails late');
+        }))->toThrow(LogicException::class, 'the upload fails late');
+
+        rplReplace(rplUser(), $media, rplStage($bytes))->assertSet('toastTone', 'success');
+
+        $key = (string) rplRow($media)->storage_key;
+        rplLook();
+        expect($key)->toBe(siteCode(1).'/may-'.substr(hash('sha256', $bytes), 0, 4).'.png')
+            ->and(Storage::disk('r2')->get($key))->toBe($bytes);
+    });
+
+    it('holds a claim on the new address until it commits', function (): void {
+        $media = rplFile('may.png', rplPng(1, 1));
+        $key = siteCode(1).'/may-'.substr(hash('sha256', rplPng(2, 2)), 0, 4).'.png';
+        $temp = rplStage(rplPng(2, 2));
+        $free = static fn (): bool => DB::connection('pgsql_admin')->transaction(
+            static fn (): bool => (bool) DB::connection('pgsql_admin')->scalar("select pg_try_advisory_xact_lock(hashtext('media-object:1'), hashtext(?) & 255)", [$key]),
+        );
+
+        app(Tenancy::class)->enter(1, function () use ($media, $temp, $free): void {
+            expect($free())->toBeTrue();
+            app(ReplaceMedia::class)->handle(Media::query()->whereKey($media->id), $temp);
+            expect($free())->toBeFalse();
+        });
+
+        expect($free())->toBeTrue();
+    });
+});
+
+/*
+ * A form opened before the change still holds the old address, and finds the row by it when it saves.
+ * The row remembers its former addresses (MediaKey::PREVIOUS_KEYS); the forms do not read them yet.
+ */
+describe('a form opened before the change', function (): void {
+    it('saves a post’s text that shows the picture by its old address')->todo('the lookup is in EntryProseBody, outside the media code');
+    it('saves the settings’ brand picture and undoes it by its old address')->todo('the lookups are in the settings code (SetBrandImages, ResetSettingsSection, BranchList), outside the media code');
+    it('prints the post’s cover by its row')->todo('the print is in the post editor, outside the media code');
+    it('keeps the category’s and the e-mail’s picture')->todo('the lookups are in EditsTaxonomyTree and EmailSettings, outside the media code');
 });
 
 describe('what is refused, with nothing changed', function (): void {
@@ -499,7 +700,8 @@ describe('what is refused, with nothing changed', function (): void {
             ->and($toast)->toBe(__('media.err_replace_duplicate', ['name' => 'vua-tai.png']))
             ->and(rplRow($media))->toEqual($before)
             ->and(Storage::disk('r2')->get($media->storage_key))->toBe(rplPng(1, 1))
-            // the other upload's object has the same address: it is not this replace's to delete
+            // the other upload's object has the same address: it is not this replace's to give away
+            ->and(rplLook())->toBe(1)
             ->and(Storage::disk('r2')->exists(siteCode(1).'/may-'.substr(hash('sha256', $bytes), 0, 4).'.png'))->toBeTrue();
     });
 
@@ -558,6 +760,8 @@ describe('what is refused, with nothing changed', function (): void {
 
         expect(rplRow($media))->toEqual($before)->and(rplTotal())->toBe($total)
             ->and(Storage::disk('r2')->get($media->storage_key))->toBe(rplPng(1, 1));
+        // storage may have stored the copy before it answered with a failure
+        expect(Queue::pushed(DropFreedObjects::class)->sole()->keys)->toBe([siteCode(1).'/may-'.substr(hash('sha256', rplPng(2, 2)), 0, 4).'.png']);
     });
 });
 
@@ -672,6 +876,71 @@ describe('who may', function (): void {
         'someone else’s' => [false, false, false],
     ]);
 
+    it('with the own right takes no file a text of the website holds the address of', function (Closure $write, array $rights, bool $may): void {
+        $user = rplUser($rights);
+        $media = rplFile('may.png', rplPng(1, 1), ['created_by' => $user->id, 'meta' => ['moved_from' => 'a/library/may-cu.png']]);
+        app(Tenancy::class)->enter(1, fn () => $write($media));
+        $before = rplRow($media);
+        $total = rplTotal();
+        $temp = rplStage(rplPng(2, 2));
+
+        app(Tenancy::class)->enter(1, function () use ($user, $media, $temp, $may): void {
+            $page = rplOpen($user, $media);
+            expect($page->instance()->replaceHeld($media->ulid))->toBe($may ? 1 : -1);
+            $page->call('replaceDetail', $media->ulid, $temp)->assertSet('toastTone', $may ? 'success' : 'error');
+            if (! $may) {
+                $page->assertSet('toast', __('media.err_replace_held'));
+            }
+        });
+
+        $may ? expect(rplRow($media)->hash)->toBe(hash('sha256', rplPng(2, 2))) : rplExpectUntouched($media, $before, $total, rplPng(1, 1));
+    })->with([
+        'a description' => [fn (Media $m) => rplDescribe('<img src="https://x.test/'.$m->storage_key.'">')],
+        'a description, under the older address' => [fn (Media $m) => rplDescribe('<a href="https://x.test/a/library/may-cu.png">cũ</a>')],
+    ])->with([
+        'own' => [['media.view', 'media.upload', 'media.delete.own'], false],
+        'any' => [RPL_RIGHTS, true],
+    ]);
+
+    it('counts a search that takes too long as a text that holds the address', function (): void {
+        $user = rplUser(['media.view', 'media.upload', 'media.delete.own']);
+        $media = rplFile('may.png', rplPng(1, 1), ['created_by' => $user->id]);
+        $before = rplRow($media);
+        $total = rplTotal();
+        $temp = rplStage(rplPng(2, 2));
+        // the search waits for a table somebody holds, longer than a person is made to wait
+        $admin = DB::connection('pgsql_admin');
+        $admin->beginTransaction();
+        try {
+            $admin->statement('lock table product_translations in access exclusive mode');
+            app(Tenancy::class)->enter(1, function () use ($user, $media, $temp): void {
+                $page = rplOpen($user, $media);
+                expect($page->instance()->replaceHeld($media->ulid))->toBe(-1);
+                $page->call('replaceDetail', $media->ulid, $temp)->assertSet('toast', __('media.err_replace_held'));
+            });
+        } finally {
+            $admin->rollBack();
+        }
+
+        rplExpectUntouched($media, $before, $total, rplPng(1, 1));
+    });
+
+    it('answers how many places hold the address only to someone who may replace, about the open file', function (): void {
+        $media = rplFile('may.png', rplPng(1, 1));
+        app(Tenancy::class)->enter(1, fn () => rplDescribe('<img src="/'.$media->storage_key.'">'));
+        foreach ([['media.view', 'media.delete.any'], ['media.view', 'media.upload']] as $rights) {
+            $user = rplUser($rights);
+            app(Tenancy::class)->enter(1, fn () => rplOpen($user, $media)->call('replaceHeld', $media->ulid)->assertForbidden());
+        }
+
+        $user = rplUser();
+        app(Tenancy::class)->enter(1, function () use ($user, $media): void {
+            $open = rplOpen($user, $media)->instance();
+            expect($open->replaceHeld($media->ulid))->toBe(1)
+                ->and($open->replaceHeld('01ARZ3NDEKTSV4RRFFQ69G5FAV'))->toBe(0);
+        });
+    });
+
     it('with the any right takes anyone’s file, in use or not', function (): void {
         $media = rplFile('may.png', rplPng(1, 1), ['created_by' => User::factory()->create()->id]);
 
@@ -702,6 +971,7 @@ describe('who may', function (): void {
 
         expect($changed)->toBeTrue()
             ->and(rplRow($media)->hash)->toBe(hash('sha256', rplPng(1, 1)))
+            ->and(rplLook())->toBe(1)
             ->and(Storage::disk('r2')->allFiles())->toBe([$media->storage_key])
             ->and(rplTotal())->toBe($total);
     })->with([
@@ -846,10 +1116,10 @@ describe('the drawer', function (): void {
         app(Tenancy::class)->enter(1, function () use ($user, $media): void {
             rplOpen($user, $media)
                 ->assertSee('Thay tệp')
-                ->assertSee('Giữ nguyên mô tả và mọi nơi đang dùng — các nơi đó tự đổi theo tệp mới.')
+                ->assertSee('Những nơi chọn tệp này từ Thư viện tự đổi theo tệp mới; mô tả sản phẩm và liên kết đã sao chép thì không tự đổi.')
                 ->assertSee('Thay tệp…')
                 ->assertSee('Thay tệp cho "may-phay.png"?')
-                ->assertSee('Địa chỉ tệp sẽ đổi — chỗ nào ngoài website đang dùng địa chỉ cũ cần dán lại.')
+                ->assertSee('Mô tả sản phẩm và liên kết đã sao chép trong website vẫn hiện tệp cũ cho đến khi được sửa; chỗ nào ngoài website đang dùng địa chỉ cũ cần dán lại.')
                 ->assertDontSee('nơi đang dùng ảnh này tự đổi theo tệp mới.')
                 ->assertSee('Chọn tệp thay thế')
                 ->assertSeeHtml('accept="image/jpeg,image/png,image/webp,image/gif"');
@@ -865,6 +1135,14 @@ describe('the drawer', function (): void {
         $media = rplFile('bao-gia.pdf', rplPdf());
 
         app(Tenancy::class)->enter(1, fn () => rplOpen($user, $media)->assertSeeHtml('accept="application/pdf"'));
+    });
+
+    it('is not offered where no upload could take the file’s place', function (): void {
+        $user = rplUser();
+        $media = rplFile('bo-cai.zip', 'PK', ['mime' => 'application/zip']);
+
+        app(Tenancy::class)->enter(1, fn () => rplOpen($user, $media)->assertSet('pickerDetailUlid', $media->ulid)
+            ->assertDontSee(__('media.drw.replace_btn'))->assertDontSeeHtml('bsMediaReplace'));
     });
 
     it('tells a failed upload in plain words, and never text sent by the browser', function (string $reason, string $key): void {
@@ -897,6 +1175,7 @@ describe('the drawer', function (): void {
         $user = rplUser();
         $answers = app(Tenancy::class)->enter(1, fn (): array => array_column(ScreenGuide::for('media', $user, 'X')->toArray($user, 1)['faq'], 'a'));
 
-        expect(implode(' ', $answers))->toContain('Địa chỉ tệp sẽ đổi')->toContain('không gỡ được bản cũ');
+        expect(implode(' ', $answers))->toContain('Địa chỉ tệp sẽ đổi')->toContain('không gỡ được bản cũ')
+            ->toContain('Mô tả sản phẩm và liên kết đã sao chép trong website vẫn hiện tệp cũ cho đến khi được sửa');
     });
 });

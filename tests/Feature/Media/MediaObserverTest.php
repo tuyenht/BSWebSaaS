@@ -3,6 +3,7 @@
 use App\Modules\Media\Actions\PurgeMedia;
 use App\Modules\Media\Actions\TrashMedia;
 use App\Modules\Media\Actions\UploadMedia;
+use App\Modules\Media\Jobs\DropFreedObjects;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Models\Mediable;
 use App\Modules\Media\Support\MediaStorage;
@@ -11,6 +12,7 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 
 /*
@@ -159,6 +161,39 @@ it('looks at the website\'s rows once for all the files one purge deletes', func
         Storage::disk('r2')->assertMissing($media->storage_key);
     }
 });
+
+/*
+ * Somebody is storing the same bytes under the key a purge just freed, for a row nobody can see yet:
+ * the object is theirs. It is looked at again later, and only goes when no row came of it.
+ */
+it('leaves a stored file somebody claims to a later look, which deletes it only when no row came of it', function (bool $came): void {
+    Queue::fake([DropFreedObjects::class]);
+    $rows = app(Tenancy::class)->enter(1, fn (): Collection => trashedFiles(2));
+    $key = $rows[0]->storage_key;
+
+    $other = DB::connection('pgsql_admin');
+    $other->beginTransaction();
+    try {
+        $other->select("select pg_advisory_xact_lock_shared(hashtext('media-object:1'), hashtext(?) & 255)", [$key]);
+        app(Tenancy::class)->enter(1, fn () => app(PurgeMedia::class)->purge(Media::onlyTrashed()->get()));
+        Storage::disk('r2')->assertExists($key);
+        if ($came) {
+            $other->table('media')->insert(['site_id' => 1, 'ulid' => '01hzzzzzzzzzzzzzzzzzzzzzzz', 'collection' => 'library', 'hash' => str_repeat('9', 64),
+                'disk' => 'r2', 'storage_key' => $key, 'mime' => 'image/png', 'size' => 6, 'created_at' => now(), 'updated_at' => now()]);
+        }
+    } finally {
+        $other->commit();
+    }
+
+    Storage::disk('r2')->assertMissing($rows[1]->storage_key);
+    $job = Queue::pushed(DropFreedObjects::class)->sole();
+    expect($job->keys)->toBe([$key]);
+    // a text that links to a file deleted for good does not keep it
+    expect($job->texts)->toBeFalse();
+    $this->travel(16)->minutes();
+    app()->call([$job, 'handle']);
+    expect(Storage::disk('r2')->exists($key))->toBe($came);
+})->with(['a row came' => [true], 'nothing came' => [false]]);
 
 /*
  * A moved file keeps its old address (`meta.moved_from`). When some row of the website names that

@@ -198,9 +198,10 @@ export function mediaDrawer(cfg) {
  * replaceDetail, which checks everything again and says how it went. The part lives as long as its
  * file's drawer: closing the drawer stops the upload, and nothing is replaced.
  *
- * @param {{ ulid: string, presign: string, types: string[], max: number, ok: string }} cfg
+ * @param {{ ulid: string, presign: string, types: string[], max: number, ok: string, held: string }} cfg
  *   the open file, the presign address, the types its group takes, the size limit, the word of the
- *   question's button (its title comes with the event: the name may change with the file).
+ *   question's button (its title comes with the event: the name may change with the file), and the
+ *   sentence about places that hold the address as plain text, counted when the question opens.
  */
 export function mediaReplace(cfg) {
     let abort = null;
@@ -209,6 +210,7 @@ export function mediaReplace(cfg) {
 
     return {
         ask: null,
+        held: '',
 
         init() {
             wire = window.Livewire.find(this.$wire.$id);
@@ -228,6 +230,15 @@ export function mediaReplace(cfg) {
         show(title) {
             if (!abort) {
                 this.ask = { title, ok: cfg.ok };
+                this.held = '';
+                wire.replaceHeld(cfg.ulid).then((n) => {
+                    if (n > 0) {
+                        this.held = cfg.held.replace(':n', n < 50 ? n : '50+');
+                    } else if (n < 0 && this.ask) {
+                        this.close();
+                        wire.replaceFailed('replace_held');
+                    }
+                }, () => {});
             }
         },
 
