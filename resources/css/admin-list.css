@@ -1846,7 +1846,7 @@
 
         .list-rows[data-kind='facts'][data-cols='sites'][data-sup] .list-c-act > .list-acts {
             display: grid;
-            grid-template-columns: auto auto;
+            grid-template-columns: minmax(0, 1fr) auto;
             grid-template-areas: 'o m' 'l l';
             justify-content: end;
             justify-items: end;
