@@ -9637,7 +9637,6 @@
     "entries.pb.ins": "Insert a block here",
     "entries.pb.end": "Add a block at the end of the page",
     "entries.pb.dup": "Duplicate",
-    "entries.pb.note_close": "Close the message",
     "entries.ins.title": "Choose a block to insert",
     "entries.ins.sub": "It goes in exactly where you chose on the page.",
     "entries.ins.close": "Close the Choose a block box",

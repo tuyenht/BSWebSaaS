@@ -764,6 +764,10 @@ html.pb-lock body {
     font-size: var(--text-small);
     color: var(--color-text-strong);
     transform: translateX(-50%);
+
+    & > svg {
+        color: var(--color-danger-text);
+    }
 }
 
 .pb-scl {

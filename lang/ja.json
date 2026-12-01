@@ -9637,7 +9637,6 @@
     "entries.pb.ins": "ここにブロックを挿入",
     "entries.pb.end": "ページの最後にブロックを追加",
     "entries.pb.dup": "複製",
-    "entries.pb.note_close": "メッセージを閉じる",
     "entries.ins.title": "挿入するブロックを選択",
     "entries.ins.sub": "ページ上で選んだ位置にそのまま挿入されます。",
     "entries.ins.close": "「挿入するブロックを選択」を閉じる",

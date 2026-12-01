@@ -81,13 +81,7 @@
     {{-- why the last change was refused (the page holds the most blocks, the most shared blocks): stays
          until closed or the next change goes through --}}
     @error('blocks')
-        <div class="pb-note" role="alert" wire:key="pb-note-{{ md5($message) }}" x-data="{ off: false }" x-show="! off" data-pb-note>
-            <x-bs-admin::icon name="ri-error-warning" class="size-5 shrink-0 text-danger-text" />
-            <p class="m-0 flex-1">{{ $message }}</p>
-            <button type="button" class="pb-ib pb-ib--sq border-0" x-on:click="off = true" title="{{ __('entries.pb.note_close') }}" aria-label="{{ __('entries.pb.note_close') }}">
-                <x-bs-admin::icon name="ri-close" class="size-4" />
-            </button>
-        </div>
+        <x-bs-admin::alert color="danger" icon="ri-error-warning" dismissible class="pb-note" wire:key="pb-note-{{ md5($message) }}" data-pb-note>{{ $message }}</x-bs-admin::alert>
     @enderror
     <form x-ref="form" method="post" enctype="multipart/form-data" class="hidden" aria-hidden="true" wire:ignore>
         <input type="hidden" name="_token" value="{{ csrf_token() }}">
