@@ -1828,10 +1828,20 @@
     /* With «Đăng nhập dưới tên khách hàng» on the rows too (data-sup: the member may sign in as a customer),
        the actions column holds [Mở website][⋮] over [Đăng nhập dưới tên khách hàng], so the ⋮ never sits
        alone; from board 04's wide table (1180 = 73.75rem) at the default text size the three sit on one
-       line (board 04 .wn-cact). */
+       line (board 04 .wn-cact). When the row has no room for that column beside the others at their least
+       widths (the name 11.25rem, the customer 7.5rem), the whole column, its header «Thao tác» too, moves
+       to a second line of the row, at its right: the header and the rows wrap at the same width because
+       their cells share the same bases, and the auto margin only takes room on a line of its own (on the
+       first line the name grows into it), so the name is never squeezed and the row never overflows. */
     @container list (width >= 48rem) {
+        .list-rows[data-kind='facts'][data-cols='sites'][data-sup] .list-r {
+            flex-wrap: wrap;
+            row-gap: 0.75rem;
+        }
+
         .list-rows[data-kind='facts'][data-cols='sites'][data-sup] .list-c-act {
             flex: 0 0 max(16.25rem, calc(18.5 * var(--text-body)));
+            margin-inline-start: auto;
         }
 
         .list-rows[data-kind='facts'][data-cols='sites'][data-sup] .list-c-act > .list-acts {
