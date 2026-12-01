@@ -3577,6 +3577,7 @@
     "admin.ntf.none_unread": "未読の通知はありません。",
     "admin.ntf.undone": "元に戻しました。",
     "admin.ntf.see_all": "すべて表示",
+    "admin.ntf.prefs": "通知設定",
     "admin.ntf.search_label": "内容または関係者で検索",
     "admin.ntf.search_ph": "ナムさん、5軸フライス盤…",
     "admin.ntf.search_clear": "検索をクリア",
