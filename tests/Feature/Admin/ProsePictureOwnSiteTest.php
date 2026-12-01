@@ -215,6 +215,30 @@ it('counts each picture that is not this website\'s once', function (): void {
     });
 });
 
+it('counts a picture whose id is no number the library can hold', function (): void {
+    poIn(1, function (): void {
+        $stored = app(EntryProseBody::class)->forStorage('<p>a</p><img data-media-id="99999999999999999999" alt=it\'s>');
+
+        expect($stored['html'])->toContain('data-media-id="99999999999999999999"')
+            ->and($stored['foreign'])->toBe(1);
+    });
+});
+
+it('looks pictures up within this website, besides the rows the database shows it', function (): void {
+    poIn(1, function (): void {
+        $prose = app(EntryProseBody::class);
+        $address = e($prose->editorUrl($this->own->storage_key));
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $prose->forStorage('<img src="'.$address.'" alt=""><img data-media-id="'.$this->foreign.'" alt="">');
+        $lookups = array_values(array_filter(array_column(DB::getQueryLog(), 'query'), fn (string $sql): bool => str_contains($sql, 'from "media"')));
+        DB::disableQueryLog();
+        DB::flushQueryLog();
+
+        expect($lookups)->toHaveCount(2)->each->toContain('"media"."site_id" = ?');
+    });
+});
+
 it('returns text the casts store unchanged, so what was judged is what is stored', function (string $html): void {
     poIn(1, function () use ($html): void {
         $stored = app(EntryProseBody::class)->forStorage(poMarkup($html, $this->own->id, $this->foreign));
