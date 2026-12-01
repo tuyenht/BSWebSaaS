@@ -14,6 +14,7 @@ use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteFeature;
 use App\Modules\Tenancy\Models\SiteLocale;
+use App\Modules\Tenancy\Services\SiteCounters;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 use Livewire\Livewire;
@@ -325,6 +326,39 @@ it('counts a template\'s pictures against the website\'s storage: a website that
         expect($component->get('blocks'))->toBe([])
             ->and($component->errors()->first('blocks'))->toBe(__('media.err_storage_full'))
             ->and(Media::query()->withTrashed()->count())->toBe(0);
+    });
+});
+
+it('copies all of a template\'s pictures or none: one that does not fit takes back those copied before it', function (): void {
+    config(['media.storage_enforce' => true]);
+    $library = app(PageTemplateLibrary::class);
+    $files = $library->slots();
+    $template = null;
+    foreach ($library->templates() as $card) {
+        $candidate = $library->template($card['key']);
+        $slots = $candidate === null ? [] : TemplateMedia::slotsIn($candidate['blocks']);
+        if (count(array_unique(array_map(fn (string $slot): string => (string) hash_file('sha256', $files[$slot]['path']), $slots))) >= 2) {
+            $template = $candidate;
+            break;
+        }
+    }
+    expect($template)->not->toBeNull('no template with two different pictures');
+    $first = (int) filesize($files[TemplateMedia::slotsIn($template['blocks'])[0]]['path']);
+
+    app(Tenancy::class)->enter(1, function () use ($template, $first): void {
+        // room for the first picture only
+        SiteFeature::query()->create(['feature_key' => MediaStorage::FEATURE, 'value' => 1]);
+        app(SiteCounters::class)->add(MediaStorage::BYTES, 1048576 - $first);
+        $member = ptlMember();
+        $page = ptlPage($member, []);
+
+        Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid])
+            ->call('applyPageTemplate', $template['key'])
+            ->assertHasErrors('blocks')
+            ->assertSet('blocks', []);
+        expect(Media::query()->withTrashed()->count())->toBe(0)
+            ->and(Storage::disk('r2')->allFiles())->toBe([])
+            ->and(app(SiteCounters::class)->read([MediaStorage::BYTES])['values'][MediaStorage::BYTES])->toBe(1048576 - $first);
     });
 });
 
