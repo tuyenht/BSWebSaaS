@@ -479,7 +479,7 @@ it('signs the member out at the next request once the console ends the session, 
     expect(fromConsole($staff, fn (): bool => app(SupportSignIn::class)->end($staff, $code)))->toBeTrue();
 
     $via === 'page'
-        ? $this->get('http://a.test/admin')->assertRedirectContains('/admin/login')
+        ? $this->get('http://a.test/admin')->assertRedirect(route('platform.support.back', ['e' => 'ended', 's' => Site::query()->findOrFail(1)->ulid]))
         : $this->withHeader('X-Livewire', '1')->post('http://a.test/livewire/update', [])->assertForbidden();
 
     $this->assertGuest();
@@ -520,7 +520,7 @@ it('ends the staff member\'s other open session, on another site and browser, wh
     // the first browser is signed out at its next request, and no second end row is written
     $this->get('http://b.test/admin')->assertOk();
     backToBrowser($browserOne);
-    $this->get('http://a.test/admin')->assertRedirectContains('/admin/login');
+    $this->get('http://a.test/admin')->assertRedirect(route('platform.support.back', ['e' => 'ended', 's' => Site::query()->findOrFail(1)->ulid]));
     $this->assertGuest();
 
     $rows = collect(sessions()->page($staff)['rows'])->keyBy('session');
