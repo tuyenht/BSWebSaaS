@@ -25,9 +25,11 @@ final readonly class PresignMediaUpload
     ) {}
 
     /**
+     * @param  int  $replacedSize  the bytes of the file this one takes the place of (0: a new file): only
+     *                             the difference has to fit
      * @return array{url: string, headers: array<string, mixed>, tempKey: string}
      */
-    public function handle(string $filename, string $declaredMime, int $declaredSize, string $siteName): array
+    public function handle(string $filename, string $declaredMime, int $declaredSize, string $siteName, int $replacedSize = 0): array
     {
         MediaKey::assertConfigured(); // fail loud + clean if the R2 disk has no bucket/creds (.env drift)
 
@@ -39,8 +41,8 @@ final readonly class PresignMediaUpload
             throw new MediaRejectedException('too_large');
         }
         // With the storage switch on, a file that would not fit is told so before its bytes travel
-        // (register checks again, in the same statement that counts it).
-        if (! $this->storage->fits($declaredSize)) {
+        // (register and replace check again, in the same statement that counts it).
+        if (! $this->storage->fits($declaredSize - max(0, $replacedSize))) {
             throw new MediaRejectedException('storage_full');
         }
 
