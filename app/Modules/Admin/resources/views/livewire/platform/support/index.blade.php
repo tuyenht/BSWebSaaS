@@ -52,7 +52,7 @@
     $matched = $counts[$tab] ?? 0;
 
     $at = fn ($t) => $siteTime->forDisplay($t);
-    $whys = ['left', 'expired', 'replaced', 'ended_by', 'another_site', 'staff_lost_right', 'switched_off', 'site_inactive'];
+    $whys = ['left', 'expired', 'replaced', 'ended_by', 'another_site', 'staff_lost_right', 'switched_off', 'site_inactive', 'member_removed'];
 @endphp
 <div class="flex flex-col gap-4">
     <header class="flex flex-col gap-1">
