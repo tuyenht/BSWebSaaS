@@ -42,7 +42,7 @@
             @if ($busy || $form)
                 <div role="status" aria-live="polite" class="flex items-center gap-2.5 rounded-md bg-surface-muted p-4 text-body"
                      @unless ($busy) wire:loading.flex wire:target="submit" @endunless>
-                    <x-bs-admin::icon name="ri-loader-4" class="size-[calc(1.25rem+var(--user-text-boost))] shrink-0 animate-spin text-accent motion-reduce:animate-none" />
+                    <x-bs-admin::icon name="ri-loader-4" class="size-[calc(1.25rem+var(--user-text-boost))] shrink-0 animate-spin text-primary-text motion-reduce:animate-none" />
                     <span class="[overflow-wrap:anywhere]">{{ __('admin.support.start_busy', ['site' => $siteName, 'member' => $chosenName]) }}</span>
                 </div>
             @endif
