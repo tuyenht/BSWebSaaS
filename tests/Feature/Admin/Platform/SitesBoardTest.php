@@ -7,9 +7,12 @@ use App\Modules\Admin\Support\Sites\SiteDirectory;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\Tenancy;
+use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
 
@@ -29,6 +32,8 @@ beforeEach(function (): void {
     app(TeamContext::class)->forget();
     app(PlatformAccess::class)->forgetMemo();
     app()->setLocale('vi'); // Livewire::test renders outside the locale middleware
+    // the console's pages are tested where they are served: Livewire's test requests are built on this host
+    $this->app->instance('request', Request::create(wsHost().'/sites'));
     // the seeded ulids are not real ones, and the screens take only ulids from the browser
     $admin = DB::connection('pgsql_admin');
     $admin->table('tenants')->where('id', 1)->update(['ulid' => (string) Str::ulid()]);
@@ -126,7 +131,7 @@ it('says a customer with no plan has none, in the list and on the website page, 
 it('lets support see every website with a note that changes are locked, and draws billing the no-permission card', function (): void {
     $this->actingAs(wsStaff('support'))->get(wsHost().'/sites')->assertOk()
         ->assertSee('a.test')
-        ->assertSee(__('admin.psites.role_strip_view', ['role' => __('admin.customers_role_support')]))
+        ->assertSee(__('admin.psites.role_strip_view_imp', ['role' => __('admin.customers_role_support')]))
         // support may open a customer (platform.tenants.view)
         ->assertSee(__('admin.psites.view_customer'));
 
@@ -343,7 +348,7 @@ it('shows a website page with its facts, its customer and plan, and its domain n
         ->assertSee(__('admin.psites.tab_tong_quan'))->assertSee(__('admin.psites.tab_ten_mien'))
         ->assertSee('Công ty An Vinh')->assertSee('Chuyên nghiệp')
         ->assertSee(route('platform.tenants.show', $tenantUlid), false)
-        ->assertSee(__('admin.psites.role_strip_view', ['role' => __('admin.customers_role_support')]));
+        ->assertSee(__('admin.psites.role_strip_view_imp', ['role' => __('admin.customers_role_support')]));
 
     $this->actingAs($staff)->get(wsHost().'/sites/'.$site->ulid.'?tab=ten-mien')->assertOk()
         ->assertSee(__('admin.domains_card_title'))
@@ -387,7 +392,7 @@ it('continues after a page whose last row was moved to the trash meanwhile', fun
     $next = $directory->page('', '', [], [], 10, $anchor, '');
 
     expect($next['rows'])->toHaveCount(4)
-        ->and($next['rows']->pluck('name')->all())->not->toContain(...$first['rows']->pluck('name')->take(3)->all());
+        ->and(array_intersect($next['rows']->pluck('name')->all(), $first['rows']->pluck('name')->all()))->toBe([]);
 });
 
 it('refreshes the website page header after a change in its embedded domain tab', function (): void {
@@ -422,4 +427,31 @@ it('tells the website page when the embedded domain tab changed something, and o
         ->call('confirmOk')->assertDispatched('site-domains-changed');
 
     expect((bool) $admin->table('domains')->where('hostname', 'moi.test')->value('is_primary'))->toBeTrue();
+
+    // how `@` is pointed is shown on the website page too
+    Livewire::actingAs($staff)->test(Domains::class, ['ulid' => $ulid, 'embedded' => true])
+        ->call('pickApex', 'moi.test', 'move')->assertDispatched('site-domains-changed');
+    expect($admin->table('domains')->where('hostname', 'moi.test')->value('pointing_method'))->toBe('alias');
+});
+
+it('does not tell the website page about a refused change, nor outside the website page', function (): void {
+    $ulid = wsSite('Trang tên miền', host: 'cu.test');
+    $id = wsSiteId($ulid);
+    DB::connection('pgsql_admin')->table('domains')->insert([
+        ['site_id' => $id, 'hostname' => 'moi.test', 'kind' => 'custom', 'is_primary' => false, 'is_redirect' => false, 'verified_at' => now(), 'ssl_status' => 'active', 'created_at' => now(), 'updated_at' => now()],
+    ]);
+    $staff = wsStaff('super_admin');
+
+    // the hourly help requests are used up: the request is refused, nothing changed
+    for ($i = 0; $i < Cast::int(config('support.help_requests_per_hour'), 3); $i++) {
+        RateLimiter::hit('domain-help:'.$id, 3600);
+    }
+    Livewire::actingAs($staff)->test(Domains::class, ['ulid' => $ulid, 'embedded' => true])
+        ->call('requestHelp', 'moi.test')->assertNotDispatched('site-domains-changed')
+        ->assertSet('toast', __('admin.domains_toast_help_wait'));
+
+    // the same page opened on its own (not inside the website page) never announces
+    Livewire::actingAs($staff)->test(Domains::class, ['ulid' => $ulid])
+        ->call('askPrimary', 'moi.test')->call('confirmOk')->assertNotDispatched('site-domains-changed');
+    expect((bool) DB::connection('pgsql_admin')->table('domains')->where('hostname', 'moi.test')->value('is_primary'))->toBeTrue();
 });

@@ -349,6 +349,9 @@ it('copies all of a template\'s pictures or none: one that does not fit takes ba
         // room for the first picture only
         SiteFeature::query()->create(['feature_key' => MediaStorage::FEATURE, 'value' => 1]);
         app(SiteCounters::class)->add(MediaStorage::BYTES, 1048576 - $first);
+        // the first picture fits, the next does not: the refusal comes part way
+        expect(app(MediaStorage::class)->fits($first))->toBeTrue()
+            ->and(app(MediaStorage::class)->fits($first + 1))->toBeFalse();
         $member = ptlMember();
         $page = ptlPage($member, []);
 
