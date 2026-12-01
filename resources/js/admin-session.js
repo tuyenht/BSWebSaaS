@@ -293,7 +293,7 @@ function supportBar({ left, words }) {
             // The bar wraps on a narrow screen or a large text size; the topbar and everything that sticks
             // under it follow its real height (the stylesheet's 3rem is the one-line height).
             const root = document.documentElement.style;
-            this.sizer = new ResizeObserver(() => root.setProperty('--support-bar-h', this.$el.offsetHeight + 'px'));
+            this.sizer = new ResizeObserver(() => root.setProperty('--support-bar-h', Math.ceil(this.$el.getBoundingClientRect().height) + 'px'));
             this.sizer.observe(this.$el);
         },
         destroy() {
