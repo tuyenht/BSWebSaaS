@@ -21,7 +21,7 @@
     <x-bs-admin::settings-stamp :stamp="$stamp" />
     <form x-data x-on:submit.prevent class="flex flex-col gap-3">
         <p class="flex items-start gap-2 rounded-md border border-info-text/30 bg-info-soft px-3 py-2.5 text-caption leading-relaxed text-info-text" role="note">
-            <x-bs-admin::icon name="ri-information" class="mt-px size-[min(1.5rem,calc(0.875rem+var(--user-text-boost)))] shrink-0" />
+            <x-bs-admin::icon name="ri-information" class="mt-px size-ic-sm shrink-0" />
             <span class="min-w-0">{{ __('admin.aui.note') }}</span>
         </p>
 
