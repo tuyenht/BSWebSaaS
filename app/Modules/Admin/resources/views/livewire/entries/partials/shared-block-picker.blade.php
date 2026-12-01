@@ -2,7 +2,8 @@
      «+ Thêm khối» (bs-ref-pick). The list is read when the dialog opens (PlacesSharedBlocks::
      sharedBlockChoices), grouped by region, published blocks before drafts; the search runs over
      what was read, by name or code, without diacritics. A row places its block at the end of this
-     language's layout (insertSharedBlock), then the focus goes to the placed block. When the layout
+     language's layout, or at the place «Chọn khối để chèn» was opened for (insertSharedBlock), then the
+     focus goes to the placed block. When the layout
      already holds the most shared blocks, every row says so instead of «Chèn». While a row is being
      placed it says so and the others dim; when the server places nothing (the block deleted meanwhile,
      the layout full) the dialog stays open, says so and reads the list again. One polite live region
@@ -20,7 +21,7 @@
     $refLibrary = $sharedPicker['library'] ?? null;
 @endphp
 <div x-data="{
-        rp: false, mode: 'loading', rows: [], cap: false, q: '', busy: false, pick: null, insErr: false, notice: '',
+        rp: false, mode: 'loading', rows: [], cap: false, q: '', busy: false, pick: null, insErr: false, notice: '', at: null,
         say: @js([
             'loading' => __('entries.ref.loading'),
             'error' => __('entries.ref.err_title'),
@@ -33,7 +34,7 @@
         ]),
         order: @js($refOrder), labels: @js($refLabels), tints: @js($refTints),
         fold(s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').trim(); },
-        open() { this.q = ''; this.rows = []; this.cap = false; this.insErr = false; this.rp = true; this.load(); },
+        open(at) { this.at = Number.isInteger(at) ? at : null; this.q = ''; this.rows = []; this.cap = false; this.insErr = false; this.rp = true; this.load(); },
         async load() {
             this.mode = 'loading';
             try {
@@ -59,17 +60,18 @@
             if (this.cap || this.busy) { return; }
             this.busy = true; this.pick = r.ulid; this.insErr = false;
             let at = null;
-            try { at = await $wire.insertSharedBlock(r.ulid); } catch (e) { at = null; } finally { this.busy = false; this.pick = null; }
+            try { at = await $wire.insertSharedBlock(r.ulid, this.at); } catch (e) { at = null; } finally { this.busy = false; this.pick = null; }
             if (typeof at !== 'number') {
                 this.insErr = true;
                 await this.load();
                 return;
             }
             this.rp = false;
-            window.dispatchEvent(new CustomEvent('bs-ref-placed'));
+            // the builder takes the focus to the placed block on its page (it cancels the event); else its form
+            if (! window.dispatchEvent(new CustomEvent('bs-ref-placed', { detail: { at }, cancelable: true }))) { return; }
             requestAnimationFrame(() => requestAnimationFrame(() => { const el = document.getElementById('block-ref-' + at); if (el) { el.focus({ preventScroll: true }); el.scrollIntoView({ block: 'center' }); } }));
         },
-     }" x-init="$watch('q', () => { notice = '' })" x-on:bs-ref-pick.window="open()" data-ref-picker>
+     }" x-init="$watch('q', () => { notice = '' })" x-on:bs-ref-pick.window="open($event.detail && $event.detail.at)" data-ref-picker>
     <x-bs-admin::modal state="rp" close="rp = false" :title="__('entries.ref.title')" :subtitle="__('entries.ref.sub', ['lang' => $localeLabel])" :close-label="__('entries.ref.close')">
         <div class="sticky -top-4 z-1 -mt-4 bg-surface pt-4" x-show="mode === 'loading' || rows.length > 0">
             <x-bs-admin::search id="ref-pick-q" :label="__('entries.ref.search_label')" :placeholder="__('entries.ref.search_ph')" x-model="q" x-bind:disabled="mode === 'loading'" />

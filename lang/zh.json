@@ -9633,5 +9633,15 @@
     "entries.pb.duplicated": "已复制",
     "entries.pb.preset_in": "已插入预制区块：:name",
     "entries.pb.preset_gone": "找不到此预制区块——请关闭窗口后重新打开，选择其他区块。",
-    "entries.pb.preset_full": "每页最多 :max 个区块；此预制区块有 :n 个区块，无法再插入。请删除部分区块后重试。"
+    "entries.pb.preset_full": "每页最多 :max 个区块；此预制区块有 :n 个区块，无法再插入。请删除部分区块后重试。",
+    "entries.pb.ins": "在此插入区块",
+    "entries.pb.end": "在页面末尾添加区块",
+    "entries.pb.dup": "复制",
+    "entries.pb.note_close": "关闭提示",
+    "entries.ins.title": "选择要插入的区块",
+    "entries.ins.sub": "将插入到您在页面上选择的位置。",
+    "entries.ins.close": "关闭“选择要插入的区块”",
+    "entries.ins.empty": "空白区块 — 自行填写内容",
+    "entries.ins.ready": "现成区块 — 已填好示例内容，改字即可使用",
+    "entries.ins.failed": "未能插入区块。请检查网络连接后重试。"
 }

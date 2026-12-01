@@ -11,6 +11,9 @@
 //   - at 1023px and below each panel is a drawer: its close button takes the focus, Escape closes it
 //     and the focus goes back to the button that opened it;
 //   - «Thu nhỏ» on live content with changes asks «Còn thay đổi chưa lưu» (three answers), Escape stays;
+//   - the frame's buttons: «Chèn khối vào đây» and each block's own button, then «Thêm khối vào cuối trang»,
+//     all on Tab; a click on a block chooses it and shows its toolbar; Enter on «Chèn khối vào đây» opens
+//     «Chọn khối để chèn» at that place, Escape closes it;
 //   - «Khối dùng chung» opens «Chèn khối dùng chung» over the layer;
 //   - text sizes Lớn and Cực lớn, the dark theme, and axe (WCAG 2 A/AA, contrast included) on the open
 //     layer and each dialog; a clean console all along.
@@ -163,7 +166,8 @@ const click = async (selector) => {
 const KEYS = { Tab: 9, Escape: 27, Enter: 13 };
 const press = async (key, shift = false) => {
     const common = { key, code: key, windowsVirtualKeyCode: KEYS[key], nativeVirtualKeyCode: KEYS[key], modifiers: shift ? 8 : 0 };
-    await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...common });
+    // Enter presses a button through its keypress: a key down that carries the text, as a real key does
+    await send('Input.dispatchKeyEvent', key === 'Enter' ? { type: 'keyDown', text: '\r', unmodifiedText: '\r', ...common } : { type: 'rawKeyDown', ...common });
     await send('Input.dispatchKeyEvent', { type: 'keyUp', ...common });
     await sleep(40);
 };
@@ -175,12 +179,12 @@ const shot = async (name) => {
 const shown = 'e => !!e && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== "hidden"';
 const frameReady = `(()=>{const f=[...document.querySelectorAll('.pb-fr')].find(f=>f.dataset.on==='true');try{return !!f && f.contentDocument.querySelectorAll('[data-pb-i]').length===5}catch{return false}})()`;
 
-async function open(width, height, { theme = 'light', size = '' } = {}) {
+async function open(width, height, { theme = 'light', size = '', screen = 'editor' } = {}) {
     stage = `${width}${theme === 'dark' ? '-dark' : ''}${size ? '-' + size : ''}`;
     await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
     await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }] });
     await send('Page.navigate', { url: 'about:blank' });
-    await send('Page.navigate', { url: EDITOR });
+    await send('Page.navigate', { url: screen === 'editor' ? EDITOR : `${base}/screens/${screen}.html?builder=1` });
     await until('document.readyState === "complete"', 'the editor page');
     await evaluate(`(()=>{const h=document.documentElement;h.setAttribute('data-bs-theme',${JSON.stringify(theme)});${size ? `h.setAttribute('data-text-size',${JSON.stringify(size)});` : `h.removeAttribute('data-text-size');`}window.dispatchEvent(new Event('resize'));return true})()`);
     await until(`(${shown})(document.querySelector('.pb-ov'))`, 'the builder layer');
@@ -206,8 +210,9 @@ const noScroll = async (where) => {
 };
 
 const region = `(()=>{const a=document.activeElement;if(!a||!a.closest('.pb-ov'))return 'outside';if(a.closest('.pb-tb, .pb-ctx'))return 'top';if(a.closest('#pb-left'))return 'left';if(a.closest('.pb-center'))return 'middle';if(a.closest('#pb-right'))return 'right';return 'other'})()`;
-// A visible ring on the stop: its own outline or shadow; inside the frame, on the page's focused element.
-const ring = `(()=>{let a=document.activeElement;if(a&&a.tagName==='IFRAME'){try{a=a.contentDocument.activeElement}catch{return true}if(!a||a.tagName==='BODY')return true}const v=a.ownerDocument.defaultView;const on=(e)=>{const s=v.getComputedStyle(e);return (s.outlineStyle!=='none'&&parseFloat(s.outlineWidth)>0)||(s.boxShadow&&s.boxShadow!=='none')};return on(a)||[a.parentElement,a.parentElement?.parentElement].some(e=>e&&e.matches(':focus-within')&&on(e))})()`;
+// A visible ring on the stop: its own outline or shadow, or that of the part it draws (the «+» pill of
+// «Chèn khối vào đây»); inside the frame, on the page's focused element.
+const ring = `(()=>{let a=document.activeElement;if(a&&a.tagName==='IFRAME'){try{a=a.contentDocument.activeElement}catch{return true}if(!a||a.tagName==='BODY')return true}const v=a.ownerDocument.defaultView;const on=(e)=>{const s=v.getComputedStyle(e);return (s.outlineStyle!=='none'&&parseFloat(s.outlineWidth)>0)||(s.boxShadow&&s.boxShadow!=='none')};return on(a)||[...a.children].some(on)||[a.parentElement,a.parentElement?.parentElement].some(e=>e&&e.matches(':focus-within')&&on(e))})()`;
 const label = `(()=>{let a=document.activeElement;if(!a)return '';let w='';if(a.tagName==='IFRAME'){try{a=a.contentDocument.activeElement;w='frame: '}catch{}}return w+(a.getAttribute('aria-label')||a.textContent||a.id||a.tagName).trim().replace(/\\s+/g,' ').slice(0,40)+' .'+String(a.className).split(' ')[0]})()`;
 
 // On the layer's first stop, then Tab and Shift+Tab back to it (real keys, so the ring shows as for a
@@ -319,6 +324,53 @@ try {
     await noScroll('at 390 leave question');
     await shot('leave-390');
     await press('Escape');
+
+    // The frame's own buttons: «Chèn khối vào đây» and the block's button for each block that can be
+    // chosen, then «Thêm khối vào cuối trang»; all of them on Tab, in that order.
+    for (const [w, h] of [[1366, 900], [390, 844]]) {
+        await open(w, h);
+        const layer = await evaluate(`(()=>{const f=[...document.querySelectorAll('.pb-fr')].find(f=>f.dataset.on==='true');const d=f.contentDocument;const names=Alpine.$data(document.querySelector('[data-pb-host]')).names;const b=[...d.querySelectorAll('.pbx button')].filter(e=>!e.hidden);b[0].focus();return {names:names.length,picks:names.filter(n=>typeof n==='string').length,buttons:b.map(e=>e.className.split(' ').pop()+':'+e.dataset.i)}})()`);
+        const stops = [await evaluate(label)];
+        for (let i = 0; i < 40; i++) {
+            await press('Tab');
+            const inFrame = await evaluate(`(()=>{const a=document.activeElement;return !!a&&a.tagName==='IFRAME'&&!!a.contentDocument.activeElement.closest('.pbx')})()`);
+            if (!inFrame) { break; }
+            stops.push(await evaluate(label));
+        }
+        const want = layer.names + layer.picks + 1;
+        check(`frame buttons on Tab at ${w}`, layer.buttons.length === want && stops.length === want, { want, buttons: layer.buttons, stops });
+    }
+
+    // a click on a block in the frame chooses it: its ring, the toolbar of the block floating over the
+    // frame's top right corner (board 27), never past the frame's sides
+    await open(1366, 900);
+    const at = await evaluate(`(()=>{const f=[...document.querySelectorAll('.pb-fr')].find(f=>f.dataset.on==='true');const e=f.contentDocument.querySelector('.pbx-pick[data-i="1"]');e.scrollIntoView({block:'center'});const fr=f.getBoundingClientRect();const k=fr.width/f.contentWindow.innerWidth;const r=e.getBoundingClientRect();return {x:fr.x+(r.x+r.width/2)*k,y:fr.y+(r.y+Math.min(r.height/2,60))*k}})()`);
+    for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
+        await send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'left', clickCount: 1 });
+    }
+    await until(`(${shown})(document.querySelector('[data-pb-bar]'))`, 'the block toolbar');
+    const chosen = await evaluate(`(()=>{const f=[...document.querySelectorAll('.pb-fr')].find(f=>f.dataset.on==='true');const bar=document.querySelector('[data-pb-bar]').getBoundingClientRect();const fr=(f.closest('.pb-box')??f).getBoundingClientRect();return {sel:Alpine.$data(document.querySelector('[data-pb-host]')).sel,pressed:f.contentDocument.querySelector('.pbx-pick[data-i="1"]').getAttribute('aria-pressed'),barInside:bar.right<=fr.right+1&&bar.left>=fr.left-1&&bar.top<=fr.top+40&&bar.bottom>fr.top,bar:[bar.left,bar.top,bar.right,bar.bottom].map(Math.round),frame:[fr.left,fr.top,fr.right].map(Math.round)}})()`);
+    check('a click in the frame chooses the block and shows its toolbar', chosen.sel === 1 && chosen.pressed === 'true' && chosen.barInside, chosen);
+    await axe('builder 1366, block chosen', '.pb-ov');
+    await shot('chosen-1366');
+
+    // Enter on «Chèn khối vào đây» opens «Chọn khối để chèn» for that place; Escape closes it, the builder
+    // stays. The dialog is drawn once the builder is open: the copy with it drawn (RenderAdminPreviewTest)
+    for (const [w, h] of [[1366, 900], [390, 844]]) {
+        await open(w, h, { screen: 'editor-insert' });
+        await evaluate(`(()=>{const f=[...document.querySelectorAll('.pb-fr')].find(f=>f.dataset.on==='true');f.focus();f.contentDocument.querySelector('.pbx-ins[data-i="1"]').focus();return true})()`);
+        await press('Enter');
+        await until(`(${shown})(document.querySelector('[data-ins-picker] [role=dialog]'))`, 'the insert dialog');
+        await sleep(400);
+        const place = await evaluate(`Alpine.$data(document.querySelector('[data-ins-picker]')).at`);
+        check(`Enter on «Chèn khối vào đây» opens the insert dialog at ${w}`, place === 1, { place });
+        await noScroll(`at ${w} insert dialog`);
+        await axe(`insert dialog ${w}`, '[data-ins-picker] [role=dialog]');
+        await shot(`insert-${w}`);
+        await press('Escape');
+        await sleep(300);
+        check(`Escape closes the insert dialog at ${w}`, await evaluate(`(${shown})(document.querySelector('.pb-ov')) && !(${shown})(document.querySelector('[data-ins-picker] [role=dialog]'))`));
+    }
 
     // «Chèn khối dùng chung» over the layer, from «Khối dùng chung» in «Thêm Khối»
     await open(1366, 900);

@@ -1,0 +1,164 @@
+/*
+ | The page builder's layer over its preview frame (sf-builder-bridge.js, board 27 «Trình dựng trang»):
+ | loaded only in that frame, never on a visitor's page. One layer outside the page's flow, so the page
+ | lies exactly as a visitor's: each block's own button covers it (a ring on hover, the accent ring
+ | once chosen, its name in the top corner until then), «Chèn khối vào đây» sits on the line above
+ | each block (shown with a pointer over it, the keyboard on it, or on either side of the chosen
+ | block) and «Thêm khối vào cuối trang» after the last block. The words and the name are drawn back
+ | at their real size when the frame is drawn smaller (--pbx-i = 1 / scale); --pbx-b is the admin's
+ | own text size step.
+ */
+.pbx {
+    position: absolute;
+    top: 0;
+    left: 0;
+    z-index: 2147483600;
+    width: 0;
+    height: 0;
+    font: 600 calc(12px + var(--pbx-b, 0px)) / 1.4 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    letter-spacing: normal;
+    text-transform: none;
+
+    & button {
+        all: unset;
+        box-sizing: border-box;
+        position: absolute;
+        cursor: pointer;
+    }
+
+    & button[hidden] {
+        display: none;
+    }
+}
+
+.pbx-pick {
+    z-index: 1;
+    display: block;
+
+    &:hover {
+        box-shadow: inset 0 0 0 2px rgb(32 80 160 / 0.4);
+    }
+
+    &[aria-pressed="true"] {
+        box-shadow: inset 0 0 0 2px #2050a0;
+    }
+
+    &:focus-visible {
+        outline: 3px solid #2050a0;
+        outline-offset: -3px;
+        box-shadow: inset 0 0 0 5px #fff;
+    }
+}
+
+/* a shared block that shows nothing here (a draft, deleted) is a line on the page: its button keeps a hit area */
+.pbx-pick--empty {
+    min-height: calc(44px * var(--pbx-i, 1));
+    margin-top: calc(-22px * var(--pbx-i, 1));
+    background: repeating-linear-gradient(135deg, rgb(32 80 160 / 0.08) 0 8px, transparent 8px 16px);
+}
+
+.pbx-tag {
+    position: absolute;
+    top: 0;
+    left: 0;
+    display: inline-flex;
+    align-items: center;
+    min-height: 36px;
+    max-width: calc(100% / var(--pbx-i, 1));
+    padding: 0 12px;
+    overflow: hidden;
+    border-radius: 0 0 7px;
+    background: rgb(27 42 74 / 0.85);
+    color: #fff;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    transform: scale(var(--pbx-i, 1));
+    transform-origin: 0 0;
+
+    .pbx-pick:hover & {
+        background: rgb(27 42 74 / 0.95);
+    }
+
+    .pbx-pick[aria-pressed="true"] & {
+        display: none;
+    }
+}
+
+/* «Chèn khối vào đây»: the line between two blocks; only the pill takes the pointer */
+.pbx-ins {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: calc(40px * var(--pbx-i, 1));
+    z-index: 2;
+    margin-top: calc(-20px * var(--pbx-i, 1));
+    pointer-events: none;
+
+    &::before {
+        content: "";
+        position: absolute;
+        top: 50%;
+        right: 0;
+        left: 0;
+        height: 2px;
+        background: #2050a0;
+        opacity: 0;
+    }
+
+    &:hover::before,
+    &:focus-visible::before,
+    &.pbx-on::before {
+        opacity: 0.45;
+    }
+
+    &:focus-visible .pbx-pill {
+        outline: 3px solid #2050a0;
+        outline-offset: 2px;
+    }
+}
+
+.pbx-pill {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 40px;
+    padding: 0 11px;
+    opacity: 0;
+    pointer-events: auto;
+    transform: scale(var(--pbx-i, 1));
+    transition: opacity 0.12s;
+
+    &::before {
+        content: "+";
+        font-size: 1.15em;
+        line-height: 1;
+    }
+
+    /* what is drawn: a 24px pill in a 40px hit area */
+    background: linear-gradient(#2050a0, #2050a0) center / 100% 24px no-repeat;
+    border-radius: 20px;
+    color: #fff;
+    filter: drop-shadow(0 2px 4px rgb(32 80 160 / 0.45));
+
+    .pbx-ins:hover &,
+    .pbx-ins:focus-visible &,
+    .pbx-ins.pbx-on & {
+        opacity: 1;
+    }
+}
+
+/* «Thêm khối vào cuối trang» is always there */
+.pbx-end {
+    margin-top: calc(-20px * var(--pbx-i, 1));
+
+    & .pbx-pill {
+        opacity: 1;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .pbx-pill {
+        transition: none;
+    }
+}

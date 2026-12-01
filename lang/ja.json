@@ -9633,5 +9633,15 @@
     "entries.pb.duplicated": "複製しました",
     "entries.pb.preset_in": "既製ブロックを挿入しました：:name",
     "entries.pb.preset_gone": "この既製ブロックは見つかりません — 画面を閉じて開き直し、別のブロックを選んでください。",
-    "entries.pb.preset_full": "1ページのブロックは最大 :max 個です。この既製ブロックは :n 個あるため追加できません。ブロックを減らしてからもう一度お試しください。"
+    "entries.pb.preset_full": "1ページのブロックは最大 :max 個です。この既製ブロックは :n 個あるため追加できません。ブロックを減らしてからもう一度お試しください。",
+    "entries.pb.ins": "ここにブロックを挿入",
+    "entries.pb.end": "ページの最後にブロックを追加",
+    "entries.pb.dup": "複製",
+    "entries.pb.note_close": "メッセージを閉じる",
+    "entries.ins.title": "挿入するブロックを選択",
+    "entries.ins.sub": "ページ上で選んだ位置にそのまま挿入されます。",
+    "entries.ins.close": "「挿入するブロックを選択」を閉じる",
+    "entries.ins.empty": "空のブロック — 内容を自分で入力",
+    "entries.ins.ready": "既製ブロック — サンプル内容入り、文字を直せばすぐ使えます",
+    "entries.ins.failed": "ブロックを挿入できませんでした。接続を確認してもう一度お試しください。"
 }

@@ -85,7 +85,10 @@ it('opens the band in the builder for whoever may change the category, and for n
     $this->actingAs($this->editor)->get(beUrl($this->jobs))->assertOk()
         ->assertSeeText(__('categories.band_editor_band', ['band' => __('categories.ui_band_bot'), 'name' => 'Tuyển dụng']))
         ->assertSeeText(__('blocks.editor_save_back'))
-        ->assertSee('href="'.e(route('admin.taxonomies.index', ['section' => 'tin-tuc', 'open' => $this->jobs->ulid])).'"', false);
+        ->assertSee('href="'.e(route('admin.taxonomies.index', ['section' => 'tin-tuc', 'open' => $this->jobs->ulid])).'"', false)
+        // a band keeps its own «Thêm khối» list (the page builder opens only from a page or post)
+        ->assertSee('id="block-add-list"', false)
+        ->assertDontSee('data-block-add-open', false);
 
     // no slot of the drawer, no category of this site, or a page that is not a category
     $this->get(beUrl($this->jobs, 'post_aside'))->assertNotFound();

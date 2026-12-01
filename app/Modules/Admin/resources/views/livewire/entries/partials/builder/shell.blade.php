@@ -20,11 +20,34 @@
     foreach ($availableTypes as $pbType) {
         $pbLib[$pbType] = ($kinds[$pbType]['label'] ?? \App\Modules\Admin\Support\BlockKinds::of($pbType)['label']).' '.\App\Modules\Admin\Support\BlockKinds::hint($pbType);
     }
+    foreach (['ins', 'end', 'dup'] as $pbKey) {
+        $pbSay[$pbKey] = __('entries.pb.'.$pbKey);
+    }
+    $pbSay['pick'] = __('entries.pb.pick');
     $pbCfg = ['preview' => $builder['preview'], 'say' => $pbSay, 'lib' => $pbLib];
+    // each block's name, as «Bố cục» and the page's own buttons say it: its kind, or a shared block's own
+    // name; a written body has none (it is chosen in «Soạn thảo», not here)
+    $pbNames = [];
+    $pbIcons = [];
+    if (! $prose) {
+        foreach ($blocks as $pbBlock) {
+            $pbKind = $kinds[$pbBlock['type']] ?? \App\Modules\Admin\Support\BlockKinds::of($pbBlock['type']);
+            $pbName = $pbKind['label'];
+            $pbIcons[] = $pbKind['icon'];
+            if (\App\Modules\Theme\Components\BlockReference::is($pbBlock)) {
+                $pbRef = \App\Modules\Theme\Components\BlockReference::ulid($pbBlock);
+                $pbName = ($pbRef !== null ? (($refs ?? [])[$pbRef]['name'] ?? null) : null) ?? __('entries.ref.gone_name');
+            }
+            $pbNames[] = $pbName;
+        }
+    } elseif (! $proseBlank) {
+        $pbNames[] = null;
+        $pbIcons[] = null;
+    }
 @endphp
 <div x-ignore wire:ignore.self data-bs-lazy="bsBuilder" x-data="bsBuilder(@js($pbCfg))" data-pb-host>
     <span x-ref="live" hidden data-pb-count="{{ $builder['count'] }}" data-pb-changes="{{ $changes }}" data-pb-forms="{{ $builderOpen ? '1' : '0' }}"
-          data-pb-live="{{ $builder['live'] ? '1' : '0' }}" data-pb-save="{{ $builder['save'] }}"></span>
+          data-pb-live="{{ $builder['live'] ? '1' : '0' }}" data-pb-save="{{ $builder['save'] }}" data-pb-names="{{ json_encode($pbNames, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) }}" data-pb-icons="{{ json_encode($pbIcons, JSON_THROW_ON_ERROR) }}"></span>
     <div class="pb-ov" x-ref="ov" x-show="open" style="display: none" role="dialog" aria-modal="true" aria-labelledby="pb-h1"
          x-bind:data-drawer="drawer" x-on:keydown="key($event)" x-on:input="typed()" x-on:change="typed()">
         <div class="pb-scrim" x-on:click="closeDrawer()" aria-hidden="true"></div>

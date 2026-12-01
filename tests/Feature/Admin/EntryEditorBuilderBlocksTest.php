@@ -13,8 +13,10 @@ use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Theme\Components\BlockReference;
+use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 use Spatie\Permission\Models\Role;
@@ -328,3 +330,13 @@ it('lets no member without the right to edit add, copy or insert a block', funct
     'insertSharedBlock' => ['insertSharedBlock', [':shared', 0]],
     'insertBlockPreset' => ['insertBlockPreset', [':preset', 0]],
 ]);
+
+it('draws every ready-made block of «Chọn khối để chèn» with an icon of its own, never the stand-in', function (): void {
+    $standIn = Blade::render('<x-bs-admin::icon name="khong-co" />');
+    $presets = app(PageTemplateLibrary::class)->presets();
+
+    expect($presets)->toHaveCount(28);
+    foreach ($presets as $preset) {
+        expect(Blade::render('<x-bs-admin::icon :name="$n" />', ['n' => Str::beforeLast($preset['icon'], '-line')]))->not->toBe($standIn, $preset['key']);
+    }
+});

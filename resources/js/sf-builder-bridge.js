@@ -12,6 +12,16 @@
 // same place, and passes Escape on (the builder's own Escape steps back while the focus is in the
 // page) unless the page used it: a widget that took it (defaultPrevented, seen on window after the
 // page's own listeners) or the focus inside an open dialog of the page (the photo viewer, the menu).
+//
+// The page itself is never used here: everything in the body is inert, and a click on a link or a
+// form sent is stopped before the page sees it. Over it, one layer outside the page's flow (so the
+// page lies exactly as a visitor's) holds the builder's buttons, in the order of the blocks: above each
+// block «Chèn khối vào đây» (`insert` at that place), then the block's own button covering it (`select`,
+// its name in the top corner), and after the last «Thêm khối vào cuối trang» (`insert` at the end).
+// The layer holds no words of its own: the editor sends them with the blocks' names (`init`), then
+// which block is chosen (`select`), where the focus goes back to (`focus`) and how small the frame
+// is drawn (`scale`: the buttons are drawn back at their real size). The buttons follow their blocks
+// whenever the page may have moved them (its size, a picture loaded).
 const nonce = document.querySelector('meta[name="bs-pb"]')?.content;
 const error = document.querySelector('meta[name="bs-pb-error"]');
 
@@ -25,6 +35,7 @@ if (nonce && window.parent !== window && error) {
 } else if (nonce && window.parent !== window) {
     const blocks = () => Array.from(document.querySelectorAll('[data-pb-i]'));
     const top = (el) => el.getBoundingClientRect().top + window.scrollY;
+    const round = (v) => Math.max(0, Math.round(v));
 
     const restore = () => {
         const at = /^#pb=(\d{1,4})\.(\d{1,8})$/.exec(window.location.hash);
@@ -34,9 +45,174 @@ if (nonce && window.parent !== window && error) {
         }
     };
 
+    const layer = document.createElement('div');
+    layer.className = 'pbx';
+    let count = 0;
+    let names = [];
+    let words = { pick: '', ins: '', end: '' };
+    let chosen = null;
+    let boxes = [];
+
+    // each block's box on the page: every element of its place together (a shared block of three
+    // blocks is one place); a place drawn nowhere (hidden at this width) has no box
+    const measure = () => {
+        const found = new Map();
+        for (const el of blocks()) {
+            const i = Number.parseInt(el.dataset.pbI, 10);
+            const r = el.getBoundingClientRect();
+            const empty = el.hasAttribute('data-pb-empty');
+            if (!Number.isInteger(i) || i < 0 || i >= count || (!empty && r.width === 0 && r.height === 0)) {
+                continue;
+            }
+            const b = { x: r.left + window.scrollX, y: r.top + window.scrollY, r: r.right + window.scrollX, b: r.bottom + window.scrollY, empty };
+            const was = found.get(i);
+            found.set(i, was ? { x: Math.min(was.x, b.x), y: Math.min(was.y, b.y), r: Math.max(was.r, b.r), b: Math.max(was.b, b.b), empty: was.empty && empty } : b);
+        }
+        const width = document.documentElement.clientWidth;
+
+        return Array.from({ length: count }, (_, i) => {
+            const b = found.get(i);
+
+            return b ? { x: round(b.x), y: round(b.y), w: round((b.empty ? width : b.r) - (b.empty ? 0 : b.x)), h: round(b.b - b.y), empty: b.empty } : null;
+        });
+    };
+
+    const button = (kind, i) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'pbx-' + kind;
+        b.dataset.i = String(i);
+        if (kind === 'pick') {
+            const tag = document.createElement('span');
+            tag.className = 'pbx-tag';
+            tag.setAttribute('aria-hidden', 'true');
+            b.append(tag);
+            b.setAttribute('aria-pressed', 'false');
+        } else {
+            const pill = document.createElement('span');
+            pill.className = 'pbx-pill';
+            b.append(pill);
+        }
+
+        return b;
+    };
+
+    // the buttons for the names the editor sent: «Chèn khối vào đây» and the block's own button for
+    // each block it can be chosen in (written text, a null name, has none), then the end
+    const build = () => {
+        layer.replaceChildren();
+        for (let i = 0; i < count; i++) {
+            const ins = button('ins', i);
+            ins.lastChild.textContent = words.ins;
+            ins.setAttribute('aria-label', words.ins);
+            layer.append(ins);
+            if (typeof names[i] === 'string') {
+                const pick = button('pick', i);
+                pick.firstChild.textContent = names[i];
+                pick.setAttribute('aria-label', words.pick.replace(':name', names[i]));
+                layer.append(pick);
+            }
+        }
+        const end = button('ins', count);
+        end.classList.add('pbx-end');
+        end.lastChild.textContent = words.end;
+        layer.append(end);
+        place();
+    };
+
     let queued = false;
-    const where = () => {
+    const place = () => {
         queued = false;
+        boxes = measure();
+        let last = 0;
+        for (const el of layer.children) {
+            const i = Number(el.dataset.i);
+            const box = boxes[i] ?? null;
+            if (el.classList.contains('pbx-end')) {
+                el.style.top = last + 'px';
+                el.style.left = '0px';
+                el.style.width = document.documentElement.clientWidth + 'px';
+                continue;
+            }
+            el.hidden = box === null;
+            if (box === null) {
+                continue;
+            }
+            last = Math.max(last, box.y + box.h);
+            el.style.left = box.x + 'px';
+            el.style.width = box.w + 'px';
+            el.style.top = box.y + 'px';
+            if (el.classList.contains('pbx-pick')) {
+                el.style.height = (box.empty ? 0 : box.h) + 'px';
+                el.classList.toggle('pbx-pick--empty', box.empty);
+            }
+        }
+    };
+
+    const later = () => {
+        if (!queued) {
+            queued = true;
+            requestAnimationFrame(place);
+        }
+    };
+
+    const choose = (i, show) => {
+        chosen = i;
+        for (const el of layer.children) {
+            const at = Number(el.dataset.i);
+            if (el.classList.contains('pbx-pick')) {
+                el.setAttribute('aria-pressed', at === i ? 'true' : 'false');
+            } else {
+                // the places either side of the chosen block show their button without a pointer over them
+                el.classList.toggle('pbx-on', i !== null && (at === i || at === i + 1));
+            }
+        }
+        const box = i === null ? null : boxes[i];
+        if (show && box) {
+            const view = window.innerHeight;
+            if (box.y + Math.min(box.h, 80) < window.scrollY || box.y > window.scrollY + view - 40) {
+                window.scrollTo({ top: Math.max(0, box.y - 24), behavior: 'instant' });
+            }
+        }
+    };
+
+    const ready = () => {
+        restore();
+        count = new Set(blocks().map((el) => el.dataset.pbI)).size;
+        for (const el of document.body.children) {
+            el.inert = true;
+        }
+        document.body.append(layer);
+        send({ type: 'ready', n: count, height: Math.round(document.documentElement.scrollHeight) });
+        let where = false;
+        window.addEventListener('scroll', () => {
+            if (!where) {
+                where = true;
+                requestAnimationFrame(() => {
+                    where = false;
+                    scrolled();
+                });
+            }
+        }, { passive: true });
+        if (typeof ResizeObserver === 'function') {
+            const ro = new ResizeObserver(later);
+            ro.observe(document.body);
+            blocks().forEach((el) => ro.observe(el));
+        }
+        window.addEventListener('resize', later);
+        // what the page adds to the body later (a widget's popup) is inert as well
+        new MutationObserver((list) => {
+            for (const m of list) {
+                m.addedNodes.forEach((n) => {
+                    if (n !== layer && n instanceof HTMLElement) {
+                        n.inert = true;
+                    }
+                });
+            }
+        }).observe(document.body, { childList: true });
+    };
+
+    const scrolled = () => {
         const y = window.scrollY;
         let i = -1;
         let off = 0;
@@ -53,16 +229,54 @@ if (nonce && window.parent !== window && error) {
         }
     };
 
-    const ready = () => {
-        restore();
-        send({ type: 'ready', n: new Set(blocks().map((el) => el.dataset.pbI)).size, height: Math.round(document.documentElement.scrollHeight) });
-        window.addEventListener('scroll', () => {
-            if (!queued) {
-                queued = true;
-                requestAnimationFrame(where);
+    layer.addEventListener('click', (e) => {
+        const b = e.target.closest('button');
+        if (!b || !layer.contains(b)) {
+            return;
+        }
+        const i = Number(b.dataset.i);
+        if (b.classList.contains('pbx-pick')) {
+            // a click from the keyboard (Enter, Space) has no pointer detail: the editor moves the focus on
+            send({ type: 'select', i, kb: e.detail === 0 });
+        } else {
+            send({ type: 'insert', at: i });
+        }
+    });
+
+    window.addEventListener('message', (e) => {
+        const d = e.data;
+        if (e.source !== window.parent || e.origin !== window.location.origin || !d || typeof d !== 'object' || d.nonce !== nonce) {
+            return;
+        }
+        const whole = (v) => Number.isInteger(v) && v >= 0 && v < count;
+        if (d.type === 'init' && Array.isArray(d.names) && d.names.length <= 100 && d.say && typeof d.say === 'object') {
+            // the editor's list is the one that counts: a block that draws nothing here has no box
+            count = d.names.length;
+            names = d.names.map((n) => (typeof n === 'string' ? n.slice(0, 200) : null));
+            words = { pick: String(d.say.pick ?? ''), ins: String(d.say.ins ?? ''), end: String(d.say.end ?? '') };
+            layer.style.setProperty('--pbx-b', (Number.isInteger(d.boost) && d.boost >= 0 && d.boost <= 16 ? d.boost : 0) + 'px');
+            build();
+            choose(chosen, false);
+        } else if (d.type === 'select' && (d.i === null || whole(d.i))) {
+            choose(d.i, d.show === true);
+        } else if (d.type === 'focus' && Number.isInteger(d.i) && d.i >= 0 && d.i <= count) {
+            // back to a block's own button, or to «Chèn khối vào đây» at that place (`ins`)
+            const to = layer.querySelector(`.${d.ins === true ? 'pbx-ins' : 'pbx-pick'}[data-i="${d.i}"]`);
+            if (to && !to.hidden) {
+                to.focus();
             }
-        }, { passive: true });
-    };
+        } else if (d.type === 'scale' && typeof d.s === 'number' && d.s > 0 && d.s <= 1) {
+            layer.style.setProperty('--pbx-i', String(1 / d.s));
+        }
+    });
+
+    // the page is never used: no link followed, no form sent (inert already keeps the pointer off it)
+    document.addEventListener('click', (e) => {
+        if (!layer.contains(e.target) && e.target instanceof Element && e.target.closest('a[href], area[href]')) {
+            e.preventDefault();
+        }
+    }, true);
+    document.addEventListener('submit', (e) => e.preventDefault(), true);
 
     if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', ready, { once: true });

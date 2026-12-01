@@ -9633,5 +9633,15 @@
     "entries.pb.duplicated": "Duplicated",
     "entries.pb.preset_in": "Ready-made block inserted: :name",
     "entries.pb.preset_gone": "This ready-made block is no longer available — close the box and open it again to pick another one.",
-    "entries.pb.preset_full": "A page holds at most :max blocks; this ready-made block has :n, so it cannot be added. Delete some blocks and try again."
+    "entries.pb.preset_full": "A page holds at most :max blocks; this ready-made block has :n, so it cannot be added. Delete some blocks and try again.",
+    "entries.pb.ins": "Insert a block here",
+    "entries.pb.end": "Add a block at the end of the page",
+    "entries.pb.dup": "Duplicate",
+    "entries.pb.note_close": "Close the message",
+    "entries.ins.title": "Choose a block to insert",
+    "entries.ins.sub": "It goes in exactly where you chose on the page.",
+    "entries.ins.close": "Close the Choose a block box",
+    "entries.ins.empty": "Empty blocks — fill in your own content",
+    "entries.ins.ready": "Ready-made blocks — filled with sample content, just change the words",
+    "entries.ins.failed": "The block was not inserted. Check your connection and try again."
 }

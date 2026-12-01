@@ -656,9 +656,114 @@ html.pb-lock body {
     flex-direction: column;
     align-items: center;
     gap: 8px;
+    position: relative;
     padding: 12px 20px 20px;
     overflow: hidden;
     background: var(--color-bg);
+}
+
+/* the chosen block's toolbar (board 27:76-81, .pb3-sctw / .pb3-sctb): a wrapper as wide as the frame and
+   0 high (it takes back the column's 8px gap), so choosing a block never moves the frame; the bar floats at
+   its top right, at its real size; four buttons a row while they fit, else two rows of two */
+.pb-btbw {
+    position: relative;
+    z-index: 3;
+    flex-shrink: 0;
+    width: calc(var(--pb-w, 1080px) * var(--pb-s, 1));
+    max-width: 100%;
+    height: 0;
+    margin-bottom: -8px;
+    container-type: inline-size;
+}
+
+.pb-btb {
+    position: absolute;
+    top: 0;
+    right: 0;
+    box-sizing: border-box;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px;
+    max-width: 100%;
+    padding: 2px;
+    border: 1px solid var(--color-border-strong);
+    border-radius: 7px;
+    background: var(--color-surface);
+    box-shadow: 0 1px 2px rgb(56 65 74 / 0.15);
+}
+
+.pb-btb__n {
+    flex: 1 1 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+    min-height: var(--spacing-control);
+    padding: 0 8px;
+    font-size: var(--text-caption);
+    font-weight: 600;
+    color: var(--color-primary-text);
+}
+
+.pb-btb__b {
+    display: grid;
+    flex: 0 0 auto;
+    grid-template-columns: repeat(4, var(--spacing-control));
+    gap: 2px;
+}
+
+@container (max-width: 200px) {
+    .pb-btb__b {
+        grid-template-columns: repeat(2, var(--spacing-control));
+    }
+}
+
+.pb-btbtn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--spacing-control);
+    height: var(--spacing-control);
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--color-text);
+    cursor: pointer;
+
+    &:hover:not(:disabled) {
+        background: var(--color-surface-hover);
+        color: var(--color-primary-text);
+    }
+
+    &:disabled {
+        opacity: 0.4;
+        cursor: default;
+    }
+
+    &.pb-btbtn--del {
+        color: var(--color-danger-text);
+    }
+}
+
+/* why the last change was refused: over the foot of the page, until closed or the next change goes through */
+.pb-note {
+    position: absolute;
+    bottom: 16px;
+    left: 50%;
+    z-index: 5;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: min(560px, calc(100% - 32px));
+    padding: 8px 8px 8px 12px;
+    border: 1px solid color-mix(in srgb, var(--color-danger-text) 45%, var(--color-surface));
+    border-radius: 10px;
+    background: var(--color-surface);
+    box-shadow: 0 8px 24px -12px rgb(20 30 50 / 0.35);
+    font-size: var(--text-small);
+    color: var(--color-text-strong);
+    transform: translateX(-50%);
 }
 
 .pb-scl {
@@ -1170,4 +1275,70 @@ html.pb-lock body {
     font-size: var(--text-caption);
     font-weight: 600;
     color: var(--color-primary-text);
+}
+
+/* «Chọn khối để chèn» (board 27:931-950, builder/insert): two cards a row from 600px, each a 36px glyph
+   square, its name and what it holds; «Khối trống» and each group of «Khối dựng sẵn» under a caps caption */
+.ins-pick__grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+
+    @media (min-width: 600px) {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+.ins-pick__gh {
+    grid-column: 1 / -1;
+    margin: 6px 0 0;
+    font-size: var(--text-caption);
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+    color: var(--color-text-muted);
+}
+
+.ins-pick__h {
+    grid-column: 1 / -1;
+    margin: 8px 0 0;
+    font-size: var(--text-body);
+    font-weight: 700;
+    color: var(--color-text-strong);
+}
+
+.pb-lib.pb-lib--box {
+    padding: 12px;
+    border-radius: 10px;
+
+    .pb-lib__ic {
+        width: 36px;
+        height: 36px;
+    }
+
+    &.pb-lib--ref {
+        border-style: solid;
+    }
+
+    &[aria-busy='true'] {
+        cursor: progress;
+    }
+}
+
+.pb-lib__ic.ins-pick__ic {
+    background: color-mix(in srgb, var(--color-primary-text) 10%, var(--color-surface));
+    color: var(--color-primary-text);
+}
+
+/* a chosen shared block's panel (builder/ref-panel, board 27:700-715) */
+.pb-card.pb-card--ref {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin: 0;
+    background: var(--color-surface);
+
+    & > * {
+        margin: 0;
+    }
 }

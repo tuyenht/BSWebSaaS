@@ -5,7 +5,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { blankHtml, CODES, fit, fold, formsKeeper, makeNonce, pacer, rankTemplates, tplPick, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
+import { JSDOM } from 'jsdom';
+import { blankHtml, CODES, fit, fold, formsKeeper, insPick, makeNonce, pacer, rankTemplates, tplPick, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
 
 const ORIGIN = 'https://admin.example.test';
 const shownWin = { name: 'shown' };
@@ -158,37 +159,46 @@ test('reads a written body with nothing to see as empty', () => {
     assert.equal(blankHtml('<hr>'), false);
 });
 
-// The frame's script, run against a stand-in page: `marks` are the data-pb-i of its marked elements in
-// order; what it posts to the editor is collected, and its window listeners can be fired until the
-// test ends (the script reads `window` when it sends).
+// The frame's script, run in a page (jsdom) whose marked elements carry `marks` as data-pb-i, in order,
+// each 100px high below the one before (an empty mark is 0 high: `empty` lists their positions). What it
+// posts to the editor is collected; `tell` sends it a message as the editor would (or as anyone else
+// would, with its options).
 let runs = 0;
-async function bridge(t, marks) {
+const GLOBALS = ['window', 'document', 'HTMLElement', 'Element', 'MutationObserver', 'requestAnimationFrame'];
+async function bridge(t, marks, { empty = [] } = {}) {
+    const nonce = 'b'.repeat(32);
+    const body = marks.map((i, k) => (empty.includes(k) ? `<div data-pb-i="${i}" data-pb-empty="draft"></div>` : `<section data-pb-i="${i}"><a href="/x">x</a></section>`)).join('');
+    const dom = new JSDOM(`<!doctype html><html><head><meta name="bs-pb" content="${nonce}"></head><body>${body}<form><button>s</button></form></body></html>`,
+        { url: `${ORIGIN}/preview`, pretendToBeVisual: true });
+    const w = dom.window;
     const sent = [];
-    const on = {};
-    const els = marks.map((i, k) => ({ dataset: { pbI: String(i) }, getBoundingClientRect: () => ({ top: k * 100 }) }));
     const parent = { postMessage: (m, to) => sent.push({ m, to }) };
-    globalThis.window = {
-        parent,
-        location: { origin: ORIGIN, hash: '' },
-        scrollY: 0,
-        scrollTo() {},
-        addEventListener: (type, f) => (on[type] ??= []).push(f),
-    };
-    globalThis.document = {
-        readyState: 'complete',
-        documentElement: { scrollHeight: 900 },
-        querySelector: (q) => (q === 'meta[name="bs-pb"]' ? { content: 'b'.repeat(32) } : null),
-        querySelectorAll: () => els,
-        addEventListener() {},
-    };
+    Object.defineProperty(w, 'parent', { value: parent, configurable: true });
+    w.scrollTo = () => {};
+    Array.from(w.document.querySelectorAll('[data-pb-i]')).forEach((el, k) => {
+        const h = empty.includes(k) ? 0 : 100;
+        const top = k * 100;
+        el.getBoundingClientRect = () => ({ top, left: 0, right: 1000, bottom: top + h, width: 1000, height: h });
+    });
+    for (const name of GLOBALS) {
+        globalThis[name] = name === 'window' ? w : name === 'document' ? w.document : w[name];
+    }
     t.after(() => {
-        delete globalThis.window;
-        delete globalThis.document;
+        for (const name of GLOBALS) {
+            delete globalThis[name];
+        }
+        w.close();
     });
     await import(`../../resources/js/sf-builder-bridge.js?run=${++runs}`);
+    const tell = (data, { origin = ORIGIN, source = parent, key = nonce } = {}) => {
+        const e = new w.MessageEvent('message', { data: { ...data, nonce: key }, origin });
+        Object.defineProperty(e, 'source', { value: source });
+        w.dispatchEvent(e);
+    };
 
-    return { sent, fire: (type, e) => (on[type] ?? []).forEach((f) => f(e)) };
+    return { sent, w, doc: w.document, tell, layer: () => w.document.querySelector('.pbx') };
 }
+const SAY = { pick: 'Chọn khối :name', ins: 'Chèn khối vào đây', end: 'Thêm khối vào cuối trang' };
 
 // The editor as formsKeeper sees it: each call waits until the test answers it; an answered open or
 // close redraws data-pb-forms as the server would (when `draws` lets it), before the promise settles.
@@ -346,21 +356,109 @@ test('the frame says ready with the editor’s blocks it drew: a shared block’
 });
 
 test('the frame passes Escape on only when the page itself did not use it', async (t) => {
-    const { sent, fire } = await bridge(t, [0]);
+    const { sent, w, doc } = await bridge(t, [0]);
     const keys = () => sent.filter((s) => s.m.type === 'key').length;
-    const outside = { closest: () => null };
-    const inDialog = { closest: (q) => (q.includes('dialog[open]') ? {} : null) };
-
-    fire('keydown', { key: 'Escape', defaultPrevented: false, target: outside });
+    const esc = (target, taken = false) => {
+        const e = new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+        if (taken) {
+            e.preventDefault();
+        }
+        target.dispatchEvent(e);
+    };
+    esc(doc.body);
     assert.equal(keys(), 1);
-    fire('keydown', { key: 'Escape', defaultPrevented: true, target: outside });
+    esc(doc.body, true);
     assert.equal(keys(), 1, 'a widget of the page took it');
-    fire('keydown', { key: 'Escape', defaultPrevented: false, target: inDialog });
+    const dlg = doc.createElement('dialog');
+    dlg.setAttribute('open', '');
+    const inside = doc.createElement('button');
+    dlg.append(inside);
+    doc.body.append(dlg);
+    esc(inside);
     assert.equal(keys(), 1, 'the focus is in an open dialog of the page (the photo viewer)');
-    fire('keydown', { key: 'Enter', defaultPrevented: false, target: outside });
+    doc.body.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     assert.equal(keys(), 1, 'only Escape');
-    fire('keydown', { key: 'Escape', defaultPrevented: false, target: null });
-    assert.equal(keys(), 2, 'a key with no element target still steps back');
+});
+
+test('the frame draws the builder’s buttons in the order of the blocks, with the editor’s words, over an inert page', async (t) => {
+    const { doc, tell, layer } = await bridge(t, [0, 1, 1, 2]);
+    assert.equal(layer().children.length, 0, 'nothing before the editor sends the names');
+    assert.ok(Array.from(doc.body.children).filter((el) => el !== layer()).every((el) => el.inert === true), 'the page itself is inert');
+
+    tell({ type: 'init', names: ['Ảnh bìa', 'Khối dùng chung A', null], say: SAY, boost: 2 });
+    const buttons = Array.from(layer().querySelectorAll('button'));
+    assert.deepEqual(buttons.map((b) => `${b.className}:${b.dataset.i}`),
+        ['pbx-ins:0', 'pbx-pick:0', 'pbx-ins:1', 'pbx-pick:1', 'pbx-ins:2', 'pbx-ins pbx-end:3'],
+        '«Chèn khối vào đây» above each block, then its own button, «Thêm khối vào cuối trang» last; written text has no button of its own');
+    assert.equal(buttons[1].getAttribute('aria-label'), 'Chọn khối Ảnh bìa');
+    assert.equal(buttons[1].getAttribute('aria-pressed'), 'false');
+    assert.equal(buttons[1].textContent, 'Ảnh bìa');
+    assert.equal(buttons[0].getAttribute('aria-label'), 'Chèn khối vào đây');
+    assert.equal(buttons[5].textContent, 'Thêm khối vào cuối trang');
+    assert.equal(layer().style.getPropertyValue('--pbx-b'), '2px');
+    // the shared block's button covers its two elements together (100px each, from 100px)
+    assert.equal(buttons[3].style.top, '100px');
+    assert.equal(buttons[3].style.height, '200px');
+    assert.equal(buttons[5].style.top, '400px', 'the end goes after the last block');
+
+    tell({ type: 'init', names: ['<img src=x onerror=alert(1)>'], say: SAY });
+    assert.equal(layer().querySelector('img'), null, 'a name is text, never markup');
+
+    tell({ type: 'scale', s: 0.5 });
+    assert.equal(layer().style.getPropertyValue('--pbx-i'), '2');
+});
+
+test('the frame believes only the editor: its window, this origin, the nonce', async (t) => {
+    const { tell, layer } = await bridge(t, [0]);
+    const init = { type: 'init', names: ['Ảnh bìa'], say: SAY };
+    tell(init, { key: 'c'.repeat(32) });
+    tell(init, { origin: 'https://evil.test' });
+    tell(init, { source: {} });
+    assert.equal(layer().children.length, 0);
+    tell({ ...init, names: new Array(101).fill('x') });
+    assert.equal(layer().children.length, 0, 'more blocks than a page holds');
+    tell(init);
+    assert.equal(layer().children.length, 3);
+});
+
+test('a block’s button chooses it, saying whether the keyboard pressed it; an insert button names its place', async (t) => {
+    const { w, sent, tell, layer } = await bridge(t, [0, 1]);
+    tell({ type: 'init', names: ['A', 'B'], say: SAY });
+    const sentOf = (type) => sent.filter((s) => s.m.type === type).map((s) => s.m);
+    const pick1 = layer().querySelector('.pbx-pick[data-i="1"]');
+    pick1.dispatchEvent(new w.MouseEvent('click', { bubbles: true, detail: 1 }));
+    pick1.click(); // Enter or Space: a click without a pointer
+    assert.deepEqual(sentOf('select').map(({ i, kb }) => [i, kb]), [[1, false], [1, true]]);
+    layer().querySelector('.pbx-ins[data-i="1"]').click();
+    layer().querySelector('.pbx-end').click();
+    assert.deepEqual(sentOf('insert').map((m) => m.at), [1, 2]);
+    assert.ok(sent.every((s) => s.to === ORIGIN && s.m.nonce === 'b'.repeat(32)));
+
+    tell({ type: 'select', i: 0 });
+    assert.equal(layer().querySelector('.pbx-pick[data-i="0"]').getAttribute('aria-pressed'), 'true');
+    assert.deepEqual(Array.from(layer().querySelectorAll('.pbx-on')).map((b) => b.dataset.i), ['0', '1'], 'the places either side of the chosen block');
+    tell({ type: 'select', i: null });
+    assert.equal(layer().querySelectorAll('[aria-pressed="true"], .pbx-on').length, 0);
+
+    tell({ type: 'focus', i: 1 });
+    assert.equal(w.document.activeElement, pick1);
+    tell({ type: 'focus', i: 2, ins: true });
+    assert.equal(w.document.activeElement, layer().querySelector('.pbx-end'));
+});
+
+test('a shared block that shows nothing here still has a button; the page never follows a link or sends a form', async (t) => {
+    const { w, doc, tell, layer } = await bridge(t, [0, 1], { empty: [1] });
+    tell({ type: 'init', names: ['A', 'Khối đã xóa'], say: SAY });
+    const gone = layer().querySelector('.pbx-pick[data-i="1"]');
+    assert.equal(gone.hidden, false);
+    assert.ok(gone.classList.contains('pbx-pick--empty'));
+
+    const click = new w.MouseEvent('click', { bubbles: true, cancelable: true });
+    doc.querySelector('a[href]').dispatchEvent(click);
+    assert.equal(click.defaultPrevented, true);
+    const send = new w.Event('submit', { bubbles: true, cancelable: true });
+    doc.querySelector('form').dispatchEvent(send);
+    assert.equal(send.defaultPrevented, true);
 });
 
 // «Mẫu trang dựng sẵn» (builder/templates): the dialog's search ranks as PageTemplateLibrary::search does,
@@ -426,4 +524,51 @@ test('closes the dialog when the editor inserted the template, keeps it open wit
     await part.apply(keyOf('Nha khoa'));
     assert.equal(part.error, 'failed');
     assert.equal(part.busy, null);
+});
+
+// «Chọn khối để chèn» (builder/insert): everything goes in at the place it was opened for; the builder
+// hears where it went; a refusal keeps the dialog open with the reason.
+test('the insert dialog puts a block at its place and tells the builder; a refusal stays open with the reason', async (t) => {
+    const heard = [];
+    globalThis.window = new EventTarget();
+    for (const type of ['bs-ins-done', 'bs-ref-pick']) {
+        window.addEventListener(type, (e) => heard.push([type, e.detail.at]));
+    }
+    t.after(() => delete globalThis.window);
+    const calls = [];
+    const part = insPick({ say: { full: 'full', failed: 'failed', going: 'going' } });
+    part.$nextTick = (f) => f();
+    part.$wire = {
+        addBlock: async (type, at) => (calls.push(['addBlock', type, at]), at),
+        insertBlockPreset: async (key, at) => (calls.push(['preset', key, at]), { at }),
+    };
+
+    part.open({ at: 2 });
+    assert.equal(part.ip, true);
+    await part.empty('hero');
+    assert.equal(part.ip, false);
+    part.open({ at: 0 });
+    await part.preset('preset:hero-sales');
+    assert.deepEqual(calls, [['addBlock', 'hero', 2], ['preset', 'preset:hero-sales', 0]]);
+    assert.deepEqual(heard, [['bs-ins-done', 2], ['bs-ins-done', 0]]);
+
+    part.open({ at: 'x' });
+    assert.equal(part.at, null, 'a place that is not a whole number: the end');
+    part.open({ at: 1 });
+    part.shared();
+    assert.equal(part.ip, false);
+    assert.deepEqual(heard.at(-1), ['bs-ref-pick', 1], 'the shared block picker gets the same place');
+
+    part.$wire = { addBlock: async () => null, insertBlockPreset: async () => ({ error: 'Ảnh trong Thùng rác' }) };
+    part.open({ at: 1 });
+    await part.empty('hero');
+    assert.equal(part.ip, true);
+    assert.equal(part.error, 'full', 'the editor refuses an empty block only for a full page');
+    await part.preset('preset:hero-sales');
+    assert.equal(part.error, 'Ảnh trong Thùng rác');
+    part.$wire = { addBlock: async () => { throw new Error('offline'); } };
+    await part.empty('hero');
+    assert.equal(part.error, 'failed');
+    assert.equal(part.busy, null);
+    assert.equal(heard.length, 3, 'nothing heard for a refusal');
 });

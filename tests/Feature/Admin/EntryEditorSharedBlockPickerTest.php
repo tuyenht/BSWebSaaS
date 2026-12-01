@@ -320,6 +320,8 @@ it('keeps a shared block\'s place free of looks: «Trình bày» changes nothing
         Livewire::actingAs($user)->test(Editor::class, ['ulid' => $entry->ulid])
             ->call('setLook', 0, 'scheme', 'dark')
             ->assertSet('blocks.0', spkRef(strtoupper($block->ulid)))
+            // said in the builder's right panel (board 07: no panel under the editor's rows)
+            ->call('openBuilder')
             ->assertSee('Khối dùng chung giữ màu, khoảng cách và cách trình bày của chính nó');
     });
 });
