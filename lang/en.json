@@ -9628,5 +9628,10 @@
     "entries.tpl.err_trash": "The template's picture “:name” is in the media library's Trash. Restore it, then apply the template again.",
     "entries.tpl.err_upload": "This template needs to copy :n pictures into the media library, but your account may not upload pictures. Ask an administrator for the right, or to apply the template for you.",
     "entries.tpl.err_copy": "The template's pictures could not be copied into the library, so it was not inserted. Try again in a few minutes.",
-    "entries.pb.empty_tpl": "Choose a page template"
+    "entries.pb.empty_tpl": "Choose a page template",
+    "entries.pb.err_full": "A page holds at most :max blocks, so nothing more can be added. Delete some blocks and try again.",
+    "entries.pb.duplicated": "Duplicated",
+    "entries.pb.preset_in": "Ready-made block inserted: :name",
+    "entries.pb.preset_gone": "This ready-made block is no longer available — close the box and open it again to pick another one.",
+    "entries.pb.preset_full": "A page holds at most :max blocks; this ready-made block has :n, so it cannot be added. Delete some blocks and try again."
 }

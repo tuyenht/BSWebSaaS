@@ -9628,5 +9628,10 @@
     "entries.tpl.err_trash": "模板图片“:name”在媒体库的回收站中。请先恢复该图片，再重新应用模板。",
     "entries.tpl.err_upload": "此模板需要将 :n 张图片复制到媒体库，但您的账号没有上传图片的权限。请联系管理员授予权限或代您应用模板。",
     "entries.tpl.err_copy": "无法将模板图片复制到媒体库，因此未插入。请几分钟后重试。",
-    "entries.pb.empty_tpl": "选择页面模板"
+    "entries.pb.empty_tpl": "选择页面模板",
+    "entries.pb.err_full": "每页最多 :max 个区块，无法再添加。请删除部分区块后重试。",
+    "entries.pb.duplicated": "已复制",
+    "entries.pb.preset_in": "已插入预制区块：:name",
+    "entries.pb.preset_gone": "找不到此预制区块——请关闭窗口后重新打开，选择其他区块。",
+    "entries.pb.preset_full": "每页最多 :max 个区块；此预制区块有 :n 个区块，无法再插入。请删除部分区块后重试。"
 }

@@ -9628,5 +9628,10 @@
     "entries.tpl.err_trash": "Ảnh «:name» của mẫu đang ở Thùng rác của thư viện ảnh. Khôi phục ảnh đó rồi áp lại mẫu.",
     "entries.tpl.err_upload": "Mẫu này cần chép :n ảnh vào thư viện ảnh, nhưng tài khoản của bạn chưa có quyền tải ảnh lên. Nhờ quản trị viên cấp quyền hoặc áp mẫu giúp bạn.",
     "entries.tpl.err_copy": "Chưa chép được ảnh của mẫu vào thư viện nên mẫu chưa được chèn. Thử lại sau ít phút.",
-    "entries.pb.empty_tpl": "Chọn mẫu trang"
+    "entries.pb.empty_tpl": "Chọn mẫu trang",
+    "entries.pb.err_full": "Trang chứa tối đa :max khối nên chưa thêm được. Xóa bớt khối rồi thử lại.",
+    "entries.pb.duplicated": "Đã nhân bản",
+    "entries.pb.preset_in": "Đã chèn khối dựng sẵn: :name",
+    "entries.pb.preset_gone": "Không tìm thấy khối dựng sẵn này nữa — đóng hộp rồi mở lại để chọn khối khác.",
+    "entries.pb.preset_full": "Trang chứa tối đa :max khối; khối dựng sẵn này có :n khối nên không chèn thêm được. Xóa bớt khối rồi thử lại."
 }

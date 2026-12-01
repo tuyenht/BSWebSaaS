@@ -70,6 +70,8 @@ use App\Modules\Cms\Validation\DisplayDateNotAfterToday;
 use App\Modules\Cms\Validation\EntryContentRules;
 use App\Modules\Cms\Validation\ExpiryTime;
 use App\Modules\Cms\Validation\ValidPageJson;
+use App\Modules\Admin\Support\Entries\SharedBlockPicker;
+use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Identity\Models\User;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Services\MediaUrlResolver;
@@ -1435,12 +1437,24 @@ final class Editor extends Component
         );
     }
 
-    public function addBlock(string $type): void
+    /**
+     * A block of «Thêm Khối» (the end of the page) or of «Chọn khối để chèn» (at $at, the place chosen
+     * on the page in «Trình dựng»; anything that is not a place in this language's layout is the end),
+     * its form opened. Returns where it went, or null when nothing was added (a kind the website does
+     * not list, a page that already holds the most blocks).
+     */
+    public function addBlock(string $type, mixed $at = null): ?int
     {
+        $this->authorizeEditing();
         if (! in_array($type, app(ComponentRegistry::class)->listedTypes(), true)) {
             $this->addError('blocks', __('entries.block_unsupported', ['type' => $type]));
 
-            return;
+            return null;
+        }
+        if ($this->blockCount() >= ValidPageJson::MAX_BLOCKS) {
+            $this->addError('blocks', __('entries.pb.err_full', ['max' => ValidPageJson::MAX_BLOCKS]));
+
+            return null;
         }
 
         $this->resetErrorBag('blocks');
@@ -1448,8 +1462,70 @@ final class Editor extends Component
         if ($this->prose) {
             $this->leaveProse();
         }
-        $this->blocks[] = ['type' => $type, 'props' => $this->defaultProps($type)];
-        $this->openBlock = array_key_last($this->blocks);
+
+        return $this->placeBlocks([['type' => $type, 'props' => $this->defaultProps($type)]], $at);
+    }
+
+    /**
+     * «Nhân bản» on a block in «Trình dựng»: a copy of it right after it, chosen; unsaved. Refused when
+     * the page holds the most blocks, or, for a shared block, the most shared blocks.
+     */
+    public function duplicateBlock(int $index): ?int
+    {
+        $this->authorizeEditing();
+        if ($this->prose || ! array_key_exists($index, $this->blocks)) {
+            return null;
+        }
+        if (count($this->blocks) >= ValidPageJson::MAX_BLOCKS) {
+            $this->addError('blocks', __('entries.pb.err_full', ['max' => ValidPageJson::MAX_BLOCKS]));
+
+            return null;
+        }
+        $block = $this->blocks[$index];
+        if (BlockReference::is($block) && SharedBlockPicker::referenceCount($this->blocks) >= BlockReference::LIST_MAX) {
+            $this->addError('blocks', __('entries.err_block_refs_too_many', ['max' => BlockReference::LIST_MAX]));
+
+            return null;
+        }
+
+        $this->resetErrorBag('blocks');
+        $at = $this->placeBlocks([$block], $index + 1);
+        if ($this->lookSplit[$index] ?? false) {
+            $this->lookSplit[$at] = true;
+        }
+        $this->dispatch('bs-toast', text: Cast::string(__('entries.pb.duplicated')));
+
+        return $at;
+    }
+
+    /** How many blocks this language's body holds (a written body is one, or none when blank). */
+    private function blockCount(): int
+    {
+        return $this->prose ? (EntryProseBody::isBlank($this->bodyHtml) ? 0 : 1) : count($this->blocks);
+    }
+
+    /**
+     * Puts $new into this language's layout at $at (a whole number from 0 to the number of blocks;
+     * anything else is the end), the first of them chosen. The «Trình bày» split state of the blocks
+     * after it moves with them. Returns where the first one went.
+     *
+     * @param  list<array<string, mixed>>  $new
+     */
+    private function placeBlocks(array $new, mixed $at): int
+    {
+        $blocks = $this->blocks;
+        $n = count($blocks);
+        $place = is_int($at) && $at >= 0 && $at <= $n ? $at : $n;
+        array_splice($blocks, $place, 0, $new);
+        $this->blocks = $blocks;
+        $split = [];
+        foreach ($this->lookSplit as $i => $on) {
+            $split[$i >= $place ? $i + count($new) : $i] = $on;
+        }
+        $this->lookSplit = $split;
+        $this->openBlock = $place;
+
+        return $place;
     }
 
     /**

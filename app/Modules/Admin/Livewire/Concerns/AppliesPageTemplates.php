@@ -7,7 +7,6 @@ namespace App\Modules\Admin\Livewire\Concerns;
 use App\Modules\Admin\Support\Builder\PageTemplateLibrary;
 use App\Modules\Admin\Support\Builder\TemplateMedia;
 use App\Modules\Admin\Support\Builder\TemplateRefused;
-use App\Modules\Admin\Support\EntryProseBody;
 use App\Modules\Admin\Support\Locales;
 use App\Modules\Cms\Validation\ValidPageJson;
 use App\Modules\Shared\Support\Cast;
@@ -38,29 +37,84 @@ trait AppliesPageTemplates
             return $this->templateRefused(Cast::string(__('entries.tpl.err_gone')));
         }
 
-        $had = $this->prose ? (EntryProseBody::isBlank($this->bodyHtml) ? 0 : 1) : count($this->blocks);
-        if ($had + count($template['blocks']) > ValidPageJson::MAX_BLOCKS) {
-            return $this->templateRefused(Cast::string(__('entries.tpl.err_full', ['n' => count($template['blocks']), 'max' => ValidPageJson::MAX_BLOCKS])));
+        // a template goes at the end, so the form open before stays the one open
+        $open = $this->openBlock;
+        $at = $this->placeLibraryBlocks($template['blocks'], null, 'entries.tpl.err_full');
+        if (is_array($at)) {
+            return $at;
+        }
+        $this->openBlock = $open;
+        $blocks = array_slice($this->blocks, $at, count($template['blocks']));
+
+        $this->dispatch('bs-toast', text: $this->templateToast($template['label'], count($blocks), $at > 0, $library->sampleCount($blocks), $template['note']));
+
+        return ['at' => $at];
+    }
+
+    /**
+     * «Khối dựng sẵn» of «Chọn khối để chèn» (board 27): a ready-made block (or a few) of the library,
+     * at $at — the place chosen on the page, else the end — the first of them chosen. Its pictures and
+     * `:brand` as a template's; the message says what still holds sample text and, in another language,
+     * that the text is Vietnamese.
+     *
+     * @return array{at: int}|array{error: string}
+     */
+    public function insertBlockPreset(mixed $key, mixed $at = null): array
+    {
+        $this->authorizeEditing();
+        $library = app(PageTemplateLibrary::class);
+        $preset = is_string($key) ? $library->preset($key) : null;
+        if ($preset === null || $preset['blocks'] === []) {
+            return $this->templateRefused(Cast::string(__('entries.pb.preset_gone')));
+        }
+
+        $placed = $this->placeLibraryBlocks($preset['blocks'], $at, 'entries.pb.preset_full');
+        if (is_array($placed)) {
+            return $placed;
+        }
+        $blocks = array_slice($this->blocks, $placed, count($preset['blocks']));
+
+        $parts = [Cast::string(__('entries.pb.preset_in', ['name' => $preset['label']]))];
+        $samples = $library->sampleCount($blocks);
+        if ($samples > 0) {
+            $parts[] = Cast::string(__('entries.tpl.samples', ['n' => $samples]));
+        }
+        if ($this->locale !== PageTemplateLibrary::LOCALE) {
+            $parts[] = Cast::string(__('entries.tpl.translate', ['lang' => Locales::label($this->locale)]));
+        }
+        $this->dispatch('bs-toast', text: implode(' · ', $parts));
+
+        return ['at' => $placed];
+    }
+
+    /**
+     * The library's blocks, pictures made this website's, into this language's layout at $at (null:
+     * the end). Returns where the first went, or the refusal (`$full` names the words for a page that
+     * would hold more than the most blocks).
+     *
+     * @param  list<array{type: string, props: array<string, mixed>}>  $from
+     * @return int|array{error: string}
+     */
+    private function placeLibraryBlocks(array $from, mixed $at, string $full): int|array
+    {
+        if ($this->blockCount() + count($from) > ValidPageJson::MAX_BLOCKS) {
+            return $this->templateRefused(Cast::string(__($full, ['n' => count($from), 'max' => ValidPageJson::MAX_BLOCKS])));
         }
 
         try {
-            $ids = app(TemplateMedia::class)->place(TemplateMedia::slotsIn($template['blocks']), $this->user()->id, Gate::allows('media.upload'));
+            $ids = app(TemplateMedia::class)->place(TemplateMedia::slotsIn($from), $this->user()->id, Gate::allows('media.upload'));
         } catch (TemplateRefused $refused) {
             return $this->templateRefused($refused->getMessage());
         }
         /** @var list<array{type: string, props: array<string, mixed>}> $blocks */
-        $blocks = TemplateMedia::resolve($template['blocks'], $ids);
+        $blocks = TemplateMedia::resolve($from, $ids);
 
         $this->resetErrorBag('blocks');
         if ($this->prose) {
             $this->leaveProse();
         }
-        $at = count($this->blocks);
-        $this->blocks = [...$this->blocks, ...$this->layoutForEditor($blocks)];
 
-        $this->dispatch('bs-toast', text: $this->templateToast($template['label'], count($blocks), $at > 0, $library->sampleCount($blocks), $template['note']));
-
-        return ['at' => $at];
+        return $this->placeBlocks($this->layoutForEditor($blocks), $at);
     }
 
     /** @return array{error: string} */
