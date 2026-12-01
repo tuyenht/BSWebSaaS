@@ -30,21 +30,29 @@ final class CountPublishBlocked extends Command
         $total = ['post' => 0, 'page' => 0, 'live' => 0];
         $failed = 0;
 
-        foreach ($tenancy->siteIds() as $siteId) {
-            try {
-                $found = $tenancy->enter($siteId, fn (): array => $this->countSite($checklist, $siteId));
-            } catch (Throwable $e) {
-                $failed++;
-                $this->error("Site {$siteId}: {$e->getMessage()}");
+        try {
+            // the list of websites is read lazily, while the loop runs
+            foreach ($tenancy->siteIds() as $siteId) {
+                try {
+                    $found = $tenancy->enter($siteId, fn (): array => $this->countSite($checklist, $siteId));
+                } catch (Throwable $e) {
+                    // the class only: a message may quote what the site holds (the details go to the log)
+                    report($e);
+                    $failed++;
+                    $this->warn("Site {$siteId} could not be read (".$e::class.').');
 
-                continue;
+                    continue;
+                }
+                foreach ($found as $kind => $count) {
+                    $total[$kind] += $count;
+                }
+                if ($found['post'] + $found['page'] > 0) {
+                    $this->line("Site {$siteId}: {$found['post']} post(s), {$found['page']} page(s) of {$found['live']} live.");
+                }
             }
-            foreach ($found as $kind => $count) {
-                $total[$kind] += $count;
-            }
-            if ($found['post'] + $found['page'] > 0) {
-                $this->line("Site {$siteId}: {$found['post']} post(s), {$found['page']} page(s) of {$found['live']} live.");
-            }
+        } catch (Throwable $e) {
+            report($e);
+            $this->warn('The list of websites could not be read (only part was counted): '.$e::class.'.');
         }
 
         $this->info("Refused at their next update: {$total['post']} post(s), {$total['page']} page(s) of {$total['live']} live. Nothing was changed.");

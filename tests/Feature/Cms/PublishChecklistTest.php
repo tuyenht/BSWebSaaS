@@ -461,6 +461,11 @@ it('refuses restoring a version that still holds an error onto live content, say
 
         expect(fn () => app(RestoreEntryRevision::class)->handle($version->fresh(), $member))->toThrow(PublishBlockedException::class);
         expect(pfBody($post)[0]['props']['heading'])->toBe('Xưởng cơ khí chính xác');
+
+        // switched off, as shipped: the same version is restored (restore reads the switch on its own)
+        config(['cms.publish_check.enforce' => false]);
+        app(RestoreEntryRevision::class)->handle($version->fresh(), $member);
+        expect(pfBody($post)[0]['props']['heading'])->toBe('MST '.PF_SLOT);
     });
 });
 
