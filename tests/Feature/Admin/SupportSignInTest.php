@@ -173,6 +173,22 @@ it('lets each link work once, within a minute, in the browser it was made for, o
     }
 })->with(['used twice', 'too late', 'another browser', 'another site', 'no token']);
 
+it('keeps the console\'s address off a customer\'s own domain: a refused link there goes to the website\'s sign-in page', function (): void {
+    $owner = supportMember(1, 'owner');
+    $token = supportToken(platformStaff('support'), $owner);
+    DB::connection('pgsql_admin')->table('domains')->insert([
+        'site_id' => 1, 'hostname' => 'congty-a.test', 'kind' => 'custom', 'is_primary' => false, 'is_redirect' => false,
+        'verified_at' => now(), 'ssl_status' => 'active', 'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    foreach (['http://congty-a.test/admin/support/enter', 'http://congty-a.test/admin/support/enter?token=not-a-token'] as $url) {
+        $this->get($url)->assertRedirect(route('admin.login'))->assertSessionHasErrors('email');
+    }
+    $this->assertGuest();
+    // the link itself is untouched by this and still opens the session on the platform subdomain
+    enterSupport($this, $token)->assertStatus(303);
+});
+
 it('replaces a session the browser already had on the site host', function (): void {
     $owner = supportMember(1, 'owner');
     $viewer = supportMember(1, 'viewer');

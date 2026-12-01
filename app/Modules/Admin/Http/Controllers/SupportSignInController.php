@@ -11,6 +11,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Models\Role;
 use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Models\Site;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -34,6 +35,7 @@ final readonly class SupportSignInController
         private SupportSignIn $signIn,
         private SupportSession $support,
         private CurrentSite $current,
+        private SiteResolver $sites,
     ) {}
 
     public function enter(Request $request): RedirectResponse
@@ -46,17 +48,17 @@ final readonly class SupportSignInController
         $member = $link !== null ? User::query()->find($link['member_id']) : null;
 
         if ($link === null || ! $staff instanceof User || ! $member instanceof User) {
-            return $this->refuse();
+            return $this->refuse($request);
         }
 
         try {
             $this->signIn->assertStaff($staff);
         } catch (AuthorizationException) {
-            return $this->refuse();
+            return $this->refuse($request);
         }
         $refused = $this->signIn->refusal($staff, $member);
         if ($refused !== null) {
-            return $this->refuse($refused);
+            return $this->refuse($request, $refused);
         }
 
         // Whatever this browser had on this host gives way; no "remember me", no intended URL.
@@ -136,11 +138,18 @@ final readonly class SupportSignInController
 
     /**
      * Back to the console that sent the link, which reopens its box with what went wrong and the
-     * reason the staff member wrote (platform.support.back) — never to this website's sign-in page,
-     * where the staff member has nothing to do.
+     * reason the staff member wrote (platform.support.back). The console only ever builds the link on
+     * the website's platform subdomain, so only a refusal there goes back to the console; on any other
+     * address (a customer's own domain) the visitor gets this website's sign-in page as before, and
+     * the console's address is never shown there.
      */
-    private function refuse(string $code = 'link_invalid'): RedirectResponse
+    private function refuse(Request $request, string $code = 'link_invalid'): RedirectResponse
     {
+        $platformHost = $this->sites->platformSubdomainFor($this->current->id());
+        if ($platformHost === null || strtolower($request->getHost()) !== strtolower($platformHost)) {
+            return redirect()->route('admin.login')->withErrors(['email' => __('admin.support.link_invalid')]);
+        }
+
         return redirect()->to(route('platform.support.back', ['e' => $code]));
     }
 

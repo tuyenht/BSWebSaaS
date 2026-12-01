@@ -288,6 +288,20 @@ it('takes only a member shown in the list, a fixed duration and the website it o
     expect(mb_strlen((string) AuditLog::query()->where('action', 'support.session.issued')->sole()->meta['reason']))->toBe(StartDialog::REASON_MAX);
 });
 
+it('refuses a real member of the website who was not in the list the box showed', function (): void {
+    stMember(1, 'owner');
+    $staff = stStaff('support');
+    $box = stBox($staff);
+    // joined after the box opened, so not in the list it shows (the same as the 51st member past the cap)
+    $late = stMember(1, 'editor', 'Vào sau');
+
+    $box->set('reason', 'Sửa menu')->set('member', $late->ulid)->call('submit')
+        ->assertSet('failure', 'member_invalid')->assertNoRedirect();
+
+    expect(stIssued())->toBe(0)
+        ->and(RateLimiter::attempts('support-issue:'.$staff->id))->toBe(0);
+});
+
 // ── the link ────────────────────────────────────────────────────────────────────────
 
 it('sends the browser to a one-time link on the website\'s platform subdomain, even when the customer\'s own domain is the main one', function (): void {
