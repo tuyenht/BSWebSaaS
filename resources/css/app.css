@@ -411,6 +411,41 @@
         color: var(--color-on-primary);
         font-weight: 600;
     }
+
+    & > button:disabled {
+        opacity: 0.6;
+        cursor: default;
+    }
+
+    & > button:disabled:hover {
+        background: transparent;
+    }
+}
+
+/* The soft look of the same control, for the screens whose boards draw it so (the block look panel's
+   .pb3-segc and the floating-contact preview toggles): a grey track, the chosen option raised on the
+   surface in the brand ink. Used together with `seg`; it only restyles colour. */
+@utility seg-soft {
+    &.seg {
+        background: var(--color-surface-hover);
+    }
+
+    &.seg > button {
+        color: var(--color-text-muted);
+    }
+
+    &.seg > button:hover:not(:disabled) {
+        background: transparent;
+        color: var(--color-text);
+    }
+
+    &.seg > button:is([aria-pressed='true'], [aria-checked='true']) {
+        background: var(--color-surface);
+        box-shadow:
+            0 1px 2px rgb(56 65 74 / 0.15),
+            inset 0 0 0 1px color-mix(in srgb, var(--color-primary-text) 45%, transparent);
+        color: var(--color-primary-text);
+    }
 }
 
 /* The drawn on/off switch, one look everywhere (design standard `.dsw`): a 44 × 24 track with
