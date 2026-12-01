@@ -802,3 +802,205 @@ test('a block chosen from the keyboard: the focus goes to its toolbar once the t
     say({ type: 'rects', rects: [[0, 100, 390, 200]] });
     assert.equal(focused, 1);
 });
+
+// The builder with what its methods touch outside themselves faked: the window (a phone-or-tablet width
+// when `narrow`), the document's focus, the editor's calls ($wire), the page in frame `a` (what is
+// posted to it is collected in `told`) and a frame `b` loading the next page.
+function liveBuilder(t, { narrow = false, count = 3 } = {}) {
+    const body = { tagName: 'BODY', getClientRects: () => [], closest: () => null, focus() {} };
+    const doc = { activeElement: body, body, documentElement: { classList: { add() {}, remove() {} } }, querySelector: () => null };
+    globalThis.window = {
+        location: { origin: ORIGIN, href: `${ORIGIN}/admin/content/x/edit` },
+        matchMedia: (q) => ({ matches: narrow && q === '(max-width: 1023px)' }),
+        getComputedStyle: () => ({ getPropertyValue: () => '0px', fontSize: '16px', visibility: 'visible' }),
+    };
+    globalThis.document = doc;
+    t.after(() => {
+        delete globalThis.window;
+        delete globalThis.document;
+    });
+    const b = builder({ preview: '/p', say: {}, lib: {} });
+    const told = [];
+    const shownWin = { postMessage: (m) => told.push(m) };
+    const loadingWin = { postMessage: (m) => told.push(m) };
+    const el = (name, extra = {}) => ({ name, focus() { doc.activeElement = this; }, getClientRects: () => [{}], closest: () => null, disabled: false, ...extra });
+    b.$refs = { live: { dataset: { pbCount: String(count) } }, frame_a: el('frame_a'), frame_b: el('frame_b'), h1fo: el('h1fo'), leftClose: el('leftClose'), rightClose: el('rightClose'), tabLib: el('tabLib') };
+    b.$root = { querySelector: () => null };
+    b.$nextTick = (f) => f();
+    b.forms = { sync() {}, redrawn() {}, retry() {} };
+    b.fitFrame = () => {};
+    b.load = () => {};
+    b.pace = { ask() {}, stop() {} };
+    b.count = count;
+    b.view = 'frame';
+    b.shown = 'a';
+    b.frames.a = { win: shownWin, nonce: 'a'.repeat(32), rev: 0, print: null };
+    // the next page drawn, with `n` blocks: it says ready from frame b and takes the place of frame a
+    const ready = (n = b.count) => {
+        b.loading = 'b';
+        b.frames.b = { win: loadingWin, nonce: 'b'.repeat(32), rev: b.rev, print: null };
+        b.message({ origin: ORIGIN, source: loadingWin, data: { type: 'ready', nonce: 'b'.repeat(32), n, height: 900 } });
+        // the new page is now frame a again, as the test sees it
+        b.frames.a = { ...b.frames.b, win: shownWin };
+        b.shown = 'a';
+    };
+
+    return { b, doc, el, told, ready, selects: () => told.filter((m) => m.type === 'select'), focuses: () => told.filter((m) => m.type === 'focus') };
+}
+
+test('a block action pressed again while the first is on its way does nothing: one block goes, not the next one too', async (t) => {
+    const { b } = liveBuilder(t);
+    const calls = [];
+    const answers = [];
+    b.$wire = { removeBlock: (i) => (calls.push(i), new Promise((r) => answers.push(r))) };
+    const pressed = [b.remove(1), b.remove(1)]; // a double click: the second press while the first is out
+    assert.deepEqual(calls, [1]);
+    answers.forEach((r) => r());
+    await Promise.all(pressed);
+    assert.equal(b.busy, false);
+    // a removal pressed while a copy is on its way does nothing either
+    let copied;
+    b.$wire.duplicateBlock = () => new Promise((r) => { copied = r; });
+    const copy = b.dup(0);
+    const late = b.remove(2);
+    assert.deepEqual(calls, [1], 'nothing removed while the copy is out');
+    copied(null);
+    answers.forEach((r) => r());
+    await Promise.all([copy, late]);
+});
+
+test('a block refused by «Thêm Khối» (the page is full) or lost on the way chooses no block', async (t) => {
+    const { b } = liveBuilder(t, { count: 100 });
+    b.$wire = { addBlock: async () => null };
+    b.sel = null;
+    await b.add('hero');
+    assert.equal(b.sel, null, 'not the last block, as if it had just gone in');
+    b.sel = 3;
+    await b.add('hero');
+    assert.equal(b.sel, 3, 'the chosen block stays chosen');
+    b.$wire = { addBlock: async () => { throw new Error('offline'); } };
+    await b.add('hero');
+    assert.equal(b.sel, 3);
+    assert.equal(b.busy, false);
+
+    // added: the block where it went is chosen, and shown on the next page that holds it
+    b.$refs.live.dataset.pbCount = '5';
+    b.$wire = { addBlock: async () => 4 };
+    await b.add('hero');
+    assert.equal(b.sel, 4);
+    assert.equal(b.count, 5);
+    assert.equal(b.showNext, true);
+});
+
+test('the chosen block is shown once, by the first page that holds it, after «Sửa nội dung» or a block added', async (t) => {
+    const { b, ready, selects } = liveBuilder(t, { count: 5 });
+    await b.start(null, false, { sel: 4 });
+    assert.equal(b.sel, 4);
+    ready(3); // an older page, without block 4 yet
+    assert.deepEqual(selects().at(-1), { i: 4, show: false, type: 'select', nonce: 'b'.repeat(32) });
+    ready(5);
+    assert.equal(selects().at(-1).show, true, 'scrolled to');
+    ready(5);
+    assert.equal(selects().at(-1).show, false, 'once: the member’s own scroll is kept after');
+
+    b.close(false);
+    assert.equal(b.showNext, false);
+});
+
+test('at 1023px and below «Sửa nội dung» opens the panel with the block’s form, «Thêm khối» the one with the blocks', async (t) => {
+    const narrow = liveBuilder(t, { narrow: true });
+    await narrow.b.start(null, false, { sel: 1 });
+    assert.equal(narrow.b.drawer, 'right');
+    assert.equal(narrow.doc.activeElement.name, 'rightClose', 'its close button takes the focus');
+    narrow.b.close(false);
+    await narrow.b.start(null, false, { tab: 'lib' });
+    assert.equal(narrow.b.drawer, 'left');
+    assert.equal(narrow.doc.activeElement.name, 'leftClose');
+    narrow.b.close(false);
+    await narrow.b.start(null, false);
+    assert.equal(narrow.b.drawer, null, 'opened by itself: no panel');
+});
+
+test('on a wide screen the panels are there already: no drawer opens', async (t) => {
+    const wide = liveBuilder(t);
+    await wide.b.start(null, false, { sel: 1 });
+    assert.equal(wide.b.drawer, null);
+    assert.equal(wide.doc.activeElement.name, 'h1fo');
+});
+
+test('the focus a block going in left for the next page is not taken back once the member is elsewhere', (t) => {
+    const { b, doc, el, ready, focuses } = liveBuilder(t);
+    b.open = true;
+    const placed = () => {
+        b.refocus = { i: 1, ins: false };
+    };
+
+    // nothing touched since: the page drawn next has the focus on the block
+    placed();
+    doc.activeElement = doc.body;
+    ready();
+    assert.deepEqual(focuses().map((m) => m.i), [1]);
+
+    // typing in the panel: dropped, the keys stay in the field
+    placed();
+    b.typed();
+    ready();
+    assert.equal(focuses().length, 1);
+
+    // the focus went into a panel (a click on a field)
+    placed();
+    const field = el('field', { closest: (s) => (s === '#pb-left, #pb-right' ? {} : null) });
+    b.focusIn({ target: field });
+    ready();
+    assert.equal(focuses().length, 1);
+
+    // the focus is in a field when the page arrives, without a key yet
+    placed();
+    doc.activeElement = field;
+    ready();
+    assert.equal(focuses().length, 1);
+    assert.equal(doc.activeElement, field, 'the field keeps it');
+
+    // a failed load, or the builder closed: dropped, no later page takes it
+    placed();
+    b.failed(429, 5);
+    doc.activeElement = doc.body;
+    ready();
+    assert.equal(focuses().length, 1);
+    placed();
+    b.close(false);
+    b.open = true;
+    ready();
+    assert.equal(focuses().length, 1);
+});
+
+test('«Nhân bản» gives the focus back to the button pressed, which was disabled while the copy was made', async (t) => {
+    const { b, doc, el } = liveBuilder(t);
+    const barDup = el('barDup');
+    const railDup = el('railDup');
+    b.$refs.bar = { querySelector: (s) => (s === '[data-pb-bar-dup]' ? barDup : null), contains: () => false };
+    b.$root = { querySelector: (s) => (s === '[data-pb-dup="1"]' ? railDup : null) };
+    b.$refs.live.dataset.pbCount = '4';
+    b.$wire = { duplicateBlock: async (i) => { doc.activeElement = doc.body; return i + 1; } };
+    doc.activeElement = barDup;
+    await b.dup(1, true);
+    assert.equal(doc.activeElement, barDup);
+    assert.equal(b.sel, 2);
+
+    doc.activeElement = railDup;
+    await b.dup(1);
+    assert.equal(doc.activeElement, railDup);
+
+    // refused (the page is full): the focus comes back all the same
+    b.$wire = { duplicateBlock: async () => { doc.activeElement = doc.body; return null; } };
+    doc.activeElement = railDup;
+    await b.dup(1);
+    assert.equal(doc.activeElement, railDup);
+
+    // the member went on meanwhile: left there
+    const other = el('other');
+    b.$wire = { duplicateBlock: async () => { doc.activeElement = other; return 2; } };
+    doc.activeElement = railDup;
+    await b.dup(1);
+    assert.equal(doc.activeElement, other);
+});

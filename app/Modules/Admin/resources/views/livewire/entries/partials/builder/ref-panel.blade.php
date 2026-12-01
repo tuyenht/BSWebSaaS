@@ -47,7 +47,7 @@
     @endif
     @if ($ref === null)
         <button type="button" class="pb-ib self-start text-danger-text" data-pb-ref-remove aria-label="{{ __('entries.ref.remove_named', ['name' => $selName]) }}"
-                x-on:click="remove({{ $i }})">
+                x-on:click="remove({{ $i }})" x-bind:disabled="busy">
             <x-bs-admin::icon name="ri-delete-bin" class="size-4" />{{ __('entries.ref.remove') }}
         </button>
     @elseif ($rpOpen !== null)
