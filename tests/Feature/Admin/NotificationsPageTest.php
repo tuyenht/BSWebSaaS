@@ -241,11 +241,13 @@ it('shows each tab\'s empty state as the board words it', function (): void {
 
 it('leads to the member\'s own notification choices from the header and from the empty "Tất cả" tab', function (): void {
     $me = npMember();
-    $link = '/admin/account?tab=prefs"';
+    // The header goes straight to the notifications card (board: «Tùy chọn › Thông báo»); the empty state opens the tab.
+    $link = '/admin/account?tab=prefs#ac-h-ntf"';
+    $tab = '/admin/account?tab=prefs"';
 
-    // Empty: the header button and the empty state's button both open «Tài khoản của tôi» › «Tùy chọn».
     $html = $this->actingAs($me)->get('http://a.test/admin/notifications')->assertOk()->getContent();
-    expect(substr_count($html, $link))->toBe(2)
+    expect(substr_count($html, $link))->toBe(1)
+        ->and(substr_count($html, $tab))->toBe(1)
         ->and(substr_count($html, 'Tùy chọn thông báo'))->toBe(2);
 
     // With notices: the header keeps its button, before "Đánh dấu đã đọc tất cả" in the reading order.

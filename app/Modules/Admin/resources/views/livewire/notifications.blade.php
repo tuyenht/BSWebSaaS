@@ -31,7 +31,7 @@
         </header>
         <div class="ml-auto flex max-w-full flex-wrap gap-2 @max-[32.4375rem]/tb:flex-[1_1_100%]">
             @unless ($platform)
-                <x-bs-admin::button variant="outline" color="neutral" :href="route('admin.account', ['tab' => 'prefs'])" class="max-w-full @max-[32.4375rem]/tb:w-full">
+                <x-bs-admin::button variant="outline" color="neutral" :href="route('admin.account', ['tab' => 'prefs']).'#ac-h-ntf'" class="max-w-full @max-[32.4375rem]/tb:w-full">
                     <x-bs-admin::icon name="ri-settings-3" class="size-ic" /><span>{{ __('admin.ntf.prefs') }}</span>
                 </x-bs-admin::button>
             @endunless
