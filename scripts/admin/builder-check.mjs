@@ -341,16 +341,65 @@ try {
         check(`frame buttons on Tab at ${w}`, layer.buttons.length === want && stops.length === want, { want, buttons: layer.buttons, stops });
     }
 
-    // a click on a block in the frame chooses it: its ring, the toolbar of the block floating over the
-    // frame's top right corner (board 27), never past the frame's sides
+    // a click on a block in the frame chooses it, and its toolbar shows (board 27): with the page drawn
+    // smaller (1366), at its real size over the frame's top right corner with the block's name (.pb3-sctb);
+    // at full size (390), its buttons alone in the block's top right corner, 6px in (.pb3-itb), going
+    // with the block when the page scrolls it out of view
+    const FRAME = `[...document.querySelectorAll('.pb-fr')].find(f=>f.dataset.on==='true')`;
+    const clickBlock = async (i) => {
+        const at = await evaluate(`(()=>{const f=${FRAME};const e=f.contentDocument.querySelector('.pbx-pick[data-i="${i}"]');e.scrollIntoView({block:'start',behavior:'instant'});const fr=f.getBoundingClientRect();const k=fr.width/f.contentWindow.innerWidth;const r=e.getBoundingClientRect();return {x:fr.x+(r.x+r.width/2)*k,y:fr.y+(r.y+Math.min(r.height/2,60))*k}})()`);
+        for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
+            await send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'left', clickCount: 1 });
+        }
+    };
     await open(1366, 900);
-    const at = await evaluate(`(()=>{const f=[...document.querySelectorAll('.pb-fr')].find(f=>f.dataset.on==='true');const e=f.contentDocument.querySelector('.pbx-pick[data-i="1"]');e.scrollIntoView({block:'center'});const fr=f.getBoundingClientRect();const k=fr.width/f.contentWindow.innerWidth;const r=e.getBoundingClientRect();return {x:fr.x+(r.x+r.width/2)*k,y:fr.y+(r.y+Math.min(r.height/2,60))*k}})()`);
-    for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
-        await send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'left', clickCount: 1 });
-    }
+    await evaluate(`(()=>{Alpine.$data(document.querySelector('[data-pb-host]')).setDevice('phone');return true})()`);
+    await until(`(()=>{const d=Alpine.$data(document.querySelector('[data-pb-host]'));return d.scale===1&&d.state==='ready'&&d.loading===null})()`, 'the phone frame at full size');
+    await sleep(300);
+    await clickBlock(1);
+    await until(`(${shown})(document.querySelector('[data-pb-bar]'))`, 'the block toolbar at full size');
+    await sleep(200);
+    const inBlock = await evaluate(`(()=>{const f=${FRAME};const d=Alpine.$data(document.querySelector('[data-pb-host]'));const bar=document.querySelector('[data-pb-bar]');const b=bar.getBoundingClientRect();const fr=f.getBoundingClientRect();const k=fr.width/f.contentWindow.innerWidth;const blk=f.contentDocument.querySelector('.pbx-pick[data-i="1"]').getBoundingClientRect();const top=fr.top+blk.top*k;const right=fr.left+blk.right*k;const name=bar.querySelector('.pb-btb__n');return {scale:d.scale,inner:bar.classList.contains('pb-btb--in'),dTop:Math.round(b.top-top),dRight:Math.round(right-b.right),nameShown:!!name&&name.getClientRects().length>0}})()`);
+    check('at full size the toolbar sits in the chosen block\'s top right corner, its buttons alone', inBlock.scale === 1 && inBlock.inner && Math.abs(inBlock.dTop - 6) <= 2 && Math.abs(inBlock.dRight - 6) <= 2 && !inBlock.nameShown, inBlock);
+    await shot('chosen-phone-full');
+    await evaluate(`(()=>{const f=${FRAME};f.contentWindow.scrollTo({top:f.contentDocument.documentElement.scrollHeight,behavior:'instant'});return true})()`);
+    await sleep(400);
+    const away = await evaluate(`(()=>{const f=${FRAME};const blk=f.contentDocument.querySelector('.pbx-pick[data-i="1"]').getBoundingClientRect();return {out:blk.bottom<=0||blk.top>=f.contentWindow.innerHeight,bar:(${shown})(document.querySelector('[data-pb-bar]'))}})()`);
+    check('the toolbar goes with its block out of view', away.out && !away.bar, away);
+
+    // «Chèn khối» shows on the line only with the pointer over it (board 27:29-32); the end box is always there
+    const pills = await evaluate(`(()=>{const f=${FRAME};f.contentWindow.scrollTo({top:0,behavior:'instant'});const d=f.contentDocument;const o=(e)=>Number(f.contentWindow.getComputedStyle(e).opacity);const ins=[...d.querySelectorAll('.pbx-ins:not(.pbx-end) .pbx-pill')];const end=d.querySelector('.pbx-end');return {shown:ins.filter(e=>o(e)>0).length,text:ins[0]?.textContent,tip:ins[0]?.parentElement.title,endDashed:f.contentWindow.getComputedStyle(end,'::before').borderTopStyle,endText:end.textContent}})()`);
+    check('«Chèn khối» hidden until pointed at, the end box shown', pills.shown === 0 && pills.text === 'Chèn khối' && pills.tip === 'Chèn khối vào đây' && pills.endDashed === 'dashed' && pills.endText === 'Thêm khối vào cuối trang', pills);
+    const hover = await evaluate(`(()=>{const f=${FRAME};const e=f.contentDocument.querySelector('.pbx-pick[data-i="1"]');e.scrollIntoView({block:'start',behavior:'instant'});f.contentWindow.scrollBy({top:-120,behavior:'instant'});const fr=f.getBoundingClientRect();const k=fr.width/f.contentWindow.innerWidth;const r=f.contentDocument.querySelector('.pbx-ins[data-i="1"] .pbx-pill').getBoundingClientRect();return {x:fr.x+(r.x+r.width/2)*k,y:fr.y+(r.y+r.height/2)*k}})()`);
+    // the pill sits on the line between the two blocks, centred, over the blocks' own buttons (27:29, z 6)
+    const onLine = await evaluate(`(()=>{const f=${FRAME};const d=f.contentDocument;const pill=d.querySelector('.pbx-ins[data-i="1"] .pbx-pill');const p=pill.getBoundingClientRect();const blk=d.querySelector('.pbx-pick[data-i="1"]').getBoundingClientRect();const cx=p.x+p.width/2,cy=p.y+p.height/2;const top=d.elementFromPoint(cx,cy);return {onTop:!!top&&!!top.closest('.pbx-ins[data-i="1"]'),dy:Math.round(cy-blk.top),dx:Math.round(cx-(blk.left+blk.width/2))}})()`);
+    check('«Chèn khối» sits centred on the line between the blocks, over them', onLine.onTop && Math.abs(onLine.dy) <= 2 && Math.abs(onLine.dx) <= 2, onLine);
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: hover.x, y: hover.y });
+    await sleep(300);
+    const lit = await evaluate(`(()=>{const f=${FRAME};return Number(f.contentWindow.getComputedStyle(f.contentDocument.querySelector('.pbx-ins[data-i="1"] .pbx-pill')).opacity)})()`);
+    check('«Chèn khối» shows with the pointer over it', lit === 1, { opacity: lit });
+    await shot('insert-hover-phone-full');
+    // on a screen with no pointer to rest (touch) every «Chèn khối» shows: nothing to tap that nobody sees
+    await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+    await sleep(300);
+    const coarse = await evaluate(`${FRAME}.contentWindow.matchMedia('(any-pointer: coarse)').matches`);
+    const touch = await evaluate(`(()=>{const f=${FRAME};return [...f.contentDocument.querySelectorAll('.pbx-ins:not(.pbx-end):not([hidden]) .pbx-pill')].map(e=>Number(f.contentWindow.getComputedStyle(e).opacity))})()`);
+    await send('Emulation.setTouchEmulationEnabled', { enabled: false });
+    check('on touch every «Chèn khối» shows', coarse && touch.length > 0 && touch.every((o) => o === 1), { coarse, touch });
+    // at full size Enter on a block's own button chooses it and the focus goes to its toolbar
+    await evaluate(`(()=>{const f=${FRAME};f.contentWindow.scrollTo({top:0,behavior:'instant'});f.focus();f.contentDocument.querySelector('.pbx-pick[data-i="0"]').focus();return true})()`);
+    await press('Enter');
+    await sleep(600);
+    const kb = await evaluate(`(()=>{const a=document.activeElement;return {inBar:!!a&&!!a.closest('[data-pb-bar]'),sel:Alpine.$data(document.querySelector('[data-pb-host]')).sel,label:a?.getAttribute('aria-label')??a?.textContent?.trim()}})()`);
+    check('at full size Enter on a block chooses it and focuses its toolbar', kb.inBar && kb.sel === 0, kb);
+    // the device is kept in the browser: back to the computer for what follows
+    await evaluate(`(()=>{Alpine.$data(document.querySelector('[data-pb-host]')).setDevice('desktop');return true})()`);
+
+    await open(1366, 900);
+    await clickBlock(1);
     await until(`(${shown})(document.querySelector('[data-pb-bar]'))`, 'the block toolbar');
-    const chosen = await evaluate(`(()=>{const f=[...document.querySelectorAll('.pb-fr')].find(f=>f.dataset.on==='true');const bar=document.querySelector('[data-pb-bar]').getBoundingClientRect();const fr=(f.closest('.pb-box')??f).getBoundingClientRect();return {sel:Alpine.$data(document.querySelector('[data-pb-host]')).sel,pressed:f.contentDocument.querySelector('.pbx-pick[data-i="1"]').getAttribute('aria-pressed'),barInside:bar.right<=fr.right+1&&bar.left>=fr.left-1&&bar.top<=fr.top+40&&bar.bottom>fr.top,bar:[bar.left,bar.top,bar.right,bar.bottom].map(Math.round),frame:[fr.left,fr.top,fr.right].map(Math.round)}})()`);
-    check('a click in the frame chooses the block and shows its toolbar', chosen.sel === 1 && chosen.pressed === 'true' && chosen.barInside, chosen);
+    const chosen = await evaluate(`(()=>{const f=[...document.querySelectorAll('.pb-fr')].find(f=>f.dataset.on==='true');const bar=document.querySelector('[data-pb-bar]').getBoundingClientRect();const fr=(f.closest('.pb-box')??f).getBoundingClientRect();return {scale:Alpine.$data(document.querySelector('[data-pb-host]')).scale,named:document.querySelector('[data-pb-bar] .pb-btb__n').getClientRects().length>0,sel:Alpine.$data(document.querySelector('[data-pb-host]')).sel,pressed:f.contentDocument.querySelector('.pbx-pick[data-i="1"]').getAttribute('aria-pressed'),barInside:bar.right<=fr.right+1&&bar.left>=fr.left-1&&bar.top<=fr.top+40&&bar.bottom>fr.top,bar:[bar.left,bar.top,bar.right,bar.bottom].map(Math.round),frame:[fr.left,fr.top,fr.right].map(Math.round)}})()`);
+    check('drawn smaller, a click chooses the block; its toolbar with its name over the frame\'s top right', chosen.scale < 1 && chosen.named && chosen.sel === 1 && chosen.pressed === 'true' && chosen.barInside, chosen);
     await axe('builder 1366, block chosen', '.pb-ov');
     await shot('chosen-1366');
 
@@ -365,6 +414,8 @@ try {
         const place = await evaluate(`Alpine.$data(document.querySelector('[data-ins-picker]')).at`);
         check(`Enter on «Chèn khối vào đây» opens the insert dialog at ${w}`, place === 1, { place });
         await noScroll(`at ${w} insert dialog`);
+        const cols = await evaluate(`getComputedStyle(document.querySelector('[data-ins-picker] .ins-pick__grid')).gridTemplateColumns.split(' ').length`);
+        check(`the insert dialog has two cards a row at ${w} (board 27:937)`, cols === 2, { cols });
         await axe(`insert dialog ${w}`, '[data-ins-picker] [role=dialog]');
         await shot(`insert-${w}`);
         await press('Escape');

@@ -713,6 +713,18 @@ html.pb-lock body {
     gap: 2px;
 }
 
+/* at full size: in the chosen block's top right corner, its buttons alone (board 27:574, .pb3-itb) */
+.pb-btb--in {
+    flex-wrap: nowrap;
+    gap: 1px;
+    border-color: var(--color-border);
+    box-shadow: 0 4px 12px rgb(30 32 37 / 0.15);
+
+    & .pb-btb__n {
+        display: none;
+    }
+}
+
 @container (max-width: 200px) {
     .pb-btb__b {
         grid-template-columns: repeat(2, var(--spacing-control));
@@ -1285,16 +1297,13 @@ html.pb-lock body {
     color: var(--color-primary-text);
 }
 
-/* «Chọn khối để chèn» (board 27:931-950, builder/insert): two cards a row from 600px, each a 36px glyph
-   square, its name and what it holds; «Khối trống» and each group of «Khối dựng sẵn» under a caps caption */
+/* «Chọn khối để chèn» (board 27:931-950, builder/insert): two cards a row at every width, as the board
+   draws it, each a 36px glyph square, its name and what it holds (both wrap, never cut); «Khối trống» and
+   each group of «Khối dựng sẵn» under a caps caption */
 .ins-pick__grid {
     display: grid;
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 10px;
-
-    @media (min-width: 600px) {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
 }
 
 .ins-pick__gh {

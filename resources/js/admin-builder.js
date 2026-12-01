@@ -261,6 +261,13 @@ export function builder(cfg) {
         code: 0,
         retryIn: 0,
         scale: 1,
+        // the part of the chosen block in view, in the frame's pixels ([x, y, w, h], from its page), and a
+        // count that goes up when the frame moves on the screen: where the toolbar goes at full size
+        box: null,
+        moved: 0,
+        barFocus: false,
+        barWant: false,
+        lastAt: {},
         line: '',
         st: 'saved',
         stText: '',
@@ -315,19 +322,16 @@ export function builder(cfg) {
             window.addEventListener('bs-builder-open', this._open);
             window.addEventListener('bs-ins-done', this._placed);
             window.addEventListener('bs-ref-placed', this._placed);
-            this.$watch('sel', (i) => this.tell('select', { i, show: true }));
+            this.$watch('sel', (i) => {
+                // nothing chosen: no toolbar is waited for any more
+                if (i === null) {
+                    this.barWant = false;
+                }
+                this.tell('select', { i, show: true });
+            });
             const lw = window.Livewire;
             if (lw && typeof lw.hook === 'function') {
-                this._off = lw.hook('commit', ({ component, succeed, respond }) => {
-                    if (component && this.$wire && component.id === this.$wire.$id) {
-                        // on its way, the update may move the blocks: the page on screen waits for it
-                        this.rev++;
-                        succeed(() => requestAnimationFrame(() => this.changed()));
-                        // however it ended (refused, cancelled, the network lost): a page still drawn
-                        // from the blocks as they are is usable again
-                        respond(() => requestAnimationFrame(() => this.keepRev()));
-                    }
-                });
+                this._off = lw.hook('commit', (commit) => this.committing(commit));
             }
             if (typeof ResizeObserver === 'function') {
                 this._ro = new ResizeObserver(() => this.fitFrame());
@@ -390,7 +394,7 @@ export function builder(cfg) {
             const px = Number.parseFloat(boost) * (boost.endsWith('rem') ? Number.parseFloat(root.fontSize) : 1);
             this.tell('init', {
                 names: this.names.slice(0, MAX_BLOCKS),
-                say: { pick: this.say('pick'), ins: this.say('ins'), insAt: this.say('ins_at'), end: this.say('end') },
+                say: { pick: this.say('pick'), ins: this.say('ins'), insAt: this.say('ins_at'), pill: this.say('ins_pill'), end: this.say('end') },
                 boost: Number.isFinite(px) ? Math.max(0, Math.min(16, Math.round(px))) : 0,
             });
             this.tell('scale', { s: this.scale });
@@ -553,6 +557,18 @@ export function builder(cfg) {
             });
         },
 
+        // An update of this editor is sent (Livewire's commit hook): on its way it may move the blocks, so
+        // the page on screen waits for it; once it landed the page is reloaded (changed); however it ended
+        // (refused, cancelled, the network lost) a page still drawn from the blocks as they are is usable again.
+        committing({ component, succeed, respond }) {
+            if (!component || !this.$wire || component.id !== this.$wire.$id) {
+                return;
+            }
+            this.rev++;
+            succeed(() => requestAnimationFrame(() => this.changed()));
+            respond(() => requestAnimationFrame(() => this.keepRev()));
+        },
+
         // A Livewire update of the editor landed: read the new count, keep the selection in range, reload.
         changed() {
             this.rev++;
@@ -712,6 +728,13 @@ export function builder(cfg) {
                 this.failed(d.code, d.retry);
             } else if (d.type === 'scroll') {
                 this.scroll = { i: d.i, off: d.off };
+            } else if (d.type === 'rects') {
+                this.box = d.rects[0] ?? null;
+                // drawn, the toolbar has its real size: placed again, and given the focus it waited for
+                this.$nextTick(() => {
+                    this.moved++;
+                    this.barFocusNow(this.box === null);
+                });
             } else if (d.type === 'key' && d.key === 'Escape') {
                 this.escape(true);
             } else if ((d.type === 'select' || d.type === 'insert') && current(this.frames[this.shown], this.rev)) {
@@ -749,6 +772,7 @@ export function builder(cfg) {
             const w = WIDTHS[this.device];
             const f = fit(roomW, roomH, w);
             this.scale = f.s;
+            this.moved++;
             // on the column: the frame and the toolbar over it take the same width
             c.style.setProperty('--pb-w', w + 'px');
             c.style.setProperty('--pb-h', f.height + 'px');
@@ -828,8 +852,22 @@ export function builder(cfg) {
         // the focus moves on to its toolbar
         choose(i, kb) {
             this.sel = this.sel === i && !kb ? null : i;
-            if (kb && this.sel !== null) {
-                this.$nextTick(() => this.$refs.bar?.querySelector('button:not([disabled])')?.focus());
+            // chosen from the keyboard: the focus goes to its toolbar once it shows (at full size, once the
+            // page said where the block is)
+            this.barWant = kb && this.sel !== null;
+            this.$nextTick(() => this.barFocusNow(false));
+        },
+
+        barFocusNow(never) {
+            if (!this.barWant) {
+                return;
+            }
+            const first = this.$refs.bar?.querySelector('button:not([disabled])');
+            if (first && first.getClientRects().length > 0) {
+                this.barWant = false;
+                first.focus();
+            } else if (never) {
+                this.barWant = false;
             }
         },
 
@@ -862,6 +900,50 @@ export function builder(cfg) {
 
         // the toolbar (board 27 tbKey): Escape, or Shift+Tab on its first button, back to the block's own
         // button on the page
+        // Where the chosen block's toolbar goes (board 27): at full size, in the block's top right corner
+        // (6px in, .pb3-itb), following it as the page scrolls, gone while it is out of view; drawn
+        // smaller, at the top right over the frame at its real size (.pb3-sctb), as the stylesheet puts it.
+        // the toolbar of a block that can be chosen, in the frame view; at full size only while its block is
+        // in view, but never taken away from under the keyboard's focus
+        barShown() {
+            return this.sel !== null && this.view === 'frame' && typeof this.names[this.sel] === 'string'
+                && (!this.barIn() || this.box !== null || this.barFocus);
+        },
+
+        barIn() {
+            return this.scale >= 1;
+        },
+
+        barAt() {
+            void this.moved;
+            const b = this.box;
+            const frame = this.shown ? this.$refs['frame_' + this.shown] : null;
+            const wrap = this.$refs.barw;
+            if (!this.barIn() || !frame || !wrap) {
+                return {};
+            }
+            if (!b) {
+                // its block went out of view while the focus is on it: it stays where it was
+                return this.lastAt;
+            }
+            const f = frame.getBoundingClientRect();
+            const w = wrap.getBoundingClientRect();
+            // its own size once drawn (a first guess before): it stays inside the frame, held at the
+            // frame's bottom or left edge when the block is there
+            const bar = this.$refs.bar;
+            const bh = bar?.offsetHeight || 48;
+            const bw = bar?.offsetWidth || 190;
+            const top = Math.min(f.top - w.top + b[1] + 6, f.bottom - w.top - bh - 6);
+            const right = Math.min(w.right - (f.left + b[0] + b[2]) + 6, w.right - f.left - bw - 6);
+
+            this.lastAt = {
+                top: Math.round(Math.max(f.top - w.top, top)) + 'px',
+                right: Math.max(0, Math.round(right)) + 'px',
+            };
+
+            return this.lastAt;
+        },
+
         barKey(e) {
             const first = this.$refs.bar?.querySelector('button:not([disabled])');
             if (e.key === 'Escape' || (e.key === 'Tab' && e.shiftKey && document.activeElement === first)) {
@@ -983,6 +1065,7 @@ export function builder(cfg) {
         // Escape: closes the menu, then the drawer, then lets the chosen block go (from the page itself the
         // focus stays where it is)
         escape(fromPage = false) {
+            this.barWant = false;
             if (this.menu) {
                 this.menu = false;
                 this.$refs.more?.focus();

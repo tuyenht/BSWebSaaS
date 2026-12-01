@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
-import { blankHtml, CODES, current, fit, fold, formsKeeper, insPick, makeNonce, pacer, rankTemplates, stamp, tplPick, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
+import { blankHtml, builder, CODES, current, fit, fold, formsKeeper, insPick, makeNonce, pacer, rankTemplates, stamp, tplPick, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
 
 const ORIGIN = 'https://admin.example.test';
 const shownWin = { name: 'shown' };
@@ -198,7 +198,7 @@ async function bridge(t, marks, { empty = [] } = {}) {
 
     return { sent, w, doc: w.document, tell, layer: () => w.document.querySelector('.pbx') };
 }
-const SAY = { pick: 'Chọn khối :name', ins: 'Chèn khối vào đây', end: 'Thêm khối vào cuối trang' };
+const SAY = { pick: 'Chọn khối :name', ins: 'Chèn khối vào đây', pill: 'Chèn khối', end: 'Thêm khối vào cuối trang' };
 
 // The editor as formsKeeper sees it: each call waits until the test answers it; an answered open or
 // close redraws data-pb-forms as the server would (when `draws` lets it), before the promise settles.
@@ -434,11 +434,19 @@ test('a block’s button chooses it, saying whether the keyboard pressed it; an 
     assert.deepEqual(sentOf('insert').map((m) => m.at), [1, 2]);
     assert.ok(sent.every((s) => s.to === ORIGIN && s.m.nonce === 'b'.repeat(32)));
 
-    tell({ type: 'select', i: 0 });
-    assert.equal(layer().querySelector('.pbx-pick[data-i="0"]').getAttribute('aria-pressed'), 'true');
-    assert.deepEqual(Array.from(layer().querySelectorAll('.pbx-on')).map((b) => b.dataset.i), ['0', '1'], 'the places either side of the chosen block');
+    tell({ type: 'select', i: 1 });
+    assert.equal(layer().querySelector('.pbx-pick[data-i="1"]').getAttribute('aria-pressed'), 'true');
+    // where the chosen block is seen goes back (its toolbar sits at its top right), once per change
+    assert.deepEqual(sentOf('rects').at(-1).rects, [[0, 100, 1000, 100]]);
+    const many = sentOf('rects').length;
+    tell({ type: 'select', i: 1 });
+    assert.equal(sentOf('rects').length, many + 1, 'the editor asked: it is answered, the same box too');
+    w.dispatchEvent(new w.Event('scroll'));
+    await new Promise((done) => w.requestAnimationFrame(() => done()));
+    assert.equal(sentOf('rects').length, many + 1, 'a scroll that moved nothing says nothing');
     tell({ type: 'select', i: null });
-    assert.equal(layer().querySelectorAll('[aria-pressed="true"], .pbx-on').length, 0);
+    assert.equal(layer().querySelectorAll('[aria-pressed="true"]').length, 0);
+    assert.deepEqual(sentOf('rects').at(-1).rects, [], 'nothing chosen: no box');
 
     tell({ type: 'focus', i: 1 });
     assert.equal(w.document.activeElement, pick1);
@@ -607,4 +615,190 @@ test('a click on the page counts only from a page drawn from the blocks as they 
     const blank = { rev: 0, print: null };
     stamp({ blank }, ['blank'], null, 8);
     assert.equal(current(blank, 8), false);
+});
+
+test('the insert pill says «Chèn khối», its tip where; the box sent is the chosen block in view, none out of it', async (t) => {
+    const { w, sent, tell, layer } = await bridge(t, [0, 1, 2]);
+    tell({ type: 'init', names: ['A', 'B', 'C'], say: SAY });
+    const ins = layer().querySelector('.pbx-ins[data-i="1"]');
+    assert.equal(ins.textContent, 'Chèn khối');
+    assert.equal(ins.title, 'Chèn khối vào đây');
+    assert.equal(layer().querySelector('.pbx-end').textContent, 'Thêm khối vào cuối trang');
+
+    const boxes = () => sent.filter((s) => s.m.type === 'rects').map((s) => s.m.rects);
+    tell({ type: 'select', i: 1 });
+    // scrolled 150px down: the top half of block 1 (100–200) is above the page's view
+    Object.defineProperty(w, 'scrollY', { value: 150, configurable: true });
+    w.dispatchEvent(new w.Event('scroll'));
+    await new Promise((done) => w.requestAnimationFrame(() => done()));
+    assert.deepEqual(boxes().at(-1), [[0, 0, 1000, 50]]);
+    // scrolled past it: no box, the toolbar goes with the block
+    Object.defineProperty(w, 'scrollY', { value: 400, configurable: true });
+    w.dispatchEvent(new w.Event('scroll'));
+    await new Promise((done) => w.requestAnimationFrame(() => done()));
+    assert.deepEqual(boxes().at(-1), []);
+});
+
+// The builder itself (its Alpine part, without Alpine): what a click on the page does while the editor's
+// updates come and go. `changed` stands in for the landed update as the real one ends (count + keepRev),
+// the rest is the builder's own code.
+test('the builder acts on a click on the page only while that page shows the blocks as they are', (t) => {
+    globalThis.window = { location: { origin: ORIGIN } };
+    globalThis.requestAnimationFrame = (f) => f();
+    t.after(() => {
+        delete globalThis.window;
+        delete globalThis.requestAnimationFrame;
+    });
+    const b = builder({ preview: '/p', say: {}, lib: {} });
+    b.$wire = { $id: 'ed', locale: 'vi', title: 'Trang', blocks: [{ type: 'cta' }, { type: 'hero' }] };
+    const did = [];
+    b.choose = (i) => did.push(['select', i]);
+    b.insertAt = (at) => did.push(['insert', at]);
+    let landed = 0;
+    b.changed = function () {
+        landed++;
+        this.rev++;
+        this.keepRev();
+    };
+    const win = {};
+    const nonce = 'n'.repeat(32);
+    b.count = 2;
+    b.shown = 'a';
+    b.frames.a = { win, nonce, rev: b.rev, print: b.printNow() };
+    const click = (data) => b.message({ origin: ORIGIN, source: win, data: { ...data, nonce } });
+    const update = (id = 'ed') => {
+        const cb = {};
+        b.committing({ component: { id }, succeed: (f) => (cb.succeed = f), respond: (f) => (cb.respond = f) });
+
+        return cb;
+    };
+
+    click({ type: 'select', i: 1 });
+    assert.deepEqual(did, [['select', 1]], 'the page is current');
+
+    // an update on its way: the page waits
+    let u = update();
+    click({ type: 'select', i: 0 });
+    click({ type: 'insert', at: 2 });
+    assert.equal(did.length, 1, 'nothing taken while an update is on its way');
+    // another component's update is none of the page's business
+    const rev = b.rev;
+    assert.deepEqual(update('other'), {});
+    assert.equal(b.rev, rev);
+
+    // lost to the network: no success, only the end; the blocks are as they were, the page is current again
+    u.respond();
+    click({ type: 'insert', at: 2 });
+    assert.deepEqual(did.at(-1), ['insert', 2]);
+
+    // an update that moves the blocks lands: the page on screen shows the old order, nothing is taken
+    u = update();
+    b.$wire.blocks = [{ type: 'hero' }, { type: 'cta' }];
+    u.succeed();
+    u.respond();
+    assert.equal(landed, 1);
+    click({ type: 'select', i: 0 });
+    assert.equal(did.length, 2);
+
+    // the new page is in: drawn from the blocks as they are, at the current count
+    b.frames.a = { win, nonce, rev: b.rev, print: b.printNow() };
+    click({ type: 'select', i: 0 });
+    assert.deepEqual(did.at(-1), ['select', 0]);
+
+    // an update that changed nothing lands: the page stays current
+    u = update();
+    u.succeed();
+    u.respond();
+    click({ type: 'select', i: 1 });
+    assert.deepEqual(did.at(-1), ['select', 1]);
+});
+
+test('a new page says no box until it is told the chosen block; a box is cut to the page\'s view', async (t) => {
+    const { w, sent, tell } = await bridge(t, [0, 1, 2]);
+    tell({ type: 'init', names: ['A', 'B', 'C'], say: SAY });
+    const boxes = () => sent.filter((s) => s.m.type === 'rects').map((s) => s.m.rects);
+    assert.deepEqual(boxes(), [], 'nothing chosen yet: the editor keeps its toolbar where it is');
+    // the chosen block out of view on the new page: the answer is said, empty (no toolbar left behind)
+    Object.defineProperty(w, 'scrollY', { value: 5000, configurable: true });
+    tell({ type: 'select', i: 2 });
+    assert.deepEqual(boxes(), [[]]);
+    Object.defineProperty(w, 'scrollY', { value: 0, configurable: true });
+    Object.defineProperty(w, 'scrollX', { value: 300, configurable: true });
+    tell({ type: 'select', i: 2 });
+    // block 2 is 1000 wide from x 0; the page is scrolled 300 sideways: only what is in view
+    assert.deepEqual(boxes().at(-1), [[0, 200, Math.min(700, w.innerWidth), 100]]);
+});
+
+test('the block toolbar: at the block, held inside the frame, kept while it has the focus', (t) => {
+    globalThis.window = { location: { origin: ORIGIN } };
+    t.after(() => delete globalThis.window);
+    const b = builder({ preview: '/p', say: {}, lib: {} });
+    const rect = (left, top, right, bottom) => ({ getBoundingClientRect: () => ({ left, top, right, bottom }) });
+    // the frame 390 wide at x 400, y 200, 700 tall; the band over it spans 400..790 at y 180
+    b.shown = 'a';
+    b.$refs = { frame_a: rect(400, 200, 790, 900), barw: rect(400, 180, 790, 180), bar: { offsetHeight: 50, offsetWidth: 170 } };
+    b.scale = 1;
+    b.box = [0, 100, 390, 230];
+    assert.deepEqual(b.barAt(), { top: '126px', right: '6px' }, '6px inside the block\'s top right');
+    b.box = [0, 690, 390, 10];
+    assert.deepEqual(b.barAt(), { top: '664px', right: '6px' }, 'held at the frame\'s bottom, never under it');
+    b.box = [0, 100, 120, 200];
+    assert.deepEqual(b.barAt(), { top: '126px', right: '214px' }, 'a narrow block at the left: held at the frame\'s left');
+    b.scale = 0.5;
+    assert.deepEqual(b.barAt(), {}, 'drawn smaller: over the frame\'s top right (its own place)');
+
+    b.scale = 1;
+    b.view = 'frame';
+    b.names = ['A', 'B'];
+    b.sel = 1;
+    b.box = [0, 100, 390, 230];
+    assert.equal(b.barShown(), true);
+    const at = b.barAt();
+    b.box = null;
+    assert.equal(b.barShown(), false, 'its block out of view: gone');
+    b.barFocus = true;
+    assert.equal(b.barShown(), true, 'unless the focus is on it');
+    assert.deepEqual(b.barAt(), at, 'then it stays where it was');
+    b.sel = null;
+    assert.equal(b.barShown(), false);
+});
+
+test('a block chosen from the keyboard: the focus goes to its toolbar once the toolbar shows', (t) => {
+    globalThis.window = { location: { origin: ORIGIN } };
+    t.after(() => delete globalThis.window);
+    const b = builder({ preview: '/p', say: {}, lib: {} });
+    let shown = false;
+    let focused = 0;
+    const first = { getClientRects: () => (shown ? [{}] : []), focus: () => focused++ };
+    b.$refs = { bar: { querySelector: () => first } };
+    b.$nextTick = (f) => f();
+    const win = {};
+    const nonce = 'n'.repeat(32);
+    b.count = 2;
+    b.shown = 'a';
+    b.$wire = { locale: 'vi', title: 'T', blocks: [{ type: 'cta' }, { type: 'hero' }] };
+    b.frames.a = { win, nonce, rev: b.rev, print: b.printNow() };
+    const say = (data) => b.message({ origin: ORIGIN, source: win, data: { ...data, nonce } });
+
+    // at full size the toolbar waits for where the block is: no focus yet
+    b.choose(1, true);
+    assert.equal(focused, 0);
+    shown = true;
+    say({ type: 'rects', rects: [[0, 100, 390, 200]] });
+    assert.equal(focused, 1, 'shown: the focus goes to its first button');
+    say({ type: 'rects', rects: [[0, 120, 390, 200]] });
+    assert.equal(focused, 1, 'once');
+
+    // the block out of view: the wait ends, nothing jumps later
+    shown = false;
+    b.choose(0, true);
+    say({ type: 'rects', rects: [] });
+    shown = true;
+    say({ type: 'rects', rects: [[0, 0, 390, 100]] });
+    assert.equal(focused, 1);
+
+    // with the mouse: the focus stays where it is
+    b.choose(1, false);
+    say({ type: 'rects', rects: [[0, 100, 390, 200]] });
+    assert.equal(focused, 1);
 });

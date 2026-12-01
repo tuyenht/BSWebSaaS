@@ -9636,6 +9636,7 @@
     "entries.pb.preset_full": "每页最多 :max 个区块；此预制区块有 :n 个区块，无法再插入。请删除部分区块后重试。",
     "entries.pb.ins": "在此插入区块",
     "entries.pb.ins_at": "在此插入区块（区块“:name”之前）",
+    "entries.pb.ins_pill": "插入区块",
     "entries.pb.note_close": "关闭提示",
     "entries.pb.end": "在页面末尾添加区块",
     "entries.pb.dup": "复制",

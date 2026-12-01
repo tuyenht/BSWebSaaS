@@ -21,7 +21,9 @@
 // The layer holds no words of its own: the editor sends them with the blocks' names (`init`), then
 // which block is chosen (`select`), where the focus goes back to (`focus`) and how small the frame
 // is drawn (`scale`: the buttons are drawn back at their real size). The buttons follow their blocks
-// whenever the page may have moved them (its size, a picture loaded).
+// whenever the page may have moved them (its size, a picture loaded). Where the chosen block is seen
+// goes back as `rects`: one box, the part of it in view, in the frame's own pixels (none when it is
+// out of view or nothing is chosen), so the editor puts its toolbar at the block's top right.
 const nonce = document.querySelector('meta[name="bs-pb"]')?.content;
 const error = document.querySelector('meta[name="bs-pb-error"]');
 
@@ -49,9 +51,36 @@ if (nonce && window.parent !== window && error) {
     layer.className = 'pbx';
     let count = 0;
     let names = [];
-    let words = { pick: '', ins: '', insAt: '', end: '' };
+    let words = { pick: '', ins: '', insAt: '', pill: '', end: '' };
     let chosen = null;
     let boxes = [];
+    // a new page has said nothing yet: until the editor tells it which block is chosen, the editor keeps
+    // the toolbar where it was (no blink, no lost focus while the page reloads); its answer to the
+    // editor's `select` is always said
+    let told = '[]';
+
+    // the part of the chosen block in view, said only when it changed; a block that shows nothing here
+    // is its 44px line (drawn 22px either side of where it is)
+    const tell = () => {
+        const box = chosen === null ? null : boxes[chosen] ?? null;
+        let rects = [];
+        if (box) {
+            const top = box.y - window.scrollY - (box.empty ? 22 : 0);
+            const left = box.x - window.scrollX;
+            const from = Math.max(0, top);
+            const to = Math.min(window.innerHeight, top + Math.max(box.h, box.empty ? 44 : 0));
+            const fromX = Math.max(0, left);
+            const toX = Math.min(window.innerWidth, left + box.w);
+            if (to > from && toX > fromX) {
+                rects = [[round(fromX), round(from), round(toX - fromX), round(to - from)]];
+            }
+        }
+        const now = JSON.stringify(rects);
+        if (now !== told) {
+            told = now;
+            send({ type: 'rects', rects });
+        }
+    };
 
     // each block's box on the page: every element of its place together (a shared block of three
     // blocks is one place); a place drawn nowhere (hidden at this width) has no box
@@ -103,7 +132,9 @@ if (nonce && window.parent !== window && error) {
         layer.replaceChildren();
         for (let i = 0; i < count; i++) {
             const ins = button('ins', i);
-            ins.lastChild.textContent = words.ins;
+            // the pill says «Chèn khối»; its tip and its name say where (board 27:570)
+            ins.lastChild.textContent = words.pill || words.ins;
+            ins.title = words.ins;
             // read aloud with the block it goes before, so each place has a name of its own
             // (a function as the replacement: a `$` in a name stays as typed)
             ins.setAttribute('aria-label', typeof names[i] === 'string' && words.insAt ? words.insAt.replace(':name', () => names[i]) : words.ins);
@@ -149,6 +180,7 @@ if (nonce && window.parent !== window && error) {
                 el.classList.toggle('pbx-pick--empty', box.empty);
             }
         }
+        tell();
     };
 
     const later = () => {
@@ -161,12 +193,8 @@ if (nonce && window.parent !== window && error) {
     const choose = (i, show) => {
         chosen = i;
         for (const el of layer.children) {
-            const at = Number(el.dataset.i);
             if (el.classList.contains('pbx-pick')) {
-                el.setAttribute('aria-pressed', at === i ? 'true' : 'false');
-            } else {
-                // the places either side of the chosen block show their button without a pointer over them
-                el.classList.toggle('pbx-on', i !== null && (at === i || at === i + 1));
+                el.setAttribute('aria-pressed', Number(el.dataset.i) === i ? 'true' : 'false');
             }
         }
         const box = i === null ? null : boxes[i];
@@ -176,6 +204,7 @@ if (nonce && window.parent !== window && error) {
                 window.scrollTo({ top: Math.max(0, box.y - 24), behavior: 'instant' });
             }
         }
+        tell();
     };
 
     const ready = () => {
@@ -193,6 +222,7 @@ if (nonce && window.parent !== window && error) {
                 requestAnimationFrame(() => {
                     where = false;
                     scrolled();
+                    tell();
                 });
             }
         }, { passive: true });
@@ -255,11 +285,13 @@ if (nonce && window.parent !== window && error) {
             // the editor's list is the one that counts: a block that draws nothing here has no box
             count = d.names.length;
             names = d.names.map((n) => (typeof n === 'string' ? n.slice(0, 200) : null));
-            words = { pick: String(d.say.pick ?? ''), ins: String(d.say.ins ?? ''), insAt: String(d.say.insAt ?? ''), end: String(d.say.end ?? '') };
+            words = { pick: String(d.say.pick ?? ''), ins: String(d.say.ins ?? ''), insAt: String(d.say.insAt ?? ''), pill: String(d.say.pill ?? ''), end: String(d.say.end ?? '') };
             layer.style.setProperty('--pbx-b', (Number.isInteger(d.boost) && d.boost >= 0 && d.boost <= 16 ? d.boost : 0) + 'px');
             build();
             choose(chosen, false);
         } else if (d.type === 'select' && (d.i === null || whole(d.i))) {
+            // the editor asked: it always hears where the block is seen, nothing included (a new page)
+            told = '';
             choose(d.i, d.show === true);
         } else if (d.type === 'focus' && Number.isInteger(d.i) && d.i >= 0 && d.i <= count) {
             // back to a block's own button, or to «Chèn khối vào đây» at that place (`ins`)

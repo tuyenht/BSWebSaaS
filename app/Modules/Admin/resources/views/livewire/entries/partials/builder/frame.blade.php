@@ -9,11 +9,15 @@
      $builder and $unit. --}}
 <div class="pb-center" x-ref="center">
     <p class="pb-scl" x-ref="line" role="status" aria-live="polite" x-text="line"></p>
-    {{-- board 27:550: the chosen block's toolbar at its real size, floating over the top right of the frame
-         (it never moves the page): its glyph and name, «Lên», «Xuống», «Nhân bản», «Xóa» (asks first).
-         Escape, or Shift+Tab on its first button, goes back to the block's own button on the page. --}}
-    <div class="pb-btbw" x-show="sel !== null && view === 'frame' && typeof names[sel] === 'string'" style="display: none">
-        <div class="pb-btb" role="toolbar" x-bind:aria-label="names[sel] ?? ''" x-on:keydown="barKey($event)" x-ref="bar" data-pb-bar>
+    {{-- the chosen block's toolbar, «Lên», «Xuống», «Nhân bản», «Xóa» (asks first): at full size in the
+         block's top right corner, following it (board 27:574, .pb3-itb: its buttons alone), gone while
+         the block is out of view; drawn smaller, at its real size over the top right of the frame with
+         the block's glyph and name (27:550, .pb3-sctb). It never moves the page. Escape, or Shift+Tab on
+         its first button, goes back to the block's own button on the page. --}}
+    {{-- the band itself is always laid out (no height): showing the toolbar never shifts the frame,
+         and where the frame sits can be measured before the toolbar shows --}}
+    <div class="pb-btbw" x-ref="barw">
+        <div class="pb-btb" x-show="barShown()" x-on:focusin="barFocus = true" x-on:focusout="barFocus = $el.contains($event.relatedTarget) || ! document.hasFocus()" style="display: none" x-bind:class="barIn() && 'pb-btb--in'" x-bind:style="barAt()" role="toolbar" x-bind:aria-label="names[sel] ?? ''" x-on:keydown="barKey($event)" x-ref="bar" data-pb-bar>
             <span class="pb-btb__n">
                 @foreach (array_unique(array_filter($pbIcons)) as $pbIcon)
                     <x-bs-admin::icon :name="$pbIcon" class="size-[calc(0.8125rem+var(--user-text-boost)*0.5)] shrink-0" x-show="icons[sel] === {{ Js::from($pbIcon) }}" style="display: none" />

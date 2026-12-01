@@ -2,9 +2,9 @@
  | The page builder's layer over its preview frame (sf-builder-bridge.js, board 27 «Trình dựng trang»):
  | loaded only in that frame, never on a visitor's page. One layer outside the page's flow, so the page
  | lies exactly as a visitor's: each block's own button covers it (a ring on hover, the accent ring
- | once chosen, its name in the top corner until then), «Chèn khối vào đây» sits on the line above
- | each block (shown with a pointer over it, the keyboard on it, or on either side of the chosen
- | block) and «Thêm khối vào cuối trang» after the last block. The words and the name are drawn back
+ | once chosen, its name in the top corner until then), «Chèn khối» sits on the line above each block
+ | (shown with a pointer over it or the keyboard on it, board 27:29-32) and «Thêm khối vào cuối
+ | trang», a dashed box, after the last block (27:632). The words and the name are drawn back
  | at their real size when the frame is drawn smaller (--pbx-i = 1 / scale); --pbx-b is the admin's
  | own text size step.
  */
@@ -19,7 +19,9 @@
     letter-spacing: normal;
     text-transform: none;
 
-    & button {
+    /* the reset weighs no more than one class: .pbx-pick, .pbx-ins and .pbx-end below lay their own
+       buttons out (place, height, stacking) */
+    & :where(button) {
         all: unset;
         box-sizing: border-box;
         position: absolute;
@@ -106,8 +108,7 @@
     }
 
     &:hover::before,
-    &:focus-visible::before,
-    &.pbx-on::before {
+    &:focus-visible::before {
         opacity: 0.45;
     }
 
@@ -142,18 +143,64 @@
     filter: drop-shadow(0 2px 4px rgb(32 80 160 / 0.45));
 
     .pbx-ins:hover &,
-    .pbx-ins:focus-visible &,
-    .pbx-ins.pbx-on & {
+    .pbx-ins:focus-visible & {
+        opacity: 1;
+    }
+
+    /* a touch screen, touch laptops included: always shown, never a place to tap that nobody sees */
+    @media (any-pointer: coarse) {
         opacity: 1;
     }
 }
 
-/* «Thêm khối vào cuối trang» is always there */
+/* «Thêm khối vào cuối trang» is always there: a dashed box 14px in from the page's sides, under the last block */
 .pbx-end {
-    margin-top: calc(-20px * var(--pbx-i, 1));
+    height: calc(74px * var(--pbx-i, 1));
+    margin-top: 0;
+    pointer-events: auto;
+
+    &::before {
+        content: "";
+        position: absolute;
+        inset: calc(14px * var(--pbx-i, 1));
+        height: auto;
+        border: calc(1.5px * var(--pbx-i, 1)) dashed #cfd6e2;
+        border-radius: calc(10px * var(--pbx-i, 1));
+        background: #fff;
+        opacity: 1;
+    }
+
+    &:hover::before {
+        border-color: #2050a0;
+        background: #f6f8fc;
+        opacity: 1;
+    }
+
+    &:focus-visible::before {
+        opacity: 1;
+    }
+
+    /* the ring around the dashed box, on the button itself */
+    &:focus-visible {
+        outline: 3px solid #2050a0;
+        outline-offset: calc(2px - 14px * var(--pbx-i, 1));
+    }
+
+    &:focus-visible .pbx-pill {
+        outline: 0;
+    }
 
     & .pbx-pill {
+        gap: 7px;
         opacity: 1;
+        background: none;
+        color: #2050a0;
+        filter: none;
+        font-size: calc(12.5px + var(--pbx-b, 0px));
+
+        &::before {
+            font-size: 1.3em;
+        }
     }
 }
 
