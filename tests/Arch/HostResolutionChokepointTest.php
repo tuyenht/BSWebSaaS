@@ -18,8 +18,6 @@ it('resolves hostnames only through SiteResolver', function (): void {
         'app/Modules/Provisioning/Console/SiteDomainCommand.php',
         // Names the rows the domain actions hand back; it never queries them.
         'app/Modules/Admin/Support/SiteDomains.php',
-        // Operator list search by part of a hostname through the website's relation; never request-to-site resolution.
-        'app/Modules/Admin/Support/Sites/SiteDirectory.php',
     ];
 
     $violations = [];

@@ -9,6 +9,7 @@ use App\Modules\Admin\Http\Controllers\LeadFileDownloadController;
 use App\Modules\Admin\Http\Controllers\MediaFileDownloadController;
 use App\Modules\Admin\Http\Controllers\OAuthController;
 use App\Modules\Admin\Http\Controllers\SessionController;
+use App\Modules\Admin\Http\Controllers\SupportBackController;
 use App\Modules\Admin\Http\Controllers\SupportSignInController;
 use App\Modules\Admin\Http\Controllers\ThemePreferenceController;
 use App\Modules\Admin\Http\Middleware\AddServerTiming;
@@ -195,6 +196,10 @@ Route::domain((string) config('tenancy.platform_host'))
         // "Đăng nhập hỗ trợ": every support session, read out of the audit trail; needs
         // platform.sites.impersonate (checked by the component on every request, actions included).
         Route::get('/support', SupportSessionsIndex::class)->name('platform.support.index');
+        // Where a website sends the support desk's browser back (a refused link, an ended session):
+        // the website list, with the start box open again on what was being started if that was
+        // under 10 minutes ago. Only the codes the box knows are taken from the address.
+        Route::get('/support/back', SupportBackController::class)->name('platform.support.back');
         // "Thông báo": the console has no notification store yet — the page shows its empty state.
         Route::get('/notifications', PlatformNotifications::class)->name('platform.notifications');
         // Plans and features (+ the read-only website types at #loai-website); writes need platform.billing.manage

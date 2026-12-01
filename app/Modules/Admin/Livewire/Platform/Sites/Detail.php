@@ -93,6 +93,7 @@ final class Detail extends Component
             'typeName' => SiteDirectory::typeName($site->siteType),
             'siteTime' => app(SiteTime::class),
             'canOpenCustomers' => $permissions->canOpenCustomers($user),
+            'canImpersonate' => $permissions->canImpersonate($user),
             'roleStrip' => $permissions->roleStrip($user),
         ]);
         $view->title($site->name);

@@ -35,6 +35,7 @@ use App\Modules\Admin\Livewire\LanguageSettings;
 use App\Modules\Admin\Livewire\Media\Library;
 use App\Modules\Admin\Livewire\NotificationBell;
 use App\Modules\Admin\Livewire\Platform\Audit\CleanupDialog;
+use App\Modules\Admin\Livewire\Platform\Support\StartDialog;
 use App\Modules\Admin\Livewire\Roles\Index as RolesIndex;
 use App\Modules\Admin\Livewire\SeoSettings;
 use App\Modules\Admin\Livewire\Settings\Domains as DomainSettings;
@@ -483,6 +484,23 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         $this->flushSession();
         $html = $this->actingAs($top)->get($platform.$path)->assertOk()->getContent();
         file_put_contents($dir.'/'.$name.'.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
+    }
+    // «Đăng nhập dưới tên khách hàng» open on the list (it opens from the browser, never from a URL): ready,
+    // back from the website with what went wrong, and locked while the website is paused
+    $sitesHtml = (string) file_get_contents($dir.'/sites.html');
+    $this->flushSession();
+    $ready = Livewire::actingAs($top)->test(StartDialog::class)->call('open', $siteUlid)->assertSet('lock', '');
+    expect($ready->get('members'))->not->toBeEmpty();
+    $firstMember = (string) $ready->get('member');
+    session()->put(StartDialog::PENDING, ['site' => $siteUlid, 'member' => $firstMember, 'reason' => 'Khách nhờ sửa menu chính', 'minutes' => 30, 'until' => now()->addMinutes(5)->getTimestamp()]);
+    session()->flash(StartDialog::BACK, 'link_invalid');
+    $back = Livewire::actingAs($top)->test(StartDialog::class)->assertSet('failure', 'link_invalid');
+    $this->flushSession();
+    DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['status' => 'suspended']);
+    $locked = Livewire::actingAs($top)->test(StartDialog::class)->call('open', $siteUlid)->assertSet('lock', 'site_inactive');
+    DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['status' => 'active']);
+    foreach (['support-start' => $ready->html(), 'support-start-back' => $back->html(), 'support-start-locked' => $locked->html()] as $name => $open) {
+        file_put_contents($dir.'/'.$name.'.html', str_replace('</body>', $open.'</body>', $sitesHtml));
     }
 
     // «Đăng nhập nhanh»: the platform's face with Google connected and Facebook not yet (its policy
@@ -2000,5 +2018,5 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect(file_get_contents($dir.'/lead-trashed-toast.html'))->toContain(e(__('leads.toast_trashed')), 'undoLast')
         ->and(file_get_contents($dir.'/leads-trash.html'))->toContain('Lê Văn Tùng', e(__('leads.trash_days_left', ['n' => LeadTrash::daysLeft(now()->subDays(12), now())])))
         ->and(file_get_contents($dir.'/lead-trash-detail.html'))->toContain('data-state="in-trash"', 'restoreLead(');
-    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 184);
+    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 187);
 });
