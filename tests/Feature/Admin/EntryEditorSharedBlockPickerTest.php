@@ -254,6 +254,28 @@ it('shows a block deleted from the library as gone, with «Bỏ khỏi trang» t
     });
 });
 
+it('takes only the shared block it names off the page when «Bỏ khỏi trang» is sent twice', function (): void {
+    $user = spkMember(SPK_EDITOR);
+    $block = spkBlock(1, 'khoi-da-xoa', 'Khối đã xóa');
+    $ulid = strtoupper($block->ulid);
+    $entry = spkPage($user, [spkCta('Đầu trang'), spkRef($ulid), spkCta('Cuối trang')]);
+    app(Tenancy::class)->enter(1, fn () => $block->delete());
+
+    app(Tenancy::class)->enter(1, function () use ($user, $entry, $ulid): void {
+        $c = Livewire::actingAs($user)->test(Editor::class, ['ulid' => $entry->ulid]);
+        // the button names the block it means, and is disabled while its call is out
+        expect(preg_match('/<button[^>]*data-ref-remove[^>]*>/', $c->html(), $tag))->toBe(1);
+        expect(html_entity_decode($tag[0], ENT_QUOTES))->toContain("wire:click=\"removeBlock(1, '{$ulid}')\"", 'wire:loading.attr="disabled"', 'wire:target="removeBlock"');
+
+        // a double click: the second call reaches the server after the first took the block away
+        $c->call('removeBlock', 1, $ulid)
+            ->call('removeBlock', 1, $ulid)
+            ->assertSet('blocks', [spkCta('Đầu trang'), spkCta('Cuối trang')]);
+        // a lower-case ulid names the same block
+        $c->call('removeBlock', 1, strtolower($ulid))->assertSet('blocks', [spkCta('Đầu trang'), spkCta('Cuối trang')]);
+    });
+});
+
 it('says a placed draft is not seen yet, and tells a member who may not edit blocks to ask', function (): void {
     $editor = spkMember(SPK_EDITOR);
     $author = spkMember(SPK_AUTHOR);

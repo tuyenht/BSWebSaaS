@@ -151,6 +151,53 @@ it('refuses a block past the most a page holds, and changes nothing', function (
     });
 });
 
+it('draws the reason anew for each refusal, so the same reason closed once shows again', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $member = ebbMember();
+        $page = ebbPage($member, array_fill(0, ValidPageJson::MAX_BLOCKS, ebbCta('Đủ')));
+        $note = function (Testable $c): string {
+            expect(preg_match('/<div class="pb-note" wire:key="([^"]+)"/', $c->html(), $m))->toBe(1, 'the reason is shown over the page');
+
+            return $m[1];
+        };
+
+        $c = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid])
+            ->call('duplicateBlock', 0)
+            ->assertHasErrors('blocks');
+        $first = $note($c);
+        // the member closes it (in the browser) and presses «Nhân bản» again: the same words, a new note
+        $c->call('duplicateBlock', 0)->assertHasErrors('blocks');
+        $second = $note($c);
+        $c->call('addBlock', 'cta')->assertHasErrors('blocks');
+
+        expect($second)->not->toBe($first)
+            ->and($note($c))->not->toBe($second);
+        // an update that refuses nothing keeps the note as it is (closed stays closed)
+        $kept = $note($c);
+        $c->set('title', 'Giới thiệu công ty');
+        expect($note($c))->toBe($kept);
+    });
+});
+
+it('takes the reason away once a move or a removal goes through', function (string $method, int $index): void {
+    app(Tenancy::class)->enter(1, function () use ($method, $index): void {
+        $member = ebbMember();
+        $page = ebbPage($member, [ebbCta('A'), ...array_fill(0, ValidPageJson::MAX_BLOCKS - 1, ebbCta('Đủ'))]);
+
+        $c = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid])
+            ->call('addBlock', 'cta')
+            ->assertHasErrors('blocks')
+            ->call($method, $index)
+            ->assertHasNoErrors('blocks');
+
+        expect($c->html())->not->toContain('data-pb-note');
+    });
+})->with([
+    'down' => ['moveDown', 0],
+    'up' => ['moveUp', 1],
+    'removed: the page has room again' => ['removeBlock', 0],
+]);
+
 it('puts a copy right after the block, chosen, and says so', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $member = ebbMember();

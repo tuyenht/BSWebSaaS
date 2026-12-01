@@ -221,6 +221,14 @@ final class Editor extends Component
     public bool $builderOpen = false;
 
     /**
+     * How many changes of the layout were refused in «Trình dựng» (refuseBlocks): the reason shown over
+     * the page is drawn anew for each, so a second refusal for the same reason shows again after the
+     * first one was closed.
+     */
+    #[Locked]
+    public int $blocksNote = 0;
+
+    /**
      * Primary category id (posts only; index 0 of entry_taxonomies drives the URL): the first of
      * categoryIds, kept in step with it. Set on its own (the earlier one-category picker), it files
      * the post under that one category alone.
@@ -1447,12 +1455,12 @@ final class Editor extends Component
     {
         $this->authorizeEditing();
         if (! in_array($type, app(ComponentRegistry::class)->listedTypes(), true)) {
-            $this->addError('blocks', __('entries.block_unsupported', ['type' => $type]));
+            $this->refuseBlocks(Cast::string(__('entries.block_unsupported', ['type' => $type])));
 
             return null;
         }
         if ($this->blockCount() >= ValidPageJson::MAX_BLOCKS) {
-            $this->addError('blocks', __('entries.pb.err_full', ['max' => ValidPageJson::MAX_BLOCKS]));
+            $this->refuseBlocks(Cast::string(__('entries.pb.err_full', ['max' => ValidPageJson::MAX_BLOCKS])));
 
             return null;
         }
@@ -1477,7 +1485,7 @@ final class Editor extends Component
             return null;
         }
         if (count($this->blocks) >= ValidPageJson::MAX_BLOCKS) {
-            $this->addError('blocks', __('entries.pb.err_full', ['max' => ValidPageJson::MAX_BLOCKS]));
+            $this->refuseBlocks(Cast::string(__('entries.pb.err_full', ['max' => ValidPageJson::MAX_BLOCKS])));
 
             return null;
         }
@@ -1487,7 +1495,7 @@ final class Editor extends Component
             $this->authorizeSharedPlacing();
         }
         if (BlockReference::is($block) && SharedBlockPicker::referenceCount($this->blocks) >= BlockReference::LIST_MAX) {
-            $this->addError('blocks', __('entries.err_block_refs_too_many', ['max' => BlockReference::LIST_MAX]));
+            $this->refuseBlocks(Cast::string(__('entries.err_block_refs_too_many', ['max' => BlockReference::LIST_MAX])));
 
             return null;
         }
@@ -1504,6 +1512,13 @@ final class Editor extends Component
         $this->dispatch('bs-toast', text: Cast::string(__('entries.pb.duplicated')));
 
         return $at;
+    }
+
+    /** Why a change of the layout was refused, shown over the page in «Trình dựng» until closed or the next change goes through. */
+    private function refuseBlocks(string $why): void
+    {
+        $this->addError('blocks', $why);
+        $this->blocksNote++;
     }
 
     /** How many blocks this language's body holds (a written body is one, or none when blank). */
@@ -1593,11 +1608,18 @@ final class Editor extends Component
         $this->resetErrorBag('bodyHtml');
     }
 
-    /** «Xóa khối» on a block's row in «Trình dựng» (asked first in the browser): the block leaves this language's layout, unsaved. */
-    public function removeBlock(int $index): void
+    /**
+     * «Xóa khối» on a block's row in «Trình dựng» (asked first in the browser): the block leaves this
+     * language's layout, unsaved. «Bỏ khỏi trang» on a shared block names the block it means ($ref, its
+     * ulid): when another block is at that place by now (the same press sent twice), nothing goes.
+     */
+    public function removeBlock(int $index, mixed $ref = null): void
     {
         $this->authorizeEditing();
         if (! array_key_exists($index, $this->blocks)) {
+            return;
+        }
+        if (is_string($ref) && BlockReference::ulid($this->blocks[$index]) !== strtoupper($ref)) {
             return;
         }
 
@@ -1605,6 +1627,8 @@ final class Editor extends Component
         array_splice($blocks, $index, 1);
         $this->blocks = $blocks;
         $this->lookSplit = [];
+        // a page that was full has room again: the reason it was refused goes
+        $this->resetErrorBag('blocks');
         if ($this->openBlock !== null) {
             $this->openBlock = match (true) {
                 $this->openBlock === $index => null,
