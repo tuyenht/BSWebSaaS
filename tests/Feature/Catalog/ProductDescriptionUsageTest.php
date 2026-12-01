@@ -315,6 +315,40 @@ it('never writes a row for another website’s file or product', function (): vo
     expect(pduRows(1))->toBe([])->and(pduRows(2))->toBe([[$theirProduct->id, $theirs->id]]);
 });
 
+it('asks for the website of a file itself, without the database’s row rule', function (): void {
+    $theirs = pduFile('cua-nguoi-khac', 2);
+    $product = app(Tenancy::class)->enter(1, fn (): Product => pduProduct(['vi' => '<p>Chữ</p>']));
+    DB::usingConnection('pgsql_admin', fn () => ProductDescriptionUsage::write(1, ['add' => [[$product->id, $theirs->id]], 'drop' => []]));
+
+    expect(pduRows())->toBe([])->and(pduRows(2))->toBe([]);
+});
+
+it('drops what a product that is gone left when it is asked about', function (): void {
+    $a = pduFile('a');
+    DB::connection('pgsql_admin')->table('mediables')->insert(['site_id' => 1, 'media_id' => $a->id, 'mediable_type' => 'product', 'mediable_id' => 999999, 'collection' => 'description', 'sort_order' => 0, 'created_at' => now(), 'updated_at' => now()]);
+    app(Tenancy::class)->enter(1, fn () => ProductDescriptionUsage::sync(1, 999999));
+
+    expect(pduRows())->toBe([]);
+});
+
+it('adds the rows when a text without pictures gets one, and asks nothing for a new text without', function (): void {
+    $a = pduFile('a');
+    $product = app(Tenancy::class)->enter(1, function () use ($a): Product {
+        $product = pduProduct([]);
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $vi = $product->translations()->create(['locale' => 'vi', 'name' => 'Máy', 'slug' => 'may', 'description' => '<p>Chữ</p>']);
+        $sql = implode("\n", array_column(DB::getQueryLog(), 'query'));
+        DB::disableQueryLog();
+        expect($sql)->not->toContain('mediables')->not->toContain('moved_from');
+        $vi->update(['description' => pduHtml($a)]);
+
+        return $product;
+    });
+
+    expect(pduRows())->toBe([[$product->id, $a->id]]);
+});
+
 it('rolls the rows back with the save', function (): void {
     $a = pduFile('a');
     try {
@@ -397,6 +431,8 @@ it('keeps the batches done when one is stopped, says where to go on, still does 
     // the third product's row cannot be had: another connection holds it
     $admin = DB::connection('pgsql_admin');
     $admin->beginTransaction();
+    // a run that waits for ever would hang this test: the holder is cut off and the row comes free instead
+    $admin->statement("set local idle_in_transaction_session_timeout = '15s'");
     $admin->table('products')->where('id', $products[2]->id)->lockForUpdate()->value('id');
     try {
         [$exit, $output] = pduRun(['--apply' => true, '--chunk' => 2]);

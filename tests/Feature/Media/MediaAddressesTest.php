@@ -114,6 +114,9 @@ it('names no file for an address in no form of the platform', function (string $
     'another folder of its own domain' => 'https://a.test/img/aaaaaa/may-tien-ab12.png',
     'its own domain without the folder' => 'https://a.test/aaaaaa/may-tien-ab12.png',
     'a folder without a host that is not the media one' => '/img/aaaaaa/may-tien-ab12.png',
+    'the media folder, no host, a query string' => '/media/aaaaaa/may-tien-ab12.png?v=2',
+    'a letter outside ASCII' => 'https://files.test/aaaaaa/máy-tien-ab12.png',
+    'a space' => 'https://files.test/aaaaaa/may tien-ab12.png',
     'a relative path' => 'media/aaaaaa/may-tien-ab12.png',
     'the bare key' => 'aaaaaa/may-tien-ab12.png',
     'the signed form of another bucket' => 'https://img.test/p/'.str_repeat('a', 43).'/rs:fit:640:0/plain/s3://other/aaaaaa/may-tien-ab12.png@webp',
@@ -170,6 +173,7 @@ it('reads only the src of pictures, each once, as a browser reads the text', fun
         .'<img alt="https://files.test/aaaaaa/b-ab12.png" data-src="https://files.test/aaaaaa/b-ab12.png" src="https://files.test/aaaaaa/c-ab12.png?w=640">'
         .'<a href="https://files.test/aaaaaa/d-ab12.png">https://files.test/aaaaaa/d-ab12.png</a>'
         .'&lt;img src="https://files.test/aaaaaa/e-ab12.png"&gt;<!-- <img src="https://files.test/aaaaaa/f-ab12.png"> -->'
+        .'<video src="https://files.test/aaaaaa/i-ab12.png"></video><audio src="https://files.test/aaaaaa/k-ab12.png"></audio>'
         .'<img src="https:&#47;&#47;files.test/aaaaaa/g-ab12.png"></p>';
 
     expect(MediaAddresses::in([$html, null, '', '<p>không có ảnh</p>', '<p><img src="https://files.test/aaaaaa/h-ab12.png"></p>']))->toBe([
@@ -207,6 +211,26 @@ it('asks once for all the addresses, however many, and for a bounded number of t
 
     $many = implode('', array_map(fn (int $i): string => "<img src=\"https://files.test/aaaaaa/{$i}.png\">", range(1, MediaAddresses::MAX + 5)));
     expect(MediaAddresses::in([$many, '<img src="https://files.test/aaaaaa/a-ab12.png">']))->toHaveCount(MediaAddresses::MAX);
+});
+
+it('takes no address or key longer than a stored one can be', function (): void {
+    $key = fn (int $length): string => 'aaaaaa/'.str_repeat('a', $length - 7);
+    $in = fn (string $address): int => count(MediaAddresses::in(['<img src="'.$address.'">']));
+
+    expect($in('https://files.test/'.$key(255)))->toBe(1)
+        ->and($in('https://files.test/'.$key(256)))->toBe(0)
+        ->and($in('https://files.test/'.$key(20).'#'.str_repeat('x', 1024 - 40)))->toBe(1)
+        ->and($in('https://files.test/'.$key(20).'#'.str_repeat('x', 1024)))->toBe(0);
+});
+
+it('asks for the website’s own rows itself, without the database’s row rule', function (): void {
+    adrFile('bbbbbb/cua-b-ab12.png', site: 2);
+    adrFile('bbbbbb/moi-ab12.png', ['meta' => ['moved_from' => 'an-vinh/library/cu.png']], site: 2);
+    $addresses = ['https://files.test/bbbbbb/cua-b-ab12.png', 'https://files.test/an-vinh/library/cu.png'];
+
+    // this connection reads every website's rows
+    $find = fn (int $site): array => DB::usingConnection('pgsql_admin', fn (): array => MediaAddresses::find($site, $addresses));
+    expect($find(2)['found'])->toHaveCount(2)->and($find(1)['found'])->toBe([]);
 });
 
 it('never asks for moved files when every key is found or is the website’s own', function (): void {

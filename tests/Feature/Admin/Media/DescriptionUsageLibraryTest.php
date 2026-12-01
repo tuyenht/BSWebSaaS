@@ -13,6 +13,7 @@ use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Tenancy\Context\SiteLocale as SiteLanguages;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteLocale;
+use App\Modules\Tenancy\Models\SiteProfile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
@@ -145,6 +146,15 @@ it('counts no row that names another website’s product, no product at all, or 
     app(Tenancy::class)->enter(1, function () use ($file): void {
         expect(dulSays($file))->toBe(['listed' => [], 'count' => 0, 'filter' => false, 'kept' => false]);
     });
+    // the same number as a product of this website, but another kind of owner, or another kind of row
+    $mine = app(Tenancy::class)->enter(1, fn (): Product => Product::query()->create(['status' => 'published']));
+    DB::connection('pgsql_admin')->table('mediables')->insert([
+        $row(['mediable_type' => 'site_setting', 'mediable_id' => $mine->id]),
+        ['collection' => 'khac'] + $row(['mediable_type' => 'product', 'mediable_id' => $mine->id]),
+    ]);
+    app(Tenancy::class)->enter(1, function () use ($file): void {
+        expect(dulSays($file))->toBe(['listed' => [], 'count' => 0, 'filter' => false, 'kept' => false]);
+    });
     $own = app(Tenancy::class)->enter(1, fn (): Product => Product::query()->create(['status' => 'published']));
     DB::connection('pgsql_admin')->table('mediables')->insert(['media_id' => null] + $row(['mediable_type' => 'product', 'mediable_id' => $own->id]));
     app(Tenancy::class)->enter(1, function () use ($file): void {
@@ -206,11 +216,13 @@ it('shows the place in the drawer and in the picker, in every language of the ad
 
     app(Tenancy::class)->enter(1, function () use ($me, $file): void {
         $product = dulProduct($file);
+        SiteProfile::query()->updateOrCreate([], ['favicon_media_id' => $file->id]);
         foreach (['media.drw.g_description', 'media.picker_role_description'] as $key) {
             expect(__($key))->not->toBe($key);
         }
         Livewire::actingAs($me)->test(Library::class)->call('openDetail', $file->ulid)
             ->assertSeeHtml(e(__('media.drw.g_description')).' · 1')
+            ->assertSeeHtmlInOrder([e(__('media.drw.g_description')).' · 1', e(__('media.drw.g_brand')).' · 1'])
             ->assertSeeHtml('Máy may-mau')->assertSeeHtml('VMC-850')
             ->assertSeeHtml('href="'.route('admin.catalog.edit', ['ulid' => $product->ulid]).'"');
         Livewire::actingAs($me)->test(Editor::class)->call('openImagePicker', 'gallery')->call('openPickerDetail', $file->ulid)

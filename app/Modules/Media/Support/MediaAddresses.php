@@ -126,7 +126,7 @@ final class MediaAddresses
      */
     private static function candidates(string $address): array
     {
-        if ($address === '' || strlen($address) > self::ADDRESS_MAX || preg_match('/[^\x21-\x7e]|[%\\\\]/', $address) === 1) {
+        if (strlen($address) > self::ADDRESS_MAX) {
             return [];
         }
         $address = explode('#', $address, 2)[0];
@@ -215,7 +215,7 @@ final class MediaAddresses
                     w.host <> '' and exists (select 1 from domains d where d.hostname = w.host::citext and d.site_id <> ? and d.verified_at is not null) as theirs
                 from unnest(?::text[], ?::text[]) with ordinality as w(key, host, n)
             ), stored as materialized (
-                select w.key, m.id from (select distinct key from wanted where ours) w
+                select w.key, m.id from (select distinct key from wanted) w
                 join media m on m.site_id = ? and m.storage_key = w.key
             ), rest as materialized (
                 select distinct w.key from wanted w
@@ -238,8 +238,8 @@ final class MediaAddresses
     }
 
     /**
-     * A PostgreSQL text[] literal. Keys and hosts are plain ASCII without quotes, backslashes, commas
-     * or braces (candidates()), so quoting each is enough.
+     * A PostgreSQL text[] literal. A key is a clean path and a host a plain name (candidates()): neither
+     * has a quote, a backslash, a comma or a brace, so quoting each is enough.
      *
      * @param  list<string>  $values
      */
