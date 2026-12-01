@@ -217,7 +217,7 @@ RULE | scope: <repo|lang|task-type> | WHEN <trigger> THEN <correct behavior> NOT
 - **Invariants only:** status, dated baselines and current arc names live in `plans/` + git, not here. Owner provenance/dates go in HTML comments (stripped from the model context).
 - **Descriptive drift** (what is installed/running/enforced) that contradicts green reality → fix that line in the commit you are making, citing evidence (file:line / command) in the message (ACT).
 - **Decisions** (choose X not Y · forbid Z · threshold N — §2, D1–D15, ADRs, every owner call) = COUNCIL even when reality differs; reality violating a decision is a code bug or needs a re-decision — never edit the doc to match.
-- **Zone-specific procedures and lessons** go to `.claude/rules/<area>.md` with `paths:` frontmatter (loaded only when matching files are read); this file keeps invariants + shared commands. Rules: `livewire` · `pest-tests` · `php-larastan` · `tenancy-octane` · `migrations` · `ci-workflows` · `mutation-baseline` · `frontend-assets` · `storefront-seo`.
+- **Zone-specific procedures and lessons** go to `.claude/rules/<area>.md` with `paths:` frontmatter (loaded only when matching files are read); this file keeps invariants + shared commands. Rules: `livewire` · `pest-tests` · `php-larastan` · `tenancy-octane` · `migrations` · `ci-workflows` · `mutation-baseline` · `frontend-assets` · `storefront-seo` · `design-canvas`.
 - **lessons.log compaction** only when the owner asks (e.g. at arc close via `/bs:close`): promote lessons into the matching rule file (or here if global), then archive the log.
 - Update the stamp below only on a FULL audit; older than ~30 days → propose a re-audit.
 
