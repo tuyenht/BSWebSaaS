@@ -9627,5 +9627,6 @@
     "entries.tpl.err_file": "Thiếu tệp ảnh của mẫu này nên mẫu chưa được chèn. Hãy báo cho đơn vị quản trị nền tảng.",
     "entries.tpl.err_trash": "Ảnh «:name» của mẫu đang ở Thùng rác của thư viện ảnh. Khôi phục ảnh đó rồi áp lại mẫu.",
     "entries.tpl.err_upload": "Mẫu này cần chép :n ảnh vào thư viện ảnh, nhưng tài khoản của bạn chưa có quyền tải ảnh lên. Nhờ quản trị viên cấp quyền hoặc áp mẫu giúp bạn.",
-    "entries.tpl.err_copy": "Chưa chép được ảnh của mẫu vào thư viện nên mẫu chưa được chèn. Thử lại sau ít phút."
+    "entries.tpl.err_copy": "Chưa chép được ảnh của mẫu vào thư viện nên mẫu chưa được chèn. Thử lại sau ít phút.",
+    "entries.pb.empty_tpl": "Chọn mẫu trang"
 }

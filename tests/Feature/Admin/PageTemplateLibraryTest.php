@@ -342,6 +342,8 @@ it('draws the card in the builder rail and the dialog with every template while 
 
         Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid])
             ->assertSeeHtml('data-tpl-open')
+            ->assertSeeHtml('data-tpl-empty')
+            ->assertSee(__('entries.pb.empty_tpl'))
             ->assertSee(__('entries.pb.tpl_card'))
             ->assertDontSeeHtml('data-tpl-picker')
             ->call('openBuilder')

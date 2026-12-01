@@ -9627,5 +9627,6 @@
     "entries.tpl.err_file": "此模板缺少图片文件，因此未插入。请告知平台管理方。",
     "entries.tpl.err_trash": "模板图片“:name”在媒体库的回收站中。请先恢复该图片，再重新应用模板。",
     "entries.tpl.err_upload": "此模板需要将 :n 张图片复制到媒体库，但您的账号没有上传图片的权限。请联系管理员授予权限或代您应用模板。",
-    "entries.tpl.err_copy": "无法将模板图片复制到媒体库，因此未插入。请几分钟后重试。"
+    "entries.tpl.err_copy": "无法将模板图片复制到媒体库，因此未插入。请几分钟后重试。",
+    "entries.pb.empty_tpl": "选择页面模板"
 }
