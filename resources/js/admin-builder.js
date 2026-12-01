@@ -89,10 +89,6 @@ export function trusted(event, { origin, frames, count }) {
     }
 }
 
-/**
- * When the next load may go: `ask(delay, run)` runs it `delay` ms from now (a later ask replaces an
- * earlier one) but never sooner than `gap` ms after the last run.
- */
 // The frame's places (data-pb-i) are right only while the page it shows was drawn from the blocks as
 // they are: `rev` counts the editor's updates (one more when an update is sent and when it lands),
 // each frame keeps the `rev` and the print (language, title, blocks) it was drawn at. A click on the
@@ -113,6 +109,10 @@ export function stamp(frames, keys, print, rev) {
     }
 }
 
+/**
+ * When the next load may go: `ask(delay, run)` runs it `delay` ms from now (a later ask replaces an
+ * earlier one) but never sooner than `gap` ms after the last run.
+ */
 export function pacer({ now = () => Date.now(), later = (f, ms) => setTimeout(f, ms), cancel = (t) => clearTimeout(t), gap = GAP } = {}) {
     let timer = null;
     let last = -Infinity;
@@ -268,8 +268,8 @@ export function builder(cfg) {
         preview: cfg.preview || null,
         opener: null,
         frames: { a: { win: null, nonce: null, rev: 0, print: null }, b: { win: null, nonce: null, rev: 0, print: null } },
-        // how many updates of the editor have landed: a page drawn before the last one may show the
-        // blocks at other places, so what is clicked on it is not acted on until the new page is in
+        // how many updates of the editor were sent or have landed: a page drawn before the last one may
+        // show the blocks at other places, so what is clicked on it is not acted on until it is current
         rev: 0,
         shown: null,
         loading: null,
@@ -318,14 +318,14 @@ export function builder(cfg) {
             this.$watch('sel', (i) => this.tell('select', { i, show: true }));
             const lw = window.Livewire;
             if (lw && typeof lw.hook === 'function') {
-                this._off = lw.hook('commit', ({ component, succeed, fail }) => {
+                this._off = lw.hook('commit', ({ component, succeed, respond }) => {
                     if (component && this.$wire && component.id === this.$wire.$id) {
                         // on its way, the update may move the blocks: the page on screen waits for it
                         this.rev++;
                         succeed(() => requestAnimationFrame(() => this.changed()));
-                        if (typeof fail === 'function') {
-                            fail(() => this.keepRev());
-                        }
+                        // however it ended (refused, cancelled, the network lost): a page still drawn
+                        // from the blocks as they are is usable again
+                        respond(() => requestAnimationFrame(() => this.keepRev()));
                     }
                 });
             }
