@@ -31,16 +31,13 @@ release_smoke() {
     since=$(date -u -d '20 minutes ago' '+[%Y-%m-%d %H:%M:%S]')
     n=$(LC_ALL=C awk -v s="$since" 'substr($0,1,21) >= s && /^\[[0-9-]+ [0-9:]+\] (production|laravel)\.(ERROR|CRITICAL|ALERT|EMERGENCY):/ { print $1, $2, $3 }' "$PROD/storage/logs/laravel.log" 2>/dev/null | tee /dev/stderr | grep -c . || true)
     note "lỗi trong storage/logs/laravel.log 20 phút qua: ${n:-0}"
-    # the PHP warning this release removes: printed, not a stop (a worker's compiled view may still be the old one)
-    n=$(LC_ALL=C awk -v s="$since" 'substr($0,1,21) >= s && /Using null as an array offset/' "$PROD/storage/logs/laravel.log" 2>/dev/null | grep -c . || true)
-    note "cảnh báo dùng null làm khoá mảng 20 phút qua: ${n:-0}"
     n=$(curl -s -o /dev/null -w '%{http_code}' "https://${HOST}/admin/login" || true)
     expect "trang đăng nhập quản trị av1 trả lời" "${n}" "200"
     n=$(curl -s -o /dev/null -w '%{http_code}' 'https://website.baoson.net/login' || true)
     expect "trang đăng nhập website.baoson.net trả lời" "${n}" "200"
-    # the screens this release changed still answer (a guest is sent to the login page)
+    # a guest is sent to the login page: this shows the route and the worker answer, it does not render the screen
     local p
-    for p in /admin /admin/content /admin/menus /admin/media /admin/settings/general /admin/settings/email /admin/settings/security /admin/settings/redirects; do
+    for p in /admin /admin/content /admin/menus /admin/media /admin/taxonomies /admin/settings/general /admin/settings/advanced /admin/settings/permalinks /admin/settings/redirects; do
         n=$(curl -s -o /dev/null -w '%{http_code}' "https://${HOST}${p}" || true)
         expect "màn ${p} trả lời khách bằng chuyển sang đăng nhập" "${n}" "302"
     done
