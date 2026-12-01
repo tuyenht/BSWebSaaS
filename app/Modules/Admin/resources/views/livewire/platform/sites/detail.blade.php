@@ -38,7 +38,7 @@
                 <span class="text-small text-text-muted [overflow-wrap:anywhere]">{{ $host ?? __('admin.no_domain') }}</span>
             </div>
         </div>
-        <div class="flex shrink-0 flex-wrap items-start gap-2">
+        <div class="flex min-w-0 max-w-full flex-wrap items-start gap-2">
             @if ($served !== null)
                 <x-bs-admin::button variant="outline" color="primary" :href="'https://'.$served" :navigate="false" target="_blank" rel="noopener"
                     :aria-label="__('admin.psites.open_site_aria', ['name' => $site->name])">

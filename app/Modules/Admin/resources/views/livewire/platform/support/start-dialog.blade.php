@@ -61,7 +61,7 @@
                                        class="flex min-h-13 shrink-0 cursor-pointer items-center gap-3 border-b border-border px-3 py-2 last:border-b-0 hover:bg-surface-hover has-checked:bg-primary-text/6 motion-safe:transition-colors">
                                     <input type="radio" name="sup-member" value="{{ $m['ulid'] }}" wire:model.live="member" class="m-0 size-4.5 shrink-0 accent-primary-text">
                                     <span class="flex min-w-0 flex-1 flex-col gap-0.5">
-                                        <b class="font-semibold text-text-strong [overflow-wrap:anywhere]">{{ $m['name'] }}</b>
+                                        <b class="text-body font-semibold text-text-strong [overflow-wrap:anywhere]">{{ $m['name'] }}</b>
                                         <span class="text-small text-text-muted [overflow-wrap:anywhere]">{{ __('admin.support.start_member_line', ['roles' => $m['roles'], 'email' => $m['email']]) }}</span>
                                     </span>
                                 </label>
