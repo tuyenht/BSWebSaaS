@@ -408,6 +408,9 @@
        the pair the contrast check measures for the main button in both schemes). */
     & > button:is([aria-pressed='true'], [aria-checked='true']) {
         background: var(--color-primary);
+        /* The brand-ink edge keeps the chosen option at 3:1 on the dark scheme, where the brand fill
+           itself is too close to the surface; on the light scheme it melts into the fill. */
+        box-shadow: inset 0 0 0 1px var(--color-primary-text);
         color: var(--color-on-primary);
         font-weight: 600;
     }
