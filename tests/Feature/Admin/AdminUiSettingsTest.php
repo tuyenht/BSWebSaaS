@@ -223,3 +223,16 @@ it('keeps follow-the-device a light/dark choice only: other axes refuse auto fro
         expect(app(SettingsRepository::class)->get('admin_theme'))->toBeNull();
     });
 });
+
+it('draws a section that brings its own cards, and one in the shared card, without a deprecation', function (): void {
+    $owner = User::factory()->create();
+    app(Tenancy::class)->enter(1, function () use ($owner): void {
+        grantRole($owner, 'owner', ['settings.manage', 'entries.view']);
+        $this->actingAs($owner->fresh());
+        $this->withoutDeprecationHandling();
+        $draw = fn (string $card): string => (string) $this->blade('<x-bs-admin::settings-shell active="admin-ui" :card="$card">noi-dung</x-bs-admin::settings-shell>', ['card' => $card]);
+
+        expect($draw('none'))->toContain('>noi-dung</div>')->not->toContain('data-set-card')
+            ->and($draw('normal'))->toMatch('/class="[^"]*shadow-card[^"]* p-\\[1\\.375rem\\]"[^>]* data-set-card[^>]*>noi-dung/');
+    });
+});

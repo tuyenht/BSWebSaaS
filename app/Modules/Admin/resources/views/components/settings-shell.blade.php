@@ -183,7 +183,7 @@
             <div @class([
                 'flex flex-col gap-6 [&>:has(>.fixed):not(:has(>:not(.fixed)))]:contents',
                 'rounded-lg border border-border bg-surface shadow-card max-md:rounded-none max-md:border-0 max-md:bg-transparent max-md:p-0 max-md:shadow-none' => $cardPad !== null,
-                $cardPad => $cardPad !== null,
+                (string) $cardPad => $cardPad !== null,
             ]) @if ($cardPad !== null) data-set-card @endif>{{ $slot }}</div>
         </div>
     </div>
