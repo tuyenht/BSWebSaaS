@@ -180,7 +180,7 @@ const chord = async (key, mods = []) => {
 };
 // a key held down: the key goes down, the browser repeats it (autoRepeat, KeyboardEvent.repeat) `repeats`
 // times `gap` ms apart, then it comes up
-const hold = async (key, repeats, mods = [], gap = 500) => {
+const holdKey = async (key, repeats, mods = [], gap = 500) => {
     const modifiers = mods.reduce((n, m) => n | MOD[m], 0);
     const code = key.length === 1 ? `Key${key.toUpperCase()}` : key;
     const common = { key, code, windowsVirtualKeyCode: KEYS[key], nativeVirtualKeyCode: KEYS[key], modifiers };
@@ -499,7 +499,7 @@ try {
     const asked = await evaluate(`(${shown})(document.querySelector('.swal2-popup'))`);
     const gone = await evaluate(toastNow);
     check('Delete on a block\'s button in the page takes it away without a question: «Đã xóa khối “…”» with «Hoàn tác»',
-        sent.some(([m, a]) => m === 'removeBlock' && a[0] === 1 && a[1] === true) && !asked && !!gone && /^Đã xóa khối “.+”/.test(gone.text) && gone.undo && gone.tone === 'success' && gone.onTop, { sent, asked, gone });
+        sent.some(([m, a]) => m === 'removeBlock' && a[0] === 1 && a[1] === null && a[2] === true) && !asked && !!gone && /^Đã xóa khối “.+”/.test(gone.text) && gone.undo && gone.tone === 'success' && gone.onTop, { sent, asked, gone });
     await axe('builder 1366, a block deleted (message with «Hoàn tác»)', '.pb-ov');
     await shot('deleted-1366');
     await idle();
@@ -527,7 +527,7 @@ try {
     await chord('z', ['ctrl']);
     await sleep(200);
     sent = await calls();
-    check('Delete / Backspace act on a block\'s row in «Bố cục» only; nothing from a field or elsewhere', JSON.stringify(sent.filter(([m]) => m !== 'openBuilder')) === JSON.stringify([['removeBlock', [0, true]], ['removeBlock', [1, true]]]), { sent });
+    check('Delete / Backspace act on a block\'s row in «Bố cục» only; nothing from a field or elsewhere', JSON.stringify(sent.filter(([m]) => m !== 'openBuilder')) === JSON.stringify([['removeBlock', [0, null, true]], ['removeBlock', [1, null, true]]]), { sent });
 
     // a step to go back and one forward (the copy changes nothing: each is refused, so each stays)
     await evaluate(`(()=>{window.__calls.length=0;const d=${HOST};d.toast=null;d.hist.past.push({json:'[]',v:d.hist.now.v,sel:null});d.hist.future.push({json:'[{"type":"cta","props":{"heading":"Làm lại"}}]',v:d.hist.now.v,sel:null});document.querySelector('.pb-status').focus();return true})()`);
@@ -558,13 +558,13 @@ try {
     await evaluate(`(()=>{if(!window.__rep){window.__rep={n:0};document.addEventListener('keydown',(e)=>{if(e.repeat)window.__rep.n++},true)}window.__rep.n=0;return true})()`);
     await click('#pb-tab-outline');
     await sleep(250);
-    await click('[data-pb-pick="1"]');
-    await sleep(300);
-    await evaluate(`(()=>{window.__calls.length=0;${HOST}.toast=null;return true})()`);
-    await hold('d', 3, ['ctrl']);
+    await evaluate(`(()=>{window.__calls.length=0;const d=${HOST};d.toast=null;d.sel=1;return true})()`);
+    await sleep(200);
+    await evaluate(`(()=>{document.querySelector('[data-pb-pick="1"]').focus();return true})()`);
+    await holdKey('d', 3, ['ctrl']);
     await sleep(400);
     await idle();
-    await hold('Delete', 3);
+    await holdKey('Delete', 3);
     await sleep(400);
     await idle();
     sent = await calls();
@@ -573,7 +573,7 @@ try {
         repeats >= 6 && sent.filter(([m]) => m === 'removeBlock').length === 1 && sent.filter(([m]) => m === 'duplicateBlock').length === 1, { repeats, sent });
     // on the page too
     await evaluate(`(()=>{window.__calls.length=0;const f=${FRAME};f.focus();f.contentDocument.querySelector('.pbx-pick[data-i="1"]').focus();return true})()`);
-    await hold('Delete', 3);
+    await holdKey('Delete', 3);
     await sleep(400);
     await idle();
     sent = await calls();
@@ -581,11 +581,13 @@ try {
     await idle();
 
     // «Thêm khối» pressed with the mouse, then Ctrl+Z with no focus set by hand: the step is sent. The button
-    // is off while its call is out, which drops the focus; the static copy adds nothing, so the step to go
-    // back to is put in the history first.
+    // is off while its call is out, which drops the focus; a step is put in the history first, so there is
+    // one to go back to whatever the static copy's answer records.
     await click('#pb-tab-lib');
     await sleep(250);
-    await evaluate(`(()=>{window.__calls.length=0;const d=${HOST};d.toast=null;d.hist.past.push({json:'[]',v:d.hist.now.v,sel:null});return true})()`);
+    // the search left empty by the steps before, so the first block of the list is in view
+    await evaluate(`(()=>{window.__calls.length=0;const d=${HOST};d.q='';d.toast=null;d.hist.past.push({json:'[]',v:d.hist.now.v,sel:null});return true})()`);
+    await sleep(250);
     await click('#pb-pane-lib button.pb-lib[x-on\\:click^="add("]');
     await sleep(800);
     await idle();
@@ -595,7 +597,7 @@ try {
     await idle();
     sent = await calls();
     check('«Thêm khối» then Ctrl+Z, no focus set by hand: the step back is sent, the focus never left on the page\'s body',
-        sent.some(([m]) => m === 'addBlock') && sent.some(([m, a]) => m === 'restoreLayout' && a[0] === '[]') && !afterAdd.body && afterAdd.inLayer, { afterAdd, sent });
+        sent.findIndex(([m]) => m === 'addBlock') === 0 && sent.findIndex(([m]) => m === 'restoreLayout') === 1 && !afterAdd.body && afterAdd.inLayer, { afterAdd, sent });
 
     // a step that takes away the row with the focus (here the focus is let go, as the browser does when its
     // element leaves the page): Ctrl+Shift+Z still works, and Tab stays inside the builder
