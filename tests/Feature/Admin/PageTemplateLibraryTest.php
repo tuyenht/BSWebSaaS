@@ -335,6 +335,44 @@ it('refuses a member who may only view the page', function (): void {
     });
 });
 
+it('refuses applying a template to a page the member may no longer edit, copying nothing', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $member = User::factory()->create();
+        grantRole($member, 'tpl-own', ['entries.view', 'entries.create', 'entries.edit.own', 'media.view', 'media.upload']);
+        $member = $member->fresh() ?? $member;
+        $page = ptlPage($member, []);
+        $component = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid]);
+
+        // the page handed to another author while the editor is still open: the endpoint asks again
+        Entry::query()->whereKey($page->id)->update(['author_id' => ptlMember()->id]);
+        $before = Media::query()->withTrashed()->count();
+
+        $component->call('applyPageTemplate', ptlWithPictures()['key'])->assertForbidden();
+        expect(Media::query()->withTrashed()->count())->toBe($before)
+            ->and(Entry::query()->whereKey($page->id)->firstOrFail()->translationFor('vi')?->body['blocks'] ?? null)->toBe([]);
+    });
+});
+
+it('copies a template\'s pictures into each website\'s own library, never taking another website\'s', function (): void {
+    $slots = TemplateMedia::slotsIn(ptlWithPictures()['blocks']);
+    // website B copied them first, then put one in its Trash
+    $theirs = app(Tenancy::class)->enter(2, function () use ($slots): array {
+        $ids = array_values(app(TemplateMedia::class)->place($slots, ptlMember()->id, true));
+        Media::query()->whereKey($ids[0])->firstOrFail()->delete();
+
+        return $ids;
+    });
+    app(TeamContext::class)->forget();
+
+    app(Tenancy::class)->enter(1, function () use ($slots, $theirs): void {
+        $ours = array_values(app(TemplateMedia::class)->place($slots, ptlMember()->id, true));
+
+        expect($ours)->toHaveCount(count($theirs))
+            ->and(array_intersect($ours, $theirs))->toBe([])
+            ->and(Media::query()->whereKey($ours)->pluck('site_id')->unique()->values()->all())->toBe([1]);
+    });
+});
+
 it('draws the card in the builder rail and the dialog with every template while the builder is open', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $member = ptlMember();
