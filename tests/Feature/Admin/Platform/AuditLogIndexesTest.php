@@ -10,6 +10,7 @@ use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Support\VietnameseFold;
 use App\Modules\Tenancy\Models\Site;
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
@@ -286,6 +287,8 @@ it('plans the website list search on the website name trigram index', function (
         }
     });
 
+    // on the console's host, where the list (and the support box it holds) is served
+    $this->app->instance('request', Request::create('http://'.config('tenancy.platform_host').'/sites'));
     Livewire::withQueryParams(['q' => 'Hồ Chí Minh'])->actingAs($operator)->test(SitesIndex::class)->assertOk();
 
     // the website's name and its customer's name are each their own lookup (UNION), each served by its own
