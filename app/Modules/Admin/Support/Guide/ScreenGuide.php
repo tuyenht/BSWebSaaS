@@ -102,7 +102,7 @@ final class ScreenGuide
         'media' => [
             'perms' => [['media.upload', 'p1'], ['media.delete.any|media.delete.own', 'p2'], ['media.purge', 'p3']],
             'steps' => ['upload' => 'add', 'filter' => 'filter-button', 'sort' => 'sort', 'open' => 'row-open', 'search' => 'search'],
-            'faq' => 2,
+            'faq' => 3,
             'list' => ['search'],
         ],
         'forms' => [
