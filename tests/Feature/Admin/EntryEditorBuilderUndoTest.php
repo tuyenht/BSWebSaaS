@@ -195,6 +195,7 @@ it('puts back a field still being typed in another block, so a deleted block alw
 
         $html = (string) json_encode($c->get('blocks'));
         expect($html)->not->toContain($foreign['key']);
+        $c->assertDontSee('Khối site khác');
         if ($saveRefuses) {
             $c->call('save')->assertHasErrors();
         }
@@ -252,6 +253,7 @@ it('refuses what is not a layout, keeping the page as it is', function (array|st
     'not a list' => ['{"type":"cta"}'],
     'not JSON' => ['[{"type":'],
     'a block that is not an object' => ['["cta"]'],
+    'more shared blocks than a page holds' => [array_fill(0, BlockReference::LIST_MAX + 1, ['type' => BlockReference::TYPE, 'props' => [BlockReference::PROP => '01JAAAAAAAAAAAAAAAAAAAAAAA']])],
     'props that are not an object' => ['[{"type":"cta","props":"x"}]'],
     'a block only a side slot may hold' => ['[{"type":"recent_posts","props":{}}]'],
     'past the body\'s ceiling' => [[['type' => 'cta', 'props' => ['heading' => str_repeat('x', 300_000)]]]],
