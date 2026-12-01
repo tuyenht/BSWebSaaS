@@ -111,7 +111,7 @@ final readonly class ApplyEntryWorkflowTransition
             // live, or sent for review from the start: never with a template's sample text, a placeholder
             // or a reference that leads nowhere; sent back, moved between review stages, or off the
             // website («Lưu trữ») is always allowed (the stage that puts it live judges it again)
-            if ($destination->is_published || ($fromState === $workflow->initialState()?->key && ! $destination->is_initial && ! $destination->is_terminal)) {
+            if ($destination->is_published || (! $destination->is_initial && ! $destination->is_terminal && $fromState === $workflow->initialState()?->key)) {
                 PublishBlockedException::guard($entry, going: [$locale]);
             }
 

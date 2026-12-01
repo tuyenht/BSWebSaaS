@@ -108,8 +108,9 @@ final readonly class ApplyEntryDraftTransition
                 // live, or sent for review from the start: never with a template's sample text, a placeholder
                 // or a reference that leads nowhere; sent back or moved between review stages is always
                 // allowed (the move and its trail row roll back with a refusal)
-                if ($destination->is_published || ($origin === $workflow->initialState()?->key && ! $destination->is_initial && ! $destination->is_terminal)) {
-                    PublishBlockedException::guard($entry, $change, [$locale]);
+                // (only the change's languages go live: those it carries, whatever language the editor is on)
+                if ($destination->is_published || (! $destination->is_initial && ! $destination->is_terminal && $origin === $workflow->initialState()?->key)) {
+                    PublishBlockedException::guard($entry, $change, []);
                 }
 
                 if ($destination->is_published) {
