@@ -22,8 +22,8 @@ use App\Modules\Theme\Rendering\RichHtml;
  * Pictures: the stored HTML names a library picture by its id (`img[data-media-id]`,
  * RichTextSanitizer::cms); the editor's HTML carries the picture's address instead, built from the
  * content-hash storage key, so no id reaches the browser. forEditor() turns ids into addresses,
- * forStorage() turns addresses of this site's library back into ids; an address that is not one of
- * this site's library pictures (another site, a pasted link) is counted, never dropped silently.
+ * forStorage() turns addresses of this site's library back into ids; an address or a sent id that is
+ * not one of this site's library pictures (another site, a pasted link) is counted, never dropped silently.
  * Each direction costs one media query whatever the number of pictures. Holds no state.
  */
 final readonly class EntryProseBody
@@ -133,8 +133,8 @@ final readonly class EntryProseBody
 
     /**
      * The editor's HTML → stored: each picture whose address is one of this site's library pictures
-     * names it by id (address dropped); a tag already naming a picture by id keeps that id (the page
-     * draws only this site's pictures); any other picture is left as it is and counted.
+     * names it by id (address dropped); a tag already naming a picture by id keeps that id only when
+     * it is one of this site's library pictures; any other picture is left as it is and counted.
      *
      * @return array{html: string, foreign: int}
      */
@@ -146,21 +146,30 @@ final readonly class EntryProseBody
 
         preg_match_all(self::IMG, $html, $matches);
         $keys = [];
+        $sent = [];
         foreach ($matches[1] as $raw) {
-            $key = $this->keyOf(self::attributes($raw));
+            $attributes = self::attributes($raw);
+            $key = $this->keyOf($attributes);
             if ($key !== null) {
                 $keys[$key] = true;
+            } elseif (is_int($id = self::sentId($attributes))) {
+                $sent[$id] = true;
             }
         }
         $ids = $keys === [] ? [] : Media::withTrashed()->whereIn('storage_key', array_keys($keys))->pluck('id', 'storage_key')->all();
+        // A tag already in the stored form names its picture by id. The browser never gets an id
+        // (forEditor), so one sent back is not trusted: it is kept only when it is a picture of this
+        // site's library (the tenant scope and RLS read only this site's rows), Trash included.
+        $own = $sent === [] ? [] : array_flip(array_map('intval', Media::withTrashed()->whereIn('id', array_keys($sent))->pluck('id')->all()));
 
         $foreign = 0;
-        $out = preg_replace_callback(self::IMG, function (array $match) use ($ids, &$foreign): string {
+        $out = preg_replace_callback(self::IMG, function (array $match) use ($ids, $own, &$foreign): string {
             $attributes = self::attributes($match[1]);
             $key = $this->keyOf($attributes);
             $id = $key !== null ? ($ids[$key] ?? null) : null;
-            // A tag already in the stored form keeps its id (only the site's own pictures are drawn).
-            $id ??= filter_var($attributes['data-media-id'] ?? '', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) ?: null;
+            if ($key === null && is_int($sentId = self::sentId($attributes)) && isset($own[$sentId])) {
+                $id = $sentId;
+            }
             if (! is_numeric($id)) {
                 $foreign++;
 
@@ -175,6 +184,18 @@ final readonly class EntryProseBody
         }
 
         return ['html' => $out, 'foreign' => $foreign];
+    }
+
+    /**
+     * The library id a tag in the stored form names, or null.
+     *
+     * @param  array<string, string>  $attributes
+     */
+    private static function sentId(array $attributes): ?int
+    {
+        $id = filter_var($attributes['data-media-id'] ?? '', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+
+        return is_int($id) ? $id : null;
     }
 
     /**
