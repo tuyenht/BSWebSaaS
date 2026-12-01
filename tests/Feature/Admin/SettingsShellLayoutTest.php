@@ -25,8 +25,8 @@ it('lists the sections in the board groups, each with its icon, and names the op
     $menu = $dom->querySelector('[data-set-shell] nav[data-set-nav]');
     $heads = array_map(static fn ($p): string => trim((string) $p->textContent), iterator_to_array($menu->querySelectorAll('[data-set-ghead]')));
 
-    // the member's own «Bảo mật» first, then the board's groups; «Nâng cao» is the owner's, so an admin has none
-    expect($heads)->toBe(['Tài khoản của tôi', 'Chung', 'Nội dung', 'Tiếp thị & Kết nối', 'Hệ thống'])
+    // the board's groups; «Nâng cao» is the owner's, so an admin has none
+    expect($heads)->toBe(['Chung', 'Nội dung', 'Tiếp thị & Kết nối', 'Hệ thống'])
         ->and($menu->querySelector('input[type="search"]')?->getAttribute('aria-label'))->toBe('Tìm trong cài đặt')
         ->and(trim((string) $menu->querySelector('a[aria-current="page"] .sr-only')?->textContent))->toBe('('.__('admin.set.unconfigured').')')
         ->and(trim((string) preg_replace('/\s+/', ' ', str_replace((string) $menu->querySelector('a[aria-current="page"] .sr-only')?->textContent, '', (string) $menu->querySelector('a[aria-current="page"]')?->textContent))))->toBe(__('admin.email_settings'))
@@ -40,6 +40,32 @@ it('lists the sections in the board groups, each with its icon, and names the op
         ->and(trim((string) $h1->item(0)?->querySelector('[data-set-root]')?->textContent))->toBe('Cài đặt')
         ->and(explode(' ', (string) $h1->item(0)?->querySelector('[data-set-root]')?->getAttribute('class')))->toContain('hidden')
         ->and($dom->querySelector('a[data-set-back]')?->getAttribute('href'))->toBe('#settings-menu');
+});
+
+it('leaves the member\'s own account out of the settings column: the user-name menu leads there', function (): void {
+    $owner = User::factory()->create();
+    app(Tenancy::class)->enter(1, fn () => grantRole($owner, 'owner', ['settings.manage', 'entries.view']));
+
+    $html = (string) $this->actingAs($owner)->withSession(['locale' => 'vi'])->get('http://a.test/admin/settings/general')->assertOk()->getContent();
+    $dom = HTMLDocument::createFromString($html, LIBXML_NOERROR);
+    $menu = $dom->querySelector('[data-set-shell] nav[data-set-nav]');
+    $account = route('admin.account');
+    $groups = app(Tenancy::class)->enter(1, static fn (): array => SettingsMenu::groups('general'));
+
+    // no «Tài khoản của tôi › Bảo mật» group and no link to the account screen in the column
+    expect($menu)->not->toBeNull()
+        ->and(array_column($groups, 'key'))->not->toContain('account')
+        ->and(array_merge([], ...array_map(static fn (array $g): array => array_column($g['items'], 'route'), $groups)))->not->toContain('admin.account')
+        ->and($menu->querySelector('#set-g-account'))->toBeNull()
+        ->and($menu->querySelector('a[href^="'.$account.'"]'))->toBeNull()
+        ->and((string) $menu->textContent)->not->toContain('Tài khoản của tôi');
+
+    // the user-name menu in the top bar still carries the way in, to the same screen, and it opens
+    $entry = $dom->querySelector('[role="menu"] a[role="menuitem"][href="'.$account.'"]');
+    expect($entry)->not->toBeNull()
+        ->and(trim((string) $entry?->textContent))->toBe('Tài khoản của tôi');
+    $this->actingAs($owner)->withSession(['locale' => 'vi'])->get($account.'?tab=security')->assertOk()
+        ->assertSee('Bảo mật');
 });
 
 it('folds the «Nâng cao» group for the owner and opens it on the section inside', function (): void {

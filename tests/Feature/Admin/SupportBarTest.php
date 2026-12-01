@@ -91,7 +91,8 @@ it('drops the bar with the session once its time is up', function (): void {
 
     $this->travel(16)->minutes();
 
-    $this->withHeader('User-Agent', BAR_UA)->get('http://a.test/admin')->assertRedirect(route('admin.login'));
+    // the support desk's browser goes back to the console, which says the session ended
+    $this->withHeader('User-Agent', BAR_UA)->get('http://a.test/admin')->assertRedirect(route('platform.support.back', ['e' => 'ended', 's' => Site::query()->findOrFail(1)->ulid]));
     $html = $this->withHeader('User-Agent', BAR_UA)->get('http://a.test/admin/login')->getContent();
 
     expect($html)->not->toContain('data-support-bar="1"');

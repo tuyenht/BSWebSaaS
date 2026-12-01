@@ -139,7 +139,7 @@
             <div class="{{ $ch }}">
                 <h2 id="tq-h-todo" tabindex="-1" class="{{ $h2 }}">{{ __('dash.todo_title') }}</h2>
                 @if ($todoItems !== [])
-                    <span class="{{ $chip }} {{ $tones['warn'] }}"><x-bs-admin::icon name="ri-checkbox-multiple" class="size-[calc(0.875rem+var(--user-text-boost))]" />{{ __('dash.todo_count', ['n' => $num(count($todoItems))]) }}</span>
+                    <span class="{{ $chip }} {{ $tones['warn'] }}"><x-bs-admin::icon name="ri-checkbox-multiple" class="size-ic-sm" />{{ __('dash.todo_count', ['n' => $num(count($todoItems))]) }}</span>
                 @endif
             </div>
             @if ($todoFailed)
@@ -156,7 +156,7 @@
                             @endif
                         </div>
                         <x-bs-admin::button variant="outline" color="neutral" :href="$t['url']" class="max-w-full shrink-0">
-                            <span>{{ $t['btn'] }}</span><x-bs-admin::icon name="ri-arrow-right" class="size-[calc(1rem+var(--user-text-boost))]" />
+                            <span>{{ $t['btn'] }}</span><x-bs-admin::icon name="ri-arrow-right" class="size-ic" />
                         </x-bs-admin::button>
                     </div>
                 @endforeach
@@ -171,7 +171,7 @@
                 <h2 id="tq-h-start" tabindex="-1" class="{{ $h2 }}">{{ __('dash.start_title') }}</h2>
                 <div class="ml-auto flex flex-wrap items-center gap-2">
                     <button type="button" wire:click="hideStart" wire:loading.attr="disabled" wire:target="hideStart" class="{{ $ghost }}">
-                        <x-bs-admin::icon name="ri-eye-off" class="size-[calc(1rem+var(--user-text-boost))]" /><span>{{ __('dash.start_hide') }}</span>
+                        <x-bs-admin::icon name="ri-eye-off" class="size-ic" /><span>{{ __('dash.start_hide') }}</span>
                     </button>
                 </div>
             </div>
@@ -198,7 +198,7 @@
                                 <div class="{{ $tt }}">{{ __('dash.step_'.$s['key']) }}</div>
                                 <div class="{{ $ts }}">{{ __('dash.step_'.$s['key'].'_sub') }}</div>
                                 <x-bs-admin::button variant="outline" color="neutral" :href="$s['url']" class="max-w-full shrink-0">
-                                    <span>{{ __('dash.step_'.$s['key'].'_btn') }}</span><x-bs-admin::icon name="ri-arrow-right" class="size-[calc(1rem+var(--user-text-boost))]" />
+                                    <span>{{ __('dash.step_'.$s['key'].'_btn') }}</span><x-bs-admin::icon name="ri-arrow-right" class="size-ic" />
                                 </x-bs-admin::button>
                             </div>
                         @endforeach
@@ -260,7 +260,7 @@
                         <span class="text-[calc(1.5rem+var(--user-text-boost))] font-bold leading-[1.3] text-text-strong" aria-hidden="true">{{ __('dash.st_val', ['pct' => $stPct]) }}</span>
                         <span class="{{ $statSub }}" aria-hidden="true">{{ __('dash.st_sub', ['used' => $st['used'], 'limit' => $st['limit']]) }}</span>
                         @if ($st['warn'])
-                            <span class="{{ $chip }} {{ $tones['warn'] }}" aria-hidden="true"><x-bs-admin::icon name="ri-error-warning" class="size-[calc(0.875rem+var(--user-text-boost))]" />{{ __('dash.st_warn') }}</span>
+                            <span class="{{ $chip }} {{ $tones['warn'] }}" aria-hidden="true"><x-bs-admin::icon name="ri-error-warning" class="size-ic-sm" />{{ __('dash.st_warn') }}</span>
                         @endif
                     @if ($storage['link'])
                     </a>
@@ -280,7 +280,7 @@
                 <div class="grid grid-cols-[repeat(auto-fill,minmax(min(100%,10rem),1fr))] gap-2 p-4">
                     @foreach ($quick as $q)
                         <x-bs-admin::button variant="outline" color="neutral" :href="$q['url']" class="max-w-full shrink-0 w-full justify-start">
-                            <x-bs-admin::icon :name="$q['icon']" class="size-[calc(1rem+var(--user-text-boost))]" /><span>{{ $q['label'] }}</span>
+                            <x-bs-admin::icon :name="$q['icon']" class="size-ic" /><span>{{ $q['label'] }}</span>
                         </x-bs-admin::button>
                     @endforeach
                 </div>
@@ -316,7 +316,7 @@
                     <div class="{{ $ch }}">
                         <h2 id="tq-h-rev" tabindex="-1" class="{{ $h2 }}">{{ __('dash.rev_title') }}</h2>
                         @if ($rev !== null)
-                            <span class="{{ $chip }} {{ $tones['warn'] }}"><x-bs-admin::icon name="ri-time" class="size-[calc(0.875rem+var(--user-text-boost))]" />{{ __('dash.rev_badge', ['n' => $revTabs['queue']['n']]) }}</span>
+                            <span class="{{ $chip }} {{ $tones['warn'] }}"><x-bs-admin::icon name="ri-time" class="size-ic-sm" />{{ __('dash.rev_badge', ['n' => $revTabs['queue']['n']]) }}</span>
                         @endif
                     </div>
                     @if ($rev === null)
@@ -365,9 +365,9 @@
                                 @endif
                                 <div class="{{ $foot }}">
                                     @if ($key === 'sched')
-                                        <x-bs-admin::button variant="outline" color="neutral" :href="$postsList(['tab' => 'scheduled'])" class="max-w-full shrink-0"><span>{{ __('dash.rev_foot_sched') }}</span><x-bs-admin::icon name="ri-arrow-right" class="size-[calc(1rem+var(--user-text-boost))]" /></x-bs-admin::button>
+                                        <x-bs-admin::button variant="outline" color="neutral" :href="$postsList(['tab' => 'scheduled'])" class="max-w-full shrink-0"><span>{{ __('dash.rev_foot_sched') }}</span><x-bs-admin::icon name="ri-arrow-right" class="size-ic" /></x-bs-admin::button>
                                     @else
-                                        <x-bs-admin::button variant="outline" color="neutral" :href="route('admin.entries.review')" class="max-w-full shrink-0"><span>{{ __('dash.rev_foot_inbox') }}</span><x-bs-admin::icon name="ri-arrow-right" class="size-[calc(1rem+var(--user-text-boost))]" /></x-bs-admin::button>
+                                        <x-bs-admin::button variant="outline" color="neutral" :href="route('admin.entries.review')" class="max-w-full shrink-0"><span>{{ __('dash.rev_foot_inbox') }}</span><x-bs-admin::icon name="ri-arrow-right" class="size-ic" /></x-bs-admin::button>
                                     @endif
                                 </div>
                             </div>
@@ -390,14 +390,14 @@
                                            aria-label="{{ __('dash.wr_tile_aria', ['label' => __('entries.status_'.$status), 'n' => $num($n)]) }}"
                                            class="flex min-h-hit min-w-0 flex-col items-start gap-1.5 rounded-md border border-border bg-surface p-3 text-left transition-colors hover:bg-surface-hover">
                                             <span class="text-title font-bold leading-[1.3] text-text-strong" aria-hidden="true">{{ $num($n) }}</span>
-                                            <span class="{{ $chip }} {{ $tones[$tileTone[$status] ?? ''] }}" aria-hidden="true"><x-bs-admin::icon :name="$tileIcon[$status] ?? 'ri-draft'" class="size-[calc(0.875rem+var(--user-text-boost))]" />{{ __('entries.status_'.$status) }}</span>
+                                            <span class="{{ $chip }} {{ $tones[$tileTone[$status] ?? ''] }}" aria-hidden="true"><x-bs-admin::icon :name="$tileIcon[$status] ?? 'ri-draft'" class="size-ic-sm" />{{ __('entries.status_'.$status) }}</span>
                                         </a>
                                     @endforeach
                                     @if ($wr['returned'] !== [])
                                         <a href="#tq-h-ret" aria-label="{{ __('dash.wr_tile_aria', ['label' => __('dash.wr_returned'), 'n' => $num(count($wr['returned']))]) }}"
                                            class="flex min-h-hit min-w-0 flex-col items-start gap-1.5 rounded-md border border-border bg-surface p-3 text-left transition-colors hover:bg-surface-hover">
                                             <span class="text-title font-bold leading-[1.3] text-text-strong" aria-hidden="true">{{ $num(count($wr['returned'])) }}</span>
-                                            <span class="{{ $chip }} {{ $tones['danger'] }}" aria-hidden="true"><x-bs-admin::icon name="ri-arrow-go-back" class="size-[calc(0.875rem+var(--user-text-boost))]" />{{ __('dash.wr_returned') }}</span>
+                                            <span class="{{ $chip }} {{ $tones['danger'] }}" aria-hidden="true"><x-bs-admin::icon name="ri-arrow-go-back" class="size-ic-sm" />{{ __('dash.wr_returned') }}</span>
                                         </a>
                                     @endif
                                 </div>
@@ -425,12 +425,12 @@
                             @unless ($wr['any'])
                                 <div class="flex flex-col items-start gap-2 {{ $ts }}">
                                     <span>{{ __('dash.wr_empty') }}</span>
-                                    <a href="{{ $postsList() }}" wire:navigate class="{{ $ghost }}"><span>{{ __('dash.open_list') }}</span><x-bs-admin::icon name="ri-arrow-right" class="size-[calc(1rem+var(--user-text-boost))]" /></a>
+                                    <a href="{{ $postsList() }}" wire:navigate class="{{ $ghost }}"><span>{{ __('dash.open_list') }}</span><x-bs-admin::icon name="ri-arrow-right" class="size-ic" /></a>
                                 </div>
                             @endunless
                         </div>
                         <div class="{{ $foot }}">
-                            <a href="{{ $postsList(['author' => [$me->ulid]]) }}" wire:navigate class="{{ $ghost }}"><span>{{ __('dash.wr_all') }}</span><x-bs-admin::icon name="ri-arrow-right" class="size-[calc(1rem+var(--user-text-boost))]" /></a>
+                            <a href="{{ $postsList(['author' => [$me->ulid]]) }}" wire:navigate class="{{ $ghost }}"><span>{{ __('dash.wr_all') }}</span><x-bs-admin::icon name="ri-arrow-right" class="size-ic" /></a>
                         </div>
                     @endif
                 </section>
@@ -459,13 +459,13 @@
                                 <div class="{{ $empty }}">
                                     <span>{{ __($canCreate ? 'dash.rec_empty_create' : 'dash.rec_empty_view') }}</span>
                                     @if ($canCreate)
-                                        <a href="{{ $postsList() }}" wire:navigate class="{{ $ghost }}"><span>{{ __('dash.open_list') }}</span><x-bs-admin::icon name="ri-arrow-right" class="size-[calc(1rem+var(--user-text-boost))]" /></a>
+                                        <a href="{{ $postsList() }}" wire:navigate class="{{ $ghost }}"><span>{{ __('dash.open_list') }}</span><x-bs-admin::icon name="ri-arrow-right" class="size-ic" /></a>
                                     @endif
                                 </div>
                             @endforelse
                         </div>
                         <div class="{{ $foot }}">
-                            <a href="{{ $postsList() }}" wire:navigate class="{{ $ghost }}"><span>{{ __('dash.rec_all') }}</span><x-bs-admin::icon name="ri-arrow-right" class="size-[calc(1rem+var(--user-text-boost))]" /></a>
+                            <a href="{{ $postsList() }}" wire:navigate class="{{ $ghost }}"><span>{{ __('dash.rec_all') }}</span><x-bs-admin::icon name="ri-arrow-right" class="size-ic" /></a>
                         </div>
                     @endif
                 </section>

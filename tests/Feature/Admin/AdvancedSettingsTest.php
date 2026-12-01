@@ -188,7 +188,7 @@ it('shows another holder of settings.manage the page «Chỉ xem», with no save
             ->assertSet('readOnly', true)
             ->assertSee('Chỉ xem')
             ->assertSee('Chỉ Chủ website đổi được mục này.')
-            ->assertSee('nên chỉ xem được. Chỉ Chủ website đổi được chế độ bảo trì, nơi được vào trang quản trị và mã nhúng thêm.')
+            ->assertSee('nên chỉ xem được. Chỉ Chủ website đổi được chế độ bảo trì, nơi được vào trang quản trị, mã nhúng thêm và quyền đăng nhập của nhân viên hỗ trợ.')
             ->assertSeeHtml('disabled aria-disabled="true"')
             ->assertDontSeeHtml('data-set-savebar')
             ->assertDontSee('Ví dụ: Chúng tôi đang cập nhật');
@@ -219,6 +219,7 @@ it('refuses every change from a member who is not the owner', function (string $
     'a confirmed save' => ['save', [true]],
     'a code box' => ['set', ['code.foot', '<script></script>']],
     'the embed-code question' => ['set', ['askCode', true]],
+    'toggleSupport' => ['toggleSupport', []],
 ]);
 
 it('refuses the switch from the browser side too', function (string $property, mixed $value): void {
@@ -233,6 +234,8 @@ it('refuses the switch from the browser side too', function (string $property, m
     'the code switch' => ['codeOn', true],
     'the running code' => ['codeRunning', true],
     'the confirmation' => ['codeAcknowledged', true],
+    'the support switch' => ['supportOn', false],
+    'the saved support switch' => ['supportSavedOn', false],
 ])->throws(CannotUpdateLockedPropertyException::class);
 
 it('lets a platform operator change it', function (): void {
@@ -281,7 +284,7 @@ it('shows the owner what visitors will see, in the language asked for, never cac
 it('puts settings.manage on every action, not only in boot()', function (string $method): void {
     $attrs = (new ReflectionMethod(AdvancedSettings::class, $method))->getAttributes(Authorize::class);
     expect($attrs)->toHaveCount(1)->and($attrs[0]->getArguments()[0])->toBe('settings.manage');
-})->with(['toggleMaintenance', 'toggleCode', 'save', 'resetChanges', 'dismissToast']);
+})->with(['toggleMaintenance', 'toggleCode', 'toggleSupport', 'save', 'resetChanges', 'dismissToast']);
 
 // ── «Mã nhúng thêm» ─────────────────────────────────────────────────────────
 
@@ -452,4 +455,105 @@ it('never writes back a part this tab left alone: code switched off in another t
     expect(advStored(1, 'embed_code')['on'])->toBeFalse()
         ->and(advStored()['messages'])->toBe(['vi' => 'Đang nâng cấp.'])
         ->and(array_column(advCodeAudits($auditBefore), 'action'))->toBe(['settings.embed_code.off']);
+});
+
+// ── «Cho phép nhân viên hỗ trợ đăng nhập dưới tên thành viên» ───────────────────────────
+
+/** @return array<string, mixed>|null the saved support switch of $siteId */
+function advSupportStored(int $siteId = 1): ?array
+{
+    return app(Tenancy::class)->enter($siteId, fn () => SiteSetting::query()
+        ->where('group_name', 'support_access')->where('key', 'config')->first()?->value);
+}
+
+/** @return list<mixed> the meta of each support-switch audit row of site 1 after $after */
+function advSupportAudits(int $after): array
+{
+    return app(Tenancy::class)->enter(1, fn () => AuditLog::query()->where('id', '>', $after)
+        ->where('action', 'settings.support_access.changed')->orderBy('id')->pluck('meta')->all());
+}
+
+it('lets the owner switch support sign-in off and on again, each save stored and recorded with what it was', function (): void {
+    $owner = blockLibraryUser(1, 'owner');
+    $auditBefore = (int) app(Tenancy::class)->enter(1, fn () => AuditLog::query()->max('id'));
+
+    app(Tenancy::class)->enter(1, function () use ($owner): void {
+        Livewire::actingAs($owner)->test(AdvancedSettings::class)
+            ->assertSee('Cho phép nhân viên hỗ trợ đăng nhập dưới tên thành viên')
+            ->assertSee('Đang cho phép')
+            ->assertSeeHtml('wire:click="toggleSupport"')
+            ->assertSet('supportOn', true)
+            ->call('toggleSupport')
+            ->assertSet('supportOn', false)
+            ->assertViewHas('changes', 1)
+            ->call('save')->assertReturned(true)
+            ->assertSet('supportSavedOn', false)
+            ->assertViewHas('changes', 0);
+    });
+    expect(advSupportStored())->toMatchArray(['enabled' => false]);
+
+    app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($owner)->test(AdvancedSettings::class)
+        ->assertSet('supportOn', false)
+        ->call('toggleSupport')->call('save')->assertReturned(true));
+
+    expect(advSupportStored())->toMatchArray(['enabled' => true])
+        ->and(advSupportStored(2))->toBeNull()
+        // jsonb keeps its own key order: compared by content
+        ->and(advSupportAudits($auditBefore))->toEqual([
+            ['enabled' => false, 'was' => true],
+            ['enabled' => true, 'was' => false],
+        ]);
+});
+
+it('writes and records nothing for the support switch when it was not changed', function (): void {
+    $owner = blockLibraryUser(1, 'owner');
+    $auditBefore = (int) app(Tenancy::class)->enter(1, fn () => AuditLog::query()->max('id'));
+
+    app(Tenancy::class)->enter(1, function () use ($owner): void {
+        // switched there and back: nothing left to save for it
+        Livewire::actingAs($owner)->test(AdvancedSettings::class)
+            ->call('toggleSupport')->call('toggleSupport')->assertViewHas('changes', 0)
+            ->set('messages.vi', 'Đang nâng cấp.')
+            ->call('save')->assertReturned(true);
+    });
+
+    expect(advSupportStored())->toBeNull()
+        ->and(advSupportAudits($auditBefore))->toBe([]);
+
+    // two tabs switch it off: the second save finds it already off and records nothing more
+    app(Tenancy::class)->enter(1, function () use ($owner): void {
+        $first = Livewire::actingAs($owner)->test(AdvancedSettings::class)->call('toggleSupport');
+        $second = Livewire::actingAs($owner)->test(AdvancedSettings::class)->call('toggleSupport');
+        $first->call('save')->assertReturned(true);
+        $second->call('save')->assertReturned(true);
+    });
+
+    expect(advSupportStored())->toMatchArray(['enabled' => false])
+        ->and(advSupportAudits($auditBefore))->toEqual([['enabled' => false, 'was' => true]]);
+});
+
+it('shows a member who is not the owner the support switch read-only, and refuses to change it', function (string $who): void {
+    $member = $who === 'admin' ? blockLibraryUser(1, 'admin') : blockLibraryUser(1, 'editor', ['settings.manage']);
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        Livewire::actingAs($member)->test(AdvancedSettings::class)
+            ->assertSet('readOnly', true)
+            ->assertSee('Cho phép nhân viên hỗ trợ đăng nhập dưới tên thành viên')
+            ->assertSee('mã nhúng thêm và quyền đăng nhập của nhân viên hỗ trợ.')
+            ->assertDontSeeHtml('wire:click="toggleSupport"');
+        Livewire::actingAs($member)->test(AdvancedSettings::class)->call('toggleSupport')->assertForbidden();
+        Livewire::actingAs($member)->test(AdvancedSettings::class)->call('save')->assertForbidden();
+    });
+
+    expect(advSupportStored())->toBeNull();
+})->with(['admin', 'an editor given settings.manage']);
+
+it('switches only the current website’s support sign-in', function (): void {
+    $owner = blockLibraryUser(1, 'owner');
+    app(Tenancy::class)->enter(2, fn () => SiteSetting::query()->create(['group_name' => 'support_access', 'key' => 'config', 'value' => ['enabled' => true]]));
+
+    app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($owner)->test(AdvancedSettings::class)->call('toggleSupport')->call('save')->assertReturned(true));
+
+    expect(advSupportStored())->toMatchArray(['enabled' => false])
+        ->and(advSupportStored(2))->toMatchArray(['enabled' => true]);
 });
