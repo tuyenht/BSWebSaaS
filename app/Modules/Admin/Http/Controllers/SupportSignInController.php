@@ -18,7 +18,6 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Validation\ValidationException;
 use Spatie\Permission\Exceptions\RoleDoesNotExist;
 use Throwable;
 
@@ -52,9 +51,12 @@ final readonly class SupportSignInController
 
         try {
             $this->signIn->assertStaff($staff);
-            $this->signIn->assertTarget($staff, $member);
-        } catch (AuthorizationException|ValidationException) {
+        } catch (AuthorizationException) {
             return $this->refuse();
+        }
+        $refused = $this->signIn->refusal($staff, $member);
+        if ($refused !== null) {
+            return $this->refuse($refused);
         }
 
         // Whatever this browser had on this host gives way; no "remember me", no intended URL.
@@ -132,9 +134,14 @@ final readonly class SupportSignInController
         return $roles;
     }
 
-    private function refuse(): RedirectResponse
+    /**
+     * Back to the console that sent the link, which reopens its box with what went wrong and the
+     * reason the staff member wrote (platform.support.back) — never to this website's sign-in page,
+     * where the staff member has nothing to do.
+     */
+    private function refuse(string $code = 'link_invalid'): RedirectResponse
     {
-        return redirect()->route('admin.login')->withErrors(['email' => __('admin.support.link_invalid')]);
+        return redirect()->to(route('platform.support.back', ['e' => $code]));
     }
 
     /** Every owner of the website hears of it — in the bell and by mail (a locked notice). */

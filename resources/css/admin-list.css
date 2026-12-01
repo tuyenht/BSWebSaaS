@@ -1825,6 +1825,54 @@
         }
     }
 
+    /* With «Đăng nhập dưới tên khách hàng» on the rows too (data-sup: the member may sign in as a customer),
+       the actions column holds [Mở website][⋮] over [Đăng nhập dưới tên khách hàng], so the ⋮ never sits
+       alone; a wide list at the default text size holds the three on one line (board 04 .wn-cact). */
+    @container list (width >= 48rem) {
+        .list-rows[data-kind='facts'][data-cols='sites'][data-sup] .list-c-act {
+            flex: 0 0 max(16.25rem, calc(18.5 * var(--text-body)));
+        }
+
+        .list-rows[data-kind='facts'][data-cols='sites'][data-sup] .list-c-act > .list-acts {
+            display: grid;
+            grid-template-columns: auto auto;
+            grid-template-areas: 'o m' 'l l';
+            justify-content: end;
+            justify-items: end;
+            gap: 0.5rem;
+        }
+
+        .list-rows[data-kind='facts'][data-cols='sites'][data-sup] .list-acts > a[data-row-btn] {
+            grid-area: o;
+        }
+
+        .list-rows[data-kind='facts'][data-cols='sites'][data-sup] .list-acts > [data-sup-btn] {
+            grid-area: l;
+        }
+
+        .list-rows[data-kind='facts'][data-cols='sites'][data-sup] .list-acts > .list-more {
+            grid-area: m;
+        }
+    }
+
+    @container list (width >= 80rem) {
+        :root:not([data-text-size='lg'], [data-text-size='xl'], [data-text-size='xxl']) .list-rows[data-kind='facts'][data-cols='sites'][data-sup] .list-c-act {
+            flex: 0 0 auto;
+        }
+
+        :root:not([data-text-size='lg'], [data-text-size='xl'], [data-text-size='xxl']) .list-rows[data-kind='facts'][data-cols='sites'][data-sup] .list-c-act > .list-acts {
+            display: flex;
+        }
+    }
+
+    /* A ⋮ item that repeats a row button (data-xm="rb") is in the menu only while the row buttons are
+       hidden (the cards and the line layout, below 768). */
+    @container list (width >= 48rem) {
+        .list-rows[data-kind='facts'] .list-menu [data-xm~='rb'] {
+            display: none;
+        }
+    }
+
     /* data-cols="invites" (the members screen's invitations): the state is the chosen tab, so from
        768 the status column is not drawn (below 768 the card keeps it at its top right, and its
        line carries the times in words, board 22 .tv-icardm); the sent and end times hold "dd/mm/yyyy hh:mm" on one line at every text size, the end

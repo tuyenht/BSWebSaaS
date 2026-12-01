@@ -19,15 +19,17 @@ use Carbon\CarbonImmutable;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
  * Ends a support session at the first request after it stops being allowed: it was ended from the
  * console or replaced by a newer session of the same staff member (an end row with its code
  * exists: the member is signed out and nothing more is written), its time is up, it is
- * on another site's host, the staff member lost the right, the owner switched support sign-in off,
- * or the site is no longer active. Runs on the admin pages AND on /livewire/update, which skips
- * the admin route middleware.
+ * on another site's host, the member was removed from the site, the staff member lost the right, the
+ * owner switched support sign-in off, or the site is no longer active. The browser then goes back to
+ * the console (platform.support.back), which says the session ended. Runs on the admin pages AND on
+ * /livewire/update, which skips the admin route middleware.
  */
 final readonly class EnforceSupportSession
 {
@@ -66,7 +68,8 @@ final readonly class EnforceSupportSession
         // a Livewire update, a JSON caller and the page builder's preview frame cannot follow a redirect to sign in
         abort_if($request->hasHeader('X-Livewire') || $request->expectsJson() || BuilderPreviewController::handles($request), 403, __('admin.support.ended'));
 
-        return redirect()->route('admin.login')->with('status', __('admin.support.ended'));
+        // the browser is the support desk's: back to the console, which says the session ended
+        return redirect()->to(route('platform.support.back', ['e' => 'ended']));
     }
 
     /**
@@ -98,6 +101,9 @@ final readonly class EnforceSupportSession
         if (! $this->current->hasId() || $this->current->id() !== $session['site_id']) {
             return 'another_site';
         }
+        if (! $this->stillMember($this->current->id())) {
+            return 'member_removed';
+        }
 
         $staff = User::query()->find($session['staff_id']);
         if (! $staff instanceof User || ! $this->platform->can($staff, 'platform.sites.impersonate')) {
@@ -108,5 +114,21 @@ final readonly class EnforceSupportSession
         }
 
         return $this->entitlement->siteIsActive() ? null : 'site_inactive';
+    }
+
+    /**
+     * Whether the member the staff member is signed in as still holds a role on this site (a role
+     * in the trash does not count, as for the link itself). Livewire updates skip the route's
+     * member check, so a removed member's session would otherwise stay open with no rights.
+     */
+    private function stillMember(int $siteId): bool
+    {
+        return DB::table('model_has_roles as m')
+            ->join('roles as r', 'r.id', '=', 'm.role_id')
+            ->whereNull('r.deleted_at')
+            ->where('m.site_id', $siteId)
+            ->where('m.model_type', User::class)
+            ->where('m.model_id', Auth::id())
+            ->exists();
     }
 }

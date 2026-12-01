@@ -125,7 +125,7 @@ it('says a customer with no plan has none, in the list and on the website page, 
 it('lets support see every website with a note that changes are locked, and draws billing the no-permission card', function (): void {
     $this->actingAs(wsStaff('support'))->get(wsHost().'/sites')->assertOk()
         ->assertSee('a.test')
-        ->assertSee(__('admin.psites.role_strip_view', ['role' => __('admin.customers_role_support')]))
+        ->assertSee(__('admin.psites.role_strip_view_imp', ['role' => __('admin.customers_role_support')]))
         // support may open a customer (platform.tenants.view)
         ->assertSee(__('admin.psites.view_customer'));
 
@@ -342,7 +342,7 @@ it('shows a website page with its facts, its customer and plan, and its domain n
         ->assertSee(__('admin.psites.tab_tong_quan'))->assertSee(__('admin.psites.tab_ten_mien'))
         ->assertSee('Công ty An Vinh')->assertSee('Chuyên nghiệp')
         ->assertSee(route('platform.tenants.show', $tenantUlid), false)
-        ->assertSee(__('admin.psites.role_strip_view', ['role' => __('admin.customers_role_support')]));
+        ->assertSee(__('admin.psites.role_strip_view_imp', ['role' => __('admin.customers_role_support')]));
 
     $this->actingAs($staff)->get(wsHost().'/sites/'.$site->ulid.'?tab=ten-mien')->assertOk()
         ->assertSee(__('admin.domains_card_title'))
