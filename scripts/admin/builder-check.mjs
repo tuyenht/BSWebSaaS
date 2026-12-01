@@ -178,6 +178,20 @@ const chord = async (key, mods = []) => {
     await send('Input.dispatchKeyEvent', { type: 'keyUp', ...common });
     await sleep(60);
 };
+// a key held down: the key goes down, the browser repeats it (autoRepeat, KeyboardEvent.repeat) `repeats`
+// times `gap` ms apart, then it comes up
+const hold = async (key, repeats, mods = [], gap = 500) => {
+    const modifiers = mods.reduce((n, m) => n | MOD[m], 0);
+    const code = key.length === 1 ? `Key${key.toUpperCase()}` : key;
+    const common = { key, code, windowsVirtualKeyCode: KEYS[key], nativeVirtualKeyCode: KEYS[key], modifiers };
+    await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...common });
+    for (let n = 0; n < repeats; n++) {
+        await sleep(gap);
+        await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', autoRepeat: true, ...common });
+    }
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', ...common });
+    await sleep(60);
+};
 const press = async (key, shift = false) => {
     const common = { key, code: key, windowsVirtualKeyCode: KEYS[key], nativeVirtualKeyCode: KEYS[key], modifiers: shift ? 8 : 0 };
     // Enter presses a button through its keypress: a key down that carries the text, as a real key does
@@ -537,6 +551,67 @@ try {
         navOn.join() === 'false,false' && JSON.stringify(restores) === JSON.stringify(['[]', fwd, fwd, '[]']), { navOn, restores });
     check('a step the page does not take says why and stays until closed', !!refused && refused.tone === 'error' && /Không đưa được bố cục/.test(refused.text), { refused });
     await shot('refused-1366');
+    await evaluate(`(()=>{const d=${HOST};d.toast=null;d.hist.past.length=0;d.hist.future.length=0;return true})()`);
+
+    // A key held down acts once (an older person's key resting on Delete): the browser repeats it every half
+    // second, longer than a call takes, so only the repeat rule keeps the block that took the place.
+    await evaluate(`(()=>{if(!window.__rep){window.__rep={n:0};document.addEventListener('keydown',(e)=>{if(e.repeat)window.__rep.n++},true)}window.__rep.n=0;return true})()`);
+    await click('#pb-tab-outline');
+    await sleep(250);
+    await click('[data-pb-pick="1"]');
+    await sleep(300);
+    await evaluate(`(()=>{window.__calls.length=0;${HOST}.toast=null;return true})()`);
+    await hold('d', 3, ['ctrl']);
+    await sleep(400);
+    await idle();
+    await hold('Delete', 3);
+    await sleep(400);
+    await idle();
+    sent = await calls();
+    const repeats = await evaluate('window.__rep.n');
+    check('Delete held down on a block\'s row deletes one block, Ctrl+D held down makes one copy',
+        repeats >= 6 && sent.filter(([m]) => m === 'removeBlock').length === 1 && sent.filter(([m]) => m === 'duplicateBlock').length === 1, { repeats, sent });
+    // on the page too
+    await evaluate(`(()=>{window.__calls.length=0;const f=${FRAME};f.focus();f.contentDocument.querySelector('.pbx-pick[data-i="1"]').focus();return true})()`);
+    await hold('Delete', 3);
+    await sleep(400);
+    await idle();
+    sent = await calls();
+    check('Delete held down on a block\'s button in the page deletes one block', sent.filter(([m]) => m === 'removeBlock').length === 1, { sent });
+    await idle();
+
+    // «Thêm khối» pressed with the mouse, then Ctrl+Z with no focus set by hand: the step is sent. The button
+    // is off while its call is out, which drops the focus; the static copy adds nothing, so the step to go
+    // back to is put in the history first.
+    await click('#pb-tab-lib');
+    await sleep(250);
+    await evaluate(`(()=>{window.__calls.length=0;const d=${HOST};d.toast=null;d.hist.past.push({json:'[]',v:d.hist.now.v,sel:null});return true})()`);
+    await click('#pb-pane-lib button.pb-lib[x-on\\:click^="add("]');
+    await sleep(800);
+    await idle();
+    const afterAdd = await evaluate(`(()=>{const a=document.activeElement;return {body:a===document.body,inLayer:!!a&&document.querySelector('.pb-ov').contains(a),what:a?.getAttribute('aria-label')??a?.className??a?.tagName}})()`);
+    await chord('z', ['ctrl']);
+    await sleep(400);
+    await idle();
+    sent = await calls();
+    check('«Thêm khối» then Ctrl+Z, no focus set by hand: the step back is sent, the focus never left on the page\'s body',
+        sent.some(([m]) => m === 'addBlock') && sent.some(([m, a]) => m === 'restoreLayout' && a[0] === '[]') && !afterAdd.body && afterAdd.inLayer, { afterAdd, sent });
+
+    // a step that takes away the row with the focus (here the focus is let go, as the browser does when its
+    // element leaves the page): Ctrl+Shift+Z still works, and Tab stays inside the builder
+    await evaluate(`(()=>{window.__calls.length=0;const d=${HOST};d.toast=null;d.hist.future.push({json:'[{"type":"cta","props":{"heading":"Làm lại"}}]',v:d.hist.now.v,sel:null});document.activeElement?.blur();return document.activeElement===document.body})()`);
+    await chord('z', ['ctrl', 'shift']);
+    await sleep(400);
+    await idle();
+    sent = await calls();
+    await evaluate(`(()=>{document.activeElement?.blur();return true})()`);
+    const stops = [];
+    for (const shift of [false, false, false, true, true, true, true]) {
+        await press('Tab', shift);
+        stops.push(await evaluate(`(()=>{const a=document.activeElement;return !!a&&a!==document.body&&document.querySelector('.pb-ov').contains(a)})()`));
+    }
+    check('after a step with the focus gone, Ctrl+Shift+Z is heard and Tab / Shift+Tab stay inside the builder',
+        sent.some(([m]) => m === 'restoreLayout') && stops.every(Boolean), { sent, stops });
     await evaluate(`(()=>{const d=${HOST};d.toast=null;d.hist.past.length=0;d.hist.future.length=0;return true})()`);
 
     // Each press answers on screen within 200 ms (spec 2.6), measured from the press (pointerdown) to the

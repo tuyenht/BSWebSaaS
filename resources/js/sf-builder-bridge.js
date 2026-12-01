@@ -332,15 +332,20 @@ if (nonce && window.parent !== window && error) {
         const k = typeof e.key === 'string' && e.key.length === 1 ? e.key.toLowerCase() : e.key;
         // a field of the page keeps its own Ctrl+Z
         const typing = e.target instanceof Element && (e.target.closest('input,textarea,select') || e.target.isContentEditable);
+        // a key held down repeats: a copy or a delete goes once, not onto every block that takes the place
         if (!typing && (e.ctrlKey || e.metaKey) && !e.altKey && ['z', 'y', 'd'].includes(k)) {
             e.preventDefault();
-            send({ type: 'key', key: k, shift: e.shiftKey });
+            if (!(k === 'd' && e.repeat)) {
+                send({ type: 'key', key: k, shift: e.shiftKey });
+            }
         } else if ((k === 'Delete' || k === 'Backspace') && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey
             && e.target instanceof Element && e.target.classList.contains('pbx-pick')) {
             const i = Number(e.target.dataset.i);
             if (Number.isInteger(i)) {
                 e.preventDefault();
-                send({ type: 'key', key: k, i });
+                if (!e.repeat) {
+                    send({ type: 'key', key: k, i });
+                }
             }
         }
     });

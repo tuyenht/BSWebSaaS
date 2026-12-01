@@ -393,3 +393,33 @@ it('deletes in the builder without asking, «Hoàn tác» and «Làm lại» on 
         $c->call('removeBlock', 0)->assertDispatched('bs-toast');
     });
 });
+
+it('hears the builder\'s keys on the whole page while it is open, can hold the focus itself, and says a step went', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $member = ebuMember();
+        $c = Livewire::actingAs($member)->test(Editor::class, ['ulid' => ebuPage($member, [ebuCta('A'), ebuCta('B')])->ulid]);
+        $html = $c->call('openBuilder')->html();
+        $builder = substr($html, (int) strpos($html, 'data-pb-host'));
+        preg_match('/<div class="pb-ov"[^>]*>/', $builder, $layer);
+
+        // a key pressed with the focus dropped on the page's body still reaches it; the layer itself can
+        // take the focus when what held it went away
+        expect($layer[0] ?? '')->toContain('x-on:keydown.document="key($event)"')
+            ->toContain('tabindex="-1"')
+            ->not->toContain('x-on:keydown="key($event)"')
+            // «Đã hoàn tác» / «Đã làm lại» heard, not shown
+            ->and($builder)->toMatch('/<p[^>]*class="sr-only"[^>]*role="status"[^>]*aria-live="polite"[^>]*x-text="said"/');
+
+        // the words the builder uses: a step that went, a redo refused, a call that did not come back
+        // x-data="bsBuilder(@js(...))": JSON.parse('<the JSON as a string literal>')
+        preg_match("/x-data=\"bsBuilder\\(JSON\\.parse\\('(.*?)'\\)\\)\"/s", $html, $data);
+        $say = json_decode((string) json_decode('"'.($data[1] ?? '').'"'), true)['say'] ?? [];
+        foreach (['undone', 'redone', 'redo_stale', 'undo_stale', 'undo_refused', 'call_lost', 'call_error', 'err_403', 'err_404', 'err_419'] as $key) {
+            expect($say[$key] ?? null)->toBeString()->not->toBe('')->not->toBe('entries.pb.'.$key);
+        }
+        expect($say['undone'])->toBe('Đã hoàn tác')
+            ->and($say['redone'])->toBe('Đã làm lại')
+            ->and($say['redo_stale'])->toContain('làm lại')->not->toContain('hoàn tác')
+            ->and($say['call_lost'])->toStartWith('Mất kết nối');
+    });
+});

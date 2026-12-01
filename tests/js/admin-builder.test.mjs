@@ -887,7 +887,7 @@ function undoRig(t) {
         delete globalThis.requestAnimationFrame;
         delete globalThis.document;
     });
-    const b = builder({ preview: '/p', say: { removed: 'Đã xóa khối “:name”', undo_stale: 'STALE', undo_refused: 'REFUSED' }, lib: {} });
+    const b = builder({ preview: '/p', say: { removed: 'Đã xóa khối “:name”', undo_stale: 'STALE', redo_stale: 'RSTALE', undo_refused: 'REFUSED', undone: 'UNDONE', redone: 'REDONE', call_lost: 'LOST', call_error: 'ERROR', err_419: 'E419', err_403: 'E403', err_404: 'E404' }, lib: {} });
     b.$nextTick = (f) => f();
     b.$refs = {};
     b.$root = { querySelector: () => null };
@@ -1121,6 +1121,11 @@ test('the keys: Ctrl/⌘ + Z back, + Shift + Z or + Y forward, + D a copy; never
 
         return e.defaultPrevented;
     };
+    // heard on the whole document: nothing while the builder is closed
+    b.open = false;
+    assert.equal(press('other', 'z', { ctrlKey: true }), false);
+    assert.equal(did.length, 0);
+    b.open = true;
     assert.equal(press('other', 'z', { ctrlKey: true }), true);
     press('other', 'Z', { ctrlKey: true, shiftKey: true });
     press('other', 'y', { metaKey: true });
@@ -1367,4 +1372,225 @@ test('«Nhân bản» gives the focus back to the button pressed, which was disa
     doc.activeElement = railDup;
     await b.dup(1);
     assert.equal(doc.activeElement, other);
+});
+
+test('a key held down acts once: Delete takes one block and Ctrl+D makes one copy, in the builder and from the page', async (t) => {
+    const { b } = undoRig(t);
+    b.open = true;
+    const dom = new JSDOM('<div id="ov" role="dialog"><ol><li class="pb-row"><button data-pb-pick="1" id="p">B</button></li></ol><div id="bar"><button id="bb">x</button></div><button id="other">x</button></div>');
+    const d = dom.window.document;
+    globalThis.Element = dom.window.Element;
+    t.after(() => delete globalThis.Element);
+    b.$refs = { ov: d.getElementById('ov'), bar: d.getElementById('bar') };
+    const did = [];
+    b.step = (dir) => did.push(['step', dir]);
+    b.dup = (i) => did.push(['dup', i]);
+    b.remove = (i, fromBar) => did.push(['remove', i, fromBar]);
+    const press = (id, key, mods = {}) => {
+        const e = new dom.window.KeyboardEvent('keydown', { key, cancelable: true, ...mods });
+        Object.defineProperty(e, 'target', { value: d.getElementById(id) });
+        b.key(e);
+
+        return e.defaultPrevented;
+    };
+    b.sel = 1;
+    press('p', 'Delete');
+    assert.equal(press('p', 'Delete', { repeat: true }), true, 'the repeat is used up, not passed on');
+    press('p', 'Backspace', { repeat: true });
+    press('bb', 'Delete', { repeat: true });
+    press('other', 'd', { ctrlKey: true });
+    assert.equal(press('other', 'd', { ctrlKey: true, repeat: true }), true, 'the browser\'s own Ctrl+D is kept off too');
+    press('other', 'z', { ctrlKey: true, repeat: true });
+    assert.deepEqual(did, [['remove', 1, false], ['dup', 1], ['step', -1]], 'one delete, one copy; a held Ctrl+Z goes on stepping back');
+
+    // the page in the frame sends nothing for a repeat of Delete or Ctrl+D
+    const { w, sent, tell, layer, doc } = await bridge(t, [0, 1]);
+    tell({ type: 'init', names: ['A', 'B'], say: SAY });
+    const keys = () => sent.filter((x) => x.m.type === 'key').map(({ m }) => [m.key, m.i ?? null]);
+    const send = (target, key, mods = {}) => {
+        const e = new w.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...mods });
+        target.dispatchEvent(e);
+
+        return e.defaultPrevented;
+    };
+    const pick = layer().querySelector('.pbx-pick[data-i="1"]');
+    send(pick, 'Delete');
+    assert.equal(send(pick, 'Delete', { repeat: true }), true);
+    send(pick, 'Backspace', { repeat: true });
+    send(doc.body, 'd', { ctrlKey: true });
+    send(doc.body, 'd', { ctrlKey: true, repeat: true });
+    send(doc.body, 'z', { ctrlKey: true, repeat: true });
+    assert.deepEqual(keys(), [['Delete', 1], ['d', null], ['z', null]]);
+});
+
+test('with the focus dropped on the page\'s body the builder\'s keys still act; a key in another part of the page is not the builder\'s', (t) => {
+    const { b } = undoRig(t);
+    b.open = true;
+    const dom = new JSDOM('<body><div id="ov" role="dialog" tabindex="-1"><button id="first">a</button><button id="last">b</button></div><div role="dialog" id="pick"><input id="q"><button id="pb">x</button></div></body>');
+    const d = dom.window.document;
+    globalThis.Element = dom.window.Element;
+    globalThis.document = d;
+    t.after(() => delete globalThis.Element);
+    const ov = d.getElementById('ov');
+    b.$refs = { ov };
+    b.stops = () => [d.getElementById('first'), d.getElementById('last')];
+    const did = [];
+    b.step = (dir) => did.push(['step', dir]);
+    b.escape = () => did.push(['escape']);
+    const press = (target, key, mods = {}) => {
+        const e = new dom.window.KeyboardEvent('keydown', { key, cancelable: true, ...mods });
+        Object.defineProperty(e, 'target', { value: target });
+        b.key(e);
+
+        return e.defaultPrevented;
+    };
+    assert.equal(press(d.body, 'z', { ctrlKey: true }), true, 'Ctrl+Z right after «Thêm Khối», the button off and the focus gone');
+    press(d.documentElement, 'y', { ctrlKey: true });
+    press(d.body, 'Escape');
+    assert.deepEqual(did, [['step', -1], ['step', 1], ['escape']]);
+
+    // a picker over the builder, outside its layer (a library opened from a field): its keys are its own
+    press(d.getElementById('pb'), 'z', { ctrlKey: true });
+    press(d.getElementById('pb'), 'Escape');
+    assert.equal(press(d.getElementById('pb'), 'Tab'), false);
+    assert.equal(did.length, 3);
+
+    // Tab from the body, or from the layer itself, goes into the layer; Shift+Tab to its last stop
+    d.body.focus();
+    assert.equal(press(d.body, 'Tab'), true);
+    assert.equal(d.activeElement.id, 'first');
+    ov.focus();
+    assert.equal(d.activeElement, ov);
+    assert.equal(press(ov, 'Tab', { shiftKey: true }), true);
+    assert.equal(d.activeElement.id, 'last');
+    // and still round at the ends
+    assert.equal(press(d.activeElement, 'Tab'), true);
+    assert.equal(d.activeElement.id, 'first');
+
+    b.open = false;
+    press(d.body, 'z', { ctrlKey: true });
+    assert.equal(did.length, 3, 'closed: nothing');
+});
+
+test('after «Thêm Khối», «Nhân bản» by Ctrl+D or a step, the focus is never left on the page\'s body', async (t) => {
+    const { b, doc, el } = liveBuilder(t, { count: 3 });
+    const ov = el('ov', { contains: (x) => x !== doc.body });
+    b.$refs.ov = ov;
+    const rows = {};
+    b.$root = { querySelector: (q) => rows[q] ?? null };
+
+    // «Thêm Khối»: its button is off while the block goes in (the browser drops the focus): back on it
+    const addBtn = el('addBtn');
+    doc.activeElement = addBtn;
+    b.$wire = { addBlock: async () => { doc.activeElement = doc.body; b.$refs.live.dataset.pbCount = '4'; return 3; } };
+    await b.add('hero');
+    assert.equal(doc.activeElement, addBtn);
+
+    // its button gone meanwhile: the row of the block that went in; no row in view: the layer
+    rows['[data-pb-pick="4"]'] = el('row4');
+    b.$wire = { addBlock: async () => { doc.activeElement = doc.body; addBtn.isConnected = false; b.$refs.live.dataset.pbCount = '5'; return 4; } };
+    doc.activeElement = addBtn;
+    await b.add('hero');
+    assert.equal(doc.activeElement.name, 'row4');
+    b.$wire = { addBlock: async () => { doc.activeElement = doc.body; return null; } };
+    b.sel = null;
+    doc.activeElement = addBtn;
+    await b.add('hero');
+    assert.equal(doc.activeElement, ov);
+
+    // the member went elsewhere meanwhile: left there
+    const other = el('other');
+    b.$wire = { addBlock: async () => { doc.activeElement = other; return 3; } };
+    await b.add('hero');
+    assert.equal(doc.activeElement, other);
+
+    // Ctrl+D with the focus on the page's body (the rail's button not in view): the copy's row
+    rows['[data-pb-pick="2"]'] = el('row2');
+    b.$wire = { duplicateBlock: async () => 2 };
+    doc.activeElement = doc.body;
+    await b.dup(1);
+    assert.equal(doc.activeElement.name, 'row2');
+});
+
+test('a step that takes away the row with the focus gives it to the chosen row or the layer, and a screen reader hears it went', async (t) => {
+    const { b } = undoRig(t);
+    const body = { tagName: 'BODY' };
+    document.body = body;
+    window.getComputedStyle = () => ({ visibility: 'visible' });
+    const el = (name) => ({ name, isConnected: true, disabled: false, focus() { document.activeElement = this; }, getClientRects: () => [{}], closest: () => null });
+    const ov = el('ov');
+    ov.contains = (x) => x !== body;
+    b.$refs = { ov };
+    const rows = {};
+    b.$root = { querySelector: (q) => rows[q] ?? null };
+    b.sel = 1;
+    await b.dup(1); // the copy is chosen: block 2
+    assert.equal(b.sel, 2);
+    const row2 = el('row2');
+    row2.focus();
+    const restore = b.$wire.restoreLayout;
+    b.$wire.restoreLayout = async (...a) => {
+        // the row with the focus leaves the page: the browser puts the focus on the body
+        row2.isConnected = false;
+        document.activeElement = body;
+
+        return restore(...a);
+    };
+    assert.equal(await b.step(-1), true);
+    assert.equal(b.said, 'UNDONE');
+    assert.equal(b.sel, null, 'none was chosen then');
+    assert.equal(document.activeElement, ov, 'no row of it in view: the layer, where Ctrl+Shift+Z and Tab still work');
+
+    // a click on an empty part of the builder (Safari focuses no button on a click): the focus on the body
+    rows[`[data-pb-pick="${b.hist.future.at(-1).sel}"]`] = el('chosenRow');
+    document.activeElement = body;
+    b.$wire.restoreLayout = restore;
+    assert.equal(await b.step(1), true);
+    assert.equal(b.said, 'REDONE');
+    assert.equal(b.sel, b.hist.now.sel);
+    assert.equal(document.activeElement.name, 'chosenRow', 'the row of the block chosen then');
+});
+
+test('a step or a delete whose call did not come back says so in plain words; a redo says redo', async (t) => {
+    const { b } = undoRig(t);
+    await b.remove(0);
+    const restore = b.$wire.restoreLayout;
+    const fail = (status) => {
+        b.$wire.restoreLayout = async () => {
+            throw { status, body: null, json: null, errors: null };
+        };
+    };
+    for (const [status, text] of [[null, 'LOST'], [419, 'E419'], [403, 'E403'], [500, 'ERROR'], [413, 'ERROR']]) {
+        fail(status);
+        assert.equal(await b.step(-1), false);
+        assert.deepEqual([b.toast.text, b.toast.tone], [text, 'error'], `status ${status}`);
+        assert.equal(b.canUndo(), true, 'the history stays');
+        assert.equal(b.said, '', 'nothing said as done');
+    }
+    b.$wire.restoreLayout = restore;
+    assert.equal(await b.step(-1), true);
+
+    // refused because the page changed meanwhile (another change landed first): a redo says it could not
+    // be redone, an undo that it could not be undone
+    b.$wire.restoreLayout = async () => {
+        b.$wire.layoutVersion++;
+
+        return null;
+    };
+    assert.equal(await b.step(1), false);
+    assert.equal(b.toast.text, 'RSTALE');
+    assert.equal(await b.step(-1), false);
+    assert.equal(b.toast.text, 'STALE');
+    // a layout the editor does not take: the same words both ways (they name no direction)
+    b.$wire.restoreLayout = async () => null;
+    assert.equal(await b.step(-1), false);
+    assert.equal(b.toast.text, 'REFUSED');
+
+    // a delete lost on the way says so, and nothing is taken back by a «Hoàn tác» that is not there
+    b.$wire.removeBlock = async () => {
+        throw { status: null };
+    };
+    b.toast = null;
+    await b.remove(0);
+    assert.deepEqual([b.toast.text, b.toast.undo ?? false], ['LOST', false]);
 });
