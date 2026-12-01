@@ -52,7 +52,8 @@ function wsHost(): string
 }
 
 /**
- * A website (with one platform address) for customer $tenant; its ulid.
+ * A website (with one platform address) for customer $tenant; its ulid. A random address ends in «-x.test», so it
+ * never contains a fixed address the tests look for («a.test», «b.test»).
  *
  * @param  array<string, mixed>  $attributes
  */
@@ -64,7 +65,7 @@ function wsSite(string $name, int $tenant = 1, array $attributes = [], ?string $
         'ulid' => $ulid, 'tenant_id' => $tenant, 'name' => $name, 'status' => 'active', 'created_at' => now(), 'updated_at' => now(),
     ]);
     $admin->table('domains')->insert([
-        'site_id' => $id, 'hostname' => $host ?? Str::lower(Str::random(10)).'.test', 'kind' => 'subdomain', 'is_primary' => true,
+        'site_id' => $id, 'hostname' => $host ?? 'ws-'.Str::lower(Str::random(10)).'-x.test', 'kind' => 'subdomain', 'is_primary' => true,
         'verified_at' => now(), 'created_at' => now(), 'updated_at' => now(),
     ]);
 
