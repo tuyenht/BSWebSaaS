@@ -77,6 +77,19 @@ it('shows the member, the customer, the role, the time left and the way back dur
         ->and($html)->toContain(e(__('admin.support.bar_back')));
 });
 
+it('lets the bar wrap and the name shrink on a narrow screen instead of scrolling sideways', function (): void {
+    $this->freezeSecond();
+    barEnter($this, barMember(1, 'editor', 'Nguyễn Ngọc Anh'));
+
+    $html = $this->withHeader('User-Agent', BAR_UA)->get('http://a.test/admin')->assertOk()->getContent();
+    preg_match('/<div class="([^"]*)"\s+role="region"[^>]*data-support-bar="1"/', $html, $bar);
+    preg_match('/<span class="([^"]*)" title="[^"]*Nguyễn Ngọc Anh/u', $html, $name);
+
+    expect($bar[1] ?? '')->toContain('flex-wrap')->toContain('min-h-12')->not->toContain(' h-12 ')
+        ->and($name[1] ?? '')->toContain('min-w-0')->not->toContain('truncate')->not->toContain('min-w-24')
+        ->and($html)->toContain('bsSupportBar(');
+});
+
 it('never shows the bar to a member signed in on their own', function (): void {
     $editor = barMember(1, 'editor', 'Nguyễn Ngọc Anh');
 

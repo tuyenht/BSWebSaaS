@@ -630,7 +630,7 @@
                     <div class="flex items-center justify-between gap-2.5 border-b border-border px-4 py-3">
                         <h2 class="{{ $name }}">{{ __('admin.fc.preview') }}@if ($isH)<span class="font-normal text-text-muted"> · {{ __('admin.fc.on_phone') }}</span>@endif</h2>
                         <div class="flex items-center gap-2" wire:ignore>
-                            <div class="seg" role="group" aria-label="{{ __('admin.fc.pv_page') }}">
+                            <div class="seg seg-soft" role="group" aria-label="{{ __('admin.fc.pv_page') }}">
                                 <button type="button" x-on:click="dark = false" x-bind:aria-pressed="dark ? 'false' : 'true'" aria-pressed="true" aria-label="{{ __('admin.fc.pv_light') }}" title="{{ __('admin.fc.pv_light') }}" class="inline-flex items-center justify-center">
                                     <x-bs-admin::icon name="sun" class="size-[min(1.5rem,calc(0.9375rem+var(--user-text-boost)))]" />
                                 </button>
@@ -638,7 +638,7 @@
                                     <x-bs-admin::icon name="moon" class="size-[min(1.5rem,calc(0.9375rem+var(--user-text-boost)))]" />
                                 </button>
                             </div>
-                            <div class="seg" role="group" aria-label="{{ __('admin.fc.device') }}" x-show="$wire.layout !== 'horizontal'" @if ($isH) style="display: none" @endif>
+                            <div class="seg seg-soft" role="group" aria-label="{{ __('admin.fc.device') }}" x-show="$wire.layout !== 'horizontal'" @if ($isH) style="display: none" @endif>
                                 <button type="button" x-on:click="pick = 'desktop'" x-bind:aria-pressed="dev === 'desktop' ? 'true' : 'false'" aria-pressed="true" aria-label="{{ __('admin.fc.desk') }}" title="{{ __('admin.fc.desk') }}" class="inline-flex items-center justify-center">
                                     <x-bs-admin::icon name="ri-computer" class="size-[min(1.5rem,calc(0.9375rem+var(--user-text-boost)))]" />
                                 </button>
