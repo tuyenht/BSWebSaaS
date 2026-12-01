@@ -147,10 +147,12 @@ final readonly class TemplateMedia
                 collection: self::COLLECTION,
                 createdBy: $createdBy,
                 mayRestore: false,
-                mayRefuse: false,
+                // counted against the website's storage like any upload: one that is full gets nothing
+                // copied (owner's delegation 02/12 00:13, row 97: «tính như ảnh tải lên»)
+                mayRefuse: true,
             );
-        } catch (MediaRejectedException) {
-            throw new TemplateRefused(Cast::string(__('entries.tpl.err_copy')));
+        } catch (MediaRejectedException $rejected) {
+            throw new TemplateRefused(Cast::string($rejected->reason === 'storage_full' ? __('media.err_storage_full') : __('entries.tpl.err_copy')));
         }
         if ($media->wasRecentlyCreated && $file['alt'] !== '') {
             $media->alt = [PageTemplateLibrary::LOCALE => $file['alt']];

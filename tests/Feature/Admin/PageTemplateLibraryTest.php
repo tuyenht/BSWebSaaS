@@ -9,8 +9,10 @@ use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Validation\ValidPageJson;
 use App\Modules\Identity\Models\User;
 use App\Modules\Media\Models\Media;
+use App\Modules\Media\Support\MediaStorage;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\SiteFeature;
 use App\Modules\Tenancy\Models\SiteLocale;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
@@ -305,6 +307,24 @@ it('refuses a template whose picture is in the library Trash', function (): void
             ->call('applyPageTemplate', $template['key'])
             ->assertHasErrors('blocks');
         expect($component->get('blocks'))->toBe([]);
+    });
+});
+
+it('counts a template\'s pictures against the website\'s storage: a website that is full gets nothing copied, saying why', function (): void {
+    config(['media.storage_enforce' => true]);
+    $template = ptlWithPictures();
+
+    app(Tenancy::class)->enter(1, function () use ($template): void {
+        SiteFeature::query()->create(['feature_key' => MediaStorage::FEATURE, 'value' => 0]);
+        $member = ptlMember();
+        $page = ptlPage($member, []);
+
+        $component = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid])
+            ->call('applyPageTemplate', $template['key'])
+            ->assertHasErrors('blocks');
+        expect($component->get('blocks'))->toBe([])
+            ->and($component->errors()->first('blocks'))->toBe(__('media.err_storage_full'))
+            ->and(Media::query()->withTrashed()->count())->toBe(0);
     });
 });
 
