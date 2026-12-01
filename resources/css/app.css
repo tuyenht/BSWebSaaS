@@ -364,9 +364,9 @@
     }
 }
 
-/* A segmented choice: one soft frame holding the options of one setting side by side, the chosen
-   one raised on the surface in the brand ink and bold (aria-pressed on a button group, aria-checked
-   on a radio group). Each option is drawn at the
+/* A segmented choice (board shared .sx-seg): one bordered frame on the surface holding the options of
+   one setting side by side, the chosen one filled with the brand and bold (aria-pressed on a button
+   group, aria-checked on a radio group). Each option is drawn at the
    row-control size (36 / 40 / 44px) and reaches 40 / 44px with a mouse and 44px on touch through
    the shared transparent row hit area. Options wrap to a new line when the frame is too narrow; the
    gap between lines leaves room for that hit area, so one never covers the option below it. */
@@ -381,7 +381,7 @@
        the grey editor page included, where the soft fill alone disappears. */
     border: 1px solid var(--color-border-input);
     border-radius: 0.375rem;
-    background: var(--color-surface-hover);
+    background: var(--color-surface);
 
     & > button {
         --hit-gap: 2px;
@@ -391,7 +391,7 @@
         min-height: var(--spacing-control-row);
         padding: 0.25rem 0.5rem;
         border-radius: 0.25rem;
-        color: var(--color-text-muted);
+        color: var(--color-text);
         font-size: var(--text-caption);
         font-weight: 500;
         line-height: 1.4;
@@ -400,19 +400,51 @@
         @apply hit-area-row;
     }
 
-    & > button:hover {
+    /* Hover only on options that can change: never the chosen one, never a disabled one. */
+    & > button:hover:not(:disabled, [aria-pressed='true'], [aria-checked='true']) {
+        background: var(--color-surface-hover);
+    }
+
+    /* The chosen one: the brand fill with its own readable ink (--color-on-primary on --color-primary,
+       the pair the contrast check measures for the main button in both schemes). */
+    & > button:is([aria-pressed='true'], [aria-checked='true']) {
+        background: var(--color-primary);
+        /* The brand-ink edge keeps the chosen option at 3:1 on the dark scheme, where the brand fill
+           itself is too close to the surface; on the light scheme it melts into the fill. */
+        box-shadow: inset 0 0 0 1px var(--color-primary-text);
+        color: var(--color-on-primary);
+        font-weight: 600;
+    }
+
+    & > button:disabled {
+        opacity: 0.6;
+        cursor: default;
+    }
+}
+
+/* The soft look of the same control, for the screens whose boards draw it so (the block look panel's
+   .pb3-segc and the floating-contact preview toggles): a grey track, the chosen option raised on the
+   surface in the brand ink. Used together with `seg`; it only restyles colour. */
+@utility seg-soft {
+    &.seg {
+        background: var(--color-surface-hover);
+    }
+
+    &.seg > button {
+        color: var(--color-text-muted);
+    }
+
+    &.seg > button:hover:not(:disabled, [aria-pressed='true'], [aria-checked='true']) {
+        background: transparent;
         color: var(--color-text);
     }
 
-    & > button:is([aria-pressed='true'], [aria-checked='true']) {
+    &.seg > button:is([aria-pressed='true'], [aria-checked='true']) {
         background: var(--color-surface);
-        /* The thin brand edge keeps the chosen option clear on the dark scheme, where the surface
-           and the frame are close in tone. */
         box-shadow:
             0 1px 2px rgb(56 65 74 / 0.15),
             inset 0 0 0 1px color-mix(in srgb, var(--color-primary-text) 45%, transparent);
         color: var(--color-primary-text);
-        font-weight: 600;
     }
 }
 
