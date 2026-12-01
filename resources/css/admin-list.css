@@ -1827,7 +1827,8 @@
 
     /* With «Đăng nhập dưới tên khách hàng» on the rows too (data-sup: the member may sign in as a customer),
        the actions column holds [Mở website][⋮] over [Đăng nhập dưới tên khách hàng], so the ⋮ never sits
-       alone; a wide list at the default text size holds the three on one line (board 04 .wn-cact). */
+       alone; from board 04's wide table (1180 = 73.75rem) at the default text size the three sit on one
+       line (board 04 .wn-cact). */
     @container list (width >= 48rem) {
         .list-rows[data-kind='facts'][data-cols='sites'][data-sup] .list-c-act {
             flex: 0 0 max(16.25rem, calc(18.5 * var(--text-body)));
@@ -1855,7 +1856,7 @@
         }
     }
 
-    @container list (width >= 80rem) {
+    @container list (width >= 73.75rem) {
         :root:not([data-text-size='lg'], [data-text-size='xl'], [data-text-size='xxl']) .list-rows[data-kind='facts'][data-cols='sites'][data-sup] .list-c-act {
             flex: 0 0 auto;
         }
