@@ -30,7 +30,7 @@ final readonly class SupportBackController
             && $pending !== null && is_string($site) && $site === $pending['site']
             && $this->permissions->canImpersonate($request->user())) {
             $request->session()->flash(StartDialog::BACK, $code);
-        } elseif ($code === 'ended' && $this->permissions->canImpersonate($request->user())) {
+        } elseif ($code === 'ended') {
             $request->session()->flash('admin.notice', __('admin.support.ended'));
         }
 

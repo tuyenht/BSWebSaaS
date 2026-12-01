@@ -453,12 +453,6 @@ it('says the session ended on the plain list when there is no box to open again'
     $this->actingAs($staff)->get(stHost().'/support/back?e=link_invalid&s='.stUlid(1))->assertSessionMissing('admin.notice');
 })->with(['nothing pending', 'another website']);
 
-it('tells only staff who may sign in as a customer that a support session ended', function (): void {
-    $this->actingAs(stViewer())->get(stHost().'/support/back?e=ended&s='.stUlid(1))
-        ->assertRedirect(route('platform.sites.index'))
-        ->assertSessionMissing('admin.notice');
-});
-
 it('opens the box again on the website\'s lock when it was switched off or paused meanwhile', function (): void {
     $owner = stMember(1, 'owner');
     $staff = stStaff('support');
