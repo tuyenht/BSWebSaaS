@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Http\Controllers;
 
 use App\Modules\Admin\Notifications\SupportSignInNotification;
+use App\Modules\Admin\Support\SupportBackLink;
 use App\Modules\Admin\Support\SupportSignIn;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
@@ -18,7 +19,6 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Validation\ValidationException;
 use Spatie\Permission\Exceptions\RoleDoesNotExist;
 use Throwable;
 
@@ -35,6 +35,7 @@ final readonly class SupportSignInController
         private SupportSignIn $signIn,
         private SupportSession $support,
         private CurrentSite $current,
+        private SupportBackLink $back,
     ) {}
 
     public function enter(Request $request): RedirectResponse
@@ -47,14 +48,17 @@ final readonly class SupportSignInController
         $member = $link !== null ? User::query()->find($link['member_id']) : null;
 
         if ($link === null || ! $staff instanceof User || ! $member instanceof User) {
-            return $this->refuse();
+            return $this->refuse($request);
         }
 
         try {
             $this->signIn->assertStaff($staff);
-            $this->signIn->assertTarget($staff, $member);
-        } catch (AuthorizationException|ValidationException) {
-            return $this->refuse();
+        } catch (AuthorizationException) {
+            return $this->refuse($request);
+        }
+        $refused = $this->signIn->refusal($staff, $member);
+        if ($refused !== null) {
+            return $this->refuse($request, $refused);
         }
 
         // Whatever this browser had on this host gives way; no "remember me", no intended URL.
@@ -132,9 +136,21 @@ final readonly class SupportSignInController
         return $roles;
     }
 
-    private function refuse(): RedirectResponse
+    /**
+     * Back to the console that sent the link, which reopens its box with what went wrong and the
+     * reason the staff member wrote (platform.support.back) — only for a request that carried a token
+     * and came in on the website's platform subdomain (SupportBackLink). Anyone else (no token: an
+     * address typed or probed; a customer's own domain) gets this website's sign-in page as before,
+     * and never sees the console's address.
+     */
+    private function refuse(Request $request, string $code = 'link_invalid'): RedirectResponse
     {
-        return redirect()->route('admin.login')->withErrors(['email' => __('admin.support.link_invalid')]);
+        $token = $request->query('token');
+        $back = is_string($token) && $token !== '' ? $this->back->for($request, $code) : null;
+
+        return $back !== null
+            ? redirect()->to($back)
+            : redirect()->route('admin.login')->withErrors(['email' => __('admin.support.link_invalid')]);
     }
 
     /** Every owner of the website hears of it — in the bell and by mail (a locked notice). */

@@ -216,6 +216,7 @@ final class Index extends Component
             'typeList' => $types,
             'siteTime' => app(SiteTime::class),
             'canOpenCustomers' => $permissions->canOpenCustomers($member),
+            'canImpersonate' => $permissions->canImpersonate($member),
             'roleStrip' => $permissions->roleStrip($member),
         ]);
         $view->title(__('admin.platform_sites'));
