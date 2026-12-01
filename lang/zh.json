@@ -1564,6 +1564,7 @@
     "admin.support.list.why_staff_lost_right": "工作人员失去权限",
     "admin.support.list.why_switched_off": "网站所有者已关闭",
     "admin.support.list.why_site_inactive": "网站已停用",
+    "admin.support.list.why_member_removed": "该成员已被移出网站",
     "admin.support.list.session_at": "“:site”上的会话",
     "admin.support.list.menu_title": "“:site”上的会话",
     "admin.support.list.menu_site": "查看网站",

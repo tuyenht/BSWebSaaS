@@ -1564,6 +1564,7 @@
     "admin.support.list.why_staff_lost_right": "nhân viên mất quyền",
     "admin.support.list.why_switched_off": "chủ website tắt quyền",
     "admin.support.list.why_site_inactive": "website ngừng hoạt động",
+    "admin.support.list.why_member_removed": "thành viên đã bị gỡ khỏi website",
     "admin.support.list.session_at": "phiên ở “:site”",
     "admin.support.list.menu_title": "Phiên ở “:site”",
     "admin.support.list.menu_site": "Xem website",

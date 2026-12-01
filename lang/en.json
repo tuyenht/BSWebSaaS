@@ -1564,6 +1564,7 @@
     "admin.support.list.why_staff_lost_right": "staff lost the right",
     "admin.support.list.why_switched_off": "the owner switched it off",
     "admin.support.list.why_site_inactive": "the website stopped",
+    "admin.support.list.why_member_removed": "the member was removed from the website",
     "admin.support.list.session_at": "session on “:site”",
     "admin.support.list.menu_title": "Session on “:site”",
     "admin.support.list.menu_site": "View website",

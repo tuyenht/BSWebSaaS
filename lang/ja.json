@@ -1564,6 +1564,7 @@
     "admin.support.list.why_staff_lost_right": "スタッフの権限がなくなった",
     "admin.support.list.why_switched_off": "オーナーが無効にした",
     "admin.support.list.why_site_inactive": "ウェブサイトが停止中",
+    "admin.support.list.why_member_removed": "メンバーがウェブサイトから外された",
     "admin.support.list.session_at": "「:site」のセッション",
     "admin.support.list.menu_title": "「:site」のセッション",
     "admin.support.list.menu_site": "ウェブサイトを表示",
