@@ -136,6 +136,8 @@ describe('the shared address field', function (): void {
                 expect($label)->not->toBeEmpty()
                     ->and($classes)->not->toContain('shrink-0')
                     ->and($classes)->not->toContain('whitespace-nowrap')
+                    ->and($classes)->not->toContain('text-nowrap')
+                    ->and($classes)->not->toContain('truncate')
                     ->and($classes)->toContain('min-w-0');
                 preg_match('/<span x-show="! open" class="([^"]*)"/', $html, $address);
                 expect(explode(' ', $address[1] ?? ''))->toContain('min-w-0');
