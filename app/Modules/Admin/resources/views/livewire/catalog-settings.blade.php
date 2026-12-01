@@ -64,7 +64,7 @@
                         <button type="button" class="hit-area-row inline-flex items-center gap-1 self-start text-caption text-text-muted hover:text-primary-text"
                                 x-on:click="info = !info" x-bind:aria-expanded="info ? 'true' : 'false'"
                                 aria-controls="cs-ptab-info" aria-label="{{ __('admin.gs.detail_aria', ['label' => __('catalog.drawer_products_label')]) }}">
-                            <x-bs-admin::icon name="ri-information" class="size-[min(1.5rem,calc(0.875rem+var(--user-text-boost)))]" />{{ __('admin.gs.detail') }}
+                            <x-bs-admin::icon name="ri-information" class="size-ic-sm" />{{ __('admin.gs.detail') }}
                         </button>
                         <div id="cs-ptab-info" role="note" x-show="info" x-cloak
                              class="rounded-lg border border-border bg-surface px-3 py-2.5 text-caption leading-relaxed text-text [overflow-wrap:break-word]">{{ __('catalog.drawer_products_help') }}</div>

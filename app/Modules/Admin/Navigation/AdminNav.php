@@ -142,7 +142,7 @@ final class AdminNav
      * The page's trail under ⌂, read from the menu the sidebar already built (no query of its
      * own): the active entry, then its active child, the entry linking to its list when that is
      * not the page itself. A page outside the menu is named by its title. The member's account
-     * sits under Settings › Security in the menu but is its own page, so its title names it.
+     * lights the main menu's Settings but is its own page, so its title names it.
      *
      * @param  iterable<NavItem>  $items
      * @return list<array{label: string, url: ?string}>
@@ -401,7 +401,7 @@ final class AdminNav
                     in_array('domains', $entitled, true) && $can('domains.view'),
                 ),
                 icon: 'ri-settings-4',
-                // The member's own account page sits under Settings › Bảo mật in the settings menu.
+                // The member's own account page (opened from the user-name menu) keeps «Cài đặt» lit.
                 active: $request->routeIs('admin.settings*', 'admin.account'),
             );
         }

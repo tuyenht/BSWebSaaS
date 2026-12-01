@@ -477,6 +477,14 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $auditHtml = $this->actingAs($top)->get($platform.'/audit')->assertOk()->getContent();
     file_put_contents($dir.'/audit-cleanup.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $auditHtml));
 
+    // «Website nền tảng»: the list, one website's overview and its «Tên miền» tab (the console's domain screen inside it)
+    $siteUlid = trim((string) DB::connection('pgsql_admin')->table('sites')->where('id', 1)->value('ulid'));
+    foreach (['sites' => '/sites', 'site-detail' => '/sites/'.$siteUlid, 'site-domains' => '/sites/'.$siteUlid.'?tab=ten-mien'] as $name => $path) {
+        $this->flushSession();
+        $html = $this->actingAs($top)->get($platform.$path)->assertOk()->getContent();
+        file_put_contents($dir.'/'.$name.'.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
+    }
+
     // «Đăng nhập nhanh»: the platform's face with Google connected and Facebook not yet (its policy
     // addresses configured), then a website's face on the same shared apps.
     config(['admin.encryption_key' => 'base64:'.base64_encode('0123456789abcdef0123456789abcdef'),
@@ -2002,5 +2010,5 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect(file_get_contents($dir.'/lead-trashed-toast.html'))->toContain(e(__('leads.toast_trashed')), 'undoLast')
         ->and(file_get_contents($dir.'/leads-trash.html'))->toContain('Lê Văn Tùng', e(__('leads.trash_days_left', ['n' => LeadTrash::daysLeft(now()->subDays(12), now())])))
         ->and(file_get_contents($dir.'/lead-trash-detail.html'))->toContain('data-state="in-trash"', 'restoreLead(');
-    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 181);
+    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 184);
 });

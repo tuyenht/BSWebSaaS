@@ -18,7 +18,7 @@
             aria-expanded="false" x-bind:aria-expanded="open ? 'true' : 'false'" aria-controls="{{ $pid }}"
             aria-label="{{ $label }}" title="{{ $label }}"
             class="hit-area inline-flex size-[calc(1.625rem+var(--user-text-boost))] items-center justify-center rounded-full text-text-muted transition-colors hover:bg-primary-soft hover:text-primary-text aria-expanded:text-primary-text">
-        <x-bs-admin::icon name="ri-question" class="size-[min(1.5rem,calc(1rem+var(--user-text-boost)))]" />
+        <x-bs-admin::icon name="ri-question" class="size-ic" />
     </button>
     <span id="{{ $pid }}" role="note" x-show="open" x-cloak
           @class([

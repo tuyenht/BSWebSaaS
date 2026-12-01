@@ -192,7 +192,11 @@ final readonly class PathBuilder
             return $this->basePrefix('pages').'/'.$slug;
         }
 
-        $seen[$entry->id] = true;
+        // a page not saved yet has no id, and no page can have it as a parent
+        if ($entry->exists) {
+            $seen[$entry->id] = true;
+        }
+
         $parent = $pattern === 'nested'
             && $entry->parent_id !== null
             && ! isset($seen[$entry->parent_id])

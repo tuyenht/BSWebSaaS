@@ -18,6 +18,17 @@ use Illuminate\Support\Facades\Log;
 use Livewire\Features\SupportFileUploads\MissingFileUploadsTraitException;
 use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
 
+// PHP's built-in defaults put a call's arguments in an exception's trace and, since 8.5, build such a
+// trace for a fatal error too. Collecting the arguments while a magic method (a facade) is being entered
+// can read freed memory holding request bytes (CVE-2026-129474, fixed in PHP 8.5.13). Without arguments
+// no exception or fatal-error trace reads them, whatever raises it; without a trace for
+// fatal errors the published path is closed a second time. Set before the application is built: a worker
+// keeps both for every request it serves, and artisan, Horizon and the scheduler load this file too.
+// Fatal-error traces may return once PHP is 8.5.13 or newer; arguments stay off, as they can hold
+// personal data.
+ini_set('zend.exception_ignore_args', '1');
+ini_set('fatal_error_backtraces', '0');
+
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
         web: __DIR__.'/../routes/web.php',

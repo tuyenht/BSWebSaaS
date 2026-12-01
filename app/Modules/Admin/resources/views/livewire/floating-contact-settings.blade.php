@@ -146,7 +146,7 @@
                 <x-slot:note>
                     @if ($note !== null)
                         <div @class(['flex items-start gap-2 border-t border-border px-3 py-2 text-caption leading-normal '.$noteTone, 'flex-wrap gap-y-1.5' => $noteOk, 'max-md:hidden' => $leftInBar])>
-                            <x-bs-admin::icon :name="$note['icon']" class="mt-px size-[min(1.5rem,calc(0.875rem+var(--user-text-boost)))] shrink-0" />
+                            <x-bs-admin::icon :name="$note['icon']" class="mt-px size-ic-sm shrink-0" />
                             <span @class(['min-w-0', 'flex-[1_1_14em]' => $noteOk])>{{ $note['text'] }}</span>
                             @if ($noteOk)
                                 <x-bs-admin::hint-ok :key="FirstHints::LANG_SOURCE" class="ms-auto" />
@@ -192,7 +192,7 @@
                                     <div class="seg" role="group" aria-labelledby="fc-pos-l">
                                         @foreach (['right' => 'ri-align-right', 'left' => 'ri-align-left', 'bottom' => 'ri-align-bottom'] as $p => $icon)
                                             <button type="button" aria-pressed="{{ $position === $p ? 'true' : 'false' }}" wire:click="setPosition({{ Js::from($p) }})" class="inline-flex items-center justify-center gap-1.5">
-                                                <x-bs-admin::icon :name="$icon" class="size-[min(1.5rem,calc(1rem+var(--user-text-boost)))] shrink-0" />{{ __('admin.fc.pos_'.$p) }}
+                                                <x-bs-admin::icon :name="$icon" class="size-ic shrink-0" />{{ __('admin.fc.pos_'.$p) }}
                                             </button>
                                         @endforeach
                                     </div>
@@ -200,7 +200,7 @@
                                 <p class="text-caption leading-snug text-text-muted">@if ($isV){{ $dial ? __('admin.fc.dial_note_on', ['n' => FloatingContact::DIAL_FROM - 1]) : __('admin.fc.dial_note_off') }} @endif{{ __('admin.fc.offset_default', ['x' => FloatingContact::DEFAULT_OFFSET_X, 'y' => FloatingContact::DEFAULT_OFFSET_Y]) }}@if ($position === 'bottom') {{ __('admin.fc.pos_bottom_phone_only') }}@endif</p>
                                 <details class="group" wire:ignore.self @if ($offsetX !== FloatingContact::DEFAULT_OFFSET_X || $offsetY !== FloatingContact::DEFAULT_OFFSET_Y) open @endif>
                                     <summary class="hit-area inline-flex min-h-8 cursor-pointer list-none items-center gap-1 text-[calc(0.78125rem+var(--user-text-boost))] font-semibold text-text [&::-webkit-details-marker]:hidden">
-                                        <x-bs-admin::icon name="ri-arrow-right-s" class="size-[min(1.5rem,calc(1rem+var(--user-text-boost)))] shrink-0 transition-transform group-open:rotate-90 motion-reduce:transition-none" />{{ __('admin.fc.more_settings') }}
+                                        <x-bs-admin::icon name="ri-arrow-right-s" class="size-ic shrink-0 transition-transform group-open:rotate-90 motion-reduce:transition-none" />{{ __('admin.fc.more_settings') }}
                                     </summary>
                                     <div class="flex flex-col gap-3.5 pt-2.5">
                                         <div class="grid grid-cols-1 gap-3.5 @min-[28rem]/fc:grid-cols-2">
@@ -320,7 +320,7 @@
                                                 @unless (in_array($key, FloatingContact::CORE, true))
                                                     <button type="button" wire:click="deleteChannel({{ Js::from($key) }})" aria-label="{{ __('admin.fc.delete_aria', ['name' => $label]) }}" title="{{ __('admin.fc.delete') }}"
                                                             class="inline-flex size-[1.625rem] items-center justify-center rounded-md border border-border bg-surface text-danger-text hover:bg-danger-soft any-pointer-coarse:size-11">
-                                                        <x-bs-admin::icon name="ri-delete-bin" class="size-[min(1.5rem,calc(0.875rem+var(--user-text-boost)))]" />
+                                                        <x-bs-admin::icon name="ri-delete-bin" class="size-ic-sm" />
                                                     </button>
                                                 @endunless
                                             </div>
@@ -425,7 +425,7 @@
                                                 </div>
                                                 <details class="group" wire:ignore.self @if ($errors->has("channels.$i.icon") || ! in_array($c['icon'], ContactIcons::CUSTOM, true)) open @endif>
                                                     <summary class="hit-area inline-flex min-h-8 cursor-pointer list-none items-center gap-1 text-[calc(0.78125rem+var(--user-text-boost))] font-semibold text-text [&::-webkit-details-marker]:hidden">
-                                                        <x-bs-admin::icon name="ri-arrow-right-s" class="size-[min(1.5rem,calc(1rem+var(--user-text-boost)))] shrink-0 transition-transform group-open:rotate-90 motion-reduce:transition-none" />{{ __('admin.fc.icon_more') }}
+                                                        <x-bs-admin::icon name="ri-arrow-right-s" class="size-ic shrink-0 transition-transform group-open:rotate-90 motion-reduce:transition-none" />{{ __('admin.fc.icon_more') }}
                                                     </summary>
                                                     <div class="pt-2">
                                                         <input type="text" wire:model.live.blur="channels.{{ $i }}.icon" placeholder="{{ __('admin.fc.icon_code_ph') }}" aria-label="{{ __('admin.fc.icon_code_aria', ['name' => $label]) }}"
@@ -449,7 +449,7 @@
                                                     @endif
                                                     @if ($reuse !== null && in_array($key, \App\Modules\Admin\Livewire\FloatingContactSettings::REUSE, true) && trim($c['value']) === '')
                                                         <button type="button" wire:click="reuseNumber({{ Js::from($key) }})" class="hit-area mt-1.5 inline-flex min-h-[1.875rem] items-center gap-1.5 rounded-[7px] border border-dashed border-border-input bg-transparent px-2.5 text-caption font-semibold text-primary-text">
-                                                            <x-bs-admin::icon name="ri-file-copy" class="size-[min(1.5rem,calc(0.875rem+var(--user-text-boost)))] shrink-0" />{{ __('admin.fc.reuse', ['number' => $reuse]) }}
+                                                            <x-bs-admin::icon name="ri-file-copy" class="size-ic-sm shrink-0" />{{ __('admin.fc.reuse', ['number' => $reuse]) }}
                                                         </button>
                                                     @endif
                                                 </div>
@@ -526,7 +526,7 @@
                                     <p class="text-caption leading-normal text-text-muted">{{ __('admin.fc.buy_sub') }}</p>
                                     @unless ($hasShop)
                                         <p id="fc-buy-n" class="mt-1 flex items-start gap-1.5 text-caption leading-normal text-warning-text">
-                                            <x-bs-admin::icon name="ri-information" class="mt-px size-[min(1.5rem,calc(0.875rem+var(--user-text-boost)))] shrink-0" />{{ __('admin.fc.buy_no_shop') }}
+                                            <x-bs-admin::icon name="ri-information" class="mt-px size-ic-sm shrink-0" />{{ __('admin.fc.buy_no_shop') }}
                                         </p>
                                     @endunless
                                 </div>
@@ -549,7 +549,7 @@
                                             <span aria-hidden="true" @class(['relative flex size-[1.625rem] items-center justify-center overflow-hidden rounded-[7px]',
                                                     'shadow-[0_0_0_2px_var(--color-surface),0_0_0_3px_var(--color-primary-text)]' => $customBuy, 'bg-[conic-gradient(#f06548,#f7b84b,#0ab39c,#299cdb,#6559cc,#f06548)]' => ! $customBuy])
                                                   @if ($customBuy) style="background: {{ $buySafe }}" @endif>
-                                                <x-bs-admin::icon name="ri-add" class="pointer-events-none size-[min(1.5rem,calc(0.875rem+var(--user-text-boost)))] text-white drop-shadow-[0_0_3px_rgb(0_0_0/0.6)]" />
+                                                <x-bs-admin::icon name="ri-add" class="pointer-events-none size-ic-sm text-white drop-shadow-[0_0_3px_rgb(0_0_0/0.6)]" />
                                             </span>
                                             <input type="color" value="{{ $customBuy ? $buySafe : FloatingContact::BUY_COLOR }}" x-on:change="$wire.setBuyColor($event.target.value)" aria-label="{{ __('admin.fc.buy_custom') }}"
                                                    class="absolute inset-0 size-full cursor-pointer border-0 opacity-0">
@@ -559,11 +559,11 @@
                                 </div>
                             @endif
                             <p class="flex items-start gap-2 text-caption leading-normal text-text-muted">
-                                <x-bs-admin::icon name="ri-information" class="mt-px size-[min(1.5rem,calc(0.875rem+var(--user-text-boost)))] shrink-0 text-info-text" />{{ __('admin.fc.bar_note_v2', ['n' => FloatingContact::BAR_CAP]) }}
+                                <x-bs-admin::icon name="ri-information" class="mt-px size-ic-sm shrink-0 text-info-text" />{{ __('admin.fc.bar_note_v2', ['n' => FloatingContact::BAR_CAP]) }}
                             </p>
                             <details class="group border-t border-border-soft pt-3" wire:ignore.self>
                                 <summary class="hit-area inline-flex min-h-8 cursor-pointer list-none items-center gap-1 text-[calc(0.78125rem+var(--user-text-boost))] font-semibold text-text [&::-webkit-details-marker]:hidden">
-                                    <x-bs-admin::icon name="ri-arrow-right-s" class="size-[min(1.5rem,calc(1rem+var(--user-text-boost)))] shrink-0 transition-transform group-open:rotate-90 motion-reduce:transition-none" />{{ __('admin.fc.tone') }} · <span class="font-medium text-text-muted">{{ __('admin.fc.tone_'.$barTone) }}</span>
+                                    <x-bs-admin::icon name="ri-arrow-right-s" class="size-ic shrink-0 transition-transform group-open:rotate-90 motion-reduce:transition-none" />{{ __('admin.fc.tone') }} · <span class="font-medium text-text-muted">{{ __('admin.fc.tone_'.$barTone) }}</span>
                                 </summary>
                                 <div class="flex flex-col gap-2 pt-2.5">
                                     <span id="fc-tone-l" class="sr-only">{{ __('admin.fc.tone') }}</span>

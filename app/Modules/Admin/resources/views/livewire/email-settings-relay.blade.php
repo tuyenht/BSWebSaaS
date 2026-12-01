@@ -52,7 +52,7 @@
         @endforeach
     </div>
     <p class="mt-2.5 flex items-start gap-1.5 text-[calc(0.78125rem+var(--user-text-boost))] leading-[1.6] text-text-muted">
-        <x-bs-admin::icon name="ri-lightbulb" class="mt-0.5 size-[min(1.5rem,calc(0.875rem+var(--user-text-boost)))] shrink-0 text-warning-text" />
+        <x-bs-admin::icon name="ri-lightbulb" class="mt-0.5 size-ic-sm shrink-0 text-warning-text" />
         <span>{{ __('admin.em_rl_'.$relay.'_tip') }}</span>
     </p>
 

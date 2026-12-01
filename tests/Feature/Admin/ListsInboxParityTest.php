@@ -137,6 +137,31 @@ describe('the leads inbox (board 16)', function (): void {
             ->and($group?->querySelector('[role="radio"][aria-checked="true"]')?->getAttribute('tabindex'))->toBe('0');
     });
 
+    it('draws the chosen status step through the shared `seg`, which reads a radio\'s aria-checked as it reads aria-pressed', function (): void {
+        $lead = lipLead();
+        $dom = lipDom((string) $this->actingAs(lipOwner())->get('http://a.test/admin/forms/'.$lead->ulid)->assertOk()->getContent());
+
+        foreach ($dom->querySelectorAll('[role="radiogroup"][data-lead-status] [role="radio"]') as $radio) {
+            // no chosen look written on the step itself: one shared look for every segmented choice
+            expect($radio->getAttribute('class'))->not->toContain('aria-checked:');
+        }
+        $css = (string) file_get_contents(resource_path('css/app.css'));
+        expect(preg_match('/@utility seg \{(.*?)\n\}/s', $css, $m))->toBe(1)
+            ->and($m[1] ?? '')->toContain("& > button:is([aria-pressed='true'], [aria-checked='true']) {");
+    });
+
+    it('keeps search and «Lọc» on one row in the narrow column beside the lead, «Chọn tất cả» under them', function (): void {
+        lipLead();
+        $dom = lipDom((string) $this->actingAs(lipOwner())->get('http://a.test/admin/forms')->assertOk()->getContent());
+
+        $pick = $dom->querySelector('[data-lead-pick-all]');
+        expect($pick?->querySelector('[role="checkbox"], input[type="checkbox"], button'))->not->toBeNull()
+            // from 940 of the screen (the list beside the lead) it goes last and takes a row of its own
+            ->and($pick?->getAttribute('class'))->toBe('min-w-0 @min-[58.75rem]/kl:order-last @min-[58.75rem]/kl:basis-full')
+            ->and($pick?->parentElement?->querySelector('[data-guide="search"]'))->not->toBeNull()
+            ->and($pick?->parentElement?->querySelector('[data-guide="filter-button"] > button[data-lf]'))->not->toBeNull();
+    });
+
     it('answers «/» in the search box and shows the key beside it', function (): void {
         lipLead();
         $dom = lipDom((string) $this->actingAs(lipOwner())->get('http://a.test/admin/forms')->assertOk()->getContent());
@@ -156,7 +181,7 @@ describe('the leads inbox (board 16)', function (): void {
             ->and($label?->getAttribute('x-on:keydown.slash.window'))->not->toContain("document.querySelector('[aria-modal=true]')");
     });
 
-    it('folds the filters into the one «Lọc» button from 940 of the screen, opening as a panel under it', function (): void {
+    it('folds the filters into the one «Lọc» button from 940 of the screen, opening as a panel under it at every width', function (): void {
         lipLead();
         $dom = lipDom((string) $this->actingAs(lipOwner())->get('http://a.test/admin/forms')->assertOk()->getContent());
 
@@ -166,7 +191,8 @@ describe('the leads inbox (board 16)', function (): void {
             expect($section->getAttribute('class'))->toContain('@min-[58.75rem]/kl:hidden');
         }
         $panel = $one?->querySelector('[role="dialog"]');
-        expect($panel?->getAttribute('class'))->toContain('min-[900px]:absolute')->toContain('min-[900px]:top-full')
+        // the board draws the panel under the button at every width, phones included (never the sheet from the bottom)
+        expect(explode(' ', (string) $panel?->getAttribute('class')))->toContain('absolute', 'top-full')->not->toContain('fixed')
             ->and($panel?->getAttribute(':aria-modal'))->toBe("wide ? 'false' : 'true'");
     });
 });
@@ -179,7 +205,7 @@ it('keeps the other lists\' filter buttons as they were', function (): void {
         $dom = lipDom(Livewire::actingAs($user->fresh())->test(EntriesIndex::class)->html());
 
         expect($dom->querySelector('[data-guide="filter-button"]:has(> button[data-lf])')?->getAttribute('class'))->toBe('relative shrink-0 min-[900px]:hidden')
-            ->and($dom->querySelector('[data-guide="filter-button"] [role="dialog"]')?->getAttribute('class'))->not->toContain('min-[900px]:absolute');
+            ->and($dom->querySelector('[data-guide="filter-button"] [role="dialog"]')?->getAttribute('class'))->toContain('fixed')->not->toContain('absolute');
     });
 });
 
@@ -261,4 +287,14 @@ it('borders the ⋮ of a tree row whose buttons are bordered, and shows the bloc
     expect($row)->toContain('[&:has(>.border-border-input)_.list-more>button]:border [&:has(>.border-border-input)_.list-more>button]:border-border-input')
         ->and(substr_count($row, 'class="tree-c tree-c-act {{ $moreEdge }}"'))->toBe(2)
         ->and($library)->toContain('<span class="@min-[48rem]/list:hidden">{{ __(\'blocks.edit\') }}</span>');
+});
+
+it('keeps no «back» words of the no-permission cards that nothing shows (the shared card says admin.state.back)', function (): void {
+    foreach (['vi', 'en', 'ja', 'zh'] as $locale) {
+        $keys = json_decode((string) file_get_contents(lang_path($locale.'.json')), true, flags: JSON_THROW_ON_ERROR);
+        foreach (['admin.members.noperm_back', 'leads.noperm_back', 'catalog.noperm_back'] as $gone) {
+            expect(array_key_exists($gone, $keys))->toBeFalse();
+        }
+        expect(array_key_exists('admin.state.back', $keys))->toBeTrue();
+    }
 });
