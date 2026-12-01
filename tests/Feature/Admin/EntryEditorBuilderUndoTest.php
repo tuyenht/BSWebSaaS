@@ -128,9 +128,10 @@ it('refuses a layout from before another change, keeping the page as it is', fun
         $c->call('addBlock', 'hero', null);
         $now = $c->get('blocks');
 
+        // refused with nothing written into the form: the builder says why from the version it gets back
         $c->call('restoreLayout', $kept, $old)
             ->assertReturned(null)
-            ->assertHasErrors('blocks');
+            ->assertHasNoErrors();
 
         expect($c->get('blocks'))->toBe($now)
             ->and($c->get('layoutVersion'))->toBe($old + 1);
@@ -150,7 +151,7 @@ it('refuses a step sent along with a change of its own request (a field\'s chang
         $c->update(
             calls: [['method' => 'restoreLayout', 'params' => [$kept, $after], 'path' => '']],
             updates: ['blocks.0.props.heading' => 'Đổi trong cùng yêu cầu'],
-        )->assertReturned(null)->assertHasErrors('blocks');
+        )->assertReturned(null)->assertHasNoErrors();
 
         expect($c->get('blocks'))->toHaveCount(2)
             ->and($c->get('blocks.0.props.heading'))->toBe('Đổi trong cùng yêu cầu')
@@ -159,25 +160,74 @@ it('refuses a step sent along with a change of its own request (a field\'s chang
     });
 });
 
-it('takes a block\'s number within its limits and turns one past them away, as a save does', function (): void {
+it('puts back a number past its limit within it, as the editor holds a number', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $member = ebuMember();
         $c = Livewire::actingAs($member)->test(Editor::class, ['ulid' => ebuPage($member, [ebuCta('A')])->ulid]);
         $v = $c->get('layoutVersion');
-        $before = $c->get('blocks');
 
         $c->call('restoreLayout', json_encode([['type' => 'entry_grid', 'props' => ['limit' => ListDisplay::LIMIT_MAX + 1]]]), $v)
-            ->assertReturned(null)->assertHasErrors('blocks');
-        expect($c->get('blocks'))->toBe($before)->and($c->get('layoutVersion'))->toBe($v);
-
-        $c->call('restoreLayout', json_encode([['type' => 'entry_grid', 'props' => ['limit' => ListDisplay::LIMIT_MAX]]]), $v)
             ->assertReturned($v + 1)->assertHasNoErrors();
         expect($c->get('blocks.0.type'))->toBe('entry_grid')
             ->and($c->get('blocks.0.props.limit'))->toBe(ListDisplay::LIMIT_MAX);
     });
 });
 
-it('refuses what a save would refuse, keeping the page as it is', function (array|string $layout): void {
+it('puts back a field still being typed in another block, so a deleted block always comes back; the save checks it', function (array $unfinished, bool $saveRefuses): void {
+    $foreign = app(Tenancy::class)->enter(2, function (): array {
+        $block = ContentBlock::query()->create(['key' => 'khac', 'name' => 'Khối site khác', 'region' => 'inline', 'status' => 'published']);
+        $media = StorefrontCards::media('anh-site-khac');
+
+        return ['block' => $block->ulid, 'key' => $media->storage_key];
+    });
+    app(Tenancy::class)->enter(1, function () use ($unfinished, $saveRefuses, $foreign): void {
+        /** @var array{type: string, props: array<string, mixed>} $unfinished */
+        $unfinished = json_decode(str_replace(['@block', '@key'], [$foreign['block'], $foreign['key']], (string) json_encode($unfinished)), true);
+        $member = ebuMember();
+        $c = Livewire::actingAs($member)->test(Editor::class, ['ulid' => ebuPage($member, [ebuCta('A')])->ulid]);
+        // the step the browser kept: the unfinished block, and B before it was deleted
+        $kept = (string) json_encode([$unfinished, ebuCta('B')]);
+        $v = $c->get('layoutVersion');
+
+        $c->call('restoreLayout', $kept, $v)->assertReturned($v + 1)->assertHasNoErrors();
+        expect(array_column($c->get('blocks'), 'type'))->toBe([$unfinished['type'], 'cta'])
+            ->and($c->get('blocks.1.props.heading'))->toBe('B')
+            ->and($c->get('prose'))->toBeFalse();
+
+        $html = (string) json_encode($c->get('blocks'));
+        expect($html)->not->toContain($foreign['key']);
+        $c->assertDontSee('Khối site khác');
+        if ($saveRefuses) {
+            $c->call('save')->assertHasErrors();
+        }
+    });
+})->with([
+    'a link not finished (javascript:)' => [['type' => 'cta', 'props' => ['heading' => 'x', 'button_url' => 'javascript:alert(document.cookie)']], true],
+    'a shared block gone meanwhile (or another site’s)' => [['type' => BlockReference::TYPE, 'props' => [BlockReference::PROP => '@block']], true],
+    // left out, as on any load of the page (a save could not keep it either); its text comes back
+    'a pasted outside picture' => [['type' => 'richtext_html', 'props' => ['html' => '<p>Ảnh</p><img src="https://files.test/@key" alt="x">']], false],
+]);
+
+it('keeps plain-text blocks as blocks when a step puts them back, never as written text', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $member = ebuMember();
+        $plain = [
+            ['type' => EntryProseBody::PLAIN_TYPE, 'props' => ['heading' => 'Một', 'paragraphs' => ['Đoạn 1']]],
+            ['type' => EntryProseBody::PLAIN_TYPE, 'props' => ['heading' => 'Hai', 'paragraphs' => ['Đoạn 2']]],
+        ];
+        $c = Livewire::actingAs($member)->test(Editor::class, ['ulid' => ebuPage($member, array_merge([ebuCta('A')], $plain))->ulid]);
+        $c->call('removeBlock', 0)->assertSet('prose', false);
+        $kept = ebuSnap($c);
+        $c->call('addBlock', 'cta');
+
+        $c->call('restoreLayout', $kept, $c->get('layoutVersion'))->assertHasNoErrors()
+            ->assertSet('prose', false);
+        expect(array_column($c->get('blocks'), 'type'))->toBe([EntryProseBody::PLAIN_TYPE, EntryProseBody::PLAIN_TYPE])
+            ->and($c->get('blocks.1.props.heading'))->toBe('Hai');
+    });
+});
+
+it('refuses what is not a layout, keeping the page as it is', function (array|string $layout): void {
     $foreign = app(Tenancy::class)->enter(2, function (): array {
         $block = ContentBlock::query()->create(['key' => 'khac', 'name' => 'Khối site khác', 'region' => 'inline', 'status' => 'published']);
         $media = StorefrontCards::media('anh-site-khac');
@@ -193,20 +243,20 @@ it('refuses what a save would refuse, keeping the page as it is', function (arra
 
         $c->call('restoreLayout', $json, $v)
             ->assertReturned(null)
-            ->assertHasErrors('blocks');
+            ->assertHasNoErrors();
 
         expect($c->get('blocks'))->toBe($now)
             ->and($c->get('layoutVersion'))->toBe($v);
     });
 })->with([
     'an unknown block' => [[['type' => 'khong_co_khoi_nay', 'props' => []]]],
-    'a javascript: link' => [[['type' => 'cta', 'props' => ['heading' => 'x', 'button_url' => 'javascript:alert(document.cookie)']]]],
     '101 blocks' => [array_fill(0, 101, ['type' => 'cta', 'props' => ['heading' => 'x']])],
-    'another site’s shared block' => [[['type' => BlockReference::TYPE, 'props' => [BlockReference::PROP => '@block']]]],
-    'another site’s picture' => [[['type' => 'richtext_html', 'props' => ['html' => '<p>Ảnh</p><img src="https://files.test/@key" alt="x">']]]],
     'not a list' => ['{"type":"cta"}'],
     'not JSON' => ['[{"type":'],
     'a block that is not an object' => ['["cta"]'],
+    'more shared blocks than a page holds' => [array_fill(0, BlockReference::LIST_MAX + 1, ['type' => BlockReference::TYPE, 'props' => [BlockReference::PROP => '01JAAAAAAAAAAAAAAAAAAAAAAA']])],
+    'props that are not an object' => ['[{"type":"cta","props":"x"}]'],
+    'a block only a side slot may hold' => ['[{"type":"recent_posts","props":{}}]'],
     'past the body\'s ceiling' => [[['type' => 'cta', 'props' => ['heading' => str_repeat('x', 300_000)]]]],
 ]);
 
@@ -339,7 +389,37 @@ it('deletes in the builder without asking, «Hoàn tác» and «Làm lại» on 
         expect(substr_count($builder, e(__('entries.ed.del_block_text', ['lang' => 'Tiếng Việt', 'unit' => 'trang']))))->toBe(0);
 
         // the builder says it itself, with «Hoàn tác»; the editor's form still says «Đã xóa khối»
-        $c->call('removeBlock', 0, true)->assertNotDispatched('bs-toast');
+        $c->call('removeBlock', 0, null, true)->assertNotDispatched('bs-toast');
         $c->call('removeBlock', 0)->assertDispatched('bs-toast');
+    });
+});
+
+it('hears the builder\'s keys on the whole page while it is open, can hold the focus itself, and says a step went', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $member = ebuMember();
+        $c = Livewire::actingAs($member)->test(Editor::class, ['ulid' => ebuPage($member, [ebuCta('A'), ebuCta('B')])->ulid]);
+        $html = $c->call('openBuilder')->html();
+        $builder = substr($html, (int) strpos($html, 'data-pb-host'));
+        preg_match('/<div class="pb-ov"[^>]*>/', $builder, $layer);
+
+        // a key pressed with the focus dropped on the page's body still reaches it; the layer itself can
+        // take the focus when what held it went away
+        expect($layer[0] ?? '')->toContain('x-on:keydown.document="key($event)"')
+            ->toContain('tabindex="-1"')
+            ->not->toContain('x-on:keydown="key($event)"')
+            // «Đã hoàn tác» / «Đã làm lại» heard, not shown
+            ->and($builder)->toMatch('/<p[^>]*class="sr-only"[^>]*role="status"[^>]*aria-live="polite"[^>]*x-text="said"/');
+
+        // the words the builder uses: a step that went, a redo refused, a call that did not come back
+        // x-data="bsBuilder(@js(...))": JSON.parse('<the JSON as a string literal>')
+        preg_match("/x-data=\"bsBuilder\\(JSON\\.parse\\('(.*?)'\\)\\)\"/s", $html, $data);
+        $say = json_decode((string) json_decode('"'.($data[1] ?? '').'"'), true)['say'] ?? [];
+        foreach (['undone', 'redone', 'redo_stale', 'undo_stale', 'undo_refused', 'call_lost', 'call_error', 'err_403', 'err_404', 'err_419'] as $key) {
+            expect($say[$key] ?? null)->toBeString()->not->toBe('')->not->toBe('entries.pb.'.$key);
+        }
+        expect($say['undone'])->toBe('Đã hoàn tác')
+            ->and($say['redone'])->toBe('Đã làm lại')
+            ->and($say['redo_stale'])->toContain('làm lại')->not->toContain('hoàn tác')
+            ->and($say['call_lost'])->toStartWith('Mất kết nối');
     });
 });

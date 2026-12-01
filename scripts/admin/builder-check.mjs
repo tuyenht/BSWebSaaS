@@ -15,6 +15,10 @@
 //     all on Tab; a click on a block chooses it and shows its toolbar; Enter on «Chèn khối vào đây» opens
 //     «Chọn khối để chèn» at that place, Escape closes it;
 //   - «Khối dùng chung» opens «Chèn khối dùng chung» over the layer;
+//   - a block action pressed again while the first is on its way (the editor's updates held back) sends
+//     one removal, not two; «Nhân bản» gives the focus back to the button pressed; a block the editor
+//     answers without a place for (as a full page does) chooses no block; at 900px «Sửa nội dung» and
+//     «Thêm khối» in the editor open the builder with the matching drawer;
 //   - text sizes Lớn and Cực lớn, the dark theme, and axe (WCAG 2 A/AA, contrast included) on the open
 //     layer and each dialog; a clean console all along.
 //
@@ -171,6 +175,20 @@ const chord = async (key, mods = []) => {
     const code = key.length === 1 ? `Key${key.toUpperCase()}` : key;
     const common = { key: mods.includes('shift') && key.length === 1 ? key.toUpperCase() : key, code, windowsVirtualKeyCode: KEYS[key], nativeVirtualKeyCode: KEYS[key], modifiers };
     await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...common });
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', ...common });
+    await sleep(60);
+};
+// a key held down: the key goes down, the browser repeats it (autoRepeat, KeyboardEvent.repeat) `repeats`
+// times `gap` ms apart, then it comes up
+const holdKey = async (key, repeats, mods = [], gap = 500) => {
+    const modifiers = mods.reduce((n, m) => n | MOD[m], 0);
+    const code = key.length === 1 ? `Key${key.toUpperCase()}` : key;
+    const common = { key, code, windowsVirtualKeyCode: KEYS[key], nativeVirtualKeyCode: KEYS[key], modifiers };
+    await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...common });
+    for (let n = 0; n < repeats; n++) {
+        await sleep(gap);
+        await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', autoRepeat: true, ...common });
+    }
     await send('Input.dispatchKeyEvent', { type: 'keyUp', ...common });
     await sleep(60);
 };
@@ -488,7 +506,7 @@ try {
     const asked = await evaluate(`(${shown})(document.querySelector('.swal2-popup'))`);
     const gone = await evaluate(toastNow);
     check('Delete on a block\'s button in the page takes it away without a question: «Đã xóa khối “…”» with «Hoàn tác»',
-        sent.some(([m, a]) => m === 'removeBlock' && a[0] === 1 && a[1] === true) && !asked && !!gone && /^Đã xóa khối “.+”/.test(gone.text) && gone.undo && gone.tone === 'success' && gone.onTop, { sent, asked, gone });
+        sent.some(([m, a]) => m === 'removeBlock' && a[0] === 1 && a[1] === null && a[2] === true) && !asked && !!gone && /^Đã xóa khối “.+”/.test(gone.text) && gone.undo && gone.tone === 'success' && gone.onTop, { sent, asked, gone });
     await axe('builder 1366, a block deleted (message with «Hoàn tác»)', '.pb-ov');
     await shot('deleted-1366');
     await idle();
@@ -516,7 +534,7 @@ try {
     await chord('z', ['ctrl']);
     await sleep(200);
     sent = await calls();
-    check('Delete / Backspace act on a block\'s row in «Bố cục» only; nothing from a field or elsewhere', JSON.stringify(sent.filter(([m]) => m !== 'openBuilder')) === JSON.stringify([['removeBlock', [0, true]], ['removeBlock', [1, true]]]), { sent });
+    check('Delete / Backspace act on a block\'s row in «Bố cục» only; nothing from a field or elsewhere', JSON.stringify(sent.filter(([m]) => m !== 'openBuilder')) === JSON.stringify([['removeBlock', [0, null, true]], ['removeBlock', [1, null, true]]]), { sent });
 
     // a step to go back and one forward (the copy changes nothing: each is refused, so each stays)
     await evaluate(`(()=>{window.__calls.length=0;const d=${HOST};d.toast=null;d.hist.past.push({json:'[]',v:d.hist.now.v,sel:null});d.hist.future.push({json:'[{"type":"cta","props":{"heading":"Làm lại"}}]',v:d.hist.now.v,sel:null});document.querySelector('.pb-status').focus();return true})()`);
@@ -540,6 +558,69 @@ try {
         navOn.join() === 'false,false' && JSON.stringify(restores) === JSON.stringify(['[]', fwd, fwd, '[]']), { navOn, restores });
     check('a step the page does not take says why and stays until closed', !!refused && refused.tone === 'error' && /Không đưa được bố cục/.test(refused.text), { refused });
     await shot('refused-1366');
+    await evaluate(`(()=>{const d=${HOST};d.toast=null;d.hist.past.length=0;d.hist.future.length=0;return true})()`);
+
+    // A key held down acts once (an older person's key resting on Delete): the browser repeats it every half
+    // second, longer than a call takes, so only the repeat rule keeps the block that took the place.
+    await evaluate(`(()=>{if(!window.__rep){window.__rep={n:0};document.addEventListener('keydown',(e)=>{if(e.repeat)window.__rep.n++},true)}window.__rep.n=0;return true})()`);
+    await click('#pb-tab-outline');
+    await sleep(250);
+    await evaluate(`(()=>{window.__calls.length=0;const d=${HOST};d.toast=null;d.sel=1;return true})()`);
+    await sleep(200);
+    await evaluate(`(()=>{document.querySelector('[data-pb-pick="1"]').focus();return true})()`);
+    await holdKey('d', 3, ['ctrl']);
+    await sleep(400);
+    await idle();
+    await holdKey('Delete', 3);
+    await sleep(400);
+    await idle();
+    sent = await calls();
+    const repeats = await evaluate('window.__rep.n');
+    check('Delete held down on a block\'s row deletes one block, Ctrl+D held down makes one copy',
+        repeats >= 6 && sent.filter(([m]) => m === 'removeBlock').length === 1 && sent.filter(([m]) => m === 'duplicateBlock').length === 1, { repeats, sent });
+    // on the page too
+    await evaluate(`(()=>{window.__calls.length=0;const f=${FRAME};f.focus();f.contentDocument.querySelector('.pbx-pick[data-i="1"]').focus();return true})()`);
+    await holdKey('Delete', 3);
+    await sleep(400);
+    await idle();
+    sent = await calls();
+    check('Delete held down on a block\'s button in the page deletes one block', sent.filter(([m]) => m === 'removeBlock').length === 1, { sent });
+    await idle();
+
+    // «Thêm khối» pressed with the mouse, then Ctrl+Z with no focus set by hand: the step is sent. The button
+    // is off while its call is out, which drops the focus; a step is put in the history first, so there is
+    // one to go back to whatever the static copy's answer records.
+    await click('#pb-tab-lib');
+    await sleep(250);
+    // the search left empty by the steps before, so the first block of the list is in view
+    await evaluate(`(()=>{window.__calls.length=0;const d=${HOST};d.q='';d.toast=null;d.hist.past.push({json:'[]',v:d.hist.now.v,sel:null});return true})()`);
+    await sleep(250);
+    await click('#pb-pane-lib button.pb-lib[x-on\\:click^="add("]');
+    await sleep(800);
+    await idle();
+    const afterAdd = await evaluate(`(()=>{const a=document.activeElement;return {body:a===document.body,inLayer:!!a&&document.querySelector('.pb-ov').contains(a),what:a?.getAttribute('aria-label')??a?.className??a?.tagName}})()`);
+    await chord('z', ['ctrl']);
+    await sleep(400);
+    await idle();
+    sent = await calls();
+    check('«Thêm khối» then Ctrl+Z, no focus set by hand: the step back is sent, the focus never left on the page\'s body',
+        sent.findIndex(([m]) => m === 'addBlock') === 0 && sent.findIndex(([m]) => m === 'restoreLayout') === 1 && !afterAdd.body && afterAdd.inLayer, { afterAdd, sent });
+
+    // a step that takes away the row with the focus (here the focus is let go, as the browser does when its
+    // element leaves the page): Ctrl+Shift+Z still works, and Tab stays inside the builder
+    await evaluate(`(()=>{window.__calls.length=0;const d=${HOST};d.toast=null;d.hist.future.push({json:'[{"type":"cta","props":{"heading":"Làm lại"}}]',v:d.hist.now.v,sel:null});document.activeElement?.blur();return document.activeElement===document.body})()`);
+    await chord('z', ['ctrl', 'shift']);
+    await sleep(400);
+    await idle();
+    sent = await calls();
+    await evaluate(`(()=>{document.activeElement?.blur();return true})()`);
+    const stops = [];
+    for (const shift of [false, false, false, true, true, true, true]) {
+        await press('Tab', shift);
+        stops.push(await evaluate(`(()=>{const a=document.activeElement;return !!a&&a!==document.body&&document.querySelector('.pb-ov').contains(a)})()`));
+    }
+    check('after a step with the focus gone, Ctrl+Shift+Z is heard and Tab / Shift+Tab stay inside the builder',
+        sent.some(([m]) => m === 'restoreLayout') && stops.every(Boolean), { sent, stops });
     await evaluate(`(()=>{const d=${HOST};d.toast=null;d.hist.past.length=0;d.hist.future.length=0;return true})()`);
 
     // Each press answers on screen within 200 ms (spec 2.6), measured from the press (pointerdown) to the
@@ -603,6 +684,120 @@ try {
     results.timing = timing;
     console.log(timing.map((t) => `${t.blocks} khối · ${t.press}: ${t.ms.join(' / ')} ms`).join('\n'));
     check('every press answers on screen within 200 ms (CPU ×4, 20 and 100 blocks)', timing.every((t) => t.worst >= 0 && t.worst <= 200), { slow: timing.filter((t) => t.worst < 0 || t.worst > 200) });
+
+    // The block actions, with real clicks. The static copy answers every call of the editor with nothing
+    // (null), as the editor answers a block it refused (a page of 100 blocks).
+    const host = `Alpine.$data(document.querySelector('[data-pb-host]'))`;
+    await open(1366, 900);
+    await click('#pb-tab-lib');
+    await sleep(200);
+    const before = await evaluate(`${host}.sel`);
+    await click('#pb-pane-lib button.pb-lib[x-on\\:click^="add("]');
+    await sleep(800);
+    const added = await evaluate(`({sel:${host}.sel,busy:${host}.busy})`);
+    check('a block the editor gives no place for (a full page) chooses no block', before === null && added.sel === null && added.busy === false, { before, ...added });
+
+    // «Nhân bản» in «Bố cục» and on the toolbar: the button pressed has the focus again once the copy is made
+    // a row's buttons show while the pointer is over the row (or the row holds the focus), as for a member
+    const hoverRow = async (i) => {
+        const p = await center(`li.pb-row[wire\\:key="pb-row-${i}"] .pb-row__b`);
+        if (!p) {
+            throw new Error(`no row ${i} in «Bố cục»`);
+        }
+        await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: p.x, y: p.y });
+        await sleep(150);
+    };
+    await click('#pb-tab-outline');
+    await sleep(200);
+    await hoverRow(1);
+    await click('[data-pb-dup="1"]');
+    await sleep(800);
+    const railDup = await evaluate(`(()=>{const a=document.activeElement;const b=document.querySelector('[data-pb-dup="1"]');return {on:a===b,label:a?.getAttribute('aria-label')??a?.tagName,busy:${host}.busy,disabled:b.disabled,sel:${host}.sel}})()`);
+    check('«Nhân bản» in «Bố cục» keeps the focus on the button pressed', railDup.on, railDup);
+    await clickBlock(1);
+    await until(`(${shown})(document.querySelector('[data-pb-bar]'))`, 'the block toolbar');
+    await click('[data-pb-bar-dup]');
+    await sleep(800);
+    const barDup = await evaluate(`(()=>{const a=document.activeElement;return {on:a===document.querySelector('[data-pb-bar-dup]'),label:a?.getAttribute('aria-label')??a?.tagName}})()`);
+    check('«Nhân bản» on the toolbar keeps the focus on the button pressed', barDup.on, barDup);
+
+    // a removal (no question in the builder), then the same row's «Xóa» pressed twice more while it is on
+    // its way (the editor's update held back): the editor hears one removal, so no other block goes with it
+    const heldCalls = [];
+    const held = [];
+    let hold = true;
+    page.on((m) => {
+        if (m.method !== 'Fetch.requestPaused') {
+            return;
+        }
+        try {
+            for (const c of JSON.parse(m.params.request.postData ?? '{}').components ?? []) {
+                heldCalls.push(...(c.calls ?? []).map((x) => x.method));
+            }
+        } catch {
+            // not an update of the editor
+        }
+        if (hold) {
+            held.push(m.params.requestId);
+        } else {
+            send('Fetch.continueRequest', { requestId: m.params.requestId }).catch(() => {});
+        }
+    });
+    await send('Fetch.enable', { patterns: [{ urlPattern: '*', resourceType: 'Fetch', requestStage: 'Request' }] });
+    const del = 'li.pb-row[wire\\:key="pb-row-2"] .pb-mini--del';
+    const confirmIfAsked = async () => {
+        if (await evaluate(`(${shown})(document.querySelector('.swal2-popup'))`).catch(() => false)) {
+            await sleep(300);
+            await click('.swal2-confirm');
+            await sleep(300);
+        }
+    };
+    await hoverRow(2);
+    await click(del);
+    await confirmIfAsked();
+    await until(`${host}.busy === true`, 'the removal on its way');
+    await hoverRow(2);
+    const twice = await center(del);
+    for (const clickCount of [1, 2]) {
+        for (const type of ['mousePressed', 'mouseReleased']) {
+            await send('Input.dispatchMouseEvent', { type, x: twice.x, y: twice.y, button: 'left', clickCount });
+        }
+    }
+    await sleep(600);
+    await confirmIfAsked();
+    hold = false;
+    for (const requestId of held.splice(0)) {
+        await send('Fetch.continueRequest', { requestId }).catch(() => {});
+    }
+    await sleep(1500);
+    await send('Fetch.disable');
+    const removals = heldCalls.filter((c) => c === 'removeBlock').length;
+    check('a removal pressed again while one is on its way sends one, not two', removals === 1, { removals, calls: heldCalls });
+
+    // at 900px (the panels are drawers) «Sửa nội dung» on a block of the editor opens the builder with the
+    // panel holding its form, «Thêm khối» with the panel holding the blocks
+    for (const [opener, side] of [['[data-block-edit="1"]', 'right'], ['[data-block-add-open]', 'left']]) {
+        stage = `900-${side}`;
+        await send('Emulation.setDeviceMetricsOverride', { width: 900, height: 1000, deviceScaleFactor: 1, mobile: false });
+        await send('Page.navigate', { url: 'about:blank' });
+        await send('Page.navigate', { url: `${base}/screens/editor.html` });
+        await until('document.readyState === "complete" && !!window.Alpine', 'the editor page');
+        await sleep(400);
+        // the editor's «Trình dựng» tab holds the block list; each button is scrolled to the middle first, as
+        // a member scrolls, clear of the editor's bar along the bottom
+        const middle = (sel) => evaluate(`(document.querySelector(${JSON.stringify(sel)})?.scrollIntoView({ block: 'center' }), true)`);
+        const tabBuilder = `button[aria-pressed][x-on\\:click="tab = 'builder'"]`;
+        await middle(tabBuilder);
+        await click(tabBuilder);
+        await sleep(300);
+        await middle(opener);
+        await click(opener);
+        await until(`(${shown})(document.querySelector('.pb-ov'))`, 'the builder layer');
+        await sleep(500);
+        const got = await evaluate(`(()=>{const ov=document.querySelector('.pb-ov');const close=document.querySelector(${JSON.stringify(side === 'left' ? '#pb-left .pb-dclose button' : '#pb-right .pb-dclose button')});return {drawer:ov.dataset.drawer??null,focus:document.activeElement===close,active:document.activeElement?.getAttribute('aria-label')??document.activeElement?.tagName,panel:(${shown})(document.querySelector(${JSON.stringify(side === 'left' ? '#pb-left' : '#pb-right')})),sel:${host}.sel,tab:${host}.tab}})()`);
+        check(`at 900 ${opener} opens the ${side} drawer`, got.drawer === side && got.focus && got.panel && (side === 'right' ? got.sel === 1 : got.tab === 'lib'), got);
+        await shot(`open-900-${side}`);
+    }
 } catch (e) {
     console.error(`could not finish: ${e.message}`);
     results.error = e.message;

@@ -29,6 +29,11 @@ html.pb-lock body {
     line-height: 1.5;
 }
 
+/* the layer takes the focus only when what held it went away (key(), focusBack()): no ring around the screen */
+.pb-ov:focus {
+    outline: none;
+}
+
 .pb-vh {
     position: absolute;
     width: 1px;

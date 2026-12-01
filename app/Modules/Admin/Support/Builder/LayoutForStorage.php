@@ -18,11 +18,13 @@ final readonly class LayoutForStorage
 {
     /**
      * @param  array<array-key, mixed>  $blocks  the editor's form of the blocks
+     * @param  bool  $keepForeign  do not refuse a picture of no library of this site (a layout put back
+     *                             to the editor, whose form then leaves such a picture out, as on any load)
      * @return list<array{type: string, props: array<string, mixed>}>
      *
      * @throws ValidationException when a formatted-text block shows a picture of no library of this site
      */
-    public function blocks(array $blocks): array
+    public function blocks(array $blocks, bool $keepForeign = false): array
     {
         $prose = app(EntryProseBody::class);
         $foreign = 0;
@@ -36,7 +38,7 @@ final readonly class LayoutForStorage
                 $foreign += $stored['foreign'];
             }
         }
-        if ($foreign > 0) {
+        if ($foreign > 0 && ! $keepForeign) {
             throw ValidationException::withMessages(['blocks' => __('entries.ed.body_foreign_images', ['n' => $foreign])]);
         }
 
