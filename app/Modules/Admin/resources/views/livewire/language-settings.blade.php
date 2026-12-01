@@ -130,7 +130,7 @@
         </ul>
 
         <div class="flex items-center gap-2 px-4 py-3 text-[calc(0.75rem+var(--user-text-boost))] text-text-muted">
-            <x-bs-admin::icon name="ri-information" class="shrink-0 size-[min(1.5rem,calc(0.875rem+var(--user-text-boost)))]" />{{ __('admin.lng.foot_off') }}
+            <x-bs-admin::icon name="ri-information" class="shrink-0 size-ic-sm" />{{ __('admin.lng.foot_off') }}
         </div>
     </div>
 

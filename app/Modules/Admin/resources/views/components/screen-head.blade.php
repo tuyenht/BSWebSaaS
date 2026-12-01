@@ -53,7 +53,7 @@
             @if (is_array($descLink) && ($descLink['url'] ?? '') !== '')
                 <a href="{{ $descLink['url'] }}" wire:navigate data-guide="desc-link"
                    class="hit-area relative inline-flex items-center gap-1.5 px-1 align-middle font-semibold text-primary-text underline underline-offset-2">
-                    <x-bs-admin::icon :name="$descLink['icon'] ?? 'ri-arrow-right'" class="size-[min(1.5rem,calc(0.875rem+var(--user-text-boost)))] shrink-0" /><span>{{ $descLink['label'] }}</span>
+                    <x-bs-admin::icon :name="$descLink['icon'] ?? 'ri-arrow-right'" class="size-ic-sm shrink-0" /><span>{{ $descLink['label'] }}</span>
                 </a>
             @endif
         </p>

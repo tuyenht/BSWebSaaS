@@ -310,3 +310,13 @@ it('refuses a gallery move into a locked record, out of a locked one, into itsel
     'a fourth level' => ['gia-cong-cnc', 'lich-su', 'Chỉ được lồng tối đa 3 cấp.'],
     'a record that is gone' => ['khong-co', null, 'Mục này không còn nữa — danh sách đã được tải lại.'],
 ]);
+
+it('draws a row that is not being dragged without a deprecation', function (): void {
+    $this->withoutDeprecationHandling();
+    $html = (string) $this->blade(
+        '<x-bs-admin::tree label="T" move="m"><x-bs-admin::tree.row :row="$rows[0]" name="Lịch sử"><x-bs-admin::tree.name>Lịch sử</x-bs-admin::tree.name></x-bs-admin::tree.row></x-bs-admin::tree>',
+        ['rows' => TreeRows::build([['key' => 'a', 'parent' => null]])],
+    );
+
+    expect($html)->toContain('data-k="a"')->not->toContain('data-drop=');
+});

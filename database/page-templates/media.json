@@ -1,0 +1,688 @@
+{
+ "slots": [
+  {
+   "slot": "about",
+   "file": "media/about.jpg",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+  },
+  {
+   "slot": "about-header",
+   "file": "media/about-header.webp",
+   "alt": {
+    "vi": "Xưởng cơ khí lớn với các máy tiện và máy công cụ"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/18569750/"
+  },
+  {
+   "slot": "about-letter",
+   "file": "media/about-letter.webp",
+   "alt": {
+    "vi": "Ba kỹ sư đội mũ bảo hộ xem máy tính bảng trong nhà máy thép"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/32845690/"
+  },
+  {
+   "slot": "cad-1",
+   "file": "media/cad-1.webp",
+   "alt": {
+    "vi": "Kỹ sư dùng bút chì soát bản vẽ kỹ thuật mặt bích"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/5324968/"
+  },
+  {
+   "slot": "ceo",
+   "file": "media/ceo.jpg",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+  },
+  {
+   "slot": "city-hero1",
+   "file": "media/city-hero1.jpg",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+  },
+  {
+   "slot": "city-hero2",
+   "file": "media/city-hero2.jpg",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+  },
+  {
+   "slot": "cnc-1",
+   "file": "media/cnc-1.webp",
+   "alt": {
+    "vi": "Dao phay cắt phôi thép trên máy phay CNC, phoi kim loại bắn ra"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/8865189/"
+  },
+  {
+   "slot": "cnc-2",
+   "file": "media/cnc-2.webp",
+   "alt": {
+    "vi": "Máy tiện đang tiện trục thép, vòi tưới dung dịch làm mát"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/11951233/"
+  },
+  {
+   "slot": "contact-header",
+   "file": "media/contact-header.webp",
+   "alt": {
+    "vi": "Mặt tiền nhà xưởng ốp thép nhìn từ dưới lên, nền trời"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/18709802/"
+  },
+  {
+   "slot": "elder",
+   "file": "media/elder.jpg",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+  },
+  {
+   "slot": "ev2",
+   "file": "media/ev2.jpg",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+  },
+  {
+   "slot": "event",
+   "file": "media/event.jpg",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+  },
+  {
+   "slot": "factory-1",
+   "file": "media/factory-1.webp",
+   "alt": {
+    "vi": "Xưởng dập sạch sẽ với hàng máy dập khung C xếp thẳng hàng"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/31352672/"
+  },
+  {
+   "slot": "factory-2",
+   "file": "media/factory-2.webp",
+   "alt": {
+    "vi": "Nhà xưởng sản xuất rộng, sàn sạch, kệ vật tư và xe tự hành"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/34207364/"
+  },
+  {
+   "slot": "farm",
+   "file": "media/farm.jpg",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+  },
+  {
+   "slot": "food-hero1",
+   "file": "media/food-hero1.jpg",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+  },
+  {
+   "slot": "food-hero2",
+   "file": "media/food-hero2.jpg",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+  },
+  {
+   "slot": "g1",
+   "file": "media/g1.jpg",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+  },
+  {
+   "slot": "g2",
+   "file": "media/g2.jpg",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+  },
+  {
+   "slot": "g3",
+   "file": "media/g3.jpg",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+  },
+  {
+   "slot": "g4",
+   "file": "media/g4.jpg",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+  },
+  {
+   "slot": "g5",
+   "file": "media/g5.jpg",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+  },
+  {
+   "slot": "g6",
+   "file": "media/g6.jpg",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+  },
+  {
+   "slot": "header",
+   "file": "media/header.jpg",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+  },
+  {
+   "slot": "hero",
+   "file": "media/hero.jpg",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+  },
+  {
+   "slot": "hero-1",
+   "file": "media/hero-1.webp",
+   "alt": {
+    "vi": "Trục chính máy CNC đang cắt kim loại với nước làm mát, cận cảnh trong nền tối"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/8865187/"
+  },
+  {
+   "slot": "hero-2",
+   "file": "media/hero-2.webp",
+   "alt": {
+    "vi": "Hàn công nghiệp với tia lửa màu hổ phách trong không gian tối"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/29976478/"
+  },
+  {
+   "slot": "hero-3",
+   "file": "media/hero-3.webp",
+   "alt": {
+    "vi": "Phôi kim loại nóng trong khuôn dập kín"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/31004832/"
+  },
+  {
+   "slot": "inspect-1",
+   "file": "media/inspect-1.webp",
+   "alt": {
+    "vi": "Thước cặp điện tử đo chiều dày dầm thép"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/36003972/"
+  },
+  {
+   "slot": "l1",
+   "file": "media/l1.png",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Logo mẫu vẽ bằng mã riêng cho kho mẫu — thay bằng logo đối tác thật (đã được đồng ý dùng tên)"
+  },
+  {
+   "slot": "l2",
+   "file": "media/l2.png",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Logo mẫu vẽ bằng mã riêng cho kho mẫu — thay bằng logo đối tác thật (đã được đồng ý dùng tên)"
+  },
+  {
+   "slot": "l3",
+   "file": "media/l3.png",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Logo mẫu vẽ bằng mã riêng cho kho mẫu — thay bằng logo đối tác thật (đã được đồng ý dùng tên)"
+  },
+  {
+   "slot": "l4",
+   "file": "media/l4.png",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Logo mẫu vẽ bằng mã riêng cho kho mẫu — thay bằng logo đối tác thật (đã được đồng ý dùng tên)"
+  },
+  {
+   "slot": "l5",
+   "file": "media/l5.png",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Logo mẫu vẽ bằng mã riêng cho kho mẫu — thay bằng logo đối tác thật (đã được đồng ý dùng tên)"
+  },
+  {
+   "slot": "l6",
+   "file": "media/l6.png",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Logo mẫu vẽ bằng mã riêng cho kho mẫu — thay bằng logo đối tác thật (đã được đồng ý dùng tên)"
+  },
+  {
+   "slot": "m1",
+   "file": "media/m1.jpg",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+  },
+  {
+   "slot": "m2",
+   "file": "media/m2.jpg",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+  },
+  {
+   "slot": "m3",
+   "file": "media/m3.jpg",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+  },
+  {
+   "slot": "m4",
+   "file": "media/m4.jpg",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+  },
+  {
+   "slot": "m5",
+   "file": "media/m5.jpg",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+  },
+  {
+   "slot": "m6",
+   "file": "media/m6.jpg",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+  },
+  {
+   "slot": "m7",
+   "file": "media/m7.jpg",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+  },
+  {
+   "slot": "m8",
+   "file": "media/m8.jpg",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+  },
+  {
+   "slot": "n-new-materials",
+   "file": "media/n-new-materials.webp",
+   "alt": {
+    "vi": "Giá đỡ các thanh thép và nhôm trong nhà xưởng"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/15508177/"
+  },
+  {
+   "slot": "office",
+   "file": "media/office.jpg",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+  },
+  {
+   "slot": "p-cnc-milled",
+   "file": "media/p-cnc-milled.webp",
+   "alt": {
+    "vi": "Dao phay CNC gia công khối nhôm, phoi kim loại bắn ra"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/10406128/"
+  },
+  {
+   "slot": "p-taplo-jig",
+   "file": "media/p-taplo-jig.webp",
+   "alt": {
+    "vi": "Đồ gá lắp ráp với các kẹp vàng giữ chi tiết kim loại"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/17937669/"
+  },
+  {
+   "slot": "p-weld-jig-frame",
+   "file": "media/p-weld-jig-frame.webp",
+   "alt": {
+    "vi": "Hàn các ống thép được kẹp trên tấm đồ gá"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/36522037/"
+  },
+  {
+   "slot": "partners-header",
+   "file": "media/partners-header.webp",
+   "alt": {
+    "vi": "Các kỹ sư trao đổi bên cạnh khung máy trong xưởng"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/3862129/"
+  },
+  {
+   "slot": "pet",
+   "file": "media/pet.jpg",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+  },
+  {
+   "slot": "poster",
+   "file": "media/poster.jpg",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+  },
+  {
+   "slot": "pr-headlamp-jig",
+   "file": "media/pr-headlamp-jig.webp",
+   "alt": {
+    "vi": "Trạm kiểm tra tự động hóa với xi lanh khí nén và ống dẫn"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/18471551/"
+  },
+  {
+   "slot": "r1",
+   "file": "media/r1.jpg",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+  },
+  {
+   "slot": "r2",
+   "file": "media/r2.jpg",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+  },
+  {
+   "slot": "r3",
+   "file": "media/r3.jpg",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+  },
+  {
+   "slot": "r4",
+   "file": "media/r4.jpg",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+  },
+  {
+   "slot": "r5",
+   "file": "media/r5.jpg",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+  },
+  {
+   "slot": "r6",
+   "file": "media/r6.jpg",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+  },
+  {
+   "slot": "re3",
+   "file": "media/re3.jpg",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+  },
+  {
+   "slot": "s2",
+   "file": "media/s2.jpg",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+  },
+  {
+   "slot": "sea-hero",
+   "file": "media/sea-hero.jpg",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+  },
+  {
+   "slot": "sl-about",
+   "file": "media/sl-about.jpg",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+  },
+  {
+   "slot": "sl-g1",
+   "file": "media/sl-g1.jpg",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+  },
+  {
+   "slot": "sl-g2",
+   "file": "media/sl-g2.jpg",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+  },
+  {
+   "slot": "sl-g3",
+   "file": "media/sl-g3.jpg",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+  },
+  {
+   "slot": "sl-g4",
+   "file": "media/sl-g4.jpg",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+  },
+  {
+   "slot": "sl-g5",
+   "file": "media/sl-g5.jpg",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+  },
+  {
+   "slot": "sl-g6",
+   "file": "media/sl-g6.jpg",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+  },
+  {
+   "slot": "sl-s1",
+   "file": "media/sl-s1.jpg",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+  },
+  {
+   "slot": "sl-s2",
+   "file": "media/sl-s2.jpg",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+  },
+  {
+   "slot": "sl-s3",
+   "file": "media/sl-s3.jpg",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+  },
+  {
+   "slot": "solar",
+   "file": "media/solar.jpg",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+  },
+  {
+   "slot": "space",
+   "file": "media/space.jpg",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+  },
+  {
+   "slot": "svc",
+   "file": "media/svc.jpg",
+   "alt": {
+    "vi": ""
+   },
+   "decorative": true,
+   "license": "Minh hoạ trung tính vẽ bằng mã riêng cho kho mẫu — toàn quyền sử dụng, không cần ghi nguồn"
+  },
+  {
+   "slot": "weld-2",
+   "file": "media/weld-2.webp",
+   "alt": {
+    "vi": "Cận cảnh mỏ hàn và đường hàn trên tấm thép tại bàn gá"
+   },
+   "decorative": false,
+   "license": "Pexels License (https://www.pexels.com/license/): dùng thương mại, không cần ghi nguồn. Nguồn: https://www.pexels.com/photo/36522037/"
+  }
+ ]
+}

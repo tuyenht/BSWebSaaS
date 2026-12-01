@@ -543,7 +543,7 @@ it('shows a member without catalog.view the no-permission card naming their role
             ->assertSee(__('catalog.noperm_title'))
             ->assertSee(__('catalog.noperm_text', ['role' => 'Cộng tác viên']))
             ->assertDontSee('Contributor')
-            ->assertSee(__('catalog.noperm_back'))
+            ->assertSee(__('admin.state.back'))
             ->assertSeeHtml('data-state="noperm"')
             ->assertSeeHtml('role="status"')
             ->assertDontSee('Mũi khoan thép gió dài')

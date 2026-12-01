@@ -239,7 +239,7 @@
     @if ($failed)
         <x-bs-admin::card flush role="alert" data-state="error" class="min-w-0">
             <div class="flex max-w-160 flex-col items-start gap-3 px-6 py-8">
-                <x-bs-admin::icon name="ri-wifi-off" class="size-[calc(2rem+var(--user-text-boost))] text-primary-text" />
+                <x-bs-admin::icon name="ri-wifi-off" class="size-ic-xl text-primary-text" />
                 <h2 class="{{ $h2 }}">{{ __('leads.error_title') }}</h2>
                 <p class="m-0 text-body text-text [text-wrap:pretty]">{{ __('leads.error_text') }}</p>
                 <x-bs-admin::button color="primary" wire:click="$refresh">
@@ -250,7 +250,7 @@
     @elseif ($empty)
         <x-bs-admin::card flush role="status" data-state="empty" class="min-w-0">
             <div class="flex max-w-160 flex-col items-start gap-3 px-6 py-8">
-                <x-bs-admin::icon name="ri-mail-open" class="size-[calc(2rem+var(--user-text-boost))] text-primary-text" />
+                <x-bs-admin::icon name="ri-mail-open" class="size-ic-xl text-primary-text" />
                 <h2 class="{{ $h2 }}">{{ __('leads.empty_title') }}</h2>
                 <p class="m-0 text-body text-text [text-wrap:pretty]">{{ __('leads.empty_text') }}</p>
                 <ol class="m-0 flex list-decimal flex-col gap-1.5 ps-5 text-body text-text">
@@ -271,14 +271,16 @@
                     <x-bs-admin::search id="leads-search" :label="__('leads.search_label')" :placeholder="__('leads.search_hint')"
                         :clear-label="__('leads.search_clear')" clear-action="$set('search', '')" :clear-on="trim($search) !== ''" kbd wire:model.live.debounce.300ms="search" data-guide="search" />
                 </div>
+                {{-- In the narrow column beside the lead (from 940 of the screen) search and «Lọc» share the row and
+                     «Chọn tất cả» drops under them (board 16 .kl-tools then .kl-selall) --}}
                 @if ($canManage && $rowUlids !== [] && ! $inTrash)
-                    <div class="min-w-0">
+                    <div class="min-w-0 @min-[58.75rem]/kl:order-last @min-[58.75rem]/kl:basis-full" data-lead-pick-all>
                         <x-bs-admin::list.check :checked="$allState" :label="__('leads.select_all')" :aria-label="__('leads.select_all_aria', ['n' => $num(count($rowUlids))])" visible wire:click="{{ $selectCall }}" />
                     </div>
                 @endif
                 {{-- From 940 (the screen's own width) the list is the narrow column beside the lead: its filters
                      fold into the one «Lọc» button there too, opening as a panel under it (board 16) --}}
-                <x-bs-admin::filter-panel class="ms-auto" :sections="$sections" :active="$filterCount" :active-narrow="$filterCount + ($tab !== 'all' ? 1 : 0)"
+                <x-bs-admin::filter-panel opens="dropdown" class="ms-auto" :sections="$sections" :active="$filterCount" :active-narrow="$filterCount + ($tab !== 'all' ? 1 : 0)"
                     :split-at="['one' => '@min-[58.75rem]/kl:block', 'sections' => '@min-[58.75rem]/kl:hidden']"
                     clear="clearAllFilters" :clear-closes="true" :results="__('leads.show_n', ['n' => $fmt($countOf($matchN))])" :label="__('admin.list.filter')" />
             </div>
@@ -349,7 +351,7 @@
                     </div>
                 @empty
                     <div class="flex flex-col items-center justify-center gap-2 border-t border-border px-4 py-12 text-center text-body text-text-muted">
-                        <x-bs-admin::icon name="ri-search-eye" class="size-[calc(2rem+var(--user-text-boost))] text-text-faint" />
+                        <x-bs-admin::icon name="ri-search-eye" class="size-ic-xl text-text-faint" />
                         <span>{{ $narrowed ? __('leads.no_match') : ($inTrash ? __('leads.trash_empty') : __('leads.none_here')) }}</span>
                         @if ($narrowed)
                             <x-bs-admin::button variant="outline" color="secondary" wire:click="clearAllFilters">{{ __('admin.list.clear_filters') }}</x-bs-admin::button>
@@ -435,14 +437,14 @@
                         <div class="flex flex-col gap-1.5">
                             <span class="text-small font-medium text-text-strong" id="leads-st-label">{{ __('leads.status_label') }}</span>
                             {{-- The shared segmented choice (board 16 .kl-stbox .sx-seg): one frame, the three steps side by
-                                 side, each drawn at the row-control height with a 40 / 44 hit area (the shared `seg`); they wrap when the frame is too narrow. A radio group: one Tab stop on the
+                                 side, each drawn at the row-control height with a 40 / 44 hit area (the shared `seg`, which also draws the chosen one from aria-checked); they wrap when the frame is too narrow. A radio group: one Tab stop on the
                                  chosen step, ← → (↑ ↓) choose the next one, as a radio group does. --}}
                             <div role="radiogroup" aria-labelledby="leads-st-label" class="seg self-start" data-lead-status
                                  x-on:keydown="const d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[$event.key]; if (! d) return; $event.preventDefault(); const b = [...$el.querySelectorAll('[role=radio]')], n = b[(Math.max(0, b.indexOf(document.activeElement)) + d + b.length) % b.length]; n.focus(); n.click()">
                                 @foreach ($segs as [$key, $icon])
                                     @php $isSt = $d['status'] === $key; @endphp
                                     <button type="button" role="radio" aria-checked="{{ $isSt ? 'true' : 'false' }}" tabindex="{{ $isSt ? '0' : '-1' }}"
-                                        class="inline-flex items-center justify-center gap-1.5 aria-checked:bg-surface aria-checked:font-semibold aria-checked:text-primary-text aria-checked:shadow-[0_1px_2px_rgb(56_65_74/0.15),inset_0_0_0_1px_color-mix(in_srgb,var(--color-primary-text)_45%,transparent)]"
+                                        class="inline-flex items-center justify-center gap-1.5"
                                         wire:click="setStatus({{ Js::from($open->ulid) }}, {{ Js::from($key) }})">
                                         <x-bs-admin::icon :name="$icon" class="size-4 shrink-0" />{{ __('leads.st_'.$key) }}
                                     </button>
@@ -537,7 +539,7 @@
                 </div>
             @else
                 <div class="flex flex-col items-center justify-center gap-2 px-4 py-12 text-center text-body text-text-muted">
-                    <x-bs-admin::icon name="ri-mail" class="size-[calc(2rem+var(--user-text-boost))] text-text-faint" />
+                    <x-bs-admin::icon name="ri-mail" class="size-ic-xl text-text-faint" />
                     <span>{{ __('leads.pick_one') }}</span>
                 </div>
             @endif
