@@ -348,6 +348,9 @@ it('draws the card in the builder rail and the dialog with every template while 
             ->assertSeeHtml('data-tpl-picker')
             ->assertSeeHtml('data-bs-lazy="bsTplPick"')
             ->assertSeeHtml('data-tpl="'.ptlKey('Nha khoa').'"')
-            ->assertSee(__('entries.tpl.sub_append'));
+            ->assertSee(__('entries.tpl.sub_append'))
+            // the search order is bound as an object: a string style binding would replace x-show's display:none
+            ->assertSeeHtml('x-bind:style="{ order: v.order[')
+            ->assertDontSeeHtml("x-bind:style=\"'order:");
     });
 });

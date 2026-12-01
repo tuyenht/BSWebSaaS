@@ -3,7 +3,8 @@
      row, each with its glyph, name and what it holds, «· ⚠ có lưu ý trước khi đăng» after it when it carries
      a note to read before publishing. The search ignores Vietnamese marks and ranks the templates as the library's own search
      does — the whole search in the name, then every word starting a word of the name, then each word in
-     the name — the groups by their best template (CSS order; every card is drawn once, here). Alpine part bsTplPick
+     the name — the groups by their best template (CSS order, bound as an object so Alpine merges it with x-show's
+     display: a string would replace the whole style and keep hidden cards shown; every card is drawn once, here). Alpine part bsTplPick
      (admin-builder.js, loaded lazily). A card
      inserts its template at the end of this language's layout (AppliesPageTemplates::applyPageTemplate);
      the dialog closes and the builder redraws. When nothing was inserted the dialog stays open and says
@@ -46,11 +47,11 @@
         <p class="m-0 text-small text-text-muted" x-show="v.n === 0" style="display: none" x-text="none()" data-tpl-none></p>
         <div class="flex flex-col gap-2" x-bind:aria-busy="busy !== null ? 'true' : 'false'">
             @foreach ($tplGroups as $gi => $tplGroup)
-                <section class="flex flex-col gap-2" x-show="{{ $gi }} in v.gorder" x-bind:style="'order:' + v.gorder[{{ $gi }}]" aria-labelledby="tpl-g-{{ $gi }}">
+                <section class="flex flex-col gap-2" x-show="{{ $gi }} in v.gorder" x-bind:style="{ order: v.gorder[{{ $gi }}] }" aria-labelledby="tpl-g-{{ $gi }}">
                     <h3 class="tpl-pick__gh" id="tpl-g-{{ $gi }}">{{ $tplGroup['label'] }}</h3>
                     <div class="tpl-pick__grid">
                         @foreach ($tplGroup['items'] as $tplItem)
-                            <button type="button" class="tpl-pick__card" x-show="shown(@js($tplItem['key']))" x-bind:style="'order:' + v.order[@js($tplItem['key'])]"
+                            <button type="button" class="tpl-pick__card" x-show="shown(@js($tplItem['key']))" x-bind:style="{ order: v.order[@js($tplItem['key'])] }"
                                     x-on:click="apply(@js($tplItem['key']))" x-bind:aria-busy="busy === @js($tplItem['key']) ? 'true' : 'false'"
                                     x-bind:class="busy !== null && busy !== @js($tplItem['key']) ? 'opacity-60' : ''" data-tpl="{{ $tplItem['key'] }}">
                                 <span class="tpl-pick__ic" aria-hidden="true"><x-bs-admin::icon :name="\Illuminate\Support\Str::beforeLast($tplItem['icon'], '-line')" class="size-[calc(1.25rem+var(--user-text-boost)*0.5)]" /></span>
