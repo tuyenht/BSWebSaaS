@@ -43,7 +43,7 @@ release_smoke() {
     expect "trang đăng nhập website.baoson.net trả lời" "${n}" "200"
     # a guest is sent to the login page: this shows the route and the worker answer, it does not render the screen
     local p
-    for p in /admin /admin/content /admin/menus /admin/media /admin/taxonomies /admin/settings/general /admin/settings/advanced /admin/settings/permalinks /admin/settings/redirects; do
+    for p in /admin /admin/content /admin/menus /admin/media /admin/taxonomies /admin/settings/general /admin/settings/advanced /admin/settings/permalinks /admin/settings/redirects /admin/notifications /admin/account; do
         n=$(curl -s -o /dev/null -w '%{http_code}' "https://${HOST}${p}" || true)
         expect "màn ${p} trả lời khách bằng chuyển sang đăng nhập" "${n}" "302"
     done
