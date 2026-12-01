@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
-import { blankHtml, CODES, fit, fold, formsKeeper, insPick, makeNonce, pacer, rankTemplates, tplPick, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
+import { blankHtml, CODES, current, fit, fold, formsKeeper, insPick, makeNonce, pacer, rankTemplates, stamp, tplPick, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
 
 const ORIGIN = 'https://admin.example.test';
 const shownWin = { name: 'shown' };
@@ -582,4 +582,29 @@ test('each «Chèn khối vào đây» is read with the block it goes before; a 
     assert.equal(label('.pbx-pick[data-i="1"]'), 'Chọn khối Giá $& $1');
     assert.equal(label('.pbx-ins[data-i="2"]'), 'Chèn khối vào đây', 'written text has no name to read');
     assert.equal(label('.pbx-end'), null);
+});
+
+test('a click on the page counts only from a page drawn from the blocks as they are now', () => {
+    const frames = { a: { rev: 1, print: 'vi\nT\n[A,B]' }, b: { rev: 0, print: null } };
+    assert.equal(current(frames.a, 1), true);
+    assert.equal(current(frames.b, 1), false);
+    assert.equal(current(null, 0), false);
+
+    // a move is sent (rev 2) and lands (rev 3): the old page waits for the new one
+    assert.equal(current(frames.a, 3), false);
+    frames.b = { rev: 3, print: 'vi\nT\n[B,A]' };
+    // the new page fails to load: an update that keeps the blocks [B,A] does not make the old page current
+    stamp(frames, ['a', null], 'vi\nT\n[B,A]', 5);
+    assert.equal(current(frames.a, 5), false, 'the old page still shows [A,B]');
+
+    // an update that changed nothing: the page on screen and the one on its way are current again
+    stamp(frames, ['a', 'b'], 'vi\nT\n[B,A]', 6);
+    assert.equal(current(frames.b, 6), true);
+    assert.equal(current(frames.a, 6), false);
+    stamp(frames, ['a', 'b'], 'vi\nT\n[A,B]', 7);
+    assert.equal(current(frames.a, 7), true);
+    // a frame never drawn is never current
+    const blank = { rev: 0, print: null };
+    stamp({ blank }, ['blank'], null, 8);
+    assert.equal(current(blank, 8), false);
 });

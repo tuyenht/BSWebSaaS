@@ -93,6 +93,26 @@ export function trusted(event, { origin, frames, count }) {
  * When the next load may go: `ask(delay, run)` runs it `delay` ms from now (a later ask replaces an
  * earlier one) but never sooner than `gap` ms after the last run.
  */
+// The frame's places (data-pb-i) are right only while the page it shows was drawn from the blocks as
+// they are: `rev` counts the editor's updates (one more when an update is sent and when it lands),
+// each frame keeps the `rev` and the print (language, title, blocks) it was drawn at. A click on the
+// page counts only from a frame at the current `rev`.
+export function current(frame, rev) {
+    return !!frame && frame.rev === rev;
+}
+
+// An update that left the blocks as they were: the frame on screen and the one on its way, each drawn
+// from this same print, are current again. A frame drawn from another print (the old page kept on
+// screen after a failed load) is not.
+export function stamp(frames, keys, print, rev) {
+    for (const k of keys) {
+        const f = k ? frames[k] : null;
+        if (f && f.print !== null && f.print === print) {
+            f.rev = rev;
+        }
+    }
+}
+
 export function pacer({ now = () => Date.now(), later = (f, ms) => setTimeout(f, ms), cancel = (t) => clearTimeout(t), gap = GAP } = {}) {
     let timer = null;
     let last = -Infinity;
@@ -247,7 +267,7 @@ export function builder(cfg) {
         address: '',
         preview: cfg.preview || null,
         opener: null,
-        frames: { a: { win: null, nonce: null, rev: 0 }, b: { win: null, nonce: null, rev: 0 } },
+        frames: { a: { win: null, nonce: null, rev: 0, print: null }, b: { win: null, nonce: null, rev: 0, print: null } },
         // how many updates of the editor have landed: a page drawn before the last one may show the
         // blocks at other places, so what is clicked on it is not acted on until the new page is in
         rev: 0,
@@ -298,9 +318,14 @@ export function builder(cfg) {
             this.$watch('sel', (i) => this.tell('select', { i, show: true }));
             const lw = window.Livewire;
             if (lw && typeof lw.hook === 'function') {
-                this._off = lw.hook('commit', ({ component, succeed }) => {
+                this._off = lw.hook('commit', ({ component, succeed, fail }) => {
                     if (component && this.$wire && component.id === this.$wire.$id) {
+                        // on its way, the update may move the blocks: the page on screen waits for it
+                        this.rev++;
                         succeed(() => requestAnimationFrame(() => this.changed()));
+                        if (typeof fail === 'function') {
+                            fail(() => this.keepRev());
+                        }
                     }
                 });
             }
@@ -551,10 +576,7 @@ export function builder(cfg) {
         // an update that left the blocks as they were: the page on screen (or the one on its way) still
         // shows them where they are
         keepRev() {
-            const same = this.frames[this.loading ?? this.shown];
-            if (same && this.lastPrint !== null && this.printNow() === this.lastPrint) {
-                same.rev = this.rev;
-            }
+            stamp(this.frames, [this.shown, this.loading], this.printNow(), this.rev);
         },
 
         // the right panel's forms could not be drawn (formsKeeper): why, in the words the frame's refusals use
@@ -617,7 +639,7 @@ export function builder(cfg) {
             this.view = 'frame';
             const slot = this.shown === 'a' ? 'b' : 'a';
             const nonce = makeNonce();
-            this.frames[slot] = { win: this.$refs['frame_' + slot].contentWindow, nonce, rev: this.rev };
+            this.frames[slot] = { win: this.$refs['frame_' + slot].contentWindow, nonce, rev: this.rev, print };
             this.loading = slot;
             const form = this.$refs.form;
             form.elements.locale.value = this.$wire.locale;
@@ -692,7 +714,7 @@ export function builder(cfg) {
                 this.scroll = { i: d.i, off: d.off };
             } else if (d.type === 'key' && d.key === 'Escape') {
                 this.escape(true);
-            } else if ((d.type === 'select' || d.type === 'insert') && this.frames[this.shown].rev === this.rev) {
+            } else if ((d.type === 'select' || d.type === 'insert') && current(this.frames[this.shown], this.rev)) {
                 if (d.type === 'select') {
                     this.choose(d.i, d.kb === true);
                 } else {
