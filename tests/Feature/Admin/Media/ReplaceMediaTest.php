@@ -151,6 +151,19 @@ function rplExpectUntouched(Media $media, stdClass $before, int $total, string $
             ->diff(DB::connection('pgsql_admin')->table('media')->pluck('storage_key'))->values()->all())->toBe([]);
 }
 
+/** What every query that looks a file up by its ulid from now on says: whether it names the website itself, besides RLS. */
+function rplWatchScope(): ArrayObject
+{
+    $scoped = new ArrayObject;
+    DB::listen(function (QueryExecuted $query) use ($scoped): void {
+        if (preg_match('/ from "media" .*"ulid" = \?/', $query->sql) === 1) {
+            $scoped[] = str_contains($query->sql, '"site_id" = ?');
+        }
+    });
+
+    return $scoped;
+}
+
 describe('what a replace changes', function (): void {
     it('keeps the row and its words and gives it the new file under a new address', function (): void {
         $user = rplUser();
@@ -587,10 +600,14 @@ describe('the storage ceiling', function (): void {
         $this->withoutMiddleware(PreventRequestForgery::class);
         $media = rplFile('may.png', rplPng(1, 1, str_repeat('x', 900)), [], $site ?? 1);
         rplCap(2_000_000);
+        $user = rplUser();
+        $scoped = rplWatchScope();
 
-        $this->actingAs(rplUser())->postJson('http://a.test/admin/media/presign', [
+        $this->actingAs($user)->postJson('http://a.test/admin/media/presign', [
             'filename' => 'moi.png', 'mime' => 'image/png', 'size' => $size, 'replaces' => $media->ulid,
         ])->assertStatus($status);
+
+        expect($scoped->getArrayCopy())->toBe([true]);
     })->with([
         'smaller' => [500, 200, null],
         'larger' => [5000, 422, null],
@@ -609,6 +626,8 @@ describe('who may', function (): void {
         app(Tenancy::class)->enter(1, function () use ($user, $media, $temp): void {
             rplOpen($user, $media)->assertDontSee(__('media.drw.replace_btn'))
                 ->call('replaceDetail', $media->ulid, $temp)->assertForbidden();
+            // refused before anything is looked up: no answer about which files exist
+            rplOpen($user, $media)->call('replaceDetail', '01ARZ3NDEKTSV4RRFFQ69G5FAV', $temp)->assertForbidden();
         });
 
         rplExpectUntouched($media, $before, $total, rplPng(1, 1));
@@ -661,7 +680,36 @@ describe('who may', function (): void {
         expect(rplRow($media)->hash)->toBe(hash('sha256', rplPng(2, 2)));
     });
 
-    it('re-reads the row under its lock with the same right: a file handed over meanwhile is not touched', function (): void {
+    it('re-reads the row under its lock: a file handed over or binned while it is checked is not touched', function (array $change): void {
+        $user = rplUser(['media.view', 'media.upload', 'media.delete.own']);
+        $media = rplFile('may.png', rplPng(1, 1), ['created_by' => $user->id]);
+        $total = rplTotal();
+        $temp = rplStage(rplPng(2, 2));
+        $changed = false;
+
+        app(Tenancy::class)->enter(1, function () use ($user, $media, $temp, $change, &$changed): void {
+            $page = rplOpen($user, $media);
+            // at the check for a copy: after the row was first read, before it is locked
+            DB::listen(function (QueryExecuted $query) use ($media, $change, &$changed): void {
+                if (! $changed && preg_match('/ from "media" .*"hash" = \?/', $query->sql) === 1) {
+                    $changed = true;
+                    DB::connection('pgsql_admin')->table('media')->where('id', $media->id)->update($change);
+                }
+            });
+            $page->call('replaceDetail', $media->ulid, $temp)
+                ->assertSet('toast', __('media.err_replace_gone'))->assertSet('toastTone', 'error');
+        });
+
+        expect($changed)->toBeTrue()
+            ->and(rplRow($media)->hash)->toBe(hash('sha256', rplPng(1, 1)))
+            ->and(Storage::disk('r2')->allFiles())->toBe([$media->storage_key])
+            ->and(rplTotal())->toBe($total);
+    })->with([
+        'handed over' => [['created_by' => null]],
+        'binned' => [['deleted_at' => '2026-12-01 00:00:00+00']],
+    ]);
+
+    it('reads the row with the same right as the screen: a file handed over meanwhile is not touched', function (): void {
         $user = rplUser(['media.view', 'media.upload', 'media.delete.own']);
         $media = rplFile('may.png', rplPng(1, 1), ['created_by' => $user->id]);
         $temp = rplStage(rplPng(2, 2));
@@ -728,27 +776,37 @@ describe('who may', function (): void {
         $mine = rplFile('may.png', rplPng(1, 1, 'của mình'));
         $before = rplRow($theirs);
         $temp = rplStage(rplPng(2, 2));
-        $scoped = [];
 
-        app(Tenancy::class)->enter(1, function () use ($user, $theirs, $mine, $temp, &$scoped): void {
+        app(Tenancy::class)->enter(1, function () use ($user, $theirs, $mine, $temp): void {
             rplOpen($user, $theirs)->assertSet('pickerDetailUlid', null)
                 ->call('replaceDetail', $theirs->ulid, $temp)->assertSet('toast', __('media.err_replace_gone'));
             // a forged ulid beside an open file of one's own
             rplOpen($user, $mine)->call('replaceDetail', $theirs->ulid, $temp)->assertSet('toast', __('media.err_replace_gone'));
 
-            DB::listen(function (QueryExecuted $query) use (&$scoped): void {
-                if (preg_match('/ from "media" .*"ulid" = \?/', $query->sql) === 1) {
-                    $scoped[] = str_contains($query->sql, '"site_id" = ?');
-                }
-            });
             expect(fn () => app(ReplaceMedia::class)->handle(Media::query()->where('ulid', $theirs->ulid), $temp))
                 ->toThrow(MediaRejectedException::class, 'replace_gone');
         });
 
-        expect($scoped)->not->toBe([])->not->toContain(false) // the query itself names the website, besides RLS
-            ->and(rplRow($theirs))->toEqual($before)
+        expect(rplRow($theirs))->toEqual($before)
             ->and(rplRow($mine)->hash)->toBe(hash('sha256', rplPng(1, 1, 'của mình')))
             ->and(Storage::disk('r2')->exists($theirs->storage_key))->toBeTrue();
+    });
+
+    it('names the website in every query that looks the file up, besides RLS', function (): void {
+        $user = rplUser();
+        $media = rplFile('may.png', rplPng(1, 1));
+        $temp = rplStage(rplPng(2, 2));
+
+        $scoped = app(Tenancy::class)->enter(1, function () use ($user, $media, $temp): ArrayObject {
+            $page = rplOpen($user, $media);
+            $scoped = rplWatchScope();
+            $page->call('replaceDetail', $media->ulid, $temp)->assertSet('toastTone', 'success');
+
+            return $scoped;
+        });
+
+        expect(count($scoped))->toBeGreaterThanOrEqual(4) // the endpoint's two looks, the action's, the one under the lock
+            ->and($scoped->getArrayCopy())->not->toContain(false);
     });
 
     it('does nothing to a drawer left open on a website this request is not on', function (): void {
