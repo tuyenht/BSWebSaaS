@@ -2,6 +2,7 @@
 
 namespace App\Modules\Admin\Livewire\Platform\Support;
 
+use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\SiteOwner;
 use App\Modules\Admin\Support\Sites\SiteDirectory;
 use App\Modules\Admin\Support\Sites\SitePermissions;
@@ -121,6 +122,8 @@ final class StartDialog extends Component
 
     public function boot(): void
     {
+        // the console's box only: a website's host never answers it, whoever is signed in there
+        abort_unless(AdminPlane::isPlatform(), 404);
         abort_unless(app(SitePermissions::class)->canImpersonate(auth()->user()), 403);
     }
 
@@ -136,6 +139,8 @@ final class StartDialog extends Component
         if (! is_string($code) || ! in_array($code, self::BACK_CODES, true) || $pending === null) {
             return;
         }
+        // shown once: the same way back opened again (a reload, the address replayed) is the plain list
+        $session->forget(self::PENDING);
 
         $this->open($pending['site']);
         if (! $this->isOpen) {

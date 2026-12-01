@@ -8,6 +8,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
+use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -29,6 +30,8 @@ beforeEach(function (): void {
     app(TeamContext::class)->forget();
     app(PlatformAccess::class)->forgetMemo();
     app()->setLocale('vi'); // Livewire::test renders outside the locale middleware
+    // the console's pages are tested where they are served: Livewire's test requests are built on this host
+    $this->app->instance('request', Request::create(wsHost().'/sites'));
     // the seeded ulids are not real ones, and the screens take only ulids from the browser
     $admin = DB::connection('pgsql_admin');
     $admin->table('tenants')->where('id', 1)->update(['ulid' => (string) Str::ulid()]);

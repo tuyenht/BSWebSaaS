@@ -107,10 +107,10 @@ function supportAudit(): array
     return AuditLog::query()->orderBy('id')->pluck('action')->all();
 }
 
-/** Where a website sends the support desk's browser back: the console, with what went wrong. */
-function supportBack(string $code): string
+/** Where website $site sends the support desk's browser back: the console, with what went wrong and which website. */
+function supportBack(string $code, int $site = 1): string
 {
-    return route('platform.support.back', ['e' => $code]);
+    return route('platform.support.back', ['e' => $code, 's' => Site::query()->findOrFail($site)->ulid]);
 }
 
 // ── entering ────────────────────────────────────────────────────────────────────────
@@ -167,14 +167,24 @@ it('lets each link work once, within a minute, in the browser it was made for, o
             enterSupport($this, $token)->assertRedirect(supportBack('link_invalid'));
         })(),
         'another browser' => enterSupport($this, $token, ua: 'Mozilla/5.0 (someone else)')->assertRedirect(supportBack('link_invalid')),
-        'another site' => enterSupport($this, $token, host: 'b.test')->assertRedirect(supportBack('link_invalid')),
-        'no token' => $this->get('http://a.test/admin/support/enter')->assertRedirect(supportBack('link_invalid')),
+        'another site' => enterSupport($this, $token, host: 'b.test')->assertRedirect(supportBack('link_invalid', 2)),
     };
 
     if ($case !== 'used twice') {
         $this->assertGuest();
     }
-})->with(['used twice', 'too late', 'another browser', 'another site', 'no token']);
+})->with(['used twice', 'too late', 'another browser', 'another site']);
+
+it('keeps the console\'s address from an address with no token: it goes to the website\'s sign-in page', function (string $url): void {
+    supportMember(1, 'owner');
+
+    $this->get($url)->assertRedirect(route('admin.login'))->assertSessionHasErrors('email');
+    $this->assertGuest();
+})->with([
+    'no token' => 'http://a.test/admin/support/enter',
+    'an empty token' => 'http://a.test/admin/support/enter?token=',
+    'a token that is not text' => 'http://a.test/admin/support/enter?token[]=x',
+]);
 
 it('keeps the console\'s address off a customer\'s own domain: a refused link there goes to the website\'s sign-in page', function (): void {
     $owner = supportMember(1, 'owner');
@@ -190,6 +200,22 @@ it('keeps the console\'s address off a customer\'s own domain: a refused link th
     $this->assertGuest();
     // the link itself is untouched by this and still opens the session on the platform subdomain
     enterSupport($this, $token)->assertStatus(303);
+});
+
+it('ends a session on a customer\'s own domain with the website\'s sign-in page, never the console\'s address', function (): void {
+    $owner = supportMember(1, 'owner');
+    DB::connection('pgsql_admin')->table('domains')->insert([
+        'site_id' => 1, 'hostname' => 'congty-a.test', 'kind' => 'custom', 'is_primary' => false, 'is_redirect' => false,
+        'verified_at' => now(), 'ssl_status' => 'active', 'created_at' => now(), 'updated_at' => now(),
+    ]);
+    enterSupport($this, supportToken(platformStaff('support'), $owner, 15))->assertStatus(303);
+
+    $this->travel(16)->minutes();
+
+    $this->get('http://congty-a.test/admin')->assertRedirect(route('admin.login'))
+        ->assertSessionHas('status', __('admin.support.ended'));
+    $this->assertGuest();
+    expect(AuditLog::query()->where('action', 'support.session.ended')->sole()->meta)->toBe(['why' => 'expired']);
 });
 
 it('replaces a session the browser already had on the site host', function (): void {
@@ -699,7 +725,7 @@ it('ends an open support session at its next request once the owner switches sup
         ->call('toggleSupport')->call('save')->assertReturned(true));
     app('auth')->forgetGuards();
 
-    $this->get('http://a.test/admin')->assertRedirectContains('/admin/login');
+    $this->get('http://a.test/admin')->assertRedirect(supportBack('ended'));
     $this->assertGuest();
     expect(AuditLog::query()->where('action', 'support.session.ended')->sole()->meta)->toBe(['why' => 'switched_off'])
         ->and(AuditLog::query()->where('action', 'settings.support_access.changed')->sole()->meta)->toEqual(['enabled' => false, 'was' => true]);

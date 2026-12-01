@@ -6,6 +6,7 @@ namespace App\Modules\Admin\Http\Middleware;
 
 use App\Modules\Admin\Http\Controllers\BuilderPreviewController;
 use App\Modules\Admin\Support\SupportAccess;
+use App\Modules\Admin\Support\SupportBackLink;
 use App\Modules\Admin\Support\SupportSessions;
 use App\Modules\Admin\Support\SupportSignIn;
 use App\Modules\Audit\AuditService;
@@ -27,8 +28,9 @@ use Symfony\Component\HttpFoundation\Response;
  * console or replaced by a newer session of the same staff member (an end row with its code
  * exists: the member is signed out and nothing more is written), its time is up, it is
  * on another site's host, the member was removed from the site, the staff member lost the right, the
- * owner switched support sign-in off, or the site is no longer active. The browser then goes back to
- * the console (platform.support.back), which says the session ended. Runs on the admin pages AND on
+ * owner switched support sign-in off, or the site is no longer active. On the website's platform
+ * subdomain the browser then goes back to the console (platform.support.back), which says the
+ * session ended; elsewhere to this website's sign-in page. Runs on the admin pages AND on
  * /livewire/update, which skips the admin route middleware.
  */
 final readonly class EnforceSupportSession
@@ -40,6 +42,7 @@ final readonly class EnforceSupportSession
         private SupportAccess $access,
         private Entitlement $entitlement,
         private SupportSessions $sessions,
+        private SupportBackLink $back,
     ) {}
 
     /**
@@ -68,8 +71,13 @@ final readonly class EnforceSupportSession
         // a Livewire update, a JSON caller and the page builder's preview frame cannot follow a redirect to sign in
         abort_if($request->hasHeader('X-Livewire') || $request->expectsJson() || BuilderPreviewController::handles($request), 403, __('admin.support.ended'));
 
-        // the browser is the support desk's: back to the console, which says the session ended
-        return redirect()->to(route('platform.support.back', ['e' => 'ended']));
+        // on the website's platform subdomain the browser is the support desk's: back to the console,
+        // which says the session ended; on any other address, this website's sign-in page as before
+        $back = $this->back->for($request, 'ended');
+
+        return $back !== null
+            ? redirect()->to($back)
+            : redirect()->route('admin.login')->with('status', __('admin.support.ended'));
     }
 
     /**

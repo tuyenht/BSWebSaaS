@@ -5,13 +5,13 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Http\Controllers;
 
 use App\Modules\Admin\Notifications\SupportSignInNotification;
+use App\Modules\Admin\Support\SupportBackLink;
 use App\Modules\Admin\Support\SupportSignIn;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Models\Role;
 use App\Modules\Tenancy\Context\CurrentSite;
-use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Models\Site;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -35,7 +35,7 @@ final readonly class SupportSignInController
         private SupportSignIn $signIn,
         private SupportSession $support,
         private CurrentSite $current,
-        private SiteResolver $sites,
+        private SupportBackLink $back,
     ) {}
 
     public function enter(Request $request): RedirectResponse
@@ -138,19 +138,19 @@ final readonly class SupportSignInController
 
     /**
      * Back to the console that sent the link, which reopens its box with what went wrong and the
-     * reason the staff member wrote (platform.support.back). The console only ever builds the link on
-     * the website's platform subdomain, so only a refusal there goes back to the console; on any other
-     * address (a customer's own domain) the visitor gets this website's sign-in page as before, and
-     * the console's address is never shown there.
+     * reason the staff member wrote (platform.support.back) — only for a request that carried a token
+     * and came in on the website's platform subdomain (SupportBackLink). Anyone else (no token: an
+     * address typed or probed; a customer's own domain) gets this website's sign-in page as before,
+     * and never sees the console's address.
      */
     private function refuse(Request $request, string $code = 'link_invalid'): RedirectResponse
     {
-        $platformHost = $this->sites->platformSubdomainFor($this->current->id());
-        if ($platformHost === null || strtolower($request->getHost()) !== strtolower($platformHost)) {
-            return redirect()->route('admin.login')->withErrors(['email' => __('admin.support.link_invalid')]);
-        }
+        $token = $request->query('token');
+        $back = is_string($token) && $token !== '' ? $this->back->for($request, $code) : null;
 
-        return redirect()->to(route('platform.support.back', ['e' => $code]));
+        return $back !== null
+            ? redirect()->to($back)
+            : redirect()->route('admin.login')->withErrors(['email' => __('admin.support.link_invalid')]);
     }
 
     /** Every owner of the website hears of it — in the bell and by mail (a locked notice). */

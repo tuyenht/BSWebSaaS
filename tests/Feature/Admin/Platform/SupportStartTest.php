@@ -11,11 +11,13 @@ use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Js;
 use Illuminate\Support\Str;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Livewire;
@@ -43,6 +45,8 @@ beforeEach(function (): void {
     foreach ([1, 2] as $id) {
         $admin->table('sites')->where('id', $id)->update(['ulid' => (string) Str::ulid()]);
     }
+    // the box answers on the console's host only: Livewire's test requests are built on this one
+    $this->app->instance('request', Request::create(stHost().'/sites'));
 });
 
 function stStaff(string $role): User
@@ -159,6 +163,15 @@ it('refuses the box and every one of its actions to staff without the right', fu
     expect(stIssued())->toBe(0)
         ->and($owner->exists)->toBeTrue();
 })->with(['billing', 'view only']);
+
+it('is not there on a website\'s own host, whoever is signed in', function (): void {
+    stMember(1, 'owner');
+    $staff = stStaff('super_admin');
+    $this->app->instance('request', Request::create('http://a.test/admin'));
+
+    Livewire::actingAs($staff)->test(StartDialog::class)->assertNotFound();
+    expect(stIssued())->toBe(0);
+});
 
 // ── the members it offers ───────────────────────────────────────────────────────────
 
@@ -384,9 +397,10 @@ it('opens the box again, the reason kept, when a website sends the browser back'
     $pending = ['site' => stUlid(1), 'member' => $editor->ulid, 'reason' => 'Khách nhờ sửa menu', 'minutes' => 60, 'until' => now()->addMinutes(5)->getTimestamp()];
 
     $this->actingAs($staff)->withSession([StartDialog::PENDING => $pending])
-        ->get(stHost().'/support/back?e='.$code)
+        ->get(stHost().'/support/back?e='.$code.'&s='.stUlid(1))
         ->assertRedirect(route('platform.sites.index'))
-        ->assertSessionHas(StartDialog::BACK, $code);
+        ->assertSessionHas(StartDialog::BACK, $code)
+        ->assertSessionMissing('admin.notice');
 
     session()->flash(StartDialog::BACK, $code);
     Livewire::actingAs($staff)->test(StartDialog::class)
@@ -395,6 +409,38 @@ it('opens the box again, the reason kept, when a website sends the browser back'
         ->assertSet('failure', $code)
         ->assertSee(__('admin.support.'.$code))->assertSee(__('admin.support.start_more_'.$code));
 })->with(['link_invalid', 'ended', 'member_invalid']);
+
+it('opens the box again only once: the same way back a second time is the plain list', function (): void {
+    $owner = stMember(1, 'owner');
+    $staff = stStaff('support');
+    $back = stHost().'/support/back?e=link_invalid&s='.stUlid(1);
+    session()->put(StartDialog::PENDING, ['site' => stUlid(1), 'member' => $owner->ulid, 'reason' => 'Sửa', 'minutes' => 30, 'until' => now()->addMinutes(5)->getTimestamp()]);
+
+    $this->actingAs($staff)->get($back)->assertSessionHas(StartDialog::BACK, 'link_invalid');
+    $this->actingAs($staff)->get(stHost().'/sites')->assertOk()->assertSee(__('admin.support.start_more_link_invalid'));
+    expect(session(StartDialog::PENDING))->toBeNull();
+
+    $this->actingAs($staff)->get($back)->assertRedirect(route('platform.sites.index'))->assertSessionMissing(StartDialog::BACK);
+    $this->actingAs($staff)->get(stHost().'/sites')->assertOk()->assertDontSee(__('admin.support.start_more_link_invalid'));
+});
+
+it('says the session ended on the plain list when there is no box to open again', function (string $case): void {
+    $owner = stMember(1, 'owner');
+    $staff = stStaff('support');
+    $pending = ['site' => stUlid(1), 'member' => $owner->ulid, 'reason' => 'Sửa', 'minutes' => 30, 'until' => now()->addMinutes(5)->getTimestamp()];
+    $session = $case === 'nothing pending' ? [] : [StartDialog::PENDING => $pending];
+    $site = $case === 'another website' ? stUlid(2) : stUlid(1);
+
+    $this->actingAs($staff)->withSession($session)->get(stHost().'/support/back?e=ended&s='.$site)
+        ->assertRedirect(route('platform.sites.index'))
+        ->assertSessionMissing(StartDialog::BACK)
+        ->assertSessionHas('admin.notice', __('admin.support.ended'));
+    // the frame shows it once, as a toast
+    $this->actingAs($staff)->get(stHost().'/sites')->assertOk()->assertSee(substr(Js::from(['notice' => __('admin.support.ended')])->toHtml(), strlen("JSON.parse('{"), -strlen("}')")), false);
+
+    // a refused link with nothing to open again says nothing
+    $this->actingAs($staff)->get(stHost().'/support/back?e=link_invalid&s='.stUlid(1))->assertSessionMissing('admin.notice');
+})->with(['nothing pending', 'another website']);
 
 it('opens the box again on the website\'s lock when it was switched off or paused meanwhile', function (): void {
     $owner = stMember(1, 'owner');
@@ -409,7 +455,7 @@ it('opens the box again on the website\'s lock when it was switched off or pause
         ->assertSee(__('admin.support.switched_off'))->assertSee(__('admin.support.start_lock_more_switched_off'));
 });
 
-it('goes to the plain website list when nothing is pending, the code is unknown or the staff member may not start one', function (string $case): void {
+it('goes to the plain website list when nothing is pending, the code is unknown, the website is not the one pending or the staff member may not start one', function (string $case): void {
     $owner = stMember(1, 'owner');
     $staff = $case === 'no right' ? stViewer() : stStaff('support');
     $pending = ['site' => stUlid(1), 'member' => $owner->ulid, 'reason' => 'Sửa', 'minutes' => 30, 'until' => now()->addMinutes(5)->getTimestamp()];
@@ -419,8 +465,13 @@ it('goes to the plain website list when nothing is pending, the code is unknown 
         default => [StartDialog::PENDING => $pending],
     };
     $code = $case === 'unknown code' ? 'expired' : 'link_invalid';
+    $site = match ($case) {
+        'another website' => '&s='.stUlid(2),
+        'no website' => '',
+        default => '&s='.stUlid(1),
+    };
 
-    $this->actingAs($staff)->withSession($session)->get(stHost().'/support/back?e='.$code)
+    $this->actingAs($staff)->withSession($session)->get(stHost().'/support/back?e='.$code.$site)
         ->assertRedirect(route('platform.sites.index'))
         ->assertSessionMissing(StartDialog::BACK);
     $this->actingAs($staff)->get(stHost().'/support/back?e[]=link_invalid')
@@ -429,4 +480,4 @@ it('goes to the plain website list when nothing is pending, the code is unknown 
     if ($case !== 'no right') {
         Livewire::actingAs($staff)->test(StartDialog::class)->assertSet('isOpen', false)->assertSet('siteUlid', '');
     }
-})->with(['nothing pending', 'pending too old', 'unknown code', 'no right']);
+})->with(['nothing pending', 'pending too old', 'unknown code', 'no right', 'another website', 'no website']);
