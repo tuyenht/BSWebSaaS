@@ -130,7 +130,7 @@
                     </x-bs-admin::list.state>
                 </div>
             @else
-                <x-bs-admin::list kind="facts" data-cols="sites" :label="__('admin.psites.list_label')" :busy="$busy">
+                <x-bs-admin::list kind="facts" data-cols="sites" :data-sup="$canImpersonate ? '1' : null" :label="__('admin.psites.list_label')" :busy="$busy">
                     @if ($rows->isNotEmpty())
                         <x-bs-admin::list.head>
                             <x-bs-admin::list.cell head col="main">{{ __('admin.psites.col_site') }}</x-bs-admin::list.cell>
@@ -195,11 +195,21 @@
                                             <x-bs-admin::icon name="ri-external-link" class="size-4" /> {{ __('admin.psites.open_site') }}
                                         </x-bs-admin::button>
                                     @endif
-                                    {{-- «Đăng nhập dưới tên khách hàng» goes here with the support sign-in feature --}}
+                                    @if ($canImpersonate)
+                                        <x-bs-admin::button size="sm" variant="soft" color="primary" data-row-btn data-sup-btn
+                                            x-on:click="$dispatch('open-support-start', { ulid: {{ Js::from($site->ulid) }} })">
+                                            <x-bs-admin::icon name="ri-user-shared" class="size-4" /> {{ __('admin.support.start_title') }}
+                                        </x-bs-admin::button>
+                                    @endif
                                     <x-slot:menu>
                                         <p class="list-mh m-0" aria-hidden="true">{{ __('admin.psites.row_menu_title', ['name' => $site->name]) }}</p>
                                         @if ($served !== null)
                                             <x-bs-admin::list.menu-item icon="ri-external-link" :href="'https://'.$served" target="_blank" rel="noopener">{{ __('admin.psites.open_site') }}</x-bs-admin::list.menu-item>
+                                        @endif
+                                        @if ($canImpersonate)
+                                            {{-- only while the row's own button is hidden (data-xm="rb") --}}
+                                            <x-bs-admin::list.menu-item icon="ri-user-shared" data-xm="rb"
+                                                x-on:click="$dispatch('open-support-start', { ulid: {{ Js::from($site->ulid) }} })">{{ __('admin.support.start_title') }}</x-bs-admin::list.menu-item>
                                         @endif
                                         <x-bs-admin::list.menu-item icon="ri-file-list-3" :href="$href" wire:navigate>{{ __('admin.psites.view_detail') }}</x-bs-admin::list.menu-item>
                                         @if ($canOpenCustomers && $customer !== null)
@@ -235,4 +245,7 @@
             @endif
         </div>
     </div>
+    @if ($canImpersonate)
+        <livewire:admin.platform.support.start-dialog />
+    @endif
 </div>

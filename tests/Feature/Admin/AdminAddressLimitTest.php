@@ -207,7 +207,7 @@ it('lets platform support in from anywhere during a live support session only', 
 
     // once its time is up the session ends, and the limit holds again
     $this->travel(16)->minutes();
-    fromIp($this, '198.51.100.50')->withHeader('User-Agent', IPL_UA)->get('http://a.test/admin')->assertRedirectContains('/admin/login');
+    fromIp($this, '198.51.100.50')->withHeader('User-Agent', IPL_UA)->get('http://a.test/admin')->assertRedirect(route('platform.support.back', ['e' => 'ended', 's' => Site::query()->findOrFail(1)->ulid]));
     fromIp($this, '198.51.100.50')->get('http://a.test/admin/login')->assertForbidden();
 });
 
@@ -225,7 +225,7 @@ it('stops letting a support session through the sign-in pages once support has l
     app(PlatformAccess::class)->forgetMemo();
 
     // the sign-in side ends the session as the rest of the admin does, and then the limit holds
-    fromIp($this, '198.51.100.50')->get('http://a.test/admin/session-expired')->assertRedirectContains('/admin/login');
+    fromIp($this, '198.51.100.50')->get('http://a.test/admin/session-expired')->assertRedirect(route('platform.support.back', ['e' => 'ended', 's' => Site::query()->findOrFail(1)->ulid]));
     fromIp($this, '198.51.100.50')->get('http://a.test/admin/login')->assertForbidden();
 });
 
