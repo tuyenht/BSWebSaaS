@@ -167,7 +167,7 @@
                                                 </div>
                                             </div>
                                             <div class="flex items-start gap-2 text-body text-text">
-                                                <x-bs-admin::icon name="ri-information" class="mt-0.5 size-[calc(1rem+var(--user-text-boost))] shrink-0 text-info-text" />
+                                                <x-bs-admin::icon name="ri-information" class="mt-0.5 size-ic shrink-0 text-info-text" />
                                                 <p class="m-0 flex min-w-0 flex-col gap-1">
                                                     <b class="font-semibold">{{ __('form_builder.file_size', ['mb' => $fileMaxMb]) }}</b>
                                                     <span class="text-small text-text-muted">{{ __('form_builder.file_bigger') }}</span>

@@ -41,7 +41,7 @@
     } else {
         $key = $row['key'];
         $hasKids = $row['kids'] > 0;
-        $drop = ['drop-in' => 'in', 'drop-bad' => 'bad'][$state] ?? null;
+        $drop = match ($state) { 'drop-in' => 'in', 'drop-bad' => 'bad', default => null };
         $fixed = $dragOff === true || (is_string($dragOff) && $dragOff !== '');
         $collapse = __('admin.tree.collapse', ['name' => $name]);
         $expand = __('admin.tree.expand', ['name' => $name]);

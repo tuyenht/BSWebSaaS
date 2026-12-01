@@ -91,7 +91,7 @@ it('gives every section its own light button from 1024px, marked when it filters
 
 it('opens the Filter sheet as a named modal dialog that can be closed by its own button', function (): void {
     app()->setLocale('vi');
-    $html = (string) $this->blade('<x-bs-admin::filter-panel :sections="$sections" />', ['sections' => filterSections()]);
+    $html = (string) $this->blade('<x-bs-admin::filter-panel opens="sheet" :sections="$sections" />', ['sections' => filterSections()]);
 
     expect($html)->toContain('aria-modal="true"')
         ->and($html)->toContain(__('admin.list.filter_panel_title'))

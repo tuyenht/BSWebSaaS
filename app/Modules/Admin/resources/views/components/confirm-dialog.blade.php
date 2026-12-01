@@ -75,14 +75,14 @@
                         <span x-text="({{ $state }})?.ok || @js(__('admin.confirm'))">{{ __('admin.confirm') }}</span>
                     </x-bs-admin::button>
                     <x-bs-admin::button color="danger" x-show="({{ $state }})?.danger" x-cloak x-on:click="{{ $confirm }}">
-                        <x-bs-admin::icon :name="$okIcon" class="size-[calc(1rem+var(--user-text-boost))]" />
+                        <x-bs-admin::icon :name="$okIcon" class="size-ic" />
                         <span x-text="({{ $state }})?.ok || @js(__('admin.confirm'))">{{ __('admin.confirm') }}</span>
                     </x-bs-admin::button>
                 @else
                     <x-bs-admin::button variant="outline" color="secondary" autofocus wire:click="{{ $cancel }}">{{ $cancelLabel ?? __('admin.cancel') }}</x-bs-admin::button>
                     {{ $alt ?? '' }}
                     <x-bs-admin::button :color="$danger ? 'danger' : 'primary'" wire:click="{{ $confirm }}">
-                        @if ($danger)<x-bs-admin::icon :name="$okIcon" class="size-[calc(1rem+var(--user-text-boost))]" />@endif
+                        @if ($danger)<x-bs-admin::icon :name="$okIcon" class="size-ic" />@endif
                         {{-- a host fills its labels only when it opens the dialog: closed, the button still has a name --}}
                         <span>{{ $ok !== '' ? $ok : __('admin.confirm') }}</span>
                     </x-bs-admin::button>
