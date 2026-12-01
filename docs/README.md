@@ -68,3 +68,10 @@ Vòng nhận thiết kế (Claude Code làm, mở đầu mỗi `/bs:next` và kh
 3. Cập nhật bảng "Việc cho backend" của màn; phần đổi cấu trúc dữ liệu → đặc tả COUNCIL (bàn cách làm, không bàn có làm hay không).
 4. Làm backend → build giao diện 1:1 → đánh dấu ✅ trong README và sổ màn.
 5. Thiết kế cần một điều backend không được phép (tách dữ liệu giữa website, bảo mật, pháp lý, danh sách rất lớn) → không tự cắt: ghi "Cần owner chốt" và hỏi owner.
+
+Trước khi ghi lên canvas (mỗi lần đăng, từng tệp — luật đầy đủ: `.claude/rules/design-canvas.md`):
+1. Lúc bắt đầu sửa, đọc tệp trên canvas bằng Artifact `read`, giữ nguyên bản đó làm **bản gốc** và ghi lại sha256. Bản sao `plans/design-canvas/admin/project/` khác canvas thì cập nhật bản sao trước.
+2. Ngay trước khi đăng, đọc lại bản đang có trên canvas và so sha256 với **bản gốc** mình đã sửa (danh sách tệp của Artifact cho sẵn 32 ký tự đầu). Đọc trang chỉ để hết báo «chưa xem bản mới nhất» thì chưa phải là so.
+3. Trùng thì đăng, chỉ gửi tệp đã đổi và gửi từ `plans/design-canvas/admin/project/` (cổng đăng không kiểm tệp gửi từ chỗ khác). Khác thì gộp thay đổi của mình vào bản vừa đọc, đo lại, rồi quay về bước 2.
+4. Không bao giờ đăng nguyên tệp từ bản sao cũ (bản sao, `history/`, `pending-*`, bản xuất, bản của phiên khác), cũng không dùng `force` hay `overwrite_unread` để vượt qua thông báo xung đột.
+5. Đăng xong, đọc lại, so sha256 với bản đã gửi rồi ghi bản đó vào `plans/design-canvas/admin/project/`.

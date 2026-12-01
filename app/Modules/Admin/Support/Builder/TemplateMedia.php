@@ -9,6 +9,7 @@ use App\Modules\Media\Exceptions\MediaRejectedException;
 use App\Modules\Media\Models\Media;
 use App\Modules\Shared\Support\Cast;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 
 /**
  * The pictures of a page template (PageTemplateLibrary) in this website's media library. Each picture
@@ -21,9 +22,9 @@ use Illuminate\Http\UploadedFile;
  *
  * Refused, with nothing changed: a picture whose row is in the Trash (restoring it is the member's
  * choice, in the library), and a picture to copy for a member who may not add pictures (media.upload).
- * A copy is counted in the library's storage but never refused for room: the library's own pictures
- * of the platform, bounded (the same files for every page) — a refusal part way would leave the
- * template half there.
+ * A copy is counted in the library's storage like any upload, and a website that is full gets nothing:
+ * the copies run in one transaction, so a refusal part way (the third picture does not fit) takes back
+ * the ones copied before it, their stored files and their count included.
  */
 final readonly class TemplateMedia
 {
@@ -96,16 +97,20 @@ final readonly class TemplateMedia
             throw new TemplateRefused(Cast::string(__('entries.tpl.err_upload', ['n' => count(array_unique($missing))])));
         }
 
-        $ids = [];
-        foreach ($hashes as $slot => $hash) {
-            $row = $rows[$hash] ?? null;
-            if (! $row instanceof Media) {
-                $row = $rows[$hash] = $this->copy($files[$slot], $createdBy);
+        // all or nothing: a refusal rolls back the copies before it (UploadMedia drops their stored
+        // files on that rollback)
+        return DB::transaction(function () use ($hashes, $rows, $files, $createdBy): array {
+            $ids = [];
+            foreach ($hashes as $slot => $hash) {
+                $row = $rows[$hash] ?? null;
+                if (! $row instanceof Media) {
+                    $row = $rows[$hash] = $this->copy($files[$slot], $createdBy);
+                }
+                $ids[$slot] = $row->id;
             }
-            $ids[$slot] = $row->id;
-        }
 
-        return $ids;
+            return $ids;
+        });
     }
 
     /**
@@ -147,10 +152,12 @@ final readonly class TemplateMedia
                 collection: self::COLLECTION,
                 createdBy: $createdBy,
                 mayRestore: false,
-                mayRefuse: false,
+                // counted against the website's storage like any upload: one that is full gets nothing
+                // copied (owner's delegation 02/12 00:13, row 97: «tính như ảnh tải lên»)
+                mayRefuse: true,
             );
-        } catch (MediaRejectedException) {
-            throw new TemplateRefused(Cast::string(__('entries.tpl.err_copy')));
+        } catch (MediaRejectedException $rejected) {
+            throw new TemplateRefused(Cast::string($rejected->reason === 'storage_full' ? __('media.err_storage_full') : __('entries.tpl.err_copy')));
         }
         if ($media->wasRecentlyCreated && $file['alt'] !== '') {
             $media->alt = [PageTemplateLibrary::LOCALE => $file['alt']];
