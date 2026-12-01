@@ -93,8 +93,9 @@ class ProductTranslation extends Model
             if ($moved) {
                 ProductDescriptionUsage::sync($row->site_id, Cast::int($row->getOriginal('product_id')));
             }
+            // a row read without its description may have shown pictures before
             if ($moved || ($row->wasChanged('description')
-                && (MediaAddresses::mayShowPictures(Cast::stringOrNull($row->getOriginal('description'))) || MediaAddresses::mayShowPictures($row->description)))) {
+                && (! array_key_exists('description', $row->getRawOriginal()) || MediaAddresses::mayShowPictures(Cast::stringOrNull($row->getOriginal('description'))) || MediaAddresses::mayShowPictures($row->description)))) {
                 ProductDescriptionUsage::sync($row->site_id, $row->product_id);
             }
         });

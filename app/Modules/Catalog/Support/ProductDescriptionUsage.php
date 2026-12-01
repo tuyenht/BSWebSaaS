@@ -7,6 +7,7 @@ namespace App\Modules\Catalog\Support;
 use App\Modules\Media\Support\MediaAddresses;
 use App\Modules\Shared\Support\Cast;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 /**
  * The library's "in use" rows (`mediables`, owner `product`, collection `description`) of the pictures a
@@ -23,8 +24,18 @@ use Illuminate\Support\Facades\DB;
  *
  * Soft delete and restore leave the rows as they are, as they do the gallery's (a description saved in
  * the Trash still writes them), and the one road that deletes products for good drops them
- * (ForceDeleteProducts): the attachment is polymorphic, no foreign key does it. `catalog:description-usage` makes them for the descriptions
- * stored before they existed, and corrects what a write past the models left.
+ * (ForceDeleteProducts): the attachment is polymorphic, no foreign key does it.
+ *
+ * A row says what an address named when the description was last saved. That depends on more than the
+ * text (MediaAddresses): on the website's media rows, on its verified domains and on the configured
+ * media base. Run `catalog:description-usage` (dry run first, then --apply; nothing runs it by itself)
+ * after
+ * - the release that brought these rows: descriptions stored before have none;
+ * - a change of the media base, or a domain of a website verified, renamed or removed;
+ * - files restored, imported or moved to other keys after the descriptions that show them were stored,
+ *   or while the command ran;
+ * - descriptions or products written past the models (a raw import or delete).
+ * Until then the library may call a file unused that a description shows, or the reverse.
  */
 final class ProductDescriptionUsage
 {
@@ -58,13 +69,19 @@ final class ProductDescriptionUsage
 
     /**
      * What these products' rows need to agree with their descriptions: the rows to add (product, file)
-     * and the rows to drop, with what the addresses were. Reads only, the addresses of all of them in
-     * one lookup.
+     * and the rows to drop, with what the addresses were and the products whose pictures are more than
+     * one read takes (`cut`). Reads only, the addresses of all of them in one lookup (one for every
+     * MediaAddresses::MAX).
+     *
+     * No row is dropped on an incomplete reading: not of a `cut` product, whose other pictures were not
+     * looked at, and not of a file that was moved away from an address the description still shows,
+     * which a list of old keys ($moved, MediaAddresses::movedKeys()) read before that move cannot say.
      *
      * @param  list<int>  $productIds
-     * @return array{add: list<array{0: int, 1: int}>, drop: list<int>, pictures: int, missing: array<string, string>, elsewhere: list<string>}
+     * @param  array<array-key, int>|null  $moved  old key => media id
+     * @return array{add: list<array{0: int, 1: int}>, drop: list<int>, pictures: int, missing: array<string, string>, elsewhere: list<string>, cut: list<int>}
      */
-    public static function changes(int $siteId, array $productIds): array
+    public static function changes(int $siteId, array $productIds, ?array $moved = null): array
     {
         $ids = '{'.implode(',', $productIds).'}';
         $texts = [];
@@ -74,21 +91,31 @@ final class ProductDescriptionUsage
             $row = (array) $row;
             $texts[Cast::int($row['product_id'] ?? 0)][] = Cast::string($row['description'] ?? '');
         }
-        $addresses = array_map(MediaAddresses::in(...), $texts);
-        $named = MediaAddresses::find($siteId, array_values(array_unique(array_merge(...array_values($addresses)))));
+        $shown = array_map(MediaAddresses::in(...), $texts);
+        $named = MediaAddresses::find($siteId, array_values(array_unique(array_merge(...array_column($shown, 'addresses')))), $moved);
 
         $wanted = [];
-        foreach ($addresses as $productId => $list) {
-            foreach ($list as $address) {
+        $unknown = [];
+        $cut = [];
+        foreach ($shown as $productId => $pictures) {
+            foreach ($pictures['addresses'] as $address) {
                 if (isset($named['found'][$address])) {
                     $wanted[$productId][$named['found'][$address]] = true;
+                } elseif (isset($named['missing'][$address])) {
+                    $unknown[$productId][$named['missing'][$address]] = true;
                 }
+            }
+            if ($pictures['cut']) {
+                $cut[] = $productId;
+                Log::warning('The descriptions of a product show more pictures than are read; its "in use" rows are only added to', ['site_id' => $siteId, 'product_id' => $productId]);
             }
         }
         $pictures = array_sum(array_map(count(...), $wanted));
 
         $drop = [];
-        $stored = DB::select('select id, media_id, mediable_id from mediables where site_id = ? and mediable_type = ? and mediable_id = any (?::bigint[]) and collection = ? order by id',
+        // only a list of old keys can be out of date: without one the lookup has just read them
+        $oldKey = $moved === null ? 'null' : "(select m.meta->>'moved_from' from media m where m.id = r.media_id and m.site_id = r.site_id)";
+        $stored = DB::select("select r.id, r.media_id, r.mediable_id, {$oldKey} as old_key from mediables r where r.site_id = ? and r.mediable_type = ? and r.mediable_id = any (?::bigint[]) and r.collection = ? order by r.id",
             [$siteId, self::OWNER, $ids, self::COLLECTION]);
         foreach ($stored as $row) {
             $row = (array) $row;
@@ -96,7 +123,7 @@ final class ProductDescriptionUsage
             $mediaId = Cast::int($row['media_id'] ?? 0);
             if (isset($wanted[$productId][$mediaId])) {
                 unset($wanted[$productId][$mediaId]);
-            } else {
+            } elseif (! in_array($productId, $cut, true) && ! isset($unknown[$productId][Cast::string($row['old_key'] ?? '')])) {
                 $drop[] = Cast::int($row['id'] ?? 0);
             }
         }
@@ -108,14 +135,16 @@ final class ProductDescriptionUsage
             }
         }
 
-        return ['add' => $add, 'drop' => $drop, 'pictures' => $pictures, 'missing' => $named['missing'], 'elsewhere' => $named['elsewhere']];
+        return ['add' => $add, 'drop' => $drop, 'pictures' => $pictures, 'missing' => $named['missing'], 'elsewhere' => $named['elsewhere'], 'cut' => $cut];
     }
 
     /**
-     * Write what changes() found; nothing when nothing differs. The rows are added before the others are
-     * dropped: adding takes each new file FOR KEY SHARE, in id order, so it waits for a delete for good
-     * of that file before this save holds any row that delete wants, and finds it gone (no row) instead
-     * of failing on the foreign key.
+     * Write what changes() found; nothing when nothing differs. Adding takes each new file FOR KEY
+     * SHARE, in id order: two writers of these rows ask for the files they share in the same order, and
+     * a file being deleted for good is waited for and then gets no row, instead of failing the save on
+     * the foreign key. The rows are added before others are dropped, so one call waits for no file while
+     * it holds a row it dropped. A transaction that purges or saves several times holds what its earlier
+     * steps took, so it and another one can still wait for each other; PostgreSQL then ends one of them.
      *
      * @param  array{add: list<array{0: int, 1: int}>, drop: list<int>, ...}  $changes
      */

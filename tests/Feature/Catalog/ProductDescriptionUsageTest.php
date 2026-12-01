@@ -5,9 +5,15 @@ use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Support\ProductDescriptionUsage;
 use App\Modules\Media\Actions\PurgeMedia;
 use App\Modules\Media\Models\Media;
+use App\Modules\Media\Support\MediaAddresses;
+use App\Modules\Storefront\EdgeCache\PurgeSiteEdgeCache;
+use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Context\SiteDirectory;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 
 /*
@@ -380,8 +386,8 @@ it('compares every website in a dry run and writes nothing until --apply, then f
     [$exit, $output] = pduRun();
     expect($exit)->toBe(0)
         ->and($output)->toContain('Dry run')
-        ->toContain('Site 1: 2 product(s) read, 3 picture(s) found, 3 row(s) to add, 1 row(s) to remove, 1 address(es) not found, 2 address(es) of another site.')
-        ->toContain('Site 2: 1 product(s) read, 1 picture(s) found, 1 row(s) to add, 0 row(s) to remove, 0 address(es) not found, 0 address(es) of another site.')
+        ->toContain('Site 1: 2 product(s) read, 3 picture(s) found, 3 row(s) to add, 1 row(s) to remove, 1 address(es) not found, 2 address(es) of another site, 0 product(s) with too many pictures.')
+        ->toContain('Site 2: 1 product(s) read, 1 picture(s) found, 1 row(s) to add, 0 row(s) to remove, 0 address(es) not found, 0 address(es) of another site, 0 product(s) with too many pictures.')
         ->and(pduRows())->toBe($before)->and(pduRows(2))->toBe([]);
 
     [$exit, $output] = pduRun(['--apply' => true]);
@@ -415,9 +421,36 @@ it('walks the products a batch at a time, of one website or from a product or we
 
     [, $output] = pduRun(['--apply' => true, '--chunk' => 2]);
     expect($output)->toContain('Site 1: 5 product(s) read, 5 picture(s) found, 3 row(s) to add')->and(pduRows())->toHaveCount(5);
+});
 
-    [$exit, $output] = pduRun(['--after' => 3]);
-    expect($exit)->toBe(1)->and($output)->toContain('--after goes with --site.');
+it('ends at once, with a plain message and exit code 2, on an option that makes no sense', function (array $options, string $message): void {
+    $a = pduFile('a');
+    $product = app(Tenancy::class)->enter(1, fn (): Product => pduProduct(['vi' => null]));
+    pduStore($product, 'vi', pduHtml($a));
+
+    [$exit, $output] = pduRun($options + ['--apply' => true]);
+    expect($exit)->toBe(2)->and(trim($output))->toBe($message)->and(pduRows())->toBe([]);
+})->with([
+    'a site that is a word' => [['--site' => 'abc'], '--site must be a whole number.'],
+    'a site below zero' => [['--site' => '-1'], '--site must be a whole number.'],
+    'an empty site' => [['--site' => ''], '--site must be a whole number.'],
+    'a site with a line break' => [['--site' => "1\n"], '--site must be a whole number.'],
+    'a site too large for an id' => [['--site' => '9999999999999999999'], '--site must be a whole number.'],
+    'a site that is not there' => [['--site' => 999], 'There is no site 999.'],
+    'a product that is a word' => [['--site' => 1, '--after' => 'x'], '--after must be a whole number.'],
+    'a product below zero' => [['--site' => 1, '--after' => '-5'], '--after must be a whole number.'],
+    'a product without a site' => [['--after' => 3], '--after goes with --site.'],
+    'a product with a first site' => [['--after' => 3, '--from-site' => 1], '--after goes with --site.'],
+    'a first site that is a word' => [['--from-site' => 'x'], '--from-site must be a whole number.'],
+    'a site and a first site' => [['--site' => 1, '--from-site' => 1], '--site and --from-site do not go together.'],
+    'a batch of none' => [['--chunk' => 0], '--chunk must be from 1 to 1000.'],
+    'a batch too large' => [['--chunk' => 1001], '--chunk must be from 1 to 1000.'],
+    'a batch that is a word' => [['--chunk' => 'many'], '--chunk must be a whole number.'],
+    'a batch that is a part' => [['--chunk' => '1.5'], '--chunk must be a whole number.'],
+]);
+
+it('takes the largest batch allowed', function (): void {
+    expect(pduRun(['--chunk' => '1000'])[0])->toBe(0)->and(pduRun(['--site' => '1', '--after' => '0', '--chunk' => '1'])[0])->toBe(0);
 });
 
 it('keeps the batches done when one is stopped, says where to go on, still does the other websites, and goes on from there', function (): void {
@@ -441,6 +474,9 @@ it('keeps the batches done when one is stopped, says where to go on, still does 
     }
     expect($exit)->toBe(1)
         ->and($output)->toContain("stopped after product {$products[1]->id}")->toContain("--site=1 --after={$products[1]->id}")
+        // what was asked of the database is not printed
+        ->toContain("after product {$products[1]->id} (Illuminate\\Database\\QueryException, SQLSTATE 55P03); go on")
+        ->not->toContain('select')->not->toContain('lock timeout')
         ->toContain('Site 2: 1 product(s) read')
         ->and(array_column(pduRows(), 0))->toBe([$products[0]->id, $products[1]->id])
         ->and(pduRows(2))->toHaveCount(1);
@@ -465,4 +501,143 @@ it('takes no lock on products in a dry run and locks each batch in id order with
     expect($log([]))->not->toContain('for no key update')->not->toContain('for key share')
         ->and($log(['--apply' => true]))->toMatch('/order by "products"."id" asc limit \d+ for no key update/')->toContain('lock_timeout')
         ->and($product->exists)->toBeTrue();
+});
+
+it('follows a description changed through a row read without it', function (): void {
+    $a = pduFile('a');
+    $product = app(Tenancy::class)->enter(1, fn (): Product => pduProduct(['vi' => pduHtml($a)]));
+    $partial = fn () => $product->translations()->firstOrFail(['id', 'site_id', 'product_id', 'locale']);
+
+    app(Tenancy::class)->enter(1, fn () => $partial()->update(['summary' => 'Tóm tắt']));
+    expect(pduRows())->toBe([[$product->id, $a->id]]);
+
+    app(Tenancy::class)->enter(1, fn () => $partial()->update(['description' => '<p>Không còn ảnh</p>']));
+    expect(pduRows())->toBe([]);
+});
+
+it('drops no row of a product that shows more pictures than are read, and says so without its text', function (): void {
+    $last = pduFile('last');
+    $gone = pduFile('gone');
+    $product = app(Tenancy::class)->enter(1, fn (): Product => pduProduct(['vi' => pduHtml($last, $gone)]));
+    $other = app(Tenancy::class)->enter(1, fn (): Product => pduProduct(['vi' => pduHtml($gone)], 'khac'));
+    $many = implode('', array_map(fn (int $i): string => "<img src=\"https://files.test/aaaaaa/khong-co-{$i}.png\">", range(1, MediaAddresses::MAX)));
+    $rows = [[$product->id, $last->id], [$product->id, $gone->id]];
+    Log::spy();
+
+    app(Tenancy::class)->enter(1, fn () => $product->translations()->firstOrFail()->update(['description' => $many.pduHtml($last)]));
+    expect(pduRows())->toBe([...$rows, [$other->id, $gone->id]]);
+    $warned = fn (string $message, array $context): bool => $context === ['site_id' => 1, 'product_id' => $product->id]
+        && ! str_contains($message, 'khong-co') && str_contains($message, 'more pictures than are read');
+    Log::shouldHaveReceived('warning')->once()->withArgs($warned);
+
+    // the other product of the batch is corrected as always
+    pduStore($other, 'vi', '<p>Chữ</p>');
+    [$exit, $output] = pduRun(['--apply' => true, '--site' => 1]);
+    expect($exit)->toBe(0)->and($output)->toContain('0 row(s) to add, 1 row(s) to remove')->toContain('1 product(s) with too many pictures.')
+        ->and(pduRows())->toBe($rows);
+    Log::shouldHaveReceived('warning')->twice()->withArgs($warned);
+});
+
+it('drops no row of a file moved since the old keys were read, while its old address is shown', function (): void {
+    $file = pduFile('a', attrs: ['meta' => ['moved_from' => 'an-vinh/library/cu.png']]);
+    $also = pduFile('b', attrs: ['meta' => ['moved_from' => 'an-vinh/library/khac.png']]);
+    $product = app(Tenancy::class)->enter(1, fn (): Product => pduProduct(['vi' => '<img src="https://files.test/an-vinh/library/cu.png">'.pduHtml($also)]));
+    pduStore($product, 'vi', '<img src="https://files.test/an-vinh/library/cu.png">');
+    $changes = fn (?array $moved): array => app(Tenancy::class)->enter(1, fn (): array => ProductDescriptionUsage::changes(1, [$product->id], $moved));
+    expect(pduRows())->toBe([[$product->id, $file->id], [$product->id, $also->id]]);
+    $row = DB::connection('pgsql_admin')->table('mediables')->where('media_id', $also->id)->value('id');
+
+    // a list read before the move knows neither old key: only the one still shown keeps its row
+    expect($changes([]))->toMatchArray(['add' => [], 'drop' => [$row], 'missing' => ['https://files.test/an-vinh/library/cu.png' => 'an-vinh/library/cu.png']])
+        ->and($changes(['an-vinh/library/cu.png' => $file->id]))->toMatchArray(['add' => [], 'drop' => [$row], 'missing' => []])
+        ->and($changes(null))->toMatchArray(['add' => [], 'drop' => [$row], 'missing' => []]);
+});
+
+it('queues no purge of the edge cache for the rows it writes, though a save of a description does', function (): void {
+    edgeCacheRecorder();
+    $a = pduFile('a');
+    $product = app(Tenancy::class)->enter(1, fn (): Product => pduProduct(['vi' => null]));
+    Bus::fake([PurgeSiteEdgeCache::class]);
+    pduStore($product, 'vi', pduHtml($a));
+
+    [$exit] = pduRun(['--apply' => true]);
+    expect($exit)->toBe(0)->and(pduRows())->toBe([[$product->id, $a->id]]);
+    Bus::assertNotDispatched(PurgeSiteEdgeCache::class);
+
+    app(Tenancy::class)->enter(1, fn () => $product->translations()->firstOrFail()->update(['description' => '<p>Chữ</p>']));
+    expect(pduRows())->toBe([]);
+    Bus::assertDispatched(PurgeSiteEdgeCache::class);
+});
+
+it('reads the old keys of a website once and asks whose a folder is once, outside the batch', function (): void {
+    $moved = pduFile('moved', attrs: ['meta' => ['moved_from' => 'an-vinh/library/moved.png']]);
+    $products = app(Tenancy::class)->enter(1, fn (): array => array_map(fn (int $i): Product => pduProduct(['vi' => null], "sp-{$i}"), range(1, 4)));
+    foreach ($products as $i => $product) {
+        pduStore($product, 'vi', '<img src="https://files.test/an-vinh/library/moved.png"><img src="https://files.test/bbbbbb/x.png">'
+            ."<img src=\"https://files.test/aaaaaa/y-{$i}.png\"><img src=\"https://files.test/thu-muc-{$i}/z.png\">".($i === 3 ? '<img src="https://files.test/thu-muc-0/z.png">' : ''));
+    }
+    $asked = [];
+    $keys = $lookups = 0;
+    DB::listen(function ($query) use (&$asked, &$keys, &$lookups): void {
+        $sql = trim($query->sql);
+        if (str_contains($sql, 'json_array_elements_text')) {
+            $asked[] = [json_decode((string) $query->bindings[0], true), $query->connection->transactionLevel()];
+        }
+        $keys += (int) str_starts_with($sql, "select distinct on (m.meta->>'moved_from')");
+        $lookups += (int) str_starts_with($sql, 'with wanted');
+        if (str_starts_with($sql, 'with wanted')) {
+            expect($sql)->toContain('?::text is null')->not->toContain('reserved_site_codes');
+        }
+    });
+
+    [$exit, $output] = pduRun(['--apply' => true, '--site' => 1, '--chunk' => 1]);
+    expect($exit)->toBe(0)->and($output)->toContain('4 product(s) read, 4 picture(s) found, 4 row(s) to add, 0 row(s) to remove, 9 address(es) not found, 4 address(es) of another site')
+        ->and(pduRows())->toBe(array_map(fn (Product $product): array => [$product->id, $moved->id], $products))
+        ->and($keys)->toBe(1)->and($lookups)->toBe(4)
+        ->and($asked)->toBe([[['bbbbbb', 'aaaaaa', 'thu-muc-0'], 0], [['thu-muc-1'], 0], [['thu-muc-2'], 0], [['thu-muc-3'], 0]]);
+});
+
+it('keeps the number of folders it remembers bounded, and still counts right', function (): void {
+    $products = app(Tenancy::class)->enter(1, fn (): array => array_map(fn (int $i): Product => pduProduct(['vi' => null], "sp-{$i}"), range(1, 2)));
+    pduStore($products[0], 'vi', implode('', array_map(fn (int $i): string => "<img src=\"https://files.test/thu-muc-{$i}/z.png\">", range(1, 1001))).'<img src="https://files.test/bbbbbb/x.png">');
+    pduStore($products[1], 'vi', '<img src="https://files.test/thu-muc-1/z.png"><img src="https://files.test/bbbbbb/x.png">');
+    $asked = [];
+    DB::listen(function ($query) use (&$asked): void {
+        if (str_contains($query->sql, 'json_array_elements_text')) {
+            $asked[] = count((array) json_decode((string) $query->bindings[0], true));
+        }
+    });
+
+    [, $output] = pduRun(['--site' => 1, '--chunk' => 1]);
+    expect($output)->toContain('1002 address(es) not found, 2 address(es) of another site')->and($asked)->toBe([1002, 2]);
+});
+
+it('tells the folders of other websites apart as the two questions about one folder do', function (): void {
+    $admin = DB::connection('pgsql_admin');
+    $admin->table('reserved_site_codes')->insert([
+        ['code' => 'dddddd', 'reason' => 'deleted_site', 'site_id' => null],
+        ['code' => 'cu-cua-a', 'reason' => 'legacy_key', 'site_id' => 1],
+        ['code' => 'cu-cua-b', 'reason' => 'legacy_key', 'site_id' => 2],
+        ['code' => 'cu-chung', 'reason' => 'legacy_key', 'site_id' => 1],
+        ['code' => 'cu-chung', 'reason' => 'legacy_key', 'site_id' => 2],
+        ['code' => 'cu-vo-chu', 'reason' => 'legacy_key', 'site_id' => null],
+        ['code' => 'mau-mo', 'reason' => 'legacy_key', 'site_id' => 2],
+        ['code' => 'mau-mo', 'reason' => 'seed_folder', 'site_id' => null],
+        ['code' => 'nhom-mo', 'reason' => 'legacy_key', 'site_id' => 2],
+        ['code' => 'nhom-mo', 'reason' => 'collection', 'site_id' => null],
+        ['code' => 'nen-tang', 'reason' => 'platform', 'site_id' => null],
+    ]);
+    $folders = ['aaaaaa', 'bbbbbb', 'dddddd', 'cu-cua-a', 'cu-cua-b', 'cu-chung', 'cu-vo-chu', 'mau-mo', 'nhom-mo', 'nen-tang', 'khong-ai', '123456'];
+    $sites = app(SiteDirectory::class);
+    foreach ([1, 2] as $site) {
+        $one = app(Tenancy::class)->enter($site, fn (): array => array_values(array_filter($folders, fn (string $folder): bool => $sites->isCodeOfAnotherSite(app(CurrentSite::class), $folder)
+            || $sites->isOldFolderOfAnotherSite(app(CurrentSite::class), $folder))));
+        expect($sites->foldersOfOtherSites($site, $folders))->toEqualCanonicalizing($one);
+    }
+    // a website in the Trash keeps its code
+    $admin->table('sites')->where('id', 2)->update(['deleted_at' => now()]);
+    expect($sites->foldersOfOtherSites(1, $folders))->toEqualCanonicalizing(['bbbbbb', 'dddddd', 'cu-cua-b', 'cu-vo-chu'])
+        ->and($sites->foldersOfOtherSites(2, $folders))->toEqualCanonicalizing(['aaaaaa', 'dddddd', 'cu-cua-a', 'cu-vo-chu'])
+        ->and($sites->foldersOfOtherSites(1, []))->toBe([]);
+    $admin->table('reserved_site_codes')->whereIn('code', $folders)->delete();
 });
