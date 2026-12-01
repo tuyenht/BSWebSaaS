@@ -279,6 +279,111 @@ it('looks the pictures of one save of the product editor up once', function (): 
     });
 });
 
+it('lists the first products of many, counts all of them, and says how many more there are', function (string $locale): void {
+    $me = dulUser('author');
+    $admin = dulUser('admin');
+    $file = dulFile('logo', $me);
+    $max = MediaUsageLocator::DESCRIPTIONS_LISTED;
+    // in the language of this round, whatever the last request left set
+    $say = fn (string $key, array $with = []): string => __($key, $with, $locale);
+
+    app(Tenancy::class)->enter(1, function () use ($me, $admin, $file, $max, $locale, $say): void {
+        $products = [];
+        foreach (range(1, $max) as $i) {
+            $products[] = dulProduct($file, "sp-{$i}", sku: null);
+        }
+        // in the Trash it counts nowhere, though its row is kept
+        $trashed = dulProduct($file, 'rac', sku: null);
+        $trashed->delete();
+        // rewritten, the first product's row lies behind the others in the table
+        DB::connection('pgsql_admin')->table('mediables')->where('mediable_id', $products[0]->id)->update(['sort_order' => 1]);
+        $locator = app(MediaUsageLocator::class);
+        $places = $locator->placesOf($file, 'vi');
+        expect($places['more'])->toBe(0)->and($places['total'])->toBe($max)->and($places['listed'])->toHaveCount($max);
+        app()->setLocale($locale);
+        Livewire::actingAs($me)->test(Library::class)->call('openDetail', $file->ulid)
+            ->assertSeeHtml(e($say('media.drw.g_description')).' · '.$max.'<')
+            ->assertDontSeeHtml(e($say('media.more_products', ['n' => 0])));
+
+        $products[] = dulProduct($file, 'them-1', sku: null);
+        $products[] = dulProduct($file, 'them-2', sku: null);
+        $products[0]->images()->create(['media_id' => $file->id, 'position' => 0]);
+        $places = $locator->placesOf($file, 'vi');
+        $shown = array_map(fn (Product $product): string => route('admin.catalog.edit', ['ulid' => $product->ulid]), array_slice($products, 0, $max));
+        expect($places['more'])->toBe(2)->and($places['total'])->toBe($max + 3)
+            ->and($places['total'])->toBe($locator->countsFor([$file])[$file->id])
+            ->and($locator->usagesFor($file, 'vi'))->toBe($places['listed'])
+            ->and(array_column($places['listed'], 'url'))->toBe([$shown[0], ...$shown])
+            ->and(array_column($places['listed'], 'role'))->toBe(['gallery', ...array_fill(0, $max, 'description')]);
+
+        $more = e($say('media.more_products', ['n' => 2]));
+        expect($more)->toContain('2')->not->toContain('media.more_products');
+        app()->setLocale($locale);
+        Livewire::actingAs($me)->test(Library::class)->call('openDetail', $file->ulid)
+            ->assertSee($say('media.drw.used', ['n' => $max + 3]))
+            ->assertSee($say('media.drw.why_used', ['n' => $max + 3]))
+            ->assertSeeHtml(e($say('media.drw.g_product')).' · 1<')
+            ->assertSeeHtml(e($say('media.drw.g_description')).' · '.($max + 2).'<')
+            ->assertSeeHtml($more);
+        app()->setLocale($locale);
+        Livewire::actingAs($admin)->test(Editor::class)->call('openImagePicker', 'gallery')->call('openPickerDetail', $file->ulid)
+            ->assertSee($say('media.picker_detail_used_count', ['count' => $max + 3]))
+            ->assertSeeHtml($more);
+        app()->setLocale($locale);
+        Livewire::actingAs($admin)->test(Library::class)->call('togglePick', $file->ulid)->call('trashPicked')
+            ->assertSet('askTrashOpen', true);
+    });
+})->with(['vi', 'en', 'ja', 'zh']);
+
+it('reads of the products only what a row shows, and of one file the same number of statements however many products show it', function (): void {
+    $file = dulFile('logo');
+    app(Tenancy::class)->enter(1, function () use ($file): void {
+        $product = dulProduct($file, 'mot');
+        $product->images()->create(['media_id' => $file->id, 'position' => 0]);
+        $log = function () use ($file): array {
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            app(MediaUsageLocator::class)->placesOf($file, 'vi');
+            $sql = array_column(DB::getQueryLog(), 'query');
+            DB::disableQueryLog();
+
+            return $sql;
+        };
+        $one = $log();
+        $of = fn (string $start): array => array_values(array_filter($one, fn (string $sql): bool => str_starts_with($sql, $start)));
+        expect($of('select "id", "ulid", "sku" from "products"'))->toHaveCount(1)
+            ->and($of('select "id", "product_id", "locale", "name" from "product_translations"'))->toHaveCount(1)
+            ->and(implode("\n", $one))->not->toContain('select * from "products"')->not->toContain('select * from "product_translations"');
+
+        foreach (range(1, MediaUsageLocator::DESCRIPTIONS_LISTED + 3) as $i) {
+            dulProduct($file, "sp-{$i}", sku: null);
+        }
+        expect($log())->toHaveCount(count($one));
+    });
+});
+
+it('asks for unused files file by file, through the index that leads with the file', function (bool $live): void {
+    app(Tenancy::class)->enter(1, function () use ($live): void {
+        $sql = function (bool $used) use ($live): string {
+            $query = Media::query();
+            app(MediaUsageLocator::class)->constrain($query, $used, $live);
+
+            return $query->toSql();
+        };
+        expect($sql(false))->toMatch('/not exists \(select 1 from "mediables" where "mediables"\."mediable_type" = \? and "mediables"\."collection" = \? and exists \(select 1 from "products".* and "mediables"\."media_id" = "media"\."id"/')
+            ->and($sql(true))->not->toContain('"mediables"."media_id" = "media"."id"');
+    });
+})->with([true, false]);
+
+it('says of the pictures not counted that they are in posts and pages, not in products', function (string $locale, string $product): void {
+    $note = __('media.drw.inline_note', [], $locale);
+    foreach (['media.drw.inline_note', 'media.more_products'] as $key) {
+        expect(__($key, [], $locale))->not->toBe($key)->not->toContain('…');
+    }
+    expect(mb_strtolower($note))->not->toContain($product)
+        ->and(__('media.more_products', [], $locale))->toContain(':n')->toContain($product);
+})->with([['vi', 'sản phẩm'], ['en', 'product'], ['ja', '商品'], ['zh', '产品']]);
+
 it('keeps the library on a flat number of queries, however many descriptions show its files', function (): void {
     $me = dulUser('admin');
     $first = dulFile('dau');

@@ -228,7 +228,7 @@
             @endif
             @foreach ($d['groups'] as $g => $rows)
                 <div class="flex flex-col gap-1" wire:key="mdrw-g-{{ $g }}">
-                    <span class="text-caption font-semibold text-text-muted">{{ __('media.drw.g_'.$g) }} · {{ count($rows) }}</span>
+                    <span class="text-caption font-semibold text-text-muted">{{ __('media.drw.g_'.$g) }} · {{ count($rows) + ($d['more'][$g] ?? 0) }}</span>
                     @foreach ($rows as $u)
                         @php $row = 'flex min-h-control w-full items-center gap-2 rounded border border-border bg-surface px-2 py-1.5 text-body text-text-strong'; @endphp
                         @if ($u['url'] !== null)
@@ -245,6 +245,9 @@
                             </div>
                         @endif
                     @endforeach
+                    @if (($d['more'][$g] ?? 0) > 0)
+                        <p class="m-0 text-small text-text-muted">{{ __('media.more_products', ['n' => $d['more'][$g]]) }}</p>
+                    @endif
                 </div>
             @endforeach
             <p class="m-0 flex items-start gap-1.5 text-small text-text-muted"><x-bs-admin::icon name="ri-information" class="mt-0.5 size-4 shrink-0" /><span>{{ __('media.drw.inline_note') }}</span></p>

@@ -796,7 +796,7 @@ trait WithMediaLibraryPicker
      * Everything the picker modal renders, in one request-cached bundle (the Blade partial
      * reads $this->mediaPickerState). Empty shell while closed, so hidden modals cost nothing.
      *
-     * @return array{open: bool, page?: LengthAwarePaginator<int, Media>, folders?: Collection<int, MediaFolder>, total?: int, formats?: array<int, string>, selectedPreview?: EloquentCollection<int, Media>, urls?: MediaUrlResolver, detail?: Media|null, detailUsages?: list<array{kind: string, role: string, label: string, url: string|null}>, detailUploader?: string|null, contentLocale?: string, trashTotal?: int, words?: array{insert: string, note: string}|null}
+     * @return array{open: bool, page?: LengthAwarePaginator<int, Media>, folders?: Collection<int, MediaFolder>, total?: int, formats?: array<int, string>, selectedPreview?: EloquentCollection<int, Media>, urls?: MediaUrlResolver, detail?: Media|null, detailUsages?: list<array{kind: string, role: string, label: string, url: string|null}>, detailMore?: int, detailUploader?: string|null, contentLocale?: string, trashTotal?: int, words?: array{insert: string, note: string}|null}
      */
     #[Computed]
     public function mediaPickerState(): array
@@ -819,6 +819,7 @@ trait WithMediaLibraryPicker
             ->unique()->sort()->values()->all();
 
         $detail = $this->pickerDetailMedia($this->pickerDetailUlid, withFolder: true);
+        $places = $detail === null ? ['listed' => [], 'more' => 0] : app(MediaUsageLocator::class)->placesOf($detail, $this->pickerContentLocale());
         $uploaderName = null;
         if ($detail?->created_by !== null) {
             $name = User::query()->whereKey($detail->created_by)->value('name');
@@ -834,7 +835,8 @@ trait WithMediaLibraryPicker
             'selectedPreview' => Media::query()->whereIn('id', array_slice($this->pickerSelected, 0, 3))->get(),
             'urls' => app(MediaUrlResolver::class),
             'detail' => $detail,
-            'detailUsages' => $detail === null ? [] : app(MediaUsageLocator::class)->usagesFor($detail, $this->pickerContentLocale()),
+            'detailUsages' => $places['listed'],
+            'detailMore' => $places['more'],
             'detailUploader' => $uploaderName,
             'contentLocale' => $this->pickerContentLocale(),
             'trashTotal' => MediaDeleteRights::some() ? MediaDeleteRights::visibleTrash(Media::onlyTrashed())->count() : 0,
