@@ -69,6 +69,29 @@ final class PurgedObjects
     }
 
     /**
+     * The stored objects that go when $media's file does: its stored key and, when the row was moved
+     * (media:rekey-site), its old address, unless another row of the website still holds that one or
+     * was seeded from it. Never a shared seed file. Second: the old address, when it is among them.
+     *
+     * @return array{0: list<string>, 1: string|null}
+     */
+    public static function freedBy(Media $media): array
+    {
+        $keys = MediaKey::isSeedKey($media->storage_key) ? [] : [$media->storage_key];
+
+        $meta = $media->getAttribute('meta');
+        $movedFrom = is_array($meta) ? ($meta['moved_from'] ?? null) : null;
+        if (! is_string($movedFrom) || $movedFrom === '' || $movedFrom === $media->storage_key || MediaKey::isSeedKey($movedFrom)) {
+            return [$keys, null];
+        }
+        $stillUsed = Media::query()->withTrashed()->whereKeyNot($media->getKey())
+            ->where(fn (Builder $q) => $q->where('storage_key', $movedFrom)->orWhere('meta->seed_source', $movedFrom)->orWhere('meta->moved_from', $movedFrom))
+            ->exists();
+
+        return $stillUsed ? [$keys, null] : [[...$keys, $movedFrom], $movedFrom];
+    }
+
+    /**
      * The objects one deleted file frees: its stored key and, when it was moved, its old address. A
      * row made in this request without a disk has none in memory (the column's default filled it in
      * the database): its objects are on the default disk.

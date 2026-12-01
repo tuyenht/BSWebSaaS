@@ -5,10 +5,8 @@ namespace App\Modules\Media\Observers;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Models\Mediable;
-use App\Modules\Media\Support\MediaKey;
 use App\Modules\Media\Support\PurgedObjects;
 use App\Modules\Shared\Support\Cast;
-use Illuminate\Database\Eloquent\Builder;
 
 /**
  * Force-purge cleanup for a media master (design.md §16, D3). Soft-delete (Thùng rác) keeps the R2
@@ -54,19 +52,7 @@ final class MediaObserver
 
     public function forceDeleted(Media $media): void
     {
-        $keys = MediaKey::isSeedKey($media->storage_key) ? [] : [$media->storage_key];
-
-        $meta = $media->getAttribute('meta');
-        $movedFrom = is_array($meta) ? ($meta['moved_from'] ?? null) : null;
-        $freedOld = null;
-        if (is_string($movedFrom) && $movedFrom !== '' && $movedFrom !== $media->storage_key && ! MediaKey::isSeedKey($movedFrom)) {
-            $stillUsed = Media::query()->withTrashed()
-                ->where(fn (Builder $q) => $q->where('storage_key', $movedFrom)->orWhere('meta->seed_source', $movedFrom)->orWhere('meta->moved_from', $movedFrom))
-                ->exists();
-            if (! $stillUsed) {
-                $keys[] = $freedOld = $movedFrom;
-            }
-        }
+        [$keys, $freedOld] = PurgedObjects::freedBy($media);
 
         // deleted once the purge commits, after one last look at the website's rows
         app(PurgedObjects::class)->add($media->getConnection(), Cast::int($media->site_id), $media->disk, $keys, $freedOld);
