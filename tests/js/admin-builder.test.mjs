@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
-import { blankHtml, builder, CODES, current, fit, fold, formsKeeper, insPick, makeNonce, pacer, rankTemplates, stamp, tplPick, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
+import { blankHtml, builder, BYTES, CODES, current, fit, fold, formsKeeper, history, insPick, makeNonce, moved, pacer, rankTemplates, record, stamp, STEPS, tplPick, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
 
 const ORIGIN = 'https://admin.example.test';
 const shownWin = { name: 'shown' };
@@ -56,6 +56,16 @@ test('drops numbers out of range or not whole', () => {
     assert.equal(at({ type: 'insert', at: 4 }), null);
     assert.equal(at({ type: 'key', key: 'Enter' }), null);
     assert.notEqual(at({ type: 'key', key: 'Escape' }), null);
+    assert.notEqual(at({ type: 'key', key: 'z', shift: false }), null);
+    assert.notEqual(at({ type: 'key', key: 'y', shift: false }), null);
+    assert.notEqual(at({ type: 'key', key: 'd', shift: true }), null);
+    assert.equal(at({ type: 'key', key: 'z' }), null, 'whether Shift was held is said');
+    assert.equal(at({ type: 'key', key: 'x', shift: false }), null, 'a key not listed');
+    assert.notEqual(at({ type: 'key', key: 'Delete', i: 2 }), null);
+    assert.notEqual(at({ type: 'key', key: 'Backspace', i: 0 }), null);
+    assert.equal(at({ type: 'key', key: 'Delete', i: 3 }), null, 'past the last block');
+    assert.equal(at({ type: 'key', key: 'Delete' }), null, 'which block is said');
+    assert.equal(at({ type: 'key', key: 'Delete', i: '1' }), null, 'a string');
     assert.equal(at({ type: 'rects', rects: [[0, 0, 10]] }), null);
     assert.equal(at({ type: 'rects', rects: [[0, 0, 10, 10], [0, 0, 1, 1], [0, 0, 1, 1], [0, 0, 1, 1]] }), null, 'more rects than blocks');
     assert.notEqual(at({ type: 'rects', rects: [[0, 0, 10, 10]] }), null);
@@ -801,4 +811,354 @@ test('a block chosen from the keyboard: the focus goes to its toolbar once the t
     b.choose(1, false);
     say({ type: 'rects', rects: [[0, 100, 390, 200]] });
     assert.equal(focused, 1);
+});
+
+test('keeps 50 steps back and 16 MB of layouts, drops the steps forward on a new change, moves with the server\'s version', () => {
+    const step = (n, size = 4) => ({ json: String(n).padEnd(size, ' '), v: n, sel: null });
+    const h = history(step(0), 1);
+    for (let n = 1; n <= 51; n++) {
+        record(h, step(n));
+    }
+    assert.equal(STEPS, 50);
+    assert.equal(h.past.length, 50, '51 changes: 50 can be undone');
+    assert.equal(h.past[0].v, 1, 'the oldest went first');
+    assert.equal(h.now.v, 51);
+
+    moved(h, -1, 52);
+    moved(h, -1, 53);
+    assert.deepEqual([h.now.v, h.now.json.trim(), h.past.length, h.future.length], [53, '49', 48, 2], 'back twice: the server\'s version, the layout of then');
+    moved(h, 1, 54);
+    assert.deepEqual([h.now.json.trim(), h.future.length], ['50', 1]);
+    record(h, step(60));
+    assert.equal(h.future.length, 0, 'a new change: nothing to redo');
+    moved(h, 1, 99);
+    assert.equal(h.now.v, 60, 'nothing forward: nothing moves');
+
+    // 16 MB at two bytes a character: the oldest layouts go until it fits, the one on screen stays
+    const big = history({ json: 'x'.repeat(4 * 1024 * 1024), v: 0, sel: null }, 1);
+    for (let n = 1; n <= 3; n++) {
+        record(big, { json: 'x'.repeat(4 * 1024 * 1024), v: n, sel: null });
+    }
+    assert.equal(BYTES, 16 * 1024 * 1024);
+    assert.equal(big.past.length, 1, 'four layouts of 8 MB: one back');
+    const huge = history({ json: 'a', v: 0, sel: null }, 1);
+    record(huge, { json: 'x'.repeat(9 * 1024 * 1024), v: 1, sel: null });
+    assert.deepEqual([huge.past.length, huge.now.v], [0, 1], 'one layout past the ceiling: no step back, the page as it is');
+});
+
+test('the frame sends the builder\'s keys up: Ctrl/⌘ + Z, Y, D, and Delete only on a block\'s own button', async (t) => {
+    const { w, sent, tell, layer, doc } = await bridge(t, [0, 1]);
+    tell({ type: 'init', names: ['A', 'B'], say: SAY });
+    const keys = () => sent.filter((s) => s.m.type === 'key').map(({ m }) => ({ ...m, nonce: undefined }));
+    const press = (target, key, mods = {}) => {
+        const e = new w.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...mods });
+        target.dispatchEvent(e);
+
+        return e.defaultPrevented;
+    };
+    assert.equal(press(doc.body, 'z', { ctrlKey: true }), true, 'the page\'s own undo is not used');
+    press(doc.body, 'Z', { ctrlKey: true, shiftKey: true });
+    press(doc.body, 'y', { metaKey: true });
+    press(doc.body, 'd', { ctrlKey: true });
+    press(doc.body, 'z', { ctrlKey: true, altKey: true });
+    press(doc.body, 'z');
+    assert.deepEqual(keys().map(({ key, shift }) => [key, shift]), [['z', false], ['z', true], ['y', false], ['d', false]]);
+
+    press(doc.body, 'Delete');
+    press(layer().querySelector('.pbx-ins[data-i="1"]'), 'Delete');
+    assert.equal(keys().length, 4, 'Delete away from a block\'s button: nothing');
+    const pick = layer().querySelector('.pbx-pick[data-i="1"]');
+    assert.equal(press(pick, 'Backspace'), true);
+    press(pick, 'Delete', { shiftKey: true });
+    assert.deepEqual(keys().slice(4).map(({ key, i }) => [key, i]), [['Backspace', 1]]);
+    assert.ok(sent.filter((s) => s.m.type === 'key').every((s) => s.m.nonce === 'b'.repeat(32)));
+    for (const k of sent.filter((s) => s.m.type === 'key')) {
+        assert.notEqual(trusted({ origin: ORIGIN, source: shownWin, data: { ...k.m, nonce: 'a'.repeat(32) } }, ctx), null, 'the editor believes what the frame sends');
+    }
+});
+
+// a builder with an editor that counts its layout as the server does: every change one version more
+function undoRig(t) {
+    globalThis.window = { location: { origin: ORIGIN } };
+    globalThis.requestAnimationFrame = (f) => f();
+    globalThis.document = { activeElement: null };
+    t.after(() => {
+        delete globalThis.window;
+        delete globalThis.requestAnimationFrame;
+        delete globalThis.document;
+    });
+    const b = builder({ preview: '/p', say: { removed: 'Đã xóa khối “:name”', undo_stale: 'STALE', undo_refused: 'REFUSED' }, lib: {} });
+    b.$nextTick = (f) => f();
+    b.$refs = {};
+    b.$root = { querySelector: () => null };
+    b.liveCount = () => b.$wire.blocks.length;
+    b.readNames = () => {
+        b.names = b.$wire.blocks.map((x) => x.type);
+    };
+    b.load = () => {};
+    b.forms = { redrawn: () => {} };
+    const calls = [];
+    // one update of the editor: what it changes, then Livewire's end of it (commit hook), then its answer
+    const land = (change) => {
+        const cb = {};
+        b.committing({ component: { id: 'ed' }, succeed: (f) => (cb.s = f), respond: (f) => (cb.r = f) });
+        const before = JSON.stringify(b.$wire.blocks);
+        const out = change();
+        if (JSON.stringify(b.$wire.blocks) !== before) {
+            b.$wire.layoutVersion++;
+        }
+        cb.s?.();
+        cb.r?.();
+
+        return out;
+    };
+    b.$wire = {
+        $id: 'ed', locale: 'vi', title: 'T', prose: false, layoutVersion: 0, layoutEpoch: 1,
+        blocks: [{ type: 'cta', props: { heading: 'Liên hệ / “Báo giá”' } }, { type: 'hero', props: [] }],
+        removeBlock: async (i, quiet) => land(() => {
+            calls.push(['removeBlock', i, quiet]);
+            b.$wire.blocks = b.$wire.blocks.filter((_, k) => k !== i);
+        }),
+        duplicateBlock: async (i) => land(() => {
+            calls.push(['duplicateBlock', i]);
+            b.$wire.blocks = [...b.$wire.blocks.slice(0, i + 1), b.$wire.blocks[i], ...b.$wire.blocks.slice(i + 1)];
+
+            return i + 1;
+        }),
+        restoreLayout: async (json, base) => land(() => {
+            calls.push(['restoreLayout', base]);
+            if (base !== b.$wire.layoutVersion || b.refuse) {
+                return null;
+            }
+            b.$wire.blocks = JSON.parse(json);
+
+            return b.$wire.layoutVersion + 1;
+        }),
+    };
+    b.readNames();
+    b.count = 2;
+    b.track();
+
+    return { b, calls, land };
+}
+
+test('a delete asks nothing, says «Đã xóa khối “…”» with «Hoàn tác», and that puts the block back', async (t) => {
+    const { b, calls } = undoRig(t);
+    const first = JSON.stringify(b.$wire.blocks);
+    assert.equal(b.canUndo(), false, 'nothing to undo yet');
+
+    await b.remove(0);
+    assert.deepEqual(calls, [['removeBlock', 0, true]], 'the editor says nothing itself');
+    assert.equal(b.toast.text, 'Đã xóa khối “cta”');
+    assert.equal(b.toast.undo, true);
+    assert.equal(b.canUndo(), true);
+
+    await b.toastUndo();
+    assert.equal(JSON.stringify(b.$wire.blocks), first, 'the same layout, slashes and marks and all');
+    assert.deepEqual(calls.at(-1), ['restoreLayout', 1], 'from the version the server last told');
+    assert.equal(b.toast, null);
+    assert.equal(b.canRedo(), true);
+
+    await b.step(1);
+    assert.equal(b.$wire.blocks.length, 1, 'forward again');
+    assert.equal(b.canRedo(), false);
+});
+
+test('a field typed in and then a block deleted: the field goes first as its own step, the delete\'s «Hoàn tác» keeps it', async (t) => {
+    const { b, calls, land } = undoRig(t);
+    // the panel's field (deferred: wire:model) — typed here, sent with the editor's next request
+    let typedHeading = null;
+    b.$wire.$commit = async () => land(() => {
+        calls.push(['$commit']);
+        if (typedHeading !== null) {
+            b.$wire.blocks = b.$wire.blocks.map((x, k) => (k === 0 ? { ...x, props: { heading: typedHeading } } : x));
+            typedHeading = null;
+        }
+    });
+    typedHeading = 'Mới gõ';
+    b.typed({ target: { closest: () => null } });
+    await b.remove(1);
+    assert.deepEqual(calls, [['$commit'], ['removeBlock', 1, true]], 'the field\'s change went on its own, before the delete');
+    assert.equal(b.hist.past.length, 2, 'two steps: the field, then the delete');
+    await b.toastUndo();
+    assert.deepEqual(b.$wire.blocks.map((x) => x.type), ['cta', 'hero'], 'the block is back');
+    assert.equal(b.$wire.blocks[0].props.heading, 'Mới gõ', 'and the typed heading stays');
+
+    // typing in «Tìm khối» is not a change of the page
+    b.dirty = false;
+    b.typed({ target: { closest: (q) => (q === 'input[type=search]' ? {} : null) } });
+    assert.equal(b.dirty, false);
+});
+
+test('a click that left a field waits for the field\'s change before its own call (never one request)', async (t) => {
+    const { b, calls, land } = undoRig(t);
+    let release;
+    b.$wire.$commit = () => new Promise((go) => {
+        release = () => {
+            land(() => {
+                calls.push(['$commit']);
+                b.$wire.blocks = [{ type: 'cta', props: { heading: 'Gõ' } }, ...b.$wire.blocks.slice(1)];
+            });
+            go();
+        };
+    });
+    b.typed({ target: { closest: () => null } });
+    b.flush(); // the field's change event, as the pointer goes down on «Xóa»
+    const going = b.remove(1);
+    await new Promise((r) => setTimeout(r, 0));
+    assert.deepEqual(calls, [], 'the delete waits');
+    release();
+    await going;
+    assert.deepEqual(calls, [['$commit'], ['removeBlock', 1, true]]);
+    assert.equal(b.hist.past.length, 2);
+});
+
+test('a field\'s change that could not go (offline) stays to go first next time', async (t) => {
+    const { b, calls, land } = undoRig(t);
+    let fail = true;
+    b.$wire.$commit = async () => {
+        if (fail) {
+            throw new Error('offline');
+        }
+        return land(() => calls.push(['$commit']));
+    };
+    b.typed({ target: { closest: () => null } });
+    await b.flush();
+    assert.equal(b.dirty, true, 'still to send');
+    fail = false;
+    await b.remove(1);
+    assert.deepEqual(calls, [['$commit'], ['removeBlock', 1, true]]);
+});
+
+test('a delete that changed nothing says nothing (its «Hoàn tác» would take back the step before)', async (t) => {
+    const { b, calls } = undoRig(t);
+    await b.dup(0);
+    await b.remove(9);
+    assert.deepEqual(calls.at(-1), ['removeBlock', 9, true]);
+    assert.equal(b.toast, null, 'no «Đã xóa khối»');
+    assert.equal(b.hist.past.length, 1, 'only the copy is a step');
+});
+
+test('the delete\'s «Hoàn tác» undoes only while that delete is the last step', async (t) => {
+    const { b, calls } = undoRig(t);
+    await b.remove(1);
+    const toast = b.toast;
+    await b.dup(0);
+    b.toast = toast; // still on screen
+    await b.toastUndo();
+    assert.equal(calls.filter((c) => c[0] === 'restoreLayout').length, 0, 'another change came after: it just closes');
+    assert.equal(b.toast, null);
+});
+
+test('a refused step keeps the history and says why; a change on its way lands first and is a step of its own', async (t) => {
+    const { b, land } = undoRig(t);
+    await b.remove(0);
+    b.refuse = true;
+    await b.step(-1);
+    assert.equal(b.toast.text, 'REFUSED');
+    assert.equal(b.toast.tone, 'error');
+    assert.equal(b.canUndo(), true, 'the history stays');
+    b.refuse = false;
+
+    // a field left by the very click on «Hoàn tác»: its update is on its way when the step starts
+    const cb = {};
+    b.committing({ component: { id: 'ed' }, succeed: (f) => (cb.s = f), respond: (f) => (cb.r = f) });
+    const going = b.step(-1);
+    b.$wire.blocks = [{ type: 'hero', props: { heading: 'Mới' } }];
+    b.$wire.layoutVersion++;
+    cb.s();
+    cb.r();
+    await going;
+    assert.equal(b.toast, null, 'not refused: it waited for the field');
+    assert.deepEqual(b.$wire.blocks, [{ type: 'hero', props: [] }], 'back from the field\'s change');
+    assert.deepEqual([b.hist.past.length, b.hist.future.length], [1, 1], 'the field\'s change was a step of its own, now forward');
+    assert.equal(JSON.parse(b.hist.past[0].json).length, 2, 'one more back: before the delete');
+
+    // the server's version moved without the builder hearing of it: «Trang vừa thay đổi»
+    b.$wire.layoutVersion += 5;
+    b.track = () => {};
+    await b.step(-1);
+    assert.equal(b.toast.text, 'STALE');
+    void land;
+});
+
+test('a layout loaded whole starts the history again; written text goes back as its one formatted-text block', (t) => {
+    const { b, land } = undoRig(t);
+    land(() => {
+        b.$wire.blocks = [];
+    });
+    assert.equal(b.canUndo(), true);
+    b.$wire.layoutEpoch = 2;
+    land(() => {
+        b.$wire.blocks = [{ type: 'cta', props: [] }];
+    });
+    assert.equal(b.canUndo(), false, 'another person\'s change applied: nothing to undo');
+
+    b.$wire.prose = true;
+    b.$wire.bodyHtml = '<p>Xưởng</p>';
+    b.$wire.proseLook = { bg: 'tint' };
+    assert.deepEqual(JSON.parse(b.snapNow()), [{ type: 'richtext_html', props: { bg: 'tint', html: '<p>Xưởng</p>' } }]);
+    b.$wire.bodyHtml = '';
+    b.$wire.proseLook = [];
+    assert.equal(b.snapNow(), '[]');
+});
+
+test('the keys: Ctrl/⌘ + Z back, + Shift + Z or + Y forward, + D a copy; never in a field or a dialog; Delete only at a block', (t) => {
+    const { b } = undoRig(t);
+    const dom = new JSDOM('<div id="ov" role="dialog"><input id="f"><div role="dialog" id="d"><button id="db">x</button></div><ol><li class="pb-row"><button data-pb-pick="1" id="p">B</button><button id="up">↑</button></li></ol><button id="other">x</button><div id="bar"><button id="bb">x</button></div><div contenteditable="true" id="ce"></div></div>');
+    const d = dom.window.document;
+    globalThis.Element = dom.window.Element;
+    t.after(() => delete globalThis.Element);
+    b.$refs = { ov: d.getElementById('ov'), bar: d.getElementById('bar') };
+    const did = [];
+    b.step = (dir) => did.push(['step', dir]);
+    b.dup = (i) => did.push(['dup', i]);
+    b.remove = (i, fromBar) => did.push(['remove', i, fromBar]);
+    const press = (id, key, mods = {}) => {
+        const e = new dom.window.KeyboardEvent('keydown', { key, cancelable: true, ...mods });
+        Object.defineProperty(e, 'target', { value: d.getElementById(id) });
+        b.key(e);
+
+        return e.defaultPrevented;
+    };
+    assert.equal(press('other', 'z', { ctrlKey: true }), true);
+    press('other', 'Z', { ctrlKey: true, shiftKey: true });
+    press('other', 'y', { metaKey: true });
+    b.sel = 1;
+    press('other', 'd', { ctrlKey: true });
+    assert.deepEqual(did, [['step', -1], ['step', 1], ['step', 1], ['dup', 1]]);
+
+    assert.equal(press('f', 'z', { ctrlKey: true }), false, 'in a field: the field\'s own undo');
+    press('ce', 'z', { ctrlKey: true });
+    press('db', 'z', { ctrlKey: true });
+    b.sel = null;
+    press('other', 'd', { ctrlKey: true });
+    assert.equal(did.length, 4, 'a field, a writing area, a dialog, nothing chosen: nothing');
+
+    press('other', 'Delete');
+    press('f', 'Backspace');
+    assert.equal(did.length, 4, 'Delete away from a block: nothing');
+    assert.equal(press('p', 'Delete'), true);
+    press('up', 'Backspace');
+    b.sel = 0;
+    press('bb', 'Delete');
+    press('p', 'Delete', { shiftKey: true });
+    assert.deepEqual(did.slice(4), [['remove', 1, false], ['remove', 1, false], ['remove', 0, true]]);
+});
+
+test('a key from the page acts like the same key here; Delete only from a page drawn from the blocks as they are', (t) => {
+    const { b } = undoRig(t);
+    const did = [];
+    b.step = (dir) => did.push(['step', dir]);
+    b.remove = (i, fromBar) => did.push(['remove', i, fromBar]);
+    const win = {};
+    const nonce = 'n'.repeat(32);
+    b.shown = 'a';
+    b.frames.a = { win, nonce, rev: b.rev, print: b.printNow() };
+    const say = (data) => b.message({ origin: ORIGIN, source: win, data: { ...data, nonce } });
+    say({ type: 'key', key: 'z', shift: true });
+    say({ type: 'key', key: 'Delete', i: 1 });
+    b.rev++;
+    say({ type: 'key', key: 'Delete', i: 0 });
+    assert.deepEqual(did, [['step', 1], ['remove', 1, true]]);
 });

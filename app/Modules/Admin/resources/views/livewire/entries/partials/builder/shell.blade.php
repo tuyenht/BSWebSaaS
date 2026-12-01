@@ -20,7 +20,7 @@
     foreach ($availableTypes as $pbType) {
         $pbLib[$pbType] = ($kinds[$pbType]['label'] ?? \App\Modules\Admin\Support\BlockKinds::of($pbType)['label']).' '.\App\Modules\Admin\Support\BlockKinds::hint($pbType);
     }
-    foreach (['ins', 'ins_at', 'ins_pill', 'end', 'dup'] as $pbKey) {
+    foreach (['ins', 'ins_at', 'ins_pill', 'end', 'dup', 'undo', 'redo', 'undo_none', 'redo_none', 'undo_stale', 'undo_refused', 'removed'] as $pbKey) {
         $pbSay[$pbKey] = __('entries.pb.'.$pbKey);
     }
     $pbSay['pick'] = __('entries.pb.pick');
@@ -49,7 +49,7 @@
     <span x-ref="live" hidden data-pb-count="{{ $builder['count'] }}" data-pb-changes="{{ $changes }}" data-pb-forms="{{ $builderOpen ? '1' : '0' }}"
           data-pb-live="{{ $builder['live'] ? '1' : '0' }}" data-pb-save="{{ $builder['save'] }}" data-pb-names="{{ json_encode($pbNames, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) }}" data-pb-icons="{{ json_encode($pbIcons, JSON_THROW_ON_ERROR) }}"></span>
     <div class="pb-ov" x-ref="ov" x-show="open" style="display: none" role="dialog" aria-modal="true" aria-labelledby="pb-h1"
-         x-bind:data-drawer="drawer" x-on:keydown="key($event)" x-on:input="typed()" x-on:change="typed()">
+         x-bind:data-drawer="drawer" x-on:keydown="key($event)" x-on:input="typed($event)" x-on:change="flush()" x-on:pointerdown.capture="flush()">
         <div class="pb-scrim" x-on:click="closeDrawer()" aria-hidden="true"></div>
         @include('admin::livewire.entries.partials.builder.toolbar')
         <div class="pb-main">
@@ -60,5 +60,7 @@
         {{-- Tab out of the page in the frame, the last stop when the panels are drawers, lands here (the
              frame's own keys never reach the layer) and goes on to the layer's first stop --}}
         <span tabindex="0" class="pb-vh" data-pb-edge x-on:focus="edge()"></span>
+        {{-- «Đã xóa khối “…”» with «Hoàn tác» (10 seconds), and why a step could not be put back (stays) --}}
+        <x-bs-admin::toast state="toast" dismiss="toastOff" undo="toastUndo" />
     </div>
 </div>

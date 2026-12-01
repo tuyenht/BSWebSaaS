@@ -279,7 +279,7 @@ it('shows the website-look card only to a member who may change the website’s 
     });
 });
 
-it('asks «Xóa khối?» before a block of «Bố cục» goes, and moves blocks with the editor’s own methods', function (): void {
+it('takes a block of «Bố cục» away without asking (its message offers «Hoàn tác»), and moves blocks with the editor’s own methods', function (): void {
     $editor = User::factory()->create();
 
     app(Tenancy::class)->enter(1, function () use ($editor): void {
@@ -290,17 +290,19 @@ it('asks «Xóa khối?» before a block of «Bố cục» goes, and moves block
         $rail = substr($html, (int) strpos($html, 'id="pb-pane-outline"'));
         $rail = substr($rail, 0, (int) strpos($rail, 'class="pb-center"'));
 
-        // the question first, the removal only on its yes (Hủy sends nothing)
-        expect($rail)->toContain('$bsConfirm({ icon: &#039;trash-danger&#039;, title: '.e(Js::from(__('entries.ed.del_title'))->toHtml()))
-            ->and($rail)->toContain('.then(ok => ok && remove(0))')
-            ->and($rail)->toContain('.then(ok => ok && remove(1))')
+        // no question in the builder (board 27, L13): the builder's own removal, then «Đã xóa khối “…”» + «Hoàn tác»
+        expect($rail)->not->toContain(e(Js::from(__('entries.ed.del_title'))->toHtml()))
+            ->and($rail)->toContain('x-on:click="remove(0)"')
+            ->and($rail)->toContain('x-on:click="remove(1)"')
             ->and($rail)->not->toContain('wire:click="removeBlock')
             ->and($rail)->toContain('x-on:click="move(0, 1)"')
             ->and($rail)->toContain('x-on:click="move(1, -1)"');
-        // the first row cannot go up, the last cannot go down
-        expect(preg_match('~data-pb-move="0:-1"[^>]*disabled~', $rail))->toBe(1)
-            ->and(preg_match('~data-pb-move="1:1"[^>]*disabled~', $rail))->toBe(1)
-            ->and(preg_match('~data-pb-move="0:1"[^>]*disabled~', $rail))->toBe(0);
+        // the first row cannot go up, the last cannot go down; while a change is on its way none moves
+        expect(preg_match('~data-pb-move="0:-1"[^>]*\sdisabled[\s>]~', $rail))->toBe(1)
+            ->and(preg_match('~data-pb-move="1:1"[^>]*\sdisabled[\s>]~', $rail))->toBe(1)
+            ->and(preg_match('~data-pb-move="0:1"[^>]*\sdisabled[\s>]~', $rail))->toBe(0)
+            ->and($rail)->toContain('data-pb-move="0:-1" x-on:click="move(0, -1)" disabled x-bind:disabled="busy || true"')
+            ->and($rail)->toContain('data-pb-move="0:1" x-on:click="move(0, 1)"  x-bind:disabled="busy || false"');
     });
 });
 

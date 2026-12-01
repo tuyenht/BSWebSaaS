@@ -1,0 +1,345 @@
+<?php
+
+use App\Modules\Admin\Livewire\Entries\Editor;
+use App\Modules\Admin\Support\Builder\PageTemplateLibrary;
+use App\Modules\Admin\Support\Builder\TemplateMedia;
+use App\Modules\Admin\Support\EntryProseBody;
+use App\Modules\Cms\Models\ContentBlock;
+use App\Modules\Cms\Models\Entry;
+use App\Modules\Identity\Models\User;
+use App\Modules\Media\Models\Media;
+use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Theme\Components\BlockReference;
+use App\Modules\Theme\Components\ListDisplay;
+use Illuminate\Support\Facades\Storage;
+use Livewire\Features\SupportTesting\Testable;
+use Livewire\Livewire;
+use Spatie\Permission\Models\Role;
+use Spatie\Permission\PermissionRegistrar;
+use Tests\Fixtures\StorefrontCards;
+
+/*
+ * «Hoàn tác» / «Làm lại» of «Trình dựng» (board 27): the browser keeps the last 50 layouts; going back
+ * or forward is one call, restoreLayout(json, baseVersion), which the server takes only when nothing
+ * else changed the layout since (layoutVersion, counted by the server for every change of the blocks,
+ * never set by the browser) and only what a save would take. A layout loaded whole (another person's
+ * pending change, the form kept after a lost session) starts the history again (layoutEpoch).
+ */
+
+beforeEach(function (): void {
+    truncateRbac();
+    seedTenancy();
+    $this->artisan('rbac:sync')->assertSuccessful();
+    app(TeamContext::class)->forget();
+    app()->setLocale('vi');
+    Storage::fake('r2');
+    config(['media.storage_enforce' => false]);
+    StorefrontCards::pinMediaConfig();
+});
+
+/** A member of site 1 who may edit pages (and upload pictures); call inside site 1's tenancy. */
+function ebuMember(array $permissions = ['entries.view', 'entries.create', 'entries.edit.any', 'media.view', 'media.upload']): User
+{
+    $user = User::factory()->create();
+    grantRole($user, 'ebu-'.md5(implode(',', $permissions)), $permissions);
+
+    return $user->fresh() ?? $user;
+}
+
+/** A draft page of site 1 with $blocks. */
+function ebuPage(User $by, array $blocks): Entry
+{
+    $entry = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'author_id' => $by->id, 'meta' => []]);
+    $entry->translations()->create(['locale' => 'vi', 'title' => 'Giới thiệu', 'slug' => 'gioi-thieu', 'status' => 'draft', 'body' => ['blocks' => $blocks]]);
+
+    return $entry->fresh() ?? $entry;
+}
+
+function ebuCta(string $heading): array
+{
+    return ['type' => 'cta', 'props' => ['heading' => $heading]];
+}
+
+/** The layout being edited as the browser sends it back (JSON.stringify: slashes and Vietnamese as they are). */
+function ebuSnap(Testable $c): string
+{
+    return (string) json_encode($c->get('blocks'), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+}
+
+it('counts every change of the blocks once, whatever made it, and nothing else', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $member = ebuMember();
+        $c = Livewire::actingAs($member)->test(Editor::class, ['ulid' => ebuPage($member, [ebuCta('A'), ebuCta('B')])->ulid]);
+        $v = $c->get('layoutVersion');
+
+        $c->call('addBlock', 'hero', 1);
+        expect($c->get('layoutVersion'))->toBe($v + 1);
+        $c->call('moveDown', 0);
+        expect($c->get('layoutVersion'))->toBe($v + 2);
+        $c->set('blocks.0.props.heading', 'Mới');
+        expect($c->get('layoutVersion'))->toBe($v + 3);
+        $c->call('duplicateBlock', 0);
+        expect($c->get('layoutVersion'))->toBe($v + 4);
+        $c->call('removeBlock', 0);
+        expect($c->get('layoutVersion'))->toBe($v + 5);
+
+        // nothing moved: no step
+        $c->call('moveUp', 0);
+        $c->set('title', 'Tiêu đề khác');
+        $c->call('toggleBlock', 0);
+        expect($c->get('layoutVersion'))->toBe($v + 5);
+    });
+});
+
+it('never lets the browser set the layout\'s version or its history start', function (string $prop): void {
+    app(Tenancy::class)->enter(1, function () use ($prop): void {
+        $member = ebuMember();
+        Livewire::actingAs($member)->test(Editor::class, ['ulid' => ebuPage($member, [ebuCta('A')])->ulid])
+            ->set($prop, 99);
+    });
+})->with(['layoutVersion', 'layoutEpoch'])->throws(Exception::class);
+
+it('goes back to a layout the browser kept, in one call, and counts it as a change', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $member = ebuMember();
+        $c = Livewire::actingAs($member)->test(Editor::class, ['ulid' => ebuPage($member, [ebuCta('A'), ebuCta('B')])->ulid]);
+        $before = $c->get('blocks');
+        $kept = ebuSnap($c);
+        $c->call('removeBlock', 1)->call('addBlock', 'hero', 0);
+        $v = $c->get('layoutVersion');
+
+        $c->call('restoreLayout', $kept, $v)
+            ->assertHasNoErrors()
+            ->assertReturned($v + 1);
+
+        expect($c->get('blocks'))->toBe($before)
+            ->and($c->get('layoutVersion'))->toBe($v + 1)
+            ->and($c->get('openBlock'))->toBeNull();
+    });
+});
+
+it('refuses a layout from before another change, keeping the page as it is', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $member = ebuMember();
+        $c = Livewire::actingAs($member)->test(Editor::class, ['ulid' => ebuPage($member, [ebuCta('A')])->ulid]);
+        $kept = ebuSnap($c);
+        $old = $c->get('layoutVersion');
+        $c->call('addBlock', 'hero', null);
+        $now = $c->get('blocks');
+
+        $c->call('restoreLayout', $kept, $old)
+            ->assertReturned(null)
+            ->assertHasErrors('blocks');
+
+        expect($c->get('blocks'))->toBe($now)
+            ->and($c->get('layoutVersion'))->toBe($old + 1);
+    });
+});
+
+it('refuses a step sent along with a change of its own request (a field\'s change riding with it)', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $member = ebuMember();
+        $c = Livewire::actingAs($member)->test(Editor::class, ['ulid' => ebuPage($member, [ebuCta('A')])->ulid]);
+        $kept = ebuSnap($c);
+        $v = $c->get('layoutVersion');
+        $c->call('addBlock', 'hero', null);
+        $after = $c->get('layoutVersion');
+
+        // the version it names is the one now, but the same request changes a heading first
+        $c->update(
+            calls: [['method' => 'restoreLayout', 'params' => [$kept, $after], 'path' => '']],
+            updates: ['blocks.0.props.heading' => 'Đổi trong cùng yêu cầu'],
+        )->assertReturned(null)->assertHasErrors('blocks');
+
+        expect($c->get('blocks'))->toHaveCount(2)
+            ->and($c->get('blocks.0.props.heading'))->toBe('Đổi trong cùng yêu cầu')
+            ->and($c->get('layoutVersion'))->toBe($after + 1)
+            ->and($after)->toBe($v + 1);
+    });
+});
+
+it('takes a block\'s number within its limits and turns one past them away, as a save does', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $member = ebuMember();
+        $c = Livewire::actingAs($member)->test(Editor::class, ['ulid' => ebuPage($member, [ebuCta('A')])->ulid]);
+        $v = $c->get('layoutVersion');
+        $before = $c->get('blocks');
+
+        $c->call('restoreLayout', json_encode([['type' => 'entry_grid', 'props' => ['limit' => ListDisplay::LIMIT_MAX + 1]]]), $v)
+            ->assertReturned(null)->assertHasErrors('blocks');
+        expect($c->get('blocks'))->toBe($before)->and($c->get('layoutVersion'))->toBe($v);
+
+        $c->call('restoreLayout', json_encode([['type' => 'entry_grid', 'props' => ['limit' => ListDisplay::LIMIT_MAX]]]), $v)
+            ->assertReturned($v + 1)->assertHasNoErrors();
+        expect($c->get('blocks.0.type'))->toBe('entry_grid')
+            ->and($c->get('blocks.0.props.limit'))->toBe(ListDisplay::LIMIT_MAX);
+    });
+});
+
+it('refuses what a save would refuse, keeping the page as it is', function (array|string $layout): void {
+    $foreign = app(Tenancy::class)->enter(2, function (): array {
+        $block = ContentBlock::query()->create(['key' => 'khac', 'name' => 'Khối site khác', 'region' => 'inline', 'status' => 'published']);
+        $media = StorefrontCards::media('anh-site-khac');
+
+        return ['block' => $block->ulid, 'key' => $media->storage_key];
+    });
+    app(Tenancy::class)->enter(1, function () use ($layout, $foreign): void {
+        $json = is_string($layout) ? $layout : str_replace(['@block', '@key'], [$foreign['block'], $foreign['key']], (string) json_encode($layout));
+        $member = ebuMember();
+        $c = Livewire::actingAs($member)->test(Editor::class, ['ulid' => ebuPage($member, [ebuCta('A')])->ulid]);
+        $v = $c->get('layoutVersion');
+        $now = $c->get('blocks');
+
+        $c->call('restoreLayout', $json, $v)
+            ->assertReturned(null)
+            ->assertHasErrors('blocks');
+
+        expect($c->get('blocks'))->toBe($now)
+            ->and($c->get('layoutVersion'))->toBe($v);
+    });
+})->with([
+    'an unknown block' => [[['type' => 'khong_co_khoi_nay', 'props' => []]]],
+    'a javascript: link' => [[['type' => 'cta', 'props' => ['heading' => 'x', 'button_url' => 'javascript:alert(document.cookie)']]]],
+    '101 blocks' => [array_fill(0, 101, ['type' => 'cta', 'props' => ['heading' => 'x']])],
+    'another site’s shared block' => [[['type' => BlockReference::TYPE, 'props' => [BlockReference::PROP => '@block']]]],
+    'another site’s picture' => [[['type' => 'richtext_html', 'props' => ['html' => '<p>Ảnh</p><img src="https://files.test/@key" alt="x">']]]],
+    'not a list' => ['{"type":"cta"}'],
+    'not JSON' => ['[{"type":'],
+    'a block that is not an object' => ['["cta"]'],
+    'past the body\'s ceiling' => [[['type' => 'cta', 'props' => ['heading' => str_repeat('x', 300_000)]]]],
+]);
+
+it('takes back a layout with slashes, Vietnamese and empty lists exactly as the browser kept it', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $member = ebuMember();
+        $layout = [
+            ['type' => 'cta', 'props' => ['heading' => 'Liên hệ / Báo giá “nhanh”', 'button_label' => 'Gọi ngay', 'button_url' => '/lien-he']],
+            ['type' => 'features', 'props' => ['heading' => 'Dịch vụ', 'items' => []]],
+        ];
+        $c = Livewire::actingAs($member)->test(Editor::class, ['ulid' => ebuPage($member, $layout)->ulid]);
+        $before = $c->get('blocks');
+        $kept = ebuSnap($c);
+        expect($kept)->toContain('/lien-he')->toContain('Báo giá');
+        $c->call('removeBlock', 0);
+
+        $c->call('restoreLayout', $kept, $c->get('layoutVersion'))->assertHasNoErrors();
+        expect($c->get('blocks'))->toBe($before);
+    });
+});
+
+it('turns the page back from written text into blocks, and back again', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $member = ebuMember();
+        $c = Livewire::actingAs($member)->test(Editor::class, ['ulid' => ebuPage($member, [ebuCta('A')])->ulid]);
+        $kept = ebuSnap($c);
+        $c->call('removeBlock', 0)->assertSet('prose', true);
+
+        $c->call('restoreLayout', $kept, $c->get('layoutVersion'))->assertHasNoErrors()
+            ->assertSet('prose', false);
+        expect(array_column($c->get('blocks'), 'type'))->toBe(['cta']);
+
+        // and forward again: the empty layout is the empty written body
+        $c->call('restoreLayout', '[]', $c->get('layoutVersion'))->assertHasNoErrors()
+            ->assertSet('prose', true)
+            ->assertSet('blocks', [])
+            ->assertSet('bodyHtml', '');
+    });
+});
+
+it('undoes a template: the blocks as before, its pictures kept in the library', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $member = ebuMember();
+        $library = app(PageTemplateLibrary::class);
+        $template = null;
+        foreach ($library->templates() as $card) {
+            $t = $library->template($card['key']);
+            if ($t !== null && TemplateMedia::slotsIn($t['blocks']) !== []) {
+                $template = $t;
+                break;
+            }
+        }
+        expect($template)->not->toBeNull();
+        $c = Livewire::actingAs($member)->test(Editor::class, ['ulid' => ebuPage($member, [ebuCta('A')])->ulid]);
+        $before = $c->get('blocks');
+        $kept = ebuSnap($c);
+        $v = $c->get('layoutVersion');
+
+        $c->call('applyPageTemplate', $template['key'])->assertHasNoErrors();
+        expect($c->get('layoutVersion'))->toBe($v + 1);
+        $copied = Media::query()->count();
+        expect($copied)->toBeGreaterThan(0);
+
+        $c->call('restoreLayout', $kept, $v + 1)->assertHasNoErrors();
+        expect($c->get('blocks'))->toBe($before)
+            ->and(Media::query()->count())->toBe($copied);
+    });
+});
+
+it('lets no member without the right to edit go back to a layout', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $member = ebuMember(['entries.view', 'entries.edit.any']);
+        $c = Livewire::actingAs($member)->test(Editor::class, ['ulid' => ebuPage($member, [ebuCta('A')])->ulid]);
+        Role::findByName('ebu-'.md5('entries.view,entries.edit.any'))->syncPermissions(['entries.view']);
+        app(PermissionRegistrar::class)->forgetCachedPermissions();
+
+        $c->call('restoreLayout', '[]', $c->get('layoutVersion'))->assertForbidden();
+    });
+});
+
+it('starts the history again when the form kept after a lost session is put back', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $member = ebuMember();
+        $c = Livewire::actingAs($member)->test(Editor::class, ['ulid' => ebuPage($member, [ebuCta('A')])->ulid]);
+        $epoch = $c->get('layoutEpoch');
+
+        $c->call('restoreKept', ['blocks' => [ebuCta('Giữ lại')]]);
+        expect($c->get('layoutEpoch'))->toBe($epoch + 1);
+    });
+});
+
+it('puts back written text, its pictures and its look, as the browser sends it: one formatted-text block', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $member = ebuMember();
+        $photo = StorefrontCards::media('anh-xuong');
+        $c = Livewire::actingAs($member)->test(Editor::class, ['ulid' => ebuPage($member, [ebuCta('A')])->ulid]);
+        $c->call('removeBlock', 0)->assertSet('prose', true);
+        $url = app(EntryProseBody::class)->editorUrl($photo->storage_key);
+        $c->set('bodyHtml', '<p>Xưởng / máy</p><img src="'.$url.'" alt="Xưởng">');
+        $written = $c->get('bodyHtml');
+        $look = $c->get('proseLook');
+        $prose = (string) json_encode([['type' => EntryProseBody::TYPE, 'props' => $look + ['html' => $written]]], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+
+        $c->call('restoreLayout', (string) json_encode([ebuCta('A')]), $c->get('layoutVersion'))->assertHasNoErrors()->assertSet('prose', false);
+        $c->call('restoreLayout', $prose, $c->get('layoutVersion'))->assertHasNoErrors()
+            ->assertSet('prose', true)
+            ->assertSet('blocks', []);
+        expect($c->get('bodyHtml'))->toBe($written)->toContain($url)
+            ->and($c->get('proseLook'))->toBe($look);
+    });
+});
+
+it('deletes in the builder without asking, «Hoàn tác» and «Làm lại» on its bar; the editor\'s form still asks', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $member = ebuMember();
+        $c = Livewire::actingAs($member)->test(Editor::class, ['ulid' => ebuPage($member, [ebuCta('A'), ebuCta('B')])->ulid]);
+        $html = $c->call('openBuilder')->html();
+        $builder = substr($html, (int) strpos($html, 'data-pb-host'));
+
+        expect($builder)->toContain('x-on:click="remove(sel, true)"')
+            ->toContain('x-on:click="remove(1)"')
+            ->toContain('data-pb-undo')->toContain('data-pb-redo')
+            ->toContain('aria-label="'.e(__('entries.pb.undo')).'"')
+            ->toContain('aria-label="'.e(__('entries.pb.redo')).'"')
+            ->toContain('data-toast-undo')
+            // a field's typing goes as a step of its own: on leaving it, and as any press in the builder starts
+            ->toContain('x-on:input="typed($event)" x-on:change="flush()" x-on:pointerdown.capture="flush()"')
+            ->and(__('entries.pb.undo'))->toBe('Hoàn tác (Ctrl+Z)')
+            ->and(__('entries.pb.redo'))->toBe('Làm lại (Ctrl+Shift+Z)');
+        expect(substr_count($builder, e(__('entries.ed.del_block_text', ['lang' => 'Tiếng Việt', 'unit' => 'trang']))))->toBe(0);
+
+        // the builder says it itself, with «Hoàn tác»; the editor's form still says «Đã xóa khối»
+        $c->call('removeBlock', 0, true)->assertNotDispatched('bs-toast');
+        $c->call('removeBlock', 0)->assertDispatched('bs-toast');
+    });
+});

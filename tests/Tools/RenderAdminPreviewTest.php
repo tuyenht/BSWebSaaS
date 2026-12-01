@@ -298,6 +298,27 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     ])->assertOk()->getContent();
     expect($frame)->toContain('data-pb-i="4"', 'name="bs-pb"');
     file_put_contents($dir.'/editor-builder-frame.html', $frame);
+    // pages of 20 and 100 blocks (the most a page takes), each with its frame's page: builder-check
+    // measures each press's first answer on screen with them
+    foreach ([20, 100] as $many) {
+        $long = app(Tenancy::class)->enter(1, function () use ($owner, $many): Entry {
+            $entry = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'author_id' => $owner->id]);
+            $blocks = array_map(fn (int $k): array => ['type' => $k % 2 === 0 ? 'richtext' : 'cta', 'props' => ['heading' => 'Khối số '.($k + 1)]], range(0, $many - 1));
+            $entry->translations()->create(['locale' => 'vi', 'title' => 'Trang '.$many.' khối', 'slug' => 'trang-'.$many.'-khoi', 'status' => 'draft', 'body' => ['blocks' => $blocks]]);
+
+            return $entry;
+        });
+        app('livewire')->flushState();
+        $longHtml = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$long->ulid.'/edit')->assertOk()->getContent();
+        expect($longHtml)->toContain('data-pb-pick="'.($many - 1).'"');
+        file_put_contents($dir.'/editor-'.$many.'.html', $longHtml);
+        $longBlocks = app(Tenancy::class)->enter(1, fn (): array => $long->translations()->where('locale', 'vi')->firstOrFail()->body['blocks']);
+        $longFrame = $this->actingAs($owner)->post('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$long->ulid.'/builder-preview', [
+            'locale' => 'vi', 'title' => 'Trang '.$many.' khối', 'blocks' => json_encode($longBlocks, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 'nonce' => str_repeat('0', 32),
+        ])->assertOk()->getContent();
+        expect($longFrame)->toContain('data-pb-i="'.($many - 1).'"');
+        file_put_contents($dir.'/editor-builder-frame-'.$long->ulid.'.html', $longFrame);
+    }
     // «Mẫu trang dựng sẵn» (board 27): the template dialog is drawn while the builder is open; its markup,
     // taken from the open builder, goes into the editor screen so axe reads the dialog on its own.
     app('livewire')->flushState();
@@ -2015,5 +2036,5 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect(file_get_contents($dir.'/lead-trashed-toast.html'))->toContain(e(__('leads.toast_trashed')), 'undoLast')
         ->and(file_get_contents($dir.'/leads-trash.html'))->toContain('Lê Văn Tùng', e(__('leads.trash_days_left', ['n' => LeadTrash::daysLeft(now()->subDays(12), now())])))
         ->and(file_get_contents($dir.'/lead-trash-detail.html'))->toContain('data-state="in-trash"', 'restoreLead(');
-    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 186);
+    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 190);
 });

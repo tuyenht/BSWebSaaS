@@ -73,6 +73,23 @@
             @endforeach
         </div>
 
+        {{-- «Hoàn tác» / «Làm lại» (board 27:450): with nothing to go back or forward to, still in the
+             tab order with a tip saying so (aria-disabled), never acting --}}
+        <span class="pb-hist">
+            <button type="button" class="pb-ib pb-ib--sq pb-ib--nav" x-ref="undo" x-on:click="step(-1)" data-pb-undo
+                    aria-label="{{ __('entries.pb.undo') }}" title="{{ __('entries.pb.undo') }}" aria-disabled="true"
+                    x-bind:aria-disabled="canUndo() ? 'false' : 'true'" x-bind:title="canUndo() ? say('undo') : say('undo') + ' · ' + say('undo_none')"
+                    x-bind:aria-busy="busy ? 'true' : 'false'">
+                <x-bs-admin::icon name="ri-arrow-go-back" class="size-[calc(1rem+var(--user-text-boost)*0.5)]" />
+            </button>
+            <button type="button" class="pb-ib pb-ib--sq pb-ib--nav" x-ref="redo" x-on:click="step(1)" data-pb-redo
+                    aria-label="{{ __('entries.pb.redo') }}" title="{{ __('entries.pb.redo') }}" aria-disabled="true"
+                    x-bind:aria-disabled="canRedo() ? 'false' : 'true'" x-bind:title="canRedo() ? say('redo') : say('redo') + ' · ' + say('redo_none')"
+                    x-bind:aria-busy="busy ? 'true' : 'false'">
+                <x-bs-admin::icon name="ri-arrow-go-forward" class="size-[calc(1rem+var(--user-text-boost)*0.5)]" />
+            </button>
+        </span>
+
         {{-- the editor's save state, as its own pill says it (admin-builder.js watchSave) --}}
         <button type="button" class="pb-status" x-ref="status" x-bind:data-s="st" data-s="{{ $note['key'] }}" x-on:click="statusPress()">
             <span class="pb-dot" aria-hidden="true"></span><span x-text="stText">{{ $note['text'] }}</span>

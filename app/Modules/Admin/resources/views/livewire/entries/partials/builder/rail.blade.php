@@ -117,16 +117,16 @@
                                     title="{{ __('entries.pb.dup') }}" aria-label="{{ __('entries.pb.dup') }}: {{ $rowName }}">
                                 <x-bs-admin::icon name="ri-file-copy" :class="$miniGlyph" />
                             </button>
-                            <button type="button" class="pb-mini" data-pb-move="{{ $i }}:-1" x-on:click="move({{ $i }}, -1)" @disabled($i === 0)
+                            <button type="button" class="pb-mini" data-pb-move="{{ $i }}:-1" x-on:click="move({{ $i }}, -1)" @disabled($i === 0) x-bind:disabled="busy || {{ $i === 0 ? 'true' : 'false' }}"
                                     title="{{ __('entries.pb.up') }}" aria-label="{{ __('entries.pb.up') }}: {{ $rowName }}">
                                 <x-bs-admin::icon name="ri-arrow-up" :class="$miniGlyph" />
                             </button>
-                            <button type="button" class="pb-mini" data-pb-move="{{ $i }}:1" x-on:click="move({{ $i }}, 1)" @disabled($i === $last)
+                            <button type="button" class="pb-mini" data-pb-move="{{ $i }}:1" x-on:click="move({{ $i }}, 1)" @disabled($i === $last) x-bind:disabled="busy || {{ $i === $last ? 'true' : 'false' }}"
                                     title="{{ __('entries.pb.down') }}" aria-label="{{ __('entries.pb.down') }}: {{ $rowName }}">
                                 <x-bs-admin::icon name="ri-arrow-down" :class="$miniGlyph" />
                             </button>
-                            <button type="button" class="pb-mini pb-mini--del" title="{{ __('entries.pb.remove') }}" aria-label="{{ __('entries.pb.remove') }}: {{ $rowName }}"
-                                    x-on:click="{{ $askDelete(__('entries.ed.del_block_text', ['lang' => $localeLabel, 'unit' => mb_strtolower($unit)])) }}.then(ok => ok && remove({{ $i }}))">
+                            <button type="button" class="pb-mini pb-mini--del" data-pb-del="{{ $i }}" x-bind:disabled="busy" title="{{ __('entries.pb.remove') }}" aria-label="{{ __('entries.pb.remove') }}: {{ $rowName }}"
+                                    x-on:click="remove({{ $i }})">
                                 <x-bs-admin::icon name="ri-delete-bin" :class="$miniGlyph" />
                             </button>
                         </span>

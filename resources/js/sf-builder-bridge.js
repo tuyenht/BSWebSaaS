@@ -318,9 +318,30 @@ if (nonce && window.parent !== window && error) {
         ready();
     }
 
+    // the builder's keys work with the focus on the page too: Ctrl/⌘ + Z, Y and D go up as they are;
+    // Delete or Backspace only on a block's own button, naming it (the page itself takes no typing)
     window.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape' && !e.defaultPrevented && !e.target?.closest?.('dialog[open],[role="dialog"]:not([hidden])')) {
+        if (e.defaultPrevented) {
+            return;
+        }
+        if (e.key === 'Escape' && !e.target?.closest?.('dialog[open],[role="dialog"]:not([hidden])')) {
             send({ type: 'key', key: 'Escape' });
+
+            return;
+        }
+        const k = typeof e.key === 'string' && e.key.length === 1 ? e.key.toLowerCase() : e.key;
+        // a field of the page keeps its own Ctrl+Z
+        const typing = e.target instanceof Element && (e.target.closest('input,textarea,select') || e.target.isContentEditable);
+        if (!typing && (e.ctrlKey || e.metaKey) && !e.altKey && ['z', 'y', 'd'].includes(k)) {
+            e.preventDefault();
+            send({ type: 'key', key: k, shift: e.shiftKey });
+        } else if ((k === 'Delete' || k === 'Backspace') && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey
+            && e.target instanceof Element && e.target.classList.contains('pbx-pick')) {
+            const i = Number(e.target.dataset.i);
+            if (Number.isInteger(i)) {
+                e.preventDefault();
+                send({ type: 'key', key: k, i });
+            }
         }
     });
 }

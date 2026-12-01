@@ -211,6 +211,24 @@ html.pb-lock body {
     }
 }
 
+/* «Hoàn tác» / «Làm lại» (board 27 navBtn): no frame; with nothing to do, faint and not acting */
+.pb-hist {
+    display: inline-flex;
+    gap: 2px;
+}
+
+.pb-ib--nav {
+    border-color: transparent;
+    background: transparent;
+    color: var(--color-text);
+
+    &[aria-disabled='true'] {
+        color: var(--color-text-faint);
+        cursor: not-allowed;
+        background: transparent;
+    }
+}
+
 .pb-status {
     display: inline-flex;
     align-items: center;

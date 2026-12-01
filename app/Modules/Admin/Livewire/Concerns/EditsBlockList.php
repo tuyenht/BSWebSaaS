@@ -45,6 +45,43 @@ trait EditsBlockList
     public ?int $openBlock = null;
 
     /**
+     * The layout's version: one more for every request that changed the blocks, whatever changed them
+     * (a button, a field, a template). «Hoàn tác» / «Làm lại» put a layout back only from the version the
+     * browser saw (restoreLayout): another change in between refuses it. Never set by the browser.
+     */
+    #[Locked]
+    public int $layoutVersion = 0;
+
+    /** One more each time the layout is loaded whole in place: the browser starts its history again. */
+    #[Locked]
+    public int $layoutEpoch = 0;
+
+    /** The layout's print as the request came in (null: not taken, e.g. the first render). */
+    private ?string $layoutPrintIn = null;
+
+    public function hydrateEditsBlockList(): void
+    {
+        $this->layoutPrintIn = $this->layoutPrint();
+    }
+
+    public function dehydrateEditsBlockList(): void
+    {
+        if ($this->layoutPrintIn !== null && $this->layoutPrint() !== $this->layoutPrintIn) {
+            $this->layoutVersion++;
+        }
+        $this->layoutPrintIn = null;
+    }
+
+    /** The blocks, and a written body where the screen has one: what one step of the history holds. */
+    private function layoutPrint(): string
+    {
+        $prose = property_exists($this, 'prose') && $this->{'prose'} === true;
+        $html = $prose && property_exists($this, 'bodyHtml') ? $this->{'bodyHtml'} : '';
+
+        return hash('xxh128', serialize([$this->blocks, $prose, $html]));
+    }
+
+    /**
      * Blocks whose "Trình bày" panel shows the top and bottom spacing apart, by index (editor state
      * only, never saved; a block whose two steps differ shows them apart anyway).
      *

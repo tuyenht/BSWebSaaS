@@ -12,6 +12,7 @@ use App\Modules\Admin\Livewire\Concerns\PlacesSharedBlocks;
 use App\Modules\Admin\Livewire\Concerns\ShowsEntryRevisions;
 use App\Modules\Admin\Livewire\Concerns\StartsPageFromTemplate;
 use App\Modules\Admin\Livewire\Concerns\WithMediaLibraryPicker;
+use App\Modules\Admin\Support\Builder\ClientLayout;
 use App\Modules\Admin\Support\Categories\CategorySections;
 use App\Modules\Admin\Support\Entries\EntryLangStates;
 use App\Modules\Admin\Support\Entries\EntryRefusal;
@@ -1540,10 +1541,15 @@ final class Editor extends Component
      * Which editor the body opens in (EntryProseBody::read): the rich editor for a written body, the
      * block list for a layout. Nothing is written: a converted body is saved by the person's save.
      *
+     * A body loaded whole in place starts «Hoàn tác» again ($whole); one put back by «Hoàn tác» does not.
+     *
      * @param  list<array{type: string, props: array<string, mixed>}>  $blocks
      */
-    private function openBody(array $blocks): void
+    private function openBody(array $blocks, bool $whole = true): void
     {
+        if ($whole) {
+            $this->layoutEpoch++;
+        }
         $this->openBlock = null;
         $prose = app(EntryProseBody::class)->read($blocks);
         if ($prose === null) {
@@ -1593,8 +1599,53 @@ final class Editor extends Component
         $this->resetErrorBag('bodyHtml');
     }
 
-    /** «Xóa khối» on a block's row in «Trình dựng» (asked first in the browser): the block leaves this language's layout, unsaved. */
-    public function removeBlock(int $index): void
+    /**
+     * «Hoàn tác» / «Làm lại» of «Trình dựng»: the layout the browser kept goes back, in one call — only
+     * from the version the browser saw ($baseVersion; another change in between, this request's own
+     * field updates included, refuses it: «Trang vừa thay đổi») and only as a save would take it
+     * (ClientLayout: the kinds, links, the most blocks and bytes, this website's pictures and shared
+     * blocks). An empty layout, or one written text, is the written body again (openBody). Returns the
+     * layout's version once put back, or null when refused (nothing changes, the history stays).
+     */
+    public function restoreLayout(mixed $json, mixed $baseVersion): ?int
+    {
+        $this->authorizeEditing();
+        $changedHere = $this->layoutPrintIn !== null && $this->layoutPrint() !== $this->layoutPrintIn;
+        if (! is_int($baseVersion) || $baseVersion !== $this->layoutVersion || $changedHere) {
+            $this->addError('blocks', __('entries.pb.undo_stale'));
+
+            return null;
+        }
+        $stored = is_string($json) && strlen($json) <= 2 * ValidPageJson::MAX_BYTES && $this->ulid !== null
+            ? app(ClientLayout::class)->stored($json, $this->ulid)
+            : null;
+        if ($stored === null) {
+            $this->addError('blocks', __('entries.pb.undo_refused'));
+
+            return null;
+        }
+
+        $wasProse = $this->prose;
+        $this->openBody($this->normalizeBlocks($stored), whole: false);
+        $this->lookSplit = [];
+        $this->resetErrorBag(['blocks', 'bodyHtml']);
+        if ($this->prose) {
+            // the writing area shows the text put back; it starts if it was not on the page
+            $this->dispatch('admin-editor-set-html', target: 'bodyHtml', html: $this->bodyHtml);
+            if (! $wasProse) {
+                $this->js("document.dispatchEvent(new Event('bs-rich-editors-remount'))");
+            }
+        }
+
+        return $this->layoutPrint() !== $this->layoutPrintIn ? $this->layoutVersion + 1 : $this->layoutVersion;
+    }
+
+    /**
+     * «Xóa khối» on a block's row: the block leaves this language's layout, unsaved. The editor's form
+     * asks first and says «Đã xóa khối»; «Trình dựng» asks nothing and says it itself, with «Hoàn tác»
+     * ($quiet).
+     */
+    public function removeBlock(int $index, bool $quiet = false): void
     {
         $this->authorizeEditing();
         if (! array_key_exists($index, $this->blocks)) {
@@ -1612,7 +1663,9 @@ final class Editor extends Component
                 default => $this->openBlock,
             };
         }
-        $this->dispatch('bs-toast', text: Cast::string(__('entries.ed.block_removed')));
+        if (! $quiet) {
+            $this->dispatch('bs-toast', text: Cast::string(__('entries.ed.block_removed')));
+        }
         // No block left, or only one formatted text: the body is written text again, in «Soạn thảo».
         if ($blocks === [] || (count($blocks) === 1 && $blocks[0]['type'] === EntryProseBody::TYPE)) {
             /** @var array<string, mixed> $props */
@@ -2671,10 +2724,14 @@ final class Editor extends Component
         if ($this->prose && is_string($kept['bodyHtml'] ?? null)) {
             $this->bodyHtml = $kept['bodyHtml'];
             $this->dispatch('admin-editor-set-html', target: 'bodyHtml', html: $this->bodyHtml);
+            // the text put back whole: «Hoàn tác» starts from it
+            $this->layoutEpoch++;
         }
         if (! $this->prose && is_array($kept['blocks'] ?? null)) {
             $this->openBlock = null;
             $this->blocks = $this->normalizeBlocks($kept['blocks']);
+            // a layout put back whole: «Hoàn tác» starts from it
+            $this->layoutEpoch++;
         }
     }
 
