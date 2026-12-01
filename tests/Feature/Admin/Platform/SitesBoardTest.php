@@ -424,6 +424,11 @@ it('tells the website page when the embedded domain tab changed something, and o
         ->call('confirmOk')->assertDispatched('site-domains-changed');
 
     expect((bool) $admin->table('domains')->where('hostname', 'moi.test')->value('is_primary'))->toBeTrue();
+
+    // how `@` is pointed is shown on the website page too
+    Livewire::actingAs($staff)->test(Domains::class, ['ulid' => $ulid, 'embedded' => true])
+        ->call('pickApex', 'moi.test', 'move')->assertDispatched('site-domains-changed');
+    expect($admin->table('domains')->where('hostname', 'moi.test')->value('pointing_method'))->toBe('alias');
 });
 
 it('does not tell the website page about a refused change, nor outside the website page', function (): void {
@@ -439,7 +444,8 @@ it('does not tell the website page about a refused change, nor outside the websi
         RateLimiter::hit('domain-help:'.$id, 3600);
     }
     Livewire::actingAs($staff)->test(Domains::class, ['ulid' => $ulid, 'embedded' => true])
-        ->call('requestHelp', 'moi.test')->assertNotDispatched('site-domains-changed');
+        ->call('requestHelp', 'moi.test')->assertNotDispatched('site-domains-changed')
+        ->assertSet('toast', __('admin.domains_toast_help_wait'));
 
     // the same page opened on its own (not inside the website page) never announces
     Livewire::actingAs($staff)->test(Domains::class, ['ulid' => $ulid])

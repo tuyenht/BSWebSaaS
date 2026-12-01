@@ -484,6 +484,7 @@ final class Domains extends Component
 
                 return;
             }
+            $this->announceChange();
         }
 
         $this->apex[$group->name] = $option;
