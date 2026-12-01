@@ -1,6 +1,7 @@
 @php
     use App\Modules\Admin\Livewire\Platform\Sites\Detail;
     use App\Modules\Admin\Support\Sites\SiteDirectory;
+    use Illuminate\Support\Js;
 
     $customer = $site->tenant;
     $created = $siteTime->forDisplay($site->created_at)?->locale(app()->getLocale())->isoFormat('L') ?? '—';
@@ -37,14 +38,19 @@
                 <span class="text-small text-text-muted [overflow-wrap:anywhere]">{{ $host ?? __('admin.no_domain') }}</span>
             </div>
         </div>
-        <div class="flex shrink-0 flex-wrap items-start gap-2">
+        <div class="flex min-w-0 max-w-full flex-wrap items-start gap-2">
             @if ($served !== null)
                 <x-bs-admin::button variant="outline" color="primary" :href="'https://'.$served" :navigate="false" target="_blank" rel="noopener"
                     :aria-label="__('admin.psites.open_site_aria', ['name' => $site->name])">
                     <x-bs-admin::icon name="ri-external-link" class="size-4" />{{ __('admin.psites.open_site') }}
                 </x-bs-admin::button>
             @endif
-            {{-- «Đăng nhập dưới tên khách hàng» goes here with the support sign-in feature --}}
+            @if ($canImpersonate)
+                <x-bs-admin::button variant="outline" color="primary" data-sup-btn
+                    x-on:click="$dispatch('open-support-start', { ulid: {{ Js::from($site->ulid) }} })">
+                    <x-bs-admin::icon name="ri-user-shared" class="size-4" />{{ __('admin.support.start_title') }}
+                </x-bs-admin::button>
+            @endif
             @if ($canOpenCustomers && $customer !== null)
                 <x-bs-admin::list.actions head :name="$site->name" :label="__('admin.psites.more_for', ['name' => $site->name])" :title="__('admin.psites.row_menu_title', ['name' => $site->name])">
                     <x-slot:menu>
@@ -117,4 +123,7 @@
             </div>
         @endif
     </div>
+    @if ($canImpersonate)
+        <livewire:admin.platform.support.start-dialog />
+    @endif
 </div>
