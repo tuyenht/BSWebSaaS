@@ -31,10 +31,12 @@ final class CountPublishBlocked extends Command
         /** @var list<string> $unread */
         $unread = [];
         $listFailed = null;
+        $lastRead = null;
 
         try {
             // the list of websites is read lazily, while the loop runs
             foreach ($tenancy->siteIds() as $siteId) {
+                $lastRead = $siteId;
                 try {
                     $found = $tenancy->enter($siteId, fn (): array => $this->countSite($checklist, $siteId));
                 } catch (Throwable $e) {
@@ -65,7 +67,7 @@ final class CountPublishBlocked extends Command
             $this->warn(count($unread).' site(s) could not be read and are not in the count.');
         }
         if ($listFailed !== null) {
-            $this->warn("The list of websites could not be read ({$listFailed}): websites after the last one listed above are not in the count.");
+            $this->warn("The list of websites could not be read ({$listFailed}): ".($lastRead === null ? 'no website was counted.' : "websites after site {$lastRead} are not in the count."));
         }
 
         // a count, never a gate: a release that prints it goes on whatever it finds

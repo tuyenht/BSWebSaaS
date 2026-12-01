@@ -553,7 +553,15 @@ it('counts on when a site or the list of websites cannot be read, says the count
     $failing = 'from "sites"';
     $this->artisan('cms:count-publish-blocked')
         ->expectsOutput('INCOMPLETE: Refused at their next update: 0 post(s), 0 page(s) of 0 live. Nothing was changed.')
-        ->expectsOutput('The list of websites could not be read (RuntimeException): websites after the last one listed above are not in the count.')
+        ->expectsOutput('The list of websites could not be read (RuntimeException): no website was counted.')
+        ->doesntExpectOutputToContain('Bí mật của khách')
+        ->assertSuccessful();
+    Exceptions::assertReportedCount(2);
+
+    // a log that cannot be written (the handler throws the exception back) changes neither the exit nor the output
+    Exceptions::fake()->throwOnReport();
+    $this->artisan('cms:count-publish-blocked')
+        ->expectsOutput('The list of websites could not be read (RuntimeException): no website was counted.')
         ->doesntExpectOutputToContain('Bí mật của khách')
         ->assertSuccessful();
     $failing = null;
