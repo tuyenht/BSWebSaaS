@@ -1633,23 +1633,21 @@ final class Editor extends Component
      * the step comes back as it was, for the save to check, as it does when typed. An empty layout, or
      * one formatted-text block, is the written body again (the rule removeBlock follows); plain-text
      * blocks stay blocks. Returns the layout's version once put back, or null when refused (nothing
-     * changes, the history stays).
+     * changes, the history stays). A refusal writes nothing into the form: the builder says why itself,
+     * from the version it gets back (newer than the one it named: «Trang vừa thay đổi»; the same: the
+     * layout is not taken).
      */
     public function restoreLayout(mixed $json, mixed $baseVersion): ?int
     {
         $this->authorizeEditing();
         $changedHere = $this->layoutPrintIn !== null && $this->layoutPrint() !== $this->layoutPrintIn;
         if (! is_int($baseVersion) || $baseVersion !== $this->layoutVersion || $changedHere) {
-            $this->addError('blocks', __('entries.pb.undo_stale'));
-
             return null;
         }
         $stored = is_string($json) && strlen($json) <= 2 * ValidPageJson::MAX_BYTES && $this->ulid !== null
             ? app(ClientLayout::class)->restorable($json)
             : null;
         if ($stored === null) {
-            $this->addError('blocks', __('entries.pb.undo_refused'));
-
             return null;
         }
 

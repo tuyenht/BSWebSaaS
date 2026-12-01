@@ -128,9 +128,10 @@ it('refuses a layout from before another change, keeping the page as it is', fun
         $c->call('addBlock', 'hero', null);
         $now = $c->get('blocks');
 
+        // refused with nothing written into the form: the builder says why from the version it gets back
         $c->call('restoreLayout', $kept, $old)
             ->assertReturned(null)
-            ->assertHasErrors('blocks');
+            ->assertHasNoErrors();
 
         expect($c->get('blocks'))->toBe($now)
             ->and($c->get('layoutVersion'))->toBe($old + 1);
@@ -150,7 +151,7 @@ it('refuses a step sent along with a change of its own request (a field\'s chang
         $c->update(
             calls: [['method' => 'restoreLayout', 'params' => [$kept, $after], 'path' => '']],
             updates: ['blocks.0.props.heading' => 'Đổi trong cùng yêu cầu'],
-        )->assertReturned(null)->assertHasErrors('blocks');
+        )->assertReturned(null)->assertHasNoErrors();
 
         expect($c->get('blocks'))->toHaveCount(2)
             ->and($c->get('blocks.0.props.heading'))->toBe('Đổi trong cùng yêu cầu')
@@ -242,7 +243,7 @@ it('refuses what is not a layout, keeping the page as it is', function (array|st
 
         $c->call('restoreLayout', $json, $v)
             ->assertReturned(null)
-            ->assertHasErrors('blocks');
+            ->assertHasNoErrors();
 
         expect($c->get('blocks'))->toBe($now)
             ->and($c->get('layoutVersion'))->toBe($v);
