@@ -30,6 +30,7 @@ use App\Modules\Workflow\Models\WorkflowLog;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Exceptions;
 use Livewire\Livewire;
 use Tests\Fixtures\StorefrontCards;
 
@@ -526,12 +527,13 @@ it('refuses nothing while the check is switched off, as shipped, and still shows
     app(Tenancy::class)->enter($siteId, fn () => expect($due->fresh()?->status)->toBe('published'));
 });
 
-it('counts on when a site or the list of websites cannot be read, printing no exception text and exiting 0', function (): void {
+it('counts on when a site or the list of websites cannot be read, says the count is incomplete, prints no exception text and exits 0', function (): void {
     $siteId = StorefrontCards::site();
     pfPost($siteId, [pfCta(PF_SAMPLE)], 'published', pfMember($siteId));
     $secret = 'select body from entry_translations where title = \'Bí mật của khách\'';
+    Exceptions::fake();
 
-    // a site cannot be read: its reads fail while the command runs (a database error quotes SQL and bindings)
+    // a site cannot be read: its reads fail while the command runs (a database error quotes SQL and values)
     $failing = 'entry_translations';
     DB::listen(function ($query) use (&$failing, $secret): void {
         if ($failing !== null && str_contains($query->sql, $failing)) {
@@ -539,17 +541,26 @@ it('counts on when a site or the list of websites cannot be read, printing no ex
         }
     });
     $this->artisan('cms:count-publish-blocked', ['--list' => true])
-        ->expectsOutputToContain("Site {$siteId} could not be read (RuntimeException).")
-        ->expectsOutputToContain('1 site(s) could not be read and are not in the count.')
+        ->expectsOutput('INCOMPLETE: Refused at their next update: 0 post(s), 0 page(s) of 0 live. Nothing was changed.')
+        ->expectsOutput("Site {$siteId}: could not be read (RuntimeException).")
+        ->expectsOutput('1 site(s) could not be read and are not in the count.')
         ->doesntExpectOutputToContain('Bí mật của khách')
         ->doesntExpectOutputToContain('select body')
         ->assertSuccessful();
+    Exceptions::assertReported(fn (RuntimeException $e): bool => $e->getMessage() === $secret);
 
     // the list of websites cannot be read
     $failing = 'from "sites"';
     $this->artisan('cms:count-publish-blocked')
-        ->expectsOutputToContain('The list of websites could not be read (only part was counted): RuntimeException.')
+        ->expectsOutput('INCOMPLETE: Refused at their next update: 0 post(s), 0 page(s) of 0 live. Nothing was changed.')
+        ->expectsOutput('The list of websites could not be read (RuntimeException): websites after the last one listed above are not in the count.')
         ->doesntExpectOutputToContain('Bí mật của khách')
         ->assertSuccessful();
     $failing = null;
+
+    // read in full, the line says nothing more
+    $this->artisan('cms:count-publish-blocked')
+        ->expectsOutputToContain('Refused at their next update: 1 post(s), 0 page(s) of ')
+        ->doesntExpectOutputToContain('INCOMPLETE')
+        ->assertSuccessful();
 });

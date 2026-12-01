@@ -28,7 +28,9 @@ final class CountPublishBlocked extends Command
     public function handle(Tenancy $tenancy, PublishChecklist $checklist): int
     {
         $total = ['post' => 0, 'page' => 0, 'live' => 0];
-        $failed = 0;
+        /** @var list<string> $unread */
+        $unread = [];
+        $listFailed = null;
 
         try {
             // the list of websites is read lazily, while the loop runs
@@ -36,10 +38,8 @@ final class CountPublishBlocked extends Command
                 try {
                     $found = $tenancy->enter($siteId, fn (): array => $this->countSite($checklist, $siteId));
                 } catch (Throwable $e) {
-                    // the class only: a message may quote what the site holds (the details go to the log)
-                    report($e);
-                    $failed++;
-                    $this->warn("Site {$siteId} could not be read (".$e::class.').');
+                    $this->logQuietly($e);
+                    $unread[] = "Site {$siteId}: could not be read (".$e::class.').';
 
                     continue;
                 }
@@ -51,18 +51,34 @@ final class CountPublishBlocked extends Command
                 }
             }
         } catch (Throwable $e) {
-            report($e);
-            $this->warn('The list of websites could not be read (only part was counted): '.$e::class.'.');
+            $this->logQuietly($e);
+            $listFailed = $e::class;
         }
 
-        $this->info("Refused at their next update: {$total['post']} post(s), {$total['page']} page(s) of {$total['live']} live. Nothing was changed.");
-
-        if ($failed > 0) {
-            $this->warn("{$failed} site(s) could not be read and are not in the count.");
+        // a count with a gap says so on its own line, so a reader of that line alone is not misled
+        $incomplete = $unread !== [] || $listFailed !== null;
+        $this->info(($incomplete ? 'INCOMPLETE: ' : '')."Refused at their next update: {$total['post']} post(s), {$total['page']} page(s) of {$total['live']} live. Nothing was changed.");
+        foreach ($unread as $line) {
+            $this->warn($line);
+        }
+        if ($unread !== []) {
+            $this->warn(count($unread).' site(s) could not be read and are not in the count.');
+        }
+        if ($listFailed !== null) {
+            $this->warn("The list of websites could not be read ({$listFailed}): websites after the last one listed above are not in the count.");
         }
 
         // a count, never a gate: a release that prints it goes on whatever it finds
         return self::SUCCESS;
+    }
+
+    /**
+     * The details go to the log, never to the output (a database error quotes SQL and its values). A log
+     * that cannot be written does not stop the count either.
+     */
+    private function logQuietly(Throwable $e): void
+    {
+        rescue(static fn () => report($e), report: false);
     }
 
     /** @return array{post: int, page: int, live: int} */
