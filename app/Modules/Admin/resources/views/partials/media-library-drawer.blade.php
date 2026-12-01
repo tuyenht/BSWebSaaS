@@ -28,7 +28,7 @@
         'progress' => __('media.drw.lang_progress'),
         'near' => __('media.drw.alt_near', ['n' => \App\Modules\Media\Models\Media::ALT_RECOMMENDED_LENGTH, 'max' => \App\Modules\Media\Models\Media::ALT_MAX_LENGTH]),
     ];
-    $groupIcons = ['product' => 'ri-shopping-bag-3', 'cover' => 'ri-image', 'content' => 'ri-file-text', 'brand' => 'ri-image'];
+    $groupIcons = ['product' => 'ri-shopping-bag-3', 'description' => 'ri-file-text', 'cover' => 'ri-image', 'content' => 'ri-file-text', 'brand' => 'ri-image'];
     $pages = $m->pageCount();
     $pagesN = $pages !== null ? number_format($pages, 0, ',', '.') : null;
     $dims = $m->width !== null && $m->height !== null

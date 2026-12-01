@@ -1,0 +1,282 @@
+<?php
+
+use App\Modules\Admin\Livewire\Catalog\Editor;
+use App\Modules\Admin\Livewire\Media\Library;
+use App\Modules\Admin\Support\MediaUsageLocator;
+use App\Modules\Catalog\Actions\ForceDeleteProducts;
+use App\Modules\Catalog\Models\Product;
+use App\Modules\Catalog\Models\ProductTranslation;
+use App\Modules\Identity\Models\User;
+use App\Modules\Media\Models\Media;
+use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Rbac\Registry\PermissionRegistry;
+use App\Modules\Tenancy\Context\SiteLocale as SiteLanguages;
+use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\SiteLocale;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Livewire\Livewire;
+
+/*
+ * A picture a product's description shows is in use: the library's tile, filter, drawer and Trash
+ * question say so alike, and someone who may delete only their own unused files may not send it to the
+ * Trash, whatever language shows it.
+ */
+
+beforeEach(function (): void {
+    truncateRbac();
+    seedTenancy();
+    enableCatalog();
+    $this->artisan('rbac:sync')->assertSuccessful();
+    app(TeamContext::class)->forget();
+    Storage::fake('r2');
+    app()->setLocale('vi');
+    config(['media.driver' => 'cloudflare', 'media.cloudflare.base' => 'https://files.test']);
+});
+
+/** A member of site 1 holding exactly what the shipped role template of that name grants. */
+function dulUser(string $role): User
+{
+    $spec = PermissionRegistry::tenantRoleTemplates('corporate')[$role]['permissions'];
+    $user = User::factory()->create();
+    app(Tenancy::class)->enter(1, fn () => grantRole($user, $role, $spec === '*' ? PermissionRegistry::TENANT_PERMISSIONS : $spec));
+
+    return $user->fresh() ?? $user;
+}
+
+function dulFile(string $name, ?User $by = null, int $site = 1): Media
+{
+    $key = ($site === 1 ? 'aaaaaa' : 'bbbbbb')."/{$name}-ab12.png";
+
+    return app(Tenancy::class)->enter($site, fn (): Media => Media::query()->create([
+        'collection' => 'library', 'slug' => $name, 'hash' => hash('sha256', $key), 'storage_key' => $key,
+        'original_filename' => "{$name}.png", 'disk' => 'r2', 'mime' => 'image/png', 'size' => 2048, 'created_by' => $by?->id,
+    ]));
+}
+
+/** A product whose description in that language shows the file. Call inside the site. */
+function dulProduct(Media $file, string $slug = 'may-mau', string $locale = 'vi', ?string $sku = 'VMC-850'): Product
+{
+    $product = Product::query()->create(['status' => 'published', 'sku' => $sku]);
+    $product->translations()->create(['locale' => $locale, 'name' => 'Máy '.$slug, 'slug' => $slug,
+        'description' => '<p><img src="https://files.test/'.$file->storage_key.'?w=1280" alt=""></p>']);
+
+    return $product;
+}
+
+/**
+ * What the three readers say of a file: listed places, counted places, in the filter's «Dùng ở», kept
+ * from the Trash. The two forms of used and unused are checked to be each other's opposite.
+ *
+ * @return array{listed: list<string>, count: int, filter: bool, kept: bool}
+ */
+function dulSays(Media $file): array
+{
+    $locator = app(MediaUsageLocator::class);
+    $is = function (bool $used, bool $live) use ($file, $locator): bool {
+        $query = Media::withTrashed()->whereKey($file->id);
+        $locator->constrain($query, $used, liveOwners: $live);
+
+        return $query->exists();
+    };
+    expect($is(false, true))->toBe(! $is(true, true))->and($is(false, false))->toBe(! $is(true, false));
+
+    return [
+        'listed' => array_column($locator->usagesFor($file, 'vi'), 'role'),
+        'count' => $locator->countsFor([$file])[$file->id],
+        'filter' => $is(true, true),
+        'kept' => $is(true, false),
+    ];
+}
+
+it('lists, counts and filters a picture a description shows, one place for each product', function (): void {
+    $file = dulFile('anh');
+    $unused = dulFile('khong-dung');
+
+    app(Tenancy::class)->enter(1, function () use ($file, $unused): void {
+        $product = dulProduct($file);
+        $product->translations()->create(['locale' => 'en', 'name' => 'Machine', 'slug' => 'machine', 'description' => '<img src="https://files.test/'.$file->storage_key.'">']);
+        expect(dulSays($file))->toBe(['listed' => ['description'], 'count' => 1, 'filter' => true, 'kept' => true])
+            ->and(app(MediaUsageLocator::class)->usagesFor($file, 'vi'))->toBe([[
+                'kind' => 'product', 'role' => 'description', 'label' => 'Máy may-mau',
+                'url' => route('admin.catalog.edit', ['ulid' => $product->ulid]), 'sub' => 'VMC-850',
+            ]]);
+
+        dulProduct($file, 'hai', sku: null);
+        expect(dulSays($file))->toBe(['listed' => ['description', 'description'], 'count' => 2, 'filter' => true, 'kept' => true])
+            ->and(dulSays($unused))->toBe(['listed' => [], 'count' => 0, 'filter' => false, 'kept' => false]);
+
+        // the gallery of the same product is a place of its own
+        $product->images()->create(['media_id' => $file->id, 'position' => 0]);
+        expect(dulSays($file))->toBe(['listed' => ['gallery', 'description', 'description'], 'count' => 3, 'filter' => true, 'kept' => true]);
+    });
+});
+
+it('says «Chưa dùng» while the product is in the Trash, keeps the picture from deletion, and lets it go with the product', function (): void {
+    $file = dulFile('anh');
+
+    app(Tenancy::class)->enter(1, function () use ($file): void {
+        $product = dulProduct($file);
+        $product->delete();
+        expect(dulSays($file))->toBe(['listed' => [], 'count' => 0, 'filter' => false, 'kept' => true]);
+
+        $product->restore();
+        expect(dulSays($file))->toBe(['listed' => ['description'], 'count' => 1, 'filter' => true, 'kept' => true]);
+
+        $product->delete();
+        app(ForceDeleteProducts::class)->handle(Product::onlyTrashed()->get());
+        expect(dulSays($file))->toBe(['listed' => [], 'count' => 0, 'filter' => false, 'kept' => false]);
+    });
+});
+
+it('counts no row that names another website’s product, no product at all, or another kind of owner', function (): void {
+    $file = dulFile('anh');
+    $fileOfB = dulFile('cua-b', site: 2);
+    $theirs = app(Tenancy::class)->enter(2, fn (): Product => dulProduct($fileOfB));
+    $row = fn (array $row): array => $row + ['media_id' => $file->id, 'site_id' => 1, 'collection' => 'description', 'sort_order' => 0, 'created_at' => now(), 'updated_at' => now()];
+    DB::connection('pgsql_admin')->table('mediables')->insert([
+        $row(['mediable_type' => 'product', 'mediable_id' => $theirs->id]),
+        $row(['mediable_type' => 'product', 'mediable_id' => 999999]),
+        $row(['mediable_type' => 'site_setting', 'mediable_id' => 1]),
+    ]);
+    // a purged file's row keeps no id: it must not turn «unused» off for every file
+    DB::connection('pgsql_admin')->table('mediables')->insert(['media_id' => null] + $row(['mediable_type' => 'product', 'mediable_id' => $theirs->id]));
+
+    app(Tenancy::class)->enter(1, function () use ($file): void {
+        expect(dulSays($file))->toBe(['listed' => [], 'count' => 0, 'filter' => false, 'kept' => false]);
+    });
+    $own = app(Tenancy::class)->enter(1, fn (): Product => Product::query()->create(['status' => 'published']));
+    DB::connection('pgsql_admin')->table('mediables')->insert(['media_id' => null] + $row(['mediable_type' => 'product', 'mediable_id' => $own->id]));
+    app(Tenancy::class)->enter(1, function () use ($file): void {
+        expect(dulSays($file))->toBe(['listed' => [], 'count' => 0, 'filter' => false, 'kept' => false]);
+    });
+});
+
+it('keeps «own» from sending a picture a description shows to the Trash, until the description drops it', function (string $locale): void {
+    $me = dulUser('author');
+    $file = dulFile('cua-toi', $me);
+
+    app(Tenancy::class)->enter(1, function () use ($me, $file, $locale): void {
+        $product = dulProduct($file, locale: $locale);
+        Livewire::actingAs($me)->test(Library::class)
+            ->call('togglePick', $file->ulid)->call('trashPicked')
+            ->assertSet('toastTone', 'error')
+            ->call('confirmTrash');
+        $drawer = Livewire::actingAs($me)->test(Library::class)->call('openDetail', $file->ulid)
+            ->assertSee(__('media.drw.why_used', ['n' => 1]))
+            ->assertSee(__('media.drw.g_description'))
+            ->assertDontSeeHtml('wire:click="trashDetail"');
+        $drawer->call('trashDetail')->call('confirmTrash');
+        expect(Media::onlyTrashed()->count())->toBe(0);
+
+        $product->translations()->firstOrFail()->update(['description' => '<p>Không còn ảnh</p>']);
+        Livewire::actingAs($me)->test(Library::class)->call('togglePick', $file->ulid)->call('trashPicked');
+        expect(Media::onlyTrashed()->pluck('id')->all())->toBe([$file->id]);
+    });
+})->with(['vi', 'en']);
+
+it('asks «any» before sending such a picture to the Trash, and sends it when told to', function (): void {
+    $me = dulUser('editor');
+    $file = dulFile('cua-toi', $me);
+
+    app(Tenancy::class)->enter(1, function () use ($me, $file): void {
+        dulProduct($file);
+        Livewire::actingAs($me)->test(Library::class)
+            ->call('togglePick', $file->ulid)->call('trashPicked')->assertSet('askTrashOpen', true)
+            ->call('confirmTrash');
+        expect(Media::onlyTrashed()->pluck('id')->all())->toBe([$file->id]);
+    });
+});
+
+it('gives someone without a delete right no way to it, used or not', function (): void {
+    $me = dulUser('contributor');
+    $file = dulFile('cua-toi', $me);
+
+    app(Tenancy::class)->enter(1, function () use ($me, $file): void {
+        dulProduct($file);
+        Livewire::actingAs($me)->test(Library::class)->call('openDetail', $file->ulid)->call('trashDetail')->assertForbidden();
+        expect(Media::onlyTrashed()->count())->toBe(0);
+    });
+});
+
+it('shows the place in the drawer and in the picker, in every language of the admin', function (string $locale): void {
+    $me = dulUser('admin');
+    $file = dulFile('anh');
+    app()->setLocale($locale);
+
+    app(Tenancy::class)->enter(1, function () use ($me, $file): void {
+        $product = dulProduct($file);
+        foreach (['media.drw.g_description', 'media.picker_role_description'] as $key) {
+            expect(__($key))->not->toBe($key);
+        }
+        Livewire::actingAs($me)->test(Library::class)->call('openDetail', $file->ulid)
+            ->assertSeeHtml(e(__('media.drw.g_description')).' · 1')
+            ->assertSeeHtml('Máy may-mau')->assertSeeHtml('VMC-850')
+            ->assertSeeHtml('href="'.route('admin.catalog.edit', ['ulid' => $product->ulid]).'"');
+        Livewire::actingAs($me)->test(Editor::class)->call('openImagePicker', 'gallery')->call('openPickerDetail', $file->ulid)
+            ->assertSee(__('media.picker_role_description'))->assertSee('Máy may-mau');
+    });
+})->with(['vi', 'en', 'ja', 'zh']);
+
+it('writes the row with the product editor’s save in each language, from the text as it is stored', function (): void {
+    $me = dulUser('admin');
+    $vi = dulFile('tieng-viet');
+    $en = dulFile('tieng-anh');
+    $theirs = dulFile('cua-b', site: 2);
+
+    app(Tenancy::class)->enter(1, function () use ($me, $vi, $en, $theirs): void {
+        SiteLocale::query()->updateOrCreate(['locale' => 'en'], ['is_default' => false, 'enabled' => true, 'is_public' => true]);
+        app(SiteLanguages::class)->forget();
+        $product = Product::query()->create(['status' => 'draft', 'sku' => 'AV-1']);
+        $product->translations()->create(['locale' => 'vi', 'name' => 'Máy', 'slug' => 'may']);
+        $editor = fn (string $locale, string $description) => Livewire::actingAs($me)->test(Editor::class, ['ulid' => $product->ulid, 'locale' => $locale])
+            ->set('name', 'Máy')->set('slug', 'may')->set('description', $description)->call('save')->assertHasNoErrors();
+        $img = fn (Media $file): string => '<p><img src="https://files.test/'.$file->storage_key.'?w=1280" alt="" /></p>';
+
+        // only what the sanitizer keeps: a picture inside a removed attribute or tag is not in the stored text
+        $editor('vi', $img($vi).'<script>"<img src=https://files.test/'.$en->storage_key.'>"</script><p title=\'<img src="https://files.test/'.$en->storage_key.'">\'>x</p>');
+        expect(dulSays($vi)['count'])->toBe(1)->and(dulSays($en)['count'])->toBe(0);
+
+        $editor('en', $img($en).$img($theirs));
+        expect(dulSays($vi)['count'])->toBe(1)->and(dulSays($en)['count'])->toBe(1);
+        $stored = ProductTranslation::query()->where('product_id', $product->id)->where('locale', 'en')->value('description');
+        expect($stored)->toContain($theirs->storage_key)
+            ->and(DB::table('mediables')->where('media_id', $theirs->id)->exists())->toBeFalse();
+
+        $editor('vi', '<p>Không còn ảnh</p>');
+        expect(dulSays($vi)['count'])->toBe(0)->and(dulSays($en)['count'])->toBe(1);
+    });
+});
+
+it('looks the pictures of one save of the product editor up once', function (): void {
+    $me = dulUser('admin');
+    $files = array_map(fn (int $i): Media => dulFile("anh-{$i}"), range(1, 5));
+
+    app(Tenancy::class)->enter(1, function () use ($me, $files): void {
+        $product = Product::query()->create(['status' => 'draft']);
+        $product->translations()->create(['locale' => 'vi', 'name' => 'Máy', 'slug' => 'may']);
+        $page = Livewire::actingAs($me)->test(Editor::class, ['ulid' => $product->ulid])
+            ->set('description', implode('', array_map(fn (Media $file): string => '<p><img src="https://files.test/'.$file->storage_key.'" alt=""></p>', $files)));
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $page->call('save')->assertHasNoErrors();
+        $lookups = array_filter(array_column(DB::getQueryLog(), 'query'), fn (string $sql): bool => str_contains($sql, "meta->>'moved_from'"));
+        DB::disableQueryLog();
+
+        expect($lookups)->toHaveCount(1)->and(array_sum(app(MediaUsageLocator::class)->countsFor($files)))->toBe(5);
+    });
+});
+
+it('keeps the library on a flat number of queries, however many descriptions show its files', function (): void {
+    $me = dulUser('admin');
+    $first = dulFile('dau');
+    app(Tenancy::class)->enter(1, fn () => dulProduct($first));
+    $this->actingAs($me)->get('http://a.test/admin/media')->assertOk(); // warm the per-process caches first
+    $one = countQueries(fn () => $this->actingAs($me)->get('http://a.test/admin/media')->assertOk());
+
+    foreach (range(1, 15) as $i) {
+        $file = dulFile("anh-{$i}");
+        app(Tenancy::class)->enter(1, fn () => dulProduct($file, "sp-{$i}", sku: null));
+    }
+    expect(countQueries(fn () => $this->actingAs($me)->get('http://a.test/admin/media')->assertOk()))->toBe($one);
+});

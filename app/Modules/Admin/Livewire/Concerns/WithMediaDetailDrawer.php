@@ -254,7 +254,7 @@ trait WithMediaDetailDrawer
         $image = str_starts_with($media->mime, 'image/');
         $urls = app(MediaUrlResolver::class);
         $usages = app(MediaUsageLocator::class)->usagesFor($media, $source);
-        $groups = ['product' => [], 'cover' => [], 'content' => [], 'brand' => []];
+        $groups = ['product' => [], 'description' => [], 'cover' => [], 'content' => [], 'brand' => []];
         foreach ($usages as $u) {
             $groups[$u['role'] === 'gallery' ? 'product' : $u['role']][] = $u;
         }

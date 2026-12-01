@@ -66,7 +66,7 @@
                 <p class="mb-2 text-[12px] text-body-muted">{{ __('media.picker_detail_used_count', ['count' => count($usages)]) }}</p>
                 {{-- Grouped by role — the owner asked to distinguish cover / gallery / content, not just
                      which object. An entry using this media in two roles appears under each. --}}
-                @foreach (['cover', 'gallery', 'content'] as $role)
+                @foreach (['cover', 'gallery', 'description', 'content'] as $role)
                     @php($group = array_values(array_filter($usages, fn ($u) => $u['role'] === $role)))
                     @if ($group !== [])
                         <div class="mb-2">
