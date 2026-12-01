@@ -5,6 +5,7 @@ namespace App\Modules\Cms\Actions;
 use App\Modules\Cms\Enums\RevisionKind;
 use App\Modules\Cms\Exceptions\EntryNotGovernedException;
 use App\Modules\Cms\Exceptions\ExpiredContentException;
+use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Cms\Support\CategoryPublicCounts;
@@ -106,6 +107,12 @@ final readonly class ApplyEntryWorkflowTransition
             // not live past its end time (the move and its trail row roll back with the refusal)
             if ($destination->is_published) {
                 ExpiredContentException::guard($entry->expires_at);
+            }
+            // live, or sent for review from the start: never with a template's sample text, a placeholder
+            // or a reference that leads nowhere; sent back, moved between review stages, or off the
+            // website («Lưu trữ») is always allowed (the stage that puts it live judges it again)
+            if ($destination->is_published || ($fromState === $workflow->initialState()?->key && ! $destination->is_initial && ! $destination->is_terminal)) {
+                PublishBlockedException::guard($entry, going: [$locale]);
             }
 
             // Map the workflow stage onto the public lifecycle: live only when the stage says so;

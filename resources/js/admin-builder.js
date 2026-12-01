@@ -401,8 +401,15 @@ export function builder(cfg) {
             }
             this.watchSave();
             this.track();
-            if (this.preview && new URL(window.location.href).searchParams.get('builder') === '1') {
-                this.$nextTick(() => this.start(null, false));
+            const at = new URL(window.location.href);
+            if (this.preview && at.searchParams.get('builder') === '1') {
+                // opened from an item of «Kiểm tra trước khi đăng» in another language: on that item's block
+                const want = at.searchParams.get('pbsel');
+                if (want !== null) {
+                    at.searchParams.delete('pbsel');
+                    window.history.replaceState(window.history.state, '', at);
+                }
+                this.$nextTick(() => this.start(null, false, /^\d+$/.test(want ?? '') ? { sel: Number(want) } : {}));
             }
         },
 
@@ -931,6 +938,14 @@ export function builder(cfg) {
         pick(i) {
             this.sel = this.sel === i ? null : i;
             if (this.sel !== null && window.matchMedia('(max-width: 1023px)').matches) {
+                this.closeDrawer();
+            }
+        },
+
+        // an item of «Kiểm tra trước khi đăng»: its block chosen (never let go, as a row pressed again is)
+        pfGo(i) {
+            this.sel = i;
+            if (window.matchMedia('(max-width: 1023px)').matches) {
                 this.closeDrawer();
             }
         },

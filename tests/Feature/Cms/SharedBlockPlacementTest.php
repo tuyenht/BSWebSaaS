@@ -16,6 +16,7 @@ use App\Modules\Cms\ContentBlocks\ContentBlockVersion;
 use App\Modules\Cms\Data\TaxonomyData;
 use App\Modules\Cms\Enums\RevisionKind;
 use App\Modules\Cms\Exceptions\ContentBlockChangeRejectedException;
+use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Exceptions\TaxonomyChangeRejectedException;
 use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Models\ContentBlockTranslation;
@@ -443,7 +444,7 @@ describe('checking a body on save', function (): void {
         });
     });
 
-    it('saves and applies an open change whose placed block was deleted since', function (): void {
+    it('saves an open change whose placed block was deleted since, and applies it once the block is taken out', function (): void {
         $user = User::factory()->create();
         app(Tenancy::class)->enter(1, fn () => grantRole($user, 'site-admin', ['entries.view', 'entries.create', 'entries.edit.any', 'entries.publish']));
         app(TeamContext::class)->forget();
@@ -467,6 +468,12 @@ describe('checking a body on save', function (): void {
             $change = EntryDraft::query()->where('entry_id', $entry->id)->sole();
             expect($change->content['locales']['vi']['title'])->toBe('Giới thiệu lần hai');
 
+            // putting it live is refused while it places a block that is gone («Kiểm tra trước khi đăng», owner 01/12)
+            expect(fn () => app(ApplyEntryDraft::class)->handle($entry->fresh() ?? $entry, $user, $change->version()))
+                ->toThrow(PublishBlockedException::class);
+            expect($entry->translations()->where('locale', 'vi')->value('title'))->not->toBe('Giới thiệu lần hai');
+
+            $change = app(SaveEntryDraft::class)->handle($entry->fresh() ?? $entry, $user, 'vi', ['body' => ['blocks' => [$cta]]]);
             expect(app(ApplyEntryDraft::class)->handle($entry->fresh() ?? $entry, $user, $change->version()))->toBe(['vi'])
                 ->and($entry->translations()->where('locale', 'vi')->value('title'))->toBe('Giới thiệu lần hai')
                 ->and(EntryDraft::query()->where('entry_id', $entry->id)->exists())->toBeFalse();

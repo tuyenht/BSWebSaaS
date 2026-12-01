@@ -145,6 +145,19 @@ final class EntryNotifier
         }
     }
 
+    /**
+     * A scheduled post taken off the schedule because its content still holds $errors errors of
+     * «Kiểm tra trước khi đăng»: its author and whoever scheduled it, each once.
+     */
+    public function scheduleBlocked(Entry $entry, string $locale, ?int $schedulerId, string $sentence, int $errors): void
+    {
+        $data = [...$this->plainFacts($entry, $locale), 'sentence' => $sentence, 'n' => $errors];
+
+        foreach (array_unique(array_filter([$entry->author_id, $schedulerId], is_int(...))) as $userId) {
+            Notify::user($userId, 'workflow.scheduled', $data);
+        }
+    }
+
     /** @return array{entry: string, locale: string, title: string} */
     private function plainFacts(Entry $entry, string $locale): array
     {

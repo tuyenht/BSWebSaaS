@@ -8,6 +8,7 @@ use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Cms\Enums\EntryStatus;
 use App\Modules\Cms\Exceptions\EntryNotGovernedException;
 use App\Modules\Cms\Exceptions\ExpiredContentException;
+use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Exceptions\RouteConflictException;
 use App\Modules\Cms\Exceptions\SchedulePastException;
 use App\Modules\Cms\Models\Entry;
@@ -61,6 +62,9 @@ final readonly class ApproveEntryForLater
     /** The audit mark of a post taken out of the due queue because an address its publication writes is taken. */
     public const string HELD_ADDRESS = 'address';
 
+    /** The audit mark of a post taken out of the due queue because its content fails «Kiểm tra trước khi đăng». */
+    public const string HELD_BLOCKED = 'blocked';
+
     public function __construct(
         private EntryWorkflowResolver $workflows,
         private ApplyEntryWorkflowTransition $transitions,
@@ -90,6 +94,7 @@ final readonly class ApproveEntryForLater
                 throw new SchedulePastException;
             }
             ExpiredContentException::guard($entry->expires_at, $publishAt);
+            PublishBlockedException::guard($entry, going: [$locale]);
             if (! $entry->translationFor($locale) instanceof EntryTranslation) {
                 throw InvalidTransitionException::notDefined($transitionKey);
             }
@@ -318,6 +323,9 @@ final readonly class ApproveEntryForLater
 
             try {
                 $this->transitions->handle($entry, $locale, $approver, $move->key);
+            } catch (PublishBlockedException $blocked) {
+                // not a lost right: entries:publish-due takes it out of the queue and says why (holdBlocked)
+                throw $blocked;
             } catch (AuthorizationException) {
                 $entry->refresh();
 
@@ -348,7 +356,33 @@ final readonly class ApproveEntryForLater
      */
     public function holdTakenAddress(Entry $entry, RouteConflictException $conflict): bool
     {
-        return DB::transaction(function () use ($entry, $conflict): bool {
+        return $this->holdOut($entry, self::HELD_ADDRESS, ['path' => $conflict->path], 'failed_address',
+            fn (Entry $entry, string $locale, ?int $scheduler, string $sentence) => $this->notifier->scheduleAddressTaken($entry, $locale, $scheduler, $sentence, $conflict->address($locale)));
+    }
+
+    /**
+     * A due post whose content still holds an error of «Kiểm tra trước khi đăng» (a template's sample
+     * text, a placeholder, a form or a category that is gone): taken out of the queue as a post whose
+     * address is taken is, its author and scheduler told how many errors to fix. It stays so until
+     * someone edits it, so trying again every minute would only fail again.
+     */
+    public function holdBlocked(Entry $entry, PublishBlockedException $blocked): bool
+    {
+        return $this->holdOut($entry, self::HELD_BLOCKED, ['errors' => count($blocked->errors)], 'failed_blocked',
+            fn (Entry $entry, string $locale, ?int $scheduler, string $sentence) => $this->notifier->scheduleBlocked($entry, $locale, $scheduler, $sentence, count($blocked->errors)));
+    }
+
+    /**
+     * Take a due post out of the queue for good: a draft again (its flow's start), or waiting for review
+     * where it stood at a later stage; the audit row marks why ($held), and its author and scheduler hear
+     * the sentence $sentence (`_draft` / `_review` under a flow).
+     *
+     * @param  array<string, mixed>  $why
+     * @param  callable(Entry, string, ?int, string): void  $tell
+     */
+    private function holdOut(Entry $entry, string $held, array $why, string $sentence, callable $tell): bool
+    {
+        return DB::transaction(function () use ($entry, $held, $why, $sentence, $tell): bool {
             $locked = Entry::withTrashed()->whereKey($entry->id)->lockForUpdate()->first();
             if ($locked === null) {
                 return false;
@@ -378,15 +412,15 @@ final readonly class ApproveEntryForLater
             if ($workflow instanceof Workflow && $atStart) {
                 $this->translationsToDraft($entry);
             }
-            EntryStatusAudit::record($entry, EntryStatus::Scheduled->value, $status, 'scheduler', null, ['held' => self::HELD_ADDRESS, 'path' => $conflict->path], actorLabel: 'system');
+            EntryStatusAudit::record($entry, EntryStatus::Scheduled->value, $status, 'scheduler', null, ['held' => $held] + $why, actorLabel: 'system');
 
             $locale = $this->localeOf($entry);
             if ($locale !== null) {
-                $this->notifier->scheduleAddressTaken($entry, $locale, $scheduler, match (true) {
-                    ! $workflow instanceof Workflow => 'failed_address',
-                    $atStart => 'failed_address_draft',
-                    default => 'failed_address_review',
-                }, $conflict->address($locale));
+                $tell($entry, $locale, $scheduler, match (true) {
+                    ! $workflow instanceof Workflow => $sentence,
+                    $atStart => $sentence.'_draft',
+                    default => $sentence.'_review',
+                });
             }
 
             return true;

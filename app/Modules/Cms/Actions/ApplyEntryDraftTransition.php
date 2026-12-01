@@ -7,6 +7,7 @@ namespace App\Modules\Cms\Actions;
 use App\Modules\Cms\Enums\RevisionKind;
 use App\Modules\Cms\Exceptions\EntryDraftRejectedException;
 use App\Modules\Cms\Exceptions\EntryNotGovernedException;
+use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Exceptions\RouteConflictException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
@@ -104,6 +105,12 @@ final readonly class ApplyEntryDraftTransition
                     $workflow, $transitionKey, $origin, $actor,
                     $entry->id, $locale, $note, $assignTo, WorkflowEngine::TARGET_CHANGE,
                 );
+                // live, or sent for review from the start: never with a template's sample text, a placeholder
+                // or a reference that leads nowhere; sent back or moved between review stages is always
+                // allowed (the move and its trail row roll back with a refusal)
+                if ($destination->is_published || ($origin === $workflow->initialState()?->key && ! $destination->is_initial && ! $destination->is_terminal)) {
+                    PublishBlockedException::guard($entry, $change, [$locale]);
+                }
 
                 if ($destination->is_published) {
                     $this->applyLive($entry, $change, $actor, $destination);
