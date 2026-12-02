@@ -336,7 +336,7 @@ if (nonce && window.parent !== window && error) {
         if (!typing && (e.ctrlKey || e.metaKey) && !e.altKey && ['z', 'y', 'd'].includes(k)) {
             e.preventDefault();
             if (!(k === 'd' && e.repeat)) {
-                send({ type: 'key', key: k, shift: e.shiftKey });
+                send({ type: 'key', key: k, shift: e.shiftKey, repeat: e.repeat === true });
             }
         } else if ((k === 'Delete' || k === 'Backspace') && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey
             && e.target instanceof Element && e.target.classList.contains('pbx-pick')) {
