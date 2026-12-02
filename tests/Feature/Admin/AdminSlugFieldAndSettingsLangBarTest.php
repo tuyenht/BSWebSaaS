@@ -128,6 +128,19 @@ describe('the shared address field', function (): void {
                     ->and($html)->toMatch('/<span x-show="live === null"[^>]*>.*?'.preg_quote(e(__('entries.ed.slug_not_live')), '/').'/s')
                     ->and($html)->not->toMatch('/<span x-show="live === null"[^>]*style="display: none"/')
                     ->and($html)->toContain('aria-label="'.e(__('entries.ed.slug_copy')).'"');
+
+                // On a 320px phone at the largest text the label has to wrap instead of squeezing the address to
+                // nothing and pushing «Sao chép» past the edge: it may shrink, never forbids a line break.
+                preg_match('/<span x-show="live === null" class="([^"]*)"/', $html, $label);
+                $classes = explode(' ', $label[1] ?? '');
+                expect($label)->not->toBeEmpty()
+                    ->and($classes)->not->toContain('shrink-0')
+                    ->and($classes)->not->toContain('whitespace-nowrap')
+                    ->and($classes)->not->toContain('text-nowrap')
+                    ->and($classes)->not->toContain('truncate')
+                    ->and($classes)->toContain('min-w-0');
+                preg_match('/<span x-show="! open" class="([^"]*)"/', $html, $address);
+                expect(explode(' ', $address[1] ?? ''))->toContain('min-w-0');
             }
         });
     });
