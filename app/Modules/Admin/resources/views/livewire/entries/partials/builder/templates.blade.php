@@ -5,10 +5,14 @@
      does — the whole search in the name, then every word starting a word of the name, then each word in
      the name — the groups by their best template (CSS order, bound as an object so Alpine merges it with x-show's
      display: a string would replace the whole style and keep hidden cards shown; every card is drawn once, here). Alpine part bsTplPick
-     (admin-builder.js, loaded lazily). A card
-     inserts its template at the end of this language's layout (AppliesPageTemplates::applyPageTemplate);
-     the dialog closes and the builder redraws. When nothing was inserted the dialog stays open and says
-     why in plain words. Drawn while the builder is open; takes $builder (its block count) and the
+     (admin-builder.js, loaded lazily). A card applies its template (AppliesPageTemplates::applyPageTemplate):
+     on an empty page at once, the dialog closes and the builder redraws; on a page that has blocks the
+     editor answers with the question, which takes the dialog's place (board 27 :1077, the shared
+     confirm-dialog): «Huỷ» (focused first; Escape too) changes nothing and the focus goes back to the
+     button that opened the dialog, «Thêm vào cuối trang» adds the template's blocks after the page's,
+     «Thay toàn bộ N khối» puts them in place of the page's. When nothing was applied the dialog stays
+     open and says why in plain words. Under the cards, «Áp nhầm? …» says how to take a template back
+     (board 27 :975). Drawn while the builder is open; takes $builder (its block count) and the
      editor's $locale / $localeLabel. --}}
 @php
     $tplGroups = [];
@@ -30,7 +34,8 @@
         .__($builder['count'] > 0 ? 'entries.tpl.sub_append' : 'entries.tpl.sub_empty'));
 @endphp
 @php
-    $tplCfg = ['rows' => $tplRows, 'say' => ['none' => __('entries.tpl.none'), 'hits' => __('entries.tpl.hits'), 'going' => __('entries.tpl.going'), 'failed' => __('entries.tpl.err_title')]];
+    $tplCfg = ['rows' => $tplRows, 'say' => ['none' => __('entries.tpl.none'), 'hits' => __('entries.tpl.hits'), 'going' => __('entries.tpl.going'), 'failed' => __('entries.tpl.err_title'),
+        'ask_title' => __('entries.tpl.ask_title'), 'ask_text' => __('entries.tpl.ask_text'), 'ask_replace' => __('entries.tpl.ask_replace')]];
 @endphp
 <div x-ignore wire:ignore.self data-bs-lazy="bsTplPick" x-data="bsTplPick(@js($tplCfg))" x-on:bs-tpl-pick.window="open()" data-tpl-picker>
     <x-bs-admin::modal state="tp" close="tp = false" size="wider" :title="__('entries.tpl.title')" :subtitle="$tplSub" :close-label="__('entries.tpl.close')">
@@ -66,8 +71,30 @@
                 </section>
             @endforeach
         </div>
+        <p class="m-0 flex items-start gap-1.5 border-t border-border pt-3 text-small text-text-muted" data-tpl-undo-hint>
+            <x-bs-admin::icon name="ri-information" class="mt-0.5 size-ic shrink-0" />
+            <span>{{ __('entries.tpl.undo_hint') }}</span>
+        </p>
         <x-slot:footer>
             <x-bs-admin::button variant="outline" color="secondary" x-on:click="tp = false">{{ __('admin.cancel') }}</x-bs-admin::button>
         </x-slot:footer>
     </x-bs-admin::modal>
+    <div data-tpl-ask>
+        <x-bs-admin::confirm-dialog state="ask" cancel="cancelAsk()" confirm="choose('replace')" icon="ri-layout-grid">
+            <p class="m-0 [overflow-wrap:anywhere]" x-text="ask ? ask.text : ''"></p>
+            <p class="m-0 text-small text-text-muted" x-show="busy !== null" style="display: none" role="status">{{ __('entries.tpl.going') }}</p>
+            <template x-if="ask && error !== ''">
+                <x-bs-admin::alert color="danger" icon="ri-error-warning" data-tpl-ask-error>
+                    <b class="block">{{ __('entries.tpl.err_title') }}</b>
+                    <span class="block text-small" x-text="error"></span>
+                </x-bs-admin::alert>
+            </template>
+            <x-slot:alt>
+                <x-bs-admin::button variant="outline" color="secondary" x-on:click="choose('append')" x-bind:aria-busy="busy !== null ? 'true' : 'false'" data-tpl-append>
+                    <x-bs-admin::icon name="ri-add" class="size-ic" />
+                    <span>{{ __('entries.tpl.ask_append') }}</span>
+                </x-bs-admin::button>
+            </x-slot:alt>
+        </x-bs-admin::confirm-dialog>
+    </div>
 </div>

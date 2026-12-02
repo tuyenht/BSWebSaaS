@@ -341,6 +341,18 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect($picker)->not->toBeNull()
         ->and($html)->toContain('data-tpl-open');
     file_put_contents($dir.'/editor-templates.html', str_replace('</body>', $openDoc->saveHtml($picker).'</body>', $html));
+    // the question a template asks on a page that has blocks (board 27 :1077), on its own, its words filled
+    // as the dialog's script fills them from the editor's numbers (here: the page's blocks, a nine-block template)
+    $ask = $openDoc->querySelector('[data-tpl-picker] [data-tpl-ask]');
+    expect($ask)->not->toBeNull()
+        ->and($openDoc->saveHtml($ask))->toContain('role="alertdialog"', 'data-tpl-append', e(__('entries.tpl.ask_append')));
+    $askWords = [':name' => 'Trang chủ', ':page' => 'Dịch vụ', ':n' => (string) count($pageBlocks), ':m' => '9'];
+    $ask->querySelector('h2')->textContent = strtr(__('entries.tpl.ask_title'), $askWords);
+    $ask->querySelector('[x-text="ask ? ask.text : \'\'"]')->textContent = strtr(__('entries.tpl.ask_text'), $askWords);
+    foreach ($ask->querySelectorAll('[role="alertdialog"] button span[x-text]') as $askOk) {
+        $askOk->textContent = strtr(__('entries.tpl.ask_replace'), $askWords);
+    }
+    file_put_contents($dir.'/editor-templates-ask.html', str_replace('</body>', $openDoc->saveHtml($ask).'</body>', $html));
     // «Chọn khối để chèn» (board 27), opened from the frame's «Chèn khối vào đây»: the same way.
     $insert = $openDoc->querySelector('[data-ins-picker]');
     expect($insert)->not->toBeNull()
@@ -2074,5 +2086,5 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect(file_get_contents($dir.'/lead-trashed-toast.html'))->toContain(e(__('leads.toast_trashed')), 'undoLast')
         ->and(file_get_contents($dir.'/leads-trash.html'))->toContain('Lê Văn Tùng', e(__('leads.trash_days_left', ['n' => LeadTrash::daysLeft(now()->subDays(12), now())])))
         ->and(file_get_contents($dir.'/lead-trash-detail.html'))->toContain('data-state="in-trash"', 'restoreLead(');
-    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 195);
+    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 196);
 });

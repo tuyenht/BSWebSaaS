@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
-import { blankHtml, builder, BYTES, CODES, current, fit, fold, followSort, formsKeeper, history, insPick, makeNonce, moved, pacer, rankTemplates, record, stamp, STEPS, tplPick, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
+import { askFor, blankHtml, builder, BYTES, CODES, current, fill, fit, fold, followSort, formsKeeper, history, insPick, makeNonce, moved, pacer, rankTemplates, record, stamp, STEPS, tplPick, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
 
 const ORIGIN = 'https://admin.example.test';
 const shownWin = { name: 'shown' };
@@ -566,6 +566,78 @@ test('closes the dialog when the editor inserted the template, keeps it open wit
     await part.apply(keyOf('Nha khoa'));
     assert.equal(part.error, 'failed');
     assert.equal(part.busy, null);
+});
+
+test('fills a sentence in one pass, a name holding a placeholder staying as written', () => {
+    assert.equal(fill('Áp mẫu “:name” cho trang :page?', { name: 'Spa :n', page: 'Giới thiệu' }), 'Áp mẫu “Spa :n” cho trang Giới thiệu?');
+    assert.equal(fill('Trang đang có :n khối, mẫu có :m khối; :n khối cũ', { n: 4, m: 9 }), 'Trang đang có 4 khối, mẫu có 9 khối; 4 khối cũ');
+    assert.equal(fill(':max khối', { n: 1 }), ':max khối');
+    assert.deepEqual(askFor('template:spa', { n: 2, m: 7, name: 'Spa', page: 'Trang chủ' }, { ask_title: ':name → :page', ask_text: ':n / :m', ask_replace: 'Thay :n' }),
+        { key: 'template:spa', title: 'Spa → Trang chủ', text: '2 / 7', ok: 'Thay 2', danger: true });
+});
+
+// A page that has blocks: the editor answers with the question; it takes the dialog's place, once the
+// dialog is closed; «Huỷ» sends nothing, each answer sends the template again with its mode.
+test('asks on a page that has blocks: Huỷ sends nothing, each answer sends its mode, a refusal stays in the question', async () => {
+    const cfg = { rows: libRows(), say: { none: 'none :q', hits: ':n', going: 'going', failed: 'failed', ask_title: 'Áp “:name” cho trang :page?', ask_text: 'Có :n khối, mẫu :m khối', ask_replace: 'Thay toàn bộ :n khối' } };
+    const part = tplPick(cfg);
+    part.$watch = () => {};
+    const order = [];
+    part.$nextTick = async () => order.push(['tick', part.tp, part.ask]);
+    const calls = [];
+    let answer = { ask: { n: 3, m: 9, name: 'Nha khoa', page: 'Dịch vụ' } };
+    part.$wire = { applyPageTemplate: async (k, mode) => (calls.push([k, mode]), answer) };
+    const key = keyOf('Nha khoa');
+
+    part.open();
+    await part.apply(key);
+    assert.deepEqual(calls, [[key, null]]);
+    assert.equal(part.tp, false);
+    assert.deepEqual(order, [['tick', false, null]], 'the dialog closes first, the question comes after');
+    assert.deepEqual(part.ask, { key, title: 'Áp “Nha khoa” cho trang Dịch vụ?', text: 'Có 3 khối, mẫu 9 khối', ok: 'Thay toàn bộ 3 khối', danger: true });
+
+    part.cancelAsk();
+    assert.equal(part.ask, null);
+    assert.equal(calls.length, 1, '«Huỷ» sends nothing');
+    assert.equal(await part.choose('replace'), undefined, 'no question, no answer');
+    assert.equal(calls.length, 1);
+
+    part.open();
+    await part.apply(key);
+    answer = { at: 0 };
+    await part.choose('replace');
+    assert.deepEqual(calls.at(-1), [key, 'replace']);
+    assert.equal(part.ask, null);
+    assert.equal(part.tp, false);
+
+    answer = { ask: { n: 1, m: 2, name: 'x', page: 'y' } };
+    part.open();
+    await part.apply(key);
+    answer = { error: 'Trang chứa tối đa 256 KB' };
+    await part.choose('append');
+    assert.deepEqual(calls.at(-1), [key, 'append']);
+    assert.notEqual(part.ask, null, 'a refusal stays in the question');
+    assert.equal(part.error, 'Trang chứa tối đa 256 KB');
+
+    // an answer while the first is on its way: one call; «Huỷ» waits for it
+    let release;
+    part.$wire.applyPageTemplate = (k, mode) => (calls.push([k, mode]), new Promise((go) => { release = go; }));
+    const n = calls.length;
+    const first = part.choose('append');
+    part.choose('replace');
+    part.cancelAsk();
+    assert.equal(calls.length, n + 1);
+    assert.notEqual(part.ask, null);
+    release({ at: 1 });
+    await first;
+    assert.equal(part.ask, null);
+    assert.equal(part.busy, null);
+
+    // an answer that comes back with a question is not taken for one
+    part.$wire.applyPageTemplate = async () => ({ ask: { n: 1, m: 1, name: 'x', page: 'y' } });
+    part.ask = { key, title: '', text: '', ok: '', danger: true };
+    await part.choose('append');
+    assert.equal(part.error, 'failed');
 });
 
 // «Chọn khối để chèn» (builder/insert): everything goes in at the place it was opened for; the builder

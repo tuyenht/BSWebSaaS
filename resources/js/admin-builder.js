@@ -1766,8 +1766,29 @@ export function rankTemplates(rows, query) {
 }
 
 /**
- * The template dialog: open on bs-tpl-pick, a card inserts its template through the editor
- * (applyPageTemplate) and the dialog closes; a refusal stays open with its reason.
+ * A sentence with its :name, :page, :n and :m filled in one pass (a name holding ":n" stays as written).
+ */
+export function fill(text, vars) {
+    return String(text).replace(/:(name|page|n|m)\b/g, (all, k) => (k in vars ? String(vars[k]) : all));
+}
+
+/**
+ * The question before a template goes onto a page that has blocks (board 27 :1077): its title, its
+ * sentence and the replace button's words, from the editor's numbers (applyPageTemplate's `ask`).
+ */
+export function askFor(key, ask, say) {
+    const vars = { n: ask.n, m: ask.m, name: ask.name, page: ask.page };
+
+    return { key, title: fill(say.ask_title, vars), text: fill(say.ask_text, vars), ok: fill(say.ask_replace, vars), danger: true };
+}
+
+/**
+ * The template dialog: open on bs-tpl-pick, a card applies its template through the editor
+ * (applyPageTemplate) and the dialog closes; a refusal stays open with its reason. On a page that has
+ * blocks the editor asks first: the question takes the dialog's place, once the dialog has given the
+ * focus back to the button that opened it (the question's own trap takes it from there and gives it
+ * back there). «Thêm vào cuối trang» / «Thay toàn bộ N khối» apply it so; «Huỷ» and Escape change
+ * nothing; a refusal stays in the question with its reason.
  */
 export function tplPick(cfg) {
     return {
@@ -1775,6 +1796,7 @@ export function tplPick(cfg) {
         q: '',
         busy: null,
         error: '',
+        ask: null,
         v: { order: {}, gorder: {}, n: 0 },
 
         init() {
@@ -1788,6 +1810,7 @@ export function tplPick(cfg) {
         open() {
             this.q = '';
             this.error = '';
+            this.ask = null;
             this.calc();
             this.tp = true;
         },
@@ -1815,7 +1838,7 @@ export function tplPick(cfg) {
             return cfg.say.none.replace(':q', this.q.trim());
         },
 
-        async apply(k) {
+        async apply(k, mode = null) {
             if (this.busy !== null) {
                 return;
             }
@@ -1823,18 +1846,44 @@ export function tplPick(cfg) {
             this.error = '';
             let r = null;
             try {
-                r = await this.$wire.applyPageTemplate(k);
+                r = await this.$wire.applyPageTemplate(k, mode);
             } catch {
                 r = null;
             } finally {
                 this.busy = null;
             }
+            if (r && r.ask && typeof r.ask === 'object' && mode === null) {
+                this.tp = false;
+                await this.$nextTick();
+                this.ask = askFor(k, r.ask, cfg.say);
+
+                return;
+            }
             if (r && typeof r.at === 'number') {
                 this.tp = false;
+                this.ask = null;
 
                 return;
             }
             this.error = r && typeof r.error === 'string' ? r.error : cfg.say.failed;
+        },
+
+        // «Thêm vào cuối trang» ('append') / «Thay toàn bộ N khối» ('replace') in the question
+        choose(mode) {
+            if (this.ask === null || this.busy !== null) {
+                return undefined;
+            }
+
+            return this.apply(this.ask.key, mode);
+        },
+
+        // «Huỷ», Escape or the backdrop: nothing was sent, nothing changes (not while a choice is on its way)
+        cancelAsk() {
+            if (this.busy !== null) {
+                return;
+            }
+            this.ask = null;
+            this.error = '';
         },
     };
 }
