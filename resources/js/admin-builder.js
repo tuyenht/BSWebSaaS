@@ -1401,8 +1401,9 @@ export function builder(cfg) {
         },
 
         // «Xóa» (board 27, L13): no question in the builder; «Đã xóa khối “…”» with «Hoàn tác» instead.
-        // Once at a time: a second press while one is on its way would remove the block that took its place
-        async remove(i, fromBar = false) {
+        // Once at a time: a second press while one is on its way would remove the block that took its place.
+        // $ref: the ulid of the shared block it means, so a repeat after the first one went through takes nothing
+        async remove(i, fromBar = false, ref = null) {
             if (this.busy || !Number.isInteger(i)) {
                 return;
             }
@@ -1414,7 +1415,7 @@ export function builder(cfg) {
             try {
                 await this.flush();
                 before = this.hist?.now.v ?? null;
-                await this.$wire.removeBlock(i, null, true);
+                await this.$wire.removeBlock(i, ref, true);
                 done = true;
             } catch (err) {
                 done = false;
