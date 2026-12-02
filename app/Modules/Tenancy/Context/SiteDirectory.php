@@ -87,6 +87,28 @@ final readonly class SiteDirectory
     }
 
     /**
+     * Which of these first folders are another website's than $siteId, by the two rules above (a code
+     * or an old folder of another website): one statement for all of them, for a caller outside any
+     * tenant context.
+     *
+     * @param  list<string>  $folders
+     * @return list<string>
+     */
+    public function foldersOfOtherSites(int $siteId, array $folders): array
+    {
+        $rows = DB::select(<<<'SQL'
+            select f.folder from json_array_elements_text(?::json) as f(folder)
+            where exists (select 1 from sites s where s.code = f.folder and s.id <> ?)
+                or exists (select 1 from reserved_site_codes r where r.code = f.folder and r.reason = 'deleted_site')
+                or (exists (select 1 from reserved_site_codes r where r.code = f.folder and r.reason = 'legacy_key')
+                    and not exists (select 1 from reserved_site_codes r where r.code = f.folder
+                        and (r.reason in ('seed_folder', 'collection') or (r.reason = 'legacy_key' and r.site_id = ?))))
+            SQL, [json_encode($folders, JSON_THROW_ON_ERROR), $siteId, $siteId]);
+
+        return Cast::strings(array_column($rows, 'folder'));
+    }
+
+    /**
      * Every host name of a site (its primary, its platform subdomain and the spellings that only
      * redirect), for a caller outside any tenant context — e.g. a queued purge of the edge cache.
      *
