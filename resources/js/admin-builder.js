@@ -1770,8 +1770,43 @@ export function rankTemplates(rows, query) {
 }
 
 /**
- * The template dialog: open on bs-tpl-pick, a card inserts its template through the editor
- * (applyPageTemplate) and the dialog closes; a refusal stays open with its reason.
+ * A sentence with its :name, :page, :n and :m filled in one pass (a name holding ":n" stays as written).
+ */
+export function fill(text, vars) {
+    return String(text).replace(/:(name|page|n|m)\b/g, (all, k) => (k in vars ? String(vars[k]) : all));
+}
+
+/**
+ * The question before a template goes onto a page that has blocks (board 27 :1077): its title, its
+ * sentence and the replace button's words, from the editor's numbers (applyPageTemplate's `ask`), with
+ * the layout's version it was asked on (`v`, sent back with the answer) and the blocks it counted (`n`).
+ * A template's count that is not known says «các khối» as the board does (ask_text_some), never «0 khối».
+ */
+export function askFor(key, ask, say) {
+    const known = Number.isInteger(ask.m) && ask.m > 0;
+    const vars = { n: ask.n, m: known ? ask.m : '', name: ask.name, page: ask.page };
+
+    return {
+        key,
+        v: Number.isInteger(ask.v) ? ask.v : null,
+        n: ask.n,
+        title: fill(say.ask_title, vars),
+        text: fill(known ? say.ask_text : say.ask_text_some, vars),
+        ok: fill(say.ask_replace, vars),
+        danger: true,
+    };
+}
+
+/**
+ * The template dialog: open on bs-tpl-pick, a card applies its template through the editor
+ * (applyPageTemplate) and the dialog closes; a refusal stays open with its reason. On a page that has
+ * blocks the editor asks first: the question takes the dialog's place, once the dialog has given the
+ * focus back to the button that opened it (the question's own trap takes it from there and gives it
+ * back there). «Thêm vào cuối trang» / «Thay toàn bộ N khối» apply it so, naming the layout's version
+ * the question was asked on: when the page changed since, the editor applies nothing and asks again,
+ * and the question shows the blocks counted anew and says the page changed. «Huỷ» and Escape change
+ * nothing; while an answer is on its way every button of the question shows it is busy (they wait for
+ * it); a refusal stays in the question with its reason.
  */
 export function tplPick(cfg) {
     return {
@@ -1779,6 +1814,7 @@ export function tplPick(cfg) {
         q: '',
         busy: null,
         error: '',
+        ask: null,
         v: { order: {}, gorder: {}, n: 0 },
 
         init() {
@@ -1792,6 +1828,7 @@ export function tplPick(cfg) {
         open() {
             this.q = '';
             this.error = '';
+            this.ask = null;
             this.calc();
             this.tp = true;
         },
@@ -1819,7 +1856,7 @@ export function tplPick(cfg) {
             return cfg.say.none.replace(':q', this.q.trim());
         },
 
-        async apply(k) {
+        async apply(k, mode = null, v = null) {
             if (this.busy !== null) {
                 return;
             }
@@ -1827,18 +1864,49 @@ export function tplPick(cfg) {
             this.error = '';
             let r = null;
             try {
-                r = await this.$wire.applyPageTemplate(k);
+                r = await this.$wire.applyPageTemplate(k, mode, v);
             } catch {
                 r = null;
             } finally {
                 this.busy = null;
             }
+            if (r && r.ask && typeof r.ask === 'object') {
+                if (mode === null) {
+                    this.tp = false;
+                    await this.$nextTick();
+                } else {
+                    // an answer on a page that changed since the question: asked again, with the blocks it has now
+                    this.error = fill(cfg.say.ask_stale, { n: r.ask.n });
+                }
+                this.ask = askFor(k, r.ask, cfg.say);
+
+                return;
+            }
             if (r && typeof r.at === 'number') {
                 this.tp = false;
+                this.ask = null;
 
                 return;
             }
             this.error = r && typeof r.error === 'string' ? r.error : cfg.say.failed;
+        },
+
+        // «Thêm vào cuối trang» ('append') / «Thay toàn bộ N khối» ('replace') in the question
+        choose(mode) {
+            if (this.ask === null || this.busy !== null) {
+                return undefined;
+            }
+
+            return this.apply(this.ask.key, mode, this.ask.v);
+        },
+
+        // «Huỷ», Escape or the backdrop: nothing was sent, nothing changes (not while a choice is on its way)
+        cancelAsk() {
+            if (this.busy !== null) {
+                return;
+            }
+            this.ask = null;
+            this.error = '';
         },
     };
 }

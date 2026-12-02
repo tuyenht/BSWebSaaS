@@ -315,7 +315,7 @@ it('undoes a template: the blocks as before, its pictures kept in the library', 
         $kept = ebuSnap($c);
         $v = $c->get('layoutVersion');
 
-        $c->call('applyPageTemplate', $template['key'])->assertHasNoErrors();
+        $c->call('applyPageTemplate', $template['key'], 'append', $v)->assertHasNoErrors();
         expect($c->get('layoutVersion'))->toBe($v + 1);
         $copied = Media::query()->count();
         expect($copied)->toBeGreaterThan(0);
