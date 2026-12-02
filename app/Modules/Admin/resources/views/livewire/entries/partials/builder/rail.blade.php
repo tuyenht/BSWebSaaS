@@ -1,5 +1,5 @@
-{{-- The builder's left panel (board 27:470-537): «Thêm Khối» — the hint, «Khối dùng chung» (opens «Chèn
-     khối dùng chung», for a host that offers it), then every kind by group with a search that ignores
+{{-- The builder's left panel (board 27:470-537): «Thêm Khối» — the hint, «Mẫu trang dựng sẵn» (opens the
+     template dialog, builder/templates), «Khối dùng chung» (opens «Chèn khối dùng chung», for a host that offers it), then every kind by group with a search that ignores
      Vietnamese marks; a click adds the block at the end of the page and selects it — and «Bố cục»: one
      row per block, a click selects it (its form opens on the right), with «Lên» / «Xuống» / «Xóa»
      («Xóa khối?» asks first). Written text (a post's document) is one row that is not selected: it is
@@ -34,6 +34,10 @@
 
     <div class="pb-sc px-3 pt-2.5 pb-4" id="pb-pane-lib" role="tabpanel" aria-labelledby="pb-tab-lib" x-show="tab === 'lib'">
         <p class="pb-hint">{{ __('entries.pb.lib_hint') }}</p>
+        <button type="button" class="pb-lib pb-lib--tpl" x-on:click="$dispatch('bs-tpl-pick')" data-tpl-open>
+            <span class="pb-lib__ic" aria-hidden="true"><x-bs-admin::icon name="ri-layout-grid" :class="$libIcon" /></span>
+            <span class="pb-lib__tx"><span class="pb-lib__n">{{ __('entries.pb.tpl_card') }}</span><span class="pb-lib__d">{{ __('entries.pb.tpl_card_d') }}</span></span>
+        </button>
         @if ($sharedPicker ?? null)
             <button type="button" class="pb-lib pb-lib--ref mb-2.5" x-on:click="$dispatch('bs-ref-pick')" data-ref-open="rail">
                 <span class="pb-lib__ic bg-[color-mix(in_srgb,var(--color-primary-text)_12%,var(--color-surface))] text-primary-text" aria-hidden="true"><x-bs-admin::icon name="ri-stack" :class="$libIcon" /></span>

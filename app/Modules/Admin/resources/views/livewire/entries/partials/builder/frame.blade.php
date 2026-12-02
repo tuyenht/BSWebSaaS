@@ -37,10 +37,16 @@
             <span class="pb-empty__ic" aria-hidden="true"><x-bs-admin::icon name="ri-layout-masonry" class="size-8" /></span>
             <p class="pb-empty__t">{{ __('entries.pb.empty_title') }}</p>
             <p class="pb-empty__x">{{ __('entries.pb.empty_text') }}</p>
-            <x-bs-admin::button variant="outline" color="secondary" size="sm"
-                                x-on:click="tab = 'lib'; window.matchMedia('(max-width: 1023px)').matches ? openDrawer('left', $el) : $nextTick(() => $refs.tabLib.focus())">
-                <x-bs-admin::icon name="ri-add" class="size-4" /> {{ __('entries.pb.empty_add') }}
-            </x-bs-admin::button>
+            {{-- board 27:561-565: «Chọn mẫu trang» (the template dialog, builder/templates) beside «Thêm từng khối» --}}
+            <div class="flex flex-wrap justify-center gap-2.5">
+                <x-bs-admin::button size="sm" x-on:click="$dispatch('bs-tpl-pick')" data-tpl-empty>
+                    <x-bs-admin::icon name="ri-layout-grid" class="size-4" /> {{ __('entries.pb.empty_tpl') }}
+                </x-bs-admin::button>
+                <x-bs-admin::button variant="outline" color="secondary" size="sm"
+                                    x-on:click="tab = 'lib'; window.matchMedia('(max-width: 1023px)').matches ? openDrawer('left', $el) : $nextTick(() => $refs.tabLib.focus())">
+                    <x-bs-admin::icon name="ri-add" class="size-4" /> {{ __('entries.pb.empty_add') }}
+                </x-bs-admin::button>
+            </div>
         </div>
     </div>
     <form x-ref="form" method="post" enctype="multipart/form-data" class="hidden" aria-hidden="true" wire:ignore>

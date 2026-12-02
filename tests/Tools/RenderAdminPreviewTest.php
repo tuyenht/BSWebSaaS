@@ -108,6 +108,7 @@ use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Tenancy\Services\SiteCounters;
 use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Theming\AiCrawlerCheck;
+use Dom\HTMLDocument;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Http\Exceptions\ThrottleRequestsException;
@@ -298,6 +299,15 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     ])->assertOk()->getContent();
     expect($frame)->toContain('data-pb-i="4"', 'name="bs-pb"');
     file_put_contents($dir.'/editor-builder-frame.html', $frame);
+    // «Mẫu trang dựng sẵn» (board 27): the template dialog is drawn while the builder is open; its markup,
+    // taken from the open builder, goes into the editor screen so axe reads the dialog on its own.
+    app('livewire')->flushState();
+    $open = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$page->ulid.'/edit?builder=1')->assertOk()->getContent();
+    $openDoc = HTMLDocument::createFromString($open, LIBXML_NOERROR);
+    $picker = $openDoc->querySelector('[data-tpl-picker]');
+    expect($picker)->not->toBeNull()
+        ->and($html)->toContain('data-tpl-open');
+    file_put_contents($dir.'/editor-templates.html', str_replace('</body>', $openDoc->saveHtml($picker).'</body>', $html));
 
     // Khách liên hệ: the inbox and one quote lead, whose answers sit under the form's labels and
     // whose ticked consent box shows the sentence stored with the lead.
@@ -2039,5 +2049,5 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect(file_get_contents($dir.'/lead-trashed-toast.html'))->toContain(e(__('leads.toast_trashed')), 'undoLast')
         ->and(file_get_contents($dir.'/leads-trash.html'))->toContain('Lê Văn Tùng', e(__('leads.trash_days_left', ['n' => LeadTrash::daysLeft(now()->subDays(12), now())])))
         ->and(file_get_contents($dir.'/lead-trash-detail.html'))->toContain('data-state="in-trash"', 'restoreLead(');
-    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 188);
+    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 189);
 });
