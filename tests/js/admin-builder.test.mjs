@@ -1638,9 +1638,18 @@ test('a step or a delete whose call did not come back says so in plain words; a 
         assert.deepEqual([b.toast.text, b.toast.tone], [text, 'error'], `status ${status}`);
         assert.equal(b.canUndo(), true, 'the history stays');
         assert.equal(b.said, '', 'nothing said as done');
+        assert.equal(b.stepStuck, true, 'a held key stops sending the step');
     }
     b.$wire.restoreLayout = restore;
     assert.equal(await b.step(-1), true);
+    assert.equal(b.stepStuck, false, 'a step that went frees the held key again');
+    await b.remove(0);
+    b.$wire.restoreLayout = async () => null;
+    assert.equal(await b.step(-1), false);
+    assert.equal(b.stepStuck, true, 'refused by the editor: a held key stops too');
+    b.$wire.restoreLayout = restore;
+    assert.equal(await b.step(-1), true);
+    assert.equal(b.stepStuck, false);
 
     // refused because the page changed meanwhile (another change landed first): a redo says it could not
     // be redone, an undo that it could not be undone
