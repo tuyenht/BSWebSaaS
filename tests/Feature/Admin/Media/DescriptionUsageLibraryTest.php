@@ -283,7 +283,7 @@ it('lists the first products of many, counts all of them, and says how many more
     $me = dulUser('author');
     $admin = dulUser('admin');
     $file = dulFile('logo', $me);
-    $max = MediaUsageLocator::DESCRIPTIONS_LISTED;
+    $max = MediaUsageLocator::PRODUCTS_LISTED;
     // in the language of this round, whatever the last request left set
     $say = fn (string $key, array $with = []): string => __($key, $with, $locale);
 
@@ -300,25 +300,25 @@ it('lists the first products of many, counts all of them, and says how many more
         expect(DB::table('mediables')->where('collection', 'description')->where('mediable_id', $products[0]->id)->update(['sort_order' => 1]))->toBe(1);
         $locator = app(MediaUsageLocator::class);
         $places = $locator->placesOf($file, 'vi');
-        expect($places['more'])->toBe(0)->and($places['total'])->toBe($max)->and($places['listed'])->toHaveCount($max);
+        expect($places['more'])->toBe(['gallery' => 0, 'description' => 0])->and($places['total'])->toBe($max)->and($places['listed'])->toHaveCount($max);
         app()->setLocale($locale);
         Livewire::actingAs($me)->test(Library::class)->call('openDetail', $file->ulid)
             ->assertSeeHtml(e($say('media.drw.g_description')).' · '.$max.'<')
-            ->assertDontSeeHtml(e($say('media.more_products', ['n' => 0])));
+            ->assertDontSeeHtml(e(trans_choice('media.more_products', 0, ['n' => 0], $locale)));
 
         $products[] = dulProduct($file, 'them-1', sku: null);
         $products[] = dulProduct($file, 'them-2', sku: null);
         $products[0]->images()->create(['media_id' => $file->id, 'position' => 0]);
         $places = $locator->placesOf($file, 'vi');
         $shown = array_map(fn (Product $product): string => route('admin.catalog.edit', ['ulid' => $product->ulid]), array_slice($products, 0, $max));
-        expect($places['more'])->toBe(2)->and($places['total'])->toBe($max + 3)
+        expect($places['more'])->toBe(['gallery' => 0, 'description' => 2])->and($places['total'])->toBe($max + 3)
             ->and($places['total'])->toBe($locator->countsFor([$file])[$file->id])
             ->and($locator->usagesFor($file, 'vi'))->toBe($places['listed'])
             ->and(array_column($places['listed'], 'url'))->toBe([$shown[0], ...$shown])
             ->and(array_column($places['listed'], 'role'))->toBe(['gallery', ...array_fill(0, $max, 'description')]);
 
-        $more = e($say('media.more_products', ['n' => 2]));
-        expect($more)->toContain('2')->not->toContain('media.more_products');
+        $more = '>'.e(trans_choice('media.more_products', 2, ['n' => 2], $locale)).'</p>';
+        expect($more)->toContain('2')->not->toContain('media.more_products')->not->toContain('|');
         app()->setLocale($locale);
         Livewire::actingAs($me)->test(Library::class)->call('openDetail', $file->ulid)
             ->assertSee($say('media.drw.used', ['n' => $max + 3]))
@@ -335,6 +335,69 @@ it('lists the first products of many, counts all of them, and says how many more
             ->assertSet('askTrashOpen', true);
     });
 })->with(['vi', 'en', 'ja', 'zh']);
+
+it('lists the first products of many galleries too, counts all of them, and says how many more there are', function (string $locale): void {
+    $me = dulUser('author');
+    $admin = dulUser('admin');
+    $file = dulFile('logo', $me);
+    $max = MediaUsageLocator::PRODUCTS_LISTED;
+
+    app(Tenancy::class)->enter(1, function () use ($me, $admin, $file, $max, $locale): void {
+        $products = [];
+        foreach (range(1, $max + 1) as $i) {
+            $product = Product::query()->create(['status' => 'published']);
+            $product->translations()->create(['locale' => 'vi', 'name' => "Máy {$i}", 'slug' => "may-{$i}"]);
+            $product->images()->create(['media_id' => $file->id, 'position' => 0]);
+            $products[] = $product;
+        }
+        // in the Trash it counts nowhere, though its gallery row is kept
+        $trashed = Product::query()->create(['status' => 'published']);
+        $trashed->images()->create(['media_id' => $file->id, 'position' => 0]);
+        $trashed->delete();
+        // rewritten, the first product's gallery row lies behind the others in the table
+        expect(DB::table('product_images')->where('product_id', $products[0]->id)->update(['position' => 1]))->toBe(1);
+        // and two descriptions show it too
+        dulProduct($file, 'mo-ta-1', sku: null);
+        dulProduct($file, 'mo-ta-2', sku: null);
+
+        $locator = app(MediaUsageLocator::class);
+        // read as the rows lie in the table (a plan the site-led index would hide), the first product comes last
+        DB::statement('set local enable_indexscan = off');
+        DB::statement('set local enable_bitmapscan = off');
+        $places = $locator->placesOf($file, 'vi');
+        DB::statement('set local enable_indexscan = on');
+        DB::statement('set local enable_bitmapscan = on');
+        $shown = array_map(fn (Product $product): string => route('admin.catalog.edit', ['ulid' => $product->ulid]), array_slice($products, 0, $max));
+        expect($places['more'])->toBe(['gallery' => 1, 'description' => 0])
+            ->and($places['total'])->toBe($max + 3)
+            ->and($places['total'])->toBe($locator->countsFor([$file])[$file->id])
+            ->and(array_slice(array_column($places['listed'], 'url'), 0, $max))->toBe($shown)
+            ->and(array_count_values(array_column($places['listed'], 'role')))->toBe(['gallery' => $max, 'description' => 2]);
+
+        // one more, in the plural forms of the language
+        $one = '>'.e(trans_choice('media.more_products', 1, ['n' => 1], $locale)).'</p>';
+        app()->setLocale($locale);
+        Livewire::actingAs($me)->test(Library::class)->call('openDetail', $file->ulid)
+            ->assertSee(__('media.drw.used', ['n' => $max + 3], $locale))
+            ->assertSeeHtml(e(__('media.drw.g_product', [], $locale)).' · '.($max + 1).'<')
+            ->assertSeeHtml(e(__('media.drw.g_description', [], $locale)).' · 2<')
+            ->assertSeeHtml($one);
+        app()->setLocale($locale);
+        Livewire::actingAs($admin)->test(Editor::class)->call('openImagePicker', 'gallery')->call('openPickerDetail', $file->ulid)
+            ->assertSee(__('media.picker_detail_used_count', ['count' => $max + 3], $locale))
+            ->assertSeeHtml($one);
+    });
+})->with(['vi', 'en']);
+
+it('says how many more products there are in the plural forms of each language', function (string $locale, string $one, string $two): void {
+    expect(trans_choice('media.more_products', 1, ['n' => 1], $locale))->toBe($one)
+        ->and(trans_choice('media.more_products', 2, ['n' => 2], $locale))->toBe($two);
+})->with([
+    ['vi', 'Và 1 sản phẩm khác.', 'Và 2 sản phẩm khác.'],
+    ['en', 'And 1 more product.', 'And 2 more products.'],
+    ['ja', 'ほかに 1 件の商品で使われています。', 'ほかに 2 件の商品で使われています。'],
+    ['zh', '另有 1 个产品。', '另有 2 个产品。'],
+]);
 
 it('reads of the products only what a row shows, and of one file the same number of statements however many products show it', function (): void {
     $file = dulFile('logo');
@@ -356,7 +419,7 @@ it('reads of the products only what a row shows, and of one file the same number
             ->and($of('select "id", "product_id", "locale", "name" from "product_translations"'))->toHaveCount(1)
             ->and(implode("\n", $one))->not->toContain('select * from "products"')->not->toContain('select * from "product_translations"');
 
-        foreach (range(1, MediaUsageLocator::DESCRIPTIONS_LISTED + 3) as $i) {
+        foreach (range(1, MediaUsageLocator::PRODUCTS_LISTED + 3) as $i) {
             dulProduct($file, "sp-{$i}", sku: null);
         }
         expect($log())->toHaveCount(count($one));

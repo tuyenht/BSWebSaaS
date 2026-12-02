@@ -56,8 +56,8 @@ final readonly class MediaUsageLocator
      */
     private const array COLLECTIONS = [BlockMediaUsage::COLLECTION, BranchList::COLLECTION, FloatingContactInput::ICON_COLLECTION, HeadingDecorInput::MASK_COLLECTION];
 
-    /** The most products listed under "description": a logo can stand in every description of a website. */
-    public const int DESCRIPTIONS_LISTED = 50;
+    /** The most products listed under "gallery" and under "description" each: a logo can stand in every product of a website. */
+    public const int PRODUCTS_LISTED = 50;
 
     public function __construct(private CategorySections $sections) {}
 
@@ -72,8 +72,8 @@ final readonly class MediaUsageLocator
      * `sub` (products and entries only) is the short line the library's detail drawer prints under
      * the label: a product's code, an entry's address in that locale.
      *
-     * Of the products that show it in a description only the first DESCRIPTIONS_LISTED are listed;
-     * placesOf() says how many more there are.
+     * Of the products that show it in their gallery, and of those that show it in a description, only
+     * the first PRODUCTS_LISTED of each are listed; placesOf() says how many more there are.
      *
      * @return list<array{kind: string, role: string, label: string, url: string|null, sub?: string|null}>
      */
@@ -83,34 +83,38 @@ final readonly class MediaUsageLocator
     }
 
     /**
-     * The places usagesFor() lists, how many more products show the file in a description (`more`), and
-     * the number of all of them together, as countsFor() counts it (`total`).
+     * The places usagesFor() lists, how many more products show the file in their gallery and in a
+     * description (`more`, by role), and the number of all of them together, as countsFor() counts it (`total`).
      *
-     * @return array{listed: list<array{kind: string, role: string, label: string, url: string|null, sub?: string|null}>, more: int, total: int}
+     * @return array{listed: list<array{kind: string, role: string, label: string, url: string|null, sub?: string|null}>, more: array{gallery: int, description: int}, total: int}
      */
     public function placesOf(Media $media, string $locale): array
     {
         $usages = [];
 
-        // Gallery — a product's image list (product_images); description — a product whose description
-        // shows the picture (its "in use" row, kept with the text): the first of them and the number of
-        // all. One read for both, the gallery first; of a product only what its row shows.
-        $inProducts = ProductImage::query()->toBase()->where('media_id', $media->id)->selectRaw("product_id as id, 'gallery' as role, 0 as of_all")
-            ->union($this->descriptionsOf($media->id)->orderBy('mediables.mediable_id')->limit(self::DESCRIPTIONS_LISTED)
+        // Gallery — a live product's image list (product_images, a file once per product); description — a
+        // product whose description shows the picture (its "in use" row, kept with the text): of each the
+        // first of them and the number of all. One read for both, the gallery first; of a product only
+        // what its row shows.
+        $inProducts = ProductImage::query()->toBase()->where('media_id', $media->id)->whereIn('product_id', Product::query()->select('id'))
+            ->orderBy('product_id')->limit(self::PRODUCTS_LISTED)
+            ->selectRaw("product_id as id, 'gallery' as role, count(*) over () as of_all")
+            ->union($this->descriptionsOf($media->id)->orderBy('mediables.mediable_id')->limit(self::PRODUCTS_LISTED)
                 ->selectRaw("mediables.mediable_id as id, 'description' as role, count(*) over () as of_all"))
             ->get();
         $products = Product::query()->with('translations:id,product_id,locale,name')->whereIn('id', $inProducts->pluck('id')->unique())
             ->orderBy('id')->get(['id', 'ulid', 'sku']);
+        $more = [];
         foreach (['gallery', 'description'] as $role) {
-            $ids = $inProducts->where('role', $role)->pluck('id')->flip();
+            $read = $inProducts->where('role', $role);
+            $ids = $read->pluck('id')->flip();
             foreach ($products as $product) {
                 if ($ids->has($product->id)) {
                     $usages[] = $this->productUsage($product, $role, $locale);
                 }
             }
+            $more[$role] = max(0, Cast::int($read->max('of_all')) - $read->count());
         }
-        $described = $inProducts->where('role', 'description');
-        $more = max(0, Cast::int($described->max('of_all')) - $described->count());
 
         // Cover — the entry's featured/OG image (its "in use" row, kept with the entry's cover_media_id).
         $covered = Mediable::query()->where('media_id', $media->id)->where('mediable_type', 'entry')
@@ -239,7 +243,7 @@ final readonly class MediaUsageLocator
             }
         }
 
-        return ['listed' => $usages, 'more' => $more, 'total' => count($usages) + $more];
+        return ['listed' => $usages, 'more' => $more, 'total' => count($usages) + $more['gallery'] + $more['description']];
     }
 
     /**

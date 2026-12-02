@@ -246,7 +246,7 @@
                         @endif
                     @endforeach
                     @if (($d['more'][$g] ?? 0) > 0)
-                        <p class="m-0 text-small text-text-muted">{{ __('media.more_products', ['n' => $d['more'][$g]]) }}</p>
+                        <p class="m-0 text-small text-text-muted">{{ trans_choice('media.more_products', $d['more'][$g], ['n' => number_format($d['more'][$g], 0, ',', '.')]) }}</p>
                     @endif
                 </div>
             @endforeach

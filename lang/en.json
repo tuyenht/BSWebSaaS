@@ -8416,7 +8416,7 @@
     "media.drw.g_brand": "The website's pictures",
     "media.drw.unused": "No product or post uses this file yet.",
     "media.drw.inline_note": "Pictures placed straight into the text of posts and pages are not counted yet.",
-    "media.more_products": "And :n more products.",
+    "media.more_products": "{1} And :n more product.|[2,*] And :n more products.",
     "media.drw.why_restore": ":name put this file in the Trash — ask an administrator to restore it.",
     "media.drw.admin": "an administrator",
     "media.drw.why_theirs": "This is :name's file — you can only delete files you uploaded.",

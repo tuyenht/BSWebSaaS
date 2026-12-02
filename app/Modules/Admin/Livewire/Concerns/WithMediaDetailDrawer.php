@@ -307,8 +307,8 @@ trait WithMediaDetailDrawer
             'uploader' => $uploader,
             'groups' => array_filter($groups),
             'useN' => $total,
-            // products beyond the ones listed under «Mô tả sản phẩm»
-            'more' => ['description' => $more],
+            // products beyond the ones listed under «Sản phẩm» and «Mô tả sản phẩm»
+            'more' => ['product' => $more['gallery'], 'description' => $more['description']],
             'mayTrash' => $mayTrash && MediaDeleteRights::some(),
             'mayRestore' => $mayRestore,
             'why' => $why,

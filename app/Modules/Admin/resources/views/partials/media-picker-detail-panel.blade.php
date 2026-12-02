@@ -63,7 +63,7 @@
             @if ($usages === [])
                 <p class="rounded-lg bg-surface-hover px-3 py-2 text-[12.5px] text-body-muted">{{ __('media.picker_detail_unused') }}</p>
             @else
-                <p class="mb-2 text-[12px] text-body-muted">{{ __('media.picker_detail_used_count', ['count' => count($usages) + ($mp['detailMore'] ?? 0)]) }}</p>
+                <p class="mb-2 text-[12px] text-body-muted">{{ __('media.picker_detail_used_count', ['count' => count($usages) + array_sum($mp['detailMore'] ?? [])]) }}</p>
                 {{-- Grouped by role — the owner asked to distinguish cover / gallery / content, not just
                      which object. An entry using this media in two roles appears under each. --}}
                 @foreach (['cover', 'gallery', 'description', 'content'] as $role)
@@ -90,8 +90,8 @@
                                     </li>
                                 @endforeach
                             </ul>
-                            @if ($role === 'description' && ($mp['detailMore'] ?? 0) > 0)
-                                <p class="mt-1 px-2.5 text-[12px] text-body-muted">{{ __('media.more_products', ['n' => $mp['detailMore']]) }}</p>
+                            @if (($mp['detailMore'][$role] ?? 0) > 0)
+                                <p class="mt-1 px-2.5 text-[12px] text-body-muted">{{ trans_choice('media.more_products', $mp['detailMore'][$role], ['n' => number_format($mp['detailMore'][$role], 0, ',', '.')]) }}</p>
                             @endif
                         </div>
                     @endif
