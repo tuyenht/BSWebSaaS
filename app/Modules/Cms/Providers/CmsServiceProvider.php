@@ -150,7 +150,7 @@ final class CmsServiceProvider extends ServiceProvider
 
         // Purging an entry drops its block image usage rows (polymorphic, no FK cascade).
         Entry::observe(EntryObserver::class);
-        // A file deleted for good is no entry's cover any more (its id and any old key in meta). Registered
+        // A file deleted for good is no entry's cover any more (its id, and a value left beside it in meta). Registered
         // here, before MediaServiceProvider's observer drops the usage rows that find those entries.
         // Media never depends on Cms: Cms listens.
         Media::forceDeleting(static fn (Media $media) => EntryCoverUsage::purging($media));

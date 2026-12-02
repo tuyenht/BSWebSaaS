@@ -677,7 +677,7 @@ function backfillBrandSetting(int $site, array $value, array $profile = []): voi
     });
 }
 
-it('moves every brand image the brand setting holds by address to the site profile, the page unchanged, and a second run moves nothing', function (): void {
+it('moves every brand image the brand setting holds by address to the site profile, and a second run moves nothing', function (): void {
     $urls = app(MediaUrlResolver::class);
     $logo = backfillMedia(1, 'logo-1a2b.png', 'image/png');
     $dark = backfillMedia(1, 'logo-toi-3c4d.png', 'image/png');
@@ -717,9 +717,15 @@ it('moves every brand image the brand setting holds by address to the site profi
         ->and($after)->toBe(['name' => 'A', 'phone' => '0900 000 000'])
         ->and($columns)->toBe(['logo_media_id' => $logo->id, 'logo_dark_media_id' => $dark->id, 'favicon_media_id' => $icon->id, 'og_image_media_id' => $share->id])
         ->and(DB::connection('pgsql_admin')->table('site_profiles')->where('site_id', 1)->value('updated_at'))->toBe($updatedAt)   // past the model
-        // the same addresses, now from the profile (the bare key is printed as the address it names)
-        ->and($images)->toBe([...$shown, 'logo_dark' => $urls->url($dark->storage_key)])
-        ->and($shown['logo_dark'])->toBe($dark->storage_key);
+        // the page reads the profile alone: an address in the brand setting showed nothing (it used to be printed),
+        // and the same picture shows once the profile names its row
+        ->and($shown)->toBe(['logo' => null, 'logo_dark' => null, 'favicon' => null, 'og_image' => $urls->url($share->storage_key, 1280)])
+        ->and($images)->toBe([
+            'logo' => $urls->url($logo->storage_key),
+            'logo_dark' => $urls->url($dark->storage_key),
+            'favicon' => $urls->url($icon->storage_key, 320),
+            'og_image' => $urls->url($share->storage_key, 1280),
+        ]);
 
     $again = backfillBrand();
     [$exit, $output, $report] = backfillRun(apply: true);

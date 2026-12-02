@@ -45,7 +45,7 @@ function budgetCount(string $path, int $rows = 3, int $children = 2, ?string $ne
 
         $at = CarbonImmutable::parse('2026-10-01 08:00', 'UTC');
         foreach (range(1, $rows) as $n) {
-            StorefrontCards::post($newsKids[($n - 1) % ($children + 1)], "Bài {$n}", "bai-{$n}", $at->addHours($n), ['image_url' => $photo->storage_key], 'Tóm tắt.');
+            StorefrontCards::post($newsKids[($n - 1) % ($children + 1)], "Bài {$n}", "bai-{$n}", $at->addHours($n), excerpt: 'Tóm tắt.', cover: $photo);
             StorefrontCards::product("Sản phẩm {$n}", "san-pham-{$n}", $jigKids[($n - 1) % ($children + 1)], $photo, $at->addHours($n));
         }
 
@@ -180,35 +180,35 @@ it('reads a job grid block in a fixed number of reads, however many posts it lis
 });
 
 /**
- * Names the cover of every post ('new') or of every other post ('mixed') by id instead of by key,
- * past the model, as the backfill will; 'old' leaves them all as keys.
+ * The covers by their row ('new'), every other one as an outside address instead ('mixed'), or all as
+ * outside addresses ('old': it used to be storage keys, which draw nothing now), past the model.
  */
-function budgetCoverShape(string $shape, Media $photo): void
+function budgetCoverShape(string $shape): void
 {
-    if ($shape === 'old') {
+    if ($shape === 'new') {
         return;
     }
     foreach (Entry::query()->where('type', 'post')->orderBy('id')->get() as $i => $post) {
         if ($shape === 'mixed' && $i % 2 === 1) {
             continue;
         }
-        $meta = $post->meta;
-        unset($meta['image_url']);
-        DB::table('entries')->where('id', $post->id)->update(['cover_media_id' => $photo->id, 'meta' => json_encode($meta)]);
+        DB::table('entries')->where('id', $post->id)->update(['cover_media_id' => null, 'meta' => json_encode(['image_url' => 'https://cdn.example.test/anh.jpg'] + $post->meta)]);
     }
 }
 
-it('reads a list of 20 covers, a grid of 20 and a post with a cover in the same count whatever the covers’ shape', function (string $path, ?string $news, bool $block): void {
+it('reads a list of 20 covers, a grid of 20 and a post with a cover in no more reads for an outside address than for a row', function (string $path, ?string $news, bool $block): void {
     $count = fn (string $shape): int => budgetCount($path, 20, 2, $news, setup: function (Media $photo) use ($shape, $block): void {
         if ($block) {
             StorefrontCards::page('/khoi', 'Các khối', [['type' => 'entry_grid', 'props' => ['taxonomy_slug' => 'tin-tuc', 'variant' => 'news-cards', 'limit' => 20]]]);
         }
-        budgetCoverShape($shape, $photo);
+        budgetCoverShape($shape);
     });
-    $old = $count('old');
+    $new = $count('new');
 
-    expect($count('new'))->toBe($old)
-        ->and($count('mixed'))->toBe($old);
+    // Equal counts were asserted while 'old' was keys, each shape looked up. An outside address needs no
+    // file lookup (nor, on a post whose own cover it is, the lookup of that cover): never one read more.
+    expect($count('mixed'))->toBeIn([$new, $new - 1])
+        ->and($count('old'))->toBeIn([$new, $new - 1]);
 })->with([
     'the news cards list' => ['/tin-tuc', 'grid-news', false],
     'a news cards block' => ['/khoi', null, true],

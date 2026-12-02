@@ -27,8 +27,9 @@ use Throwable;
 /**
  * Moves a website's files filed before website codes (`an-vinh/hero/x-ab12.jpg`,
  * `{slug(name)}/library/x-ab12.jpg`) to `{code}/{file}`, the address every new upload already gets,
- * and rewrites the places that name a file by its key instead of its id. The steps, which the
- * media:rekey-site command runs in this order (each opens its own tenant transactions):
+ * and counts the places that still name a file by its key (no page reads them; a file is named by
+ * its row, which keeps its id and ulid when its key moves). The steps, which the media:rekey-site
+ * command runs in this order (each opens its own tenant transactions):
  *
  * 1. plan(): every media row of the website, the Trash included, whose key is not under its code,
  *    with its new key: the same file name under the code; on a clash with a key the website already
@@ -39,39 +40,28 @@ use Throwable;
  *    at the new key is kept only when its checksum (ETag on R2/S3) equals the source's, what an
  *    interrupted run leaves; any other object there, or one that cannot be compared, makes the hash
  *    suffix grow instead.
- * 3. moveChunk(), MOVE_CHUNK moves per transaction: the content rows that name one of the chunk's
- *    old keys are locked (FOR NO KEY UPDATE, which still lets a usage row's foreign key check
- *    through), then the chunk's media rows (FOR UPDATE); each row still holding its planned key
- *    gets the new one and `meta.moved_from` (the old one, its own object, which a permanent delete
- *    then removes too; an old key under a demo seed source, `media.seed_folders`, is a shared seed
- *    file instead and goes in `meta.seed_source`, which nothing deletes), and the locked content
- *    rows are rewritten, all in one commit. A save that changes one of those content rows
- *    meanwhile either commits first (the rewrite then reads it)
- *    or waits for the commit; it is never lost. Content before media is the order an entry save
- *    takes them (it writes the entry, then its usage rows, whose foreign key share-locks the media
- *    row). A brand save takes them the other way round (SetBrandImages locks the media rows, then
- *    the settings row), so it can conflict with a chunk: PostgreSQL then aborts one of the two
- *    (deadlock, or a lock wait past lock_timeout), and a chunk that lost is retried whole, up to
- *    MOVE_TRIES times with a short pause.
- * 4. rewriteReferences() with previousKeys(): every content row of the website that still names an
- *    old key of ANY moved row, from this run or an earlier one, or the shared seed file a seeded
- *    row was copied from (`meta.seed_source`), is rewritten (a chunk of rows per transaction, FOR
- *    NO KEY UPDATE). So an old key written back after its chunk committed (an editor
- *    opened before the run saving) is repaired by this pass or by the next run, and a dry run counts
- *    it as a reference to rewrite.
+ * 3. moveChunk(), MOVE_CHUNK moves per transaction: the chunk's media rows are locked (FOR UPDATE);
+ *    each row still holding its planned key gets the new one and `meta.moved_from` (the old one, its
+ *    own object, which a permanent delete then removes too; an old key under a demo seed source,
+ *    `media.seed_folders`, is a shared seed file instead and goes in `meta.seed_source`, which nothing
+ *    deletes), all in one commit. No content row is read or written. A chunk that lost a lock conflict
+ *    (a brand save locks media rows too) is retried whole, up to MOVE_TRIES times with a short pause.
+ * 4. countReferences() with previousKeys(): every content row of the website that still names an old
+ *    key of ANY moved row, from this run or an earlier one, or the shared seed file a seeded row was
+ *    copied from (`meta.seed_source`), is counted and reported, never written.
  *
  * 5. seedAdoptions() and adoptSeedFiles(), between steps 3 and 4: a demo seed file (`media.seed_folders`)
  *    that a live place names (bare or as an address on the media host) while the website holds no row
  *    for it, nor one copied from it, is adopted: EnsureMediaFromKey::fromSeedSource() copies it to
  *    `{code}/{file}` and makes the row with `meta.seed_source`, the seeder's own path, so step 4
- *    rewrites the reference like any other (its address form kept). History (a revision snapshot)
+ *    reports the reference like any other. History (a revision snapshot)
  *    is never a reason to adopt; a seed file under a folder with an owner other than this website
  *    (another website's, or one several share), missing from storage, with the name of another one
  *    adopted, or whose new key is taken, is left as it is and reported, and so is one whose copy fails
  *    or whose key another writer took (the rest are still adopted). Any other error stops the run.
  *
- * A row whose key is already under the code is never planned, so a run stopped part way leaves its
- * committed chunks consistent (keys and references together), and running again finishes the rest.
+ * A row whose key is already under the code is never planned, so a run stopped part way keeps its
+ * committed chunks, and running again finishes the rest.
  * Single-site installs keep the collection layout (`media.tenant_prefix` false) and are never
  * rekeyed.
  *
@@ -419,27 +409,24 @@ final readonly class SiteMediaRekey
     }
 
     /**
-     * One transaction for one chunk of moves (at most MOVE_CHUNK): locks the content rows naming
-     * the chunk's old keys, then its media rows; moves each row still holding its planned key (one a
-     * person changed meanwhile waits for the next run), records the old key in `meta.moved_from`
-     * (`meta.seed_source` for a shared seed file, MediaKey::isSeedKey()),
-     * and rewrites the locked content rows. A chunk that lost a lock conflict (a brand save takes
-     * media before settings) left nothing and is run again whole, MOVE_TRIES times at most.
+     * One transaction for one chunk of moves (at most MOVE_CHUNK): locks its media rows, moves each
+     * row still holding its planned key (one a person changed meanwhile waits for the next run) and
+     * records the old key in `meta.moved_from` (`meta.seed_source` for a shared seed file,
+     * MediaKey::isSeedKey()). A chunk that lost a lock conflict left nothing and is run again whole,
+     * MOVE_TRIES times at most.
      *
      * @param  list<array{id: int, from: string, to: string, hash: string, mime: string}>  $chunk
-     * @param  list<array{0: string, 1: string}>  $places  [table, jsonb column]; every table has id + site_id
-     * @return array{moved: array<string, string>, references: array<string, array{rows: int, references: int, unmatched: int, samples: list<string>, other_host: int, other_samples: list<string>}>}
+     * @return array<string, string> the keys moved: old => new
      */
-    public function moveChunk(int $siteId, array $chunk, array $places): array
+    public function moveChunk(int $siteId, array $chunk): array
     {
         if (count($chunk) > self::MOVE_CHUNK) {
             throw new InvalidArgumentException('At most '.self::MOVE_CHUNK.' moves per transaction.');
         }
-        self::assertPlaces($places);
 
         for ($try = 1; ; $try++) {
             try {
-                return $this->moveChunkOnce($siteId, $chunk, $places);
+                return $this->moveChunkOnce($siteId, $chunk);
             } catch (Throwable $e) {
                 // Inside an outer transaction the conflict aborted that one too: only its owner can retry.
                 if ($try >= self::MOVE_TRIES || DB::transactionLevel() > 0 || ! self::lostLockConflict($e)) {
@@ -493,26 +480,12 @@ final readonly class SiteMediaRekey
 
     /**
      * @param  list<array{id: int, from: string, to: string, hash: string, mime: string}>  $chunk
-     * @param  list<array{0: string, 1: string}>  $places
-     * @return array{moved: array<string, string>, references: array<string, array{rows: int, references: int, unmatched: int, samples: list<string>, other_host: int, other_samples: list<string>}>}
+     * @return array<string, string>
      */
-    private function moveChunkOnce(int $siteId, array $chunk, array $places): array
+    private function moveChunkOnce(int $siteId, array $chunk): array
     {
-        return $this->tenancy->enter($siteId, function () use ($siteId, $chunk, $places): array {
-            // 1. The content rows that name one of the old keys, locked before any media row.
-            $patterns = array_map(static fn (array $move): string => '%'.self::likeEscape($move['from']).'%', $chunk);
-            $locked = [];
-            foreach ($places as [$table, $column]) {
-                $locked["{$table}.{$column}"] = $patterns === [] ? [] : array_map(
-                    static fn (mixed $row): int => is_object($row) && isset($row->id) ? Cast::int($row->id) : 0,
-                    DB::select(
-                        "SELECT id FROM {$table} WHERE site_id = ? AND {$column}::text LIKE ANY (ARRAY[".implode(', ', array_fill(0, count($patterns), '?')).']::text[]) ORDER BY id FOR NO KEY UPDATE',
-                        [$siteId, ...$patterns],
-                    ),
-                );
-            }
-
-            // 2. The media rows, moved only while they still hold the planned key.
+        return $this->tenancy->enter($siteId, function () use ($siteId, $chunk): array {
+            // The media rows, moved only while they still hold the planned key.
             $held = DB::table('media')
                 ->where('site_id', $siteId)
                 ->whereIn('id', array_column($chunk, 'id'))
@@ -544,40 +517,19 @@ final readonly class SiteMediaRekey
                 );
             }
 
-            // 3. The locked content rows, rewritten with what moved.
-            $rewriter = new MediaKeyRewriter($moved);
-            $report = [];
-            foreach ($places as [$table, $column]) {
-                $line = self::emptyLine();
-                foreach (array_chunk($moved === [] ? [] : $locked["{$table}.{$column}"], self::CHUNK) as $ids) {
-                    $rows = DB::select(
-                        "SELECT id, {$column}::text AS doc FROM {$table} WHERE site_id = ? AND id IN (".implode(', ', array_fill(0, count($ids), '?')).') ORDER BY id',
-                        [$siteId, ...$ids],
-                    );
-                    $this->rewriteRows($siteId, $rewriter, $table, $column, $rows, true, $line);
-                }
-                // This rewriter knows only the chunk's keys; strings it cannot place are judged by the
-                // reference pass, which knows every moved key.
-                $line['unmatched'] = 0;
-                $line['samples'] = [];
-                $line['other_host'] = 0;
-                $line['other_samples'] = [];
-                $report["{$table}.{$column}"] = $line;
-            }
-
-            return ['moved' => $moved, 'references' => $report];
+            return $moved;
         });
     }
 
     /**
-     * Rewrites (or with $write false only counts) the keys $rewriter knows in each listed JSON
-     * column of the website. Only rows whose text mentions one of its folders are read, CHUNK rows
-     * per transaction by id; when writing, those rows are locked (FOR NO KEY UPDATE) for their rewrite.
+     * Counts the references to the keys $rewriter knows in each listed JSON column of the website.
+     * Only rows whose text mentions one of its folders are read, CHUNK rows per transaction by id;
+     * nothing is written.
      *
      * @param  list<array{0: string, 1: string}>  $places  [table, jsonb column]; every table has id + site_id
      * @return array<string, array{rows: int, references: int, unmatched: int, samples: list<string>, other_host: int, other_samples: list<string>}>
      */
-    public function rewriteReferences(int $siteId, MediaKeyRewriter $rewriter, array $places, bool $write): array
+    public function countReferences(int $siteId, MediaKeyRewriter $rewriter, array $places): array
     {
         self::assertPlaces($places);
         $patterns = array_map(static fn (string $folder): string => '%'.self::likeEscape($folder).'/%', $rewriter->folders());
@@ -586,7 +538,7 @@ final readonly class SiteMediaRekey
         foreach ($places as [$table, $column]) {
             $line = self::emptyLine();
             if ($patterns !== []) {
-                $this->rewritePlace($siteId, $rewriter, $table, $column, $patterns, $write, $line);
+                $this->countPlace($siteId, $rewriter, $table, $column, $patterns, $line);
             }
             $report["{$table}.{$column}"] = $line;
         }
@@ -598,18 +550,17 @@ final readonly class SiteMediaRekey
      * @param  list<string>  $patterns
      * @param  array{rows: int, references: int, unmatched: int, samples: list<string>, other_host: int, other_samples: list<string>}  $line
      */
-    private function rewritePlace(int $siteId, MediaKeyRewriter $rewriter, string $table, string $column, array $patterns, bool $write, array &$line): void
+    private function countPlace(int $siteId, MediaKeyRewriter $rewriter, string $table, string $column, array $patterns, array &$line): void
     {
         $mentions = "{$column}::text LIKE ANY (ARRAY[".implode(', ', array_fill(0, count($patterns), '?')).']::text[])';
-        $lock = $write ? ' FOR NO KEY UPDATE' : '';
         $lastId = 0;
         do {
-            $count = $this->tenancy->enter($siteId, function () use ($siteId, $rewriter, $table, $column, $mentions, $patterns, $lock, $write, &$line, &$lastId): int {
+            $count = $this->tenancy->enter($siteId, function () use ($siteId, $rewriter, $table, $column, $mentions, $patterns, &$line, &$lastId): int {
                 $rows = DB::select(
-                    "SELECT id, {$column}::text AS doc FROM {$table} WHERE site_id = ? AND id > ? AND {$mentions} ORDER BY id LIMIT ".self::CHUNK.$lock,
+                    "SELECT id, {$column}::text AS doc FROM {$table} WHERE site_id = ? AND id > ? AND {$mentions} ORDER BY id LIMIT ".self::CHUNK,
                     [$siteId, $lastId, ...$patterns],
                 );
-                $lastId = $this->rewriteRows($siteId, $rewriter, $table, $column, $rows, $write, $line) ?? $lastId;
+                $lastId = $this->countRows($rewriter, $rows, $line) ?? $lastId;
 
                 return count($rows);
             });
@@ -617,12 +568,12 @@ final readonly class SiteMediaRekey
     }
 
     /**
-     * Rewrites each row's document; returns the last id seen (null for no rows).
+     * Counts each row's document; returns the last id seen (null for no rows).
      *
      * @param  array<mixed>  $rows  objects with id + doc (the column as text)
      * @param  array{rows: int, references: int, unmatched: int, samples: list<string>, other_host: int, other_samples: list<string>}  $line
      */
-    private function rewriteRows(int $siteId, MediaKeyRewriter $rewriter, string $table, string $column, array $rows, bool $write, array &$line): ?int
+    private function countRows(MediaKeyRewriter $rewriter, array $rows, array &$line): ?int
     {
         $lastId = null;
         foreach ($rows as $row) {
@@ -631,7 +582,7 @@ final readonly class SiteMediaRekey
             }
             $lastId = Cast::int($row->id);
             $document = json_decode(Cast::string($row->doc), false, 512, JSON_THROW_ON_ERROR);
-            $rewritten = $rewriter->rewrite($document);
+            $rewriter->rewrite($document);   // only its counters are used
 
             $line['unmatched'] += count($rewriter->unmatched);
             foreach ($rewriter->unmatched as $sample) {
@@ -650,13 +601,6 @@ final readonly class SiteMediaRekey
             }
             $line['rows']++;
             $line['references'] += $rewriter->rewritten;
-
-            if ($write) {
-                DB::update(
-                    "UPDATE {$table} SET {$column} = ?::jsonb WHERE site_id = ? AND id = ?",
-                    [json_encode($rewritten, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR), $siteId, $lastId],
-                );
-            }
         }
 
         return $lastId;

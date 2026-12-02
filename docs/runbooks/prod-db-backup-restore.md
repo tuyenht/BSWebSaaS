@@ -214,7 +214,12 @@ docker compose -p bsweb-prod start app horizon scheduler
 #    The superuser password is only in the one-off migrate container (prod-deploy.md)
 (cd /opt/bswebsaas/prod && docker compose --profile ops run --rm --no-deps migrate)
 
-# 7. Verify — as the superuser: the app role sees 0 rows without a tenant context (RLS fail-closed),
+# 7. A dump taken before content named its pictures and files by row (last key cleared 29/11/2026) brings
+#    storage keys back, and the code shows none of them. Convert them again: dry run, read it, apply.
+docker exec bsweb_prod_app php artisan media:refs-by-id --site=all
+docker exec bsweb_prod_app php artisan media:refs-by-id --site=all --apply
+
+# 8. Verify — as the superuser: the app role sees 0 rows without a tenant context (RLS fail-closed),
 #    so a tinker count would read 0 even after a good restore
 docker exec bsweb_prod_pg sh -c \
   'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d bswebsaas -c "SELECT count(*) AS entries FROM entries;"'

@@ -1074,7 +1074,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     // enough that the meters show their bands and the Google preview shows where it cuts the text; a
     // featured image with its «Mô tả ảnh» under it.
     $post = app(Tenancy::class)->enter(1, function () use ($owner, $logo): Entry {
-        $entry = Entry::query()->create(['type' => 'post', 'status' => 'draft', 'author_id' => $owner->id, 'meta' => ['image_url' => $logo->storage_key]]);
+        $entry = Entry::query()->create(['type' => 'post', 'status' => 'draft', 'author_id' => $owner->id, 'cover_media_id' => $logo->id, 'meta' => []]);
         $entry->translations()->create(['locale' => 'vi', 'title' => 'Khánh thành nhà xưởng gia công cơ khí chính xác mới tại Khu công nghiệp Phú Nghĩa', 'slug' => 'khanh-thanh-nha-xuong', 'status' => 'draft',
             'excerpt' => 'Nhà xưởng mới rộng 5.000 m² với dây chuyền CNC 5 trục giúp rút ngắn thời gian giao hàng còn một nửa cho khách hàng trong nước và xuất khẩu.',
             'seo_title' => 'Khánh thành nhà xưởng cơ khí chính xác mới tại Phú Nghĩa, Hà Nội năm 2026',
@@ -1218,15 +1218,16 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
 
     // The news list (Tin tức): posts in the categories above, with cover pictures, several statuses
     // and two authors, as the posts variant of the list board shows them. A cover is the picture's
-    // key in the post's meta; here it names an image the preview server has, and one post in three
-    // has none (the placeholder). No cover_media_id: the list reads that id first, and these library
-    // rows' files do not exist on the preview server.
+    // row (cover_media_id: a key in meta is no cover); here two rows whose address is swapped below for
+    // an image the preview server has, and one post in three has none (the placeholder).
     $mediaConfig = config('media');
     config(['media.driver' => 'cloudflare', 'media.cloudflare.base' => 'http://'.ADMIN_PREVIEW_HOST]);
     app(Tenancy::class)->enter(1, function () use ($owner): void {
         $writer = User::query()->create(['name' => 'Trần Thị Lan', 'email' => 'lan@'.ADMIN_PREVIEW_HOST, 'password' => 'a-strong-password']);
         $cat = fn (string $name): int => (int) Taxonomy::query()->where('vocabulary', 'post_cat')
             ->whereHas('translations', fn ($q) => $q->where('name', $name))->value('id');
+        $covers = array_map(fn (string $file): int => Media::query()->create(['collection' => 'library', 'slug' => $file, 'hash' => hash('sha256', $file),
+            'original_filename' => $file.'.png', 'storage_key' => 's/library/'.$file.'-'.substr(hash('sha256', $file), 0, 12).'.png', 'mime' => 'image/png', 'size' => 4_000])->id, ['logo-sm', 'logo-light']);
         $rows = [
             ['Khánh thành nhà xưởng gia công cơ khí chính xác mới tại Phú Nghĩa', 'khanh-thanh-nha-xuong-moi', 'published', 'Tin công ty', 0],
             ['Những điều nên biết trước khi đặt gia công CNC', 'dieu-nen-biet-truoc-khi-dat-gia-cong', 'published', 'Gia công CNC', 1],
@@ -1242,7 +1243,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
                 'mime' => 'image/jpeg', 'size' => 120_000, 'width' => 1200, 'height' => 800]);
             $entry = Entry::query()->create(['type' => 'post', 'status' => $status, 'author_id' => $byWriter ? $writer->id : $owner->id,
                 'view_count' => [1240, 860, 0, 0, 35, 410][$i],
-                'meta' => $i % 3 === 2 ? [] : ['image_url' => $i % 2 === 0 ? 'images/admin/logo-sm.png' : 'images/admin/logo-light.png'],
+                'cover_media_id' => $i % 3 === 2 ? null : $covers[$i % 2], 'meta' => [],
                 'published_at' => $status === 'scheduled' ? now()->addDays(20) : ($status === 'draft' ? null : now()->subDays($i + 1))]);
             $entry->translations()->create(['locale' => 'vi', 'title' => $title, 'slug' => $slug, 'status' => 'draft', 'body' => ['blocks' => []]]);
             if ($i === 0) {
@@ -1256,18 +1257,27 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $this->flushSession();
     $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content?section=posts')->assertOk()->getContent();
     expect($html)->toContain('Khánh thành nhà xưởng gia công', 'data-role-note', 'Kiến thức › Gia công CNC', 'loading="lazy"', 'data-img="0"');
+    // No file stands behind the two cover rows: the page names the preview server's pictures instead.
+    $swap = static fn (string $page): string => (string) preg_replace('~s/library/(logo-sm|logo-light)-[0-9a-f]{12}\.png~', 'images/admin/$1.png', $page);
+    // Both cover rows are drawn, each by its own stored address (the sidebar logo holds the swapped path
+    // without a width, so that path alone would prove nothing).
+    expect($html)->toContain('s/library/logo-sm-', 's/library/logo-light-');
+    $html = $swap($html);
+    expect($html)->toContain('/images/admin/logo-sm.png?w=', '/images/admin/logo-light.png?w=')
+        ->not->toContain('s/library/logo-sm-')
+        ->not->toContain('s/library/logo-light-');
     file_put_contents($dir.'/post-list.html', $html);
 
     // The same list's other states for axe: a search that matches nothing («Bỏ lọc»), and the
     // Trash with one post in it (each row tells the days it has left).
     $this->flushSession();
     $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content?section=posts&q=khong-co-bai-nao-khop')->assertOk()->getContent();
-    file_put_contents($dir.'/post-list-nomatch.html', $html);
+    file_put_contents($dir.'/post-list-nomatch.html', $swap($html));
     app(Tenancy::class)->enter(1, fn () => Entry::query()->where('type', 'post')->where('status', 'archived')->firstOrFail()->delete());
     $this->flushSession();
     $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content?section=posts&tab=trash')->assertOk()->getContent();
     expect($html)->toContain('Tham gia Hội chợ Mechanical Expo 2026');
-    file_put_contents($dir.'/post-list-trash.html', $html);
+    file_put_contents($dir.'/post-list-trash.html', $swap($html));
     config(['media' => $mediaConfig]);
 
     // The product editor with the same shared Google part (no short description: a product has
