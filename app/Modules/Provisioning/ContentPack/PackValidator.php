@@ -27,7 +27,6 @@ use App\Modules\Theme\Components\ComponentRegistry;
 use App\Modules\Theme\Components\SchemaHtml;
 use App\Modules\Theme\Components\SchemaImages;
 use App\Modules\Theme\Rendering\LayoutSlots;
-use App\Modules\Theme\Rendering\RichHtml;
 use App\Modules\Theme\Rendering\TemplateCatalog;
 use App\Modules\Theme\Theming\ThemeResolver;
 use Illuminate\Support\Facades\Validator;
@@ -1000,8 +999,9 @@ final readonly class PackValidator
 
     /**
      * Whether a block names a library picture by id: an image prop holding a number, or a formatted
-     * text whose pictures name one once sanitized the way it is stored. Any id at all: a pack has no
-     * site yet, so a number in it is a row of some other database.
+     * text with any picture left once sanitized the way it is stored (the sanitizer keeps a picture
+     * only with an id, and first strips characters that could hide one from a look at the raw text).
+     * Any id at all: a pack has no site yet, so a number in it is a row of some other database.
      *
      * @param  array<array-key, mixed>  $props
      * @param  array<array-key, mixed>  $schema
@@ -1012,7 +1012,7 @@ final readonly class PackValidator
             return true;
         }
         foreach (SchemaHtml::values($props, $schema) as $html) {
-            if (stripos($html, 'data-media-id') !== false && RichHtml::imageIds($this->sanitizer->cms($html)) !== []) {
+            if (stripos($this->sanitizer->cms($html), '<img') !== false) {
                 return true;
             }
         }

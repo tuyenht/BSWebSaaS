@@ -575,6 +575,8 @@ it('refuses a page or post body that names a library picture by id: a pack names
     'a text, no quotes' => ['pages.json', 'page:/gioi-thieu', 'richtext_html', ['html' => '<p>Ảnh</p><img data-media-id=7 alt=x>']],
     'a text, «>» in an earlier attribute' => ['pages.json', 'page:/gioi-thieu', 'richtext_html', ['html' => '<p>Ảnh</p><img alt="a>b" data-media-id="7">']],
     'a text, capital letters' => ['pages.json', 'page:/gioi-thieu', 'richtext_html', ['html' => '<p>Ảnh</p><IMG DATA-MEDIA-ID="7" ALT="x">']],
+    'a text, a hidden character in the name' => ['pages.json', 'page:/gioi-thieu', 'richtext_html', ['html' => "<p>Ảnh</p><img data-media\u{0001}-id=\"7\" alt=\"x\">"]],
+    'a text, an id with leading zeros' => ['pages.json', 'page:/gioi-thieu', 'richtext_html', ['html' => '<p>Ảnh</p><img data-media-id="007" alt="x">']],
     'a post body' => ['posts.json', 'post:thiet-ke-mau', 'richtext_html', ['html' => '<p>Ảnh</p><img data-media-id="7" alt="x">']],
 ]);
 
@@ -611,4 +613,5 @@ it('refuses a block slot text naming a picture by id however the tag is written'
     'single quotes' => ["<p>x</p><img data-media-id='7' alt='x'>"],
     'no quotes' => ['<p>x</p><img data-media-id=7 alt=x>'],
     '«>» in an earlier attribute' => ['<p>x</p><img alt="a>b" data-media-id="7">'],
+    'a hidden character in the name' => ["<p>x</p><img data-media\u{0001}-id=\"7\" alt=\"x\">"],
 ]);
