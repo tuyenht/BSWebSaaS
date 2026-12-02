@@ -230,23 +230,29 @@
                 <div class="flex flex-col gap-1" wire:key="mdrw-g-{{ $g }}">
                     <span class="text-caption font-semibold text-text-muted">{{ __('media.drw.g_'.$g) }} · {{ count($rows) + ($d['more'][$g] ?? 0) }}</span>
                     @foreach ($rows as $u)
-                        @php $row = 'flex min-h-control w-full items-center gap-2 rounded border border-border bg-surface px-2 py-1.5 text-body text-text-strong'; @endphp
+                        {{-- name and code wrap (never «…»): the code drops under a long name on a narrow screen --}}
+                        @php $row = 'flex min-h-control w-full items-center gap-2 rounded border border-border bg-surface px-2 py-1.5 text-start text-body text-text-strong'; @endphp
                         @if ($u['url'] !== null)
-                            <a href="{{ $u['url'] }}" wire:navigate class="{{ $row }} hover:bg-surface-hover">
-                                <x-bs-admin::icon :name="$groupIcons[$g]" class="size-4 shrink-0 text-text-muted" />
-                                <span class="min-w-0 flex-1 truncate">{{ $u['label'] }}</span>
-                                @if (($u['sub'] ?? null) !== null)<span class="shrink-0 text-caption text-text-muted">{{ $u['sub'] }}</span>@endif
-                                <x-bs-admin::icon name="ri-arrow-right-s" class="size-4 shrink-0 text-text-muted" />
+                            <a href="{{ $u['url'] }}" wire:navigate class="{{ $row }} hover:bg-surface-hover any-pointer-coarse:min-h-hit">
+                                <x-bs-admin::icon :name="$groupIcons[$g]" class="size-4 shrink-0" />
+                                <span class="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
+                                    <span class="min-w-0 grow basis-32 [overflow-wrap:anywhere]">{{ $u['label'] }}</span>
+                                    @if (($u['sub'] ?? null) !== null)<span class="max-w-full text-caption text-text-muted [overflow-wrap:anywhere]">{{ $u['sub'] }}</span>@endif
+                                </span>
+                                <x-bs-admin::icon name="ri-arrow-right-s" class="size-4 shrink-0" />
                             </a>
                         @else
                             <div class="{{ $row }}">
-                                <x-bs-admin::icon :name="$groupIcons[$g]" class="size-4 shrink-0 text-text-muted" />
-                                <span class="min-w-0 flex-1 truncate">{{ $u['label'] }}</span>
+                                <x-bs-admin::icon :name="$groupIcons[$g]" class="size-4 shrink-0" />
+                                <span class="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
+                                    <span class="min-w-0 grow basis-32 [overflow-wrap:anywhere]">{{ $u['label'] }}</span>
+                                    @if (($u['sub'] ?? null) !== null)<span class="max-w-full text-caption text-text-muted [overflow-wrap:anywhere]">{{ $u['sub'] }}</span>@endif
+                                </span>
                             </div>
                         @endif
                     @endforeach
                     @if (($d['more'][$g] ?? 0) > 0)
-                        <p class="m-0 text-small text-text-muted">{{ trans_choice('media.more_products', $d['more'][$g], ['n' => number_format($d['more'][$g], 0, ',', '.')]) }}</p>
+                        <p class="m-0 px-2 text-small text-text-muted">{{ trans_choice('media.more_products', $d['more'][$g], ['n' => number_format($d['more'][$g], 0, ',', '.')]) }}</p>
                     @endif
                 </div>
             @endforeach
