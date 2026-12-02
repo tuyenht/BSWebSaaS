@@ -21,8 +21,9 @@ use Livewire\Component;
 
 /**
  * One website on the platform (design 04, detail): its name, status and address, then the tabs
- * «Tổng quan» (what it is, its customer and the customer's plan) and «Tên miền» (the console's domain
- * screen, drawn inside the tab). Addressed by ulid (D2): the component keeps only the ulid and reads
+ * «Tổng quan» (what it is, its customer and the customer's plan), «Tên miền» (the console's domain
+ * screen, drawn inside the tab) and «Quy trình duyệt» (the approval-workflow switchboard, drawn
+ * inside the tab; it enters the website's own context for its rows). Addressed by ulid (D2): the component keeps only the ulid and reads
  * the website on each render. Gated by platform.sites.view, re-checked in boot() (livewire/update
  * skips the route middleware). `sites`, `tenants`, `plans`, `site_types` and `domains` are
  * platform-wide tables (D6): no tenant context is entered.
@@ -32,7 +33,7 @@ use Livewire\Component;
 #[Layout('admin::layouts.platform')]
 final class Detail extends Component
 {
-    public const array TABS = ['tong-quan', 'ten-mien'];
+    public const array TABS = ['tong-quan', 'ten-mien', 'quy-trinh'];
 
     #[Locked]
     public string $ulid = '';
