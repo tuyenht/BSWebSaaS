@@ -29,6 +29,11 @@ html.pb-lock body {
     line-height: 1.5;
 }
 
+/* the layer takes the focus only when what held it went away (key(), focusBack()): no ring around the screen */
+.pb-ov:focus {
+    outline: none;
+}
+
 .pb-vh {
     position: absolute;
     width: 1px;
@@ -208,6 +213,24 @@ html.pb-lock body {
 
     &.pb-ib--sq {
         padding: 0;
+    }
+}
+
+/* «Hoàn tác» / «Làm lại» (board 27 navBtn): no frame; with nothing to do, faint and not acting */
+.pb-hist {
+    display: inline-flex;
+    gap: 2px;
+}
+
+.pb-ib--nav {
+    border-color: transparent;
+    background: transparent;
+    color: var(--color-text);
+
+    &[aria-disabled='true'] {
+        color: var(--color-text-faint);
+        cursor: not-allowed;
+        background: transparent;
     }
 }
 

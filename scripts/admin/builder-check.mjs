@@ -159,7 +159,7 @@ const until = async (expression, what, tries = 60) => {
     const state = await evaluate(`(()=>{const h=document.querySelector('[data-pb-host]');const d=h&&window.Alpine?Alpine.$data(h):{};return JSON.stringify({open:d.open,view:d.view,shown:d.shown,err:d.err,preview:d.preview,frames:[...document.querySelectorAll('.pb-fr')].map(f=>{try{return [f.name,f.dataset.on,f.contentDocument&&f.contentDocument.location.href,f.contentDocument&&f.contentDocument.querySelectorAll('[data-pb-i]').length]}catch(e){return [f.name,String(e)]}})})})()`).catch((e) => String(e));
     throw new Error(`timed out waiting for ${what}: ${state}`);
 };
-const center = (selector) => evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e)return null;e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
+const center = (selector) => evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e)return null;e.scrollIntoView({block:'nearest',behavior:'instant'});const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
 const click = async (selector) => {
     const p = await center(selector);
     if (!p) { throw new Error(`nothing to click at ${selector}`); }
@@ -167,7 +167,31 @@ const click = async (selector) => {
         await send('Input.dispatchMouseEvent', { type, x: p.x, y: p.y, button: 'left', clickCount: 1 });
     }
 };
-const KEYS = { Tab: 9, Escape: 27, Enter: 13 };
+const KEYS = { Tab: 9, Escape: 27, Enter: 13, Delete: 46, Backspace: 8, z: 90, y: 89, d: 68 };
+const MOD = { alt: 1, ctrl: 2, meta: 4, shift: 8 };
+// a key with Ctrl / ⌘ / Shift held, as a real keyboard sends it
+const chord = async (key, mods = []) => {
+    const modifiers = mods.reduce((n, m) => n | MOD[m], 0);
+    const code = key.length === 1 ? `Key${key.toUpperCase()}` : key;
+    const common = { key: mods.includes('shift') && key.length === 1 ? key.toUpperCase() : key, code, windowsVirtualKeyCode: KEYS[key], nativeVirtualKeyCode: KEYS[key], modifiers };
+    await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...common });
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', ...common });
+    await sleep(60);
+};
+// a key held down: the key goes down, the browser repeats it (autoRepeat, KeyboardEvent.repeat) `repeats`
+// times `gap` ms apart, then it comes up
+const holdKey = async (key, repeats, mods = [], gap = 500) => {
+    const modifiers = mods.reduce((n, m) => n | MOD[m], 0);
+    const code = key.length === 1 ? `Key${key.toUpperCase()}` : key;
+    const common = { key, code, windowsVirtualKeyCode: KEYS[key], nativeVirtualKeyCode: KEYS[key], modifiers };
+    await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...common });
+    for (let n = 0; n < repeats; n++) {
+        await sleep(gap);
+        await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', autoRepeat: true, ...common });
+    }
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', ...common });
+    await sleep(60);
+};
 const press = async (key, shift = false) => {
     const common = { key, code: key, windowsVirtualKeyCode: KEYS[key], nativeVirtualKeyCode: KEYS[key], modifiers: shift ? 8 : 0 };
     // Enter presses a button through its keypress: a key down that carries the text, as a real key does
@@ -181,9 +205,9 @@ const shot = async (name) => {
 };
 
 const shown = 'e => !!e && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== "hidden"';
-const frameReady = `(()=>{const f=[...document.querySelectorAll('.pb-fr')].find(f=>f.dataset.on==='true');try{return !!f && f.contentDocument.querySelectorAll('[data-pb-i]').length===5}catch{return false}})()`;
+const frameReady = (n = 5) => `(()=>{const f=[...document.querySelectorAll('.pb-fr')].find(f=>f.dataset.on==='true');try{return !!f && f.contentDocument.querySelectorAll('[data-pb-i]').length===${n}}catch{return false}})()`;
 
-async function open(width, height, { theme = 'light', size = '', screen = 'editor' } = {}) {
+async function open(width, height, { theme = 'light', size = '', screen = 'editor', blocks = 5 } = {}) {
     stage = `${width}${theme === 'dark' ? '-dark' : ''}${size ? '-' + size : ''}`;
     await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
     await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }] });
@@ -192,7 +216,7 @@ async function open(width, height, { theme = 'light', size = '', screen = 'edito
     await until('document.readyState === "complete"', 'the editor page');
     await evaluate(`(()=>{const h=document.documentElement;h.setAttribute('data-bs-theme',${JSON.stringify(theme)});${size ? `h.setAttribute('data-text-size',${JSON.stringify(size)});` : `h.removeAttribute('data-text-size');`}window.dispatchEvent(new Event('resize'));return true})()`);
     await until(`(${shown})(document.querySelector('.pb-ov'))`, 'the builder layer');
-    await until(frameReady, 'the page in the frame');
+    await until(frameReady(blocks), 'the page in the frame');
     await sleep(350); // the frame swap and the scale settle
 }
 
@@ -442,6 +466,218 @@ try {
     await sleep(300);
     check('Escape closes the picker, the builder stays', await evaluate(`(${shown})(document.querySelector('.pb-ov')) && !(${shown})(document.querySelector('[data-ref-picker] [role=dialog]'))`));
 
+    // «Hoàn tác» / «Làm lại», Ctrl/⌘ + Z, + Shift + Z, + Y, + D and Delete (board 27, L13, L19), with real key
+    // presses. The static copy has no back end (each call comes back as it went, nothing changes), so what
+    // is checked is what the builder sends, read off the page's own requests: the method and its arguments.
+    const HOST = `Alpine.$data(document.querySelector('[data-pb-host]'))`;
+    const watchCalls = `(()=>{if(!window.__calls){window.__calls=[];const of=window.fetch;window.fetch=function(u,o){try{if(String(u).includes('/livewire')&&o&&typeof o.body==='string'){for(const c of JSON.parse(o.body).components||[]){for(const x of c.calls||[]){window.__calls.push([x.method,x.params])}}}}catch(e){}return of.apply(this,arguments)}}window.__calls.length=0;return true})()`;
+    const calls = async () => JSON.parse(await evaluate('JSON.stringify(window.__calls)'));
+    const idle = () => until(`(()=>{const d=${HOST};return !d.busy&&d.state==='ready'&&d.loading===null})()`, 'the builder at rest');
+    const toastNow = `(()=>{const t=document.querySelector('.pb-ov [data-toast-spot] [data-tone]');if(!t)return null;const r=t.getBoundingClientRect();const top=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);const u=t.querySelector('[data-toast-undo]');return {text:t.textContent.replace(/\s+/g,' ').trim(),tone:t.dataset.tone,undo:!!u&&(${shown})(u),onTop:!!top&&t.contains(top)}})()`;
+    await open(1366, 900);
+    await evaluate(watchCalls);
+    const nav = await evaluate(`(()=>{const u=document.querySelector('[data-pb-undo]'),r=document.querySelector('[data-pb-redo]');return {u:u.getAttribute('aria-disabled'),r:r.getAttribute('aria-disabled'),tip:u.title,label:u.getAttribute('aria-label'),rlabel:r.getAttribute('aria-label'),size:[u.offsetWidth,u.offsetHeight]}})()`);
+    check('«Hoàn tác» and «Làm lại» on the bar (board 27:450), off with a tip saying why until there is a step', nav.u === 'true' && nav.r === 'true' && nav.label === 'Hoàn tác (Ctrl+Z)' && nav.rlabel === 'Làm lại (Ctrl+Shift+Z)' && /Chưa có thay đổi/.test(nav.tip) && nav.size[0] >= 40 && nav.size[1] >= 40, nav);
+    await click('[data-pb-undo]');
+    await sleep(250);
+    check('«Hoàn tác» with nothing to undo sends nothing', (await calls()).length === 0, { sent: await calls() });
+
+    // on the page: Ctrl+D copies the chosen block; Delete on a block's own button takes it away, no question
+    await clickBlock(1);
+    await until(`(${shown})(document.querySelector('[data-pb-bar]'))`, 'the block toolbar');
+    await evaluate(`(()=>{window.__calls.length=0;const f=${FRAME};f.focus();f.contentDocument.querySelector('.pbx-pick[data-i="1"]').focus();return true})()`);
+    await chord('d', ['ctrl']);
+    await sleep(300);
+    await idle();
+    let sent = await calls();
+    check('Ctrl+D on the page copies the chosen block (L19)', sent.some(([m, a]) => m === 'duplicateBlock' && a[0] === 1), { sent });
+    await sleep(300);
+    await evaluate(`(()=>{window.__calls.length=0;const f=${FRAME};f.focus();f.contentDocument.querySelector('.pbx-pick[data-i="1"]').focus();return true})()`);
+    await chord('Delete');
+    await sleep(400);
+    sent = await calls();
+    const asked = await evaluate(`(${shown})(document.querySelector('.swal2-popup'))`);
+    const gone = await evaluate(toastNow);
+    check('Delete on a block\'s button in the page takes it away without a question: «Đã xóa khối “…”» with «Hoàn tác»',
+        sent.some(([m, a]) => m === 'removeBlock' && a[0] === 1 && a[1] === null && a[2] === true) && !asked && !!gone && /^Đã xóa khối “.+”/.test(gone.text) && gone.undo && gone.tone === 'success' && gone.onTop, { sent, asked, gone });
+    await axe('builder 1366, a block deleted (message with «Hoàn tác»)', '.pb-ov');
+    await shot('deleted-1366');
+    await idle();
+
+    // in «Bố cục»: Delete on a block's row button or a button of its row; nowhere else, never while typing
+    await click('#pb-tab-outline');
+    await sleep(250);
+    await evaluate(`(()=>{window.__calls.length=0;document.querySelector('[data-pb-pick="0"]').focus();return true})()`);
+    await chord('Delete');
+    await sleep(300);
+    await idle();
+    await sleep(300);
+    // a row's buttons show with the focus in the row (Tab from its name, as a keyboard gets there)
+    await evaluate(`(()=>{document.querySelector('[data-pb-pick="1"]').focus();document.querySelector('[data-pb-move="1:-1"]').focus();return true})()`);
+    await chord('Backspace');
+    await sleep(300);
+    await idle();
+    await evaluate(`(()=>{document.querySelector('.pb-status').focus();return true})()`);
+    await chord('Delete');
+    await sleep(200);
+    await evaluate(`(()=>{const q=document.querySelector('#pb-tab-lib');q.click();return true})()`);
+    await sleep(200);
+    await evaluate(`(()=>{const q=document.querySelector('.pb-ov input[type=search]');q.focus();q.value='ab';return true})()`);
+    await chord('Backspace');
+    await chord('z', ['ctrl']);
+    await sleep(200);
+    sent = await calls();
+    check('Delete / Backspace act on a block\'s row in «Bố cục» only; nothing from a field or elsewhere', JSON.stringify(sent.filter(([m]) => m !== 'openBuilder')) === JSON.stringify([['removeBlock', [0, null, true]], ['removeBlock', [1, null, true]]]), { sent });
+
+    // a step to go back and one forward (the copy changes nothing: each is refused, so each stays)
+    await evaluate(`(()=>{window.__calls.length=0;const d=${HOST};d.toast=null;d.hist.past.push({json:'[]',v:d.hist.now.v,sel:null});d.hist.future.push({json:'[{"type":"cta","props":{"heading":"Làm lại"}}]',v:d.hist.now.v,sel:null});document.querySelector('.pb-status').focus();return true})()`);
+    const navOn = await evaluate(`[document.querySelector('[data-pb-undo]').getAttribute('aria-disabled'),document.querySelector('[data-pb-redo]').getAttribute('aria-disabled')]`);
+    await chord('z', ['ctrl']);
+    await sleep(300);
+    await idle();
+    await chord('z', ['ctrl', 'shift']);
+    await sleep(300);
+    await idle();
+    await chord('y', ['meta']);
+    await sleep(300);
+    await idle();
+    await click('[data-pb-undo]');
+    await sleep(300);
+    await idle();
+    const restores = (await calls()).filter(([m]) => m === 'restoreLayout').map(([, a]) => a[0]);
+    const refused = await evaluate(toastNow);
+    const fwd = '[{"type":"cta","props":{"heading":"Làm lại"}}]';
+    check('Ctrl+Z, Ctrl+Shift+Z, ⌘+Y and the «Hoàn tác» button each send one step back or forward',
+        navOn.join() === 'false,false' && JSON.stringify(restores) === JSON.stringify(['[]', fwd, fwd, '[]']), { navOn, restores });
+    check('a step the page does not take says why and stays until closed', !!refused && refused.tone === 'error' && /Không đưa được bố cục/.test(refused.text), { refused });
+    await shot('refused-1366');
+    await evaluate(`(()=>{const d=${HOST};d.toast=null;d.hist.past.length=0;d.hist.future.length=0;return true})()`);
+
+    // A key held down acts once (an older person's key resting on Delete): the browser repeats it every half
+    // second, longer than a call takes, so only the repeat rule keeps the block that took the place.
+    await evaluate(`(()=>{if(!window.__rep){window.__rep={n:0};document.addEventListener('keydown',(e)=>{if(e.repeat)window.__rep.n++},true)}window.__rep.n=0;return true})()`);
+    await click('#pb-tab-outline');
+    await sleep(250);
+    await evaluate(`(()=>{window.__calls.length=0;const d=${HOST};d.toast=null;d.sel=1;return true})()`);
+    await sleep(200);
+    await evaluate(`(()=>{document.querySelector('[data-pb-pick="1"]').focus();return true})()`);
+    await holdKey('d', 3, ['ctrl']);
+    await sleep(400);
+    await idle();
+    await holdKey('Delete', 3);
+    await sleep(400);
+    await idle();
+    sent = await calls();
+    const repeats = await evaluate('window.__rep.n');
+    check('Delete held down on a block\'s row deletes one block, Ctrl+D held down makes one copy',
+        repeats >= 6 && sent.filter(([m]) => m === 'removeBlock').length === 1 && sent.filter(([m]) => m === 'duplicateBlock').length === 1, { repeats, sent });
+    // on the page too
+    await evaluate(`(()=>{window.__calls.length=0;const f=${FRAME};f.focus();f.contentDocument.querySelector('.pbx-pick[data-i="1"]').focus();return true})()`);
+    await holdKey('Delete', 3);
+    await sleep(400);
+    await idle();
+    sent = await calls();
+    check('Delete held down on a block\'s button in the page deletes one block', sent.filter(([m]) => m === 'removeBlock').length === 1, { sent });
+    await idle();
+
+    // «Thêm khối» pressed with the mouse, then Ctrl+Z with no focus set by hand: the step is sent. The button
+    // is off while its call is out, which drops the focus; a step is put in the history first, so there is
+    // one to go back to whatever the static copy's answer records.
+    await click('#pb-tab-lib');
+    await sleep(250);
+    // the search left empty by the steps before, so the first block of the list is in view
+    await evaluate(`(()=>{window.__calls.length=0;const d=${HOST};d.q='';d.toast=null;d.hist.past.push({json:'[]',v:d.hist.now.v,sel:null});return true})()`);
+    await sleep(250);
+    await click('#pb-pane-lib button.pb-lib[x-on\\:click^="add("]');
+    await sleep(800);
+    await idle();
+    const afterAdd = await evaluate(`(()=>{const a=document.activeElement;return {body:a===document.body,inLayer:!!a&&document.querySelector('.pb-ov').contains(a),what:a?.getAttribute('aria-label')??a?.className??a?.tagName}})()`);
+    await chord('z', ['ctrl']);
+    await sleep(400);
+    await idle();
+    sent = await calls();
+    check('«Thêm khối» then Ctrl+Z, no focus set by hand: the step back is sent, the focus never left on the page\'s body',
+        sent.findIndex(([m]) => m === 'addBlock') === 0 && sent.findIndex(([m]) => m === 'restoreLayout') === 1 && !afterAdd.body && afterAdd.inLayer, { afterAdd, sent });
+
+    // a step that takes away the row with the focus (here the focus is let go, as the browser does when its
+    // element leaves the page): Ctrl+Shift+Z still works, and Tab stays inside the builder
+    await evaluate(`(()=>{window.__calls.length=0;const d=${HOST};d.toast=null;d.hist.future.push({json:'[{"type":"cta","props":{"heading":"Làm lại"}}]',v:d.hist.now.v,sel:null});document.activeElement?.blur();return document.activeElement===document.body})()`);
+    await chord('z', ['ctrl', 'shift']);
+    await sleep(400);
+    await idle();
+    sent = await calls();
+    await evaluate(`(()=>{document.activeElement?.blur();return true})()`);
+    const stops = [];
+    for (const shift of [false, false, false, true, true, true, true]) {
+        await press('Tab', shift);
+        stops.push(await evaluate(`(()=>{const a=document.activeElement;return !!a&&a!==document.body&&document.querySelector('.pb-ov').contains(a)})()`));
+    }
+    check('after a step with the focus gone, Ctrl+Shift+Z is heard and Tab / Shift+Tab stay inside the builder',
+        sent.some(([m]) => m === 'restoreLayout') && stops.every(Boolean), { sent, stops });
+    await evaluate(`(()=>{const d=${HOST};d.toast=null;d.hist.past.length=0;d.hist.future.length=0;return true})()`);
+
+    // Each press answers on screen within 200 ms (spec 2.6), measured from the press (pointerdown) to the
+    // first frame drawn with its answer, the processor 4 times slower and every request 120 ms on its way,
+    // on pages of 20 and 100 blocks. Three presses each; the slowest counts.
+    const timing = [];
+    const timeIt = async (cond, act) => {
+        await evaluate(`(()=>{window.__m=new Promise((done)=>{document.addEventListener('pointerdown',(ev)=>{window.__hit=(ev.target.closest('button')??ev.target).outerHTML.slice(0,160);const t0=performance.now();const tick=()=>{let ok=false;try{ok=!!(${cond})}catch(e){ok=false}if(ok){done(Math.round(performance.now()-t0))}else if(performance.now()-t0>3000){done(-1)}else{requestAnimationFrame(tick)}};requestAnimationFrame(tick)},{capture:true,once:true})});return true})()`);
+        await act();
+        return evaluate('window.__m');
+    };
+    // the place to press, once the list has stopped moving (choosing a block scrolls its row into view):
+    // a row's name on its left, where its buttons are not
+    const tap = async (selector, left = false) => {
+        await evaluate(`(()=>{document.querySelector(${JSON.stringify(selector)}).scrollIntoView({block:'center',behavior:'instant'});return true})()`);
+        await sleep(250);
+        const row = await evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});const r=(e.closest('.pb-row')??e).getBoundingClientRect();return {x:r.x+12,y:r.y+r.height/2}})()`);
+        await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: row.x, y: row.y });
+        await sleep(100);
+        const p = await evaluate(`(()=>{const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return {x:${left ? 'r.x+24' : 'r.x+r.width/2'},y:r.y+r.height/2}})()`);
+        for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
+            await send('Input.dispatchMouseEvent', { type, x: p.x, y: p.y, button: 'left', clickCount: 1 });
+        }
+    };
+    const busyShown = `document.querySelector('[data-pb-dup="0"]').disabled`;
+    for (const n of [20, 100]) {
+        await open(1366, 900, { screen: `editor-${n}`, blocks: n });
+        await send('Network.enable');
+        await send('Network.emulateNetworkConditions', { offline: false, latency: 120, downloadThroughput: -1, uploadThroughput: -1 });
+        await send('Emulation.setCPUThrottlingRate', { rate: 4 });
+        const m = Math.floor(n / 2);
+        const acts = [
+            ['Chọn khối', `document.querySelector('[data-pb-pick="${m}"]').getAttribute('aria-pressed')==='true'`, async () => { await evaluate(`(()=>{${HOST}.sel=null;return true})()`); await tap(`[data-pb-pick="${m}"]`, true); }, 'outline'],
+            ['Lên', busyShown, () => tap(`[data-pb-move="${m}:-1"]`), 'outline'],
+            ['Xuống', busyShown, () => tap(`[data-pb-move="${m}:1"]`), 'outline'],
+            ['Nhân bản', busyShown, () => tap(`[data-pb-dup="${m}"]`), 'outline'],
+            ['Xóa', busyShown, () => tap(`[data-pb-del="${m}"]`), 'outline'],
+            ['Hoàn tác', `document.querySelector('[data-pb-undo]').getAttribute('aria-busy')==='true'`, async () => { await evaluate(`(()=>{const d=${HOST};d.toast=null;d.hist.past.push({json:d.hist.now.json,v:d.hist.now.v,sel:null});return true})()`); await sleep(150); await click('[data-pb-undo]'); }, 'outline'],
+            ['Thêm khối', `document.querySelector('.pb-lib:not(.pb-lib--tpl):not(.pb-lib--ref)').disabled`, () => tap('.pb-lib:not(.pb-lib--tpl):not(.pb-lib--ref)'), 'lib'],
+            ['Đổi khổ', `document.querySelector('.pb-devseg button:nth-child(2)').getAttribute('aria-pressed')==='true'`, async () => { await evaluate(`(()=>{${HOST}.setDevice('desktop');return true})()`); await sleep(300); await click('.pb-devseg button:nth-child(2)'); }, 'outline'],
+        ];
+        for (const [name, cond, act, tab] of acts) {
+            const ms = [];
+            for (let k = 0; k < 3; k++) {
+                await evaluate(`(()=>{${HOST}.toast=null;return true})()`);
+                if (await evaluate(`(${shown})(document.querySelector('[data-ref-picker] [role=dialog]'))||(${shown})(document.querySelector('[data-tpl-picker] [role=dialog]'))`)) { await press('Escape'); await sleep(300); }
+                await evaluate(`(()=>{document.querySelector('#pb-tab-${tab}').click();return true})()`);
+                await sleep(250);
+                const took = await timeIt(cond, act);
+                ms.push(took);
+                if (took < 0) { results.missed = [...(results.missed ?? []), { blocks: n, press: name, hit: await evaluate('window.__hit') }]; }
+                await idle();
+                await sleep(300);
+            }
+            timing.push({ blocks: n, press: name, ms, worst: ms.some((v) => v < 0) ? -1 : Math.max(...ms) });
+        }
+        await send('Emulation.setCPUThrottlingRate', { rate: 1 });
+        await send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+        await evaluate(`(()=>{${HOST}.setDevice('desktop');return true})()`);
+    }
+    results.timing = timing;
+    console.log(timing.map((t) => `${t.blocks} khối · ${t.press}: ${t.ms.join(' / ')} ms`).join('\n'));
+    check('every press answers on screen within 200 ms (CPU ×4, 20 and 100 blocks)', timing.every((t) => t.worst >= 0 && t.worst <= 200), { slow: timing.filter((t) => t.worst < 0 || t.worst > 200) });
+
     // The block actions, with real clicks. The static copy answers every call of the editor with nothing
     // (null), as the editor answers a block it refused (a page of 100 blocks).
     const host = `Alpine.$data(document.querySelector('[data-pb-host]'))`;
@@ -478,9 +714,9 @@ try {
     const barDup = await evaluate(`(()=>{const a=document.activeElement;return {on:a===document.querySelector('[data-pb-bar-dup]'),label:a?.getAttribute('aria-label')??a?.tagName}})()`);
     check('«Nhân bản» on the toolbar keeps the focus on the button pressed', barDup.on, barDup);
 
-    // a removal confirmed, then the same row's «Xóa» pressed twice more while it is on its way (the
-    // editor's update held back): the editor hears one removal, so no other block goes with it
-    const calls = [];
+    // a removal (no question in the builder), then the same row's «Xóa» pressed twice more while it is on
+    // its way (the editor's update held back): the editor hears one removal, so no other block goes with it
+    const heldCalls = [];
     const held = [];
     let hold = true;
     page.on((m) => {
@@ -489,7 +725,7 @@ try {
         }
         try {
             for (const c of JSON.parse(m.params.request.postData ?? '{}').components ?? []) {
-                calls.push(...(c.calls ?? []).map((x) => x.method));
+                heldCalls.push(...(c.calls ?? []).map((x) => x.method));
             }
         } catch {
             // not an update of the editor
@@ -511,7 +747,6 @@ try {
     };
     await hoverRow(2);
     await click(del);
-    await until(`(${shown})(document.querySelector('.swal2-popup'))`, 'the delete question');
     await confirmIfAsked();
     await until(`${host}.busy === true`, 'the removal on its way');
     await hoverRow(2);
@@ -529,8 +764,8 @@ try {
     }
     await sleep(1500);
     await send('Fetch.disable');
-    const removals = calls.filter((c) => c === 'removeBlock').length;
-    check('a removal pressed again while one is on its way sends one, not two', removals === 1, { removals, calls });
+    const removals = heldCalls.filter((c) => c === 'removeBlock').length;
+    check('a removal pressed again while one is on its way sends one, not two', removals === 1, { removals, calls: heldCalls });
 
     // at 900px (the panels are drawers) «Sửa nội dung» on a block of the editor opens the builder with the
     // panel holding its form, «Thêm khối» with the panel holding the blocks

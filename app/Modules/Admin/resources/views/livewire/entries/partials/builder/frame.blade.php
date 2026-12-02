@@ -35,7 +35,7 @@
                     <x-bs-admin::icon name="ri-file-copy" class="size-[calc(1rem+var(--user-text-boost))]" />
                 </button>
                 <button type="button" class="pb-btbtn pb-btbtn--del" x-bind:disabled="busy" title="{{ __('entries.pb.remove') }}" aria-label="{{ __('entries.pb.remove') }}" data-pb-bar-del
-                        x-on:click="(at => {{ $askDelete(__('entries.ed.del_block_text', ['lang' => $localeLabel, 'unit' => mb_strtolower($unit)])) }}.then(ok => ok && remove(at, true)))(sel)">
+                        x-on:click="remove(sel, true)">
                     <x-bs-admin::icon name="ri-delete-bin" class="size-[calc(1rem+var(--user-text-boost))]" />
                 </button>
             </span>

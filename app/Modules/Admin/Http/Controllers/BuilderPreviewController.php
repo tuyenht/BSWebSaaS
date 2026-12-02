@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Http\Controllers;
 
 use App\Modules\Admin\Support\Builder\BuilderFrameError;
-use App\Modules\Admin\Support\Builder\LayoutForStorage;
+use App\Modules\Admin\Support\Builder\ClientLayout;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Support\EntryCover;
@@ -20,7 +20,6 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
-use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
@@ -61,7 +60,7 @@ final readonly class BuilderPreviewController
 
     public function __construct(
         private SiteLocale $locales,
-        private LayoutForStorage $layout,
+        private ClientLayout $client,
         private EntryPreviewPage $pages,
     ) {}
 
@@ -82,7 +81,7 @@ final readonly class BuilderPreviewController
             return BuilderFrameError::response(413, $request);
         }
         $nonce = BuilderPreview::nonceOf($request->input('nonce'));
-        $blocks = $nonce !== null && is_string($raw) ? $this->stored($raw, $entry) : null;
+        $blocks = $nonce !== null && is_string($raw) ? $this->client->stored($raw, $entry->ulid) : null;
         if ($nonce === null || $blocks === null) {
             return BuilderFrameError::response(422, $request);
         }
@@ -103,36 +102,6 @@ final readonly class BuilderPreviewController
         $prefix = Cast::string(config('admin.prefix', 'admin'));
 
         return $request->isMethod('POST') && $request->is($prefix.'/content/*/builder-preview');
-    }
-
-    /**
-     * The posted blocks as a save would store them, or null when a save would refuse them.
-     *
-     * @return list<array{type: string, props: array<string, mixed>}>|null
-     */
-    private function stored(string $raw, Entry $entry): ?array
-    {
-        $decoded = json_decode($raw, true, 64);
-        if (! is_array($decoded) || ! array_is_list($decoded)) {
-            return null;
-        }
-        // only what a block is (its type and props): nothing else of the client's reaches the page
-        $blocks = [];
-        foreach ($decoded as $block) {
-            if (! is_array($block)) {
-                return null;
-            }
-            $blocks[] = ['type' => $block['type'] ?? null, 'props' => $block['props'] ?? null];
-        }
-        try {
-            $stored = $this->layout->blocks(PlainText::linesIn($blocks));
-        } catch (ValidationException) {
-            return null;
-        }
-        // the rule a save checks the body with: a shared block the entry stores now stays allowed once gone
-        $rule = app(ValidPageJson::class)->keeping(EntryContentRules::storedRefs($entry->ulid));
-
-        return Validator::make(['blocks' => $stored], ['blocks' => [$rule]])->fails() ? null : $stored;
     }
 
     /**

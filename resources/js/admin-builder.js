@@ -82,7 +82,15 @@ export function trusted(event, { origin, frames, count }) {
         case 'insert':
             return whole(d.at, 0, count) ? d : null;
         case 'key':
-            return d.key === 'Escape' || d.key === 'Tab' ? d : null;
+            // Escape and Tab; Ctrl/⌘ + Z, Y or D (shift: whether Shift was held, repeat: a key held down); Delete or Backspace on
+            // a block's own button (i: which)
+            if (d.key === 'Escape' || d.key === 'Tab') {
+                return d;
+            }
+            if (['z', 'y', 'd'].includes(d.key)) {
+                return typeof d.shift === 'boolean' && (d.repeat === undefined || typeof d.repeat === 'boolean') ? d : null;
+            }
+            return (d.key === 'Delete' || d.key === 'Backspace') && whole(d.i, 0, count - 1) ? d : null;
         default:
             return Array.isArray(d.rects) && d.rects.length <= count
                 && d.rects.every((r) => Array.isArray(r) && r.length === 4 && r.every((n) => whole(n, 0, MAX_PX))) ? d : null;
@@ -107,6 +115,43 @@ export function stamp(frames, keys, print, rev) {
             f.rev = rev;
         }
     }
+}
+
+// «Hoàn tác» / «Làm lại» (board 27 undo/redo, .slice(-50)): the layouts the person went through, in the
+// browser only. A step is { json, v, sel }: the layout as the editor holds it (JSON), the server's
+// version of it (layoutVersion, never compared as text: the server counts) and the block chosen with
+// it. `now` is the layout on screen; going back or forward puts `now` on the other side. At most 50
+// steps back and 16 MB of layouts in all (the oldest go first); a new change drops the steps forward.
+export const STEPS = 50;
+export const BYTES = 16 * 1024 * 1024;
+
+const weight = (step) => step.json.length * 2;
+
+export function history(now, epoch) {
+    return { past: [], future: [], now, epoch };
+}
+
+export function record(h, step) {
+    h.past.push(h.now);
+    h.future = [];
+    h.now = step;
+    while (h.past.length > STEPS) {
+        h.past.shift();
+    }
+    let total = h.past.reduce((n, s) => n + weight(s), weight(h.now));
+    while (total > BYTES && h.past.length > 0) {
+        total -= weight(h.past.shift());
+    }
+}
+
+// a step taken (dir −1 back, +1 forward) once the server put it back as version v
+export function moved(h, dir, v) {
+    const to = dir < 0 ? h.past.pop() : h.future.pop();
+    if (!to) {
+        return;
+    }
+    (dir < 0 ? h.future : h.past).push(h.now);
+    h.now = { ...to, v };
 }
 
 /**
@@ -242,6 +287,9 @@ function keepDevice(v) {
 
 const focusables = 'a[href], button:not([disabled]), input:not([disabled]):not([type=hidden]), select:not([disabled]), textarea:not([disabled]), iframe, [tabindex]:not([tabindex="-1"])';
 // on screen and reachable: a closed drawer is only hidden (visibility), its parts still have boxes
+// where Ctrl/⌘ + Z is the field's own (a field, a text area, a writing area)
+const typing = (t) => t instanceof Element && (t.isContentEditable || !!t.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])'));
+const PROSE = 'richtext_html'; // EntryProseBody::TYPE
 const shownEl = (el) => !!el && el.getClientRects().length > 0 && !el.closest('[inert]') && window.getComputedStyle(el).visibility !== 'hidden';
 
 export function builder(cfg) {
@@ -268,6 +316,20 @@ export function builder(cfg) {
         barFocus: false,
         barWant: false,
         lastAt: {},
+        // «Hoàn tác» / «Làm lại»: the history (history() above), a step being put back, the editor's
+        // updates still on their way (and who waits for them), the message at the bottom (x-bs-admin::toast)
+        hist: null,
+        restoring: false,
+        pending: 0,
+        waits: [],
+        toast: null,
+        toastSeq: 0,
+        // what a screen reader hears after «Hoàn tác» / «Làm lại» (x-bs-admin::sr-live)
+        said: '',
+        // the last step was refused or its call lost: a held Ctrl+Z does not send it again
+        stepStuck: false,
+        dirty: false,
+        flushing: null,
         line: '',
         st: 'saved',
         stText: '',
@@ -332,6 +394,10 @@ export function builder(cfg) {
                 if (i === null) {
                     this.barWant = false;
                 }
+                // the block chosen with the layout on screen comes back with it
+                if (this.hist) {
+                    this.hist.now.sel = i;
+                }
                 this.tell('select', { i, show: true });
             });
             const lw = window.Livewire;
@@ -343,6 +409,7 @@ export function builder(cfg) {
                 this._ro.observe(this.$refs.center);
             }
             this.watchSave();
+            this.track();
             if (this.preview && new URL(window.location.href).searchParams.get('builder') === '1') {
                 this.$nextTick(() => this.start(null, false));
             }
@@ -586,12 +653,24 @@ export function builder(cfg) {
                 return;
             }
             this.rev++;
+            this.pending++;
+            let ended = false;
             succeed(() => requestAnimationFrame(() => this.changed()));
-            respond(() => requestAnimationFrame(() => this.keepRev()));
+            respond(() => {
+                if (!ended) {
+                    ended = true;
+                    this.pending = Math.max(0, this.pending - 1);
+                    if (this.pending === 0) {
+                        this.waits.splice(0).forEach((go) => go());
+                    }
+                }
+                requestAnimationFrame(() => this.keepRev());
+            });
         },
 
         // A Livewire update of the editor landed: read the new count, keep the selection in range, reload.
         changed() {
+            this.track();
             this.rev++;
             this.count = this.liveCount();
             this.readNames();
@@ -626,8 +705,14 @@ export function builder(cfg) {
             this.forms.retry();
         },
 
-        typed() {
+        // typing in a field of the panel: the field's change goes to the editor when the field is left
+        // (flush), a step of its own, never riding along with the next block change («Hoàn tác» would
+        // take it back unsaid); the focus a block going in left for the next page is not taken back
+        typed(e) {
             this.refocus = null;
+            if (!(typeof e?.target?.closest === 'function' && e.target.closest('input[type=search]'))) {
+                this.dirty = true;
+            }
             if (this.open) {
                 this.pace.ask(DEBOUNCE, () => this.post());
             }
@@ -767,6 +852,15 @@ export function builder(cfg) {
                 });
             } else if (d.type === 'key' && d.key === 'Escape') {
                 this.escape(true);
+            } else if (d.type === 'key' && ['z', 'y', 'd'].includes(d.key)) {
+                // a held Ctrl+Z in the page stops after a refused step, as it does here
+                if (!(d.repeat === true && this.stepStuck)) {
+                    this.hotkey(d.key, d.shift);
+                }
+            } else if (d.type === 'key' && (d.key === 'Delete' || d.key === 'Backspace')) {
+                if (current(this.frames[this.shown], this.rev) && typeof this.names[d.i] === 'string') {
+                    this.remove(d.i, true);
+                }
             } else if ((d.type === 'select' || d.type === 'insert') && current(this.frames[this.shown], this.rev)) {
                 if (d.type === 'select') {
                     this.choose(d.i, d.kb === true);
@@ -932,9 +1026,11 @@ export function builder(cfg) {
             this.busy = true;
             let at = null;
             try {
+                await this.flush();
                 at = await this.$wire.duplicateBlock(i);
-            } catch {
+            } catch (err) {
                 at = null;
+                this.lost(err);
             } finally {
                 this.busy = false;
             }
@@ -944,7 +1040,7 @@ export function builder(cfg) {
             }
             this.$nextTick(() => {
                 const a = document.activeElement;
-                if (a && a !== document.body && a !== was) {
+                if (a && a !== document.body && a.isConnected !== false && a !== was) {
                     // the member moved on meanwhile
                     return;
                 }
@@ -955,8 +1051,33 @@ export function builder(cfg) {
                     // the toolbar of the copy shows once the page says where it is: the focus goes to it then
                     this.barWant = true;
                     this.barFocusNow(false);
+                } else {
+                    // Ctrl+D, or the row's button gone: the copy's row, else the layer (its keys still work)
+                    this.focusBack(null);
                 }
             });
+        },
+
+        // After a call: the focus a disabled button or a row taken away dropped (on the page's body, where
+        // the builder's keys would not reach) goes back to the button pressed when it is there again, else
+        // to the chosen block's row, else to the layer itself. Focus anywhere else is the member's: kept.
+        focusBack(was) {
+            const a = document.activeElement;
+            if (a && a !== document.body && a.isConnected !== false) {
+                return;
+            }
+            const ov = this.$refs.ov;
+            const row = this.sel !== null ? this.$root.querySelector(`[data-pb-pick="${this.sel}"]`) : null;
+            const to = [was, row].find((el) => el && el !== document.body && el.isConnected !== false && (!ov || ov.contains(el)) && !el.disabled && shownEl(el));
+            (to ?? ov)?.focus();
+        },
+
+        // A call of the editor that did not come back (Livewire rejects it: no connection, an expired
+        // session, no right any more, a server fault): said at the bottom, in plain words, until closed
+        lost(err) {
+            const code = err && typeof err === 'object' && Number.isInteger(err.status) ? err.status : null;
+            const key = code === null || code === 0 ? 'call_lost' : ([403, 404, 419].includes(code) ? 'err_' + code : 'call_error');
+            this.toast = { text: this.say(key), tone: 'error', seq: ++this.toastSeq };
         },
 
         // the toolbar (board 27 tbKey): Escape, or Shift+Tab on its first button, back to the block's own
@@ -1018,6 +1139,199 @@ export function builder(cfg) {
             }
         },
 
+        // the layout as the editor holds it, as restoreLayout takes it back: the blocks, or the written
+        // body as its one formatted-text block with its look (none when empty)
+        snapNow() {
+            const w = this.$wire;
+            if (w.prose) {
+                const html = typeof w.bodyHtml === 'string' ? w.bodyHtml : '';
+                const look = w.proseLook && typeof w.proseLook === 'object' && !Array.isArray(w.proseLook) ? w.proseLook : {};
+
+                return JSON.stringify(html === '' ? [] : [{ type: PROSE, props: { ...look, html } }]);
+            }
+
+            return JSON.stringify(Array.isArray(w.blocks) ? w.blocks : []);
+        },
+
+        // an update of the editor landed: a new version of the layout is a step; a layout loaded whole
+        // (another epoch: a pending change applied, the form kept after a lost session) starts again
+        track() {
+            const w = this.$wire;
+            if (!w || !Number.isInteger(w.layoutVersion)) {
+                return;
+            }
+            const v = w.layoutVersion;
+            if (!this.hist || this.hist.epoch !== w.layoutEpoch) {
+                this.hist = history({ json: this.snapNow(), v, sel: this.sel }, w.layoutEpoch);
+
+                return;
+            }
+            if (this.restoring || v === this.hist.now.v) {
+                return;
+            }
+            record(this.hist, { json: this.snapNow(), v, sel: this.sel });
+        },
+
+        // every update of the editor on its way has landed (or failed)
+        // the field's change on its way first (the click that left the field waits for it, so the two
+        // never go as one request). A press anywhere in the builder sends it as the pointer goes down:
+        // the panel's own buttons (wire:click: Lên/Xuống, «Thêm mục»…) then find it on its way and
+        // Livewire holds theirs until it lands, even on a tap where change and click come together
+        async flush() {
+            if (this.dirty) {
+                this.dirty = false;
+                // offline: the editor's own bar says so; the field stays unsent, so the next call sends
+                // it first again
+                const sent = this.$wire.$commit().catch(() => {
+                    this.dirty = true;
+                });
+                this.flushing = sent;
+                sent.then(() => {
+                    if (this.flushing === sent) {
+                        this.flushing = null;
+                    }
+                });
+            }
+            if (this.flushing) {
+                await this.flushing;
+            }
+            await this.settle();
+            this.track();
+        },
+
+        settle() {
+            return this.pending === 0 ? Promise.resolve() : new Promise((go) => this.waits.push(go));
+        },
+
+        canUndo() {
+            return !!this.hist && this.hist.past.length > 0;
+        },
+
+        canRedo() {
+            return !!this.hist && this.hist.future.length > 0;
+        },
+
+        // «Hoàn tác» (dir −1) / «Làm lại» (+1): one call puts the step back, only from the version the
+        // server last told (restoreLayout); refused, the history stays and the message says why
+        async step(dir) {
+            if (this.busy || !this.hist) {
+                return false;
+            }
+            this.busy = true;
+            const from = document.activeElement;
+            let ok = false;
+            try {
+                // a field left by this very click is sent first, and is a step of its own
+                await this.flush();
+                const h = this.hist;
+                const to = dir < 0 ? h.past[h.past.length - 1] : h.future[h.future.length - 1];
+                if (!to) {
+                    return false;
+                }
+                const base = h.now.v;
+                let v = null;
+                let failed = null;
+                this.restoring = true;
+                try {
+                    v = await this.$wire.restoreLayout(to.json, base);
+                } catch (err) {
+                    v = null;
+                    failed = err ?? {};
+                } finally {
+                    this.restoring = false;
+                }
+                if (Number.isInteger(v) && this.hist === h) {
+                    moved(h, dir, v);
+                    ok = true;
+                    this.stepStuck = false;
+                    this.toast = null;
+                    this.count = this.liveCount();
+                    this.readNames();
+                    this.sel = to.sel !== null && to.sel < this.count && typeof this.names[to.sel] === 'string' ? to.sel : null;
+                    // a screen reader hears that it went (the page itself changes without a word); emptied
+                    // first so the same words twice are read twice
+                    this.said = '';
+                    this.$nextTick(() => {
+                        this.said = this.say(dir < 0 ? 'undone' : 'redone');
+                    });
+                } else if (failed !== null) {
+                    // the call did not come back: not the step's fault, the history stays as it was
+                    this.stepStuck = true;
+                    this.track();
+                    this.lost(failed);
+                } else {
+                    // the editor refused it: a newer version there (another change came first), or a layout
+                    // it does not take
+                    this.stepStuck = true;
+                    this.track();
+                    const stale = this.$wire.layoutVersion !== base;
+                    this.toast = { text: this.say(stale ? (dir < 0 ? 'undo_stale' : 'redo_stale') : 'undo_refused'), tone: 'error', seq: ++this.toastSeq };
+                }
+            } finally {
+                this.busy = false;
+            }
+            // the button pressed stays under the focus; one that has nothing more to do gives it to the other;
+            // a row the step took away gives it to the chosen row or the layer
+            this.$nextTick(() => {
+                const mine = dir < 0 ? this.$refs.undo : this.$refs.redo;
+                if (from === mine && (dir < 0 ? !this.canUndo() : !this.canRedo())) {
+                    (dir < 0 ? this.$refs.redo : this.$refs.undo)?.focus();
+                }
+                this.focusBack(from);
+            });
+
+            return ok;
+        },
+
+        toastOff(seq) {
+            if (this.toast && this.toast.seq === seq) {
+                this.toast = null;
+            }
+        },
+
+        // «Hoàn tác» of «Đã xóa khối “…”»: only while that delete is still the last step, else it just closes
+        async toastUndo() {
+            const t = this.toast;
+            this.toast = null;
+            if (!t || !this.hist || this.hist.now.v !== t.at) {
+                return;
+            }
+            if (await this.step(-1)) {
+                this.$nextTick(() => {
+                    const row = this.sel !== null ? this.$root.querySelector(`[data-pb-pick="${this.sel}"]`) : null;
+                    (shownEl(row) ? row : this.$refs.undo)?.focus();
+                });
+            }
+        },
+
+        // Ctrl/⌘ + Z back, + Shift + Z or + Y forward, + D a copy of the chosen block (board 27 :132)
+        hotkey(k, shift) {
+            if (k === 'd') {
+                if (this.sel !== null && typeof this.names[this.sel] === 'string') {
+                    this.dup(this.sel);
+                }
+
+                return;
+            }
+            this.step(k === 'y' || shift ? 1 : -1);
+        },
+
+        // the block a Delete key means: the focus on its own button in «Bố cục» (or a button of its row),
+        // or on the chosen block's toolbar; nowhere else (an older person's stray key deletes nothing)
+        blockAt(t) {
+            if (!(t instanceof Element)) {
+                return null;
+            }
+            const pick = t.closest('[data-pb-pick]') || t.closest('.pb-row')?.querySelector('[data-pb-pick]');
+            if (pick) {
+                const i = Number(pick.dataset.pbPick);
+
+                return Number.isInteger(i) ? i : null;
+            }
+
+            return this.$refs.bar && this.$refs.bar.contains(t) ? this.sel : null;
+        },
+
         deselect() {
             const was = this.sel;
             this.sel = null;
@@ -1030,12 +1344,15 @@ export function builder(cfg) {
             if (this.busy) {
                 return;
             }
+            const was = document.activeElement;
             this.busy = true;
             let at = null;
             try {
+                await this.flush();
                 at = await this.$wire.addBlock(type);
-            } catch {
+            } catch (err) {
                 at = null;
+                this.lost(err);
             } finally {
                 this.busy = false;
             }
@@ -1044,22 +1361,35 @@ export function builder(cfg) {
                 this.sel = at;
                 this.showNext = true;
             }
+            // the button pressed was off while the block went in, which dropped the focus: back on it
+            this.$nextTick(() => this.focusBack(was));
         },
 
         async move(i, step, fromBar = false) {
             if (this.busy || !Number.isInteger(i)) {
                 return;
             }
+            const was = document.activeElement;
             this.busy = true;
+            let done = false;
             try {
+                await this.flush();
                 await this.$wire[step < 0 ? 'moveUp' : 'moveDown'](i);
+                done = true;
                 if (this.sel === i) {
                     this.sel = Math.max(0, Math.min(this.liveCount() - 1, i + step));
                 }
+            } catch (err) {
+                this.lost(err);
             } finally {
                 this.busy = false;
             }
             this.$nextTick(() => {
+                if (!done) {
+                    this.focusBack(was);
+
+                    return;
+                }
                 if (fromBar) {
                     // the same button while it still moves the block, else the other one
                     const bar = this.$refs.bar;
@@ -1073,18 +1403,39 @@ export function builder(cfg) {
             });
         },
 
-        // «Xóa» / «Bỏ khỏi trang»: once at a time; a second press while one is on its way would remove
-        // the block that took its place
+        // «Xóa» (board 27, L13): no question in the builder; «Đã xóa khối “…”» with «Hoàn tác» instead.
+        // Once at a time: a second press while one is on its way would remove the block that took its place.
         // $ref: the ulid of the shared block it means, so a repeat after the first one went through takes nothing
         async remove(i, fromBar = false, ref = null) {
             if (this.busy || !Number.isInteger(i)) {
                 return;
             }
+            const name = this.names[i];
+            const was = document.activeElement;
             this.busy = true;
+            let done = false;
+            let before = null;
             try {
-                await (ref === null ? this.$wire.removeBlock(i) : this.$wire.removeBlock(i, ref));
+                await this.flush();
+                before = this.hist?.now.v ?? null;
+                await this.$wire.removeBlock(i, ref, true);
+                done = true;
+            } catch (err) {
+                done = false;
+                this.lost(err);
             } finally {
                 this.busy = false;
+            }
+            if (!done) {
+                this.$nextTick(() => this.focusBack(was));
+
+                return;
+            }
+            this.track();
+            // only a delete that happened says so: a block already gone, or a call Livewire dropped,
+            // changes nothing, and its «Hoàn tác» would take back the step before it
+            if (this.hist && this.hist.now.v !== before) {
+                this.toast = { text: this.say('removed', { name: typeof name === 'string' ? name : '' }), tone: 'success', undo: true, seq: ++this.toastSeq, at: this.hist.now.v };
             }
             if (this.sel === i) {
                 this.sel = null;
@@ -1161,8 +1512,52 @@ export function builder(cfg) {
         },
 
         // Escape walks back one step; Tab stays inside the builder (a dialog over the page) unless
-        // another dialog is on top of it (a picker opened from a field takes the keys itself).
+        // another dialog is on top of it (a picker opened from a field takes the keys itself). Heard on the
+        // whole document while the builder is open (shell: keydown.document), so a key pressed with the
+        // focus dropped on the page's body (a button off while its call was out, a row taken away, a click
+        // on an empty part) still acts; a key in any other part of the page is not the builder's.
         key(e) {
+            const ov = this.$refs.ov;
+            const t = e.target;
+            const loose = !(t instanceof Element) || t === document.body || t === document.documentElement;
+            if (!this.open || (!loose && ov && !ov.contains(t))) {
+                return;
+            }
+            // focus dropped on the body while another dialog is open over the builder (the shared-block
+            // picker): the key is that dialog's, not the layout's behind it
+            if (loose && Array.from(document.querySelectorAll('[aria-modal="true"]')).some((m) => m !== ov && !ov?.contains(m) && shownEl(m))) {
+                return;
+            }
+            const mod = (e.ctrlKey || e.metaKey) && !e.altKey;
+            const k = typeof e.key === 'string' && e.key.length === 1 ? e.key.toLowerCase() : e.key;
+            const box = t instanceof Element ? t.closest('dialog, [role="dialog"], [role="alertdialog"]') : null;
+            const inDialog = !!box && box !== ov;
+            if (mod && ['z', 'y', 'd'].includes(k)) {
+                if (!e.defaultPrevented && !typing(t) && !inDialog) {
+                    e.preventDefault();
+                    // a key held down repeats: one copy, not one for every repeat (undo and redo may repeat,
+                    // each is one step the other way takes back, until a step is refused or its call lost:
+                    // the repeats do not send it again)
+                    if (!(e.repeat && (k === 'd' || this.stepStuck))) {
+                        this.hotkey(k, e.shiftKey);
+                    }
+                }
+
+                return;
+            }
+            if ((k === 'Delete' || k === 'Backspace') && !mod && !e.altKey && !e.shiftKey && !inDialog && !e.defaultPrevented) {
+                const i = this.blockAt(t);
+                if (i !== null && typeof this.names[i] === 'string') {
+                    e.preventDefault();
+                    // held down, the key repeats onto the block that took the place: only the first press
+                    // deletes
+                    if (!e.repeat) {
+                        this.remove(i, !!this.$refs.bar?.contains(t));
+                    }
+                }
+
+                return;
+            }
             if (e.key === 'Escape' && !e.defaultPrevented) {
                 if (this.menu || this.drawer || this.sel !== null) {
                     e.preventDefault();
@@ -1180,7 +1575,12 @@ export function builder(cfg) {
             }
             const first = all[0];
             const last = all[all.length - 1];
-            if (e.shiftKey && document.activeElement === first) {
+            const at = document.activeElement;
+            if (!at || at === document.body || at === ov) {
+                // the focus on the layer itself or dropped: Tab goes to the first stop, Shift+Tab to the last
+                e.preventDefault();
+                (e.shiftKey ? last : first).focus();
+            } else if (e.shiftKey && document.activeElement === first) {
                 e.preventDefault();
                 last.focus();
             } else if (!e.shiftKey && document.activeElement === last) {
