@@ -35,12 +35,8 @@ ONEOFFS_PRE=()
 ONEOFFS=()
 
 release_smoke() {
-    local n since
-    # errors the app wrote to its own log (UTC) in the last 20 minutes: time and level only, a message can
-    # hold personal data. Printed for the report, not a stop: a visitor's bad request can log one too
-    since=$(date -u -d '20 minutes ago' '+[%Y-%m-%d %H:%M:%S]')
-    n=$(LC_ALL=C awk -v s="$since" 'substr($0,1,21) >= s && /^\[[0-9-]+ [0-9:]+\] (production|laravel)\.(ERROR|CRITICAL|ALERT|EMERGENCY):/ { print $1, $2, $3 }' "$PROD/storage/logs/laravel.log" 2>/dev/null | tee /dev/stderr | grep -c . || true)
-    note "lỗi trong storage/logs/laravel.log 20 phút qua: ${n:-0}"
+    local n
+    # the app log since the reload is read by the engine itself in step 8 (#1139)
     n=$(curl -s -o /dev/null -w '%{http_code}' "https://${HOST}/admin/login" || true)
     expect "trang đăng nhập quản trị av1 trả lời" "${n}" "200"
     n=$(curl -s -o /dev/null -w '%{http_code}' 'https://website.baoson.net/login' || true)
