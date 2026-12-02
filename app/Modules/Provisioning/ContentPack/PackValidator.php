@@ -597,11 +597,7 @@ final readonly class PackValidator
 
                                 return $do;
                             });
-                            $htmlImages = [];
-                            foreach (SchemaHtml::values($block['props'], $schema) as $html) {
-                                array_push($htmlImages, ...RichHtml::imageIds($html));
-                            }
-                            if (SchemaImages::ids($block['props'], $schema) !== [] || $files !== [] || $htmlImages !== []) {
+                            if ($files !== [] || $this->namesPictureById($block['props'], $schema)) {
                                 $errors[] = "{$where}: block ".($index + 1)." ({$type}) names a library picture or file by id or key; a block slot of a pack cannot reference media.";
                             }
                         }
@@ -990,10 +986,38 @@ final readonly class PackValidator
             foreach (is_array($blocks) ? array_values($blocks) : [] as $index => $block) {
                 $type = is_array($block) ? ($block['type'] ?? null) : null;
                 if (is_string($type) && $this->components->has($type) && is_array($block['props'] ?? null)) {
-                    $this->blockLinks("{$item->key}: body ({$locale}): block ".($index + 1)." ({$type})", $block['props'], $this->components->schemaFor($type), '', $errors);
+                    $at = "{$item->key}: body ({$locale}): block ".($index + 1)." ({$type})";
+                    $schema = $this->components->schemaFor($type);
+                    $this->blockLinks($at, $block['props'], $schema, '', $errors);
+                    // read before the placeholders: there every {"media": slot} stands in as an id
+                    if ($this->namesPictureById($block['props'], $schema)) {
+                        $errors[] = "{$at} names a library picture by id; a pack names its pictures as {\"media\": slot}.";
+                    }
                 }
             }
         }
+    }
+
+    /**
+     * Whether a block names a library picture by id: an image prop holding a number, or a formatted
+     * text whose pictures name one once sanitized the way it is stored. Any id at all: a pack has no
+     * site yet, so a number in it is a row of some other database.
+     *
+     * @param  array<array-key, mixed>  $props
+     * @param  array<array-key, mixed>  $schema
+     */
+    private function namesPictureById(array $props, array $schema): bool
+    {
+        if (SchemaImages::ids($props, $schema) !== []) {
+            return true;
+        }
+        foreach (SchemaHtml::values($props, $schema) as $html) {
+            if (stripos($html, 'data-media-id') !== false && RichHtml::imageIds($this->sanitizer->cms($html)) !== []) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
