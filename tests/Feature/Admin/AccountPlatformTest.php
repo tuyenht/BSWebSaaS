@@ -386,10 +386,28 @@ it('starts a link only from the page\'s own form, and ends it when the password 
     // the password changes (a stolen session is ended that way) before the consent comes back
     $state = consoleLinkStart($this, $operator);
     $operator->forceFill(['password' => Hash::make('a-new-password-2026')])->save();
-    $this->get(consoleCallback('code=the-code&state='.urlencode($state)));
+    $this->get(consoleCallback('code=the-code&state='.urlencode($state)))->assertRedirect(route('platform.login'));
 
     expect($operator->socialIdentities()->count())->toBe(0)->and(linkedAuditRows($operator))->toBe(0)
         ->and(auth()->check())->toBeFalse();
+    Http::assertNothingSent();
+});
+
+it('links nothing for an operator whose platform role was removed after the start', function (): void {
+    consoleGoogleReady();
+    Http::fake([
+        'oauth2.googleapis.com/*' => Http::response(['access_token' => 'at']),
+        'openidconnect.googleapis.com/*' => Http::response(['sub' => 'g-op', 'email' => 'op@gmail.example', 'email_verified' => true]),
+    ]);
+    $operator = consoleOperator('support');
+    $state = consoleLinkStart($this, $operator);
+
+    app(PlatformAccess::class)->onPlatform(fn () => $operator->removeRole('support'));
+    app(PlatformAccess::class)->forgetMemo();
+    $this->get(consoleCallback('code=the-code&state='.urlencode($state)))
+        ->assertRedirect(route('platform.account', ['tab' => 'linked', 'oauth_error' => 'failed']));
+
+    expect($operator->socialIdentities()->count())->toBe(0)->and(linkedAuditRows($operator))->toBe(0);
     Http::assertNothingSent();
 });
 

@@ -188,12 +188,13 @@ final readonly class OAuthController
             // The start and this callback share the console's host and session. The session gets
             // the same checks as every console page first (a password changed or this device signed
             // out since the start ends it here too), then the link is finished only by the operator
-            // who started it: a consent page passed to someone else, or a shared browser where
-            // another person has signed in since, links nothing. Website returns skip these checks:
+            // who started it and still is one: a consent page passed to someone else, a shared
+            // browser where another person has signed in since, or a platform role removed since,
+            // links nothing. Website returns skip these checks:
             // their member is signed in on the website's host, not here.
             $response = (new Pipeline(app()))->send($request)
                 ->through([AuthenticateSession::class, TrackSignedInDevice::class])
-                ->then(fn (Request $request): RedirectResponse => Auth::id() === $userId
+                ->then(fn (Request $request): RedirectResponse => Auth::id() === $userId && $this->signedInOperator()
                     ? $this->complete($request, $origin, $provider, $purpose, $verifier, $userId, $nonceHash)
                     : $this->failTo($origin, $purpose, OAuthError::Failed));
 
@@ -547,6 +548,13 @@ final readonly class OAuthController
     }
 
     /** Whether a flow's origin is the platform console's host (the configured one, exactly). */
+    private function signedInOperator(): bool
+    {
+        $user = Auth::user();
+
+        return $user instanceof User && $this->platformAccess->isOperator($user);
+    }
+
     private function isConsole(string $origin): bool
     {
         $console = Cast::string(config('tenancy.platform_host'));
