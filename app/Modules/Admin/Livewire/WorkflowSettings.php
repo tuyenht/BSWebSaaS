@@ -2,12 +2,20 @@
 
 namespace App\Modules\Admin\Livewire;
 
+use App\Modules\Admin\Support\Customers\CustomerPermissions;
 use App\Modules\Admin\Support\Entries\SectionBranch;
+use App\Modules\Admin\Support\Locales;
+use App\Modules\Admin\Support\Sites\SiteDirectory;
+use App\Modules\Admin\Support\Sites\SitePermissions;
 use App\Modules\Admin\Support\WorkflowChangedMeanwhile;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
+use App\Modules\Identity\Models\User;
+use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Context\SiteLocale;
+use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\Plan;
@@ -16,9 +24,10 @@ use App\Modules\Tenancy\Models\Site;
 use App\Modules\Workflow\Actions\InstantiateWorkflow;
 use App\Modules\Workflow\Models\Workflow;
 use App\Modules\Workflow\Registry\WorkflowTemplateRegistry;
+use Closure;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -36,20 +45,35 @@ use Livewire\Component;
  * Every pick and switch is staged in the browser; nothing reaches the database until the
  * operator saves, and then the whole batch is applied in one transaction (save()).
  *
- * Operator-only by design (north-star: super_admin enables approval per site × per type): the
- * gate is `platform.workflows.manage`, which no tenant role template grants — only platform
- * operators pass, via Gate::before. Granting the permission to a role later opens the screen
- * without a code change.
+ * It lives on the platform console (design 04, the website page's «Quy trình duyệt» tab, and the
+ * stand-alone `/sites/{ulid}/workflows`). The website is chosen by its public key, kept #[Locked];
+ * its bigint id never reaches the page. The console's requests carry no website context (its
+ * Livewire endpoint enters none either), so every read and write of the website's rows runs inside
+ * Tenancy::enter() for that website (inSite()): RLS, BelongsToSite, CurrentSite and Entitlement
+ * then all answer for it, and the context ends with the request's work.
+ *
+ * Operator-only by design (north-star: super_admin enables approval per site × per type): seeing
+ * the screen needs `platform.sites.view` (as the website page does), changing a flow
+ * `platform.workflows.manage`, a platform permission no tenant role template grants; a member
+ * who may only look gets the lock card. Both are checked on every request, actions included.
  *
  * Only POST collections can be governed: workflow resolution runs through SectionResolver,
  * which derives the section from a post's primary category — pages carry no taxonomy, so a
  * page can never reach the engine and offering a toggle for it would be a lie.
  */
-#[Layout('admin::layouts.app')]
+#[Layout('admin::layouts.platform')]
 final class WorkflowSettings extends Component
 {
     /** Most sections one save may name: far above any real site, low enough to bound the work. */
     private const int MAX_CHANGES = 200;
+
+    /** The website being set up, by its public key (never its bigint id). */
+    #[Locked]
+    public string $siteUlid = '';
+
+    /** Drawn inside the console's website page (its «Quy trình duyệt» tab), which has the title. */
+    #[Locked]
+    public bool $embedded = false;
 
     #[Locked]
     public string $toast = '';
@@ -65,11 +89,24 @@ final class WorkflowSettings extends Component
     #[Locked]
     public int $toastSeq = 0;
 
+    /** The website read once per request (with its addresses, for the review inbox link). */
+    private ?Site $site = null;
+
     public function boot(): void
     {
-        // Defense-in-depth: the livewire/update endpoint bypasses route middleware, so
-        // re-check the operator gate on every request (mount + every action).
-        abort_unless(Gate::allows('platform.workflows.manage'), 403);
+        // The screen belongs to the console: a request that carries a website's context (a
+        // website's own host) never reaches it, so it never nests one website inside another.
+        abort_if(app(CurrentSite::class)->hasId(), 404);
+        // Defense-in-depth: the livewire/update endpoint bypasses route middleware, so re-check
+        // on every request (mount + every action) that the member may see websites at all.
+        abort_unless(app(SitePermissions::class)->canView(auth()->user()), 403);
+    }
+
+    public function mount(string $ulid, bool $embedded = false): void
+    {
+        $this->siteUlid = $ulid;
+        $this->embedded = $embedded;
+        $this->site(); // an unknown website answers 404
     }
 
     /**
@@ -92,6 +129,18 @@ final class WorkflowSettings extends Component
      * @return bool whether the batch was saved (the page keeps its staged changes when not)
      */
     public function save(array $changes): bool
+    {
+        $this->authorizeManage();
+
+        return $this->inSite(fn (): bool => $this->apply($changes));
+    }
+
+    /**
+     * save()'s work, inside the website's context.
+     *
+     * @param  array<mixed>  $changes
+     */
+    private function apply(array $changes): bool
     {
         $sections = $this->governableSections()->keyBy('key');
         $templateKeys = WorkflowTemplateRegistry::keys();
@@ -171,6 +220,7 @@ final class WorkflowSettings extends Component
     /** Close the message of a refused save. */
     public function dismissSaveError(): void
     {
+        $this->authorizeManage();
         $this->saveError = '';
     }
 
@@ -180,32 +230,55 @@ final class WorkflowSettings extends Component
      */
     public function staged(string $sectionKey, ?string $templateKey = null): void
     {
-        $section = $this->governableSections()->firstWhere('key', $sectionKey);
-        if ($section === null) {
-            return;
-        }
+        $this->authorizeManage();
 
-        if ($templateKey === null) {
-            $this->showToast(__('admin.wf.staged_none', ['name' => $section->localizedLabel()]));
+        $this->inSite(function () use ($sectionKey, $templateKey): void {
+            $section = $this->governableSections()->firstWhere('key', $sectionKey);
+            if ($section === null) {
+                return;
+            }
 
-            return;
-        }
+            if ($templateKey === null) {
+                $this->showToast(__('admin.wf.staged_none', ['name' => $section->localizedLabel()]));
 
-        $template = WorkflowTemplateRegistry::localized(app()->getLocale())[$templateKey] ?? null;
-        if ($template !== null) {
-            $this->showToast(__('admin.wf.staged_pick', ['name' => $section->localizedLabel(), 'wf' => $template['name']]));
-        }
+                return;
+            }
+
+            $template = WorkflowTemplateRegistry::localized(app()->getLocale())[$templateKey] ?? null;
+            if ($template !== null) {
+                $this->showToast(__('admin.wf.staged_pick', ['name' => $section->localizedLabel(), 'wf' => $template['name']]));
+            }
+        });
     }
 
     /** The message $seq hid itself or was closed; a newer one on its way is kept. */
     public function dismissToast(int $seq): void
     {
+        $this->authorizeManage();
         if ($seq === $this->toastSeq) {
             $this->toast = '';
         }
     }
 
     public function render(): View
+    {
+        $user = auth()->user();
+        abort_unless($user instanceof User, 403);
+
+        $data = $this->inSite(fn (): array => $this->mayManage($user) ? $this->screen() : $this->lockCard($user));
+        $view = view('admin::livewire.workflow-settings', $data);
+        $view->title(__('admin.workflow_settings'));
+
+        return $view;
+    }
+
+    /**
+     * The switchboard: every governable section with its flow, counts and what a change would move
+     * (inside the website's context).
+     *
+     * @return array<string, mixed>
+     */
+    private function screen(): array
     {
         $sections = $this->governableSections();
         $workflows = Workflow::query()->get()->keyBy('applies_to_type');
@@ -239,7 +312,8 @@ final class WorkflowSettings extends Component
         // Only worth the lookup when there is actually something locked to explain.
         $grantingPlans = $editorialLocked ? $this->plansGranting('workflow.editorial') : [];
 
-        $view = view('admin::livewire.workflow-settings', [
+        return [
+            'allowed' => true,
             'rows' => $rows,
             'templates' => $this->templateCards($templates, $editorialLocked, $grantingPlans[0] ?? null),
             'editorialLocked' => $editorialLocked,
@@ -249,10 +323,68 @@ final class WorkflowSettings extends Component
                 ? route('platform.tenants.show', $site['tenant_ulid'])
                 : null,
             'hasAnyWorkflow' => collect($rows)->contains(fn (array $row): bool => $row['template'] !== null),
-        ]);
-        $view->title(__('admin.workflow_settings'));
+            // the language the stored stage names are written in (InstantiateWorkflow)
+            'siteLanguage' => Locales::label(app(SiteLocale::class)->default()),
+            // «chờ duyệt» opens the website's review inbox, on the website's own address
+            'reviewBase' => ($host = SiteDirectory::servedHost($this->site())) !== null ? 'https://'.$host : null,
+        ];
+    }
 
-        return $view;
+    /**
+     * What a member who may see websites but not change flows gets: the lock card, with their
+     * group and how many content types of the website have approval switched on.
+     *
+     * @return array<string, mixed>
+     */
+    private function lockCard(User $user): array
+    {
+        $workflows = Workflow::query()->get()->keyBy('applies_to_type');
+        $on = $this->governableSections()
+            ->filter(fn (ContentSection $section): bool => $this->savedState($workflows->get($section->key))['active'])
+            ->count();
+
+        return [
+            'allowed' => false,
+            'role' => app(CustomerPermissions::class)->groupName($user),
+            'types' => $on > 0 ? trans_choice('admin.psites.wf_types', $on, ['count' => $on]) : __('admin.psites.wf_types_none'),
+        ];
+    }
+
+    // ── Who may do what, and which website ─────────────────────────────────
+
+    private function mayManage(User $user): bool
+    {
+        $platform = app(PlatformAccess::class);
+
+        return $platform->isSuperAdmin($user) || $platform->can($user, 'platform.workflows.manage');
+    }
+
+    private function authorizeManage(): void
+    {
+        $user = auth()->user();
+        abort_unless($user instanceof User && $this->mayManage($user), 403);
+    }
+
+    /** The chosen website, read once per request; an unknown key answers 404. */
+    private function site(): Site
+    {
+        return $this->site ??= Site::query()
+            ->where('ulid', $this->siteUlid)
+            ->with(['domains' => fn (HasMany $q) => $q->select(SiteDirectory::DOMAIN_COLUMNS)->orderBy('id')])
+            ->firstOrFail(['id', 'ulid', 'name', 'tenant_id']);
+    }
+
+    /**
+     * Run $work inside the chosen website's context (one transaction, SET LOCAL, cleared after).
+     *
+     * @template T
+     *
+     * @param  Closure(): T  $work
+     * @return T
+     */
+    private function inSite(Closure $work): mixed
+    {
+        return app(Tenancy::class)->enter(Cast::int($this->site()->getKey()), $work);
     }
 
     /**
