@@ -9666,7 +9666,7 @@
     "entries.tpl.ask_text_some": "The page has :n blocks. “Replace all” removes these :n blocks and puts the template's blocks in their place; the text and pictures you changed in the :n old blocks will leave the page. Right after applying you can still press Undo. “Add to the end of the page” keeps everything that is there.",
     "entries.tpl.ask_append": "Add to the end of the page",
     "entries.tpl.ask_replace": "Replace all :n blocks",
-    "entries.tpl.ask_stale": "The page just changed and now has :n blocks. Check again, then choose.",
+    "entries.tpl.ask_stale": "The page just changed and now has :n blocks. Please review it, then choose.",
     "entries.tpl.replaced": "Replaced :n blocks with the “:name” template",
     "entries.tpl.err_big": "A page holds at most :max KB of content; with this template the page would be larger, so it was not inserted. Delete some blocks, shorten the content or pick a shorter template.",
     "entries.tpl.err_full_replace": "A page holds at most :max blocks; this template alone has :n blocks, so it cannot replace the page's blocks. Pick a shorter template.",
