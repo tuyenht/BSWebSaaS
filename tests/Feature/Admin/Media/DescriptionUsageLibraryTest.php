@@ -224,6 +224,10 @@ it('shows the place in the drawer and in the picker, in every language of the ad
             ->assertSeeHtml(e(__('media.drw.g_description')).' · 1')
             ->assertSeeHtmlInOrder([e(__('media.drw.g_description')).' · 1', e(__('media.drw.g_brand')).' · 1'])
             ->assertSeeHtml('Máy may-mau')->assertSeeHtml('VMC-850')
+            // a long name wraps and its code stays readable: never cut with «…»
+            ->assertSeeHtml('<span class="min-w-0 grow basis-32 [overflow-wrap:anywhere]">Máy may-mau</span>')
+            ->assertSeeHtml('[overflow-wrap:anywhere]">VMC-850</span>')
+            ->assertDontSeeHtml('truncate">Máy may-mau')
             ->assertSeeHtml('href="'.route('admin.catalog.edit', ['ulid' => $product->ulid]).'"');
         Livewire::actingAs($me)->test(Editor::class)->call('openImagePicker', 'gallery')->call('openPickerDetail', $file->ulid)
             ->assertSee(__('media.picker_role_description'))->assertSee('Máy may-mau')
