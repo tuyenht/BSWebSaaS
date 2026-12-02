@@ -7,7 +7,7 @@
 #   No migration, schedule, sanitizer, permission, package or .env change.
 #   #1141 reads a file from its row only: release_before stops the release (on the old code, before anything
 #   changes) while media:refs-by-id still finds a reference that would break; release_smoke checks that the
-#   pictures of three pages are still there. Rollback: the old release reads the same data.
+#   pictures of five pages (and the share tags on /) are still there. Rollback: the old release reads the same data.
 # shellcheck shell=bash disable=SC2034
 OLD=a9ce07f7d22d22f672f11ef63499e4a901d8caef
 TARGET=2791724692db9ddb98ba586764018801fea1662f
