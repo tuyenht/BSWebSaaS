@@ -279,7 +279,7 @@ it('leaves out a picture or a file no longer on the website, and says so', funct
             'another website\'s picture' => ['type' => 'hero', 'props' => ['heading' => 'Bìa', 'image_url' => $foreign]],
             'a page deleted for good' => espCta('Liên hệ', ['button_label' => 'Xem', 'button_url_do' => ['k' => 'page', 'page' => $deletedPage->ulid]]),
             'another website\'s file' => espCta('Tải về', ['button_label' => 'Tải hồ sơ', 'button_url_do' => ['k' => 'file', 'media' => $foreignDoc]]),
-            'a file deleted for good' => espCta('Tải về', ['button_label' => 'Tải hồ sơ', 'button_url_do' => ['k' => 'file', 'file' => $deletedDoc->storage_key]]),
+            'a file deleted for good' => espCta('Tải về', ['button_label' => 'Tải hồ sơ', 'button_url_do' => ['k' => 'file', 'media' => $deletedDoc->ulid]]),
         };
         Cache::put('builder-clip:1:'.$member->id, ['name' => 'Khối', 'block' => $block], now()->addDay());
         $gone->delete();
