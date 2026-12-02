@@ -197,7 +197,7 @@ final class AdminServiceProvider extends ServiceProvider
                 FloatingContactInput::syncIconUsage(Cast::int($setting->getKey()), []);
             }
             if ($setting->group_name === 'theme' && $setting->key === 'heading_decor') {
-                HeadingDecorInput::syncMaskUsage(Cast::int($setting->getKey()), []);
+                HeadingDecorInput::syncMaskUsage(Cast::int($setting->getKey()), null);
             }
         });
 

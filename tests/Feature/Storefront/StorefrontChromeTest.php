@@ -17,6 +17,7 @@ use App\Modules\Theme\Chrome\StorefrontChrome;
 use Illuminate\Foundation\Vite;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\HtmlString;
+use Tests\Fixtures\StorefrontCards;
 use Tests\Fixtures\StorefrontCss;
 
 /*
@@ -43,12 +44,14 @@ function sfcSite(string $name = 'Xưởng Mẫu', string $host = 'mau.platform.t
     ));
     $siteId = Site::query()->firstWhere('name', $name)->id;
 
-    app(Tenancy::class)->enter($siteId, function () use ($name): void {
+    app(Tenancy::class)->enter($siteId, function () use ($name, $siteId): void {
         SiteSetting::query()->updateOrCreate(
             ['group_name' => 'general', 'key' => 'brand'],
-            ['value' => ['name' => $name, 'logo' => 'https://files.baoson.net/logo.png', 'license' => '0100000001',
+            ['value' => ['name' => $name, 'license' => '0100000001',
                 'phone' => '0901 234 567', 'email' => 'lienhe@mau.test', 'address' => 'Số 1 Đường Thử, TP Hà Nội']],
         );
+
+        StorefrontCards::logo('logo-'.$siteId);   // by its row: an address in general.brand draws nothing
 
         $entry = Entry::query()->create(['type' => 'page', 'status' => 'published', 'published_at' => now()]);
         $entry->translations()->create(['locale' => 'vi', 'title' => 'Giới thiệu', 'slug' => 'gioi-thieu', 'status' => 'published',
@@ -138,7 +141,9 @@ it('renders the classic chrome of a site without storefront settings exactly as 
     sfcSite();
     $html = $this->get('http://mau.platform.test/gioi-thieu')->assertOk()->getContent();
 
-    expect(sfcChrome($html))->toBe(file_get_contents(__DIR__.'/golden/default-chrome.html'))
+    // the pinned logo was an address in general.brand; the row's address is compared in its place
+    $chrome = preg_replace('#src="https://[^"]*/logo-1-[0-9a-f]{12}\.webp"#', 'src="https://files.baoson.net/logo.png"', sfcChrome($html));
+    expect($chrome)->toBe(file_get_contents(__DIR__.'/golden/default-chrome.html'))
         ->and($html)->not->toContain('sf-header')
         ->not->toContain('sf-footer')
         ->not->toContain(StorefrontChrome::TEXT_SIZE_BOOT)

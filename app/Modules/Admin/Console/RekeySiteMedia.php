@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Console;
 
+use App\Modules\Admin\Support\MediaBackfill\MediaRefsBackfill;
 use App\Modules\Cms\Support\EntryCoverUsage;
 use App\Modules\Media\Services\SiteMediaRekey;
 use App\Modules\Media\Support\MediaKey;
@@ -19,20 +20,18 @@ use Throwable;
 /**
  * Moves one website's files filed before website codes to `{code}/{file}` (SiteMediaRekey), so every
  * address it prints is the short one. A dry run by default: it counts the files and, per place, the
- * stored references it would rewrite. With --apply it copies the objects (the old ones stay, so links
- * already shared keep working), then moves the keys a chunk at a time, each chunk in one transaction
- * with the content rows that name its keys; then it rewrites what still names any old key of the
- * website (from this run or an earlier one) and rebuilds the featured-picture usage rows.
- * Idempotent and resumable: a run stopped part way keeps its finished chunks, and the next run
- * moves the rest and repairs an old key written back meanwhile (an editor opened before the run);
- * a dry run counts such a key as a reference to rewrite.
+ * stored references that still name one by its old key. With --apply it copies the objects (the old
+ * ones stay, so links already shared keep working), then moves the keys a chunk at a time, counts what
+ * still names any old key of the website (from this run or an earlier one) and rebuilds the
+ * featured-picture usage rows. Idempotent and resumable: a run stopped part way keeps its finished
+ * chunks, and the next run moves the rest.
  *
- * The places are where a file is named by its key (or an address built from it) instead of its id:
- * a post's featured picture (entries.meta.image_url) and the drafts, history and pending changes that
- * hold a copy of it, file buttons (`do.file`) and image props in page and shared-block bodies, the
- * heading-decor mask and the old brand addresses in settings, category and product meta. The rewrite
- * is the same for all of them (MediaKeyRewriter): a string that is a moved key, or an address on the
- * media host whose path ends with one. Strings under the website's old folders that name no file of
+ * Content names a file by its row (id or ulid), which a move does not change, so no content row is
+ * ever written here. The places (PLACES) are only counted: where a file named by its key (or an address
+ * built from it) could still be stored. No page reads such a name, but media:refs-by-id turns it into
+ * the row only while the row still holds that key, so --apply refuses to start while that command would
+ * still convert something on the website. A string is counted when it is a moved key, or an address on
+ * the media host whose path ends with one (MediaKeyRewriter). Strings under the website's old folders that name no file of
  * its library are counted as unmatched and left as they are (their objects stay, so they keep
  * working); so are addresses on another host whose path ends with a moved key, counted apart as
  * "unmatched (other host)". A key that cannot be given a new one (no extension) is listed as
@@ -40,7 +39,7 @@ use Throwable;
  *
  * A demo seed file (`media.seed_folders`) that a live place names while the website has no row for
  * it (data seeded before the seeder made one) is adopted: copied under the code with a row recording
- * its seed source, as the seeder does today, then rewritten with the rest. The dry run lists these
+ * its seed source, as the seeder does today, then counted with the rest. The dry run lists these
  * as "to adopt" and counts their references. History (HISTORY) is never a reason to adopt; a seed
  * file missing from storage is never given a row; a website never takes in a file under another
  * website's old folder, nor one under a folder several websites own; two seed files with one name
@@ -71,7 +70,7 @@ final class RekeySiteMedia extends Command
         ['forms', 'settings'],
     ];
 
-    /** @var list<array{0: string, 1: string}> places of PLACES that keep history: rewritten, never a reason to adopt a seed file */
+    /** @var list<array{0: string, 1: string}> places of PLACES that keep history: never a reason to adopt a seed file */
     public const array HISTORY = [
         ['entry_revisions', 'snapshot'],
     ];
@@ -79,12 +78,12 @@ final class RekeySiteMedia extends Command
     #[\Override]
     protected $signature = 'media:rekey-site
         {site : The website\'s id or code}
-        {--apply : Copy the files and write the new keys (without it, only count)}';
+        {--apply : Copy the files and move the keys (without it, only count)}';
 
     #[\Override]
-    protected $description = 'Move a website\'s files filed before website codes to {code}/{file} and rewrite every stored reference';
+    protected $description = 'Move a website\'s files filed before website codes to {code}/{file} and count the stored references that still name them by key';
 
-    public function handle(Tenancy $tenancy, SiteMediaRekey $rekey): int
+    public function handle(Tenancy $tenancy, SiteMediaRekey $rekey, MediaRefsBackfill $backfill): int
     {
         if (config('media.tenant_prefix', true) !== true) {
             $this->error('Refused: this install keeps every website\'s files under its collections (media.tenant_prefix is off); there is nothing to move.');
@@ -121,10 +120,18 @@ final class RekeySiteMedia extends Command
             $seeds = $rekey->seedAdoptions($siteId, $code, self::livePlaces(), $known, array_column($plan, 'to'));
             $this->seeds($seeds, 'Seed files to adopt: '.count($seeds['adopt']).'.');
             $rewriter = new MediaKeyRewriter([...$known, ...$seeds['adopt']], $oldFolders);
-            $this->report($rekey->rewriteReferences($siteId, $rewriter, self::PLACES, false));
+            $this->report($rekey->countReferences($siteId, $rewriter, self::PLACES));
             $this->line('Nothing was written. Run again with --apply to move them.');
 
             return self::SUCCESS;
+        }
+
+        // A key moved away from a reference that still names it could never be turned into the row.
+        $unconverted = $plan === [] ? 0 : array_sum(array_column($backfill->site($siteId, false)['lines'], 'converted'));
+        if ($unconverted > 0) {
+            $this->error("Refused: {$unconverted} references of this website still name a file by its key. Run media:refs-by-id for it first, then run this again.");
+
+            return self::FAILURE;
         }
 
         MediaKey::assertConfigured();
@@ -142,21 +149,17 @@ final class RekeySiteMedia extends Command
         }
 
         $moved = 0;
-        $references = [];
         try {
             foreach (array_chunk($copy['moves'], SiteMediaRekey::MOVE_CHUNK) as $chunk) {
-                $done = $rekey->moveChunk($siteId, $chunk, self::PLACES);
-                $moved += count($done['moved']);
-                $references = self::add($references, $done['references']);
+                $moved += count($rekey->moveChunk($siteId, $chunk));
                 $this->line("  keys: {$moved}/".count($plan));
             }
             $seedsFailed = ! $this->adopt($rekey, $siteId, $code, array_column($copy['moves'], 'to', 'from'));
-            $repair = $rekey->rewriteReferences($siteId, new MediaKeyRewriter($rekey->previousKeys($siteId), $oldFolders), self::PLACES, true);
-            $references = self::add($references, $repair, unmatchedFrom: $repair);
+            $references = $rekey->countReferences($siteId, new MediaKeyRewriter($rekey->previousKeys($siteId), $oldFolders), self::PLACES);
             $covers = $tenancy->enter($siteId, fn (): array => EntryCoverUsage::reconcileSite($siteId));
         } catch (Throwable $e) {
-            // Each chunk is one transaction: those before the failure stay (keys and references
-            // together), the failed one left nothing. The copies stay and are reused by the next run.
+            // Each chunk is one transaction: those before the failure stay, the failed one left
+            // nothing. The copies stay and are reused by the next run.
             $this->error("Stopped after {$moved} of ".count($plan).' keys: '.$e->getMessage());
             $this->line('Run the command again to finish (an upload that took one of the new keys meanwhile is the usual cause).');
 
@@ -205,33 +208,6 @@ final class RekeySiteMedia extends Command
         }
 
         return $adoption['failed'] === [];
-    }
-
-    /**
-     * Per-place sums of two reports; the unmatched strings come from $unmatchedFrom only (the pass
-     * that knew every moved key), else they are kept from $sum.
-     *
-     * @param  array<string, array{rows: int, references: int, unmatched: int, samples: list<string>, other_host: int, other_samples: list<string>}>  $sum
-     * @param  array<string, array{rows: int, references: int, unmatched: int, samples: list<string>, other_host: int, other_samples: list<string>}>  $more
-     * @param  array<string, array{rows: int, references: int, unmatched: int, samples: list<string>, other_host: int, other_samples: list<string>}>|null  $unmatchedFrom
-     * @return array<string, array{rows: int, references: int, unmatched: int, samples: list<string>, other_host: int, other_samples: list<string>}>
-     */
-    private static function add(array $sum, array $more, ?array $unmatchedFrom = null): array
-    {
-        foreach ($more as $place => $line) {
-            $old = $sum[$place] ?? ['rows' => 0, 'references' => 0, 'unmatched' => 0, 'samples' => [], 'other_host' => 0, 'other_samples' => []];
-            $from = $unmatchedFrom !== null ? ($unmatchedFrom[$place] ?? null) : $old;
-            $sum[$place] = [
-                'rows' => $old['rows'] + $line['rows'],
-                'references' => $old['references'] + $line['references'],
-                'unmatched' => $from['unmatched'] ?? 0,
-                'samples' => $from['samples'] ?? [],
-                'other_host' => $from['other_host'] ?? 0,
-                'other_samples' => $from['other_samples'] ?? [],
-            ];
-        }
-
-        return $sum;
     }
 
     /** @return list<array{0: string, 1: string}> the places that are live content (PLACES without HISTORY) */

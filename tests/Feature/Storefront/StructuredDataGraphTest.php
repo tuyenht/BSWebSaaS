@@ -28,9 +28,10 @@ function sdSite(): int
     app(Tenancy::class)->enter($site, function (): void {
         SiteSetting::query()->updateOrCreate(['group_name' => 'general', 'key' => 'brand'], ['value' => [
             'name' => 'Xưởng Mẫu', 'legal_name' => 'Công ty TNHH Xưởng Mẫu', 'phone' => '0900 00 00 00', 'email' => 'lienhe@mau.test',
-            'logo' => 'https://files.test/logo.png', 'address_line' => 'Số 1 Đường Thử', 'province' => 'TP Hà Nội',
+            'address_line' => 'Số 1 Đường Thử', 'province' => 'TP Hà Nội',
             'social_links' => ['facebook' => 'https://facebook.com/xuongmau'],
         ]]);
+        StorefrontCards::logo();   // by its row: an address in general.brand draws nothing
         StorefrontCards::page('/gioi-thieu', 'Giới thiệu', []);
         $news = StorefrontCards::news();
         StorefrontCards::post($news, 'Bài một', 'bai-mot', CarbonImmutable::parse('2026-10-01 08:00', 'UTC'));
@@ -89,7 +90,9 @@ it('makes a list a CollectionPage that lists what it shows, and a post an Articl
         ->and($collection['mainEntity']['itemListElement'][0]['name'])->toBe('Bài một')
         ->and($collection['breadcrumb'])->toBe(['@id' => $collection['url'].'#breadcrumb'])
         ->and(ldNode($list, 'BreadcrumbList')['@id'])->toBe($collection['url'].'#breadcrumb')
-        ->and($article['publisher'])->toBe(['@type' => 'Organization', '@id' => SD_ORG, 'name' => 'Xưởng Mẫu', 'logo' => ['@type' => 'ImageObject', 'url' => 'https://files.test/logo.png']])
+        ->and(array_diff_key($article['publisher'], ['logo' => 1]))->toBe(['@type' => 'Organization', '@id' => SD_ORG, 'name' => 'Xưởng Mẫu'])
+        ->and($article['publisher']['logo']['@type'])->toBe('ImageObject')
+        ->and($article['publisher']['logo']['url'])->toMatch('#^https://files\.test/[^"]*logo-[0-9a-f]{12}\.webp#')
         ->and($article['author'])->toBe(['@type' => 'Organization', '@id' => SD_ORG, 'name' => 'Xưởng Mẫu'])
         ->and($article['headline'])->toBe('Bài một')
         ->and(ldNode($post, 'WebPage'))->not->toBeNull();

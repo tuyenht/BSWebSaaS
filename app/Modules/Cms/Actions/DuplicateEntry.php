@@ -51,7 +51,7 @@ final class DuplicateEntry
 
         /** @var Entry $copy */
         $copy = DB::transaction(function () use ($entry, $actor): Entry {
-            // the same picture, named by its row (an old key in meta becomes its file's id)
+            // the same picture, named by its row (a glyph or an outside address stays in the meta)
             [$coverId, $meta] = EntryCover::stored($entry->cover_media_id, Cast::arr($entry->meta), true);
             $copy = Entry::query()->create([
                 'type' => $entry->type,

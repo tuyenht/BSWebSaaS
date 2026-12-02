@@ -253,12 +253,18 @@ it('takes from the file dialog only a well formed ulid of a document of this sit
     });
 });
 
-it('shows a button saved with the older file key as its document, and marks it as the current one in the dialog', function (): void {
+// The older file key used to show its document; it names nothing now, and the panel says so at once.
+it('marks a button\'s document as the current one in the dialog, and shows an older file key as a file that is gone', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $doc = actionDoc('a/library/ho-so-aaaaaaaaaaaa.pdf');
         actionDoc('a/library/ho-so-cccccccccccc.pdf', 'Bảng giá.pdf');
 
-        foreach ([['k' => 'file', 'file' => $doc->storage_key], ['k' => 'file', 'media' => $doc->ulid]] as $do) {
+        Livewire::actingAs(actionEditor())->test(Editor::class)
+            ->set('blocks', [['type' => 'cta', 'props' => ['button_label' => 'Tải hồ sơ', 'button_url_do' => ['k' => 'file', 'file' => $doc->storage_key]]]])
+            ->assertDontSee('Hồ sơ năng lực.pdf')
+            ->assertSee('Tệp đã chọn không còn trong thư viện. Hãy chọn tệp khác.');
+
+        foreach ([['k' => 'file', 'media' => $doc->ulid], ['k' => 'file', 'media' => strtolower($doc->ulid)]] as $do) {
             $html = Livewire::actingAs(actionEditor())->test(Editor::class)
                 ->set('blocks', [['type' => 'cta', 'props' => ['button_label' => 'Tải hồ sơ', 'button_url_do' => $do]]])
                 ->assertSee('Hồ sơ năng lực.pdf')

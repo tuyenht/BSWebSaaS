@@ -20,8 +20,8 @@ use Closure;
  *   zalo   {phone: a number or a zalo.me link} — zalo.me (FloatingContact's Zalo rules)
  *   mail   {email, subject?}             — mailto:, the subject encoded
  *   file   {media: a media ulid}         — a document of the site's library, resolved at render; a
- *                                           body saved before files were named by row holds
- *                                           {file: its storage key} instead, read the same way
+ *                                           filled `file` (a storage key) is refused, a blank one is
+ *                                           let through and names nothing
  * An older body holds a plain address in the prop itself; it keeps working (legacy()). Every
  * button template reads its link through of(): one resolver, and a value that does not resolve
  * gives no link (never `#` or the raw text). A blank required field is allowed at save (the
@@ -104,10 +104,8 @@ final class ButtonLink
             'mail' => (! $filled('email') || self::mail($text('email'), null) !== null)
                 && mb_strlen($text('subject')) <= self::SUBJECT_MAX
                 && preg_match('/\p{C}/u', $text('subject')) !== 1,
-            // a file is named once: by its row, or (an older body) by its key, never both
-            default => $filled('media')
-                ? ! $filled('file') && preg_match(self::ULID_PATTERN, $text('media')) === 1
-                : ! $filled('file') || self::isKey($text('file')),
+            // a file is named by its row only, never by its key
+            default => ! $filled('file') && (! $filled('media') || preg_match(self::ULID_PATTERN, $text('media')) === 1),
         };
 
         return $valid ? null : $kind;
@@ -216,16 +214,15 @@ final class ButtonLink
     }
 
     /**
-     * The page ulids, file ulids (`media`) and older file keys (`file`) the page's button links
-     * name, for one lookup each.
+     * The page ulids and file ulids (`media`) the page's button links name, for one lookup each.
      *
      * @param  array<array-key, mixed>  $props
      * @param  array<array-key, mixed>  $schema
-     * @return array{pages: list<string>, files: list<string>, media: list<string>}
+     * @return array{pages: list<string>, media: list<string>}
      */
     public static function refs(array $props, array $schema): array
     {
-        $refs = ['pages' => [], 'files' => [], 'media' => []];
+        $refs = ['pages' => [], 'media' => []];
         self::walk($props, $schema, function (array $do) use (&$refs): array {
             $kind = $do['k'] ?? null;
             $page = $do['page'] ?? null;
@@ -233,10 +230,8 @@ final class ButtonLink
                 $refs['pages'][] = $page;
             }
             $file = $kind === 'file' ? self::fileRef($do) : null;
-            if (isset($file['media'])) {
-                $refs['media'][] = $file['media'];
-            } elseif (isset($file['file'])) {
-                $refs['files'][] = $file['file'];
+            if ($file !== null) {
+                $refs['media'][] = $file;
             }
 
             return $do;
@@ -246,21 +241,15 @@ final class ButtonLink
     }
 
     /**
-     * The library file a stored file value names: its row ulid when set, else (a body saved before
-     * files were named by row) its storage key; null when it names neither.
+     * The upper-case row ulid of the library file a stored file value names, null when it names none.
      *
      * @param  array<array-key, mixed>  $do
-     * @return array{media: string}|array{file: string}|null
      */
-    public static function fileRef(array $do): ?array
+    public static function fileRef(array $do): ?string
     {
         $media = is_string($do['media'] ?? null) ? strtoupper(trim($do['media'])) : '';
-        if ($media !== '') {
-            return ['media' => $media];
-        }
-        $file = is_string($do['file'] ?? null) ? trim($do['file']) : '';
 
-        return $file !== '' ? ['file' => $file] : null;
+        return $media !== '' ? $media : null;
     }
 
     /**
@@ -270,13 +259,12 @@ final class ButtonLink
      * @param  array<array-key, mixed>  $props
      * @param  array<array-key, mixed>  $schema
      * @param  array<string, string>  $pages  entry ulid => public path
-     * @param  array<string, string>  $files  older storage key => file address
      * @param  array<string, string>  $media  upper-case media ulid => file address
      * @return array<array-key, mixed>
      */
-    public static function resolve(array $props, array $schema, array $pages, array $files, array $media = []): array
+    public static function resolve(array $props, array $schema, array $pages, array $media = []): array
     {
-        return self::walk($props, $schema, static function (array $do) use ($pages, $files, $media): array {
+        return self::walk($props, $schema, static function (array $do) use ($pages, $media): array {
             unset($do[self::RESOLVED]);
             $kind = $do['k'] ?? null;
             $found = null;
@@ -285,11 +273,7 @@ final class ButtonLink
                 $found = is_string($ref) ? ($pages[$ref] ?? null) : null;
             } elseif ($kind === 'file') {
                 $ref = self::fileRef($do);
-                $found = match (true) {
-                    isset($ref['media']) => $media[strtoupper($ref['media'])] ?? null,
-                    isset($ref['file']) => $files[$ref['file']] ?? null,
-                    default => null,
-                };
+                $found = $ref !== null ? ($media[$ref] ?? null) : null;
             }
             if ($found !== null) {
                 $do[self::RESOLVED] = $found;
@@ -376,13 +360,6 @@ final class ButtonLink
         }
 
         return $link.'?subject='.rawurlencode($subject);
-    }
-
-    /** A storage key as the library writes it: a relative path, nothing a browser reads as an address. */
-    private static function isKey(string $key): bool
-    {
-        return strlen($key) <= SafeLink::MAX_LENGTH && ! str_contains($key, '://')
-            && preg_match('~\A[\w.-]+(?:/[\w.-]+)*\z~', $key) === 1;
     }
 
     /**
