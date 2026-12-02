@@ -276,6 +276,22 @@ it('takes only the shared block it names off the page when «Bỏ khỏi trang»
     });
 });
 
+it('has the builder panel name the shared block it takes off the page, and a stale call removes nothing', function (): void {
+    $user = spkMember(SPK_EDITOR);
+    $block = spkBlock(1, 'khoi-da-xoa', 'Khối đã xóa');
+    $ulid = strtoupper($block->ulid);
+    $entry = spkPage($user, [spkCta('Đầu trang'), spkRef($ulid), spkCta('Cuối trang')]);
+    app(Tenancy::class)->enter(1, fn () => $block->delete());
+
+    app(Tenancy::class)->enter(1, function () use ($user, $entry, $ulid): void {
+        $c = Livewire::actingAs($user)->test(Editor::class, ['ulid' => $entry->ulid])->call('openBuilder');
+        expect(html_entity_decode($c->html(), ENT_QUOTES))->toContain("remove(1, false, '{$ulid}')");
+        // the block that sat at place 1 is gone; the ulid no longer matches what is there now
+        $c->call('removeBlock', 1, $ulid)->call('removeBlock', 1, $ulid)
+            ->assertSet('blocks', [spkCta('Đầu trang'), spkCta('Cuối trang')]);
+    });
+});
+
 it('says a placed draft is not seen yet, and tells a member who may not edit blocks to ask', function (): void {
     $editor = spkMember(SPK_EDITOR);
     $author = spkMember(SPK_AUTHOR);
