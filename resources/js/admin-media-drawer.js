@@ -7,6 +7,8 @@
 // differ from what is stored (data-orig), told to the footer as the window event 'mdrw-dirty'.
 // After «Lưu» the server's 'media-detail-saved' names the first language in error, which then
 // shows with its field focused. «Sao chép» copies the file address; the toast is the page's.
+// «Thay tệp» is the part 'bsMediaReplace', beside the panel (its dialog must not be trapped in it).
+import { presign } from './media-upload-pipeline.js';
 
 /**
  * @param {{ source: string, names: Record<string, string>, few: boolean, near: number, w: Record<string, string> }} cfg
@@ -190,6 +192,118 @@ export function mediaDrawer(cfg) {
     };
 }
 
+/**
+ * «Thay tệp»: the question, then the file chooser (opened inside the click that answered it, as
+ * browsers ask), then the upload of the chosen file straight to storage, and the server's
+ * replaceDetail, which checks everything again and says how it went. The part lives as long as its
+ * file's drawer: closing the drawer stops the upload, and nothing is replaced.
+ *
+ * @param {{ ulid: string, presign: string, types: string[], max: number, ok: string, held: string }} cfg
+ *   the open file, the presign address, the types its group takes, the size limit, the word of the
+ *   question's button (its title comes with the event: the name may change with the file), and the
+ *   sentence about places that hold the address as plain text, counted when the question opens.
+ */
+export function mediaReplace(cfg) {
+    let abort = null;
+    let wire = null; // the page's own: $wire finds nothing once this part is off the page
+    let sent = false; // the server has been asked: the answer is its own toast
+
+    return {
+        ask: null,
+        held: '',
+
+        init() {
+            wire = window.Livewire.find(this.$wire.$id);
+        },
+
+        destroy() {
+            if (abort) {
+                abort.abort();
+                abort = null;
+                this.busy(false);
+                if (!sent) {
+                    wire.replaceFailed('replace_gone');
+                }
+            }
+        },
+
+        show(title) {
+            if (!abort) {
+                this.ask = { title, ok: cfg.ok };
+                this.held = '';
+                wire.replaceHeld(cfg.ulid).then((n) => {
+                    if (n > 0) {
+                        this.held = cfg.held.replace(':n', n < 50 ? n : '50+');
+                    } else if (n < 0 && this.ask) {
+                        this.close();
+                        wire.replaceFailed('replace_held');
+                    }
+                }, () => {});
+            }
+        },
+
+        close() {
+            this.ask = null;
+        },
+
+        choose() {
+            this.$refs.file.value = ''; // the same file again is a new choice
+            this.$refs.file.click();
+            this.close();
+        },
+
+        async send(file) {
+            if (!file || abort) {
+                return;
+            }
+            if (!cfg.types.includes(file.type)) {
+                wire.replaceFailed('replace_group');
+
+                return;
+            }
+            if (file.size > cfg.max) {
+                wire.replaceFailed('too_large');
+
+                return;
+            }
+            const mine = new window.AbortController();
+            abort = mine;
+            sent = false;
+            this.busy(true);
+            try {
+                const { url, headers, tempKey } = await presign(cfg.presign, file, { replaces: cfg.ulid }, mine.signal);
+                const put = await fetch(url, { method: 'PUT', headers, body: file, signal: mine.signal });
+                if (!put.ok) {
+                    throw new Error('put ' + put.status);
+                }
+                if (abort !== mine) {
+                    return; // closed at the very end of the upload
+                }
+                sent = true;
+                await wire.replaceDetail(cfg.ulid, tempKey);
+            } catch (e) {
+                if (abort === mine) {
+                    wire.replaceFailed(e && typeof e.reason === 'string' ? e.reason : 'unexpected');
+                }
+            } finally {
+                if (abort === mine) {
+                    this.ended();
+                }
+            }
+        },
+
+        ended() {
+            abort = null;
+            this.busy(false);
+        },
+
+        busy(on) {
+            window.dispatchEvent(new window.CustomEvent('mdrw-replacing', { detail: on }));
+        },
+    };
+}
+
 if (typeof window !== 'undefined' && window.Alpine) {
+    window.Alpine.data('bsMediaReplace', mediaReplace);
     window.Alpine.data('bsMediaDrawer', mediaDrawer);
 }

@@ -7,7 +7,9 @@ use App\Modules\Media\Actions\RegisterMediaUpload;
 use App\Modules\Media\Actions\UploadMedia;
 use App\Modules\Media\Exceptions\MediaRejectedException;
 use App\Modules\Media\Jobs\DeleteLargeMediaFolder;
+use App\Modules\Media\Models\Media;
 use App\Modules\Media\Models\MediaFolder;
+use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteDirectory;
 use Illuminate\Http\JsonResponse;
@@ -15,6 +17,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use RuntimeException;
 
@@ -40,6 +43,7 @@ final class MediaUploadController
                 'filename' => ['required', 'string', 'max:255'],
                 'mime' => ['required', 'string', 'max:100'],
                 'size' => ['required', 'integer', 'min:1'],
+                'replaces' => ['nullable', 'string', 'max:26'],
             ]);
 
             $result = $presign->handle(
@@ -47,6 +51,7 @@ final class MediaUploadController
                 (string) $request->string('mime'),
                 $request->integer('size'),
                 $sites->nameOfCurrent($current),
+                $this->replacedSize($request),
             );
         } catch (ValidationException $e) {
             return response()->json(['message' => $e->getMessage(), 'errors' => $e->errors()], 422);
@@ -151,6 +156,18 @@ final class MediaUploadController
         }
 
         return $folder->id;
+    }
+
+    /**
+     * The size of the live file «Thay tệp» is uploading for (its ulid), read through the site scope:
+     * another website's file, a trashed or an unknown one counts as none. It only decides the early
+     * «out of room» answer; the replace itself checks the row and its rights again.
+     */
+    private function replacedSize(Request $request): int
+    {
+        $ulid = (string) $request->string('replaces');
+
+        return Str::isUlid($ulid) ? Cast::int(Media::query()->where('ulid', $ulid)->value('size')) : 0;
     }
 
     private function actorId(): ?int

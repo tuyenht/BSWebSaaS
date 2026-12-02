@@ -63,7 +63,7 @@
          opener: null,
          init() { {!! $opener !!} document.body.style.overflow = 'hidden'; this.$nextTick(() => this.$refs.x.focus()); },
          destroy() { document.body.style.overflow = ''; {!! $giveBack !!} },
-         above() { return [...document.querySelectorAll('[role=dialog][aria-modal=true]')].some((d) => d !== this.$refs.panel && d.getClientRects().length > 0); },
+         above() { return [...document.querySelectorAll('[role=dialog][aria-modal=true], [role=alertdialog][aria-modal=true]')].some((d) => d !== this.$refs.panel && d.getClientRects().length > 0); },
          hide() { if (this.$refs.panel.hasAttribute('aria-busy')) return; if (this.held()) return; {!! $hideBody !!} },
          held() {
              const box = @js($guard) && document.getElementById(@js($guard)); const g = box && box.querySelector('[data-unsaved-guard]');

@@ -49,6 +49,42 @@ async function rejection(res, fallback) {
 }
 
 /**
+ * Asks the server for the signed PUT of one file: { url, headers, tempKey }. A refusal throws with
+ * its reason (withReason).
+ *
+ * @param {string} presignUrl
+ * @param {{ name: string, type: string, size: number }} file
+ * @param {{ replaces?: string }} extra  the file it takes the place of («Thay tệp»)
+ * @param {AbortSignal} [signal]
+ */
+export async function presign(presignUrl, file, extra = {}, signal = undefined) {
+    const res = await fetch(presignUrl, {
+        method: 'POST',
+        signal,
+        headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+            'X-CSRF-TOKEN': csrfToken(),
+        },
+        body: JSON.stringify({ filename: file.name, mime: file.type, size: file.size, ...extra }),
+    });
+    if (!res.ok) {
+        throw await rejection(res, 'Không tạo được phiên tải lên.');
+    }
+
+    const data = await res.json();
+
+    // Forward ONLY the signed headers; drop Host (a forbidden header the browser rejects).
+    const headers = {};
+    for (const [name, value] of Object.entries(data.headers || {})) {
+        if (name.toLowerCase() === 'host') continue;
+        headers[name] = Array.isArray(value) ? value[0] : value;
+    }
+
+    return { url: data.url, headers, tempKey: data.tempKey };
+}
+
+/**
  * Wire the presign/register (R2) or XHR (local dev) upload plugin onto an Uppy instance from the
  * island's data-* config. Returns { directToStorage, registerFile } — the caller calls registerFile
  * on each `upload-success` (R2 path) to finalize the row (the real magic-byte/size/hash gate).
@@ -70,30 +106,10 @@ export function usePipeline(uppy, cfg, AwsS3, XHRUpload) {
                     uppy.setFileMeta(file.id, dims);
                 }
 
-                const res = await fetch(cfg.presignUrl, {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        Accept: 'application/json',
-                        'X-CSRF-TOKEN': csrfToken(),
-                    },
-                    body: JSON.stringify({ filename: file.name, mime: file.type, size: file.size }),
-                });
-                if (!res.ok) {
-                    throw await rejection(res, 'Không tạo được phiên tải lên.');
-                }
+                const { url, headers, tempKey } = await presign(cfg.presignUrl, file);
+                uppy.setFileMeta(file.id, { tempKey });
 
-                const data = await res.json();
-                uppy.setFileMeta(file.id, { tempKey: data.tempKey });
-
-                // Forward ONLY the signed headers; drop Host (a forbidden header the browser rejects).
-                const headers = {};
-                for (const [name, value] of Object.entries(data.headers || {})) {
-                    if (name.toLowerCase() === 'host') continue;
-                    headers[name] = Array.isArray(value) ? value[0] : value;
-                }
-
-                return { method: 'PUT', url: data.url, headers, fields: {} };
+                return { method: 'PUT', url, headers, fields: {} };
             },
         });
     } else {

@@ -9,6 +9,7 @@ use App\Modules\Media\Actions\RegisterMediaUpload;
 use App\Modules\Media\Actions\TrashMedia;
 use App\Modules\Media\Actions\UploadMedia;
 use App\Modules\Media\Exceptions\MediaRejectedException;
+use App\Modules\Media\Jobs\DropFreedObjects;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Services\EnsureMediaFromKey;
 use App\Modules\Media\Support\MediaStorage;
@@ -24,6 +25,7 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
 
@@ -41,8 +43,18 @@ beforeEach(function (): void {
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
     Storage::fake('r2');
+    Queue::fake([DropFreedObjects::class]);
     config(['media.storage_enforce' => false]);
 });
+
+/** Runs the looks the upload queued for later at a stored copy that lost its row. */
+function mscLook(): void
+{
+    $jobs = Queue::pushed(DropFreedObjects::class);
+    test()->travel(16)->minutes();
+    $jobs->each(fn (DropFreedObjects $job) => app()->call([$job, 'handle']));
+    test()->travelBack();
+}
 
 /** A real 1×1 PNG; $tail after its end makes another file (another hash) that still sniffs as PNG. */
 function mscPng(string $tail = ''): string
@@ -245,12 +257,14 @@ it('refuses an upload past the plan once the storage switch is on, keeping nothi
     $tempKey = '_incoming/x/01c.png';
     expect(fn () => mscRegister(1, $tempKey, mscPng(str_repeat('c', 60))))
         ->toThrow(fn (MediaRejectedException $e) => expect($e->reason)->toBe('storage_full'));
+    mscLook();
     expect(app(Tenancy::class)->enter(1, fn () => Media::withTrashed()->count()))->toBe(0)
         ->and(Storage::disk('r2')->allFiles())->toBe([])
         ->and(mscTotals()['bytes'])->toBe(1048576 - 50);
 
     expect(fn () => mscUpload(1, 'd.png', mscPng(str_repeat('d', 60))))
         ->toThrow(fn (MediaRejectedException $e) => expect($e->reason)->toBe('storage_full'));
+    mscLook();
     expect(app(Tenancy::class)->enter(1, fn () => Media::withTrashed()->count()))->toBe(0)
         ->and(Storage::disk('r2')->allFiles())->toBe([]);
 
@@ -282,6 +296,7 @@ it('keeps nothing of a refused upload when the endpoint answers the refusal and 
     }
 
     $response->assertStatus(422)->assertJson(['reason' => 'storage_full']);
+    mscLook();
     expect(DB::connection('pgsql_admin')->table('media')->count())->toBe(0)
         ->and(Storage::disk('r2')->allFiles())->toBe([])
         ->and(mscTotals()['bytes'])->toBe(1048576 - 50);
@@ -304,11 +319,12 @@ it('keeps nothing of a refused link import when the screen shows the refusal and
             ->assertHasErrors('pickerUrlInput');
 
         expect(Media::withTrashed()->count())->toBe(0)
-            ->and(mscTotals()['bytes'])->toBe(1048576 - 50)
-            ->and(Storage::disk('r2')->allFiles())->toBe([]);
+            ->and(mscTotals()['bytes'])->toBe(1048576 - 50);
     });
 
-    expect(DB::connection('pgsql_admin')->table('media')->count())->toBe(0);
+    mscLook();
+    expect(DB::connection('pgsql_admin')->table('media')->count())->toBe(0)
+        ->and(Storage::disk('r2')->allFiles())->toBe([]);
 })->with(['library', 'shared picker']);
 
 it('drops the stored copy of a new file when its request rolls back, never the copy of a file already there', function (): void {
@@ -330,6 +346,7 @@ it('drops the stored copy of a new file when its request rolls back, never the c
     expect($later(fn () => app(UploadMedia::class)->handle(UploadedFile::fake()->createWithContent('a-again.png', mscPng('a')))))
         ->toThrow(RuntimeException::class);
 
+    mscLook();
     expect(app(Tenancy::class)->enter(1, fn () => Media::withTrashed()->pluck('id')->all()))->toBe([$a->id])
         ->and(Storage::disk('r2')->allFiles())->toBe([$a->storage_key])
         ->and(mscTotals())->toBe(['bytes' => $a->size, 'trash' => 0]);

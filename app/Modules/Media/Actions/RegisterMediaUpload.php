@@ -9,11 +9,11 @@ use App\Modules\Media\Services\PdfPages;
 use App\Modules\Media\Support\MediaKey;
 use App\Modules\Media\Support\MediaKeyPrefix;
 use App\Modules\Media\Support\MediaStorage;
+use App\Modules\Media\Support\ObjectClaims;
+use App\Modules\Media\Support\StagedUpload;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
-use finfo;
 use Illuminate\Database\Eloquent\Collection;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 
@@ -22,7 +22,7 @@ use Illuminate\Support\Facades\Storage;
  * an opaque temp key (PresignMediaUpload) — bypassing PHP's upload limit / the Livewire-temp endpoint
  * / the reverse-proxy entirely. THIS is the real gate (presign's checks are advisory): it verifies
  * the temp key was issued to THIS site (cross-tenant guard), reads the object once to sniff magic
- * bytes + compute the full SHA-256 + check the real size, dedups, then R2-internal-copies it to the
+ * bytes + compute the full SHA-256 + check the real size (StagedUpload), dedups, then R2-internal-copies it to the
  * final content-hash key and records the row. A spoofed / oversize / foreign upload is rejected and
  * its temp object deleted — the bytes never become a usable media row. A new row counts its size into
  * the library's storage total (MediaStorage) as the last write; with the storage switch on, this is
@@ -54,44 +54,10 @@ final readonly class RegisterMediaUpload
 
         $disk = Storage::disk(MediaKey::disk());
 
-        // 1) Cross-tenant guard — the temp key MUST have been issued to the current site (presign
-        // recorded it). A client replaying another site's temp key cannot register its object.
-        $ownershipKey = PresignMediaUpload::ownershipKey($tempKey);
-        $owner = Cache::get($ownershipKey);
-        // Cache may return the site_id as a string; a missing/forged key normalizes to 0 (never a
-        // real site_id) → rejected. site_id is never 0, so this is a safe equality.
-        $ownerId = is_numeric($owner) ? (int) $owner : 0;
-        if ($ownerId !== $this->current->id()) {
-            // The key came from the client: it may name another site's file, so storage is never
-            // touched here (abandoned staging objects expire through the `_incoming/` lifecycle),
-            // and the real owner's claim stays in the cache so a replay cannot spoil its upload.
-            throw new MediaRejectedException('upload_session_invalid');
-        }
-        Cache::forget($ownershipKey);
-        if (! $disk->exists($tempKey)) {
-            throw new MediaRejectedException('upload_missing');
-        }
-
-        // 2) Size FIRST via HEAD — the presigned PUT does NOT cap size, so reject a huge object
-        // BEFORE loading it into memory (otherwise get() would OOM the worker on a malicious upload).
-        if ($disk->size($tempKey) > UploadMedia::MAX_KB * 1024) {
-            $disk->delete($tempKey);
-            throw new MediaRejectedException('too_large');
-        }
-
-        // 3) Now safe to read the object (≤ cap) — sniff + hash come from the same bytes.
-        $contents = (string) $disk->get($tempKey);
-
-        // 4) Real MIME from magic bytes — NEVER trust the client header/extension.
-        $mime = (string) new finfo(FILEINFO_MIME_TYPE)->buffer($contents);
-        $ext = UploadMedia::MIME_EXT[$mime] ?? null;
-        if ($ext === null) {
-            $disk->delete($tempKey);
-            throw new MediaRejectedException('unsupported_type');
-        }
-
-        // 5) Full SHA-256 — the dedup column (separate from the short cache-bust suffix in the key).
-        $hash = hash('sha256', $contents);
+        // 1-5) the temp key was issued to this site; real size, real type from the bytes, full SHA-256
+        $upload = StagedUpload::take($tempKey, $this->current);
+        $mime = $upload->mime;
+        $hash = $upload->hash;
 
         // 6) Dedup within (site, collection, hash) — return the master, drop the temp object.
         // withTrashed: the UNIQUE(site,collection,hash) index doesn't know about soft-deletes,
@@ -105,13 +71,13 @@ final readonly class RegisterMediaUpload
         // The restore is the last write, after every call to storage.
         if ($existing instanceof Media) {
             if ($existing->trashed() && ! $mayRestore) {
-                $disk->delete($tempKey);
+                $upload->drop();
                 throw new MediaRejectedException('in_trash');
             }
-            if (! $disk->exists($existing->storage_key) && ! MediaKey::copyAs($disk, $tempKey, $existing->storage_key, $mime)) {
+            if (! $disk->exists($existing->storage_key) && ! $upload->copyTo($existing->storage_key)) {
                 throw new MediaRejectedException('storage_failed');
             }
-            $disk->delete($tempKey);
+            $upload->drop();
             if ($existing->trashed()) {
                 $this->trash->restore(new Collection([$existing]));
             }
@@ -122,17 +88,18 @@ final readonly class RegisterMediaUpload
         // 7) Final opaque content-hash key under the website's code (unique within the website) + R2-internal copy with the
         // server's own headers (the client chose the temp object's Content-Type), drop temp.
         $slug = MediaKey::slugFromFilename($filename);
-        $finalKey = MediaKey::unique($this->prefix->forNewObject($collection), $slug, $hash, $ext);
+        $finalKey = MediaKey::unique($this->prefix->forNewObject($collection), $slug, $hash, $upload->ext);
+        ObjectClaims::claim($finalKey); // until the row is committed, nobody deletes what is stored there
         // copy() returns bool on this disk ('throw' => false) — unchecked failure would persist
         // a row whose object never existed: an unrenderable orphan the picker shows as broken.
-        if (! MediaKey::copyAs($disk, $tempKey, $finalKey, $mime)) {
+        if (! $upload->copyTo($finalKey)) {
             throw new MediaRejectedException('storage_failed');
         }
-        $disk->delete($tempKey);
+        $upload->drop();
 
         // 8) Persist — BelongsToSite stamps site_id; createOrFirst is race-safe on (site,collection,hash).
         // 9) Count a row really created into the library's storage total, as the last write.
-        $create = function () use ($collection, $hash, $slug, $finalKey, $filename, $mime, $contents, $width, $height, $createdBy, $folderId): Media {
+        $create = function () use ($collection, $hash, $slug, $finalKey, $filename, $mime, $upload, $width, $height, $createdBy, $folderId): Media {
             $media = Media::query()->createOrFirst(
                 ['collection' => $collection, 'hash' => $hash],
                 [
@@ -141,7 +108,7 @@ final readonly class RegisterMediaUpload
                     'disk' => MediaKey::disk(),
                     'original_filename' => $filename,
                     'mime' => $mime,
-                    'size' => strlen($contents),
+                    'size' => $upload->size(),
                     'width' => $width,
                     'height' => $height,
                     'created_by' => $createdBy,
