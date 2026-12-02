@@ -24,6 +24,10 @@
 //     is dragged) it goes last and the slot says «Thả vào cuối trang»; the handle is 44 × 44 on touch;
 //     «Sao chép khối» then «Dán khối đã sao chép» (editor-clip) send copyBlock and pasteBlock, and nothing
 //     is written to the browser's storage;
+//   - «Mẫu trang dựng sẵn» on a page that has blocks: «Áp nhầm? …» under the cards; a card asks first
+//     (alertdialog, the focus on «Hủy», three answers), Escape sends nothing and gives the focus back to
+//     the card that opened the dialog; «Thay toàn bộ N khối» sends the template with 'replace', and
+//     Ctrl+Z then sends the layout as it was before it (editor-clip);
 //   - text sizes Lớn and Cực lớn, the dark theme, and axe (WCAG 2 A/AA, contrast included) on the open
 //     layer and each dialog; a clean console all along.
 //
@@ -942,6 +946,88 @@ try {
     check('«Dán khối đã sao chép» shows the copied block\'s name', /Dán khối đã sao chép/.test(card.text) && /Kêu gọi/.test(card.text) && card.h >= 44, card);
     const storeAfter = await evaluate('JSON.stringify([Object.keys(localStorage).sort(),Object.keys(sessionStorage).sort()])');
     check('nothing of the copy kept in the browser\'s storage', storeAfter === storeBefore, { storeBefore, storeAfter });
+
+    // «Mẫu trang dựng sẵn» on a page that has blocks (board 27 :1077, :975), with real clicks and keys. The
+    // static copy answers applyPageTemplate(key) on a page with blocks with the editor's question and an
+    // answer with { at: 0 }, one change (serve.mjs): what is checked is the dialogs, the focus and the calls.
+    const askBox = `document.querySelector('[data-tpl-ask] [role=alertdialog]')`;
+    const tplBox = `document.querySelector('[data-tpl-picker] [role=dialog]')`;
+    // a real click on the shown button of the question whose words match
+    const clickAsk = async (words) => {
+        const p = await evaluate(`(()=>{const b=[...${askBox}.querySelectorAll('button')].find(b=>(${shown})(b)&&b.textContent.replace(/\\s+/g,' ').trim().startsWith(${JSON.stringify(words)}));if(!b)return null;const r=b.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
+        if (!p) { throw new Error(`no «${words}» in the question`); }
+        for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
+            await send('Input.dispatchMouseEvent', { type, x: p.x, y: p.y, button: 'left', clickCount: 1 });
+        }
+    };
+    // the first card, scrolled to the middle of the dialog first (clear of the search box held at its top)
+    const pickCard = async () => {
+        await evaluate(`(document.querySelector('[data-tpl-picker] .tpl-pick__card').scrollIntoView({ block: 'center' }), true)`);
+        await sleep(150);
+        await click('[data-tpl-picker] .tpl-pick__card');
+    };
+    const openAsk = async () => {
+        await click('[data-tpl-open]');
+        await until(`(${shown})(${tplBox})`, 'the template dialog');
+        await sleep(400);
+        await pickCard();
+        await until(`(${shown})(${askBox})`, 'the question');
+        await sleep(500);
+    };
+    for (const [w, h] of [[1366, 900], [390, 844]]) {
+        await open(w, h, { screen: 'editor-clip' });
+        await evaluate(watchCalls);
+        await idle();
+        if (w < 1024) {
+            await click('.pb-tb button[x-on\\:click^="openDrawer(\'left\'"]');
+            await sleep(400);
+        }
+        await evaluate(`(()=>{${HOST}.tab='lib';return true})()`);
+        await until(`(${shown})(document.querySelector('[data-tpl-open]'))`, 'the template card in «Thêm Khối»');
+        await sleep(300);
+        const before = await evaluate(`${HOST}.snapNow()`);
+        const key = await evaluate(`document.querySelector('[data-tpl-picker] .tpl-pick__card').dataset.tpl`);
+        await click('[data-tpl-open]');
+        await until(`(${shown})(${tplBox})`, 'the template dialog');
+        await sleep(400);
+        const hint = await evaluate(`(()=>{const e=document.querySelector('[data-tpl-undo-hint]');e?.scrollIntoView({block:'nearest'});return e&&(${shown})(e)?{text:e.textContent.replace(/\\s+/g,' ').trim(),icon:!!e.querySelector('svg')}:null})()`);
+        check(`«Áp nhầm? …» with its icon under the templates at ${w} (board 27:975)`, !!hint && hint.icon && hint.text === 'Áp nhầm? Bấm Hoàn tác (↶ trên thanh công cụ hoặc Ctrl+Z) để bỏ mẫu vừa áp.', { hint });
+        await shot(`templates-hint-${w}`);
+        await pickCard();
+        await until(`(${shown})(${askBox})`, 'the question');
+        await sleep(500);
+        const q = await evaluate(`(()=>{const d=${askBox};const a=document.activeElement;const said=document.getElementById(d.getAttribute('aria-describedby'));return {title:d.querySelector('h2').textContent.trim(),labelled:document.getElementById(d.getAttribute('aria-labelledby'))?.textContent.trim(),text:said?said.textContent.replace(/\\s+/g,' ').trim():'',focus:a?a.textContent.trim():null,inside:d.contains(a),buttons:[...d.querySelectorAll('button')].filter(b=>(${shown})(b)).map(b=>b.textContent.replace(/\\s+/g,' ').trim()),picker:(${shown})(${tplBox}),modal:d.getAttribute('aria-modal')}})()`);
+        check(`a card on a page that has blocks asks first, in place of the template dialog, the focus on «Hủy» at ${w}`,
+            /^Áp mẫu “.+” cho trang Dịch vụ\?$/.test(q.title) && q.labelled === q.title && q.modal === 'true' && q.text.startsWith('Trang đang có 5 khối. “Thay toàn bộ” sẽ bỏ 5 khối này và đặt 3 khối của mẫu vào chỗ đó;')
+            && q.inside && q.focus === 'Hủy' && !q.picker && JSON.stringify(q.buttons) === JSON.stringify(['Hủy', 'Thêm vào cuối trang', 'Thay toàn bộ 5 khối']), q);
+        await noScroll(`at ${w} template question`);
+        await axe(`template question ${w}`, '[data-tpl-ask] [role=alertdialog]');
+        await shot(`template-ask-${w}`);
+        await press('Escape');
+        await sleep(400);
+        const esc = await evaluate(`(()=>{const a=document.activeElement;return {open:(${shown})(${askBox}),back:a===document.querySelector('[data-tpl-open]'),on:a?.className??a?.tagName}})()`);
+        let sent = (await calls()).filter(([m]) => m === 'applyPageTemplate');
+        check(`Escape closes the question, sends nothing more and gives the focus back to «Mẫu trang» at ${w}`, !esc.open && esc.back && JSON.stringify(sent) === JSON.stringify([['applyPageTemplate', [key, null]]]), { esc, sent });
+        if (w < 1024) {
+            continue;
+        }
+        // «Thay toàn bộ 5 khối», then Ctrl+Z: the template goes with 'replace' and the step before comes back
+        await openAsk();
+        await clickAsk('Thay toàn bộ');
+        await until(`!(${shown})(${askBox})`, 'the question closing');
+        await sleep(300);
+        await idle();
+        const after = await evaluate(`(()=>{const a=document.activeElement;return {back:a===document.querySelector('[data-tpl-open]'),undo:document.querySelector('[data-pb-undo]').getAttribute('aria-disabled')}})()`);
+        sent = (await calls()).filter(([m]) => m === 'applyPageTemplate');
+        check('«Thay toàn bộ 5 khối» sends the template with \'replace\', the focus back on «Mẫu trang», «Hoàn tác» on',
+            JSON.stringify(sent.at(-1)) === JSON.stringify(['applyPageTemplate', [key, 'replace']]) && after.back && after.undo === 'false', { sent, after });
+        await evaluate(`(()=>{window.__calls.length=0;${HOST}.toast=null;return true})()`);
+        await chord('z', ['ctrl']);
+        await sleep(300);
+        await idle();
+        const restores = (await calls()).filter(([m]) => m === 'restoreLayout').map(([, a]) => a[0]);
+        check('Ctrl+Z after a template puts back the layout from before it', restores.length === 1 && restores[0] === before, { restores: restores.map((r) => r.slice(0, 80)), before: before.slice(0, 80) });
+    }
 } catch (e) {
     console.error(`could not finish: ${e.message}`);
     results.error = e.message;

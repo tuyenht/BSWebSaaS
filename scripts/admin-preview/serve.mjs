@@ -7,7 +7,9 @@
  *   POST /livewire/update → each component sent back as it came, with no effects (no back end behind
  *                            this static copy): nothing redraws, and a script awaiting the call goes on;
  *                            a call that changes a page's blocks counts one change (layoutVersion + 1),
- *                            as the editor does, so the builder's «Hoàn tác» sees a step
+ *                            as the editor does, so the builder's «Hoàn tác» sees a step; a template
+ *                            sent without an answer onto a page that has blocks comes back with the
+ *                            editor's question (applyPageTemplate's `ask`) and changes nothing
  *   POST …/builder-preview → the builder frame's page saved by the render (editor-builder-frame.html),
  *                            carrying the nonce the form sent, so the full-screen builder draws its page
  *   everything else       → public/ (the built assets live under public/build)
@@ -32,8 +34,27 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 
 // only once per app instance; a multi-page render leaves them on the first page only. Borrow the
 // dashboard's for any page that lacks them, so Alpine boots and loading parts stay hidden everywhere.
 const CHANGES = new Set(['addBlock', 'duplicateBlock', 'moveUp', 'moveDown', 'removeBlock', 'insertBlockPreset', 'applyPageTemplate']);
+// a snapshot's value, Livewire's [value, meta] pair for an array
+const plain = (v) => (Array.isArray(v) && v.length === 2 && v[1] !== null && typeof v[1] === 'object' && !Array.isArray(v[1]) && 's' in v[1] ? v[0] : v);
+// applyPageTemplate(key) with no answer on a page that has blocks: the editor's question, as AppliesPageTemplates
+// asks it (the static copy holds no template, so it names the key and three blocks)
+function asked(c, x) {
+    if (x.method !== 'applyPageTemplate' || (x.params?.[1] ?? null) !== null) {
+        return null;
+    }
+    try {
+        const data = JSON.parse(c.snapshot).data ?? {};
+        const blocks = plain(data.blocks);
+        const n = Array.isArray(blocks) ? blocks.length : 0;
+        const title = String(plain(data.title) ?? '').trim();
+
+        return n > 0 ? { ask: { n, m: 3, name: String(x.params?.[0] ?? ''), page: title } } : null;
+    } catch {
+        return null;
+    }
+}
 function counted(c) {
-    if (!(c.calls ?? []).some((x) => CHANGES.has(x.method))) {
+    if (!(c.calls ?? []).some((x) => CHANGES.has(x.method) && asked(c, x) === null)) {
         return c.snapshot;
     }
     try {
@@ -94,7 +115,7 @@ createServer(async (req, res) => {
             } catch {
                 sent = [];
             }
-            const components = sent.map((c) => ({ snapshot: counted(c), effects: { returns: (c.calls ?? []).map(() => null) } }));
+            const components = sent.map((c) => ({ snapshot: counted(c), effects: { returns: (c.calls ?? []).map((x) => asked(c, x) ?? (x.method === 'applyPageTemplate' ? { at: 0 } : null)) } }));
 
             return send(res, 200, TYPES['.json'], JSON.stringify({ components, assets: [] }));
         }
