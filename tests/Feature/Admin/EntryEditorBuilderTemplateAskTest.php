@@ -247,6 +247,44 @@ it('applies an answer only on the layout it was asked about: no version, an old 
     });
 })->with(['append', 'replace']);
 
+it('counts a change typed in the same request: an answer riding with it asks again, a question riding with it gives the version after it', function (string $mode): void {
+    app(Tenancy::class)->enter(1, function () use ($mode): void {
+        $member = tasMember();
+        $template = tasWithPictures();
+        $component = Livewire::actingAs($member)->test(Editor::class, ['ulid' => tasPage($member, tasOwnBlocks())->ulid]);
+        $version = $component->get('layoutVersion');
+
+        // the question sent along with a heading typed: it names the version the layout has once that change is in
+        $asked = [];
+        $component->update(
+            calls: [['method' => 'applyPageTemplate', 'params' => [$template['key']], 'path' => '']],
+            updates: ['blocks.0.props.heading' => 'Gõ trước khi hỏi'],
+        )->assertReturned(function (mixed $r) use (&$asked): bool {
+            $asked = $r['ask'] ?? [];
+
+            return true;
+        });
+        expect($asked['v'] ?? null)->toBe($version + 1)
+            ->and($component->get('layoutVersion'))->toBe($version + 1);
+
+        // the answer sent along with another heading typed: nothing applied, asked again on the layout after it
+        $component->update(
+            calls: [['method' => 'applyPageTemplate', 'params' => [$template['key'], $mode, $asked['v']], 'path' => '']],
+            updates: ['blocks.0.props.heading' => 'Gõ cùng lúc trả lời'],
+        )->assertHasNoErrors()->assertNotDispatched('bs-toast')
+            ->assertReturned(fn (mixed $r): bool => ($r['ask']['n'] ?? null) === 2 && ($r['ask']['v'] ?? null) === $version + 2);
+        expect($component->get('blocks'))->toHaveCount(2)
+            ->and($component->get('blocks.0.props.heading'))->toBe('Gõ cùng lúc trả lời')
+            ->and(Media::query()->withTrashed()->count())->toBe(0);
+
+        // answered on its own with the version it was last given: applied, the typed heading kept when appended
+        $component->call('applyPageTemplate', $template['key'], $mode, $version + 2)
+            ->assertHasNoErrors()
+            ->assertReturned(['at' => $mode === 'append' ? 2 : 0]);
+        expect($component->get('blocks'))->toHaveCount(($mode === 'append' ? 2 : 0) + count($template['blocks']));
+    });
+})->with(['append', 'replace']);
+
 it('replaces every block with «Thay toàn bộ», and «Hoàn tác» brings them back', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $member = tasMember();
