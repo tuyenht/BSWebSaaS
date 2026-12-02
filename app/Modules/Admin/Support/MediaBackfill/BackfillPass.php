@@ -140,16 +140,16 @@ final class BackfillPass
         if (($do['k'] ?? null) !== 'file') {
             return $do;
         }
-        $ref = ButtonLink::fileRef($do);
-        if (isset($ref['media'])) {
+        if (ButtonLink::fileRef($do) !== null) {
             $this->tally($place, 'already');
 
             return $do;
         }
-        if (! isset($ref['file'])) {
+        $file = is_string($do['file'] ?? null) ? trim($do['file']) : '';
+        if ($file === '') {
             return $do;
         }
-        $row = $this->find($place, $ref['file'], ButtonLink::DOCUMENT_MIMES);
+        $row = $this->find($place, $file, ButtonLink::DOCUMENT_MIMES);
         if ($row === null) {
             return $do;
         }

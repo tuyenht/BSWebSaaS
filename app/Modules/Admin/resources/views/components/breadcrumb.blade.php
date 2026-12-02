@@ -15,7 +15,7 @@
     <a href="{{ \App\Modules\Admin\Errors\AdminErrorPages::home() }}" wire:navigate
        aria-label="{{ __('admin.dashboard') }}" title="{{ __('admin.dashboard') }}"
        class="hit-area -mx-1 inline-flex min-h-6 items-center rounded px-1 transition-colors hover:text-primary-text">
-        <x-bs-admin::icon name="ri-home-4" class="size-[min(1.5rem,calc(0.875rem+var(--user-text-boost)))] shrink-0" />
+        <x-bs-admin::icon name="ri-home-4" class="size-ic-sm shrink-0" />
     </a>
     @foreach ($items as $i => $item)
         <x-bs-admin::icon name="ri-arrow-right-s" :class="$glyph" />

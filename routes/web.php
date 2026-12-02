@@ -9,6 +9,7 @@ use App\Modules\Admin\Http\Controllers\LeadFileDownloadController;
 use App\Modules\Admin\Http\Controllers\MediaFileDownloadController;
 use App\Modules\Admin\Http\Controllers\OAuthController;
 use App\Modules\Admin\Http\Controllers\SessionController;
+use App\Modules\Admin\Http\Controllers\SupportBackController;
 use App\Modules\Admin\Http\Controllers\SupportSignInController;
 use App\Modules\Admin\Http\Controllers\ThemePreferenceController;
 use App\Modules\Admin\Http\Middleware\AddServerTiming;
@@ -90,9 +91,11 @@ use App\Modules\Storefront\Http\Middleware\EdgeCacheHeaders;
 use App\Modules\Storefront\Http\Middleware\PreloadHeadAssets;
 use App\Modules\Storefront\Http\Middleware\ShowSiteStatePage;
 use App\Modules\Storefront\Http\Middleware\StorefrontSession;
+use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Http\Controllers\CaddyAskController;
 use App\Modules\Tenancy\Http\Middleware\ServeOnPrimaryDomain;
 use App\Modules\Tenancy\Http\Middleware\SetCurrentSite;
+use App\Modules\Tenancy\Models\Site;
 use App\Modules\Theme\Theming\SiteSeo;
 use Illuminate\Auth\Events\Verified;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
@@ -191,10 +194,18 @@ Route::domain((string) config('tenancy.platform_host'))
         // One site's domain names; reading needs platform.sites.view, changing platform.sites.manage
         // (checked by the component on every request, including Livewire updates).
         Route::get('/sites/{ulid}/domains', DomainSettings::class)->name('platform.sites.domains');
+        // One site's approval workflow per content type (also the website page's «Quy trình duyệt» tab);
+        // seeing it needs platform.sites.view, changing a flow platform.workflows.manage (checked by
+        // the component on every request, including Livewire updates).
+        Route::get('/sites/{ulid}/workflows', WorkflowSettings::class)->name('platform.sites.workflows');
         Route::get('/audit', AuditIndex::class)->name('platform.audit.index');
         // "Đăng nhập hỗ trợ": every support session, read out of the audit trail; needs
         // platform.sites.impersonate (checked by the component on every request, actions included).
         Route::get('/support', SupportSessionsIndex::class)->name('platform.support.index');
+        // Where a website sends the support desk's browser back (a refused link, an ended session):
+        // the website list, with the start box open again on what was being started if that was
+        // under 10 minutes ago. Only the codes the box knows are taken from the address.
+        Route::get('/support/back', SupportBackController::class)->name('platform.support.back');
         // "Thông báo": the console has no notification store yet — the page shows its empty state.
         Route::get('/notifications', PlatformNotifications::class)->name('platform.notifications');
         // Plans and features (+ the read-only website types at #loai-website); writes need platform.billing.manage
@@ -335,9 +346,14 @@ Route::prefix(config('admin.prefix', 'admin'))
         // The site's domain names: whoever holds domains.view may look, domains.manage may change.
         // The component checks both itself (no route gate: a viewer gets the no-permission card).
         Route::get('/settings/domains', DomainSettings::class)->name('admin.settings.domains');
-        // Approval-workflow switchboard — platform operators only (no tenant role template
-        // grants this permission; super_admin passes via Gate::before).
-        Route::get('/settings/workflows', WorkflowSettings::class)->middleware('can:platform.workflows.manage')->name('admin.settings.workflows');
+        // The approval-workflow switchboard moved to the platform console: the older address sends an
+        // operator to this website's «Quy trình duyệt» tab there. The gate stays (no tenant role template
+        // grants the permission; super_admin passes via Gate::before), so a member learns nothing. 302,
+        // not 301: the target depends on the website and must not be cached by the browser.
+        Route::get('/settings/workflows', fn () => redirect()->route('platform.sites.show', [
+            'ulid' => Site::query()->whereKey(app(CurrentSite::class)->id())->value('ulid'),
+            'tab' => 'quy-trinh',
+        ]))->middleware('can:platform.workflows.manage')->name('admin.settings.workflows');
 
         // Per-user Customizer persistence (fetch/JSON) — any authenticated member, own prefs only.
         Route::post('/theme-preference', [ThemePreferenceController::class, 'store'])->name('admin.theme.save');

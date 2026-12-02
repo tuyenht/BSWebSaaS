@@ -1,63 +1,134 @@
-<div class="mx-auto max-w-4xl">
-    <div class="mb-4">
+@php
+    use App\Modules\Admin\Livewire\Platform\Sites\Detail;
+    use App\Modules\Admin\Support\Sites\SiteDirectory;
+    use Illuminate\Support\Js;
+
+    $customer = $site->tenant;
+    $created = $siteTime->forDisplay($site->created_at)?->locale(app()->getLocale())->isoFormat('L') ?? '—';
+    $planName = $plan === null ? __('admin.customers_no_plan') : ($plan->is_active ? $plan->name : __('admin.customers_plan_legacy', ['plan' => $plan->name]));
+    $domainState = SiteDirectory::domainState($site);
+    $card = 'min-w-0 rounded-md border border-border bg-surface shadow-card';
+    $cardHead = 'flex flex-wrap items-center gap-2 border-b border-border px-4 py-3';
+    $h2 = 'm-0 flex-auto text-[calc(1rem+var(--user-text-boost))] font-semibold text-text-strong';
+    $dl = 'm-0 grid grid-cols-1 gap-x-4 gap-y-1 p-4 text-body @min-[30rem]/ws:grid-cols-[minmax(0,9.375rem)_minmax(0,1fr)] @min-[30rem]/ws:gap-y-2';
+    $dd = 'm-0 mb-2 text-text-strong [overflow-wrap:anywhere] last:mb-0 @min-[30rem]/ws:mb-0';
+    $why = 'm-0 flex items-start gap-1.5 text-small text-text-muted';
+    $tabs = array_map(fn (string $key): array => ['key' => $key, 'label' => __('admin.psites.tab_'.str_replace('-', '_', $key))], Detail::TABS);
+@endphp
+{{-- wfDirty: the unsaved changes of the embedded «Quy trình duyệt» tab, which keep the member on it (board 04) --}}
+<div class="@container/ws flex flex-col gap-4" x-data="{ wfDirty: 0 }" x-on:wf-dirty="wfDirty = $event.detail.n">
+    <div>
         <a href="{{ route('platform.sites.index') }}" wire:navigate
-           class="text-sm font-medium text-accent transition-colors hover:underline">&larr; {{ __('admin.back') }}</a>
+           class="inline-flex min-h-hit items-center gap-1 rounded pe-2 text-body font-medium text-primary-text hover:underline">
+            <x-bs-admin::icon name="ri-arrow-left-s" class="size-5" />{{ __('admin.psites.back') }}
+        </a>
     </div>
 
-    <div class="mb-6 rounded-lg border border-border bg-surface p-5 shadow-card">
-        <h1 class="text-lg font-semibold text-heading">{{ $site->name }}</h1>
-        <dl class="mt-3 grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
-            <div>
-                <dt class="text-body-muted">{{ __('admin.status') }}</dt>
-                <dd class="font-medium text-heading">{{ $site->status ? __('admin.status_'.$site->status) : '—' }}</dd>
+    @if ($roleStrip !== null)
+        <p role="note" class="m-0 flex items-start gap-2 rounded border border-border bg-surface-muted px-3.5 py-2.5 text-body text-text [overflow-wrap:anywhere]">
+            <x-bs-admin::icon name="ri-shield-user" class="mt-0.5 size-5 shrink-0 text-text-muted" />
+            <span>{{ $roleStrip }}</span>
+        </p>
+    @endif
+
+    <div class="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
+        <div class="min-w-0 flex-[1_1_20rem]">
+            <h1 class="m-0 text-[calc(1.25rem+var(--user-text-boost))] font-semibold leading-snug text-text-strong [overflow-wrap:anywhere]">{{ $site->name }}</h1>
+            <div class="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1.5">
+                <x-bs-admin::status-pill :status="$site->status">{{ __('admin.psites.status_'.$site->status) }}</x-bs-admin::status-pill>
+                <span class="text-small text-text-muted [overflow-wrap:anywhere]">{{ $host ?? __('admin.no_domain') }}</span>
             </div>
-            <div>
-                <dt class="text-body-muted">{{ __('admin.tenant') }}</dt>
-                <dd class="font-medium text-heading">{{ $site->tenant?->name ?? '—' }}</dd>
-            </div>
-            <div>
-                <dt class="text-body-muted">{{ __('admin.site_type') }}</dt>
-                <dd class="font-medium text-heading">{{ $site->siteType?->key ?? '—' }}</dd>
-            </div>
-            <div>
-                <dt class="text-body-muted">ULID</dt>
-                <dd class="font-mono text-xs text-body-text">{{ $site->ulid }}</dd>
-            </div>
-        </dl>
+        </div>
+        <div class="flex min-w-0 max-w-full flex-wrap items-start gap-2">
+            @if ($served !== null)
+                <x-bs-admin::button variant="outline" color="primary" :href="'https://'.$served" :navigate="false" target="_blank" rel="noopener"
+                    :aria-label="__('admin.psites.open_site_aria', ['name' => $site->name])">
+                    <x-bs-admin::icon name="ri-external-link" class="size-4" />{{ __('admin.psites.open_site') }}
+                </x-bs-admin::button>
+            @endif
+            @if ($canImpersonate)
+                <x-bs-admin::button variant="outline" color="primary" data-sup-btn
+                    x-on:click="$dispatch('open-support-start', { ulid: {{ Js::from($site->ulid) }} })">
+                    <x-bs-admin::icon name="ri-user-shared" class="size-4" />{{ __('admin.support.start_title') }}
+                </x-bs-admin::button>
+            @endif
+            @if ($canOpenCustomers && $customer !== null)
+                <x-bs-admin::list.actions head :name="$site->name" :label="__('admin.psites.more_for', ['name' => $site->name])" :title="__('admin.psites.row_menu_title', ['name' => $site->name])">
+                    <x-slot:menu>
+                        <p class="list-mh m-0" aria-hidden="true">{{ __('admin.psites.row_menu_title', ['name' => $site->name]) }}</p>
+                        <x-bs-admin::list.menu-item icon="ri-building-2" :href="route('platform.tenants.show', $customer->ulid)" wire:navigate>{{ __('admin.psites.view_customer') }}</x-bs-admin::list.menu-item>
+                    </x-slot:menu>
+                </x-bs-admin::list.actions>
+            @endif
+        </div>
     </div>
 
-    <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <h2 class="text-sm font-semibold text-text">{{ __('admin.domains') }}</h2>
-        <a href="{{ route('platform.sites.domains', ['ulid' => $site->ulid]) }}" wire:navigate
-           class="inline-flex min-h-control-row items-center text-sm font-medium text-primary-text transition-colors hover:underline any-pointer-coarse:min-h-hit">{{ __('admin.domains_manage_link') }}</a>
-    </div>
-    <div class="overflow-x-auto rounded-lg border border-border bg-surface shadow-card">
-        <table class="w-full text-sm">
-            <thead class="border-b border-border bg-surface-muted text-left text-xs uppercase tracking-wider text-body-muted">
-                <tr>
-                    <th class="px-4 py-3 font-semibold">{{ __('admin.primary_domain') }}</th>
-                    <th class="px-4 py-3 font-semibold">Kind</th>
-                    <th class="px-4 py-3 font-semibold">{{ __('admin.status') }}</th>
-                </tr>
-            </thead>
-            <tbody class="divide-y divide-border-soft">
-                @forelse ($site->domains as $domain)
-                    <tr wire:key="domain-{{ $domain->id }}">
-                        <td class="px-4 py-3 font-medium text-heading">
-                            {{ $domain->hostname }}
-                            @if ($domain->is_primary)
-                                <span class="ms-1 rounded bg-admin-primary/10 px-1.5 py-0.5 text-[10px] font-semibold text-accent">★</span>
+    @if ($site->status === 'suspended')
+        <x-bs-admin::alert color="warning" icon="ri-pause-circle" role="status">{{ __('admin.psites.suspended_alert') }}</x-bs-admin::alert>
+    @endif
+
+    {{-- A refused switch puts focus back on the open tab: the arrow keys (kind-tabs) move focus before they click --}}
+    <x-bs-admin::kind-tabs :tabs="$tabs" :active="$tab" model="tab" :label="__('admin.psites.tabs_label')" panel="ws-panel"
+        x-on:click.capture="const t = $event.target.closest('[role=tab]'); if (wfDirty > 0 && t && t.getAttribute('aria-selected') !== 'true') { $event.preventDefault(); $event.stopPropagation(); $el.querySelector('[role=tab][aria-selected=true]')?.focus(); $dispatch('bs-toast', { text: {{ Js::from(__('admin.psites.wf_tab_blocked')) }} }) }" />
+
+    <div id="ws-panel" role="tabpanel" aria-labelledby="ws-panel-tab-{{ $tab }}" tabindex="-1" class="min-w-0">
+        @if ($tab === 'tong-quan')
+            <div class="grid grid-cols-1 gap-4 @min-[56.25rem]/ws:grid-cols-2">
+                <section class="{{ $card }}" aria-labelledby="ws-s1">
+                    <div class="{{ $cardHead }}"><h2 id="ws-s1" class="{{ $h2 }}">{{ __('admin.psites.info_title') }}</h2></div>
+                    <dl class="{{ $dl }}">
+                        <dt class="text-text-muted">{{ __('admin.psites.info_name') }}</dt>
+                        <dd class="{{ $dd }}">{{ $site->name }}</dd>
+                        <dt class="text-text-muted">{{ __('admin.psites.info_address') }}</dt>
+                        <dd class="{{ $dd }}">{{ $host ?? __('admin.no_domain') }}</dd>
+                        <dt class="text-text-muted">{{ __('admin.psites.info_code') }}</dt>
+                        <dd class="{{ $dd }}">{{ $site->code }}</dd>
+                        <dt class="text-text-muted">{{ __('admin.psites.col_type') }}</dt>
+                        <dd class="{{ $dd }}">{{ $typeName ?? '—' }}</dd>
+                        <dt class="text-text-muted">{{ __('admin.psites.col_created') }}</dt>
+                        <dd class="{{ $dd }}">{{ $created }}</dd>
+                    </dl>
+                </section>
+
+                <section class="{{ $card }}" aria-labelledby="ws-s2">
+                    <div class="{{ $cardHead }}"><h2 id="ws-s2" class="{{ $h2 }}">{{ __('admin.psites.customer_title') }}</h2></div>
+                    <dl class="{{ $dl }}">
+                        <dt class="text-text-muted">{{ __('admin.psites.info_customer') }}</dt>
+                        <dd class="{{ $dd }}">
+                            @if ($customer === null)
+                                —
+                            @elseif ($canOpenCustomers)
+                                {{-- hit-sized, pulled back into the line so it sits on the label's baseline (board 04 «Khách hàng & gói») --}}
+                                <a href="{{ route('platform.tenants.show', $customer->ulid) }}" wire:navigate class="-my-[calc((var(--spacing-hit)-1lh)/2)] inline-flex min-h-hit items-center font-semibold text-primary-text hover:underline">{{ $customer->name }}</a>
+                            @else
+                                {{ $customer->name }}
                             @endif
-                        </td>
-                        <td class="px-4 py-3 text-body-muted">{{ $domain->kind }}</td>
-                        <td class="px-4 py-3 text-body-muted">{{ $domain->ssl_status ?? '—' }}</td>
-                    </tr>
-                @empty
-                    <tr>
-                        <td colspan="3" class="px-4 py-8 text-center text-placeholder">{{ __('admin.no_domains') }}</td>
-                    </tr>
-                @endforelse
-            </tbody>
-        </table>
+                        </dd>
+                        <dt class="text-text-muted">{{ __('admin.psites.info_plan') }}</dt>
+                        <dd class="{{ $dd }}">@if ($plan === null){{ $planName }}@else{{ __('admin.psites.plan_of_customer', ['customer' => $customer?->name ?? '—']) }} <b class="font-semibold">{{ $planName }}</b>@endif</dd>
+                    </dl>
+                    <div class="flex flex-col items-start gap-3 px-4 pb-4">
+                        <p class="{{ $why }}"><x-bs-admin::icon name="ri-information" class="mt-0.5 size-4 shrink-0" /><span>{{ __('admin.psites.plan_note') }}</span></p>
+                        @if ($canOpenCustomers && $customer !== null)
+                            <x-bs-admin::button variant="outline" color="primary" :href="route('platform.tenants.show', $customer->ulid)">
+                                <x-bs-admin::icon name="ri-exchange" class="size-4" />{{ __('admin.psites.change_plan_at_customer') }}
+                            </x-bs-admin::button>
+                        @endif
+                    </div>
+                </section>
+            </div>
+        @elseif ($tab === 'quy-trinh')
+            @livewire(\App\Modules\Admin\Livewire\WorkflowSettings::class, ['ulid' => $site->ulid, 'embedded' => true], key('ws-workflow-'.$site->ulid))
+        @else
+            <div class="flex flex-col gap-3.5">
+                @if (($domainState['state'] ?? null) === 'ip')
+                    <x-bs-admin::alert color="warning" icon="ri-error-warning" role="status">{{ __('admin.psites.ip_alert', ['host' => $host ?? $site->name]) }}</x-bs-admin::alert>
+                @endif
+                @livewire(\App\Modules\Admin\Livewire\Settings\Domains::class, ['ulid' => $site->ulid, 'embedded' => true], key('ws-domains-'.$site->ulid))
+            </div>
+        @endif
     </div>
+    @if ($canImpersonate)
+        <livewire:admin.platform.support.start-dialog />
+    @endif
 </div>

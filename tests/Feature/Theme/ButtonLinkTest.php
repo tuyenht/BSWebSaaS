@@ -73,6 +73,7 @@ describe('saving', function (): void {
         'blank page' => [['k' => 'page']],
         'blank url' => [['k' => 'url', 'url' => '']],
         'blank file' => [['k' => 'file']],
+        'blank file, the older field left empty' => [['k' => 'file', 'file' => '']],
     ]);
 
     it('refuses an unsafe or malformed value', function (array $do): void {
@@ -96,6 +97,7 @@ describe('saving', function (): void {
         'control in subject' => [['k' => 'mail', 'email' => 'a@b.vn', 'subject' => "a\nBcc: x@y.z"]],
         'long subject' => [['k' => 'mail', 'email' => 'a@b.vn', 'subject' => str_repeat('a', ButtonLink::SUBJECT_MAX + 1)]],
         'bad page ulid' => [['k' => 'page', 'page' => 'not-a-ulid']],
+        'file by its storage key' => [['k' => 'file', 'file' => 'a/library/ho-so-aaaaaaaaaaaa.pdf']],
         'file as an address' => [['k' => 'file', 'file' => 'https://evil.example/x.pdf']],
         'file row not a ulid' => [['k' => 'file', 'media' => 'a/library/ho-so-aaaaaaaaaaaa.pdf']],
         'file row and key both' => [['k' => 'file', 'media' => '01HZZZZZZZZZZZZZZZZZZZZZZZ', 'file' => 'a/library/ho-so-aaaaaaaaaaaa.pdf']],
@@ -118,19 +120,33 @@ describe('saving', function (): void {
 
     it("refuses another site's page or file, the same way as one that does not exist", function (): void {
         $foreignPage = app(Tenancy::class)->enter(2, fn (): string => (string) buttonPage('lien-he', '/lien-he')->ulid);
-        app(Tenancy::class)->enter(2, fn () => buttonDocument('b/library/ho-so-bbbbbbbbbbbb.pdf'));
+        $foreignFile = app(Tenancy::class)->enter(2, fn (): string => buttonDocument('b/library/ho-so-bbbbbbbbbbbb.pdf')->ulid);
 
-        app(Tenancy::class)->enter(1, function () use ($foreignPage): void {
+        // Files are named by their row: a storage key is refused whoever owns it (its own test below).
+        app(Tenancy::class)->enter(1, function () use ($foreignPage, $foreignFile): void {
             $mine = buttonPage('lien-he', '/lien-he');
-            buttonDocument('a/library/ho-so-aaaaaaaaaaaa.pdf');
+            $doc = buttonDocument('a/library/ho-so-aaaaaaaaaaaa.pdf');
 
             expect(buttonErrors(['button_url_do' => ['k' => 'page', 'page' => $mine->ulid]]))->toBe([])
-                ->and(buttonErrors(['button_url_do' => ['k' => 'file', 'file' => 'a/library/ho-so-aaaaaaaaaaaa.pdf']]))->toBe([]);
+                ->and(buttonErrors(['button_url_do' => ['k' => 'file', 'media' => $doc->ulid]]))->toBe([]);
 
             $page = buttonErrors(['button_url_do' => ['k' => 'page', 'page' => $foreignPage]]);
             $unknown = buttonErrors(['button_url_do' => ['k' => 'page', 'page' => '01HZZZZZZZZZZZZZZZZZZZZZZZ']]);
             expect($page)->toBe([__('entries.err_block_button_page_missing')])->and($unknown)->toBe($page)
-                ->and(buttonErrors(['button_url_do' => ['k' => 'file', 'file' => 'b/library/ho-so-bbbbbbbbbbbb.pdf']]))->toBe([__('entries.err_block_button_file_missing')]);
+                ->and(buttonErrors(['button_url_do' => ['k' => 'file', 'media' => $foreignFile]]))->toBe([__('entries.err_block_button_file_missing')]);
+        });
+    });
+
+    it('refuses a file named by its storage key, even this site\'s own document, in any block and beside a row', function (): void {
+        app(Tenancy::class)->enter(1, function (): void {
+            $doc = buttonDocument('a/library/ho-so-aaaaaaaaaaaa.pdf');
+
+            expect(buttonErrors(['button_url_do' => ['k' => 'file', 'file' => $doc->storage_key]]))->toHaveCount(1)
+                ->and(buttonErrors(['button_url_do' => ['k' => 'file', 'media' => $doc->ulid, 'file' => $doc->storage_key]]))->toHaveCount(1)
+                ->and(buttonErrors(['items' => [
+                    ['icon' => 'link', 'label' => 'A', 'url_do' => ['k' => 'file', 'media' => $doc->ulid]],
+                    ['icon' => 'link', 'label' => 'B', 'url_do' => ['k' => 'file', 'file' => $doc->storage_key]],
+                ]], 'quick_links'))->toHaveCount(1);
         });
     });
 
@@ -160,22 +176,23 @@ describe('saving', function (): void {
                 ->and(buttonErrors(['button_url_do' => ['k' => 'file', 'media' => $foreign]]))->toBe($missing)
                 ->and(buttonErrors(['button_url_do' => ['k' => 'file', 'media' => $image->ulid]]))->toBe($missing)
                 ->and(buttonErrors(['button_url_do' => ['k' => 'file', 'media' => '01HZZZZZZZZZZZZZZZZZZZZZZZ']]))->toBe($missing)
-                // one forged value among good ones of both shapes is still refused
+                // one forged value among good ones is still refused
                 ->and(buttonErrors(['items' => [
                     ['icon' => 'link', 'label' => 'A', 'url_do' => ['k' => 'file', 'media' => $doc->ulid]],
-                    ['icon' => 'link', 'label' => 'B', 'url_do' => ['k' => 'file', 'file' => $doc->storage_key]],
+                    ['icon' => 'link', 'label' => 'B', 'url_do' => ['k' => 'file', 'media' => $trashed->ulid]],
                     ['icon' => 'link', 'label' => 'C', 'url_do' => ['k' => 'file', 'media' => $foreign]],
                 ]], 'quick_links'))->toBe($missing);
         });
     });
 
-    it('checks every file button of a body, in both shapes, with one query', function (): void {
+    // Half of these buttons used to name their file by the older key, which is refused now.
+    it('checks every file button of a body with one query', function (): void {
         app(Tenancy::class)->enter(1, function (): void {
             $docs = [buttonDocument('a/library/ho-so-aaaaaaaaaaaa.pdf'), buttonDocument('a/library/ho-so-cccccccccccc.pdf')];
             $items = [];
             foreach (range(0, 9) as $i) {
                 $doc = $docs[$i % 2];
-                $items[] = ['icon' => 'link', 'label' => 'T'.$i, 'url_do' => $i < 5 ? ['k' => 'file', 'media' => $doc->ulid] : ['k' => 'file', 'file' => $doc->storage_key]];
+                $items[] = ['icon' => 'link', 'label' => 'T'.$i, 'url_do' => ['k' => 'file', 'media' => $i < 5 ? $doc->ulid : strtolower($doc->ulid)]];
             }
 
             DB::flushQueryLog();
@@ -190,9 +207,9 @@ describe('saving', function (): void {
 
     it('refuses an image picked as a file to download', function (): void {
         app(Tenancy::class)->enter(1, function (): void {
-            buttonDocument('a/library/anh-aaaaaaaaaaaa.png', 'image/png');
+            $image = buttonDocument('a/library/anh-aaaaaaaaaaaa.png', 'image/png');
 
-            expect(buttonErrors(['button_url_do' => ['k' => 'file', 'file' => 'a/library/anh-aaaaaaaaaaaa.png']]))->toBe([__('entries.err_block_button_file_missing')]);
+            expect(buttonErrors(['button_url_do' => ['k' => 'file', 'media' => $image->ulid]]))->toBe([__('entries.err_block_button_file_missing')]);
         });
     });
 
@@ -282,20 +299,21 @@ describe('drawing', function (): void {
     });
 
     it("draws a download for this site's document, and nothing for another site's", function (): void {
-        app(Tenancy::class)->enter(2, fn () => buttonDocument('b/library/ho-so-bbbbbbbbbbbb.pdf'));
+        $foreignFile = app(Tenancy::class)->enter(2, fn (): string => buttonDocument('b/library/ho-so-bbbbbbbbbbbb.pdf')->ulid);
 
-        app(Tenancy::class)->enter(1, function (): void {
-            buttonDocument('a/library/ho-so-aaaaaaaaaaaa.pdf');
+        app(Tenancy::class)->enter(1, function () use ($foreignFile): void {
+            $doc = buttonDocument('a/library/ho-so-aaaaaaaaaaaa.pdf');
 
-            $mine = buttonHtml(['button_label' => 'Tải hồ sơ', 'button_url_do' => ['k' => 'file', 'file' => 'a/library/ho-so-aaaaaaaaaaaa.pdf']]);
+            $mine = buttonHtml(['button_label' => 'Tải hồ sơ', 'button_url_do' => ['k' => 'file', 'media' => $doc->ulid]]);
             expect($mine)->toMatch('~href="[^"]+/a/library/ho-so-aaaaaaaaaaaa\.pdf" download=""~');
 
-            $foreign = buttonHtml(['button_label' => 'Tải hồ sơ', 'button_url_do' => ['k' => 'file', 'file' => 'b/library/ho-so-bbbbbbbbbbbb.pdf']]);
+            $foreign = buttonHtml(['button_label' => 'Tải hồ sơ', 'button_url_do' => ['k' => 'file', 'media' => $foreignFile]]);
             expect($foreign)->not->toContain('cta__button')->not->toContain('ho-so-bbbbbbbbbbbb');
         });
     });
 
-    it('draws the same download for a file named by its row as for the older key, and nothing for a trashed or foreign row', function (): void {
+    // The older key used to draw the same download as the row; a key names nothing now.
+    it('draws the download of a file named by its row, and no button for an older key, a trashed or a foreign row', function (): void {
         $foreign = app(Tenancy::class)->enter(2, fn (): string => buttonDocument('b/library/ho-so-bbbbbbbbbbbb.pdf')->ulid);
 
         app(Tenancy::class)->enter(1, function () use ($foreign): void {
@@ -304,10 +322,10 @@ describe('drawing', function (): void {
             $trashed->delete();
             $image = buttonDocument('a/library/anh-aaaaaaaaaaaa.png', 'image/png');
 
-            $old = buttonHtml(['button_label' => 'Tải hồ sơ', 'button_url_do' => ['k' => 'file', 'file' => $doc->storage_key]]);
             $new = buttonHtml(['button_label' => 'Tải hồ sơ', 'button_url_do' => ['k' => 'file', 'media' => $doc->ulid]]);
-            expect($new)->toBe($old)->toMatch('~href="[^"]+/a/library/ho-so-aaaaaaaaaaaa\.pdf" download=""~')
-                ->and(buttonHtml(['button_label' => 'Tải hồ sơ', 'button_url_do' => ['k' => 'file', 'media' => strtolower($doc->ulid)]]))->toBe($old);
+            expect($new)->toMatch('~href="[^"]+/a/library/ho-so-aaaaaaaaaaaa\.pdf" download=""~')
+                ->and(buttonHtml(['button_label' => 'Tải hồ sơ', 'button_url_do' => ['k' => 'file', 'media' => strtolower($doc->ulid)]]))->toBe($new)
+                ->and(buttonHtml(['button_label' => 'Tải hồ sơ', 'button_url_do' => ['k' => 'file', 'file' => $doc->storage_key]]))->not->toContain('cta__button')->not->toContain('download');
 
             foreach ([$trashed->ulid, $foreign, $image->ulid, '01HZZZZZZZZZZZZZZZZZZZZZZZ'] as $ulid) {
                 expect(buttonHtml(['button_label' => 'Tải hồ sơ', 'button_url_do' => ['k' => 'file', 'media' => $ulid]]))->not->toContain('cta__button')->not->toContain('download');
@@ -315,14 +333,15 @@ describe('drawing', function (): void {
         });
     });
 
-    it('resolves a page of ten file buttons, old and new shapes mixed, with one file query', function (): void {
+    // It used to compare the older key shape with the row shape; only the row shape draws a button now.
+    it('resolves a page of ten file buttons with one file query, and asks nothing for older keys', function (): void {
         app(Tenancy::class)->enter(1, function (): void {
             $docs = [buttonDocument('a/library/ho-so-aaaaaaaaaaaa.pdf'), buttonDocument('a/library/ho-so-cccccccccccc.pdf')];
             $page = static function (string $shape) use ($docs): array {
                 $blocks = [];
                 foreach (range(0, 9) as $i) {
                     $doc = $docs[$i % 2];
-                    $byRow = $shape === 'new' || ($shape === 'mixed' && $i % 3 === 0);
+                    $byRow = $shape === 'new' || ($shape === 'mixed' && $i % 3 === 0);   // an older key draws no button
                     $blocks[] = ['type' => 'cta', 'props' => ['button_label' => 'T'.$i, 'button_url_do' => $byRow ? ['k' => 'file', 'media' => $doc->ulid] : ['k' => 'file', 'file' => $doc->storage_key]]];
                 }
 
@@ -342,9 +361,10 @@ describe('drawing', function (): void {
             [$new, $newCount] = $render($page('new'));
             [$mixed, $mixedCount] = $render($page('mixed'));
 
-            expect($oldCount)->toBe(1)->and($newCount)->toBe(1)->and($mixedCount)->toBe(1)
-                ->and($new)->toBe($old)->and($mixed)->toBe($old)
-                ->and(substr_count($old, 'download=""'))->toBe(10);
+            expect($oldCount)->toBe(0)->and($newCount)->toBe(1)->and($mixedCount)->toBe(1)
+                ->and(substr_count($new, 'download=""'))->toBe(10)
+                ->and(substr_count($mixed, 'download=""'))->toBe(4)
+                ->and(substr_count($old, 'download=""'))->toBe(0);
         });
     });
 
@@ -365,11 +385,11 @@ describe('drawing', function (): void {
         app(Tenancy::class)->enter(1, function (): void {
             $a = buttonPage('a', '/a');
             $b = buttonPage('b', '/b');
-            buttonDocument('a/library/ho-so-aaaaaaaaaaaa.pdf');
+            $doc = buttonDocument('a/library/ho-so-aaaaaaaaaaaa.pdf');
             $blocks = [];
             foreach ([$a, $b, $a] as $page) {
                 $blocks[] = ['type' => 'cta', 'props' => ['button_label' => 'X', 'button_url_do' => ['k' => 'page', 'page' => $page->ulid]]];
-                $blocks[] = ['type' => 'cta', 'props' => ['button_label' => 'Y', 'button_url_do' => ['k' => 'file', 'file' => 'a/library/ho-so-aaaaaaaaaaaa.pdf']]];
+                $blocks[] = ['type' => 'cta', 'props' => ['button_label' => 'Y', 'button_url_do' => ['k' => 'file', 'media' => $doc->ulid]]];
             }
 
             $count = static function (array $blocks): int {
@@ -389,7 +409,8 @@ describe('drawing', function (): void {
     });
 });
 
-it("counts a button's file as in use in the library, named by its row or by the older key", function (string $shape): void {
+// A file named by the older key is not drawn any more, so it is not recorded as used either.
+it("counts a button's file as in use in the library when it is named by its row", function (string $shape): void {
     $foreign = app(Tenancy::class)->enter(2, fn (): string => buttonDocument('b/library/ho-so-bbbbbbbbbbbb.pdf')->ulid);
 
     app(Tenancy::class)->enter(1, function () use ($shape, $foreign): void {
@@ -404,17 +425,16 @@ it("counts a button's file as in use in the library, named by its row or by the 
 
         app(EntryBlockMediaReconciler::class)->reconcile($entry);
 
-        expect(Mediable::query()->where('mediable_id', $entry->id)->where('collection', 'content')->pluck('media_id')->all())->toBe([$doc->id]);
-        expect(app(MediaUsageLocator::class)->usagesFor($doc, 'vi'))->toHaveCount(1)
-            ->and(app(MediaUsageLocator::class)->usagesFor($doc, 'vi')[0]['role'])->toBe('content');
+        expect(Mediable::query()->where('mediable_id', $entry->id)->where('collection', 'content')->pluck('media_id')->all())->toBe($shape === 'row' ? [$doc->id] : []);
+        expect(array_column(app(MediaUsageLocator::class)->usagesFor($doc, 'vi'), 'role'))->toBe($shape === 'row' ? ['content'] : []);
     });
 })->with(['row', 'key']);
 
 it('reads a file reference trimmed, its row ulid in capitals, and a blank one as none', function (): void {
     expect(ButtonLink::fileRef(['k' => 'file', 'media' => '  ']))->toBeNull()
         ->and(ButtonLink::fileRef(['k' => 'file', 'file' => ' ']))->toBeNull()
-        ->and(ButtonLink::fileRef(['k' => 'file', 'media' => ' 01hzzzzzzzzzzzzzzzzzzzzzzz ']))->toBe(['media' => '01HZZZZZZZZZZZZZZZZZZZZZZZ'])
-        ->and(ButtonLink::fileRef(['k' => 'file', 'file' => ' a/library/x.pdf ']))->toBe(['file' => 'a/library/x.pdf']);
+        ->and(ButtonLink::fileRef(['k' => 'file', 'media' => ' 01hzzzzzzzzzzzzzzzzzzzzzzz ']))->toBe('01HZZZZZZZZZZZZZZZZZZZZZZZ')
+        ->and(ButtonLink::fileRef(['k' => 'file', 'file' => ' a/library/x.pdf ']))->toBeNull();   // the older field names nothing
 });
 
 describe('older plain addresses and mail headers', function (): void {

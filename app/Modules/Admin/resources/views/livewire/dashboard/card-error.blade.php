@@ -9,11 +9,11 @@
 <div class="{{ $pad ?? 'p-4' }}">
     <div wire:loading.class="sr-only" wire:target="retry('{{ $card }}')" class="flex flex-col items-start gap-2.5 py-2">
         <p role="alert" class="flex items-start gap-1.5 text-small leading-normal text-danger-text">
-            <x-bs-admin::icon name="ri-error-warning" class="mt-0.5 size-[calc(1rem+var(--user-text-boost))] shrink-0" />
+            <x-bs-admin::icon name="ri-error-warning" class="mt-0.5 size-ic shrink-0" />
             <span>{{ $message ?? __('dash.card_error') }}</span>
         </p>
         <x-bs-admin::button variant="outline" color="neutral" wire:click="retry('{{ $card }}')" wire:loading.attr="aria-disabled" wire:target="retry('{{ $card }}')" class="max-w-full shrink-0">
-            <x-bs-admin::icon name="ri-refresh" class="size-[calc(1rem+var(--user-text-boost))]" /><span>{{ __('dash.retry') }}</span>
+            <x-bs-admin::icon name="ri-refresh" class="size-ic" /><span>{{ __('dash.retry') }}</span>
         </x-bs-admin::button>
     </div>
     <div wire:loading.flex wire:target="retry('{{ $card }}')" aria-hidden="true" class="flex-col gap-2.5">

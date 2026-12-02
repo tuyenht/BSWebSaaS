@@ -4,7 +4,6 @@ namespace App\Modules\Media\Services;
 
 use App\Modules\Media\Models\Media;
 use App\Modules\Tenancy\Context\SiteLocale;
-use Illuminate\Database\Eloquent\Builder;
 
 /**
  * Batch-resolves a set of media ids to their public URLs in ONE query (site-scoped by
@@ -93,39 +92,24 @@ final readonly class MediaLibraryUrls
     }
 
     /**
-     * The addresses of the library files a page's "Tải tệp" buttons (or the heading mask) name, by row ulid and,
-     * for a body saved before files were named by row, by storage key: only this site's files outside
-     * the Trash whose type is one of $mimes. ONE query for both shapes, none when nothing is named; an
-     * unknown, foreign, trashed or malformed value resolves to nothing.
+     * The addresses of the library files a page's "Tải tệp" buttons (or the heading mask) name, by row
+     * ulid: only this site's files outside the Trash whose type is one of $mimes. ONE query, none when
+     * nothing is named; an unknown, foreign, trashed or malformed value resolves to nothing.
      *
      * @param  list<string>  $ulids
-     * @param  list<string>  $keys
      * @param  list<string>  $mimes
-     * @return array{media: array<string, string>, files: array<string, string>} upper-case ulid => address, storage key => address
+     * @return array<string, string> upper-case ulid => address
      */
-    public function fileRefUrls(array $ulids, array $keys, array $mimes): array
+    public function fileRefUrls(array $ulids, array $mimes): array
     {
         $ulids = array_values(array_unique(array_map(strtoupper(...), array_filter($ulids, static fn (string $ulid): bool => preg_match('/\A[0-9A-HJKMNP-TV-Z]{26}\z/i', $ulid) === 1))));
-        if ($ulids === [] && $keys === []) {
-            return ['media' => [], 'files' => []];
+        if ($ulids === []) {
+            return [];
         }
 
-        $found = ['media' => [], 'files' => []];
-        $rows = Media::query()
-            ->whereIn('mime', $mimes)
-            ->where(function (Builder $query) use ($ulids, $keys): void {
-                if ($ulids !== []) {
-                    $query->orWhereIn('ulid', $ulids);
-                }
-                if ($keys !== []) {
-                    $query->orWhereIn('storage_key', $keys);
-                }
-            })
-            ->get(['ulid', 'storage_key']);
-        foreach ($rows as $media) {
-            $url = $this->resolver->fileUrl($media->storage_key);
-            $found['media'][strtoupper($media->ulid)] = $url;
-            $found['files'][$media->storage_key] = $url;
+        $found = [];
+        foreach (Media::query()->whereIn('mime', $mimes)->whereIn('ulid', $ulids)->get(['ulid', 'storage_key']) as $media) {
+            $found[strtoupper($media->ulid)] = $this->resolver->fileUrl($media->storage_key);
         }
 
         return $found;
