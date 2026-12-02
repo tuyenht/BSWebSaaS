@@ -58,22 +58,23 @@
         {{-- "Used in": every post/product using this image, grouped by role (cover / gallery / description /
              content). One heading carries the count; rows name the place and its code or address and are
              not links (the picker is for choosing a file). Empty = safe to delete. An entry using
-             this media in two roles appears under each. The count covers the listed roles only, as
-             the board draws it (brand places are listed in the library's drawer). --}}
-        @php($usages = array_values(array_filter($mp['detailUsages'] ?? [], fn ($u) => in_array($u['role'], ['cover', 'gallery', 'description', 'content'], true))))
+             this media in two roles appears under each. The website's own pictures (logo, favicon, share
+             image) are listed last, so the count always matches the rows and such a file never reads as
+             safe to delete. --}}
+        @php($usages = $mp['detailUsages'] ?? [])
         @php($kindIcons = ['product' => 'ri-shopping-bag-3', 'post' => 'ri-article', 'page' => 'ri-file-text'])
-        @php($roleIcons = ['cover' => 'ri-image', 'gallery' => 'ri-shopping-bag-3', 'description' => 'ri-file-text', 'content' => 'ri-file-text'])
+        @php($roleIcons = ['cover' => 'ri-image', 'gallery' => 'ri-shopping-bag-3', 'description' => 'ri-file-text', 'content' => 'ri-file-text', 'brand' => 'ri-image'])
         <div>
             <p class="mb-1.5 text-caption font-semibold text-text-muted">{{ $usages === [] ? __('media.picker_detail_used_in') : __('media.picker_detail_used_count', ['count' => count($usages) + array_sum($mp['detailMore'] ?? [])]) }}</p>
             @if ($usages === [])
                 <p class="m-0 rounded-lg bg-surface-hover px-3 py-2 text-caption text-text-muted">{{ __('media.picker_detail_unused') }}</p>
             @else
                 <div class="flex flex-col gap-2">
-                    @foreach (['cover', 'gallery', 'description', 'content'] as $role)
+                    @foreach (['cover', 'gallery', 'description', 'content', 'brand'] as $role)
                         @php($group = array_values(array_filter($usages, fn ($u) => $u['role'] === $role)))
                         @if ($group !== [])
                             <div class="flex flex-col gap-1" wire:key="picker-use-{{ $role }}">
-                                <span class="text-caption font-semibold text-text-muted">{{ __('media.picker_role_'.$role) }}</span>
+                                <span class="text-caption font-semibold text-text-muted">{{ $role === 'brand' ? __('media.drw.g_brand') : __('media.picker_role_'.$role) }}</span>
                                 <ul role="list" class="m-0 flex list-none flex-col gap-1 p-0">
                                     @foreach ($group as $u)
                                         <li class="flex min-h-control-row w-full flex-wrap items-start gap-2 rounded border border-border bg-surface px-2 py-1.5 text-body text-text-strong">
