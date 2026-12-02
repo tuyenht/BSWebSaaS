@@ -211,6 +211,12 @@ Route::domain((string) config('tenancy.platform_host'))
         // "Tài khoản của tôi": the operator's own account, the same page as a website's (own
         // profile, password, two-step sign-in, devices, linked accounts, preferences).
         Route::get('/account', Account::class)->name('platform.account');
+        // «Liên kết» on that page: links Google/Facebook to the operator's own account, on the
+        // platform's shared app. The console has no social sign-in, so this start only ever links
+        // (never signs in or makes an account); the shared callback returns to /account?tab=linked.
+        Route::get('/oauth/{provider}/start', [OAuthController::class, 'connectFromConsole'])
+            ->where('provider', '[a-z]+')
+            ->name('platform.oauth.start');
         // Plans and features (+ the read-only website types at #loai-website); writes need platform.billing.manage
         Route::get('/plans', PlansIndex::class)->name('platform.plans.index');
         Route::get('/plans/new', PlanEdit::class)->name('platform.plans.create');

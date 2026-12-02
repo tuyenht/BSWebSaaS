@@ -44,6 +44,11 @@ use Throwable;
  *
  * Security: state + login token are single-use (Cache::pull); social login NEVER auto-
  * provisions — the provider-verified email must already be a member of the origin site.
+ *
+ * The platform console (no website) starts one thing only: an operator linking a sign-in account
+ * to their own account (connectFromConsole). Its callback reads the platform's shared app, enters
+ * no website and returns to the console's /account?tab=linked, built from the console's own route,
+ * never from the stored origin.
  */
 final readonly class OAuthController
 {
@@ -70,6 +75,22 @@ final readonly class OAuthController
             'connect' => 'connect',
             default => 'login',
         };
+
+        return $this->begin($request, $provider, $purpose);
+    }
+
+    /**
+     * «Liên kết» on the console's account page. The console has no social sign-in, so whatever the
+     * address asks for this only links a sign-in account to the signed-in operator's own account;
+     * the route's middleware has already required a signed-in operator.
+     */
+    public function connectFromConsole(Request $request, string $provider): RedirectResponse
+    {
+        return $this->begin($request, $provider, 'connect');
+    }
+
+    private function begin(Request $request, string $provider, string $purpose): RedirectResponse
+    {
         $cfg = config("oauth.providers.$provider");
 
         if (! is_array($cfg) || ! in_array($purpose, Cast::arr($cfg['supports'] ?? null), true)) {
@@ -148,8 +169,20 @@ final readonly class OAuthController
         $nonceHash = Cast::string($data['nonce'] ?? null);
         $host = (string) (parse_url($origin, PHP_URL_HOST) ?: '');
 
+        // The console host is a return target for a link and nothing else (only a link starts there).
+        $console = $this->isConsole($origin);
+        if ($console && $purpose !== 'connect') {
+            return $this->failBack(null, OAuthError::Failed);
+        }
+
         if ($request->query('error') !== null || ! is_string($request->query('code'))) {
             return $this->failTo($origin, $purpose, OAuthError::Failed);
+        }
+
+        // An operator linking an account on the console: no website to enter, the platform's shared
+        // app only.
+        if ($console) {
+            return $this->complete($request, $origin, $provider, $purpose, $verifier, $userId, $nonceHash);
         }
 
         // The origin rode along in server-side state, but it is still a redirect target: only a
@@ -375,6 +408,10 @@ final readonly class OAuthController
             'meta' => ['provider' => $provider],
         ]);
 
+        if ($this->isConsole($origin)) {
+            return redirect()->route('platform.account', ['tab' => 'linked', 'oauth' => 'connected']);
+        }
+
         return redirect()->away($this->originPath($origin, 'account').'?tab=linked&oauth=connected');
     }
 
@@ -459,6 +496,10 @@ final readonly class OAuthController
 
     private function failTo(string $origin, string $purpose, OAuthError $error): RedirectResponse
     {
+        if ($purpose === 'connect' && $this->isConsole($origin)) {
+            return redirect()->route('platform.account', ['tab' => 'linked', 'oauth_error' => $error->value]);
+        }
+
         $path = match ($purpose) {
             'email' => 'settings/email?',
             'connect' => 'account?tab=linked&',
@@ -471,10 +512,15 @@ final readonly class OAuthController
     /**
      * A failure before the origin's site is entered: back to the origin's sign-in page only when it
      * is a verified domain of a site (the same test the success path passes), otherwise to the
-     * sign-in page of the console host, which is where the callback itself lives.
+     * sign-in page of the console host, which is where the callback itself lives. A flow begun on
+     * the console (only ever a link) goes back to the console's linked accounts.
      */
     private function failBack(?string $origin, OAuthError $error): RedirectResponse
     {
+        if ($origin !== null && $this->isConsole($origin)) {
+            return $this->failTo($origin, 'connect', $error);
+        }
+
         $host = $origin === null ? '' : (string) (parse_url($origin, PHP_URL_HOST) ?: '');
 
         if ($origin !== null && $host !== '' && $this->sites->resolve($host) !== null) {
@@ -482,6 +528,14 @@ final readonly class OAuthController
         }
 
         return redirect()->route('platform.login', ['oauth_error' => $error->value]);
+    }
+
+    /** Whether a flow's origin is the platform console's host (the configured one, exactly). */
+    private function isConsole(string $origin): bool
+    {
+        $console = Cast::string(config('tenancy.platform_host'));
+
+        return $console !== '' && parse_url($origin, PHP_URL_HOST) === $console;
     }
 
     private function failLocal(string $purpose, OAuthError $error): RedirectResponse
