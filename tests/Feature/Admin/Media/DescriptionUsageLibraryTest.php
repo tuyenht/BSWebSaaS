@@ -296,7 +296,8 @@ it('lists the first products of many, counts all of them, and says how many more
         $trashed = dulProduct($file, 'rac', sku: null);
         $trashed->delete();
         // rewritten, the first product's row lies behind the others in the table
-        DB::connection('pgsql_admin')->table('mediables')->where('mediable_id', $products[0]->id)->update(['sort_order' => 1]);
+        // (in this transaction: the rows are not committed yet)
+        expect(DB::table('mediables')->where('collection', 'description')->where('mediable_id', $products[0]->id)->update(['sort_order' => 1]))->toBe(1);
         $locator = app(MediaUsageLocator::class);
         $places = $locator->placesOf($file, 'vi');
         expect($places['more'])->toBe(0)->and($places['total'])->toBe($max)->and($places['listed'])->toHaveCount($max);

@@ -597,6 +597,18 @@ it('reads the old keys of a website once and asks whose a folder is once, outsid
         ->and($asked)->toBe([[['bbbbbb', 'aaaaaa', 'thu-muc-0'], 0], [['thu-muc-1'], 0], [['thu-muc-2'], 0], [['thu-muc-3'], 0]]);
 });
 
+it('asks again whose a folder is for each website', function (): void {
+    $mine = app(Tenancy::class)->enter(1, fn (): Product => pduProduct(['vi' => null]));
+    $theirs = app(Tenancy::class)->enter(2, fn (): Product => pduProduct(['vi' => null]));
+    foreach ([$mine, $theirs] as $product) {
+        pduStore($product, 'vi', '<img src="https://files.test/bbbbbb/khong-co.png">');
+    }
+
+    [, $output] = pduRun();
+    expect($output)->toContain('Site 1: 1 product(s) read, 0 picture(s) found, 0 row(s) to add, 0 row(s) to remove, 0 address(es) not found, 1 address(es) of another site')
+        ->toContain('Site 2: 1 product(s) read, 0 picture(s) found, 0 row(s) to add, 0 row(s) to remove, 1 address(es) not found, 0 address(es) of another site');
+});
+
 it('keeps the number of folders it remembers bounded, and still counts right', function (): void {
     $products = app(Tenancy::class)->enter(1, fn (): array => array_map(fn (int $i): Product => pduProduct(['vi' => null], "sp-{$i}"), range(1, 2)));
     pduStore($products[0], 'vi', implode('', array_map(fn (int $i): string => "<img src=\"https://files.test/thu-muc-{$i}/z.png\">", range(1, 1001))).'<img src="https://files.test/bbbbbb/x.png">');

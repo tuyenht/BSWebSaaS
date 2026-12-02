@@ -71,6 +71,7 @@ it('reads every form the platform gives the address of a file', function (string
     'an escaped letter on the files host' => 'https://files.a.test/aaaaaa/m%61y-tien-ab12.png',
     'an escaped letter in its media folder' => 'https://a.test/media/aaaaaa/m%61y-tien-ab12.png',
     'an escaped letter in the media folder, no host' => '/media/aaaaaa/m%61y-tien-ab12.png',
+    'the signed form, a question mark in the fragment' => 'https://img.test/p/'.str_repeat('a', 43).'/rs:fit:640:0/plain/s3://bucket/aaaaaa/may-tien-ab12.png@webp#a?b',
 ]);
 
 it('reads the addresses the resolver gives under every driver', function (string $driver, ?int $width): void {
@@ -116,6 +117,9 @@ it('names no file for an address in no form of the platform', function (string $
     'two slashes' => 'https://files.test//aaaaaa/may-tien-ab12.png',
     'a letter escaped twice' => 'https://files.test/aaaaaa/m%2561y-tien-ab12.png',
     'a slash escaped twice' => 'https://files.test/aaaaaa%252Fmay-tien-ab12.png',
+    'a letter escaped twice on the files host' => 'https://files.a.test/aaaaaa/m%2561y-tien-ab12.png',
+    'a letter escaped twice in its media folder' => 'https://a.test/media/aaaaaa/m%2561y-tien-ab12.png',
+    'a letter escaped twice in the media folder, no host' => '/media/aaaaaa/m%2561y-tien-ab12.png',
     'an escaped parent folder' => 'https://files.test/%2e%2e/aaaaaa/may-tien-ab12.png',
     'an escaped parent folder in the middle' => 'https://files.test/aaaaaa/%2e%2e/aaaaaa/may-tien-ab12.png',
     'a parent folder escaped twice' => 'https://files.test/%252e%252e/aaaaaa/may-tien-ab12.png',
@@ -308,6 +312,14 @@ it('looks for a file moved away from an old folder that only looks like a code, 
         ->and(app(Tenancy::class)->enter(1, fn (): array => MediaAddresses::movedKeys(1)))->toBe(['nhanam/library/cu.png' => $file->id]);
     DB::connection('pgsql_admin')->table('reserved_site_codes')->where('code', 'nhanam')->delete();
 })->with(['owned' => 1, 'its owner removed' => null]);
+
+it('looks for a file moved away from a folder that is no code', function (): void {
+    $file = adrFile('aaaaaa/moi-ab12.png', ['meta' => ['moved_from' => 'thu-muc-cu/library/cu.png']]);
+
+    expect(DB::connection('pgsql_admin')->table('reserved_site_codes')->where('code', 'thu-muc-cu')->exists())->toBeFalse()
+        ->and(adrId('https://files.test/thu-muc-cu/library/cu.png'))->toBe($file->id)
+        ->and(app(Tenancy::class)->enter(1, fn (): array => MediaAddresses::movedKeys(1)))->toBe(['thu-muc-cu/library/cu.png' => $file->id]);
+});
 
 it('finds the same files by the list of old keys as by asking for them, and asks for none then', function (): void {
     $moved = adrFile('aaaaaa/cu-ab12.png', ['meta' => ['moved_from' => 'an-vinh/library/cu.png']]);
