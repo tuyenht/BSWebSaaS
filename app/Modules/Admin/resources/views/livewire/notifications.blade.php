@@ -30,11 +30,9 @@
             <p class="mt-1 text-body text-text-muted [text-wrap:pretty]">{{ __('admin.ntf.desc') }}</p>
         </header>
         <div class="ml-auto flex max-w-full flex-wrap gap-2 @max-[32.4375rem]/tb:flex-[1_1_100%]">
-            @unless ($platform)
-                <x-bs-admin::button variant="outline" color="neutral" :href="route('admin.account', ['tab' => 'prefs']).'#ac-h-ntf'" class="max-w-full @max-[32.4375rem]/tb:w-full">
-                    <x-bs-admin::icon name="ri-settings-3" class="size-ic" /><span>{{ __('admin.ntf.prefs') }}</span>
-                </x-bs-admin::button>
-            @endunless
+            <x-bs-admin::button variant="outline" color="neutral" :href="\App\Modules\Admin\Support\AdminPlane::route('account', ['tab' => 'prefs']).'#ac-h-ntf'" class="max-w-full @max-[32.4375rem]/tb:w-full">
+                <x-bs-admin::icon name="ri-settings-3" class="size-ic" /><span>{{ __('admin.ntf.prefs') }}</span>
+            </x-bs-admin::button>
             <x-bs-admin::button :wire:click="$platform ? null : 'readAll'" class="max-w-full @max-[32.4375rem]/tb:order-first @max-[32.4375rem]/tb:w-full"
                                 :aria-disabled="$allOff ? 'true' : null" :aria-describedby="$allOff ? 'tb-allwhy' : null">
                 <x-bs-admin::icon name="ri-check-double" class="size-ic" /><span>{{ __('admin.bell.read_all') }}</span>

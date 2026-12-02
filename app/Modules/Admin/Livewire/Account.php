@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Livewire;
 
 use App\Modules\Admin\Notifications\TwoFactorDisabledNotification;
+use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\DisplayName;
 use App\Modules\Admin\Support\EmailChange;
 use App\Modules\Admin\Support\Locales;
@@ -18,6 +19,7 @@ use App\Modules\Identity\Support\UserPreferences;
 use App\Modules\Identity\TwoFactor\TwoFactorService;
 use App\Modules\Notifications\Registry\NotificationKinds;
 use App\Modules\Notifications\Support\NotificationPreferences;
+use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\ConcurrencyError;
@@ -35,7 +37,6 @@ use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rules\Password;
 use Illuminate\View\View;
-use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\Url;
 use Livewire\Component;
@@ -52,8 +53,12 @@ use Throwable;
  * During a support session the page opens read only: staff signed in as the member see it but
  * every change is refused (SupportSession::forbid). Password checks (the current password, a
  * dialog's re-entry, a two-factor code) are rate limited per member.
+ *
+ * The same page serves both planes: a website's admin (/admin/account, its layout) and the
+ * platform console (/account, the console's layout, operators only). On the console it reads no
+ * website: no site chip, no site defaults, and the notification choices give way to a note (the
+ * console has no notification store yet).
  */
-#[Layout('admin::layouts.app')]
 final class Account extends Component
 {
     /** The sections the screen shows. */
@@ -216,8 +221,10 @@ final class Account extends Component
     public function boot(): void
     {
         // The livewire/update endpoint bypasses route middleware: re-assert a signed-in member
-        // on every request. Each change also scopes to auth()->user().
-        abort_unless(auth()->user() instanceof User, 403);
+        // (an operator on the console) on every request. Each change also scopes to auth()->user().
+        $user = auth()->user();
+        abort_unless($user instanceof User, 403);
+        abort_if(AdminPlane::isPlatform() && ! app(PlatformAccess::class)->isOperator($user), 403);
     }
 
     public function mount(): void
@@ -840,7 +847,7 @@ final class Account extends Component
         UserPreferences::set($this->member(), ['locale'], $code);
 
         // The whole admin changes language: reload the page in it.
-        $this->redirectRoute('admin.account', ['tab' => 'prefs']);
+        $this->redirectRoute(AdminPlane::prefix().'.account', ['tab' => 'prefs']);
     }
 
     /** Light, dark, or follow the device ('auto'); the member's own pick wins over the site default. */
@@ -919,13 +926,16 @@ final class Account extends Component
         $readOnly = app(SupportSession::class)->active();
         $twoFactorOn = $user->two_factor_confirmed_at !== null;
         $secret = $this->tfaStep === 1 || $this->tfaStep === 2 ? $this->pendingSecret() : null;
+        $platform = AdminPlane::isPlatform();
 
         $view = view('admin::livewire.account', [
             'user' => $user,
+            'platform' => $platform,
+            'platformName' => $platform ? Cast::string(config('admin.brand.name')) : '',
             'readOnly' => $readOnly,
             'initials' => self::initials($user->name),
             'roleLabel' => RoleLabel::topOf($user),
-            'siteName' => app(CurrentSite::class)->hasId() ? app(SiteDirectory::class)->nameOfCurrent(app(CurrentSite::class)) : '',
+            'siteName' => ! $platform && app(CurrentSite::class)->hasId() ? app(SiteDirectory::class)->nameOfCurrent(app(CurrentSite::class)) : '',
             'twoFactorOn' => $twoFactorOn,
             'twoFactorSince' => $twoFactorOn ? app(SiteTime::class)->forDisplay($user->two_factor_confirmed_at)?->format('d/m/Y') : null,
             'codesLeft' => count(Cast::strings($user->two_factor_recovery_codes)),
@@ -938,6 +948,7 @@ final class Account extends Component
             'noticeGroups' => $this->noticeGroups($user),
             ...($this->tab === 'sessions' ? $this->deviceRows($user) : ['devices' => [], 'deviceOthers' => 0]),
         ]);
+        $view->layout($platform ? 'admin::layouts.platform' : 'admin::layouts.app');
         $view->title(__('admin.account.title'));
 
         return $view;
@@ -1301,7 +1312,8 @@ final class Account extends Component
 
     private function receives(User $user, string $kind): bool
     {
-        if (! array_key_exists($kind, self::NOTICE_AUDIENCE)) {
+        // The console has no notification store yet: nothing there to choose.
+        if (AdminPlane::isPlatform() || ! array_key_exists($kind, self::NOTICE_AUDIENCE)) {
             return false;
         }
 
@@ -1370,7 +1382,8 @@ final class Account extends Component
         $own = Cast::arr($user->preferences['theme'] ?? null);
         $chrome = app(AdminChromeResolver::class);
         $resolved = $chrome->resolve($user);
-        $site = $chrome->siteDefaults();
+        // the console has no site tier (AdminChromeResolver::resolve skips it there too)
+        $site = AdminPlane::isPlatform() ? [] : $chrome->siteDefaults();
         $siteSize = Cast::string($site['text_size'] ?? null);
 
         return [
