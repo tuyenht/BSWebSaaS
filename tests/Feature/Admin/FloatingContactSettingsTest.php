@@ -1271,3 +1271,14 @@ it('draws the phone preview at the visitor phone width and gives every colour sw
             ->and($html)->not->toContain('size-[1.625rem] rounded-[7px] any-pointer-coarse:size-11');
     });
 });
+
+it('draws the preview toggles and the block look options in the soft segmented look, not the brand fill', function (): void {
+    $views = base_path('app/Modules/Admin/resources/views/livewire');
+    $fc = file_get_contents($views.'/floating-contact-settings.blade.php');
+    $look = file_get_contents($views.'/entries/partials/block-look.blade.php');
+
+    expect($fc)->toContain('class="seg seg-soft" role="group" aria-label="{{ __(\'admin.fc.pv_page\') }}"')
+        ->and($fc)->toContain('class="seg seg-soft" role="group" aria-label="{{ __(\'admin.fc.device\') }}"')
+        ->and(substr_count($look, 'class="seg seg-soft"'))->toBe(substr_count($look, 'class="seg'))
+        ->and($look)->not->toContain('<div class="seg">');
+});

@@ -589,8 +589,14 @@ final readonly class PackValidator
                         if (is_string($type) && $this->components->has($type) && is_array($block['props'] ?? null)) {
                             $this->blockLinks("{$where}: block ".($index + 1)." ({$type})", $block['props'], $this->components->schemaFor($type), '', $errors);
                             $schema = $this->components->schemaFor($type);
-                            $buttonRefs = ButtonLink::refs($block['props'], $schema);
-                            $files = [...$buttonRefs['files'], ...$buttonRefs['media']];
+                            $files = ButtonLink::refs($block['props'], $schema)['media'];
+                            ButtonLink::walk($block['props'], $schema, static function (array $do) use (&$files): array {
+                                if (($do['k'] ?? null) === 'file' && is_string($do['file'] ?? null) && trim($do['file']) !== '') {
+                                    $files[] = $do['file'];
+                                }
+
+                                return $do;
+                            });
                             $htmlImages = [];
                             foreach (SchemaHtml::values($block['props'], $schema) as $html) {
                                 array_push($htmlImages, ...RichHtml::imageIds($html));

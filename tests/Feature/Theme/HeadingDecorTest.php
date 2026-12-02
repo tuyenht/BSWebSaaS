@@ -273,11 +273,12 @@ describe('colours', function (): void {
 });
 
 describe('the mask picture', function (): void {
-    it('is the site\'s own PNG, and another site\'s key draws nothing, with two sites interleaved', function (): void {
+    it('is the site\'s own PNG, and another site\'s row draws nothing, with two sites interleaved', function (): void {
         $mine = decorPng(1, 'vien-trang-tri');
         $theirs = decorPng(2, 'vien-cua-b');
-        decorSet(1, ['mask_media' => $mine->storage_key]);
-        decorSet(2, ['mask_media' => $mine->storage_key, 'style' => 'wave']);   // site 2 names site 1's picture
+        // Named by the row: a mask named by its storage key is no longer read (its own test below).
+        decorSet(1, ['mask_ulid' => $mine->ulid]);
+        decorSet(2, ['mask_ulid' => $mine->ulid, 'style' => 'wave']);   // site 2 names site 1's picture
         $url = 'https://files.test/'.$mine->storage_key;
 
         foreach (range(1, 3) as $_) {
@@ -292,44 +293,48 @@ describe('the mask picture', function (): void {
                 ->and($htmlB)->toContain('class="sf-decor sf-decor--wave"')->not->toContain('sf-decor--mask')->not->toContain($mine->storage_key);
         }
 
-        decorSet(2, ['mask_media' => $theirs->storage_key]);
+        decorSet(2, ['mask_ulid' => $theirs->ulid]);
         expect(app(Tenancy::class)->enter(2, fn () => app(ThemeResolver::class)->cssVariables())['sf-decor-mask'])->toBe('url(https://files.test/'.$theirs->storage_key.')');
     });
 
     it('draws as the plain picture when the colour is kept, and is ignored when it is not a PNG, trashed or oddly shaped', function (): void {
         $png = decorPng(1, 'vien');
-        decorSet(1, ['mask_media' => $png->storage_key, 'mask_keep_color' => true, 'gradient' => true]);
+        decorSet(1, ['mask_ulid' => $png->ulid, 'mask_keep_color' => true, 'gradient' => true]);   // by the row, the only name read
         expect(decorFaq(1))->toContain('class="sf-decor sf-decor--image"');
 
         $webp = decorPng(1, 'vien-webp', 'image/webp');
-        decorSet(1, ['mask_media' => $webp->storage_key]);
+        decorSet(1, ['mask_ulid' => $webp->ulid]);
         expect(decorFaq(1))->toContain('sf-section-head__rule')->not->toContain('sf-decor');
 
         foreach (['x" onload="y', "a\nb", 'https://evil.test/x.png', '../../etc/passwd'] as $odd) {
-            decorSet(1, ['mask_media' => $odd]);
+            decorSet(1, ['mask_media' => $odd, 'mask_ulid' => $odd]);
             $variables = app(Tenancy::class)->enter(1, fn () => app(ThemeResolver::class)->cssVariables());
             expect($variables)->not->toHaveKey('sf-decor-mask')->and(decorFaq(1))->toContain('sf-section-head__rule');
         }
 
-        decorSet(1, ['mask_media' => $png->storage_key]);
+        decorSet(1, ['mask_ulid' => $png->ulid]);
         app(Tenancy::class)->enter(1, fn () => Media::query()->whereKey($png->id)->first()->delete());
         expect(decorFaq(1))->toContain('sf-section-head__rule')->not->toContain('sf-decor');
     });
 
-    it('is accepted at save only for this site\'s PNG', function (): void {
+    // A mask was accepted by its storage key until every stored one named its row; now any filled key is
+    // refused, the site's own PNG's too, and nothing is written.
+    it('is refused at save when named by a storage key, even the one of this site\'s PNG', function (): void {
         $mine = decorPng(1, 'vien');
         $theirs = decorPng(2, 'vien-b');
         $webp = decorPng(1, 'vien-webp', 'image/webp');
         $this->actingAs(decorAdmin());
         $save = fn (string $key) => fn () => app(Tenancy::class)->enter(1, fn () => app(SetHeadingDecor::class)->handle(['style' => 'wave', 'mask_media' => $key]));
 
-        foreach ([$theirs->storage_key, $webp->storage_key, 'no/such/key.png', 'bad key"'] as $key) {
+        foreach ([$mine->storage_key, $theirs->storage_key, $webp->storage_key, 'no/such/key.png', 'bad key"'] as $key) {
             expect($save($key))->toThrow(SettingsChangeRejected::class, 'image_invalid: mask_media');
         }
 
-        $save($mine->storage_key)();
+        expect(app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->where('key', 'heading_decor')->exists()))->toBeFalse();
+
+        $save('')();   // a blank key (a form opened before) is let through and not stored
         expect(app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->where('key', 'heading_decor')->first()->value))
-            ->toHaveKey('mask_ulid', $mine->ulid)->not->toHaveKey('mask_media');
+            ->toHaveKey('mask_ulid', '')->not->toHaveKey('mask_media');
     });
 });
 
@@ -343,18 +348,21 @@ describe('the mask picture named by its row', function (): void {
             ->and(HeadingDecor::clean([])['mask_ulid'])->toBe('');
     });
 
-    it('draws the same for its row ulid as for its older key, and the ulid wins over a key', function (): void {
+    // The older key used to draw the same picture as the ulid; a key names nothing now.
+    it('draws the picture its row ulid names, and nothing for a storage key', function (): void {
         $png = decorPng(1, 'vien-theo-dong');
         $other = decorPng(1, 'vien-khac');
         $read = fn (): array => [app(Tenancy::class)->enter(1, fn () => app(ThemeResolver::class)->cssVariables()), decorFaq(1)];
 
         decorSet(1, ['mask_media' => $png->storage_key, 'mask_keep_color' => true]);
-        $byKey = $read();
+        [$variables, $html] = $read();
+        expect($variables)->not->toHaveKey('sf-decor-mask')
+            ->and($html)->toContain('sf-section-head__rule')->not->toContain('sf-decor');
+
         decorSet(1, ['mask_ulid' => strtolower($png->ulid), 'mask_keep_color' => true]);
         $byUlid = $read();
 
-        expect($byKey[0]['sf-decor-mask'])->toBe('url(https://files.test/'.$png->storage_key.')')
-            ->and($byUlid)->toBe($byKey)
+        expect($byUlid[0]['sf-decor-mask'])->toBe('url(https://files.test/'.$png->storage_key.')')
             ->and($byUlid[1])->toContain('class="sf-decor sf-decor--image"');
 
         decorSet(1, ['mask_ulid' => $png->ulid, 'mask_media' => $other->storage_key]);
@@ -391,7 +399,7 @@ describe('the mask picture named by its row', function (): void {
         }
     });
 
-    it('is saved by the row\'s own ulid, given a ulid or an older key, and the key is not kept', function (): void {
+    it('is saved by the row\'s own ulid', function (): void {
         $mine = decorPng(1, 'vien-luu');
         $this->actingAs(decorAdmin());
         $save = fn (array $input) => app(Tenancy::class)->enter(1, fn () => app(SetHeadingDecor::class)->handle($input));
@@ -400,9 +408,45 @@ describe('the mask picture named by its row', function (): void {
         $save(['style' => 'wave', 'mask_ulid' => strtolower($mine->ulid)]);
         expect($stored())->toHaveKey('mask_ulid', $mine->ulid)->not->toHaveKey('mask_media')
             ->and(decorFaq(1))->toContain('class="sf-decor sf-decor--mask"');
+    });
 
-        $save(['mask_media' => $mine->storage_key]);
-        expect($stored())->toHaveKey('mask_ulid', $mine->ulid)->not->toHaveKey('mask_media');
+    it('writes nothing when its usage row cannot be written: the setting and the usage roll back together', function (): void {
+        $first = decorPng(1, 'vien-truoc');
+        $second = decorPng(1, 'vien-sau');
+        $this->actingAs(decorAdmin());
+        $save = fn (array $input) => app(Tenancy::class)->enter(1, fn () => app(SetHeadingDecor::class)->handle($input));
+        $read = fn (): array => app(Tenancy::class)->enter(1, fn (): array => [
+            SiteSetting::query()->where('key', 'heading_decor')->first()?->value,
+            Mediable::query()->where('mediable_type', 'site_setting')->where('collection', HeadingDecorInput::MASK_COLLECTION)->pluck('media_id')->all(),
+        ]);
+        $save(['mask_ulid' => $first->ulid]);
+        $before = $read();
+
+        // The usage row is the last write of the save: failing there must undo the setting written before it.
+        Mediable::creating(function (Mediable $row) use ($second): void {
+            if ($row->media_id === $second->id) {
+                throw new RuntimeException('usage row refused');
+            }
+        });
+        // Caught inside the caller's transaction, as a request does: only the save's own transaction can undo it.
+        app(Tenancy::class)->enter(1, fn () => expect(fn () => app(SetHeadingDecor::class)->handle(['style' => 'gear', 'mask_ulid' => $second->ulid]))
+            ->toThrow(RuntimeException::class, 'usage row refused'));
+
+        expect($before[0])->toHaveKey('mask_ulid', $first->ulid)->and($before[1])->toBe([$first->id])
+            ->and($read())->toEqual($before);
+    });
+
+    it('looks the picture up once in a save, and the usage row is written from that read', function (): void {
+        $mine = decorPng(1, 'vien-mot-lan');
+        $this->actingAs(decorAdmin());
+        $reads = 0;
+        DB::listen(function ($query) use (&$reads): void {
+            $reads += str_contains($query->sql, 'from "media"') ? 1 : 0;
+        });
+
+        app(Tenancy::class)->enter(1, fn () => app(SetHeadingDecor::class)->handle(['mask_ulid' => $mine->ulid]));
+
+        expect($reads)->toBe(1);
     });
 
     it('refuses at save a row that is not this site\'s PNG outside the Trash, a malformed ulid and a mask named twice', function (): void {
@@ -417,7 +461,8 @@ describe('the mask picture named by its row', function (): void {
         foreach ([$theirs->ulid, $webp->ulid, $trashed->ulid, (string) Str::ulid(), 'not-a-ulid', $mine->storage_key, 7] as $ulid) {
             expect($save(['mask_ulid' => $ulid]))->toThrow(SettingsChangeRejected::class, 'image_invalid: mask_ulid');
         }
-        expect($save(['mask_ulid' => $mine->ulid, 'mask_media' => $mine->storage_key]))->toThrow(SettingsChangeRejected::class, 'image_invalid: mask_ulid')
+        // a filled key is refused by itself now, whatever is beside it
+        expect($save(['mask_ulid' => $mine->ulid, 'mask_media' => $mine->storage_key]))->toThrow(SettingsChangeRejected::class, 'image_invalid: mask_media')
             ->and(app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->where('key', 'heading_decor')->exists()))->toBeFalse()
             ->and(app(Tenancy::class)->enter(1, fn () => Mediable::query()->count()))->toBe(0);
     });
@@ -461,7 +506,7 @@ describe('the mask in the library', function (): void {
             ->and($usages)->toBe([['kind' => 'site', 'role' => 'content', 'label' => 'Hoa văn dưới tiêu đề', 'url' => null]])
             ->and($counts)->toBe([$first->id => 1]);
 
-        $save(['mask_media' => $second->storage_key]);   // a screen opened before pictures were named by row
+        $save(['mask_ulid' => $second->ulid]);   // by its row, the only name a save takes
         expect($rows())->toBe([$second->id]);
         $save(['style' => 'wave']);
         expect($rows())->toBe([]);
@@ -474,20 +519,23 @@ describe('the mask in the library', function (): void {
         expect($used)->toBe([])->and($unused)->toBe([$otherPic->id])->and($usages)->toBe([])->and($rows(2))->toBe([]);
     });
 
-    it('is recorded by the reconcile for a setting by ulid or by older key, and a row with no setting is dropped', function (): void {
+    // A mask named by its storage key is not drawn any more, so the reconcile records no usage for it.
+    it('is recorded by the reconcile for a setting by ulid only, and a row with no setting is dropped', function (): void {
         $byUlid = decorPng(1, 'vien-ulid');
         $byKey = decorPng(2, 'vien-khoa');
+        $other = decorPng(2, 'vien-ulid-b');
         decorSet(1, ['mask_ulid' => $byUlid->ulid]);
         decorSet(2, ['mask_media' => $byKey->storage_key]);
         $rows = fn (int $siteId): array => app(Tenancy::class)->enter($siteId, fn (): array => Mediable::query()
             ->where('collection', HeadingDecorInput::MASK_COLLECTION)->where('mediable_type', 'site_setting')->pluck('media_id')->all());
 
         $this->artisan('media:reconcile-content-usage')->assertSuccessful();
-        expect($rows(1))->toBe([$byUlid->id])->and($rows(2))->toBe([$byKey->id]);
+        expect($rows(1))->toBe([$byUlid->id])->and($rows(2))->toBe([]);
 
+        decorSet(2, ['mask_ulid' => $other->ulid]);
         app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->where('key', 'heading_decor')->delete());   // a road that skips the model
         $this->artisan('media:reconcile-content-usage')->assertSuccessful();
-        expect($rows(1))->toBe([])->and($rows(2))->toBe([$byKey->id]);
+        expect($rows(1))->toBe([])->and($rows(2))->toBe([$other->id]);
     });
 });
 
@@ -546,7 +594,7 @@ describe('saving a mask', function (): void {
     it('wins over a saved shape when both are set', function (): void {
         $mine = decorPng(1, 'vien-rieng');
         $this->actingAs(decorAdmin());
-        app(Tenancy::class)->enter(1, fn () => app(SetHeadingDecor::class)->handle(['style' => 'wave', 'mask_media' => $mine->storage_key]));
+        app(Tenancy::class)->enter(1, fn () => app(SetHeadingDecor::class)->handle(['style' => 'wave', 'mask_ulid' => $mine->ulid]));   // by its row: a key is refused
 
         expect(decorFaq(1))->toContain('class="sf-decor sf-decor--mask"')->not->toContain('sf-decor--wave')
             ->and(decorFaq(1, ['heading_decor' => 'gear']))->toContain('sf-decor--gear');
@@ -653,7 +701,8 @@ describe('queries', function (): void {
 
         decorSet(1, ['style' => 'wave']);
         $plain = $count(1);
-        foreach ([['mask_media' => $png->storage_key], ['mask_ulid' => $png->ulid], ['mask_ulid' => $png->ulid, 'mask_media' => 'no/such/key.png']] as $setting) {
+        // a key names nothing, so only the settings naming the row draw a mask
+        foreach ([['mask_ulid' => $png->ulid], ['mask_ulid' => $png->ulid, 'mask_media' => 'no/such/key.png']] as $setting) {
             decorSet(1, $setting);
             $one = $count(1);
             $five = $count(5);

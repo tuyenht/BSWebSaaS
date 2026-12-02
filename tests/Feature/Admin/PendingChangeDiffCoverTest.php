@@ -8,8 +8,8 @@ use App\Modules\Tenancy\Context\Tenancy;
 
 /*
  * «So sánh» of a pending change, the picture row: each side's cover is the file its cover_media_id
- * names when the id is set (none when that file is in the Trash or gone, the old key in meta never
- * read), else the meta's old key, and an empty key is no cover. The diff reads nothing itself:
+ * names when the id is set (none when that file is in the Trash or gone), else the glyph or outside
+ * address in meta; a storage key in meta and an empty value are no cover (the key used to be read). The diff reads nothing itself:
  * coverRefs() reads the files the changes and their entries name by id, once for a list.
  */
 
@@ -45,7 +45,7 @@ function pcdCoverRow(array $live, array $shared): ?array
     return $row === null ? null : ['now' => $row['now'], 'seen' => $row['seen']];
 }
 
-it('reads each side’s cover by its id when it has one, the old key only without one', function (): void {
+it('reads each side’s cover by its id, else the glyph or address in meta, never a key there', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $photo = pcdMedia('bia-moi');
         $old = pcdMedia('bia-cu');
@@ -57,11 +57,16 @@ it('reads each side’s cover by its id when it has one, the old key only withou
         // the change names a file by id, no old key; the live entry has no cover
         expect(pcdCoverRow(['cover_media_id' => null, 'meta' => []], ['cover_media_id' => $photo->id, 'meta' => []]))
             ->toBe(['now' => $other, 'seen' => $empty])
-            // the live entry names the file by id, the change holds the same file by its old key: no difference
-            ->and(pcdCoverRow(['cover_media_id' => $photo->id, 'meta' => []], ['cover_media_id' => null, 'meta' => ['image_url' => $photo->storage_key]]))->toBeNull()
-            // the change names a file in the Trash beside the live old key: no cover, the old key not read
-            ->and(pcdCoverRow(['cover_media_id' => null, 'meta' => ['image_url' => $old->storage_key]], ['cover_media_id' => $trashed->id, 'meta' => ['image_url' => $old->storage_key]]))
+            // the live entry names the file by id, the change holds only its key: the change has no cover
+            ->and(pcdCoverRow(['cover_media_id' => $photo->id, 'meta' => []], ['cover_media_id' => null, 'meta' => ['image_url' => $photo->storage_key]]))
             ->toBe(['now' => $empty, 'seen' => $other])
+            // a key on the live side, a file in the Trash on the other: no cover on either
+            ->and(pcdCoverRow(['cover_media_id' => null, 'meta' => ['image_url' => $old->storage_key]], ['cover_media_id' => $trashed->id, 'meta' => ['image_url' => $old->storage_key]]))->toBeNull()
+            // a glyph and an outside address are covers still
+            ->and(pcdCoverRow(['cover_media_id' => null, 'meta' => ['image_url' => 'shield']], ['cover_media_id' => null, 'meta' => ['image_url' => 'https://cdn.example.test/a.jpg']]))
+            ->not->toBeNull()
+            ->and(pcdCoverRow(['cover_media_id' => null, 'meta' => []], ['cover_media_id' => null, 'meta' => ['image_url' => 'shield']]))
+            ->toBe(['now' => $other, 'seen' => $empty])
             // an empty old key is no cover, as no key is
             ->and(pcdCoverRow(['cover_media_id' => null, 'meta' => []], ['cover_media_id' => null, 'meta' => ['image_url' => '']]))->toBeNull();
     });

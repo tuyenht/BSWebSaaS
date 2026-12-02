@@ -45,10 +45,10 @@ function coverAltMedia(): Media
     ]);
 }
 
-/** A draft page with $key as its cover and $alt as its vi words. */
-function coverAltPage(string $key, ?string $alt = null): Entry
+/** A draft page with $cover as its cover (by its row: a storage key in meta is no cover) and $alt as its vi words. */
+function coverAltPage(Media $cover, ?string $alt = null): Entry
 {
-    $page = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'meta' => ['image_url' => $key]]);
+    $page = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'cover_media_id' => $cover->id, 'meta' => []]);
     $page->translations()->create(['locale' => 'vi', 'title' => 'Xưởng', 'slug' => 'xuong', 'status' => 'draft', 'body' => ['blocks' => []], 'cover_alt' => $alt]);
 
     return $page;
@@ -90,7 +90,7 @@ describe('the editor', function (): void {
         $user = coverAltEditor();
 
         app(Tenancy::class)->enter(1, function () use ($user): void {
-            $page = coverAltPage(coverAltMedia()->storage_key);
+            $page = coverAltPage(coverAltMedia());
 
             Livewire::actingAs($user)->test(Editor::class, ['ulid' => $page->ulid])
                 ->assertSee('id="entry-cover-alt"', false)
@@ -109,7 +109,7 @@ describe('the editor', function (): void {
         $user = coverAltEditor();
 
         app(Tenancy::class)->enter(1, function () use ($user): void {
-            $page = coverAltPage(coverAltMedia()->storage_key, 'Thợ đứng máy');
+            $page = coverAltPage(coverAltMedia(), 'Thợ đứng máy');
 
             Livewire::actingAs($user)->test(Editor::class, ['ulid' => $page->ulid])
                 ->call('clearCover')
@@ -132,7 +132,7 @@ describe('the editor', function (): void {
                 'collection' => 'library', 'slug' => 'kho', 'hash' => str_repeat('d', 64),
                 'storage_key' => 'a/library/kho-dddddddddddd.png', 'disk' => 'r2', 'mime' => 'image/png', 'size' => 1024,
             ]);
-            $page = coverAltPage($first->storage_key, 'Thợ đứng máy');
+            $page = coverAltPage($first, 'Thợ đứng máy');
 
             Livewire::actingAs($user)->test(Editor::class, ['ulid' => $page->ulid])
                 ->call('openCoverPicker')->call('togglePickerItem', $first->id)->call('insertPicked')->assertSet('coverAlt', 'Thợ đứng máy')
@@ -148,7 +148,7 @@ describe('the editor', function (): void {
 
         app(Tenancy::class)->enter(1, function () use ($user): void {
             $first = coverAltMedia();
-            $page = coverAltPage($first->storage_key, 'Thợ đứng máy');
+            $page = coverAltPage($first, 'Thợ đứng máy');
             coverAltEnglish($page, 'A machinist at work');
 
             // the same picture: English keeps its words
@@ -174,7 +174,7 @@ describe('the editor', function (): void {
         $user = coverAltEditor();
 
         app(Tenancy::class)->enter(1, function () use ($user): void {
-            $page = coverAltPage(coverAltMedia()->storage_key, 'Cũ');
+            $page = coverAltPage(coverAltMedia(), 'Cũ');
 
             Livewire::actingAs($user)->test(Editor::class, ['ulid' => $page->ulid])
                 ->call('restoreKept', ['coverAlt' => 'Thợ đứng máy phay'])
@@ -189,7 +189,7 @@ describe('the editor', function (): void {
         $user = coverAltEditor();
 
         app(Tenancy::class)->enter(1, function () use ($user, $words, $message): void {
-            $page = coverAltPage(coverAltMedia()->storage_key, 'Cũ');
+            $page = coverAltPage(coverAltMedia(), 'Cũ');
 
             Livewire::actingAs($user)->test(Editor::class, ['ulid' => $page->ulid])
                 ->set('coverAlt', $words)
@@ -208,7 +208,7 @@ describe('the editor', function (): void {
         $user = coverAltEditor();
 
         app(Tenancy::class)->enter(1, function () use ($user): void {
-            $page = coverAltPage(coverAltMedia()->storage_key, 'Thợ đứng máy');
+            $page = coverAltPage(coverAltMedia(), 'Thợ đứng máy');
             $copy = app(DuplicateEntry::class)->handle($page, $user);
 
             expect(coverAltOf($copy))->toBe('Thợ đứng máy');
@@ -228,7 +228,7 @@ describe('versions', function (): void {
         $user = coverAltEditor();
 
         app(Tenancy::class)->enter(1, function () use ($user): void {
-            $page = coverAltPage(coverAltMedia()->storage_key);
+            $page = coverAltPage(coverAltMedia());
             $record = function (array $changes) use ($page, $user): EntryRevision {
                 $translation = $page->translationFor('vi');
                 $translation->update($changes);
@@ -289,21 +289,21 @@ describe('versions across languages', function (): void {
 
         app(Tenancy::class)->enter(1, function () use ($user): void {
             $first = coverAltMedia();
-            $page = coverAltPage($first->storage_key, 'Thợ đứng máy');
+            $page = coverAltPage($first, 'Thợ đứng máy');
             coverAltEnglish($page, 'A machinist at work');
             app(RecordEntryRevision::class)->forLocale($page->fresh(), $page->translationFor('vi'), RevisionKind::Edit, $user);
             $v1 = EntryRevision::query()->where('entry_id', $page->id)->orderByDesc('id')->firstOrFail();
 
             // the same picture, another shared value changed: a restore leaves English alone
             $page->translationFor('vi')->update(['title' => 'Bản hai']);
-            $page->update(['meta' => ['image_url' => $first->storage_key, 'subtitle' => 'Phụ đề']]);
+            $page->update(['meta' => ['subtitle' => 'Phụ đề']]);
             app(RestoreEntryRevision::class)->handle($v1, $user);
             expect($page->fresh()->meta)->not->toHaveKey('subtitle')
                 ->and(coverAltOfIn($page, 'en'))->toBe('A machinist at work');
 
-            // the page names the same picture by its row, the version by its old key: the same picture, English stays
-            expect($page->fresh()->cover_media_id)->toBe($first->id);   // the restore above wrote it by its row
-            $page->forceFill(['meta' => []])->save();
+            // the page and the version name the same picture: English stays (an old key left beside the row says nothing)
+            expect($page->fresh()->cover_media_id)->toBe($first->id);
+            $page->forceFill(['meta' => ['image_url' => $first->storage_key]])->save();
             app(RestoreEntryRevision::class)->handle($v1->fresh(), $user);
             expect($page->fresh()->cover_media_id)->toBe($first->id)
                 ->and($page->fresh()->meta)->not->toHaveKey('image_url')
@@ -337,8 +337,9 @@ describe('the website', function (): void {
         app(Tenancy::class)->enter($site, function () use ($library, $own, $link): void {
             $photo = StorefrontCards::media('ong-thep');
             $photo->update(['alt' => $library !== null ? ['vi' => $library] : []]);
-            $cover = $link ? 'https://images.example.test/ong-thep.jpg' : $photo->storage_key;
-            $post = StorefrontCards::post(StorefrontCards::news(), 'Ống thép mới về', 'ong-thep-moi', CarbonImmutable::parse('2026-10-01 08:00', 'UTC'), ['image_url' => $cover]);
+            // the picture by its row: its storage key in meta is no cover
+            $post = StorefrontCards::post(StorefrontCards::news(), 'Ống thép mới về', 'ong-thep-moi', CarbonImmutable::parse('2026-10-01 08:00', 'UTC'),
+                $link ? ['image_url' => 'https://images.example.test/ong-thep.jpg'] : [], cover: $link ? null : $photo);
             EntryTranslation::query()->where('entry_id', $post->id)->update(['cover_alt' => $own]);
         });
 
@@ -367,7 +368,7 @@ describe('the website', function (): void {
         $site = StorefrontCards::site();
         app(Tenancy::class)->enter($site, function (): void {
             $photo = StorefrontCards::media('ong-thep');
-            $post = StorefrontCards::post(StorefrontCards::news(), 'Ống thép mới về', 'ong-thep-moi', CarbonImmutable::parse('2026-10-01 08:00', 'UTC'), ['image_url' => $photo->storage_key]);
+            $post = StorefrontCards::post(StorefrontCards::news(), 'Ống thép mới về', 'ong-thep-moi', CarbonImmutable::parse('2026-10-01 08:00', 'UTC'), cover: $photo);
             EntryTranslation::query()->where('entry_id', $post->id)->update(['cover_alt' => 'Ống 9" & <thép> \'mới\'']);
         });
 
