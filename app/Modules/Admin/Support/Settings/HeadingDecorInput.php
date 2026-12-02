@@ -15,9 +15,9 @@ use App\Modules\Theme\Theming\HeadingDecor;
  * (SetHeadingDecor) and by the content-pack loader's validator: every field against the lists the
  * storefront draws from, a colour that is a hex value or a palette step, a width or weight that is
  * listed. It looks at the input only (no database), so the picture the mask names (`mask_ulid`, its
- * library row; `mask_media`, its storage key, from a screen opened before pictures were named by
- * row) is looked up by the caller. A mask named both ways is refused. Empty input means "remove the
- * setting" (null).
+ * library row) is looked up by the caller. A mask named by its storage key (a filled `mask_media`) is
+ * refused; a blank one is let through and left out, so every writer stores the same fields. Empty
+ * input means "remove the setting" (null).
  *
  * syncMaskUsage() writes the library's "in use" row of the mask picture (`mediables`, owner the
  * setting row `site_setting`, collection MASK_COLLECTION), in the caller's transaction, so a picture
@@ -33,7 +33,7 @@ final class HeadingDecorInput
 
     /**
      * @param  array<string, mixed>  $input
-     * @return array{style: string, color: string, custom_color: string, gradient: bool, custom_color_2: string, align: string, width: string, weight: string, mask_media: string, mask_keep_color: bool, mask_ulid?: string}|null
+     * @return array{style: string, color: string, custom_color: string, gradient: bool, custom_color_2: string, align: string, width: string, weight: string, mask_ulid: string, mask_keep_color: bool}|null
      *
      * @throws SettingsChangeRejected
      */
@@ -48,6 +48,10 @@ final class HeadingDecorInput
             }
         }
 
+        if (($input['mask_media'] ?? '') !== '') {
+            throw new SettingsChangeRejected('image_invalid', 'mask_media');
+        }
+
         $value = [
             'style' => self::style($input),
             'color' => self::listed($input, 'color', HeadingDecor::COLORS, 'accent'),
@@ -57,16 +61,9 @@ final class HeadingDecorInput
             'align' => self::listed($input, 'align', HeadingDecor::ALIGNS, 'title'),
             'width' => self::listed($input, 'width', HeadingDecor::WIDTHS, 'medium'),
             'weight' => self::listed($input, 'weight', HeadingDecor::WEIGHTS, 'medium'),
-            'mask_media' => self::maskKey($input),
+            'mask_ulid' => self::maskUlid($input),
             'mask_keep_color' => self::flag($input, 'mask_keep_color'),
         ];
-        // Only when given: a value written without it (a content pack's) keeps the shape it always had.
-        if (array_key_exists('mask_ulid', $input)) {
-            $value['mask_ulid'] = self::maskUlid($input);
-            if ($value['mask_ulid'] !== '' && $value['mask_media'] !== '') {
-                throw new SettingsChangeRejected('image_invalid', 'mask_ulid');
-            }
-        }
 
         if ($value['color'] === 'custom' && $value['custom_color'] === '') {
             throw new SettingsChangeRejected('color_invalid', 'custom_color');
@@ -76,6 +73,26 @@ final class HeadingDecorInput
         }
 
         return $value;
+    }
+
+    /**
+     * A stored value with the mask fields every writer stores now: without the blank `mask_media` an
+     * older content-pack load left, and with `mask_ulid` blank when it has none. A filled `mask_media`
+     * stays (nothing draws it). An empty value stays empty.
+     *
+     * @param  array<array-key, mixed>  $value
+     * @return array<array-key, mixed>
+     */
+    public static function fields(array $value): array
+    {
+        if ($value === []) {
+            return [];
+        }
+        if (($value['mask_media'] ?? '') === '') {
+            unset($value['mask_media']);
+        }
+
+        return $value + ['mask_ulid' => ''];
     }
 
     /**
@@ -131,24 +148,25 @@ final class HeadingDecorInput
     }
 
     /**
-     * Make the setting row's "in use" row match the mask picture it names: by its row ulid, else (a
-     * setting saved before pictures were named by row) by its storage key. A row for a picture no
-     * longer named is removed, a missing one added (idempotent). A value that names no PNG of this
-     * site is skipped; one in the trash keeps its row (restored, the headings draw it again). One
-     * lookup, site-scoped, only when a picture is named; runs inside the caller's transaction.
+     * The library row of the mask picture a stored setting names by its ulid: a PNG of this site, the
+     * Trash included (restored, the headings draw it again), null when it names none. One lookup,
+     * site-scoped, only when a picture is named.
      */
-    public static function syncMaskUsage(int $settingId, mixed $value): void
+    public static function maskId(mixed $value): ?int
     {
-        $site = HeadingDecor::clean($value);
-        $mediaId = null;
-        if ($site['mask_ulid'] !== '' || $site['mask_media'] !== '') {
-            $found = Media::withTrashed()
-                ->when($site['mask_ulid'] !== '', fn ($query) => $query->where('ulid', $site['mask_ulid']), fn ($query) => $query->where('storage_key', $site['mask_media']))
-                ->whereIn('mime', HeadingDecor::MASK_MIMES)
-                ->value('id');
-            $mediaId = $found === null ? null : Cast::int($found);
-        }
+        $ulid = HeadingDecor::clean($value)['mask_ulid'];
+        $found = $ulid === '' ? null : Media::withTrashed()->where('ulid', $ulid)->whereIn('mime', HeadingDecor::MASK_MIMES)->value('id');
 
+        return $found === null ? null : Cast::int($found);
+    }
+
+    /**
+     * Make the setting row's "in use" row match the mask picture it names ($mediaId, null for none): a
+     * row for a picture no longer named is removed, a missing one added (idempotent). The caller has
+     * looked the picture up (maskId, or the save's own locked read); runs inside its transaction.
+     */
+    public static function syncMaskUsage(int $settingId, ?int $mediaId): void
+    {
         Mediable::query()
             ->where('mediable_type', 'site_setting')
             ->where('mediable_id', $settingId)
@@ -177,19 +195,5 @@ final class HeadingDecorInput
         }
 
         return strtoupper($given);
-    }
-
-    /** @param  array<string, mixed>  $input */
-    private static function maskKey(array $input): string
-    {
-        $given = $input['mask_media'] ?? '';
-        if ($given === '') {
-            return '';
-        }
-        if (! is_string($given) || preg_match('~^[A-Za-z0-9._/-]{1,255}$~D', $given) !== 1) {
-            throw new SettingsChangeRejected('image_invalid', 'mask_media');
-        }
-
-        return $given;
     }
 }

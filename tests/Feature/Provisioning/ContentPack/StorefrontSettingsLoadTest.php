@@ -3,6 +3,7 @@
 use App\Modules\Admin\Livewire\FloatingContactSettings;
 use App\Modules\Admin\Support\Settings\BranchList;
 use App\Modules\Admin\Support\Settings\HeadingDecorInput;
+use App\Modules\Admin\Support\Settings\SetHeadingDecor;
 use App\Modules\Cms\Models\BlockUsage;
 use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Models\Entry;
@@ -10,6 +11,8 @@ use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Support\BlockMediaUsage;
 use App\Modules\Identity\Models\User;
 use App\Modules\Media\Models\Mediable;
+use App\Modules\Provisioning\ContentPack\CanonicalHash;
+use App\Modules\Provisioning\ContentPack\Ledger;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Components\BlockReference;
@@ -76,10 +79,45 @@ it('draws the heading decoration a pack sets, with the fields filled in as the a
 
     expect(sfStored($this->siteId, 'theme', 'heading_decor'))->toEqual([
         'style' => 'gear', 'color' => '700', 'custom_color' => '', 'gradient' => false, 'custom_color_2' => '', 'align' => 'title',
-        'width' => 'wide', 'weight' => 'medium', 'mask_media' => '', 'mask_keep_color' => false,
+        'width' => 'wide', 'weight' => 'medium', 'mask_ulid' => '', 'mask_keep_color' => false,   // the picture's row, as a staff save stores it
     ]);
     expect(sfPage('/'))->toContain('--sf-decor-c:var(--color-brand-700)');
 });
+
+it('reads a decoration an older load recorded with a blank mask_media, or none, as untouched, and stores it as a staff save does', function (array $mask): void {
+    $key = 'setting:theme.heading_decor';
+    sfAddSetting($this->folder, $key, ['style' => 'gear']);
+    [$exit, $output] = ContentPacks::load();
+    expect($exit)->toBe(0, $output);
+
+    // what that load stored and recorded: the same decoration, its blank mask under the older name
+    $older = $mask + array_diff_key(sfStored($this->siteId, 'theme', 'heading_decor'), ['mask_ulid' => true]);
+    ContentPacks::in($this->siteId, function () use ($key, $older): void {
+        SiteSetting::query()->where('group_name', 'theme')->where('key', 'heading_decor')->update(['value' => $older]);
+        $ledger = Ledger::read('demo-co');
+        $items = $ledger['items'];
+        $items[$key]['hash'] = CanonicalHash::of($older);
+        Ledger::write('demo-co', $ledger['pack_version'], $items, null);
+    });
+
+    // nobody edited it: the next version of the pack writes it
+    ContentPacks::edit($this->folder, 'pack.json', fn (array $pack): array => ['version' => 2] + $pack);
+    ContentPacks::item($this->folder, 'settings.json', $key, fn (array $item): array => ['value' => ['style' => 'wave']] + $item);
+    [, $full] = ContentPacks::run('demo-co', ['-vv' => true]);
+    expect(ContentPacks::verdict($full, $key))->toBe('update');
+    [$exit, $output] = ContentPacks::load();
+    $loaded = sfStored($this->siteId, 'theme', 'heading_decor');
+    expect($exit)->toBe(0, $output)->and($loaded)->toHaveKey('style', 'wave')->toHaveKey('mask_ulid', '')->not->toHaveKey('mask_media');
+
+    // a staff save of the same decoration stores the same value, so the next load reads no edit
+    $admin = User::factory()->create();
+    ContentPacks::in($this->siteId, fn () => grantRole($admin, 'site-admin', ['settings.manage']));
+    $this->actingAs($admin->fresh());
+    ContentPacks::in($this->siteId, fn () => app(SetHeadingDecor::class)->handle(['style' => 'wave']));
+    expect(CanonicalHash::of(sfStored($this->siteId, 'theme', 'heading_decor')))->toBe(CanonicalHash::of($loaded));
+    [, $full] = ContentPacks::run('demo-co', ['-vv' => true]);
+    expect(ContentPacks::verdict($full, $key))->toBe('unchanged');
+})->with(['a blank mask_media' => [['mask_media' => '']], 'no mask field' => [[]]]);
 
 it('shows a block of a post slot on the post page, with its text sanitized', function (): void {
     sfAddSetting($this->folder, 'setting:storefront.layout_blocks', ['post_aside' => ['vi' => ['blocks' => [
@@ -259,7 +297,7 @@ it('keeps a value staff changed in the admin, shows both at -vv, and writes the 
         ['enabled' => false, 'channels' => []]],
     'heading decoration' => ['theme', 'heading_decor',
         ['style' => 'gear'], ['style' => 'wave'],
-        ['style' => 'star', 'color' => 'accent', 'custom_color' => '', 'gradient' => false, 'custom_color_2' => '', 'align' => 'title', 'width' => 'medium', 'weight' => 'medium', 'mask_media' => '', 'mask_keep_color' => false]],
+        ['style' => 'star', 'color' => 'accent', 'custom_color' => '', 'gradient' => false, 'custom_color_2' => '', 'align' => 'title', 'width' => 'medium', 'weight' => 'medium', 'mask_ulid' => '', 'mask_keep_color' => false]],
     'block slots' => ['storefront', 'layout_blocks',
         ['post_aside' => ['vi' => ['blocks' => [['type' => 'richtext', 'props' => ['paragraphs' => ['Một']]]]]]],
         ['post_aside' => ['vi' => ['blocks' => [['type' => 'richtext', 'props' => ['paragraphs' => ['Hai']]]]]]],

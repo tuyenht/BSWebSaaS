@@ -74,12 +74,6 @@ final class SeoSettings extends Component
         togglePickerItem as private toggleLibraryItem;
     }
 
-    /**
-     * The draft's share image while it is still the older URL general.brand holds (a site whose
-     * share image was never saved here): never a media key, so a save that sends it is refused.
-     */
-    private const string OLD_IMAGE = '@old';
-
     /** "Kiểm tra lại" (the AI crawler check): once per site in this many seconds. */
     public const int RECHECK_WINDOW = 60;
 
@@ -365,7 +359,6 @@ final class SeoSettings extends Component
         $urls = app(MediaUrlResolver::class);
         $images = app(BrandImages::class)->for(app(SiteIdentity::class)->for($this->lang));
         $picked = $this->pickedShareImage();
-        $oldImage = $this->shareKey === self::OLD_IMAGE ? ($images['og_image'] ?? null) : null;
         $shareImage = match (true) {
             $this->shareKey === $this->saved['image'] => $images['og_image'] ?? $images['logo'] ?? '',
             $picked !== null => $urls->url($picked->storage_key, 1280),
@@ -398,11 +391,6 @@ final class SeoSettings extends Component
                     'meta' => $picked->width !== null && $picked->height !== null
                         ? Cast::string(__('admin.seoset.share_size', ['w' => $picked->width, 'h' => $picked->height]))
                         : Cast::string(__('admin.seoset.share_from_library')),
-                ],
-                $oldImage !== null && preg_match('~\Ahttps?://~i', $oldImage) === 1 => [
-                    'thumb' => $oldImage,
-                    'name' => rawurldecode(basename(Cast::string(parse_url($oldImage, PHP_URL_PATH)))) ?: $oldImage,
-                    'meta' => Cast::string(__('admin.seoset.share_old')),
                 ],
                 default => null,
             },
@@ -678,7 +666,7 @@ final class SeoSettings extends Component
      */
     private function pickedShareImage(): ?Media
     {
-        if ($this->shareKey === '' || $this->shareKey === self::OLD_IMAGE) {
+        if ($this->shareKey === '') {
             return null;
         }
 
@@ -696,17 +684,12 @@ final class SeoSettings extends Component
         }
 
         // The saved share image, by its key: only a live picture of the site counts (one query).
-        // Without one, the older URL general.brand may still hold is what the site shows.
         $image = Media::query()->whereIn('id', SiteProfile::query()->select(SiteProfile::IMAGE_COLUMNS['og_image']))
             ->where('mime', 'like', 'image/%')->value('storage_key');
-        if (! is_string($image) || $image === '') {
-            $old = Cast::arr(app(SiteIdentity::class)->for(app(SiteLocale::class)->default())['legacy_images'] ?? null)['og_image'] ?? null;
-            $image = is_string($old) && $old !== '' ? self::OLD_IMAGE : '';
-        }
 
         return ['i18n' => $i18n, 'shared' => [
             'template' => $stored['template'], 'indexable' => $stored['indexable'], 'sitemap' => $stored['sitemap'], 'robots' => $stored['robots'],
-        ], 'image' => $image];
+        ], 'image' => is_string($image) ? $image : ''];
     }
 
     /** @param  array{i18n: array<string, array{title: string, description: string}>, shared: array{template: string, indexable: bool, sitemap: bool, robots: string}, image: string}  $loaded */

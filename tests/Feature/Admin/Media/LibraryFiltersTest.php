@@ -202,7 +202,7 @@ it('says on each file where it is used, as its detail panel counts it, and nothi
             $product = Product::query()->create(['status' => 'published']);
             ProductImage::query()->create(['product_id' => $product->id, 'media_id' => $gallery->id, 'position' => $i]);
         }
-        Entry::query()->create(['type' => 'post', 'status' => 'published', 'meta' => ['image_url' => $cover->storage_key]]);
+        Entry::query()->create(['type' => 'post', 'status' => 'published', 'cover_media_id' => $cover->id, 'meta' => []]);
         Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 0, 'cover_media_id' => $cover->id]);
         $profile = SiteProfile::query()->first() ?? SiteProfile::query()->create(['brand_name' => 'An Vinh']);
         $profile->update(['logo_media_id' => $brand->id, 'og_image_media_id' => $brand->id]);
@@ -318,7 +318,7 @@ it('reads the groups’ own counts only while the filters are open, never on a p
 it('counts the use chips from the page’s own media ids, a featured image too, never reading the entries’ meta', function (): void {
     $me = mfMember('admin', 'Bảo Ngọc');
     $file = mfFile(1, 'anh.png');
-    app(Tenancy::class)->enter(1, fn () => Entry::query()->create(['type' => 'post', 'status' => 'published', 'meta' => ['image_url' => $file->storage_key]]));
+    app(Tenancy::class)->enter(1, fn () => Entry::query()->create(['type' => 'post', 'status' => 'published', 'cover_media_id' => $file->id, 'meta' => []]));
 
     app(Tenancy::class)->enter(1, function () use ($me, $file): void {
         $files = Media::query()->whereKey($file->id)->get();

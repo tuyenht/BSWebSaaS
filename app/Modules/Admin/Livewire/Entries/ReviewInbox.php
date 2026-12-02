@@ -1221,7 +1221,7 @@ final class ReviewInbox extends Component
         $seoTitle = $translation?->seo_title;
         $seoDescription = $translation?->seo_description;
         $mayEdit = $actor->can('update', $entry);
-        $cover = $this->coverUrl(EntryCover::value($entry, EntryCover::refs([$entry], keys: false)));
+        $cover = $this->coverUrl(EntryCover::value($entry, EntryCover::refs([$entry])));
 
         return [
             'ulid' => (string) $entry->ulid,

@@ -12,7 +12,6 @@ use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Cms\Validation\EntryContentRules;
 use App\Modules\Media\Models\Media;
-use App\Modules\Media\Support\MediaRefs;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Components\ComponentRegistry;
@@ -274,22 +273,15 @@ final readonly class EntryContentWriter
             }
         }
 
-        // The cover is written as its row (EntryCover::stored): a version that named it by id drops the old
-        // key beside it (the id decided alone, also when it names no file any more); one that named it by its
-        // key in meta.image_url takes that file's id while it is in the library, else loses the key.
-        $coverKey = $content['meta']['image_url'] ?? null;
+        // The cover is written as EntryCover::stored writes it: a version that named it by id drops what
+        // meta.image_url holds beside it (the id decided alone, also when it names no file any more); a
+        // glyph or an outside address is the cover of the version and stays; a storage key names nothing.
         if ($named) {
             unset($content['meta']['image_url']);
-        } elseif ($coverKey !== null) {
-            $coverId = is_string($coverKey) && MediaRefs::looksLikeKey($coverKey)
-                ? MediaRefs::id(Media::query()->where('storage_key', $coverKey)->when($lock, fn (Builder $query) => $query->lock('for key share'))->value('id'))
-                : null;
-            unset($content['meta']['image_url']);
-            if ($coverId !== null) {
-                $content['cover_media_id'] = $coverId;
-            } else {
-                $dropped++;
-            }
+        } else {
+            $meta = EntryCover::glyphOrAddressOnly($content['meta']);
+            $dropped += count($content['meta']) - count($meta);
+            $content['meta'] = $meta;
         }
 
         return [$content, $dropped];
@@ -335,7 +327,7 @@ final readonly class EntryContentWriter
             'meta' => $content['meta'],
         ]);
         $sharedChanged = $entry->isDirty();
-        // the same picture moved from its key to its row is no new picture: its words stay
+        // the same picture keeps its words
         $coverChanged = ! EntryCover::same($coverBefore[0], $coverBefore[1], $entry->getAttribute('cover_media_id'), $entry->getAttribute('meta'));
         $entry->save();
 

@@ -244,6 +244,7 @@ it('starts an empty code with the cursor in it when switching to or from a recov
 });
 
 it('sends no new code while the code is locked, and keeps saying how long to wait', function (): void {
+    $this->freezeSecond();
     seedTenancy();
     Notification::fake();
     $user = User::factory()->create();

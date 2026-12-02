@@ -296,6 +296,9 @@ final class Applier
         if ($planned->item->key === Planner::BRAND_ITEM) {
             $value = $this->brandImages($value, $planned->desired, $managed, $planner);
         }
+        if ($planned->item->key === Planner::HEADING_ITEM) {
+            $value = HeadingDecorInput::fields($value); // keys the item does not own are carried from the live value
+        }
 
         $saved = SiteSetting::query()->updateOrCreate(['group_name' => $group, 'key' => $name], ['value' => $value]);
         if ($planned->item->key === 'setting:storefront.layout_blocks') {
@@ -308,8 +311,8 @@ final class Applier
         if ($planned->item->key === 'setting:storefront.floating_contact') {
             FloatingContactInput::syncIconUsage(Cast::int($saved->getKey()), $saved->value);
         }
-        if ($planned->item->key === 'setting:theme.heading_decor') {
-            HeadingDecorInput::syncMaskUsage(Cast::int($saved->getKey()), $saved->value);
+        if ($planned->item->key === Planner::HEADING_ITEM) {
+            HeadingDecorInput::syncMaskUsage(Cast::int($saved->getKey()), HeadingDecorInput::maskId($saved->value));
         }
     }
 
@@ -481,8 +484,8 @@ final class Applier
      * A post's cover and meta with what the pack manages (the card image, the short facts, the badge) set
      * or removed; every other key staff or the editor put there is kept. The card image is the post's one
      * cover (as EntryCover::stored writes it): a key of this website's picture is written as its row in
-     * cover_media_id with no meta.image_url beside it, a glyph or a key with no live file stays in the
-     * meta with no id, and an image the pack unsets leaves neither. The file comes from the load's one
+     * cover_media_id with no meta.image_url beside it, a glyph stays in the meta with no id, and an image
+     * the pack unsets, or a key with no live file, leaves neither. The file comes from the load's one
      * read of its files (FOR KEY SHARE, so a purge of it waits).
      *
      * @param  array<array-key, mixed>  $meta
@@ -499,14 +502,10 @@ final class Applier
                 unset($meta[$to]);
             }
         }
-        $key = EntryCover::metaValue($meta);
-        $row = MediaRefs::looksLikeKey($key) ? ($this->media[$key] ?? null) : null;
-        if ($row === null) {
-            return ['cover_media_id' => null, 'meta' => $meta];
-        }
-        unset($meta['image_url']);
+        $key = $meta['image_url'] ?? null;
+        $row = is_string($key) && MediaRefs::looksLikeKey($key) ? ($this->media[$key] ?? null) : null;
 
-        return ['cover_media_id' => $row->id, 'meta' => $meta];
+        return ['cover_media_id' => $row?->id, 'meta' => EntryCover::glyphOrAddressOnly($meta)];
     }
 
     private function entry(PlanItem $planned, Planner $planner): void

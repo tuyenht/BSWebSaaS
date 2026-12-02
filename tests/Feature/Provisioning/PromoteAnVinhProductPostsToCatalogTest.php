@@ -81,7 +81,12 @@ function seedAnVinhProductPosts(string $hostname, int $count = 2, string $status
                 'type' => 'post',
                 'status' => $status,
                 'published_at' => $status === 'published' ? now() : null,
-                'meta' => ['image_url' => "a-vinh/san-pham/sp-jig-{$i}-abc123def456.jpg"],
+                // the cover by its row: a storage key in meta is no cover
+                'cover_media_id' => Media::query()->create([
+                    'collection' => 'library', 'slug' => "sp-jig-{$i}", 'hash' => hash('sha256', "sp-jig-{$i}"),
+                    'storage_key' => "a-vinh/san-pham/sp-jig-{$i}-abc123def456.jpg", 'mime' => 'image/jpeg', 'size' => 1024,
+                ])->id,
+                'meta' => [],
             ]);
 
             $entry->translations()->create([
@@ -164,6 +169,7 @@ it('promotes product-posts to Product rows at the identical route, with no redir
 
 it('gives the product the cover a post names by its row, and none when that file is gone', function (): void {
     ['site' => $site, 'slugs' => $slugs] = seedAnVinhProductPosts('anvinh-promo-id.platform.test', 2);
+    $seeded = app(Tenancy::class)->enter($site->id, fn (): int => Media::query()->count());
 
     $photo = app(Tenancy::class)->enter($site->id, function () use ($slugs): Media {
         $photo = Media::query()->create([
@@ -187,11 +193,11 @@ it('gives the product the cover a post names by its row, and none when that file
 
     app(Tenancy::class)->enter($site->id, fn (): array => app(PromoteAnVinhProductPostsToCatalog::class)->handle());
 
-    app(Tenancy::class)->enter($site->id, function () use ($slugs, $photo): void {
+    app(Tenancy::class)->enter($site->id, function () use ($slugs, $photo, $seeded): void {
         $product = fn (string $slug): Product => Product::query()->findOrFail(ProductTranslation::query()->where('slug', $slug)->value('product_id'));
         expect($product($slugs[0])->images()->pluck('media_id')->all())->toBe([$photo->id])
-            ->and($product($slugs[1])->images()->count())->toBe(0)   // the id decides alone: its old key is never read
-            ->and(Media::query()->count())->toBe(1);                   // no row made from the second post's old key
+            ->and($product($slugs[1])->images()->count())->toBe(0)   // the id decides alone
+            ->and(Media::query()->count())->toBe($seeded + 1);         // the photo: no row was made for the second post
     });
 });
 

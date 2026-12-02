@@ -36,7 +36,7 @@ use Throwable;
  * become the bigint id (typed columns and the image-prop contract, which never reach the browser as
  * such), buttons and the mask the row ulid, a brand image the site profile's picture.
  *
- * The other places media:rekey-site rewrites keys in (COUNTED, and every other setting of the
+ * The other places media:rekey-site counts keys in (COUNTED, and every other setting of the
  * website, the rest of general.brand among them) are read too but only counted: no reader resolves
  * a file address from them. Every file address found there is a line of the report, so the
  * contract sees it.
@@ -409,7 +409,7 @@ final readonly class MediaRefsBackfill
             }
             foreach ($masks as $settingId => $doc) {
                 if (in_array($settingId, $written, true)) {
-                    HeadingDecorInput::syncMaskUsage($settingId, json_decode(Cast::string(json_encode($doc)), true));
+                    HeadingDecorInput::syncMaskUsage($settingId, HeadingDecorInput::maskId(json_decode(Cast::string(json_encode($doc)), true)));
                 }
             }
 

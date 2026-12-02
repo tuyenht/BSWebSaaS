@@ -232,7 +232,7 @@ trait EditsButtonActions
      * What the panel draws for every button, and the library's documents while the dialog is open.
      *
      * @param  array<string, array<array-key, mixed>>  $schemas
-     * @return array{buttons: array<string, array<string, mixed>>, documents: list<array{ulid: string, key: string, name: string, meta: string, icon: string, current: bool}>}
+     * @return array{buttons: array<string, array<string, mixed>>, documents: list<array{ulid: string, name: string, meta: string, icon: string, current: bool}>}
      */
     private function buttonPanel(array $schemas): array
     {
@@ -258,13 +258,10 @@ trait EditsButtonActions
         }
         $this->buttonResults = $results;
 
-        // The current file is marked by its row ulid, or by its key in a body saved before files were named by row.
         $currentRef = ($current['k'] ?? null) === 'file' ? ButtonLink::fileRef($current) : null;
         $documents = [];
         foreach ($this->showButtonFilePicker && Gate::allows('media.view') ? $panel->documents() : [] as $doc) {
-            $documents[] = $doc + ['current' => isset($currentRef['media'])
-                ? strtoupper($currentRef['media']) === strtoupper($doc['ulid'])
-                : isset($currentRef['file']) && $currentRef['file'] === $doc['key']];
+            $documents[] = $doc + ['current' => $currentRef === strtoupper($doc['ulid'])];
         }
 
         return [
@@ -308,7 +305,7 @@ trait EditsButtonActions
      */
     private function carried(array $value): array
     {
-        $keep = ['k' => true, 'page' => true, 'url' => true, 'blank' => true, 'anchor' => true, 'phone' => true, 'email' => true, 'subject' => true, 'media' => true, 'file' => true];
+        $keep = ['k' => true, 'page' => true, 'url' => true, 'blank' => true, 'anchor' => true, 'phone' => true, 'email' => true, 'subject' => true, 'media' => true];
         $value = array_intersect_key($value, $keep);
 
         return ButtonLink::problem($value) === 'kind' ? ['k' => $value['k']] : $value;
