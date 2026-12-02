@@ -213,7 +213,8 @@ describe('saving', function (): void {
                 'bad block' => [['post_aside' => ['vi' => ['blocks' => [['type' => 'unknown_block']]]]], 'blocks_invalid'],
                 'not a block list' => [['post_aside' => ['vi' => 'Ưu đãi ở']], 'blocks_invalid'],
                 'another site\'s page' => [['after_post' => $button(['k' => 'page', 'page' => $foreignPage])], 'blocks_invalid'],
-                'another site\'s file' => [['after_post' => $button(['k' => 'file', 'file' => $foreignFile->storage_key])], 'blocks_invalid'],
+                // by its row: a key is refused by its shape, whoever's file it is
+                'another site\'s file' => [['after_post' => $button(['k' => 'file', 'media' => $foreignFile->ulid])], 'blocks_invalid'],
                 'unknown language' => [['after_list' => lsCta('Ưu đãi ở', 'en')], 'locale_invalid'],
                 'unknown slot' => [['sidebar' => lsCta('Ưu đãi ở')], 'slot_invalid'],
                 'four tabs' => [['product_tabs' => ['vi' => ['blocks' => [$tab, $tab, $tab, $tab]]]], 'blocks_too_many'],
@@ -363,7 +364,8 @@ describe('media in use', function (): void {
         app(Tenancy::class)->enter(1, function () use ($picture, $file, $other, $theirs, $category): void {
             app(SetLayoutBlocks::class)->handle([
                 'post_aside' => lsHero($picture->id),
-                'after_post' => ['vi' => ['blocks' => [['type' => 'cta', 'props' => ['button_label' => 'Ấn để tải hồ sơ', 'button_url_do' => ['k' => 'file', 'file' => $file->storage_key]]]]]],
+                // the file by its row: a storage key is refused
+                'after_post' => ['vi' => ['blocks' => [['type' => 'cta', 'props' => ['button_label' => 'Ấn để tải hồ sơ', 'button_url_do' => ['k' => 'file', 'media' => $file->ulid]]]]]],
                 'after_list' => lsHero($theirs->id),
             ]);
             app(SetCategoryLayoutBlocks::class)->handle($category, ['post_aside' => lsHero($other->id), 'after_list' => lsHero($theirs->id)]);

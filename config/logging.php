@@ -123,6 +123,14 @@ return [
             'handler' => NullHandler::class,
         ],
 
+        // Declared here because Laravel adds it at the first deprecation only, and to the base
+        // application's config: under Octane that first one would look it up in the request's copy,
+        // miss it and write two long entries through the emergency logger.
+        'deprecations' => [
+            'driver' => 'stack',
+            'channels' => [env('LOG_DEPRECATIONS_CHANNEL') ?? 'null'],
+        ],
+
         'emergency' => [
             'path' => storage_path('logs/laravel.log'),
         ],

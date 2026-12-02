@@ -8,6 +8,7 @@ use App\Modules\Admin\Support\Settings\FloatingContactInput;
 use App\Modules\Admin\Support\Settings\HeadingDecorInput;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Models\ProductImage;
+use App\Modules\Catalog\Support\ProductDescriptionUsage;
 use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Taxonomy;
@@ -17,16 +18,17 @@ use App\Modules\Cms\Support\EntryCoverUsage;
 use App\Modules\Cms\Taxonomy\TaxonomyTree;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Models\Mediable;
+use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Models\SiteProfile;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Support\Facades\DB;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 
 /**
  * Finds which content uses a media master, and constrains the library grid to used/unused. Media
  * usage is only partly centralised in `mediables` (the branch list is its one producer so far), so
  * this reads the real relations directly: a product's gallery (product_images.media_id), an entry's cover image
- * (named by storage key in entry.meta['image_url'], read through its "in use" row: mediables
- * collection `cover`, EntryCoverUsage, written with every save of the entry), a category's picture
+ * (entries.cover_media_id, read through its "in use" row: mediables collection `cover`,
+ * EntryCoverUsage, written with every save of the entry), a category's picture
  * (taxonomies.cover_media_id) and the site's four brand images (site_profiles: logo, logo on a dark
  * background, favicon, share image; role `brand`, kind `site`) and the site's branch and factory
  * pictures (mediables collection `branch`, written with the branch list; role `content`, kind
@@ -34,8 +36,10 @@ use Illuminate\Support\Facades\DB;
  * (mediables collection `contact_icon`, written on that screen's save; role `content`, kind `site`,
  * labelled with the screen's title "Nút liên hệ nổi") and the picture drawn under section headings
  * (mediables collection `heading_mask`, written with that setting; role `content`, kind `site`,
- * labelled "Hoa văn dưới tiêu đề"). Rich-text body images (a URL in the HTML, no media_id) are
- * intentionally out of scope here — they can't be resolved back to a master.
+ * labelled "Hoa văn dưới tiêu đề") and a picture a product's description shows by its address
+ * (mediables collection `description`, written with every save of a description; role `description`,
+ * kind `product`; ProductDescriptionUsage says which addresses name a file). A picture an entry's
+ * formatted text shows by address alone (no media id) is not found here.
  *
  * Lives in Admin (not Media) on purpose: it reaches into Catalog + Cms, and Catalog already depends
  * on Media — putting this in Media would make the module graph cyclic. All queries are site-scoped
@@ -52,6 +56,9 @@ final readonly class MediaUsageLocator
      */
     private const array COLLECTIONS = [BlockMediaUsage::COLLECTION, BranchList::COLLECTION, FloatingContactInput::ICON_COLLECTION, HeadingDecorInput::MASK_COLLECTION];
 
+    /** The most products listed under "gallery" and under "description" each: a logo can stand in every product of a website. */
+    public const int PRODUCTS_LISTED = 50;
+
     public function __construct(private CategorySections $sections) {}
 
     /**
@@ -59,32 +66,57 @@ final readonly class MediaUsageLocator
      * product image list), `cover` (an entry's featured/OG image, or a category's picture), `content`
      * (a block image, or a block button's file to download, inside an entry body, the site's block
      * slots, a category's own slot blocks or a shared block's body). An entry that uses the media in two roles appears once
-     * per role.
+     * per role. `description` is a product whose description shows the picture, in whatever language.
      * `url` is the screen the thing is changed on; null when no admin screen changes it yet (the
      * site's own block slots and its branch list are written by the content-pack loader only).
      * `sub` (products and entries only) is the short line the library's detail drawer prints under
      * the label: a product's code, an entry's address in that locale.
      *
+     * Of the products that show it in their gallery, and of those that show it in a description, only
+     * the first PRODUCTS_LISTED of each are listed; placesOf() says how many more there are.
+     *
      * @return list<array{kind: string, role: string, label: string, url: string|null, sub?: string|null}>
      */
     public function usagesFor(Media $media, string $locale): array
     {
+        return $this->placesOf($media, $locale)['listed'];
+    }
+
+    /**
+     * The places usagesFor() lists, how many more products show the file in their gallery and in a
+     * description (`more`, by role), and the number of all of them together, as countsFor() counts it (`total`).
+     *
+     * @return array{listed: list<array{kind: string, role: string, label: string, url: string|null, sub?: string|null}>, more: array{gallery: int, description: int}, total: int}
+     */
+    public function placesOf(Media $media, string $locale): array
+    {
         $usages = [];
 
-        // Gallery — a product's image list (product_images).
-        $productIds = ProductImage::query()->where('media_id', $media->id)->pluck('product_id')->unique();
-        foreach (Product::query()->with('translations')->whereIn('id', $productIds)->get() as $product) {
-            $translation = $product->translationFor($locale);
-            $usages[] = [
-                'kind' => 'product',
-                'role' => 'gallery',
-                'label' => $translation !== null ? $translation->name : __('catalog.untitled'),
-                'url' => route('admin.catalog.edit', ['ulid' => $product->ulid]),
-                'sub' => $product->sku !== null && $product->sku !== '' ? $product->sku : null,
-            ];
+        // Gallery — a live product's image list (product_images, a file once per product); description — a
+        // product whose description shows the picture (its "in use" row, kept with the text): of each the
+        // first of them and the number of all. One read for both, the gallery first; of a product only
+        // what its row shows.
+        $inProducts = ProductImage::query()->toBase()->where('media_id', $media->id)->whereIn('product_id', Product::query()->select('id'))
+            ->orderBy('product_id')->limit(self::PRODUCTS_LISTED)
+            ->selectRaw("product_id as id, 'gallery' as role, count(*) over () as of_all")
+            ->union($this->descriptionsOf($media->id)->orderBy('mediables.mediable_id')->limit(self::PRODUCTS_LISTED)
+                ->selectRaw("mediables.mediable_id as id, 'description' as role, count(*) over () as of_all"))
+            ->get();
+        $products = Product::query()->with('translations:id,product_id,locale,name')->whereIn('id', $inProducts->pluck('id')->unique())
+            ->orderBy('id')->get(['id', 'ulid', 'sku']);
+        $more = [];
+        foreach (['gallery', 'description'] as $role) {
+            $read = $inProducts->where('role', $role);
+            $ids = $read->pluck('id')->flip();
+            foreach ($products as $product) {
+                if ($ids->has($product->id)) {
+                    $usages[] = $this->productUsage($product, $role, $locale);
+                }
+            }
+            $more[$role] = max(0, Cast::int($read->max('of_all')) - $read->count());
         }
 
-        // Cover — the entry's featured/OG image (its "in use" row, kept with the entry's meta).
+        // Cover — the entry's featured/OG image (its "in use" row, kept with the entry's cover_media_id).
         $covered = Mediable::query()->where('media_id', $media->id)->where('mediable_type', 'entry')
             ->where('collection', EntryCoverUsage::COLLECTION)->select('mediable_id');
         foreach (Entry::query()->with('translations')->whereIn('id', $covered)->get() as $entry) {
@@ -211,7 +243,28 @@ final readonly class MediaUsageLocator
             }
         }
 
-        return $usages;
+        return ['listed' => $usages, 'more' => $more, 'total' => count($usages) + $more['gallery'] + $more['description']];
+    }
+
+    /**
+     * The "in use" rows of products' descriptions, of these files (an id, or the id column of an outer
+     * query) or of every file (null), each of a live product of the website; with $trashToo of one in
+     * the Trash too. Asked by file it is read through the unique index that media_id leads, each product
+     * by its primary key.
+     *
+     * @param  int|list<int>|string|null  $media
+     */
+    private function descriptionsOf(int|array|string|null $media, bool $trashToo = false): QueryBuilder
+    {
+        $product = ($trashToo ? Product::withTrashed() : Product::query())->whereColumn('products.id', 'mediables.mediable_id')->selectRaw('1');
+        $rows = Mediable::query()->where('mediables.mediable_type', ProductDescriptionUsage::OWNER)
+            ->where('mediables.collection', ProductDescriptionUsage::COLLECTION)->whereExists($product->toBase());
+
+        return (match (true) {
+            $media === null => $rows,
+            is_string($media) => $rows->whereColumn('mediables.media_id', $media),
+            default => $rows->whereIn('mediables.media_id', (array) $media),
+        })->toBase();
     }
 
     /**
@@ -240,6 +293,8 @@ final readonly class MediaUsageLocator
             // a product's image list: one place per product
             ProductImage::query()->toBase()->whereIn('media_id', $ids)->whereIn('product_id', Product::query()->select('id'))
                 ->groupBy('media_id')->selectRaw('media_id as k, count(distinct product_id) as n'),
+            // a product's descriptions: one place per product
+            $this->descriptionsOf($ids)->groupBy('mediables.media_id')->selectRaw('mediables.media_id as k, count(distinct mediables.mediable_id) as n'),
             // a category's picture
             Taxonomy::query()->toBase()->whereIn('cover_media_id', $ids)
                 ->groupBy('cover_media_id')->selectRaw('cover_media_id as k, count(*) as n'),
@@ -344,7 +399,23 @@ final readonly class MediaUsageLocator
     }
 
     /**
-     * Constrain a media query to used (true) / unused (false): used = in a product gallery, an entry
+     * @return array{kind: string, role: string, label: string, url: string|null, sub: string|null}
+     */
+    private function productUsage(Product $product, string $role, string $locale): array
+    {
+        $translation = $product->translationFor($locale);
+
+        return [
+            'kind' => 'product',
+            'role' => $role,
+            'label' => $translation !== null ? $translation->name : __('catalog.untitled'),
+            'url' => route('admin.catalog.edit', ['ulid' => $product->ulid]),
+            'sub' => $product->sku !== null && $product->sku !== '' ? $product->sku : null,
+        ];
+    }
+
+    /**
+     * Constrain a media query to used (true) / unused (false): used = in a product gallery or description, an entry
      * cover, an entry body, a block slot or a shared block's body, a branch or factory, a category's picture or one of the
      * site's brand images. The sub-selects are themselves site-scoped, so this never leaks across
      * tenants.
@@ -355,8 +426,10 @@ final readonly class MediaUsageLocator
      * (who may send a file to the Trash) any row naming the file keeps it, the owner in the Trash too:
      * restoring that product or post still finds its picture.
      *
-     * An entry's featured picture is read from its "in use" row (EntryCoverUsage), so the filter
-     * scans no entry's meta; the protective reading (without $liveOwners) also reads the meta keys.
+     * An entry's featured picture is read from its "in use" row (EntryCoverUsage); the protective
+     * reading (without $liveOwners) also reads entries.cover_media_id itself. A product's description is
+     * read from its row (ProductDescriptionUsage) either way, the product in the Trash too for the
+     * protective reading; a row naming no product of this website keeps nothing.
      *
      * @param  Builder<Media>  $query
      */
@@ -367,11 +440,10 @@ final readonly class MediaUsageLocator
             $galleryMediaIds->whereIn('product_id', Product::query()->select('id'));
         }
         // An entry's featured picture: its "in use" row (collection cover) for a live entry. Without
-        // $liveOwners the meta keys are read too, so a cover set by a road that skipped the model (a
-        // raw import before the next reconcile) still keeps its file out of the Trash, the meta of a
-        // post in the Trash too, so restoring it still finds its picture.
-        $coverKeys = $liveOwners ? null : Entry::withTrashed()->whereNotNull('meta->image_url')->select(DB::raw("meta->>'image_url'"));
-        // … and the covers named by id (NOT IN with a NULL in the list matches nothing, so no NULLs)
+        // $liveOwners the column is read too, so a cover set by a road that skipped the model (a raw
+        // import before the next reconcile) still keeps its file out of the Trash, the cover of a post
+        // in the Trash too, so restoring it still finds its picture (NOT IN with a NULL in the list
+        // matches nothing, so no NULLs).
         $coverIds = $liveOwners ? null : Entry::withTrashed()->whereNotNull('cover_media_id')->select('cover_media_id');
         $blockMediaIds = $liveOwners
             ? Mediable::query()->whereIn('collection', [BlockMediaUsage::COLLECTION, EntryCoverUsage::COLLECTION])->where('mediable_type', 'entry')
@@ -392,23 +464,27 @@ final readonly class MediaUsageLocator
         }
 
         if ($used) {
-            $query->where(function (Builder $q) use ($galleryMediaIds, $coverKeys, $coverIds, $blockMediaIds, $categoryMediaIds, $brandMediaIds): void {
+            // One more list: inside an OR a question asked file by file is never planned as a join, only
+            // priced for every file of the website, which makes PostgreSQL compile the whole query first.
+            $describedIds = $this->descriptionsOf(null, trashToo: ! $liveOwners)->select('mediables.media_id');
+            $query->where(function (Builder $q) use ($galleryMediaIds, $coverIds, $blockMediaIds, $categoryMediaIds, $brandMediaIds, $describedIds): void {
                 $q->whereIn('id', $galleryMediaIds)
-                    ->when($coverKeys !== null, fn (Builder $q) => $q->orWhereIn('storage_key', $coverKeys))
                     ->when($coverIds !== null, fn (Builder $q) => $q->orWhereIn('id', $coverIds))
                     ->orWhereIn('id', $blockMediaIds)
                     ->orWhereIn('id', $categoryMediaIds)
-                    ->orWhereIn('id', $brandMediaIds);
+                    ->orWhereIn('id', $brandMediaIds)
+                    ->orWhereIn('id', $describedIds);
             });
 
             return;
         }
 
         $query->whereNotIn('id', $galleryMediaIds)
-            ->when($coverKeys !== null, fn (Builder $q) => $q->whereNotIn('storage_key', $coverKeys))
             ->when($coverIds !== null, fn (Builder $q) => $q->whereNotIn('id', $coverIds))
             ->whereNotIn('id', $blockMediaIds)
             ->whereNotIn('id', $categoryMediaIds)
-            ->whereNotIn('id', $brandMediaIds);
+            ->whereNotIn('id', $brandMediaIds)
+            // asked file by file: a page of unused files stops as soon as it is full
+            ->whereNotExists($this->descriptionsOf($query->qualifyColumn('id'), trashToo: ! $liveOwners)->selectRaw('1'));
     }
 }

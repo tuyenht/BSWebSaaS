@@ -10,13 +10,12 @@ use Illuminate\Support\Facades\DB;
 use Tests\Fixtures\StorefrontCards;
 
 /*
- * A post's cover moves from an address in meta.image_url to the row entries.cover_media_id names.
- * While both shapes exist every reader takes the id when it is set and the old key only when it is
- * not, so a website whose covers are all old, all new or a mix draws byte for byte the same pages:
- * the news list, the grid blocks (the job tabs too), a tag's list, the search page, the post itself
- * (its cover, og:image and related posts), the sitemap and the search suggestions. A cover whose id
- * names no live file of the website (in the Trash, another website's) draws as no cover at all, even
- * when the old key is still in meta: no picture on the card, the brand share image in the head.
+ * A post's cover is the row entries.cover_media_id names. meta.image_url holds only a glyph name or an
+ * outside address, and is read only when no row is named. A storage key left there is not read by any
+ * page: the news list, the grid blocks (the job tabs too), a tag's list, the search page, the post
+ * itself (its cover, og:image and related posts), the sitemap and the search suggestions all draw the
+ * post as one with no cover. A cover whose id names no live file of the website (in the Trash, another
+ * website's) draws as no cover at all: no picture on the card, the brand share image in the head.
  */
 
 /** Every page that draws a post's cover: cards, grid blocks, a tag's list, the search page, the post, the sitemap, the suggestions. */
@@ -28,7 +27,7 @@ beforeEach(function (): void {
 });
 
 /**
- * A website with $rows news posts on the cards layout, each with its own photo (old shape), a post
+ * A website with $rows news posts on the cards layout, each with its own photo, a post
  * drawing a glyph, a post with an outside picture, and a page of grid blocks over the news.
  *
  * @return array{site: int, posts: list<int>}
@@ -45,7 +44,7 @@ function coverSite(int $rows = 4): array
         $posts = [];
         foreach (range(1, $rows) as $n) {
             $photo = StorefrontCards::media("anh-bai-{$n}", 900 + $n * 100, 600);
-            $post = StorefrontCards::post($news, "Bài {$n}", "bai-{$n}", $at->addHours($n), ['image_url' => $photo->storage_key], 'Tóm tắt.');
+            $post = StorefrontCards::post($news, "Bài {$n}", "bai-{$n}", $at->addHours($n), [], 'Tóm tắt.', cover: $photo);
             $post->assignCategories([$news->id, $groups[($n - 1) % 2]->id]);
             app(EntryTags::class)->assign($post, 'vi', ['CNC']);
             $posts[] = $post->id;
@@ -67,19 +66,23 @@ function coverSite(int $rows = 4): array
 }
 
 /**
- * Names the cover of these posts by id and takes it out of meta, past the model (as the backfill
- * will): no content date moves, so only the cover's shape differs.
+ * Gives these posts no row and this meta.image_url (null = none), past the model: no content date
+ * moves, so only the cover differs. "key" is the storage key of the photo the post had.
  *
  * @param  list<int>  $postIds
  */
-function coverToId(int $siteId, array $postIds): void
+function coverInMeta(int $siteId, array $postIds, ?string $value): void
 {
-    app(Tenancy::class)->enter($siteId, function () use ($postIds): void {
-        foreach (Entry::query()->whereIn('id', $postIds)->get() as $entry) {
+    app(Tenancy::class)->enter($siteId, function () use ($postIds, $value): void {
+        foreach ($postIds as $id) {
+            $entry = Entry::query()->findOrFail($id);
+            $key = Media::query()->whereKey($entry->cover_media_id)->value('storage_key');
             $meta = $entry->meta;
-            $media = Media::query()->where('storage_key', $meta['image_url'])->firstOrFail();
             unset($meta['image_url']);
-            DB::table('entries')->where('id', $entry->id)->update(['cover_media_id' => $media->id, 'meta' => json_encode($meta)]);
+            if ($value !== null) {
+                $meta['image_url'] = $value === 'key' ? $key : $value;
+            }
+            DB::table('entries')->where('id', $id)->update(['cover_media_id' => null, 'meta' => json_encode($meta)]);
         }
     });
 }
@@ -89,35 +92,65 @@ function coverPages(): array
 {
     $pages = [];
     foreach (COVER_PATHS as $path) {
-        $pages[$path] = (string) test()->get('http://mau.platform.test'.$path)->assertOk()->getContent();
+        // the suggestions are JSON, whose slashes are escaped
+        $pages[$path] = str_replace('\/', '/', (string) test()->get('http://mau.platform.test'.$path)->assertOk()->getContent());
     }
 
     return $pages;
 }
 
-it('draws every page byte for byte the same whether its covers are old, new or mixed', function (): void {
+// This file used to prove that an old storage key in meta draws the same page as the row. Readers no
+// longer read a key, so it now proves the opposite: a key draws exactly what "no cover" draws.
+it('draws no cover for a storage key left in meta: every page is byte for byte that of a post with none', function (): void {
     ['site' => $site, 'posts' => $posts] = coverSite();
-    $old = coverPages();
+    $byRow = coverPages();
 
-    coverToId($site, [$posts[0], $posts[2]]);
-    $mixed = coverPages();
-
-    coverToId($site, [$posts[1], $posts[3]]);
-    $new = coverPages();
-
-    // the photos are really drawn (a page with no cover anywhere would also compare equal)
+    // the photos are really drawn first (a page with no cover anywhere would also compare equal)
     $key = app(Tenancy::class)->enter($site, fn (): string => Media::query()->where('slug', 'anh-bai-2')->value('storage_key'));
-    $code = substr($key, (int) strrpos($key, '/') + 1);
-    foreach (COVER_PATHS as $path) {
-        expect($old[$path])->toContain(pathinfo($code, PATHINFO_FILENAME));
+    $code = pathinfo($key, PATHINFO_FILENAME);
+    foreach ($byRow as $html) {
+        expect($html)->toContain($code);
     }
-    expect($old['/tin-tuc/bai-2'])->toContain('property="og:image"')
+    expect($byRow['/tin-tuc/bai-2'])->toContain('property="og:image"')
         // the job look and the tabs are drawn, not left out for want of posts
-        ->and($old['/khoi'])->toContain('sf-cards--job')->toContain('Tin máy')->toContain('Tin xưởng');
+        ->and($byRow['/khoi'])->toContain('sf-cards--job')->toContain('Tin máy')->toContain('Tin xưởng');
 
-    foreach ($old as $path => $html) {
-        expect($mixed[$path])->toBe($html, "mixed covers changed {$path}")
-            ->and($new[$path])->toBe($html, "covers by id changed {$path}");
+    coverInMeta($site, [$posts[0], $posts[1]], 'key');
+    $byKey = coverPages();
+    app(Tenancy::class)->enter($site, fn () => DB::table('entries')->where('id', $posts[0])->update(['meta' => '{}']));
+    app(Tenancy::class)->enter($site, fn () => DB::table('entries')->where('id', $posts[1])->update(['meta' => '{}']));
+    $none = coverPages();
+
+    foreach ($none as $path => $html) {
+        expect($byKey[$path])->toBe($html, "a storage key in meta drew something on {$path}")
+            ->and($byKey[$path])->not->toContain($code)
+            // the cover named by its row beside it is untouched
+            ->and($byKey[$path])->toContain($path === '/tin-tuc/bai-2' ? 'Bài 2' : 'anh-bai-3');
+    }
+});
+
+it('draws a glyph and an outside picture from meta on every page, beside or without covers named by row', function (): void {
+    ['site' => $site, 'posts' => $posts] = coverSite();
+    coverInMeta($site, [$posts[1]], 'https://cdn.example.test/a/rieng.jpg');
+    $outside = coverPages();
+
+    foreach ($outside as $path => $html) {
+        // named as it is, never hung under the media host
+        expect(str_contains($html, 'https://cdn.example.test/a/rieng.jpg'))->toBeTrue("the outside picture is missing on {$path}")
+            ->and($html)->not->toContain('/https://cdn.example.test');
+    }
+    expect($outside['/tin-tuc/bai-2'])->toContain('property="og:image" content="https://cdn.example.test/a/rieng.jpg"');
+
+    coverInMeta($site, [$posts[1]], null);
+    $none = coverPages();
+    coverInMeta($site, [$posts[1]], 'shield');
+    $glyph = coverPages();
+
+    // the glyph is drawn where an icon is drawn, and is no picture anywhere: no address, no share image
+    expect($glyph['/khoi'])->not->toBe($none['/khoi'])
+        ->and($glyph['/sitemap.xml'])->toBe($none['/sitemap.xml']);
+    foreach ($glyph as $path => $html) {
+        expect(preg_match('~/shield["?]~', $html))->toBe(0, "the glyph became an address on {$path}");
     }
 });
 
@@ -133,12 +166,7 @@ it('draws a cover whose id names a trashed file or another website’s as no cov
         return $media;
     });
     // the reference: the post has no cover in any shape
-    app(Tenancy::class)->enter($site, function () use ($posts): void {
-        $entry = Entry::query()->findOrFail($posts[1]);
-        $meta = $entry->meta;
-        unset($meta['image_url']);
-        DB::table('entries')->where('id', $entry->id)->update(['meta' => json_encode($meta)]);
-    });
+    coverInMeta($site, [$posts[1]], null);
     $none = coverPages();
 
     $write = fn () => DB::table('entries')->where('id', $posts[1])->update(['cover_media_id' => $file->id]);
@@ -165,19 +193,15 @@ it('draws no cover when the id names a trashed file, even with the old key of a 
 
         return $media;
     });
-    $meta = app(Tenancy::class)->enter($site, fn (): array => Entry::query()->findOrFail($posts[1])->meta);
-    $photo = pathinfo(basename($meta['image_url']), PATHINFO_FILENAME);
+    $key = app(Tenancy::class)->enter($site, fn (): string => Media::query()->where('slug', 'anh-bai-2')->value('storage_key'));
+    $photo = pathinfo($key, PATHINFO_FILENAME);
     $withPhoto = coverPages();
     // the reference: the post has no cover in any shape
-    app(Tenancy::class)->enter($site, function () use ($posts, $meta): void {
-        $bare = $meta;
-        unset($bare['image_url']);
-        DB::table('entries')->where('id', $posts[1])->update(['meta' => json_encode($bare)]);
-    });
+    coverInMeta($site, [$posts[1]], null);
     $none = coverPages();
 
     // the trashed id beside the old key of the live photo
-    app(Tenancy::class)->enter($site, fn () => DB::table('entries')->where('id', $posts[1])->update(['cover_media_id' => $trashed->id, 'meta' => json_encode($meta)]));
+    app(Tenancy::class)->enter($site, fn () => DB::table('entries')->where('id', $posts[1])->update(['cover_media_id' => $trashed->id, 'meta' => json_encode(['image_url' => $key])]));
     $pages = coverPages();
 
     foreach (['/tin-tuc', '/tin-tuc/bai-2', '/sitemap.xml', '/tim-kiem/goi-y?q=bai'] as $path) {

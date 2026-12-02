@@ -1,6 +1,7 @@
 @php
     use App\Modules\Admin\Livewire\Platform\Sites\Detail;
     use App\Modules\Admin\Support\Sites\SiteDirectory;
+    use Illuminate\Support\Js;
 
     $customer = $site->tenant;
     $created = $siteTime->forDisplay($site->created_at)?->locale(app()->getLocale())->isoFormat('L') ?? '—';
@@ -14,7 +15,8 @@
     $why = 'm-0 flex items-start gap-1.5 text-small text-text-muted';
     $tabs = array_map(fn (string $key): array => ['key' => $key, 'label' => __('admin.psites.tab_'.str_replace('-', '_', $key))], Detail::TABS);
 @endphp
-<div class="@container/ws flex flex-col gap-4">
+{{-- wfDirty: the unsaved changes of the embedded «Quy trình duyệt» tab, which keep the member on it (board 04) --}}
+<div class="@container/ws flex flex-col gap-4" x-data="{ wfDirty: 0 }" x-on:wf-dirty="wfDirty = $event.detail.n">
     <div>
         <a href="{{ route('platform.sites.index') }}" wire:navigate
            class="inline-flex min-h-hit items-center gap-1 rounded pe-2 text-body font-medium text-primary-text hover:underline">
@@ -37,14 +39,19 @@
                 <span class="text-small text-text-muted [overflow-wrap:anywhere]">{{ $host ?? __('admin.no_domain') }}</span>
             </div>
         </div>
-        <div class="flex shrink-0 flex-wrap items-start gap-2">
+        <div class="flex min-w-0 max-w-full flex-wrap items-start gap-2">
             @if ($served !== null)
                 <x-bs-admin::button variant="outline" color="primary" :href="'https://'.$served" :navigate="false" target="_blank" rel="noopener"
                     :aria-label="__('admin.psites.open_site_aria', ['name' => $site->name])">
                     <x-bs-admin::icon name="ri-external-link" class="size-4" />{{ __('admin.psites.open_site') }}
                 </x-bs-admin::button>
             @endif
-            {{-- «Đăng nhập dưới tên khách hàng» goes here with the support sign-in feature --}}
+            @if ($canImpersonate)
+                <x-bs-admin::button variant="outline" color="primary" data-sup-btn
+                    x-on:click="$dispatch('open-support-start', { ulid: {{ Js::from($site->ulid) }} })">
+                    <x-bs-admin::icon name="ri-user-shared" class="size-4" />{{ __('admin.support.start_title') }}
+                </x-bs-admin::button>
+            @endif
             @if ($canOpenCustomers && $customer !== null)
                 <x-bs-admin::list.actions head :name="$site->name" :label="__('admin.psites.more_for', ['name' => $site->name])" :title="__('admin.psites.row_menu_title', ['name' => $site->name])">
                     <x-slot:menu>
@@ -60,7 +67,9 @@
         <x-bs-admin::alert color="warning" icon="ri-pause-circle" role="status">{{ __('admin.psites.suspended_alert') }}</x-bs-admin::alert>
     @endif
 
-    <x-bs-admin::kind-tabs :tabs="$tabs" :active="$tab" model="tab" :label="__('admin.psites.tabs_label')" panel="ws-panel" />
+    {{-- A refused switch puts focus back on the open tab: the arrow keys (kind-tabs) move focus before they click --}}
+    <x-bs-admin::kind-tabs :tabs="$tabs" :active="$tab" model="tab" :label="__('admin.psites.tabs_label')" panel="ws-panel"
+        x-on:click.capture="const t = $event.target.closest('[role=tab]'); if (wfDirty > 0 && t && t.getAttribute('aria-selected') !== 'true') { $event.preventDefault(); $event.stopPropagation(); $el.querySelector('[role=tab][aria-selected=true]')?.focus(); $dispatch('bs-toast', { text: {{ Js::from(__('admin.psites.wf_tab_blocked')) }} }) }" />
 
     <div id="ws-panel" role="tabpanel" aria-labelledby="ws-panel-tab-{{ $tab }}" tabindex="-1" class="min-w-0">
         @if ($tab === 'tong-quan')
@@ -108,6 +117,8 @@
                     </div>
                 </section>
             </div>
+        @elseif ($tab === 'quy-trinh')
+            @livewire(\App\Modules\Admin\Livewire\WorkflowSettings::class, ['ulid' => $site->ulid, 'embedded' => true], key('ws-workflow-'.$site->ulid))
         @else
             <div class="flex flex-col gap-3.5">
                 @if (($domainState['state'] ?? null) === 'ip')
@@ -117,4 +128,7 @@
             </div>
         @endif
     </div>
+    @if ($canImpersonate)
+        <livewire:admin.platform.support.start-dialog />
+    @endif
 </div>

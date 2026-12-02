@@ -133,7 +133,7 @@
                         <x-bs-admin::list.check :checked="$allState" :label="__('admin.rd.sel_all', ['n' => $num(count($pageUlids))])" :aria-label="__('admin.rd.sel_all_aria')" visible wire:click="{{ $selectCall }}" />
                     </div>
                 @endif
-                <div class="flex shrink-0 flex-nowrap items-center gap-2 min-[900px]:ms-auto">
+                <div class="flex min-w-0 flex-wrap items-center gap-2 min-[900px]:ms-auto">
                     <x-bs-admin::filter-panel opens="dropdown" class="flex-nowrap" :sections="$sections" :label="__('admin.list.filter')"
                         :active="$active" :active-narrow="$active + ($tab !== RedirectDirectory::TAB_LIVE ? 1 : 0)"
                         :results="__('admin.rd.f_see', ['n' => $num($matched)])" clear="clearFilters" />

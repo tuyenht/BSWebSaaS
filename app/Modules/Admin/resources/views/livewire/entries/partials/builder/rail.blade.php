@@ -1,5 +1,5 @@
-{{-- The builder's left panel (board 27:470-537): «Thêm Khối» — the hint, «Khối dùng chung» (opens «Chèn
-     khối dùng chung», for a host that offers it), then every kind by group with a search that ignores
+{{-- The builder's left panel (board 27:470-537): «Thêm Khối» — the hint, «Mẫu trang dựng sẵn» (opens the
+     template dialog, builder/templates), «Khối dùng chung» (opens «Chèn khối dùng chung», for a host that offers it), then every kind by group with a search that ignores
      Vietnamese marks; a click adds the block at the end of the page and selects it — and «Bố cục»: one
      row per block, a click selects it (its form opens on the right), with «Lên» / «Xuống» / «Xóa»
      («Xóa khối?» asks first). Written text (a post's document) is one row that is not selected: it is
@@ -34,6 +34,10 @@
 
     <div class="pb-sc px-3 pt-2.5 pb-4" id="pb-pane-lib" role="tabpanel" aria-labelledby="pb-tab-lib" x-show="tab === 'lib'">
         <p class="pb-hint">{{ __('entries.pb.lib_hint') }}</p>
+        <button type="button" class="pb-lib pb-lib--tpl" x-on:click="$dispatch('bs-tpl-pick')" data-tpl-open>
+            <span class="pb-lib__ic" aria-hidden="true"><x-bs-admin::icon name="ri-layout-grid" :class="$libIcon" /></span>
+            <span class="pb-lib__tx"><span class="pb-lib__n">{{ __('entries.pb.tpl_card') }}</span><span class="pb-lib__d">{{ __('entries.pb.tpl_card_d') }}</span></span>
+        </button>
         @if ($sharedPicker ?? null)
             <button type="button" class="pb-lib pb-lib--ref mb-2.5" x-on:click="$dispatch('bs-ref-pick')" data-ref-open="rail">
                 <span class="pb-lib__ic bg-[color-mix(in_srgb,var(--color-primary-text)_12%,var(--color-surface))] text-primary-text" aria-hidden="true"><x-bs-admin::icon name="ri-stack" :class="$libIcon" /></span>
@@ -84,7 +88,7 @@
                             <span>{{ __('entries.ed.builder_prose_label') }}</span>
                         </span>
                         <span class="pb-act">
-                            <button type="button" class="pb-mini pb-mini--del" title="{{ __('entries.pb.remove') }}" aria-label="{{ __('entries.pb.remove') }}: {{ __('entries.ed.builder_prose_label') }}"
+                            <button type="button" class="pb-mini pb-mini--del" x-bind:disabled="busy" title="{{ __('entries.pb.remove') }}" aria-label="{{ __('entries.pb.remove') }}: {{ __('entries.ed.builder_prose_label') }}"
                                     x-on:click="{{ $askDelete(__('entries.ed.del_prose_text', ['lang' => $localeLabel])) }}.then(ok => ok && $wire.clearProse())">
                                 <x-bs-admin::icon name="ri-delete-bin" :class="$miniGlyph" />
                             </button>
@@ -100,11 +104,7 @@
                     @php
                         $i = (int) $i;
                         $kind = $kinds[$block['type']] ?? \App\Modules\Admin\Support\BlockKinds::of($block['type']);
-                        $rowName = $kind['label'];
-                        if (\App\Modules\Theme\Components\BlockReference::is($block)) {
-                            $refUlid = \App\Modules\Theme\Components\BlockReference::ulid($block);
-                            $rowName = ($refUlid !== null ? (($refs ?? [])[$refUlid]['name'] ?? null) : null) ?? __('entries.ref.gone_name');
-                        }
+                        $rowName = $pbNames[$i] ?? $kind['label'];
                     @endphp
                     <li class="pb-row" wire:key="pb-row-{{ $i }}" x-bind:data-on="sel === {{ $i }}">
                         <button type="button" class="pb-row__b" data-pb-pick="{{ $i }}" x-on:click="pick({{ $i }})" x-bind:aria-pressed="sel === {{ $i }} ? 'true' : 'false'" aria-pressed="false"
@@ -113,16 +113,20 @@
                             <span>{{ $rowName }}</span>
                         </button>
                         <span class="pb-act">
-                            <button type="button" class="pb-mini" data-pb-move="{{ $i }}:-1" x-on:click="move({{ $i }}, -1)" @disabled($i === 0)
+                            <button type="button" class="pb-mini" data-pb-dup="{{ $i }}" x-on:click="dup({{ $i }})" x-bind:disabled="busy"
+                                    title="{{ __('entries.pb.dup') }}" aria-label="{{ __('entries.pb.dup') }}: {{ $rowName }}">
+                                <x-bs-admin::icon name="ri-file-copy" :class="$miniGlyph" />
+                            </button>
+                            <button type="button" class="pb-mini" data-pb-move="{{ $i }}:-1" x-on:click="move({{ $i }}, -1)" @disabled($i === 0) x-bind:disabled="busy || {{ $i === 0 ? 'true' : 'false' }}"
                                     title="{{ __('entries.pb.up') }}" aria-label="{{ __('entries.pb.up') }}: {{ $rowName }}">
                                 <x-bs-admin::icon name="ri-arrow-up" :class="$miniGlyph" />
                             </button>
-                            <button type="button" class="pb-mini" data-pb-move="{{ $i }}:1" x-on:click="move({{ $i }}, 1)" @disabled($i === $last)
+                            <button type="button" class="pb-mini" data-pb-move="{{ $i }}:1" x-on:click="move({{ $i }}, 1)" @disabled($i === $last) x-bind:disabled="busy || {{ $i === $last ? 'true' : 'false' }}"
                                     title="{{ __('entries.pb.down') }}" aria-label="{{ __('entries.pb.down') }}: {{ $rowName }}">
                                 <x-bs-admin::icon name="ri-arrow-down" :class="$miniGlyph" />
                             </button>
-                            <button type="button" class="pb-mini pb-mini--del" title="{{ __('entries.pb.remove') }}" aria-label="{{ __('entries.pb.remove') }}: {{ $rowName }}"
-                                    x-on:click="{{ $askDelete(__('entries.ed.del_block_text', ['lang' => $localeLabel, 'unit' => mb_strtolower($unit)])) }}.then(ok => ok && remove({{ $i }}))">
+                            <button type="button" class="pb-mini pb-mini--del" data-pb-del="{{ $i }}" x-bind:disabled="busy" title="{{ __('entries.pb.remove') }}" aria-label="{{ __('entries.pb.remove') }}: {{ $rowName }}"
+                                    x-on:click="remove({{ $i }})">
                                 <x-bs-admin::icon name="ri-delete-bin" :class="$miniGlyph" />
                             </button>
                         </span>

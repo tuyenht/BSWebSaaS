@@ -348,7 +348,7 @@ final readonly class EntryGridComponent implements Component
         // Resolved per call, not injected: this component lives in a boot-time registry, and the
         // site's clock is request state (scoped).
         $time = $variant === 'news-cards' ? app(SiteTime::class) : null;
-        // every card's file, by id or by old key, with its master width: one read for the block
+        // every card's file with its master width: one read for the block
         $refs = EntryCover::refs($entries);
         $cards = [];
         foreach ($entries as $entry) {

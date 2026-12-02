@@ -12,8 +12,8 @@ use App\Modules\Shared\Support\Cast;
 /**
  * What a platform member may do on the website screens (design 04), read from their platform
  * permissions — never from a role's name: seeing websites (`platform.sites.view`), changing them
- * (`platform.sites.manage`), opening a website's customer (`platform.tenants.view`). A super admin
- * may do all three.
+ * (`platform.sites.manage`), opening a website's customer (`platform.tenants.view`), signing in as one
+ * of a website's members (`platform.sites.impersonate`). A super admin may do all of them.
  */
 final readonly class SitePermissions
 {
@@ -34,11 +34,20 @@ final readonly class SitePermissions
         return $this->platform->isSuperAdmin($user) || $this->platform->can($user, 'platform.tenants.view');
     }
 
+    /**
+     * Signing in as one of a website's members («Đăng nhập dưới tên khách hàng»): the same check as
+     * the link itself (SupportSignIn::assertStaff).
+     */
+    public function canImpersonate(mixed $user): bool
+    {
+        return $user instanceof User && $this->platform->can($user, 'platform.sites.impersonate');
+    }
+
     /** The note under the header for a member who may see websites but not change them, or null. */
     public function roleStrip(User $user): ?string
     {
         return $this->canView($user) && ! $this->canManage($user)
-            ? Cast::string(__('admin.psites.role_strip_view', ['role' => $this->customers->groupName($user)]))
+            ? Cast::string(__($this->canImpersonate($user) ? 'admin.psites.role_strip_view_imp' : 'admin.psites.role_strip_view', ['role' => $this->customers->groupName($user)]))
             : null;
     }
 }

@@ -70,7 +70,7 @@ it('renders the sidebar logo at the reference sizes (48px full, 22px collapsed m
         ->assertSee('brand-logo--sm h-[22px]', false); // collapsed rail mark = 22px
 });
 
-it('gives the platform console the shared tools but omits tenant account links', function (): void {
+it('gives the platform console the shared tools and its own account link, never a website\'s', function (): void {
     $host = (string) config('tenancy.platform_host');
     $operator = User::factory()->create();
     app(PlatformAccess::class)->onPlatform(fn () => $operator->assignRole('super_admin'));
@@ -89,6 +89,7 @@ it('gives the platform console the shared tools but omits tenant account links',
         ->assertSee('>Quản trị nền tảng</span>', false)                           // operator's primary-role label
         ->assertDontSee('Super Admin', false)
         ->assertSee(route('platform.logout', absolute: false), false)            // platform sign-out
+        ->assertSee('href="'.route('platform.account').'"', false)              // "Tài khoản của tôi" → the console's own page
         ->assertDontSee(route('admin.account', absolute: false), false); // no tenant account link on the operator plane
 });
 

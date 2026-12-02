@@ -315,9 +315,9 @@
                                     <p class="m-0 rounded-md border border-border bg-surface-muted p-4 text-center text-small text-text-muted">{{ __('entries.ed.builder_none') }}</p>
                                 @endif
                             @else
-                                @include('admin::livewire.entries.partials.block-rows')
+                                @include('admin::livewire.entries.partials.block-rows', ['opensBuilder' => true])
                             @endif
-                            @include('admin::livewire.entries.partials.block-add')
+                            @include('admin::livewire.entries.partials.block-add', ['opensBuilder' => true])
                         </div>
                     @endif
                 </section>
@@ -831,6 +831,10 @@
             @vite('resources/css/admin-builder.css')
         @endassets
         @include('admin::livewire.entries.partials.builder.shell')
+        @if ($builderOpen)
+            @include('admin::livewire.entries.partials.builder.templates')
+            @include('admin::livewire.entries.partials.builder.insert')
+        @endif
     @endif
     <x-bs-admin::unsaved-dialog :count="$changes" :label="$frame['title']" :save="$leave['method']" discard="discardChanges" :body="$leave['body']" :save-label="$leave['save']" :discard-label="$leave['discard']" />
 
