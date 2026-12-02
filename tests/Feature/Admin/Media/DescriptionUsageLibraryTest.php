@@ -227,10 +227,10 @@ it('shows the place in the drawer and in the picker, in every language of the ad
             ->assertSeeHtml('href="'.route('admin.catalog.edit', ['ulid' => $product->ulid]).'"');
         Livewire::actingAs($me)->test(Editor::class)->call('openImagePicker', 'gallery')->call('openPickerDetail', $file->ulid)
             ->assertSee(__('media.picker_role_description'))->assertSee('Máy may-mau')
-            // one heading with the count (the favicon counts though the picker lists no brand group),
+            // one heading with the count of the listed places (the favicon is listed in the drawer only),
             // the row carries the product's code, and choosing a file is all the picker does: no link out
-            ->assertSeeHtml('>'.e(__('media.picker_detail_used_count', ['count' => 2])).'</p>')
-            ->assertDontSeeHtml('>'.e(__('media.picker_detail_used_in')).'</p>')
+            ->assertSeeHtml('>'.e(__('media.picker_detail_used_count', ['count' => 1])).'</p>')
+            ->assertDontSeeHtml('>'.e(__('media.picker_detail_used_in')).'</div>')
             ->assertSeeHtmlInOrder([e(__('media.picker_role_description')), 'Máy may-mau', '>VMC-850</span>'])
             ->assertDontSeeHtml('>'.e(__('media.picker_kind_product')).'</span>')
             ->assertDontSeeHtml('href="'.route('admin.catalog.edit', ['ulid' => $product->ulid]).'"');

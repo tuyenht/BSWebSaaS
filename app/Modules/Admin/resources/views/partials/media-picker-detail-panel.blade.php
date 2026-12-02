@@ -58,32 +58,33 @@
         {{-- "Used in": every post/product using this image, grouped by role (cover / gallery / description /
              content). One heading carries the count; rows name the place and its code or address and are
              not links (the picker is for choosing a file). Empty = safe to delete. An entry using
-             this media in two roles appears under each. --}}
-        @php($usages = $mp['detailUsages'] ?? [])
+             this media in two roles appears under each. The count covers the listed roles only, as
+             the board draws it (brand places are listed in the library's drawer). --}}
+        @php($usages = array_values(array_filter($mp['detailUsages'] ?? [], fn ($u) => in_array($u['role'], ['cover', 'gallery', 'description', 'content'], true))))
         @php($kindIcons = ['product' => 'ri-shopping-bag-3', 'post' => 'ri-article', 'page' => 'ri-file-text'])
         @php($roleIcons = ['cover' => 'ri-image', 'gallery' => 'ri-shopping-bag-3', 'description' => 'ri-file-text', 'content' => 'ri-file-text'])
         <div>
-            <p class="mb-1.5 text-caption font-semibold text-body-muted">{{ $usages === [] ? __('media.picker_detail_used_in') : __('media.picker_detail_used_count', ['count' => count($usages) + array_sum($mp['detailMore'] ?? [])]) }}</p>
+            <p class="mb-1.5 text-caption font-semibold text-text-muted">{{ $usages === [] ? __('media.picker_detail_used_in') : __('media.picker_detail_used_count', ['count' => count($usages) + array_sum($mp['detailMore'] ?? [])]) }}</p>
             @if ($usages === [])
-                <p class="m-0 rounded-lg bg-surface-hover px-3 py-2 text-caption text-body-muted">{{ __('media.picker_detail_unused') }}</p>
+                <p class="m-0 rounded-lg bg-surface-hover px-3 py-2 text-caption text-text-muted">{{ __('media.picker_detail_unused') }}</p>
             @else
                 <div class="flex flex-col gap-2">
                     @foreach (['cover', 'gallery', 'description', 'content'] as $role)
                         @php($group = array_values(array_filter($usages, fn ($u) => $u['role'] === $role)))
                         @if ($group !== [])
                             <div class="flex flex-col gap-1" wire:key="picker-use-{{ $role }}">
-                                <span class="text-caption font-semibold text-body-muted">{{ __('media.picker_role_'.$role) }}</span>
-                                <ul class="m-0 flex list-none flex-col gap-1 p-0">
+                                <span class="text-caption font-semibold text-text-muted">{{ __('media.picker_role_'.$role) }}</span>
+                                <ul role="list" class="m-0 flex list-none flex-col gap-1 p-0">
                                     @foreach ($group as $u)
-                                        <li class="flex min-h-control-row w-full flex-wrap items-start gap-2 rounded border border-border bg-surface px-2 py-1.5 text-body text-heading">
+                                        <li class="flex min-h-control-row w-full flex-wrap items-start gap-2 rounded border border-border bg-surface px-2 py-1.5 text-body text-text-strong">
                                             <x-bs-admin::icon :name="$kindIcons[$u['kind']] ?? $roleIcons[$role]" class="mt-0.5 size-4 shrink-0" />
                                             <span class="min-w-0 grow basis-32 [overflow-wrap:anywhere]">{{ $u['label'] }}</span>
-                                            @if (($u['sub'] ?? null) !== null)<span class="max-w-full text-caption leading-[1.6] text-body-muted [overflow-wrap:anywhere]">{{ $u['sub'] }}</span>@endif
+                                            @if (($u['sub'] ?? null) !== null)<span class="max-w-full text-caption leading-[1.6] text-text-muted [overflow-wrap:anywhere]">{{ $u['sub'] }}</span>@endif
                                         </li>
                                     @endforeach
                                 </ul>
                                 @if (($mp['detailMore'][$role] ?? 0) > 0)
-                                    <p class="m-0 px-2 text-caption text-body-muted">{{ trans_choice('media.more_products', $mp['detailMore'][$role], ['n' => number_format($mp['detailMore'][$role], 0, ',', '.')]) }}</p>
+                                    <p class="m-0 px-2 text-caption text-text-muted">{{ trans_choice('media.more_products', $mp['detailMore'][$role], ['n' => number_format($mp['detailMore'][$role], 0, ',', '.')]) }}</p>
                                 @endif
                             </div>
                         @endif
