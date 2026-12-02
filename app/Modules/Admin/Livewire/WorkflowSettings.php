@@ -5,7 +5,6 @@ namespace App\Modules\Admin\Livewire;
 use App\Modules\Admin\Support\Customers\CustomerPermissions;
 use App\Modules\Admin\Support\Entries\SectionBranch;
 use App\Modules\Admin\Support\Locales;
-use App\Modules\Admin\Support\Sites\SiteDirectory;
 use App\Modules\Admin\Support\Sites\SitePermissions;
 use App\Modules\Admin\Support\WorkflowChangedMeanwhile;
 use App\Modules\Cms\Models\Entry;
@@ -26,7 +25,6 @@ use App\Modules\Workflow\Models\Workflow;
 use App\Modules\Workflow\Registry\WorkflowTemplateRegistry;
 use Closure;
 use Illuminate\Database\Eloquent\Collection;
-use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
@@ -89,7 +87,7 @@ final class WorkflowSettings extends Component
     #[Locked]
     public int $toastSeq = 0;
 
-    /** The website read once per request (with its addresses, for the review inbox link). */
+    /** The website read once per request (its key, name and customer: all the page shows of it). */
     private ?Site $site = null;
 
     public function boot(): void
@@ -325,8 +323,6 @@ final class WorkflowSettings extends Component
             'hasAnyWorkflow' => collect($rows)->contains(fn (array $row): bool => $row['template'] !== null),
             // the language the stored stage names are written in (InstantiateWorkflow)
             'siteLanguage' => Locales::label(app(SiteLocale::class)->default()),
-            // «chờ duyệt» opens the website's review inbox, on the website's own address
-            'reviewBase' => ($host = SiteDirectory::servedHost($this->site())) !== null ? 'https://'.$host : null,
         ];
     }
 
@@ -370,7 +366,6 @@ final class WorkflowSettings extends Component
     {
         return $this->site ??= Site::query()
             ->where('ulid', $this->siteUlid)
-            ->with(['domains' => fn (HasMany $q) => $q->select(SiteDirectory::DOMAIN_COLUMNS)->orderBy('id')])
             ->firstOrFail(['id', 'ulid', 'name', 'tenant_id']);
     }
 
@@ -455,24 +450,24 @@ final class WorkflowSettings extends Component
     }
 
     /**
-     * The site being edited, its customer's public key and the plan it is on — one query; every
-     * part may be missing (a site with no customer or no plan) and the page says so.
+     * The site being edited (from site(), already read this request), its customer's public key and
+     * the plan it is on — one query for those two (tenants is a platform table, no RLS); the plan
+     * may be missing and the page says so.
      *
      * @return array{key: string, name: string, tenant_ulid: string|null, plan: string|null}
      */
     private function siteSummary(): array
     {
-        $row = Site::query()
-            ->whereKey(app(CurrentSite::class)->id())
-            ->leftJoin('tenants', 'sites.tenant_id', '=', 'tenants.id')
+        $site = $this->site();
+        $row = DB::table('tenants')
             ->leftJoin('plans', 'tenants.plan_id', '=', 'plans.id')
-            ->toBase()
-            ->first(['sites.ulid as site_ulid', 'sites.name as site_name', 'tenants.ulid as tenant_ulid', 'plans.name as plan_name']);
+            ->where('tenants.id', $site->tenant_id)
+            ->first(['tenants.ulid as tenant_ulid', 'plans.name as plan_name']);
 
         return [
             // the page keeps unsaved picks per site in the browser under this public key
-            'key' => is_string($row?->site_ulid) ? $row->site_ulid : '',
-            'name' => is_string($row?->site_name) ? $row->site_name : '',
+            'key' => $site->ulid,
+            'name' => $site->name,
             'tenant_ulid' => is_string($row?->tenant_ulid) ? $row->tenant_ulid : null,
             'plan' => is_string($row?->plan_name) ? $row->plan_name : null,
         ];

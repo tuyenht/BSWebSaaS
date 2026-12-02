@@ -744,12 +744,12 @@ it('saves a batch of three sections on a bounded query budget', function (): voi
         wfChange('services', 'admin_approval'),
     ])->assertReturned(true));
 
-    // 37 measured (31 before the screen moved to the platform console, where the request carries no
+    // 36 measured (31 before the screen moved to the platform console, where the request carries no
     // website context). Building a flow writes its 4 stages and 5 moves row by row (InstantiateWorkflow,
     // 14 queries); the rest is flat: the sections, the lock, ONE locked read of the batch's rows, two
     // releases per flow taken out, one update per switch, and the page's flat render (sections, flows,
-    // the two tallies, plan and site). The six added: the website looked up by its public key with its
-    // addresses (2), and the save and the render each entering that website's context (set the
-    // context + check it, 2 each).
-    expect($count)->toBeLessThanOrEqual(37);
+    // the two tallies, customer and plan — the site's own key and name come from the row already read).
+    // The five added: the website looked up by its public key (1, without its addresses), and the save
+    // and the render each entering that website's context (set the context + check it, 2 each).
+    expect($count)->toBeLessThanOrEqual(36);
 });

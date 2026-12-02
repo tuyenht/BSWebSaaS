@@ -317,15 +317,41 @@ it('draws the stand-alone console screen with its own head, under «Website»', 
         ->assertDontSee(__('admin.psites.wf_lang_note', ['lang' => 'Tiếng Việt']));
 });
 
-it('points the waiting posts at the review inbox on the website’s own address', function (): void {
+it('shows the waiting posts as plain text on the console, with no link to the website’s own address', function (): void {
+    // the review inbox lives on the website's admin, where a platform operator has no session:
+    // a link there would end on a sign-in page or a refusal
     $operator = wfpStaff('super_admin');
     $news = wfpSection(1, 'posts', 'Tin tức', 'tin-tuc');
     Livewire::actingAs($operator)->test(WorkflowSettings::class, ['ulid' => wfpUlid(1)])
         ->call('save', [wfpChange('posts', 'admin_approval')])->assertReturned(true);
     wfpPost(1, $news);
 
-    Livewire::actingAs($operator)->test(WorkflowSettings::class, ['ulid' => wfpUlid(1), 'embedded' => true])
-        ->assertSee('href="https://a.test'.route('admin.entries.review', ['type' => 'posts'], false).'"', false);
+    foreach ([false, true] as $embedded) {
+        Livewire::actingAs($operator)->test(WorkflowSettings::class, ['ulid' => wfpUlid(1), 'embedded' => $embedded])
+            ->assertSee(__('admin.wf.pending_line', ['count' => 1]))
+            ->assertDontSee('https://a.test', false)
+            ->assertDontSee(route('admin.entries.review', ['type' => 'posts'], false), false);
+    }
+});
+
+it('puts focus back on the open tab when unsaved changes refuse a switch, on the website page only', function (): void {
+    $operator = wfpStaff('super_admin');
+    wfpSection(1, 'posts', 'Tin tức', 'tin-tuc');
+    $refocus = "\$el.querySelector('[role=tab][aria-selected=true]')?.focus()";
+
+    $html = $this->actingAs($operator)->get(wfpHost().'/sites/'.wfpUlid(1).'?tab=quy-trinh')->assertOk()->getContent();
+    // the refusal (in the tab row's click guard) prevents the switch, then refocuses, then says why
+    preg_match('/<div role="tablist"[^>]*x-on:click\.capture="([^"]*)"/s', (string) $html, $guard);
+    expect(html_entity_decode($guard[1] ?? ''))
+        ->toContain('$event.preventDefault()')
+        ->toContain($refocus)
+        ->toMatch('/preventDefault\(\).*querySelector\(\'\[role=tab\]\[aria-selected=true\]\'\)\?\.focus\(\).*bs-toast/s');
+
+    // the shared tab row keeps its own behaviour on every other screen
+    expect((string) file_get_contents(app_path('Modules/Admin/resources/views/components/kind-tabs.blade.php')))
+        ->not->toContain('aria-selected=true]')
+        ->and((string) file_get_contents(app_path('Modules/Admin/resources/views/livewire/users/index.blade.php')))
+        ->not->toContain($refocus);
 });
 
 it('reads the website page tab in a fixed number of queries, however many sections the website has', function (): void {
@@ -344,9 +370,10 @@ it('reads the website page tab in a fixed number of queries, however many sectio
     }
 
     expect($measure())->toBe($one)
-        // 17 measured: the console page (operator, website, tabs) plus the switchboard's flat read in the
-        // website's context (sections, flows, the two tallies, plan, language)
-        ->and($one)->toBeLessThanOrEqual(18);
+        // 16 measured: the console page (operator, website, tabs) plus the switchboard's flat read in the
+        // website's context (sections, flows, the two tallies, customer and plan, language). The website
+        // itself is read once, by its public key, without its addresses (the console links to none of them)
+        ->and($one)->toBeLessThanOrEqual(16);
 });
 
 it('sends the operator from the old website address to the console tab of that website, and keeps members out', function (): void {

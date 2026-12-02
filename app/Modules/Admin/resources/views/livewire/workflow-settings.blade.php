@@ -210,18 +210,10 @@
                                             <span>{{ __('admin.wf.posts_writers', ['posts' => $num($row['total']), 'writers' => $num($row['writers'])]) }}</span>
                                             @if ($row['pending'] > 0)
                                                 <span aria-hidden="true">·</span>
-                                                @if ($reviewBase !== null)
-                                                    {{-- the review inbox lives on the website's own admin, another host than the console --}}
-                                                    <a href="{{ $reviewBase.route('admin.entries.review', ['type' => $row['key']], false) }}"
-                                                       title="{{ __('admin.wf.pending_title', ['count' => $row['pending'], 'name' => $row['label']]) }}"
-                                                       class="wf-pend inline-flex min-h-control items-center gap-1 font-semibold whitespace-nowrap text-warning-text hover:underline any-pointer-coarse:min-h-hit">
-                                                        <x-bs-admin::icon name="ri-time" class="size-[min(1.5rem,calc(0.75rem+var(--user-text-boost)))] shrink-0" />{{ __('admin.wf.pending_line', ['count' => $num($row['pending'])]) }}
-                                                    </a>
-                                                @else
-                                                    <span class="wf-pend inline-flex items-center gap-1 font-semibold whitespace-nowrap text-warning-text">
-                                                        <x-bs-admin::icon name="ri-time" class="size-[min(1.5rem,calc(0.75rem+var(--user-text-boost)))] shrink-0" />{{ __('admin.wf.pending_line', ['count' => $num($row['pending'])]) }}
-                                                    </span>
-                                                @endif
+                                                {{-- plain text: the review inbox lives on the website's own admin, where a platform operator has no session --}}
+                                                <span class="inline-flex items-center gap-1 font-semibold whitespace-nowrap text-warning-text">
+                                                    <x-bs-admin::icon name="ri-time" class="size-[min(1.5rem,calc(0.75rem+var(--user-text-boost)))] shrink-0" />{{ __('admin.wf.pending_line', ['count' => $num($row['pending'])]) }}
+                                                </span>
                                             @endif
                                         </span>
                                     </span>

@@ -3849,7 +3849,6 @@
     "admin.wf.col_change": "Thay đổi",
     "admin.wf.posts_writers": ":posts bài · :writers người viết",
     "admin.wf.pending_line": ":count bài chờ duyệt",
-    "admin.wf.pending_title": "Mở Hộp duyệt để xem :count bài đang chờ của :name",
     "admin.wf.wf_prefix": "Quy trình:",
     "admin.wf.view_steps_short": "Xem sơ đồ",
     "admin.wf.none": "Không có — ai có quyền thì đăng thẳng",

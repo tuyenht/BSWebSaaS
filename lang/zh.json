@@ -3849,7 +3849,6 @@
     "admin.wf.col_change": "更改",
     "admin.wf.posts_writers": ":posts 篇文章 · :writers 位作者",
     "admin.wf.pending_line": ":count 篇待审批",
-    "admin.wf.pending_title": "打开审核箱查看 :name 中等待的 :count 篇文章",
     "admin.wf.wf_prefix": "流程：",
     "admin.wf.view_steps_short": "查看步骤",
     "admin.wf.none": "无 — 有权限者直接发布",

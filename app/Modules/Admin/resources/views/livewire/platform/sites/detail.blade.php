@@ -67,8 +67,9 @@
         <x-bs-admin::alert color="warning" icon="ri-pause-circle" role="status">{{ __('admin.psites.suspended_alert') }}</x-bs-admin::alert>
     @endif
 
+    {{-- A refused switch puts focus back on the open tab: the arrow keys (kind-tabs) move focus before they click --}}
     <x-bs-admin::kind-tabs :tabs="$tabs" :active="$tab" model="tab" :label="__('admin.psites.tabs_label')" panel="ws-panel"
-        x-on:click.capture="const t = $event.target.closest('[role=tab]'); if (wfDirty > 0 && t && t.getAttribute('aria-selected') !== 'true') { $event.preventDefault(); $event.stopPropagation(); $dispatch('bs-toast', { text: {{ Js::from(__('admin.psites.wf_tab_blocked')) }} }) }" />
+        x-on:click.capture="const t = $event.target.closest('[role=tab]'); if (wfDirty > 0 && t && t.getAttribute('aria-selected') !== 'true') { $event.preventDefault(); $event.stopPropagation(); $el.querySelector('[role=tab][aria-selected=true]')?.focus(); $dispatch('bs-toast', { text: {{ Js::from(__('admin.psites.wf_tab_blocked')) }} }) }" />
 
     <div id="ws-panel" role="tabpanel" aria-labelledby="ws-panel-tab-{{ $tab }}" tabindex="-1" class="min-w-0">
         @if ($tab === 'tong-quan')

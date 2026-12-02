@@ -3849,7 +3849,6 @@
     "admin.wf.col_change": "Change",
     "admin.wf.posts_writers": ":posts posts · :writers writers",
     "admin.wf.pending_line": ":count awaiting approval",
-    "admin.wf.pending_title": "Open the review inbox to see the :count posts waiting in :name",
     "admin.wf.wf_prefix": "Workflow:",
     "admin.wf.view_steps_short": "View steps",
     "admin.wf.none": "None — anyone allowed publishes directly",

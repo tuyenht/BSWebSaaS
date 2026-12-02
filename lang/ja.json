@@ -3849,7 +3849,6 @@
     "admin.wf.col_change": "変更",
     "admin.wf.posts_writers": "記事 :posts 件 · 執筆者 :writers 人",
     "admin.wf.pending_line": "承認待ち :count 件",
-    "admin.wf.pending_title": "レビュー受信箱を開き、:name の承認待ち :count 件を表示",
     "admin.wf.wf_prefix": "フロー:",
     "admin.wf.view_steps_short": "手順を見る",
     "admin.wf.none": "なし — 権限のある人がそのまま公開",
