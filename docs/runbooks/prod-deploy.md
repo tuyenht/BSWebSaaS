@@ -209,7 +209,7 @@ Rollback (any step): `sed -i '/^DB_ADMIN_PASSWORD=/d' /opt/bswebsaas/prod/.env &
 ## After
 
 - Check from the host: `docker exec bsweb_prod_app curl -sI -H 'Host: <domain>' http://localhost:80/<path>`. Octane listens on :80.
-- The app, Horizon and the scheduler log to `/opt/bswebsaas/prod/storage/logs/laravel.log` (times in UTC): `grep -aE '\.(ERROR|CRITICAL|ALERT|EMERGENCY):' /opt/bswebsaas/prod/storage/logs/laravel.log | tail -5`. `docker logs` holds only what the server processes print themselves, such as a crash at start; it carries no line of Laravel's log, so an empty result there proves nothing.
+- The app, Horizon and the scheduler log to `/opt/bswebsaas/prod/storage/logs/laravel.log` (times in UTC; time and level only, since a message can hold personal data): `grep -aoE '^\[[^]]+\] [a-z]+\.(ERROR|CRITICAL|ALERT|EMERGENCY)' /opt/bswebsaas/prod/storage/logs/laravel.log | tail -5`. `docker logs` holds only what the server processes print themselves, such as a crash at start; it carries no line of Laravel's log, so an empty result there proves nothing.
 - No app process holds the superuser password: in the process environment, `/app/.env` or the config cache. The check prints only SET or nothing, never a value; expect `env= dotenv-lines=0` and `config-cache=unset` for each container:
   ```bash
   for c in bsweb_prod_app bsweb_prod_horizon bsweb_prod_scheduler; do
