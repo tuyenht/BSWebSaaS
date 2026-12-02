@@ -91,7 +91,8 @@
                     <span class="block text-small" x-text="error"></span>
                 </x-bs-admin::alert>
             </template>
-            <p class="m-0 inline-flex items-center gap-2 text-small text-text-muted" x-show="busy !== null" style="display: none" role="status"><x-bs-admin::icon name="ri-loader-4" class="size-4 shrink-0 animate-spin motion-reduce:animate-none" />{{ __('entries.tpl.going') }}</p>
+            <p class="m-0 inline-flex items-center gap-2 text-small text-text-muted" x-show="busy !== null" style="display: none" aria-hidden="true" data-tpl-going><x-bs-admin::icon name="ri-loader-4" class="size-4 shrink-0 animate-spin motion-reduce:animate-none" />{{ __('entries.tpl.going') }}</p>
+            <x-bs-admin::sr-live x-text="busy !== null ? @js(__('entries.tpl.going')) : ''" />
             <x-slot:alt>
                 <x-bs-admin::button variant="outline" color="secondary" x-on:click="choose('append')" x-bind:aria-busy="busy !== null ? 'true' : 'false'" x-bind:aria-disabled="busy !== null ? 'true' : 'false'" data-tpl-append>
                     <x-bs-admin::icon name="ri-add" class="size-ic" />

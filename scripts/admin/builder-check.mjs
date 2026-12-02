@@ -1056,7 +1056,7 @@ try {
         await clickAsk('Thêm vào cuối trang');
         await until(`${TPL}.busy !== null`, 'the answer on its way');
         await sleep(200);
-        const busyNow = await evaluate(`(()=>{const d=${askBox};return {buttons:[...d.querySelectorAll('button')].filter(b=>(${shown})(b)).map(b=>[b.textContent.replace(/\\s+/g,' ').trim(),b.getAttribute('aria-busy'),b.getAttribute('aria-disabled'),getComputedStyle(b).opacity]),going:(${shown})(d.querySelector('[role=status]'))}})()`);
+        const busyNow = await evaluate(`(()=>{const d=${askBox};return {buttons:[...d.querySelectorAll('button')].filter(b=>(${shown})(b)).map(b=>[b.textContent.replace(/\\s+/g,' ').trim(),b.getAttribute('aria-busy'),b.getAttribute('aria-disabled'),getComputedStyle(b).opacity]),going:(${shown})(d.querySelector('[data-tpl-going]'))}})()`);
         await press('Escape');
         await sleep(300);
         const stays = await evaluate(`(${shown})(${askBox})`);
