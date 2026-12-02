@@ -20,13 +20,14 @@ use Illuminate\Support\Facades\DB;
  * - `files.{domain}/{key}` and `{domain}/media/{key}` on a verified domain of the website itself, and
  *   the same without a host, `/media/{key}`.
  *
- * The key is read as the file server reads it (deploy/media-worker): a query string and a fragment do
+ * The key is read as the file server reads it (deploy/media-worker): tabs and line breaks are dropped
+ * first, as a browser drops them from an address (URL standard), a query string and a fragment do
  * not choose the file, and the path is decoded exactly once, then it must be a clean key
  * (MediaKey::CLEAN_PATH_PATTERN). The signed imgproxy form alone is matched as it is written.
  *
  * Anything else names nothing: another host (also one that only starts or ends like these), a user or
  * port in the address, `..` or an empty segment, a path still escaped after that one decoding, a
- * backslash, a control character, text that is not UTF-8. The key is then looked up among the website's
+ * backslash, any other control character (NUL too), text that is not UTF-8. The key is then looked up among the website's
  * own rows alone: the row that holds it, else the row that was moved away from it (`meta.moved_from`),
  * the Trash included, so another website's key finds nothing.
  *
@@ -72,7 +73,7 @@ final class MediaAddresses
             }
             $document = HTMLDocument::createFromString('<!DOCTYPE html><html><body>'.$text.'</body></html>', LIBXML_NOERROR);
             foreach ($document->querySelectorAll('img[src]') as $image) {
-                $address = (string) $image->getAttribute('src');
+                $address = self::asBrowsersRead((string) $image->getAttribute('src'));
                 $names = self::candidates($address);
                 $picture = serialize($names);
                 if ($names === [] || isset($found[$picture])) {
@@ -181,6 +182,7 @@ final class MediaAddresses
      */
     private static function candidates(string $address): array
     {
+        $address = self::asBrowsersRead($address);
         $bare = self::withoutQuery($address);
         if (strlen($bare) > self::ADDRESS_MAX || ! mb_check_encoding($address, 'UTF-8') || preg_match('/[\x00-\x1f\x7f]/', $address) === 1) {
             return [];
@@ -220,6 +222,12 @@ final class MediaAddresses
         }
 
         return self::pairs($pairs);
+    }
+
+    /** An address as a browser reads it: without the tabs and line breaks it drops wherever they stand. */
+    private static function asBrowsersRead(string $address): string
+    {
+        return str_replace(["\t", "\n", "\r"], '', $address);
     }
 
     /** An address as far as it chooses the file: the query string and the fragment do not. */

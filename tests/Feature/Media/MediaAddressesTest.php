@@ -58,6 +58,8 @@ it('reads every form the platform gives the address of a file', function (string
     'the files host of its own domain' => 'https://files.a.test/aaaaaa/may-tien-ab12.png',
     'the media folder of its own domain' => 'https://a.test/media/aaaaaa/may-tien-ab12.png?w=1280',
     'the media folder, no host' => '/media/aaaaaa/may-tien-ab12.png',
+    'a size with a line break, which a browser drops' => "https://files.test/aaaaaa/may-tien-ab12.png?w=640\n",
+    'a tab in the fragment, which a browser drops' => "https://files.test/aaaaaa/may-tien-ab12.png#\tx",
     // the file server reads the path alone, decoded once
     'a query string' => 'https://files.test/aaaaaa/may-tien-ab12.png?v=2',
     'a size and more' => 'https://files.test/aaaaaa/may-tien-ab12.png?w=640&v=2',
@@ -108,8 +110,6 @@ it('names no file for an address in no form of the platform', function (string $
     'a user before it' => 'https://x@files.test/aaaaaa/may-tien-ab12.png',
     'another scheme' => 'ftp://files.test/aaaaaa/may-tien-ab12.png',
     'the key in a query' => 'https://example.test/?u=https://files.test/aaaaaa/may-tien-ab12.png',
-    'a size with a line break' => "https://files.test/aaaaaa/may-tien-ab12.png?w=640\n",
-    'a tab in the fragment' => "https://files.test/aaaaaa/may-tien-ab12.png#\tx",
     'a path that is only in the query' => 'https://files.test?/aaaaaa/may-tien-ab12.png',
     'an escaped question mark' => 'https://files.test/aaaaaa/may-tien-ab12.png%3Fw=640',
     'a parent folder' => 'https://files.test/aaaaaa/../aaaaaa/may-tien-ab12.png',
@@ -256,15 +256,30 @@ it('takes a bounded number of pictures, each once, and says when it left some ou
     expect($foreign['cut'])->toBeTrue()->and($foreign['addresses'])->toHaveCount($max + 2)->toContain($first, '/media/aaaaaa/2.png');
 });
 
-it('refuses an address that is not UTF-8, or holds a control character, wherever it stands', function (): void {
+it('refuses an address that is not UTF-8, or holds a control character other than a tab or a line break, wherever it stands', function (): void {
     adrFile('aaaaaa/a-ab12.png');
     $named = fn (string $address): array => app(Tenancy::class)->enter(1, fn (): array => MediaAddresses::find(1, [$address])['found']);
 
     expect($named('https://files.test/aaaaaa/a-ab12.png?v=1'))->toHaveCount(1)
         ->and($named("https://files.test/aaaaaa/a-ab12.png?v=\xff"))->toBe([])
         ->and($named("https://files.test/aaaaaa/a-ab12.png?v=\0"))->toBe([])
+        ->and($named("https://files.test/aaaaaa/a-\0ab12.png"))->toBe([])
+        ->and($named("https://files.test/aaaaaa/a-\x0bab12.png"))->toBe([])
+        ->and($named("https://files.test/aaaaaa/a-\x0cab12.png"))->toBe([])
         ->and($named("https://files.test/aaaaaa/a-ab12.png#\x7f"))->toBe([]);
 });
+
+it('drops a tab, a line feed or a carriage return wherever it stands, as a browser does', function (string $address): void {
+    $file = adrFile('aaaaaa/may-tien-ab12.png');
+    $found = app(Tenancy::class)->enter(1, fn (): array => MediaAddresses::find(1, [$address])['found']);
+
+    expect($found)->toBe([$address => $file->id])
+        ->and(MediaAddresses::in(['<p><img src="'.e($address).'" alt=""></p>'])['addresses'])->toBe(['https://files.test/aaaaaa/may-tien-ab12.png']);
+})->with([
+    'a tab in the path' => "https://files.test/aaaaaa/may-\ttien-ab12.png",
+    'a line feed in the host' => "https://files.\ntest/aaaaaa/may-tien-ab12.png",
+    'a carriage return in the scheme' => "ht\rtps://files.test/aaaaaa/may-tien-ab12.png",
+]);
 
 it('takes no address or key longer than a stored one can be', function (): void {
     $key = fn (int $length): string => 'aaaaaa/'.str_repeat('a', $length - 7);
