@@ -13,7 +13,6 @@ use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Components\ButtonLink;
 use App\Modules\Theme\Components\ComponentRegistry;
 use App\Modules\Theme\Components\SchemaImages;
-use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Cache;
 use Throwable;
 
@@ -140,26 +139,16 @@ final readonly class BuilderClipboard
 
         // the pages and files the buttons name: the website's own (its Trash counts, as a save keeps them)
         $refs = ButtonLink::refs($props, $schema);
-        if ($refs['pages'] !== [] || $refs['files'] !== [] || $refs['media'] !== []) {
+        if ($refs['pages'] !== [] || $refs['media'] !== []) {
             $pages = $refs['pages'] === [] ? [] : array_map(strtoupper(...), array_map(Cast::string(...), Entry::withTrashed()->whereIn('ulid', $refs['pages'])->pluck('ulid')->all()));
-            $files = [];
-            $media = [];
-            if ($refs['files'] !== [] || $refs['media'] !== []) {
-                $found = Media::withTrashed()->whereIn('mime', ButtonLink::DOCUMENT_MIMES)
-                    ->where(function (Builder $query) use ($refs): void {
-                        $query->whereIn('storage_key', $refs['files'])->orWhereIn('ulid', $refs['media']);
-                    })
-                    ->get(['ulid', 'storage_key']);
-                $files = $found->map(static fn (Media $row): string => $row->storage_key)->all();
-                $media = $found->map(static fn (Media $row): string => strtoupper($row->ulid))->all();
-            }
-            $props = ButtonLink::walk($props, $schema, static function (array $do) use ($pages, $files, $media, &$dropped): array {
+            $media = $refs['media'] === [] ? [] : array_map(strtoupper(...), array_map(Cast::string(...), Media::withTrashed()
+                ->whereIn('mime', ButtonLink::DOCUMENT_MIMES)->whereIn('ulid', $refs['media'])->pluck('ulid')->all()));
+            $props = ButtonLink::walk($props, $schema, static function (array $do) use ($pages, $media, &$dropped): array {
                 $kind = $do['k'] ?? null;
                 $page = $do['page'] ?? null;
                 $file = $kind === 'file' ? ButtonLink::fileRef($do) : null;
                 $gone = ($kind === 'page' && is_string($page) && $page !== '' && ! in_array(strtoupper($page), $pages, true))
-                    || (isset($file['media']) && ! in_array($file['media'], $media, true))
-                    || (isset($file['file']) && ! in_array($file['file'], $files, true));
+                    || ($file !== null && ! in_array($file, $media, true));
                 if ($gone) {
                     $dropped++;
 
