@@ -36,6 +36,7 @@ const PARTS = {
     bsEmailTpl: () => import('./admin-email-template.js'),
     bsBuilder: () => import('./admin-builder.js'),
     bsTplPick: () => import('./admin-builder.js'),
+    bsInsPick: () => import('./admin-builder.js'),
 };
 
 export function makeLazy({ parts, alpine, reload }) {

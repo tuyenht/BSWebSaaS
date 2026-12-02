@@ -53,16 +53,7 @@
                 <div class="pb-sc">
                     <div class="pb-form">
                         @if ($isRef)
-                            <p class="m-0 text-small text-text">{{ match (true) {
-                                $ref === null => __('entries.ref.text_gone'),
-                                ($ref['href'] ?? null) === null => __('entries.ref.text_nr'),
-                                default => __('entries.ref.text_ok'),
-                            } }}</p>
-                            @if (($ref['href'] ?? null) !== null)
-                                <a href="{{ $ref['href'] }}" target="_blank" rel="noopener" class="pb-ib self-start no-underline">
-                                    <x-bs-admin::icon name="ri-external-link" class="size-4" />{{ __('entries.ref.open') }}<span class="sr-only"> {{ __('entries.pb.new_tab') }}</span>
-                                </a>
-                            @endif
+                            @include('admin::livewire.entries.partials.builder.ref-panel')
                         @else
                             @include('admin::livewire.entries.partials.builder.block-form')
                         @endif

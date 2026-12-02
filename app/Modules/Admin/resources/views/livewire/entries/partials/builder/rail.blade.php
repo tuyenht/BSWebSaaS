@@ -88,7 +88,7 @@
                             <span>{{ __('entries.ed.builder_prose_label') }}</span>
                         </span>
                         <span class="pb-act">
-                            <button type="button" class="pb-mini pb-mini--del" title="{{ __('entries.pb.remove') }}" aria-label="{{ __('entries.pb.remove') }}: {{ __('entries.ed.builder_prose_label') }}"
+                            <button type="button" class="pb-mini pb-mini--del" x-bind:disabled="busy" title="{{ __('entries.pb.remove') }}" aria-label="{{ __('entries.pb.remove') }}: {{ __('entries.ed.builder_prose_label') }}"
                                     x-on:click="{{ $askDelete(__('entries.ed.del_prose_text', ['lang' => $localeLabel])) }}.then(ok => ok && $wire.clearProse())">
                                 <x-bs-admin::icon name="ri-delete-bin" :class="$miniGlyph" />
                             </button>
@@ -104,11 +104,7 @@
                     @php
                         $i = (int) $i;
                         $kind = $kinds[$block['type']] ?? \App\Modules\Admin\Support\BlockKinds::of($block['type']);
-                        $rowName = $kind['label'];
-                        if (\App\Modules\Theme\Components\BlockReference::is($block)) {
-                            $refUlid = \App\Modules\Theme\Components\BlockReference::ulid($block);
-                            $rowName = ($refUlid !== null ? (($refs ?? [])[$refUlid]['name'] ?? null) : null) ?? __('entries.ref.gone_name');
-                        }
+                        $rowName = $pbNames[$i] ?? $kind['label'];
                     @endphp
                     <li class="pb-row" wire:key="pb-row-{{ $i }}" x-bind:data-on="sel === {{ $i }}">
                         <button type="button" class="pb-row__b" data-pb-pick="{{ $i }}" x-on:click="pick({{ $i }})" x-bind:aria-pressed="sel === {{ $i }} ? 'true' : 'false'" aria-pressed="false"
@@ -117,6 +113,10 @@
                             <span>{{ $rowName }}</span>
                         </button>
                         <span class="pb-act">
+                            <button type="button" class="pb-mini" data-pb-dup="{{ $i }}" x-on:click="dup({{ $i }})" x-bind:disabled="busy"
+                                    title="{{ __('entries.pb.dup') }}" aria-label="{{ __('entries.pb.dup') }}: {{ $rowName }}">
+                                <x-bs-admin::icon name="ri-file-copy" :class="$miniGlyph" />
+                            </button>
                             <button type="button" class="pb-mini" data-pb-move="{{ $i }}:-1" x-on:click="move({{ $i }}, -1)" @disabled($i === 0)
                                     title="{{ __('entries.pb.up') }}" aria-label="{{ __('entries.pb.up') }}: {{ $rowName }}">
                                 <x-bs-admin::icon name="ri-arrow-up" :class="$miniGlyph" />
@@ -125,7 +125,7 @@
                                     title="{{ __('entries.pb.down') }}" aria-label="{{ __('entries.pb.down') }}: {{ $rowName }}">
                                 <x-bs-admin::icon name="ri-arrow-down" :class="$miniGlyph" />
                             </button>
-                            <button type="button" class="pb-mini pb-mini--del" title="{{ __('entries.pb.remove') }}" aria-label="{{ __('entries.pb.remove') }}: {{ $rowName }}"
+                            <button type="button" class="pb-mini pb-mini--del" x-bind:disabled="busy" title="{{ __('entries.pb.remove') }}" aria-label="{{ __('entries.pb.remove') }}: {{ $rowName }}"
                                     x-on:click="{{ $askDelete(__('entries.ed.del_block_text', ['lang' => $localeLabel, 'unit' => mb_strtolower($unit)])) }}.then(ok => ok && remove({{ $i }}))">
                                 <x-bs-admin::icon name="ri-delete-bin" :class="$miniGlyph" />
                             </button>

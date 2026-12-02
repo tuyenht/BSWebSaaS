@@ -19,6 +19,7 @@ use App\Modules\Admin\Support\Entries\PageMoveWords;
 use App\Modules\Admin\Support\Entries\PageParentChoices;
 use App\Modules\Admin\Support\Entries\PostCategoryChoices;
 use App\Modules\Admin\Support\Entries\ScheduleInput;
+use App\Modules\Admin\Support\Entries\SharedBlockPicker;
 use App\Modules\Admin\Support\EntryProseBody;
 use App\Modules\Admin\Support\Guide\EditorGuide;
 use App\Modules\Admin\Support\LangBar;
@@ -81,6 +82,7 @@ use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Models\ContentSection;
+use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Components\ComponentRegistry;
 use App\Modules\Theme\Rendering\TemplateCatalog;
 use App\Modules\Workflow\Exceptions\InvalidTransitionException;
@@ -217,6 +219,14 @@ final class Editor extends Component
      */
     #[Locked]
     public bool $builderOpen = false;
+
+    /**
+     * How many changes of the layout were refused in «Trình dựng» (refuseBlocks): the reason shown over
+     * the page is drawn anew for each, so a second refusal for the same reason shows again after the
+     * first one was closed.
+     */
+    #[Locked]
+    public int $blocksNote = 0;
 
     /**
      * Primary category id (posts only; index 0 of entry_taxonomies drives the URL): the first of
@@ -1435,12 +1445,24 @@ final class Editor extends Component
         );
     }
 
-    public function addBlock(string $type): void
+    /**
+     * A block of «Thêm Khối» (the end of the page) or of «Chọn khối để chèn» (at $at, the place chosen
+     * on the page in «Trình dựng»; anything that is not a place in this language's layout is the end),
+     * its form opened. Returns where it went, or null when nothing was added (a kind the website does
+     * not list, a page that already holds the most blocks).
+     */
+    public function addBlock(string $type, mixed $at = null): ?int
     {
+        $this->authorizeEditing();
         if (! in_array($type, app(ComponentRegistry::class)->listedTypes(), true)) {
-            $this->addError('blocks', __('entries.block_unsupported', ['type' => $type]));
+            $this->refuseBlocks(Cast::string(__('entries.block_unsupported', ['type' => $type])));
 
-            return;
+            return null;
+        }
+        if ($this->blockCount() >= ValidPageJson::MAX_BLOCKS) {
+            $this->refuseBlocks(Cast::string(__('entries.pb.err_full', ['max' => ValidPageJson::MAX_BLOCKS])));
+
+            return null;
         }
 
         $this->resetErrorBag('blocks');
@@ -1448,8 +1470,85 @@ final class Editor extends Component
         if ($this->prose) {
             $this->leaveProse();
         }
-        $this->blocks[] = ['type' => $type, 'props' => $this->defaultProps($type)];
-        $this->openBlock = array_key_last($this->blocks);
+
+        return $this->placeBlocks([['type' => $type, 'props' => $this->defaultProps($type)]], $at);
+    }
+
+    /**
+     * «Nhân bản» on a block in «Trình dựng»: a copy of it right after it, chosen; unsaved. Refused when
+     * the page holds the most blocks, or, for a shared block, the most shared blocks.
+     */
+    public function duplicateBlock(int $index): ?int
+    {
+        $this->authorizeEditing();
+        if ($this->prose || ! array_key_exists($index, $this->blocks)) {
+            return null;
+        }
+        if (count($this->blocks) >= ValidPageJson::MAX_BLOCKS) {
+            $this->refuseBlocks(Cast::string(__('entries.pb.err_full', ['max' => ValidPageJson::MAX_BLOCKS])));
+
+            return null;
+        }
+        $block = $this->blocks[$index];
+        if (BlockReference::is($block)) {
+            // one more place of a shared block: only where shared blocks may be placed at all
+            $this->authorizeSharedPlacing();
+        }
+        if (BlockReference::is($block) && SharedBlockPicker::referenceCount($this->blocks) >= BlockReference::LIST_MAX) {
+            $this->refuseBlocks(Cast::string(__('entries.err_block_refs_too_many', ['max' => BlockReference::LIST_MAX])));
+
+            return null;
+        }
+
+        $this->resetErrorBag('blocks');
+        // an anchor names one place on the page: the copy goes without it
+        if (is_array($block['props'] ?? null)) {
+            unset($block['props']['anchor_id']);
+        }
+        $at = $this->placeBlocks([$block], $index + 1);
+        if ($this->lookSplit[$index] ?? false) {
+            $this->lookSplit[$at] = true;
+        }
+        $this->dispatch('bs-toast', text: Cast::string(__('entries.pb.duplicated')));
+
+        return $at;
+    }
+
+    /** Why a change of the layout was refused, shown over the page in «Trình dựng» until closed or the next change goes through. */
+    private function refuseBlocks(string $why): void
+    {
+        $this->addError('blocks', $why);
+        $this->blocksNote++;
+    }
+
+    /** How many blocks this language's body holds (a written body is one, or none when blank). */
+    private function blockCount(): int
+    {
+        return $this->prose ? (EntryProseBody::isBlank($this->bodyHtml) ? 0 : 1) : count($this->blocks);
+    }
+
+    /**
+     * Puts $new into this language's layout at $at (a whole number from 0 to the number of blocks;
+     * anything else is the end), the first of them chosen. The «Trình bày» split state of the blocks
+     * after it moves with them. Returns where the first one went.
+     *
+     * @param  list<array<string, mixed>>  $new
+     */
+    private function placeBlocks(array $new, mixed $at): int
+    {
+        $blocks = $this->blocks;
+        $n = count($blocks);
+        $place = is_int($at) && $at >= 0 && $at <= $n ? $at : $n;
+        array_splice($blocks, $place, 0, $new);
+        $this->blocks = $blocks;
+        $split = [];
+        foreach ($this->lookSplit as $i => $on) {
+            $split[$i >= $place ? $i + count($new) : $i] = $on;
+        }
+        $this->lookSplit = $split;
+        $this->openBlock = $place;
+
+        return $place;
     }
 
     /**
@@ -1509,11 +1608,18 @@ final class Editor extends Component
         $this->resetErrorBag('bodyHtml');
     }
 
-    /** «Xóa khối» on a block's row in «Trình dựng» (asked first in the browser): the block leaves this language's layout, unsaved. */
-    public function removeBlock(int $index): void
+    /**
+     * «Xóa khối» on a block's row in «Trình dựng» (asked first in the browser): the block leaves this
+     * language's layout, unsaved. «Bỏ khỏi trang» on a shared block names the block it means ($ref, its
+     * ulid): when another block is at that place by now (the same press sent twice), nothing goes.
+     */
+    public function removeBlock(int $index, mixed $ref = null): void
     {
         $this->authorizeEditing();
         if (! array_key_exists($index, $this->blocks)) {
+            return;
+        }
+        if (is_string($ref) && BlockReference::ulid($this->blocks[$index]) !== strtoupper($ref)) {
             return;
         }
 
@@ -1521,6 +1627,8 @@ final class Editor extends Component
         array_splice($blocks, $index, 1);
         $this->blocks = $blocks;
         $this->lookSplit = [];
+        // a page that was full has room again: the reason it was refused goes
+        $this->resetErrorBag('blocks');
         if ($this->openBlock !== null) {
             $this->openBlock = match (true) {
                 $this->openBlock === $index => null,

@@ -11,7 +11,7 @@ use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 
 /*
- * The "Trình bày" panel of each block in the editor: every choice is one of the listed look props
+ * The "Trình bày" panel of each block in the builder: every choice is one of the listed look props
  * (anything else is ignored), a colour set paints the band, a background photo turns the photo band
  * on and off, spacing is joined unless shown apart, a typed anchor becomes a valid one, a new block
  * carries no look props until one is chosen, and the look saves through the same validation.
@@ -34,7 +34,9 @@ function lookEditor(array $blocks, callable $then, array $permissions = ['entrie
 
     app(Tenancy::class)->enter(1, function () use ($editor, $blocks, $then, $permissions): void {
         grantRole($editor, 'editor', $permissions);
-        $then(Livewire::actingAs($editor->fresh())->test(Editor::class)->set('blocks', $blocks));
+        // the forms are drawn in the builder's right panel (board 07: none under the editor's rows), which
+        // opens once the page is saved
+        $then(Livewire::actingAs($editor->fresh())->test(Editor::class)->set('title', 'Trang thử')->set('blocks', $blocks)->call('openBuilder')->assertSet('builderOpen', true));
     });
 }
 
