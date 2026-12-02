@@ -32,11 +32,11 @@ function cardSite(string $name = 'Xưởng Mẫu', string $host = 'mau.platform.
         $hidden = StorefrontCards::category('Lưu trữ', 'luu-tru', $news, $newsTemplate, 3, false);
 
         $at = fn (int $day): CarbonImmutable => CarbonImmutable::parse('2026-10-01 08:00', 'UTC')->addDays($day);
-        StorefrontCards::post($news, 'Tin gốc một', 'tin-goc-mot', $at(1), ['image_url' => $photo->storage_key], 'Tóm tắt gốc.');
-        StorefrontCards::post($news, 'Tin gốc hai', 'tin-goc-hai', $at(2), ['image_url' => $photo->storage_key]);
-        StorefrontCards::post($internal, 'Họp toàn xưởng', 'hop-toan-xuong', CarbonImmutable::parse('2026-10-09 23:30', 'UTC'), ['image_url' => $photo->storage_key]);
-        StorefrontCards::post($internal, 'Đào tạo an toàn', 'dao-tao-an-toan', $at(4), ['image_url' => $photo->storage_key]);
-        StorefrontCards::post($industry, 'Xu hướng CNC', 'xu-huong-cnc', $at(5), ['image_url' => $photo->storage_key]);
+        StorefrontCards::post($news, 'Tin gốc một', 'tin-goc-mot', $at(1), excerpt: 'Tóm tắt gốc.', cover: $photo);
+        StorefrontCards::post($news, 'Tin gốc hai', 'tin-goc-hai', $at(2), cover: $photo);
+        StorefrontCards::post($internal, 'Họp toàn xưởng', 'hop-toan-xuong', CarbonImmutable::parse('2026-10-09 23:30', 'UTC'), cover: $photo);
+        StorefrontCards::post($internal, 'Đào tạo an toàn', 'dao-tao-an-toan', $at(4), cover: $photo);
+        StorefrontCards::post($industry, 'Xu hướng CNC', 'xu-huong-cnc', $at(5), cover: $photo);
         StorefrontCards::post($hidden, 'Tin cũ', 'tin-cu', $at(0));
 
         $catalog = StorefrontCards::category('Sản phẩm', 'san-pham', null, $catalogTemplate);

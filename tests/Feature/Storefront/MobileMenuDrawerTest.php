@@ -13,6 +13,7 @@ use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Chrome\StorefrontChrome;
 use App\Modules\Theme\Theming\StorefrontSettings;
 use Illuminate\Support\Facades\DB;
+use Tests\Fixtures\StorefrontCards;
 use Tests\Fixtures\StorefrontCss;
 
 /*
@@ -54,12 +55,13 @@ function drawerSite(array $extraLocales = ['en', 'ja', 'ar']): int
         }
         SiteSetting::query()->updateOrCreate(
             ['group_name' => 'general', 'key' => 'brand'],
-            ['value' => ['name' => 'Xưởng Mẫu', 'logo' => 'https://files.baoson.net/logo.png', 'phone' => '0901 234 567', 'email' => 'lienhe@mau.test']],
+            ['value' => ['name' => 'Xưởng Mẫu', 'phone' => '0901 234 567', 'email' => 'lienhe@mau.test']],
         );
         SiteSetting::query()->updateOrCreate(
             ['group_name' => 'storefront', 'key' => 'header'],
             ['value' => ['top_bar' => ['items' => []], 'text_size' => true, 'sticky' => true]],
         );
+        StorefrontCards::logo();   // by its row: an address in general.brand draws nothing
 
         $entry = Entry::query()->create(['type' => 'page', 'status' => 'published', 'published_at' => now()]);
         $body = fn (string $h): array => ['blocks' => [['type' => 'richtext', 'props' => ['heading' => $h, 'paragraphs' => ['x']]]]];

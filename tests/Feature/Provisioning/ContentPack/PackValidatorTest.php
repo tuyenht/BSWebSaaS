@@ -145,7 +145,8 @@ it('refuses a block the admin would refuse, with the plain message', function (a
     'a library file by key in a block' => [
         ['post_aside' => ['vi' => ['blocks' => [['type' => 'cta', 'props' => ['heading' => 'Hi', 'button_label' => 'Go', 'button_url_do' => ['k' => 'file', 'file' => 'docs/brochure.pdf']]]]]]],
         [
-            "setting:storefront.layout_blocks: 'post_aside' (vi): A button points to a file that is not in this website’s library. Choose the button’s file again.",
+            // a key is refused by its shape now, before any file is looked for
+            "setting:storefront.layout_blocks: 'post_aside' (vi): A link in the \"cta\" block is not valid.",
             "setting:storefront.layout_blocks: 'post_aside' (vi): block 1 (cta) names a library picture or file by id or key; a block slot of a pack cannot reference media.",
         ],
     ],
@@ -382,17 +383,18 @@ it('refuses a download button that names an image slot or a slot media.json does
         ->toContain("page:/gioi-thieu: document slot 'brochure' is not in media.json.");
 });
 
-it('refuses a page button that names a library file by its row or its key instead of a document slot', function (array $do): void {
+it('refuses a page button that names a library file by its row or its key instead of a document slot', function (array $do, string $problem): void {
     ContentPacks::item($this->folder, 'pages.json', 'page:/gioi-thieu', function (array $page) use ($do): array {
         $page['body']['vi'][] = ['type' => 'cta', 'props' => ['heading' => 'Hồ sơ năng lực', 'button_label' => 'Tải hồ sơ', 'button_url_do' => $do]];
 
         return $page;
     });
 
-    expect(implode("\n", cpProblems()))->toContain('page:/gioi-thieu: body (vi): A button points to a file that is not in this website’s library.');
+    expect(implode("\n", cpProblems()))->toContain('page:/gioi-thieu: body (vi): '.$problem);
 })->with([
-    'by its row' => [['k' => 'file', 'media' => '01JD6Q5Z8R3W4X2Y1V0T9S8R7Q']],
-    'by its key' => [['k' => 'file', 'file' => 's/library/brochure.pdf']],
+    'by its row' => [['k' => 'file', 'media' => '01JD6Q5Z8R3W4X2Y1V0T9S8R7Q'], 'A button points to a file that is not in this website’s library.'],
+    // refused by its shape now, whether or not the library has the file
+    'by its key' => [['k' => 'file', 'file' => 's/library/brochure.pdf'], 'A link in the "cta" block is not valid.'],
 ]);
 
 it('refuses a download button outside a page or post body', function (): void {

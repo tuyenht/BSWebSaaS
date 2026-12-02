@@ -9,13 +9,13 @@ use Illuminate\Database\Eloquent\Builder;
 
 /**
  * The media rows a page names, read in ONE query whatever shape names them: a bigint id (a typed
- * column such as entries.cover_media_id), a ulid (JSON that reaches the browser) or, until every
- * stored address is converted, an old storage key. Only the current website's files outside the
+ * column such as entries.cover_media_id), a ulid (JSON that reaches the browser) or a storage key (a
+ * picker's choice, the backfill of old stored keys). Only the current website's files outside the
  * Trash are found (the Media model's site scope and soft delete: site_id = ? AND deleted_at IS NULL),
  * so a value naming another website's file or a trashed one simply finds nothing.
  *
- * A reader collects every value of a page first, asks once, then looks each value up here: the new
- * shape first, then the old one, at the cost of one query (none when nothing is named).
+ * A reader collects every value of a page first, asks once, then looks each value up here, at the
+ * cost of one query (none when nothing is named).
  *
  * A value object built per call, so it is Octane-safe.
  */
@@ -127,6 +127,17 @@ final readonly class MediaRefs
     {
         return is_string($value) && $value !== '' && strlen($value) <= self::KEY_MAX
             && str_contains($value, '/') && ! str_contains($value, '://');
+    }
+
+    /**
+     * The same question in SQL: true, false, or NULL for a NULL $text.
+     *
+     * @param  literal-string  $text
+     * @return literal-string
+     */
+    public static function looksLikeKeySql(string $text): string
+    {
+        return "(octet_length({$text}) <= 512 and strpos({$text}, '/') > 0 and strpos({$text}, '://') = 0)";   // 512: KEY_MAX
     }
 
     public function byId(mixed $id): ?Media

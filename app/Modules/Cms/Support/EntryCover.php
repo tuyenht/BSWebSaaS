@@ -11,15 +11,17 @@ use Illuminate\Database\Eloquent\Builder;
 use LogicException;
 
 /**
- * An entry's cover (its featured / share picture) as every reader sees it while covers move from an
- * address to a row: with `entries.cover_media_id` set, the website's file outside the Trash that it
- * names; with it NULL, the old `meta.image_url` value (a storage key, a glyph name or an outside
- * https address); else none. The value comes back in the old string shape, so the code that draws it is
- * unchanged: a key, a glyph, an address or ''.
+ * An entry's cover (its featured / share picture) as every reader sees it: with
+ * `entries.cover_media_id` set, the website's file outside the Trash that it names; with it NULL, the
+ * glyph name or the outside https address meta.image_url may hold; else none. The value comes back as
+ * one string: the named file's storage key, a glyph, an address or ''.
+ *
+ * A file is named by its row only: a storage key inside meta.image_url names nothing (metaValue), so
+ * an entry that still holds one has no cover.
  *
  * A cover_media_id that is set decides on its own: when it names no live file of this website
  * (trashed, purged, another website's) the entry has no cover, and meta.image_url is never read.
- * The old value counts only while cover_media_id is NULL.
+ * The meta's glyph or address counts only while cover_media_id is NULL.
  *
  * Three ways to read it, each at the reader's existing query cost:
  *  - a correlated subselect in the reader's own query (keySubquery / keySql, read back by value());
@@ -62,41 +64,40 @@ final class EntryCover
     }
 
     /**
-     * The whole cover in raw SQL, in the old string shape: the key keySql() finds when
-     * cover_media_id is set (NULL when it names no live file: no cover), else meta.image_url.
+     * The whole cover in raw SQL, as value() returns it: the key keySql() finds when cover_media_id
+     * is set (NULL when it names no live file: no cover), else meta.image_url unless it has the shape
+     * of a storage key (NULL: no cover).
      *
      * @param  literal-string  $alias
      * @return literal-string
      */
     public static function valueSql(string $alias): string
     {
-        return "(case when {$alias}.cover_media_id is null then {$alias}.meta->>'image_url' else ".self::keySql($alias).' end)';
+        $old = "{$alias}.meta->>'image_url'";
+
+        return "(case when {$alias}.cover_media_id is not null then ".self::keySql($alias).' when '.MediaRefs::looksLikeKeySql($old)." then null else {$old} end)";
     }
 
     /**
-     * The one batch for a page of entries: every cover_media_id, plus (with $keys) every old
-     * key-shaped meta.image_url so a reader also gets its width. No query when none names a file.
+     * The one batch for a page of entries: the file every cover_media_id names. No query when none
+     * names one.
      *
      * @param  iterable<Entry>  $entries
      */
-    public static function refs(iterable $entries, bool $keys = true): MediaRefs
+    public static function refs(iterable $entries): MediaRefs
     {
         $ids = [];
-        $old = [];
         foreach ($entries as $entry) {
             $ids[] = $entry->getAttribute('cover_media_id');
-            if ($keys) {
-                $old[] = self::metaValue($entry->getAttribute('meta'));
-            }
         }
 
-        return MediaRefs::rows($ids, [], $old);
+        return MediaRefs::rows($ids);
     }
 
     /**
-     * The entry's cover in the old string shape. With cover_media_id set: the key of the live file
-     * it names (from $refs, else from the KEY subselect the reader's query added), '' when it names
-     * none. With cover_media_id NULL: meta.image_url.
+     * The entry's cover as one string. With cover_media_id set: the key of the live file it names
+     * (from $refs, else from the KEY subselect the reader's query added), '' when it names none. With
+     * cover_media_id NULL: the glyph or address in meta.image_url.
      *
      * A reader that adds the KEY subselect must also select entries.cover_media_id, or the id could
      * not be told apart from no id: that mistake throws in local and testing (CI catches it) and, in
@@ -125,7 +126,7 @@ final class EntryCover
 
     /**
      * A cover from stored shared fields (an entry, a draft, a revision snapshot, a pending change):
-     * with an id, the key of the live file it names, else ''; with none, the meta's image_url.
+     * with an id, the key of the live file it names, else ''; with none, the meta's glyph or address.
      */
     public static function resolve(mixed $coverMediaId, mixed $meta, MediaRefs $refs): string
     {
@@ -140,7 +141,7 @@ final class EntryCover
 
     /**
      * The picture a stored pair names, as one comparable value: '#<id>' with cover_media_id set (the
-     * id decides alone), else the meta's value ('' for none). No query.
+     * id decides alone), else the meta's glyph or address ('' for none). No query.
      */
     public static function identity(mixed $coverMediaId, mixed $meta): string
     {
@@ -148,37 +149,21 @@ final class EntryCover
     }
 
     /**
-     * Whether two stored pairs name the same picture: the same identity, or one names by id the file
-     * whose storage key the other still holds in meta (a cover moved from its address to its row).
-     * One read on the media primary key, only in that mixed case (the Trash included: the same file).
+     * Whether two stored pairs name the same picture: the same identity. No query.
      */
     public static function same(mixed $idA, mixed $metaA, mixed $idB, mixed $metaB): bool
     {
-        $a = self::identity($idA, $metaA);
-        $b = self::identity($idB, $metaB);
-        if ($a === $b) {
-            return true;
-        }
-        if (self::named($idA) === self::named($idB)) {
-            return false;
-        }
-        [$id, $key] = self::named($idA) ? [MediaRefs::id($idA), $b] : [MediaRefs::id($idB), $a];
-        if ($id === null || ! MediaRefs::looksLikeKey($key)) {
-            return false;
-        }
-
-        return Media::withTrashed()->whereKey($id)->value('storage_key') === $key;
+        return self::identity($idA, $metaA) === self::identity($idB, $metaB);
     }
 
     /**
-     * The shape a writer stores while covers move from an address to a row: with cover_media_id set,
-     * meta.image_url is removed (the id decides alone) and the id is kept only while it names a file of
-     * this website (the Trash included: the same file, which a restore from the Trash brings back), else
-     * the entry gets no cover; with none, an old key that names a picture of this website outside the
-     * Trash becomes that file's id and leaves the meta. A glyph name, an outside address or a key with
-     * no live file stays in the meta as it is. One read on the media primary key or on
-     * (site_id, storage_key), none for a glyph or an address; FOR KEY SHARE when $lock, so a purge of
-     * the file waits for the caller's transaction (and then finds the entry through its `cover` usage row).
+     * The shape a writer stores: with cover_media_id set, meta.image_url is removed (the id decides
+     * alone) and the id is kept only while it names a file of this website (the Trash included: the same
+     * file, which a restore from the Trash brings back), else the entry gets no cover. With none, a glyph
+     * name or an outside address stays in the meta as it is, and a value with the shape of a storage key
+     * leaves it (glyphOrAddressOnly): a file is named by its row only. One read on the media primary key,
+     * none without an id; FOR KEY SHARE when $lock, so a purge of the file waits for the caller's
+     * transaction (and then finds the entry through its `cover` usage row).
      *
      * @param  array<array-key, mixed>  $meta
      * @return array{0: int|null, 1: array<array-key, mixed>}
@@ -192,17 +177,26 @@ final class EntryCover
 
             return [MediaRefs::id($found), $meta];
         }
-        $key = self::metaValue($meta);
-        if (! MediaRefs::looksLikeKey($key)) {
-            return [null, $meta];
-        }
-        $id = MediaRefs::id(Media::query()->where('storage_key', $key)->when($lock, fn (Builder $query) => $query->lock('for key share'))->value('id'));
-        if ($id === null) {
-            return [null, $meta];
-        }
-        unset($meta['image_url']);
 
-        return [$id, $meta];
+        return [null, self::glyphOrAddressOnly($meta)];
+    }
+
+    /**
+     * A meta array as every writer stores it: meta.image_url keeps a glyph name or an outside address,
+     * never a storage key (no reader shows one).
+     *
+     * @template TKey of array-key
+     *
+     * @param  array<TKey, mixed>  $meta
+     * @return array<TKey, mixed>
+     */
+    public static function glyphOrAddressOnly(array $meta): array
+    {
+        if (MediaRefs::looksLikeKey($meta['image_url'] ?? null)) {
+            unset($meta['image_url']);
+        }
+
+        return $meta;
     }
 
     /** The live row's key, '' for a cover id that names no live file. */
@@ -211,12 +205,12 @@ final class EntryCover
         return $row !== null ? $row->storage_key : '';
     }
 
-    /** The old cover value inside a meta array: a non-empty string, else ''. */
+    /** The glyph name or outside address inside a meta array, '' for none or for a storage key. */
     public static function metaValue(mixed $meta): string
     {
         $value = is_array($meta) ? ($meta['image_url'] ?? null) : null;
 
-        return is_string($value) ? $value : '';
+        return is_string($value) && ! MediaRefs::looksLikeKey($value) ? $value : '';
     }
 
     /** A reader built the query wrong: loud where tests run, a reported error and no cover elsewhere. */

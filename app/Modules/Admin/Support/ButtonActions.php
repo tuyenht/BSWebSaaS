@@ -125,7 +125,6 @@ final class ButtonActions
         $siteText = null;
         $ulids = [];
         $legacyPaths = [];
-        $keys = [];
         $fileUlids = [];
         foreach (array_keys($paths) as $path) {
             $buttons[$path] = self::current($blocks, $path);
@@ -138,15 +137,13 @@ final class ButtonActions
             } elseif ($legacy !== '') {
                 $legacyPaths[] = $legacy;
             }
-            if (isset($file['media'])) {
-                $fileUlids[] = $file['media'];
-            } elseif (isset($file['file'])) {
-                $keys[] = $file['file'];
+            if ($file !== null) {
+                $fileUlids[] = $file;
             }
         }
 
         $pages = $this->pages(array_values(array_unique($ulids)), array_values(array_unique($legacyPaths)), $locale);
-        $files = $this->files(array_values(array_unique($fileUlids)), array_values(array_unique($keys)));
+        $files = $this->files(array_values(array_unique($fileUlids)));
         $anchors = $this->anchors($blocks, $schemas);
         $searches = [];
 
@@ -190,12 +187,9 @@ final class ButtonActions
             }
             if ($kind === 'file') {
                 $ref = ButtonLink::fileRef($value);
-                $view['file'] = match (true) {
-                    isset($ref['media']) => $files['u:'.strtoupper($ref['media'])] ?? null,
-                    isset($ref['file']) => $files['k:'.$ref['file']] ?? null,
-                    default => null,
-                };
-                $view['fileGone'] = $ref !== null && $view['file'] === null;
+                $view['file'] = $ref !== null ? ($files[$ref] ?? null) : null;
+                // a key in `file` (an old screen's value, refused at save) names no file: said at once
+                $view['fileGone'] = $view['file'] === null && ($ref !== null || ButtonLink::problem($value) !== null);
             }
 
             $problem = $this->problem($view, $anchors);
@@ -208,9 +202,9 @@ final class ButtonActions
 
     /**
      * Documents of the library for the "Chọn tệp cho khách tải" dialog, newest first. Each is picked by
-     * its row ulid; `key` only marks the current one of a button saved before files were named by row.
+     * its row ulid.
      *
-     * @return list<array{ulid: string, key: string, name: string, meta: string, icon: string}>
+     * @return list<array{ulid: string, name: string, meta: string, icon: string}>
      */
     public function documents(int $limit = 60): array
     {
@@ -401,36 +395,32 @@ final class ButtonActions
     }
 
     /**
-     * The documents the buttons name, by row ulid ("u:<ULID>") and by an older body's storage key
-     * ("k:<key>"): one query for both. Files in the Trash, of another site or not documents are left
-     * out (gone).
+     * The documents the buttons name, by upper-case row ulid: one query. Files in the Trash, of
+     * another site or not documents are left out (gone).
      *
      * @param  list<string>  $ulids
-     * @param  list<string>  $keys
-     * @return array<string, array{ulid: string, key: string, name: string, meta: string, icon: string}>
+     * @return array<string, array{ulid: string, name: string, meta: string, icon: string}>
      */
-    private function files(array $ulids, array $keys): array
+    private function files(array $ulids): array
     {
         $ulids = array_values(array_unique(array_map(strtoupper(...), array_filter($ulids, static fn (string $ulid): bool => preg_match(ButtonLink::ULID_PATTERN, $ulid) === 1))));
-        if ($ulids === [] && $keys === []) {
+        if ($ulids === []) {
             return [];
         }
 
         $found = [];
         $rows = Media::query()->whereIn('mime', ButtonLink::DOCUMENT_MIMES)
-            ->where(fn (Builder $query) => $query->whereIn('ulid', $ulids)->orWhereIn('storage_key', $keys))
+            ->whereIn('ulid', $ulids)
             ->get(['ulid', 'storage_key', 'original_filename', 'mime', 'size', 'created_at']);
         foreach ($rows as $media) {
-            $document = $this->document($media);
-            $found['u:'.strtoupper($media->ulid)] = $document;
-            $found['k:'.$media->storage_key] = $document;
+            $found[strtoupper($media->ulid)] = $this->document($media);
         }
 
         return $found;
     }
 
     /**
-     * @return array{ulid: string, key: string, name: string, meta: string, icon: string}
+     * @return array{ulid: string, name: string, meta: string, icon: string}
      */
     private function document(Media $media): array
     {
@@ -438,7 +428,6 @@ final class ButtonActions
 
         return [
             'ulid' => $media->ulid,
-            'key' => $media->storage_key,
             'name' => $media->original_filename ?? basename($media->storage_key),
             'meta' => Media::typeAndSize($media->mime, $media->size).($date !== null ? ' · '.__('entries.btn_file_uploaded', ['date' => $date]) : ''),
             'icon' => self::DOC_ICONS[$media->mime] ?? 'ri-file',
