@@ -8,8 +8,10 @@ use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Validation\ValidPageJson;
 use App\Modules\Identity\Models\User;
 use App\Modules\Media\Models\Media;
+use App\Modules\Media\Support\MediaStorage;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Services\SiteCounters;
 use App\Modules\Theme\Components\BlockReference;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Storage;
@@ -19,8 +21,9 @@ use Livewire\Livewire;
 /*
  * «Mẫu trang dựng sẵn» of «Trình dựng» (board 27) on a page that already has blocks: the editor asks
  * first («Áp mẫu … cho trang …?») and nothing changes, nothing is copied, until «Thêm vào cuối trang»
- * or «Thay toàn bộ N khối» is chosen; either is one change of the layout, so «Hoàn tác» takes it back.
- * Replacing keeps the page's limits (blocks, shared blocks, bytes). An empty page takes a template at once.
+ * or «Thay toàn bộ N khối» is chosen on the layout the question was asked about; either is one change of
+ * the layout, so «Hoàn tác» takes it back. Every limit (blocks, shared blocks, bytes) is checked before
+ * any picture is copied. An empty page takes a template at once.
  */
 
 beforeEach(function (): void {
@@ -81,9 +84,10 @@ function tasOwnBlocks(): array
 
 /**
  * A library of its own (files in a temporary folder, read as the platform's library is), holding
- * `template:big` with $blocks; the editor reads it in place of the platform's.
+ * `template:big` with $blocks and, when $preset is given, the block preset `preset:big` with those blocks;
+ * the pictures they name are the platform library's files. The editor reads it in place of the platform's.
  */
-function tasLibrary(object $test, array $blocks): string
+function tasLibrary(object $test, array $blocks, array $preset = []): string
 {
     $dir = sys_get_temp_dir().'/tas-library-'.Str::lower(Str::random(10));
     File::ensureDirectoryExists($dir);
@@ -91,7 +95,15 @@ function tasLibrary(object $test, array $blocks): string
     $real = base_path('database/page-templates');
     File::copy($real.'/sample-registry.json', $dir.'/sample-registry.json');
     File::copy($real.'/media.json', $dir.'/media.json');
-    File::put($dir.'/block-presets.json', json_encode(['items' => []]));
+    $files = array_column(json_decode((string) File::get($real.'/media.json'), true)['slots'], 'file', 'slot');
+    foreach (TemplateMedia::slotsIn([$blocks, $preset]) as $slot) {
+        File::ensureDirectoryExists(dirname($dir.'/'.$files[$slot]));
+        File::copy($real.'/'.$files[$slot], $dir.'/'.$files[$slot]);
+    }
+    File::put($dir.'/block-presets.json', json_encode(['items' => $preset === [] ? [] : [[
+        'key' => 'preset:big', 'group' => 'Thử', 'label' => 'Khối lớn', 'hint' => 'Thử giới hạn', 'icon' => 'ri-file-line',
+        'body' => ['vi' => $preset],
+    ]]], JSON_UNESCAPED_UNICODE));
     File::put($dir.'/templates.json', json_encode(['items' => [[
         'key' => 'template:big', 'group' => 'Thử', 'label' => 'Mẫu lớn', 'desc' => 'Thử giới hạn', 'icon' => 'ri-file-line',
         'body' => ['vi' => $blocks],
@@ -99,6 +111,18 @@ function tasLibrary(object $test, array $blocks): string
     app()->instance(PageTemplateLibrary::class, new PageTemplateLibrary($dir));
 
     return 'template:big';
+}
+
+/** A hero block whose heading is $words times «Chữ dài » (11 bytes each), with a library picture when $picture. */
+function tasBigHero(int $words, bool $picture = false): array
+{
+    return ['type' => 'hero', 'props' => ['heading' => str_repeat('Chữ dài ', $words)] + ($picture ? ['image_url' => ['media' => 'hero']] : [])];
+}
+
+/** The library's storage total of the current site, as counted. */
+function tasStored(): mixed
+{
+    return app(SiteCounters::class)->read([MediaStorage::BYTES])['values'][MediaStorage::BYTES] ?? null;
 }
 
 it('applies a template to an empty page at once, asking nothing', function (): void {
@@ -129,7 +153,7 @@ it('asks before a template goes onto a page that has blocks, changing nothing an
         $version = $component->get('layoutVersion');
         $component->call('applyPageTemplate', $template['key'])
             ->assertHasNoErrors()
-            ->assertReturned(['ask' => ['n' => 2, 'm' => count($template['blocks']), 'name' => $template['label'], 'page' => 'Giới thiệu công ty']])
+            ->assertReturned(['ask' => ['n' => 2, 'm' => count($template['blocks']), 'name' => $template['label'], 'page' => 'Giới thiệu công ty', 'v' => $version]])
             ->assertNotDispatched('bs-toast');
 
         // «Huỷ» sends nothing more: the page is as it was
@@ -138,7 +162,7 @@ it('asks before a template goes onto a page that has blocks, changing nothing an
             ->and(Media::query()->withTrashed()->count())->toBe(0);
 
         // a mode that is not one of the two answers is the question again
-        $component->call('applyPageTemplate', $template['key'], 'other')
+        $component->call('applyPageTemplate', $template['key'], 'other', $version)
             ->assertReturned(fn (mixed $r): bool => is_array($r) && isset($r['ask']));
         expect($component->get('blocks'))->toBe(tasOwnBlocks())
             ->and(Media::query()->withTrashed()->count())->toBe(0);
@@ -168,7 +192,7 @@ it('adds the template at the end with «Thêm vào cuối trang», as one change
 
         $component = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid]);
         $version = $component->get('layoutVersion');
-        $component->call('applyPageTemplate', $template['key'], 'append')
+        $component->call('applyPageTemplate', $template['key'], 'append', $version)
             ->assertHasNoErrors()
             ->assertReturned(['at' => 2])
             ->assertDispatched('bs-toast', fn (string $name, array $params): bool => str_contains($params['text'], __('entries.tpl.inserted', ['n' => count($template['blocks']), 'name' => $template['label']])));
@@ -181,6 +205,48 @@ it('adds the template at the end with «Thêm vào cuối trang», as one change
     });
 });
 
+it('applies an answer only on the layout it was asked about: no version, an old one or a changed page asks again', function (string $mode): void {
+    app(Tenancy::class)->enter(1, function () use ($mode): void {
+        $member = tasMember();
+        $template = tasWithPictures();
+        $page = tasPage($member, tasOwnBlocks());
+        $component = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid]);
+        $asked = [];
+        $component->call('applyPageTemplate', $template['key'])->assertReturned(function (mixed $r) use (&$asked): bool {
+            $asked = $r['ask'] ?? [];
+
+            return ($asked['n'] ?? null) === 2 && is_int($asked['v'] ?? null);
+        });
+
+        // sent with no version, or one the layout never had, as a direct call would: the question again
+        foreach ([null, $asked['v'] - 1, $asked['v'] + 1, (string) $asked['v']] as $wrong) {
+            $component->call('applyPageTemplate', $template['key'], $mode, $wrong)
+                ->assertHasNoErrors()
+                ->assertReturned(['ask' => ['n' => 2, 'm' => count($template['blocks']), 'name' => $template['label'], 'page' => 'Giới thiệu công ty', 'v' => $asked['v']]])
+                ->assertNotDispatched('bs-toast');
+        }
+        expect($component->get('blocks'))->toBe(tasOwnBlocks())
+            ->and($component->get('layoutVersion'))->toBe($asked['v'])
+            ->and(Media::query()->withTrashed()->count())->toBe(0);
+
+        // the page changed while the question was open: asked again, with the blocks it has now
+        $component->call('addBlock', 'cta');
+        $component->call('applyPageTemplate', $template['key'], $mode, $asked['v'])
+            ->assertHasNoErrors()
+            ->assertReturned(fn (mixed $r): bool => ($r['ask']['n'] ?? null) === 3 && ($r['ask']['v'] ?? null) === $asked['v'] + 1)
+            ->assertNotDispatched('bs-toast');
+        expect($component->get('blocks'))->toHaveCount(3)
+            ->and(Media::query()->withTrashed()->count())->toBe(0);
+
+        // answered on the layout as it is now: applied
+        $component->call('applyPageTemplate', $template['key'], $mode, $asked['v'] + 1)
+            ->assertHasNoErrors()
+            ->assertReturned(['at' => $mode === 'append' ? 3 : 0]);
+        expect($component->get('blocks'))->toHaveCount(($mode === 'append' ? 3 : 0) + count($template['blocks']))
+            ->and($component->get('layoutVersion'))->toBe($asked['v'] + 2);
+    });
+})->with(['append', 'replace']);
+
 it('replaces every block with «Thay toàn bộ», and «Hoàn tác» brings them back', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $member = tasMember();
@@ -192,7 +258,7 @@ it('replaces every block with «Thay toàn bộ», and «Hoàn tác» brings the
         $own = $component->get('blocks');
         $before = json_encode($own, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         $version = $component->get('layoutVersion');
-        $component->call('applyPageTemplate', $template['key'], 'replace')
+        $component->call('applyPageTemplate', $template['key'], 'replace', $version)
             ->assertHasNoErrors()
             ->assertReturned(['at' => 0])
             ->assertDispatched('bs-toast', fn (string $name, array $params): bool => str_contains($params['text'], __('entries.tpl.replaced', ['n' => 2, 'name' => $template['label']])));
@@ -213,18 +279,33 @@ it('replaces every block with «Thay toàn bộ», and «Hoàn tác» brings the
     });
 });
 
-it('replaces a written body as well', function (): void {
+it('replaces a written body as well, and «Hoàn tác» brings the written text back', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $member = tasMember();
         $page = tasPage($member, [['type' => EntryProseBody::TYPE, 'props' => ['html' => '<p>Lời giới thiệu riêng</p>']]]);
         $template = tasWithPictures();
 
-        $component = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid])
-            ->call('applyPageTemplate', $template['key'], 'replace')
+        $component = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid])->assertSet('prose', true);
+        // what the builder keeps as the step before on a written body (snapNow): its one formatted-text block
+        $written = $component->get('bodyHtml');
+        $look = $component->get('proseLook');
+        $before = (string) json_encode([['type' => EntryProseBody::TYPE, 'props' => $look + ['html' => $written]]], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $version = $component->get('layoutVersion');
+
+        $component->call('applyPageTemplate', $template['key'], 'replace', $version)
             ->assertHasNoErrors()
             ->assertSet('prose', false)
             ->assertSet('bodyHtml', '');
-        expect(array_column($component->get('blocks'), 'type'))->toBe(array_column($template['blocks'], 'type'));
+        expect(array_column($component->get('blocks'), 'type'))->toBe(array_column($template['blocks'], 'type'))
+            ->and($component->get('layoutVersion'))->toBe($version + 1);
+
+        $component->call('restoreLayout', $before, $version + 1)
+            ->assertHasNoErrors()
+            ->assertReturned($version + 2)
+            ->assertSet('prose', true)
+            ->assertSet('blocks', []);
+        expect($component->get('bodyHtml'))->toBe($written)->toContain('Lời giới thiệu riêng')
+            ->and($component->get('proseLook'))->toBe($look);
     });
 });
 
@@ -235,14 +316,14 @@ it('measures a replacement on the template alone: a full page may still take one
         $full = array_fill(0, ValidPageJson::MAX_BLOCKS - 1, ['type' => 'cta', 'props' => ['heading' => 'Gọi ngay']]);
         $page = tasPage($member, $full);
 
-        $component = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid])
-            ->call('applyPageTemplate', $template['key'], 'append')
+        $component = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid]);
+        $component->call('applyPageTemplate', $template['key'], 'append', $component->get('layoutVersion'))
             ->assertHasErrors('blocks')
             ->assertReturned(['error' => __('entries.tpl.err_full', ['n' => count($template['blocks']), 'max' => ValidPageJson::MAX_BLOCKS])]);
         expect($component->get('blocks'))->toHaveCount(ValidPageJson::MAX_BLOCKS - 1)
             ->and(Media::query()->withTrashed()->count())->toBe(0);
 
-        $component->call('applyPageTemplate', $template['key'], 'replace')->assertHasNoErrors();
+        $component->call('applyPageTemplate', $template['key'], 'replace', $component->get('layoutVersion'))->assertHasNoErrors();
         expect($component->get('blocks'))->toHaveCount(count($template['blocks']));
     });
 });
@@ -254,10 +335,11 @@ it('refuses a replacement over the page\'s limits, keeping the page as it was', 
         'bytes' => array_fill(0, 4, ['type' => 'hero', 'props' => ['heading' => str_repeat('Chữ dài ', 9000)]]),
     };
     $key = tasLibrary($this, $blocks);
+    // a replacement counts the template alone: its words never ask to delete some of the page's blocks
     $why = match ($over) {
-        'blocks' => __('entries.tpl.err_full', ['n' => count($blocks), 'max' => ValidPageJson::MAX_BLOCKS]),
+        'blocks' => __('entries.tpl.err_full_replace', ['n' => count($blocks), 'max' => ValidPageJson::MAX_BLOCKS]),
         'shared' => __('entries.err_block_refs_too_many', ['max' => BlockReference::LIST_MAX]),
-        'bytes' => __('entries.tpl.err_big', ['max' => intdiv(ValidPageJson::MAX_BYTES, 1024)]),
+        'bytes' => __('entries.tpl.err_big_replace', ['max' => intdiv(ValidPageJson::MAX_BYTES, 1024)]),
     };
 
     app(Tenancy::class)->enter(1, function () use ($key, $why): void {
@@ -266,7 +348,7 @@ it('refuses a replacement over the page\'s limits, keeping the page as it was', 
 
         $component = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid]);
         $version = $component->get('layoutVersion');
-        $component->call('applyPageTemplate', $key, 'replace')
+        $component->call('applyPageTemplate', $key, 'replace', $version)
             ->assertHasErrors('blocks')
             ->assertReturned(['error' => $why])
             ->assertNotDispatched('bs-toast');
@@ -274,6 +356,96 @@ it('refuses a replacement over the page\'s limits, keeping the page as it was', 
             ->and($component->get('layoutVersion'))->toBe($version);
     });
 })->with(['blocks', 'shared', 'bytes']);
+
+it('says a replacement is refused for the template alone, in words other than an addition\'s', function (): void {
+    foreach (['vi', 'en', 'ja', 'zh'] as $locale) {
+        foreach (['err_full', 'err_big'] as $key) {
+            expect(__("entries.tpl.{$key}_replace", [], $locale))->not->toBe(__("entries.tpl.{$key}", [], $locale))
+                ->not->toBe("entries.tpl.{$key}_replace");
+        }
+    }
+});
+
+it('refuses an addition that would make the page too large, counting the page\'s blocks too', function (): void {
+    // the page's block and the template's are each about 143 KB: either fits alone, both do not
+    $key = tasLibrary($this, [tasBigHero(13000)]);
+
+    app(Tenancy::class)->enter(1, function () use ($key): void {
+        $member = tasMember();
+        $own = [tasBigHero(13000)];
+        $page = tasPage($member, $own);
+
+        $component = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid]);
+        $version = $component->get('layoutVersion');
+        $component->call('applyPageTemplate', $key, 'append', $version)
+            ->assertHasErrors('blocks')
+            ->assertReturned(['error' => __('entries.tpl.err_big', ['max' => intdiv(ValidPageJson::MAX_BYTES, 1024)])])
+            ->assertNotDispatched('bs-toast');
+        expect($component->get('blocks'))->toBe($own)
+            ->and($component->get('layoutVersion'))->toBe($version);
+
+        // in place of the page's block it fits
+        $component->call('applyPageTemplate', $key, 'replace', $version)->assertHasNoErrors()->assertReturned(['at' => 0]);
+        expect($component->get('blocks'))->toHaveCount(1);
+    });
+});
+
+it('refuses a template or a ready-made block with pictures that is too large before copying any picture', function (string $how): void {
+    // three blocks of about 99 KB, each with a picture of the library: too large on any page
+    $blocks = [tasBigHero(9000, true), tasBigHero(9000, true), tasBigHero(9000, true)];
+    $key = tasLibrary($this, $blocks, $blocks);
+    $max = intdiv(ValidPageJson::MAX_BYTES, 1024);
+
+    app(Tenancy::class)->enter(1, function () use ($how, $key, $max): void {
+        $member = tasMember();
+        $page = tasPage($member, tasOwnBlocks());
+        $stored = tasStored();
+
+        $component = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid]);
+        $version = $component->get('layoutVersion');
+        $call = $how === 'preset'
+            ? $component->call('insertBlockPreset', 'preset:big', 0)
+            : $component->call('applyPageTemplate', $key, $how, $version);
+        $call->assertHasErrors('blocks')
+            ->assertReturned(['error' => match ($how) {
+                'append' => __('entries.tpl.err_big', ['max' => $max]),
+                'replace' => __('entries.tpl.err_big_replace', ['max' => $max]),
+                'preset' => __('entries.pb.err_big', ['max' => $max]),
+            }]);
+
+        expect($component->get('blocks'))->toBe(tasOwnBlocks())
+            ->and($component->get('layoutVersion'))->toBe($version)
+            ->and(Media::query()->withTrashed()->count())->toBe(0)
+            ->and(Storage::disk('r2')->allFiles())->toBe([])
+            ->and(tasStored())->toBe($stored);
+    });
+})->with(['append', 'replace', 'preset']);
+
+it('keeps a ready-made block to the page\'s limits: shared blocks and size', function (string $over): void {
+    $preset = match ($over) {
+        'shared' => array_map(fn (): array => ['type' => BlockReference::TYPE, 'props' => ['block' => (string) Str::ulid()]], range(0, BlockReference::LIST_MAX)),
+        'bytes' => [tasBigHero(13000)],
+    };
+    tasLibrary($this, [['type' => 'cta', 'props' => ['heading' => 'Gọi ngay']]], $preset);
+
+    app(Tenancy::class)->enter(1, function () use ($over): void {
+        $member = tasMember();
+        // a page with about 143 KB of its own for the size; any page for the shared blocks
+        $own = $over === 'bytes' ? [tasBigHero(13000)] : tasOwnBlocks();
+        $page = tasPage($member, $own);
+
+        $component = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid]);
+        $version = $component->get('layoutVersion');
+        $component->call('insertBlockPreset', 'preset:big', 0)
+            ->assertHasErrors('blocks')
+            ->assertReturned(['error' => $over === 'shared'
+                ? __('entries.err_block_refs_too_many', ['max' => BlockReference::LIST_MAX])
+                : __('entries.pb.err_big', ['max' => intdiv(ValidPageJson::MAX_BYTES, 1024)])])
+            ->assertNotDispatched('bs-toast');
+        expect($component->get('blocks'))->toBe($own)
+            ->and($component->get('layoutVersion'))->toBe($version);
+    });
+})->with(['shared', 'bytes']);
 
 it('asks the page\'s rights again for each answer, copying nothing when they are gone', function (?string $mode): void {
     app(Tenancy::class)->enter(1, function () use ($mode): void {

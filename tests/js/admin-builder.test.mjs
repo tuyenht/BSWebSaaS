@@ -572,29 +572,39 @@ test('fills a sentence in one pass, a name holding a placeholder staying as writ
     assert.equal(fill('Áp mẫu “:name” cho trang :page?', { name: 'Spa :n', page: 'Giới thiệu' }), 'Áp mẫu “Spa :n” cho trang Giới thiệu?');
     assert.equal(fill('Trang đang có :n khối, mẫu có :m khối; :n khối cũ', { n: 4, m: 9 }), 'Trang đang có 4 khối, mẫu có 9 khối; 4 khối cũ');
     assert.equal(fill(':max khối', { n: 1 }), ':max khối');
-    assert.deepEqual(askFor('template:spa', { n: 2, m: 7, name: 'Spa', page: 'Trang chủ' }, { ask_title: ':name → :page', ask_text: ':n / :m', ask_replace: 'Thay :n' }),
-        { key: 'template:spa', title: 'Spa → Trang chủ', text: '2 / 7', ok: 'Thay 2', danger: true });
+    assert.deepEqual(askFor('template:spa', { n: 2, m: 7, name: 'Spa', page: 'Trang chủ', v: 4 }, { ask_title: ':name → :page', ask_text: ':n / :m', ask_text_some: ':n / các', ask_replace: 'Thay :n' }),
+        { key: 'template:spa', v: 4, n: 2, title: 'Spa → Trang chủ', text: '2 / 7', ok: 'Thay 2', danger: true });
+});
+
+test('says «các khối» when the template\'s count is not known, never «0 khối»', () => {
+    const say = { ask_title: ':name', ask_text: 'đặt :m khối của mẫu', ask_text_some: 'đặt các khối của mẫu', ask_replace: 'Thay :n' };
+    for (const m of [0, undefined, null, -1, 1.5, '3']) {
+        const q = askFor('k', { n: 2, m, name: 'x', page: 'y', v: 1 }, say);
+        assert.equal(q.text, 'đặt các khối của mẫu', `m = ${m}`);
+    }
+    assert.equal(askFor('k', { n: 2, m: 3, name: 'x', page: 'y' }, say).text, 'đặt 3 khối của mẫu');
+    assert.equal(askFor('k', { n: 2, m: 3, name: 'x', page: 'y' }, say).v, null, 'no version given: none kept');
 });
 
 // A page that has blocks: the editor answers with the question; it takes the dialog's place, once the
 // dialog is closed; «Huỷ» sends nothing, each answer sends the template again with its mode.
 test('asks on a page that has blocks: Huỷ sends nothing, each answer sends its mode, a refusal stays in the question', async () => {
-    const cfg = { rows: libRows(), say: { none: 'none :q', hits: ':n', going: 'going', failed: 'failed', ask_title: 'Áp “:name” cho trang :page?', ask_text: 'Có :n khối, mẫu :m khối', ask_replace: 'Thay toàn bộ :n khối' } };
+    const cfg = { rows: libRows(), say: { none: 'none :q', hits: ':n', going: 'going', failed: 'failed', ask_title: 'Áp “:name” cho trang :page?', ask_text: 'Có :n khối, mẫu :m khối', ask_text_some: 'Có :n khối, các khối', ask_replace: 'Thay toàn bộ :n khối', ask_stale: 'Trang vừa thay đổi, nay có :n khối.' } };
     const part = tplPick(cfg);
     part.$watch = () => {};
     const order = [];
     part.$nextTick = async () => order.push(['tick', part.tp, part.ask]);
     const calls = [];
-    let answer = { ask: { n: 3, m: 9, name: 'Nha khoa', page: 'Dịch vụ' } };
-    part.$wire = { applyPageTemplate: async (k, mode) => (calls.push([k, mode]), answer) };
+    let answer = { ask: { n: 3, m: 9, name: 'Nha khoa', page: 'Dịch vụ', v: 7 } };
+    part.$wire = { applyPageTemplate: async (k, mode, v) => (calls.push([k, mode, v]), answer) };
     const key = keyOf('Nha khoa');
 
     part.open();
     await part.apply(key);
-    assert.deepEqual(calls, [[key, null]]);
+    assert.deepEqual(calls, [[key, null, null]]);
     assert.equal(part.tp, false);
     assert.deepEqual(order, [['tick', false, null]], 'the dialog closes first, the question comes after');
-    assert.deepEqual(part.ask, { key, title: 'Áp “Nha khoa” cho trang Dịch vụ?', text: 'Có 3 khối, mẫu 9 khối', ok: 'Thay toàn bộ 3 khối', danger: true });
+    assert.deepEqual(part.ask, { key, v: 7, n: 3, title: 'Áp “Nha khoa” cho trang Dịch vụ?', text: 'Có 3 khối, mẫu 9 khối', ok: 'Thay toàn bộ 3 khối', danger: true });
 
     part.cancelAsk();
     assert.equal(part.ask, null);
@@ -606,22 +616,22 @@ test('asks on a page that has blocks: Huỷ sends nothing, each answer sends its
     await part.apply(key);
     answer = { at: 0 };
     await part.choose('replace');
-    assert.deepEqual(calls.at(-1), [key, 'replace']);
+    assert.deepEqual(calls.at(-1), [key, 'replace', 7], 'the answer names the version it was asked on');
     assert.equal(part.ask, null);
     assert.equal(part.tp, false);
 
-    answer = { ask: { n: 1, m: 2, name: 'x', page: 'y' } };
+    answer = { ask: { n: 1, m: 2, name: 'x', page: 'y', v: 2 } };
     part.open();
     await part.apply(key);
     answer = { error: 'Trang chứa tối đa 256 KB' };
     await part.choose('append');
-    assert.deepEqual(calls.at(-1), [key, 'append']);
+    assert.deepEqual(calls.at(-1), [key, 'append', 2]);
     assert.notEqual(part.ask, null, 'a refusal stays in the question');
     assert.equal(part.error, 'Trang chứa tối đa 256 KB');
 
     // an answer while the first is on its way: one call; «Huỷ» waits for it
     let release;
-    part.$wire.applyPageTemplate = (k, mode) => (calls.push([k, mode]), new Promise((go) => { release = go; }));
+    part.$wire.applyPageTemplate = (k, mode, v) => (calls.push([k, mode, v]), new Promise((go) => { release = go; }));
     const n = calls.length;
     const first = part.choose('append');
     part.choose('replace');
@@ -633,11 +643,20 @@ test('asks on a page that has blocks: Huỷ sends nothing, each answer sends its
     assert.equal(part.ask, null);
     assert.equal(part.busy, null);
 
-    // an answer that comes back with a question is not taken for one
-    part.$wire.applyPageTemplate = async () => ({ ask: { n: 1, m: 1, name: 'x', page: 'y' } });
-    part.ask = { key, title: '', text: '', ok: '', danger: true };
-    await part.choose('append');
-    assert.equal(part.error, 'failed');
+    // the page changed since the question: the editor asks again; the question shows the blocks it has
+    // now, says the page changed, and the next answer names the new version
+    const sent = [];
+    part.$wire.applyPageTemplate = async (k, mode, v) => (sent.push([k, mode, v]), { ask: { n: 6, m: 9, name: 'Nha khoa', page: 'Dịch vụ', v: 9 } });
+    part.ask = askFor(key, { n: 3, m: 9, name: 'Nha khoa', page: 'Dịch vụ', v: 7 }, cfg.say);
+    await part.choose('replace');
+    assert.deepEqual(sent, [[key, 'replace', 7]]);
+    assert.deepEqual(part.ask, { key, v: 9, n: 6, title: 'Áp “Nha khoa” cho trang Dịch vụ?', text: 'Có 6 khối, mẫu 9 khối', ok: 'Thay toàn bộ 6 khối', danger: true });
+    assert.equal(part.error, 'Trang vừa thay đổi, nay có 6 khối.');
+    assert.equal(part.busy, null);
+    part.$wire.applyPageTemplate = async (k, mode, v) => (sent.push([k, mode, v]), { at: 0 });
+    await part.choose('replace');
+    assert.deepEqual(sent.at(-1), [key, 'replace', 9]);
+    assert.equal(part.ask, null);
 });
 
 // «Chọn khối để chèn» (builder/insert): everything goes in at the place it was opened for; the builder
