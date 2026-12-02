@@ -659,24 +659,30 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     file_put_contents($dir.'/plans-billing.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
     $admin->table('tenants')->update(['plan_id' => null]); // the screens below show the site's own limits, not the plan's
 
-    // The approval workflow settings, one collection on and one off, as the platform super-admin.
-    app(Tenancy::class)->enter(1, function () use ($top): void {
-        foreach ([['pv-news', 'Dự án', 'du-an-pv', true], ['pv-jobs', 'Tuyển dụng', 'tuyen-dung-pv', false]] as [$key, $label, $slug, $on]) {
+    // The approval workflow settings of one website, one collection on and one off, as the platform
+    // super-admin on the console: the stand-alone screen and the website page's «Quy trình duyệt» tab.
+    // The console enters the website's context itself, so the page is driven outside any context.
+    foreach ([['pv-news', 'Dự án', 'du-an-pv', true], ['pv-jobs', 'Tuyển dụng', 'tuyen-dung-pv', false]] as [$key, $label, $slug, $on]) {
+        app(Tenancy::class)->enter(1, function () use ($key, $label, $slug): void {
             $category = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 0]);
             $category->translations()->create(['locale' => 'vi', 'name' => $label, 'slug' => $slug]);
             ContentSection::query()->create(['key' => $key, 'label' => $label, 'entry_type' => 'post', 'taxonomy_id' => $category->id,
                 'permission_prefix' => 'entries', 'sort_order' => 1]);
-            Livewire::actingAs($top)->test(WorkflowSettings::class)
-                ->call('save', [['key' => $key, 'template' => 'admin_approval', 'active' => $on, 'from' => ['template' => null, 'active' => false]]])->assertReturned(true);
-        }
-    });
-    $this->flushSession();
-    $html = $this->actingAs($top)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/workflows')->assertOk()->getContent();
-    // every collection's row carries its switch (shown once it has a flow); only "Dự án" is on
-    expect(substr_count($html, 'role="switch"'))->toBeGreaterThanOrEqual(2)
-        ->and(substr_count($html, 'aria-checked="true"'))->toBe(1)
-        ->and($html)->toContain('Dự án', 'Tuyển dụng');
-    file_put_contents($dir.'/workflows.html', $html);
+        });
+        Livewire::actingAs($top)->test(WorkflowSettings::class, ['ulid' => $siteUlid])
+            ->call('save', [['key' => $key, 'template' => 'admin_approval', 'active' => $on, 'from' => ['template' => null, 'active' => false]]])->assertReturned(true);
+    }
+    foreach (['workflows' => '/sites/'.$siteUlid.'/workflows', 'site-workflow' => '/sites/'.$siteUlid.'?tab=quy-trinh'] as $name => $path) {
+        $this->flushSession();
+        app(PlatformAccess::class)->forgetMemo();
+        $html = $this->actingAs($top)->get($platform.$path)->assertOk()->getContent();
+        // every collection's row carries its switch (shown once it has a flow); only "Dự án" is on
+        expect(substr_count($html, 'role="switch"'))->toBeGreaterThanOrEqual(2)
+            ->and(substr_count($html, 'aria-checked="true"'))->toBe(1)
+            ->and($html)->toContain('Dự án', 'Tuyển dụng');
+        file_put_contents($dir.'/'.$name.'.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
+    }
+    expect(file_get_contents($dir.'/site-workflow.html'))->toContain(e(__('admin.psites.wf_save_region')), e(__('admin.psites.wf_lang_note', ['lang' => 'Tiếng Việt'])));
 
     // The domain screen with its "add a name" dialog open on the first step (the www switch).
     $this->flushSession();
