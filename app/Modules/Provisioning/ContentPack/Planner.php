@@ -80,6 +80,9 @@ final class Planner
     /** The brand setting, and the images in it that the site profile now holds (as the settings screen's SetBrandImages moves them). */
     public const string BRAND_ITEM = 'setting:general.brand';
 
+    /** The site-wide heading decoration. */
+    public const string HEADING_ITEM = 'setting:theme.heading_decor';
+
     public const array BRAND_IMAGES = ['logo', 'logo_dark', 'favicon', 'og_image'];
 
     private string $locale = '';
@@ -548,7 +551,7 @@ final class Planner
         $skip = null;
         if ($draftPending) {
             $skip = [PlanItem::SKIP_DRAFT, 'a staff draft is waiting; overwriting would make it stale'];
-        } elseif ($ledger !== null && ! in_array($ledger['hash'], self::ledgerHashes($current, $ledger, $desired), true)) {
+        } elseif ($ledger !== null && ! in_array($ledger['hash'], [...self::ledgerHashes($current, $ledger, $desired), ...self::olderMaskHashes($item, $current)], true)) {
             $skip = [PlanItem::SKIP_EDITED, 'edited by staff since the last load'];
         } elseif ($ledger === null && $evidence !== null) {
             $skip = [PlanItem::SKIP_EDITED, $evidence];
@@ -606,6 +609,24 @@ final class Planner
     }
 
     /**
+     * The hash of a heading decoration with no mask picture as a load recorded it while the blank mask
+     * was stored as `mask_media` (or not at all) instead of `mask_ulid`: the same decoration, so it is
+     * no member's edit. None for another item, or once a picture is set.
+     *
+     * @param  array<string, mixed>  $current
+     * @return list<string>
+     */
+    private static function olderMaskHashes(PackItem $item, array $current): array
+    {
+        if ($item->key !== self::HEADING_ITEM || ($current['mask_ulid'] ?? '') !== '' || ($current['mask_media'] ?? '') !== '') {
+            return [];
+        }
+        $older = array_diff_key($current, ['mask_ulid' => true, 'mask_media' => true]);
+
+        return [CanonicalHash::of($older), CanonicalHash::of(['mask_media' => ''] + $older)];
+    }
+
+    /**
      * @param  array<string, mixed>  $current
      * @param  array{hash: string, ref: string, parent?: string|null, created?: bool}  $ledger
      * @param  list<array<string, true>>  $optional
@@ -635,7 +656,7 @@ final class Planner
         }
         if (($current['k'] ?? null) === 'file') {
             $planned = is_array($desired) && ($desired['k'] ?? null) === 'file' && is_string($desired['file'] ?? null) ? $desired['file'] : null;
-            if ($planned === null || ! isset(ButtonLink::fileRef($current)['media'])) {
+            if ($planned === null || ButtonLink::fileRef($current) === null) {
                 return $current;
             }
             unset($current['media']);
@@ -1553,9 +1574,9 @@ final class Planner
         }
 
         $entries = $this->locked(Entry::query()->whereIn('id', $ids))->get(['id', 'ulid', 'type', 'status', 'published_at', 'expires_at', 'cover_media_id', 'meta', 'parent_id']);
-        // a post's card image as every reader sees it (EntryCover): the file its row names, else the old
-        // key; one read for the page of entries, only when one names a file by its row
-        $covers = EntryCover::refs($entries, false);
+        // a post's card image as every reader sees it (EntryCover): the file its row names, else the glyph
+        // or address in its meta; one read for the page of entries, only when one names a file by its row
+        $covers = EntryCover::refs($entries);
         $parentIds = [];
         foreach ($entries as $entry) {
             if ($entry->type === 'page' && $entry->parent_id !== null) {
@@ -1648,8 +1669,9 @@ final class Planner
             if (! is_array($value)) {
                 return;
             }
-            if (($value['k'] ?? null) === 'file' && isset(ButtonLink::fileRef($value)['media'])) {
-                $ulids[ButtonLink::fileRef($value)['media']] = true;
+            $ulid = ($value['k'] ?? null) === 'file' ? ButtonLink::fileRef($value) : null;
+            if ($ulid !== null) {
+                $ulids[$ulid] = true;
 
                 return;
             }
@@ -1684,7 +1706,7 @@ final class Planner
             return $value;
         }
         if (($value['k'] ?? null) === 'file') {
-            $ulid = ButtonLink::fileRef($value)['media'] ?? null;
+            $ulid = ButtonLink::fileRef($value);
             if ($ulid !== null && isset($keys[$ulid])) {
                 unset($value['media']);
                 $value['file'] = $keys[$ulid];
@@ -2460,6 +2482,9 @@ final class Planner
             $live = $this->brandImagesFromProfile($live ?? [], self::brandImagesOwned($managed));
             $live = $live === [] && $row === null ? null : $live;
         }
+        if ($item->key === self::HEADING_ITEM && $live !== null) {
+            $live = HeadingDecorInput::fields($live);
+        }
 
         $current = $live === null ? null : self::settingState($live, $managed);
         $desired = [];
@@ -2569,9 +2594,12 @@ final class Planner
      */
     private function asTheAdminStores(PackItem $item, array $desired, ?array $managed, ?array $live): array
     {
-        if ($item->key === 'setting:theme.heading_decor' || $item->key === 'setting:storefront.floating_contact') {
+        if ($item->key === self::HEADING_ITEM || $item->key === 'setting:storefront.floating_contact') {
             $whole = $managed === null ? $desired : array_replace($live ?? [], $desired);
-            if ($item->key === 'setting:theme.heading_decor') {
+            if ($item->key === self::HEADING_ITEM) {
+                if (! array_key_exists('mask_media', $desired)) {
+                    unset($whole['mask_media']); // a live value's older key, which nothing draws
+                }
                 try {
                     $stored = HeadingDecorInput::checked(array_combine(array_map('strval', array_keys($whole)), $whole)) ?? $whole;
                 } catch (SettingsChangeRejected $e) {

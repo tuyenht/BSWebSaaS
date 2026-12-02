@@ -4,7 +4,6 @@ use App\Modules\Admin\Console\RekeySiteMedia;
 use App\Modules\Cms\Enums\RevisionKind;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryRevision;
-use App\Modules\Cms\Support\EntryCoverUsage;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Models\Mediable;
 use App\Modules\Media\Services\EnsureMediaFromKey;
@@ -23,11 +22,11 @@ use Illuminate\Support\Str;
 
 /*
  * media:rekey-site moves one website's files filed before website codes to `{code}/{file}`: a dry
- * run counts, --apply copies the objects (the old ones stay), moves the keys a chunk per transaction
- * with the references naming them (a bare key, or an address on the media host ending with one),
- * then repairs any reference to an old key of the website. Another website is never touched, and a
- * second run finds nothing, or repairs an old key written back meanwhile. An address on another host
- * ending with a moved key is reported, never rewritten; a key that cannot be moved is skipped and
+ * run counts, --apply copies the objects (the old ones stay) and moves the keys a chunk per
+ * transaction. Content names a file by its row, so a move writes no content row: what still names an
+ * old key (a bare key, or an address on the media host ending with one) is only counted, and while a
+ * reference could still be turned into its row (media:refs-by-id) the move is refused. Another website
+ * is never touched. An address on another host is counted apart; a key that cannot be moved is skipped and
  * listed; a chunk that lost a lock conflict is retried; a permanent delete removes the old object too.
  * A seed file a live place names with no row of the website is adopted (copied under the code with a
  * row, as the seeder does), never one only history names or one missing from storage.
@@ -60,11 +59,12 @@ function rekeyMedia(int $site, string $key, bool $stored = true, ?string $hash =
 
 /**
  * Site 1's content naming its files by key: a post's featured picture (and its history), a file
- * button in its body and the brand logo address. Site 2 holds a file and a post of its own.
+ * button in its body and the brand logo address. Site 2 holds a file and a post of its own. With
+ * $converted, site 1's references then name the rows, as every reference must before its keys move.
  *
  * @return array{post: Entry, other: Entry}
  */
-function rekeyContent(): array
+function rekeyContent(bool $converted = false): array
 {
     rekeyMedia(1, REKEY_HERO);
     rekeyMedia(1, REKEY_LOGO);
@@ -86,8 +86,33 @@ function rekeyContent(): array
         return $post;
     });
     $other = app(Tenancy::class)->enter(2, fn (): Entry => Entry::query()->create(['type' => 'post', 'status' => 'draft', 'meta' => ['image_url' => REKEY_HERO]]));
+    if ($converted) {
+        // a picture is no document, so the command leaves this button as it is: named by its row here
+        app(Tenancy::class)->enter(1, fn () => DB::table('entry_translations')->where('entry_id', $post->id)->update(['body' => json_encode(['blocks' => [
+            ['type' => 'cta', 'props' => ['button_url_do' => ['k' => 'file', 'media' => Media::query()->where('storage_key', REKEY_LOGO)->sole()->ulid], 'style' => (object) []]],
+        ]], JSON_UNESCAPED_SLASHES)]));
+        rekeyConvert();
+    }
 
     return ['post' => $post, 'other' => $other];
+}
+
+/** Turns site 1's references into rows, as media:refs-by-id does on a website before its keys move. */
+function rekeyConvert(): void
+{
+    expect(Artisan::call('media:refs-by-id', ['--site' => '1', '--apply' => true, '--output' => storage_path('framework/testing/rekey-refs.json')]))->toBe(0, Artisan::output());
+}
+
+/** @return array<string, list<array{id: int, text: ?string}>> every content row of $site the command can name, as stored */
+function rekeyContentRows(int $site): array
+{
+    $rows = [];
+    foreach (RekeySiteMedia::PLACES as [$table, $column]) {
+        $rows["{$table}.{$column}"] = DB::connection('pgsql_admin')->table($table)->where('site_id', $site)->orderBy('id')
+            ->selectRaw("id, {$column}::text as text")->get()->map(fn (stdClass $row): array => (array) $row)->all();
+    }
+
+    return $rows;
 }
 
 /** @return array{0: int, 1: string} */
@@ -122,11 +147,14 @@ it('counts in a dry run and writes nothing', function (): void {
         ->and(Storage::disk(MediaKey::disk())->allFiles(siteCode(1)))->toBe([]);
 });
 
-it('copies the objects, moves the keys and rewrites every reference of the website only', function (): void {
-    ['post' => $post, 'other' => $other] = rekeyContent();
+// The command used to rewrite each reference with the key it moved. References are rows now, which a
+// move does not change, so this proves the opposite: no content row is written, and each still names its file.
+it('copies the objects and moves the keys, and writes no content row: each one names its file by row', function (): void {
+    ['post' => $post] = rekeyContent(converted: true);
     $code = siteCode(1);
     $hero = "{$code}/hero-home-7ca90eafe212.jpg";
     $logo = "{$code}/logo-ab12cd.png";
+    $before = [1 => rekeyContentRows(1), 2 => rekeyContentRows(2)];
 
     [$exit, $output] = rekeyRun(apply: true);
 
@@ -141,24 +169,41 @@ it('copies the objects, moves the keys and rewrites every reference of the websi
         ->toBe([REKEY_HERO, REKEY_LOGO, REKEY_GONE])
         ->and($disk->get($hero))->toBe('bytes of '.REKEY_HERO)
         ->and($disk->exists(REKEY_HERO))->toBeTrue()                       // the old object stays
-        ->and(rekeyKeys(2))->toBe([REKEY_OTHER]);
+        ->and(rekeyKeys(2))->toBe([REKEY_OTHER])
+        ->and(rekeyContentRows(1))->toBe($before[1])
+        ->and(rekeyContentRows(2))->toBe($before[2]);
 
     app(Tenancy::class)->enter(1, function () use ($post, $hero, $logo): void {
         $fresh = Entry::query()->findOrFail($post->id);
-        expect($fresh->meta)->toEqual(['image_url' => $hero, 'note' => 'cu-rk/library/khong-co-1234.png'])
-            ->and(json_decode((string) DB::table('entry_translations')->where('entry_id', $post->id)->value('body'), true)['blocks'][0]['props'])
-            ->toEqual(['style' => [], 'button_url_do' => ['k' => 'file', 'file' => $logo]])
-            ->and(DB::table('entry_translations')->where('entry_id', $post->id)->value('body'))->toContain('"style": {}')
-            ->and(EntryRevision::query()->where('entry_id', $post->id)->sole()->snapshot)
-            ->toEqual(['v' => 1, 'meta' => ['image_url' => $hero], 'text' => 'ảnh '.REKEY_HERO.' trong câu'])
-            ->and(SiteSetting::query()->where('key', 'brand')->sole()->value)->toEqual(['logo' => "https://files.test/media/{$logo}?w=64", 'name' => 'A', 'elsewhere' => 'https://cdn.other.test/'.REKEY_LOGO])
+        $heroRow = Media::query()->where('storage_key', $hero)->sole();
+        expect($fresh->cover_media_id)->toBe($heroRow->id)
+            ->and($fresh->meta)->toBe(['note' => 'cu-rk/library/khong-co-1234.png'])
+            ->and(json_decode((string) DB::table('entry_translations')->where('entry_id', $post->id)->value('body'), true)['blocks'][0]['props']['button_url_do'])
+            ->toEqual(['k' => 'file', 'media' => Media::query()->where('storage_key', $logo)->sole()->ulid])
             ->and(Mediable::query()->where('mediable_type', 'entry')->where('mediable_id', $post->id)->where('collection', 'cover')->pluck('media_id')->all())
-            ->toBe([Media::query()->where('storage_key', $hero)->value('id')]);
+            ->toBe([$heroRow->id]);
     });
-    expect(app(Tenancy::class)->enter(2, fn () => Entry::query()->findOrFail($other->id)->meta))->toBe(['image_url' => REKEY_HERO]);
 
     [$exit, $output] = rekeyRun(apply: true);
     expect($exit)->toBe(0, $output)->and($output)->toContain('Files to move: 0.')->and($output)->toContain('Keys moved: 0 of 0.');
+});
+
+it('refuses to move a key while a reference of the website still names its file by it, and writes nothing', function (): void {
+    rekeyContent();
+    $before = rekeyContentRows(1);
+
+    [$exit, $output] = rekeyRun(apply: true);
+
+    expect($exit)->toBe(1, $output)
+        ->and($output)->toMatch('/Refused: \d+ references of this website still name a file by its key\. Run media:refs-by-id for it first/')
+        ->and(rekeyKeys(1))->toBe([REKEY_HERO, REKEY_LOGO, REKEY_GONE])
+        ->and(Storage::disk(MediaKey::disk())->allFiles(siteCode(1)))->toBe([])
+        ->and(rekeyContentRows(1))->toBe($before);
+
+    // Another website's unconverted reference does not stand in the way, and once converted it runs.
+    rekeyConvert();
+    [$exit, $output] = rekeyRun(apply: true);
+    expect($exit)->toBe(0, $output)->and($output)->toContain('Keys moved: 3 of 3.');
 });
 
 it('grows the hash when the file name is already taken under the code, whatever the extension', function (): void {
@@ -177,7 +222,7 @@ it('grows the hash when the file name is already taken under the code, whatever 
 });
 
 it('reuses a copy an interrupted run left at the new key, and grows the hash past any other object there', function (): void {
-    rekeyContent();
+    rekeyContent(converted: true);
     $code = siteCode(1);
     $disk = Storage::disk(MediaKey::disk());
     $disk->put("{$code}/hero-home-7ca90eafe212.jpg", 'bytes of '.REKEY_HERO);     // the same bytes: an earlier copy
@@ -193,12 +238,11 @@ it('reuses a copy an interrupted run left at the new key, and grows the hash pas
         ->and($keys[1])->toMatch("#^{$code}/logo-ab12cd[0-9a-f]+\\.png$#")
         ->and($keys[2])->toMatch("#^{$code}/mat-ef34[0-9a-f]+\\.png$#")
         ->and($disk->get($keys[1]))->toBe('bytes of '.REKEY_LOGO)
-        ->and($disk->get("{$code}/logo-ab12cd.png"))->toBe('a different file')
-        ->and(app(Tenancy::class)->enter(1, fn () => DB::table('entry_translations')->value('body')))->toContain($keys[1]);
+        ->and($disk->get("{$code}/logo-ab12cd.png"))->toBe('a different file');
 });
 
 /**
- * One row in every place the command rewrites, each naming the logo by its key or its address.
+ * One row in every place the command counts, each naming the logo by its key or its address.
  *
  * @return array<string, int> place => row id
  */
@@ -235,48 +279,39 @@ function rekeyEveryPlace(): array
     ];
 }
 
-it('rewrites the reference in every place it lists', function (): void {
+// The command used to rewrite the reference in each of these places; it only counts them now.
+it('counts the reference in every place it lists, and writes none of them', function (): void {
     rekeyMedia(1, REKEY_LOGO);
     $rows = rekeyEveryPlace();
-    $logo = siteCode(1).'/logo-ab12cd.png';
     expect(array_keys($rows))->toEqualCanonicalizing(array_map(fn (array $place): string => implode('.', $place), RekeySiteMedia::PLACES));
-
-    [$exit, $output] = rekeyRun(apply: true);
-
-    expect($exit)->toBe(0, $output);
-    $left = [];
-    foreach ($rows as $place => $id) {
-        [$table, $column] = explode('.', $place);
-        $text = (string) DB::connection('pgsql_admin')->table($table)->where('id', $id)->value($column);
-        if (! str_contains($text, $logo) || str_contains($text, REKEY_LOGO) || preg_match('/'.preg_quote($place, '/').'\s*\|\s*1\s*\|\s*1\s*\|\s*0\s*\|/', $output) !== 1) {
-            $left[$place] = $text;
-        }
-    }
-    expect($left)->toBe([], $output);
-});
-
-it('repairs an old key written back after the run, counting it as a reference to rewrite, and the cover usage comes back', function (): void {
-    ['post' => $post] = rekeyContent();
-    $hero = siteCode(1).'/hero-home-7ca90eafe212.jpg';
-    expect(rekeyRun(apply: true)[0])->toBe(0);
-
-    // An editor opened before the run saves: the old key is back, and its save drops the cover row.
-    DB::connection('pgsql_admin')->table('entries')->where('id', $post->id)->update(['meta' => json_encode(['image_url' => REKEY_HERO])]);
-    $cover = fn (): array => app(Tenancy::class)->enter(1, fn (): array => Mediable::query()->where('mediable_type', 'entry')->where('mediable_id', $post->id)->where('collection', 'cover')->pluck('media_id')->all());
-    app(Tenancy::class)->enter(1, fn (): array => EntryCoverUsage::reconcileSite(1));
-    expect($cover())->toBe([]);
+    $before = rekeyContentRows(1);
 
     [$exit, $output] = rekeyRun();
-    expect($exit)->toBe(0, $output)
-        ->and($output)->toContain('Files to move: 0.')
-        ->and($output)->toMatch('/entries\.meta\s*\|\s*1\s*\|\s*1\s*\|\s*0/')
-        ->and($output)->not->toContain('unmatched in entries.meta');
 
-    [$exit, $output] = rekeyRun(apply: true);
-    expect($exit)->toBe(0, $output)
-        ->and(app(Tenancy::class)->enter(1, fn () => Entry::query()->findOrFail($post->id)->meta))->toBe(['image_url' => $hero])
-        ->and($cover())->toBe([app(Tenancy::class)->enter(1, fn () => Media::query()->where('storage_key', $hero)->value('id'))])
-        ->and(rekeyRun()[1])->toMatch('/entries\.meta\s*\|\s*0\s*\|\s*0\s*\|\s*0/');
+    expect($exit)->toBe(0, $output);
+    foreach (array_keys($rows) as $place) {
+        expect($output)->toMatch('/'.preg_quote($place, '/').'\s*\|\s*1\s*\|\s*1\s*\|\s*0\s*\|/');
+    }
+    expect(rekeyContentRows(1))->toBe($before);
+});
+
+// An old key written back after a run used to be repaired by the next run. No page reads it, so it is
+// only counted: the post has no cover until someone picks one.
+it('counts an old key written back after the run and leaves it as it is', function (): void {
+    ['post' => $post] = rekeyContent(converted: true);
+    expect(rekeyRun(apply: true)[0])->toBe(0);
+
+    DB::connection('pgsql_admin')->table('entries')->where('id', $post->id)->update(['cover_media_id' => null, 'meta' => json_encode(['image_url' => REKEY_HERO])]);
+
+    foreach ([false, true] as $apply) {
+        [$exit, $output] = rekeyRun(apply: $apply);
+        expect($exit)->toBe(0, $output)
+            ->and($output)->toContain('Files to move: 0.')
+            ->and($output)->toMatch('/entries\.meta\s*\|\s*1\s*\|\s*1\s*\|\s*0/')
+            ->and($output)->not->toContain('unmatched in entries.meta')
+            ->and(app(Tenancy::class)->enter(1, fn () => Entry::query()->findOrFail($post->id)->meta))->toBe(['image_url' => REKEY_HERO]);
+    }
+    expect(app(Tenancy::class)->enter(1, fn (): int => Mediable::query()->where('mediable_type', 'entry')->where('mediable_id', $post->id)->where('collection', 'cover')->count()))->toBe(0);
 });
 
 it('keeps the finished chunks of a run that stops, and the next run moves the rest', function (): void {
@@ -449,7 +484,9 @@ function rekeyBrand(int $site, string $logo): void
     app(Tenancy::class)->enter($site, fn () => SiteSetting::query()->create(['group_name' => 'general', 'key' => 'brand', 'value' => ['logo' => $logo, 'name' => 'A']]));
 }
 
-it('adopts a seed file a live place names with no row of the website, rewrites it in its own form, and finds nothing the second time', function (): void {
+// The reference to an adopted seed file used to be rewritten to the copy's key; it stays as it was now
+// (so a second dry run counts it again), like every other reference.
+it('adopts a seed file a live place names with no row of the website, leaves the reference as it was, and adopts nothing the second time', function (): void {
     $disk = Storage::disk(MediaKey::disk());
     $disk->put(REKEY_SEED_LOGO, 'seed logo');
     $disk->put(REKEY_SEED_HERO, 'seed hero');
@@ -475,8 +512,8 @@ it('adopts a seed file a live place names with no row of the website, rewrites i
     app(Tenancy::class)->enter(1, function () use ($post, $logo, $hero): void {
         expect(Media::query()->orderBy('storage_key')->get()->map(fn (Media $m): array => [$m->storage_key, $m->meta])->all())
             ->toBe([[$hero, ['seed_source' => REKEY_SEED_HERO]], [$logo, ['seed_source' => REKEY_SEED_LOGO]]])
-            ->and(SiteSetting::query()->where('key', 'brand')->sole()->value)->toEqual(['logo' => "https://files.test/media/{$logo}", 'name' => 'A'])
-            ->and(Entry::query()->findOrFail($post->id)->meta)->toBe(['image_url' => $hero]);   // a key stays a key
+            ->and(SiteSetting::query()->where('key', 'brand')->sole()->value)->toEqual(['logo' => 'https://files.test/media/'.REKEY_SEED_LOGO, 'name' => 'A'])
+            ->and(Entry::query()->findOrFail($post->id)->meta)->toBe(['image_url' => REKEY_SEED_HERO]);
     });
     expect($disk->get($logo))->toBe('seed logo')
         ->and($disk->get(REKEY_SEED_LOGO))->toBe('seed logo')                // the seed file stays for every website
@@ -489,8 +526,8 @@ it('adopts a seed file a live place names with no row of the website, rewrites i
     expect($exit)->toBe(0, $output)
         ->and($output)->toContain('Files to move: 0.')
         ->and($output)->toContain('Seed files to adopt: 0.')
-        ->and($output)->toMatch('/site_settings\.value\s*\|\s*0\s*\|\s*0\s*\|\s*0\s*\|/')
-        ->and($output)->toMatch('/entries\.meta\s*\|\s*0\s*\|\s*0\s*\|\s*0\s*\|/');
+        ->and($output)->toMatch('/site_settings\.value\s*\|\s*1\s*\|\s*1\s*\|\s*0\s*\|/')
+        ->and($output)->toMatch('/entries\.meta\s*\|\s*1\s*\|\s*1\s*\|\s*0\s*\|/');
 
     [$exit, $output] = rekeyRun(apply: true);
     expect($exit)->toBe(0, $output)->and($output)->toContain('Seed files adopted: 0 of 0.')->and(rekeyKeys(1))->toHaveCount(2);
@@ -561,7 +598,7 @@ it('never takes in a seed file under another website\'s old folder, and adopts i
     $logo = siteCode(1).'/logo-e76d7cb1dfe4.png';
     expect($exit)->toBe(0, $output)->and($output)->toContain('Seed files adopted: 1 of 1.')
         ->and(rekeyKeys(1))->toBe([$logo])
-        ->and(rekeyBrandLogo(1))->toBe("https://files.test/media/{$logo}");
+        ->and(rekeyBrandLogo(1))->toBe('https://files.test/media/'.REKEY_SEED_LOGO);   // counted, not rewritten
 });
 
 it('adopts a seed file under a folder whose only row has no owner, as a hard-deleted owner leaves it', function (): void {
@@ -579,7 +616,7 @@ it('adopts a seed file under a folder whose only row has no owner, as a hard-del
 
         expect($exit)->toBe(0, $output)->and($output)->toContain('Seed files adopted: 1 of 1.')
             ->and(rekeyKeys(1))->toBe([$logo])
-            ->and(rekeyBrandLogo(1))->toBe("https://files.test/media/{$logo}");
+            ->and(rekeyBrandLogo(1))->toBe('https://files.test/media/'.REKEY_SEED_LOGO);   // counted, not rewritten
     } finally {
         if ($inserted) {
             $admin->table('reserved_site_codes')->where('code', 'an-vinh')->where('reason', 'legacy_key')->whereNull('site_id')->delete();
@@ -619,7 +656,7 @@ it('adopts a seed file under a folder whose only owner is the website itself', f
     [$exit, $output] = rekeyRun(apply: true);
     expect($exit)->toBe(0, $output)->and($output)->toContain('Seed files adopted: 1 of 1.')
         ->and(rekeyKeys(1))->toBe([$logo])
-        ->and(rekeyBrandLogo(1))->toBe("https://files.test/media/{$logo}");
+        ->and(rekeyBrandLogo(1))->toBe('https://files.test/media/'.REKEY_SEED_LOGO);   // counted, not rewritten
 });
 
 it('shows a seed file whose name a planned move takes as not adopted in the dry run too', function (): void {
@@ -693,7 +730,7 @@ it('adopts only the first of two seed files with the same name, and lists the ot
     expect($exit)->toBe(0, $output)->and($output)->toContain('Seed files adopted: 1 of 1.')->and($output)->toContain($line)
         ->and(rekeyKeys(1))->toBe([$target])
         ->and($disk->get($target))->toBe('brand bytes')
-        ->and(rekeyBrandLogo(1))->toBe("https://files.test/media/{$target}")
+        ->and(rekeyBrandLogo(1))->toBe("https://files.test/media/{$brand}")   // counted, not rewritten
         ->and(app(Tenancy::class)->enter(1, fn () => Entry::query()->findOrFail($post->id)->meta))->toBe(['image_url' => $hero]);
 });
 

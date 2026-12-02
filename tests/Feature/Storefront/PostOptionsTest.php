@@ -28,7 +28,7 @@ function postOptionsPost(?string $template = null, array $meta = []): Entry
 
     return app(Tenancy::class)->enter($site, function () use ($template, $meta): Entry {
         $cover = StorefrontCards::media('xuong-phay');
-        $post = StorefrontCards::post(StorefrontCards::news(), 'Máy phay mới về xưởng', 'may-phay-moi', CarbonImmutable::parse('2026-10-01 08:00', 'UTC'), ['image_url' => $cover->storage_key] + $meta);
+        $post = StorefrontCards::post(StorefrontCards::news(), 'Máy phay mới về xưởng', 'may-phay-moi', CarbonImmutable::parse('2026-10-01 08:00', 'UTC'), $meta, cover: $cover);
         EntryTranslation::query()->where('entry_id', $post->id)->update(['body' => json_encode(['blocks' => [
             ['type' => 'richtext_html', 'props' => ['html' => '<h2>Tổng quan</h2><p>Máy mới.</p><h2>Thông số</h2><p>Năm trục.</p>']],
         ]])]);

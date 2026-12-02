@@ -5,6 +5,7 @@ use App\Modules\Cms\Components\EntryGridComponent;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Identity\Models\User;
+use App\Modules\Media\Models\Media;
 use App\Modules\Provisioning\Actions\ProvisionSite;
 use App\Modules\Provisioning\Data\ProvisionSiteData;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -146,25 +147,32 @@ it('resolves the grid in a fixed query count as cards scale (no N+1)', function 
     });
 });
 
-it('resolves a media storage key to a width-sized URL; leaves glyphs and absolute URLs untouched', function (): void {
+it('resolves a cover row to a width-sized URL, a storage key in meta to none; leaves glyphs and absolute URLs untouched', function (): void {
     config(['media.driver' => 'cloudflare', 'media.cloudflare.base' => 'https://files.test']);
     $site = gridProvision('Grid Co', 'grid.platform.test', 'owner@grid.test');
 
-    app(Tenancy::class)->enter($site->id, function (): void {
+    app(Tenancy::class)->enter($site->id, function () use ($site): void {
         $owner = User::query()->firstWhere('email', 'owner@grid.test');
 
         $cat = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 1]);
         $cat->translations()->create(['locale' => 'vi', 'name' => 'Sản phẩm', 'slug' => 'san-pham']);
 
-        // image_url variants: a content-hash STORAGE KEY (no scheme) must become a sized Worker URL;
-        // a glyph key (no slash) and an absolute URL must pass through unchanged.
+        // cover variants: a library row must become a sized Worker URL; a glyph name (no slash) and an
+        // absolute URL must pass through unchanged; the file's key left in meta (read before by this
+        // test) names nothing.
+        $cover = Media::query()->create([
+            'collection' => 'library', 'slug' => 'sp-truc-cnc', 'hash' => str_repeat('9', 64),
+            'storage_key' => siteCode($site->id).'/san-pham/sp-truc-cnc-92f8d329e8dc.jpg', 'mime' => 'image/jpeg', 'size' => 1024,
+        ]);
         $cases = [
-            ['Trục CNC', 'truc-cnc', 'an-vinh/san-pham/sp-truc-cnc-92f8d329e8dc.jpg'],
+            ['Trục CNC', 'truc-cnc', $cover],
+            ['Địa chỉ cũ', 'dia-chi-cu', $cover->storage_key],
             ['Dịch vụ', 'dv-glyph', 'cog'],
             ['Ngoài', 'ngoai', 'https://cdn.example/x.avif'],
         ];
         foreach ($cases as [$title, $slug, $image]) {
-            $e = Entry::query()->create(['type' => 'post', 'status' => 'draft', 'author_id' => $owner->id, 'meta' => ['image_url' => $image]]);
+            $e = Entry::query()->create(['type' => 'post', 'status' => 'draft', 'author_id' => $owner->id,
+                'cover_media_id' => $image instanceof Media ? $image->id : null, 'meta' => is_string($image) ? ['image_url' => $image] : []]);
             $e->translations()->create(['locale' => 'vi', 'title' => $title, 'slug' => $slug, 'status' => 'draft', 'excerpt' => '', 'body' => ['blocks' => []]]);
             $e->assignCategories([$cat->id]);
             app(PublishEntry::class)->handle($e->fresh(), 'vi', $owner->fresh());
@@ -172,7 +180,8 @@ it('resolves a media storage key to a width-sized URL; leaves glyphs and absolut
 
         $byTitle = collect(app(EntryGridComponent::class)->data(['taxonomy_slug' => 'san-pham', 'limit' => 6, 'locale' => 'vi'])['items'])->keyBy('title');
 
-        expect($byTitle['Trục CNC']['image'])->toBe('https://files.test/an-vinh/san-pham/sp-truc-cnc-92f8d329e8dc.jpg?w=640');
+        expect($byTitle['Trục CNC']['image'])->toBe("https://files.test/{$cover->storage_key}?w=640");
+        expect($byTitle['Địa chỉ cũ']['image'])->toBe('');
         expect($byTitle['Dịch vụ']['image'])->toBe('cog');                       // glyph → icon, untouched
         expect($byTitle['Ngoài']['image'])->toBe('https://cdn.example/x.avif');  // absolute URL untouched
     });

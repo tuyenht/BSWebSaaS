@@ -9,6 +9,7 @@ use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteSetting;
 use Illuminate\Support\Facades\DB;
+use Tests\Fixtures\StorefrontCards;
 
 /*
  * The storefront's own words — navigation labels, footer, pagination, the home crumb — follow the
@@ -39,10 +40,11 @@ function chromeLanguageSite(): void
         SiteLocale::query()->create(['locale' => 'en', 'is_default' => false, 'enabled' => true, 'is_public' => true]);
         SiteSetting::query()->updateOrCreate(
             ['group_name' => 'general', 'key' => 'brand'],
-            ['value' => ['name' => 'Xưởng Mẫu', 'logo' => 'https://files.baoson.net/logo.png', 'license' => '0100000001', 'phone' => '0901 234 567']],
+            ['value' => ['name' => 'Xưởng Mẫu', 'license' => '0100000001', 'phone' => '0901 234 567']],
         );
 
         $entry = Entry::query()->create(['type' => 'page', 'status' => 'published', 'published_at' => now()]);
+        StorefrontCards::logo();   // by its row: an address in general.brand draws nothing
         $blocks = fn (string $heading): array => ['blocks' => [['type' => 'hero', 'props' => ['heading' => $heading]]]];
         $entry->translations()->create(['locale' => 'vi', 'title' => 'Giới thiệu', 'slug' => 'gioi-thieu', 'status' => 'published', 'body' => $blocks('Giới thiệu')]);
         $entry->translations()->create(['locale' => 'en', 'title' => 'About', 'slug' => 'about', 'status' => 'published', 'body' => $blocks('About')]);

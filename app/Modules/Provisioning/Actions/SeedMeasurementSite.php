@@ -448,7 +448,7 @@ final readonly class SeedMeasurementSite
             [$industry, 'Vật liệu mới cho khuôn dập', 'vat-lieu-moi-khuon-dap', 'news-2'],
             [$industry, 'Xu hướng gia công chính xác', 'xu-huong-gia-cong-chinh-xac', 'news-3'],
         ] as $n => [$category, $title, $slug, $photo]) {
-            $this->post($locale, $category, $title, $slug, $photos[$photo]->storage_key, 'Tin mẫu cho trang đo tốc độ.', $at->subDays($n));
+            $this->post($locale, $category, $title, $slug, $photos[$photo], 'Tin mẫu cho trang đo tốc độ.', $at->subDays($n));
         }
     }
 
@@ -533,13 +533,16 @@ final readonly class SeedMeasurementSite
     }
 
     /** A published post under $category, created once (looked up by its localized slug). */
-    private function post(string $locale, Taxonomy $category, string $title, string $slug, string $image, string $excerpt, CarbonImmutable $publishedAt): void
+    private function post(string $locale, Taxonomy $category, string $title, string $slug, Media|string $image, string $excerpt, CarbonImmutable $publishedAt): void
     {
         if (EntryTranslation::query()->where('locale', $locale)->where('slug', $slug)->exists()) {
             return;
         }
 
-        [$coverId, $meta] = EntryCover::stored(null, ['image_url' => $image], lock: true);
+        // its card picture: a library row in cover_media_id, or a glyph name in the meta
+        [$coverId, $meta] = $image instanceof Media
+            ? EntryCover::stored($image->id, [], lock: true)
+            : EntryCover::stored(null, ['image_url' => $image]);
         $entry = Entry::query()->create([
             'type' => 'post', 'author_id' => $this->owner->id(), 'status' => 'published', 'published_at' => $publishedAt,
             'cover_media_id' => $coverId, 'meta' => $meta,
