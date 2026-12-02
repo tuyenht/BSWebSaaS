@@ -165,7 +165,7 @@ it('lists linked accounts on the console with «Bỏ liên kết» and a «Liên
     $console = (string) $this->actingAs($operator)->get(consoleUrl('/account?tab=linked'))->assertOk()->getContent();
     expect($console)->toContain('Google')->toContain('Facebook')
         ->toContain("openDialog('unlink', 'facebook')")
-        ->toContain('href="'.route('platform.oauth.start', ['provider' => 'google']).'"')
+        ->toContain('action="'.route('platform.oauth.start', ['provider' => 'google']).'"')
         // never the website's start, which is not on this host
         ->not->toContain('/admin/oauth/')
         // a linked provider offers «Bỏ liên kết» only
@@ -263,7 +263,7 @@ function consoleGoogleReady(): void
 /** Starts a link on the console as $operator and returns the state sent to the provider. */
 function consoleLinkStart(object $test, User $operator, string $query = ''): string
 {
-    $location = (string) $test->actingAs($operator)->get(consoleUrl('/oauth/google/start'.$query))->headers->get('Location');
+    $location = (string) $test->actingAs($operator)->post(consoleUrl('/oauth/google/start'.$query))->headers->get('Location');
     parse_str((string) parse_url($location, PHP_URL_QUERY), $params);
 
     return (string) ($params['state'] ?? '');
@@ -287,15 +287,15 @@ it('starts a console link only for a signed-in operator, as a link, on the platf
         'on' => true, 'own' => true, 'client_id' => 'site-own-app', 'client_secret' => SecretCipher::encrypt('own-secret'),
     ]));
 
-    $this->get(consoleUrl('/oauth/google/start'))->assertRedirectContains('/login');
+    $this->post(consoleUrl('/oauth/google/start'))->assertRedirectContains('/login');
 
     $member = User::factory()->create();
     app(Tenancy::class)->enter(1, fn () => grantRole($member, 'owner', ['users.manage']));
-    $this->actingAs($member->fresh())->get(consoleUrl('/oauth/google/start'))->assertForbidden();
+    $this->actingAs($member->fresh())->post(consoleUrl('/oauth/google/start'))->assertForbidden();
     $this->flushSession();
 
     $operator = consoleOperator();
-    $this->actingAs($operator)->get(consoleUrl('/oauth/google/start?purpose=login'))
+    $this->actingAs($operator)->post(consoleUrl('/oauth/google/start?purpose=login'))
         ->assertRedirectContains('accounts.google.com/o/oauth2/v2/auth')
         ->assertRedirectContains('client_id=g-app')
         ->assertRedirectContains('code_challenge_method=S256');
@@ -309,7 +309,7 @@ it('starts a console link only for a signed-in operator, as a link, on the platf
 it('says the provider is not set up when the platform has no shared app for it, as a website does', function (): void {
     $operator = consoleOperator();
 
-    $this->actingAs($operator)->get(consoleUrl('/oauth/google/start'))
+    $this->actingAs($operator)->post(consoleUrl('/oauth/google/start'))
         ->assertRedirect(route('platform.account', ['tab' => 'linked']))
         ->assertSessionHasErrors(['oauth' => __('admin.oauth_provider_not_configured')]);
 
@@ -353,16 +353,43 @@ it('links nothing when the consent comes back to someone other than the operator
     // the consent page passed to another signed-in person
     $state = consoleLinkStart($this, $operator);
     $other = consoleOperator('support');
+    $this->flushSession(); // their own browser session
     $this->actingAs($other)->get(consoleCallback('code=the-code&state='.urlencode($state)))
         ->assertRedirect(route('platform.account', ['tab' => 'linked', 'oauth_error' => 'failed']));
 
     // or finished by nobody signed in
+    $this->flushSession();
     $state = consoleLinkStart($this, $operator);
+    expect($state)->not->toBe('');
     auth()->logout();
-    $this->get(consoleCallback('code=the-code&state='.urlencode($state)))->assertRedirect();
+    $this->get(consoleCallback('code=the-code&state='.urlencode($state)))
+        ->assertRedirect(route('platform.account', ['tab' => 'linked', 'oauth_error' => 'failed']));
 
     expect(SocialIdentity::query()->where('sub', 'g-victim')->exists())->toBeFalse()
         ->and(linkedAuditRows($operator))->toBe(0)->and(linkedAuditRows($other))->toBe(0);
+    Http::assertNothingSent();
+});
+
+it('starts a link only from the page\'s own form, and ends it when the password changed since', function (): void {
+    consoleGoogleReady();
+    Http::fake([
+        'oauth2.googleapis.com/*' => Http::response(['access_token' => 'at']),
+        'openidconnect.googleapis.com/*' => Http::response(['sub' => 'g-op', 'email' => 'op@gmail.example', 'email_verified' => true]),
+    ]);
+    $operator = consoleOperator();
+
+    // a plain link from anywhere cannot start one; the page posts its form with the CSRF token
+    $this->actingAs($operator)->get(consoleUrl('/oauth/google/start'))->assertNotFound();
+    expect((string) $this->actingAs($operator)->get(consoleUrl('/account?tab=linked'))->getContent())
+        ->toMatch('~<form method="POST" action="'.preg_quote(route('platform.oauth.start', ['provider' => 'google']), '~').'"[^>]*>\\s*<input type="hidden" name="_token"~');
+
+    // the password changes (a stolen session is ended that way) before the consent comes back
+    $state = consoleLinkStart($this, $operator);
+    $operator->forceFill(['password' => Hash::make('a-new-password-2026')])->save();
+    $this->get(consoleCallback('code=the-code&state='.urlencode($state)));
+
+    expect($operator->socialIdentities()->count())->toBe(0)->and(linkedAuditRows($operator))->toBe(0)
+        ->and(auth()->check())->toBeFalse();
     Http::assertNothingSent();
 });
 

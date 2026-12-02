@@ -214,7 +214,8 @@ Route::domain((string) config('tenancy.platform_host'))
         // «Liên kết» on that page: links Google/Facebook to the operator's own account, on the
         // platform's shared app. The console has no social sign-in, so this start only ever links
         // (never signs in or makes an account); the shared callback returns to /account?tab=linked.
-        Route::get('/oauth/{provider}/start', [OAuthController::class, 'connectFromConsole'])
+        // A form post with the page's CSRF token, so another site cannot start a link for them.
+        Route::post('/oauth/{provider}/start', [OAuthController::class, 'connectFromConsole'])
             ->where('provider', '[a-z]+')
             ->name('platform.oauth.start');
         // Plans and features (+ the read-only website types at #loai-website); writes need platform.billing.manage

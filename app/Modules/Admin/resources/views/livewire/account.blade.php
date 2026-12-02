@@ -456,9 +456,17 @@
                                                             <x-bs-admin::button variant="outline" color="secondary" size="sm" disabled>
                                                                 <x-bs-admin::icon name="ri-link" class="{{ $small }}" />{{ $t('link') }}
                                                             </x-bs-admin::button>
+                                                        @elseif ($platform)
+                                                            {{-- a form post with the CSRF token: only this page can start a console link --}}
+                                                            <form method="POST" action="{{ route('platform.oauth.start', ['provider' => $p['key']]) }}" class="contents">
+                                                                @csrf
+                                                                <x-bs-admin::button type="submit" variant="outline" color="secondary" size="sm">
+                                                                    <x-bs-admin::icon name="ri-link" class="{{ $small }}" />{{ $t('link') }}
+                                                                </x-bs-admin::button>
+                                                            </form>
                                                         @else
                                                             <x-bs-admin::button variant="outline" color="secondary" size="sm" :navigate="false"
-                                                                                :href="$platform ? route('platform.oauth.start', ['provider' => $p['key']]) : route('admin.oauth.start', ['provider' => $p['key'], 'purpose' => 'connect'])">
+                                                                                :href="route('admin.oauth.start', ['provider' => $p['key'], 'purpose' => 'connect'])">
                                                                 <x-bs-admin::icon name="ri-link" class="{{ $small }}" />{{ $t('link') }}
                                                             </x-bs-admin::button>
                                                         @endif

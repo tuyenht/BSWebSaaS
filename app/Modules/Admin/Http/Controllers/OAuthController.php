@@ -2,6 +2,7 @@
 
 namespace App\Modules\Admin\Http\Controllers;
 
+use App\Modules\Admin\Http\Middleware\TrackSignedInDevice;
 use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\EmailOtp;
 use App\Modules\Admin\Support\OAuthError;
@@ -22,6 +23,8 @@ use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Pipeline\Pipeline;
+use Illuminate\Session\Middleware\AuthenticateSession;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Cookie;
@@ -182,14 +185,19 @@ final readonly class OAuthController
         // An operator linking an account on the console: no website to enter, the platform's shared
         // app only.
         if ($console) {
-            // The start and this callback share the console's host and session, so the link is
-            // finished only by the operator who started it: a consent page passed to someone else,
-            // or a shared browser where another person has signed in since, links nothing.
-            if (Auth::id() !== $userId) {
-                return $this->failTo($origin, $purpose, OAuthError::Failed);
-            }
+            // The start and this callback share the console's host and session. The session gets
+            // the same checks as every console page first (a password changed or this device signed
+            // out since the start ends it here too), then the link is finished only by the operator
+            // who started it: a consent page passed to someone else, or a shared browser where
+            // another person has signed in since, links nothing. Website returns skip these checks:
+            // their member is signed in on the website's host, not here.
+            $response = (new Pipeline(app()))->send($request)
+                ->through([AuthenticateSession::class, TrackSignedInDevice::class])
+                ->then(fn (Request $request): RedirectResponse => Auth::id() === $userId
+                    ? $this->complete($request, $origin, $provider, $purpose, $verifier, $userId, $nonceHash)
+                    : $this->failTo($origin, $purpose, OAuthError::Failed));
 
-            return $this->complete($request, $origin, $provider, $purpose, $verifier, $userId, $nonceHash);
+            return $response instanceof RedirectResponse ? $response : $this->failTo($origin, $purpose, OAuthError::Failed);
         }
 
         // The origin rode along in server-side state, but it is still a redirect target: only a
@@ -384,7 +392,8 @@ final readonly class OAuthController
     /**
      * Link the authenticated member's account to this provider identity (sub). The member was
      * authenticated on the ORIGIN host when they started connect; their id rode along in the
-     * single-use state (the callback host has no session), so it is trustworthy here.
+     * single-use state, so it is trustworthy here. A website's callback host has no session of its
+     * member; a console link is checked against the signed-in operator before it gets here.
      *
      * @param  array<string, mixed>  $info
      */
