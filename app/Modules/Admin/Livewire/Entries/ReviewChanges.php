@@ -10,6 +10,7 @@ use App\Modules\Admin\Support\Locales;
 use App\Modules\Cms\Actions\ApplyEntryDraftTransition;
 use App\Modules\Cms\Exceptions\EntryDraftRejectedException;
 use App\Modules\Cms\Exceptions\EntryNotGovernedException;
+use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\EntryTranslation;
@@ -626,6 +627,9 @@ final class ReviewChanges extends Component
             }
         } catch (InvalidTransitionException) {
             $error = 'admin.wfb.err_stale';
+        } catch (PublishBlockedException $blocked) {
+            $said = $blocked->getMessage();
+            $error = 'entries.pf.refused';
         } catch (AuthorizationException) {
             $error = 'admin.wfb.err_forbidden';
         } catch (EntryNotGovernedException) {

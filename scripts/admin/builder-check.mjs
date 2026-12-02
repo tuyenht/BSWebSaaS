@@ -19,6 +19,18 @@
 //     one removal, not two; «Nhân bản» gives the focus back to the button pressed; a block the editor
 //     answers without a place for (as a full page does) chooses no block; at 900px «Sửa nội dung» and
 //     «Thêm khối» in the editor open the builder with the matching drawer;
+//   - in «Bố cục» a row dragged by its handle, with the mouse and with a finger, sends one sortBlocks(from,
+//     to) and leaves a «Thả vào đây» gap while dragged; dragged onto the end slot (there only while a row
+//     is dragged) it goes last and the slot says «Thả vào cuối trang»; the handle is 44 × 44 on touch;
+//     «Sao chép khối» then «Dán khối đã sao chép» (editor-clip) send copyBlock and pasteBlock, and nothing
+//     is written to the browser's storage;
+//   - «Mẫu trang dựng sẵn» on a page that has blocks: «Áp nhầm? …» under the cards; a card asks first
+//     (alertdialog, the focus on «Hủy», three answers), Escape sends nothing and gives the focus back to
+//     the card that opened the dialog; «Thay toàn bộ N khối» and «Thêm vào cuối trang» each send the
+//     template with their mode and the layout's version the question was asked on, and Ctrl+Z then sends
+//     the layout as it was before it (editor-clip); while an answer is on its way (the editor's update
+//     held back) the three buttons are aria-busy and aria-disabled, «Đang chèn mẫu…» shows and Escape
+//     leaves the question open; at 390 one answer goes through too;
 //   - text sizes Lớn and Cực lớn, the dark theme, and axe (WCAG 2 A/AA, contrast included) on the open
 //     layer and each dialog; a clean console all along.
 //
@@ -398,6 +410,13 @@ try {
     // «Chèn khối» shows on the line only with the pointer over it (board 27:29-32); the end box is always there
     const pills = await evaluate(`(()=>{const f=${FRAME};f.contentWindow.scrollTo({top:0,behavior:'instant'});const d=f.contentDocument;const o=(e)=>Number(f.contentWindow.getComputedStyle(e).opacity);const ins=[...d.querySelectorAll('.pbx-ins:not(.pbx-end) .pbx-pill')];const end=d.querySelector('.pbx-end');return {shown:ins.filter(e=>o(e)>0).length,text:ins[0]?.textContent,tip:ins[0]?.parentElement.title,endDashed:f.contentWindow.getComputedStyle(end,'::before').borderTopStyle,endText:end.textContent}})()`);
     check('«Chèn khối» hidden until pointed at, the end box shown', pills.shown === 0 && pills.text === 'Chèn khối' && pills.tip === 'Chèn khối vào đây' && pills.endDashed === 'dashed' && pills.endText === 'Thêm khối vào cuối trang', pills);
+    // the end box sits in room under the last block, never over the page's footer (board 27; L16)
+    const endRoom = await evaluate(`(()=>{const f=${FRAME};const d=f.contentDocument;const end=d.querySelector('.pbx-end').getBoundingClientRect();const gap=d.querySelector('.pbx-gap');const g=gap?.getBoundingClientRect();const foot=d.querySelector('footer');const ft=foot?foot.getBoundingClientRect():null;const blocks=[...d.querySelectorAll('[data-pb-i]')];const lb=blocks.at(-1).getBoundingClientRect();return {gap:!!gap,dTop:g?Math.round(end.top-g.top):null,dH:g?Math.round(end.height-g.height):null,afterBlock:Math.round(end.top-lb.bottom)>=-1,overFoot:ft?Math.round(end.bottom-ft.top):null}})()`);
+    check('the end box has its own room under the last block, the footer below it', endRoom.gap && Math.abs(endRoom.dTop) <= 1 && Math.abs(endRoom.dH) <= 1 && endRoom.afterBlock && (endRoom.overFoot === null || endRoom.overFoot <= 0), endRoom);
+    await evaluate(`(()=>{const f=${FRAME};f.contentDocument.querySelector('.pbx-end').scrollIntoView({block:'center',behavior:'instant'});return true})()`);
+    await sleep(300);
+    await shot('end-room-phone');
+    await evaluate(`(()=>{const f=${FRAME};f.contentWindow.scrollTo({top:0,behavior:'instant'});return true})()`);
     const hover = await evaluate(`(()=>{const f=${FRAME};const e=f.contentDocument.querySelector('.pbx-pick[data-i="1"]');e.scrollIntoView({block:'start',behavior:'instant'});f.contentWindow.scrollBy({top:-120,behavior:'instant'});const fr=f.getBoundingClientRect();const k=fr.width/f.contentWindow.innerWidth;const r=f.contentDocument.querySelector('.pbx-ins[data-i="1"] .pbx-pill').getBoundingClientRect();return {x:fr.x+(r.x+r.width/2)*k,y:fr.y+(r.y+r.height/2)*k}})()`);
     // the pill sits on the line between the two blocks, centred, over the blocks' own buttons (27:29, z 6)
     const onLine = await evaluate(`(()=>{const f=${FRAME};const d=f.contentDocument;const pill=d.querySelector('.pbx-ins[data-i="1"] .pbx-pill');const p=pill.getBoundingClientRect();const blk=d.querySelector('.pbx-pick[data-i="1"]').getBoundingClientRect();const cx=p.x+p.width/2,cy=p.y+p.height/2;const top=d.elementFromPoint(cx,cy);return {onTop:!!top&&!!top.closest('.pbx-ins[data-i="1"]'),dy:Math.round(cy-blk.top),dx:Math.round(cx-(blk.left+blk.width/2))}})()`);
@@ -790,6 +809,270 @@ try {
         const got = await evaluate(`(()=>{const ov=document.querySelector('.pb-ov');const close=document.querySelector(${JSON.stringify(side === 'left' ? '#pb-left .pb-dclose button' : '#pb-right .pb-dclose button')});return {drawer:ov.dataset.drawer??null,focus:document.activeElement===close,active:document.activeElement?.getAttribute('aria-label')??document.activeElement?.tagName,panel:(${shown})(document.querySelector(${JSON.stringify(side === 'left' ? '#pb-left' : '#pb-right')})),sel:${host}.sel,tab:${host}.tab}})()`);
         check(`at 900 ${opener} opens the ${side} drawer`, got.drawer === side && got.focus && got.panel && (side === 'right' ? got.sel === 1 : got.tab === 'lib'), got);
         await shot(`open-900-${side}`);
+    }
+
+    // «Bố cục»: a row dragged by its handle, with the mouse and with a finger, is one sortBlocks(from, to);
+    // the gap it leaves while dragged says «Thả vào đây». «Sao chép khối» on the chosen block and «Dán khối
+    // đã sao chép» (shown while something is copied: editor-clip) are one call each, and the page writes
+    // nothing to the browser's storage for them. The static copy answers no call: the calls are what is checked.
+    stage = 'sort-copy';
+    await open(1366, 900, { screen: 'editor-clip' });
+    await evaluate(watchCalls);
+    const storeBefore = await evaluate('JSON.stringify([Object.keys(localStorage).sort(),Object.keys(sessionStorage).sort()])');
+    await evaluate(`(()=>{${HOST}.tab='outline';return true})()`);
+    await until(`(${shown})(document.querySelector('[data-pb-pick="0"]'))`, 'the layout rows');
+    const handleAt = (i) => evaluate(`(()=>{const h=document.querySelectorAll('.pb-rows > .pb-row')[${i}].querySelector('.pb-row__h');h.scrollIntoView({block:'nearest',behavior:'instant'});const r=h.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2,w:r.width,h:r.height}})()`);
+    const rowAt = (i) => evaluate(`(()=>{const r=document.querySelectorAll('.pb-rows > .pb-row')[${i}].getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2,h:r.height}})()`);
+    const sortCalls = async () => (await calls()).filter((c) => c[0] === 'sortBlocks');
+    {
+        // a mouse drag is the browser's own drag and drop: the protocol hands it over (setInterceptDrags) and
+        // the drag is then carried to the drop as a real one is (dragEnter / dragOver / drop)
+        const from = await handleAt(0);
+        const to = await rowAt(2);
+        let dragData = null;
+        page.on((m) => { if (m.method === 'Input.dragIntercepted') { dragData = m.params.data; } });
+        await send('Input.setInterceptDrags', { enabled: true });
+        await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from.x, y: from.y });
+        await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: from.x, y: from.y, button: 'left', buttons: 1, clickCount: 1 });
+        for (let k = 1; k <= 6 && !dragData; k++) {
+            await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from.x, y: from.y + 4 * k, button: 'left', buttons: 1 });
+            await sleep(40);
+        }
+        const drop = { x: to.x, y: to.y + to.h * 0.3 };
+        if (dragData) {
+            await send('Input.dispatchDragEvent', { type: 'dragEnter', x: drop.x, y: drop.y, data: dragData });
+            for (let k = 0; k < 4; k++) {
+                await send('Input.dispatchDragEvent', { type: 'dragOver', x: drop.x, y: drop.y - 2 + k, data: dragData });
+                await sleep(60);
+            }
+        }
+        const gap = await evaluate(`(()=>{const g=document.querySelector('.pb-rows .sortable-ghost');if(!g)return null;const r=g.getBoundingClientRect();const cs=getComputedStyle(g);return {text:getComputedStyle(g,'::after').content,border:cs.borderTopStyle,h:Math.round(r.height)}})()`);
+        await shot('drag-mouse-1366');
+        if (dragData) {
+            await send('Input.dispatchDragEvent', { type: 'drop', x: drop.x, y: drop.y, data: dragData });
+        }
+        await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: drop.x, y: drop.y, button: 'left', buttons: 0, clickCount: 1 });
+        await send('Input.setInterceptDrags', { enabled: false });
+        await sleep(600);
+        const sent = await sortCalls();
+        check('a row dragged with the mouse by its handle is one sortBlocks(from, to)', sent.length === 1 && sent[0][1][0] === 0 && sent[0][1][1] >= 1, { sent, handle: from, dragged: !!dragData });
+        check('while dragged, the gap says «Thả vào đây» in a dashed frame the size of a row', !!gap && /Thả vào đây/.test(gap.text) && gap.border === 'dashed' && gap.h >= 30, { gap });
+    }
+    // dragged onto the slot after the last row (27:538-541): there only while a row is dragged, it lights up
+    // with «Thả vào cuối trang» and the row goes last
+    await open(1366, 900, { screen: 'editor-clip' });
+    await evaluate(watchCalls);
+    await evaluate(`(()=>{${HOST}.tab='outline';return true})()`);
+    await until(`(${shown})(document.querySelector('[data-pb-pick="0"]'))`, 'the layout rows');
+    {
+        const rows = await evaluate(`document.querySelectorAll('.pb-rows > .pb-row').length`);
+        const endShown = () => evaluate(`(()=>{const e=document.querySelector('.pb-rows__end');if(!e)return null;const r=e.getBoundingClientRect();const cs=getComputedStyle(e);return {display:cs.display,x:r.x+r.width/2,y:r.y+r.height/2,h:Math.round(r.height),border:cs.borderTopStyle,borderColor:cs.borderTopColor,text:e.textContent.trim(),color:cs.color}})()`);
+        const idle = await endShown();
+        const from = await handleAt(0);
+        let dragData = null;
+        page.on((m) => { if (m.method === 'Input.dragIntercepted') { dragData = m.params.data; } });
+        await send('Input.setInterceptDrags', { enabled: true });
+        await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from.x, y: from.y });
+        await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: from.x, y: from.y, button: 'left', buttons: 1, clickCount: 1 });
+        for (let k = 1; k <= 6 && !dragData; k++) {
+            await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from.x, y: from.y + 4 * k, button: 'left', buttons: 1 });
+            await sleep(40);
+        }
+        const slot = await endShown();
+        let lit = null;
+        if (dragData && slot) {
+            await send('Input.dispatchDragEvent', { type: 'dragEnter', x: slot.x, y: slot.y, data: dragData });
+            for (let k = 0; k < 4; k++) {
+                const at = await endShown();
+                await send('Input.dispatchDragEvent', { type: 'dragOver', x: at.x, y: at.y - 2 + k, data: dragData });
+                await sleep(60);
+            }
+            lit = await endShown();
+            await shot('drag-end-1366');
+            await send('Input.dispatchDragEvent', { type: 'drop', x: lit.x, y: lit.y, data: dragData });
+        }
+        await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: from.x, y: from.y, button: 'left', buttons: 0, clickCount: 1 });
+        await send('Input.setInterceptDrags', { enabled: false });
+        await sleep(600);
+        const after = await endShown();
+        const sent = await sortCalls();
+        check('the end slot shows only while a row is dragged', idle?.display === 'none' && slot?.display === 'flex' && slot.h >= 34 && after?.display === 'none', { idle, slot, after });
+        check('a row dragged onto the end slot lights it with «Thả vào cuối trang» and goes last', !!lit && lit.text === 'Thả vào cuối trang' && lit.border === 'dashed' && lit.color !== 'rgba(0, 0, 0, 0)' && sent.length === 1 && sent[0][1][0] === 0 && sent[0][1][1] === rows - 1, { lit, sent, rows, dragged: !!dragData });
+    }
+    // with a finger (touch events, as a phone sends them), at phone width
+    await open(390, 844, { screen: 'editor-clip' });
+    await evaluate(watchCalls);
+    await evaluate(`(()=>{${HOST}.tab='outline';return true})()`);
+    // the rows are in the left drawer at this width
+    await click('.pb-tb button[x-on\\:click^="openDrawer(\'left\'"]');
+    const leftOpen = await evaluate(`document.querySelector('.pb-ov').dataset.drawer ?? null`);
+    await until(`(${shown})(document.querySelector('[data-pb-pick="0"]'))`, 'the layout rows at 390', 40);
+    await sleep(400);
+    {
+        await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+        await sleep(200);
+        const from = await handleAt(3);
+        // the handle's whole 44 × 44 area is the handle's (its hit area reaches over the row's edges)
+        const hits = await evaluate(`(()=>{const h=document.querySelectorAll('.pb-rows > .pb-row')[3].querySelector('.pb-row__h');const r=h.getBoundingClientRect();const cx=r.x+r.width/2,cy=r.y+r.height/2;return [[-21.5,0],[21.5,0],[0,-21.5],[0,21.5],[-21.5,-21.5],[21.5,21.5]].map(([dx,dy])=>document.elementFromPoint(cx+dx,cy+dy)?.closest('.pb-row__h')===h)})()`);
+        const to = await rowAt(0);
+        await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: from.x, y: from.y }] });
+        for (let k = 1; k <= 12; k++) {
+            await send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: from.x, y: from.y + ((to.y - to.h * 0.2 - from.y) * k) / 12 }] });
+            await sleep(40);
+        }
+        await shot('drag-touch-390');
+        await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        await sleep(600);
+        await send('Emulation.setTouchEmulationEnabled', { enabled: false });
+        const sent = await sortCalls();
+        check('a row dragged with a finger by its handle is one sortBlocks(from, to)', sent.length === 1 && sent[0][1][0] === 3 && sent[0][1][1] < 3, { sent, leftOpen, handle: from });
+        check('the drag handle takes a 44 × 44 touch', from.w >= 44 && hits.every(Boolean), { handle: from, hits });
+    }
+    // «Sao chép khối» on the chosen block, then «Dán khối đã sao chép»
+    await open(1366, 900, { screen: 'editor-clip' });
+    await evaluate(watchCalls);
+    await evaluate(`(()=>{${HOST}.sel=2;return true})()`);
+    await until(`(${shown})(document.querySelector('[data-pb-copy="2"]'))`, 'the copy button of the chosen block');
+    const copyBtn = await evaluate(`(()=>{const b=document.querySelector('[data-pb-copy="2"]');return {label:b.getAttribute('aria-label'),w:b.offsetWidth,h:b.offsetHeight}})()`);
+    await click('[data-pb-copy="2"]');
+    await sleep(500);
+    await evaluate(`(()=>{${HOST}.tab='lib';return true})()`);
+    await until(`(${shown})(document.querySelector('[data-pb-paste]'))`, 'the paste card');
+    const card = await evaluate(`(()=>{const b=document.querySelector('[data-pb-paste]');return {text:b.textContent.replace(/\\s+/g,' ').trim(),h:b.offsetHeight}})()`);
+    await shot('paste-card-1366');
+    await axe('paste card in «Thêm Khối»', '#pb-pane-lib');
+    await click('[data-pb-paste]');
+    await sleep(500);
+    const clipSent = (await calls()).filter((c) => ['copyBlock', 'pasteBlock'].includes(c[0]));
+    check('«Sao chép khối» then «Dán khối đã sao chép» are copyBlock(2) and pasteBlock()', clipSent.length === 2 && clipSent[0][0] === 'copyBlock' && clipSent[0][1][0] === 2 && clipSent[1][0] === 'pasteBlock', { clipSent });
+    check('«Sao chép khối» named on its button, 30px or more', copyBtn.label === 'Sao chép khối — dán được ở trang khác' && copyBtn.w >= 30 && copyBtn.h >= 30, copyBtn);
+    check('«Dán khối đã sao chép» shows the copied block\'s name', /Dán khối đã sao chép/.test(card.text) && /Kêu gọi/.test(card.text) && card.h >= 44, card);
+    const storeAfter = await evaluate('JSON.stringify([Object.keys(localStorage).sort(),Object.keys(sessionStorage).sort()])');
+    check('nothing of the copy kept in the browser\'s storage', storeAfter === storeBefore, { storeBefore, storeAfter });
+
+    // «Mẫu trang dựng sẵn» on a page that has blocks (board 27 :1077, :975), with real clicks and keys. The
+    // static copy answers applyPageTemplate(key) on a page with blocks with the editor's question and an
+    // answer with { at: 0 }, one change (serve.mjs): what is checked is the dialogs, the focus and the calls.
+    const askBox = `document.querySelector('[data-tpl-ask] [role=alertdialog]')`;
+    const tplBox = `document.querySelector('[data-tpl-picker] [role=dialog]')`;
+    // a real click on the shown button of the question whose words match
+    const clickAsk = async (words) => {
+        const p = await evaluate(`(()=>{const b=[...${askBox}.querySelectorAll('button')].find(b=>(${shown})(b)&&b.textContent.replace(/\\s+/g,' ').trim().startsWith(${JSON.stringify(words)}));if(!b)return null;const r=b.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
+        if (!p) { throw new Error(`no «${words}» in the question`); }
+        for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
+            await send('Input.dispatchMouseEvent', { type, x: p.x, y: p.y, button: 'left', clickCount: 1 });
+        }
+    };
+    // the first card, scrolled to the middle of the dialog first (clear of the search box held at its top)
+    const pickCard = async () => {
+        await evaluate(`(document.querySelector('[data-tpl-picker] .tpl-pick__card').scrollIntoView({ block: 'center' }), true)`);
+        await sleep(150);
+        await click('[data-tpl-picker] .tpl-pick__card');
+    };
+    // the page drawn afresh, «Thêm Khối» on the template card (the left drawer first below 1024)
+    const toTemplates = async (w, h) => {
+        await open(w, h, { screen: 'editor-clip' });
+        await evaluate(watchCalls);
+        await idle();
+        if (w < 1024) {
+            await click('.pb-tb button[x-on\\:click^="openDrawer(\'left\'"]');
+            await sleep(400);
+        }
+        await evaluate(`(()=>{${HOST}.tab='lib';return true})()`);
+        await until(`(${shown})(document.querySelector('[data-tpl-open]'))`, 'the template card in «Thêm Khối»');
+        await sleep(300);
+    };
+    const TPL = `Alpine.$data(document.querySelector('[data-tpl-picker]'))`;
+    // the version the open question was asked on, as the dialog keeps it to send back
+    const askedOn = () => evaluate(`${TPL}.ask?.v ?? null`);
+    const openAsk = async () => {
+        await click('[data-tpl-open]');
+        await until(`(${shown})(${tplBox})`, 'the template dialog');
+        await sleep(400);
+        await pickCard();
+        await until(`(${shown})(${askBox})`, 'the question');
+        await sleep(500);
+    };
+    for (const [w, h] of [[1366, 900], [390, 844]]) {
+        await toTemplates(w, h);
+        const before = await evaluate(`${HOST}.snapNow()`);
+        const key = await evaluate(`document.querySelector('[data-tpl-picker] .tpl-pick__card').dataset.tpl`);
+        await click('[data-tpl-open]');
+        await until(`(${shown})(${tplBox})`, 'the template dialog');
+        await sleep(400);
+        const hint = await evaluate(`(()=>{const e=document.querySelector('[data-tpl-undo-hint]');e?.scrollIntoView({block:'nearest'});return e&&(${shown})(e)?{text:e.textContent.replace(/\\s+/g,' ').trim(),icon:!!e.querySelector('svg')}:null})()`);
+        check(`«Áp nhầm? …» with its icon under the templates at ${w} (board 27:975)`, !!hint && hint.icon && hint.text === 'Áp nhầm? Bấm Hoàn tác (↶ trên thanh công cụ hoặc Ctrl+Z) để bỏ mẫu vừa áp.', { hint });
+        await shot(`templates-hint-${w}`);
+        await pickCard();
+        await until(`(${shown})(${askBox})`, 'the question');
+        await sleep(500);
+        const q = await evaluate(`(()=>{const d=${askBox};const a=document.activeElement;const said=document.getElementById(d.getAttribute('aria-describedby'));return {title:d.querySelector('h2').textContent.trim(),labelled:document.getElementById(d.getAttribute('aria-labelledby'))?.textContent.trim(),text:said?said.textContent.replace(/\\s+/g,' ').trim():'',focus:a?a.textContent.trim():null,inside:d.contains(a),buttons:[...d.querySelectorAll('button')].filter(b=>(${shown})(b)).map(b=>b.textContent.replace(/\\s+/g,' ').trim()),picker:(${shown})(${tplBox}),modal:d.getAttribute('aria-modal')}})()`);
+        check(`a card on a page that has blocks asks first, in place of the template dialog, the focus on «Hủy» at ${w}`,
+            /^Áp mẫu “.+” cho trang Dịch vụ\?$/.test(q.title) && q.labelled === q.title && q.modal === 'true' && q.text.startsWith('Trang đang có 5 khối. “Thay toàn bộ” sẽ bỏ 5 khối này và đặt 3 khối của mẫu vào chỗ đó;')
+            && q.inside && q.focus === 'Hủy' && !q.picker && JSON.stringify(q.buttons) === JSON.stringify(['Hủy', 'Thêm vào cuối trang', 'Thay toàn bộ 5 khối']), q);
+        await noScroll(`at ${w} template question`);
+        await axe(`template question ${w}`, '[data-tpl-ask] [role=alertdialog]');
+        await shot(`template-ask-${w}`);
+        await press('Escape');
+        await sleep(400);
+        const esc = await evaluate(`(()=>{const a=document.activeElement;return {open:(${shown})(${askBox}),back:a===document.querySelector('[data-tpl-open]'),on:a?.className??a?.tagName}})()`);
+        let sent = (await calls()).filter(([m]) => m === 'applyPageTemplate');
+        check(`Escape closes the question, sends nothing more and gives the focus back to «Mẫu trang» at ${w}`, !esc.open && esc.back && JSON.stringify(sent) === JSON.stringify([['applyPageTemplate', [key, null, null]]]), { esc, sent });
+        // «Thay toàn bộ 5 khối» (1366) / «Thêm vào cuối trang» (390): the template goes once with its mode and
+        // the version asked on, the question closes, the focus back on «Mẫu trang»; Ctrl+Z puts back the step before
+        const answers = w < 1024 ? [['Thêm vào cuối trang', 'append']] : [['Thay toàn bộ', 'replace'], ['Thêm vào cuối trang', 'append']];
+        for (const [words, mode] of answers) {
+            if (mode === 'append' && w >= 1024) {
+                await toTemplates(w, h);
+            }
+            const was = await evaluate(`${HOST}.snapNow()`);
+            await evaluate(`(()=>{window.__calls.length=0;return true})()`);
+            await openAsk();
+            const v = await askedOn();
+            await clickAsk(words);
+            await until(`!(${shown})(${askBox})`, 'the question closing');
+            await sleep(300);
+            await idle();
+            const after = await evaluate(`(()=>{const a=document.activeElement;return {back:a===document.querySelector('[data-tpl-open]'),undo:document.querySelector('[data-pb-undo]').getAttribute('aria-disabled')}})()`);
+            sent = (await calls()).filter(([m]) => m === 'applyPageTemplate');
+            check(`«${words}» sends the template once with '${mode}' and the version asked on, the focus back on «Mẫu trang», «Hoàn tác» on at ${w}`,
+                Number.isInteger(v) && JSON.stringify(sent) === JSON.stringify([['applyPageTemplate', [key, null, null]], ['applyPageTemplate', [key, mode, v]]]) && after.back && after.undo === 'false', { v, sent, after });
+            await evaluate(`(()=>{window.__calls.length=0;${HOST}.toast=null;return true})()`);
+            await chord('z', ['ctrl']);
+            await sleep(300);
+            await idle();
+            const restores = (await calls()).filter(([m]) => m === 'restoreLayout').map(([, a]) => a[0]);
+            check(`Ctrl+Z after «${words}» puts back the layout from before it at ${w}`, restores.length === 1 && restores[0] === was && was === before, { restores: restores.map((r) => r.slice(0, 80)), was: was.slice(0, 80) });
+        }
+        if (w < 1024) {
+            continue;
+        }
+        // an answer on its way (the editor's update held back): the three buttons say they are busy, Escape
+        // leaves the question open with «Đang chèn mẫu…»; once the answer is back the question closes
+        await toTemplates(w, h);
+        await openAsk();
+        hold = true;
+        await send('Fetch.enable', { patterns: [{ urlPattern: '*', resourceType: 'Fetch', requestStage: 'Request' }] });
+        await clickAsk('Thêm vào cuối trang');
+        await until(`${TPL}.busy !== null`, 'the answer on its way');
+        await sleep(200);
+        const busyNow = await evaluate(`(()=>{const d=${askBox};return {buttons:[...d.querySelectorAll('button')].filter(b=>(${shown})(b)).map(b=>[b.textContent.replace(/\\s+/g,' ').trim(),b.getAttribute('aria-busy'),b.getAttribute('aria-disabled'),getComputedStyle(b).opacity]),going:(${shown})(d.querySelector('[data-tpl-going]'))}})()`);
+        await press('Escape');
+        await sleep(300);
+        const stays = await evaluate(`(${shown})(${askBox})`);
+        check('while an answer is on its way the three buttons are aria-busy and aria-disabled (faded), «Đang chèn mẫu…» shows and Escape leaves the question open',
+            busyNow.buttons.length === 3 && busyNow.buttons.every(([, b, d, o]) => b === 'true' && d === 'true' && Number(o) < 1) && busyNow.going && stays, { busyNow, stays });
+        await shot('template-ask-busy-1366');
+        hold = false;
+        for (const requestId of held.splice(0)) {
+            await send('Fetch.continueRequest', { requestId }).catch(() => {});
+        }
+        await until(`!(${shown})(${askBox})`, 'the question closing once the answer is back');
+        await send('Fetch.disable');
+        await idle();
+        const freed = await evaluate(`(()=>{const b=[...document.querySelectorAll('[data-tpl-ask] button')];return b.map(x=>[x.getAttribute('aria-busy'),x.getAttribute('aria-disabled')])})()`);
+        sent = (await calls()).filter(([m]) => m === 'applyPageTemplate');
+        check('the held answer goes once, and the buttons are free again after it', sent.filter(([, a]) => a[1] === 'append').length === 1 && freed.every(([b, d]) => b !== 'true' && d !== 'true'), { sent, freed });
     }
 } catch (e) {
     console.error(`could not finish: ${e.message}`);

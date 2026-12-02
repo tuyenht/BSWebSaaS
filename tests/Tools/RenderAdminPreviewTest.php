@@ -43,6 +43,7 @@ use App\Modules\Admin\Livewire\Settings\Permalinks as PermalinkSettings;
 use App\Modules\Admin\Livewire\Settings\Redirects as RedirectSettings;
 use App\Modules\Admin\Livewire\Users\Index as MembersIndex;
 use App\Modules\Admin\Livewire\WorkflowSettings;
+use App\Modules\Admin\Support\Builder\BuilderClipboard;
 use App\Modules\Admin\Support\Mail\MailTemplateStore;
 use App\Modules\Admin\Support\PlatformPlans;
 use App\Modules\Admin\Support\PlatformSettings;
@@ -113,6 +114,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Http\Exceptions\ThrottleRequestsException;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
@@ -320,6 +322,16 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         expect($longFrame)->toContain('data-pb-i="'.($many - 1).'"');
         file_put_contents($dir.'/editor-builder-frame-'.$long->ulid.'.html', $longFrame);
     }
+    // «Dán khối đã sao chép» (board 27): the same page while the member has a block copied (kept on the
+    // server), drawn with the builder open so each block's «Sao chép khối» is there too; builder-check
+    // presses them and drags rows on this screen
+    $this->actingAs($owner);
+    app(Tenancy::class)->enter(1, fn (): bool => app(BuilderClipboard::class)->putBlock(['type' => 'cta', 'props' => ['heading' => 'Liên hệ báo giá']], (string) __('entries.block.cta')));
+    app('livewire')->flushState();
+    $clipHtml = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$page->ulid.'/edit?builder=1')->assertOk()->getContent();
+    expect($clipHtml)->toContain('data-pb-paste', 'data-pb-copy="0"', 'x-sort:item="\'4\'"', 'data-drop="'.e(__('entries.pb.drop_here')).'"');
+    file_put_contents($dir.'/editor-clip.html', $clipHtml);
+    app(Tenancy::class)->enter(1, fn (): bool => Cache::forget((string) app(BuilderClipboard::class)->key(BuilderClipboard::BLOCK)));
     // «Mẫu trang dựng sẵn» (board 27): the template dialog is drawn while the builder is open; its markup,
     // taken from the open builder, goes into the editor screen so axe reads the dialog on its own.
     app('livewire')->flushState();
@@ -329,11 +341,31 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect($picker)->not->toBeNull()
         ->and($html)->toContain('data-tpl-open');
     file_put_contents($dir.'/editor-templates.html', str_replace('</body>', $openDoc->saveHtml($picker).'</body>', $html));
+    // the question a template asks on a page that has blocks (board 27 :1077), on its own, its words filled
+    // as the dialog's script fills them from the editor's numbers (here: the page's blocks, a nine-block template)
+    $ask = $openDoc->querySelector('[data-tpl-picker] [data-tpl-ask]');
+    expect($ask)->not->toBeNull()
+        ->and($openDoc->saveHtml($ask))->toContain('role="alertdialog"', 'data-tpl-append', e(__('entries.tpl.ask_append')));
+    $askWords = [':name' => 'Trang chủ', ':page' => 'Dịch vụ', ':n' => (string) count($pageBlocks), ':m' => '9'];
+    $ask->querySelector('h2')->textContent = strtr(__('entries.tpl.ask_title'), $askWords);
+    $ask->querySelector('[x-text="ask ? ask.text : \'\'"]')->textContent = strtr(__('entries.tpl.ask_text'), $askWords);
+    foreach ($ask->querySelectorAll('[role="alertdialog"] button span[x-text]') as $askOk) {
+        $askOk->textContent = strtr(__('entries.tpl.ask_replace'), $askWords);
+    }
+    file_put_contents($dir.'/editor-templates-ask.html', str_replace('</body>', $openDoc->saveHtml($ask).'</body>', $html));
     // «Chọn khối để chèn» (board 27), opened from the frame's «Chèn khối vào đây»: the same way.
     $insert = $openDoc->querySelector('[data-ins-picker]');
     expect($insert)->not->toBeNull()
         ->and($openDoc->saveHtml($insert))->toContain('data-ins-type="hero"', 'data-ins-preset=', e(__('entries.ins.ready')));
     file_put_contents($dir.'/editor-insert.html', str_replace('</body>', $openDoc->saveHtml($insert).'</body>', $html));
+    // «Kiểm tra trước khi đăng» atop «Bố cục» (board 27): drawn while the builder is open, in a pane its own
+    // script shows; the same way, so axe reads its items and the count on the tab.
+    $preflight = $openDoc->querySelector('.pb-pf');
+    $badge = $openDoc->querySelector('.pb-pf-badge');
+    expect($preflight)->not->toBeNull()
+        ->and($badge)->not->toBeNull()
+        ->and($openDoc->saveHtml($preflight))->toContain('data-pf-item=');
+    file_put_contents($dir.'/editor-preflight.html', str_replace('</body>', '<div class="w-[340px] p-3">'.$openDoc->saveHtml($preflight).'<p>'.$openDoc->saveHtml($badge).'</p></div></body>', $html));
 
     // Khách liên hệ: the inbox and one quote lead, whose answers sit under the form's labels and
     // whose ticked consent box shows the sentence stored with the lead.
@@ -2070,5 +2102,5 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect(file_get_contents($dir.'/lead-trashed-toast.html'))->toContain(e(__('leads.toast_trashed')), 'undoLast')
         ->and(file_get_contents($dir.'/leads-trash.html'))->toContain('Lê Văn Tùng', e(__('leads.trash_days_left', ['n' => LeadTrash::daysLeft(now()->subDays(12), now())])))
         ->and(file_get_contents($dir.'/lead-trash-detail.html'))->toContain('data-state="in-trash"', 'restoreLead(');
-    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 194);
+    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 197);
 });

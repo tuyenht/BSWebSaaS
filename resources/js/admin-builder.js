@@ -292,6 +292,25 @@ const typing = (t) => t instanceof Element && (t.isContentEditable || !!t.closes
 const PROSE = 'richtext_html'; // EntryProseBody::TYPE
 const shownEl = (el) => !!el && el.getClientRects().length > 0 && !el.closest('[inert]') && window.getComputedStyle(el).visibility !== 'hidden';
 
+// Where the chosen block is after the block at `from` was dragged to `to` (the others close up): the
+// server's sortBlocks does the same with the open form
+export function followSort(sel, from, to) {
+    if (!Number.isInteger(sel) || !Number.isInteger(from) || !Number.isInteger(to) || from === to) {
+        return sel;
+    }
+    if (sel === from) {
+        return to;
+    }
+    if (from < sel && sel <= to) {
+        return sel - 1;
+    }
+    if (to <= sel && sel < from) {
+        return sel + 1;
+    }
+
+    return sel;
+}
+
 export function builder(cfg) {
     return {
         open: false,
@@ -380,6 +399,7 @@ export function builder(cfg) {
                     return;
                 }
                 e.preventDefault();
+                this.track();
                 this.count = this.liveCount();
                 this.sel = Math.min(e.detail.at, Math.max(0, this.count - 1));
                 this.refocus = { i: this.sel, ins: false };
@@ -394,7 +414,8 @@ export function builder(cfg) {
                 if (i === null) {
                     this.barWant = false;
                 }
-                // the block chosen with the layout on screen comes back with it
+                // the block chosen with the layout on screen comes back with it. A change of the layout records
+                // its step (track) before it chooses a block, so the step before keeps its own choice
                 if (this.hist) {
                     this.hist.now.sel = i;
                 }
@@ -410,8 +431,15 @@ export function builder(cfg) {
             }
             this.watchSave();
             this.track();
-            if (this.preview && new URL(window.location.href).searchParams.get('builder') === '1') {
-                this.$nextTick(() => this.start(null, false));
+            const at = new URL(window.location.href);
+            if (this.preview && at.searchParams.get('builder') === '1') {
+                // opened from an item of «Kiểm tra trước khi đăng» in another language: on that item's block
+                const want = at.searchParams.get('pbsel');
+                if (want !== null) {
+                    at.searchParams.delete('pbsel');
+                    window.history.replaceState(window.history.state, '', at);
+                }
+                this.$nextTick(() => this.start(null, false, /^\d+$/.test(want ?? '') ? { sel: Number(want) } : {}));
             }
         },
 
@@ -972,6 +1000,14 @@ export function builder(cfg) {
             }
         },
 
+        // an item of «Kiểm tra trước khi đăng»: its block chosen (never let go, as a row pressed again is)
+        pfGo(i) {
+            this.sel = i;
+            if (window.matchMedia('(max-width: 1023px)').matches) {
+                this.closeDrawer();
+            }
+        },
+
         // a block chosen on the page itself: chosen as in «Bố cục» (pressed again, let go); from the keyboard
         // the focus moves on to its toolbar
         choose(i, kb) {
@@ -1035,6 +1071,7 @@ export function builder(cfg) {
                 this.busy = false;
             }
             if (Number.isInteger(at)) {
+                this.track();
                 this.count = this.liveCount();
                 this.sel = at;
             }
@@ -1338,6 +1375,107 @@ export function builder(cfg) {
             this.$nextTick(() => this.$root.querySelector(`[data-pb-pick="${was}"]`)?.focus());
         },
 
+        // a drag starts only from a row's handle and never while a change is on its way (the rows it
+        // would move are about to be drawn again)
+        held(e) {
+            if (this.busy && e && e.target && typeof e.target.closest === 'function' && e.target.closest('[x-sort\\:handle]')) {
+                e.preventDefault();
+                e.stopPropagation();
+            }
+        },
+
+        // a row of «Bố cục» dropped somewhere else: one call (the same busy guard as «Lên» / «Xuống»); the
+        // chosen block stays chosen where it went. The drag already moved the row on screen: a drop the
+        // editor did not take (refused, the call lost) draws the rows again in the order it keeps
+        async sorted(from, to) {
+            const a = Number(from);
+            const b = Number(to);
+            if (!Number.isInteger(a) || !Number.isInteger(b) || a === b) {
+                return;
+            }
+            if (this.busy) {
+                await this.redraw();
+
+                return;
+            }
+            const was = document.activeElement;
+            this.busy = true;
+            let done = false;
+            try {
+                await this.flush();
+                const v = this.$wire.layoutVersion;
+                await this.$wire.sortBlocks(a, b);
+                done = this.$wire.layoutVersion !== v;
+            } catch (err) {
+                this.lost(err);
+            } finally {
+                this.busy = false;
+            }
+            if (done) {
+                this.track();
+                // a row picked while the call was out was picked among the rows as drawn before it landed
+                // (Livewire redraws them before the call returns): it follows its block, as the chosen one does
+                this.sel = followSort(this.sel, a, b);
+            } else {
+                await this.redraw();
+            }
+            this.$nextTick(() => this.focusBack(was));
+        },
+
+        // the rows drawn again from the editor, as it holds them (a lost connection leaves them as they are)
+        async redraw() {
+            try {
+                await this.$wire.$refresh();
+            } catch {
+                // the editor's own bar says the connection is lost
+            }
+        },
+
+        // «Sao chép khối»: the block is kept on the server (this member, this website, 24 hours); the
+        // editor says so, or why not. The button pressed has the focus again
+        async copy(i) {
+            if (this.busy || !Number.isInteger(i)) {
+                return;
+            }
+            const was = document.activeElement;
+            this.busy = true;
+            try {
+                await this.flush();
+                await this.$wire.copyBlock(i);
+            } catch (err) {
+                this.lost(err);
+            } finally {
+                this.busy = false;
+            }
+            this.$nextTick(() => this.focusBack(was));
+        },
+
+        // «Dán khối đã sao chép»: like a block of «Thêm Khối», the copy goes at the end and is chosen
+        async paste() {
+            if (this.busy) {
+                return;
+            }
+            const was = document.activeElement;
+            this.busy = true;
+            let at = null;
+            try {
+                await this.flush();
+                at = await this.$wire.pasteBlock();
+            } catch (err) {
+                at = null;
+                this.lost(err);
+            } finally {
+                this.busy = false;
+            }
+            if (Number.isInteger(at)) {
+                this.track();
+                this.count = this.liveCount();
+                this.sel = at;
+                this.showNext = true;
+            }
+            this.$nextTick(() => this.focusBack(was));
+        },
+
         // «Thêm Khối»: the block goes at the end and is chosen, shown on the next page; a refused one (the
         // page holds the most blocks: the editor says why) or a lost call chooses nothing
         async add(type) {
@@ -1357,6 +1495,7 @@ export function builder(cfg) {
                 this.busy = false;
             }
             if (Number.isInteger(at)) {
+                this.track();
                 this.count = this.liveCount();
                 this.sel = at;
                 this.showNext = true;
@@ -1376,6 +1515,7 @@ export function builder(cfg) {
                 await this.flush();
                 await this.$wire[step < 0 ? 'moveUp' : 'moveDown'](i);
                 done = true;
+                this.track();
                 if (this.sel === i) {
                     this.sel = Math.max(0, Math.min(this.liveCount() - 1, i + step));
                 }
@@ -1630,8 +1770,43 @@ export function rankTemplates(rows, query) {
 }
 
 /**
- * The template dialog: open on bs-tpl-pick, a card inserts its template through the editor
- * (applyPageTemplate) and the dialog closes; a refusal stays open with its reason.
+ * A sentence with its :name, :page, :n and :m filled in one pass (a name holding ":n" stays as written).
+ */
+export function fill(text, vars) {
+    return String(text).replace(/:(name|page|n|m)\b/g, (all, k) => (k in vars ? String(vars[k]) : all));
+}
+
+/**
+ * The question before a template goes onto a page that has blocks (board 27 :1077): its title, its
+ * sentence and the replace button's words, from the editor's numbers (applyPageTemplate's `ask`), with
+ * the layout's version it was asked on (`v`, sent back with the answer) and the blocks it counted (`n`).
+ * A template's count that is not known says «các khối» as the board does (ask_text_some), never «0 khối».
+ */
+export function askFor(key, ask, say) {
+    const known = Number.isInteger(ask.m) && ask.m > 0;
+    const vars = { n: ask.n, m: known ? ask.m : '', name: ask.name, page: ask.page };
+
+    return {
+        key,
+        v: Number.isInteger(ask.v) ? ask.v : null,
+        n: ask.n,
+        title: fill(say.ask_title, vars),
+        text: fill(known ? say.ask_text : say.ask_text_some, vars),
+        ok: fill(say.ask_replace, vars),
+        danger: true,
+    };
+}
+
+/**
+ * The template dialog: open on bs-tpl-pick, a card applies its template through the editor
+ * (applyPageTemplate) and the dialog closes; a refusal stays open with its reason. On a page that has
+ * blocks the editor asks first: the question takes the dialog's place, once the dialog has given the
+ * focus back to the button that opened it (the question's own trap takes it from there and gives it
+ * back there). «Thêm vào cuối trang» / «Thay toàn bộ N khối» apply it so, naming the layout's version
+ * the question was asked on: when the page changed since, the editor applies nothing and asks again,
+ * and the question shows the blocks counted anew and says the page changed. «Huỷ» and Escape change
+ * nothing; while an answer is on its way every button of the question shows it is busy (they wait for
+ * it); a refusal stays in the question with its reason.
  */
 export function tplPick(cfg) {
     return {
@@ -1639,6 +1814,7 @@ export function tplPick(cfg) {
         q: '',
         busy: null,
         error: '',
+        ask: null,
         v: { order: {}, gorder: {}, n: 0 },
 
         init() {
@@ -1652,6 +1828,7 @@ export function tplPick(cfg) {
         open() {
             this.q = '';
             this.error = '';
+            this.ask = null;
             this.calc();
             this.tp = true;
         },
@@ -1679,7 +1856,7 @@ export function tplPick(cfg) {
             return cfg.say.none.replace(':q', this.q.trim());
         },
 
-        async apply(k) {
+        async apply(k, mode = null, v = null) {
             if (this.busy !== null) {
                 return;
             }
@@ -1687,18 +1864,49 @@ export function tplPick(cfg) {
             this.error = '';
             let r = null;
             try {
-                r = await this.$wire.applyPageTemplate(k);
+                r = await this.$wire.applyPageTemplate(k, mode, v);
             } catch {
                 r = null;
             } finally {
                 this.busy = null;
             }
+            if (r && r.ask && typeof r.ask === 'object') {
+                if (mode === null) {
+                    this.tp = false;
+                    await this.$nextTick();
+                } else {
+                    // an answer on a page that changed since the question: asked again, with the blocks it has now
+                    this.error = fill(cfg.say.ask_stale, { n: r.ask.n });
+                }
+                this.ask = askFor(k, r.ask, cfg.say);
+
+                return;
+            }
             if (r && typeof r.at === 'number') {
                 this.tp = false;
+                this.ask = null;
 
                 return;
             }
             this.error = r && typeof r.error === 'string' ? r.error : cfg.say.failed;
+        },
+
+        // «Thêm vào cuối trang» ('append') / «Thay toàn bộ N khối» ('replace') in the question
+        choose(mode) {
+            if (this.ask === null || this.busy !== null) {
+                return undefined;
+            }
+
+            return this.apply(this.ask.key, mode, this.ask.v);
+        },
+
+        // «Huỷ», Escape or the backdrop: nothing was sent, nothing changes (not while a choice is on its way)
+        cancelAsk() {
+            if (this.busy !== null) {
+                return;
+            }
+            this.ask = null;
+            this.error = '';
         },
     };
 }

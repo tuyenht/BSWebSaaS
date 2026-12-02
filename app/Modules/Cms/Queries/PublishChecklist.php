@@ -1,0 +1,630 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Cms\Queries;
+
+use App\Modules\Cms\Enums\EntryStatus;
+use App\Modules\Cms\Models\ContentBlock;
+use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\EntryDraft;
+use App\Modules\Cms\Models\SiteRoute;
+use App\Modules\Cms\Models\TaxonomyTranslation;
+use App\Modules\Cms\Routing\PathBuilder;
+use App\Modules\Cms\Support\TemplateSamples;
+use App\Modules\Forms\Models\Form;
+use App\Modules\Media\Models\Media;
+use App\Modules\Shared\Support\Cast;
+use App\Modules\Theme\Components\ComponentRegistry;
+
+/**
+ * «Kiểm tra trước khi đăng» (board 27 `preflight`, owner 01/12): what a page's blocks still hold that
+ * should not go on the website. One set of rules for the builder's list («Trước khi đăng: N lỗi phải sửa ·
+ * M mục nên xem»), the editor's «Chưa đăng được» and every road that puts content live
+ * (PublishBlockedException); saving a draft never asks.
+ *
+ * Errors (`err`) stop publishing:
+ *   - a template's sample text still word for word, or a figure / a price still at the template's value;
+ *   - a placeholder still to fill in («[Mã số doanh nghiệp]»);
+ *   - a reference that leads nowhere: a form that is gone or switched off, «Danh sách bài» with no
+ *     category or one that is gone, a shared block that was deleted, a map that is not a Google Maps link.
+ * Items to look at (`warn`) never stop it: the template's texts that may be true of the business, Vietnamese
+ * left in another language's version (owner 01/12: a reminder, not a stop), a picture with no description,
+ * a button with nowhere to go, a link to a page the website does not have, a shared block still a draft or
+ * without this language, a background video with no picture before it, more than one Hero, a language
+ * with no content.
+ *
+ * What the save already refuses (a type the website does not know, an unsafe link, a malformed button,
+ * a block only a slot may hold) cannot be in a stored body, so it is not checked again. A block hidden from
+ * visitors (`disabled`, not built yet) is passed over as the board does.
+ *
+ * At most five queries, each only when a block needs it, all inside the site's RLS: picture descriptions,
+ * forms, categories, addresses, shared blocks (the errors alone: at most three).
+ *
+ * @phpstan-type Item array{level: 'err'|'warn', locale: string, index: int|null, text: string}
+ */
+final readonly class PublishChecklist
+{
+    /** The language the templates are written in. */
+    public const string TEMPLATE_LOCALE = 'vi';
+
+    /** The builder shows this many items at most (board 27). */
+    public const int SHOWN = 30;
+
+    /** Block types drawing the page's main heading (H1). */
+    private const array HERO = ['hero', 'hero_slider'];
+
+    /** Keys a text is never read in for language (a link, a picture, a setting): board 27 `viRatio`. */
+    private const string TECHNICAL = '/(^|_)(url|href|link|image|img|icon|id|key|kind|variant|bg|scheme|align|anchor|style|layout|source|columns|width|motion|corner|shadow|overlay)$/i';
+
+    /** Vietnamese words with no letter of their own (board 27 `viRatio`). */
+    private const array VI_WORDS = ['và', 'các', 'cho', 'của', 'những', 'với', 'được', 'là', 'có', 'không', 'khách', 'hàng', 'năm', 'theo', 'trong', 'một', 'người', 'phẩm', 'công', 'ty', 'chúng', 'tôi', 'bạn', 'nhà', 'máy', 'giá', 'gói', 'tư', 'vấn'];
+
+    public function __construct(
+        private ComponentRegistry $components,
+        private TemplateSamples $samples,
+    ) {}
+
+    /** Whether an error refuses publishing (config cms.publish_check.enforce); the list shows either way. */
+    public static function enforced(): bool
+    {
+        return config('cms.publish_check.enforce') === true;
+    }
+
+    /**
+     * The blocks of each language that would be live once the action is done, with a pending change's
+     * bodies in their place when $change is given (applying it is what puts them live). $going: the
+     * languages the action puts live besides those already live (a language still a draft is never
+     * shown to visitors and never refuses another's publishing); null for every language (the scheduler
+     * puts them all live, the builder shows them all).
+     *
+     * @param  list<string>|null  $going
+     * @return array<string, list<array<array-key, mixed>>>
+     */
+    public static function bodiesOf(Entry $entry, ?EntryDraft $change = null, ?array $going = null): array
+    {
+        $bodies = [];
+        // read here, body and all: a list may have loaded the translations without their bodies
+        $query = $entry->translations()->orderBy('id');
+        if ($going !== null) {
+            $query->where(fn ($q) => $q->where('status', EntryStatus::Published->value)->orWhereIn('locale', $going === [] ? [''] : $going));
+        }
+        foreach ($query->get(['id', 'entry_id', 'locale', 'body']) as $translation) {
+            $bodies[$translation->locale] = self::blocksIn($translation->body);
+        }
+        $locales = $change !== null && is_array($change->content['locales'] ?? null) ? $change->content['locales'] : [];
+        foreach ($locales as $locale => $parts) {
+            if (array_key_exists('body', $parts)) {
+                $bodies[$locale] = self::blocksIn($parts['body']);
+            }
+        }
+
+        return $bodies;
+    }
+
+    /** @return list<array<array-key, mixed>> */
+    public static function blocksIn(mixed $body): array
+    {
+        $blocks = is_array($body) && is_array($body['blocks'] ?? null) ? $body['blocks'] : [];
+
+        return array_values(array_filter($blocks, is_array(...)));
+    }
+
+    /**
+     * Every item, errors and items to look at, in the order of the languages given, then of the blocks.
+     *
+     * @param  array<string, list<array<array-key, mixed>>>  $bodies  locale → blocks
+     * @return list<Item>
+     */
+    public function check(array $bodies): array
+    {
+        return $this->run($bodies, true);
+    }
+
+    /**
+     * The errors alone: what stops publishing.
+     *
+     * @param  array<string, list<array<array-key, mixed>>>  $bodies  locale → blocks
+     * @return list<Item>
+     */
+    public function errors(array $bodies): array
+    {
+        return $this->run($bodies, false);
+    }
+
+    /**
+     * @param  array<string, list<array<array-key, mixed>>>  $bodies
+     * @return list<Item>
+     */
+    private function run(array $bodies, bool $warn): array
+    {
+        $refs = $this->references($bodies, $warn);
+        $out = [];
+        $any = array_any($bodies, static fn (array $blocks): bool => $blocks !== []);
+        foreach ($bodies as $locale => $blocks) {
+            if ($blocks === []) {
+                // a language with a version of its own but nothing in it: visitors choosing it see an empty page
+                if ($warn && $any) {
+                    $out[] = self::item('warn', $locale, null, __('entries.pf.empty_locale', ['lang' => self::language($locale)]));
+                }
+
+                continue;
+            }
+            $heroes = 0;
+            foreach ($blocks as $index => $block) {
+                $type = is_string($block['type'] ?? null) ? $block['type'] : '';
+                $props = is_array($block['props'] ?? null) ? $block['props'] : [];
+                if (! $this->components->has($type) || ($props['disabled'] ?? false) === true) {
+                    continue;
+                }
+                $name = self::blockName($type);
+                $this->content($out, $locale, $index, $name, $props, $warn);
+                $this->links($out, $locale, $index, $name, $type, $props, $refs, $warn);
+                if ($warn) {
+                    $this->quality($out, $locale, $index, $name, $type, $props, $refs, $heroes);
+                }
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * The template's sample content, placeholders and (another language) Vietnamese left in.
+     *
+     * @param  list<Item>  $out
+     * @param  array<array-key, mixed>  $props
+     */
+    private function content(array &$out, string $locale, int $index, string $name, array $props, bool $warn): void
+    {
+        $slots = [];
+        $err = [];
+        $look = [];
+        $this->walkSamples($props, $slots, $err, $look);
+        if ($slots !== []) {
+            $out[] = self::item('err', $locale, $index, __('entries.pf.placeholders', [
+                'block' => $name, 'n' => count($slots), 'list' => self::listOf($slots, 3),
+            ]));
+        }
+        if ($err !== []) {
+            $out[] = self::item('err', $locale, $index, __('entries.pf.samples', [
+                'block' => $name, 'n' => count($err), 'list' => self::listOf($err, 2),
+            ]));
+        }
+        if (! $warn) {
+            return;
+        }
+        if ($look !== []) {
+            $out[] = self::item('warn', $locale, $index, __('entries.pf.samples_warn', [
+                'block' => $name, 'n' => count($look), 'list' => self::listOf($look, 2),
+            ]));
+        }
+        if ($locale !== self::TEMPLATE_LOCALE) {
+            $untranslated = $this->templateTexts($props);
+            [$words, $vi] = self::vietnamese($props, '');
+            $ratio = $words > 0 ? $vi / $words : 0.0;
+            if ($untranslated > 0 || ($words >= 5 && $ratio >= 0.25)) {
+                $out[] = self::item('warn', $locale, $index, $untranslated > 0
+                    ? __('entries.pf.vi_template', ['block' => $name, 'n' => $untranslated, 'lang' => self::language($locale)])
+                    : __('entries.pf.vi_words', ['block' => $name, 'vi' => $vi, 'words' => $words, 'lang' => self::language($locale)]));
+            } elseif ($words > 0 && $words < 5 && $vi > 0 && $ratio >= 0.5) {
+                $out[] = self::item('warn', $locale, $index, __('entries.pf.vi_short', ['block' => $name, 'lang' => self::language($locale)]));
+            }
+        }
+    }
+
+    /**
+     * A form, a category, a shared block or a map that leads nowhere (errors); a shared block not ready in
+     * this language (items to look at).
+     *
+     * @param  list<Item>  $out
+     * @param  array<array-key, mixed>  $props
+     * @param  array{forms: array<string, true>, categories: array<string, true>, blocks: array<string, array{status: string, locales: list<string>, name: string}>, alts: array<int, array<string, string>>, paths: array<string, true>}  $refs
+     */
+    private function links(array &$out, string $locale, int $index, string $name, string $type, array $props, array $refs, bool $warn): void
+    {
+        if ($type === 'form' && ! isset($refs['forms'][self::formKey($props)])) {
+            $out[] = self::item('err', $locale, $index, __('entries.pf.form_gone', ['block' => $name]));
+        }
+        if ($type === 'entry_grid') {
+            $slug = mb_strtolower(Cast::string($props['taxonomy_slug'] ?? ''));
+            if ($slug === '' || ! isset($refs['categories'][$locale."\0".$slug])) {
+                $out[] = self::item('err', $locale, $index, __('entries.pf.category_gone', ['block' => $name]));
+            }
+        }
+        if ($type === 'reusable_ref') {
+            $shared = $refs['blocks'][strtoupper(Cast::string($props['block'] ?? ''))] ?? null;
+            if ($shared === null) {
+                $out[] = self::item('err', $locale, $index, __('entries.pf.shared_gone'));
+            } elseif ($warn) {
+                if ($shared['status'] !== 'published') {
+                    $out[] = self::item('warn', $locale, $index, __('entries.pf.shared_draft', ['name' => $shared['name']]));
+                }
+                if ($shared['locales'] !== [] && ! in_array($locale, $shared['locales'], true)) {
+                    $out[] = self::item('warn', $locale, $index, __('entries.pf.shared_locale', ['name' => $shared['name'], 'lang' => strtoupper($locale)]));
+                }
+            }
+        }
+        $map = trim(Cast::string($props['map_embed'] ?? ''));
+        if ($map !== '' && ($props['map_source'] ?? 'embed') !== 'branches' && ! self::googleMap($map)) {
+            $out[] = self::item('err', $locale, $index, __('entries.pf.map', ['block' => $name]));
+        }
+    }
+
+    /**
+     * What a visitor would miss: a description of a picture, a button's target, a page a link goes to,
+     * the picture under a background video, a single main heading.
+     *
+     * @param  list<Item>  $out
+     * @param  array<array-key, mixed>  $props
+     * @param  array{forms: array<string, true>, categories: array<string, true>, blocks: array<string, array{status: string, locales: list<string>, name: string}>, alts: array<int, array<string, string>>, paths: array<string, true>}  $refs
+     */
+    private function quality(array &$out, string $locale, int $index, string $name, string $type, array $props, array $refs, int &$heroes): void
+    {
+        $schema = $this->components->schemaFor($type);
+        $pictures = 0;
+        foreach ($this->pictures($schema, $props) as [$id, $item]) {
+            if (self::altOf($refs['alts'][$id] ?? [], $locale) === '') {
+                $pictures++;
+                $out[] = self::item('warn', $locale, $index, $item === null
+                    ? __('entries.pf.alt', ['block' => $name])
+                    : __('entries.pf.alt_item', ['block' => $name, 'n' => $item + 1]));
+            }
+        }
+        foreach ($schema as $key => $spec) {
+            $label = is_string($spec['action'] ?? null) ? trim(Cast::string($props[$spec['action']] ?? '')) : '';
+            if ($label !== '' && ! self::hasTarget($props, $key)) {
+                $out[] = self::item('warn', $locale, $index, __('entries.pf.button', ['block' => $name, 'label' => $label]));
+            }
+        }
+        $dead = array_values(array_filter(self::paths($props, ''), fn (string $path): bool => ! self::known($path, $refs['paths'])));
+        if ($dead !== []) {
+            $out[] = self::item('warn', $locale, $index, __('entries.pf.dead_links', ['block' => $name, 'list' => self::listOf(array_unique($dead), 3)]));
+        }
+        if (in_array($type, self::HERO, true)) {
+            if ($type === 'hero' && ($props['bg_video'] ?? null) !== null && ($props['image_url'] ?? null) === null) {
+                $out[] = self::item('warn', $locale, $index, __('entries.pf.video_poster', ['block' => $name]));
+            }
+            if (++$heroes === 2) {
+                $out[] = self::item('warn', $locale, $index, __('entries.pf.two_heroes'));
+            }
+        }
+    }
+
+    /**
+     * Placeholders, whole sample texts (to replace / to look at) and sample figures in $value.
+     *
+     * @param  list<string>  $slots
+     * @param  list<string>  $err
+     * @param  list<string>  $look
+     */
+    private function walkSamples(mixed $value, array &$slots, array &$err, array &$look): void
+    {
+        if (is_string($value)) {
+            foreach ($this->samples->placeholdersIn($value) as $slot) {
+                if (! in_array($slot, $slots, true)) {
+                    $slots[] = $slot;
+                }
+            }
+            if ($this->samples->isErr($value)) {
+                self::push($err, '«'.self::short($value).'»');
+            } elseif ($this->samples->isWarn($value)) {
+                self::push($look, '«'.self::short($value).'»');
+            }
+
+            return;
+        }
+        if (! is_array($value)) {
+            return;
+        }
+        if (array_key_exists('kind', $value) && is_int($value['value'] ?? null)
+            && $this->samples->isSig('stat', Cast::string($value['label'] ?? ''), $value['value'])) {
+            self::push($err, Cast::string(__('entries.pf.sample_stat', ['label' => Cast::string($value['label'] ?? ''), 'value' => $value['value']])));
+        }
+        if (is_int($value['price'] ?? null) && $this->samples->isSig('price', Cast::string($value['name'] ?? ''), $value['price'])) {
+            self::push($err, Cast::string(__('entries.pf.sample_price', ['name' => Cast::string($value['name'] ?? '')])));
+        }
+        foreach ($value as $child) {
+            $this->walkSamples($child, $slots, $err, $look);
+        }
+    }
+
+    /** How many texts in $value are a template's own text, word for word. */
+    private function templateTexts(mixed $value): int
+    {
+        if (is_string($value)) {
+            return $this->samples->isTemplateText($value) ? 1 : 0;
+        }
+        $n = 0;
+        if (is_array($value)) {
+            foreach ($value as $child) {
+                $n += $this->templateTexts($child);
+            }
+        }
+
+        return $n;
+    }
+
+    /**
+     * The words of the texts in $value and how many of them are Vietnamese (board 27 `viRatio`).
+     *
+     * @return array{int, int}
+     */
+    private static function vietnamese(mixed $value, string $key): array
+    {
+        if (is_string($value)) {
+            if (preg_match(self::TECHNICAL, $key) === 1) {
+                return [0, 0];
+            }
+            $words = 0;
+            $vi = 0;
+            $split = preg_split('~[\s.,;:!?()«»"“”/·—–-]+~u', strip_tags(str_replace('<', ' <', $value)));
+            foreach ($split === false ? [] : $split as $word) {
+                if (preg_match('/\p{L}/u', $word) !== 1) {
+                    continue;
+                }
+                $words++;
+                if (preg_match('/[ăđơưĂĐƠƯ\x{1EA0}-\x{1EF9}]/u', $word) === 1 || in_array(mb_strtolower($word), self::VI_WORDS, true)) {
+                    $vi++;
+                }
+            }
+
+            return [$words, $vi];
+        }
+        $words = 0;
+        $vi = 0;
+        if (is_array($value)) {
+            foreach ($value as $k => $child) {
+                [$w, $v] = self::vietnamese($child, is_string($k) ? $k : $key);
+                $words += $w;
+                $vi += $v;
+            }
+        }
+
+        return [$words, $vi];
+    }
+
+    /**
+     * The pictures of a block a visitor sees (its background, a style, is decoration): a top-level
+     * image prop, and each item's of a list.
+     *
+     * @param  array<string, mixed>  $schema
+     * @param  array<array-key, mixed>  $props
+     * @return list<array{int, int|null}> media id, the item's place in its list (null: the block's own)
+     */
+    private function pictures(array $schema, array $props): array
+    {
+        $found = [];
+        foreach ($schema as $key => $spec) {
+            if (! is_array($spec) || ($spec['group'] ?? null) === 'style') {
+                continue;
+            }
+            if (($spec['type'] ?? null) === 'image' && is_int($props[$key] ?? null)) {
+                $found[] = [$props[$key], null];
+            }
+            if (($spec['type'] ?? null) === 'list' && is_array($spec['of'] ?? null) && is_array($props[$key] ?? null)) {
+                foreach (array_values($props[$key]) as $n => $item) {
+                    foreach ($spec['of'] as $sub => $subSpec) {
+                        if (is_array($subSpec) && ($subSpec['type'] ?? null) === 'image' && is_array($item) && is_int($item[$sub] ?? null)) {
+                            $found[] = [$item[$sub], $n];
+                        }
+                    }
+                }
+            }
+        }
+
+        return $found;
+    }
+
+    /**
+     * What the rules need from the database, read once for every language and block: at most five
+     * queries (three for the errors alone), each only when a block asks.
+     *
+     * @param  array<string, list<array<array-key, mixed>>>  $bodies
+     * @return array{forms: array<string, true>, categories: array<string, true>, blocks: array<string, array{status: string, locales: list<string>, name: string}>, alts: array<int, array<string, string>>, paths: array<string, true>}
+     */
+    private function references(array $bodies, bool $warn): array
+    {
+        $forms = [];
+        $slugs = [];
+        $ulids = [];
+        $media = [];
+        $paths = [];
+        foreach ($bodies as $blocks) {
+            foreach ($blocks as $block) {
+                $type = Cast::string($block['type'] ?? '');
+                $props = is_array($block['props'] ?? null) ? $block['props'] : [];
+                if ($type === 'form') {
+                    $forms[self::formKey($props)] = true;
+                } elseif ($type === 'entry_grid' && is_string($props['taxonomy_slug'] ?? null) && $props['taxonomy_slug'] !== '') {
+                    $slugs[mb_strtolower($props['taxonomy_slug'])] = true;
+                } elseif ($type === 'reusable_ref' && is_string($props['block'] ?? null)) {
+                    $ulids[strtoupper($props['block'])] = true;
+                }
+                if ($warn && $this->components->has($type)) {
+                    foreach ($this->pictures($this->components->schemaFor($type), $props) as [$id]) {
+                        $media[$id] = true;
+                    }
+                    foreach (self::paths($props, '') as $path) {
+                        foreach (self::candidates($path) as $candidate) {
+                            $paths[$candidate] = true;
+                        }
+                    }
+                }
+            }
+        }
+
+        return [
+            'forms' => $forms === [] ? [] : array_fill_keys(Form::query()->whereIn('key', array_keys($forms))->where('status', 'active')->pluck('key')->map(Cast::string(...))->all(), true),
+            'categories' => $slugs === [] ? [] : array_fill_keys(TaxonomyTranslation::query()
+                ->whereRaw('lower(slug::text) in ('.implode(',', array_fill(0, count($slugs), '?')).')', array_keys($slugs))
+                ->get(['locale', 'slug'])
+                ->map(static fn (TaxonomyTranslation $t): string => $t->locale."\0".mb_strtolower(Cast::string($t->slug)))->all(), true),
+            'blocks' => $ulids === [] ? [] : $this->sharedBlocks(array_keys($ulids)),
+            'alts' => $media === [] ? [] : Media::query()->whereIn('id', array_keys($media))->get(['id', 'alt'])
+                ->mapWithKeys(static fn (Media $m): array => [$m->id => array_map(Cast::string(...), $m->alt)])->all(),
+            'paths' => $paths === [] ? [] : array_fill_keys(SiteRoute::query()->whereIn('path', array_keys($paths))->distinct()->pluck('path')->map(Cast::string(...))->all(), true),
+        ];
+    }
+
+    /**
+     * @param  list<string>  $ulids
+     * @return array<string, array{status: string, locales: list<string>, name: string}>
+     */
+    private function sharedBlocks(array $ulids): array
+    {
+        $out = [];
+        foreach (ContentBlock::query()->whereIn('ulid', $ulids)->with('translations:id,content_block_id,locale')->get(['id', 'ulid', 'name', 'status']) as $block) {
+            $out[strtoupper($block->ulid)] = [
+                'status' => $block->status,
+                'name' => $block->name,
+                'locales' => array_values(array_map(static fn (mixed $l): string => strtolower(Cast::string($l)), $block->translations->pluck('locale')->all())),
+            ];
+        }
+
+        return $out;
+    }
+
+    /** A block's name as the builder shows it (board 27 `R.label`). */
+    private static function blockName(string $type): string
+    {
+        $key = 'entries.block.'.$type;
+        $name = __($key);
+
+        return is_string($name) && $name !== $key ? $name : Cast::string(__('entries.block.other'));
+    }
+
+    /** A language's name as the builder writes it in a sentence (board 27 `langName`): «Tiếng Anh». */
+    private static function language(string $locale): string
+    {
+        $key = 'entries.language_'.$locale;
+        $name = __($key);
+
+        return is_string($name) && $name !== $key ? $name : strtoupper($locale);
+    }
+
+    /** @param  array<array-key, mixed>  $props */
+    private static function formKey(array $props): string
+    {
+        return is_string($props['form_key'] ?? null) && $props['form_key'] !== '' ? $props['form_key'] : 'contact';
+    }
+
+    /**
+     * A picture's description in $locale, else in the templates' language (board 27 `altOf`).
+     *
+     * @param  array<string, string>  $alt
+     */
+    private static function altOf(array $alt, string $locale): string
+    {
+        $own = trim($alt[$locale] ?? '');
+
+        return $own !== '' ? $own : trim($alt[self::TEMPLATE_LOCALE] ?? '');
+    }
+
+    /** @param  array<array-key, mixed>  $props */
+    private static function hasTarget(array $props, string $key): bool
+    {
+        $do = $props[$key.'_do'] ?? null;
+        if (is_array($do)) {
+            return array_any(array_diff_key($do, ['k' => true, 'blank' => true, 'subject' => true]), static fn (mixed $v): bool => $v !== null && $v !== '');
+        }
+        $url = trim(Cast::string($props[$key] ?? ''));
+
+        return $url !== '' && $url !== '#';
+    }
+
+    /** A Google Maps link (board 27 `okMap`). */
+    private static function googleMap(string $url): bool
+    {
+        return preg_match('#^https://(www\.)?google\.[a-z.]{2,8}/maps(/|\?|$)#i', $url) === 1
+            || preg_match('#^https://maps\.google\.[a-z.]{2,8}/#i', $url) === 1
+            || preg_match('#^https://(maps\.app\.goo\.gl|goo\.gl/maps)/#i', $url) === 1;
+    }
+
+    /**
+     * The website addresses ($key ends in `url`, starts with `/`) a block links to, without query or
+     * fragment or trailing slash (board 27 `deadLinks`).
+     *
+     * @return list<string>
+     */
+    private static function paths(mixed $value, string $key): array
+    {
+        if (is_string($value)) {
+            if (preg_match('/url$/i', $key) === 1 && str_starts_with($value, '/') && ! str_starts_with($value, '//') && ! str_starts_with($value, '/_blob/')) {
+                $path = rtrim(Cast::string(preg_split('/[?#]/', $value)[0] ?? ''), '/');
+
+                return [$path === '' ? '/' : $path];
+            }
+
+            return [];
+        }
+        $out = [];
+        if (is_array($value)) {
+            foreach ($value as $k => $child) {
+                array_push($out, ...self::paths($child, is_string($k) ? $k : $key));
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * The addresses that make $path a page of the website: itself or a page above it, with or without
+     * a language prefix.
+     *
+     * @return list<string>
+     */
+    private static function candidates(string $path): array
+    {
+        $out = [];
+        foreach (array_unique([$path, Cast::string(preg_replace('#^/[a-z]{2}(?=/|$)#', '', $path))]) as $p) {
+            $p = $p === '' ? '/' : $p;
+            while ($p !== '' && $p !== '/') {
+                $out[] = $p;
+                $p = substr($p, 0, (int) strrpos($p, '/'));
+            }
+        }
+
+        return $out;
+    }
+
+    /** @param  array<string, true>  $known */
+    private static function known(string $path, array $known): bool
+    {
+        $bare = Cast::string(preg_replace('#^/[a-z]{2}(?=/|$)#', '', $path));
+        if (in_array($path, ['/', PathBuilder::SEARCH_PATH], true) || in_array($bare, ['', '/', PathBuilder::SEARCH_PATH], true)) {
+            return true;
+        }
+
+        return array_any(self::candidates($path), static fn (string $c): bool => isset($known[$c]));
+    }
+
+    /** @param  list<string>  $list */
+    private static function push(array &$list, string $text): void
+    {
+        if (! in_array($text, $list, true)) {
+            $list[] = $text;
+        }
+    }
+
+    private static function short(string $text): string
+    {
+        $text = str_replace("\n", ' · ', $text);
+
+        return mb_strlen($text) > 40 ? mb_substr($text, 0, 38).'…' : $text;
+    }
+
+    /** @param  array<array-key, string>  $list */
+    private static function listOf(array $list, int $shown): string
+    {
+        $list = array_values($list);
+
+        return implode(', ', array_slice($list, 0, $shown)).(count($list) > $shown ? '…' : '');
+    }
+
+    /** @return Item */
+    private static function item(string $level, string $locale, ?int $index, mixed $text): array
+    {
+        return ['level' => $level === 'err' ? 'err' : 'warn', 'locale' => $locale, 'index' => $index, 'text' => Cast::string($text)];
+    }
+}

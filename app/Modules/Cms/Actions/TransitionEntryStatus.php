@@ -6,6 +6,7 @@ use App\Modules\Cms\Enums\EntryStatus;
 use App\Modules\Cms\Exceptions\EntryDraftRejectedException;
 use App\Modules\Cms\Exceptions\ExpiredContentException;
 use App\Modules\Cms\Exceptions\HomePageLockedException;
+use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Exceptions\SchedulePastException;
 use App\Modules\Cms\Exceptions\WorkflowGovernedException;
 use App\Modules\Cms\Models\Entry;
@@ -192,6 +193,8 @@ final readonly class TransitionEntryStatus
             if (EntryDraft::query()->where('entry_id', $entry->id)->exists()) {
                 throw new EntryDraftRejectedException('change_open');
             }
+            // judged when the time is set, and again when it comes (PublishScheduledEntry)
+            PublishBlockedException::guard($entry);
 
             $from = $entry->status;
             // a new time set here is this member's own schedule: an approval for later (its flow since

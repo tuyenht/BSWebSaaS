@@ -28,6 +28,10 @@
                     x-on:click="tab = 'outline'" x-bind:aria-selected="tab === 'outline' ? 'true' : 'false'" aria-selected="false" x-bind:tabindex="tab === 'outline' ? 0 : -1" tabindex="-1"
                     x-on:keydown.right.prevent="tab = 'lib'; $nextTick(() => $refs.tabLib.focus())" x-on:keydown.left.prevent="tab = 'lib'; $nextTick(() => $refs.tabLib.focus())">
                 <x-bs-admin::icon name="ri-node-tree" :class="$miniGlyph" />{{ __('entries.pb.tab_outline') }}
+                @if (($preflight['badge'] ?? null) !== null)
+                    {{-- errors before publishing, else items to look at (board 27 `pfBadge`) --}}
+                    <span class="pb-pf-badge" data-pf-badge="{{ $preflight['badge']['err'] ? 'err' : 'warn' }}" role="img" aria-label="{{ $preflight['badge']['label'] }}">{{ $preflight['badge']['n'] }}</span>
+                @endif
             </button>
         </div>
     </div>
@@ -42,6 +46,14 @@
             <button type="button" class="pb-lib pb-lib--ref mb-2.5" x-on:click="$dispatch('bs-ref-pick')" data-ref-open="rail">
                 <span class="pb-lib__ic bg-[color-mix(in_srgb,var(--color-primary-text)_12%,var(--color-surface))] text-primary-text" aria-hidden="true"><x-bs-admin::icon name="ri-stack" :class="$libIcon" /></span>
                 <span class="pb-lib__tx"><span class="pb-lib__n text-primary-text">{{ __('entries.block.reusable_ref') }}</span><span class="pb-lib__d">{{ __('entries.ref.add_hint') }}</span></span>
+            </button>
+        @endif
+        @if ($hasClip)
+            {{-- «Dán khối đã sao chép» (board 27:492-495): only while this member has a block copied on this
+                 website (kept on the server, 24 hours); the block goes at the end of the page, chosen --}}
+            <button type="button" class="pb-lib pb-lib--clip" x-on:click="paste()" x-bind:disabled="busy" data-pb-paste>
+                <span class="pb-lib__ic" aria-hidden="true"><x-bs-admin::icon name="ri-clipboard" :class="$libIcon" /></span>
+                <span class="pb-lib__tx"><span class="pb-lib__n">{{ __('entries.pb.paste') }}</span><span class="pb-lib__d pb-lib__d--one">{{ $clipName }}</span></span>
             </button>
         @endif
         <p class="pb-div" aria-hidden="true">{{ __('entries.pb.each') }}</p>
@@ -77,6 +89,37 @@
     </div>
 
     <div class="pb-sc px-2.5 pt-2.5 pb-4" id="pb-pane-outline" role="tabpanel" aria-labelledby="pb-tab-outline" x-show="tab === 'outline'" style="display: none">
+        @if ($preflight !== null)
+            {{-- «Kiểm tra trước khi đăng» (board 27): ready, or the errors that stop publishing and the items to
+                 look at; an item chooses its block, in another language opens that language's builder on it --}}
+            <section class="pb-pf" data-pf="{{ $preflight['state'] }}" aria-label="{{ __('entries.pf.section') }}">
+                <div class="pb-pf__h">
+                    <x-bs-admin::icon :name="['ok' => 'ri-checkbox-circle-fill', 'err' => 'ri-error-warning-fill', 'warn' => 'ri-alert'][$preflight['state']]" class="pb-pf__ic size-[calc(1rem+var(--user-text-boost)*0.5)] shrink-0" />
+                    <span aria-hidden="true">{{ $preflight['title'] }}</span>
+                    {{-- the same words, read out when they change (the shared live region) --}}
+                    <x-bs-admin::sr-live>{{ $preflight['title'] }}</x-bs-admin::sr-live>
+                </div>
+                @if ($preflight['items'] !== [])
+                    <ul class="pb-pf__l">
+                        @foreach ($preflight['items'] as $n => $item)
+                            @php
+                                $pfIcon = $item['err'] ? 'ri-error-warning' : 'ri-alert';
+                                $pfLine = '<span class="pb-pf__t">'.e($item['tag']).'</span> — '.e($item['text']);
+                            @endphp
+                            <li wire:key="pb-pf-{{ $n }}" data-pf-item="{{ $item['err'] ? 'err' : 'warn' }}">
+                                @if ($item['pick'] !== null)
+                                    <button type="button" class="pb-pf__i" x-on:click="pfGo({{ $item['pick'] }})"><x-bs-admin::icon :name="$pfIcon" class="pb-pf__ii size-4 shrink-0" /><span>{!! $pfLine !!}</span></button>
+                                @elseif ($item['href'] !== null)
+                                    <a href="{{ $item['href'] }}" class="pb-pf__i" wire:navigate><x-bs-admin::icon :name="$pfIcon" class="pb-pf__ii size-4 shrink-0" /><span>{!! $pfLine !!}</span></a>
+                                @else
+                                    <div class="pb-pf__i"><x-bs-admin::icon :name="$pfIcon" class="pb-pf__ii size-4 shrink-0" /><span>{!! $pfLine !!}</span></div>
+                                @endif
+                            </li>
+                        @endforeach
+                    </ul>
+                @endif
+            </section>
+        @endif
         @if ($prose)
             @if ($proseBlank)
                 <p class="pb-hint p-4 text-center">{{ __('entries.pb.outline_empty') }}</p>
@@ -99,14 +142,24 @@
         @elseif ($blocks === [])
             <p class="pb-hint p-4 text-center">{{ __('entries.pb.outline_empty') }}</p>
         @else
-            <ol class="pb-rows">
+            {{-- a row dragged by its handle (board 27:524) goes where it is dropped: one call (sorted, the same
+                 busy guard as the buttons); the gap it leaves while dragged says «Thả vào đây» (the drop gap is
+                 the dragged row's own, its words drawn by CSS). While a row is dragged a slot after the last row
+                 takes it to the end, «Thả vào cuối trang» once it would go there (27:538-541); only rows are
+                 sorted (draggable), so the slot never moves. «Lên» / «Xuống» and the keys do the same without
+                 dragging. Each row's key is its place as text: the sort plugin skips a key that is 0 as no key. --}}
+            <ol class="pb-rows" x-sort.ghost="sorted($item, $position)" x-sort:config="{ draggable: '.pb-row' }" x-on:pointerdown.capture="held($event)" x-on:mousedown.capture="held($event)" x-on:touchstart.capture="held($event)">
                 @foreach ($blocks as $i => $block)
                     @php
                         $i = (int) $i;
                         $kind = $kinds[$block['type']] ?? \App\Modules\Admin\Support\BlockKinds::of($block['type']);
                         $rowName = $pbNames[$i] ?? $kind['label'];
                     @endphp
-                    <li class="pb-row" wire:key="pb-row-{{ $i }}" x-bind:data-on="sel === {{ $i }}">
+                    <li class="pb-row" wire:key="pb-row-{{ $i }}" x-sort:item="'{{ $i }}'" x-bind:data-on="sel === {{ $i }}" data-drop="{{ __('entries.pb.drop_here') }}">
+                        {{-- named where a screen reader (by touch too) reads it; the tip for a mouse --}}
+                        <span class="pb-row__h hit-area" x-sort:handle role="img" aria-label="{{ __('entries.pb.drag') }}" title="{{ __('entries.pb.drag') }}">
+                            <x-bs-admin::icon name="ri-draggable" class="size-[calc(0.8125rem+var(--user-text-boost)*0.5)]" />
+                        </span>
                         <button type="button" class="pb-row__b" data-pb-pick="{{ $i }}" x-on:click="pick({{ $i }})" x-bind:aria-pressed="sel === {{ $i }} ? 'true' : 'false'" aria-pressed="false"
                                 aria-label="{{ __('entries.pb.pick', ['name' => $rowName]) }}">
                             <x-bs-admin::icon :name="$kind['icon']" class="size-[calc(0.9375rem+var(--user-text-boost)*0.5)] shrink-0 {{ \Illuminate\Support\Str::after($kind['tint'], ' ') }}" />
@@ -131,6 +184,9 @@
                             </button>
                         </span>
                     </li>
+                    @if ($loop->last)
+                        <li class="pb-rows__end" wire:key="pb-rows-end" aria-hidden="true"><span>{{ __('entries.pb.drop_end') }}</span></li>
+                    @endif
                 @endforeach
             </ol>
         @endif

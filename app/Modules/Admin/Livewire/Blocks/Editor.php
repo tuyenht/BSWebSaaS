@@ -16,6 +16,7 @@ use App\Modules\Cms\Exceptions\ContentBlockChangeRejectedException;
 use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Models\ContentBlockTranslation;
 use App\Modules\Cms\Queries\ContentBlockUsages;
+use App\Modules\Cms\Validation\ValidPageJson;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Shared\Support\Cast;
@@ -301,6 +302,42 @@ final class Editor extends Component
     protected function pickedSingleImage(Media $media): void
     {
         $this->placeBlockImage($media);
+    }
+
+    /** A shared block's own layout is checked as its save checks it: it places no shared block. */
+    private function pasteRule(): ValidPageJson
+    {
+        return app(ValidPageJson::class)->forBlockBody();
+    }
+
+    /** «Thêm khối» here: the listed kinds (a shared block places no shared block). */
+    private function pasteKinds(): array
+    {
+        return app(ComponentRegistry::class)->listedTypes();
+    }
+
+    /**
+     * A pasted block goes at the end of the layout, its form open; refused when the layout holds the most
+     * blocks or would be larger than a save takes.
+     *
+     * @param  array{type: string, props: array<string, mixed>}  $block
+     */
+    private function pastePlaced(array $block): ?int
+    {
+        if (count($this->blocks) >= ValidPageJson::MAX_BLOCKS) {
+            $this->addError('blocks', Cast::string(__('entries.pb.err_full', ['max' => ValidPageJson::MAX_BLOCKS])));
+
+            return null;
+        }
+        if (! $this->fitsSave([...$this->blocks, $block])) {
+            $this->refuseTooBig();
+
+            return null;
+        }
+        $this->blocks[] = $block;
+        $this->openBlock = array_key_last($this->blocks);
+
+        return $this->openBlock;
     }
 
     private function authorizeEditing(): void

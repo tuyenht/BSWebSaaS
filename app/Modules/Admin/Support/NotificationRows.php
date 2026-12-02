@@ -88,7 +88,8 @@ final class NotificationRows
             'workflow.scheduled' => match ($sentence) {
                 'published' => ['ri-global', 'ok'],
                 'failed_right', 'failed_flow', 'failed_approver', 'failed_draft',
-                'failed_address', 'failed_address_draft', 'failed_address_review' => ['ri-time', 'warn'],
+                'failed_address', 'failed_address_draft', 'failed_address_review',
+                'failed_blocked', 'failed_blocked_draft', 'failed_blocked_review' => ['ri-time', 'warn'],
                 default => ['ri-time', 'brand'],
             },
             'lead.new' => ['ri-mail', 'ok'],
