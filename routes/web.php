@@ -208,6 +208,9 @@ Route::domain((string) config('tenancy.platform_host'))
         Route::get('/support/back', SupportBackController::class)->name('platform.support.back');
         // "Thông báo": the console has no notification store yet — the page shows its empty state.
         Route::get('/notifications', PlatformNotifications::class)->name('platform.notifications');
+        // "Tài khoản của tôi": the operator's own account, the same page as a website's (own
+        // profile, password, two-step sign-in, devices, linked accounts, preferences).
+        Route::get('/account', Account::class)->name('platform.account');
         // Plans and features (+ the read-only website types at #loai-website); writes need platform.billing.manage
         Route::get('/plans', PlansIndex::class)->name('platform.plans.index');
         Route::get('/plans/new', PlanEdit::class)->name('platform.plans.create');

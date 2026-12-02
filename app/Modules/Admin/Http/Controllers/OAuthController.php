@@ -2,6 +2,7 @@
 
 namespace App\Modules\Admin\Http\Controllers;
 
+use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\EmailOtp;
 use App\Modules\Admin\Support\OAuthError;
 use App\Modules\Admin\Support\OAuthFlow;
@@ -487,7 +488,7 @@ final readonly class OAuthController
     {
         [$route, $params] = match (true) {
             $purpose === 'email' && Auth::check() => ['admin.settings.email', []],
-            $purpose === 'connect' && Auth::check() => ['admin.account', ['tab' => 'linked']],
+            $purpose === 'connect' && Auth::check() => [AdminPlane::prefix().'.account', ['tab' => 'linked']],
             default => ['admin.login', []],
         };
 
