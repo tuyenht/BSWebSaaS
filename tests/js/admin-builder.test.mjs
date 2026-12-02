@@ -60,6 +60,8 @@ test('drops numbers out of range or not whole', () => {
     assert.notEqual(at({ type: 'key', key: 'y', shift: false }), null);
     assert.notEqual(at({ type: 'key', key: 'd', shift: true }), null);
     assert.equal(at({ type: 'key', key: 'z' }), null, 'whether Shift was held is said');
+    assert.notEqual(at({ type: 'key', key: 'z', shift: false, repeat: true }), null);
+    assert.equal(at({ type: 'key', key: 'z', shift: false, repeat: 'yes' }), null, 'a held key is said as true or false');
     assert.equal(at({ type: 'key', key: 'x', shift: false }), null, 'a key not listed');
     assert.notEqual(at({ type: 'key', key: 'Delete', i: 2 }), null);
     assert.notEqual(at({ type: 'key', key: 'Backspace', i: 0 }), null);
@@ -1281,6 +1283,15 @@ test('a key from the page acts like the same key here; Delete only from a page d
     b.rev++;
     say({ type: 'key', key: 'Delete', i: 0 });
     assert.deepEqual(did, [['step', 1], ['remove', 1, true]]);
+    // a held Ctrl+Z in the page goes on stepping, until a step is refused: then its repeats stop there too
+    b.frames.a.rev = b.rev;
+    say({ type: 'key', key: 'z', shift: false, repeat: true });
+    b.stepStuck = true;
+    say({ type: 'key', key: 'z', shift: false, repeat: true });
+    say({ type: 'key', key: 'y', shift: false, repeat: true });
+    assert.deepEqual(did.slice(2), [['step', -1]], 'no step for a held key after a refusal');
+    say({ type: 'key', key: 'z', shift: false });
+    assert.deepEqual(did.at(-1), ['step', -1], 'a new press tries again');
 });
 
 // The builder with what its methods touch outside themselves faked: the window (a phone-or-tablet width
@@ -1552,6 +1563,7 @@ test('a key held down acts once: Delete takes one block and Ctrl+D makes one cop
     send(doc.body, 'd', { ctrlKey: true, repeat: true });
     send(doc.body, 'z', { ctrlKey: true, repeat: true });
     assert.deepEqual(keys(), [['Delete', 1], ['d', null], ['z', null]]);
+    assert.equal(sent.filter((x) => x.m.type === 'key').at(-1).m.repeat, true, 'a held Ctrl+Z is said to be held');
 });
 
 test('with the focus dropped on the page\'s body the builder\'s keys still act; a key in another part of the page is not the builder\'s', (t) => {
@@ -1610,6 +1622,9 @@ test('with the focus dropped on the page\'s body the builder\'s keys still act; 
     press(d.body, 'Escape');
     assert.equal(did.length, before, 'nothing done behind the dialog');
     modal.getClientRects = () => [];
+    // the builder's own layer is a modal too: it never counts as one open over the builder
+    b.$refs.ov.setAttribute('aria-modal', 'true');
+    b.$refs.ov.getClientRects = () => [{}];
     press(d.body, 'z', { ctrlKey: true });
     assert.deepEqual(did.at(-1), ['step', -1], 'once it is closed the keys are the builder\'s again');
     modal.remove();
