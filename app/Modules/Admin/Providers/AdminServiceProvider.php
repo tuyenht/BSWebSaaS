@@ -280,7 +280,7 @@ final class AdminServiceProvider extends ServiceProvider
 
             return (new MailMessage)
                 ->subject(__('auth.verify_email_subject'))
-                ->greeting(Cast::string(config('admin.brand.name')))
+                ->greeting(__('rbac.invitation.mail_greeting'))
                 ->line(__('auth.verify_email_intro'))
                 ->action(__('auth.verify_email_action'), $url)
                 ->line(__('auth.verify_email_outro'));
