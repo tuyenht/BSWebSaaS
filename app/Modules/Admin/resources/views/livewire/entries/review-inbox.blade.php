@@ -64,7 +64,7 @@
             </x-slot:help>
             <x-bs-admin::button variant="outline" color="neutral" data-guide="reload" wire:click="reloadInbox" wire:loading.attr="disabled" wire:target="reloadInbox"
                                 :title="__('admin.inbox.reload_tip')" :label="__('admin.inbox.reload')">
-                <x-bs-admin::icon name="ri-refresh" class="size-[min(1.5rem,calc(1rem+var(--user-text-boost)))]" />
+                <x-bs-admin::icon name="ri-refresh" class="size-ic" />
             </x-bs-admin::button>
         </x-bs-admin::title-row>
         <p class="m-0 text-small leading-relaxed text-text-muted [text-wrap:pretty]">{{ __('admin.inbox.subtitle') }}</p>
@@ -103,7 +103,7 @@
                 'border-primary-text bg-primary/5 font-semibold text-primary-text' => $tab === $key,
                 'border-border-input bg-surface text-text hover:bg-surface-hover' => $tab !== $key,
             ])>
-                <x-bs-admin::icon :name="$icon" class="size-[min(1.5rem,calc(1rem+var(--user-text-boost)))]" />
+                <x-bs-admin::icon :name="$icon" class="size-ic" />
                 {{ __('admin.inbox.tab_'.$key) }}
                 @unless ($loadFailed)
                     <span @class([
@@ -341,7 +341,7 @@
                     {{-- The step the post is at, and the whole road: a rail from 600px, a bar below --}}
                     <div class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                         <span class="inline-flex items-center gap-1 text-small font-bold text-primary-text">
-                            <x-bs-admin::icon :name="$reader['step_icon']" class="size-[min(1.5rem,calc(0.875rem+var(--user-text-boost)))] shrink-0" />{{ __('admin.wfb.step_of', ['n' => $reader['step_no'], 'total' => $reader['step_count'], 'label' => $reader['step_label']]) }}
+                            <x-bs-admin::icon :name="$reader['step_icon']" class="size-ic-sm shrink-0" />{{ __('admin.wfb.step_of', ['n' => $reader['step_no'], 'total' => $reader['step_count'], 'label' => $reader['step_label']]) }}
                         </span>
                         <span class="inline-flex items-center gap-1 text-caption text-text-muted">
                             <x-bs-admin::icon name="ri-flow-chart" class="size-[min(1.5rem,calc(0.75rem+var(--user-text-boost)))] shrink-0" />{{ $reader['workflow'] }}
@@ -387,7 +387,7 @@
                     {{-- The last thing said when the post last moved --}}
                     @if ($lastNote !== null)
                         <p class="m-0 flex gap-2.5 rounded-r border-l-2 border-border-strong bg-surface-muted px-3 py-3 text-small leading-relaxed text-text">
-                            <x-bs-admin::icon name="ri-chat-quote" class="size-[min(1.5rem,calc(1rem+var(--user-text-boost)))] shrink-0 text-text-muted" />
+                            <x-bs-admin::icon name="ri-chat-quote" class="size-ic shrink-0 text-text-muted" />
                             <span class="min-w-0 [overflow-wrap:anywhere]">{{ $lastNote }}</span>
                         </p>
                     @endif
@@ -395,7 +395,7 @@
                     {{-- What the post still lacks (board 17 `missLine`): approving stays possible --}}
                     @if ($reader['missing'] !== [])
                         <p class="m-0 flex gap-2.5 rounded-r border-l-2 border-warning-base bg-warning-base/15 px-3 py-3 text-small leading-relaxed text-warning-text" data-inbox-missing>
-                            <x-bs-admin::icon name="ri-error-warning" class="size-[min(1.5rem,calc(1rem+var(--user-text-boost)))] shrink-0" />
+                            <x-bs-admin::icon name="ri-error-warning" class="size-ic shrink-0" />
                             <span class="min-w-0 [overflow-wrap:anywhere]">{{ __('admin.inbox.missing_line', ['items' => implode(', ', $reader['missing'])]) }}</span>
                         </p>
                     @endif

@@ -690,19 +690,18 @@ final readonly class SeedAnVinhContent
         array $categoryIds,
         array $blocks = [],
     ): void {
-        if (str_contains($image, '/')) {
-            $image = $this->ensureMedia->fromSeedSource($image)->storage_key;
-        }
+        $cover = str_contains($image, '/') ? $this->ensureMedia->fromSeedSource($image) : null;
+        $glyph = $cover === null ? ['image_url' => $image] : [];
 
         $existing = EntryTranslation::query()->where('locale', $locale)->where('slug', $slug)->first();
         if ($existing !== null) {
             // Re-seed: the post's text is admin-owned, but the featured image is canonical here — so
             // refresh just it, so a re-curated photo (new content-hash key) reaches existing posts.
             // The post has one cover: the seed file's row in cover_media_id, with no meta.image_url beside it
-            // (a glyph stays in meta with no id), so a cover the editor moved to its row is replaced, not doubled.
+            // (a glyph stays in meta with no id), so a cover the editor chose is replaced, not doubled.
             $entry = Entry::query()->find($existing->entry_id);
             if ($entry !== null) {
-                [$coverId, $meta] = EntryCover::stored(null, ['image_url' => $image] + Cast::arr($entry->meta), lock: true);
+                [$coverId, $meta] = EntryCover::stored($cover?->id, $glyph + Cast::arr($entry->meta), lock: true);
                 $entry->fill(['cover_media_id' => $coverId, 'meta' => $meta]);
                 if ($entry->isDirty(['cover_media_id', 'meta'])) {
                     $entry->save();
@@ -712,7 +711,7 @@ final readonly class SeedAnVinhContent
             return;
         }
 
-        [$coverId, $meta] = EntryCover::stored(null, ['image_url' => $image], lock: true);
+        [$coverId, $meta] = EntryCover::stored($cover?->id, $glyph, lock: true);
         $entry = Entry::query()->create([
             'type' => 'post',
             'author_id' => $this->owner->id(),

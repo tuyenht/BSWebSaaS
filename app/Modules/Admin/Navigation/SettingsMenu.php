@@ -19,7 +19,8 @@ use Illuminate\Support\Facades\Route;
  * The settings sections the signed-in member may open, in the groups of the design board
  * («Khung quản trị», settings pane): Chung · Nội dung · Tiếp thị & Kết nối · Hệ thống · Nâng cao
  * (folded until opened), each item with its icon and its one-line description (the menu's search
- * also matches it). The member's own «Bảo mật» stays in a «Tài khoản của tôi» group ahead of them.
+ * also matches it). The member's own account («Tài khoản của tôi», with its «Bảo mật») is not
+ * listed here: as on the board, the way in is the user-name menu in the top bar.
  * The settings frame draws this list; the main menu's «Cài đặt» opens it through entryUrl().
  * Hiding an item is navigation only: every route carries its own `can:` check.
  */
@@ -139,7 +140,7 @@ final class SettingsMenu
      */
     private static function site(string $active): array
     {
-        $groups = [self::group('account', [self::item('security', 'admin.account', 'admin.security', 'ri-lock-password')])];
+        $groups = [];
 
         // Site-wide settings only for holders of `settings.manage` (owner/admin/super_admin).
         $manage = Gate::allows('settings.manage');
@@ -151,9 +152,6 @@ final class SettingsMenu
         // Bảo mật & Nâng cao is in the menu for the owner only (maintenance and the other switches
         // only the owner changes); another holder of settings.manage who opens the address reads it.
         $advanced = $manage && ($active === 'advanced' || SiteOwner::is(auth()->user()));
-        // The approval-workflow switchboard is for platform operators only (super_admin enables
-        // approval per site × content type); no tenant role carries this permission.
-        $workflow = $manage && Gate::allows('platform.workflows.manage');
 
         $groups[] = self::group('general', $manage ? [
             self::item('general', 'admin.settings.general', 'admin.gs.title', 'ri-information-2'),
@@ -178,7 +176,6 @@ final class SettingsMenu
         ]);
         $groups[] = self::group('advanced', [
             $advanced ? self::item('advanced', 'admin.settings.advanced', 'admin.adv.title', 'ri-lock-2') : null,
-            $workflow ? self::item('workflow', 'admin.settings.workflows', 'admin.workflow_settings', 'ri-git-branch') : null,
         ], fold: true);
 
         return $groups;
@@ -190,9 +187,7 @@ final class SettingsMenu
      */
     private static function group(string $key, array $items, bool $fold = false): array
     {
-        $label = $key === 'account' ? __('admin.settings_account') : __('admin.set.g.'.$key);
-
-        return ['key' => $key, 'label' => $label, 'fold' => $fold, 'items' => array_values(array_filter($items))];
+        return ['key' => $key, 'label' => __('admin.set.g.'.$key), 'fold' => $fold, 'items' => array_values(array_filter($items))];
     }
 
     /**

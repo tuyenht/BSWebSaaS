@@ -267,7 +267,7 @@ describe('in the slots around posts, lists and products', function (): void {
         $siteId = StorefrontCards::site();
         app(Tenancy::class)->enter($siteId, function (): void {
             $photo = StorefrontCards::media('anh', 960, 720);
-            StorefrontCards::post(StorefrontCards::news(), 'Ống đang đọc', 'ong-dang-doc', CarbonImmutable::parse('2026-09-01 08:00', 'UTC'), ['image_url' => $photo->storage_key]);
+            StorefrontCards::post(StorefrontCards::news(), 'Ống đang đọc', 'ong-dang-doc', CarbonImmutable::parse('2026-09-01 08:00', 'UTC'), cover: $photo);
             $catalog = StorefrontCards::category('Sản phẩm', 'san-pham');
             StorefrontCards::catalog($catalog);
             StorefrontCards::product('Đồ gá kiểm', 'do-ga-kiem', $catalog, $photo, CarbonImmutable::parse('2026-10-02 08:00', 'UTC'));

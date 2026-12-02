@@ -74,6 +74,10 @@ const ADMIN_HAND_BUILT_PARTS = [
     'platform/plans/index.blade.php' => [0, 2, 0],
     // the list's loading line, read out while it loads, as board 20 draws it
     'platform/support/index.blade.php' => [0, 1, 0],
+    // the list's loading line and its error state, as board 04 draws them
+    'platform/sites/index.blade.php' => [0, 2, 0],
+    // the sign-in box's «Đang mở…» line, read out while the link is made, as board 20 draws it
+    'platform/support/start-dialog.blade.php' => [0, 1, 0],
     // + the list's error state
     'platform/tenants/index.blade.php' => [0, 3, 0],
     // the role editor's three live lines its board draws inline: the note under a permission row, the

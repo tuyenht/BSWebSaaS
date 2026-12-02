@@ -326,7 +326,7 @@
                     <h2 class="mb-2.5 text-caption font-bold tracking-[.04em] text-text-muted uppercase">{{ __('admin.em_sender_title') }}</h2>
                     {{-- The sender line as a customer's mailbox shows it --}}
                     <div class="mb-3.5 flex min-w-0 items-center gap-2 rounded border border-dashed border-border bg-surface-muted px-[11px] py-[9px] text-[calc(0.8125rem+var(--user-text-boost))] leading-normal" data-sender-preview>
-                        <x-bs-admin::icon name="ri-mail" class="size-[min(1.5rem,calc(0.875rem+var(--user-text-boost)))] shrink-0 text-text-muted" />
+                        <x-bs-admin::icon name="ri-mail" class="size-ic-sm shrink-0 text-text-muted" />
                         @if ($sender['address'] !== '')
                             <span class="min-w-0 flex-auto text-text [overflow-wrap:normal]">{{ $sender['name'] }} {{ $mailParts('<'.$sender['address'].'>') }}</span>
                         @else
@@ -364,7 +364,7 @@
                                 <span class="flex items-center gap-1"><span id="em-from-ro-l" class="{{ $lab }}">{{ __('admin.em_from_addr') }}</span><x-bs-admin::help-pop :label="__('admin.em_from_help')">{{ $sender['lockedHelp'] }}</x-bs-admin::help-pop></span>
                                 <span role="textbox" aria-readonly="true" aria-labelledby="em-from-ro-l" data-from-locked
                                       class="flex min-w-0 items-center gap-2 rounded border border-border-strong bg-surface-hover px-[11px] py-[9px] text-[calc(0.875rem+var(--user-text-boost))] text-text-muted">
-                                    <x-bs-admin::icon name="ri-lock" class="size-[min(1.5rem,calc(0.875rem+var(--user-text-boost)))] shrink-0" />
+                                    <x-bs-admin::icon name="ri-lock" class="size-ic-sm shrink-0" />
                                     <span class="min-w-0 [overflow-wrap:anywhere]">{{ $sender['locked'] }}</span>
                                 </span>
                             </div>
@@ -427,7 +427,7 @@
                     {{-- a language with no admin texts sends the notice in the fallback one --}}
                     @php($siteLang = is_file(lang_path($siteLang.'.json')) ? $siteLang : (string) config('app.fallback_locale'))
                     <div class="mt-2.5 flex items-start gap-[9px] text-[calc(0.78125rem+var(--user-text-boost))] leading-relaxed text-text-muted">
-                        <x-bs-admin::icon name="ri-translate-2" class="mt-0.5 size-[min(1.5rem,calc(0.875rem+var(--user-text-boost)))] shrink-0 text-text-muted" />
+                        <x-bs-admin::icon name="ri-translate-2" class="mt-0.5 size-ic-sm shrink-0 text-text-muted" />
                         <p class="min-w-0">{!! str_replace('%lang%', '<b class="font-semibold text-text">'.e(config('locales.labels.'.$siteLang) ?? strtoupper($siteLang)).'</b>', e(__('admin.em_notify_lang', ['lang' => '%lang%']))) !!}</p>
                     </div>
                     <div class="mt-3 flex items-start gap-[9px] rounded border border-info-base/28 bg-info-base/7 px-3 py-[11px]">
@@ -462,7 +462,7 @@
                     </div>
                     @if ($testOk)
                         <p id="em-test-msg" class="mt-[9px] flex items-center gap-[7px] text-[calc(0.78125rem+var(--user-text-boost))] leading-normal text-success-text" x-show="! typed" data-test-ok>
-                            <x-bs-admin::icon name="ri-checkbox-circle" class="size-[min(1.5rem,calc(0.875rem+var(--user-text-boost)))] shrink-0" /><span class="min-w-0 [overflow-wrap:anywhere]">{{ $testSentNote }}</span>
+                            <x-bs-admin::icon name="ri-checkbox-circle" class="size-ic-sm shrink-0" /><span class="min-w-0 [overflow-wrap:anywhere]">{{ $testSentNote }}</span>
                         </p>
                     @elseif ($testErr !== '')
                         <x-bs-admin::field-error id="em-test-msg" class="mt-[9px]" x-show="! typed" data-test-err>{{ $testErr }}</x-bs-admin::field-error>

@@ -1104,7 +1104,11 @@ it('colours each row dot and each step node from the workflow, and warns of what
             ->assertSee(__('admin.inbox.seo_no_title'))
             ->assertSee(__('admin.inbox.seo_no_description'));
 
-        $post->update(['meta' => ['image_url' => 'site-1/anh-a1b2c3d4e5f6.jpg']]);
+        // a cover by its row (a storage key in meta is no cover)
+        $post->update(['cover_media_id' => Media::query()->create([
+            'collection' => 'library', 'slug' => 'anh', 'hash' => str_repeat('a', 64),
+            'storage_key' => siteCode(1).'/anh-a1b2c3d4e5f6.jpg', 'disk' => 'r2', 'mime' => 'image/jpeg', 'size' => 1024,
+        ])->id]);
         $post->translationFor('vi')?->update(['excerpt' => 'Một mô tả ngắn', 'seo_title' => 'Tiêu đề Google', 'seo_description' => 'Mô tả Google']);
 
         Livewire::actingAs($reviewer->fresh())->test(ReviewInbox::class)->set('tab', 'queue')

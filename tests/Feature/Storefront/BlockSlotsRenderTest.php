@@ -45,7 +45,7 @@ function slotsGoldenSite(): void
         $photo = StorefrontCards::media('anh', 960, 720);
         $news = StorefrontCards::news();
         foreach (range(1, 6) as $n) {
-            StorefrontCards::post($news, "Ống thép số {$n}", "ong-thep-{$n}", CarbonImmutable::parse('2026-09-01 08:00', 'UTC')->addDays($n), ['image_url' => $photo->storage_key], 'Tóm tắt ngắn.');
+            StorefrontCards::post($news, "Ống thép số {$n}", "ong-thep-{$n}", CarbonImmutable::parse('2026-09-01 08:00', 'UTC')->addDays($n), excerpt: 'Tóm tắt ngắn.', cover: $photo);
         }
         $catalog = StorefrontCards::category('Sản phẩm', 'san-pham');
         StorefrontCards::catalog($catalog);
@@ -101,12 +101,12 @@ function slotsSite(string $name = 'Xưởng Mẫu', string $host = 'mau.platform
         $inner = StorefrontCards::category('Bản tin nội bộ', 'tin-noi-bo', $news, null, 1);
         $jobs = StorefrontCards::category('Tuyển dụng', 'tuyen-dung', null, null, 5);
 
-        $read = StorefrontCards::post($news, $prefix.'Ống đang đọc', 'ong-dang-doc', $at(10), ['image_url' => $photo->storage_key]);
+        $read = StorefrontCards::post($news, $prefix.'Ống đang đọc', 'ong-dang-doc', $at(10), cover: $photo);
         foreach (range(1, 6) as $n) {
-            StorefrontCards::post($news, "{$prefix}Bản tin gốc số {$n} mới", "tin-goc-{$n}", $at($n), ['image_url' => $photo->storage_key]);
+            StorefrontCards::post($news, "{$prefix}Bản tin gốc số {$n} mới", "tin-goc-{$n}", $at($n), cover: $photo);
         }
         foreach (range(1, 3) as $n) {
-            StorefrontCards::post($inner, "{$prefix}Bản tin con số {$n} mới", "tin-con-{$n}", $at(10 + $n), ['image_url' => $photo->storage_key]);
+            StorefrontCards::post($inner, "{$prefix}Bản tin con số {$n} mới", "tin-con-{$n}", $at(10 + $n), cover: $photo);
         }
         StorefrontCards::post($jobs, $prefix.'Việc làm kỹ sư', 'viec-lam-ky-su', $at(30));
 

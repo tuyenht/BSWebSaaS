@@ -59,7 +59,7 @@ final readonly class CustomerPermissions
     }
 
     /** The name of the member's platform group, the highest when they hold several. */
-    private function groupName(User $user): string
+    public function groupName(User $user): string
     {
         $levels = array_map(fn (array $r): int => $r['level'], PermissionRegistry::platformRoles());
         $held = Cast::strings($this->platform->onPlatform(fn () => $user->roles()->pluck('name')->all()));

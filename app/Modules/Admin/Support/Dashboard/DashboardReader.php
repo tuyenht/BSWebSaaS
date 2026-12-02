@@ -156,7 +156,7 @@ final class DashboardReader
             $identity = app(SiteIdentity::class)->for(app(SiteLocale::class)->default()) ?? [];
             $phone = trim(Cast::string($identity['phone'] ?? null)) !== '' || trim(Cast::string($identity['hotline'] ?? null)) !== '';
             $address = trim(Cast::string($identity['address'] ?? null)) !== '';
-            $logo = isset(Cast::arr($identity['media_ids'] ?? null)['logo']) || isset(Cast::arr($identity['legacy_images'] ?? null)['logo']);
+            $logo = isset(Cast::arr($identity['media_ids'] ?? null)['logo']);
             $steps[] = ['key' => 'general', 'done' => $phone && $address, 'url' => route('admin.settings.general')];
             $steps[] = ['key' => 'logo', 'done' => $logo, 'url' => route('admin.settings.seo')];
             // «Chọn ngôn ngữ», where the plan allows a language beside the first one (its `locales.max` counts the

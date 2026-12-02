@@ -251,6 +251,8 @@ branch t-big; { printf '%s\n' '<?php' 'return new class extends Migration {' '  
 git -C "$SRC" add -A && gitc -m big; BIG=$(git -C "$SRC" rev-parse HEAD)
 branch t-kinds
 for p in database/content-packs/p/pages.json package.json resources/js/app.js routes/web.php config/octane.php \
+    database/data/units.csv database/page-templates/README.md database/page-templates/media/hero.jpg database/page-templates/media/hero.png database/page-templates/media/hero.webp database/page-templates/templates.json \
+    database/page-templates-old/x.json database/page-templates/reader.php \
     docker-compose.prod.yml deploy/Caddyfile deploy/media-worker/src/index.js app/Modules/Rbac/Registry/PermissionRegistry.php themes/default/y.blade.php \
     lang/en.json scripts/backup-prod-db.sh scripts/other.mjs tests/Unit/BarTest.php docs/b.md weird/thing.txt; do w "$p" changed; done
 w "docs/Biểu mẫu.dc.html" x; w public/x.php '<?php'; w public/.htaccess x; w public/vendor/.htaccess x; w public/robots.txt x
@@ -339,6 +341,14 @@ EXP="migration A database/migrations/2200_01_01_000000_x.php
 migration-edit M database/migrations/0001_01_01_000000_base.php
 migration-edit D database/migrations/0002_01_01_000000_more.php
 content-pack A database/content-packs/p/pages.json
+data A database/data/units.csv
+data A database/page-templates/README.md
+data A database/page-templates/media/hero.jpg
+data A database/page-templates/media/hero.png
+data A database/page-templates/media/hero.webp
+data A database/page-templates/templates.json
+unknown A database/page-templates-old/x.json
+unknown A database/page-templates/reader.php
 composer-lock M composer.lock
 npm M package.json
 assets M resources/js/app.js

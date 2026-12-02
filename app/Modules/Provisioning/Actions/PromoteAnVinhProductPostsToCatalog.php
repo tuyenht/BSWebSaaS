@@ -16,7 +16,6 @@ use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Media\Models\Media;
-use App\Modules\Media\Services\EnsureMediaFromKey;
 use App\Modules\Media\Support\MediaRefs;
 use App\Modules\Provisioning\Exceptions\DryRunRollback;
 use App\Modules\Shared\Support\Cast;
@@ -75,7 +74,6 @@ final readonly class PromoteAnVinhProductPostsToCatalog
     public function __construct(
         private RouteSync $routes,
         private PathBuilder $paths,
-        private EnsureMediaFromKey $ensureMedia,
         private RichTextSanitizer $sanitizer,
     ) {}
 
@@ -341,22 +339,16 @@ final readonly class PromoteAnVinhProductPostsToCatalog
 
     /**
      * The post's featured image as the product's cover, read as every reader reads it (EntryCover): the
-     * file its cover_media_id names (none when that file is gone or in the Trash), else the old key in
-     * meta, materialized into a Media row.
+     * file its cover_media_id names, none when that file is gone or in the Trash (a glyph or an outside
+     * address is no file).
      */
     private function attachCoverImage(Product $product, Entry $entry): void
     {
-        if (EntryCover::named($entry->cover_media_id)) {
-            $media = Media::query()->whereKey(MediaRefs::id($entry->cover_media_id))->first(['id']);
-            if ($media === null) {
-                return;
-            }
-        } else {
-            $key = EntryCover::metaValue($entry->meta);
-            if ($key === '') {
-                return;
-            }
-            $media = $this->ensureMedia->handle($key);
+        $media = EntryCover::named($entry->cover_media_id)
+            ? Media::query()->whereKey(MediaRefs::id($entry->cover_media_id))->first(['id'])
+            : null;
+        if ($media === null) {
+            return;
         }
 
         // The cover goes first; pictures the product already had keep their order after it (position,

@@ -169,7 +169,7 @@ it('reads the stored card back, and a save that changed nothing on it leaves it 
         $stored = [
             'facts' => [jcFact('Nhà máy 2 – Thạch Thất'), jcFact('Toàn thời gian · SL: 3'), jcFact('Hạn nộp: 15/12/2026'), jcFact('Lương: 9 – 14 triệu/tháng', 'accent')],
             'badge' => ['vi' => 'Tuyển gấp'],
-            'image_url' => 'site/a.jpg',
+            'image_url' => 'shield',   // a glyph: a storage key here would be no cover, dropped by the save
         ];
         $post = jcPost($jobs, $stored);
 

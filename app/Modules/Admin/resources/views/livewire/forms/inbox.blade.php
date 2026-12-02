@@ -239,7 +239,7 @@
     @if ($failed)
         <x-bs-admin::card flush role="alert" data-state="error" class="min-w-0">
             <div class="flex max-w-160 flex-col items-start gap-3 px-6 py-8">
-                <x-bs-admin::icon name="ri-wifi-off" class="size-[calc(2rem+var(--user-text-boost))] text-primary-text" />
+                <x-bs-admin::icon name="ri-wifi-off" class="size-ic-xl text-primary-text" />
                 <h2 class="{{ $h2 }}">{{ __('leads.error_title') }}</h2>
                 <p class="m-0 text-body text-text [text-wrap:pretty]">{{ __('leads.error_text') }}</p>
                 <x-bs-admin::button color="primary" wire:click="$refresh">
@@ -250,7 +250,7 @@
     @elseif ($empty)
         <x-bs-admin::card flush role="status" data-state="empty" class="min-w-0">
             <div class="flex max-w-160 flex-col items-start gap-3 px-6 py-8">
-                <x-bs-admin::icon name="ri-mail-open" class="size-[calc(2rem+var(--user-text-boost))] text-primary-text" />
+                <x-bs-admin::icon name="ri-mail-open" class="size-ic-xl text-primary-text" />
                 <h2 class="{{ $h2 }}">{{ __('leads.empty_title') }}</h2>
                 <p class="m-0 text-body text-text [text-wrap:pretty]">{{ __('leads.empty_text') }}</p>
                 <ol class="m-0 flex list-decimal flex-col gap-1.5 ps-5 text-body text-text">
@@ -280,7 +280,7 @@
                 @endif
                 {{-- From 940 (the screen's own width) the list is the narrow column beside the lead: its filters
                      fold into the one «Lọc» button there too, opening as a panel under it (board 16) --}}
-                <x-bs-admin::filter-panel class="ms-auto" :sections="$sections" :active="$filterCount" :active-narrow="$filterCount + ($tab !== 'all' ? 1 : 0)"
+                <x-bs-admin::filter-panel opens="dropdown" class="ms-auto" :sections="$sections" :active="$filterCount" :active-narrow="$filterCount + ($tab !== 'all' ? 1 : 0)"
                     :split-at="['one' => '@min-[58.75rem]/kl:block', 'sections' => '@min-[58.75rem]/kl:hidden']"
                     clear="clearAllFilters" :clear-closes="true" :results="__('leads.show_n', ['n' => $fmt($countOf($matchN))])" :label="__('admin.list.filter')" />
             </div>
@@ -351,7 +351,7 @@
                     </div>
                 @empty
                     <div class="flex flex-col items-center justify-center gap-2 border-t border-border px-4 py-12 text-center text-body text-text-muted">
-                        <x-bs-admin::icon name="ri-search-eye" class="size-[calc(2rem+var(--user-text-boost))] text-text-faint" />
+                        <x-bs-admin::icon name="ri-search-eye" class="size-ic-xl text-text-faint" />
                         <span>{{ $narrowed ? __('leads.no_match') : ($inTrash ? __('leads.trash_empty') : __('leads.none_here')) }}</span>
                         @if ($narrowed)
                             <x-bs-admin::button variant="outline" color="secondary" wire:click="clearAllFilters">{{ __('admin.list.clear_filters') }}</x-bs-admin::button>
@@ -539,7 +539,7 @@
                 </div>
             @else
                 <div class="flex flex-col items-center justify-center gap-2 px-4 py-12 text-center text-body text-text-muted">
-                    <x-bs-admin::icon name="ri-mail" class="size-[calc(2rem+var(--user-text-boost))] text-text-faint" />
+                    <x-bs-admin::icon name="ri-mail" class="size-ic-xl text-text-faint" />
                     <span>{{ __('leads.pick_one') }}</span>
                 </div>
             @endif

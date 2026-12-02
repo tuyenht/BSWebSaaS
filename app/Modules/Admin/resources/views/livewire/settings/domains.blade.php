@@ -53,7 +53,8 @@
         </x-bs-admin::settings-shell>
     @else
         <div class="flex max-w-295 flex-col gap-3.5">
-            {{-- Breadcrumb, title, description --}}
+            {{-- Breadcrumb, title, description (not inside the console's website page, which has its own) --}}
+            @unless ($embedded)
             <div class="min-w-0">
                 <nav aria-label="{{ __('admin.breadcrumb') }}" class="flex flex-wrap items-center gap-1 text-small text-text-muted">
                     @if ($siteUlid !== null)
@@ -71,6 +72,7 @@
                 <h1 class="mt-1.5 mb-1 text-[calc(1.25rem+var(--user-text-boost))] font-semibold leading-snug text-text-strong">{{ __('admin.domains_title') }}</h1>
                 <p class="m-0 text-body text-text-muted [text-wrap:pretty]">{{ __('admin.domains_desc') }}</p>
             </div>
+            @endunless
 
             @include('admin::livewire.settings.domains-body')
         </div>
