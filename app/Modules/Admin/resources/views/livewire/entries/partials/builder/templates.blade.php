@@ -85,13 +85,13 @@
     <div data-tpl-ask>
         <x-bs-admin::confirm-dialog state="ask" cancel="cancelAsk()" confirm="choose('replace')" busy="busy !== null" icon="ri-layout-grid">
             <p class="m-0 [overflow-wrap:anywhere]" x-text="ask ? ask.text : ''"></p>
-            <p class="m-0 text-small text-text-muted" x-show="busy !== null" style="display: none" role="status">{{ __('entries.tpl.going') }}</p>
             <template x-if="ask && error !== ''">
                 <x-bs-admin::alert color="danger" icon="ri-error-warning" data-tpl-ask-error>
                     <b class="block">{{ __('entries.tpl.err_title') }}</b>
                     <span class="block text-small" x-text="error"></span>
                 </x-bs-admin::alert>
             </template>
+            <p class="m-0 inline-flex items-center gap-2 text-small text-text-muted" x-show="busy !== null" style="display: none" role="status"><x-bs-admin::icon name="ri-loader-4" class="size-4 shrink-0 animate-spin motion-reduce:animate-none" />{{ __('entries.tpl.going') }}</p>
             <x-slot:alt>
                 <x-bs-admin::button variant="outline" color="secondary" x-on:click="choose('append')" x-bind:aria-busy="busy !== null ? 'true' : 'false'" x-bind:aria-disabled="busy !== null ? 'true' : 'false'" data-tpl-append>
                     <x-bs-admin::icon name="ri-add" class="size-ic" />
