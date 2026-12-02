@@ -31,6 +31,7 @@ Xem vì sao nó sập, rồi bật lại đúng dịch vụ đó:
 
 ```
 docker logs --tail 40 bsweb_prod_app
+grep -aoE '^\[[^]]+\] [a-z]+\.(ERROR|CRITICAL|ALERT|EMERGENCY)' /opt/bswebsaas/prod/storage/logs/laravel.log | tail -5
 docker restart bsweb_prod_app
 ```
 
