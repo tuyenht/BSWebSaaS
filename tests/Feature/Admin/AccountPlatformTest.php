@@ -5,6 +5,7 @@ use App\Modules\Admin\Support\PlatformSettings;
 use App\Modules\Admin\Support\SecretCipher;
 use App\Modules\Identity\Models\SocialIdentity;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\TwoFactor\TwoFactorService;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -42,12 +43,18 @@ function consoleUrl(string $path = ''): string
     return 'http://'.config('tenancy.platform_host').$path;
 }
 
-function consoleOperator(string $role = 'super_admin', array $attributes = []): User
+/** An operator; staff are expected to use an authenticator app, so one is on unless $twoFactor is false. */
+function consoleOperator(string $role = 'super_admin', array $attributes = [], bool $twoFactor = true): User
 {
     $user = User::factory()->create(['password' => Hash::make('old-password-123'), ...$attributes]);
     app(PlatformAccess::class)->onPlatform(fn () => $user->assignRole($role));
     app(PlatformAccess::class)->forgetMemo();
     RateLimiter::clear('account-reauth:'.$user->id);
+    if ($twoFactor) {
+        $service = app(TwoFactorService::class);
+        $secret = $service->generateSecret();
+        $service->enable($user, $secret, totpCode($secret, -1));
+    }
 
     return $user->fresh();
 }
@@ -203,4 +210,30 @@ it('opens within a fixed query budget on the console and reads no website table'
             expect($statement)->not->toContain('site_settings')->not->toContain('site_notifications');
         }
     }
+});
+
+it('opens on «Bảo mật» with the board\'s warning while an operator has no authenticator app', function (): void {
+    $operator = consoleOperator(twoFactor: false);
+
+    $html = (string) $this->actingAs($operator)->get(consoleUrl('/account?tab=prefs'))->assertOk()->getContent();
+    expect($html)->toContain(e(__('admin.account.tfa_plat_need_title')))
+        ->toContain(e(__('admin.account.tfa_plat_chip')))
+        ->toContain('id="ac-h-tfa"')
+        ->not->toContain('id="ac-h-ntf"');
+
+    consoleAccountPage($operator)->assertSet('tab', 'security');
+});
+
+it('never offers or allows turning the authenticator app off on the console', function (): void {
+    $operator = consoleOperator();
+
+    $html = (string) $this->actingAs($operator)->get(consoleUrl('/account?tab=security'))->assertOk()->getContent();
+    expect($html)->toContain(e(__('admin.account.tfa_plat_rule')))
+        ->toContain(e(__('admin.account.tfa_plat_chip')))
+        ->not->toContain("openDialog('disable')")
+        ->not->toContain(e(__('admin.account.tfa_plat_need_title')));
+
+    consoleAccountPage($operator)->call('openDialog', 'disable')->assertSet('dialogOpen', false)
+        ->set('confirmPassword', 'old-password-123')->call('disableTwoFactor')->assertForbidden();
+    expect($operator->fresh()->two_factor_confirmed_at)->not->toBeNull();
 });

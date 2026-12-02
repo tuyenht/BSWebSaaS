@@ -51,7 +51,7 @@
              configuration lives under the sidebar's Cài đặt group, not here. --}}
         <a href="{{ \App\Modules\Admin\Support\AdminPlane::route('account') }}" wire:navigate role="menuitem"
            class="flex min-h-menu-row items-center gap-2.5 px-4 py-2 text-body text-text transition-colors hover:bg-surface-hover any-pointer-coarse:min-h-menu-row-touch">
-            <x-bs-admin::icon name="user" class="size-4 text-body-muted" />
+            <x-bs-admin::icon name="user" class="size-4 text-text-muted" />
             {{ __('admin.settings_account') }}
         </a>
 

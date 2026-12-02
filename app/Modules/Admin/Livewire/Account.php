@@ -232,6 +232,10 @@ final class Account extends Component
         $this->fillProfile($this->member());
         $this->tab = in_array($this->tab, self::TABS, true) ? $this->tab : 'profile';
         $this->tfaStep = $this->pendingSecret() !== null && $this->member()->two_factor_confirmed_at === null ? 1 : 0;
+        // Platform staff must use an authenticator app: until it is on, the page opens on «Bảo mật».
+        if (AdminPlane::isPlatform() && $this->member()->two_factor_confirmed_at === null) {
+            $this->tab = 'security';
+        }
     }
 
     public function updatedTab(): void
@@ -536,7 +540,9 @@ final class Account extends Component
 
         $allowed = match ($kind) {
             'enable' => ! $twoFactorOn,
-            'regen', 'disable' => $twoFactorOn,
+            'regen' => $twoFactorOn,
+            // Platform staff cannot turn the authenticator app off from the console.
+            'disable' => $twoFactorOn && ! AdminPlane::isPlatform(),
             'unlink' => $user->socialIdentities()->where('provider', $provider)->exists(),
             default => false,
         };
@@ -584,6 +590,7 @@ final class Account extends Component
     public function disableTwoFactor(): void
     {
         $this->writable();
+        abort_if(AdminPlane::isPlatform(), 403);
         $this->resetErrorBag('confirmPassword');
         $user = $this->member();
         if ($this->dialog !== 'disable' || $user->two_factor_confirmed_at === null) {
@@ -937,6 +944,7 @@ final class Account extends Component
             'roleLabel' => RoleLabel::topOf($user),
             'siteName' => ! $platform && app(CurrentSite::class)->hasId() ? app(SiteDirectory::class)->nameOfCurrent(app(CurrentSite::class)) : '',
             'twoFactorOn' => $twoFactorOn,
+            'needTwoFactor' => $platform && ! $twoFactorOn,
             'twoFactorSince' => $twoFactorOn ? app(SiteTime::class)->forDisplay($user->two_factor_confirmed_at)?->format('d/m/Y') : null,
             'codesLeft' => count(Cast::strings($user->two_factor_recovery_codes)),
             'tfaQr' => $secret !== null ? app(TwoFactorService::class)->qrSvg($user, $secret) : null,

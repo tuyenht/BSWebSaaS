@@ -60,6 +60,12 @@
                 <span><strong>{{ $t('ro_title') }}</strong> {{ $t('ro_body') }}</span>
             </div>
         @endif
+        @if ($needTwoFactor)
+            <div class="ac-al" data-k="warning" role="note">
+                <x-bs-admin::icon name="ri-shield-keyhole" class="mt-0.5 {{ $glyph }}" />
+                <span><strong>{{ $t('tfa_plat_need_title') }}</strong> {{ $t('tfa_plat_need_body') }}</span>
+            </div>
+        @endif
 
         <div class="ac-body">
             <nav class="ac-card ac-nav" role="tablist" aria-orientation="vertical" aria-label="{{ $t('tabs_label') }}"
@@ -267,6 +273,9 @@
                                 @else
                                     <span class="ac-chip" data-t="warn"><x-bs-admin::icon name="ri-shield" class="{{ $small }}" />{{ $t('tfa_off') }}</span>
                                 @endif
+                                @if ($platform)
+                                    <span class="ac-chip" data-t="brand"><x-bs-admin::icon name="ri-lock-2" class="{{ $small }}" />{{ $t('tfa_plat_chip') }}</span>
+                                @endif
                             </div>
                             <div class="ac-cb">
                                 <p class="ac-rule text-text">{{ $t('tfa_intro') }}</p>
@@ -345,6 +354,9 @@
                                             <x-bs-admin::icon name="ri-refresh" class="{{ $small }}" />{{ $t('regen') }}
                                         </x-bs-admin::button>
                                     </div>
+                                    @if ($platform)
+                                        <p class="ac-rule flex items-start gap-1.5"><x-bs-admin::icon name="ri-lock-2" class="mt-0.5 {{ $small }}" /><span>{{ $t('tfa_plat_rule') }}</span></p>
+                                    @else
                                     <div class="m-0 h-px bg-border"></div>
                                     <div class="ac-tfa">
                                         <div><div class="ac-sub">{{ $t('tfa_disable') }}</div><p class="ac-rule">{{ $t('tfa_disable_body') }}</p></div>
@@ -352,6 +364,7 @@
                                             <x-bs-admin::icon name="ri-shield-cross" class="{{ $small }}" />{{ $t('tfa_disable') }}
                                         </x-bs-admin::button>
                                     </div>
+                                    @endif
                                 @endif
                                 @if ($readOnly)
                                     <span class="ac-why"><x-bs-admin::icon name="ri-lock" class="mt-0.5 {{ $small }}" />{{ $t('ro_body') }}</span>
