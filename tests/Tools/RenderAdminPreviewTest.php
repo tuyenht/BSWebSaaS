@@ -1849,17 +1849,22 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect($ownAsk)->toContain('giữ nguyên');
     file_put_contents($dir.'/media-trash-own-ask.html', $swap($html, $ownAsk, $media));
     // the file detail drawer: a picture with its Vietnamese description and an English one still
-    // missing, and a file in the Trash with «Khôi phục» and its days left
-    [$liveUlid, $trashUlid] = app(Tenancy::class)->enter(1, function (): array {
+    // missing, used as the cover of a post with a long title («Đang dùng ở» with a row that wraps),
+    // and a file in the Trash with «Khôi phục» and its days left
+    [$liveUlid, $trashUlid] = app(Tenancy::class)->enter(1, function () use ($owner): array {
         Media::query()->where('slug', 'anh-xuong-3')->update(['alt' => json_encode(['vi' => 'Máy phay CNC 5 trục đang gia công khuôn nhôm']),
             'title' => json_encode(['vi' => 'Máy phay CNC 5 trục'])]);
+        $covered = Entry::query()->create(['type' => 'post', 'status' => 'draft', 'author_id' => $owner->id,
+            'cover_media_id' => Media::query()->where('slug', 'anh-xuong-3')->value('id'), 'meta' => []]);
+        $covered->translations()->create(['locale' => 'vi', 'title' => 'Lắp đặt dây chuyền gia công CNC cho nhà máy số 3 tại Khu công nghiệp Quang Minh, Mê Linh',
+            'slug' => 'lap-dat-day-chuyen-cnc-nha-may-so-3', 'status' => 'draft', 'body' => ['blocks' => []]]);
         $gone = Media::query()->where('slug', 'anh-xuong-4')->firstOrFail();
         $gone->delete();
 
         return [(string) Media::query()->where('slug', 'anh-xuong-3')->value('ulid'), $gone->ulid];
     });
     $detail = app(Tenancy::class)->enter(1, fn (): string => $withSnapshot($library()->call('openDetail', $liveUlid)));
-    expect($detail)->toContain('data-bs-lazy="bsMediaDrawer"', 'wire:model="detailAlt.en"');
+    expect($detail)->toContain('data-bs-lazy="bsMediaDrawer"', 'wire:model="detailAlt.en"', 'Lắp đặt dây chuyền gia công CNC');
     file_put_contents($dir.'/media-detail.html', $swap($html, $detail, $media));
     $trashed = app(Tenancy::class)->enter(1, fn (): string => $withSnapshot(Livewire::actingAs($owner)->test(Library::class)
         ->call('setFolder', '~trash')->call('openDetail', $trashUlid)));
