@@ -542,8 +542,8 @@ final class Account extends Component
         $allowed = match ($kind) {
             'enable' => ! $twoFactorOn,
             'regen' => $twoFactorOn,
-            // Platform staff cannot turn the authenticator app off from the console.
-            'disable' => $twoFactorOn && ! AdminPlane::isPlatform(),
+            // Platform staff cannot turn the authenticator app off, on the console or on a website.
+            'disable' => $twoFactorOn && ! $this->keepsAuthenticator($user),
             'unlink' => $user->socialIdentities()->where('provider', $provider)->exists(),
             default => false,
         };
@@ -591,9 +591,9 @@ final class Account extends Component
     public function disableTwoFactor(): void
     {
         $this->writable();
-        abort_if(AdminPlane::isPlatform(), 403);
-        $this->resetErrorBag('confirmPassword');
         $user = $this->member();
+        abort_if($this->keepsAuthenticator($user), 403);
+        $this->resetErrorBag('confirmPassword');
         if ($this->dialog !== 'disable' || $user->two_factor_confirmed_at === null) {
             return;
         }
@@ -946,6 +946,8 @@ final class Account extends Component
             'siteName' => ! $platform && app(CurrentSite::class)->hasId() ? app(SiteDirectory::class)->nameOfCurrent(app(CurrentSite::class)) : '',
             'twoFactorOn' => $twoFactorOn,
             'needTwoFactor' => $platform && ! $twoFactorOn,
+            // only the «Bảo mật» tab shows it: other tabs ask nothing more of the database
+            'keepsAuthenticator' => $this->tab === 'security' && $this->keepsAuthenticator($user),
             'twoFactorSince' => $twoFactorOn ? app(SiteTime::class)->forDisplay($user->two_factor_confirmed_at)?->format('d/m/Y') : null,
             'codesLeft' => count(Cast::strings($user->two_factor_recovery_codes)),
             'tfaQr' => $secret !== null ? app(TwoFactorService::class)->qrSvg($user, $secret) : null,
@@ -1091,6 +1093,16 @@ final class Account extends Component
         abort_unless($user instanceof User, 403);
 
         return $user;
+    }
+
+    /**
+     * Platform staff must keep the authenticator app on: on the console, and on any website they are
+     * also a member of (accounts are shared, so a website's page reaches the same account). Asked
+     * once per request at most (PlatformAccess memoizes it); the console's boot has already asked.
+     */
+    private function keepsAuthenticator(User $user): bool
+    {
+        return AdminPlane::isPlatform() || app(PlatformAccess::class)->isOperator($user);
     }
 
     /** Never on someone's behalf: staff signed in for support only look. */

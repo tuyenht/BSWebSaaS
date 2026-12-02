@@ -12,6 +12,7 @@ use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\RateLimiter;
 use Livewire\Livewire;
 
@@ -239,4 +240,57 @@ it('never offers or allows turning the authenticator app off on the console', fu
     consoleAccountPage($operator)->call('openDialog', 'disable')->assertSet('dialogOpen', false)
         ->set('confirmPassword', 'old-password-123')->call('disableTwoFactor')->assertForbidden();
     expect($operator->fresh()->two_factor_confirmed_at)->not->toBeNull();
+});
+
+/** The account page as a Livewire test on website 1's host (a.test), inside its tenant context. */
+function siteAccountPage(User $user, Closure $steps): void
+{
+    app()->instance('request', Request::create('http://a.test/admin/account'));
+    app(Tenancy::class)->enter(1, fn () => $steps(Livewire::actingAs($user)->test(Account::class)));
+}
+
+it('keeps an operator\'s authenticator app on from a website they are also a member of', function (): void {
+    Notification::fake();
+    $operator = consoleOperator();
+    app(Tenancy::class)->enter(1, fn () => grantRole($operator, 'editor', ['entries.view']));
+    $operator = $operator->fresh();
+    app(PlatformAccess::class)->forgetMemo();
+
+    // the website's page shows what the console shows: the chip and the rule line, no off button
+    $html = (string) $this->actingAs($operator)->get('http://a.test/admin/account?tab=security')->assertOk()->getContent();
+    expect($html)->toContain(e(__('admin.account.tfa_plat_rule')))
+        ->toContain(e(__('admin.account.tfa_plat_chip')))
+        ->not->toContain("openDialog('disable')")
+        ->not->toContain(e(__('admin.account.tfa_plat_need_title')));
+
+    siteAccountPage($operator, fn ($page) => $page->call('openDialog', 'disable')->assertSet('dialogOpen', false));
+    // a request sent straight to the endpoint, with the password, is refused all the same
+    siteAccountPage($operator, fn ($page) => $page->set('confirmPassword', 'old-password-123')
+        ->call('disableTwoFactor')->assertForbidden());
+
+    $fresh = $operator->fresh();
+    expect($fresh->two_factor_confirmed_at)->not->toBeNull()
+        ->and($fresh->two_factor_secret)->not->toBeNull()
+        ->and(DB::connection('pgsql_admin')->table('audit_logs')->where('action', 'auth.2fa.disabled')->where('actor_id', $operator->id)->count())->toBe(0);
+    Notification::assertNothingSentTo($operator);
+});
+
+it('still lets a website member who is no operator turn the authenticator app off there', function (): void {
+    $member = User::factory()->create(['password' => Hash::make('old-password-123')]);
+    app(Tenancy::class)->enter(1, fn () => grantRole($member, 'editor', ['entries.view']));
+    RateLimiter::clear('account-reauth:'.$member->id);
+    $service = app(TwoFactorService::class);
+    $secret = $service->generateSecret();
+    $service->enable($member, $secret, totpCode($secret, -1));
+    $member = $member->fresh();
+
+    $html = (string) $this->actingAs($member)->get('http://a.test/admin/account?tab=security')->assertOk()->getContent();
+    expect($html)->toContain("openDialog('disable')")
+        ->not->toContain(e(__('admin.account.tfa_plat_rule')))
+        ->not->toContain(e(__('admin.account.tfa_plat_chip')));
+
+    siteAccountPage($member, fn ($page) => $page->call('openDialog', 'disable')->assertSet('dialogOpen', true)
+        ->set('confirmPassword', 'old-password-123')->call('disableTwoFactor')
+        ->assertHasNoErrors()->assertSet('dialogOpen', false));
+    expect($member->fresh()->two_factor_confirmed_at)->toBeNull();
 });
