@@ -82,13 +82,13 @@ export function trusted(event, { origin, frames, count }) {
         case 'insert':
             return whole(d.at, 0, count) ? d : null;
         case 'key':
-            // Escape and Tab; Ctrl/⌘ + Z, Y or D (shift: whether Shift was held); Delete or Backspace on
+            // Escape and Tab; Ctrl/⌘ + Z, Y or D (shift: whether Shift was held, repeat: a key held down); Delete or Backspace on
             // a block's own button (i: which)
             if (d.key === 'Escape' || d.key === 'Tab') {
                 return d;
             }
             if (['z', 'y', 'd'].includes(d.key)) {
-                return typeof d.shift === 'boolean' ? d : null;
+                return typeof d.shift === 'boolean' && (d.repeat === undefined || typeof d.repeat === 'boolean') ? d : null;
             }
             return (d.key === 'Delete' || d.key === 'Backspace') && whole(d.i, 0, count - 1) ? d : null;
         default:
@@ -881,7 +881,10 @@ export function builder(cfg) {
             } else if (d.type === 'key' && d.key === 'Escape') {
                 this.escape(true);
             } else if (d.type === 'key' && ['z', 'y', 'd'].includes(d.key)) {
-                this.hotkey(d.key, d.shift);
+                // a held Ctrl+Z in the page stops after a refused step, as it does here
+                if (!(d.repeat === true && this.stepStuck)) {
+                    this.hotkey(d.key, d.shift);
+                }
             } else if (d.type === 'key' && (d.key === 'Delete' || d.key === 'Backspace')) {
                 if (current(this.frames[this.shown], this.rev) && typeof this.names[d.i] === 'string') {
                     this.remove(d.i, true);
