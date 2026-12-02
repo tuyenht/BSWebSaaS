@@ -283,7 +283,8 @@ it('gives the workflow list text links the main-control height, the touch size o
     // "Xem sơ đồ các bước" and "… bài chờ duyệt" sit in a list row, not a table name cell: they
     // take the normal hit size (40 with a mouse at the default text size, 44 from Lớn and on touch)
     $source = (string) file_get_contents(app_path('Modules/Admin/resources/views/livewire/workflow-settings.blade.php'));
-    preg_match('/<a href="\{\{ route\(\'admin\.entries\.review\'.*?class="([^"]*)"/s', $source, $pending);
+    // the link goes to the website's own admin (the console is another host): $reviewBase + the route path
+    preg_match('/<a href="\{\{ \$reviewBase\.route\(\'admin\.entries\.review\'.*?class="([^"]*)"/s', $source, $pending);
     preg_match('/<button\b[^>]*?class="([^"]*)"[^>]*>\{\{ __\(\'admin\.wf\.view_steps\'\) \}\}/s', $source, $steps);
 
     foreach ([$pending[1] ?? '', $steps[1] ?? ''] as $class) {
