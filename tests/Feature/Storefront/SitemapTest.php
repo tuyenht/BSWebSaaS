@@ -14,6 +14,7 @@ use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteSetting;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 
 /*
  * SitemapController + robots.txt dynamic route (§5 SEO bundle).
@@ -528,14 +529,25 @@ function sitemapSeedOtherCo(): Site
     return Site::query()->firstWhere('name', 'Other Co');
 }
 
+/** The library row of the current site with this key, made inside the site (sitemapSeedPages calls it there). */
+function sitemapCover(string $key): Closure
+{
+    return fn (): Media => Media::query()->create([
+        'storage_key' => $key, 'mime' => 'image/jpeg', 'size' => 10, 'original_filename' => basename($key), 'hash' => hash('sha256', $key), 'slug' => Str::slug(basename($key)),
+    ]);
+}
+
 /** Seeds one published page per $covers entry (null = no cover) and returns their slugs. */
 function sitemapSeedPages(Site $site, array $covers): void
 {
     app(Tenancy::class)->enter($site->id, function () use ($covers): void {
         foreach ($covers as $slug => $cover) {
+            // a picture of the library is a cover by its row; meta holds only a glyph or an outside address
+            $media = $cover instanceof Closure ? $cover() : null;
             $entry = Entry::query()->create([
                 'type' => 'page', 'status' => 'published', 'published_at' => now(),
-                'meta' => $cover === null ? [] : ['image_url' => $cover],
+                'cover_media_id' => $media?->id,
+                'meta' => is_string($cover) ? ['image_url' => $cover] : [],
             ]);
             $entry->translations()->create(['locale' => 'vi', 'title' => $slug, 'slug' => $slug, 'status' => 'published']);
             app(RouteSync::class)->sync($entry, 'vi', $slug);
@@ -546,7 +558,8 @@ function sitemapSeedPages(Site $site, array $covers): void
 it('lists the cover of a page as an image:image and nothing for a page without one', function (): void {
     $site = sitemapSeedOtherCo();
     sitemapSeedPages($site, [
-        'with-cover' => 'tenant/posts/cover-0123456789ab.jpg',
+        'with-cover' => sitemapCover('tenant/posts/cover-0123456789ab.jpg'),
+        'old-key' => 'tenant/posts/cu-0123456789ab.jpg',   // it used to list this picture; a key in meta is no cover now
         'no-cover' => null,
         'icon-only' => 'building',
         'full-link' => 'https://cdn.example.test/a&b.jpg',
@@ -564,6 +577,7 @@ it('lists the cover of a page as an image:image and nothing for a page without o
     expect($block('with-cover'))->toContain('<image:image><image:loc>')
         ->toContain('tenant/posts/cover-0123456789ab.jpg')
         ->and($block('no-cover'))->not->toContain('image:image')
+        ->and($block('old-key'))->not->toContain('image:image')
         ->and($block('icon-only'))->not->toContain('image:image')
         ->and($block('full-link'))->toContain('<image:loc>https://cdn.example.test/a&amp;b.jpg</image:loc>')
         ->and(substr_count($xml, '<image:image>'))->toBe(2);
@@ -611,11 +625,11 @@ it('reads the images in the same queries however many pages carry one', function
     };
 
     $this->get('http://other.platform.test/sitemap.xml')->assertOk(); // warm caches
-    sitemapSeedPages($site, ['a' => 'tenant/posts/a-0123456789ab.jpg']);
+    sitemapSeedPages($site, ['a' => sitemapCover('tenant/posts/a-0123456789ab.jpg')]);
     $few = $count();
     sitemapSeedPages($site, array_combine(
         array_map(fn (int $i): string => "p{$i}", range(1, 12)),
-        array_map(fn (int $i): string => "tenant/posts/p{$i}-0123456789ab.jpg", range(1, 12)),
+        array_map(fn (int $i): Closure => sitemapCover("tenant/posts/p{$i}-0123456789ab.jpg"), range(1, 12)),
     ));
     $many = $count();
 

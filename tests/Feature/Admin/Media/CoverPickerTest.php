@@ -42,10 +42,10 @@ function seedPickableMedia(array $attrs = []): Media
     ], $attrs));
 }
 
-/** A draft page of site 1 with $key as its cover (the caller is inside Tenancy::enter). */
-function coverPickerPage(?string $key = null, ?string $alt = null): Entry
+/** A draft page of site 1 with $cover as its cover, by its row: a storage key in meta is no cover (the caller is inside Tenancy::enter). */
+function coverPickerPage(?Media $cover = null, ?string $alt = null): Entry
 {
-    $page = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'meta' => $key !== null ? ['image_url' => $key] : []]);
+    $page = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'cover_media_id' => $cover?->id, 'meta' => []]);
     $page->translations()->create(['locale' => 'vi', 'title' => 'A', 'slug' => 'a', 'status' => 'draft', 'body' => ['blocks' => []], 'cover_alt' => $alt]);
 
     return $page;
@@ -95,7 +95,7 @@ it('loads an existing cover into the editor on edit', function (): void {
         $media = seedPickableMedia(['width' => 1600, 'height' => 900, 'original_filename' => 'xuong-may.png']);
 
         Livewire::actingAs($editor->fresh())
-            ->test(Editor::class, ['ulid' => coverPickerPage($media->storage_key)->ulid])
+            ->test(Editor::class, ['ulid' => coverPickerPage($media)->ulid])
             ->assertSet('coverUlid', $media->ulid)
             ->assertSee(__('entries.ed.cover_img', ['name' => 'xuong-may.png']))
             ->assertSee(__('entries.ed.cover_ratio_ok'))
@@ -112,7 +112,7 @@ it('warns when the cover is not landscape 16:9', function (): void {
         $media = seedPickableMedia(['width' => 800, 'height' => 800]);
 
         Livewire::actingAs($editor->fresh())
-            ->test(Editor::class, ['ulid' => coverPickerPage($media->storage_key)->ulid])
+            ->test(Editor::class, ['ulid' => coverPickerPage($media)->ulid])
             ->assertSee(__('entries.ed.cover_ratio_warn'))
             ->assertDontSee(__('entries.ed.cover_ratio_ok'));
     });
@@ -124,7 +124,7 @@ it('removes the cover with «Hoàn tác» that puts the picture and its words ba
     app(Tenancy::class)->enter(1, function () use ($editor): void {
         grantRole($editor, 'editor', ['entries.create', 'entries.edit.any', 'media.view']);
         $media = seedPickableMedia();
-        $page = coverPickerPage($media->storage_key, 'Thợ đứng máy');
+        $page = coverPickerPage($media, 'Thợ đứng máy');
 
         $test = Livewire::actingAs($editor->fresh())
             ->test(Editor::class, ['ulid' => $page->ulid])
@@ -159,7 +159,7 @@ it('does not put back a cover that left the library before «Hoàn tác», and a
         grantRole($editor, 'editor', ['entries.create', 'entries.edit.any', 'media.view']);
         $media = seedPickableMedia();
         $test = Livewire::actingAs($editor->fresh())
-            ->test(Editor::class, ['ulid' => coverPickerPage($media->storage_key)->ulid])
+            ->test(Editor::class, ['ulid' => coverPickerPage($media)->ulid])
             ->call('clearCover');
         $seq = $test->get('coverToastSeq');
 
@@ -204,7 +204,7 @@ it('refuses a cover change in a language other than the website\'s default', fun
         grantRole($editor, 'editor', ['entries.create', 'entries.edit.any', 'media.view']);
         $media = seedPickableMedia();
         $other = seedPickableMedia(['slug' => 'khac', 'hash' => str_repeat('e', 64), 'storage_key' => 'a/library/khac-eeeeeeeeeeee.png']);
-        $page = coverPickerPage($media->storage_key);
+        $page = coverPickerPage($media);
         $page->translations()->create(['locale' => 'en', 'title' => 'A en', 'slug' => 'a-en', 'status' => 'draft', 'body' => ['blocks' => []]]);
         $guard = __('entries.ed.shared_guard', ['lang' => 'Tiếng Việt']);
 
@@ -291,7 +291,7 @@ it('shows the cover card and picture without media.view, with no buttons, and fo
     app(Tenancy::class)->enter(1, function () use ($editor): void {
         grantRole($editor, 'editor', ['entries.create', 'entries.edit.any']); // no media.view
         $media = seedPickableMedia(['original_filename' => 'xuong-may.png']);
-        $page = coverPickerPage($media->storage_key);
+        $page = coverPickerPage($media);
 
         Livewire::actingAs($editor->fresh())
             ->test(Editor::class, ['ulid' => $page->ulid])
@@ -360,13 +360,15 @@ function coverPickerPageById(Media $media, string $slug = 'theo-ma'): Entry
 }
 
 describe('covers named by their row', function (): void {
-    it('shows a cover named only by its row, with the same queries as one named by its old key', function (): void {
+    // It used to compare with a cover named by its old key, which is not read any more: no cover, one query fewer.
+    it('shows a cover named by its row, and none for a storage key left in meta, at no more queries', function (): void {
         $editor = User::factory()->create();
 
         app(Tenancy::class)->enter(1, function () use ($editor): void {
             grantRole($editor, 'editor', ['entries.create', 'entries.edit.any', 'media.view']);
             $media = seedPickableMedia(['width' => 1600, 'height' => 900, 'original_filename' => 'xuong-may.png']);
-            $byKey = coverPickerPage($media->storage_key);
+            $byKey = coverPickerPage();
+            Entry::query()->whereKey($byKey->id)->update(['meta' => json_encode(['image_url' => $media->storage_key])]);
             $byId = coverPickerPageById($media);
             $user = $editor->fresh();
             $count = function (Entry $page) use ($user): int {
@@ -383,7 +385,10 @@ describe('covers named by their row', function (): void {
                 ->assertSet('coverUlid', $media->ulid)
                 ->assertSee(__('entries.ed.cover_img', ['name' => 'xuong-may.png']))
                 ->assertSee(__('entries.ed.cover_ratio_ok'));
-            expect($count($byId))->toBe($count($byKey));
+            Livewire::actingAs($user)->test(Editor::class, ['ulid' => $byKey->ulid])
+                ->assertSet('coverUlid', '')
+                ->assertDontSee('xuong-may.png');
+            expect($count($byKey))->toBeLessThanOrEqual($count($byId));
         });
     });
 
@@ -427,45 +432,54 @@ describe('covers named by their row', function (): void {
         });
     });
 
-    it('writes an untouched old key as its row on the next save, and leaves a glyph as it is', function (): void {
+    // An untouched old key used to be written as its row on the next save; it is no cover now and goes.
+    it('drops a storage key from meta on the next save, and leaves a glyph and an outside address as they are', function (): void {
         $editor = User::factory()->create();
 
         app(Tenancy::class)->enter(1, function () use ($editor): void {
             grantRole($editor, 'editor', ['entries.create', 'entries.edit.any', 'media.view']);
             $media = seedPickableMedia();
-            $page = coverPickerPage($media->storage_key, 'Thợ đứng máy');
+            $page = coverPickerPage(null, 'Thợ đứng máy');
+            Entry::query()->whereKey($page->id)->update(['meta' => json_encode(['image_url' => $media->storage_key])]);
+            $outside = coverPickerPageById($media, 'anh-ngoai');
+            Entry::query()->whereKey($outside->id)->update(['cover_media_id' => null, 'meta' => json_encode(['image_url' => 'https://cdn.example.test/a/b.jpg'])]);
             $glyph = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'meta' => ['image_url' => 'gear']]);
             $glyph->translations()->create(['locale' => 'vi', 'title' => 'G', 'slug' => 'bieu-tuong', 'status' => 'draft', 'body' => ['blocks' => []]]);
 
             Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid])
+                ->assertSet('coverUlid', '')
                 ->set('title', 'A mới')->call('save')->assertHasNoErrors();
+            Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $outside->ulid])
+                ->set('title', 'B mới')->call('save')->assertHasNoErrors();
+            expect(Entry::query()->find($outside->id)?->meta)->toBe(['image_url' => 'https://cdn.example.test/a/b.jpg'])
+                ->and(Entry::query()->find($outside->id)?->cover_media_id)->toBeNull();
             Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $glyph->ulid])
                 ->assertSet('coverUlid', '')
                 ->set('title', 'G mới')->call('save')->assertHasNoErrors();
 
             $saved = Entry::query()->find($page->id);
-            expect($saved?->cover_media_id)->toBe($media->id)
+            expect($saved?->cover_media_id)->toBeNull()
                 ->and($saved?->meta)->not->toHaveKey('image_url')
-                ->and($saved?->translationFor('vi')?->cover_alt)->toBe('Thợ đứng máy')   // the same picture: its words stay
                 ->and(Entry::query()->find($glyph->id)?->meta)->toBe(['image_url' => 'gear'])
                 ->and(Entry::query()->find($glyph->id)?->cover_media_id)->toBeNull();
         });
     });
 
-    it('asks nothing in a second tab when the first only moved the same picture from its old key to its row', function (): void {
+    // Tab B used to have read an old key the first tab then wrote as its row; only rows are read now.
+    it('asks nothing in a second tab when the first saved the same picture', function (): void {
         $editor = User::factory()->create();
 
         app(Tenancy::class)->enter(1, function () use ($editor): void {
             grantRole($editor, 'editor', ['entries.create', 'entries.edit.any', 'media.view']);
             $media = seedPickableMedia();
-            $page = coverPickerPage($media->storage_key);
+            $page = coverPickerPage($media);
             $tabA = Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid]);
             $tabB = Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid]);
 
             $tabA->call('save')->assertHasNoErrors()->assertSet('stale', null);
             expect(Entry::query()->find($page->id)?->cover_media_id)->toBe($media->id);
 
-            // tab B read the old key; the stored row names the same file: no «someone else saved» question
+            // the stored row names the same file tab B read: no «someone else saved» question
             $tabB->set('excerpt', 'Tab B')->call('save')->assertHasNoErrors()->assertSet('stale', null);
 
             $saved = Entry::query()->find($page->id);
@@ -501,7 +515,7 @@ describe('covers named by their row', function (): void {
             grantRole($editor, 'editor', ['entries.create', 'entries.edit.any', 'media.view']);
             $media = seedPickableMedia();
             $other = seedPickableMedia(['slug' => 'khac', 'hash' => str_repeat('e', 64), 'storage_key' => 'a/library/khac-eeeeeeeeeeee.png']);
-            $page = coverPickerPage($media->storage_key);
+            $page = coverPickerPage($media);
 
             // the form as the editor before this change left it in the browser: the cover as its key, no marks
             $oldTab = function (string $key) use ($editor, $page) {
@@ -510,7 +524,7 @@ describe('covers named by their row', function (): void {
                 unset($snapshot['checksum'], $snapshot['data']['coverUlid'], $snapshot['data']['coverTouched'], $snapshot['data']['coverById'],
                     $snapshot['data']['saved'][0]['coverUlid']);
                 $snapshot['data']['coverImageKey'] = $key;
-                $snapshot['data']['saved'][0]['coverImageKey'] = $page->fresh()->meta['image_url'] ?? '';
+                $snapshot['data']['saved'][0]['coverImageKey'] = Media::query()->whereKey($page->fresh()->cover_media_id)->value('storage_key') ?? '';
                 $snapshot['checksum'] = Checksum::generate($snapshot);
                 $form->snapshot = $snapshot;
 
@@ -526,7 +540,6 @@ describe('covers named by their row', function (): void {
             expect($saved?->cover_media_id)->toBe($media->id)->and($saved?->meta)->not->toHaveKey('image_url');
 
             // changed in that form before the change: the picture it picked, as its row
-            Entry::query()->whereKey($page->id)->update(['cover_media_id' => null, 'meta' => json_encode(['image_url' => $media->storage_key])]);
             $oldTab($other->storage_key)->set('title', 'A mới hơn')
                 ->assertSet('coverUlid', $other->ulid)
                 ->call('save')->assertHasNoErrors();

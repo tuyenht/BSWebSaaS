@@ -33,7 +33,7 @@ function variantPage(array $blocks): string
         StorefrontCards::product('Jig kiểm VF7', 'jig-vf7', $jigs, $photo, CarbonImmutable::parse('2026-10-02 08:00', 'UTC'));
 
         $news = StorefrontCards::news();
-        StorefrontCards::post($news, 'Khánh thành xưởng', 'khanh-thanh', CarbonImmutable::parse('2026-10-05 23:30', 'UTC'), ['image_url' => $photo->storage_key], 'Xưởng mới.');
+        StorefrontCards::post($news, 'Khánh thành xưởng', 'khanh-thanh', CarbonImmutable::parse('2026-10-05 23:30', 'UTC'), excerpt: 'Xưởng mới.', cover: $photo);
 
         StorefrontCards::page('/khoi', 'Các khối', $blocks);
     });

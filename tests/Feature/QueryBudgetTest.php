@@ -121,13 +121,14 @@ it('renders the storefront home with its brand images set within the budget plus
         ->and($count)->toBeLessThanOrEqual($budget);
 });
 
-it('renders the storefront home with only the older brand URLs within the home budget', function (): void {
+// The older addresses used to be drawn; they are not read now, so they still cost no query and draw nothing.
+it('renders the storefront home with only older brand addresses within the home budget, drawing none', function (): void {
     $budget = 11; // no media id set: the brand images cost no query
     app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->create(['group_name' => 'general', 'key' => 'brand', 'value' => [
         'name' => 'An Vinh', 'logo' => 'https://files.baoson.net/s/brand/logo.png', 'favicon' => 'https://files.baoson.net/s/brand/logo.png?w=64',
     ]]));
 
-    $count = countQueries(fn () => $this->get('http://a.test/')->assertOk()->assertSee('s/brand/logo.png?w=64', false));
+    $count = countQueries(fn () => $this->get('http://a.test/')->assertOk()->assertDontSee('s/brand/logo.png', false));
 
     expect($count)->toBeLessThanOrEqual($budget);
 });
@@ -210,7 +211,8 @@ it('renders the storefront home with a heading mask picture within the budget pl
     });
     $url = e(app(MediaUrlResolver::class)->fileUrl($mask->storage_key));
 
-    foreach ([['mask_ulid' => $mask->ulid], ['mask_media' => $mask->storage_key]] as $setting) {
+    // a key left from before the picture was named by its row draws nothing, and costs nothing (it used to draw it)
+    foreach ([['mask_ulid' => $mask->ulid], ['mask_media' => $mask->storage_key]] as $i => $setting) {
         app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->updateOrCreate(['group_name' => 'theme', 'key' => 'heading_decor'], ['value' => $setting]));
 
         $html = '';
@@ -218,7 +220,7 @@ it('renders the storefront home with a heading mask picture within the budget pl
             $html = $this->get('http://a.test/')->assertOk()->getContent();
         });
 
-        expect($html)->toContain('--sf-decor-mask:url('.$url.')')
+        expect(str_contains($html, '--sf-decor-mask:url('.$url.')'))->toBe($i === 0)
             ->and($count)->toBeLessThanOrEqual($budget);
     }
 });

@@ -12,7 +12,7 @@ use App\Modules\Media\Models\Mediable;
 
 /**
  * Keeps the library's "in use" row of an entry's featured picture (EntryCoverUsage) in step with
- * its meta: written when an entry is created with a picture, its picture changes or it is restored
+ * its cover_media_id: written when an entry is created with a picture, its picture changes or it is restored
  * from the Trash, in that save's transaction, whichever path saved it.
  *
  * Cleans an entry's block image and featured picture usage rows when the entry is PERMANENTLY
@@ -33,7 +33,7 @@ final class EntryObserver
 {
     public function created(Entry $entry): void
     {
-        if (EntryCoverUsage::keyOf($entry->meta) !== null || $entry->cover_media_id !== null) {
+        if ($entry->cover_media_id !== null) {
             EntryCoverUsage::sync($entry);
         }
         if ($entry->status === 'published') {
@@ -43,9 +43,7 @@ final class EntryObserver
 
     public function updated(Entry $entry): void
     {
-        // getOriginal() still holds the stored meta while `updated` runs
-        if ($entry->wasChanged('cover_media_id')
-            || ($entry->wasChanged('meta') && EntryCoverUsage::keyOf($entry->getOriginal('meta')) !== EntryCoverUsage::keyOf($entry->meta))) {
+        if ($entry->wasChanged('cover_media_id')) {
             EntryCoverUsage::sync($entry);
         }
         if ($entry->wasChanged('status') && $entry->status === 'published') {
@@ -54,7 +52,7 @@ final class EntryObserver
     }
 
     /** A move to the Trash (a soft delete) of the Home page is refused; a purge from the Trash is not. */
-    /** Back from the Trash: its cover row is made to match its meta (a no-op when it already does). */
+    /** Back from the Trash: its cover row is made to match its cover_media_id (a no-op when it already does). */
     public function restored(Entry $entry): void
     {
         EntryCoverUsage::sync($entry);

@@ -7,7 +7,8 @@ namespace App\Modules\Media\Support;
 use stdClass;
 
 /**
- * Rewrites the storage keys a stored JSON document names, after the files moved (media:rekey-site).
+ * Finds (and can rewrite) the storage keys a stored JSON document names, after the files moved.
+ * media:rekey-site only counts with it: it stores no document, so nothing it rewrites is kept.
  * A string is rewritten when it IS a moved key (`an-vinh/hero/x-ab12.jpg`) or a full address on one
  * of the media hosts whose path ends with one (`https://files.example/an-vinh/hero/x-ab12.jpg?w=640`,
  * the base path and the query kept); every other string is left as it is, so text that merely

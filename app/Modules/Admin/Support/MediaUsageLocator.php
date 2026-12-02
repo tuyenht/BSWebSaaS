@@ -19,14 +19,13 @@ use App\Modules\Media\Models\Media;
 use App\Modules\Media\Models\Mediable;
 use App\Modules\Tenancy\Models\SiteProfile;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Support\Facades\DB;
 
 /**
  * Finds which content uses a media master, and constrains the library grid to used/unused. Media
  * usage is only partly centralised in `mediables` (the branch list is its one producer so far), so
  * this reads the real relations directly: a product's gallery (product_images.media_id), an entry's cover image
- * (named by storage key in entry.meta['image_url'], read through its "in use" row: mediables
- * collection `cover`, EntryCoverUsage, written with every save of the entry), a category's picture
+ * (entries.cover_media_id, read through its "in use" row: mediables collection `cover`,
+ * EntryCoverUsage, written with every save of the entry), a category's picture
  * (taxonomies.cover_media_id) and the site's four brand images (site_profiles: logo, logo on a dark
  * background, favicon, share image; role `brand`, kind `site`) and the site's branch and factory
  * pictures (mediables collection `branch`, written with the branch list; role `content`, kind
@@ -84,7 +83,7 @@ final readonly class MediaUsageLocator
             ];
         }
 
-        // Cover — the entry's featured/OG image (its "in use" row, kept with the entry's meta).
+        // Cover — the entry's featured/OG image (its "in use" row, kept with the entry's cover_media_id).
         $covered = Mediable::query()->where('media_id', $media->id)->where('mediable_type', 'entry')
             ->where('collection', EntryCoverUsage::COLLECTION)->select('mediable_id');
         foreach (Entry::query()->with('translations')->whereIn('id', $covered)->get() as $entry) {
@@ -355,8 +354,8 @@ final readonly class MediaUsageLocator
      * (who may send a file to the Trash) any row naming the file keeps it, the owner in the Trash too:
      * restoring that product or post still finds its picture.
      *
-     * An entry's featured picture is read from its "in use" row (EntryCoverUsage), so the filter
-     * scans no entry's meta; the protective reading (without $liveOwners) also reads the meta keys.
+     * An entry's featured picture is read from its "in use" row (EntryCoverUsage); the protective
+     * reading (without $liveOwners) also reads entries.cover_media_id itself.
      *
      * @param  Builder<Media>  $query
      */
@@ -367,11 +366,10 @@ final readonly class MediaUsageLocator
             $galleryMediaIds->whereIn('product_id', Product::query()->select('id'));
         }
         // An entry's featured picture: its "in use" row (collection cover) for a live entry. Without
-        // $liveOwners the meta keys are read too, so a cover set by a road that skipped the model (a
-        // raw import before the next reconcile) still keeps its file out of the Trash, the meta of a
-        // post in the Trash too, so restoring it still finds its picture.
-        $coverKeys = $liveOwners ? null : Entry::withTrashed()->whereNotNull('meta->image_url')->select(DB::raw("meta->>'image_url'"));
-        // … and the covers named by id (NOT IN with a NULL in the list matches nothing, so no NULLs)
+        // $liveOwners the column is read too, so a cover set by a road that skipped the model (a raw
+        // import before the next reconcile) still keeps its file out of the Trash, the cover of a post
+        // in the Trash too, so restoring it still finds its picture (NOT IN with a NULL in the list
+        // matches nothing, so no NULLs).
         $coverIds = $liveOwners ? null : Entry::withTrashed()->whereNotNull('cover_media_id')->select('cover_media_id');
         $blockMediaIds = $liveOwners
             ? Mediable::query()->whereIn('collection', [BlockMediaUsage::COLLECTION, EntryCoverUsage::COLLECTION])->where('mediable_type', 'entry')
@@ -392,9 +390,8 @@ final readonly class MediaUsageLocator
         }
 
         if ($used) {
-            $query->where(function (Builder $q) use ($galleryMediaIds, $coverKeys, $coverIds, $blockMediaIds, $categoryMediaIds, $brandMediaIds): void {
+            $query->where(function (Builder $q) use ($galleryMediaIds, $coverIds, $blockMediaIds, $categoryMediaIds, $brandMediaIds): void {
                 $q->whereIn('id', $galleryMediaIds)
-                    ->when($coverKeys !== null, fn (Builder $q) => $q->orWhereIn('storage_key', $coverKeys))
                     ->when($coverIds !== null, fn (Builder $q) => $q->orWhereIn('id', $coverIds))
                     ->orWhereIn('id', $blockMediaIds)
                     ->orWhereIn('id', $categoryMediaIds)
@@ -405,7 +402,6 @@ final readonly class MediaUsageLocator
         }
 
         $query->whereNotIn('id', $galleryMediaIds)
-            ->when($coverKeys !== null, fn (Builder $q) => $q->whereNotIn('storage_key', $coverKeys))
             ->when($coverIds !== null, fn (Builder $q) => $q->whereNotIn('id', $coverIds))
             ->whereNotIn('id', $blockMediaIds)
             ->whereNotIn('id', $categoryMediaIds)

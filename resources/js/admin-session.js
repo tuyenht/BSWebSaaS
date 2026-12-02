@@ -286,12 +286,20 @@ function supportBar({ left, words }) {
         words,
         left,
         timer: null,
+        sizer: null,
         init() {
             this.tick();
             this.timer = setInterval(() => this.tick(), 1000);
+            // The bar wraps on a narrow screen or a large text size; the topbar and everything that sticks
+            // under it follow its real height (the stylesheet's 3rem is the one-line height).
+            const root = document.documentElement.style;
+            this.sizer = new ResizeObserver(() => root.setProperty('--support-bar-h', Math.ceil(this.$el.getBoundingClientRect().height) + 'px'));
+            this.sizer.observe(this.$el);
         },
         destroy() {
             clearInterval(this.timer);
+            this.sizer?.disconnect();
+            document.documentElement.style.removeProperty('--support-bar-h');
         },
         tick() {
             this.left = Math.max(0, left - Math.floor((performance.now() - start) / 1000));
