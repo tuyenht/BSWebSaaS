@@ -215,13 +215,16 @@ it('opens within a fixed query budget on the console and reads no website table'
 it('opens on «Bảo mật» with the board\'s warning while an operator has no authenticator app', function (): void {
     $operator = consoleOperator(twoFactor: false);
 
-    $html = (string) $this->actingAs($operator)->get(consoleUrl('/account?tab=prefs'))->assertOk()->getContent();
+    $html = (string) $this->actingAs($operator)->get(consoleUrl('/account'))->assertOk()->getContent();
     expect($html)->toContain(e(__('admin.account.tfa_plat_need_title')))
         ->toContain(e(__('admin.account.tfa_plat_chip')))
-        ->toContain('id="ac-h-tfa"')
-        ->not->toContain('id="ac-h-ntf"');
-
+        ->toContain('id="ac-h-tfa"');
     consoleAccountPage($operator)->assertSet('tab', 'security');
+
+    // a link to another tab (the notifications page's «Tùy chọn thông báo», the language reload) lands
+    // there, still under the warning
+    $prefs = (string) $this->actingAs($operator)->get(consoleUrl('/account?tab=prefs'))->assertOk()->getContent();
+    expect($prefs)->toContain('id="ac-h-ntf"')->toContain(e(__('admin.account.tfa_plat_need_title')));
 });
 
 it('never offers or allows turning the authenticator app off on the console', function (): void {

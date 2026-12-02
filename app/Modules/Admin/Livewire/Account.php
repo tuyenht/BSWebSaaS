@@ -232,8 +232,9 @@ final class Account extends Component
         $this->fillProfile($this->member());
         $this->tab = in_array($this->tab, self::TABS, true) ? $this->tab : 'profile';
         $this->tfaStep = $this->pendingSecret() !== null && $this->member()->two_factor_confirmed_at === null ? 1 : 0;
-        // Platform staff must use an authenticator app: until it is on, the page opens on «Bảo mật».
-        if (AdminPlane::isPlatform() && $this->member()->two_factor_confirmed_at === null) {
+        // Platform staff must use an authenticator app: until it is on, the page opens on «Bảo mật»
+        // unless a link asked for another tab (the warning above the tabs shows on every tab).
+        if ($this->tab === 'profile' && AdminPlane::isPlatform() && $this->member()->two_factor_confirmed_at === null) {
             $this->tab = 'security';
         }
     }
