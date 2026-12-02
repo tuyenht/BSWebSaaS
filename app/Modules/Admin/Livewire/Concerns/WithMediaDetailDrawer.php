@@ -253,8 +253,8 @@ trait WithMediaDetailDrawer
         $trashed = $media->trashed();
         $image = str_starts_with($media->mime, 'image/');
         $urls = app(MediaUrlResolver::class);
-        $usages = app(MediaUsageLocator::class)->usagesFor($media, $source);
-        $groups = ['product' => [], 'cover' => [], 'content' => [], 'brand' => []];
+        ['listed' => $usages, 'more' => $more, 'total' => $total] = app(MediaUsageLocator::class)->placesOf($media, $source);
+        $groups = ['product' => [], 'description' => [], 'cover' => [], 'content' => [], 'brand' => []];
         foreach ($usages as $u) {
             $groups[$u['role'] === 'gallery' ? 'product' : $u['role']][] = $u;
         }
@@ -275,7 +275,7 @@ trait WithMediaDetailDrawer
         } elseif (! $trashed && $own && ! $mayTrash) {
             $why = ! $mine
                 ? __('media.drw.why_theirs', ['name' => $uploader !== '' ? $uploader : __('media.drw.someone')])
-                : __('media.drw.why_used', ['n' => count($usages)]);
+                : __('media.drw.why_used', ['n' => $total]);
         }
 
         $retention = Cast::int(config('media.trash_retention_days', 30), 30);
@@ -306,7 +306,9 @@ trait WithMediaDetailDrawer
             'base' => $this->detailBase,
             'uploader' => $uploader,
             'groups' => array_filter($groups),
-            'useN' => count($usages),
+            'useN' => $total,
+            // products beyond the ones listed under «Sản phẩm» and «Mô tả sản phẩm»
+            'more' => ['product' => $more['gallery'], 'description' => $more['description']],
             'mayTrash' => $mayTrash && MediaDeleteRights::some(),
             'mayRestore' => $mayRestore,
             'why' => $why,
