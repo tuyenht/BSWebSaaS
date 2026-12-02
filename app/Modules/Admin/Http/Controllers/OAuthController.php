@@ -182,6 +182,13 @@ final readonly class OAuthController
         // An operator linking an account on the console: no website to enter, the platform's shared
         // app only.
         if ($console) {
+            // The start and this callback share the console's host and session, so the link is
+            // finished only by the operator who started it: a consent page passed to someone else,
+            // or a shared browser where another person has signed in since, links nothing.
+            if (Auth::id() !== $userId) {
+                return $this->failTo($origin, $purpose, OAuthError::Failed);
+            }
+
             return $this->complete($request, $origin, $provider, $purpose, $verifier, $userId, $nonceHash);
         }
 

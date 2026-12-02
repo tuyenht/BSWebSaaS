@@ -342,6 +342,30 @@ it('links the account to the signed-in operator and comes back to the console\'s
     $this->actingAs($operator)->get((string) $back)->assertOk()->assertSee(__('admin.account.linked_done'));
 });
 
+it('links nothing when the consent comes back to someone other than the operator who started it', function (): void {
+    consoleGoogleReady();
+    Http::fake([
+        'oauth2.googleapis.com/*' => Http::response(['access_token' => 'at']),
+        'openidconnect.googleapis.com/*' => Http::response(['sub' => 'g-victim', 'email' => 'v@gmail.example', 'email_verified' => true]),
+    ]);
+    $operator = consoleOperator();
+
+    // the consent page passed to another signed-in person
+    $state = consoleLinkStart($this, $operator);
+    $other = consoleOperator('support');
+    $this->actingAs($other)->get(consoleCallback('code=the-code&state='.urlencode($state)))
+        ->assertRedirect(route('platform.account', ['tab' => 'linked', 'oauth_error' => 'failed']));
+
+    // or finished by nobody signed in
+    $state = consoleLinkStart($this, $operator);
+    auth()->logout();
+    $this->get(consoleCallback('code=the-code&state='.urlencode($state)))->assertRedirect();
+
+    expect(SocialIdentity::query()->where('sub', 'g-victim')->exists())->toBeFalse()
+        ->and(linkedAuditRows($operator))->toBe(0)->and(linkedAuditRows($other))->toBe(0);
+    Http::assertNothingSent();
+});
+
 it('refuses an identity that is already another account\'s, as a website does', function (): void {
     consoleGoogleReady();
     $other = User::factory()->create();
