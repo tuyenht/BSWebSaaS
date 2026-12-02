@@ -148,6 +148,22 @@ return new class extends Migration {
         DB::statement('CREATE INDEX CONCURRENTLY IF NOT EXISTS sites_extra_idx ON sites (extra)');
     }
 };"; git -C "$SRC" add -A && gitc -m colconc; COLCONC=$(git -C "$SRC" rev-parse HEAD)
+# the project's usual column add: outside a transaction with a short lock-timeout retry, no index (allowed), and
+# the same column with the schema builder's concurrent index (refused)
+branch t-briefly; w database/migrations/2300_01_01_000000_add_col_and_idx.php "<?php
+return new class extends Migration {
+    public \$withinTransaction = false;
+    public function up(): void {
+        \$this->briefly(fn () => Schema::table('sites', fn (\$t) => \$t->text('extra')->nullable()));
+    }
+};"; git -C "$SRC" add -A && gitc -m briefly; BRIEFLY=$(git -C "$SRC" rev-parse HEAD)
+branch t-online; w database/migrations/2300_01_01_000000_add_col_and_idx.php "<?php
+return new class extends Migration {
+    public \$withinTransaction = false;
+    public function up(): void {
+        Schema::table('sites', function (\$t) { \$t->text('extra')->nullable(); \$t->index('extra')->online(); });
+    }
+};"; git -C "$SRC" add -A && gitc -m online; ONLINE=$(git -C "$SRC" rev-parse HEAD)
 branch t-rawalter; w database/migrations/2300_01_01_000000_add_col_and_idx.php "<?php
 return new class extends Migration {
     public \$withinTransaction = false;
@@ -556,6 +572,10 @@ fresh "$RAWALTER"; release "${CC_REL[@]}"; launch
 ok '[ "$RC" = 1 ] && says "DỪNG (bước 1)" && says "tách làm hai tệp"' "a raw lower-case alter table add column beside CONCURRENTLY is refused too"
 fresh "$CONIDX"; release "${CC_REL[@]}"; launch
 ok '! says "tách làm hai tệp" && says "OK   migration mới (theo thứ tự tên)"' "a constraint change beside a CONCURRENTLY index passes the check"
+fresh "$BRIEFLY"; release "${CC_REL[@]}"; launch
+ok '! says "tách làm hai tệp" && says "OK   migration mới (theo thứ tự tên)"' "a short column add outside a transaction with no concurrent index passes the check"
+fresh "$ONLINE"; release "${CC_REL[@]}"; launch
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 1)" && says "tách làm hai tệp"' "a column change beside the schema builder's ->online() index is refused"
 fresh "$MULTILINE"; release "${CC_REL[@]}"; launch
 ok '[ "$RC" = 1 ] && says "DỪNG (bước 1)" && says "tách làm hai tệp"' "a column added after a constraint, across lines and with extra spaces, is refused"
 fresh "$CONN"; release "${CC_REL[@]}"; launch

@@ -220,10 +220,13 @@ mig_colchange() { # mig_colchange <git dir> <commit> <name>: true when the file 
     # whenTableHasColumn/whenTableDoesntHaveColumn, any Schema::connection (what it goes on to do cannot be read
     # reliably, so it counts), or raw SQL that adds, drops, alters or renames a COLUMN. Matched in bash on the whole
     # file, newlines folded: no pipe, so no early exit of grep under pipefail. Row security, storage settings,
-    # constraints, a new or dropped table do not count
+    # constraints, a new or dropped table do not count, nor any change in a file that builds no index concurrently
     local t r=1
     t=$(mig_scan "$@"); t=${t//$'\n'/ }; t=${t//$'\t'/ }; t=${t//\\n/ }; t=${t//\\t/ }   # also PHP's written \n \t
     shopt -s nocasematch
+    # only a file that builds an index concurrently (raw CONCURRENTLY or the schema builder's ->online()) holds
+    # the stale plans open for long; a short column change on its own outside a transaction is the usual way
+    if ! [[ $t =~ CONCURRENTLY || $t =~ -\>[[:space:]]*online[[:space:]]*\( ]]; then shopt -u nocasematch; return 1; fi
     [[ $t =~ Schema::(connection|table|dropColumns|whenTableHasColumn|whenTableDoesntHaveColumn)[[:space:]]*\( ]] && r=0
     # a table dropped or renamed and then created again under a name the pooled plans still point at
     [[ $t =~ Schema::(drop|dropIfExists|rename)[[:space:]]*\( && $t =~ Schema::create[[:space:]]*\( ]] && r=0
