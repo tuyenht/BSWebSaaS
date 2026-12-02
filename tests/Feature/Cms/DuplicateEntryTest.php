@@ -143,7 +143,8 @@ it('refuses to copy an entry that is in the Trash', function (): void {
     });
 });
 
-it('carries the cover as its row: an id stays, an old key of a library picture becomes its id, a glyph stays in meta', function (): void {
+// An old key of a library picture used to become its row in the copy; it is no cover now and is not copied.
+it('carries the cover as its row, a glyph and an outside address in meta, and no storage key', function (): void {
     $editor = User::factory()->create();
 
     app(Tenancy::class)->enter(1, function () use ($editor): void {
@@ -162,13 +163,16 @@ it('carries the cover as its row: an id stays, an old key of a library picture b
         $byId = $copyOf(['cover_media_id' => $media->id, 'meta' => ['subtitle' => 'Phụ']], 'theo-ma');
         $byKey = $copyOf(['meta' => ['image_url' => $media->storage_key]], 'theo-khoa');
         $glyph = $copyOf(['meta' => ['image_url' => 'gear']], 'bieu-tuong');
+        $outside = $copyOf(['meta' => ['image_url' => 'https://cdn.example.test/a/b.jpg']], 'anh-ngoai');
 
         expect($byId->cover_media_id)->toBe($media->id)
             ->and($byId->meta)->toBe(['subtitle' => 'Phụ'])
-            ->and($byKey->cover_media_id)->toBe($media->id)
+            ->and($byKey->cover_media_id)->toBeNull()
             ->and($byKey->meta)->not->toHaveKey('image_url')
             ->and($glyph->cover_media_id)->toBeNull()
-            ->and($glyph->meta)->toBe(['image_url' => 'gear']);
+            ->and($glyph->meta)->toBe(['image_url' => 'gear'])
+            ->and($outside->cover_media_id)->toBeNull()
+            ->and($outside->meta)->toBe(['image_url' => 'https://cdn.example.test/a/b.jpg']);
     });
 });
 

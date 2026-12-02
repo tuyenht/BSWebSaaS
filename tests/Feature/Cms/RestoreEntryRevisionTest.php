@@ -334,14 +334,15 @@ it('restores the shared fields and records every language when they change, leav
         $first = restoreMedia('bia-dau', 'c');
         $second = restoreMedia('bia-sau', 'd');
 
-        $page = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'meta' => ['image_url' => $first->storage_key]]);
+        // Covers by their row (this test used to start from storage keys, which no restore follows now).
+        $page = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'cover_media_id' => $first->id, 'meta' => []]);
         $page->translations()->create(['locale' => 'vi', 'title' => 'Trang', 'slug' => 'trang', 'status' => 'draft', 'body' => ['blocks' => []]]);
         $page->translations()->create(['locale' => 'en', 'title' => 'Page', 'slug' => 'page', 'status' => 'draft', 'body' => ['blocks' => []]]);
         app(PublishEntry::class)->handle($page->fresh(), 'vi', $actor);
         $v1 = EntryRevision::query()->where('entry_id', $page->id)->where('locale', 'vi')->sole();
 
         // Later: a new cover, and new English text.
-        $page->update(['meta' => ['image_url' => $second->storage_key]]);
+        $page->update(['cover_media_id' => $second->id]);
         $page->translationFor('en')->update(['title' => 'Page, rewritten']);
         app(RecordEntryRevision::class)->forAllLocales($page->fresh(), RevisionKind::Edit, $actor);   // as a live save records them
         $before = EntryRevision::query()->where('entry_id', $page->id)->count();
@@ -349,7 +350,6 @@ it('restores the shared fields and records every language when they change, leav
         app(RestoreEntryRevision::class)->handle($v1, $actor);
 
         $page = $page->fresh();
-        // the version's old key comes back as its file's row, with no key beside it
         expect($page->cover_media_id)->toBe($first->id)
             ->and($page->meta)->not->toHaveKey('image_url')
             ->and($page->translationFor('en')->title)->toBe('Page, rewritten');
@@ -360,6 +360,31 @@ it('restores the shared fields and records every language when they change, leav
             ->and($restores[0]->snapshot)->toMatchArray(['title' => 'Page, rewritten', 'cover_media_id' => $first->id, 'meta' => []]);
     });
 });
+
+it('restores a version holding a storage key with no cover and no key, and a glyph or an outside address as it was', function (string $kept, ?string $restored): void {
+    $editor = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($editor, $kept, $restored): void {
+        grantRole($editor, 'editor', ['entries.edit.any', 'entries.publish']);
+        $actor = $editor->fresh();
+        $media = restoreMedia('bia-cu', 'c');
+        $now = restoreMedia('bia-nay', 'd');
+        $page = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'meta' => ['image_url' => $kept === 'key' ? $media->storage_key : $kept, 'subtitle' => 'Phụ']]);
+        $page->translations()->create(['locale' => 'vi', 'title' => 'Trang', 'slug' => 'trang', 'status' => 'draft', 'body' => ['blocks' => []]]);
+        app(PublishEntry::class)->handle($page->fresh(), 'vi', $actor);
+        $v1 = EntryRevision::query()->where('entry_id', $page->id)->where('locale', 'vi')->sole();
+        $page->update(['cover_media_id' => $now->id, 'meta' => []]);
+
+        app(RestoreEntryRevision::class)->handle($v1, $actor);
+
+        expect($page->fresh()->cover_media_id)->toBeNull()
+            ->and($page->fresh()->meta)->toEqual(['subtitle' => 'Phụ'] + ($restored === null ? [] : ['image_url' => $restored]));
+    });
+})->with([
+    'a storage key of a live file' => ['key', null],
+    'a glyph' => ['shield', 'shield'],
+    'an outside address' => ['https://cdn.example.test/a/b.jpg', 'https://cdn.example.test/a/b.jpg'],
+]);
 
 it('records only the restored language when the shared fields are unchanged', function (): void {
     $editor = User::factory()->create();

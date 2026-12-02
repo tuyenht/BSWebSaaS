@@ -147,10 +147,10 @@ trait EditsPendingChange
         }
         $shared = $change->content['shared'] ?? [];
         // the cover: the file its cover_media_id names (read only when it names one; none when it
-        // names no live file), else, with no id, the meta's key
+        // names no live file)
         $coverId = $shared['cover_media_id'] ?? null;
         if (array_key_exists('meta', $shared) || EntryCover::named($coverId)) {
-            $this->loadCover($coverId, $shared['meta'] ?? null);
+            $this->loadCover($coverId);
         }
         if (array_key_exists('meta', $shared)) {
             if ($this->type === 'post') {
@@ -290,7 +290,6 @@ trait EditsPendingChange
         }
 
         return self::keysSorted($before) === self::keysSorted($text['body'])
-            // the same picture, also when the form names by its row the one the website still names by its key
             && EntryCover::same($entry->cover_media_id, $entry->meta, $coverId, $meta)
             && ($this->type !== 'post' || ! $this->postPropsRead || (DisplayDate::of($entry->meta) === DisplayDate::of($meta) && $entry->template_override === $this->formTemplate($entry->template_override)))
             && ($this->type !== 'post' || $primary === ($this->storedCategories($entry)[0] ?? null))

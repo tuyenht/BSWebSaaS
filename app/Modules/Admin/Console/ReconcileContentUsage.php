@@ -138,7 +138,7 @@ class ReconcileContentUsage extends Command
             ->when($decor !== null, fn ($query) => $query->where('mediable_id', '!=', $decor?->getKey()))
             ->delete();
         if ($decor !== null) {
-            HeadingDecorInput::syncMaskUsage(Cast::int($decor->getKey()), $decor->value);
+            HeadingDecorInput::syncMaskUsage(Cast::int($decor->getKey()), HeadingDecorInput::maskId($decor->value));
             $count++;
         }
 

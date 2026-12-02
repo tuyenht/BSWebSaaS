@@ -29,9 +29,8 @@ function shareSite(bool $withCover = true): array
     $post = app(Tenancy::class)->enter($siteId, function () use ($withCover): int {
         $brand = StorefrontCards::media('marca-chia-se', 2400, 1260);
         SiteProfile::query()->firstOrFail()->update(['og_image_media_id' => $brand->id]);
-        $meta = $withCover ? ['image_url' => StorefrontCards::media('anh-bia')->storage_key] : [];
 
-        return StorefrontCards::post(StorefrontCards::news(), 'Bài chia sẻ', 'bai-chia-se', null, $meta)->id;
+        return StorefrontCards::post(StorefrontCards::news(), 'Bài chia sẻ', 'bai-chia-se', null, cover: $withCover ? StorefrontCards::media('anh-bia') : null)->id;
     });
 
     return ['site' => $siteId, 'post' => $post];
@@ -158,7 +157,7 @@ it('connects to the media host only when the post draws a cover from it', functi
     pickShare($site, $post, $picked->id);
     expect(shareHead())->toContain('anh-chon-rieng')->not->toContain('rel="preconnect"');
 
-    app(Tenancy::class)->enter($site, fn () => DB::table('entries')->where('id', $post)->update(['meta' => json_encode(['image_url' => StorefrontCards::media('anh-bia')->storage_key])]));
+    app(Tenancy::class)->enter($site, fn () => DB::table('entries')->where('id', $post)->update(['cover_media_id' => StorefrontCards::media('anh-bia')->id]));
     expect(shareHead())->toContain('<link rel="preconnect" href="https://files.test">');
 });
 

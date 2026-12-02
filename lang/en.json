@@ -6391,7 +6391,6 @@
     "admin.seoset.share_from_library": "Image from the library",
     "admin.seoset.err_share_image": "This image cannot be used: it was deleted, is in the trash or does not belong to this website. Please choose another image.",
     "admin.seoset.err_share_type": "Only a JPG, PNG, WebP or GIF image can be used — Facebook and Zalo cannot show this file. Please choose another image.",
-    "admin.seoset.share_old": "Image set earlier",
     "admin.seoset.ins.page": "+ Page name",
     "admin.seoset.ins.site": "+ Website name",
     "admin.seoset.ins.page_aria": "Insert the page name into the title pattern for other pages",

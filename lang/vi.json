@@ -6391,7 +6391,6 @@
     "admin.seoset.share_from_library": "Ảnh từ thư viện",
     "admin.seoset.err_share_image": "Ảnh này không dùng được: ảnh đã bị xóa, đang ở thùng rác hoặc không thuộc website này. Hãy chọn ảnh khác.",
     "admin.seoset.err_share_type": "Chỉ chọn được ảnh JPG, PNG, WebP hoặc GIF — Facebook, Zalo không hiện được tệp này. Hãy chọn ảnh khác.",
-    "admin.seoset.share_old": "Ảnh đặt trước đây",
     "admin.seoset.ins.page": "+ Tên trang",
     "admin.seoset.ins.site": "+ Tên website",
     "admin.seoset.ins.page_aria": "Chèn tên trang vào mẫu tiêu đề trang con",
