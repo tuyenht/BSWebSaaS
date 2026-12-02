@@ -177,9 +177,9 @@ test('reads a written body with nothing to see as empty', () => {
 // would, with its options).
 let runs = 0;
 const GLOBALS = ['window', 'document', 'HTMLElement', 'Element', 'MutationObserver', 'requestAnimationFrame'];
-async function bridge(t, marks, { empty = [] } = {}) {
+async function bridge(t, marks, { empty = [], html = null } = {}) {
     const nonce = 'b'.repeat(32);
-    const body = marks.map((i, k) => (empty.includes(k) ? `<div data-pb-i="${i}" data-pb-empty="draft"></div>` : `<section data-pb-i="${i}"><a href="/x">x</a></section>`)).join('');
+    const body = html ?? marks.map((i, k) => (empty.includes(k) ? `<div data-pb-i="${i}" data-pb-empty="draft"></div>` : `<section data-pb-i="${i}"><a href="/x">x</a></section>`)).join('');
     const dom = new JSDOM(`<!doctype html><html><head><meta name="bs-pb" content="${nonce}"></head><body>${body}<form><button>s</button></form></body></html>`,
         { url: `${ORIGIN}/preview`, pretendToBeVisual: true });
     const w = dom.window;
@@ -202,6 +202,12 @@ async function bridge(t, marks, { empty = [] } = {}) {
         w.close();
     });
     await import(`../../resources/js/sf-builder-bridge.js?run=${++runs}`);
+    // jsdom lays nothing out: the room under the last block sits where the blocks above end
+    const room = w.document.querySelector('.pbx-gap');
+    if (room) {
+        const top = w.document.querySelectorAll('[data-pb-i]').length * 100;
+        room.getBoundingClientRect = () => ({ top, left: 0, right: 1000, bottom: top + 74, width: 1000, height: 74 });
+    }
     const tell = (data, { origin = ORIGIN, source = parent, key = nonce } = {}) => {
         const e = new w.MessageEvent('message', { data: { ...data, nonce: key }, origin });
         Object.defineProperty(e, 'source', { value: source });
@@ -390,6 +396,24 @@ test('the frame passes Escape on only when the page itself did not use it', asyn
     assert.equal(keys(), 1, 'the focus is in an open dialog of the page (the photo viewer)');
     doc.body.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     assert.equal(keys(), 1, 'only Escape');
+});
+
+test('the frame leaves room for «Thêm khối vào cuối trang» right after the last block, before the rest of the page', async (t) => {
+    const { doc } = await bridge(t, [0, 1, 1, 2]);
+    const gap = doc.querySelector('.pbx-gap');
+    assert.ok(gap, 'one room in the flow');
+    assert.equal(doc.querySelectorAll('.pbx-gap').length, 1);
+    assert.equal(gap.previousElementSibling, Array.from(doc.querySelectorAll('[data-pb-i]')).at(-1), 'right after the last block');
+    assert.equal(gap.nextElementSibling.tagName, 'FORM', 'the rest of the page (the footer) comes after it');
+    assert.equal(gap.getAttribute('aria-hidden'), 'true');
+    assert.equal(gap.inert, true);
+});
+
+test('the room goes after a shared block’s wrapper, at the level of the first block', async (t) => {
+    const { doc } = await bridge(t, [], { html: '<main><section data-pb-i="0">a</section><div class="shared"><section data-pb-i="1">b</section><section data-pb-i="1">c</section></div></main><footer>f</footer>' });
+    const gap = doc.querySelector('.pbx-gap');
+    assert.equal(gap.parentElement.tagName, 'MAIN');
+    assert.equal(gap.previousElementSibling.className, 'shared');
 });
 
 test('the frame draws the builder’s buttons in the order of the blocks, with the editor’s words, over an inert page', async (t) => {

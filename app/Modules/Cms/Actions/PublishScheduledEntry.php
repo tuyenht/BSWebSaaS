@@ -3,6 +3,7 @@
 namespace App\Modules\Cms\Actions;
 
 use App\Modules\Cms\Enums\RevisionKind;
+use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Exceptions\WorkflowGovernedException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Routing\RouteSync;
@@ -87,6 +88,8 @@ final readonly class PublishScheduledEntry
         if ($this->workflows->forEntry($entry) !== null) {
             throw new WorkflowGovernedException;
         }
+        // judged again when the time comes: a form, a category or a shared block may be gone since
+        PublishBlockedException::guard($entry);
 
         $entry->update(['status' => 'published']);
 

@@ -334,6 +334,14 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect($insert)->not->toBeNull()
         ->and($openDoc->saveHtml($insert))->toContain('data-ins-type="hero"', 'data-ins-preset=', e(__('entries.ins.ready')));
     file_put_contents($dir.'/editor-insert.html', str_replace('</body>', $openDoc->saveHtml($insert).'</body>', $html));
+    // «Kiểm tra trước khi đăng» atop «Bố cục» (board 27): drawn while the builder is open, in a pane its own
+    // script shows; the same way, so axe reads its items and the count on the tab.
+    $preflight = $openDoc->querySelector('.pb-pf');
+    $badge = $openDoc->querySelector('.pb-pf-badge');
+    expect($preflight)->not->toBeNull()
+        ->and($badge)->not->toBeNull()
+        ->and($openDoc->saveHtml($preflight))->toContain('data-pf-item=');
+    file_put_contents($dir.'/editor-preflight.html', str_replace('</body>', '<div class="w-[340px] p-3">'.$openDoc->saveHtml($preflight).'<p>'.$openDoc->saveHtml($badge).'</p></div></body>', $html));
 
     // Khách liên hệ: the inbox and one quote lead, whose answers sit under the form's labels and
     // whose ticked consent box shows the sentence stored with the lead.
@@ -2075,5 +2083,5 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect(file_get_contents($dir.'/lead-trashed-toast.html'))->toContain(e(__('leads.toast_trashed')), 'undoLast')
         ->and(file_get_contents($dir.'/leads-trash.html'))->toContain('Lê Văn Tùng', e(__('leads.trash_days_left', ['n' => LeadTrash::daysLeft(now()->subDays(12), now())])))
         ->and(file_get_contents($dir.'/lead-trash-detail.html'))->toContain('data-state="in-trash"', 'restoreLead(');
-    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 194);
+    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 195);
 });

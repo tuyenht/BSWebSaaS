@@ -28,6 +28,10 @@
                     x-on:click="tab = 'outline'" x-bind:aria-selected="tab === 'outline' ? 'true' : 'false'" aria-selected="false" x-bind:tabindex="tab === 'outline' ? 0 : -1" tabindex="-1"
                     x-on:keydown.right.prevent="tab = 'lib'; $nextTick(() => $refs.tabLib.focus())" x-on:keydown.left.prevent="tab = 'lib'; $nextTick(() => $refs.tabLib.focus())">
                 <x-bs-admin::icon name="ri-node-tree" :class="$miniGlyph" />{{ __('entries.pb.tab_outline') }}
+                @if (($preflight['badge'] ?? null) !== null)
+                    {{-- errors before publishing, else items to look at (board 27 `pfBadge`) --}}
+                    <span class="pb-pf-badge" data-pf-badge="{{ $preflight['badge']['err'] ? 'err' : 'warn' }}" role="img" aria-label="{{ $preflight['badge']['label'] }}">{{ $preflight['badge']['n'] }}</span>
+                @endif
             </button>
         </div>
     </div>
@@ -77,6 +81,37 @@
     </div>
 
     <div class="pb-sc px-2.5 pt-2.5 pb-4" id="pb-pane-outline" role="tabpanel" aria-labelledby="pb-tab-outline" x-show="tab === 'outline'" style="display: none">
+        @if ($preflight !== null)
+            {{-- «Kiểm tra trước khi đăng» (board 27): ready, or the errors that stop publishing and the items to
+                 look at; an item chooses its block, in another language opens that language's builder on it --}}
+            <section class="pb-pf" data-pf="{{ $preflight['state'] }}" aria-label="{{ __('entries.pf.section') }}">
+                <div class="pb-pf__h">
+                    <x-bs-admin::icon :name="['ok' => 'ri-checkbox-circle-fill', 'err' => 'ri-error-warning-fill', 'warn' => 'ri-alert'][$preflight['state']]" class="pb-pf__ic size-[calc(1rem+var(--user-text-boost)*0.5)] shrink-0" />
+                    <span aria-hidden="true">{{ $preflight['title'] }}</span>
+                    {{-- the same words, read out when they change (the shared live region) --}}
+                    <x-bs-admin::sr-live>{{ $preflight['title'] }}</x-bs-admin::sr-live>
+                </div>
+                @if ($preflight['items'] !== [])
+                    <ul class="pb-pf__l">
+                        @foreach ($preflight['items'] as $n => $item)
+                            @php
+                                $pfIcon = $item['err'] ? 'ri-error-warning' : 'ri-alert';
+                                $pfLine = '<span class="pb-pf__t">'.e($item['tag']).'</span> — '.e($item['text']);
+                            @endphp
+                            <li wire:key="pb-pf-{{ $n }}" data-pf-item="{{ $item['err'] ? 'err' : 'warn' }}">
+                                @if ($item['pick'] !== null)
+                                    <button type="button" class="pb-pf__i" x-on:click="pfGo({{ $item['pick'] }})"><x-bs-admin::icon :name="$pfIcon" class="pb-pf__ii size-4 shrink-0" /><span>{!! $pfLine !!}</span></button>
+                                @elseif ($item['href'] !== null)
+                                    <a href="{{ $item['href'] }}" class="pb-pf__i" wire:navigate><x-bs-admin::icon :name="$pfIcon" class="pb-pf__ii size-4 shrink-0" /><span>{!! $pfLine !!}</span></a>
+                                @else
+                                    <div class="pb-pf__i"><x-bs-admin::icon :name="$pfIcon" class="pb-pf__ii size-4 shrink-0" /><span>{!! $pfLine !!}</span></div>
+                                @endif
+                            </li>
+                        @endforeach
+                    </ul>
+                @endif
+            </section>
+        @endif
         @if ($prose)
             @if ($proseBlank)
                 <p class="pb-hint p-4 text-center">{{ __('entries.pb.outline_empty') }}</p>

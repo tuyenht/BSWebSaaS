@@ -32,6 +32,7 @@ use App\Modules\Cms\Exceptions\EntryNotGovernedException;
 use App\Modules\Cms\Exceptions\ExpiredContentException;
 use App\Modules\Cms\Exceptions\HomePageLockedException;
 use App\Modules\Cms\Exceptions\PageMoveRejectedException;
+use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Exceptions\RouteConflictException;
 use App\Modules\Cms\Exceptions\SchedulePastException;
 use App\Modules\Cms\Exceptions\WorkflowGovernedException;
@@ -712,8 +713,9 @@ final class Index extends Component
             $this->refuse($refused->getMessage());   // the live Home page: the menu hides the move, the action refuses it
 
             return;
-        } catch (ExpiredContentException $refused) {
-            $this->refuse($refused->getMessage());   // past its end time: the end time is moved or cleared first
+        } catch (ExpiredContentException|PublishBlockedException $refused) {
+            // past its end time (the end time is moved or cleared first), or its content still holds an error of «Kiểm tra trước khi đăng»
+            $this->refuse($refused->getMessage());
 
             return;
         } catch (AuthorizationException) {
@@ -769,8 +771,9 @@ final class Index extends Component
             $this->toast(__('admin.wfb.err_stale'));   // moved on elsewhere meanwhile, or the flow changed
 
             return;
-        } catch (ExpiredContentException $refused) {
-            $this->refuse($refused->getMessage());   // past its end time: the end time is moved or cleared first
+        } catch (ExpiredContentException|PublishBlockedException $refused) {
+            // past its end time (the end time is moved or cleared first), or its content still holds an error of «Kiểm tra trước khi đăng»
+            $this->refuse($refused->getMessage());
 
             return;
         } catch (AuthorizationException) {
@@ -866,8 +869,9 @@ final class Index extends Component
             $this->refuse($refused->getMessage());   // the live Home page: the menu hides the item, the action refuses it
 
             return null;
-        } catch (ExpiredContentException $refused) {
-            $this->refuse($refused->getMessage());   // past its end time: the end time is moved or cleared first
+        } catch (ExpiredContentException|PublishBlockedException $refused) {
+            // past its end time (the end time is moved or cleared first), or its content still holds an error of «Kiểm tra trước khi đăng»
+            $this->refuse($refused->getMessage());
 
             return null;
         } catch (AuthorizationException) {
@@ -901,8 +905,9 @@ final class Index extends Component
             $this->toastStaleRow();
 
             return;
-        } catch (ExpiredContentException $refused) {
-            $this->refuse($refused->getMessage());   // past its end time: the end time is moved or cleared first
+        } catch (ExpiredContentException|PublishBlockedException $refused) {
+            // past its end time (the end time is moved or cleared first), or its content still holds an error of «Kiểm tra trước khi đăng»
+            $this->refuse($refused->getMessage());
 
             return;
         } catch (AuthorizationException) {
@@ -2080,7 +2085,7 @@ final class Index extends Component
             return null;
         }
 
-        $tally = [$doneKey => 0, $skippedKey => 0, 'entries.bulk_governed' => 0, 'entries.bulk_path_taken' => 0, 'entries.bulk_expired' => 0, 'entries.bulk_failed' => 0];
+        $tally = [$doneKey => 0, $skippedKey => 0, 'entries.bulk_governed' => 0, 'entries.bulk_path_taken' => 0, 'entries.bulk_expired' => 0, 'entries.bulk_blocked' => 0, 'entries.bulk_failed' => 0];
         $done = [];
         $counts = app(CategoryItemCounts::class);
 
@@ -2132,7 +2137,7 @@ final class Index extends Component
     {
         $tally = $run['tally'];
         $parts = [Cast::string(__($doneKey, ['count' => $tally[$doneKey]] + $replace))];
-        foreach ([$skippedKey, 'entries.bulk_governed', 'entries.bulk_path_taken', 'entries.bulk_expired', 'entries.bulk_failed'] as $key) {
+        foreach ([$skippedKey, 'entries.bulk_governed', 'entries.bulk_path_taken', 'entries.bulk_expired', 'entries.bulk_blocked', 'entries.bulk_failed'] as $key) {
             if ($tally[$key] > 0) {
                 $parts[] = Cast::string(__($key, ['count' => $tally[$key]]));
             }
@@ -2320,6 +2325,8 @@ final class Index extends Component
             return 'entries.bulk_governed';   // left as is: only the editor's approval block may move it
         } catch (ExpiredContentException) {
             return 'entries.bulk_expired';    // past its end time: it would come down again at once
+        } catch (PublishBlockedException) {
+            return 'entries.bulk_blocked';    // still a template's sample text, a placeholder or a reference that leads nowhere
         } catch (AuthorizationException) {
             return $skippedKey;               // not theirs to change: an expected answer, not a fault
         } catch (RouteConflictException) {

@@ -719,9 +719,9 @@ it('approves a two-language change within its query budget', function (): void {
         // language the translation read/write and block-usage rebuild (~6), plus the route move and
         // 301 for the one new address (~9); a revision per language (2 each); the storefront search
         // words of each language whose title changed (delete + insert, 2 each; measured 42 with
-        // them); delete, audit and the author's notice. It grows with the languages in the change,
-        // never with the site's size.
-        expect($queries)->toBeLessThanOrEqual(44);
+        // them); delete, audit and the author's notice; one to read the live languages for «Kiểm tra
+        // trước khi đăng». It grows with the languages in the change, never with the site's size.
+        expect($queries)->toBeLessThanOrEqual(45);
     });
 });
 

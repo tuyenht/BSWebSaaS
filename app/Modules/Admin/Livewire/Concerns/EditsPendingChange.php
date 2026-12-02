@@ -12,6 +12,7 @@ use App\Modules\Cms\Actions\DiscardEntryDraft;
 use App\Modules\Cms\Actions\SaveEntryDraft;
 use App\Modules\Cms\Exceptions\EntryDraftRejectedException;
 use App\Modules\Cms\Exceptions\EntryNotGovernedException;
+use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\EntryTranslation;
@@ -398,6 +399,10 @@ trait EditsPendingChange
                 $this->changeRefused($refused->reason, $refused->path, $refused->locale);
 
                 return;
+            } catch (PublishBlockedException $blocked) {
+                $this->blocked($blocked);   // the change still holds an error of «Kiểm tra trước khi đăng»
+
+                return;
             } catch (AuthorizationException) {
                 $this->addError('workflow', Cast::string(__('admin.wfb.err_forbidden')));
 
@@ -538,6 +543,10 @@ trait EditsPendingChange
             return false;
         } catch (InvalidTransitionException) {
             $this->addError('workflow', Cast::string(__('admin.wfb.err_stale')));
+
+            return false;
+        } catch (PublishBlockedException $blocked) {
+            $this->blocked($blocked);
 
             return false;
         } catch (AuthorizationException) {

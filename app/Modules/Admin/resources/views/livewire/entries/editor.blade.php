@@ -917,7 +917,7 @@
                         <span>{{ $refusal['title'] }}</span>
                     </span>
                 </x-slot:heading>
-                <x-bs-admin::alert color="danger" icon="ri-close-circle" id="entry-refusal-d">{{ $refusal['text'] }}</x-bs-admin::alert>
+                <x-bs-admin::alert color="danger" icon="ri-close-circle" id="entry-refusal-d" class="whitespace-pre-line">{{ $refusal['text'] }}</x-bs-admin::alert>
                 <x-slot:footer>
                     @if ($refusal['reload'])
                         <x-bs-admin::button variant="outline" color="secondary" size="sm" autofocus x-on:click="hide()" data-refusal-close>

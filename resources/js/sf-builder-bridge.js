@@ -49,6 +49,13 @@ if (nonce && window.parent !== window && error) {
 
     const layer = document.createElement('div');
     layer.className = 'pbx';
+    // room for «Thêm khối vào cuối trang» under the last block (board 27: the box comes after the
+    // blocks, it covers nothing): the only thing put into the page's flow, so the footer moves down
+    // by the box's height and every block stays where the website draws it
+    const gap = document.createElement('div');
+    gap.className = 'pbx-gap';
+    gap.setAttribute('aria-hidden', 'true');
+    gap.inert = true;
     let count = 0;
     let names = [];
     let words = { pick: '', ins: '', insAt: '', pill: '', end: '' };
@@ -162,7 +169,7 @@ if (nonce && window.parent !== window && error) {
             const i = Number(el.dataset.i);
             const box = boxes[i] ?? null;
             if (el.classList.contains('pbx-end')) {
-                el.style.top = last + 'px';
+                el.style.top = (gap.isConnected ? round(gap.getBoundingClientRect().top + window.scrollY) : last) + 'px';
                 el.style.left = '0px';
                 el.style.width = document.documentElement.clientWidth + 'px';
                 continue;
@@ -213,6 +220,13 @@ if (nonce && window.parent !== window && error) {
         for (const el of document.body.children) {
             el.inert = true;
         }
+        // after the last block, at the level of the first one (a shared block's own wrapper is passed)
+        const all = blocks();
+        let tail = all.at(-1) ?? null;
+        while (tail && tail.parentElement && !tail.parentElement.contains(all[0])) {
+            tail = tail.parentElement;
+        }
+        tail?.after(gap);
         document.body.append(layer);
         send({ type: 'ready', n: count, height: Math.round(document.documentElement.scrollHeight) });
         let where = false;
@@ -301,6 +315,7 @@ if (nonce && window.parent !== window && error) {
             }
         } else if (d.type === 'scale' && typeof d.s === 'number' && d.s > 0 && d.s <= 1) {
             layer.style.setProperty('--pbx-i', String(1 / d.s));
+            gap.style.setProperty('--pbx-i', String(1 / d.s));
         }
     });
 

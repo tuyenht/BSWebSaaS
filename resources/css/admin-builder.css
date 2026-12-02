@@ -1382,3 +1382,99 @@ html.pb-lock body {
         margin: 0;
     }
 }
+
+/* «Kiểm tra trước khi đăng» atop «Bố cục» (board 27 `pf`): ready (success), errors that stop publishing
+   (danger) or items to look at (warning); each item a full-width button of 44px or more that chooses its
+   block. The count on the «Bố cục» tab: errors, else items to look at. ------------------------------- */
+.pb-pf {
+    --pf-ink: var(--color-success-text);
+    margin: 0 0 10px;
+    padding: 10px 12px;
+    border: 1px solid color-mix(in srgb, var(--pf-ink) 35%, var(--color-surface));
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--pf-ink) 4%, var(--color-surface));
+}
+.pb-pf[data-pf='err'] {
+    --pf-ink: var(--color-danger-text);
+}
+.pb-pf[data-pf='warn'] {
+    --pf-ink: var(--color-warning-text);
+}
+.pb-pf__h {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 600;
+    font-size: calc(0.8125rem + var(--user-text-boost));
+    color: var(--color-text-strong);
+}
+.pb-pf__ic {
+    color: var(--pf-ink);
+}
+.pb-pf__l {
+    list-style: none;
+    margin: 8px 0 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+.pb-pf__i {
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+    width: 100%;
+    min-height: 44px;
+    padding: 8px 10px;
+    border: 1px solid var(--color-border);
+    border-radius: 6px;
+    background: var(--color-surface);
+    font: inherit;
+    font-size: calc(0.75rem + var(--user-text-boost));
+    line-height: 1.45;
+    text-align: left;
+    color: var(--color-text);
+    text-decoration: none;
+    overflow-wrap: anywhere;
+}
+button.pb-pf__i,
+a.pb-pf__i {
+    cursor: pointer;
+}
+:is(button, a).pb-pf__i:hover {
+    border-color: color-mix(in srgb, var(--pf-ink) 45%, var(--color-surface));
+}
+.pb-pf__ii {
+    margin-top: 2px;
+}
+[data-pf-item='err'] {
+    --pf-ink: var(--color-danger-text);
+}
+[data-pf-item='warn'] {
+    --pf-ink: var(--color-warning-text);
+}
+[data-pf-item] .pb-pf__ii,
+.pb-pf__t {
+    color: var(--pf-ink);
+}
+.pb-pf__t {
+    font-weight: 700;
+}
+.pb-pf-badge {
+    margin-left: 6px;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 9px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 1;
+    color: var(--color-surface);
+    background: var(--color-danger-text);
+}
+.pb-pf-badge[data-pf-badge='warn'] {
+    background: var(--color-warning-text);
+}

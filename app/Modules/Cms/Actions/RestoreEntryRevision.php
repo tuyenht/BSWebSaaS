@@ -5,13 +5,16 @@ declare(strict_types=1);
 namespace App\Modules\Cms\Actions;
 
 use App\Modules\Audit\Facades\Audit;
+use App\Modules\Cms\Enums\EntryStatus;
 use App\Modules\Cms\Enums\RevisionKind;
 use App\Modules\Cms\Exceptions\EntryDraftRejectedException;
+use App\Modules\Cms\Exceptions\PublishBlockedException;
 use App\Modules\Cms\Exceptions\RevisionRestoreRejectedException;
 use App\Modules\Cms\Exceptions\RouteConflictException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\EntryRevision;
+use App\Modules\Cms\Queries\PublishChecklist;
 use App\Modules\Cms\Support\EntryContentWriter;
 use App\Modules\Cms\Support\JobFacts;
 use App\Modules\Cms\Validation\EntryContentRules;
@@ -54,6 +57,7 @@ final readonly class RestoreEntryRevision
         private RecordEntryRevision $revisions,
         private SiteLocale $locales,
         private SaveEntryDraft $changes,
+        private PublishChecklist $checklist,
     ) {}
 
     /**
@@ -110,6 +114,19 @@ final readonly class RestoreEntryRevision
                     return true;
                 }
 
+                // written straight onto the website: a version still holding an error of «Kiểm tra trước khi
+                // đăng» (a template's sample text, a placeholder, a reference gone since) is refused, as
+                // «Cập nhật» is; a language still a draft keeps its status (EntryContentWriter) and is
+                // restored as it is, one the page lost comes back live
+                $restored = $entry->translationFor($revision->locale);
+                if (PublishChecklist::enforced() && $entry->status === EntryStatus::Published->value && ($restored === null || $restored->status === EntryStatus::Published->value)) {
+                    $bodies = PublishChecklist::bodiesOf($entry, going: []);
+                    $bodies[$revision->locale] = PublishChecklist::blocksIn(['blocks' => $content['blocks']]);
+                    $errors = $this->checklist->errors($bodies);
+                    if ($errors !== []) {
+                        throw new PublishBlockedException($errors);
+                    }
+                }
                 $content['meta'] = JobFacts::restored($entry->meta, $content['meta'], $revision->locale, $this->locales->default());
                 $written = $this->writer->write($entry, $revision->locale, $content);
 
