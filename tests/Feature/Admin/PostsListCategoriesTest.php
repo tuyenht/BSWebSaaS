@@ -68,9 +68,13 @@ function plcatTree(): array
 }
 
 /** @param  list<int>  $categories  main category first */
-function plcatPost(string $title, array $categories, array $meta = []): Entry
+function plcatPost(string $title, array $categories, array $meta = [], ?string $cover = null): Entry
 {
-    $entry = Entry::query()->create(['type' => 'post', 'status' => 'draft', 'meta' => $meta]);
+    // the cover by its row: a storage key in meta is no cover
+    $media = $cover === null ? null : Media::query()->firstOrCreate(['collection' => 'library', 'hash' => hash('sha256', $cover)], [
+        'slug' => Str::slug($title), 'storage_key' => $cover, 'mime' => 'image/jpeg', 'size' => 1024,
+    ]);
+    $entry = Entry::query()->create(['type' => 'post', 'status' => 'draft', 'cover_media_id' => $media?->id, 'meta' => $meta]);
     $entry->translations()->create(['locale' => 'vi', 'title' => $title, 'slug' => Str::slug($title), 'status' => 'draft', 'body' => ['blocks' => []]]);
     if ($categories !== []) {
         $entry->assignCategories($categories);
@@ -173,7 +177,7 @@ it('names each row by its main category path, and shows its cover small or an em
     app(Tenancy::class)->enter(1, function (): void {
         $user = plcatEditor();
         $t = plcatTree();
-        plcatPost('Bảng dung sai', [$t['tolerance']->id], ['image_url' => 'site-1/bang-dung-sai-0123456789ab.jpg']);
+        plcatPost('Bảng dung sai', [$t['tolerance']->id], cover: siteCode(1).'/bang-dung-sai-0123456789ab.jpg');
         plcatPost('Chung chung', [$t['root']->id]);
 
         $test = Livewire::actingAs($user)->test(Index::class, ['section' => 'posts']);
@@ -373,7 +377,7 @@ it('reads a categorised posts list on a flat query budget, whatever the number o
         app(Tenancy::class)->enter(1, function () use ($rows, $t): void {
             DB::connection('pgsql_admin')->statement('truncate entries restart identity cascade');
             foreach (range(1, $rows) as $i) {
-                plcatPost('Bài '.$i, [[$t['jobs']->id, $t['cnc']->id, $t['tolerance']->id, $t['root']->id][$i % 4]], $i % 2 ? ['image_url' => "site-1/anh-{$i}-0123456789ab.jpg"] : []);
+                plcatPost('Bài '.$i, [[$t['jobs']->id, $t['cnc']->id, $t['tolerance']->id, $t['root']->id][$i % 4]], cover: $i % 2 ? siteCode(1)."/anh-{$rows}-{$i}-0123456789ab.jpg" : null);
             }
         });
 
@@ -391,7 +395,8 @@ it('reads a categorised posts list on a flat query budget, whatever the number o
     }
 });
 
-it('shows a cover named by id exactly as the same cover named by its old key, and none for a file in the Trash', function (): void {
+// The old key used to draw the same picture; a key in meta is no cover now.
+it('shows a cover named by its row, none for a storage key left in meta, and none for a file in the Trash', function (): void {
     config(['media.driver' => 'cloudflare']);
     app(Tenancy::class)->enter(1, function (): void {
         $user = plcatEditor();
@@ -412,8 +417,8 @@ it('shows a cover named by id exactly as the same cover named by its old key, an
         $test = Livewire::actingAs($user)->test(Index::class, ['section' => 'posts']);
         $covers = $test->viewData('rowCover');
 
-        expect($covers[$old->ulid])->toContain('ban-ve-0123456789ab.jpg')
-            ->and($covers[$new->ulid])->toBe($covers[$old->ulid])
+        expect($covers[$new->ulid])->toContain('ban-ve-0123456789ab.jpg')
+            ->and($covers[$old->ulid])->toBeNull()
             ->and($covers[$trashed->ulid])->toBeNull();
     });
 });

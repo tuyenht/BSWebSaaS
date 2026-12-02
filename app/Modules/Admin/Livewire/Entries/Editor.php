@@ -671,7 +671,7 @@ final class Editor extends Component
             $this->focusKeyword = $translation->focus_keyword ?? '';
         }
 
-        $this->loadCover($entry->cover_media_id, $entry->meta);
+        $this->loadCover($entry->cover_media_id);
         if ($this->type === 'post') {
             $this->templateKey = TemplateCatalog::variant($entry->template_override) ?? '';
             $this->displayDate = $this->storedDisplayDate = DisplayDate::of($entry->meta);
@@ -2348,15 +2348,13 @@ final class Editor extends Component
     }
 
     /**
-     * The form takes a stored cover (an entry's or a pending change's shared fields) as EntryCover reads
-     * it: the picture cover_media_id names, else the old key in meta; its library row's ulid, or ''
-     * when it is no picture of the library (none, a glyph, an outside address, a file in the Trash).
-     * One read, only when the cover names a file.
+     * The form takes a stored cover (an entry's or a pending change's shared fields): the library row
+     * cover_media_id names, by its ulid, or '' when it names none (no cover, a glyph, an outside
+     * address, a file in the Trash). One read, only when the cover names a file.
      */
-    private function loadCover(mixed $coverMediaId, mixed $meta): void
+    private function loadCover(mixed $coverMediaId): void
     {
-        $refs = MediaRefs::rows([$coverMediaId], [], [EntryCover::metaValue($meta)], ['original_filename']);
-        $this->coverRow = $refs->byKey(EntryCover::resolve($coverMediaId, $meta, $refs));
+        $this->coverRow = MediaRefs::rows([$coverMediaId], [], [], ['original_filename'])->byId($coverMediaId);
         $this->coverUlid = $this->coverRow->ulid ?? '';
         $this->coverTouched = false;
     }
@@ -2409,8 +2407,8 @@ final class Editor extends Component
      * The cover this save stores over the stored pair ($id, $meta): the picture the form names, by its
      * id, the old meta.image_url dropped; none (no id, no meta.image_url); or, when the form left the
      * cover as it read it and nobody else changed it since ($storedSame), the stored pair as it is (a
-     * glyph, an outside address, a file in the Trash), with only an old key of the same picture moved
-     * to its id. The picture is read FOR KEY SHARE in the save's transaction, so a purge of the file
+     * glyph, an outside address, a file in the Trash), less a storage key in meta.image_url, which
+     * names nothing. The picture is read FOR KEY SHARE in the save's transaction, so a purge of the file
      * waits for it. Null when the form names a picture that is no longer one of this site's library
      * (another site's, or gone since): said in a message that stays, the card emptied, nothing written.
      *
@@ -2421,8 +2419,9 @@ final class Editor extends Component
     {
         $keep = ! $this->coverTouched && $storedSame;
         if ($keep && EntryCover::named($id)) {
-            unset($meta['image_url']); // a set id decides alone: no old key is kept beside it
+            unset($meta['image_url']); // a set id decides alone
         }
+        $meta = EntryCover::glyphOrAddressOnly($meta);
         if ($this->coverUlid === '') {
             if ($keep) {
                 return [MediaRefs::id($id), $meta];
@@ -2752,8 +2751,7 @@ final class Editor extends Component
 
     /**
      * The stored cover as the overwrite check compares it: the storage key of the file the pair names
-     * (by its id, the Trash included, else the old key in meta), so the same picture moved from its key
-     * to its row in another tab is no change; '#<id>' for an id that names no file of this website.
+     * (by its id, the Trash included), else the glyph or address in the meta; '#<id>' for an id that names no file of this website.
      * The form's own cover row answers when it is that file, else one read on the media primary key.
      */
     private function coverPrint(mixed $coverMediaId, mixed $meta): string
@@ -2838,7 +2836,7 @@ final class Editor extends Component
         $prose = app(EntryProseBody::class);
         $storedBlocks = $this->normalizeBlocks($translation instanceof EntryTranslation ? ($translation->body['blocks'] ?? []) : []);
         $storedBody = $prose->read($storedBlocks);
-        // the stored cover as EntryCover reads it (its row, else the old key); read only when it names a file
+        // the stored cover as EntryCover reads it; read only when it names a file
         $cover = EntryCover::resolve($entry->cover_media_id, $entry->meta, MediaRefs::rows([$entry->cover_media_id]));
         $categories = [];
         $theirIds = array_values(array_filter(array_map(self::idOrNull(...), explode(',', $print['category'] ?? ''))));
@@ -4169,8 +4167,7 @@ final class Editor extends Component
         $this->stale = null;
 
         // Featured/OG image: the picked picture's row in cover_media_id (the storefront resolves it to
-        // an absolute og:image + card thumbnail), the old key in meta.image_url dropped in the same save
-        // (coverToStore). Any other meta key survives.
+        // an absolute og:image + card thumbnail), meta.image_url dropped in the same save (coverToStore). Any other meta key survives.
         $coverBefore = [$entry->cover_media_id, $entry->meta];
         [$coverId, $meta] = $cover;
         $entry->cover_media_id = $coverId;
@@ -4184,7 +4181,6 @@ final class Editor extends Component
         $meta = $this->jobMeta(Cast::arr($meta));
         $entry->meta = $meta;
         $sharedChanged = $entry->isDirty(['meta', 'template_override', 'cover_media_id']);
-        // the same picture moved from its key to its row is no new picture: the other languages' words stay
         $coverChanged = ! EntryCover::same($coverBefore[0], $coverBefore[1], $coverId, $meta);
         $hasCover = $coverId !== null || EntryCover::metaValue($meta) !== '';
         $entry->save();

@@ -1142,7 +1142,7 @@ it('shows the uploader and every product/post using the image in the detail pane
         $product->translations()->create(['locale' => 'vi', 'name' => 'Đồ gá phay CNC', 'slug' => 'do-ga-phay']);
         ProductImage::query()->create(['product_id' => $product->id, 'media_id' => $media->id, 'position' => 0]);
 
-        $entry = Entry::query()->create(['type' => 'post', 'status' => 'published', 'meta' => ['image_url' => $media->storage_key]]);
+        $entry = Entry::query()->create(['type' => 'post', 'status' => 'published', 'cover_media_id' => $media->id, 'meta' => []]);
         $entry->translations()->create(['locale' => 'vi', 'title' => 'Bài giới thiệu', 'slug' => 'bai-gt', 'status' => 'published']);
 
         $component = Livewire::actingAs($user)->test(Editor::class)
@@ -1166,7 +1166,7 @@ it('filters used vs unused across product galleries and entry covers', function 
 
         $product = Product::query()->create(['status' => 'published']);
         ProductImage::query()->create(['product_id' => $product->id, 'media_id' => $inGallery->id, 'position' => 0]);
-        Entry::query()->create(['type' => 'post', 'status' => 'published', 'meta' => ['image_url' => $asCover->storage_key]]);
+        Entry::query()->create(['type' => 'post', 'status' => 'published', 'cover_media_id' => $asCover->id, 'meta' => []]);
 
         $component = Livewire::actingAs($user)->test(Editor::class)->call('openImagePicker', 'gallery');
 
@@ -1237,7 +1237,7 @@ it('names a use with no name in the asked language in plain words, never by its 
         $picture = seedPickerMedia('cat', ['storage_key' => 's/library/cat.jpg']);
         Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 0, 'cover_media_id' => $picture->id])
             ->translations()->create(['locale' => 'vi', 'name' => 'Tin tức', 'slug' => 'tin-tuc']);
-        Entry::query()->create(['type' => 'post', 'status' => 'draft', 'meta' => ['image_url' => 's/library/cat.jpg']]);
+        Entry::query()->create(['type' => 'post', 'status' => 'draft', 'cover_media_id' => $picture->id, 'meta' => []]);
 
         $labels = array_column(app(MediaUsageLocator::class)->usagesFor($picture, 'en'), 'label', 'kind');
 
