@@ -9675,6 +9675,7 @@
     "entries.pb.pasted_dropped": "Đã dán khối: :name. Đã bỏ :n ảnh, tệp hoặc liên kết trang không còn trên website.",
     "entries.pb.clip_none": "Chưa có khối nào được sao chép, hoặc bản chép đã quá 24 giờ. Chọn một khối rồi bấm “Sao chép khối”.",
     "entries.pb.clip_failed": "Chưa sao chép được. Thử lại sau giây lát.",
+    "entries.pb.copy_kind": "Chưa sao chép được khối «:name» vì «Thêm Khối» không có loại này. Hãy chép chữ trong khối rồi dán vào một khối mới.",
     "entries.pb.paste_ref_gone": "Khối dùng chung đã sao chép không còn trên website nên không dán được.",
     "entries.pb.look_copied": "Đã chép trình bày — chọn khối khác rồi bấm Dán",
     "entries.pb.look_pasted": "Đã dán trình bày",

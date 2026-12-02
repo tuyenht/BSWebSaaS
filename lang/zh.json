@@ -9675,6 +9675,7 @@
     "entries.pb.pasted_dropped": "已粘贴区块：:name。已移除 :n 个网站上已不存在的图片、文件或页面链接。",
     "entries.pb.clip_none": "还没有拷贝任何区块，或拷贝已超过 24 小时。请选择一个区块并点击“拷贝区块”。",
     "entries.pb.clip_failed": "拷贝失败，请稍后再试。",
+    "entries.pb.copy_kind": "「:name」区块无法复制，因为「添加区块」中没有这种类型。请复制其中的文字，再粘贴到新的区块中。",
     "entries.pb.paste_ref_gone": "拷贝的共享区块已不在网站上，无法粘贴。",
     "entries.pb.look_copied": "已拷贝样式——选择另一个区块后点击粘贴",
     "entries.pb.look_pasted": "已粘贴样式",

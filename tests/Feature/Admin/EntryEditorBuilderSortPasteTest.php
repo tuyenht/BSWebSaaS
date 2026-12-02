@@ -601,6 +601,19 @@ it('pastes only a kind «Thêm khối» offers on the screen: a formatted-text b
     });
 });
 
+it('refuses to copy a kind «Thêm khối» does not offer, so nothing is kept that could never be pasted', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $member = espMember();
+        $c = espEditor($member, espPage($member, [espCta('A'), ['type' => 'richtext_html', 'props' => ['html' => '<p>Bài viết</p>']]], 'van-ban'));
+
+        $c->call('copyBlock', 1)
+            ->assertHasErrors(['blocks' => 'Chưa sao chép được khối «'.BlockKinds::of('richtext_html')['label'].'» vì «Thêm Khối» không có loại này. Hãy chép chữ trong khối rồi dán vào một khối mới.'])
+            ->assertNotDispatched('bs-toast');
+        expect($c->get('hasClip'))->toBeFalse()
+            ->and(Cache::has('builder-clip:1:'.$member->id))->toBeFalse();
+    });
+});
+
 it('pastes a copied block into a category\'s band at the end, its form open, for the band\'s save', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $member = espMember(['entries.view', 'taxonomies.manage']);

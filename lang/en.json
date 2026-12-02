@@ -9675,6 +9675,7 @@
     "entries.pb.pasted_dropped": "Pasted block: :name. Left out :n picture(s), file(s) or page link(s) no longer on the website.",
     "entries.pb.clip_none": "No block has been copied, or the copy is more than 24 hours old. Choose a block and press “Copy block”.",
     "entries.pb.clip_failed": "Could not copy. Try again in a moment.",
+    "entries.pb.copy_kind": "The «:name» block cannot be copied because «Add blocks» does not offer this kind. Copy the words inside it and paste them into a new block.",
     "entries.pb.paste_ref_gone": "The copied shared block is no longer on the website, so it cannot be pasted.",
     "entries.pb.look_copied": "Look copied — choose another block and press Paste",
     "entries.pb.look_pasted": "Look pasted",

@@ -180,8 +180,8 @@ trait EditsBlockList
     /**
      * «Sao chép khối» (board 27, the chosen block's panel): the block as a save stores it, kept on the
      * server for this member on this website for 24 hours (BuilderClipboard), to paste on another page.
-     * A block a save would refuse as it is (a picture of no library of this website in its text) is not
-     * copied; the reason is said.
+     * A block a save would refuse as it is (a picture of no library of this website in its text), or of a
+     * kind «Thêm khối» does not offer here (written text kept as one block), is not copied; the reason is said.
      */
     public function copyBlock(int $index): void
     {
@@ -194,6 +194,12 @@ trait EditsBlockList
             $stored = app(LayoutForStorage::class)->blocks([$block])[0];
         } catch (ValidationException $e) {
             $this->refusePaste(Cast::string(collect($e->errors())->flatten()->first()));
+
+            return;
+        }
+        // a kind no «Thêm khối» offers (written text kept as one block) could never be pasted: say so now
+        if (! in_array($stored['type'], $this->pasteKinds(), true)) {
+            $this->refusePaste(Cast::string(__('entries.pb.copy_kind', ['name' => BlockKinds::of($stored['type'])['label']])));
 
             return;
         }
