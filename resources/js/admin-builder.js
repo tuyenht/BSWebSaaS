@@ -1075,13 +1075,14 @@ export function builder(cfg) {
 
         // «Xóa» / «Bỏ khỏi trang»: once at a time; a second press while one is on its way would remove
         // the block that took its place
-        async remove(i, fromBar = false) {
+        // $ref: the ulid of the shared block it means, so a repeat after the first one went through takes nothing
+        async remove(i, fromBar = false, ref = null) {
             if (this.busy || !Number.isInteger(i)) {
                 return;
             }
             this.busy = true;
             try {
-                await this.$wire.removeBlock(i);
+                await (ref === null ? this.$wire.removeBlock(i) : this.$wire.removeBlock(i, ref));
             } finally {
                 this.busy = false;
             }

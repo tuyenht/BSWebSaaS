@@ -869,6 +869,15 @@ test('a block action pressed again while the first is on its way does nothing: o
     await Promise.all([copy, late]);
 });
 
+test('removing a shared block sends the block it means, so a repeat after the first went through takes nothing', async (t) => {
+    const { b } = liveBuilder(t);
+    const sent = [];
+    b.$wire = { removeBlock: async (...a) => { sent.push(a); } };
+    await b.remove(1, false, '01ABC');
+    await b.remove(2);
+    assert.deepEqual(sent, [[1, '01ABC'], [2]]);
+});
+
 test('a block refused by «Thêm Khối» (the page is full) or lost on the way chooses no block', async (t) => {
     const { b } = liveBuilder(t, { count: 100 });
     b.$wire = { addBlock: async () => null };
