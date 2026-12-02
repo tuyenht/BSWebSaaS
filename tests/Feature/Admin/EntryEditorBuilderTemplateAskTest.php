@@ -15,6 +15,7 @@ use App\Modules\Tenancy\Services\SiteCounters;
 use App\Modules\Theme\Components\BlockReference;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Js;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
 
@@ -516,8 +517,13 @@ it('draws the question and the «Áp nhầm» line in the template dialog, still
             // the question's words go to the dialog's script, filled there from the editor's numbers
             ->assertSeeHtml('ask_title')
             ->assertSeeHtml('ask_text')
-            ->assertSeeHtml('ask_replace')
-            ->call('applyPageTemplate', tasWithPictures()['key'])
+            ->assertSeeHtml('ask_replace');
+        // «Đang chèn mẫu…» is read out by the shared live region, its words written into the script
+        // (a Blade directive is not compiled inside a component's attribute: Alpine would get it raw)
+        $html = $component->html();
+        expect($html)->not->toContain('@js(')
+            ->toContain('role="status" aria-live="polite" x-text="busy !== null ? '.Js::from(__('entries.tpl.going'))->toHtml().' : \'\'"');
+        $component->call('applyPageTemplate', tasWithPictures()['key'])
             ->assertHasNoErrors()
             ->assertSeeHtml('data-tpl-undo-hint')
             ->assertSee(__('entries.tpl.undo_hint'));
