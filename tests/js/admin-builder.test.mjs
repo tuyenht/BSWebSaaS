@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
-import { blankHtml, builder, BYTES, CODES, current, fit, fold, formsKeeper, history, insPick, makeNonce, moved, pacer, rankTemplates, record, stamp, STEPS, tplPick, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
+import { blankHtml, builder, BYTES, CODES, current, fit, fold, followSort, formsKeeper, history, insPick, makeNonce, moved, pacer, rankTemplates, record, stamp, STEPS, tplPick, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
 
 const ORIGIN = 'https://admin.example.test';
 const shownWin = { name: 'shown' };
@@ -1641,4 +1641,79 @@ test('a step or a delete whose call did not come back says so in plain words; a 
     b.toast = null;
     await b.remove(0);
     assert.deepEqual([b.toast.text, b.toast.undo ?? false], ['LOST', false]);
+});
+
+test('a block dragged to another place takes the chosen block along, or moves it one place to close the gap', () => {
+    // [A B C D E], C chosen
+    assert.equal(followSort(2, 2, 0), 0, 'the chosen block dragged: it stays chosen where it went');
+    assert.equal(followSort(2, 0, 4), 1, 'a block before it goes past it: one place up');
+    assert.equal(followSort(2, 0, 2), 1, 'dropped on its place: one place up');
+    assert.equal(followSort(2, 4, 0), 3, 'a block after it goes before it: one place down');
+    assert.equal(followSort(2, 4, 2), 3);
+    assert.equal(followSort(2, 0, 1), 2, 'two blocks before it swap: it stays');
+    assert.equal(followSort(2, 3, 4), 2, 'two blocks after it swap: it stays');
+    assert.equal(followSort(null, 0, 3), null, 'none chosen: none chosen');
+    assert.equal(followSort(2, 1, 1), 2, 'dropped where it was: nothing moves');
+    assert.equal(followSort(2, '1', 3), 2, 'a place that is not a number changes nothing');
+});
+
+test('a dropped row is one call with the busy guard of the buttons; a drop while a change is out draws the rows again', async (t) => {
+    const { b } = liveBuilder(t);
+    const calls = [];
+    let answer;
+    b.$wire = {
+        sortBlocks: (from, to) => (calls.push(['sortBlocks', from, to]), new Promise((r) => { answer = r; })),
+        $refresh: async () => calls.push(['$refresh']),
+    };
+    b.sel = 2;
+    const tick = () => new Promise((r) => setTimeout(r, 0));
+    // the rows' keys come as text ('0' is a key, where 0 would be none to the sort plugin)
+    const first = b.sorted('0', '3');
+    await tick();
+    assert.equal(b.busy, true);
+    await b.sorted(1, 2);
+    assert.deepEqual(calls, [['sortBlocks', 0, 3], ['$refresh']], 'the second drop is not sent: the rows are drawn again');
+    answer();
+    await first;
+    assert.equal(b.busy, false);
+    assert.equal(b.sel, 1, 'the chosen block moved one place up as the dragged one went past it');
+    await b.sorted(2, 2);
+    assert.equal(calls.length, 2, 'dropped where it was: no call');
+
+    // a drag never starts from a handle while a change is out
+    let stopped = 0;
+    const handle = { closest: (s) => (s === '[x-sort\\:handle]' ? handle : null) };
+    const ev = { target: handle, preventDefault: () => stopped++, stopPropagation: () => stopped++ };
+    b.busy = true;
+    b.held(ev);
+    assert.equal(stopped, 2);
+    b.busy = false;
+    b.held(ev);
+    assert.equal(stopped, 2, 'not busy: the drag starts');
+});
+
+test('«Sao chép khối» and «Dán khối đã sao chép» are one call each, the pasted block chosen and shown', async (t) => {
+    const { b } = liveBuilder(t);
+    const calls = [];
+    b.$wire = {
+        copyBlock: async (i) => calls.push(['copyBlock', i]),
+        pasteBlock: async () => (calls.push(['pasteBlock']), 4),
+    };
+    b.$refs.live.dataset.pbCount = '5';
+    await b.copy(1);
+    await b.copy('1');
+    await b.paste();
+    assert.deepEqual(calls, [['copyBlock', 1], ['pasteBlock']]);
+    assert.equal(b.sel, 4);
+    assert.equal(b.showNext, true);
+    // refused (nothing copied, the page is full): no block chosen in its stead
+    b.$wire.pasteBlock = async () => null;
+    b.sel = 1;
+    await b.paste();
+    assert.equal(b.sel, 1);
+    // busy: nothing sent
+    b.busy = true;
+    await b.paste();
+    await b.copy(0);
+    assert.equal(calls.length, 2);
 });

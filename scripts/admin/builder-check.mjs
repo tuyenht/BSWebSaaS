@@ -19,6 +19,9 @@
 //     one removal, not two; «Nhân bản» gives the focus back to the button pressed; a block the editor
 //     answers without a place for (as a full page does) chooses no block; at 900px «Sửa nội dung» and
 //     «Thêm khối» in the editor open the builder with the matching drawer;
+//   - in «Bố cục» a row dragged by its handle, with the mouse and with a finger, sends one sortBlocks(from,
+//     to) and leaves a «Thả vào đây» gap while dragged; «Sao chép khối» then «Dán khối đã sao chép»
+//     (editor-clip) send copyBlock and pasteBlock, and nothing is written to the browser's storage;
 //   - text sizes Lớn and Cực lớn, the dark theme, and axe (WCAG 2 A/AA, contrast included) on the open
 //     layer and each dialog; a clean console all along.
 //
@@ -798,6 +801,101 @@ try {
         check(`at 900 ${opener} opens the ${side} drawer`, got.drawer === side && got.focus && got.panel && (side === 'right' ? got.sel === 1 : got.tab === 'lib'), got);
         await shot(`open-900-${side}`);
     }
+
+    // «Bố cục»: a row dragged by its handle, with the mouse and with a finger, is one sortBlocks(from, to);
+    // the gap it leaves while dragged says «Thả vào đây». «Sao chép khối» on the chosen block and «Dán khối
+    // đã sao chép» (shown while something is copied: editor-clip) are one call each, and the page writes
+    // nothing to the browser's storage for them. The static copy answers no call: the calls are what is checked.
+    stage = 'sort-copy';
+    await open(1366, 900, { screen: 'editor-clip' });
+    await evaluate(watchCalls);
+    const storeBefore = await evaluate('JSON.stringify([Object.keys(localStorage).sort(),Object.keys(sessionStorage).sort()])');
+    await evaluate(`(()=>{${HOST}.tab='outline';return true})()`);
+    await until(`(${shown})(document.querySelector('[data-pb-pick="0"]'))`, 'the layout rows');
+    const handleAt = (i) => evaluate(`(()=>{const h=document.querySelectorAll('.pb-rows > .pb-row')[${i}].querySelector('.pb-row__h');h.scrollIntoView({block:'nearest',behavior:'instant'});const r=h.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2,w:r.width,h:r.height}})()`);
+    const rowAt = (i) => evaluate(`(()=>{const r=document.querySelectorAll('.pb-rows > .pb-row')[${i}].getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2,h:r.height}})()`);
+    const sortCalls = async () => (await calls()).filter((c) => c[0] === 'sortBlocks');
+    {
+        // a mouse drag is the browser's own drag and drop: the protocol hands it over (setInterceptDrags) and
+        // the drag is then carried to the drop as a real one is (dragEnter / dragOver / drop)
+        const from = await handleAt(0);
+        const to = await rowAt(2);
+        let dragData = null;
+        page.on((m) => { if (m.method === 'Input.dragIntercepted') { dragData = m.params.data; } });
+        await send('Input.setInterceptDrags', { enabled: true });
+        await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from.x, y: from.y });
+        await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: from.x, y: from.y, button: 'left', buttons: 1, clickCount: 1 });
+        for (let k = 1; k <= 6 && !dragData; k++) {
+            await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from.x, y: from.y + 4 * k, button: 'left', buttons: 1 });
+            await sleep(40);
+        }
+        const drop = { x: to.x, y: to.y + to.h * 0.3 };
+        if (dragData) {
+            await send('Input.dispatchDragEvent', { type: 'dragEnter', x: drop.x, y: drop.y, data: dragData });
+            for (let k = 0; k < 4; k++) {
+                await send('Input.dispatchDragEvent', { type: 'dragOver', x: drop.x, y: drop.y - 2 + k, data: dragData });
+                await sleep(60);
+            }
+        }
+        const gap = await evaluate(`(()=>{const g=document.querySelector('.pb-rows .sortable-ghost');if(!g)return null;const r=g.getBoundingClientRect();const cs=getComputedStyle(g);return {text:getComputedStyle(g,'::after').content,border:cs.borderTopStyle,h:Math.round(r.height)}})()`);
+        await shot('drag-mouse-1366');
+        if (dragData) {
+            await send('Input.dispatchDragEvent', { type: 'drop', x: drop.x, y: drop.y, data: dragData });
+        }
+        await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: drop.x, y: drop.y, button: 'left', buttons: 0, clickCount: 1 });
+        await send('Input.setInterceptDrags', { enabled: false });
+        await sleep(600);
+        const sent = await sortCalls();
+        check('a row dragged with the mouse by its handle is one sortBlocks(from, to)', sent.length === 1 && sent[0][1][0] === 0 && sent[0][1][1] >= 1, { sent, handle: from, dragged: !!dragData });
+        check('while dragged, the gap says «Thả vào đây» in a dashed frame the size of a row', !!gap && /Thả vào (đây|cuối trang)/.test(gap.text) && gap.border === 'dashed' && gap.h >= 30, { gap });
+    }
+    // with a finger (touch events, as a phone sends them), at phone width
+    await open(390, 844, { screen: 'editor-clip' });
+    await evaluate(watchCalls);
+    await evaluate(`(()=>{${HOST}.tab='outline';return true})()`);
+    // the rows are in the left drawer at this width
+    await click('.pb-tb button[x-on\\:click^="openDrawer(\'left\'"]');
+    const leftOpen = await evaluate(`document.querySelector('.pb-ov').dataset.drawer ?? null`);
+    await until(`(${shown})(document.querySelector('[data-pb-pick="0"]'))`, 'the layout rows at 390', 40);
+    await sleep(400);
+    {
+        await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+        const from = await handleAt(3);
+        const to = await rowAt(0);
+        await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: from.x, y: from.y }] });
+        for (let k = 1; k <= 12; k++) {
+            await send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: from.x, y: from.y + ((to.y - to.h * 0.2 - from.y) * k) / 12 }] });
+            await sleep(40);
+        }
+        await shot('drag-touch-390');
+        await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        await sleep(600);
+        await send('Emulation.setTouchEmulationEnabled', { enabled: false });
+        const sent = await sortCalls();
+        check('a row dragged with a finger by its handle is one sortBlocks(from, to)', sent.length === 1 && sent[0][1][0] === 3 && sent[0][1][1] < 3, { sent, leftOpen, handle: from });
+        check('the drag handle is at least 24px wide on touch', from.w >= 24 && from.h >= 24, { handle: from });
+    }
+    // «Sao chép khối» on the chosen block, then «Dán khối đã sao chép»
+    await open(1366, 900, { screen: 'editor-clip' });
+    await evaluate(watchCalls);
+    await evaluate(`(()=>{${HOST}.sel=2;return true})()`);
+    await until(`(${shown})(document.querySelector('[data-pb-copy="2"]'))`, 'the copy button of the chosen block');
+    const copyBtn = await evaluate(`(()=>{const b=document.querySelector('[data-pb-copy="2"]');return {label:b.getAttribute('aria-label'),w:b.offsetWidth,h:b.offsetHeight}})()`);
+    await click('[data-pb-copy="2"]');
+    await sleep(500);
+    await evaluate(`(()=>{${HOST}.tab='lib';return true})()`);
+    await until(`(${shown})(document.querySelector('[data-pb-paste]'))`, 'the paste card');
+    const card = await evaluate(`(()=>{const b=document.querySelector('[data-pb-paste]');return {text:b.textContent.replace(/\\s+/g,' ').trim(),h:b.offsetHeight}})()`);
+    await shot('paste-card-1366');
+    await axe('paste card in «Thêm Khối»', '#pb-pane-lib');
+    await click('[data-pb-paste]');
+    await sleep(500);
+    const clipSent = (await calls()).filter((c) => ['copyBlock', 'pasteBlock'].includes(c[0]));
+    check('«Sao chép khối» then «Dán khối đã sao chép» are copyBlock(2) and pasteBlock()', clipSent.length === 2 && clipSent[0][0] === 'copyBlock' && clipSent[0][1][0] === 2 && clipSent[1][0] === 'pasteBlock', { clipSent });
+    check('«Sao chép khối» named on its button, 30px or more', copyBtn.label === 'Sao chép khối — dán được ở trang khác' && copyBtn.w >= 30 && copyBtn.h >= 30, copyBtn);
+    check('«Dán khối đã sao chép» shows the copied block\'s name', /Dán khối đã sao chép/.test(card.text) && /Kêu gọi/.test(card.text) && card.h >= 44, card);
+    const storeAfter = await evaluate('JSON.stringify([Object.keys(localStorage).sort(),Object.keys(sessionStorage).sort()])');
+    check('nothing of the copy kept in the browser\'s storage', storeAfter === storeBefore, { storeBefore, storeAfter });
 } catch (e) {
     console.error(`could not finish: ${e.message}`);
     results.error = e.message;

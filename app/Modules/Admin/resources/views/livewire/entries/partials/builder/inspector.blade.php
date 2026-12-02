@@ -46,9 +46,18 @@
                         <x-bs-admin::icon :name="$isRef ? 'ri-stack' : $kind['icon']" class="size-[calc(1rem+var(--user-text-boost)*0.5)]" />
                     </span>
                     <span class="pb-sel__n" id="pb-sel-{{ $i }}">{{ $selName }}</span>
-                    <button type="button" class="pb-ib ms-auto" x-on:click="deselect()" title="{{ __('entries.pb.deselect_tip') }}" aria-label="{{ __('entries.pb.deselect_label') }}">
-                        <x-bs-admin::icon name="ri-close" class="size-4" />{{ __('entries.pb.deselect') }}
-                    </button>
+                    {{-- «Bỏ chọn» and «Sao chép khối» together at the end, wrapping as one (board 27:694-696) --}}
+                    <span class="pb-sel__acts">
+                        <button type="button" class="pb-ib" x-on:click="deselect()" title="{{ __('entries.pb.deselect_tip') }}" aria-label="{{ __('entries.pb.deselect_label') }}">
+                            <x-bs-admin::icon name="ri-close" class="size-4" />{{ __('entries.pb.deselect') }}
+                        </button>
+                        {{-- «Sao chép khối»: kept on the server for this member on this website, pasted from «Dán khối
+                             đã sao chép» on another page --}}
+                        <button type="button" class="pb-ib pb-ib--sq" x-on:click="copy({{ $i }})" x-bind:disabled="busy" data-pb-copy="{{ $i }}"
+                                title="{{ __('entries.pb.copy') }}" aria-label="{{ __('entries.pb.copy') }}">
+                            <x-bs-admin::icon name="ri-file-copy" class="size-[calc(0.875rem+var(--user-text-boost)*0.5)]" />
+                        </button>
+                    </span>
                 </div>
                 <div class="pb-sc">
                     <div class="pb-form">

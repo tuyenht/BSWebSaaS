@@ -12,6 +12,7 @@ use App\Modules\Admin\Livewire\Concerns\PlacesSharedBlocks;
 use App\Modules\Admin\Livewire\Concerns\ShowsEntryRevisions;
 use App\Modules\Admin\Livewire\Concerns\StartsPageFromTemplate;
 use App\Modules\Admin\Livewire\Concerns\WithMediaLibraryPicker;
+use App\Modules\Admin\Support\BlockKinds;
 use App\Modules\Admin\Support\Builder\ClientLayout;
 use App\Modules\Admin\Support\Builder\PreflightPanel;
 use App\Modules\Admin\Support\Categories\CategorySections;
@@ -737,6 +738,9 @@ final class Editor extends Component
         $this->readLangBar($entry);
         // an address with ?builder=1 opens a saved entry in the builder (a new one is saved first: openBuilder)
         $this->builderOpen = $this->ulid !== null && request()->query('builder') === '1';
+        if ($this->ulid !== null) {
+            $this->readClip();
+        }
 
         if ($this->governingWorkflow() !== null) {
             $this->loadTrail($entry->id);
@@ -1339,6 +1343,9 @@ final class Editor extends Component
             $this->saveItself(false, true);
         }
         $this->builderOpen = $this->ulid !== null;
+        if ($this->builderOpen) {
+            $this->readClip();
+        }
 
         return $this->ulid !== null ? route('admin.entries.builder-preview', ['ulid' => $this->ulid]) : null;
     }
@@ -1544,6 +1551,44 @@ final class Editor extends Component
         $this->dispatch('bs-toast', text: Cast::string(__('entries.pb.duplicated')));
 
         return $at;
+    }
+
+    /** A page body is checked as its save checks it (shared blocks new to the page must be this website's). */
+    private function pasteRule(): ValidPageJson
+    {
+        return app(ValidPageJson::class);
+    }
+
+    /**
+     * A pasted block goes at the end of this language's layout, as a block of «Thêm Khối» does (a written
+     * body becomes the layout's first block); refused when the page holds the most blocks, or, for a
+     * shared block, where shared blocks are not placed or the page holds the most of them.
+     *
+     * @param  array{type: string, props: array<string, mixed>}  $block
+     */
+    private function pastePlaced(array $block): ?int
+    {
+        $shared = BlockReference::is($block);
+        if ($shared && ! $this->sharedBlocksOffered()) {
+            $this->refuseBlocks(Cast::string(__('entries.err_block_unsupported', ['type' => BlockKinds::of($block['type'])['label']])));
+
+            return null;
+        }
+        if ($this->blockCount() >= ValidPageJson::MAX_BLOCKS) {
+            $this->refuseBlocks(Cast::string(__('entries.pb.err_full', ['max' => ValidPageJson::MAX_BLOCKS])));
+
+            return null;
+        }
+        if ($shared && $this->sharedCapReached()) {
+            $this->refuseBlocks(Cast::string(__('entries.err_block_refs_too_many', ['max' => BlockReference::LIST_MAX])));
+
+            return null;
+        }
+        if ($this->prose) {
+            $this->leaveProse();
+        }
+
+        return $this->placeBlocks([$block], null);
     }
 
     /** Why a change of the layout was refused, shown over the page in «Trình dựng» until closed or the next change goes through. */

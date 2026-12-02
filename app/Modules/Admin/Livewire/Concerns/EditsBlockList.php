@@ -5,9 +5,12 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Livewire\Concerns;
 
 use App\Modules\Admin\Support\BlockKinds;
+use App\Modules\Admin\Support\Builder\BuilderClipboard;
 use App\Modules\Admin\Support\Builder\LayoutForStorage;
 use App\Modules\Admin\Support\EntryProseBody;
 use App\Modules\Catalog\Components\ProductGridComponent;
+use App\Modules\Cms\Models\ContentBlock;
+use App\Modules\Cms\Validation\ValidPageJson;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Services\MediaLibraryUrls;
 use App\Modules\Shared\Support\Cast;
@@ -17,7 +20,9 @@ use App\Modules\Theme\Components\SchemaImages;
 use App\Modules\Theme\Components\StyleProps;
 use App\Modules\Theme\Theming\ThemeResolver;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Locked;
 
 /**
@@ -124,6 +129,253 @@ trait EditsBlockList
         $this->lookSplit = [];
         $this->resetErrorBag('blocks');
         $this->followMove($index, $index + 1);
+    }
+
+    /** Whether «Sao chép khối» holds a block for this member on this website (readClip, copyBlock): «Dán khối đã sao chép» shows. */
+    #[Locked]
+    public bool $hasClip = false;
+
+    /** The copied block's name, under «Dán khối đã sao chép». */
+    #[Locked]
+    public string $clipName = '';
+
+    /**
+     * A row of «Bố cục» dragged to $position (wire:sort): the block leaves its place and takes that one,
+     * the others close up. A block or a place that is not on the list (a stale drag, a hand-made call)
+     * changes nothing; the open form goes with its block.
+     */
+    public function sortBlocks(mixed $index, mixed $position): void
+    {
+        $this->authorizeEditing();
+        $last = count($this->blocks) - 1;
+        if (! is_int($index) || ! is_int($position) || $index < 0 || $index > $last || $position < 0 || $position > $last || $index === $position) {
+            return;
+        }
+
+        $blocks = $this->blocks;
+        $moved = array_splice($blocks, $index, 1);
+        array_splice($blocks, $position, 0, $moved);
+        $this->blocks = $blocks;
+        $this->lookSplit = [];
+        $this->resetErrorBag('blocks');
+        if ($this->openBlock !== null) {
+            $open = $this->openBlock;
+            $this->openBlock = match (true) {
+                $open === $index => $position,
+                $index < $open && $open <= $position => $open - 1,
+                $position <= $open && $open < $index => $open + 1,
+                default => $open,
+            };
+        }
+    }
+
+    /** Whether something is copied, and its name, read once as the builder opens (and after a copy). */
+    private function readClip(): void
+    {
+        $clip = app(BuilderClipboard::class)->block();
+        $this->hasClip = $clip !== null;
+        $this->clipName = $clip['name'] ?? '';
+    }
+
+    /**
+     * «Sao chép khối» (board 27, the chosen block's panel): the block as a save stores it, kept on the
+     * server for this member on this website for 24 hours (BuilderClipboard), to paste on another page.
+     * A block a save would refuse as it is (a picture of no library of this website in its text) is not
+     * copied; the reason is said.
+     */
+    public function copyBlock(int $index): void
+    {
+        $this->authorizeEditing();
+        if (! array_key_exists($index, $this->blocks)) {
+            return;
+        }
+        $block = $this->blocks[$index];
+        try {
+            $stored = app(LayoutForStorage::class)->blocks([$block])[0];
+        } catch (ValidationException $e) {
+            $this->refusePaste(Cast::string(collect($e->errors())->flatten()->first()));
+
+            return;
+        }
+        $json = json_encode($stored, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $name = $this->clipNameOf($stored);
+        if ($json === false || strlen($json) > ValidPageJson::MAX_BYTES || ! app(BuilderClipboard::class)->putBlock($stored, $name)) {
+            $this->refusePaste(Cast::string(__('entries.pb.clip_failed')));
+
+            return;
+        }
+        $this->hasClip = true;
+        $this->clipName = $name;
+        $this->dispatch('bs-toast', text: Cast::string(__('entries.pb.copied', ['name' => $name])));
+    }
+
+    /**
+     * «Dán khối đã sao chép» (board 27, «Thêm Khối»): the block this member copied on this website goes at
+     * the end of the layout, chosen. It is taken as a save takes it: what it names that is no longer the
+     * website's (a picture, a video, a page or a file of a button) is left out and said so; then the save's
+     * checks (LayoutForStorage, the screen's ValidPageJson rule) and the screen's own limits (pastePlaced:
+     * the most blocks, the most shared blocks, the kinds it holds). Returns where it went, or null when
+     * nothing was pasted (the reason is said).
+     */
+    public function pasteBlock(): ?int
+    {
+        $this->authorizeEditing();
+        $clipboard = app(BuilderClipboard::class);
+        $clip = $clipboard->block();
+        if ($clip === null) {
+            $this->hasClip = false;
+            $this->clipName = '';
+            $this->refusePaste(Cast::string(__('entries.pb.clip_none')));
+
+            return null;
+        }
+        $taken = $clipboard->pastable($clip['block']);
+        if ($taken['block'] === null) {
+            $this->refusePaste($taken['why'] ?? Cast::string(__('entries.err_blocks_invalid')));
+
+            return null;
+        }
+
+        $dropped = $taken['dropped'];
+        $block = $this->normalizeBlocks($this->layoutForEditor([$taken['block']]))[0] ?? null;
+        if ($block === null) {
+            $this->refusePaste(Cast::string(__('entries.err_blocks_invalid')));
+
+            return null;
+        }
+        // a picture of the text gone from the library for good: the editor's form leaves it out
+        $html = $taken['block']['props']['html'] ?? null;
+        if (is_string($html) && is_string($block['props']['html'] ?? null)) {
+            $dropped += max(0, substr_count(strtolower($html), '<img') - substr_count(strtolower($block['props']['html']), '<img'));
+        }
+        try {
+            $stored = app(LayoutForStorage::class)->blocks([$block]);
+        } catch (ValidationException $e) {
+            $this->refusePaste(Cast::string(collect($e->errors())->flatten()->first()));
+
+            return null;
+        }
+        $check = Validator::make(['blocks' => $stored], ['blocks' => [$this->pasteRule()]]);
+        if ($check->fails()) {
+            $this->refusePaste(Cast::string($check->errors()->first('blocks')));
+
+            return null;
+        }
+
+        $anchor = $block['props']['anchor_id'] ?? null;
+        $at = $this->pastePlaced($block);
+        if ($at === null) {
+            return null;
+        }
+        if (is_string($anchor)) {
+            $this->setBlockProp("{$at}.props.anchor_id", $this->freeAnchor($anchor, $at));
+        }
+        $this->resetErrorBag('blocks');
+        $words = ['name' => $clip['name'], 'n' => $dropped];
+        $this->dispatch('bs-toast', text: Cast::string(__($dropped > 0 ? 'entries.pb.pasted_dropped' : 'entries.pb.pasted', $words)));
+
+        return $at;
+    }
+
+    /**
+     * Copy a block's look (its «Trình bày»: the twelve settings of BuilderClipboard::LOOK_KEYS), for this
+     * member on this website, 24 hours. A shared block keeps its own look: nothing to copy there.
+     */
+    public function copyLook(int $index): void
+    {
+        $this->authorizeEditing();
+        if (! array_key_exists($index, $this->blocks) || BlockReference::is($this->blocks[$index])) {
+            return;
+        }
+        $props = $this->lookProps($index);
+        $look = [];
+        foreach (BuilderClipboard::LOOK_KEYS as $key) {
+            if (isset($props[$key])) {
+                $look[$key] = $props[$key];
+            }
+        }
+        if (! app(BuilderClipboard::class)->putLook($look)) {
+            $this->refusePaste(Cast::string(__('entries.pb.clip_failed')));
+
+            return;
+        }
+        $this->dispatch('bs-toast', text: Cast::string(__('entries.pb.look_copied')));
+    }
+
+    /**
+     * Paste the copied look on the block at $index, as the board does it: the block's look settings go
+     * back to its own, then each copied one it takes (takesLook) with a value the panel offers
+     * (StyleProps::SCHEMA); a background photo only when it is a picture in this website's library and
+     * the block takes a photo. Nothing but those twelve settings is touched.
+     */
+    public function pasteLook(int $index): void
+    {
+        $this->authorizeEditing();
+        if (! array_key_exists($index, $this->blocks) || BlockReference::is($this->blocks[$index])) {
+            return;
+        }
+        $look = app(BuilderClipboard::class)->look();
+        if ($look === null) {
+            $this->refusePaste(Cast::string(__('entries.pb.look_none')));
+
+            return;
+        }
+
+        $props = $this->lookProps($index);
+        foreach (BuilderClipboard::LOOK_KEYS as $key) {
+            if ($this->takesLook($index, $key)) {
+                unset($props[$key]);
+            }
+        }
+        foreach ($look as $key => $value) {
+            if (! $this->takesLook($index, $key)) {
+                continue;
+            }
+            if ($key === 'bg_image') {
+                if (is_int($value) && $value > 0 && $this->takesLookPhoto($index) && Media::query()->whereKey($value)->where('mime', 'like', 'image/%')->exists()) {
+                    $props['bg_image'] = $value;
+                }
+
+                continue;
+            }
+            $options = StyleProps::SCHEMA[$key]['options'] ?? [];
+            if (is_string($value) && in_array($value, $options, true)) {
+                $props[$key] = $value;
+            }
+        }
+        if (($props['bg'] ?? null) === 'image' && ! isset($props['bg_image'])) {
+            $props['bg'] = isset($props['scheme']) ? 'scheme' : 'none';
+        }
+        $this->resetErrorBag('blocks');
+        $this->setBlockProp("{$index}.props", $props);
+        $this->dispatch('bs-toast', text: Cast::string(__('entries.pb.look_pasted')));
+    }
+
+    /**
+     * The name a copied block is shown under: its kind, or a shared block's own name.
+     *
+     * @param  array{type: string, props: array<string, mixed>}  $block
+     */
+    private function clipNameOf(array $block): string
+    {
+        $ulid = BlockReference::ulid($block);
+        if ($ulid !== null) {
+            $name = ContentBlock::query()->where('ulid', $ulid)->value('name');
+            if (is_string($name) && $name !== '') {
+                return $name;
+            }
+        }
+
+        return BlockKinds::of($block['type'])['label'];
+    }
+
+    /** Why a copy or a paste did not go: shown where the screen shows why a change of the layout was refused. */
+    private function refusePaste(string $why): void
+    {
+        $this->addError('blocks', $why);
+        if (property_exists($this, 'blocksNote')) {
+            $this->{'blocksNote'} = Cast::int($this->{'blocksNote'}) + 1;
+        }
     }
 
     /** The open content form follows its block when two blocks swap places. */
@@ -728,4 +980,15 @@ trait EditsBlockList
     }
 
     abstract private function authorizeEditing(): void;
+
+    /** The rule this screen's save checks its layout with (ValidPageJson, or one of its variants). */
+    abstract private function pasteRule(): ValidPageJson;
+
+    /**
+     * Puts a pasted block (in the editor's form, already checked as a save checks it) at the end of the
+     * layout, chosen, within this screen's limits; null, with the reason said, when it does not go in.
+     *
+     * @param  array{type: string, props: array<string, mixed>}  $block
+     */
+    abstract private function pastePlaced(array $block): ?int;
 }

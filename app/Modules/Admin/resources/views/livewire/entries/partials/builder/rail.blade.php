@@ -48,6 +48,14 @@
                 <span class="pb-lib__tx"><span class="pb-lib__n text-primary-text">{{ __('entries.block.reusable_ref') }}</span><span class="pb-lib__d">{{ __('entries.ref.add_hint') }}</span></span>
             </button>
         @endif
+        @if ($hasClip)
+            {{-- «Dán khối đã sao chép» (board 27:492-495): only while this member has a block copied on this
+                 website (kept on the server, 24 hours); the block goes at the end of the page, chosen --}}
+            <button type="button" class="pb-lib pb-lib--clip" x-on:click="paste()" x-bind:disabled="busy" data-pb-paste>
+                <span class="pb-lib__ic" aria-hidden="true"><x-bs-admin::icon name="ri-clipboard" :class="$libIcon" /></span>
+                <span class="pb-lib__tx"><span class="pb-lib__n">{{ __('entries.pb.paste') }}</span><span class="pb-lib__d pb-lib__d--one">{{ $clipName }}</span></span>
+            </button>
+        @endif
         <p class="pb-div" aria-hidden="true">{{ __('entries.pb.each') }}</p>
         <label class="pb-search">
             <x-bs-admin::icon name="ri-search" class="size-4 shrink-0 text-text-muted" />
@@ -134,14 +142,22 @@
         @elseif ($blocks === [])
             <p class="pb-hint p-4 text-center">{{ __('entries.pb.outline_empty') }}</p>
         @else
-            <ol class="pb-rows">
+            {{-- a row dragged by its handle (board 27:524) goes where it is dropped: one call (sorted, the same
+                 busy guard as the buttons); the gap it leaves while dragged says «Thả vào đây», at the end
+                 «Thả vào cuối trang» (the drop gap is the dragged row's own, its words drawn by CSS). «Lên» /
+                 «Xuống» and the keys do the same without dragging. Each row's key is its place as text: the
+                 sort plugin skips a key that is 0 as no key at all. --}}
+            <ol class="pb-rows" x-sort.ghost="sorted($item, $position)" x-on:pointerdown.capture="held($event)" x-on:mousedown.capture="held($event)" x-on:touchstart.capture="held($event)">
                 @foreach ($blocks as $i => $block)
                     @php
                         $i = (int) $i;
                         $kind = $kinds[$block['type']] ?? \App\Modules\Admin\Support\BlockKinds::of($block['type']);
                         $rowName = $pbNames[$i] ?? $kind['label'];
                     @endphp
-                    <li class="pb-row" wire:key="pb-row-{{ $i }}" x-bind:data-on="sel === {{ $i }}">
+                    <li class="pb-row" wire:key="pb-row-{{ $i }}" x-sort:item="'{{ $i }}'" x-bind:data-on="sel === {{ $i }}" data-drop="{{ __('entries.pb.drop_here') }}" data-drop-end="{{ __('entries.pb.drop_end') }}">
+                        <span class="pb-row__h" x-sort:handle title="{{ __('entries.pb.drag') }}" aria-hidden="true">
+                            <x-bs-admin::icon name="ri-draggable" class="size-[calc(0.8125rem+var(--user-text-boost)*0.5)]" />
+                        </span>
                         <button type="button" class="pb-row__b" data-pb-pick="{{ $i }}" x-on:click="pick({{ $i }})" x-bind:aria-pressed="sel === {{ $i }} ? 'true' : 'false'" aria-pressed="false"
                                 aria-label="{{ __('entries.pb.pick', ['name' => $rowName]) }}">
                             <x-bs-admin::icon :name="$kind['icon']" class="size-[calc(0.9375rem+var(--user-text-boost)*0.5)] shrink-0 {{ \Illuminate\Support\Str::after($kind['tint'], ' ') }}" />
