@@ -37,7 +37,8 @@ const CHANGES = new Set(['addBlock', 'duplicateBlock', 'moveUp', 'moveDown', 're
 // a snapshot's value, Livewire's [value, meta] pair for an array
 const plain = (v) => (Array.isArray(v) && v.length === 2 && v[1] !== null && typeof v[1] === 'object' && !Array.isArray(v[1]) && 's' in v[1] ? v[0] : v);
 // applyPageTemplate(key) with no answer on a page that has blocks: the editor's question, as AppliesPageTemplates
-// asks it (the static copy holds no template, so it names the key and three blocks)
+// asks it, with the layout's version to answer on (the static copy holds no template, so it names the key and
+// three blocks); an answer goes through whatever version it names
 function asked(c, x) {
     if (x.method !== 'applyPageTemplate' || (x.params?.[1] ?? null) !== null) {
         return null;
@@ -48,7 +49,9 @@ function asked(c, x) {
         const n = Array.isArray(blocks) ? blocks.length : 0;
         const title = String(plain(data.title) ?? '').trim();
 
-        return n > 0 ? { ask: { n, m: 3, name: String(x.params?.[0] ?? ''), page: title } } : null;
+        const v = Number(plain(data.layoutVersion) ?? 0);
+
+        return n > 0 ? { ask: { n, m: 3, name: String(x.params?.[0] ?? ''), page: title, v: Number.isInteger(v) ? v : 0 } } : null;
     } catch {
         return null;
     }

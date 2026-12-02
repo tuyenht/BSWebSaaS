@@ -18,12 +18,14 @@ use Illuminate\Support\Facades\Gate;
  * «Mẫu trang dựng sẵn» of «Trình dựng» (board 27): on an empty page a template is applied at once. A
  * page that has blocks is asked first («Áp mẫu … cho trang …?»): «Thêm vào cuối trang» puts the
  * template's blocks at the END of this language's layout (a written body becomes the layout's first
- * block, as when one block is added); «Thay toàn bộ N khối» puts them in place of every block. Either
- * way the layout changes in one request, so «Hoàn tác» takes it back as one step. Its pictures are this
- * website's library pictures (TemplateMedia: copied once, used again after); the question copies
- * nothing. The template is written in Vietnamese: in another language it is still inserted, and the
- * message says the text is to be translated; a template's legal note («Lưu ý») is said too. Nothing is
- * saved: the page is saved as any other edit.
+ * block, as when one block is added); «Thay toàn bộ N khối» puts them in place of every block. The
+ * answer names the layout's version the question was asked on: a layout changed since (a field sent
+ * with the answer, say) gets the question again with its blocks counted anew, so what goes is always
+ * what was asked about. Either way the layout changes in one request, so «Hoàn tác» takes it back as
+ * one step. Its pictures are this website's library pictures (TemplateMedia: copied once, used again
+ * after); the question copies nothing. The template is written in Vietnamese: in another language it
+ * is still inserted, and the message says the text is to be translated; a template's legal note
+ * («Lưu ý») is said too. Nothing is saved: the page is saved as any other edit.
  *
  * @property string $title
  */
@@ -31,15 +33,16 @@ trait AppliesPageTemplates
 {
     /**
      * Applies a template. $mode is how it goes on a page that has blocks: 'append' (at the end) or
-     * 'replace' (in place of them all); without one, such a page gets the question back (`ask`: how many
-     * blocks the page has, how many the template has, the template's and the page's names) and nothing
-     * changes, nothing is copied. An empty page takes the template whatever $mode says. Applied, `at` is
-     * the position of its first block; when nothing was applied, `error` says why in plain words (also
-     * the `blocks` error), for the dialog to show it.
+     * 'replace' (in place of them all), answering the question asked on the layout's version $asked;
+     * without one, or on a layout changed since $asked, such a page gets the question back (`ask`: how
+     * many blocks the page has, how many the template has, the template's and the page's names, and the
+     * layout's version `v` to answer on) and nothing changes, nothing is copied. An empty page takes the
+     * template whatever $mode says. Applied, `at` is the position of its first block; when nothing was
+     * applied, `error` says why in plain words (also the `blocks` error), for the dialog to show it.
      *
-     * @return array{at: int}|array{error: string}|array{ask: array{n: int, m: int, name: string, page: string}}
+     * @return array{at: int}|array{error: string}|array{ask: array{n: int, m: int, name: string, page: string, v: int}}
      */
-    public function applyPageTemplate(mixed $key, mixed $mode = null): array
+    public function applyPageTemplate(mixed $key, mixed $mode = null, mixed $asked = null): array
     {
         $this->authorizeEditing();
         $library = app(PageTemplateLibrary::class);
@@ -49,7 +52,7 @@ trait AppliesPageTemplates
         }
 
         $had = $this->blockCount();
-        if ($had > 0 && $mode !== 'append' && $mode !== 'replace') {
+        if ($had > 0 && (($mode !== 'append' && $mode !== 'replace') || ! $this->askedOnThisLayout($asked))) {
             $page = trim($this->title);
 
             return ['ask' => [
@@ -57,6 +60,7 @@ trait AppliesPageTemplates
                 'm' => count($template['blocks']),
                 'name' => $template['label'],
                 'page' => $page !== '' ? $page : Cast::string(__('entries.untitled')),
+                'v' => $this->layoutVersionOut(),
             ]];
         }
 
@@ -64,7 +68,10 @@ trait AppliesPageTemplates
         // template's first is the one chosen
         $replace = $had > 0 && $mode === 'replace';
         $open = $this->openBlock;
-        $at = $this->placeLibraryBlocks($template['blocks'], null, 'entries.tpl.err_full', 'entries.tpl.err_big', $replace);
+        // a replacement is measured on the template alone: its refusals say so, never «delete some blocks»
+        $at = $replace
+            ? $this->placeLibraryBlocks($template['blocks'], null, 'entries.tpl.err_full_replace', 'entries.tpl.err_big_replace', true)
+            : $this->placeLibraryBlocks($template['blocks'], null, 'entries.tpl.err_full', 'entries.tpl.err_big');
         if (is_array($at)) {
             return $at;
         }
@@ -123,9 +130,10 @@ trait AppliesPageTemplates
      * The library's blocks, pictures made this website's, into this language's layout at $at (null:
      * the end), or in place of all of it ($replace). Returns where the first went, or the refusal. The
      * layout they make must hold no more than the most blocks ($full names the words), the most shared
-     * blocks and the most bytes a save takes ($big): what is there stays as it was when it would not.
-     * The blocks and the shared blocks are counted before any picture is copied; the bytes once the
-     * pictures are the library's (a picture copied then stays in the library, for the next time).
+     * blocks and the most bytes a save takes ($big): what is there stays as it was when it would not,
+     * and no picture is copied. Every limit is checked before any picture is: the bytes with each
+     * picture as the widest id there can be (PHP_INT_MAX), so the layout the copies make, whose ids are
+     * no wider, is never larger than the one measured and cannot be refused once they are made.
      *
      * @param  list<array{type: string, props: array<string, mixed>}>  $from
      * @return int|array{error: string}
@@ -141,17 +149,21 @@ trait AppliesPageTemplates
             return $this->templateRefused(Cast::string(__('entries.err_block_refs_too_many', ['max' => BlockReference::LIST_MAX])));
         }
 
+        $slots = TemplateMedia::slotsIn($from);
+        /** @var list<array{type: string, props: array<string, mixed>}> $widest */
+        $widest = TemplateMedia::resolve($from, array_fill_keys($slots, PHP_INT_MAX));
+        if (! $this->fitsSave([...$kept, ...$this->layoutForEditor($widest)])) {
+            return $this->templateRefused(Cast::string(__($big, ['max' => intdiv(ValidPageJson::MAX_BYTES, 1024)])));
+        }
+
         try {
-            $ids = app(TemplateMedia::class)->place(TemplateMedia::slotsIn($from), $this->user()->id, Gate::allows('media.upload'));
+            $ids = app(TemplateMedia::class)->place($slots, $this->user()->id, Gate::allows('media.upload'));
         } catch (TemplateRefused $refused) {
             return $this->templateRefused($refused->getMessage());
         }
         /** @var list<array{type: string, props: array<string, mixed>}> $resolved */
         $resolved = TemplateMedia::resolve($from, $ids);
         $blocks = $this->layoutForEditor($resolved);
-        if (! $this->fitsSave([...$kept, ...$blocks])) {
-            return $this->templateRefused(Cast::string(__($big, ['max' => intdiv(ValidPageJson::MAX_BYTES, 1024)])));
-        }
 
         $this->resetErrorBag('blocks');
         if ($replace) {
@@ -162,6 +174,21 @@ trait AppliesPageTemplates
         }
 
         return $this->placeBlocks($blocks, $at);
+    }
+
+    /**
+     * Whether an answer to the question was asked on the layout as it is: the version the question
+     * gave ($asked) is this layout's, and nothing sent with the answer changed the blocks.
+     */
+    private function askedOnThisLayout(mixed $asked): bool
+    {
+        return is_int($asked) && $asked === $this->layoutVersion && $this->layoutPrint() === $this->layoutPrintIn;
+    }
+
+    /** The layout's version once this request is through (one more when it changed the blocks). */
+    private function layoutVersionOut(): int
+    {
+        return $this->layoutPrintIn !== null && $this->layoutPrint() !== $this->layoutPrintIn ? $this->layoutVersion + 1 : $this->layoutVersion;
     }
 
     /** @return array{error: string} */

@@ -10,9 +10,11 @@
      editor answers with the question, which takes the dialog's place (board 27 :1077, the shared
      confirm-dialog): «Huỷ» (focused first; Escape too) changes nothing and the focus goes back to the
      button that opened the dialog, «Thêm vào cuối trang» adds the template's blocks after the page's,
-     «Thay toàn bộ N khối» puts them in place of the page's. When nothing was applied the dialog stays
-     open and says why in plain words. Under the cards, «Áp nhầm? …» says how to take a template back
-     (board 27 :975). Drawn while the builder is open; takes $builder (its block count) and the
+     «Thay toàn bộ N khối» puts them in place of the page's; each answer names the layout's version it
+     was asked on, and a page changed since is asked again with its blocks counted anew. While an answer
+     is on its way the three buttons are aria-busy and aria-disabled and «Đang chèn mẫu…» shows. When
+     nothing was applied the dialog stays open and says why in plain words. Under the cards, «Áp nhầm? …»
+     says how to take a template back (board 27 :975). Drawn while the builder is open; takes $builder (its block count) and the
      editor's $locale / $localeLabel. --}}
 @php
     $tplGroups = [];
@@ -35,7 +37,8 @@
 @endphp
 @php
     $tplCfg = ['rows' => $tplRows, 'say' => ['none' => __('entries.tpl.none'), 'hits' => __('entries.tpl.hits'), 'going' => __('entries.tpl.going'), 'failed' => __('entries.tpl.err_title'),
-        'ask_title' => __('entries.tpl.ask_title'), 'ask_text' => __('entries.tpl.ask_text'), 'ask_replace' => __('entries.tpl.ask_replace')]];
+        'ask_title' => __('entries.tpl.ask_title'), 'ask_text' => __('entries.tpl.ask_text'), 'ask_text_some' => __('entries.tpl.ask_text_some'),
+        'ask_replace' => __('entries.tpl.ask_replace'), 'ask_stale' => __('entries.tpl.ask_stale')]];
 @endphp
 <div x-ignore wire:ignore.self data-bs-lazy="bsTplPick" x-data="bsTplPick(@js($tplCfg))" x-on:bs-tpl-pick.window="open()" data-tpl-picker>
     <x-bs-admin::modal state="tp" close="tp = false" size="wider" :title="__('entries.tpl.title')" :subtitle="$tplSub" :close-label="__('entries.tpl.close')">
@@ -80,7 +83,7 @@
         </x-slot:footer>
     </x-bs-admin::modal>
     <div data-tpl-ask>
-        <x-bs-admin::confirm-dialog state="ask" cancel="cancelAsk()" confirm="choose('replace')" icon="ri-layout-grid">
+        <x-bs-admin::confirm-dialog state="ask" cancel="cancelAsk()" confirm="choose('replace')" busy="busy !== null" icon="ri-layout-grid">
             <p class="m-0 [overflow-wrap:anywhere]" x-text="ask ? ask.text : ''"></p>
             <p class="m-0 text-small text-text-muted" x-show="busy !== null" style="display: none" role="status">{{ __('entries.tpl.going') }}</p>
             <template x-if="ask && error !== ''">
@@ -90,7 +93,7 @@
                 </x-bs-admin::alert>
             </template>
             <x-slot:alt>
-                <x-bs-admin::button variant="outline" color="secondary" x-on:click="choose('append')" x-bind:aria-busy="busy !== null ? 'true' : 'false'" data-tpl-append>
+                <x-bs-admin::button variant="outline" color="secondary" x-on:click="choose('append')" x-bind:aria-busy="busy !== null ? 'true' : 'false'" x-bind:aria-disabled="busy !== null ? 'true' : 'false'" data-tpl-append>
                     <x-bs-admin::icon name="ri-add" class="size-ic" />
                     <span>{{ __('entries.tpl.ask_append') }}</span>
                 </x-bs-admin::button>
