@@ -308,21 +308,27 @@ final class BandEditor extends Component
         return app(ValidPageJson::class)->forSlots();
     }
 
+    /** «Thêm khối» here: the listed kinds this band takes. */
+    private function pasteKinds(): array
+    {
+        return $this->types();
+    }
+
     /**
      * A pasted block goes at the end of the layout, its form open; refused when the layout holds the most
-     * blocks or the band does not take its kind.
+     * blocks or would be larger than a save takes.
      *
      * @param  array{type: string, props: array<string, mixed>}  $block
      */
     private function pastePlaced(array $block): ?int
     {
-        if (! in_array($block['type'], $this->types(), true)) {
-            $this->addError('blocks', Cast::string(__('entries.block_unsupported', ['type' => $block['type']])));
+        if (count($this->blocks) >= ValidPageJson::MAX_BLOCKS) {
+            $this->addError('blocks', Cast::string(__('entries.pb.err_full', ['max' => ValidPageJson::MAX_BLOCKS])));
 
             return null;
         }
-        if (count($this->blocks) >= ValidPageJson::MAX_BLOCKS) {
-            $this->addError('blocks', Cast::string(__('entries.pb.err_full', ['max' => ValidPageJson::MAX_BLOCKS])));
+        if (! $this->fitsSave([...$this->blocks, $block])) {
+            $this->refuseTooBig();
 
             return null;
         }

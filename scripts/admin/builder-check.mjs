@@ -20,8 +20,10 @@
 //     answers without a place for (as a full page does) chooses no block; at 900px «Sửa nội dung» and
 //     «Thêm khối» in the editor open the builder with the matching drawer;
 //   - in «Bố cục» a row dragged by its handle, with the mouse and with a finger, sends one sortBlocks(from,
-//     to) and leaves a «Thả vào đây» gap while dragged; «Sao chép khối» then «Dán khối đã sao chép»
-//     (editor-clip) send copyBlock and pasteBlock, and nothing is written to the browser's storage;
+//     to) and leaves a «Thả vào đây» gap while dragged; dragged onto the end slot (there only while a row
+//     is dragged) it goes last and the slot says «Thả vào cuối trang»; the handle is 44 × 44 on touch;
+//     «Sao chép khối» then «Dán khối đã sao chép» (editor-clip) send copyBlock and pasteBlock, and nothing
+//     is written to the browser's storage;
 //   - text sizes Lớn and Cực lớn, the dark theme, and axe (WCAG 2 A/AA, contrast included) on the open
 //     layer and each dialog; a clean console all along.
 //
@@ -847,7 +849,48 @@ try {
         await sleep(600);
         const sent = await sortCalls();
         check('a row dragged with the mouse by its handle is one sortBlocks(from, to)', sent.length === 1 && sent[0][1][0] === 0 && sent[0][1][1] >= 1, { sent, handle: from, dragged: !!dragData });
-        check('while dragged, the gap says «Thả vào đây» in a dashed frame the size of a row', !!gap && /Thả vào (đây|cuối trang)/.test(gap.text) && gap.border === 'dashed' && gap.h >= 30, { gap });
+        check('while dragged, the gap says «Thả vào đây» in a dashed frame the size of a row', !!gap && /Thả vào đây/.test(gap.text) && gap.border === 'dashed' && gap.h >= 30, { gap });
+    }
+    // dragged onto the slot after the last row (27:538-541): there only while a row is dragged, it lights up
+    // with «Thả vào cuối trang» and the row goes last
+    await open(1366, 900, { screen: 'editor-clip' });
+    await evaluate(watchCalls);
+    await evaluate(`(()=>{${HOST}.tab='outline';return true})()`);
+    await until(`(${shown})(document.querySelector('[data-pb-pick="0"]'))`, 'the layout rows');
+    {
+        const rows = await evaluate(`document.querySelectorAll('.pb-rows > .pb-row').length`);
+        const endShown = () => evaluate(`(()=>{const e=document.querySelector('.pb-rows__end');if(!e)return null;const r=e.getBoundingClientRect();const cs=getComputedStyle(e);return {display:cs.display,x:r.x+r.width/2,y:r.y+r.height/2,h:Math.round(r.height),border:cs.borderTopStyle,borderColor:cs.borderTopColor,text:e.textContent.trim(),color:cs.color}})()`);
+        const idle = await endShown();
+        const from = await handleAt(0);
+        let dragData = null;
+        page.on((m) => { if (m.method === 'Input.dragIntercepted') { dragData = m.params.data; } });
+        await send('Input.setInterceptDrags', { enabled: true });
+        await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from.x, y: from.y });
+        await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: from.x, y: from.y, button: 'left', buttons: 1, clickCount: 1 });
+        for (let k = 1; k <= 6 && !dragData; k++) {
+            await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from.x, y: from.y + 4 * k, button: 'left', buttons: 1 });
+            await sleep(40);
+        }
+        const slot = await endShown();
+        let lit = null;
+        if (dragData && slot) {
+            await send('Input.dispatchDragEvent', { type: 'dragEnter', x: slot.x, y: slot.y, data: dragData });
+            for (let k = 0; k < 4; k++) {
+                const at = await endShown();
+                await send('Input.dispatchDragEvent', { type: 'dragOver', x: at.x, y: at.y - 2 + k, data: dragData });
+                await sleep(60);
+            }
+            lit = await endShown();
+            await shot('drag-end-1366');
+            await send('Input.dispatchDragEvent', { type: 'drop', x: lit.x, y: lit.y, data: dragData });
+        }
+        await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: from.x, y: from.y, button: 'left', buttons: 0, clickCount: 1 });
+        await send('Input.setInterceptDrags', { enabled: false });
+        await sleep(600);
+        const after = await endShown();
+        const sent = await sortCalls();
+        check('the end slot shows only while a row is dragged', idle?.display === 'none' && slot?.display === 'flex' && slot.h >= 34 && after?.display === 'none', { idle, slot, after });
+        check('a row dragged onto the end slot lights it with «Thả vào cuối trang» and goes last', !!lit && lit.text === 'Thả vào cuối trang' && lit.border === 'dashed' && lit.color !== 'rgba(0, 0, 0, 0)' && sent.length === 1 && sent[0][1][0] === 0 && sent[0][1][1] === rows - 1, { lit, sent, rows, dragged: !!dragData });
     }
     // with a finger (touch events, as a phone sends them), at phone width
     await open(390, 844, { screen: 'editor-clip' });
@@ -860,7 +903,10 @@ try {
     await sleep(400);
     {
         await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+        await sleep(200);
         const from = await handleAt(3);
+        // the handle's whole 44 × 44 area is the handle's (its hit area reaches over the row's edges)
+        const hits = await evaluate(`(()=>{const h=document.querySelectorAll('.pb-rows > .pb-row')[3].querySelector('.pb-row__h');const r=h.getBoundingClientRect();const cx=r.x+r.width/2,cy=r.y+r.height/2;return [[-21.5,0],[21.5,0],[0,-21.5],[0,21.5],[-21.5,-21.5],[21.5,21.5]].map(([dx,dy])=>document.elementFromPoint(cx+dx,cy+dy)?.closest('.pb-row__h')===h)})()`);
         const to = await rowAt(0);
         await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: from.x, y: from.y }] });
         for (let k = 1; k <= 12; k++) {
@@ -873,7 +919,7 @@ try {
         await send('Emulation.setTouchEmulationEnabled', { enabled: false });
         const sent = await sortCalls();
         check('a row dragged with a finger by its handle is one sortBlocks(from, to)', sent.length === 1 && sent[0][1][0] === 3 && sent[0][1][1] < 3, { sent, leftOpen, handle: from });
-        check('the drag handle is at least 24px wide on touch', from.w >= 24 && from.h >= 24, { handle: from });
+        check('the drag handle takes a 44 × 44 touch', from.w >= 44 && hits.every(Boolean), { handle: from, hits });
     }
     // «Sao chép khối» on the chosen block, then «Dán khối đã sao chép»
     await open(1366, 900, { screen: 'editor-clip' });

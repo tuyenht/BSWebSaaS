@@ -12,7 +12,6 @@ use App\Modules\Admin\Livewire\Concerns\PlacesSharedBlocks;
 use App\Modules\Admin\Livewire\Concerns\ShowsEntryRevisions;
 use App\Modules\Admin\Livewire\Concerns\StartsPageFromTemplate;
 use App\Modules\Admin\Livewire\Concerns\WithMediaLibraryPicker;
-use App\Modules\Admin\Support\BlockKinds;
 use App\Modules\Admin\Support\Builder\ClientLayout;
 use App\Modules\Admin\Support\Builder\PreflightPanel;
 use App\Modules\Admin\Support\Categories\CategorySections;
@@ -1544,6 +1543,11 @@ final class Editor extends Component
         if (is_array($block['props'] ?? null)) {
             unset($block['props']['anchor_id']);
         }
+        if (! $this->fitsSave([...$this->blocks, $block])) {
+            $this->refuseTooBig();
+
+            return null;
+        }
         $at = $this->placeBlocks([$block], $index + 1);
         if ($this->lookSplit[$index] ?? false) {
             $this->lookSplit[$at] = true;
@@ -1559,21 +1563,24 @@ final class Editor extends Component
         return app(ValidPageJson::class);
     }
 
+    /** «Thêm Khối» here: the listed kinds, and a shared block where shared blocks are placed. */
+    private function pasteKinds(): array
+    {
+        $kinds = app(ComponentRegistry::class)->listedTypes();
+
+        return $this->sharedBlocksOffered() ? [...$kinds, BlockReference::TYPE] : $kinds;
+    }
+
     /**
      * A pasted block goes at the end of this language's layout, as a block of «Thêm Khối» does (a written
-     * body becomes the layout's first block); refused when the page holds the most blocks, or, for a
-     * shared block, where shared blocks are not placed or the page holds the most of them.
+     * body becomes the layout's first block); refused when the page holds the most blocks, the most shared
+     * blocks (for a shared block), or would be larger than a save takes.
      *
      * @param  array{type: string, props: array<string, mixed>}  $block
      */
     private function pastePlaced(array $block): ?int
     {
         $shared = BlockReference::is($block);
-        if ($shared && ! $this->sharedBlocksOffered()) {
-            $this->refuseBlocks(Cast::string(__('entries.err_block_unsupported', ['type' => BlockKinds::of($block['type'])['label']])));
-
-            return null;
-        }
         if ($this->blockCount() >= ValidPageJson::MAX_BLOCKS) {
             $this->refuseBlocks(Cast::string(__('entries.pb.err_full', ['max' => ValidPageJson::MAX_BLOCKS])));
 
@@ -1581,6 +1588,11 @@ final class Editor extends Component
         }
         if ($shared && $this->sharedCapReached()) {
             $this->refuseBlocks(Cast::string(__('entries.err_block_refs_too_many', ['max' => BlockReference::LIST_MAX])));
+
+            return null;
+        }
+        if (! $this->fitsSave([...$this->bodyBlocks(), $block])) {
+            $this->refuseTooBig();
 
             return null;
         }
@@ -1596,6 +1608,19 @@ final class Editor extends Component
     {
         $this->addError('blocks', $why);
         $this->blocksNote++;
+    }
+
+    /**
+     * This language's body as blocks in the editor's form: a written body is its one formatted-text block
+     * (none when blank).
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function bodyBlocks(): array
+    {
+        return $this->prose
+            ? (EntryProseBody::isBlank($this->bodyHtml) ? [] : [['type' => EntryProseBody::TYPE, 'props' => $this->proseLook + ['html' => $this->bodyHtml]]])
+            : $this->blocks;
     }
 
     /** How many blocks this language's body holds (a written body is one, or none when blank). */
@@ -3803,9 +3828,7 @@ final class Editor extends Component
      */
     private function builderShell(?Entry $liveRow, array $leave): array
     {
-        $body = $this->prose
-            ? (EntryProseBody::isBlank($this->bodyHtml) ? [] : [['type' => EntryProseBody::TYPE, 'props' => $this->proseLook + ['html' => $this->bodyHtml]]])
-            : $this->blocks;
+        $body = $this->bodyBlocks();
         $bytes = $body === [] ? 0 : strlen((string) json_encode($body, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
         $live = $this->ulid !== null && $this->status === EntryStatus::Published->value;
         $unit = mb_strtolower($this->unit());

@@ -9663,6 +9663,7 @@
     "entries.tpl.err_copy": "The template's pictures could not be copied into the library, so it was not inserted. Try again in a few minutes.",
     "entries.pb.empty_tpl": "Choose a page template",
     "entries.pb.err_full": "A page holds at most :max blocks, so nothing more can be added. Delete some blocks and try again.",
+    "entries.pb.err_big": "A page holds at most :max KB of content, so this block was not added. Delete some blocks or shorten the content, then try again.",
     "entries.pb.duplicated": "Duplicated",
     "entries.pb.drag": "Drag to reorder",
     "entries.pb.drop_here": "Drop here",

@@ -310,9 +310,15 @@ final class Editor extends Component
         return app(ValidPageJson::class)->forBlockBody();
     }
 
+    /** «Thêm khối» here: the listed kinds (a shared block places no shared block). */
+    private function pasteKinds(): array
+    {
+        return app(ComponentRegistry::class)->listedTypes();
+    }
+
     /**
      * A pasted block goes at the end of the layout, its form open; refused when the layout holds the most
-     * blocks.
+     * blocks or would be larger than a save takes.
      *
      * @param  array{type: string, props: array<string, mixed>}  $block
      */
@@ -320,6 +326,11 @@ final class Editor extends Component
     {
         if (count($this->blocks) >= ValidPageJson::MAX_BLOCKS) {
             $this->addError('blocks', Cast::string(__('entries.pb.err_full', ['max' => ValidPageJson::MAX_BLOCKS])));
+
+            return null;
+        }
+        if (! $this->fitsSave([...$this->blocks, $block])) {
+            $this->refuseTooBig();
 
             return null;
         }

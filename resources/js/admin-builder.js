@@ -399,6 +399,7 @@ export function builder(cfg) {
                     return;
                 }
                 e.preventDefault();
+                this.track();
                 this.count = this.liveCount();
                 this.sel = Math.min(e.detail.at, Math.max(0, this.count - 1));
                 this.refocus = { i: this.sel, ins: false };
@@ -413,7 +414,8 @@ export function builder(cfg) {
                 if (i === null) {
                     this.barWant = false;
                 }
-                // the block chosen with the layout on screen comes back with it
+                // the block chosen with the layout on screen comes back with it. A change of the layout records
+                // its step (track) before it chooses a block, so the step before keeps its own choice
                 if (this.hist) {
                     this.hist.now.sel = i;
                 }
@@ -1066,6 +1068,7 @@ export function builder(cfg) {
                 this.busy = false;
             }
             if (Number.isInteger(at)) {
+                this.track();
                 this.count = this.liveCount();
                 this.sel = at;
             }
@@ -1379,7 +1382,8 @@ export function builder(cfg) {
         },
 
         // a row of «Bố cục» dropped somewhere else: one call (the same busy guard as «Lên» / «Xuống»); the
-        // chosen block stays chosen where it went. The rows are drawn again from the server either way
+        // chosen block stays chosen where it went. The drag already moved the row on screen: a drop the
+        // editor did not take (refused, the call lost) draws the rows again in the order it keeps
         async sorted(from, to) {
             const a = Number(from);
             const b = Number(to);
@@ -1387,19 +1391,40 @@ export function builder(cfg) {
                 return;
             }
             if (this.busy) {
-                await this.$wire.$refresh();
+                await this.redraw();
 
                 return;
             }
+            const was = document.activeElement;
             this.busy = true;
+            let done = false;
             try {
                 await this.flush();
+                const v = this.$wire.layoutVersion;
                 await this.$wire.sortBlocks(a, b);
-                this.sel = followSort(this.sel, a, b);
+                done = this.$wire.layoutVersion !== v;
             } catch (err) {
                 this.lost(err);
             } finally {
                 this.busy = false;
+            }
+            if (done) {
+                this.track();
+                // a row picked while the call was out was picked among the rows as drawn before it landed
+                // (Livewire redraws them before the call returns): it follows its block, as the chosen one does
+                this.sel = followSort(this.sel, a, b);
+            } else {
+                await this.redraw();
+            }
+            this.$nextTick(() => this.focusBack(was));
+        },
+
+        // the rows drawn again from the editor, as it holds them (a lost connection leaves them as they are)
+        async redraw() {
+            try {
+                await this.$wire.$refresh();
+            } catch {
+                // the editor's own bar says the connection is lost
             }
         },
 
@@ -1440,6 +1465,7 @@ export function builder(cfg) {
                 this.busy = false;
             }
             if (Number.isInteger(at)) {
+                this.track();
                 this.count = this.liveCount();
                 this.sel = at;
                 this.showNext = true;
@@ -1466,6 +1492,7 @@ export function builder(cfg) {
                 this.busy = false;
             }
             if (Number.isInteger(at)) {
+                this.track();
                 this.count = this.liveCount();
                 this.sel = at;
                 this.showNext = true;
@@ -1485,6 +1512,7 @@ export function builder(cfg) {
                 await this.flush();
                 await this.$wire[step < 0 ? 'moveUp' : 'moveDown'](i);
                 done = true;
+                this.track();
                 if (this.sel === i) {
                     this.sel = Math.max(0, Math.min(this.liveCount() - 1, i + step));
                 }

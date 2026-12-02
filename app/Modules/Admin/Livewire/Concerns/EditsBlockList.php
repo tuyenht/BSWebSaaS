@@ -211,11 +211,12 @@ trait EditsBlockList
 
     /**
      * «Dán khối đã sao chép» (board 27, «Thêm Khối»): the block this member copied on this website goes at
-     * the end of the layout, chosen. It is taken as a save takes it: what it names that is no longer the
-     * website's (a picture, a video, a page or a file of a button) is left out and said so; then the save's
-     * checks (LayoutForStorage, the screen's ValidPageJson rule) and the screen's own limits (pastePlaced:
-     * the most blocks, the most shared blocks, the kinds it holds). Returns where it went, or null when
-     * nothing was pasted (the reason is said).
+     * the end of the layout, chosen. Only a kind «Thêm Khối» offers on this screen goes in (pasteKinds). It
+     * is taken as a save takes it: what it names that is no longer the website's (a picture, a video, a
+     * page or a file of a button) is left out and said so; then the save's checks (LayoutForStorage, the
+     * screen's ValidPageJson rule) and the screen's own limits (pastePlaced: the most blocks, the most
+     * shared blocks, the size of the whole layout). Returns where it went, or null when nothing was pasted
+     * (the reason is said).
      */
     public function pasteBlock(): ?int
     {
@@ -235,18 +236,18 @@ trait EditsBlockList
 
             return null;
         }
+        if (! in_array($taken['block']['type'], $this->pasteKinds(), true)) {
+            $this->refusePaste(Cast::string(__('entries.err_block_unsupported', ['type' => BlockKinds::of($taken['block']['type'])['label']])));
+
+            return null;
+        }
 
         $dropped = $taken['dropped'];
-        $block = $this->normalizeBlocks($this->layoutForEditor([$taken['block']]))[0] ?? null;
+        $block = $this->normalizeBlocks([$taken['block']])[0] ?? null;
         if ($block === null) {
             $this->refusePaste(Cast::string(__('entries.err_blocks_invalid')));
 
             return null;
-        }
-        // a picture of the text gone from the library for good: the editor's form leaves it out
-        $html = $taken['block']['props']['html'] ?? null;
-        if (is_string($html) && is_string($block['props']['html'] ?? null)) {
-            $dropped += max(0, substr_count(strtolower($html), '<img') - substr_count(strtolower($block['props']['html']), '<img'));
         }
         try {
             $stored = app(LayoutForStorage::class)->blocks([$block]);
@@ -367,6 +368,31 @@ trait EditsBlockList
         }
 
         return BlockKinds::of($block['type'])['label'];
+    }
+
+    /**
+     * Whether this screen's layout with a block more ($layout, in the editor's form) still fits under a
+     * save's size ceiling (ValidPageJson::MAX_BYTES), measured as the save measures it: the layout as
+     * stored. A layout the save would refuse for another reason is measured as the form holds it.
+     *
+     * @param  list<array<string, mixed>>  $layout
+     */
+    private function fitsSave(array $layout): bool
+    {
+        try {
+            $layout = app(LayoutForStorage::class)->blocks($layout);
+        } catch (ValidationException) {
+            // the save says what is wrong with that block itself; its size is still counted
+        }
+        $json = json_encode($layout, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+
+        return $json !== false && strlen($json) <= ValidPageJson::MAX_BYTES;
+    }
+
+    /** Why a block did not go in because the page would be too large, in the words of the block limit. */
+    private function refuseTooBig(): void
+    {
+        $this->refusePaste(Cast::string(__('entries.pb.err_big', ['max' => intdiv(ValidPageJson::MAX_BYTES, 1024)])));
     }
 
     /** Why a copy or a paste did not go: shown where the screen shows why a change of the layout was refused. */
@@ -983,6 +1009,13 @@ trait EditsBlockList
 
     /** The rule this screen's save checks its layout with (ValidPageJson, or one of its variants). */
     abstract private function pasteRule(): ValidPageJson;
+
+    /**
+     * The kinds «Thêm Khối» offers on this screen: the only ones a paste puts in.
+     *
+     * @return list<string>
+     */
+    abstract private function pasteKinds(): array;
 
     /**
      * Puts a pasted block (in the editor's form, already checked as a save checks it) at the end of the

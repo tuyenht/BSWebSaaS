@@ -9663,6 +9663,7 @@
     "entries.tpl.err_copy": "无法将模板图片复制到媒体库，因此未插入。请几分钟后重试。",
     "entries.pb.empty_tpl": "选择页面模板",
     "entries.pb.err_full": "每页最多 :max 个区块，无法再添加。请删除部分区块后重试。",
+    "entries.pb.err_big": "每页内容最多 :max KB，因此无法添加此区块。请删除部分区块或缩短内容后重试。",
     "entries.pb.duplicated": "已复制",
     "entries.pb.drag": "拖动以排序",
     "entries.pb.drop_here": "放到这里",

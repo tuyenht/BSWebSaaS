@@ -1,15 +1,24 @@
 <?php
 
 use App\Modules\Admin\Livewire\Blocks\Editor as BlockEditor;
+use App\Modules\Admin\Livewire\Categories\BandEditor;
 use App\Modules\Admin\Livewire\Entries\Editor;
+use App\Modules\Admin\Support\BlockKinds;
 use App\Modules\Admin\Support\Builder\BuilderClipboard;
+use App\Modules\Cms\Actions\Taxonomies\CreateTaxonomy;
+use App\Modules\Cms\Data\TaxonomyData;
 use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Models\ContentBlockTranslation;
 use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\MemberCategoryScope;
+use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Validation\ValidPageJson;
 use App\Modules\Identity\Models\User;
+use App\Modules\Media\Models\Media;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Theme\Components\BlockReference;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -76,6 +85,35 @@ function espEditor(User $member, Entry $page): Testable
 function espHeadings(Testable $c): array
 {
     return array_map(fn (array $b): mixed => $b['props']['heading'] ?? $b['type'], $c->get('blocks'));
+}
+
+/** A document (PDF) in the current site's library, for a button that downloads it. */
+function espDoc(string $key): Media
+{
+    return Media::query()->create([
+        'collection' => 'library', 'slug' => 'ho-so', 'hash' => hash('sha256', $key),
+        'storage_key' => $key, 'disk' => 'r2', 'mime' => 'application/pdf', 'size' => 2_516_582, 'original_filename' => 'Hồ sơ năng lực.pdf',
+    ]);
+}
+
+/** A category of the current site with a list page, in a section («Tuyển dụng» under «Tin tức»). */
+function espCategory(): Taxonomy
+{
+    $root = app(CreateTaxonomy::class)->handle('post_cat', null, new TaxonomyData(names: ['vi' => 'Tin tức']));
+    ContentSection::query()->create(['key' => 'tin-tuc', 'label' => 'Tin tức', 'entry_type' => 'post', 'taxonomy_id' => $root->id, 'permission_prefix' => 'entries', 'sort_order' => 1]);
+
+    return app(CreateTaxonomy::class)->handle('post_cat', $root, new TaxonomyData(names: ['vi' => 'Tuyển dụng']));
+}
+
+function espBand(User $member, Taxonomy $category): Testable
+{
+    return Livewire::actingAs($member)->test(BandEditor::class, ['ulid' => $category->ulid, 'slot' => 'after_list']);
+}
+
+/** What a member is told when a block would make the page larger than a save takes. */
+function espTooBig(): string
+{
+    return 'Trang chứa tối đa 256 KB nội dung nên chưa thêm được khối này. Xóa bớt khối hoặc rút gọn nội dung rồi thử lại.';
 }
 
 /** A published shared block of the current site. */
@@ -229,20 +267,24 @@ it('forgets a copy after 24 hours', function (): void {
 });
 
 it('leaves out a picture or a file no longer on the website, and says so', function (string $case): void {
-    $foreign = app(Tenancy::class)->enter(2, fn (): int => StorefrontCards::media('anh-site-hai')->id);
-    app(Tenancy::class)->enter(1, function () use ($case, $foreign): void {
+    [$foreign, $foreignDoc] = app(Tenancy::class)->enter(2, fn (): array => [StorefrontCards::media('anh-site-hai')->id, espDoc('b/library/ho-so-bbbbbbbbbbbb.pdf')->ulid]);
+    app(Tenancy::class)->enter(1, function () use ($case, $foreign, $foreignDoc): void {
         $member = espMember();
         $kept = StorefrontCards::media('anh-con');
         $gone = StorefrontCards::media('anh-se-xoa');
         $deletedPage = espPage($member, [espCta('Trang cũ')], 'trang-cu');
+        $deletedDoc = espDoc('a/library/ho-so-cu-aaaaaaaaaaaa.pdf');
         $block = match ($case) {
             'deleted picture' => ['type' => 'partners', 'props' => ['heading' => 'Đối tác', 'logos' => [['image_url' => $kept->id, 'name' => 'Còn'], ['image_url' => $gone->id, 'name' => 'Đã xóa']]]],
             'another website\'s picture' => ['type' => 'hero', 'props' => ['heading' => 'Bìa', 'image_url' => $foreign]],
             'a page deleted for good' => espCta('Liên hệ', ['button_label' => 'Xem', 'button_url_do' => ['k' => 'page', 'page' => $deletedPage->ulid]]),
+            'another website\'s file' => espCta('Tải về', ['button_label' => 'Tải hồ sơ', 'button_url_do' => ['k' => 'file', 'media' => $foreignDoc]]),
+            'a file deleted for good' => espCta('Tải về', ['button_label' => 'Tải hồ sơ', 'button_url_do' => ['k' => 'file', 'file' => $deletedDoc->storage_key]]),
         };
         Cache::put('builder-clip:1:'.$member->id, ['name' => 'Khối', 'block' => $block], now()->addDay());
         $gone->delete();
         $deletedPage->forceDelete();
+        $deletedDoc->forceDelete();
 
         $c = espEditor($member, espPage($member, [espCta('A')], 'dich'));
         $c->call('pasteBlock')->assertHasNoErrors()->assertReturned(1)
@@ -252,11 +294,26 @@ it('leaves out a picture or a file no longer on the website, and says so', funct
         match ($case) {
             'deleted picture' => expect(array_column($pasted['logos'], 'image_url'))->toBe([$kept->id, null]),
             'another website\'s picture' => expect($pasted['image_url'])->toBeNull(),
-            'a page deleted for good' => expect($pasted['button_url_do'])->toBe(['k' => 'page']),
+            'a page deleted for good', 'another website\'s file', 'a file deleted for good' => expect($pasted['button_url_do'])->toBe(['k' => 'page']),
         };
         $c->call('save')->assertHasNoErrors();
     });
-})->with(['deleted picture', 'another website\'s picture', 'a page deleted for good']);
+})->with(['deleted picture', 'another website\'s picture', 'a page deleted for good', 'another website\'s file', 'a file deleted for good']);
+
+it('keeps a file of the website\'s Trash on a pasted button, as a save keeps it', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $member = espMember();
+        $doc = espDoc('a/library/ho-so-thung-aaaaaaaaaaaa.pdf');
+        $action = ['k' => 'file', 'media' => $doc->ulid];
+        Cache::put('builder-clip:1:'.$member->id, ['name' => 'Khối', 'block' => espCta('Tải về', ['button_label' => 'Tải hồ sơ', 'button_url_do' => $action])], now()->addDay());
+        $doc->delete();
+
+        $c = espEditor($member, espPage($member, [espCta('A')], 'dich'));
+        $c->call('pasteBlock')->assertReturned(1)->assertDispatched('bs-toast', text: 'Đã dán khối: Khối');
+
+        expect($c->get('blocks.1.props.button_url_do'))->toBe($action);
+    });
+});
 
 it('places a copied shared block of this website, and refuses one deleted or of another website', function (): void {
     $foreign = app(Tenancy::class)->enter(2, fn (): string => ContentBlock::query()->create(['key' => 'khac', 'name' => 'Khối site khác', 'region' => 'inline', 'status' => 'published'])->ulid);
@@ -513,3 +570,134 @@ it('keeps the copy out of the browser: nothing in the page writes it to the brow
             ->and((string) file_get_contents(resource_path('js/admin-builder.js')))->not->toMatch('/(local|session)Storage[^\n]*(clip|paste|copy)/i');
     });
 });
+
+it('pastes only a kind «Thêm khối» offers on the screen: a formatted-text block is refused on a page, a shared block and a band', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $member = espMember(['entries.view', 'entries.create', 'entries.edit.any', 'media.view', 'blocks.manage', 'taxonomies.manage']);
+        $text = ['type' => 'richtext_html', 'props' => ['html' => '<p>Văn bản</p>']];
+        Cache::put('builder-clip:1:'.$member->id, ['name' => 'Văn bản', 'block' => $text], now()->addDay());
+        $why = 'Khối "'.BlockKinds::of('richtext_html')['label'].'" không được hỗ trợ.';
+
+        $page = espEditor($member, espPage($member, [espCta('A')]));
+        $v = $page->get('layoutVersion');
+        $page->call('pasteBlock')->assertReturned(null)->assertHasErrors(['blocks' => $why]);
+        expect(espHeadings($page))->toBe(['A'])
+            ->and($page->get('layoutVersion'))->toBe($v);
+
+        $shared = Livewire::actingAs($member)->test(BlockEditor::class, ['ulid' => espShared('Chung')->ulid]);
+        $before = $shared->get('blocks');
+        $shared->call('pasteBlock')->assertReturned(null)->assertHasErrors(['blocks' => $why]);
+        expect($shared->get('blocks'))->toBe($before);
+
+        $band = espBand($member, espCategory());
+        $band->call('pasteBlock')->assertReturned(null)->assertHasErrors(['blocks' => $why]);
+        expect($band->get('blocks'))->toBe([]);
+
+        // a shared block goes on a page but not in a band, whose «Thêm khối» has none
+        Cache::put('builder-clip:1:'.$member->id, ['name' => 'Chung', 'block' => ['type' => BlockReference::TYPE, 'props' => [BlockReference::PROP => espShared('Chân trang')->ulid]]], now()->addDay());
+        $band->call('pasteBlock')->assertReturned(null)
+            ->assertHasErrors(['blocks' => 'Khối "'.BlockKinds::of(BlockReference::TYPE)['label'].'" không được hỗ trợ.']);
+        $page->call('pasteBlock')->assertReturned(1);
+    });
+});
+
+it('pastes a copied block into a category\'s band at the end, its form open, for the band\'s save', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $member = espMember(['entries.view', 'taxonomies.manage']);
+        Cache::put('builder-clip:1:'.$member->id, ['name' => 'Kêu gọi', 'block' => espCta('Ứng tuyển ngay')], now()->addDay());
+        $band = espBand($member, espCategory());
+        $v = $band->get('layoutVersion');
+
+        $band->call('pasteBlock')->assertHasNoErrors()->assertReturned(0)
+            ->assertDispatched('bs-toast', text: 'Đã dán khối: Kêu gọi')
+            ->assertSet('openBlock', 0);
+
+        expect($band->get('blocks'))->toBe([espCta('Ứng tuyển ngay')])
+            ->and($band->get('layoutVersion'))->toBe($v + 1);
+        $band->call('save')->assertHasNoErrors();
+    });
+});
+
+it('refuses a paste or a copy of a block when the whole page would be larger than a save takes', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $member = espMember(['entries.view', 'entries.create', 'entries.edit.any', 'media.view', 'blocks.manage', 'taxonomies.manage']);
+        // each block alone is well under the ceiling (256 KB); any two together are over it
+        $big = fn (string $heading): array => espCta($heading.' '.str_repeat('x', 150_000));
+        Cache::put('builder-clip:1:'.$member->id, ['name' => 'Khối lớn', 'block' => $big('Dán')], now()->addDay());
+
+        $page = espEditor($member, espPage($member, [$big('Có sẵn')]));
+        $v = $page->get('layoutVersion');
+        $page->call('pasteBlock')->assertReturned(null)->assertHasErrors(['blocks' => espTooBig()]);
+        $page->call('duplicateBlock', 0)->assertReturned(null)->assertHasErrors(['blocks' => espTooBig()]);
+        expect($page->get('blocks'))->toHaveCount(1)
+            ->and($page->get('layoutVersion'))->toBe($v);
+
+        // a written body counts as the block it becomes
+        $prose = espEditor($member, espPage($member, [['type' => 'richtext_html', 'props' => ['html' => '<p>'.str_repeat('ý', 99_000).'</p>']]], 'van-ban'));
+        $prose->call('pasteBlock')->assertReturned(null)->assertHasErrors(['blocks' => espTooBig()]);
+        expect($prose->get('prose'))->toBeTrue();
+
+        // in a shared block's own layout and in a band: the first goes in, the second is refused
+        $shared = Livewire::actingAs($member)->test(BlockEditor::class, ['ulid' => espShared('Chung')->ulid]);
+        $shared->call('pasteBlock')->assertReturned(1);
+        $shared->call('pasteBlock')->assertReturned(null)->assertHasErrors(['blocks' => espTooBig()]);
+        expect($shared->get('blocks'))->toHaveCount(2);
+        $band = espBand($member, espCategory());
+        $band->call('pasteBlock')->assertReturned(0);
+        $band->call('pasteBlock')->assertReturned(null)->assertHasErrors(['blocks' => espTooBig()]);
+        expect($band->get('blocks'))->toHaveCount(1);
+
+        // under the ceiling a copy still goes in
+        $small = espEditor($member, espPage($member, [espCta('Nhỏ')], 'nho'));
+        $small->call('pasteBlock')->assertHasNoErrors()->assertReturned(1);
+        $small->call('duplicateBlock', 0)->assertHasNoErrors()->assertReturned(1);
+    });
+});
+
+it('copies nothing a save would refuse as it is, and says why', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $member = espMember();
+        Cache::put('builder-clip:1:'.$member->id, ['name' => 'Trước', 'block' => espCta('Trước')], now()->addDay());
+        $c = espEditor($member, espPage($member, [espCta('A'), ['type' => 'richtext_html', 'props' => ['html' => '<p>Chữ</p>']]]));
+        $c->set('blocks.1.props.html', '<p>Chữ</p><img src="https://anh-ngoai.test/a.png" alt="Ngoài">');
+
+        $c->call('copyBlock', 1)
+            ->assertHasErrors(['blocks' => 'Có 1 ảnh không nằm trong thư viện ảnh của website nên không lưu được. Xoá ảnh đó rồi chèn lại bằng nút Chèn ảnh (chọn từ thư viện, hoặc dán đường dẫn để lưu một bản vào thư viện).'])
+            ->assertNotDispatched('bs-toast');
+
+        // what was copied before is kept
+        expect(Cache::get('builder-clip:1:'.$member->id))->toBe(['name' => 'Trước', 'block' => espCta('Trước')]);
+    });
+});
+
+it('lets no member without the right to edit a shared block or a category sort, copy or paste there', function (string $screen, string $method, array $args): void {
+    app(Tenancy::class)->enter(1, function () use ($screen, $method, $args): void {
+        $rights = $screen === 'shared block' ? ['entries.view', 'blocks.manage'] : ['entries.view', 'taxonomies.manage'];
+        $member = espMember($rights);
+        Cache::put('builder-clip:1:'.$member->id, ['name' => 'Khối', 'block' => espCta('C')], now()->addDay());
+        Cache::put('builder-style-clip:1:'.$member->id, ['scheme' => 'dark'], now()->addDay());
+        if ($screen === 'shared block') {
+            $c = Livewire::actingAs($member)->test(BlockEditor::class, ['ulid' => espShared('Chung')->ulid]);
+            // the right to edit shared blocks taken away while the screen is open
+            Role::findByName('esp-'.md5(implode(',', $rights)))->syncPermissions(['entries.view']);
+            app(PermissionRegistrar::class)->forgetCachedPermissions();
+        } else {
+            $c = espBand($member, espCategory());
+            // still a manager of categories, now only of another one: this category is no longer theirs
+            $other = app(CreateTaxonomy::class)->handle('post_cat', null, new TaxonomyData(names: ['vi' => 'Khác']));
+            MemberCategoryScope::query()->create(['user_id' => $member->id, 'taxonomy_id' => $other->id]);
+            app(CategoryScopes::class)->forget();
+        }
+
+        $c->call($method, ...$args)->assertForbidden();
+
+        expect(Cache::get('builder-clip:1:'.$member->id))->toBe(['name' => 'Khối', 'block' => espCta('C')])
+            ->and(Cache::get('builder-style-clip:1:'.$member->id))->toBe(['scheme' => 'dark']);
+    });
+})->with(['shared block', 'category band'])->with([
+    'sortBlocks' => ['sortBlocks', [0, 1]],
+    'copyBlock' => ['copyBlock', [0]],
+    'pasteBlock' => ['pasteBlock', []],
+    'copyLook' => ['copyLook', [0]],
+    'pasteLook' => ['pasteLook', [0]],
+]);
