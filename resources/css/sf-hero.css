@@ -77,6 +77,15 @@
     margin-inline: auto;
 }
 
+/* a centred hero's heading has the wider centred column of the design (47.5rem), its buttons a centred row */
+.sf-s--a-center .hero .hero__heading {
+    max-width: 47.5rem;
+}
+
+.sf-s--a-center .hero .hero__cta {
+    margin-inline: 0.375rem;
+}
+
 .hero__cta {
     display: inline-block;
     padding: 0.75rem 1.75rem;

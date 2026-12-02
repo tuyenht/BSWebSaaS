@@ -91,7 +91,10 @@ it('keeps the hero text in a 40rem column so it stays off the right of the pictu
     // the heading wraps at 40rem (at 1440px it used to run to 1325px, over the decoration from 1123px)
     expect($rule('.hero__heading'))->toContain('max-width: 40rem;')
         ->and($rule('.hero__subheading'))->toContain('max-width: 33.75rem;')
-        ->and($rule(".sf-s--a-center .hero .hero__heading,\n.sf-s--a-center .hero .hero__subheading"))->toContain('margin-inline: auto;');
+        ->and($rule(".sf-s--a-center .hero .hero__heading,\n.sf-s--a-center .hero .hero__subheading"))->toContain('margin-inline: auto;')
+        // centred, the heading takes the design's wider centred column and the buttons sit as a centred row
+        ->and($rule('.sf-s--a-center .hero .hero__heading'))->toContain('max-width: 47.5rem;')
+        ->and($rule('.sf-s--a-center .hero .hero__cta'))->toContain('margin-inline: 0.375rem;');
 });
 
 it('packs a plan’s lines at the top of its card, however many lines its neighbours have', function (): void {
@@ -101,4 +104,8 @@ it('packs a plan’s lines at the top of its card, however many lines its neighb
     // the list grows to line the buttons up; without align-content its two lines spread down a card
     // whose neighbours have three
     expect($match[1] ?? '')->toContain('flex: 1;')->toContain('align-content: start;');
+
+    // a plan with no lines prints no list, so its button keeps to the foot of the card by itself
+    preg_match('~\n\.sf-plan__cta \{([^}]*)\}~', $css, $cta);
+    expect($cta[1] ?? '')->toContain('margin-top: auto;');
 });

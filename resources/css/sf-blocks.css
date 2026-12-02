@@ -493,6 +493,11 @@
     list-style: none;
 }
 
+/* the button sits at the card's foot even on a plan with no feature lines */
+.sf-plan__cta {
+    margin-top: auto;
+}
+
 .sf-plan__features li {
     position: relative;
     padding-left: 1.5rem;
