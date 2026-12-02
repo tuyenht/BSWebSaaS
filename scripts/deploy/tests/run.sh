@@ -164,6 +164,35 @@ return new class extends Migration {
         Schema::table('sites', function (\$t) { \$t->text('extra')->nullable(); \$t->index('extra')->online(); });
     }
 };"; git -C "$SRC" add -A && gitc -m online; ONLINE=$(git -C "$SRC" rev-parse HEAD)
+branch t-plainidx; w database/migrations/2300_01_01_000000_add_col_and_idx.php "<?php
+return new class extends Migration {
+    public \$withinTransaction = false;
+    public function up(): void {
+        Schema::table('sites', function (\$t) { \$t->text('extra')->nullable(); \$t->index('extra'); });
+    }
+};"; git -C "$SRC" add -A && gitc -m plainidx; PLAINIDX=$(git -C "$SRC" rev-parse HEAD)
+branch t-fkcol; w database/migrations/2300_01_01_000000_add_col_and_idx.php "<?php
+return new class extends Migration {
+    public \$withinTransaction = false;
+    public function up(): void {
+        Schema::table('sites', fn (\$t) => \$t->foreignId('owner_id')->nullable()->constrained('users'));
+    }
+};"; git -C "$SRC" add -A && gitc -m fkcol; FKCOL=$(git -C "$SRC" rev-parse HEAD)
+branch t-lowerconc; w database/migrations/2300_01_01_000000_add_col_and_idx.php "<?php
+return new class extends Migration {
+    public \$withinTransaction = false;
+    public function up(): void {
+        DB::statement('alter table sites add column extra text');
+        DB::statement('create index concurrently if not exists sites_extra_idx on sites (extra)');
+    }
+};"; git -C "$SRC" add -A && gitc -m lowerconc; LOWERCONC=$(git -C "$SRC" rev-parse HEAD)
+branch t-connonly; w database/migrations/2300_01_01_000000_add_col_and_idx.php "<?php
+return new class extends Migration {
+    public \$withinTransaction = false;
+    public function up(): void {
+        Schema::connection('pgsql_admin')->table('sites', fn (\$t) => \$t->text('extra')->nullable());
+    }
+};"; git -C "$SRC" add -A && gitc -m connonly; CONNONLY=$(git -C "$SRC" rev-parse HEAD)
 branch t-rawalter; w database/migrations/2300_01_01_000000_add_col_and_idx.php "<?php
 return new class extends Migration {
     public \$withinTransaction = false;
@@ -576,6 +605,14 @@ fresh "$BRIEFLY"; release "${CC_REL[@]}"; launch
 ok '! says "tách làm hai tệp" && says "OK   migration mới (theo thứ tự tên)"' "a short column add outside a transaction with no concurrent index passes the check"
 fresh "$ONLINE"; release "${CC_REL[@]}"; launch
 ok '[ "$RC" = 1 ] && says "DỪNG (bước 1)" && says "tách làm hai tệp"' "a column change beside the schema builder's ->online() index is refused"
+fresh "$PLAINIDX"; release "${CC_REL[@]}"; launch
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 1)" && says "tách làm hai tệp"' "a column change beside a plain index outside a transaction is refused"
+fresh "$FKCOL"; release "${CC_REL[@]}"; launch
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 1)" && says "tách làm hai tệp"' "a new column with its foreign key outside a transaction is refused"
+fresh "$LOWERCONC"; release "${CC_REL[@]}"; launch
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 1)" && says "tách làm hai tệp"' "a lower-case concurrently beside a raw column add is refused"
+fresh "$CONNONLY"; release "${CC_REL[@]}"; launch
+ok '! says "tách làm hai tệp" && says "OK   migration mới (theo thứ tự tên)"' "a Schema::connection column add with no long step after it passes the check"
 fresh "$MULTILINE"; release "${CC_REL[@]}"; launch
 ok '[ "$RC" = 1 ] && says "DỪNG (bước 1)" && says "tách làm hai tệp"' "a column added after a constraint, across lines and with extra spaces, is refused"
 fresh "$CONN"; release "${CC_REL[@]}"; launch

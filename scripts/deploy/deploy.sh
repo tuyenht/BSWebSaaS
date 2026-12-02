@@ -220,13 +220,17 @@ mig_colchange() { # mig_colchange <git dir> <commit> <name>: true when the file 
     # whenTableHasColumn/whenTableDoesntHaveColumn, any Schema::connection (what it goes on to do cannot be read
     # reliably, so it counts), or raw SQL that adds, drops, alters or renames a COLUMN. Matched in bash on the whole
     # file, newlines folded: no pipe, so no early exit of grep under pipefail. Row security, storage settings,
-    # constraints, a new or dropped table do not count, nor any change in a file that builds no index concurrently
+    # constraints, a new or dropped table do not count, nor any change in a file with no long step after it
     local t r=1
     t=$(mig_scan "$@"); t=${t//$'\n'/ }; t=${t//$'\t'/ }; t=${t//\\n/ }; t=${t//\\t/ }   # also PHP's written \n \t
     shopt -s nocasematch
-    # only a file that builds an index concurrently (raw CONCURRENTLY or the schema builder's ->online()) holds
-    # the stale plans open for long; a short column change on its own outside a transaction is the usual way
-    if ! [[ $t =~ CONCURRENTLY || $t =~ -\>[[:space:]]*online[[:space:]]*\( ]]; then shopt -u nocasematch; return 1; fi
+    # outside a transaction each statement commits alone, so the stale plans stay open for as long as any long step
+    # after the column change runs: an index build (concurrent or plain, raw or through the schema builder), a key,
+    # a foreign key or a constraint validation. A short column change on its own (the usual lock-timeout retry) passes
+    if ! [[ $t =~ CONCURRENTLY || $t =~ CREATE[[:space:]]+(UNIQUE[[:space:]]+)?INDEX || $t =~ VALIDATE[[:space:]]+CONSTRAINT \
+        || $t =~ -\>[[:space:]]*(online|index|unique|primary|fullText|spatialIndex|foreign|constrained)[[:space:]]*\( ]]; then
+        shopt -u nocasematch; return 1
+    fi
     [[ $t =~ Schema::(connection|table|dropColumns|whenTableHasColumn|whenTableDoesntHaveColumn)[[:space:]]*\( ]] && r=0
     # a table dropped or renamed and then created again under a name the pooled plans still point at
     [[ $t =~ Schema::(drop|dropIfExists|rename)[[:space:]]*\( && $t =~ Schema::create[[:space:]]*\( ]] && r=0
@@ -269,7 +273,7 @@ analyse() {
     for m in "${MIGRATIONS[@]}"; do
         FLAGS[$m]=$(mig_flags "$g" "$TARGET" "$m")
         case " ${FLAGS[$m]} " in *" concurrent "*)
-            ! mig_colchange "$g" "$TARGET" "$m" || die "migration $m chạy ngoài giao dịch (\$withinTransaction = false) và đổi cột của bảng, hoặc dùng Schema::connection (công cụ không đọc được phần sau nó: viết lại bằng Schema:: thường). Nếu đổi cột: tách làm hai tệp, tệp đầu chỉ có lệnh đổi cột ngắn, chỉ mục CONCURRENTLY sang tệp sau. Để chung thì suốt lúc dựng chỉ mục, truy vấn qua PgBouncer vào bảng đó báo lỗi «cached plan» cho tới khi PgBouncer khởi động lại (.claude/rules/migrations.md)"
+            ! mig_colchange "$g" "$TARGET" "$m" || die "migration $m chạy ngoài giao dịch (\$withinTransaction = false) và đổi cột của bảng, hoặc dùng Schema::connection (công cụ không đọc được phần sau nó: viết lại bằng Schema:: thường). Nếu đổi cột: tách làm hai tệp, tệp đầu chỉ có lệnh đổi cột ngắn, chỉ mục (CONCURRENTLY hay thường), khóa ngoại và VALIDATE sang tệp sau. Để chung thì suốt lúc dựng chỉ mục, truy vấn qua PgBouncer vào bảng đó báo lỗi «cached plan» cho tới khi PgBouncer khởi động lại (.claude/rules/migrations.md)"
         esac
         case " ${FLAGS[$m]} " in *" raw "*|*" nonadd "*)
             [ -n "${MIG_OK[$m]:-}" ] || die "migration $m có SQL viết tay hoặc thay đổi không chỉ thêm (${FLAGS[$m]}): tệp khai báo phải ghi lý do trong MIG_OK"
