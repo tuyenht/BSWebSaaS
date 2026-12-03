@@ -206,6 +206,29 @@ return new class extends Migration {
     }
     /** run each statement on its own */ public \$withinTransaction = false;
 };"; git -C "$SRC" add -A && gitc -m notxlate; NOTXLATE=$(git -C "$SRC" rev-parse HEAD)
+branch t-notxzero; w database/migrations/2300_01_01_000000_add_col_and_idx.php "<?php
+return new class extends Migration {
+    public \$withinTransaction = 0;
+    public function up(): void { Schema::table('sites', fn (\$t) => \$t->text('extra')->nullable()); }
+};"; git -C "$SRC" add -A && gitc -m notxzero; NOTXZERO=$(git -C "$SRC" rev-parse HEAD)
+branch t-notxtrait; w database/migrations/2300_01_01_000000_add_col_and_idx.php "<?php
+return new class extends Migration {
+    use RunsOutsideTransaction;
+    public function up(): void { Schema::table('sites', fn (\$t) => \$t->text('extra')->nullable()); }
+};"; git -C "$SRC" add -A && gitc -m notxtrait; NOTXTRAIT=$(git -C "$SRC" rev-parse HEAD)
+branch t-notxcommit; w database/migrations/2300_01_01_000000_add_col_and_idx.php "<?php
+return new class extends Migration {
+    public function up(): void {
+        DB::statement('COMMIT');
+        DB::statement('CREATE INDEX CONCURRENTLY IF NOT EXISTS sites_extra_idx ON sites (extra)');
+    }
+};"; git -C "$SRC" add -A && gitc -m notxcommit; NOTXCOMMIT=$(git -C "$SRC" rev-parse HEAD)
+branch t-txtrue; w database/migrations/2300_01_01_000000_add_col_and_idx.php "<?php
+return new class extends Migration
+{
+    public \$withinTransaction = true;
+    public function up(): void { Schema::table('sites', fn (\$t) => \$t->text('extra')->nullable()); }
+};"; git -C "$SRC" add -A && gitc -m txtrue; TXTRUE=$(git -C "$SRC" rev-parse HEAD)
 # a big file: under pipefail a grep -q that stops early used to kill its writer and lose the flags
 branch t-big; { printf '%s\n' '<?php' 'return new class extends Migration {' '    public $withinTransaction = false;' '    public function up(): void {' \
     "        Schema::table('sites', fn (\$t) => \$t->text('extra')->nullable());"
@@ -529,10 +552,12 @@ fresh "$TXIDX"; release "${CC_REL[@]}"; launch
 ok '! says "MIG_NOTX_OK" && says "OK   migration mới (theo thứ tự tên)"' "inside a transaction a column change beside an index needs no reason"
 fresh "$NOTXDATA"; release "${CC_REL[@]}"; launch
 ok '[ "$RC" = 1 ] && says "MIG_NOTX_OK"' "outside a transaction even a data-only file stops without its reason (whether it touches a table is not read)"
-for c in "$NOTXCONN" "$NOTXCTOR" "$NOTXLATE"; do
+for c in "$NOTXCONN" "$NOTXCTOR" "$NOTXLATE" "$NOTXZERO" "$NOTXTRAIT" "$NOTXCOMMIT"; do
     fresh "$c"; release "${CC_REL[@]}"; launch
     ok '[ "$RC" = 1 ] && says "DỪNG (bước 1)" && says "MIG_NOTX_OK"' "outside a transaction, written as $(git -C "$SRC" log -1 --format=%s "$c"), stops without its reason"
 done
+fresh "$TXTRUE"; release "${CC_REL[@]}"; launch
+ok '! says "MIG_NOTX_OK" && says "OK   migration mới (theo thứ tự tên)"' "an explicit withinTransaction = true, with the brace on the next line, needs no reason"
 fresh "$TXIDX"; release "${CC_REL[@]}" 'declare -gA MIG_NOTX_OK=([2300_01_01_000000_other]="stale")'; launch
 ok '[ "$RC" = 1 ] && says "tệp khai báo nêu migration không có trong bản này: 2300_01_01_000000_other"' "a MIG_NOTX_OK reason for a migration not in the release stops"
 FL=$(for i in $(seq 1 30); do bash "$HERE/../deploy.sh" flags "$SRC" "$BIG" | awk -F'\t' '$1=="2300_01_01_000000_add_col_and_idx" {print $2}'; done | sort -u | tr '\n' ';')

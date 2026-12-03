@@ -215,7 +215,15 @@ mig_flags() { # mig_flags <git dir> <commit> <name> → space list of: raw nonad
     # read on the whole file, any case, any place (a constructor, after down(), behind a comment): a miss here means no
     # MIG_NOTX_OK check at all, a false hit only asks for one line of reason
     w=$(git -C "$1" show "$2:database/migrations/$3.php")
-    grep -qiE 'withinTransaction[[:space:]]*=[[:space:]]*false' <<< "$w" && f="$f concurrent"
+    # Laravel runs up() bare when withinTransaction is falsy, so any mention of it other than "= true;" counts (= 0,
+    # = null, a value on the next line), and so do forms whose value cannot be read here: a class that is not the
+    # plain "extends Migration", a trait used inside it, or a transaction ended by hand in raw SQL
+    e=$(grep -iE 'withinTransaction' <<< "$w" || true)
+    [ -n "$e" ] && [ -n "$(grep -viE 'withinTransaction[[:space:]]*=[[:space:]]*true[[:space:]]*;' <<< "$e" || true)" ] && f="$f concurrent"
+    case " $f " in *" concurrent "*) ;; *)
+        { ! grep -qE 'extends[[:space:]]+Migration([[:space:]]|\{|$)' <<< "$w" || grep -qE '^[[:space:]]+use[[:space:]]+[A-Za-z_\\]' <<< "$w" \
+            || grep -qiE "(statement|unprepared)\\([[:space:]]*['\"][[:space:]]*(COMMIT|END|ROLLBACK|BEGIN)\\b" <<< "$w"; } && f="$f concurrent" ;;
+    esac
     echo "${f# }"
 }
 env_names() { # env_names <git dir> <commit>: env('X') names in config/bootstrap + keys of .env.example

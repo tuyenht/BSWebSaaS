@@ -41,9 +41,10 @@ Migration flags come from the file without its `down()`: `raw` (hand-written SQL
 change, NOT NULL…, and every data write: `UPDATE … [AS x] SET`, `DELETE`, `INSERT`, `DB::table(…)->update(…)`
 and the other builder writes, Eloquent `Model::create(…)` / `::destroy(…)` & co., instance writes with their
 `…Quietly` and `…OrFail` forms, `->restore(`, `->touch(`, PDO `exec`, `Artisan::call(…)` and `$this->call(…)`), `table` (touches a table:
-PgBouncer restart), and `concurrent` (`withinTransaction = false`, read on the whole file, any case). `deploy.sh flags <git dir> <commit>`
+PgBouncer restart), and `concurrent` (read on the whole file: any mention of `withinTransaction` other than `= true;`, a class
+that is not a plain `extends Migration`, a trait used in it, or a hand-written `COMMIT`/`BEGIN`/`END`/`ROLLBACK`). `deploy.sh flags <git dir> <commit>`
 prints the flags of every migration. A `raw` or `nonadd` file needs a reviewed reason in `MIG_OK`; every `concurrent`
-file (`withinTransaction = false` anywhere in it) needs one in `MIG_NOTX_OK` (why it does not change a column and then run a long step).
+file needs one in `MIG_NOTX_OK` (why it does not change a column and then run a long step).
 `PGB_SKIP` may only narrow the restart, with a reason; step 4 snapshots the columns around every file run
 without a restart and stops (restarting PgBouncer) when a `col|` line changed. New `env('X')` names in config, and new keys in `.env.example`, are
 compared with the key names of prod `.env` (values are never read). A missing key stops unless it is listed
