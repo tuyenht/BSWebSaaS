@@ -9,6 +9,7 @@ use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\DisplayName;
 use App\Modules\Admin\Support\EmailChange;
 use App\Modules\Admin\Support\Locales;
+use App\Modules\Admin\Support\SecondFactorGuesses;
 use App\Modules\Admin\Support\SignedInDevices;
 use App\Modules\Admin\Support\SocialAuth;
 use App\Modules\Admin\Theme\AdminChromeResolver;
@@ -525,14 +526,13 @@ final class Account extends Component
         }
 
         $key = 'account-2fa:'.$user->id;
-        if (RateLimiter::tooManyAttempts($key, self::ATTEMPTS)) {
+        if (! $this->takeTry($key)) {
             $this->addError('tfaCode', __('admin.account.throttled', ['seconds' => RateLimiter::availableIn($key)]));
 
             return;
         }
 
         if (! app(TwoFactorService::class)->enable($user, $secret, $code)) {
-            RateLimiter::hit($key, self::DECAY);
             $this->addError('tfaCode', __('admin.account.tfa_code_wrong'));
 
             return;
@@ -621,8 +621,12 @@ final class Account extends Component
             return;
         }
 
-        $key = 'account-2fa:'.$user->id;
-        if (! $this->takeMoveTry($key)) {
+        // a code of the old app or a recovery code is a guess at the sign-in second factor: it
+        // spends the budget sign-in spends (SecondFactorGuesses), so switching between the two
+        // places buys no extra guesses, and a refused try is on record as sign-in's are
+        $key = SecondFactorGuesses::key($user);
+        if (! $this->takeTry($key, SecondFactorGuesses::ATTEMPTS, SecondFactorGuesses::DECAY)) {
+            SecondFactorGuesses::recordLocked($user, $isApp ? 'totp' : 'recovery');
             $this->addError('mvOld', __('admin.account.throttled', ['seconds' => max(1, RateLimiter::availableIn($key))]));
             $this->focus('ac-mv-old');
 
@@ -646,7 +650,7 @@ final class Account extends Component
             'step' => 2,
             'secret' => $service->generateSecret(),
             'from' => $service->fingerprint(Cast::string($user->two_factor_secret)),
-            'recovery' => $isApp ? null : hash('sha256', TwoFactorService::recoveryForm($typed)),
+            'recovery' => $isApp ? null : TwoFactorService::recoveryDigest($typed),
             'at' => now()->getTimestamp(),
         ]);
         $this->reset('mvPassword', 'mvOld', 'mvNew');
@@ -715,7 +719,7 @@ final class Account extends Component
         }
 
         $key = 'account-2fa:'.$user->id;
-        if (! $this->takeMoveTry($key)) {
+        if (! $this->takeTry($key)) {
             $this->addError('mvNew', __('admin.account.throttled', ['seconds' => max(1, RateLimiter::availableIn($key))]));
             $this->focus('ac-mv-new');
 
@@ -1420,12 +1424,12 @@ final class Account extends Component
     }
 
     /**
-     * Count this try of a two-step code before it is checked (an atomic increment), so tries sent
-     * side by side never get more than ATTEMPTS checks in a window; false once over the limit.
+     * Count this try of a password or a code before it is checked (an atomic increment), so tries
+     * sent side by side never get more than $attempts checks in a window; false once over it.
      */
-    private function takeMoveTry(string $key): bool
+    private function takeTry(string $key, int $attempts = self::ATTEMPTS, int $decay = self::DECAY): bool
     {
-        return RateLimiter::hit($key, self::DECAY) <= self::ATTEMPTS;
+        return RateLimiter::hit($key, $decay) <= $attempts;
     }
 
     private function forgetMove(): void
@@ -1614,18 +1618,20 @@ final class Account extends Component
         return $errors;
     }
 
-    /** Check the member's own password, at most ATTEMPTS wrong tries per DECAY seconds. */
+    /**
+     * Check the member's own password, at most ATTEMPTS tries per DECAY seconds: each try is
+     * counted before the password is checked, and the count is cleared once it is right.
+     */
     private function passwordMatches(User $user, string $password, string $field, string $wrong): bool
     {
         $key = 'account-reauth:'.$user->id;
-        if (RateLimiter::tooManyAttempts($key, self::ATTEMPTS)) {
+        if (! $this->takeTry($key)) {
             $this->addError($field, __('admin.account.throttled', ['seconds' => RateLimiter::availableIn($key)]));
 
             return false;
         }
 
         if ($password === '' || ! Hash::check($password, $user->getAuthPassword())) {
-            RateLimiter::hit($key, self::DECAY);
             $this->addError($field, $password === '' ? __('admin.account.dlg_pw_required') : $wrong);
 
             return false;

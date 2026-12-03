@@ -1,7 +1,9 @@
 <?php
 
 use App\Modules\Admin\Livewire\Account;
+use App\Modules\Admin\Livewire\TwoFactorChallenge;
 use App\Modules\Admin\Notifications\TwoFactorDisabledNotification;
+use App\Modules\Admin\Support\SecondFactorGuesses;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Identity\TwoFactor\TwoFactorService;
@@ -59,6 +61,7 @@ function movePhoneWithApp(User $user): User
 {
     RateLimiter::clear('account-reauth:'.$user->id);
     RateLimiter::clear('account-2fa:'.$user->id);
+    RateLimiter::clear(SecondFactorGuesses::key($user));
     $service = app(TwoFactorService::class);
     $secret = $service->generateSecret();
     $service->enable($user, $secret, totpCode($secret, -1));
@@ -181,6 +184,9 @@ it('takes a recovery code only when the move finishes, and leaves it unused when
         $page = movePhonePage($user)->call('openMove')
             ->set('mvPassword', 'old-password-123')->set('mvOld', str_replace('-', '', $code))->call('checkMove')
             ->assertSet('mvStep', 2)->call('moveNext');
+        // the session keeps a keyed hash of the code, never one anybody can compute from the code alone
+        expect(session('account.tfa_move')['recovery'])->toBe(TwoFactorService::recoveryDigest($code))
+            ->not->toBe(hash('sha256', $code));
         $page->set('mvNew', totpCode(movePhonePendingSecret()))->call('confirmMove')->assertHasNoErrors()->assertSet('mvStep', 4)
             ->assertSee('còn 7/8 mã chưa dùng (mã bạn nhập ở bước 1 đã được tính là đã dùng).');
     });
@@ -257,10 +263,59 @@ it('stops step 1 after five wrong codes, counting each try before its code is ch
             ->assertHasErrors(['mvOld'])->assertSee('Bạn đã thử sai nhiều lần. Hãy thử lại sau');
         // counted too: a try is counted first and checked after, so tries sent side by side
         // cannot each pass the limit check before any of them is counted
-        expect(RateLimiter::attempts('account-2fa:'.$user->id))->toBe(6);
+        expect(RateLimiter::attempts(SecondFactorGuesses::key($user)))->toBe(6);
     });
 
     expect(movePhoneState($user))->toBe($before)->and(session('account.tfa_move'))->toBeNull();
+});
+
+/** The member's own «too many second-factor guesses» rows (the shared test database keeps older runs' rows). */
+function movePhoneLocks(User $user): int
+{
+    return DB::connection('pgsql_admin')->table('audit_logs')->where('action', 'auth.2fa.locked')->where('actor_id', $user->id)->count();
+}
+
+it('counts step 1 codes against the sign-in budget: wrong codes at sign-in leave fewer tries here, and the lock is on record', function (): void {
+    $user = movePhoneMember();
+    $before = movePhoneState($user);
+
+    // three wrong codes at the sign-in challenge
+    session(['2fa.user_id' => $user->getAuthIdentifier()]);
+    foreach (range(1, 3) as $try) {
+        Livewire::test(TwoFactorChallenge::class)->set('code', '000000')->call('verify')->assertHasErrors('code');
+    }
+
+    app(Tenancy::class)->enter(1, function () use ($user, $before): void {
+        $page = movePhonePage($user)->call('openMove')->set('mvPassword', 'old-password-123');
+        foreach (range(1, 2) as $try) {
+            $page->set('mvOld', '000000')->call('checkMove')->assertSet('mvStep', 1)->assertSee('Mã chưa đúng hoặc đã hết hạn.');
+        }
+        expect(movePhoneLocks($user))->toBe(0);
+        // the sixth guess in all is refused, even a right one, and goes on record as sign-in's lock does
+        $page->set('mvOld', totpCode($before['secret']))->call('checkMove')->assertSet('mvStep', 1)
+            ->assertHasErrors(['mvOld'])->assertSee('Bạn đã thử sai nhiều lần. Hãy thử lại sau');
+    });
+
+    expect(movePhoneLocks($user))->toBe(1)
+        ->and(RateLimiter::availableIn(SecondFactorGuesses::key($user)))->toBeGreaterThan(300)
+        ->and(movePhoneState($user))->toBe($before);
+});
+
+it('locks the sign-in challenge after five wrong codes at step 1, even for a right code', function (): void {
+    $user = movePhoneMember();
+    $secret = $user->two_factor_secret;
+
+    app(Tenancy::class)->enter(1, function () use ($user): void {
+        $page = movePhonePage($user)->call('openMove')->set('mvPassword', 'old-password-123');
+        foreach (range(1, 5) as $try) {
+            $page->set('mvOld', '000000')->call('checkMove')->assertSet('mvStep', 1);
+        }
+    });
+
+    session(['2fa.user_id' => $user->getAuthIdentifier()]);
+    Livewire::test(TwoFactorChallenge::class)->set('code', totpCode($secret))->call('verify')
+        ->assertHasErrors('code')->assertSee('Quá nhiều lần thử.')->assertNoRedirect();
+    expect(movePhoneLocks($user))->toBe(1);
 });
 
 it('stops step 3 after five wrong codes of the new app, counting each try before its code is checked', function (): void {

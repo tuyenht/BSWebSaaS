@@ -123,9 +123,18 @@ final readonly class TwoFactorService
     }
 
     /**
+     * What a pending move keeps in the session for the recovery code it will take: a keyed hash
+     * (the app key), so a session store that leaks cannot be searched offline for the code.
+     */
+    public static function recoveryDigest(string $code): string
+    {
+        return hash_hmac('sha256', 'two-factor-recovery|'.self::recoveryForm($code), Cast::string(config('app.key')));
+    }
+
+    /**
      * Move two-step sign-in to a new authenticator app while it stays on: once $code proves the
      * new app holds $secret, the account's secret is replaced and, when the member proved
-     * themselves with a recovery code ($recoveryHash, its sha256), that code is taken, both in one
+     * themselves with a recovery code ($recoveryHash, its recoveryDigest()), that code is taken, both in one
      * transaction on the member's row read again under a row lock. Refused, writing nothing, when
      * the account no longer uses the secret the move started from ($from, fingerprint()) or is no
      * longer on, or when that recovery code is gone. The recovery codes are otherwise kept and
@@ -150,7 +159,7 @@ final readonly class TwoFactorService
             $changes = ['two_factor_secret' => $secret];
             if ($recoveryHash !== null) {
                 $codes = Cast::strings($locked->two_factor_recovery_codes);
-                $left = array_values(array_filter($codes, static fn (string $c): bool => ! hash_equals($recoveryHash, hash('sha256', $c))));
+                $left = array_values(array_filter($codes, static fn (string $c): bool => ! hash_equals($recoveryHash, self::recoveryDigest($c))));
                 if (count($left) === count($codes)) {
                     return self::MOVE_RECOVERY_GONE;
                 }
