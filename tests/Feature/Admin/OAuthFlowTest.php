@@ -5,6 +5,7 @@ use App\Modules\Admin\Support\SecretCipher;
 use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -140,6 +141,23 @@ it('asks a login token that does not vouch for the mailbox for the emailed code'
     $this->assertGuest();
     expect(session('2fa.user_id'))->toBe($user->getKey());
 });
+
+it('asks platform staff without the authenticator app for the emailed code even when the provider vouches for the mailbox', function (string $role): void {
+    Notification::fake();
+    $user = User::factory()->create();
+    app(PlatformAccess::class)->onPlatform(fn () => $user->assignRole($role));
+    app(PlatformAccess::class)->forgetMemo();
+    app(TeamContext::class)->forget();
+    $nonce = 'the-initiating-browser-nonce';
+    Cache::put('oauth-login:tok-staff', ['uid' => $user->getKey(), 'nonce' => hash('sha256', $nonce), 'provider' => 'google', 'trusted' => true], 120);
+
+    $this->withCookie('oauth_login_nonce', $nonce)
+        ->get('http://a.test/admin/oauth/finish?token=tok-staff')
+        ->assertRedirect(route('admin.otp.challenge'));
+
+    $this->assertGuest();
+    expect(session('2fa.user_id'))->toBe($user->getKey());
+})->with(['super_admin', 'support']);
 
 it('refuses oauth finish when the browser presents no nonce cookie', function (): void {
     $user = User::factory()->create();

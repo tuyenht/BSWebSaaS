@@ -21,9 +21,9 @@ use Symfony\Component\HttpFoundation\Response;
  *
  * Sign-in is unchanged (an e-mailed code still lets them in as the second step); the language switch,
  * the console's front page and its sign-in screens are outside the signed-in group. Websites'
- * admins are untouched (another host), and so is staff with the app; only a console screen's
- * update (an old snapshot) sent under a website's host by someone without the app is refused there. Reads only the user row the
- * guard has already loaded; keeps nothing between requests.
+ * admins are untouched (another host), and so is staff with the app. A console screen never answers
+ * under a website's host, for anyone: the screens refuse it themselves (Livewire\Concerns\ConsoleOnly).
+ * Reads only the user row the guard has already loaded; keeps nothing between requests.
  */
 final readonly class RequireConsoleAuthenticator
 {
@@ -38,27 +38,12 @@ final readonly class RequireConsoleAuthenticator
         'platform.oauth.start',
     ];
 
-    /** The name prefix of the console's own screens (Livewire components). */
-    private const string CONSOLE_SCREENS = 'admin.platform.';
-
     /**
      * @param  Closure(Request): Response  $next
      */
     public function handle(Request $request, Closure $next): Response
     {
-        if (! $this->withoutApp($request)) {
-            return $next($request);
-        }
-        if ($request->getHost() !== config('tenancy.platform_host')) {
-            // A console screen's update sent under a website's host (an old snapshot keeps working
-            // anywhere) still needs the app; everything else on a website is not the console's business.
-            if ($request->routeIs('livewire.update') && $this->namesConsoleScreen($request)) {
-                abort(403);
-            }
-
-            return $next($request);
-        }
-        if ($this->open($request)) {
+        if ($request->getHost() !== config('tenancy.platform_host') || ! $this->withoutApp($request) || $this->open($request)) {
             return $next($request);
         }
 
@@ -105,22 +90,6 @@ final readonly class RequireConsoleAuthenticator
         }
 
         return true;
-    }
-
-    /** Whether a Livewire update names a console screen (or cannot be read, which is refused too). */
-    private function namesConsoleScreen(Request $request): bool
-    {
-        $names = $this->componentNames($request);
-        if ($names === null) {
-            return true;
-        }
-        foreach ($names as $name) {
-            if (str_starts_with($name, self::CONSOLE_SCREENS)) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     /**

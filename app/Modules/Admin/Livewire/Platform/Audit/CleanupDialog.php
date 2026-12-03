@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Livewire\Platform\Audit;
 
+use App\Modules\Admin\Livewire\Concerns\ConsoleOnly;
 use App\Modules\Admin\Support\AuditMonthPurgeRefused;
 use App\Modules\Admin\Support\PurgeAuditMonth;
 use App\Modules\Audit\Support\AuditMonths;
@@ -36,6 +37,8 @@ use Livewire\Component;
  */
 final class CleanupDialog extends Component
 {
+    use ConsoleOnly;
+
     public bool $open = false;
 
     /** 'pick' (choose a month) or 'confirm'. */

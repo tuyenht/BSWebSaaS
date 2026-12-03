@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Livewire;
 
+use App\Modules\Admin\Livewire\Concerns\ConsoleOnly;
 use App\Modules\Admin\Livewire\Concerns\TracksSavedState;
 use App\Modules\Admin\Support\OAuthFlow;
 use App\Modules\Admin\Support\PlatformSettings;
@@ -40,6 +41,7 @@ use Livewire\Component;
  */
 final class SocialSettings extends Component
 {
+    use ConsoleOnly;
     use TracksSavedState;
 
     /** @var list<string> */
@@ -94,6 +96,12 @@ final class SocialSettings extends Component
         }
         // Never on someone's behalf: staff signed in for support cannot change this.
         app(SupportSession::class)->forbid();
+    }
+
+    /** The platform's shared apps are the console's face (ConsoleOnly); a website's own are not. */
+    protected function isConsoleFace(): bool
+    {
+        return $this->scope === 'platform';
     }
 
     public function mount(string $scope = 'site'): void

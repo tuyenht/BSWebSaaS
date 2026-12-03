@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Admin\Http\Middleware\RequireConsoleAuthenticator;
+use App\Modules\Admin\Support\FirstHints;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
@@ -126,6 +127,12 @@ it('opens the account page, its own updates, signing out, the session ping and t
 
     $this->actingAs($operator)->post(cagUrl('/session/ping'))->assertNoContent();
     $this->actingAs($operator)->postJson(cagUrl('/theme-preference'), ['mode' => 'dark'])->assertSuccessful();
+    $this->actingAs($operator)->deleteJson(cagUrl('/theme-preference'))->assertSuccessful();
+    $this->actingAs($operator)->postJson(cagUrl('/hint-preference'), ['key' => FirstHints::KEYS[0]])->assertSuccessful();
+    // «Liên kết» starts (no app configured here, so it comes back to the page's linked tab with a note)
+    $link = $this->actingAs($operator)->post(cagUrl('/oauth/google/start'));
+    expect($link->status())->toBe(302)
+        ->and((string) $link->headers->get('Location'))->not->toContain('tab=security');
     $this->actingAs($operator)->get(cagUrl('/locale?set=en'))->assertRedirect()->assertSessionHas('locale', 'en');
 
     $this->actingAs($operator)->post(cagUrl('/logout'))->assertRedirect(cagUrl('/login'));
@@ -151,9 +158,9 @@ it('refuses an operator without the app any other component\'s update, alone, ba
     // a snapshot renamed to the account page passes the gate but not Livewire's own checksum
     $renamed = json_decode($tenants, true);
     $renamed['memo']['name'] = 'admin.account';
-    $forged = cagUpdate($this, $operator, [json_encode($renamed)], [], [['$refresh']]);
-    expect($forged->status())->not->toBe(200)
-        ->and((string) $forged->getContent())->not->toContain(Tenant::query()->firstOrFail()->ulid);
+    $forged = cagUpdate($this, $operator, [json_encode($renamed)], [], [['$refresh']])->assertStatus(419);
+    expect((string) $forged->getContent())->not->toContain(Tenant::query()->firstOrFail()->ulid)
+        ->not->toContain('wire:snapshot')->not->toContain('"components"');
 });
 
 it('leaves staff with the app free on every console page', function (): void {
@@ -187,13 +194,27 @@ it('opens the console at the next request once the app is turned on on the accou
     $this->actingAs($operator->fresh())->get(cagUrl('/tenants'))->assertOk();
 });
 
-it('refuses an operator without the app a console screen\'s update sent under a website\'s host', function (): void {
+it('refuses a console screen\'s update sent under a website\'s host, with the app or without', function (): void {
     $operator = cagOperator(app: false);
     $withApp = cagOperator(app: true);
     $tenants = cagSnapshot((string) $this->actingAs($withApp)->get(cagUrl('/tenants'))->assertOk()->getContent(), null);
-    $this->flushSession();
+    $ulid = Tenant::query()->firstOrFail()->ulid;
 
-    cagUpdate($this, $operator, [$tenants], [], [['$refresh']], 'a.test')->assertForbidden();
+    $refused = cagUpdate($this, $withApp, [$tenants], [], [['$refresh']], 'a.test')->assertNotFound();
+    expect((string) $refused->getContent())->not->toContain($ulid);
+    $this->flushSession();
+    $refused = cagUpdate($this, $operator, [$tenants], [], [['$refresh']], 'a.test')->assertNotFound();
+    expect((string) $refused->getContent())->not->toContain($ulid);
+});
+
+it('draws no Livewire component on the console\'s account page but the page itself (its bell is a still frame)', function (): void {
+    $operator = cagOperator(app: false);
+    $html = (string) $this->actingAs($operator)->get(cagUrl('/account'))->assertOk()->getContent();
+
+    preg_match_all('/wire:snapshot="([^"]*)"/', $html, $found);
+    $names = array_map(fn (string $raw): mixed => json_decode(html_entity_decode($raw, ENT_QUOTES), true)['memo']['name'] ?? null, $found[1]);
+    expect(array_values(array_unique($names)))->toBe(['admin.account'])
+        ->and($html)->toContain('data-bs-lazy="bsBell"');
 });
 
 it('leaves a website\'s admin alone: a member without the app works there as before', function (): void {
