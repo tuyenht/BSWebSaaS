@@ -6,6 +6,7 @@ use App\Modules\Admin\Errors\AdminErrorPages;
 use App\Modules\Admin\Livewire\Concerns\FocusesAuthField;
 use App\Modules\Admin\Livewire\Concerns\SwitchesLocale;
 use App\Modules\Admin\Support\AdminPlane;
+use App\Modules\Admin\Support\SecondFactorGuesses;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\TwoFactor\TwoFactorService;
@@ -66,14 +67,11 @@ final class TwoFactorChallenge extends Component
 
         // Bound TOTP/recovery guesses the same way the email OTP challenge is (parity): 5 wrong
         // codes lock the challenge for 10 minutes, so a stolen password can't be paired with an
-        // online brute-force of the 6-digit code.
-        $rlKey = self::verifyKey($user);
-        if (RateLimiter::tooManyAttempts($rlKey, 5)) {
-            Audit::record('auth.2fa.locked', [
-                'actor_id' => $user->getAuthIdentifier(),
-                'actor_label' => $user->email,
-                'meta' => ['factor' => $this->useRecovery ? 'recovery' : 'totp'],
-            ]);
+        // online brute-force of the 6-digit code. The budget is shared with the codes typed on
+        // «Tài khoản của tôi» (SecondFactorGuesses).
+        $rlKey = SecondFactorGuesses::key($user);
+        if (RateLimiter::tooManyAttempts($rlKey, SecondFactorGuesses::ATTEMPTS)) {
+            SecondFactorGuesses::recordLocked($user, $this->useRecovery ? 'recovery' : 'totp');
             $this->addError('code', __('auth.too_many_attempts', ['seconds' => RateLimiter::availableIn($rlKey)]));
             $this->focusField('code');
 
@@ -88,7 +86,7 @@ final class TwoFactorChallenge extends Component
             : $service->verifyOnce($user, (string) preg_replace('/\s+/', '', $code));
 
         if (! $ok) {
-            RateLimiter::hit($rlKey, 600);
+            RateLimiter::hit($rlKey, SecondFactorGuesses::DECAY);
             // an app code says what to type, as «Tài khoản của tôi» does: a code just used is refused
             // too, and the hint to take the one showing now (it changes every 30 seconds) covers it
             $this->addError('code', __($this->useRecovery ? 'auth.two_factor_invalid' : 'admin.account.tfa_code_wrong'));
@@ -125,15 +123,10 @@ final class TwoFactorChallenge extends Component
         $this->reset('code');
         $this->resetErrorBag();
         $user = User::find(session('2fa.user_id'));
-        if ($user instanceof User && RateLimiter::tooManyAttempts(self::verifyKey($user), 5)) {
-            $this->addError('code', __('auth.too_many_attempts', ['seconds' => RateLimiter::availableIn(self::verifyKey($user))]));
+        if ($user instanceof User && RateLimiter::tooManyAttempts(SecondFactorGuesses::key($user), SecondFactorGuesses::ATTEMPTS)) {
+            $this->addError('code', __('auth.too_many_attempts', ['seconds' => RateLimiter::availableIn(SecondFactorGuesses::key($user))]));
         }
         $this->focusField('code');
-    }
-
-    private static function verifyKey(User $user): string
-    {
-        return 'admin-2fa-verify:'.Cast::int($user->getAuthIdentifier());
     }
 
     public function render(): View
