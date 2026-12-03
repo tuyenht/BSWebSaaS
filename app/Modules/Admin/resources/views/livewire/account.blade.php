@@ -7,6 +7,8 @@
     On the platform console ($platform) the header names the console instead of a website, «Liên kết» starts the
     console's own link flow (platform.oauth.start), and the notification choices give way to the board's note
     (the console has no notification store).
+    Platform staff ($keepsAuthenticator: the console, or an operator on a website) see the «required» chip and the
+    rule line in place of «Tắt xác thực 2 lớp»; every other member keeps the off button.
     The signed-in devices list leaves a support session out: its "Nhân viên hỗ trợ" row and end
     button wait for their design (the server already ends it with "Đăng xuất mọi thiết bị khác").
 --}}
@@ -273,7 +275,7 @@
                                 @else
                                     <span class="ac-chip" data-t="warn"><x-bs-admin::icon name="ri-shield" class="{{ $small }}" />{{ $t('tfa_off') }}</span>
                                 @endif
-                                @if ($platform)
+                                @if ($keepsAuthenticator)
                                     <span class="ac-chip" data-t="brand"><x-bs-admin::icon name="ri-lock-2" class="{{ $small }}" />{{ $t('tfa_plat_chip') }}</span>
                                 @endif
                             </div>
@@ -354,7 +356,7 @@
                                             <x-bs-admin::icon name="ri-refresh" class="{{ $small }}" />{{ $t('regen') }}
                                         </x-bs-admin::button>
                                     </div>
-                                    @if ($platform)
+                                    @if ($keepsAuthenticator)
                                         <p class="ac-rule flex items-start gap-1.5"><x-bs-admin::icon name="ri-lock-2" class="mt-0.5 {{ $small }}" /><span>{{ $t('tfa_plat_rule') }}</span></p>
                                     @else
                                     <div class="m-0 h-px bg-border"></div>
