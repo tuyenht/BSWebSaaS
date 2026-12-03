@@ -166,12 +166,17 @@ final readonly class MediaUsageLocator
         // collection), of owners their own models still show, as countsFor() counts them; the site's own
         // places are a handful of settings, read whole.
         $parts = [];
-        foreach (['entry' => Entry::query(), 'taxonomy' => Taxonomy::query(), ContentBlockMediaReconciler::OWNER => ContentBlock::query()] as $owner => $live) {
+        foreach (['entry' => Entry::query(), 'taxonomy' => Taxonomy::query()] as $owner => $live) {
             $parts[] = Mediable::query()->toBase()->where('media_id', $media->id)->where('mediable_type', $owner)
                 ->where('collection', BlockMediaUsage::COLLECTION)->whereIn('mediable_id', $live->select('id'))
                 ->orderBy('mediable_id')->limit(self::LISTED)
                 ->selectRaw('mediable_id as id, mediable_type as owner, count(*) over () as of_all');
         }
+        // shared blocks are shown by name: the first of them by name
+        $parts[] = ContentBlock::query()->toBase()->whereIn('id', Mediable::query()->where('media_id', $media->id)
+            ->where('mediable_type', ContentBlockMediaReconciler::OWNER)->where('collection', BlockMediaUsage::COLLECTION)->select('mediable_id'))
+            ->orderBy('name')->orderBy('id')->limit(self::LISTED)
+            ->selectRaw("id, '".ContentBlockMediaReconciler::OWNER."' as owner, count(*) over () as of_all");
         $inBlocks = array_shift($parts);
         foreach ($parts as $part) {
             $inBlocks->union($part);

@@ -796,7 +796,7 @@ trait WithMediaLibraryPicker
      * Everything the picker modal renders, in one request-cached bundle (the Blade partial
      * reads $this->mediaPickerState). Empty shell while closed, so hidden modals cost nothing.
      *
-     * @return array{open: bool, page?: LengthAwarePaginator<int, Media>, folders?: Collection<int, MediaFolder>, total?: int, formats?: array<int, string>, selectedPreview?: EloquentCollection<int, Media>, urls?: MediaUrlResolver, detail?: Media|null, detailUsages?: list<array{kind: string, role: string, label: string, url: string|null, sub?: string|null}>, detailMore?: array{gallery: int, description: int}, detailUploader?: string|null, contentLocale?: string, trashTotal?: int, words?: array{insert: string, note: string}|null}
+     * @return array{open: bool, page?: LengthAwarePaginator<int, Media>, folders?: Collection<int, MediaFolder>, total?: int, formats?: array<int, string>, selectedPreview?: EloquentCollection<int, Media>, urls?: MediaUrlResolver, detail?: Media|null, detailUsages?: list<array{kind: string, role: string, label: string, url: string|null, sub?: string|null}>, detailMore?: array{gallery: int, description: int, cover: int, content: int}, detailUploader?: string|null, contentLocale?: string, trashTotal?: int, words?: array{insert: string, note: string}|null}
      */
     #[Computed]
     public function mediaPickerState(): array

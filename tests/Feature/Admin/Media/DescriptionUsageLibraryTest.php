@@ -3,12 +3,17 @@
 use App\Modules\Admin\Livewire\Catalog\Editor;
 use App\Modules\Admin\Livewire\Media\Library;
 use App\Modules\Admin\Support\MediaUsageLocator;
+use App\Modules\Admin\Support\Settings\BranchList;
+use App\Modules\Admin\Support\Settings\FloatingContactInput;
+use App\Modules\Admin\Support\Settings\HeadingDecorInput;
 use App\Modules\Catalog\Actions\ForceDeleteProducts;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Models\ProductTranslation;
+use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Support\BlockMediaUsage;
+use App\Modules\Cms\Support\ContentBlockMediaReconciler;
 use App\Modules\Identity\Models\User;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Models\Mediable;
@@ -545,3 +550,38 @@ it('names the picker detail panel\'s close button in every language', function (
             ->assertSeeHtml('wire:click="closePickerDetail" aria-label="'.$close.'" title="'.$close.'"');
     });
 })->with(['vi', 'en', 'ja', 'zh']);
+
+it('lists every kind of content place with few of them, a category under both its groups, and shared blocks by name', function (): void {
+    $me = dulUser('author');
+    $file = dulFile('logo', $me);
+    $max = MediaUsageLocator::LISTED;
+
+    app(Tenancy::class)->enter(1, function () use ($file, $max): void {
+        $use = fn (string $type, int $id, string $collection = BlockMediaUsage::COLLECTION) => Mediable::query()->create(
+            ['media_id' => $file->id, 'mediable_type' => $type, 'mediable_id' => $id, 'collection' => $collection]);
+        $category = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 0, 'cover_media_id' => $file->id]);
+        $use('taxonomy', $category->id);
+        $setting = SiteSetting::query()->create(['group_name' => 'storefront', 'key' => 'layout_blocks', 'value' => []]);
+        foreach ([BlockMediaUsage::COLLECTION, BranchList::COLLECTION, FloatingContactInput::ICON_COLLECTION, HeadingDecorInput::MASK_COLLECTION] as $collection) {
+            $use('site_setting', $setting->id, $collection);
+        }
+        // more shared blocks than are listed, made in the reverse order of their names
+        foreach (range($max + 1, 1) as $i) {
+            $block = ContentBlock::query()->create(['key' => "khoi-{$i}", 'name' => sprintf('Khối %03d', $i), 'region' => 'inline', 'status' => 'published']);
+            $use(ContentBlockMediaReconciler::OWNER, $block->id);
+        }
+
+        $locator = app(MediaUsageLocator::class);
+        $places = $locator->placesOf($file, 'vi');
+        $content = array_values(array_filter($places['listed'], fn (array $u): bool => $u['role'] === 'content'));
+        $blocks = array_values(array_filter($content, fn (array $u): bool => $u['kind'] === 'block'));
+        expect($places['more'])->toBe(['gallery' => 0, 'description' => 0, 'cover' => 0, 'content' => 6])
+            ->and($places['total'])->toBe($locator->countsFor([$file])[$file->id])
+            ->and($places['total'])->toBe(1 + 1 + 4 + $max + 1)
+            ->and(array_column(array_filter($places['listed'], fn (array $u): bool => $u['role'] === 'cover'), 'kind'))->toBe(['category'])
+            // the site's four places and the category's slot come before the shared blocks
+            ->and(array_column(array_slice($content, 0, 5), 'kind'))->toBe(['site', 'site', 'site', 'site', 'category'])
+            ->and($content)->toHaveCount($max)
+            ->and(array_column($blocks, 'label'))->toBe(array_map(fn (int $i): string => __('media.usage_block', ['name' => sprintf('Khối %03d', $i)]), range(1, $max - 5)));
+    });
+});
