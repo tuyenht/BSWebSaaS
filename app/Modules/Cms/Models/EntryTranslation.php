@@ -79,10 +79,20 @@ class EntryTranslation extends Model
      * The same way, a body saved, a language added with form blocks or removed, or a moved row brings
      * this language's rows of `form_placements` in line with its «Biểu mẫu» blocks (EntryFormPlacements,
      * which writes only what differs), so «Xem trang có biểu mẫu» never scans page bodies.
+     *
+     * A body set equal to the stored one (SanitizedPageBody::compare: in any key order, a number
+     * spelled as text, or with only the block ids an older body gains on opening) keeps the stored
+     * value on the model too, so what reads the row after the save (a revision's snapshot) sees the
+     * body as stored.
      */
     #[\Override]
     protected static function booted(): void
     {
+        static::saving(static function (self $row): void {
+            if ($row->exists && array_key_exists('body', $row->getAttributes()) && ! $row->isDirty('body')) {
+                $row->setRawAttributes(['body' => $row->getRawOriginal('body')] + $row->getAttributes());
+            }
+        });
         $sync = static function (self $row): void {
             $attributes = $row->getAttributes();
             if (array_key_exists('title', $attributes) && array_key_exists('excerpt', $attributes)) {
