@@ -138,10 +138,13 @@ it('says «Chưa có nút» and the field count when a group has nothing to show
 it('draws a block whose fields make one group flat, with no group buttons', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $member = bfgMember();
-        $page = bfgPage($member, [['type' => 'richtext_html', 'props' => ['html' => '<p>Xin chào</p>']]]);
+        // «Hệ thống chi nhánh»: a heading and a line (its layout is «Trình bày»)
+        $page = bfgPage($member, [['type' => 'branches', 'props' => ['heading' => 'Chi nhánh', 'description' => 'Ba xưởng']]]);
 
         bfgOpen($member, $page)
-            ->assertSeeHtml('wire:model="blocks.0.props.html"')
+            ->assertSeeHtml('wire:key="pb-insp-0"')
+            ->assertSeeHtml('wire:model="blocks.0.props.heading"')
+            ->assertSeeHtml('wire:model="blocks.0.props.description"')
             ->assertDontSeeHtml('data-pb-grp=')
             ->assertDontSeeHtml('data-pb-groups=')
             ->assertDontSeeHtml('bsFieldGroups');
