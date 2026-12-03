@@ -7,6 +7,7 @@ namespace App\Modules\Cms\Support;
 use App\Modules\Cms\Models\TaxonomyTranslation;
 use App\Modules\Shared\Contracts\TextTranslator;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\RichTextSanitizer;
 use App\Modules\Theme\Components\ButtonLink;
 use App\Modules\Theme\Components\ComponentRegistry;
 use Illuminate\Support\Str;
@@ -20,19 +21,25 @@ use Illuminate\Support\Str;
  * - Which props are text is read from each block's schema (ComponentRegistry::schemaFor): `text`,
  *   `textarea` and `html` leaves, at the top level and inside list items, except a prop with a
  *   `pattern` (a key, an anchor) or one marked `translate => false` (an icon or form key, a slug).
- *   Every text goes to the TextTranslator in ONE call, each distinct text once; what it leaves (null)
- *   stays in the source language and is counted as `left`.
+ *   Each non-blank text leaf is a segment addressed `<source block id>.<prop path>` (segments()), so
+ *   the text can leave as a list and come back by id (applyTranslations(): an outside AI tool, a
+ *   person). The one-shot build() sends every distinct text to the TextTranslator in ONE call and
+ *   applies the answers by the same road. What is not translated stays in the source language and
+ *   is counted as `left`; a formatted-text answer goes through the editor's sanitizer first.
  * - An article grid saved with only its category's slug gets the category's key, the slug read in the
  *   SOURCE language (GridCategoryKey); a slug that names nothing there is left and reported.
  * - The report names each category the copy shows with its name in the target language, or lists it
  *   in `catMiss` when it has none (its grid draws empty there).
  * - Each target block gets a fresh `id` and `src` = its source block's id; a source block with no id
- *   is given one, returned with the source so a caller can store both (a later «đồng bộ bố cục»).
+ *   is given one by its place (`b<n>`), returned with the source so a caller can store both (a later
+ *   «đồng bộ bố cục», and segment ids that survive a reorder).
  *
  * At most two queries whatever the number of blocks (the slug read, only with a slug block; the
  * category names, only with a keyed block), plus the translator's one call. Reads run in the current
  * site's tenant context (RLS and the site scope): another site's category is never named. Fill-only:
  * a caller checks refusal() on the target first, the target is never overwritten. Holds no state.
+ *
+ * @phpstan-type Report array{blocks: int, translated: int, left: int, cats: list<array{0: string, 1: string}>, catMiss: list<string>, refs: int, unresolved: list<string>, unknown: list<string>}
  */
 final readonly class BlockLayoutTranslation
 {
@@ -55,6 +62,7 @@ final readonly class BlockLayoutTranslation
         private ComponentRegistry $registry,
         private GridCategoryKey $categoryKeys,
         private TextTranslator $translator,
+        private RichTextSanitizer $sanitizer,
     ) {}
 
     /**
@@ -80,54 +88,94 @@ final readonly class BlockLayoutTranslation
     }
 
     /**
-     * The target body and the report, from the source body.
+     * The source's text as an ordered list of segments: block by block, prop by prop in schema order,
+     * each non-blank text leaf addressed `<block id>.<prop path>` (e.g. `b7.heading`, `b9.items.2.q`;
+     * list positions count from 0). A block with no id is addressed by its place (`b<n>`, 1-based),
+     * the ids applyTranslations() gives the source too, so a pasted list lands on the same props.
+     * `type` is the schema leaf type (text, textarea or html). No query.
      *
      * @param  array<array-key, mixed>  $sourceBody
-     * @return array{
-     *     body: array{blocks: list<array<string, mixed>>},
-     *     source: array{blocks: list<array<string, mixed>>},
-     *     report: array{blocks: int, translated: int, left: int, cats: list<array{0: string, 1: string}>, catMiss: list<string>, refs: int, unresolved: list<string>}
-     * }
+     * @return list<array{id: string, type: string, text: string}>
      */
-    public function build(array $sourceBody, string $from, string $to): array
+    public function segments(array $sourceBody): array
     {
-        // the source's blocks, each with an id
-        $source = [];
-        foreach (Cast::arr($sourceBody['blocks'] ?? null) as $block) {
-            if (! is_array($block)) {
-                continue;
-            }
-            $id = $block['id'] ?? null;
-            $block['id'] = is_string($id) && preg_match(self::ID_PATTERN, $id) === 1 ? $id : self::freshId();
-            /** @var array<string, mixed> $block */
-            $source[] = $block;
-        }
-
-        // legacy slug grids get their category's key, read in the source language (one query, none without one)
-        $upgraded = $this->categoryKeys->upgrade($source, $from);
-        $unresolved = array_values(array_unique([...$upgraded['missing'], ...$upgraded['unkeyed']]));
-        /** @var list<array<string, mixed>> $blocks */
-        $blocks = array_values($upgraded['blocks']);
-
-        // every text, each distinct one once, in one call
-        $texts = [];
-        foreach ($blocks as $block) {
-            $this->mapBlockText($block, function (string $text) use (&$texts): string {
-                $texts[$text] = true;
+        $segments = [];
+        foreach ($this->withIds($sourceBody) as $block) {
+            $this->mapBlockText($block, function (string $text, string $id, string $type) use (&$segments): string {
+                $segments[] = ['id' => $id, 'type' => $type, 'text' => $text];
 
                 return $text;
             });
         }
-        $translations = $this->translations(array_map(strval(...), array_keys($texts)), $from, $to);
+
+        return $segments;
+    }
+
+    /**
+     * The one-shot version: every segment's text, each distinct text once, through the TextTranslator
+     * in one call, then applyTranslations() — the same road as a pasted translation.
+     *
+     * @param  array<array-key, mixed>  $sourceBody
+     * @return array{body: array{blocks: list<array<string, mixed>>}, source: array{blocks: list<array<string, mixed>>}, report: Report}
+     */
+    public function build(array $sourceBody, string $from, string $to): array
+    {
+        $segments = $this->segments($sourceBody);
+        $texts = array_values(array_unique(array_column($segments, 'text')));
+        $answers = $texts === [] ? [] : $this->translator->translate($texts, $from, $to);
+        $byText = [];
+        foreach ($texts as $i => $text) {
+            $answer = $answers[$i] ?? null;
+            if (is_string($answer)) {
+                $byText[$text] = $answer;
+            }
+        }
+        $byId = [];
+        foreach ($segments as $segment) {
+            if (isset($byText[$segment['text']])) {
+                $byId[$segment['id']] = $byText[$segment['text']];
+            }
+        }
+
+        return $this->applyTranslations($sourceBody, $byId, $from, $to);
+    }
+
+    /**
+     * The target body and the report, from the source body and the translations by segment id.
+     *
+     * - A segment with a non-blank translation takes it (a formatted-text one through the editor's
+     *   sanitizer, RichTextSanitizer::cms; one that sanitizes to nothing counts as no translation).
+     * - A segment with none keeps its source text and is counted in `left`.
+     * - An id that names no segment is listed in `unknown` and ignored.
+     *
+     * @param  array<array-key, mixed>  $sourceBody
+     * @param  array<array-key, mixed>  $byId  segment id => translated text
+     * @return array{body: array{blocks: list<array<string, mixed>>}, source: array{blocks: list<array<string, mixed>>}, report: Report}
+     */
+    public function applyTranslations(array $sourceBody, array $byId, string $sourceLocale, string $targetLocale): array
+    {
+        $source = $this->withIds($sourceBody);
+
+        // legacy slug grids get their category's key, read in the source language (one query, none without one)
+        $upgraded = $this->categoryKeys->upgrade($source, $sourceLocale);
+        $unresolved = array_values(array_unique([...$upgraded['missing'], ...$upgraded['unkeyed']]));
+        /** @var list<array<string, mixed>> $blocks */
+        $blocks = array_values($upgraded['blocks']);
 
         $translated = 0;
         $left = 0;
         $refs = 0;
+        $known = [];
         $target = [];
         foreach ($blocks as $block) {
-            $block = $this->mapBlockText($block, function (string $text) use ($translations, &$translated, &$left): string {
-                $done = $translations[$text] ?? null;
-                if ($done === null) {
+            $block = $this->mapBlockText($block, function (string $text, string $id, string $type) use ($byId, &$known, &$translated, &$left): string {
+                $known[$id] = true;
+                $done = $byId[$id] ?? null;
+                if (is_string($done) && $type === 'html') {
+                    $done = $this->sanitizer->cms($done);
+                    $done = self::blankHtml($done) ? null : $done;
+                }
+                if (! is_string($done) || trim($done) === '') {
                     $left++;
 
                     return $text;
@@ -142,6 +190,13 @@ final readonly class BlockLayoutTranslation
             $target[] = ['id' => self::freshId(), 'src' => $sourceId] + $block;
         }
 
+        $unknown = [];
+        foreach (array_keys($byId) as $id) {
+            if (! isset($known[(string) $id])) {
+                $unknown[] = (string) $id;
+            }
+        }
+
         return [
             'body' => ['blocks' => $target],
             'source' => ['blocks' => $source],
@@ -149,42 +204,63 @@ final readonly class BlockLayoutTranslation
                 'blocks' => count($target),
                 'translated' => $translated,
                 'left' => $left,
-                ...$this->categories($blocks, $from, $to),
+                ...$this->categories($blocks, $sourceLocale, $targetLocale),
                 'refs' => $refs,
                 'unresolved' => $unresolved,
+                'unknown' => $unknown,
             ],
         ];
     }
 
     /**
-     * Text => its translation, only for the texts the translator gave a non-blank answer for.
+     * The source's blocks, each with an id: its own when it is a well-formed one not taken by an
+     * earlier block, else `b<place>` (1-based; `-2`, `-3`… added when that is taken). The same body
+     * always gives the same ids.
      *
-     * @param  list<string>  $texts
-     * @return array<string, string>
+     * @param  array<array-key, mixed>  $sourceBody
+     * @return list<array<string, mixed>>
      */
-    private function translations(array $texts, string $from, string $to): array
+    private function withIds(array $sourceBody): array
     {
-        if ($texts === []) {
-            return [];
-        }
-        $answers = $this->translator->translate($texts, $from, $to);
-        $map = [];
-        foreach ($texts as $i => $text) {
-            $answer = $answers[$i] ?? null;
-            if (is_string($answer) && trim($answer) !== '') {
-                $map[$text] = $answer;
+        $blocks = [];
+        foreach (Cast::arr($sourceBody['blocks'] ?? null) as $block) {
+            if (is_array($block)) {
+                /** @var array<string, mixed> $block */
+                $blocks[] = $block;
             }
         }
 
-        return $map;
+        $taken = [];
+        $own = [];
+        foreach ($blocks as $i => $block) {
+            $id = $block['id'] ?? null;
+            if (is_string($id) && preg_match(self::ID_PATTERN, $id) === 1 && ! isset($taken[$id])) {
+                $taken[$id] = true;
+                $own[$i] = $id;
+            }
+        }
+        foreach ($blocks as $i => $block) {
+            $id = $own[$i] ?? null;
+            if ($id === null) {
+                $id = 'b'.($i + 1);
+                for ($n = 2; isset($taken[$id]); $n++) {
+                    $id = 'b'.($i + 1).'-'.$n;
+                }
+                $taken[$id] = true;
+            }
+            $block['id'] = $id;
+            $blocks[$i] = $block;
+        }
+
+        return array_values($blocks);
     }
 
     /**
-     * The block with each non-blank text leaf replaced by $fn's return. A type that is not registered
-     * has no known text: it is kept as it is.
+     * The block with each non-blank text leaf replaced by $fn(text, segment id, leaf type). A type that
+     * is not registered has no known text: it is kept as it is.
      *
-     * @param  array<string, mixed>  $block
-     * @param  callable(string): string  $fn
+     * @param  array<string, mixed>  $block  with its id
+     * @param  callable(string, string, string): string  $fn
      * @return array<string, mixed>
      */
     private function mapBlockText(array $block, callable $fn): array
@@ -194,7 +270,7 @@ final readonly class BlockLayoutTranslation
         if (! is_string($type) || ! $this->registry->has($type) || ! is_array($props)) {
             return $block;
         }
-        $block['props'] = self::mapText($props, $this->registry->schemaFor($type), $fn);
+        $block['props'] = self::mapText($props, $this->registry->schemaFor($type), $fn, Cast::string($block['id'] ?? null).'.');
 
         return $block;
     }
@@ -202,19 +278,20 @@ final readonly class BlockLayoutTranslation
     /**
      * @param  array<array-key, mixed>  $props
      * @param  array<array-key, mixed>  $schema
-     * @param  callable(string): string  $fn
+     * @param  callable(string, string, string): string  $fn
      * @return array<array-key, mixed>
      */
-    private static function mapText(array $props, array $schema, callable $fn): array
+    private static function mapText(array $props, array $schema, callable $fn, string $prefix): array
     {
         foreach ($schema as $prop => $spec) {
             if (! is_array($spec)) {
                 continue;
             }
             $value = $props[$prop] ?? null;
+            $path = $prefix.$prop;
             if (self::translatable($spec)) {
                 if (is_string($value) && trim($value) !== '') {
-                    $props[$prop] = $fn($value);
+                    $props[$prop] = $fn($value, $path, Cast::string($spec['type'] ?? null));
                 }
 
                 continue;
@@ -229,10 +306,10 @@ final readonly class BlockLayoutTranslation
             foreach ($value as $i => $item) {
                 if ($scalarOf) {
                     if (self::translatable($of) && is_string($item) && trim($item) !== '') {
-                        $value[$i] = $fn($item);
+                        $value[$i] = $fn($item, $path.'.'.$i, Cast::string($of['type']));
                     }
                 } elseif (is_array($item)) {
-                    $value[$i] = self::mapText($item, $of, $fn);
+                    $value[$i] = self::mapText($item, $of, $fn, $path.'.'.$i.'.');
                 }
             }
             $props[$prop] = $value;
