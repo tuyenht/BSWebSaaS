@@ -8,6 +8,7 @@ use App\Modules\Admin\Support\BlockKinds;
 use App\Modules\Admin\Support\Builder\LayoutForStorage;
 use App\Modules\Admin\Support\EntryProseBody;
 use App\Modules\Catalog\Components\ProductGridComponent;
+use App\Modules\Cms\Support\GridCategoryKey;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Services\MediaLibraryUrls;
 use App\Modules\Shared\Support\Cast;
@@ -375,13 +376,20 @@ trait EditsBlockList
 
     /**
      * The formatted-text blocks of a layout in the editor's form: library pictures by address, so no
-     * id reaches the browser (as in the written body).
+     * id reaches the browser (as in the written body). An article grid saved with only its category's
+     * slug opens with the category's key (read in the language being edited, the screen's `locale`), so
+     * its list shows the category chosen and saving writes the key (GridCategoryKey).
      *
      * @param  list<array{type: string, props: array<string, mixed>}>  $blocks
      * @return list<array{type: string, props: array<string, mixed>}>
      */
     private function layoutForEditor(array $blocks): array
     {
+        $locale = property_exists($this, 'locale') ? Cast::string($this->{'locale'}) : '';
+        if ($locale !== '') {
+            /** @var list<array{type: string, props: array<string, mixed>}> $blocks only props of article grids change */
+            $blocks = app(GridCategoryKey::class)->upgrade($blocks, $locale)['blocks'];
+        }
         $prose = app(EntryProseBody::class);
         foreach ($blocks as $index => $block) {
             if ($block['type'] === EntryProseBody::TYPE && is_string($block['props']['html'] ?? null)) {

@@ -136,7 +136,7 @@ it('leaves a slug that names no category in its language as it is, and says wher
 it('leaves a grid whose category has no key yet and says to fill the keys first', function (): void {
     $page = app(Tenancy::class)->enter(1, function (): Entry {
         $cat = bckCategory(['vi' => 'tin-tuc', 'en' => 'news']);
-        DB::connection('pgsql_admin')->table('taxonomies')->where('id', $cat->id)->update(['ulid' => null]);
+        Taxonomy::query()->whereKey($cat->id)->update(['ulid' => null]);
 
         return bckPage('tin-tuc', 'news');
     });

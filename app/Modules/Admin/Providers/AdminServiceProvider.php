@@ -67,6 +67,7 @@ use App\Modules\Admin\Navigation\AdminNav;
 use App\Modules\Admin\Navigation\PlatformNav;
 use App\Modules\Admin\Support\AdminAddressLimit;
 use App\Modules\Admin\Support\AdminPlane;
+use App\Modules\Admin\Support\Builder\CategoryPicker;
 use App\Modules\Admin\Support\Mail\MailLogWriter;
 use App\Modules\Admin\Support\Mail\MailSendContext;
 use App\Modules\Admin\Support\Mail\MailTemplateMail;
@@ -137,6 +138,8 @@ final class AdminServiceProvider extends ServiceProvider
         $this->app->scoped(MailSendContext::class);
         // The «Mẫu thư» on/off list, read once per website for the request / job.
         $this->app->scoped(MailTemplates::class);
+        // The categories a grid block's field lists, read once per kind and language for the request.
+        $this->app->scoped(CategoryPicker::class);
         // Feature modules record a mail that failed in the website's mail log through Shared.
         $this->app->bind(MailFailureRecorder::class, MailLogWriter::class);
     }

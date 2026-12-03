@@ -8,6 +8,7 @@ use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Models\TaxonomyTranslation;
 use App\Modules\Cms\Support\DisplayDate;
 use App\Modules\Cms\Support\EntryCover;
+use App\Modules\Cms\Support\GridCategoryKey;
 use App\Modules\Cms\Support\JobFacts;
 use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Media\Support\MediaRefs;
@@ -21,11 +22,12 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
- * A DATA-BOUND grid of published posts in ONE taxonomy (selected by its localized slug),
+ * A DATA-BOUND grid of published posts in ONE taxonomy (selected by its fixed key, `taxonomy_key`; a
+ * block saved before the key existed names it by its localized slug, `taxonomy_slug`),
  * rendered as rich cards (image / title / short outcome / sector). Like LatestPostsComponent
  * it pulls from a different object than the page and is auto-scoped to the current site (RLS);
  * unlike it, it filters by taxonomy and carries a richer card. Reusable — drives the An Vinh
- * projects (du-an) grid, but takes any taxonomy_slug.
+ * projects (du-an) grid, but takes any category.
  *
  * `variant` picks the look: the default list, icon cards (services), project cards or news cards
  * (the same cards as the category list pages). Every card look reads the same query; news cards add
@@ -60,6 +62,12 @@ final readonly class EntryGridComponent implements Component
         // `locale` is server-resolved (site default), not author-set → not in the schema.
         return [
             'heading' => ['type' => 'text'],
+            // The category's ulid (never its id or a slug of one language): a body copied to another
+            // language, or a category whose slug changes, keeps the same posts. The builder picks it
+            // from a list (CategoryPicker).
+            'taxonomy_key' => ['type' => 'text', 'pattern' => SectionProps::ULID_PATTERN],
+            // A block saved before the key: its category's slug in the body's language. Kept for old
+            // bodies, content packs and seeders; the builder writes the key in its place.
             'taxonomy_slug' => ['type' => 'text'],
             'limit' => ['type' => 'int', 'default' => 6, 'min' => ListDisplay::LIMIT_MIN, 'max' => ListDisplay::LIMIT_MAX],
             'variant' => ['type' => 'enum', 'options' => SectionProps::ENTRY_GRID_VARIANTS, 'default' => 'list'],
@@ -74,7 +82,7 @@ final readonly class EntryGridComponent implements Component
     }
 
     /**
-     * @param  array<string, mixed>  $props  supports: heading, taxonomy_slug, limit, locale
+     * @param  array<string, mixed>  $props  supports: heading, taxonomy_key, taxonomy_slug, limit, locale
      * @return array<string, mixed>
      */
     public function data(array $props): array
@@ -87,12 +95,22 @@ final readonly class EntryGridComponent implements Component
         $slug = is_string($props['taxonomy_slug'] ?? null) ? $props['taxonomy_slug'] : '';
         $variant = SectionProps::choice($props, 'variant', SectionProps::ENTRY_GRID_VARIANTS);
 
-        // Resolve the taxonomy by its localized slug (RLS-scoped). Unknown/empty slug → empty grid.
+        $key = GridCategoryKey::of($props['taxonomy_key'] ?? null);
+
+        // By key (RLS-scoped, one query): the category's name in this language, so a category with no
+        // name here shows an empty grid, as by slug. Another site's key, or an unknown one → empty.
+        // Without a valid key, by its localized slug (an old block). Unknown/empty slug → empty grid.
         // Slugs are stored lower case; read as text the column compares with a leakproof operator,
         // which RLS lets the (site_id, locale, (slug::text)) index serve (a citext `=` it does not).
-        $taxonomyTranslation = $slug !== ''
-            ? TaxonomyTranslation::query()->where('locale', $locale)->whereRaw('slug::text = ?', [mb_strtolower($slug)])->first()
-            : null;
+        $taxonomyTranslation = match (true) {
+            $key !== null => TaxonomyTranslation::query()
+                ->join('taxonomies', 'taxonomies.id', '=', 'taxonomy_translations.taxonomy_id')
+                ->where('taxonomies.ulid', $key)
+                ->where('taxonomy_translations.locale', $locale)
+                ->first(['taxonomy_translations.*']),
+            $slug !== '' => TaxonomyTranslation::query()->where('locale', $locale)->whereRaw('slug::text = ?', [mb_strtolower($slug)])->first(),
+            default => null,
+        };
 
         if ($taxonomyTranslation === null) {
             return ['props' => $props, 'items' => [], 'variant' => $variant, 'display' => null];
