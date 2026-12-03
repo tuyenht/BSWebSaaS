@@ -51,7 +51,7 @@ beforeEach(function (): void {
 
 function stStaff(string $role): User
 {
-    $user = User::factory()->create(['name' => 'Staff '.$role]);
+    $user = User::factory()->withAuthenticatorApp()->create(['name' => 'Staff '.$role]);
     app(PlatformAccess::class)->onPlatform(fn () => $user->assignRole($role));
     app(PlatformAccess::class)->forgetMemo();
 
@@ -61,7 +61,7 @@ function stStaff(string $role): User
 /** Platform staff who may see the websites and nothing more (billing, given the websites to look at). */
 function stViewer(): User
 {
-    $user = User::factory()->create(['name' => 'Staff viewer']);
+    $user = User::factory()->withAuthenticatorApp()->create(['name' => 'Staff viewer']);
     app(PlatformAccess::class)->onPlatform(function () use ($user): void {
         $user->assignRole('billing');
         $user->givePermissionTo('platform.sites.view');

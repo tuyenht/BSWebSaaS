@@ -42,7 +42,7 @@ beforeEach(function (): void {
 
 function khStaff(string $role): User
 {
-    $user = User::factory()->create();
+    $user = User::factory()->withAuthenticatorApp()->create();
     app(PlatformAccess::class)->onPlatform(fn () => $user->assignRole($role));
     app(PlatformAccess::class)->forgetMemo();
 

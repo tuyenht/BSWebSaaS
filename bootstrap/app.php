@@ -4,7 +4,6 @@ use App\Http\Middleware\AddSecurityHeaders;
 use App\Http\Middleware\ValidatePostSize;
 use App\Modules\Admin\Errors\AdminErrorPages;
 use App\Modules\Admin\Errors\ErrorReference;
-use App\Modules\Identity\Http\Middleware\EnsureTwoFactorEnabled;
 use App\Modules\Monitoring\ErrorReporter;
 use App\Modules\Rbac\Http\Middleware\EnsurePlatformAccess;
 use App\Modules\Rbac\Http\Middleware\EnsureTenantMember;
@@ -72,7 +71,6 @@ return Application::configure(basePath: dirname(__DIR__))
             'module' => EnsureModuleEnabled::class,
             'platform' => EnsurePlatformAccess::class,
             'tenant.member' => EnsureTenantMember::class,
-            '2fa' => EnsureTwoFactorEnabled::class,
         ]);
 
         // Guests on the tenant admin plane land on the admin login; elsewhere the
