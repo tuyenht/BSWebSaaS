@@ -90,7 +90,7 @@ class EntryTranslation extends Model
     {
         static::saving(static function (self $row): void {
             if ($row->exists && array_key_exists('body', $row->getAttributes()) && ! $row->isDirty('body')) {
-                $row->setRawAttributes(['body' => $row->getRawOriginal('body')] + $row->getAttributes());
+                $row->setAttribute('body', $row->getOriginal('body'));
             }
         });
         $sync = static function (self $row): void {
