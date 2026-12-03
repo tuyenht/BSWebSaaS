@@ -128,11 +128,13 @@
     $buySafe = FloatingContact::color($buyColor) ?? FloatingContact::BUY_COLOR;
 @endphp
 <x-bs-admin::settings-shell active="floating" :unsaved="$changes" :invalid="count($errors->keys())" first-error="fc-first-error" :hints="count($locales) > 1 ? [FirstHints::LANG_SOURCE => $srcHint] : []">
+    <x-slot:more><x-bs-admin::settings-restore-more :name="__('admin.fc.title')" /></x-slot:more>
     {{-- `ico`: the channel whose "Tùy chỉnh nút" group is open (one at a time). The first field in error
          gets the focus after a refused save, its group or folded "mã Remix Icon" opened first. --}}
     <div class="@container/fc flex flex-col gap-4"
          x-data="{ ico: null }"
          x-on:fc-first-error.window="$nextTick(() => { const el = $el.querySelector('[aria-invalid=true]'); if (! el) { return; } const g = el.closest('[data-fc-ico]'); if (g) { ico = g.dataset.fcIco; } const d = el.closest('details'); if (d) { d.open = true; } $nextTick(() => el.focus()); })">
+        <x-bs-admin::settings-stamp :stamp="$stamp" />
 
         {{-- Language of the hover labels (only on a site with more than one): the shared language bar, switching in
              place, with this page's own words for a language's state and its line under the bar --}}
@@ -732,5 +734,5 @@
         </div>
     </div>
 
-    <x-bs-admin::toast :message="$toast" :tone="$toastTone" dismiss="dismissToast" :seq="$toastSeq" />
+    <x-bs-admin::toast :message="$toast" :tone="$toastTone" dismiss="dismissToast" :seq="$toastSeq" :undo="$undo !== null ? 'undoRestore' : null" />
 </x-bs-admin::settings-shell>

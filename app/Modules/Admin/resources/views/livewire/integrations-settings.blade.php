@@ -24,7 +24,9 @@
     $badge = 'inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-caption font-semibold';
 @endphp
 <x-bs-admin::settings-shell active="integrations" :unsaved="$changes" :invalid="count($errors->keys())" first-error="int-first-error">
+    <x-slot:more><x-bs-admin::settings-restore-more :name="__('admin.int.title')" /></x-slot:more>
     <div class="flex flex-col gap-4" x-data x-on:int-first-error.window="$nextTick(() => $el.querySelector('[aria-invalid=true]')?.focus())">
+        <x-bs-admin::settings-stamp :stamp="$stamp" />
         <div class="overflow-hidden rounded-md border border-border-strong bg-surface shadow-card">
             <div class="flex flex-wrap items-center gap-2.5 border-b border-border-soft bg-surface-muted px-4 py-3.5">
                 <span class="inline-flex size-[1.875rem] shrink-0 items-center justify-center rounded-lg bg-primary-soft text-primary-text">
@@ -121,5 +123,5 @@
         </div>
     </div>
 
-    <x-bs-admin::toast :message="$toast" :tone="$toastTone" dismiss="dismissToast" :seq="$toastSeq" />
+    <x-bs-admin::toast :message="$toast" :tone="$toastTone" dismiss="dismissToast" :seq="$toastSeq" :undo="$undo !== null ? 'undoRestore' : null" />
 </x-bs-admin::settings-shell>
