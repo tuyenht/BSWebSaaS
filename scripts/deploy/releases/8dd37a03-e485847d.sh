@@ -1,19 +1,22 @@
-# Release file: prod 8dd37a03 → a51d9b66 (main on 03/12). Data and one-off commands only; the
+# Release file: prod 8dd37a03 → e485847d (main on 03/12). Data and one-off commands only; the
 # engine (scripts/deploy/deploy.sh) does every generic step. Review this file and the printed plan:
-#     bash scripts/deploy/deploy.sh plan scripts/deploy/releases/8dd37a03-a51d9b66.sh
+#     bash scripts/deploy/deploy.sh plan scripts/deploy/releases/8dd37a03-e485847d.sh
 # Range:
 #   chore(deploy): release file 937219e0 → 8dd37a03 (#1214)
 #   feat(admin): stamp and restore defaults on floating-contact and integrations settings (#1217)
 #   fix(catalog): product status menu header and colour dots (#1215)
 #   fix(storefront): product parts bar 44px with edge fade and previous/next buttons (#1216)
 #   fix(media): brand images can only be replaced, never trashed or purged (#1218)
+#   feat(account): move the authenticator app to a new phone while two-step sign-in stays on (#1220)
 #   No migration, schedule, sanitizer, permission, package, config or .env change. #1218 reads the website's
 #   profile through its site scope to keep the brand images out of the Trash and every purge; it was reviewed
-#   by Opus 5.5 and Fable 5.2.
+#   by Opus 5.5 and Fable 5.2. #1220 changes the two-step sign-in flow (a new phone replaces the old one, the
+#   notice says "moved"); reviewed by Opus 5.5 and twice by Fable 5.2. Its queued notice is safe across the
+#   reload: the move cannot finish in the seconds between octane:reload and Horizon's restart.
 #   Rollback: code only; no data or schema changed.
 # shellcheck shell=bash disable=SC2034
 OLD=8dd37a033eb8db7e70dff136f14995df8478933b
-TARGET=a51d9b661e8e7a91d38aea2d2452b9043aac2982
+TARGET=e485847dbe08f57fd775e92d41c85dfaa6482a67
 HOST=av1.baoson.net
 PAGES=(/ /gioi-thieu /nha-xuong-may-moc /chung-chi-thanh-tuu /san-pham /jig-kiem-tap-lo-vf7 /du-an /tin-tuc /khanh-thanh-nha-may-so-3 /doi-tac /lien-he /cam-on /chinh-sach-bao-mat /nang-luc /ho-so-nang-luc /thiet-ke-lap-trinh /tuyen-dung /admin/login)
 
