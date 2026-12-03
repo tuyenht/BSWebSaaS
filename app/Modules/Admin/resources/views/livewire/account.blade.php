@@ -9,6 +9,8 @@
     (the console has no notification store).
     Platform staff ($keepsAuthenticator: the console, or an operator on a website) see the «required» chip and the
     rule line in place of «Tắt xác thực 2 lớp»; every other member keeps the off button.
+    «Chuyển sang điện thoại mới» ($mvStep 1–4) moves the authenticator app while two-step sign-in stays on; its
+    steps replace the «Đang bật» block. The server moves focus between its steps (account-focus, board 23's order).
     The signed-in devices list leaves a support session out: its "Nhân viên hỗ trợ" row and end
     button wait for their design (the server already ends it with "Đăng xuất mọi thiết bị khác").
 --}}
@@ -28,7 +30,8 @@
     $providerIcons = ['google' => 'ri-google', 'microsoft' => 'ri-microsoft', 'facebook' => 'ri-facebook-circle', 'yahoo' => 'mail'];
     $groupIcons = ['workflow' => 'ri-git-pull-request', 'lead' => 'ri-mail', 'security' => 'ri-shield-keyhole', 'system' => 'ri-settings-3'];
 @endphp
-<div class="ac-c" data-screen="account">
+<div class="ac-c" data-screen="account" x-data
+     x-on:account-focus.window="$nextTick(() => requestAnimationFrame(() => document.getElementById($event.detail.id)?.focus()))">
     @assets
         @vite('resources/css/admin-account.css')
     @endassets
@@ -349,12 +352,113 @@
                                             <span class="ac-hint m-0" id="ac-done-h" x-show="! kept">{{ $t('codes_done_hint') }}</span>
                                         </div>
                                     </div>
+                                @elseif ($twoFactorOn && $mvStep === 1)
+                                    <div class="flex flex-col gap-3">
+                                        <span class="ac-chip self-start" data-t="brand">{{ $t('mv_step1') }}</span>
+                                        <p class="ac-rule">{{ $t('mv_step1_body') }}</p>
+                                        <div class="flex max-w-96 flex-col gap-3">
+                                            <div>
+                                                <label class="ac-lab" for="ac-mv-pw">{{ $t('pw_current') }}</label>
+                                                <input id="ac-mv-pw" class="field ac-in" type="password" autocomplete="current-password"
+                                                       wire:model="mvPassword" wire:keydown.enter="checkMove"
+                                                       @error('mvPassword') aria-invalid="true" aria-describedby="ac-mv-pw-h" @enderror>
+                                                @error('mvPassword')
+                                                    <p class="ac-err" id="ac-mv-pw-h"><x-bs-admin::icon name="ri-error-warning" class="mt-0.5 {{ $small }}" />{{ $message }}</p>
+                                                @enderror
+                                            </div>
+                                            <div>
+                                                <label class="ac-lab" for="ac-mv-old">{{ $t('mv_old_label') }}</label>
+                                                <input id="ac-mv-old" class="field ac-in ac-mono" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" maxlength="12" placeholder="123 456"
+                                                       wire:model="mvOld" wire:keydown.enter="checkMove"
+                                                       @error('mvOld') aria-invalid="true" @enderror aria-describedby="ac-mv-old-h">
+                                                @error('mvOld')
+                                                    <p class="ac-err" id="ac-mv-old-h"><x-bs-admin::icon name="ri-error-warning" class="mt-0.5 {{ $small }}" />{{ $message }}</p>
+                                                @else
+                                                    <p class="ac-hint" id="ac-mv-old-h">{{ $t('mv_old_hint') }}</p>
+                                                @enderror
+                                            </div>
+                                        </div>
+                                        <div class="flex flex-wrap items-center gap-2">
+                                            <x-bs-admin::button wire:click="checkMove" wire:loading.attr="disabled" wire:target="checkMove">
+                                                <span wire:loading.remove wire:target="checkMove">{{ $t('next') }}</span>
+                                                <span wire:loading wire:target="checkMove">{{ $t('checking') }}</span>
+                                                <x-bs-admin::icon name="ri-arrow-right" class="{{ $small }}" />
+                                            </x-bs-admin::button>
+                                            <x-bs-admin::button variant="ghost" wire:click="cancelMove">{{ __('admin.cancel') }}</x-bs-admin::button>
+                                        </div>
+                                    </div>
+                                @elseif ($twoFactorOn && $mvStep === 2 && $mvQr)
+                                    <div class="flex flex-col gap-3" x-data="{ copied: false }">
+                                        <span class="ac-chip self-start" data-t="brand" id="ac-mv-s2" tabindex="-1">{{ $t('mv_step2') }}</span>
+                                        <div class="flex flex-wrap items-start gap-4">
+                                            <div class="ac-qr" role="img" aria-label="{{ $t('mv_qr_label') }}">{!! $mvQr !!}</div>
+                                            <div class="flex min-w-0 flex-[1_1_240px] flex-col gap-2">
+                                                <ol class="m-0 flex list-decimal flex-col gap-1 pl-5">
+                                                    <li>{{ $t('mv_scan_1') }}</li>
+                                                    <li>{{ $t('tfa_scan_2') }}</li>
+                                                    <li>{{ $t('tfa_scan_3') }}</li>
+                                                </ol>
+                                                <div class="ac-sub">{{ $t('tfa_key_label') }}</div>
+                                                <div class="flex flex-wrap items-center gap-2">
+                                                    <span class="ac-mono">{{ $mvKey }}</span>
+                                                    <x-bs-admin::button variant="outline" color="secondary" size="sm"
+                                                                        @click="navigator.clipboard?.writeText({{ \Illuminate\Support\Js::from($mvRawKey) }}).then(() => copied = true)">
+                                                        <x-bs-admin::icon name="ri-file-copy" class="{{ $small }}" />
+                                                        <span x-text="copied ? @js($t('copied')) : @js($t('tfa_copy_key'))">{{ $t('tfa_copy_key') }}</span>
+                                                    </x-bs-admin::button>
+                                                </div>
+                                            </div>
+                                        </div>
+                                        <div class="flex flex-wrap items-center gap-2">
+                                            <x-bs-admin::button wire:click="moveNext">{{ $t('next') }}<x-bs-admin::icon name="ri-arrow-right" class="{{ $small }}" /></x-bs-admin::button>
+                                            <x-bs-admin::button variant="ghost" wire:click="cancelMove">{{ __('admin.cancel') }}</x-bs-admin::button>
+                                        </div>
+                                    </div>
+                                @elseif ($twoFactorOn && $mvStep === 3)
+                                    <div class="flex flex-col gap-3">
+                                        <span class="ac-chip self-start" data-t="brand">{{ $t('mv_step3') }}</span>
+                                        <div class="max-w-80">
+                                            <label class="ac-lab" for="ac-mv-new">{{ $t('mv_new_label') }}</label>
+                                            <input id="ac-mv-new" class="field ac-in ac-mono" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="123 456"
+                                                   wire:model="mvNew" wire:keydown.enter="confirmMove"
+                                                   @error('mvNew') aria-invalid="true" @enderror aria-describedby="ac-mv-new-h">
+                                            @error('mvNew')
+                                                <p class="ac-err" id="ac-mv-new-h"><x-bs-admin::icon name="ri-error-warning" class="mt-0.5 {{ $small }}" />{{ $message }}</p>
+                                            @else
+                                                <p class="ac-hint" id="ac-mv-new-h">{{ $t('mv_new_hint') }}</p>
+                                            @enderror
+                                        </div>
+                                        <div class="flex flex-wrap items-center gap-2">
+                                            <x-bs-admin::button wire:click="confirmMove" wire:loading.attr="disabled" wire:target="confirmMove">
+                                                <span wire:loading.remove wire:target="confirmMove">{{ $t('mv_confirm') }}</span>
+                                                <span wire:loading wire:target="confirmMove">{{ $t('checking') }}</span>
+                                            </x-bs-admin::button>
+                                            <x-bs-admin::button variant="ghost" wire:click="moveBack"><x-bs-admin::icon name="ri-arrow-left" class="{{ $small }}" />{{ $t('back') }}</x-bs-admin::button>
+                                            <x-bs-admin::button variant="ghost" wire:click="cancelMove">{{ __('admin.cancel') }}</x-bs-admin::button>
+                                        </div>
+                                    </div>
+                                @elseif ($twoFactorOn && $mvStep === 4)
+                                    <div class="flex flex-col gap-3">
+                                        <div class="ac-al" data-k="success" id="ac-mv-done" tabindex="-1"><x-bs-admin::icon name="ri-checkbox-circle" class="mt-0.5 {{ $glyph }}" /><span>{{ $t('mv_done') }}</span></div>
+                                        <p class="ac-rule">{{ $t($mvUsedRecovery ? 'mv_codes_left_used' : 'mv_codes_left', ['count' => $codesLeft]) }}</p>
+                                        <div class="flex flex-wrap items-center gap-2">
+                                            <x-bs-admin::button wire:click="finishMove">{{ $t('done') }}</x-bs-admin::button>
+                                            <x-bs-admin::button variant="ghost" wire:click="openDialog('regen')" :disabled="$readOnly" :aria-describedby="$lockId">
+                                                <x-bs-admin::icon name="ri-refresh" class="{{ $small }}" />{{ $t('regen') }}
+                                            </x-bs-admin::button>
+                                        </div>
+                                    </div>
                                 @elseif ($twoFactorOn)
                                     <div class="ac-tfa">
                                         <div><div class="ac-sub">{{ $t('tfa_since', ['date' => $twoFactorSince]) }}</div><p class="ac-rule">{{ $t('tfa_codes_left', ['count' => $codesLeft]) }}</p></div>
-                                        <x-bs-admin::button variant="outline" color="secondary" wire:click="openDialog('regen')" :disabled="$readOnly" :aria-describedby="$lockId">
-                                            <x-bs-admin::icon name="ri-refresh" class="{{ $small }}" />{{ $t('regen') }}
-                                        </x-bs-admin::button>
+                                        <div class="ac-tfab flex flex-wrap items-center gap-2">
+                                            <x-bs-admin::button variant="outline" color="secondary" wire:click="openDialog('regen')" :disabled="$readOnly" :aria-describedby="$lockId">
+                                                <x-bs-admin::icon name="ri-refresh" class="{{ $small }}" />{{ $t('regen') }}
+                                            </x-bs-admin::button>
+                                            <x-bs-admin::button variant="outline" color="secondary" id="ac-mv-open" wire:click="openMove" :disabled="$readOnly" :aria-describedby="$lockId">
+                                                <x-bs-admin::icon name="ri-smartphone" class="{{ $small }}" />{{ $t('mv_open') }}
+                                            </x-bs-admin::button>
+                                        </div>
                                     </div>
                                     @if ($keepsAuthenticator)
                                         <p class="ac-rule flex items-start gap-1.5"><x-bs-admin::icon name="ri-lock-2" class="mt-0.5 {{ $small }}" /><span>{{ $t('tfa_plat_rule') }}</span></p>

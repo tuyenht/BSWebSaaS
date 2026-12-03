@@ -92,6 +92,15 @@ final class Account extends Component
     private const int TFA_PENDING_SECONDS = 600;
 
     /**
+     * A move of the authenticator app to a new phone, past its first step: the step (2 scan, 3 type
+     * the new code), the new secret, the fingerprint of the secret it started from, the sha256 of
+     * the recovery code step 1 passed with (null for an app code) and when it started. In the
+     * session like the setup's secret, never in the page's public state; dropped after
+     * TFA_PENDING_SECONDS like the setup.
+     */
+    private const string MOVE_SESSION = 'account.tfa_move';
+
+    /**
      * Kinds shown in the notification table and who receives each (a permission, `owner` for the
      * site owner role, null for everyone). Kinds the platform does not send yet stay out.
      */
@@ -181,6 +190,24 @@ final class Account extends Component
 
     public string $tfaCode = '';
 
+    /**
+     * «Chuyển sang điện thoại mới» while two-step sign-in stays on: 0 = closed, 1 = password + a code
+     * of the old app (or a recovery code), 2 = scan the new code, 3 = type the new app's code,
+     * 4 = moved. Steps 2 and 3 are only ever reached through the session's record (MOVE_SESSION).
+     */
+    #[Locked]
+    public int $mvStep = 0;
+
+    /** Step 1 passed with a recovery code: the success line says it now counts as used. */
+    #[Locked]
+    public bool $mvUsedRecovery = false;
+
+    public string $mvPassword = '';
+
+    public string $mvOld = '';
+
+    public string $mvNew = '';
+
     /** @var list<string> shown once, right after they are made */
     #[Locked]
     public array $recoveryCodes = [];
@@ -232,6 +259,9 @@ final class Account extends Component
         $this->fillProfile($this->member());
         $this->tab = in_array($this->tab, self::TABS, true) ? $this->tab : 'profile';
         $this->tfaStep = $this->pendingSecret() !== null && $this->member()->two_factor_confirmed_at === null ? 1 : 0;
+        $move = $this->pendingMove();
+        $this->mvStep = $move !== null && $this->member()->two_factor_confirmed_at !== null ? $move['step'] : 0;
+        $this->mvUsedRecovery = $move !== null && $move['recovery'] !== null;
         // Platform staff must use an authenticator app: until it is on, the page opens on «Bảo mật»
         // unless a link asked for another tab (the warning above the tabs shows on every tab).
         if ($this->tab === 'profile' && AdminPlane::isPlatform() && $this->member()->two_factor_confirmed_at === null) {
@@ -528,6 +558,230 @@ final class Account extends Component
     {
         $this->tfaStep = 0;
         $this->reset('recoveryCodes');
+    }
+
+    // ───────────────────────────── move to a new phone ─────────────────────────────
+
+    /**
+     * «Chuyển sang điện thoại mới»: open step 1 with empty fields. Only while two-step sign-in is on
+     * and nothing else of it is open; whatever move was pending is dropped.
+     */
+    public function openMove(): void
+    {
+        $this->writable();
+        $user = $this->member();
+        $this->forgetMove();
+        if ($user->two_factor_confirmed_at === null || $this->tfaStep !== 0) {
+            $this->mvStep = 0;
+
+            return;
+        }
+
+        $this->mvStep = 1;
+        $this->focus('ac-mv-pw');
+    }
+
+    /**
+     * Step 1: the password (the page's re-check, rate limited) and then a code of the old app or one
+     * unused recovery code (rate limited like the setup's code). A code of the old app is taken at
+     * once (it never passes twice); a recovery code is only checked here and taken in step 3, so
+     * «Hủy» leaves it unused. Then a new secret is made and kept in the session.
+     */
+    public function checkMove(): void
+    {
+        $this->writable();
+        $this->resetErrorBag(['mvPassword', 'mvOld']);
+        $user = $this->member();
+        if ($this->mvStep !== 1 || $user->two_factor_confirmed_at === null) {
+            return;
+        }
+
+        $typed = trim($this->mvOld);
+        $digits = (string) preg_replace('/\s+/', '', $typed);
+        $isApp = preg_match('/^\d{6}$/', $digits) === 1;
+        $isRecovery = ! $isApp && preg_match('/^[a-z0-9]{5}-?[a-z0-9]{5}$/', TwoFactorService::recoveryForm($typed)) === 1;
+        if ($this->mvPassword === '') {
+            $this->addError('mvPassword', __('admin.account.pw_current_required'));
+        }
+        if ($typed === '') {
+            $this->addError('mvOld', __('admin.account.mv_old_required'));
+        } elseif (! $isApp && ! $isRecovery) {
+            $this->addError('mvOld', __('admin.account.mv_old_format'));
+        }
+        $errors = $this->getErrorBag();
+        if ($errors->has('mvPassword') || $errors->has('mvOld')) {
+            $this->focus($errors->has('mvPassword') ? 'ac-mv-pw' : 'ac-mv-old');
+
+            return;
+        }
+
+        if (! $this->passwordMatches($user, $this->mvPassword, 'mvPassword', __('admin.account.dlg_pw_wrong'))) {
+            $this->focus('ac-mv-pw');
+
+            return;
+        }
+
+        $key = 'account-2fa:'.$user->id;
+        if (RateLimiter::tooManyAttempts($key, self::ATTEMPTS)) {
+            $this->addError('mvOld', __('admin.account.throttled', ['seconds' => RateLimiter::availableIn($key)]));
+            $this->focus('ac-mv-old');
+
+            return;
+        }
+
+        $service = app(TwoFactorService::class);
+        $passed = $isApp ? $service->verifyOnce($user, $digits) : $service->hasRecoveryCode($user, $typed);
+        if (! $passed) {
+            RateLimiter::hit($key, self::DECAY);
+            $this->addError('mvOld', $isApp ? __('admin.account.mv_old_wrong') : __('admin.account.mv_rc_used'));
+            $this->focus('ac-mv-old');
+
+            return;
+        }
+
+        RateLimiter::clear($key);
+        session()->put(self::MOVE_SESSION, [
+            'step' => 2,
+            'secret' => $service->generateSecret(),
+            'from' => $service->fingerprint(Cast::string($user->two_factor_secret)),
+            'recovery' => $isApp ? null : hash('sha256', TwoFactorService::recoveryForm($typed)),
+            'at' => now()->getTimestamp(),
+        ]);
+        $this->reset('mvPassword', 'mvOld', 'mvNew');
+        $this->mvUsedRecovery = ! $isApp;
+        $this->mvStep = 2;
+        $this->focus('ac-mv-s2');
+    }
+
+    /** Step 2 → 3, once the new code was shown (only from the session's step 2). */
+    public function moveNext(): void
+    {
+        $this->writable();
+        $move = $this->pendingMove();
+        if ($move === null || $move['step'] !== 2) {
+            $this->moveGone();
+
+            return;
+        }
+
+        session()->put(self::MOVE_SESSION, [...$move, 'step' => 3]);
+        $this->mvStep = 3;
+        $this->focus('ac-mv-new');
+    }
+
+    /** «Quay lại» on step 3: the same new code again. */
+    public function moveBack(): void
+    {
+        $this->writable();
+        $move = $this->pendingMove();
+        if ($move === null || $move['step'] !== 3) {
+            $this->moveGone();
+
+            return;
+        }
+
+        session()->put(self::MOVE_SESSION, [...$move, 'step' => 2]);
+        $this->mvStep = 2;
+        $this->reset('mvNew');
+        $this->resetErrorBag('mvNew');
+        $this->focus('ac-mv-s2');
+    }
+
+    /**
+     * Step 3: a code of the new app. The secret is replaced (and the recovery code of step 1 taken)
+     * in one transaction; two-step sign-in never goes off and the other recovery codes stay. On
+     * record and told to the member in the bell and by mail, like turning it on or off.
+     */
+    public function confirmMove(): void
+    {
+        $this->writable();
+        $this->resetErrorBag('mvNew');
+        $user = $this->member();
+        $move = $this->pendingMove();
+        if ($move === null || $move['step'] !== 3 || $this->mvStep !== 3) {
+            $this->moveGone();
+
+            return;
+        }
+
+        $code = (string) preg_replace('/\s+/', '', $this->mvNew);
+        if (preg_match('/^\d{6}$/', $code) !== 1) {
+            $this->addError('mvNew', __('admin.account.tfa_code_format'));
+            $this->focus('ac-mv-new');
+
+            return;
+        }
+
+        $key = 'account-2fa:'.$user->id;
+        if (RateLimiter::tooManyAttempts($key, self::ATTEMPTS)) {
+            $this->addError('mvNew', __('admin.account.throttled', ['seconds' => RateLimiter::availableIn($key)]));
+            $this->focus('ac-mv-new');
+
+            return;
+        }
+
+        $result = app(TwoFactorService::class)->moveTo($user, $move['from'], $move['secret'], $code, $move['recovery']);
+        if ($result === TwoFactorService::MOVE_WRONG_CODE) {
+            RateLimiter::hit($key, self::DECAY);
+            $this->addError('mvNew', __('admin.account.mv_new_wrong'));
+            $this->focus('ac-mv-new');
+
+            return;
+        }
+        if ($result === TwoFactorService::MOVE_RECOVERY_GONE) {
+            // used to sign in somewhere meanwhile: step 1 again, with another code
+            $this->forgetMove();
+            $this->reset('mvPassword', 'mvOld', 'mvNew', 'mvUsedRecovery');
+            $this->mvStep = 1;
+            $this->addError('mvOld', __('admin.account.mv_rc_used'));
+            $this->focus('ac-mv-old');
+
+            return;
+        }
+        if ($result !== TwoFactorService::MOVED) {
+            $this->moveGone();
+
+            return;
+        }
+
+        RateLimiter::clear($key);
+        $this->forgetMove();
+        Audit::record('auth.2fa.moved', [
+            'actor_id' => $user->getKey(),
+            'actor_label' => $user->email,
+            'meta' => ['factor' => $move['recovery'] === null ? 'totp' : 'recovery'],
+        ]);
+        $user->notify((new TwoFactorDisabledNotification(
+            app(SiteTime::class)->now()->format('d/m/Y H:i'),
+            moved: true,
+        ))->forCurrentSite());
+
+        $this->reset('mvPassword', 'mvOld', 'mvNew');
+        $this->mvStep = 4;
+        $this->notify(__('admin.account.mv_toast'));
+        $this->focus('ac-mv-done');
+    }
+
+    /** «Hủy» at any step: the pending move is dropped, nothing changes (a recovery code stays unused). */
+    public function cancelMove(): void
+    {
+        $this->writable();
+        $this->forgetMove();
+        $this->reset('mvStep', 'mvUsedRecovery', 'mvPassword', 'mvOld', 'mvNew');
+        $this->resetErrorBag(['mvPassword', 'mvOld', 'mvNew']);
+        $this->focus('ac-mv-open');
+    }
+
+    /** «Xong» after the move. */
+    public function finishMove(): void
+    {
+        $this->writable();
+        if ($this->mvStep !== 4) {
+            return;
+        }
+
+        $this->reset('mvStep', 'mvUsedRecovery');
+        $this->focus('ac-mv-open');
     }
 
     // ───────────────────────────── dialogs ─────────────────────────────
@@ -934,6 +1188,7 @@ final class Account extends Component
         $readOnly = app(SupportSession::class)->active();
         $twoFactorOn = $user->two_factor_confirmed_at !== null;
         $secret = $this->tfaStep === 1 || $this->tfaStep === 2 ? $this->pendingSecret() : null;
+        $moveSecret = $this->mvStep === 2 && $twoFactorOn ? $this->pendingMove()['secret'] ?? null : null;
         $platform = AdminPlane::isPlatform();
 
         $view = view('admin::livewire.account', [
@@ -953,6 +1208,9 @@ final class Account extends Component
             'tfaQr' => $secret !== null ? app(TwoFactorService::class)->qrSvg($user, $secret) : null,
             'tfaKey' => $secret !== null ? implode(' ', str_split($secret, 4)) : null,
             'tfaRawKey' => $secret,
+            'mvQr' => $moveSecret !== null ? app(TwoFactorService::class)->qrSvg($user, $moveSecret) : null,
+            'mvKey' => $moveSecret !== null ? implode(' ', str_split($moveSecret, 4)) : null,
+            'mvRawKey' => $moveSecret,
             'providers' => $this->providerRows($user),
             'locales' => Locales::available(),
             'prefs' => $this->preferenceState($user),
@@ -1123,6 +1381,53 @@ final class Account extends Component
         }
 
         return is_string($secret) && $secret !== '' ? $secret : null;
+    }
+
+    /**
+     * The pending move past step 1, or null (none, or left open longer than TFA_PENDING_SECONDS,
+     * which drops it: a session picked up later cannot finish it without the password).
+     *
+     * @return array{step: int, secret: string, from: string, recovery: ?string, at: int}|null
+     */
+    private function pendingMove(): ?array
+    {
+        $move = Cast::arr(session(self::MOVE_SESSION));
+        $step = Cast::int($move['step'] ?? null);
+        $secret = Cast::string($move['secret'] ?? null);
+        $from = Cast::string($move['from'] ?? null);
+        $recovery = $move['recovery'] ?? null;
+        $at = Cast::int($move['at'] ?? null);
+        if (! in_array($step, [2, 3], true) || $secret === '' || $from === '' || ($recovery !== null && ! is_string($recovery))
+            || now()->getTimestamp() - $at > self::TFA_PENDING_SECONDS) {
+            $this->forgetMove();
+
+            return null;
+        }
+
+        return ['step' => $step, 'secret' => $secret, 'from' => $from, 'recovery' => $recovery, 'at' => $at];
+    }
+
+    private function forgetMove(): void
+    {
+        session()->forget(self::MOVE_SESSION);
+    }
+
+    /** The pending move expired, or a step was asked for out of turn: back to «Đang bật», nothing changed. */
+    private function moveGone(): void
+    {
+        $open = $this->mvStep !== 0;
+        $this->forgetMove();
+        $this->reset('mvStep', 'mvUsedRecovery', 'mvPassword', 'mvOld', 'mvNew');
+        $this->resetErrorBag(['mvPassword', 'mvOld', 'mvNew']);
+        if ($open) {
+            $this->notify(__('admin.account.mv_gone'), 'info');
+        }
+    }
+
+    /** Move keyboard focus to the element with $id once the page has redrawn (board 23's focus order). */
+    private function focus(string $id): void
+    {
+        $this->dispatch('account-focus', id: $id);
     }
 
     /** The form fields and their "saved" twins from what is stored. */

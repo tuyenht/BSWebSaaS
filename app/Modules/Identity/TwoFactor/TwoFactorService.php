@@ -23,6 +23,18 @@ use PragmaRX\Google2FA\Google2FA;
  */
 final readonly class TwoFactorService
 {
+    /** moveTo(): the new secret is in place. */
+    public const string MOVED = 'moved';
+
+    /** moveTo(): the code from the new app was wrong (or already taken); nothing was written. */
+    public const string MOVE_WRONG_CODE = 'wrong_code';
+
+    /** moveTo(): the recovery code the member proved themselves with is gone (used meanwhile); nothing was written. */
+    public const string MOVE_RECOVERY_GONE = 'recovery_gone';
+
+    /** moveTo(): two-step sign-in was switched off or set up again meanwhile; nothing was written. */
+    public const string MOVE_CHANGED = 'changed';
+
     private const int RECOVERY_CODES = 8;
 
     private const int VERIFY_WINDOW = 2; // tolerate ±2 periods of clock skew
@@ -80,6 +92,87 @@ final readonly class TwoFactorService
         ])->save();
 
         return true;
+    }
+
+    /**
+     * A short fingerprint of a secret: lets a step started on one secret check, later, that the
+     * account still uses that same secret, without keeping the secret itself.
+     */
+    public function fingerprint(string $secret): string
+    {
+        return substr(hash('sha256', $secret), 0, 16);
+    }
+
+    /**
+     * Whether $code is one of the member's unused recovery codes, taking nothing (moveTo() takes
+     * it later). Typed in capitals, with spaces, or without its dash it is the same code.
+     */
+    public function hasRecoveryCode(User $user, string $code): bool
+    {
+        $code = self::recoveryForm($code);
+
+        return $code !== '' && in_array($code, Cast::strings($user->two_factor_recovery_codes), true);
+    }
+
+    /** A recovery code as stored: lower case, no spaces, the dash in its place. */
+    public static function recoveryForm(string $code): string
+    {
+        $code = Str::lower((string) preg_replace('/\s+/', '', $code));
+
+        return preg_match('/^[a-z0-9]{10}$/', $code) === 1 ? substr($code, 0, 5).'-'.substr($code, 5) : $code;
+    }
+
+    /**
+     * Move two-step sign-in to a new authenticator app while it stays on: once $code proves the
+     * new app holds $secret, the account's secret is replaced and, when the member proved
+     * themselves with a recovery code ($recoveryHash, its sha256), that code is taken, both in one
+     * transaction on the member's row read again under a row lock. Refused, writing nothing, when
+     * the account no longer uses the secret the move started from ($from, fingerprint()) or is no
+     * longer on, or when that recovery code is gone. The recovery codes are otherwise kept and
+     * two_factor_confirmed_at is never touched. $user is brought up to date with what was stored.
+     *
+     * Returns MOVED, MOVE_WRONG_CODE, MOVE_RECOVERY_GONE or MOVE_CHANGED.
+     */
+    public function moveTo(User $user, string $from, string $secret, string $code, ?string $recoveryHash): string
+    {
+        if (! $this->take($user, $secret, $code)) {
+            return self::MOVE_WRONG_CODE;
+        }
+
+        $outcome = $user->getConnection()->transaction(function () use ($user, $from, $secret, $recoveryHash): User|string {
+            $locked = $user->newQuery()->whereKey($user->getKey())->lockForUpdate()->first();
+            if (! $locked instanceof User
+                || $locked->two_factor_confirmed_at === null
+                || ! hash_equals($from, $this->fingerprint(Cast::string($locked->two_factor_secret)))) {
+                return self::MOVE_CHANGED;
+            }
+
+            $changes = ['two_factor_secret' => $secret];
+            if ($recoveryHash !== null) {
+                $codes = Cast::strings($locked->two_factor_recovery_codes);
+                $left = array_values(array_filter($codes, static fn (string $c): bool => ! hash_equals($recoveryHash, hash('sha256', $c))));
+                if (count($left) === count($codes)) {
+                    return self::MOVE_RECOVERY_GONE;
+                }
+                $changes['two_factor_recovery_codes'] = $left;
+            }
+
+            $locked->forceFill($changes)->save();
+
+            return $locked;
+        });
+
+        if (is_string($outcome)) {
+            return $outcome;
+        }
+
+        $written = array_intersect_key(
+            $outcome->getAttributes(),
+            array_flip(array_filter(['two_factor_secret', 'two_factor_recovery_codes', $user->getUpdatedAtColumn()])),
+        );
+        $user->setRawAttributes([...$user->getAttributes(), ...$written])->syncOriginalAttributes(array_keys($written));
+
+        return self::MOVED;
     }
 
     /**
