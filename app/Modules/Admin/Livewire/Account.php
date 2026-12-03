@@ -622,8 +622,8 @@ final class Account extends Component
         }
 
         $key = 'account-2fa:'.$user->id;
-        if (RateLimiter::tooManyAttempts($key, self::ATTEMPTS)) {
-            $this->addError('mvOld', __('admin.account.throttled', ['seconds' => RateLimiter::availableIn($key)]));
+        if (! $this->takeMoveTry($key)) {
+            $this->addError('mvOld', __('admin.account.throttled', ['seconds' => max(1, RateLimiter::availableIn($key))]));
             $this->focus('ac-mv-old');
 
             return;
@@ -632,8 +632,9 @@ final class Account extends Component
         $service = app(TwoFactorService::class);
         $passed = $isApp ? $service->verifyOnce($user, $digits) : $service->hasRecoveryCode($user, $typed);
         if (! $passed) {
-            RateLimiter::hit($key, self::DECAY);
-            $this->addError('mvOld', $isApp ? __('admin.account.mv_old_wrong') : __('admin.account.mv_rc_used'));
+            // Unused recovery codes are all the account keeps, so a code that never existed and one
+            // already used read the same: the wording names both.
+            $this->addError('mvOld', $isApp ? __('admin.account.mv_old_wrong') : __('admin.account.mv_rc_wrong'));
             $this->focus('ac-mv-old');
 
             return;
@@ -641,6 +642,7 @@ final class Account extends Component
 
         RateLimiter::clear($key);
         session()->put(self::MOVE_SESSION, [
+            'user' => Cast::int($user->getKey()),
             'step' => 2,
             'secret' => $service->generateSecret(),
             'from' => $service->fingerprint(Cast::string($user->two_factor_secret)),
@@ -713,8 +715,8 @@ final class Account extends Component
         }
 
         $key = 'account-2fa:'.$user->id;
-        if (RateLimiter::tooManyAttempts($key, self::ATTEMPTS)) {
-            $this->addError('mvNew', __('admin.account.throttled', ['seconds' => RateLimiter::availableIn($key)]));
+        if (! $this->takeMoveTry($key)) {
+            $this->addError('mvNew', __('admin.account.throttled', ['seconds' => max(1, RateLimiter::availableIn($key))]));
             $this->focus('ac-mv-new');
 
             return;
@@ -722,12 +724,13 @@ final class Account extends Component
 
         $result = app(TwoFactorService::class)->moveTo($user, $move['from'], $move['secret'], $code, $move['recovery']);
         if ($result === TwoFactorService::MOVE_WRONG_CODE) {
-            RateLimiter::hit($key, self::DECAY);
             $this->addError('mvNew', __('admin.account.mv_new_wrong'));
             $this->focus('ac-mv-new');
 
             return;
         }
+        // the new app's code was right: whatever happens next, it was no wrong guess
+        RateLimiter::clear($key);
         if ($result === TwoFactorService::MOVE_RECOVERY_GONE) {
             // used to sign in somewhere meanwhile: step 1 again, with another code
             $this->forgetMove();
@@ -744,7 +747,6 @@ final class Account extends Component
             return;
         }
 
-        RateLimiter::clear($key);
         $this->forgetMove();
         Audit::record('auth.2fa.moved', [
             'actor_id' => $user->getKey(),
@@ -1188,7 +1190,12 @@ final class Account extends Component
         $readOnly = app(SupportSession::class)->active();
         $twoFactorOn = $user->two_factor_confirmed_at !== null;
         $secret = $this->tfaStep === 1 || $this->tfaStep === 2 ? $this->pendingSecret() : null;
-        $moveSecret = $this->mvStep === 2 && $twoFactorOn ? $this->pendingMove()['secret'] ?? null : null;
+        // A step 2 or 3 on screen whose record is gone (expired, or another account's): closed, as a step would.
+        $move = in_array($this->mvStep, [2, 3], true) ? $this->pendingMove() : null;
+        if (in_array($this->mvStep, [2, 3], true) && $move === null) {
+            $this->moveGone();
+        }
+        $moveSecret = $this->mvStep === 2 && $twoFactorOn ? $move['secret'] ?? null : null;
         $platform = AdminPlane::isPlatform();
 
         $view = view('admin::livewire.account', [
@@ -1387,24 +1394,38 @@ final class Account extends Component
      * The pending move past step 1, or null (none, or left open longer than TFA_PENDING_SECONDS,
      * which drops it: a session picked up later cannot finish it without the password).
      *
-     * @return array{step: int, secret: string, from: string, recovery: ?string, at: int}|null
+     * A record started by another account (the session signed in as someone else since) is dropped
+     * the same way: one account's new secret is never shown to, nor finished by, another.
+     *
+     * @return array{user: int, step: int, secret: string, from: string, recovery: ?string, at: int}|null
      */
     private function pendingMove(): ?array
     {
         $move = Cast::arr(session(self::MOVE_SESSION));
+        $owner = Cast::int($move['user'] ?? null);
         $step = Cast::int($move['step'] ?? null);
         $secret = Cast::string($move['secret'] ?? null);
         $from = Cast::string($move['from'] ?? null);
         $recovery = $move['recovery'] ?? null;
         $at = Cast::int($move['at'] ?? null);
-        if (! in_array($step, [2, 3], true) || $secret === '' || $from === '' || ($recovery !== null && ! is_string($recovery))
+        if ($owner === 0 || $owner !== Cast::int(auth()->id())
+            || ! in_array($step, [2, 3], true) || $secret === '' || $from === '' || ($recovery !== null && ! is_string($recovery))
             || now()->getTimestamp() - $at > self::TFA_PENDING_SECONDS) {
             $this->forgetMove();
 
             return null;
         }
 
-        return ['step' => $step, 'secret' => $secret, 'from' => $from, 'recovery' => $recovery, 'at' => $at];
+        return ['user' => $owner, 'step' => $step, 'secret' => $secret, 'from' => $from, 'recovery' => $recovery, 'at' => $at];
+    }
+
+    /**
+     * Count this try of a two-step code before it is checked (an atomic increment), so tries sent
+     * side by side never get more than ATTEMPTS checks in a window; false once over the limit.
+     */
+    private function takeMoveTry(string $key): bool
+    {
+        return RateLimiter::hit($key, self::DECAY) <= self::ATTEMPTS;
     }
 
     private function forgetMove(): void

@@ -111,7 +111,7 @@ it('moves the app to a new phone with a code of the old one, keeping two-step si
     app(Tenancy::class)->enter(1, function () use ($user, $oldSecret): void {
         $page = movePhonePage($user)->assertSee('Chuyển sang điện thoại mới')
             ->call('openMove')->assertSet('mvStep', 1)
-            ->assertSee('Bước 1/3 · Xác nhận là bạn')->assertSee('Mất điện thoại cũ? Nhập một mã khôi phục, ví dụ ABCD-2345.')
+            ->assertSee('Bước 1/3 · Xác nhận là bạn')->assertSee('Mất điện thoại cũ? Nhập một mã khôi phục, ví dụ abcde-12345.')
             ->set('mvPassword', 'old-password-123')->set('mvOld', substr_replace(totpCode($oldSecret), ' ', 3, 0))
             ->call('checkMove')->assertHasNoErrors()->assertSet('mvStep', 2)->assertSet('mvPassword', '')->assertSet('mvOld', '')
             ->assertSee('Bước 2/3 · Quét mã trên điện thoại mới')->assertSee('Mở ứng dụng xác thực trên điện thoại mới.');
@@ -204,7 +204,9 @@ it('puts the board wording on each step 1 mistake and changes nothing', function
             ->assertSee('Nhập mã 6 số trên điện thoại cũ. Mất điện thoại cũ thì nhập một mã khôi phục.');
 
         $page->set('mvPassword', 'old-password-123')->set('mvOld', '12ab')->call('checkMove')->assertSet('mvStep', 1)
-            ->assertHasErrors(['mvOld'])->assertSee('Mã chưa đúng dạng.');
+            ->assertHasErrors(['mvOld'])
+            // recovery codes are 10 characters, xxxxx-xxxxx, as they are made
+            ->assertSee('Mã chưa đúng dạng. Nhập 6 số trên điện thoại cũ (ví dụ 123 456) hoặc một mã khôi phục 10 ký tự (ví dụ abcde-12345).');
 
         // a wrong password: the code is not even looked at (nor taken)
         $page->set('mvPassword', 'wrong-password')->set('mvOld', totpCode($before['secret']))->call('checkMove')->assertSet('mvStep', 1)
@@ -222,18 +224,101 @@ it('puts the board wording on each step 1 mistake and changes nothing', function
     expect(movePhoneState($user))->toBe($before)->and(session('account.tfa_move'))->toBeNull();
 });
 
-it('refuses a recovery code that was already used', function (): void {
+it('refuses a recovery code that was already used, or never existed, in words that fit both', function (): void {
     $user = movePhoneMember();
     $code = $user->two_factor_recovery_codes[0];
     expect(app(TwoFactorService::class)->consumeRecoveryCode($user, $code))->toBeTrue();
     $before = movePhoneState($user);
 
-    app(Tenancy::class)->enter(1, fn () => movePhonePage($user)->call('openMove')
-        ->set('mvPassword', 'old-password-123')->set('mvOld', $code)->call('checkMove')
-        ->assertSet('mvStep', 1)->assertHasErrors(['mvOld'])
-        ->assertSee('Mã khôi phục này đã dùng rồi — mỗi mã chỉ dùng một lần. Nhập một mã khác trong bộ 8 mã của bạn.'));
+    // the account keeps only its unused codes, so a used code and a made-up one cannot be told apart
+    foreach ([$code, 'zzzzz-99999'] as $typed) {
+        app(Tenancy::class)->enter(1, fn () => movePhonePage($user)->call('openMove')
+            ->set('mvPassword', 'old-password-123')->set('mvOld', $typed)->call('checkMove')
+            ->assertSet('mvStep', 1)->assertHasErrors(['mvOld'])
+            ->assertSee('Mã khôi phục sai hoặc đã dùng rồi — mỗi mã chỉ dùng một lần. Kiểm tra lại, hoặc nhập một mã khác trong bộ 8 mã của bạn.')
+            ->assertDontSee('Mã khôi phục này đã dùng rồi'));
+    }
 
     expect(movePhoneState($user))->toBe($before)->and(session('account.tfa_move'))->toBeNull();
+});
+
+it('stops step 1 after five wrong codes, counting each try before its code is checked', function (): void {
+    $user = movePhoneMember();
+    $before = movePhoneState($user);
+
+    app(Tenancy::class)->enter(1, function () use ($user, $before): void {
+        $page = movePhonePage($user)->call('openMove')->set('mvPassword', 'old-password-123');
+        foreach (range(1, 5) as $try) {
+            $page->set('mvOld', '000000')->call('checkMove')->assertSet('mvStep', 1)
+                ->assertSee('Mã chưa đúng hoặc đã hết hạn.');
+        }
+        // the sixth try is refused before its code is looked at, even a right one
+        $page->set('mvOld', totpCode($before['secret']))->call('checkMove')->assertSet('mvStep', 1)
+            ->assertHasErrors(['mvOld'])->assertSee('Bạn đã thử sai nhiều lần. Hãy thử lại sau');
+        // counted too: a try is counted first and checked after, so tries sent side by side
+        // cannot each pass the limit check before any of them is counted
+        expect(RateLimiter::attempts('account-2fa:'.$user->id))->toBe(6);
+    });
+
+    expect(movePhoneState($user))->toBe($before)->and(session('account.tfa_move'))->toBeNull();
+});
+
+it('stops step 3 after five wrong codes of the new app, counting each try before its code is checked', function (): void {
+    $user = movePhoneMember();
+    $before = movePhoneState($user);
+
+    app(Tenancy::class)->enter(1, function () use ($user, $before): void {
+        $page = movePhonePage($user)->call('openMove')
+            ->set('mvPassword', 'old-password-123')->set('mvOld', totpCode($before['secret']))->call('checkMove')->call('moveNext')
+            ->assertSet('mvStep', 3);
+        expect(RateLimiter::attempts('account-2fa:'.$user->id))->toBe(0); // step 1 passed: its count was cleared
+        foreach (range(1, 5) as $try) {
+            $page->set('mvNew', '000000')->call('confirmMove')->assertSet('mvStep', 3)
+                ->assertSee('Mã chưa đúng hoặc đã hết hạn. Mở ứng dụng trên điện thoại mới');
+        }
+        $page->set('mvNew', totpCode(movePhonePendingSecret()))->call('confirmMove')->assertSet('mvStep', 3)
+            ->assertHasErrors(['mvNew'])->assertSee('Bạn đã thử sai nhiều lần. Hãy thử lại sau');
+        expect(RateLimiter::attempts('account-2fa:'.$user->id))->toBe(6)
+            ->and(session('account.tfa_move')['step'] ?? null)->toBe(3);
+    });
+
+    expect(movePhoneState($user))->toBe($before)->and(movePhoneAudits($user))->toBe([]);
+});
+
+it('never shows nor finishes a move that another account started in the same session', function (): void {
+    $user = movePhoneMember();
+    $other = movePhoneMember();
+    $before = movePhoneState($user);
+    $otherBefore = movePhoneState($other);
+
+    // on opening the page: the session signed in as another account since (with the app on too)
+    app(Tenancy::class)->enter(1, function () use ($user, $other, $before): void {
+        movePhonePage($user)->call('openMove')
+            ->set('mvPassword', 'old-password-123')->set('mvOld', totpCode($before['secret']))->call('checkMove')->assertSet('mvStep', 2);
+        $key = implode(' ', str_split(movePhonePendingSecret(), 4));
+        movePhonePage($other)->assertSet('mvStep', 0)->assertDontSee($key)->assertDontSee('Bước 2/3');
+    });
+    expect(session('account.tfa_move'))->toBeNull();
+
+    // on any redraw of step 2, and on any step: the record names another account
+    app(Tenancy::class)->enter(1, function () use ($user, $other, $before): void {
+        $page = movePhonePage($user)->call('openMove')
+            ->set('mvPassword', 'old-password-123')->set('mvOld', totpCode($before['secret'], 1))->call('checkMove')->assertSet('mvStep', 2);
+        $key = implode(' ', str_split(movePhonePendingSecret(), 4));
+        session()->put('account.tfa_move', [...session('account.tfa_move'), 'user' => $other->id]);
+        $page->call('$refresh')->assertSet('mvStep', 0)->assertSet('toastTone', 'info')->assertDontSee($key);
+        expect(session('account.tfa_move'))->toBeNull();
+
+        $page = movePhonePage($user)->call('openMove')
+            ->set('mvPassword', 'old-password-123')->set('mvOld', totpCode($before['secret'], 2))->call('checkMove')
+            ->call('moveNext')->assertSet('mvStep', 3);
+        session()->put('account.tfa_move', [...session('account.tfa_move'), 'user' => $other->id]);
+        $page->call('confirmMove')->assertSet('mvStep', 0)->assertSet('toastTone', 'info');
+        expect(session('account.tfa_move'))->toBeNull();
+    });
+
+    expect(movePhoneState($user))->toBe($before)->and(movePhoneState($other))->toBe($otherBefore)
+        ->and(movePhoneAudits($user))->toBe([])->and(movePhoneAudits($other))->toBe([]);
 });
 
 it('refuses a wrong code of the new app and keeps the old secret', function (): void {
