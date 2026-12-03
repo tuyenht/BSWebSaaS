@@ -99,6 +99,8 @@ final class Login extends Component
         // per-email count and gives its per-IP count back below.
         $overEmail = RateLimiter::hit($key, self::DECAY_SECONDS) > self::MAX_ATTEMPTS;
         $overIp = ! $overEmail && RateLimiter::hit($ipKey, self::DECAY_SECONDS) > self::MAX_IP_ATTEMPTS;
+        // the window this try was counted in (its end, to the second), so a give-back below lands only there
+        $ipWindowEnd = now()->getTimestamp() + RateLimiter::availableIn($ipKey);
         if ($overEmail || $overIp) {
             if ($overIp) {
                 RateLimiter::decrement($key, self::DECAY_SECONDS);
@@ -161,10 +163,11 @@ final class Login extends Component
         // identically to a wrong password (no throttle-timing oracle distinguishing a valid non-operator
         // from a bad password). The per-IP spray ceiling is never cleared — an attacker holding one
         // valid credential must not reset it between sprays; it decays on its own. It counts failures
-        // only, so this try's own count (taken before the check) is given back; a window that ran out
-        // meanwhile has nothing to give back.
+        // only, so this try's own count (taken before the check) is given back — and only into the window
+        // it was counted in: one that ran out or started over meanwhile has nothing of this try's to give.
         RateLimiter::clear($key);
-        if (Cast::int(RateLimiter::attempts($ipKey)) > 0) {
+        $sameWindow = now()->getTimestamp() + RateLimiter::availableIn($ipKey) === $ipWindowEnd;
+        if ($sameWindow && Cast::int(RateLimiter::attempts($ipKey)) > 0) {
             RateLimiter::decrement($ipKey, self::DECAY_SECONDS);
         }
 

@@ -284,6 +284,28 @@ it('counts a right password before checking it too, then clears the address coun
         ->and(RateLimiter::attempts($ipKey))->toBe(1);
 });
 
+it('gives the network count of a right password back only into the window it was counted in', function (): void {
+    Notification::fake();
+    $user = User::factory()->create(['email_verified_at' => now(), 'password' => 'correct-horse']);
+    $ipKey = 'admin-login-ip:'.sha1('127.0.0.1');
+    $armed = true;
+    // while the password is being checked, the network window runs out and another try opens a new one
+    DB::listen(function (QueryExecuted $query) use ($ipKey, &$armed): void {
+        if ($armed && str_contains($query->sql, 'from "users"')) {
+            $armed = false;
+            RateLimiter::clear($ipKey);
+            $this->travel(5)->seconds();
+            RateLimiter::hit($ipKey, 60);
+        }
+    });
+
+    Livewire::test(Login::class)->set('email', $user->email)->set('password', 'correct-horse')->call('login')
+        ->assertHasNoErrors()->assertRedirect(route('admin.otp.challenge'));
+
+    // the other try's count stays: nothing of this try's was in the new window to give back
+    expect(RateLimiter::attempts($ipKey))->toBe(1);
+});
+
 it('leaves the address count as it was when the network ceiling refuses a try', function (): void {
     $user = User::factory()->create(['email_verified_at' => now(), 'password' => 'correct-horse']);
     $seen = [];
