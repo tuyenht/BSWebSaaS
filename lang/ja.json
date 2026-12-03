@@ -9798,5 +9798,7 @@
     "entries.stat_hint_year": "この年をそのまま表示します（例：「2019年から」）。",
     "entries.stat_value_years": "開始年",
     "entries.stat_value_year": "年",
-    "entries.stat_hint_suffix": "8文字まで。"
+    "entries.stat_hint_suffix": "8文字まで。",
+    "entries.prop.heading_decor": "セクション見出しの装飾",
+    "entries.prop.heading_align": "セクション見出しの配置"
 }

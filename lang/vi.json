@@ -9798,5 +9798,7 @@
     "entries.stat_hint_year": "Hiện đúng năm này, ví dụ «Từ 2019».",
     "entries.stat_value_years": "Kể từ năm (năm bắt đầu)",
     "entries.stat_value_year": "Năm",
-    "entries.stat_hint_suffix": "Tối đa 8 ký tự."
+    "entries.stat_hint_suffix": "Tối đa 8 ký tự.",
+    "entries.prop.heading_decor": "Tiêu đề khối — trang trí",
+    "entries.prop.heading_align": "Tiêu đề khối — căn"
 }

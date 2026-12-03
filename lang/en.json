@@ -9798,5 +9798,7 @@
     "entries.stat_hint_year": "Shows this year as it is, e.g. «Since 2019».",
     "entries.stat_value_years": "Since (starting year)",
     "entries.stat_value_year": "Year",
-    "entries.stat_hint_suffix": "Up to 8 characters."
+    "entries.stat_hint_suffix": "Up to 8 characters.",
+    "entries.prop.heading_decor": "Section heading — decoration",
+    "entries.prop.heading_align": "Section heading — alignment"
 }

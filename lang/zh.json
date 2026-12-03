@@ -9798,5 +9798,7 @@
     "entries.stat_hint_year": "原样显示该年份，例如「自 2019 年」。",
     "entries.stat_value_years": "起始年份",
     "entries.stat_value_year": "年份",
-    "entries.stat_hint_suffix": "最多 8 个字符。"
+    "entries.stat_hint_suffix": "最多 8 个字符。",
+    "entries.prop.heading_decor": "区块标题装饰",
+    "entries.prop.heading_align": "区块标题对齐"
 }
