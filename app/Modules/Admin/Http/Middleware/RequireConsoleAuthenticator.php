@@ -8,7 +8,6 @@ use App\Modules\Admin\Livewire\Account;
 use App\Modules\Identity\Models\User;
 use Closure;
 use Illuminate\Http\Request;
-use Livewire\Finder\Finder;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
@@ -22,7 +21,8 @@ use Symfony\Component\HttpFoundation\Response;
  *
  * Sign-in is unchanged (an e-mailed code still lets them in as the second step); the language switch,
  * the console's front page and its sign-in screens are outside the signed-in group. Websites'
- * admins are untouched (another host), and so is staff with the app. Reads only the user row the
+ * admins are untouched (another host), and so is staff with the app; only a console screen's
+ * update (an old snapshot) sent under a website's host by someone without the app is refused there. Reads only the user row the
  * guard has already loaded; keeps nothing between requests.
  */
 final readonly class RequireConsoleAuthenticator
@@ -38,12 +38,27 @@ final readonly class RequireConsoleAuthenticator
         'platform.oauth.start',
     ];
 
+    /** The name prefix of the console's own screens (Livewire components). */
+    private const string CONSOLE_SCREENS = 'admin.platform.';
+
     /**
      * @param  Closure(Request): Response  $next
      */
     public function handle(Request $request, Closure $next): Response
     {
-        if (! $this->locked($request) || $this->open($request)) {
+        if (! $this->withoutApp($request)) {
+            return $next($request);
+        }
+        if ($request->getHost() !== config('tenancy.platform_host')) {
+            // A console screen's update sent under a website's host (an old snapshot keeps working
+            // anywhere) still needs the app; everything else on a website is not the console's business.
+            if ($request->routeIs('livewire.update') && $this->namesConsoleScreen($request)) {
+                abort(403);
+            }
+
+            return $next($request);
+        }
+        if ($this->open($request)) {
             return $next($request);
         }
 
@@ -55,11 +70,8 @@ final readonly class RequireConsoleAuthenticator
         abort(403);
     }
 
-    private function locked(Request $request): bool
+    private function withoutApp(Request $request): bool
     {
-        if ($request->getHost() !== config('tenancy.platform_host')) {
-            return false;
-        }
         $user = $request->user();
 
         return $user instanceof User && $user->two_factor_confirmed_at === null;
@@ -80,23 +92,60 @@ final readonly class RequireConsoleAuthenticator
      */
     private function onlyAccount(Request $request): bool
     {
-        $components = $request->input('components');
-        $finder = app('livewire.finder');
-        if (! is_array($components) || $components === [] || ! $finder instanceof Finder) {
+        $names = $this->componentNames($request);
+        $account = app('livewire.finder')->normalizeName(Account::class);
+        if ($names === null || $names === [] || $account === null) {
             return false;
         }
-        $account = $finder->normalizeName(Account::class);
 
-        foreach ($components as $component) {
-            $snapshot = is_array($component) && is_string($component['snapshot'] ?? null)
-                ? json_decode($component['snapshot'], true)
-                : null;
-            $name = is_array($snapshot) && is_array($snapshot['memo'] ?? null) ? ($snapshot['memo']['name'] ?? null) : null;
-            if (! is_string($name) || $account === null || $name !== $account) {
+        foreach ($names as $name) {
+            if ($name !== $account) {
                 return false;
             }
         }
 
         return true;
+    }
+
+    /** Whether a Livewire update names a console screen (or cannot be read, which is refused too). */
+    private function namesConsoleScreen(Request $request): bool
+    {
+        $names = $this->componentNames($request);
+        if ($names === null) {
+            return true;
+        }
+        foreach ($names as $name) {
+            if (str_starts_with($name, self::CONSOLE_SCREENS)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The component names a Livewire update's snapshots carry, or null when one cannot be read.
+     *
+     * @return list<string>|null
+     */
+    private function componentNames(Request $request): ?array
+    {
+        $components = $request->input('components');
+        if (! is_array($components)) {
+            return null;
+        }
+        $names = [];
+        foreach ($components as $component) {
+            $snapshot = is_array($component) && is_string($component['snapshot'] ?? null)
+                ? json_decode($component['snapshot'], true)
+                : null;
+            $name = is_array($snapshot) && is_array($snapshot['memo'] ?? null) ? ($snapshot['memo']['name'] ?? null) : null;
+            if (! is_string($name)) {
+                return null;
+            }
+            $names[] = $name;
+        }
+
+        return $names;
     }
 }

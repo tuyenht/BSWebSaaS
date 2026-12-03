@@ -15,8 +15,9 @@ use Tests\TestCase;
  * Platform staff work on the console only with an authenticator app turned on. Without it a
  * signed-in operator reaches only the account page (where the app is turned on) and what that page
  * uses: its own Livewire updates, signing out, the session ping, the language switch, their own
- * theme and hint preferences. Every other console page goes to the account page's «Bảo mật» tab;
- * any other request there is refused. Websites' admins and staff with the app are untouched.
+ * theme and hint preferences and the start of a «Liên kết». Every other console page goes to the
+ * account page's «Bảo mật» tab; any other request there is refused, and so is a console screen's
+ * update sent under a website's host. Websites' admins and staff with the app are untouched.
  */
 
 beforeEach(function (): void {
@@ -184,6 +185,15 @@ it('opens the console at the next request once the app is turned on on the accou
     // the next request reads the user row again
     app('auth')->forgetGuards();
     $this->actingAs($operator->fresh())->get(cagUrl('/tenants'))->assertOk();
+});
+
+it('refuses an operator without the app a console screen\'s update sent under a website\'s host', function (): void {
+    $operator = cagOperator(app: false);
+    $withApp = cagOperator(app: true);
+    $tenants = cagSnapshot((string) $this->actingAs($withApp)->get(cagUrl('/tenants'))->assertOk()->getContent(), null);
+    $this->flushSession();
+
+    cagUpdate($this, $operator, [$tenants], [], [['$refresh']], 'a.test')->assertForbidden();
 });
 
 it('leaves a website\'s admin alone: a member without the app works there as before', function (): void {
