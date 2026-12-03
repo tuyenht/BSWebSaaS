@@ -106,7 +106,7 @@ it('lists only this site\'s categories of the block\'s kind, named in the langua
         // in English: the English name, and the main-language name with a note where there is none
         bcpOpen($member, $page, 'en')
             ->assertSee('News')
-            ->assertSee('Tuyển dụng '.__('entries.cat_pick_no_name', ['lang' => 'EN']));
+            ->assertSee('Tuyển dụng '.__('entries.cat_pick_no_name', ['lang' => 'Tiếng Anh']));
     });
 });
 
@@ -174,8 +174,8 @@ it('says under the field when the category chosen has no name in the language ed
         $jobs = bcpCategory('post_cat', ['vi' => 'Tuyển dụng']);
         $page = bcpPage($member, [['type' => 'entry_grid', 'props' => ['heading' => 'Việc', 'taxonomy_key' => $jobs->ulid]]], ['vi', 'en']);
 
-        bcpOpen($member, $page, 'en')->assertSee(__('entries.cat_pick_warn', ['lang' => 'EN']));
-        bcpOpen($member, $page)->assertDontSee(__('entries.cat_pick_warn', ['lang' => 'VI']));
+        bcpOpen($member, $page, 'en')->assertSee(__('entries.cat_pick_warn', ['lang' => 'Tiếng Anh']));
+        bcpOpen($member, $page)->assertDontSee(__('entries.cat_pick_warn', ['lang' => 'Tiếng Việt']));
     });
 });
 
