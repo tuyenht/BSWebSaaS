@@ -21,6 +21,7 @@ use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Media\Support\MediaStorage;
 use App\Modules\Shared\Support\Bytes;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\BrandMediaIds;
 use App\Modules\Tenancy\Context\CurrentSite;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
@@ -133,9 +134,13 @@ final class Library extends Component
 
     public bool $askTrashOpen = false;
 
-    /** How many chosen files stay out of that Trash move (someone else's, or in use): the question's wording. */
+    /** How many chosen files stay out of that Trash move (someone else's, in use, or a brand image): the question's wording. */
     #[Locked]
     public int $trashKept = 0;
+
+    /** How many of those kept files are the website's brand images (only ever replaced): their own line. */
+    #[Locked]
+    public int $trashKeptBrand = 0;
 
     /** With media.delete.own: how many of the chosen files the asked question sends (its title and OK). */
     #[Locked]
@@ -937,6 +942,7 @@ final class Library extends Component
         }
         $this->askTrashOpen = false;
         $this->trashKept = 0;
+        $this->trashKeptBrand = 0;
         $this->trashGo = 0;
         $this->say(__('media.lib.trashed', ['n' => $rows->count()]));
         $this->undoTrash = Cast::strings($rows->pluck('ulid')->all()); // after say(): this toast's Hoàn tác
@@ -946,6 +952,7 @@ final class Library extends Component
     {
         $this->askTrashOpen = false;
         $this->trashKept = 0;
+        $this->trashKeptBrand = 0;
         $this->trashGo = 0;
         $this->single = false;
     }
@@ -955,7 +962,15 @@ final class Library extends Component
     {
         $chosen = Media::query()->whereIn('ulid', $this->targets())->count();
         $mine = app(MediaDeleteRights::class)->trashable(Media::query()->whereIn('ulid', $this->targets()))->count();
+        // the website's brand images stay, whoever asks: said apart, with their own reason
+        $brand = $chosen === $mine ? 0 : Media::query()->whereIn('ulid', $this->targets())->whereIn('id', BrandMediaIds::query())->count();
         if ($mine === 0) {
+            if ($chosen > 0 && $brand === $chosen) {
+                $this->single = false;
+                $this->say(__('media.lib.trash_none_brand'), 'error');
+
+                return;
+            }
             if ($chosen === 0 || MediaDeleteRights::any()) {
                 $this->doneWithTargets(); // the chosen files are gone meanwhile: nothing left to send
 
@@ -967,6 +982,7 @@ final class Library extends Component
             return;
         }
         $this->trashKept = $chosen - $mine;
+        $this->trashKeptBrand = min($brand, $this->trashKept);
         $this->trashGo = $mine;
         $used = Media::query()->whereIn('ulid', $this->targets());
         app(MediaUsageLocator::class)->constrain($used, true);

@@ -8,6 +8,7 @@ use App\Modules\Media\Models\Media;
 use App\Modules\Media\Support\MediaStorage;
 use App\Modules\Media\Support\PurgedObjects;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\BrandMediaIds;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
@@ -29,6 +30,12 @@ use Illuminate\Support\Facades\DB;
  * the error into an error page inside its tenant transaction, which then ends with a COMMIT that
  * PostgreSQL treats as a rollback, and Laravel would still run the queued deletes. Who may delete for
  * good is the caller's question (the media.purge right).
+ *
+ * A file the website's profile names as a brand image is never deleted for good, whoever asks (the
+ * Trash screens, the editors' picker, the nightly purge): the locking query leaves it out (it stays
+ * in the Trash, and is not counted), so a brand image trashed before this rule, or a profile saved
+ * onto a file in the Trash by a road that skipped the save's own check, keeps its file. A save never
+ * names a file in the Trash, so no save can make a file a brand image while this runs.
  */
 final readonly class PurgeMedia
 {
@@ -109,15 +116,17 @@ final readonly class PurgeMedia
         }
 
         // a row restored meanwhile no longer matches once its lock is taken (the newest version is re-checked)
-        $state = Media::onlyTrashed()->whereKey($rows->modelKeys())->orderBy('id')->lockForUpdate()
+        // a brand image is left out in the same query: it stays in the Trash
+        $state = BrandMediaIds::exclude(Media::onlyTrashed()->whereKey($rows->modelKeys()))->orderBy('id')->lockForUpdate()
             ->toBase()->get(['id', 'size'])->keyBy('id');
         $gone = 0;
         $bytes = 0;
         foreach ($rows as $media) {
             $row = $state->get($media->id);
             if ($row === null) {
-                continue; // deleted or taken out of the Trash meanwhile
+                continue; // deleted or taken out of the Trash meanwhile, or a brand image
             }
+            $media->clearAsNotBrandImage();
             $media->forceDelete();
             $bytes += max(0, Cast::int($row->size));
             $gone++;
