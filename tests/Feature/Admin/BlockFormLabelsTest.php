@@ -6,6 +6,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Components\ComponentRegistry;
 use App\Modules\Theme\Components\SectionProps;
 use Livewire\Features\SupportTesting\Testable;
@@ -43,6 +44,9 @@ it('has a label in every language for every field the form draws', function (): 
     $registry = app(ComponentRegistry::class);
     $keys = [];
     foreach ($registry->types() as $type) {
+        if ($type === BlockReference::TYPE) {
+            continue; // a shared block draws its own panel (builder/ref-panel), not this form
+        }
         foreach ($registry->schemaFor($type) as $prop => $spec) {
             if (in_array($spec['group'] ?? null, ['style', 'display'], true) || ($spec['type'] ?? null) === 'video') {
                 continue;
@@ -57,13 +61,16 @@ it('has a label in every language for every field the form draws', function (): 
     }
 
     expect($keys)->not->toBeEmpty();
+    $missing = [];
     foreach (['vi', 'en', 'ja', 'zh'] as $lang) {
         $strings = json_decode((string) file_get_contents(base_path("lang/{$lang}.json")), true, 512, JSON_THROW_ON_ERROR);
         foreach (array_keys($keys) as $key) {
-            expect($strings)->toHaveKey('entries.prop.'.$key)
-                ->and(trim(Cast::string($strings['entries.prop.'.$key])))->not->toBe('');
+            if (trim(Cast::string($strings['entries.prop.'.$key] ?? null)) === '') {
+                $missing[] = "{$lang}: entries.prop.{$key}";
+            }
         }
     }
+    expect($missing)->toBe([]);
 });
 
 it('never shows a prop name as a label', function (): void {
