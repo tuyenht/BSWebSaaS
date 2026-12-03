@@ -252,7 +252,7 @@ final readonly class BlockLayoutTranslation
             $blocks[$i] = $block;
         }
 
-        return array_values($blocks);
+        return $blocks;
     }
 
     /**
