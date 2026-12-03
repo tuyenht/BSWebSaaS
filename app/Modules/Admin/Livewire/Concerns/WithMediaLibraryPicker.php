@@ -684,7 +684,8 @@ trait WithMediaLibraryPicker
         $brand = Media::query()->whereIn('id', $this->pickerSelected)->whereIn('id', BrandMediaIds::query())->count();
         $this->pickerSelected = [];
         if ($brand > 0) {
-            session()->flash('media-status', __('media.lib.ask_trash_kept_brand', ['n' => $brand]));
+            // its own key: «media-status» lights the detail panel's «Đã lưu» tick, which this is not
+            session()->flash('media-notice', __('media.lib.ask_trash_kept_brand', ['n' => $brand]));
         }
     }
 

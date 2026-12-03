@@ -384,12 +384,15 @@ it('tells the picker how many brand images it kept, and never says the Trash is 
     app(Tenancy::class)->enter(1, function () use ($user, $logo, $dark, $plain, $old, $kept): void {
         // the message a picker action flashes (Livewire clears a flash at the end of the update that set it)
         $flashed = null;
-        \Livewire\before('response', function () use (&$flashed): void {
+        $notice = null;
+        \Livewire\before('response', function () use (&$flashed, &$notice): void {
             $flashed = session('media-status');
+            $notice = session('media-notice');
         });
         $picker = Livewire::actingAs($user)->test(Editor::class)->call('openImagePicker', 'gallery')
             ->set('pickerSelected', [$dark->id, $plain->id])->call('pickerBulkDelete');
-        expect($flashed)->toBe('1 tệp là logo, biểu tượng trang hoặc ảnh khi chia sẻ của website — những ảnh này chỉ thay được, không xóa được, nên giữ nguyên.');
+        // not the «Đã lưu» tick's key: keeping the logo is not a save
+        expect($flashed)->toBeNull()->and($notice)->toBe('1 tệp là logo, biểu tượng trang hoặc ảnh khi chia sẻ của website — những ảnh này chỉ thay được, không xóa được, nên giữ nguyên.');
 
         $picker->call('openPickerTrash')->set('pickerSelected', [$logo->id, $old->id])->call('purgePickerSelection');
         expect($flashed)->toBe('Đã xóa vĩnh viễn. '.$kept);
