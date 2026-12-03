@@ -4,9 +4,9 @@
     (language, light/dark, text size, motion, high contrast, notifications). Layout and type: resources/css/admin-account.css,
     its own Vite entry linked below (@assets puts it in the head once, on a full load and after wire:navigate).
     During a support session every control is disabled and the server refuses each change.
-    On the platform console ($platform) the header names the console instead of a website, the linked accounts
-    list has no «Liên kết» button yet (the console host has no link flow), and the notification choices give way
-    to the board's note (the console has no notification store).
+    On the platform console ($platform) the header names the console instead of a website, «Liên kết» starts the
+    console's own link flow (platform.oauth.start), and the notification choices give way to the board's note
+    (the console has no notification store).
     The signed-in devices list leaves a support session out: its "Nhân viên hỗ trợ" row and end
     button wait for their design (the server already ends it with "Đăng xuất mọi thiết bị khác").
 --}}
@@ -452,12 +452,18 @@
                                                                                 :disabled="$readOnly || $p['lastWay']" :title="$p['lastWay'] ? $t('linked_last_way') : null">
                                                                 <x-bs-admin::icon name="ri-link-unlink-m" class="{{ $small }}" />{{ $t('unlink') }}
                                                             </x-bs-admin::button>
-                                                        @elseif ($platform)
-                                                            {{-- no link flow on the console host yet: the list and «Bỏ liên kết» only --}}
                                                         @elseif ($readOnly)
                                                             <x-bs-admin::button variant="outline" color="secondary" size="sm" disabled>
                                                                 <x-bs-admin::icon name="ri-link" class="{{ $small }}" />{{ $t('link') }}
                                                             </x-bs-admin::button>
+                                                        @elseif ($platform)
+                                                            {{-- a form post with the CSRF token: only this page can start a console link --}}
+                                                            <form method="POST" action="{{ route('platform.oauth.start', ['provider' => $p['key']]) }}" class="contents">
+                                                                @csrf
+                                                                <x-bs-admin::button type="submit" variant="outline" color="secondary" size="sm">
+                                                                    <x-bs-admin::icon name="ri-link" class="{{ $small }}" />{{ $t('link') }}
+                                                                </x-bs-admin::button>
+                                                            </form>
                                                         @else
                                                             <x-bs-admin::button variant="outline" color="secondary" size="sm" :navigate="false"
                                                                                 :href="route('admin.oauth.start', ['provider' => $p['key'], 'purpose' => 'connect'])">
