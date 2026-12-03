@@ -148,7 +148,8 @@ final class BlockCategoryKeys extends Command
     /** Pass 2, one row in its own transaction: re-read it under a row lock, convert and save. Returns the blocks converted. */
     private function convertRow(GridCategoryKey $keys, string $table, int $id): int
     {
-        $row = $this->query($table)->whereKey($id)->lockForUpdate()->first();
+        // Only the id, the language and the body: the quiet save writes the body alone (SiteSearchWordsChokepointTest).
+        $row = $this->query($table)->whereKey($id)->lockForUpdate()->first($table === 'entry_drafts' ? ['id', 'content'] : ['id', 'locale', 'body']);
         if ($row === null) {
             return 0;
         }

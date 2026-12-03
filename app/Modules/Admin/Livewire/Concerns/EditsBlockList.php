@@ -385,7 +385,7 @@ trait EditsBlockList
      */
     private function layoutForEditor(array $blocks): array
     {
-        $locale = property_exists($this, 'locale') ? Cast::string($this->{'locale'}) : '';
+        $locale = Cast::string(data_get($this, 'locale')); // every host screen has a public `locale`
         if ($locale !== '') {
             /** @var list<array{type: string, props: array<string, mixed>}> $blocks only props of article grids change */
             $blocks = app(GridCategoryKey::class)->upgrade($blocks, $locale)['blocks'];

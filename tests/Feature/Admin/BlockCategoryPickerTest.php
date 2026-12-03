@@ -69,7 +69,8 @@ function bcpPage(User $by, array $blocks, array $locales = ['vi']): Entry
 
 function bcpOpen(User $member, Entry $page, string $locale = 'vi'): Testable
 {
-    return Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid, 'locale' => $locale])->call('toggleBlock', 0);
+    // the full-screen builder draws every block's form (one shown at a time)
+    return Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid, 'locale' => $locale])->call('openBuilder')->assertSet('builderOpen', true);
 }
 
 /** @return array<string, mixed> the stored props of the page's first block in $locale */
