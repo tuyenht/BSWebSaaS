@@ -78,7 +78,17 @@ export function trusted(event, { origin, frames, count }) {
         case 'scroll':
             return whole(d.i, 0, count) && whole(d.off, 0, MAX_PX) ? d : null;
         case 'select':
-            return whole(d.i, 0, count - 1) ? d : null;
+            if (!whole(d.i, 0, count - 1)) {
+                return null;
+            }
+            // what was under the pointer (fieldHint): one that is not a hint is dropped, the choice kept
+            if (d.hint !== undefined && !fieldHint(d.hint)) {
+                const { hint, ...rest } = d;
+
+                return rest;
+            }
+
+            return d;
         case 'insert':
             return whole(d.at, 0, count) ? d : null;
         case 'key':
@@ -115,6 +125,142 @@ export function stamp(frames, keys, print, rev) {
             f.rev = rev;
         }
     }
+}
+
+// A block clicked on the page (board 27) also shows the field of its form that holds what was under
+// the pointer: the page sends `hint`, the words there (`text`, at most 300 characters) or a picture's
+// file name (`img`). The field is one whose value is those words; else one that holds them, or that
+// they hold (3 characters at least), once HTML and spacing are set aside; else a picture field
+// showing that file. Among several, the value closest in length wins: the shortest that holds the
+// words, the longest the words hold. No field: nothing is marked, never a guess.
+
+/** The hint of a `select` from the page ({ text, img }), or null when it is not one. */
+export function fieldHint(h) {
+    if (!h || typeof h !== 'object') {
+        return null;
+    }
+    const { text = '', img = '' } = h;
+
+    return typeof text === 'string' && typeof img === 'string' && text.length <= 300 && img.length <= 200
+        && (text.trim() !== '' || img !== '') ? { text, img } : null;
+}
+
+const ENT = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', '#39': "'" };
+const flat = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
+const bare = (s) => String(s ?? '').replace(/<[^>]*>/g, '').replace(/&(amp|lt|gt|quot|apos|nbsp|#39);/g, (_, k) => ENT[k])
+    .replace(/\s+/g, '').toLowerCase();
+
+/** Which of `fields` ({ value, src }) holds the hint's words or picture: its index, or -1. */
+export function matchField(fields, hint) {
+    const text = flat(hint?.text);
+    const want = bare(text);
+    const img = String(hint?.img ?? '');
+    const len = (f) => bare(f.value).length;
+    // [does the field match, is `a` a better one than `b`]
+    const tiers = [
+        [(f) => text !== '' && flat(f.value) === text, () => false],
+        [(f) => want.length >= 3 && bare(f.value).includes(want), (a, b) => len(a) < len(b)],
+        [(f) => len(f) >= 3 && want.includes(bare(f.value)), (a, b) => len(a) > len(b)],
+        [(f) => img !== '' && (String(f.src ?? '').includes(img) || String(f.value ?? '').includes(img)), (a, b) => len(a) < len(b)],
+    ];
+    for (const [ok, better] of tiers) {
+        let best = -1;
+        fields.forEach((f, k) => {
+            if (ok(f) && (best < 0 || better(f, fields[best]))) {
+                best = k;
+            }
+        });
+        if (best >= 0) {
+            return best;
+        }
+    }
+
+    return -1;
+}
+
+/**
+ * The fields of block i in the right panel: { value, src, at }, `at` being what is marked (the
+ * field's label, or the item card of a list). Read by their wire:model (a picture field by its
+ * «Chọn ảnh» call and the preview beside it), so the form's markup can change around them.
+ */
+export function fieldsIn(panel, i) {
+    const own = `blocks.${i}.props.`;
+    const pick = `openBlockImagePicker('${i}.props.`;
+    const out = [];
+    for (const el of panel.querySelectorAll('input, textarea, button')) {
+        let value = '';
+        let src = '';
+        if (el.tagName === 'BUTTON') {
+            src = (el.getAttribute('wire:click') ?? '').startsWith(pick) ? el.parentElement?.querySelector('img')?.getAttribute('src') ?? '' : '';
+            if (src === '') {
+                continue;
+            }
+        } else {
+            const model = Array.from(el.attributes).find((a) => a.name.startsWith('wire:model'))?.value ?? '';
+            if (!model.startsWith(own) || ['radio', 'checkbox', 'hidden', 'file'].includes(el.type)) {
+                continue;
+            }
+            value = el.value;
+        }
+        out.push({ value, src, at: el.closest('.prop-list__item') ?? el.closest('label') ?? el });
+    }
+
+    return out;
+}
+
+// the one field marked (board 27): it stays until another block is chosen or a click lands elsewhere
+const hit = { el: null, run: 0 };
+const away = (e) => {
+    if (hit.el && !(e.target instanceof Node && hit.el.contains(e.target))) {
+        unmark();
+    }
+};
+function unmark() {
+    if (!hit.el) {
+        return;
+    }
+    hit.el.classList.remove('pb-hit');
+    hit.el = null;
+    document.removeEventListener('pointerdown', away, true);
+    document.removeEventListener('focusin', away, true);
+}
+
+/**
+ * Block i was chosen by a click on the page with `hint`: once its form is drawn and shown (a few
+ * frames at most), the field holding the hint is marked and scrolled into view. `still()` says
+ * whether block i is still the one chosen. Returns a promise of the field marked (or null).
+ */
+export function markHint(panel, i, hint, still = () => true) {
+    const run = ++hit.run;
+    unmark();
+
+    return new Promise((done) => {
+        let tries = 0;
+        const go = () => {
+            if (run !== hit.run || !panel || !still()) {
+                return done(null);
+            }
+            const fields = fieldsIn(panel, i);
+            if (!fields.some((f) => f.at.getClientRects().length > 0)) {
+                return ++tries < 30 ? requestAnimationFrame(go) : done(null);
+            }
+            const k = matchField(fields, hint);
+            if (k < 0) {
+                return done(null);
+            }
+            const at = fields[k].at;
+            at.classList.add('pb-hit');
+            hit.el = at;
+            document.addEventListener('pointerdown', away, true);
+            document.addEventListener('focusin', away, true);
+            // a drawer slid out (narrow screens) is not scrolled
+            if (shownEl(at)) {
+                at.scrollIntoView({ block: 'nearest', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+            }
+            done(at);
+        };
+        requestAnimationFrame(go);
+    });
 }
 
 // «Hoàn tác» / «Làm lại» (board 27 undo/redo, .slice(-50)): the layouts the person went through, in the
@@ -864,6 +1010,12 @@ export function builder(cfg) {
             } else if ((d.type === 'select' || d.type === 'insert') && current(this.frames[this.shown], this.rev)) {
                 if (d.type === 'select') {
                     this.choose(d.i, d.kb === true);
+                    // a pointer's click: the field holding what was under it, once the form shows
+                    if (d.kb !== true && d.hint) {
+                        markHint(document.getElementById('pb-right'), d.i, d.hint, () => this.sel === d.i);
+                    } else {
+                        unmark();
+                    }
                 } else {
                     this.insertAt(d.at);
                 }
