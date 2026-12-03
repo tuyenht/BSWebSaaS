@@ -92,9 +92,18 @@ final class Login extends Component
         $ipKey = 'admin-login-ip:'.sha1(ClientAddress::bucket($ip));
 
         // Two ceilings: MAX_ATTEMPTS per email+IP (targeted) and MAX_IP_ATTEMPTS failed attempts per IP
-        // across every email (spraying). Whichever trips first blocks the attempt.
-        if (RateLimiter::tooManyAttempts($key, self::MAX_ATTEMPTS) || RateLimiter::tooManyAttempts($ipKey, self::MAX_IP_ATTEMPTS)) {
-            $seconds = max(RateLimiter::availableIn($key), RateLimiter::availableIn($ipKey));
+        // across every email (spraying). Whichever trips first blocks the attempt. Each try is counted
+        // before its password is checked (an atomic increment), so tries sent side by side get no more
+        // checks between them than the ceilings allow. Only wrong passwords stay counted: a try refused
+        // here was never checked, so the other ceiling gives it back, and a right password clears the
+        // per-email count and gives its per-IP count back below.
+        $overEmail = RateLimiter::hit($key, self::DECAY_SECONDS) > self::MAX_ATTEMPTS;
+        $overIp = ! $overEmail && RateLimiter::hit($ipKey, self::DECAY_SECONDS) > self::MAX_IP_ATTEMPTS;
+        if ($overEmail || $overIp) {
+            if ($overIp) {
+                RateLimiter::decrement($key, self::DECAY_SECONDS);
+            }
+            $seconds = max(1, RateLimiter::availableIn($key), RateLimiter::availableIn($ipKey));
             Audit::record('auth.login.throttled', [
                 'actor_label' => $this->email,
                 'meta' => ['available_in' => $seconds],
@@ -108,8 +117,6 @@ final class Login extends Component
         $credentials = ['email' => $this->email, 'password' => $this->password];
 
         if (! Auth::validate($credentials)) {
-            RateLimiter::hit($key, self::DECAY_SECONDS);
-            RateLimiter::hit($ipKey, self::DECAY_SECONDS);
             Audit::record('auth.login.failed', [
                 'actor_label' => $this->email,
                 'meta' => ['reason' => 'invalid_credentials'],
@@ -138,8 +145,6 @@ final class Login extends Component
         // (no operator-host user enumeration) and counts against the throttle so the operator login
         // cannot be probed. EnsurePlatformAccess stays the authoritative gate on protected routes.
         if (AdminPlane::isPlatform() && ! app(PlatformAccess::class)->isOperator($user)) {
-            RateLimiter::hit($key, self::DECAY_SECONDS);
-            RateLimiter::hit($ipKey, self::DECAY_SECONDS);
             Audit::record('auth.login.platform_denied', [
                 'actor_label' => $this->email,
                 'meta' => ['user_id' => $user->getAuthIdentifier()],
@@ -155,8 +160,13 @@ final class Login extends Component
         // is refused on the platform plane still accumulates the counter and locks out at MAX_ATTEMPTS
         // identically to a wrong password (no throttle-timing oracle distinguishing a valid non-operator
         // from a bad password). The per-IP spray ceiling is never cleared — an attacker holding one
-        // valid credential must not reset it between sprays; it decays on its own.
+        // valid credential must not reset it between sprays; it decays on its own. It counts failures
+        // only, so this try's own count (taken before the check) is given back; a window that ran out
+        // meanwhile has nothing to give back.
         RateLimiter::clear($key);
+        if (Cast::int(RateLimiter::attempts($ipKey)) > 0) {
+            RateLimiter::decrement($ipKey, self::DECAY_SECONDS);
+        }
 
         // Email must be verified before an email+password login completes. Send a fresh verification
         // link, but cap it per hour (same anti email-bomb ceiling as the OTP send) so a valid

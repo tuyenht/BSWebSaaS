@@ -4,6 +4,7 @@ use App\Modules\Admin\Livewire\Login;
 use App\Modules\Admin\Support\LoginTurnstile;
 use App\Modules\Admin\Support\PlatformSettings;
 use App\Modules\Identity\Models\User;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
@@ -207,4 +208,96 @@ it('forgets an abandoned Google or Facebook step when the person signs in with a
 
     expect(session('2fa.user_id'))->toBe($user->getKey())
         ->and(session()->has('2fa.via'))->toBeFalse();
+});
+
+// ── each password try is counted before it is checked ────────────────────────────────
+// A count looked at first and raised only after a wrong password lets tries sent side by side each
+// pass the look before any of them is counted, so far more than five passwords could be tried. The
+// probe reads both counts when the account is looked up, the first step of checking the password.
+
+/**
+ * The per-email and per-IP counts of $email at each password check, one pair per login call.
+ *
+ * @param  list<array{int, int}>  $seen
+ * @return array{string, string} the per-email and per-IP limiter keys
+ */
+function countWhenPasswordIsChecked(string $email, array &$seen, bool &$armed): array
+{
+    $key = 'admin-login:'.sha1(strtolower($email).'|127.0.0.1');
+    $ipKey = 'admin-login-ip:'.sha1('127.0.0.1');
+    DB::listen(function (QueryExecuted $query) use ($key, $ipKey, &$seen, &$armed): void {
+        if ($armed && str_contains($query->sql, 'from "users"')) {
+            $armed = false;
+            $seen[] = [(int) RateLimiter::attempts($key), (int) RateLimiter::attempts($ipKey)];
+        }
+    });
+
+    return [$key, $ipKey];
+}
+
+/** This address's own throttled-login rows (the shared test database keeps older runs' rows). */
+function throttledLogins(string $email): int
+{
+    return DB::connection('pgsql_admin')->table('audit_logs')->where('action', 'auth.login.throttled')->where('actor_label', $email)->count();
+}
+
+it('counts each password try before checking it, and refuses the sixth unchecked, even a right one', function (): void {
+    $user = User::factory()->create(['email_verified_at' => now(), 'password' => 'correct-horse']);
+    $seen = [];
+    $armed = false;
+    [$key, $ipKey] = countWhenPasswordIsChecked($user->email, $seen, $armed);
+
+    foreach (range(1, 5) as $try) {
+        $armed = true;
+        Livewire::test(Login::class)->set('email', $user->email)->set('password', 'wrong-horse')->call('login')
+            ->assertHasErrors('email')->assertSee(__('auth.invalid_credentials'));
+    }
+    expect($seen)->toBe([[1, 1], [2, 2], [3, 3], [4, 4], [5, 5]]);
+
+    $armed = true;
+    Livewire::test(Login::class)->set('email', $user->email)->set('password', 'correct-horse')->call('login')
+        ->assertHasErrors('email')->assertNoRedirect();
+
+    // never looked up, and a try refused per address does not count on the address's network
+    expect($seen)->toHaveCount(5)
+        ->and(throttledLogins($user->email))->toBe(1)
+        ->and(RateLimiter::attempts($ipKey))->toBe(5);
+    $this->assertGuest();
+});
+
+it('counts a right password before checking it too, then clears the address count and gives the network count back', function (): void {
+    Notification::fake();
+    $user = User::factory()->create(['email_verified_at' => now(), 'password' => 'correct-horse']);
+    $seen = [];
+    $armed = false;
+    [$key, $ipKey] = countWhenPasswordIsChecked($user->email, $seen, $armed);
+
+    $armed = true;
+    Livewire::test(Login::class)->set('email', $user->email)->set('password', 'wrong-horse')->call('login')->assertHasErrors('email');
+    $armed = true;
+    Livewire::test(Login::class)->set('email', $user->email)->set('password', 'correct-horse')->call('login')
+        ->assertHasNoErrors()->assertRedirect(route('admin.otp.challenge'));
+
+    // the network ceiling counts wrong passwords only: the right one's count is given back
+    expect($seen)->toBe([[1, 1], [2, 2]])
+        ->and(RateLimiter::attempts($key))->toBe(0)
+        ->and(RateLimiter::attempts($ipKey))->toBe(1);
+});
+
+it('leaves the address count as it was when the network ceiling refuses a try', function (): void {
+    $user = User::factory()->create(['email_verified_at' => now(), 'password' => 'correct-horse']);
+    $seen = [];
+    $armed = false;
+    [$key, $ipKey] = countWhenPasswordIsChecked($user->email, $seen, $armed);
+    foreach (range(1, 30) as $ignored) {
+        RateLimiter::hit($ipKey, 60);
+    }
+
+    $armed = true;
+    Livewire::test(Login::class)->set('email', $user->email)->set('password', 'correct-horse')->call('login')
+        ->assertHasErrors('email')->assertNoRedirect();
+
+    expect($seen)->toBe([])
+        ->and(RateLimiter::attempts($key))->toBe(0)
+        ->and(throttledLogins($user->email))->toBe(1);
 });

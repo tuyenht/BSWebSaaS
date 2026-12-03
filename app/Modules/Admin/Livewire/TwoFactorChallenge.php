@@ -68,11 +68,11 @@ final class TwoFactorChallenge extends Component
         // Bound TOTP/recovery guesses the same way the email OTP challenge is (parity): 5 wrong
         // codes lock the challenge for 10 minutes, so a stolen password can't be paired with an
         // online brute-force of the 6-digit code. The budget is shared with the codes typed on
-        // «Tài khoản của tôi» (SecondFactorGuesses).
-        $rlKey = SecondFactorGuesses::key($user);
-        if (RateLimiter::tooManyAttempts($rlKey, SecondFactorGuesses::ATTEMPTS)) {
+        // «Tài khoản của tôi» (SecondFactorGuesses). Each try is counted before its code is
+        // checked, so codes sent side by side get no more than the budget between them.
+        if (! SecondFactorGuesses::take($user)) {
             SecondFactorGuesses::recordLocked($user, $this->useRecovery ? 'recovery' : 'totp');
-            $this->addError('code', __('auth.too_many_attempts', ['seconds' => RateLimiter::availableIn($rlKey)]));
+            $this->addError('code', __('auth.too_many_attempts', ['seconds' => SecondFactorGuesses::retryIn($user)]));
             $this->focusField('code');
 
             return null;
@@ -86,7 +86,6 @@ final class TwoFactorChallenge extends Component
             : $service->verifyOnce($user, (string) preg_replace('/\s+/', '', $code));
 
         if (! $ok) {
-            RateLimiter::hit($rlKey, SecondFactorGuesses::DECAY);
             // an app code says what to type, as «Tài khoản của tôi» does: a code just used is refused
             // too, and the hint to take the one showing now (it changes every 30 seconds) covers it
             $this->addError('code', __($this->useRecovery ? 'auth.two_factor_invalid' : 'admin.account.tfa_code_wrong'));
@@ -95,7 +94,7 @@ final class TwoFactorChallenge extends Component
             return null;
         }
 
-        RateLimiter::clear($rlKey);
+        RateLimiter::clear(SecondFactorGuesses::key($user));
         // A Google/Facebook sign-in that reached this step: the log says which one.
         $via = Cast::string(session()->pull('2fa.via'));
         session()->forget('2fa.user_id');
@@ -124,7 +123,7 @@ final class TwoFactorChallenge extends Component
         $this->resetErrorBag();
         $user = User::find(session('2fa.user_id'));
         if ($user instanceof User && RateLimiter::tooManyAttempts(SecondFactorGuesses::key($user), SecondFactorGuesses::ATTEMPTS)) {
-            $this->addError('code', __('auth.too_many_attempts', ['seconds' => RateLimiter::availableIn(SecondFactorGuesses::key($user))]));
+            $this->addError('code', __('auth.too_many_attempts', ['seconds' => SecondFactorGuesses::retryIn($user)]));
         }
         $this->focusField('code');
     }
