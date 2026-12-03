@@ -414,13 +414,14 @@ it('refuses every «Mã trang» call to a member whose edit right is gone', func
         $editor = User::factory()->create();
         grantRole($editor, 'editor', ['entries.view', 'entries.create', 'entries.edit.any']);
         $page = bpcPage($editor, [bpcCta('Bắt đầu', own: ['id' => 'block-one1'])]);
-        $c = Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid]);
+        // one form per call: a refused call leaves its form behind
+        [$open, $check, $apply] = array_map(fn (): Testable => Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid]), [1, 2, 3]);
 
         grantRole($editor, 'editor', ['entries.view']);
         app(TeamContext::class)->forget();
-        $c->call('pageCode')->assertForbidden();
-        $c->call('checkPageCode', '[#block-one1.heading] Hi')->assertForbidden();
-        $c->call('applyPageCode', '[#block-one1.heading] Hi')->assertForbidden();
+        $open->call('pageCode')->assertForbidden();
+        $check->call('checkPageCode', '[#block-one1.heading] Hi')->assertForbidden();
+        $apply->call('applyPageCode', '[#block-one1.heading] Hi')->assertForbidden();
         expect(EntryTranslation::query()->where('entry_id', $page->id)->firstOrFail()->body['blocks'][0]['props']['heading'])->toBe('Bắt đầu');
     });
 });

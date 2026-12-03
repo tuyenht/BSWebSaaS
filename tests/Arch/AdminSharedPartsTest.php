@@ -42,6 +42,9 @@ const ADMIN_HAND_BUILT_PARTS = [
     // the page builder (board 27): the frame's scale line «Đang xem khung … ở tỷ lệ …%», its loading veil
     // and the frame's error read out, all drawn on the frame as the board draws them
     'entries/partials/builder/frame.blade.php' => [0, 3, 0],
+    // «Mã trang» (board 27): a drawer over the full-screen builder, which the shared drawer (a layer under the
+    // builder) cannot draw; its loading line, its error line and the paste report tinted as the board draws it
+    'entries/partials/builder/code.blade.php' => [1, 3, 0],
     // «Trang này»: the red line under the counts when the page is past what a save accepts (board 27:819)
     'entries/partials/builder/page-card.blade.php' => [0, 1, 0],
     // the block library's «no block matches» line under the search, read out as the list empties

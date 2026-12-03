@@ -93,6 +93,7 @@ trait TranslatesPageCode
         $wasProse = $this->prose;
         $blocks = $plan['blocks'];
         if ($plan['mode'] === 'create') {
+            /** @var list<array{type: string, props: array<string, mixed>}> $blocks each block keeps its type and props */
             $this->openBody($blocks, whole: false);
         } elseif ($this->prose) {
             // the document's text changed in place: the writing area shows it
@@ -124,14 +125,16 @@ trait TranslatesPageCode
     private function codeBlocks(): array
     {
         if (! $this->prose) {
-            return array_values($this->blocks);
+            return $this->blocks;
         }
         if (EntryProseBody::isBlank($this->bodyHtml)) {
             return [];
         }
 
-        /** @var list<array<string, mixed>> */
-        return BlockIds::assign([['type' => EntryProseBody::TYPE, 'props' => $this->proseLook + ['html' => $this->bodyHtml]]], $this->blockSeed());
+        /** @var list<array<string, mixed>> $document */
+        $document = BlockIds::assign([['type' => EntryProseBody::TYPE, 'props' => $this->proseLook + ['html' => $this->bodyHtml]]], $this->blockSeed());
+
+        return $document;
     }
 
     /**
@@ -292,7 +295,9 @@ trait TranslatesPageCode
             }
         }
 
-        /** @var list<array<string, mixed>> */
-        return BlockIds::assign($blocks, BlockIds::seed($this->ulid, $locale));
+        /** @var list<array<string, mixed>> $assigned */
+        $assigned = BlockIds::assign($blocks, BlockIds::seed($this->ulid, $locale));
+
+        return $assigned;
     }
 }

@@ -53,12 +53,10 @@ final class BlockIds
     /**
      * The blocks, each with a well-formed id no earlier block holds (its own, else legacy() by its
      * place when $seed is given, else fresh()) and its src only when well-formed. Anything that is
-     * not a block (not an array) is kept as it is.
+     * not a block (not an array) is kept as it is; the result is a list.
      *
-     * @template T
-     *
-     * @param  array<array-key, T>  $blocks
-     * @return array<array-key, T>
+     * @param  array<array-key, mixed>  $blocks
+     * @return list<mixed>
      */
     public static function assign(array $blocks, ?string $seed = null): array
     {
@@ -80,13 +78,36 @@ final class BlockIds
             $taken[$id] = true;
             $src = self::valid($block['src'] ?? null);
             unset($block['id'], $block['src']);
-            $block = ['id' => $id] + ($src !== null ? ['src' => $src] : []) + $block;
-            /** @var T $block */
-            $blocks[$key] = $block;
+            $blocks[$key] = ['id' => $id] + ($src !== null ? ['src' => $src] : []) + $block;
             $place++;
         }
 
-        return $blocks;
+        return array_values($blocks);
+    }
+
+    /**
+     * A body ({"blocks": […]}) or a block list with no block id or source id: what the page shows, for
+     * a comparison that must not count ids given to an older body as a change. Anything else is
+     * returned as it is.
+     */
+    public static function strip(mixed $value): mixed
+    {
+        if (! is_array($value)) {
+            return $value;
+        }
+        if (array_key_exists('blocks', $value) && is_array($value['blocks'])) {
+            $value['blocks'] = self::strip($value['blocks']);
+
+            return $value;
+        }
+        foreach ($value as $key => $block) {
+            if (is_array($block)) {
+                unset($block['id'], $block['src']);
+                $value[$key] = $block;
+            }
+        }
+
+        return $value;
     }
 
     /**

@@ -1572,7 +1572,9 @@ final class Editor extends Component
     {
         $this->openBlock = null;
         $this->prose = false;
-        $this->blocks = $this->layoutForEditor(BlockIds::assign($blocks, $this->blockSeed()));
+        /** @var list<array{type: string, props: array<string, mixed>}> $blocks a block keeps its type and props */
+        $blocks = BlockIds::assign($blocks, $this->blockSeed());
+        $this->blocks = $this->layoutForEditor($blocks);
         $this->bodyHtml = '';
         $this->proseLook = [];
         $this->converted = false;
@@ -1630,7 +1632,9 @@ final class Editor extends Component
     {
         $html = PlainText::lines($this->bodyHtml, trim: false);
         // the id the stored document gets by its place (BlockIds): text copied from it still finds it
-        $this->blocks = EntryProseBody::isBlank($html) ? [] : BlockIds::assign([['type' => EntryProseBody::TYPE, 'props' => $this->proseLook + ['html' => $html]]], $this->blockSeed());
+        /** @var list<array<string, mixed>> $document */
+        $document = EntryProseBody::isBlank($html) ? [] : BlockIds::assign([['type' => EntryProseBody::TYPE, 'props' => $this->proseLook + ['html' => $html]]], $this->blockSeed());
+        $this->blocks = $document;
         $this->prose = false;
         $this->bodyHtml = '';
         $this->proseLook = [];
@@ -2777,7 +2781,9 @@ final class Editor extends Component
         }
         if (! $this->prose && is_array($kept['blocks'] ?? null)) {
             $this->openBlock = null;
-            $this->blocks = BlockIds::assign($this->normalizeBlocks($kept['blocks']), $this->blockSeed());
+            /** @var list<array<string, mixed>> $layout */
+            $layout = BlockIds::assign($this->normalizeBlocks($kept['blocks']), $this->blockSeed());
+            $this->blocks = $layout;
             // a layout put back whole: «Hoàn tác» starts from it
             $this->layoutEpoch++;
         }
@@ -2811,7 +2817,8 @@ final class Editor extends Component
         return [
             'title' => md5((string) $translation?->title),
             'slug' => md5((string) $translation?->slug),
-            'body' => md5((string) json_encode(self::keysSorted($translation instanceof EntryTranslation ? $translation->body : []))),
+            // block ids an older body gains on its next save (BlockIds) are not a change another person made
+            'body' => md5((string) json_encode(self::keysSorted(BlockIds::strip($translation instanceof EntryTranslation ? $translation->body : [])))),
             'excerpt' => md5((string) $translation?->excerpt),
             'seo_title' => md5((string) $translation?->seo_title),
             'seo_description' => md5((string) $translation?->seo_description),

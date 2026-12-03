@@ -51,7 +51,7 @@ final readonly class ClientLayout
             if (! is_string($type) || ! $this->registry->has($type) || $this->registry->slotOnly($type) || ! is_array($props)) {
                 return null;
             }
-            $blocks[] = (is_array($block) ? BlockIds::keysOf($block) : []) + ['type' => $type, 'props' => $props];
+            $blocks[] = BlockIds::keysOf($block) + ['type' => $type, 'props' => $props];
         }
         if (count(array_filter($blocks, BlockReference::is(...))) > BlockReference::LIST_MAX) {
             return null;
