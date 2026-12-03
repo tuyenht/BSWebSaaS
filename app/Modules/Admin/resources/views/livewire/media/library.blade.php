@@ -661,13 +661,22 @@
     @endif
 
     @if ($canDelete && $trashKept > 0)
-        {{-- «own»: some chosen files stay (someone else's, or in use); the rest go --}}
+        {{-- some chosen files stay (with «own»: someone else's, or in use; with either half: a brand image); the rest go --}}
         @php
             $goN = $trashGo;
+            $keptOtherN = $trashKept - $trashKeptBrand;
         @endphp
-        <x-bs-admin::confirm-dialog model="askTrashOpen" :title="__('media.lib.ask_trash_mine_title', ['n' => $num($goN)])" icon="ri-error-warning"
+        <x-bs-admin::confirm-dialog model="askTrashOpen" :title="$canDeleteAny ? __('media.lib.ask_trash_title', ['n' => $num($goN)]) : __('media.lib.ask_trash_mine_title', ['n' => $num($goN)])" icon="ri-error-warning"
             :ok="__('media.lib.ask_trash_mine_ok', ['n' => $num($goN)])" confirm="confirmTrash" cancel="cancelTrash">
-            <x-bs-admin::confirm-line icon="ri-user-3">{{ __('media.lib.ask_trash_kept', ['n' => $num($trashKept)]) }}</x-bs-admin::confirm-line>
+            @if ($trashKeptBrand > 0)
+                <x-bs-admin::confirm-line icon="ri-image">{{ __('media.lib.ask_trash_kept_brand', ['n' => $num($trashKeptBrand)]) }}</x-bs-admin::confirm-line>
+            @endif
+            @if ($keptOtherN > 0)
+                <x-bs-admin::confirm-line icon="ri-user-3">{{ __('media.lib.ask_trash_kept', ['n' => $num($keptOtherN)]) }}</x-bs-admin::confirm-line>
+            @endif
+            @if ($trashGoUsed)
+                <x-bs-admin::confirm-line icon="ri-links">{{ __('media.lib.ask_trash_l1') }}</x-bs-admin::confirm-line>
+            @endif
             <x-bs-admin::confirm-line icon="ri-arrow-go-back">{{ __('media.lib.ask_trash_l2', ['days' => $retention]) }}</x-bs-admin::confirm-line>
         </x-bs-admin::confirm-dialog>
     @elseif ($canDelete)
@@ -683,6 +692,9 @@
             :ok="__('media.lib.ask_purge_ok', ['n' => $num($purge['n'])])" confirm="confirmPurge" cancel="cancelPurge">
             <x-bs-admin::confirm-line icon="ri-delete-bin-2">{{ __('media.lib.ask_purge_l1', ['n' => $num($purge['n']), 'size' => Bytes::size($purge['bytes'])]) }}</x-bs-admin::confirm-line>
             <x-bs-admin::confirm-line icon="ri-image-2">{{ __('media.lib.ask_purge_l2') }}</x-bs-admin::confirm-line>
+            @if ($purgeKeptBrand > 0)
+                <x-bs-admin::confirm-line icon="ri-image">{{ __('media.lib.purge_kept_brand', ['n' => $num($purgeKeptBrand)]) }}</x-bs-admin::confirm-line>
+            @endif
         </x-bs-admin::confirm-dialog>
     @endif
 

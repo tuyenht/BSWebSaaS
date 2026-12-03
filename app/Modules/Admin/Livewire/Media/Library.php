@@ -21,6 +21,7 @@ use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Media\Support\MediaStorage;
 use App\Modules\Shared\Support\Bytes;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\BrandMediaIds;
 use App\Modules\Tenancy\Context\CurrentSite;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
@@ -133,13 +134,21 @@ final class Library extends Component
 
     public bool $askTrashOpen = false;
 
-    /** How many chosen files stay out of that Trash move (someone else's, or in use): the question's wording. */
+    /** How many chosen files stay out of that Trash move (someone else's, in use, or a brand image): the question's wording. */
     #[Locked]
     public int $trashKept = 0;
 
-    /** With media.delete.own: how many of the chosen files the asked question sends (its title and OK). */
+    /** How many of those kept files are the website's brand images (only ever replaced): their own line. */
+    #[Locked]
+    public int $trashKeptBrand = 0;
+
+    /** How many of the chosen files the asked question sends (its title and OK). */
     #[Locked]
     public int $trashGo = 0;
+
+    /** With media.delete.any: whether a file that question sends is in use somewhere (its warning line). */
+    #[Locked]
+    public bool $trashGoUsed = false;
 
     public bool $askPurgeOpen = false;
 
@@ -937,7 +946,9 @@ final class Library extends Component
         }
         $this->askTrashOpen = false;
         $this->trashKept = 0;
+        $this->trashKeptBrand = 0;
         $this->trashGo = 0;
+        $this->trashGoUsed = false;
         $this->say(__('media.lib.trashed', ['n' => $rows->count()]));
         $this->undoTrash = Cast::strings($rows->pluck('ulid')->all()); // after say(): this toast's Hoàn tác
     }
@@ -946,7 +957,9 @@ final class Library extends Component
     {
         $this->askTrashOpen = false;
         $this->trashKept = 0;
+        $this->trashKeptBrand = 0;
         $this->trashGo = 0;
+        $this->trashGoUsed = false;
         $this->single = false;
     }
 
@@ -955,7 +968,15 @@ final class Library extends Component
     {
         $chosen = Media::query()->whereIn('ulid', $this->targets())->count();
         $mine = app(MediaDeleteRights::class)->trashable(Media::query()->whereIn('ulid', $this->targets()))->count();
+        // the website's brand images stay, whoever asks: said apart, with their own reason
+        $brand = $chosen === $mine ? 0 : Media::query()->whereIn('ulid', $this->targets())->whereIn('id', BrandMediaIds::query())->count();
         if ($mine === 0) {
+            if ($chosen > 0 && $brand === $chosen) {
+                $this->single = false;
+                $this->say(__('media.lib.trash_none_brand'), 'error');
+
+                return;
+            }
             if ($chosen === 0 || MediaDeleteRights::any()) {
                 $this->doneWithTargets(); // the chosen files are gone meanwhile: nothing left to send
 
@@ -967,10 +988,22 @@ final class Library extends Component
             return;
         }
         $this->trashKept = $chosen - $mine;
+        $this->trashKeptBrand = min($brand, $this->trashKept);
         $this->trashGo = $mine;
+        if ($this->trashKept > 0) {
+            // with «any» a file that goes may be in use elsewhere (with «own» it never is): the question warns
+            if (MediaDeleteRights::any()) {
+                $going = app(MediaDeleteRights::class)->trashable(Media::query()->whereIn('ulid', $this->targets()));
+                app(MediaUsageLocator::class)->constrain($going, true);
+                $this->trashGoUsed = $going->exists();
+            }
+            $this->askTrashOpen = true;
+
+            return;
+        }
         $used = Media::query()->whereIn('ulid', $this->targets());
         app(MediaUsageLocator::class)->constrain($used, true);
-        if ($this->trashKept > 0 || $used->exists()) {
+        if ($used->exists()) {
             $this->askTrashOpen = true;
 
             return;
@@ -1009,7 +1042,39 @@ final class Library extends Component
 
         $this->single = false;
         $this->purgeAll = $all;
-        $this->askPurgeOpen = $all || $this->picked !== [];
+        $this->askPurgeOpen = false;
+        if ($all || $this->picked !== []) {
+            $this->openPurgeQuestion();
+        }
+    }
+
+    /**
+     * Opens the «Xóa vĩnh viễn» question, or, when every file it would name is one of the website's
+     * brand images (they stay in the Trash, PurgeMedia), says so instead of asking about none.
+     */
+    private function openPurgeQuestion(): void
+    {
+        $query = $this->purgeQuery();
+        if (! BrandMediaIds::exclude(clone $query)->exists()) {
+            $brand = (clone $query)->whereIn('id', BrandMediaIds::query())->count();
+            if ($brand > 0) {
+                $this->cancelPurge();
+                $this->say(__('media.lib.purge_kept_brand', ['n' => $brand]), 'error');
+
+                return;
+            }
+        }
+        $this->askPurgeOpen = true;
+    }
+
+    /**
+     * The files the «Xóa vĩnh viễn» question names: the whole Trash, or the chosen / open ones in it.
+     *
+     * @return Builder<Media>
+     */
+    private function purgeQuery(): Builder
+    {
+        return $this->purgeAll ? Media::onlyTrashed() : Media::onlyTrashed()->whereIn('ulid', $this->targets());
     }
 
     public function cancelPurge(): void
@@ -1024,18 +1089,21 @@ final class Library extends Component
         abort_unless(Gate::allows('media.purge'), 403);
         app(SupportSession::class)->forbid();
 
-        $query = $this->purgeAll ? Media::onlyTrashed() : Media::onlyTrashed()->whereIn('ulid', $this->targets());
+        $query = $this->purgeQuery();
         // one by one, so the observer drops attachments and the stored file, a page of files at a time
         // (a whole Trash is never loaded at once); the message counts what was really deleted (a file
         // taken back out of the Trash meanwhile is kept)
-        $done = app(PurgeMedia::class)->purgeAll($query);
+        $done = app(PurgeMedia::class)->purgeAll(clone $query);
+        // the website's brand images stay in the Trash: said apart, with their reason
+        $brand = (clone $query)->whereIn('id', BrandMediaIds::query())->count();
         if ($this->single) {
             $this->closeDetail(); // the open file is gone for good
         } else {
             $this->picked = [];
         }
         $this->cancelPurge();
-        $this->say(__('media.lib.purged', ['n' => $done['files'], 'size' => Bytes::size($done['bytes'])]));
+        $said = __('media.lib.purged', ['n' => $done['files'], 'size' => Bytes::size($done['bytes'])]);
+        $this->say($brand > 0 ? $said.' '.__('media.lib.purge_kept_brand', ['n' => $brand]) : $said);
     }
 
     /*
@@ -1258,8 +1326,11 @@ final class Library extends Component
         }
 
         $purge = ['n' => 0, 'bytes' => 0];
+        $purgeKeptBrand = 0;
         if ($this->askPurgeOpen && $canPurge && ! $failed) {
-            $purge = $directory->totals($this->purgeAll ? Media::onlyTrashed() : Media::onlyTrashed()->whereIn('ulid', $this->targets()));
+            // only what really goes is counted: the website's brand images stay in the Trash (their own line)
+            $purge = $directory->totals(BrandMediaIds::exclude($this->purgeQuery()));
+            $purgeKeptBrand = $this->purgeQuery()->whereIn('id', BrandMediaIds::query())->count();
         }
 
         $drawer = $failed ? null : $this->detailView();
@@ -1308,6 +1379,7 @@ final class Library extends Component
             'support' => app(SupportSession::class)->active(),
             'urls' => app(MediaUrlResolver::class),
             'purge' => $purge,
+            'purgeKeptBrand' => $purgeKeptBrand,
             'retention' => Cast::int(config('media.trash_retention_days', 30), 30),
             // how many files the move / Trash dialog acts on: the open file alone, or the chosen ones
             'targetN' => count($this->targets()),
