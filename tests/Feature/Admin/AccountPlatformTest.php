@@ -275,6 +275,35 @@ it('keeps an operator\'s authenticator app on from a website they are also a mem
     Notification::assertNothingSentTo($operator);
 });
 
+it('refuses the off switch to a support operator too, and to a member who became an operator with the dialog open', function (): void {
+    Notification::fake();
+    // a lower platform role than super admin
+    $support = consoleOperator('support');
+    app(Tenancy::class)->enter(1, fn () => grantRole($support, 'editor', ['entries.view']));
+    app(PlatformAccess::class)->forgetMemo();
+    siteAccountPage($support->fresh(), fn ($page) => $page->set('confirmPassword', 'old-password-123')
+        ->call('disableTwoFactor')->assertForbidden());
+
+    // a plain member opens the dialog, is made platform staff meanwhile, then confirms
+    $member = User::factory()->create(['password' => Hash::make('old-password-123')]);
+    app(Tenancy::class)->enter(1, fn () => grantRole($member, 'editor', ['entries.view']));
+    RateLimiter::clear('account-reauth:'.$member->id);
+    $service = app(TwoFactorService::class);
+    $secret = $service->generateSecret();
+    $service->enable($member, $secret, totpCode($secret, -1));
+    $member = $member->fresh();
+    siteAccountPage($member, function ($page) use ($member): void {
+        $page->call('openDialog', 'disable')->assertSet('dialogOpen', true);
+        app(PlatformAccess::class)->onPlatform(fn () => $member->assignRole('support'));
+        app(PlatformAccess::class)->forgetMemo();
+        $page->set('confirmPassword', 'old-password-123')->call('disableTwoFactor')->assertForbidden();
+    });
+
+    expect($support->fresh()->two_factor_confirmed_at)->not->toBeNull()
+        ->and($member->fresh()->two_factor_confirmed_at)->not->toBeNull();
+    Notification::assertNothingSentTo([$support, $member]);
+});
+
 it('still lets a website member who is no operator turn the authenticator app off there', function (): void {
     $member = User::factory()->create(['password' => Hash::make('old-password-123')]);
     app(Tenancy::class)->enter(1, fn () => grantRole($member, 'editor', ['entries.view']));
