@@ -215,29 +215,6 @@ mig_flags() { # mig_flags <git dir> <commit> <name> → space list of: raw nonad
     grep -qE '\$withinTransaction[[:space:]]*=[[:space:]]*false' <<< "$t" && f="$f concurrent"
     echo "${f# }"
 }
-mig_colchange() { # mig_colchange <git dir> <commit> <name>: true when the file changes the columns of an existing
-    # table that stays (the cached-plan error needs a table whose result columns change): Schema::table, dropColumns,
-    # whenTableHasColumn/whenTableDoesntHaveColumn, any Schema::connection (what it goes on to do cannot be read
-    # reliably, so it counts), or raw SQL that adds, drops, alters or renames a COLUMN. Matched in bash on the whole
-    # file, newlines folded: no pipe, so no early exit of grep under pipefail. Row security, storage settings,
-    # constraints, a new or dropped table do not count, nor any change in a file with no long step after it
-    local t r=1
-    t=$(mig_scan "$@"); t=${t//$'\n'/ }; t=${t//$'\t'/ }; t=${t//\\n/ }; t=${t//\\t/ }   # also PHP's written \n \t
-    shopt -s nocasematch
-    # outside a transaction each statement commits alone, so the stale plans stay open for as long as any long step
-    # after the column change runs: an index build (concurrent or plain, raw or through the schema builder), a key,
-    # a foreign key or a constraint validation. A short column change on its own (the usual lock-timeout retry) passes
-    if ! [[ $t =~ CONCURRENTLY || $t =~ CREATE[[:space:]]+(UNIQUE[[:space:]]+)?INDEX || $t =~ VALIDATE[[:space:]]+CONSTRAINT \
-        || $t =~ -\>[[:space:]]*(online|index|unique|primary|fullText|spatialIndex|foreign|constrained)[[:space:]]*\( ]]; then
-        shopt -u nocasematch; return 1
-    fi
-    [[ $t =~ Schema::(connection|table|dropColumns|whenTableHasColumn|whenTableDoesntHaveColumn)[[:space:]]*\( ]] && r=0
-    # a table dropped or renamed and then created again under a name the pooled plans still point at
-    [[ $t =~ Schema::(drop|dropIfExists|rename)[[:space:]]*\( && $t =~ Schema::create[[:space:]]*\( ]] && r=0
-    [[ $t =~ (ADD|DROP|ALTER|RENAME)[[:space:]]+COLUMN[[:space:]] ]] && r=0
-    shopt -u nocasematch
-    return $r
-}
 env_names() { # env_names <git dir> <commit>: env('X') names in config/bootstrap + keys of .env.example
     { git -C "$1" grep -ohE "env\(['\"][A-Z][A-Z0-9_]*" "$2" -- config bootstrap 2>/dev/null | sed -E "s/^env\(['\"]//"
       git -C "$1" show "$2:.env.example" 2>/dev/null | sed -nE 's/^#?[[:space:]]*([A-Z][A-Z0-9_]*)=.*/\1/p'; } | sort -u
@@ -272,17 +249,21 @@ analyse() {
     expect "migration mới (theo thứ tự tên)" "$(printf '%s\n' "$ADDED_MIGS" | joinw)" "$(printf '%s\n' "${MIGRATIONS[@]}" | joinw)"
     for m in "${MIGRATIONS[@]}"; do
         FLAGS[$m]=$(mig_flags "$g" "$TARGET" "$m")
-        case " ${FLAGS[$m]} " in *" concurrent "*)
-            ! mig_colchange "$g" "$TARGET" "$m" || die "migration $m chạy ngoài giao dịch (\$withinTransaction = false) và đổi cột của bảng, hoặc dùng Schema::connection (công cụ không đọc được phần sau nó: viết lại bằng Schema:: thường). Nếu đổi cột: tách làm hai tệp, tệp đầu chỉ có lệnh đổi cột ngắn, chỉ mục (CONCURRENTLY hay thường), khóa ngoại và VALIDATE sang tệp sau. Để chung thì suốt lúc dựng chỉ mục, truy vấn qua PgBouncer vào bảng đó báo lỗi «cached plan» cho tới khi PgBouncer khởi động lại (.claude/rules/migrations.md)"
-        esac
+        # outside a transaction each statement commits alone: a column change followed by a long step (an index,
+        # CONCURRENTLY or not, a key, a foreign key, VALIDATE) leaves PgBouncer's plans for that table stale for as long
+        # as the step runs, and every select * on it fails with «cached plan». No pattern reads that reliably from PHP,
+        # so a person states it: such a file needs its reason in MIG_NOTX_OK (.claude/rules/migrations.md)
+        if [[ " ${FLAGS[$m]} " == *" concurrent "* && " ${FLAGS[$m]} " == *" table "* ]]; then
+            [ -n "${MIG_NOTX_OK[$m]:-}" ] || die "migration $m chạy ngoài giao dịch (\$withinTransaction = false) và chạm bảng: tệp khai báo phải ghi trong MIG_NOTX_OK vì sao tệp không vừa đổi cột vừa có bước dài sau đó (chỉ mục CONCURRENTLY hay thường, khóa, khóa ngoại, VALIDATE). Nếu có cả hai: tách làm hai tệp, tệp đầu chỉ có lệnh đổi cột ngắn; để chung thì suốt bước dài, truy vấn qua PgBouncer vào bảng đó báo lỗi «cached plan» (.claude/rules/migrations.md)"
+        fi
         case " ${FLAGS[$m]} " in *" raw "*|*" nonadd "*)
             [ -n "${MIG_OK[$m]:-}" ] || die "migration $m có SQL viết tay hoặc thay đổi không chỉ thêm (${FLAGS[$m]}): tệp khai báo phải ghi lý do trong MIG_OK"
         esac
         x=restart; case " ${FLAGS[$m]} " in *" table "*) ;; *) x=no-restart ;; esac
         [ -z "${PGB_SKIP[$m]:-}" ] || x="no-restart (PGB_SKIP: ${PGB_SKIP[$m]})"
-        note "migration $m: [${FLAGS[$m]:-không cờ}] PgBouncer: $x${MIG_OK[$m]:+; duyệt: ${MIG_OK[$m]}}"
+        note "migration $m: [${FLAGS[$m]:-không cờ}] PgBouncer: $x${MIG_OK[$m]:+; duyệt: ${MIG_OK[$m]}}${MIG_NOTX_OK[$m]:+; ngoài giao dịch: ${MIG_NOTX_OK[$m]}}"
     done
-    for m in "${!MIG_OK[@]}" "${!PGB_SKIP[@]}"; do
+    for m in "${!MIG_OK[@]}" "${!MIG_NOTX_OK[@]}" "${!PGB_SKIP[@]}"; do
         grep -qxF "$m" <<< "$(printf '%s\n' "${MIGRATIONS[@]}")" || die "tệp khai báo nêu migration không có trong bản này: $m"
     done
     NEW_ENV=$(comm -13 <(env_names "$g" "$OLD") <(env_names "$g" "$TARGET") | joinw)
@@ -826,7 +807,7 @@ rollback() { # CODE only: the schema stays (expand-only migrations; step 4 prove
 load_release() { # data + one-off functions only; arrays default to empty
     DECLARED=() MIGRATIONS=() SCHEDULE_ADDED=() SCHEDULE_REMOVED=() ENV_DEFAULT_OK=() ONEOFFS=() ONEOFFS_PRE=() PAGES=(/ /admin/login)
     SCHEMA_REMOVED_OK=() BUILD_DYNAMIC=() BUILD_MARKERS=()
-    declare -gA MIG_OK=() PGB_SKIP=()
+    declare -gA MIG_OK=() MIG_NOTX_OK=() PGB_SKIP=()
     RESANITIZE=dry-run HOST= OLD= TARGET=
     # shellcheck disable=SC1090
     . "$1"

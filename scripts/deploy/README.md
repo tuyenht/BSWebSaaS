@@ -42,7 +42,8 @@ change, NOT NULL…, and every data write: `UPDATE … [AS x] SET`, `DELETE`, `I
 and the other builder writes, Eloquent `Model::create(…)` / `::destroy(…)` & co., instance writes with their
 `…Quietly` and `…OrFail` forms, `->restore(`, `->touch(`, PDO `exec`, `Artisan::call(…)` and `$this->call(…)`), `table` (touches a table:
 PgBouncer restart), and `concurrent` (`$withinTransaction = false`). `deploy.sh flags <git dir> <commit>`
-prints the flags of every migration. A `raw` or `nonadd` file needs a reviewed reason in `MIG_OK`.
+prints the flags of every migration. A `raw` or `nonadd` file needs a reviewed reason in `MIG_OK`; a file flagged
+both `concurrent` and `table` needs one in `MIG_NOTX_OK` (why it does not change a column and then run a long step).
 `PGB_SKIP` may only narrow the restart, with a reason; step 4 snapshots the columns around every file run
 without a restart and stops (restarting PgBouncer) when a `col|` line changed. New `env('X')` names in config, and new keys in `.env.example`, are
 compared with the key names of prod `.env` (values are never read). A missing key stops unless it is listed
