@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
-import { blankHtml, builder, BYTES, CODES, current, fit, fold, formsKeeper, history, insPick, makeNonce, moved, pacer, rankTemplates, record, stamp, STEPS, tplPick, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
+import { blankHtml, builder, BYTES, CODES, current, fit, fold, followSort, formsKeeper, history, insPick, makeNonce, moved, pacer, rankTemplates, record, stamp, STEPS, tplPick, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
 
 const ORIGIN = 'https://admin.example.test';
 const shownWin = { name: 'shown' };
@@ -1674,4 +1674,239 @@ test('a step or a delete whose call did not come back says so in plain words; a 
     b.toast = null;
     await b.remove(0);
     assert.deepEqual([b.toast.text, b.toast.undo ?? false], ['LOST', false]);
+});
+
+test('a block dragged to another place takes the chosen block along, or moves it one place to close the gap', () => {
+    // [A B C D E], C chosen
+    assert.equal(followSort(2, 2, 0), 0, 'the chosen block dragged: it stays chosen where it went');
+    assert.equal(followSort(2, 0, 4), 1, 'a block before it goes past it: one place up');
+    assert.equal(followSort(2, 0, 2), 1, 'dropped on its place: one place up');
+    assert.equal(followSort(2, 4, 0), 3, 'a block after it goes before it: one place down');
+    assert.equal(followSort(2, 4, 2), 3);
+    assert.equal(followSort(2, 0, 1), 2, 'two blocks before it swap: it stays');
+    assert.equal(followSort(2, 3, 4), 2, 'two blocks after it swap: it stays');
+    assert.equal(followSort(null, 0, 3), null, 'none chosen: none chosen');
+    assert.equal(followSort(2, 1, 1), 2, 'dropped where it was: nothing moves');
+    assert.equal(followSort(2, '1', 3), 2, 'a place that is not a number changes nothing');
+});
+
+test('a dropped row is one call with the busy guard of the buttons; a drop while a change is out draws the rows again', async (t) => {
+    const { b } = liveBuilder(t);
+    const calls = [];
+    let answer;
+    b.$wire = {
+        layoutVersion: 0,
+        sortBlocks: (from, to) => (calls.push(['sortBlocks', from, to]), new Promise((r) => {
+            answer = () => {
+                b.$wire.layoutVersion++;
+                r();
+            };
+        })),
+        $refresh: async () => calls.push(['$refresh']),
+    };
+    b.sel = 2;
+    const tick = () => new Promise((r) => setTimeout(r, 0));
+    // the rows' keys come as text ('0' is a key, where 0 would be none to the sort plugin)
+    const first = b.sorted('0', '3');
+    await tick();
+    assert.equal(b.busy, true);
+    await b.sorted(1, 2);
+    assert.deepEqual(calls, [['sortBlocks', 0, 3], ['$refresh']], 'the second drop is not sent: the rows are drawn again');
+    answer();
+    await first;
+    assert.equal(b.busy, false);
+    assert.equal(b.sel, 1, 'the chosen block moved one place up as the dragged one went past it');
+    await b.sorted(2, 2);
+    assert.equal(calls.length, 2, 'dropped where it was: no call');
+
+    // a drag never starts from a handle while a change is out
+    let stopped = 0;
+    const handle = { closest: (s) => (s === '[x-sort\\:handle]' ? handle : null) };
+    const ev = { target: handle, preventDefault: () => stopped++, stopPropagation: () => stopped++ };
+    b.busy = true;
+    b.held(ev);
+    assert.equal(stopped, 2);
+    b.busy = false;
+    b.held(ev);
+    assert.equal(stopped, 2, 'not busy: the drag starts');
+});
+
+test('«Sao chép khối» and «Dán khối đã sao chép» are one call each, the pasted block chosen and shown', async (t) => {
+    const { b } = liveBuilder(t);
+    const calls = [];
+    b.$wire = {
+        copyBlock: async (i) => calls.push(['copyBlock', i]),
+        pasteBlock: async () => (calls.push(['pasteBlock']), 4),
+    };
+    b.$refs.live.dataset.pbCount = '5';
+    await b.copy(1);
+    await b.copy('1');
+    await b.paste();
+    assert.deepEqual(calls, [['copyBlock', 1], ['pasteBlock']]);
+    assert.equal(b.sel, 4);
+    assert.equal(b.showNext, true);
+    // refused (nothing copied, the page is full): no block chosen in its stead
+    b.$wire.pasteBlock = async () => null;
+    b.sel = 1;
+    await b.paste();
+    assert.equal(b.sel, 1);
+    // busy: nothing sent
+    b.busy = true;
+    await b.paste();
+    await b.copy(0);
+    assert.equal(calls.length, 2);
+});
+
+test('a drop the editor did not take, or whose call was lost, draws the rows again in its order; the focus comes back', async (t) => {
+    const { b, doc, el } = liveBuilder(t);
+    b.say = (key) => key;
+    const ov = el('ov', { contains: (x) => x !== doc.body });
+    b.$refs.ov = ov;
+    const rows = { '[data-pb-pick="2"]': el('row2'), '[data-pb-pick="0"]': el('row0') };
+    b.$root = { querySelector: (q) => rows[q] ?? null };
+    const calls = [];
+    b.$wire = {
+        layoutVersion: 4,
+        // refused: the editor keeps its order (no new version of the layout)
+        sortBlocks: async (from, to) => calls.push(['sortBlocks', from, to]),
+        $refresh: async () => calls.push(['$refresh']),
+    };
+    b.sel = 2;
+    doc.activeElement = doc.body;
+    await b.sorted(0, 1);
+    assert.deepEqual(calls, [['sortBlocks', 0, 1], ['$refresh']], 'refused: the rows are drawn again');
+    assert.equal(b.sel, 2, 'refused: the chosen block stays where it is');
+    assert.equal(doc.activeElement.name, 'row2', 'the focus the drag dropped goes to the chosen row');
+
+    // the call lost on the way: said in plain words, the rows drawn again
+    b.$wire.sortBlocks = async () => {
+        calls.push(['sortBlocks']);
+        throw { status: 419 };
+    };
+    doc.activeElement = doc.body;
+    await b.sorted(0, 1);
+    assert.deepEqual(calls.slice(2), [['sortBlocks'], ['$refresh']]);
+    assert.equal(b.toast.text, 'err_419');
+    assert.equal(b.busy, false);
+    assert.equal(doc.activeElement.name, 'row2');
+
+    // no connection at all: the redraw fails too, and nothing more is thrown
+    b.$wire.$refresh = async () => {
+        throw new Error('offline');
+    };
+    await b.sorted(0, 1);
+    assert.equal(b.busy, false);
+
+    // taken: no redraw (the answer drew the rows); the chosen block followed, the focus on its row
+    b.$wire = {
+        layoutVersion: 4,
+        sortBlocks: async (from, to) => {
+            calls.push(['sortBlocks', from, to]);
+            b.$wire.layoutVersion++;
+        },
+        $refresh: async () => calls.push(['$refresh']),
+    };
+    calls.length = 0;
+    doc.activeElement = doc.body;
+    await b.sorted(2, 0);
+    assert.deepEqual(calls, [['sortBlocks', 2, 0]]);
+    assert.equal(b.sel, 0);
+    assert.equal(doc.activeElement.name, 'row0');
+    // the member's focus elsewhere is left there
+    const other = el('other');
+    doc.activeElement = other;
+    await b.sorted(0, 1);
+    assert.equal(doc.activeElement, other);
+});
+
+test('a drop, a paste and a copy record their step before choosing a block: «Hoàn tác» chooses the block chosen before', async (t) => {
+    const { b, land } = undoRig(t);
+    // as on the page: Livewire's end of an update reloads on the next frame, and Alpine's watch of the
+    // chosen block writes it into the step on screen a moment after it changes
+    const frames = [];
+    globalThis.requestAnimationFrame = (f) => frames.push(f);
+    let sel = null;
+    Object.defineProperty(b, 'sel', {
+        configurable: true,
+        get: () => sel,
+        set: (v) => {
+            const was = sel;
+            sel = v;
+            if (v !== was) {
+                queueMicrotask(() => {
+                    if (b.hist) {
+                        b.hist.now.sel = v;
+                    }
+                });
+            }
+        },
+    });
+    const drawn = async () => {
+        await settle();
+        frames.splice(0).forEach((f) => f());
+        await settle();
+    };
+    b.$wire.sortBlocks = async (from, to) => land(() => {
+        const blocks = [...b.$wire.blocks];
+        blocks.splice(to, 0, ...blocks.splice(from, 1));
+        b.$wire.blocks = blocks;
+    });
+    b.$wire.pasteBlock = async () => land(() => {
+        b.$wire.blocks = [...b.$wire.blocks, { type: 'faq', props: {} }];
+
+        return b.$wire.blocks.length - 1;
+    });
+
+    // [cta, hero], hero chosen, dragged to the top
+    b.sel = 1;
+    await drawn();
+    await b.sorted(1, 0);
+    await drawn();
+    assert.equal(b.sel, 0);
+    assert.equal(b.hist.past.at(-1).sel, 1, 'the step before keeps hero chosen where it was');
+    assert.equal(b.hist.now.sel, 0);
+    assert.equal(await b.step(-1), true);
+    await drawn();
+    assert.deepEqual(b.$wire.blocks.map((x) => x.type), ['cta', 'hero']);
+    assert.equal(b.sel, 1, '«Hoàn tác» chooses hero in its old place');
+
+    // a paste: the pasted block chosen, the step before keeps its own choice
+    await b.paste();
+    await drawn();
+    assert.equal(b.sel, 2);
+    assert.equal(b.hist.past.at(-1).sel, 1);
+    assert.equal(b.hist.now.sel, 2);
+
+    // a copy («Nhân bản»): the same
+    b.sel = 0;
+    await drawn();
+    await b.dup(0);
+    await drawn();
+    assert.equal(b.sel, 1);
+    assert.equal(b.hist.past.at(-1).sel, 0);
+});
+
+test('a row picked while a drop is on its way stays the member\'s choice, at its block\'s new place', async (t) => {
+    const { b } = liveBuilder(t);
+    let answer;
+    b.$wire = {
+        layoutVersion: 0,
+        sortBlocks: () => new Promise((r) => {
+            answer = () => {
+                b.$wire.layoutVersion++;
+                r();
+            };
+        }),
+        $refresh: async () => {},
+    };
+    // [A B C D], C chosen; A dragged to the end
+    b.$refs.live.dataset.pbCount = '4';
+    b.sel = 2;
+    const drop = b.sorted(0, 3);
+    await settle();
+    // B picked meanwhile, on its row as drawn before the answer (its place then: 1)
+    b.pick(1);
+    answer();
+    await drop;
+    assert.equal(b.sel, 0, 'B is chosen, at its new place [B C D A]; not C, the block chosen at the drop');
 });

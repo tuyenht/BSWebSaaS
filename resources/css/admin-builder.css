@@ -435,6 +435,28 @@ html.pb-lock body {
         background: color-mix(in srgb, var(--color-primary-text) 4%, var(--color-surface));
     }
 
+    /* «Dán khối đã sao chép» (board 27:492-495): dashed and tinted in the success colour, a solid success
+       glyph square; the copied block's name on one line under it */
+    &.pb-lib--clip {
+        margin-bottom: 10px;
+        border-style: dashed;
+        border-color: color-mix(in srgb, var(--color-success) 45%, var(--color-surface));
+        background: color-mix(in srgb, var(--color-success) 8%, var(--color-surface));
+
+        .pb-lib__ic {
+            background: var(--color-success-base);
+            color: var(--color-on-primary);
+        }
+
+        .pb-lib__n {
+            color: var(--color-success-text);
+        }
+
+        &:disabled {
+            cursor: default;
+        }
+    }
+
     /* «Mẫu trang dựng sẵn» (board 27:479-483): dashed on the muted surface, a solid brand glyph square */
     &.pb-lib--tpl {
         margin-bottom: 10px;
@@ -482,6 +504,12 @@ html.pb-lock body {
     font-size: var(--text-caption);
     line-height: 1.4;
     color: var(--color-text-muted);
+}
+
+.pb-lib__d--one {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .pb-div {
@@ -576,6 +604,11 @@ html.pb-lock body {
     margin: 0;
     padding: 0;
     list-style: none;
+
+    /* on touch the rows stand 44px apart, so each handle's 44px area (below) is its own */
+    @media (any-pointer: coarse) {
+        gap: max(4px, calc(var(--spacing-hit) - var(--spacing-control-row)));
+    }
 }
 
 .pb-row {
@@ -595,6 +628,97 @@ html.pb-lock body {
         border-color: color-mix(in srgb, var(--color-primary-text) 45%, var(--color-surface));
         background: color-mix(in srgb, var(--color-primary-text) 8%, var(--color-surface));
     }
+}
+
+/* the drag handle (board 27:524): pointer and touch only, «Lên» / «Xuống» and the keys do the same. Its
+   icon keeps the board's size; its area is the size setting's small target: 24px wide with a mouse at
+   the default text size, 44 × 44 from the next size up (--spacing-tap-cell) and on touch (--spacing-hit).
+   The hit-area class takes it to that height over the row's edges without moving the rows. */
+.pb-row__h {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: var(--spacing-tap-cell);
+    min-height: var(--spacing-control-row);
+    margin-inline-end: -6px;
+    color: var(--color-text-muted);
+    cursor: grab;
+    touch-action: none;
+
+    @media not all and (any-pointer: coarse) {
+        --spacing-hit: var(--spacing-tap-cell);
+    }
+
+    @media (any-pointer: coarse) {
+        width: var(--spacing-hit);
+    }
+}
+
+body.sorting {
+    cursor: grabbing;
+}
+
+/* the gap a dragged row leaves where it would go (L3): the size of a row, a dashed accent frame and
+   «Thả vào đây» in place of the row. Dragged below the last row it only fades: the end slot says
+   «Thả vào cuối trang» instead (27:538-541), one frame at a time as on the board */
+.pb-rows .sortable-ghost {
+    opacity: 0.45;
+}
+
+.pb-rows .sortable-ghost:not(:has(+ .pb-rows__end)) {
+    opacity: 1;
+    justify-content: center;
+    gap: 6px;
+    border: 1.5px dashed var(--color-primary-text);
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--color-primary-text) 7%, var(--color-surface));
+    font-size: var(--text-caption);
+    font-weight: 600;
+    color: var(--color-primary-text);
+
+    > * {
+        display: none !important;
+    }
+
+    &::after {
+        content: attr(data-drop);
+    }
+}
+
+/* the end slot (27:538): there only while a row is dragged, a clear frame until the row would go to the
+   end, then the accent frame and «Thả vào cuối trang» */
+.pb-rows__end {
+    display: none;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 34px;
+    border: 1.5px dashed transparent;
+    border-radius: 8px;
+    font-size: var(--text-caption);
+    font-weight: 600;
+    color: transparent;
+}
+
+/* the drop arrow of the gap and of the end slot */
+.pb-rows .sortable-ghost:not(:has(+ .pb-rows__end))::before,
+.pb-rows__end::before {
+    content: '';
+    width: 12px;
+    height: 12px;
+    background: currentColor;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M3 19H21V21H3V19ZM13 13.1716L19.0711 7.1005L20.4853 8.51472L12 17L3.51472 8.51472L4.92893 7.1005L11 13.1716V2H13V13.1716Z'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+body.sorting .pb-rows__end {
+    display: flex;
+}
+
+.pb-rows .sortable-ghost + .pb-rows__end {
+    border-color: var(--color-primary-text);
+    background: color-mix(in srgb, var(--color-primary-text) 7%, var(--color-surface));
+    color: var(--color-primary-text);
 }
 
 .pb-row__b {
@@ -1005,6 +1129,14 @@ html.pb-lock body {
     height: 30px;
     flex-shrink: 0;
     border-radius: 7px;
+}
+
+.pb-sel__acts {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 9px;
+    margin-inline-start: auto;
 }
 
 .pb-sel__n {

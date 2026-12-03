@@ -737,6 +737,9 @@ final class Editor extends Component
         $this->readLangBar($entry);
         // an address with ?builder=1 opens a saved entry in the builder (a new one is saved first: openBuilder)
         $this->builderOpen = $this->ulid !== null && request()->query('builder') === '1';
+        if ($this->ulid !== null) {
+            $this->readClip();
+        }
 
         if ($this->governingWorkflow() !== null) {
             $this->loadTrail($entry->id);
@@ -1339,6 +1342,9 @@ final class Editor extends Component
             $this->saveItself(false, true);
         }
         $this->builderOpen = $this->ulid !== null;
+        if ($this->builderOpen) {
+            $this->readClip();
+        }
 
         return $this->ulid !== null ? route('admin.entries.builder-preview', ['ulid' => $this->ulid]) : null;
     }
@@ -1537,6 +1543,11 @@ final class Editor extends Component
         if (is_array($block['props'] ?? null)) {
             unset($block['props']['anchor_id']);
         }
+        if (! $this->fitsSave([...$this->blocks, $block])) {
+            $this->refuseTooBig();
+
+            return null;
+        }
         $at = $this->placeBlocks([$block], $index + 1);
         if ($this->lookSplit[$index] ?? false) {
             $this->lookSplit[$at] = true;
@@ -1546,11 +1557,70 @@ final class Editor extends Component
         return $at;
     }
 
+    /** A page body is checked as its save checks it (shared blocks new to the page must be this website's). */
+    private function pasteRule(): ValidPageJson
+    {
+        return app(ValidPageJson::class);
+    }
+
+    /** «Thêm Khối» here: the listed kinds, and a shared block where shared blocks are placed. */
+    private function pasteKinds(): array
+    {
+        $kinds = app(ComponentRegistry::class)->listedTypes();
+
+        return $this->sharedBlocksOffered() ? [...$kinds, BlockReference::TYPE] : $kinds;
+    }
+
+    /**
+     * A pasted block goes at the end of this language's layout, as a block of «Thêm Khối» does (a written
+     * body becomes the layout's first block); refused when the page holds the most blocks, the most shared
+     * blocks (for a shared block), or would be larger than a save takes.
+     *
+     * @param  array{type: string, props: array<string, mixed>}  $block
+     */
+    private function pastePlaced(array $block): ?int
+    {
+        $shared = BlockReference::is($block);
+        if ($this->blockCount() >= ValidPageJson::MAX_BLOCKS) {
+            $this->refuseBlocks(Cast::string(__('entries.pb.err_full', ['max' => ValidPageJson::MAX_BLOCKS])));
+
+            return null;
+        }
+        if ($shared && $this->sharedCapReached()) {
+            $this->refuseBlocks(Cast::string(__('entries.err_block_refs_too_many', ['max' => BlockReference::LIST_MAX])));
+
+            return null;
+        }
+        if (! $this->fitsSave([...$this->bodyBlocks(), $block])) {
+            $this->refuseTooBig();
+
+            return null;
+        }
+        if ($this->prose) {
+            $this->leaveProse();
+        }
+
+        return $this->placeBlocks([$block], null);
+    }
+
     /** Why a change of the layout was refused, shown over the page in «Trình dựng» until closed or the next change goes through. */
     private function refuseBlocks(string $why): void
     {
         $this->addError('blocks', $why);
         $this->blocksNote++;
+    }
+
+    /**
+     * This language's body as blocks in the editor's form: a written body is its one formatted-text block
+     * (none when blank).
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function bodyBlocks(): array
+    {
+        return $this->prose
+            ? (EntryProseBody::isBlank($this->bodyHtml) ? [] : [['type' => EntryProseBody::TYPE, 'props' => $this->proseLook + ['html' => $this->bodyHtml]]])
+            : $this->blocks;
     }
 
     /** How many blocks this language's body holds (a written body is one, or none when blank). */
@@ -3756,9 +3826,7 @@ final class Editor extends Component
      */
     private function builderShell(?Entry $liveRow, array $leave): array
     {
-        $body = $this->prose
-            ? (EntryProseBody::isBlank($this->bodyHtml) ? [] : [['type' => EntryProseBody::TYPE, 'props' => $this->proseLook + ['html' => $this->bodyHtml]]])
-            : $this->blocks;
+        $body = $this->bodyBlocks();
         $bytes = $body === [] ? 0 : strlen((string) json_encode($body, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
         $live = $this->ulid !== null && $this->status === EntryStatus::Published->value;
         $unit = mb_strtolower($this->unit());
