@@ -57,6 +57,6 @@ final class TextTranslationAgent implements Agent, HasStructuredOutput
     {
         $name = Locale::getDisplayLanguage($code, 'en');
 
-        return is_string($name) && $name !== '' && $name !== $code ? $name : $code;
+        return is_string($name) && $name !== $code ? $name : $code;
     }
 }

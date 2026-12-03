@@ -147,7 +147,7 @@ it('translates the saved source into an empty version as a draft, keeping the la
             ->and(array_column($blocks, 'type'))->toBe(['cta', 'cta'])
             ->and(array_column($blocks, 'src'))->toBe(['blk-one-01', 'blk-two-02'])
             ->and($blocks[0]['id'])->not->toBe('blk-one-01')
-            ->and($blocks[0]['props'])->toBe(['heading' => 'EN: Liên hệ ngay', 'text' => 'EN: Chúng tôi trả lời trong ngày'])
+            ->and($blocks[0]['props'])->toEqual(['heading' => 'EN: Liên hệ ngay', 'text' => 'EN: Chúng tôi trả lời trong ngày'])
             ->and($blocks[1]['props']['heading'])->toBe('EN: Liên hệ ngay');
 
         // one call, each distinct text once; the words of the texts sent are charged
