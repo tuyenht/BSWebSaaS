@@ -9,7 +9,6 @@ use Laravel\Ai\Contracts\Agent;
 use Laravel\Ai\Contracts\HasStructuredOutput;
 use Laravel\Ai\Promptable;
 use Locale;
-use Stringable;
 
 /**
  * The laravel/ai agent behind AnthropicTextTranslator: one call translates a JSON list of a page's
@@ -22,7 +21,7 @@ final class TextTranslationAgent implements Agent, HasStructuredOutput
 
     public function __construct(private readonly string $from, private readonly string $to) {}
 
-    public function instructions(): Stringable|string
+    public function instructions(): string
     {
         $from = self::languageName($this->from);
         $to = self::languageName($this->to);
@@ -56,8 +55,8 @@ final class TextTranslationAgent implements Agent, HasStructuredOutput
     /** The language's English name (`Vietnamese`), or its code when the system has no name for it. */
     private static function languageName(string $code): string
     {
-        $name = class_exists(Locale::class) ? Locale::getDisplayLanguage($code, 'en') : '';
+        $name = Locale::getDisplayLanguage($code, 'en');
 
-        return $name !== '' && $name !== $code ? $name : $code;
+        return is_string($name) && $name !== '' && $name !== $code ? $name : $code;
     }
 }

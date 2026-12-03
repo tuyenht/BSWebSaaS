@@ -46,6 +46,8 @@
     $cardTitle = 'm-0 text-[calc(1rem+var(--user-text-boost))] font-semibold leading-tight text-text';
     $chip = $multiLocale ? strtoupper($locale) : null;
     $glyph = 'size-[1.15em] shrink-0';
+    // why «Dịch sang N ngôn ngữ» is off (Concerns\TranslatesWithAi), or null while it may run
+    $aiWhy = $aiBar['why'] ?? null;
 @endphp
 <div class="entry-editor @container" data-entry-editor data-kind="{{ $type }}">
     <x-bs-admin::editor-frame :title="$frame['title']" :crumbs="$frame['crumbs']" :description="$frame['description']" :guide="$frame['guide']"
@@ -157,8 +159,7 @@
                                 <x-bs-admin::icon name="ri-sparkling-2" :class="$glyph" />{{ $aiBar['quota'] }}
                             </span>
                         @endif
-                        @php($aiWhy = $aiBar['why'] ?? null)
-                        <span class="inline-flex" x-data="{ busy: '', async run() {
+                        <div class="inline-flex" x-data="{ busy: '', async run() {
                                   const codes = {{ Js::from($aiBar['targets'] ?? []) }}, names = {{ Js::from($aiBar['names'] ?? []) }}, word = {{ Js::from($aiBar['busy'] ?? '') }};
                                   for (let i = 0; i < codes.length; i++) {
                                       this.busy = word.replace(':at', i + 1).replace(':count', codes.length).replace(':lang', names[codes[i]] ?? codes[i]);
@@ -178,8 +179,8 @@
                             </x-bs-admin::button>
                             <span id="lb-ai-why" class="sr-only">{{ $aiWhy ?? $aiBar['tip'] }}</span>
                             <span id="lb-ai-pv" class="sr-only">{{ $aiBar['privacy'] }}</span>
-                            <span class="sr-only" role="status" x-text="busy"></span>
-                        </span>
+                            <x-bs-admin::sr-live x-text="busy" />
+                        </div>
                     </x-slot:actions>
                 @endif
             </x-bs-admin::lang-bar>

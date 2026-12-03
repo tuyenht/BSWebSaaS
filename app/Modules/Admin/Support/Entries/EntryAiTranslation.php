@@ -79,7 +79,7 @@ final readonly class EntryAiTranslation
         if ($source === null || trim($source->title) === '') {
             return self::refuse(__('entries.ai.err_source', ['lang' => $fromName]));
         }
-        if ((EntryLangStates::read($entry->id)[$to]['done'] ?? 0) > 0) {
+        if ($this->filled($entry, $to)) {
             return self::refuse(__('entries.ai.err_filled', ['lang' => $toName]));
         }
 
@@ -123,7 +123,7 @@ final readonly class EntryAiTranslation
 
         // the entry's row first, as every entry writer takes it; then the target must still be empty
         Entry::query()->whereKey($entry->id)->lockForUpdate()->value('id');
-        if ((EntryLangStates::read($entry->id)[$to]['done'] ?? 0) > 0) {
+        if ($this->filled($entry, $to)) {
             return self::refuse(__('entries.ai.err_filled', ['lang' => $toName]));
         }
         $charged = $this->quota->charge($words, $state['limit']);
@@ -241,6 +241,17 @@ final readonly class EntryAiTranslation
         } catch (Throwable $e) {
             report($e);
         }
+    }
+
+    /**
+     * Whether the version in $locale has any of its translatable fields filled (EntryLangStates), read
+     * from the database at each call.
+     *
+     * @phpstan-impure
+     */
+    private function filled(Entry $entry, string $locale): bool
+    {
+        return (EntryLangStates::read($entry->id)[$locale]['done'] ?? 0) > 0;
     }
 
     /** @param  list<string>  $lines */

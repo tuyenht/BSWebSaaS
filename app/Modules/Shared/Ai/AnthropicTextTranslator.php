@@ -7,7 +7,6 @@ namespace App\Modules\Shared\Ai;
 use App\Modules\Shared\Contracts\TextTranslator;
 use App\Modules\Shared\Support\Cast;
 use Illuminate\Support\Facades\Log;
-use Laravel\Ai\Responses\StructuredAgentResponse;
 use Throwable;
 
 /**
@@ -73,7 +72,7 @@ final readonly class AnthropicTextTranslator implements TextTranslator
             model: Cast::string(config('bs-ai.translate.model'), 'claude-sonnet-4-6'),
             timeout: $timeout,
         );
-        $list = $response instanceof StructuredAgentResponse ? ($response->structured['translations'] ?? null) : null;
+        $list = $response->structured['translations'] ?? null;
         if (! is_array($list) || ! array_is_list($list) || count($list) !== count($texts)) {
             return null;
         }
