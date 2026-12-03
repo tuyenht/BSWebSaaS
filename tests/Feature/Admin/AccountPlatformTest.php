@@ -1,8 +1,10 @@
 <?php
 
 use App\Modules\Admin\Livewire\Account;
+use App\Modules\Admin\Support\OAuthState;
 use App\Modules\Admin\Support\PlatformSettings;
 use App\Modules\Admin\Support\SecretCipher;
+use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Identity\Models\SocialIdentity;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\TwoFactor\TwoFactorService;
@@ -10,8 +12,10 @@ use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\RateLimiter;
 use Livewire\Livewire;
 
@@ -19,8 +23,9 @@ use Livewire\Livewire;
  * «Tài khoản của tôi» on the platform console (board 23, plane «Nền tảng»): the same page as a
  * website's, in the console's frame, for operators only. It names the console instead of a
  * website, reads no website, and every change is still the signed-in operator's own. The
- * notification choices give way to the board's note (the console has no notification store yet)
- * and the linked accounts list has no «Liên kết» button there (no link flow on the console host).
+ * notification choices give way to the board's note (the console has no notification store yet).
+ * «Liên kết» links Google/Facebook to the operator's own account through the console's own start,
+ * which only ever links, on the platform's shared app, and comes back to /account?tab=linked.
  */
 
 beforeEach(function (): void {
@@ -150,7 +155,7 @@ it('shows the console\'s note in place of the notification table, and refuses a 
     expect($operator->fresh()->preferences['notifications'] ?? null)->toBeNull();
 });
 
-it('lists linked accounts with «Bỏ liên kết» on the console but no «Liên kết» button, which a website keeps', function (): void {
+it('lists linked accounts on the console with «Bỏ liên kết» and a «Liên kết» that starts the console\'s own link', function (): void {
     // Google is ready at the platform tier, so both planes offer it.
     app(PlatformSettings::class)->put('oauth_social', 'google', ['client_id' => 'g-app', 'client_secret' => SecretCipher::encrypt('g-secret'), 'enabled' => true]);
     app(PlatformSettings::class)->put('oauth_social', 'facebook', ['client_id' => 'f-app', 'client_secret' => SecretCipher::encrypt('f-secret'), 'enabled' => true]);
@@ -160,7 +165,11 @@ it('lists linked accounts with «Bỏ liên kết» on the console but no «Liê
     $console = (string) $this->actingAs($operator)->get(consoleUrl('/account?tab=linked'))->assertOk()->getContent();
     expect($console)->toContain('Google')->toContain('Facebook')
         ->toContain("openDialog('unlink', 'facebook')")
-        ->not->toContain('/oauth/google/start');
+        ->toContain('action="'.route('platform.oauth.start', ['provider' => 'google']).'"')
+        // never the website's start, which is not on this host
+        ->not->toContain('/admin/oauth/')
+        // a linked provider offers «Bỏ liên kết» only
+        ->not->toContain(route('platform.oauth.start', ['provider' => 'facebook']));
 
     consoleAccountPage($operator)->set('tab', 'linked')
         ->call('openDialog', 'unlink', 'facebook')->assertSet('dialogProvider', 'facebook')
@@ -171,7 +180,7 @@ it('lists linked accounts with «Bỏ liên kết» on the console but no «Liê
     app(Tenancy::class)->enter(1, fn () => grantRole($member, 'editor', ['entries.view']));
     $this->flushSession();
     $site = (string) $this->actingAs($member->fresh())->get('http://a.test/admin/account?tab=linked')->assertOk()->getContent();
-    expect($site)->toContain('/oauth/google/start');
+    expect($site)->toContain(e(route('admin.oauth.start', ['provider' => 'google', 'purpose' => 'connect'])));
 });
 
 it('puts «Tài khoản của tôi» in the console\'s user menu and «Tùy chọn thông báo» on its notifications page', function (): void {
@@ -240,3 +249,247 @@ it('never offers or allows turning the authenticator app off on the console', fu
         ->set('confirmPassword', 'old-password-123')->call('disableTwoFactor')->assertForbidden();
     expect($operator->fresh()->two_factor_confirmed_at)->not->toBeNull();
 });
+
+// ── «Liên kết» on the console: link a sign-in account to the operator's own account ─────────────
+// The console's start only links (whatever the address asks), reads the platform's shared app only,
+// and the shared callback brings the operator back to the console's /account?tab=linked, never to a
+// host taken from the flow.
+
+function consoleGoogleReady(): void
+{
+    app(PlatformSettings::class)->put('oauth_social', 'google', ['client_id' => 'g-app', 'client_secret' => SecretCipher::encrypt('g-secret'), 'enabled' => true]);
+}
+
+/** Starts a link on the console as $operator and returns the state sent to the provider. */
+function consoleLinkStart(object $test, User $operator, string $query = ''): string
+{
+    $location = (string) $test->actingAs($operator)->post(consoleUrl('/oauth/google/start'.$query))->headers->get('Location');
+    parse_str((string) parse_url($location, PHP_URL_QUERY), $params);
+
+    return (string) ($params['state'] ?? '');
+}
+
+function consoleCallback(string $query): string
+{
+    return consoleUrl('/oauth/callback?'.$query);
+}
+
+function linkedAuditRows(User $user): int
+{
+    return DB::connection('pgsql_admin')->table('audit_logs')
+        ->where('action', 'auth.social.linked')->where('actor_id', $user->getKey())->count();
+}
+
+it('starts a console link only for a signed-in operator, as a link, on the platform\'s shared app', function (): void {
+    consoleGoogleReady();
+    // A website's own app is never read on the console.
+    app(Tenancy::class)->enter(1, fn () => app(SettingsRepository::class)->put('oauth_social', 'google', [
+        'on' => true, 'own' => true, 'client_id' => 'site-own-app', 'client_secret' => SecretCipher::encrypt('own-secret'),
+    ]));
+
+    $this->post(consoleUrl('/oauth/google/start'))->assertRedirectContains('/login');
+
+    $member = User::factory()->create();
+    app(Tenancy::class)->enter(1, fn () => grantRole($member, 'owner', ['users.manage']));
+    $this->actingAs($member->fresh())->post(consoleUrl('/oauth/google/start'))->assertForbidden();
+    $this->flushSession();
+
+    $operator = consoleOperator();
+    $this->actingAs($operator)->post(consoleUrl('/oauth/google/start?purpose=login'))
+        ->assertRedirectContains('accounts.google.com/o/oauth2/v2/auth')
+        ->assertRedirectContains('client_id=g-app')
+        ->assertRedirectContains('code_challenge_method=S256');
+
+    $state = consoleLinkStart($this, $operator, '?purpose=email');
+    expect(Cache::get('oauth-state:'.$state))->toMatchArray([
+        'origin' => consoleUrl(), 'provider' => 'google', 'purpose' => 'connect', 'user_id' => $operator->getKey(),
+    ]);
+});
+
+it('says the provider is not set up when the platform has no shared app for it, as a website does', function (): void {
+    $operator = consoleOperator();
+
+    $this->actingAs($operator)->post(consoleUrl('/oauth/google/start'))
+        ->assertRedirect(route('platform.account', ['tab' => 'linked']))
+        ->assertSessionHasErrors(['oauth' => __('admin.oauth_provider_not_configured')]);
+
+    $html = (string) $this->actingAs($operator)->get(consoleUrl('/account?tab=linked'))->assertOk()->getContent();
+    expect($html)->toContain(e(__('admin.account.linked_none')))->not->toContain('/oauth/google/start');
+});
+
+it('links the account to the signed-in operator and comes back to the console\'s linked accounts', function (): void {
+    consoleGoogleReady();
+    app(Tenancy::class)->enter(1, fn () => app(SettingsRepository::class)->put('oauth_social', 'google', [
+        'on' => true, 'own' => true, 'client_id' => 'site-own-app', 'client_secret' => SecretCipher::encrypt('own-secret'),
+    ]));
+    Http::fake([
+        'oauth2.googleapis.com/*' => Http::response(['access_token' => 'at']),
+        'openidconnect.googleapis.com/*' => Http::response(['sub' => 'g-op', 'email' => 'op@gmail.example', 'email_verified' => true]),
+    ]);
+    $operator = consoleOperator();
+    $state = consoleLinkStart($this, $operator);
+
+    $back = $this->get(consoleCallback('code=the-code&state='.urlencode($state)))
+        ->assertRedirect(route('platform.account', ['tab' => 'linked', 'oauth' => 'connected']))
+        ->headers->get('Location');
+
+    expect(parse_url((string) $back, PHP_URL_HOST))->toBe(config('tenancy.platform_host'))
+        ->and($operator->socialIdentities()->where('provider', 'google')->value('sub'))->toBe('g-op')
+        ->and(linkedAuditRows($operator))->toBe(1);
+    // the code was exchanged with the platform's shared app, never a website's own
+    Http::assertSent(fn ($request): bool => str_contains($request->url(), 'oauth2.googleapis.com')
+        && $request['client_id'] === 'g-app' && $request['client_secret'] === 'g-secret');
+    $this->actingAs($operator)->get((string) $back)->assertOk()->assertSee(__('admin.account.linked_done'));
+});
+
+it('links nothing when the consent comes back to someone other than the operator who started it', function (): void {
+    consoleGoogleReady();
+    Http::fake([
+        'oauth2.googleapis.com/*' => Http::response(['access_token' => 'at']),
+        'openidconnect.googleapis.com/*' => Http::response(['sub' => 'g-victim', 'email' => 'v@gmail.example', 'email_verified' => true]),
+    ]);
+    $operator = consoleOperator();
+
+    // the consent page passed to another signed-in person
+    $state = consoleLinkStart($this, $operator);
+    $other = consoleOperator('support');
+    $this->flushSession(); // their own browser session
+    $this->actingAs($other)->get(consoleCallback('code=the-code&state='.urlencode($state)))
+        ->assertRedirect(route('platform.account', ['tab' => 'linked', 'oauth_error' => 'failed']));
+
+    // or finished by nobody signed in
+    $this->flushSession();
+    $state = consoleLinkStart($this, $operator);
+    expect($state)->not->toBe('');
+    auth()->logout();
+    $this->get(consoleCallback('code=the-code&state='.urlencode($state)))
+        ->assertRedirect(route('platform.account', ['tab' => 'linked', 'oauth_error' => 'failed']));
+
+    expect(SocialIdentity::query()->where('sub', 'g-victim')->exists())->toBeFalse()
+        ->and(linkedAuditRows($operator))->toBe(0)->and(linkedAuditRows($other))->toBe(0);
+    Http::assertNothingSent();
+});
+
+it('starts a link only from the page\'s own form, and ends it when the password changed since', function (): void {
+    consoleGoogleReady();
+    Http::fake([
+        'oauth2.googleapis.com/*' => Http::response(['access_token' => 'at']),
+        'openidconnect.googleapis.com/*' => Http::response(['sub' => 'g-op', 'email' => 'op@gmail.example', 'email_verified' => true]),
+    ]);
+    $operator = consoleOperator();
+
+    // a plain link from anywhere cannot start one; the page posts its form with the CSRF token
+    $this->actingAs($operator)->get(consoleUrl('/oauth/google/start'))->assertNotFound();
+    expect((string) $this->actingAs($operator)->get(consoleUrl('/account?tab=linked'))->getContent())
+        ->toMatch('~<form method="POST" action="'.preg_quote(route('platform.oauth.start', ['provider' => 'google']), '~').'"[^>]*>\\s*<input type="hidden" name="_token"~');
+
+    // the password changes (a stolen session is ended that way) before the consent comes back
+    $state = consoleLinkStart($this, $operator);
+    $operator->forceFill(['password' => Hash::make('a-new-password-2026')])->save();
+    $this->get(consoleCallback('code=the-code&state='.urlencode($state)))->assertRedirect(route('platform.login'));
+
+    expect($operator->socialIdentities()->count())->toBe(0)->and(linkedAuditRows($operator))->toBe(0)
+        ->and(auth()->check())->toBeFalse();
+    Http::assertNothingSent();
+});
+
+it('links nothing for an operator whose platform role was removed after the start', function (): void {
+    consoleGoogleReady();
+    Http::fake([
+        'oauth2.googleapis.com/*' => Http::response(['access_token' => 'at']),
+        'openidconnect.googleapis.com/*' => Http::response(['sub' => 'g-op', 'email' => 'op@gmail.example', 'email_verified' => true]),
+    ]);
+    $operator = consoleOperator('support');
+    $state = consoleLinkStart($this, $operator);
+
+    app(PlatformAccess::class)->onPlatform(fn () => $operator->removeRole('support'));
+    app(PlatformAccess::class)->forgetMemo();
+    $this->get(consoleCallback('code=the-code&state='.urlencode($state)))
+        ->assertRedirect(route('platform.account', ['tab' => 'linked', 'oauth_error' => 'failed']));
+
+    expect($operator->socialIdentities()->count())->toBe(0)->and(linkedAuditRows($operator))->toBe(0);
+    Http::assertNothingSent();
+});
+
+it('refuses an identity that is already another account\'s, as a website does', function (): void {
+    consoleGoogleReady();
+    $other = User::factory()->create();
+    SocialIdentity::query()->create(['user_id' => $other->id, 'provider' => 'google', 'sub' => 'g-taken', 'email' => $other->email]);
+    Http::fake([
+        'oauth2.googleapis.com/*' => Http::response(['access_token' => 'at']),
+        'openidconnect.googleapis.com/*' => Http::response(['sub' => 'g-taken', 'email' => $other->email, 'email_verified' => true]),
+    ]);
+    $operator = consoleOperator();
+    $state = consoleLinkStart($this, $operator);
+
+    $this->get(consoleCallback('code=the-code&state='.urlencode($state)))
+        ->assertRedirect(route('platform.account', ['tab' => 'linked', 'oauth_error' => 'already_linked']));
+
+    expect($operator->socialIdentities()->count())->toBe(0)
+        ->and(SocialIdentity::query()->where('sub', 'g-taken')->value('user_id'))->toBe($other->id)
+        ->and(linkedAuditRows($operator))->toBe(0);
+});
+
+it('refuses a forged, reused or mismatched state, and links nothing', function (): void {
+    consoleGoogleReady();
+    Http::fake([
+        'oauth2.googleapis.com/*' => Http::response(['access_token' => 'at']),
+        'openidconnect.googleapis.com/*' => Http::response(['sub' => 'g-op', 'email' => 'op@gmail.example', 'email_verified' => true]),
+    ]);
+    $operator = consoleOperator();
+
+    // never ours
+    $this->get(consoleCallback('code=the-code&state=forged'))
+        ->assertRedirect(consoleUrl('/login?oauth_error=state_mismatch'));
+
+    // a console flow asking for anything but a link (only ever a link starts on the console)
+    Cache::put('oauth-state:the-state', [
+        'origin' => consoleUrl(), 'provider' => 'google', 'purpose' => 'login',
+        'verifier' => 'v', 'user_id' => $operator->getKey(), 'nonce' => 'n',
+    ], 600);
+    $this->get(consoleCallback('code=the-code&state=the-state'))
+        ->assertRedirect(consoleUrl('/login?oauth_error=failed'));
+    // …also when the provider answered with an error
+    Cache::put('oauth-state:the-state', [
+        'origin' => consoleUrl(), 'provider' => 'google', 'purpose' => 'email',
+        'verifier' => 'v', 'user_id' => $operator->getKey(), 'nonce' => 'n',
+    ], 600);
+    $this->get(consoleCallback('error=access_denied&state=the-state'))
+        ->assertRedirect(consoleUrl('/login?oauth_error=failed'));
+    Http::assertNothingSent();
+
+    // used once, then again: the second visit links nothing and goes back to the linked accounts
+    $state = consoleLinkStart($this, $operator);
+    $this->get(consoleCallback('code=the-code&state='.urlencode($state)))->assertRedirectContains('oauth=connected');
+    $operator->socialIdentities()->delete();
+    $this->get(consoleCallback('code=the-code&state='.urlencode($state)))
+        ->assertRedirect(route('platform.account', ['tab' => 'linked', 'oauth_error' => 'state_mismatch']));
+    expect($operator->socialIdentities()->count())->toBe(0);
+
+    // the provider said no
+    $state = consoleLinkStart($this, $operator);
+    $this->get(consoleCallback('error=access_denied&state='.urlencode($state)))
+        ->assertRedirect(route('platform.account', ['tab' => 'linked', 'oauth_error' => 'failed']));
+});
+
+it('never sends a link back to a host that is not the console or a verified website', function (string $origin): void {
+    consoleGoogleReady();
+    $operator = consoleOperator();
+    Cache::put('oauth-state:the-state', [
+        'origin' => $origin, 'provider' => 'google', 'purpose' => 'connect',
+        'verifier' => 'v', 'user_id' => $operator->getKey(), 'nonce' => 'n',
+    ], 600);
+
+    $location = (string) $this->get(consoleCallback('code=the-code&state=the-state'))->headers->get('Location');
+
+    expect($location)->toBe(consoleUrl('/login?oauth_error=failed'))
+        ->and($operator->socialIdentities()->count())->toBe(0);
+
+    // the same host in a signed state whose single-use entry is gone
+    $location = (string) $this->get(consoleCallback('state='.urlencode(OAuthState::mint($origin))))->headers->get('Location');
+    expect($location)->toBe(consoleUrl('/login?oauth_error=state_mismatch'));
+})->with([
+    'another host' => ['https://evil.example'],
+    'the console\'s name inside another host' => [fn (): string => 'https://'.config('tenancy.platform_host').'.evil.example'],
+    'the console\'s name under another host' => [fn (): string => 'https://evil.'.config('tenancy.platform_host')],
+]);
