@@ -182,6 +182,30 @@ return new class extends Migration {
         DB::table('sites')->where('id', 0)->update(['name' => 'x']);
     }
 };"; git -C "$SRC" add -A && gitc -m notxdata; NOTXDATA=$(git -C "$SRC" rev-parse HEAD)
+branch t-notxconn; w database/migrations/2300_01_01_000000_add_col_and_idx.php "<?php
+return new class extends Migration {
+    public \$withinTransaction = false;
+    public function up(): void {
+        Schema::connection('pgsql_admin')->table('sites', fn (\$t) => \$t->text('extra')->nullable());
+        DB::connection()->getSchemaBuilder()->table('sites', fn (\$t) => \$t->index('extra'));
+    }
+};"; git -C "$SRC" add -A && gitc -m notxconn; NOTXCONN=$(git -C "$SRC" rev-parse HEAD)
+branch t-notxctor; w database/migrations/2300_01_01_000000_add_col_and_idx.php "<?php
+return new class extends Migration {
+    public function __construct() { \$this->withinTransaction = FALSE; }
+    public function up(): void {
+        Schema::table('sites', fn (\$t) => \$t->text('extra')->nullable());
+    }
+};"; git -C "$SRC" add -A && gitc -m notxctor; NOTXCTOR=$(git -C "$SRC" rev-parse HEAD)
+branch t-notxlate; w database/migrations/2300_01_01_000000_add_col_and_idx.php "<?php
+return new class extends Migration {
+    public function up(): void {
+        Schema::table('sites', fn (\$t) => \$t->text('extra')->nullable());
+    }
+    public function down(): void {
+    }
+    /** run each statement on its own */ public \$withinTransaction = false;
+};"; git -C "$SRC" add -A && gitc -m notxlate; NOTXLATE=$(git -C "$SRC" rev-parse HEAD)
 # a big file: under pipefail a grep -q that stops early used to kill its writer and lose the flags
 branch t-big; { printf '%s\n' '<?php' 'return new class extends Migration {' '    public $withinTransaction = false;' '    public function up(): void {' \
     "        Schema::table('sites', fn (\$t) => \$t->text('extra')->nullable());"
@@ -490,7 +514,7 @@ ok '[ "$RC" = 1 ] && says "DỪNG (bước 3)"' "step 3 stops while an old migra
 echo 2150_01_01_000000_shipped_earlier >> "$FAKE/migrations.txt"; launch 3; OLD=$KEEP
 ok '[ "$RC" = 0 ] && says "===== XONG" && says "OK   migration mới nhất đã chạy = 2150_01_01_000000_shipped_earlier"' "the resume reads the newest migration again, and step 7 expects the one run meanwhile"
 [ "$RC" = 0 ] || tail -8 "$OUT"
-echo "== a new migration outside a transaction that touches a table needs its reason in MIG_NOTX_OK"
+echo "== a new migration outside a transaction needs its reason in MIG_NOTX_OK"
 CC_REL=('DECLARED=(migration)' 'MIGRATIONS=(2300_01_01_000000_add_col_and_idx)' 'declare -gA MIG_OK=([2300_01_01_000000_add_col_and_idx]="test")')
 NOTX_REL=("${CC_REL[@]}" 'declare -gA MIG_NOTX_OK=([2300_01_01_000000_add_col_and_idx]="only a short column add")')
 fresh "$COLCONC"; release "${CC_REL[@]}"; launch
@@ -504,7 +528,11 @@ ok '! says "MIG_NOTX_OK" && says "OK   migration mới (theo thứ tự tên)" &
 fresh "$TXIDX"; release "${CC_REL[@]}"; launch
 ok '! says "MIG_NOTX_OK" && says "OK   migration mới (theo thứ tự tên)"' "inside a transaction a column change beside an index needs no reason"
 fresh "$NOTXDATA"; release "${CC_REL[@]}"; launch
-ok '! says "MIG_NOTX_OK" && says "OK   migration mới (theo thứ tự tên)"' "outside a transaction a file that touches no table needs no reason"
+ok '[ "$RC" = 1 ] && says "MIG_NOTX_OK"' "outside a transaction even a data-only file stops without its reason (whether it touches a table is not read)"
+for c in "$NOTXCONN" "$NOTXCTOR" "$NOTXLATE"; do
+    fresh "$c"; release "${CC_REL[@]}"; launch
+    ok '[ "$RC" = 1 ] && says "DỪNG (bước 1)" && says "MIG_NOTX_OK"' "outside a transaction, written as $(git -C "$SRC" log -1 --format=%s "$c"), stops without its reason"
+done
 fresh "$TXIDX"; release "${CC_REL[@]}" 'declare -gA MIG_NOTX_OK=([2300_01_01_000000_other]="stale")'; launch
 ok '[ "$RC" = 1 ] && says "tệp khai báo nêu migration không có trong bản này: 2300_01_01_000000_other"' "a MIG_NOTX_OK reason for a migration not in the release stops"
 FL=$(for i in $(seq 1 30); do bash "$HERE/../deploy.sh" flags "$SRC" "$BIG" | awk -F'\t' '$1=="2300_01_01_000000_add_col_and_idx" {print $2}'; done | sort -u | tr '\n' ';')

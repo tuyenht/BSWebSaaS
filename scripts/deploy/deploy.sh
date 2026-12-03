@@ -203,7 +203,7 @@ mig_scan() { # mig_scan <git dir> <commit> <name>: the file without its down() b
 MIG_NONADD='->change\(|->drop[A-Za-z]*\(|Schema::drop|rename|nullable\(false\)|SET NOT NULL|DROP (TABLE|COLUMN|INDEX|CONSTRAINT|VIEW|TYPE)|ALTER COLUMN|TRUNCATE|DELETE FROM|INSERT INTO|UPDATE[[:space:]]+[^[:space:](]+([[:space:]]+(AS[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*)?[[:space:]]+SET[[:space:]]|DB::(table|select|insert|update|delete|statement|unprepared|connection)\b|->(insert|insertGetId|insertOrIgnore|insertUsing|upsert|updateOrInsert|increment|decrement|incrementEach|decrementEach|exec|create|createMany|saveMany|attach|detach|sync|syncWithoutDetaching|push)\(|->(update|delete|forceDelete|save|restore|touch)(Quietly|OrFail)?\(|getPdo|Artisan::(call|callSilent|queue)\(|\$this->call(Silent|With|Once)?\('
 MIG_ELOQUENT='::(create|insert|upsert|firstOrCreate|updateOrCreate|forceCreate|query|where|destroy|forceDestroy|truncate|all|find|findOrFail|first)\('   # Model::create(…) & co.; Schema::create is removed first
 mig_flags() { # mig_flags <git dir> <commit> <name> → space list of: raw nonadd table concurrent
-    local t f= e
+    local t f= e w
     t=$(mig_scan "$@")
     # every match reads a here-string, never a pipe: under pipefail, grep -q stopping at its first match can kill
     # the writer with SIGPIPE and turn a hit into a miss (a flag lost now and then)
@@ -212,7 +212,10 @@ mig_flags() { # mig_flags <git dir> <commit> <name> → space list of: raw nonad
     { grep -qiE -e "$MIG_NONADD" <<< "$t" || grep -qE "$MIG_ELOQUENT" <<< "$e"; } && f="$f nonadd"
     grep -qE 'Schema::(table|create|rename|drop)|ALTER TABLE' <<< "$t" && f="$f table"
     case "$f" in *raw*) case "$f" in *table*) ;; *) f="$f table" ;; esac ;; esac   # raw SQL: assume it touches a table
-    grep -qE '\$withinTransaction[[:space:]]*=[[:space:]]*false' <<< "$t" && f="$f concurrent"
+    # read on the whole file, any case, any place (a constructor, after down(), behind a comment): a miss here means no
+    # MIG_NOTX_OK check at all, a false hit only asks for one line of reason
+    w=$(git -C "$1" show "$2:database/migrations/$3.php")
+    grep -qiE 'withinTransaction[[:space:]]*=[[:space:]]*false' <<< "$w" && f="$f concurrent"
     echo "${f# }"
 }
 env_names() { # env_names <git dir> <commit>: env('X') names in config/bootstrap + keys of .env.example
@@ -251,10 +254,10 @@ analyse() {
         FLAGS[$m]=$(mig_flags "$g" "$TARGET" "$m")
         # outside a transaction each statement commits alone: a column change followed by a long step (an index,
         # CONCURRENTLY or not, a key, a foreign key, VALIDATE) leaves PgBouncer's plans for that table stale for as long
-        # as the step runs, and every select * on it fails with «cached plan». No pattern reads that reliably from PHP,
-        # so a person states it: such a file needs its reason in MIG_NOTX_OK (.claude/rules/migrations.md)
-        if [[ " ${FLAGS[$m]} " == *" concurrent "* && " ${FLAGS[$m]} " == *" table "* ]]; then
-            [ -n "${MIG_NOTX_OK[$m]:-}" ] || die "migration $m chạy ngoài giao dịch (\$withinTransaction = false) và chạm bảng: tệp khai báo phải ghi trong MIG_NOTX_OK vì sao tệp không vừa đổi cột vừa có bước dài sau đó (chỉ mục CONCURRENTLY hay thường, khóa, khóa ngoại, VALIDATE). Nếu có cả hai: tách làm hai tệp, tệp đầu chỉ có lệnh đổi cột ngắn; để chung thì suốt bước dài, truy vấn qua PgBouncer vào bảng đó báo lỗi «cached plan» (.claude/rules/migrations.md)"
+        # as the step runs, and every select * on it fails with «cached plan». No pattern reads that (nor even whether a
+        # file touches a table) reliably from PHP, so a person states it: every such file needs its reason in MIG_NOTX_OK
+        if [[ " ${FLAGS[$m]} " == *" concurrent "* ]]; then
+            [ -n "${MIG_NOTX_OK[$m]:-}" ] || die "migration $m chạy ngoài giao dịch (\$withinTransaction = false): tệp khai báo phải ghi trong MIG_NOTX_OK vì sao tệp không vừa đổi cột vừa có bước dài sau đó (chỉ mục CONCURRENTLY hay thường, khóa, khóa ngoại, VALIDATE). Nếu có cả hai: tách làm hai tệp, tệp đầu chỉ có lệnh đổi cột ngắn; để chung thì suốt bước dài, truy vấn qua PgBouncer vào bảng đó báo lỗi «cached plan» (.claude/rules/migrations.md)"
         fi
         case " ${FLAGS[$m]} " in *" raw "*|*" nonadd "*)
             [ -n "${MIG_OK[$m]:-}" ] || die "migration $m có SQL viết tay hoặc thay đổi không chỉ thêm (${FLAGS[$m]}): tệp khai báo phải ghi lý do trong MIG_OK"
