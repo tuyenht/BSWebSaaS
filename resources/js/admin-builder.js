@@ -226,9 +226,36 @@ function unmark() {
 }
 
 /**
+ * The groups of a block's fields in the right panel (board 27, Alpine.data 'bsFieldGroups', one per
+ * block's form; FieldGroups.php draws them): `first` opens at the start. A member's own toggles stay
+ * until the next click on the page, which opens only the group of the field it marks (`only(key)`,
+ * from markHint's `pb-grp` event) or, with no field marked, only the first again (`only(null)`).
+ * Kept in the browser: opening or closing a group asks the server nothing.
+ */
+export function fieldGroups(first) {
+    return {
+        opened: { [first]: true },
+
+        isOpen(key) {
+            return this.opened[key] === true;
+        },
+
+        toggle(key) {
+            this.opened = { ...this.opened, [key]: !this.isOpen(key) };
+        },
+
+        only(key) {
+            this.opened = { [typeof key === 'string' && key !== '' ? key : first]: true };
+        },
+    };
+}
+
+/**
  * Block i was chosen by a click on the page with `hint`: once its form is drawn and shown (a few
- * frames at most), the field holding the hint is marked and scrolled into view. `still()` says
- * whether block i is still the one chosen. Returns a promise of the field marked (or null).
+ * frames at most), the field holding the hint is marked and scrolled into view; a form in groups
+ * opens the field's group and closes the others, or opens only its first group when no field holds
+ * the hint (a click with no hint too). `still()` says whether block i is still the one chosen.
+ * Returns a promise of the field marked (or null).
  */
 export function markHint(panel, i, hint, still = () => true) {
     const run = ++hit.run;
@@ -241,23 +268,31 @@ export function markHint(panel, i, hint, still = () => true) {
                 return done(null);
             }
             const fields = fieldsIn(panel, i);
-            if (!fields.some((f) => f.at.getClientRects().length > 0)) {
+            const box = panel.querySelector(`[data-pb-groups="${i}"]`);
+            // a form in groups shows at least its group buttons; a field in a closed group is hidden
+            if (!(box ? box.getClientRects().length > 0 : fields.some((f) => f.at.getClientRects().length > 0))) {
                 return ++tries < 30 ? requestAnimationFrame(go) : done(null);
             }
-            const k = matchField(fields, hint);
-            if (k < 0) {
+            const k = hint ? matchField(fields, hint) : -1;
+            const at = k < 0 ? null : fields[k].at;
+            if (box) {
+                const Ev = box.ownerDocument.defaultView.CustomEvent;
+                box.dispatchEvent(new Ev('pb-grp', { detail: at?.closest('[data-pb-grp]')?.dataset.pbGrp ?? null }));
+            }
+            if (!at) {
                 return done(null);
             }
-            const at = fields[k].at;
             at.classList.add('pb-hit');
             hit.el = at;
             document.addEventListener('pointerdown', away, true);
             document.addEventListener('focusin', away, true);
-            // a drawer slid out (narrow screens) is not scrolled
-            if (shownEl(at)) {
-                at.scrollIntoView({ block: 'nearest', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-            }
-            done(at);
+            // once its group shows (Alpine redraws on its next tick); a drawer slid out (narrow screens) is not scrolled
+            requestAnimationFrame(() => {
+                if (run === hit.run && shownEl(at)) {
+                    at.scrollIntoView({ block: 'nearest', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+                }
+                done(at);
+            });
         };
         requestAnimationFrame(go);
     });
@@ -1012,9 +1047,10 @@ export function builder(cfg) {
             } else if ((d.type === 'select' || d.type === 'insert') && current(this.frames[this.shown], this.rev)) {
                 if (d.type === 'select') {
                     this.choose(d.i, d.kb === true);
-                    // a pointer's click: the field holding what was under it, once the form shows
-                    if (d.kb !== true && d.hint) {
-                        markHint(document.getElementById('pb-right'), d.i, d.hint, () => this.sel === d.i);
+                    // a pointer's click: the field holding what was under it (and its group), once the form shows
+                    const panel = globalThis.document?.getElementById('pb-right');
+                    if (d.kb !== true && panel) {
+                        markHint(panel, d.i, d.hint ?? null, () => this.sel === d.i);
                     } else {
                         unmark();
                     }
@@ -2107,4 +2143,5 @@ if (typeof window !== 'undefined' && window.Alpine) {
     window.Alpine.data('bsTplPick', tplPick);
     window.Alpine.data('bsInsPick', insPick);
     window.Alpine.data('bsPageCode', pageCode);
+    window.Alpine.data('bsFieldGroups', fieldGroups);
 }
