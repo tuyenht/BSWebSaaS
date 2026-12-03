@@ -3,19 +3,30 @@
 use App\Modules\Admin\Livewire\Catalog\Editor;
 use App\Modules\Admin\Livewire\Media\Library;
 use App\Modules\Admin\Support\MediaUsageLocator;
+use App\Modules\Admin\Support\Settings\BranchList;
+use App\Modules\Admin\Support\Settings\FloatingContactInput;
+use App\Modules\Admin\Support\Settings\HeadingDecorInput;
 use App\Modules\Catalog\Actions\ForceDeleteProducts;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Models\ProductTranslation;
+use App\Modules\Cms\Models\ContentBlock;
+use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Support\BlockMediaUsage;
+use App\Modules\Cms\Support\ContentBlockMediaReconciler;
 use App\Modules\Identity\Models\User;
 use App\Modules\Media\Models\Media;
+use App\Modules\Media\Models\Mediable;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Tenancy\Context\SiteLocale as SiteLanguages;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteProfile;
+use App\Modules\Tenancy\Models\SiteSetting;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Number;
 use Livewire\Livewire;
 
 /*
@@ -294,7 +305,7 @@ it('lists the first products of many, counts all of them, and says how many more
     $me = dulUser('author');
     $admin = dulUser('admin');
     $file = dulFile('logo', $me);
-    $max = MediaUsageLocator::PRODUCTS_LISTED;
+    $max = MediaUsageLocator::LISTED;
     // in the language of this round, whatever the last request left set
     $say = fn (string $key, array $with = []): string => __($key, $with, $locale);
 
@@ -311,7 +322,7 @@ it('lists the first products of many, counts all of them, and says how many more
         expect(DB::table('mediables')->where('collection', 'description')->where('mediable_id', $products[0]->id)->update(['sort_order' => 1]))->toBe(1);
         $locator = app(MediaUsageLocator::class);
         $places = $locator->placesOf($file, 'vi');
-        expect($places['more'])->toBe(['gallery' => 0, 'description' => 0])->and($places['total'])->toBe($max)->and($places['listed'])->toHaveCount($max);
+        expect($places['more'])->toBe(['gallery' => 0, 'description' => 0, 'cover' => 0, 'content' => 0])->and($places['total'])->toBe($max)->and($places['listed'])->toHaveCount($max);
         app()->setLocale($locale);
         Livewire::actingAs($me)->test(Library::class)->call('openDetail', $file->ulid)
             ->assertSeeHtml(e($say('media.drw.g_description')).' · '.$max.'<')
@@ -322,7 +333,7 @@ it('lists the first products of many, counts all of them, and says how many more
         $products[0]->images()->create(['media_id' => $file->id, 'position' => 0]);
         $places = $locator->placesOf($file, 'vi');
         $shown = array_map(fn (Product $product): string => route('admin.catalog.edit', ['ulid' => $product->ulid]), array_slice($products, 0, $max));
-        expect($places['more'])->toBe(['gallery' => 0, 'description' => 2])->and($places['total'])->toBe($max + 3)
+        expect($places['more'])->toBe(['gallery' => 0, 'description' => 2, 'cover' => 0, 'content' => 0])->and($places['total'])->toBe($max + 3)
             ->and($places['total'])->toBe($locator->countsFor([$file])[$file->id])
             ->and($locator->usagesFor($file, 'vi'))->toBe($places['listed'])
             ->and(array_column($places['listed'], 'url'))->toBe([$shown[0], ...$shown])
@@ -351,7 +362,7 @@ it('lists the first products of many galleries too, counts all of them, and says
     $me = dulUser('author');
     $admin = dulUser('admin');
     $file = dulFile('logo', $me);
-    $max = MediaUsageLocator::PRODUCTS_LISTED;
+    $max = MediaUsageLocator::LISTED;
 
     app(Tenancy::class)->enter(1, function () use ($me, $admin, $file, $max, $locale): void {
         $products = [];
@@ -379,7 +390,7 @@ it('lists the first products of many galleries too, counts all of them, and says
         DB::statement('set local enable_indexscan = on');
         DB::statement('set local enable_bitmapscan = on');
         $shown = array_map(fn (Product $product): string => route('admin.catalog.edit', ['ulid' => $product->ulid]), array_slice($products, 0, $max));
-        expect($places['more'])->toBe(['gallery' => 1, 'description' => 0])
+        expect($places['more'])->toBe(['gallery' => 1, 'description' => 0, 'cover' => 0, 'content' => 0])
             ->and($places['total'])->toBe($max + 3)
             ->and($places['total'])->toBe($locator->countsFor([$file])[$file->id])
             ->and(array_slice(array_column($places['listed'], 'url'), 0, $max))->toBe($shown)
@@ -430,7 +441,7 @@ it('reads of the products only what a row shows, and of one file the same number
             ->and($of('select "id", "product_id", "locale", "name" from "product_translations"'))->toHaveCount(1)
             ->and(implode("\n", $one))->not->toContain('select * from "products"')->not->toContain('select * from "product_translations"');
 
-        foreach (range(1, MediaUsageLocator::PRODUCTS_LISTED + 3) as $i) {
+        foreach (range(1, MediaUsageLocator::LISTED + 3) as $i) {
             dulProduct($file, "sp-{$i}", sku: null);
         }
         expect($log())->toHaveCount(count($one));
@@ -471,4 +482,106 @@ it('keeps the library on a flat number of queries, however many descriptions sho
         app(Tenancy::class)->enter(1, fn () => dulProduct($file, "sp-{$i}", sku: null));
     }
     expect(countQueries(fn () => $this->actingAs($me)->get('http://a.test/admin/media')->assertOk()))->toBe($one);
+});
+
+it('lists the first covers and contents of many, counts all of them, and says how many more places there are', function (string $locale): void {
+    $me = dulUser('author');
+    $admin = dulUser('admin');
+    $file = dulFile('logo', $me);
+    $max = MediaUsageLocator::LISTED;
+    $say = fn (string $key, array $with = []): string => __($key, $with, $locale);
+
+    app(Tenancy::class)->enter(1, function () use ($me, $admin, $file, $max, $locale, $say): void {
+        // cover: as many posts as are listed, then two categories; a post in the Trash counts nowhere
+        foreach (range(1, $max) as $i) {
+            Entry::query()->create(['type' => 'post', 'status' => 'published', 'cover_media_id' => $file->id, 'meta' => []]);
+        }
+        Entry::query()->create(['type' => 'post', 'status' => 'published', 'cover_media_id' => $file->id, 'meta' => []])->delete();
+        $categories = [];
+        foreach ([1, 2] as $i) {
+            $categories[] = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => $i, 'cover_media_id' => $file->id]);
+        }
+        // content: one page more than are listed, a category's own slot and the site's own slots
+        foreach (range(1, $max + 1) as $i) {
+            $page = Entry::query()->create(['type' => 'page', 'status' => 'published', 'meta' => []]);
+            Mediable::query()->create(['media_id' => $file->id, 'mediable_type' => 'entry', 'mediable_id' => $page->id, 'collection' => BlockMediaUsage::COLLECTION]);
+        }
+        Mediable::query()->create(['media_id' => $file->id, 'mediable_type' => 'taxonomy', 'mediable_id' => $categories[0]->id, 'collection' => BlockMediaUsage::COLLECTION]);
+        Mediable::query()->create(['media_id' => $file->id, 'mediable_type' => 'site_setting', 'mediable_id' => SiteSetting::query()->create(['group_name' => 'storefront', 'key' => 'layout_blocks', 'value' => []])->id, 'collection' => BlockMediaUsage::COLLECTION]);
+
+        $locator = app(MediaUsageLocator::class);
+        $places = $locator->placesOf($file, 'vi');
+        $roles = array_count_values(array_column($places['listed'], 'role'));
+        expect($places['more'])->toBe(['gallery' => 0, 'description' => 0, 'cover' => 2, 'content' => 3])
+            ->and($roles)->toBe(['cover' => $max, 'content' => $max])
+            ->and($places['total'])->toBe(2 * $max + 5)
+            ->and($places['total'])->toBe($locator->countsFor([$file])[$file->id])
+            // the pages come first, by when they were made
+            ->and(array_column(array_filter($places['listed'], fn (array $u): bool => $u['role'] === 'content'), 'kind'))->toBe(array_fill(0, $max, 'page'));
+
+        $two = '>'.e(trans_choice('media.more_places', 2, ['n' => 2], $locale)).'</p>';
+        $three = '>'.e(trans_choice('media.more_places', 3, ['n' => 3], $locale)).'</p>';
+        expect($two)->toContain('2')->not->toContain('media.more_places')->not->toContain('|');
+        app()->setLocale($locale);
+        Livewire::actingAs($me)->test(Library::class)->call('openDetail', $file->ulid)
+            ->assertSee($say('media.drw.used', ['n' => 2 * $max + 5]))
+            ->assertSeeHtml(e($say('media.drw.g_cover')).' · '.($max + 2).'<')
+            ->assertSeeHtml(e($say('media.drw.g_content')).' · '.($max + 3).'<')
+            ->assertSeeHtml($two)->assertSeeHtml($three)
+            ->assertDontSeeHtml(e(trans_choice('media.more_products', 2, ['n' => 2], $locale)));
+        app()->setLocale($locale);
+        Livewire::actingAs($admin)->test(Editor::class)->call('openImagePicker', 'gallery')->call('openPickerDetail', $file->ulid)
+            ->assertSee($say('media.picker_detail_used_count', ['count' => 2 * $max + 5]))
+            ->assertSeeHtml($two)->assertSeeHtml($three);
+    });
+    // a count of a thousand or more is written the way the language writes numbers
+    expect(Number::format(1840, locale: 'vi'))->toBe('1.840')->and(Number::format(1840, locale: 'en'))->toBe('1,840');
+})->with(['vi', 'en', 'ja', 'zh']);
+
+it('names the picker detail panel\'s close button in every language', function (string $locale): void {
+    $admin = dulUser('admin');
+    $file = dulFile('logo', $admin);
+    app()->setLocale($locale);
+
+    app(Tenancy::class)->enter(1, function () use ($admin, $file, $locale): void {
+        $close = e(__('media.picker_detail_close', [], $locale));
+        expect($close)->not->toBe('media.picker_detail_close');
+        Livewire::actingAs($admin)->test(Editor::class)->call('openImagePicker', 'gallery')->call('openPickerDetail', $file->ulid)
+            ->assertSeeHtml('wire:click="closePickerDetail" aria-label="'.$close.'" title="'.$close.'"');
+    });
+})->with(['vi', 'en', 'ja', 'zh']);
+
+it('lists every kind of content place with few of them, a category under both its groups, and shared blocks by name', function (): void {
+    $me = dulUser('author');
+    $file = dulFile('logo', $me);
+    $max = MediaUsageLocator::LISTED;
+
+    app(Tenancy::class)->enter(1, function () use ($file, $max): void {
+        $use = fn (string $type, int $id, string $collection = BlockMediaUsage::COLLECTION) => Mediable::query()->create(
+            ['media_id' => $file->id, 'mediable_type' => $type, 'mediable_id' => $id, 'collection' => $collection]);
+        $category = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 0, 'cover_media_id' => $file->id]);
+        $use('taxonomy', $category->id);
+        $setting = SiteSetting::query()->create(['group_name' => 'storefront', 'key' => 'layout_blocks', 'value' => []]);
+        foreach ([BlockMediaUsage::COLLECTION, BranchList::COLLECTION, FloatingContactInput::ICON_COLLECTION, HeadingDecorInput::MASK_COLLECTION] as $collection) {
+            $use('site_setting', $setting->id, $collection);
+        }
+        // more shared blocks than are listed, made in the reverse order of their names
+        foreach (range($max + 1, 1) as $i) {
+            $block = ContentBlock::query()->create(['key' => "khoi-{$i}", 'name' => sprintf('Khối %03d', $i), 'region' => 'inline', 'status' => 'published']);
+            $use(ContentBlockMediaReconciler::OWNER, $block->id);
+        }
+
+        $locator = app(MediaUsageLocator::class);
+        $places = $locator->placesOf($file, 'vi');
+        $content = array_values(array_filter($places['listed'], fn (array $u): bool => $u['role'] === 'content'));
+        $blocks = array_values(array_filter($content, fn (array $u): bool => $u['kind'] === 'block'));
+        expect($places['more'])->toBe(['gallery' => 0, 'description' => 0, 'cover' => 0, 'content' => 6])
+            ->and($places['total'])->toBe($locator->countsFor([$file])[$file->id])
+            ->and($places['total'])->toBe(1 + 1 + 4 + $max + 1)
+            ->and(array_column(array_filter($places['listed'], fn (array $u): bool => $u['role'] === 'cover'), 'kind'))->toBe(['category'])
+            // the site's four places and the category's slot come before the shared blocks
+            ->and(array_column(array_slice($content, 0, 5), 'kind'))->toBe(['site', 'site', 'site', 'site', 'category'])
+            ->and($content)->toHaveCount($max)
+            ->and(array_column($blocks, 'label'))->toBe(array_map(fn (int $i): string => __('media.usage_block', ['name' => sprintf('Khối %03d', $i)]), range(1, $max - 5)));
+    });
 });
