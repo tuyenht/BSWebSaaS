@@ -136,9 +136,9 @@ it('copies the layout one to one: same blocks, order, look and references; fresh
             ['title' => '[en] Vận hành', 'text' => '', 'icon' => 'gear', 'url_do' => ['k' => 'anchor', 'anchor' => 'gioi-thieu']],
         ]);
         expect($blocks[5]['props'])->toBe(['block' => BLT_SHARED])
-            ->and($blocks[6]['props']['html'])->toBe('[en] <p>Đoạn <strong>văn</strong></p>');
+            ->and($blocks[6]['props']['html'])->toContain('[en]')->toContain('<strong>văn</strong>');
 
-        // fresh ids, each naming its source block; a source block with no id is given one, returned with the source
+        // fresh ids, each naming its source block; a source block with no id is given one by its place, returned with the source
         $ids = array_column($blocks, 'id');
         expect(array_unique($ids))->toHaveCount(count($blocks));
         foreach ($blocks as $i => $block) {
@@ -147,7 +147,7 @@ it('copies the layout one to one: same blocks, order, look and references; fresh
                 ->and($block['src'])->not->toBe($block['id']);
         }
         expect($out['source']['blocks'][0]['id'])->toBe('hero-1')
-            ->and($out['source']['blocks'][1]['id'])->toMatch(BLT_ULID)
+            ->and($out['source']['blocks'][1]['id'])->toBe('b2')
             // the source is otherwise untouched
             ->and(array_map(fn (array $b): array => array_diff_key($b, ['id' => 1]), $out['source']['blocks']))
             ->toBe(array_map(fn (array $b): array => array_diff_key($b, ['id' => 1]), $source['blocks']));
@@ -321,7 +321,116 @@ it('builds nothing from an empty source', function (): void {
         $out = app(BlockLayoutTranslation::class)->build(['blocks' => []], 'vi', 'en');
 
         expect($out['body'])->toBe(['blocks' => []])
-            ->and($out['report'])->toBe(['blocks' => 0, 'translated' => 0, 'left' => 0, 'cats' => [], 'catMiss' => [], 'refs' => 0, 'unresolved' => []])
+            ->and($out['report'])->toBe(['blocks' => 0, 'translated' => 0, 'left' => 0, 'cats' => [], 'catMiss' => [], 'refs' => 0, 'unresolved' => [], 'unknown' => []])
             ->and($fake->calls)->toBe([]);
+    });
+});
+
+/*
+ * The same core serves «xuất văn bản → dịch ở công cụ AI bên ngoài → dán lại»: the text as an ordered
+ * list of segments, each addressed by `<source block id>.<prop path>`, and the translations applied
+ * back by those ids. The one-shot path is segments() → TextTranslator → applyTranslations().
+ */
+
+it('lists the text as ordered segments addressed by block id and prop path, never a database id', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $body = ['blocks' => [
+            ['id' => 'b7', 'type' => 'hero', 'props' => ['heading' => 'Chào', 'subheading' => '', 'cta_label' => 'Gọi', 'anchor_id' => 'mo-dau', 'image_url' => 42]],
+            ['type' => 'faq', 'props' => ['heading' => 'Hỏi đáp', 'items' => [['q' => 'A?', 'a' => 'Có'], ['q' => 'B?', 'a' => '']]]],
+            ['type' => 'richtext', 'props' => ['paragraphs' => ['Một', '  ', 'Ba']]],
+            ['id' => 'b2', 'type' => 'richtext_html', 'props' => ['html' => '<p>Văn</p>']],
+            ['type' => 'entry_grid', 'props' => ['heading' => 'Tin', 'taxonomy_slug' => 'tin-tuc']],
+        ]];
+
+        $segments = app(BlockLayoutTranslation::class)->segments($body);
+
+        // a block with no id is addressed by its place (b2 is taken by the fourth block, so the second becomes b2-2)
+        expect($segments)->toBe([
+            ['id' => 'b7.heading', 'type' => 'text', 'text' => 'Chào'],
+            ['id' => 'b7.cta_label', 'type' => 'text', 'text' => 'Gọi'],
+            ['id' => 'b2-2.heading', 'type' => 'text', 'text' => 'Hỏi đáp'],
+            ['id' => 'b2-2.items.0.q', 'type' => 'text', 'text' => 'A?'],
+            ['id' => 'b2-2.items.0.a', 'type' => 'textarea', 'text' => 'Có'],
+            ['id' => 'b2-2.items.1.q', 'type' => 'text', 'text' => 'B?'],
+            ['id' => 'b3.paragraphs.0', 'type' => 'textarea', 'text' => 'Một'],
+            ['id' => 'b3.paragraphs.2', 'type' => 'textarea', 'text' => 'Ba'],
+            ['id' => 'b2.html', 'type' => 'html', 'text' => '<p>Văn</p>'],
+            ['id' => 'b5.heading', 'type' => 'text', 'text' => 'Tin'],
+        ]);
+        // the same body gives the same ids every time, and they match the source ids applyTranslations returns
+        expect(app(BlockLayoutTranslation::class)->segments($body))->toBe($segments)
+            ->and(array_column(app(BlockLayoutTranslation::class)->applyTranslations($body, [], 'vi', 'en')['source']['blocks'], 'id'))
+            ->toBe(['b7', 'b2-2', 'b3', 'b2', 'b5']);
+    });
+});
+
+it('applies pasted translations by id: a missing id keeps the source text, an unknown id is reported and ignored', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $body = ['blocks' => [
+            ['id' => 'b7', 'type' => 'cta', 'props' => ['heading' => 'Bắt đầu', 'text' => 'Gọi ngay', 'button_label' => 'Gọi', 'variant' => 'card']],
+            ['id' => 'b9', 'type' => 'faq', 'props' => ['heading' => 'Hỏi đáp', 'items' => [['q' => 'Giá?', 'a' => 'Liên hệ']]]],
+        ]];
+
+        $out = app(BlockLayoutTranslation::class)->applyTranslations($body, [
+            'b7.heading' => 'Get started',
+            'b7.text' => '   ',              // blank: not a translation
+            'b9.items.0.q' => 'Price?',
+            'b9.items.0.a' => 'Contact us',
+            'b9.items.5.q' => 'Ghost?',         // no such item
+            'b8.heading' => 'Nobody',           // no such block
+            'b7.variant' => 'rounded',          // not a text segment: never applied
+        ], 'vi', 'en');
+
+        expect($out['body']['blocks'][0]['props'])->toMatchArray(['heading' => 'Get started', 'text' => 'Gọi ngay', 'button_label' => 'Gọi', 'variant' => 'card'])
+            ->and($out['body']['blocks'][1]['props'])->toMatchArray(['heading' => 'Hỏi đáp', 'items' => [['q' => 'Price?', 'a' => 'Contact us']]])
+            ->and($out['body']['blocks'][0]['src'])->toBe('b7')
+            ->and($out['report'])->toMatchArray(['blocks' => 2, 'translated' => 3, 'left' => 3])
+            ->and($out['report']['unknown'])->toBe(['b9.items.5.q', 'b8.heading', 'b7.variant']);
+    });
+});
+
+it('sanitizes a pasted formatted-text segment with the editor\'s sanitizer before it lands in the body', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $body = ['blocks' => [['id' => 'p1', 'type' => 'richtext_html', 'props' => ['html' => '<p>Xin chào</p>']]]];
+
+        $out = app(BlockLayoutTranslation::class)->applyTranslations($body, [
+            'p1.html' => '<p onclick="steal()">Hello <strong>there</strong><script>alert(1)</script></p><img src="https://evil.test/x.png">',
+        ], 'vi', 'en');
+        $html = $out['body']['blocks'][0]['props']['html'];
+
+        expect($html)->toContain('Hello')->toContain('<strong>there</strong>')
+            ->not->toContain('script')->not->toContain('onclick')->not->toContain('evil.test')
+            ->and($out['report'])->toMatchArray(['translated' => 1, 'left' => 0]);
+
+        // pasted markup that sanitizes to nothing is no translation: the source is kept
+        $empty = app(BlockLayoutTranslation::class)->applyTranslations($body, ['p1.html' => '<script>alert(1)</script>'], 'vi', 'en');
+        expect($empty['body']['blocks'][0]['props']['html'])->toBe('<p>Xin chào</p>')
+            ->and($empty['report'])->toMatchArray(['translated' => 0, 'left' => 1]);
+    });
+});
+
+it('builds the one-shot version through the same segments and the same apply step', function (): void {
+    bltFakeTranslator(leave: ['Có']);
+
+    app(Tenancy::class)->enter(1, function (): void {
+        $body = ['blocks' => [
+            ['id' => 'b9', 'type' => 'faq', 'props' => ['heading' => 'Hỏi đáp', 'items' => [['q' => 'A?', 'a' => 'Có']]]],
+            ['type' => 'richtext_html', 'props' => ['html' => '<p>Văn</p>']],
+        ]];
+        $service = app(BlockLayoutTranslation::class);
+
+        $byId = [];
+        foreach ($service->segments($body) as $segment) {
+            if ($segment['text'] !== 'Có') {
+                $byId[$segment['id']] = "[en] {$segment['text']}";
+            }
+        }
+        $oneShot = $service->build($body, 'vi', 'en');
+        $pasted = $service->applyTranslations($body, $byId, 'vi', 'en');
+
+        $props = fn (array $out): array => array_column($out['body']['blocks'], 'props');
+        expect($props($oneShot))->toBe($props($pasted))
+            ->and($oneShot['report'])->toBe($pasted['report'])
+            ->and($oneShot['report'])->toMatchArray(['translated' => 3, 'left' => 1, 'unknown' => []]);
     });
 });
