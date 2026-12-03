@@ -819,7 +819,7 @@ trait WithMediaLibraryPicker
             ->unique()->sort()->values()->all();
 
         $detail = $this->pickerDetailMedia($this->pickerDetailUlid, withFolder: true);
-        $places = $detail === null ? ['listed' => [], 'more' => ['gallery' => 0, 'description' => 0]] : app(MediaUsageLocator::class)->placesOf($detail, $this->pickerContentLocale());
+        $places = $detail === null ? ['listed' => [], 'more' => ['gallery' => 0, 'description' => 0, 'cover' => 0, 'content' => 0]] : app(MediaUsageLocator::class)->placesOf($detail, $this->pickerContentLocale());
         $uploaderName = null;
         if ($detail?->created_by !== null) {
             $name = User::query()->whereKey($detail->created_by)->value('name');
