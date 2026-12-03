@@ -1,0 +1,387 @@
+<?php
+
+use App\Modules\Admin\Livewire\Entries\Editor;
+use App\Modules\Admin\Support\Ai\AiWordQuota;
+use App\Modules\Admin\Support\EntryProseBody;
+use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\EntryTranslation;
+use App\Modules\Identity\Models\User;
+use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Shared\Ai\AnthropicTextTranslator;
+use App\Modules\Shared\Ai\TextTranslationAgent;
+use App\Modules\Shared\Contracts\TextTranslator;
+use App\Modules\Shared\Support\UntranslatedTextTranslator;
+use App\Modules\Tenancy\Context\SiteLocale as SiteLanguages;
+use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\SiteFeature;
+use App\Modules\Tenancy\Models\SiteLocale;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Livewire\Features\SupportTesting\Testable;
+use Livewire\Livewire;
+
+/*
+ * «Dịch sang N ngôn ngữ» / «Dịch bản X» of the content editor (board 07): the SAVED source version
+ * translated by AI (laravel/ai, faked here — never a real call) into an EMPTY version, stored as a
+ * draft; the month's AI words counted against the website's quota, atomically, and nothing charged
+ * when nothing is written. The AI is on only with the provider's key (phpunit.xml forces it empty;
+ * aitOn() sets a placeholder in config).
+ */
+
+beforeEach(function (): void {
+    truncateRbac();
+    seedTenancy(); // sites 1 / 2; the cascade empties ai_word_usage and site_features
+    $this->artisan('rbac:sync')->assertSuccessful();
+    app(TeamContext::class)->forget();
+    app()->setLocale('vi');
+    Cache::flush();
+});
+
+function aitOn(): void
+{
+    config(['ai.providers.anthropic.key' => 'test-placeholder-not-a-key']);
+}
+
+/** Every text sent comes back as "EN: <text>" (formatted text keeps its markup); counts the calls. */
+function aitFake(): void
+{
+    TextTranslationAgent::fake(fn (string $prompt): array => [
+        'translations' => array_map(fn (string $text): string => preg_match('/^\s*</', $text) === 1
+            ? preg_replace('/>([^<>]+)</u', '>EN: $1<', $text)
+            : 'EN: '.$text, json_decode($prompt, true)),
+    ]);
+}
+
+function aitMember(array $permissions = ['entries.view', 'entries.create', 'entries.edit.any', 'entries.publish']): User
+{
+    $user = User::factory()->create();
+    app(Tenancy::class)->enter(1, fn () => grantRole($user, 'ait-'.md5(implode(',', $permissions)), $permissions));
+
+    return $user->fresh() ?? $user;
+}
+
+function aitLanguages(string ...$codes): void
+{
+    foreach ($codes as $code) {
+        SiteLocale::query()->updateOrCreate(['locale' => $code], ['is_default' => false, 'enabled' => true, 'is_public' => true]);
+    }
+    app(SiteLanguages::class)->forget();
+}
+
+/** A page of site 1 whose Vietnamese version is a layout of two blocks with ids. */
+function aitPage(?User $by = null): Entry
+{
+    $page = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'author_id' => $by?->id, 'meta' => []]);
+    $page->translations()->create(['locale' => 'vi', 'title' => 'Giới thiệu công ty', 'slug' => 'gioi-thieu-'.Str::lower(Str::random(6)), 'status' => 'draft',
+        'excerpt' => 'Một đoạn tóm tắt', 'seo_title' => 'Tiêu đề Google', 'seo_description' => 'Mô tả Google',
+        'body' => ['blocks' => [
+            ['id' => 'blk-one-01', 'type' => 'cta', 'props' => ['heading' => 'Liên hệ ngay', 'text' => 'Chúng tôi trả lời trong ngày']],
+            ['id' => 'blk-two-02', 'type' => 'cta', 'props' => ['heading' => 'Liên hệ ngay', 'text' => 'Gọi cho chúng tôi']],
+        ]]]);
+
+    return $page->fresh() ?? $page;
+}
+
+/** A post of site 1 whose Vietnamese version is written text. */
+function aitPost(?User $by = null): Entry
+{
+    $post = Entry::query()->create(['type' => 'post', 'status' => 'draft', 'author_id' => $by?->id, 'meta' => []]);
+    $post->translations()->create(['locale' => 'vi', 'title' => 'Tin mới', 'slug' => 'tin-moi-'.Str::lower(Str::random(6)), 'status' => 'draft',
+        'body' => ['blocks' => [['type' => EntryProseBody::TYPE, 'props' => ['html' => '<p>Xin chào <strong>bạn</strong></p>']]]]]);
+
+    return $post->fresh() ?? $post;
+}
+
+function aitOpen(User $member, Entry $entry, string $locale = 'vi'): Testable
+{
+    return Livewire::actingAs($member)->test(Editor::class, ['ulid' => $entry->ulid, 'locale' => $locale]);
+}
+
+function aitReturned(Testable $c): mixed
+{
+    return $c->effects['returns'][0] ?? null;
+}
+
+function aitVersion(Entry $entry, string $locale): ?EntryTranslation
+{
+    return EntryTranslation::query()->where('entry_id', $entry->id)->where('locale', $locale)->first();
+}
+
+function aitUsed(int $site = 1): int
+{
+    return (int) DB::connection('pgsql_admin')->table('ai_word_usage')->where('site_id', $site)->sum('words_used');
+}
+
+it('translates the saved source into an empty version as a draft, keeping the layout and charging the words sent', function (): void {
+    aitOn();
+    aitFake();
+    $member = aitMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        aitLanguages('en', 'ja');
+        $page = aitPage($member);
+        // the Japanese version already has words: AI never touches it
+        $page->translations()->create(['locale' => 'ja', 'title' => '会社概要', 'slug' => 'kaisha-'.Str::lower(Str::random(6)), 'status' => 'draft', 'body' => ['blocks' => []]]);
+
+        $c = aitOpen($member, $page);
+        expect($c->get('aiBar')['targets'])->toBe(['en'])
+            ->and($c->get('aiBar')['label'])->toBe('Dịch sang 1 ngôn ngữ');
+
+        $c->call('aiTranslate', 'en');
+        $result = aitReturned($c);
+        expect($result['ok'])->toBeTrue()
+            ->and($result['message'])->toStartWith('Đã dịch bản Tiếng Anh — dùng ')
+            ->and($result['lines'][0])->toBe('Bản Tiếng Anh: giữ 2 khối đúng bố cục bản nguồn · dịch 8 đoạn chữ');
+
+        $en = aitVersion($page, 'en');
+        expect($en)->not->toBeNull()
+            ->and($en->status)->toBe('draft')
+            ->and($en->title)->toBe('EN: Giới thiệu công ty')
+            ->and($en->excerpt)->toBe('EN: Một đoạn tóm tắt')
+            ->and($en->seo_title)->toBe('EN: Tiêu đề Google')
+            ->and($en->seo_description)->toBe('EN: Mô tả Google')
+            ->and($en->slug)->not->toBe('');
+        $blocks = $en->body['blocks'];
+        expect($blocks)->toHaveCount(2)
+            ->and(array_column($blocks, 'type'))->toBe(['cta', 'cta'])
+            ->and(array_column($blocks, 'src'))->toBe(['blk-one-01', 'blk-two-02'])
+            ->and($blocks[0]['id'])->not->toBe('blk-one-01')
+            ->and($blocks[0]['props'])->toBe(['heading' => 'EN: Liên hệ ngay', 'text' => 'EN: Chúng tôi trả lời trong ngày'])
+            ->and($blocks[1]['props']['heading'])->toBe('EN: Liên hệ ngay');
+
+        // one call, each distinct text once; the words of the texts sent are charged
+        TextTranslationAgent::assertPromptedTimes(1);
+        $sent = ['Giới thiệu công ty', 'Một đoạn tóm tắt', 'Tiêu đề Google', 'Mô tả Google', 'Liên hệ ngay', 'Chúng tôi trả lời trong ngày', 'Gọi cho chúng tôi'];
+        expect(aitUsed())->toBe(AiWordQuota::words($sent))
+            ->and(aitVersion($page, 'ja')->title)->toBe('会社概要')
+            ->and(aitVersion($page, 'vi')->title)->toBe('Giới thiệu công ty');
+
+        // nothing is left to fill: the button says so and is off
+        expect($c->get('aiBar')['targets'])->toBe([])
+            ->and($c->get('aiBar')['why'])->toBe(__('entries.ai.none_empty'));
+    });
+});
+
+it('translates written text through the sanitizer and stores it without a source id', function (): void {
+    aitOn();
+    aitFake();
+    $member = aitMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        aitLanguages('en');
+        $post = aitPost($member);
+
+        $c = aitOpen($member, $post)->call('aiTranslate', 'en');
+        expect(aitReturned($c)['lines'][0])->toBe('Bản Tiếng Anh: dịch 2 đoạn chữ');
+
+        $blocks = aitVersion($post, 'en')->body['blocks'];
+        expect($blocks)->toHaveCount(1)
+            ->and($blocks[0]['type'])->toBe(EntryProseBody::TYPE)
+            ->and($blocks[0])->not->toHaveKey('src')
+            ->and($blocks[0]['props']['html'])->toBe('<p>EN: Xin chào <strong>EN: bạn</strong></p>');
+    });
+});
+
+it('opens the version it filled again, marked «AI vừa dịch — chưa kiểm» with its report, until it is saved', function (): void {
+    aitOn();
+    aitFake();
+    $member = aitMember();
+
+    // «Dịch bản Tiếng Anh» from the empty version itself: it opens again with what was written. The mark
+    // is written once the request's transaction commits (here: when the site's context closes).
+    $page = app(Tenancy::class)->enter(1, function () use ($member): Entry {
+        aitLanguages('en');
+        $page = aitPage($member);
+        $here = aitOpen($member, $page, 'en');
+        expect($here->get('aiBar')['label'])->toBe('Dịch bản Tiếng Anh')
+            ->and($here->get('aiBar')['targets'])->toBe(['en']);
+        $here->call('aiTranslate', 'en')->assertRedirect(route('admin.entries.edit', ['ulid' => $page->ulid, 'locale' => 'en']));
+
+        return $page;
+    });
+
+    app(Tenancy::class)->enter(1, function () use ($member, $page): void {
+        $en = aitOpen($member, $page, 'en');
+        expect(collect($en->get('langBar'))->firstWhere('code', 'en')['kind'])->toBe('ai');
+        $html = $en->html();
+        expect($html)->toContain(e(__('admin.lb.k_ai')))
+            ->and($html)->toContain(e(__('admin.lb.n_ai', ['lang' => 'Tiếng Anh', 'source' => 'Tiếng Việt'])))
+            ->and($html)->toContain(e('Bản Tiếng Anh: giữ 2 khối đúng bố cục bản nguồn · dịch 8 đoạn chữ'))
+            ->and($html)->toContain(e(__('entries.ai.privacy')));
+
+        // saved from the editor: it is the member's version now
+        $en->set('title', 'About the company')->call('save')->assertHasNoErrors();
+        expect(collect(aitOpen($member, $page, 'en')->get('langBar'))->firstWhere('code', 'en')['kind'])->not->toBe('ai');
+    });
+});
+
+it('never fills a version that has content, and calls nothing', function (): void {
+    aitOn();
+    aitFake();
+    $member = aitMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        aitLanguages('en');
+        $page = aitPage($member);
+        $page->translations()->create(['locale' => 'en', 'title' => 'About', 'slug' => 'about-'.Str::lower(Str::random(6)), 'status' => 'draft', 'body' => ['blocks' => []]]);
+
+        $c = aitOpen($member, $page)->call('aiTranslate', 'en');
+        expect(aitReturned($c)['ok'])->toBeFalse()
+            ->and(aitReturned($c)['message'])->toBe(__('entries.ai.err_filled', ['lang' => 'Tiếng Anh']))
+            ->and(aitVersion($page, 'en')->title)->toBe('About')
+            ->and(aitUsed())->toBe(0);
+        TextTranslationAgent::assertNeverPrompted();
+    });
+});
+
+it('refuses past the month\'s AI words in plain words, calling nothing and charging nothing', function (): void {
+    aitOn();
+    aitFake();
+    $member = aitMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        aitLanguages('en');
+        SiteFeature::query()->create(['feature_key' => AiWordQuota::FEATURE, 'value' => 5]);
+        $page = aitPage($member);
+
+        $c = aitOpen($member, $page);
+        expect($c->html())->toContain('Còn 5 từ AI');
+        $c->call('aiTranslate', 'en');
+        expect(aitReturned($c)['ok'])->toBeFalse()
+            ->and(aitReturned($c)['message'])->toStartWith('Cần ')
+            ->and(aitReturned($c)['message'])->toContain('chỉ còn 5 từ')
+            ->and(aitVersion($page, 'en'))->toBeNull()
+            ->and(aitUsed())->toBe(0);
+        TextTranslationAgent::assertNeverPrompted();
+    });
+});
+
+it('writes nothing and charges nothing when the AI fails', function (): void {
+    aitOn();
+    TextTranslationAgent::fake(fn (): array => throw new RuntimeException('provider down'));
+    config(['bs-ai.translate.timeout' => 1, 'bs-ai.translate.budget' => 5]);
+    $member = aitMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        aitLanguages('en');
+        $page = aitPage($member);
+
+        $c = aitOpen($member, $page)->call('aiTranslate', 'en');
+        expect(aitReturned($c)['ok'])->toBeFalse()
+            ->and(aitReturned($c)['message'])->toBe(__('entries.ai.err_failed'))
+            ->and(aitVersion($page, 'en'))->toBeNull()
+            ->and(aitUsed())->toBe(0);
+        // tried once more within the time budget, then given up
+        TextTranslationAgent::assertPromptedTimes(2);
+    });
+});
+
+it('refuses while the form holds unsaved changes: AI translates the saved version', function (): void {
+    aitOn();
+    aitFake();
+    $member = aitMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        aitLanguages('en');
+        $page = aitPage($member);
+
+        $c = aitOpen($member, $page)->set('title', 'Tiêu đề chưa lưu')->call('aiTranslate', 'en');
+        expect(aitReturned($c)['message'])->toBe(__('entries.ai.err_unsaved'))
+            ->and(aitVersion($page, 'en'))->toBeNull();
+        TextTranslationAgent::assertNeverPrompted();
+    });
+});
+
+it('refuses the source language and a language the site does not write in', function (): void {
+    aitOn();
+    aitFake();
+    $owner = aitMember();
+
+    app(Tenancy::class)->enter(1, function () use ($owner): void {
+        aitLanguages('en');
+        $page = aitPage($owner);
+
+        foreach (['vi', 'fr', ['en']] as $code) {
+            $c = aitOpen($owner, $page)->call('aiTranslate', $code);
+            expect(aitReturned($c)['message'])->toBe(__('entries.ai.err_language'));
+        }
+        expect(aitVersion($page, 'en'))->toBeNull()->and(aitUsed())->toBe(0);
+        TextTranslationAgent::assertNeverPrompted();
+    });
+});
+
+it('refuses a member whose edit right is gone', function (): void {
+    aitOn();
+    aitFake();
+
+    app(Tenancy::class)->enter(1, function (): void {
+        aitLanguages('en');
+        $editor = User::factory()->create();
+        grantRole($editor, 'ait-editor', ['entries.view', 'entries.create', 'entries.edit.any']);
+        $page = aitPage($editor);
+        $c = Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid]);
+
+        grantRole($editor, 'ait-editor', ['entries.view']);
+        app(TeamContext::class)->forget();
+        $c->call('aiTranslate', 'en')->assertForbidden();
+        expect(aitVersion($page, 'en'))->toBeNull()->and(aitUsed())->toBe(0);
+        TextTranslationAgent::assertNeverPrompted();
+    });
+});
+
+it('draws the button off with the reason, and refuses, while no AI key is set', function (): void {
+    TextTranslationAgent::fake();
+    $member = aitMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        aitLanguages('en');
+        $page = aitPage($member);
+
+        $c = aitOpen($member, $page);
+        expect($c->get('aiBar')['why'])->toBe(__('entries.ai.off'))
+            ->and($c->get('aiBar')['quota'])->toBeNull();
+        $html = $c->html();
+        expect($html)->toContain('data-ai-translate')
+            ->and($html)->toMatch('/<button[^>]*data-ai-translate[^>]*aria-disabled="true"|<button[^>]*aria-disabled="true"[^>]*data-ai-translate/')
+            ->and($html)->toContain(e(__('entries.ai.off')))
+            ->and($html)->not->toContain('lb-ai-q');
+
+        $c->call('aiTranslate', 'en');
+        expect(aitReturned($c)['message'])->toBe(__('entries.ai.off'))->and(aitVersion($page, 'en'))->toBeNull();
+        TextTranslationAgent::assertNeverPrompted();
+        expect(app(TextTranslator::class))->toBeInstanceOf(UntranslatedTextTranslator::class);
+        aitOn();
+        expect(app(TextTranslator::class))->toBeInstanceOf(AnthropicTextTranslator::class);
+    });
+});
+
+it('reads the month\'s words in one statement when the editor opens, whatever the number of languages', function (): void {
+    aitOn();
+    aitFake();
+    $member = aitMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        aitLanguages('en');
+        $page = aitPage($member);
+        $open = function () use ($member, $page): array {
+            $usage = 0;
+            $all = countQueries(function () use ($member, $page, &$usage): void {
+                DB::listen(function ($query) use (&$usage): void {
+                    $usage += str_contains($query->sql, 'ai_word_usage') ? 1 : 0;
+                });
+                aitOpen($member, $page);
+            });
+
+            return [$all, $usage];
+        };
+        $open();
+        [$few, $fewUsage] = $open();
+
+        aitLanguages('ja', 'zh', 'ko');
+        $open();
+        [$many, $manyUsage] = $open();
+
+        expect($fewUsage)->toBe(1)->and($manyUsage)->toBe(1)->and($many)->toBe($few);
+    });
+});

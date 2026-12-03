@@ -1,0 +1,90 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Shared\Ai;
+
+use App\Modules\Shared\Contracts\TextTranslator;
+use App\Modules\Shared\Support\Cast;
+use Illuminate\Support\Facades\Log;
+use Laravel\Ai\Responses\StructuredAgentResponse;
+use Throwable;
+
+/**
+ * The TextTranslator through the Laravel AI SDK (laravel/ai → Anthropic, config/bs-ai.php `translate`):
+ * every text of one job in ONE call (TextTranslationAgent, structured output: one string per text, in
+ * order). Bound by SharedServiceProvider only while the provider's key is set (configured()).
+ *
+ * All or nothing: an answer that is not one string per text (a list too short or too long, a value
+ * that is not text) is no answer, so a caller never stores half a page or texts on the wrong fields.
+ * A failed or unusable call is tried once more when the time left in the budget still holds a whole
+ * call (`timeout` per call, `budget` for both); after that every text comes back null (untranslated)
+ * and the failure is logged without the texts. Holds no state (safe as a per-call binding under Octane).
+ */
+final readonly class AnthropicTextTranslator implements TextTranslator
+{
+    /** Whether the provider this translator calls has a key: AI translation is on only then. */
+    public static function configured(): bool
+    {
+        $provider = Cast::string(config('bs-ai.translate.provider'), 'anthropic');
+
+        return trim(Cast::string(config("ai.providers.{$provider}.key"))) !== '';
+    }
+
+    public function translate(array $texts, string $from, string $to): array
+    {
+        $none = array_map(static fn (string $text): ?string => null, $texts);
+        if ($texts === [] || $from === $to) {
+            return $none;
+        }
+
+        $timeout = max(1, Cast::int(config('bs-ai.translate.timeout'), 20));
+        $budget = max(0, Cast::int(config('bs-ai.translate.budget'), 25));
+        $started = microtime(true);
+        for ($attempt = 1; $attempt <= 2; $attempt++) {
+            try {
+                $answer = $this->ask($texts, $from, $to, $timeout);
+                if ($answer !== null) {
+                    return $answer;
+                }
+                Log::warning('AI translation answered in the wrong shape', ['from' => $from, 'to' => $to, 'texts' => count($texts), 'attempt' => $attempt]);
+            } catch (Throwable $e) {
+                Log::warning('AI translation failed', ['from' => $from, 'to' => $to, 'texts' => count($texts), 'attempt' => $attempt, 'error' => $e::class, 'message' => mb_substr($e->getMessage(), 0, 300)]);
+            }
+            if (microtime(true) - $started + $timeout > $budget) {
+                break;
+            }
+        }
+
+        return $none;
+    }
+
+    /**
+     * One call: the translations in order, or null when the answer is not exactly one string per text.
+     *
+     * @param  list<string>  $texts
+     * @return list<string|null>|null
+     */
+    private function ask(array $texts, string $from, string $to, int $timeout): ?array
+    {
+        $response = (new TextTranslationAgent($from, $to))->prompt(
+            (string) json_encode($texts, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+            provider: Cast::string(config('bs-ai.translate.provider'), 'anthropic'),
+            model: Cast::string(config('bs-ai.translate.model'), 'claude-sonnet-4-6'),
+            timeout: $timeout,
+        );
+        $list = $response instanceof StructuredAgentResponse ? ($response->structured['translations'] ?? null) : null;
+        if (! is_array($list) || ! array_is_list($list) || count($list) !== count($texts)) {
+            return null;
+        }
+        $out = [];
+        foreach ($list as $value) {
+            if (! is_string($value)) {
+                return null;
+            }
+            $out[] = trim($value) === '' ? null : $value;
+        }
+
+        return $out;
+    }
+}
