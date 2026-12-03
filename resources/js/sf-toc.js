@@ -73,7 +73,8 @@ if (strip) {
         if (prev) prev.hidden = !start;
         if (next) next.hidden = !end;
         if (lost && lost.hidden && (lost === prev || lost === next)) {
-            ((lost === prev ? next : prev) || strip.querySelector('a'))?.focus();
+            const other = lost === prev ? next : prev;
+            (other && !other.hidden ? other : strip.querySelector('a'))?.focus();
         }
     };
     const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)');
