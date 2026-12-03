@@ -7,6 +7,7 @@ use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Theme\Components\ComponentRegistry;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Livewire\Features\SupportTesting\Testable;
@@ -138,13 +139,14 @@ it('says «Chưa có nút» and the field count when a group has nothing to show
 it('draws a block whose fields make one group flat, with no group buttons', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $member = bfgMember();
-        // «Hệ thống chi nhánh»: a heading and a line (its layout is «Trình bày»)
-        $page = bfgPage($member, [['type' => 'branches', 'props' => ['heading' => 'Chi nhánh', 'description' => 'Ba xưởng']]]);
+        // «Bài viết mới»: a heading only (a block with a section heading also has its decoration's choices)
+        $schema = app(ComponentRegistry::class)->schemaFor('recent_posts');
+        expect(FieldGroups::build(['type' => 'recent_posts', 'props' => []], $schema, 'vi'))->toHaveCount(1);
+        $page = bfgPage($member, [['type' => 'recent_posts', 'props' => ['heading' => 'Bài mới']]]);
 
         bfgOpen($member, $page)
             ->assertSeeHtml('wire:key="pb-insp-0"')
             ->assertSeeHtml('wire:model="blocks.0.props.heading"')
-            ->assertSeeHtml('wire:model="blocks.0.props.description"')
             ->assertDontSeeHtml('data-pb-grp=')
             ->assertDontSeeHtml('data-pb-groups=')
             ->assertDontSeeHtml('bsFieldGroups');
