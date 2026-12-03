@@ -6,7 +6,6 @@ namespace App\Modules\Admin\Notifications;
 
 use App\Modules\Admin\Notifications\Concerns\QueuesTenantMail;
 use App\Modules\Audit\Facades\Audit;
-use App\Modules\Shared\Support\Cast;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
@@ -74,7 +73,7 @@ final class EmailChangeCodeNotification extends Notification implements ShouldQu
 
         return (new MailMessage)
             ->subject(__("notifications.mail.email_change_{$which}_subject"))
-            ->greeting(Cast::string(config('admin.brand.name')))
+            ->greeting(__('rbac.invitation.mail_greeting'))
             ->line(__("notifications.mail.email_change_{$which}_intro"))
             ->line('# '.$this->code)
             ->line(__("notifications.mail.email_change_{$which}_outro", ['minutes' => $this->minutes]));

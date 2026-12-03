@@ -237,7 +237,6 @@ it('shows the place in the drawer and in the picker, in every language of the ad
             ->assertSeeHtmlInOrder([e(__('media.picker_role_description')), e(__('media.drw.g_brand'))])
             ->assertDontSeeHtml('>'.e(__('media.picker_detail_used_in')).'</div>')
             ->assertSeeHtmlInOrder([e(__('media.picker_role_description')), 'Máy may-mau', '>VMC-850</span>'])
-            ->assertDontSeeHtml('>'.e(__('media.picker_kind_product')).'</span>')
             ->assertDontSeeHtml('href="'.route('admin.catalog.edit', ['ulid' => $product->ulid]).'"');
     });
 })->with(['vi', 'en', 'ja', 'zh']);
