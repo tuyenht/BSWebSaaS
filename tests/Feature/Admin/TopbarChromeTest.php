@@ -367,6 +367,9 @@ it('puts the brand mark after the menu button below 1024px and a chevron on the 
     $logo = platformShellOne($dom, 'header.admin-topbar a.topbar-logo');
     expect($logo->getAttribute('href'))->toBe(route('admin.dashboard'))
         ->and(platformShellClasses($logo))->toContain('lg:hidden', 'h-hit', 'min-w-hit')
+        // owner rule 04/12/2026: the logo never changes background or colour on hover
+        ->and(platformShellClasses($logo))->not->toContain('hover:bg-topbar-hover')
+        ->and(platformShellClasses($logo))->not->toContain('transition-colors')
         ->and($logo->getAttribute('aria-label'))->toBe((string) config('admin.brand.name'));
 
     $userButton = platformShellOne($dom, 'header.admin-topbar button[aria-haspopup="true"][aria-label^="Topbar Tester"]');
