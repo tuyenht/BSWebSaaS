@@ -34,20 +34,15 @@
         <span class="pb-title__s"><x-bs-admin::icon name="ri-shield-check" class="size-[calc(0.75rem+var(--user-text-boost)*0.5)] shrink-0 text-success-text" />{{ __('entries.pb.sub') }}</span>
     </div>
 
-    @if (count($langBar) > 1)
-        <div class="pb-tbc">
-            <span class="pb-lbl pb-wide" aria-hidden="true"><x-bs-admin::icon name="ri-translate-2" class="size-[calc(0.8125rem+var(--user-text-boost)*0.5)]" />{{ __('entries.pb.content') }}</span>
-            @php $tbFrom = collect($langBar)->firstWhere('current', true)['label'] ?? ''; @endphp
-            <nav class="pb-seg" aria-label="{{ __('entries.pb.lang_group') }}">
-                @foreach ($langBar as $lang)
-                    @php $langHref = $lang['href'].(str_contains($lang['href'], '?') ? '&' : '?').'builder=1'; @endphp
-                    {{-- as the editor's language bar: another version opens in place (wire:navigate), and with
-                         changes unsaved the shared unsaved-changes dialog asks first, in the words of a switch --}}
-                    <a href="{{ $langHref }}" class="pb-seg__b" title="{{ __('entries.pb.lang_title', ['lang' => $lang['label']]) }}"
-                       @if ($lang['current']) aria-current="true" x-on:click.prevent @else wire:navigate {{ new \Illuminate\View\ComponentAttributeBag(\App\Modules\Admin\Support\LangBar::switchWords($tbFrom, $lang['label'])) }} @endif>{{ strtoupper($lang['code']) }}<span class="sr-only"> · {{ $lang['label'] }}</span></a>
-                @endforeach
-            </nav>
-        </div>
+    @php $tbLang = collect($langBar)->firstWhere('current', true)['label'] ?? ''; @endphp
+    @if (count($langBar) > 1 && $tbLang !== '')
+        {{-- board 27: the language of this version, read-only (no link, no button, not focusable): the language is
+             chosen on the page editor's language bar. The sentence is the tip and the screen readers' text --}}
+        <span class="pb-tbc">
+            <span class="pb-lang" title="{{ __('entries.pb.lang_note', ['lang' => $tbLang]) }}">
+                <x-bs-admin::icon name="ri-translate-2" class="size-[calc(0.8125rem+var(--user-text-boost)*0.5)] shrink-0" />{{ __('entries.pb.lang_tag', ['lang' => $tbLang]) }}<span class="sr-only"> · {{ __('entries.pb.lang_note', ['lang' => $tbLang]) }}</span>
+            </span>
+        </span>
     @else
         <span class="pb-tbc" aria-hidden="true"></span>
     @endif
