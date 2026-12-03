@@ -527,7 +527,7 @@ final class Account extends Component
 
         $key = 'account-2fa:'.$user->id;
         if (! $this->takeTry($key)) {
-            $this->addError('tfaCode', __('admin.account.throttled', ['seconds' => RateLimiter::availableIn($key)]));
+            $this->addError('tfaCode', __('admin.account.throttled', ['seconds' => max(1, RateLimiter::availableIn($key))]));
 
             return;
         }
@@ -626,9 +626,9 @@ final class Account extends Component
         // spends the budget sign-in spends (SecondFactorGuesses), so switching between the two
         // places buys no extra guesses, and a refused try is on record as sign-in's are
         $key = SecondFactorGuesses::key($user);
-        if (! $this->takeTry($key, SecondFactorGuesses::ATTEMPTS, SecondFactorGuesses::DECAY)) {
+        if (! SecondFactorGuesses::take($user)) {
             SecondFactorGuesses::recordLocked($user, $isApp ? 'totp' : 'recovery');
-            $this->addError('mvOld', __('admin.account.throttled', ['seconds' => max(1, RateLimiter::availableIn($key))]));
+            $this->addError('mvOld', __('admin.account.throttled', ['seconds' => SecondFactorGuesses::retryIn($user)]));
             $this->focus('ac-mv-old');
 
             return;
@@ -1426,11 +1426,11 @@ final class Account extends Component
 
     /**
      * Count this try of a password or a code before it is checked (an atomic increment), so tries
-     * sent side by side never get more than $attempts checks in a window; false once over it.
+     * sent side by side never get more than ATTEMPTS checks in a window; false once over it.
      */
-    private function takeTry(string $key, int $attempts = self::ATTEMPTS, int $decay = self::DECAY): bool
+    private function takeTry(string $key): bool
     {
-        return RateLimiter::hit($key, $decay) <= $attempts;
+        return RateLimiter::hit($key, self::DECAY) <= self::ATTEMPTS;
     }
 
     private function forgetMove(): void
@@ -1627,7 +1627,7 @@ final class Account extends Component
     {
         $key = 'account-reauth:'.$user->id;
         if (! $this->takeTry($key)) {
-            $this->addError($field, __('admin.account.throttled', ['seconds' => RateLimiter::availableIn($key)]));
+            $this->addError($field, __('admin.account.throttled', ['seconds' => max(1, RateLimiter::availableIn($key))]));
 
             return false;
         }
