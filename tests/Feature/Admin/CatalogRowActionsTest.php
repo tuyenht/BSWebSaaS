@@ -59,6 +59,10 @@ it('offers each state the other two moves with their hints, and a static pill to
             ->assertSee(__('catalog.move_archived'))->assertSee(__('catalog.move_archived_hint'))
             ->assertDontSee(__('catalog.move_draft_hint'));
         expect($draft->html())->toContain('aria-haspopup="menu"')->toContain('role="menu"')->toContain(__('catalog.status_pill_name', ['status' => __('catalog.tab_draft')]));
+        expect(substr_count($draft->html(), 'class="list-lmh"'))->toBeGreaterThanOrEqual(1)
+            ->and($draft->html())->toContain('>'.__('catalog.status_menu_label').'</div>');
+        // one colour dot per offered move (draft offers published + archived)
+        expect(preg_match_all('/<span[^>]*data-s="(published|archived)"[^>]*>/', $draft->html()))->toBeGreaterThanOrEqual(2);
 
         Livewire::actingAs($viewer->fresh())->test(Index::class)
             ->assertDontSee(__('catalog.move_published_hint'))
