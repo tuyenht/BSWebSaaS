@@ -113,10 +113,22 @@ final class CategoryPicker
             $depth = max(0, substr_count(Cast::string($row->path ?? null), '.'));
             $label = $here !== ''
                 ? $here
-                : ($fallback !== '' ? $fallback : Cast::string(__('entries.unnamed'))).' '.Cast::string(__('entries.cat_pick_no_name', ['lang' => strtoupper($locale)]));
+                : ($fallback !== '' ? $fallback : Cast::string(__('entries.unnamed'))).' '.Cast::string(__('entries.cat_pick_no_name', ['lang' => self::languageName($locale)]));
             $options[] = ['key' => $key, 'label' => str_repeat('— ', $depth).$label, 'named' => $here !== ''];
         }
 
         return $options;
+    }
+
+    /**
+     * The language's name for the hints (board 27 «catWarn»: «chưa có tên Tiếng Anh»), from the
+     * screen's own language list; an unlisted code falls back to the code in capitals.
+     */
+    public static function languageName(string $locale): string
+    {
+        $key = 'entries.language_'.$locale;
+        $name = __($key);
+
+        return is_string($name) && $name !== $key ? $name : strtoupper($locale);
     }
 }
