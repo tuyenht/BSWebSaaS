@@ -17,7 +17,7 @@
     @include('admin::livewire.entries.partials.button-action', ['button' => $buttonView])
 @elseif ($fieldType === 'enum' && ($segmented ?? false) && count($options ?? []) <= 4)
     <fieldset class="m-0 min-w-0 border-0 p-0"@if ($describedBy !== '') aria-describedby="{{ $describedBy }}"@endif>
-        <legend class="mb-1.5 p-0 text-sm font-medium text-body-text">{{ $fieldLabel }}</legend>
+        <legend class="mb-1.5 p-0 text-sm font-medium text-text">{{ $fieldLabel }}</legend>
         <div class="flex flex-wrap gap-1 rounded-md bg-surface-muted p-1">
             @foreach (($options ?? []) as $option)
                 <label class="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center justify-center rounded px-2 text-center text-sm leading-tight text-text-muted has-checked:bg-surface has-checked:font-semibold has-checked:text-primary-text has-checked:shadow-sm has-focus-visible:outline-2 has-focus-visible:outline-primary-text">
@@ -31,7 +31,7 @@
         <p id="{{ $hintId }}" class="m-0 -mt-2 text-caption {{ ($hintWarn ?? false) ? 'font-semibold text-danger-text' : 'text-text-muted' }}">{{ $hint }}</p>
     @endif
 @else
-<label class="flex min-w-0 flex-col gap-1.5 text-sm font-medium text-body-text">{{ $fieldLabel }}
+<label class="flex min-w-0 flex-col gap-1.5 text-sm font-medium text-text">{{ $fieldLabel }}
     @switch($fieldType)
         @case('textarea')
             <textarea {{ $wireModel }}="{{ $model }}" rows="3" class="block min-h-20 w-full rounded border border-border-input bg-surface px-3 py-2 font-normal text-text transition-colors focus:border-primary-text"@if ($describedBy !== '') aria-describedby="{{ $describedBy }}"@endif></textarea>
