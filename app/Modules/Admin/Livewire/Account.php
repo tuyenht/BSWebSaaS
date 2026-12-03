@@ -600,17 +600,18 @@ final class Account extends Component
         $digits = (string) preg_replace('/\s+/', '', $typed);
         $isApp = preg_match('/^\d{6}$/', $digits) === 1;
         $isRecovery = ! $isApp && preg_match('/^[a-z0-9]{5}-?[a-z0-9]{5}$/', TwoFactorService::recoveryForm($typed)) === 1;
-        if ($this->mvPassword === '') {
+        $pwMissing = $this->mvPassword === '';
+        $oldBad = $typed === '' || (! $isApp && ! $isRecovery);
+        if ($pwMissing) {
             $this->addError('mvPassword', __('admin.account.pw_current_required'));
         }
         if ($typed === '') {
             $this->addError('mvOld', __('admin.account.mv_old_required'));
-        } elseif (! $isApp && ! $isRecovery) {
+        } elseif ($oldBad) {
             $this->addError('mvOld', __('admin.account.mv_old_format'));
         }
-        $errors = $this->getErrorBag();
-        if ($errors->has('mvPassword') || $errors->has('mvOld')) {
-            $this->focus($errors->has('mvPassword') ? 'ac-mv-pw' : 'ac-mv-old');
+        if ($pwMissing || $oldBad) {
+            $this->focus($pwMissing ? 'ac-mv-pw' : 'ac-mv-old');
 
             return;
         }
