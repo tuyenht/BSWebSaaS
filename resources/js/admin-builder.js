@@ -301,6 +301,8 @@ export function builder(cfg) {
         q: '',
         device: 'desktop',
         menu: false,
+        // «Mã trang» (bsPageCode below): its drawer is open
+        code: false,
         busy: false,
         count: 0,
         view: 'empty',
@@ -932,12 +934,39 @@ export function builder(cfg) {
         toggleMenu() {
             this.menu = !this.menu;
             if (this.menu) {
-                this.$nextTick(() => this.$refs.menu?.querySelector('[aria-checked="true"]')?.focus());
+                // the checked frame size when the sizes are shown (1023px and below), else the first item
+                this.$nextTick(() => {
+                    const items = this.menuItems();
+                    (items.find((el) => el.getAttribute('aria-checked') === 'true') || items[0])?.focus();
+                });
             }
         },
 
+        // «Mã trang (chữ để dịch)» on «⋯»: the drawer opens with the focus inside it; closing it (✕, Escape,
+        // a click outside) gives the focus back to «⋯»
+        openCode() {
+            this.menu = false;
+            this.code = true;
+        },
+
+        closeCode() {
+            if (!this.code) {
+                return;
+            }
+            this.code = false;
+            this.$nextTick(() => {
+                if (shownEl(this.$refs.more)) {
+                    this.$refs.more.focus();
+                }
+            });
+        },
+
+        menuItems() {
+            return this.$refs.menu ? Array.from(this.$refs.menu.querySelectorAll('[role^=menuitem]')).filter(shownEl) : [];
+        },
+
         menuKey(e) {
-            const items = Array.from(this.$refs.menu.querySelectorAll('[role^=menuitem]'));
+            const items = this.menuItems();
             const at = items.indexOf(document.activeElement);
             if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
                 e.preventDefault();
@@ -1489,7 +1518,9 @@ export function builder(cfg) {
         // focus stays where it is)
         escape(fromPage = false) {
             this.barWant = false;
-            if (this.menu) {
+            if (this.code) {
+                this.closeCode();
+            } else if (this.menu) {
                 this.menu = false;
                 this.$refs.more?.focus();
             } else if (this.drawer) {
@@ -1504,7 +1535,10 @@ export function builder(cfg) {
         },
 
         stops() {
-            return Array.from(this.$refs.ov.querySelectorAll(focusables)).filter((el) => shownEl(el) && !el.hasAttribute('data-pb-edge'));
+            // while «Mã trang» is open, Tab goes round its drawer only
+            const box = this.code && this.$refs.code ? this.$refs.code : this.$refs.ov;
+
+            return Array.from(box.querySelectorAll(focusables)).filter((el) => shownEl(el) && !el.hasAttribute('data-pb-edge'));
         },
 
         edge() {
@@ -1559,7 +1593,7 @@ export function builder(cfg) {
                 return;
             }
             if (e.key === 'Escape' && !e.defaultPrevented) {
-                if (this.menu || this.drawer || this.sel !== null) {
+                if (this.code || this.menu || this.drawer || this.sel !== null) {
                     e.preventDefault();
                 }
                 this.escape();
@@ -1704,6 +1738,145 @@ export function tplPick(cfg) {
 }
 
 /**
+ * «Mã trang» (builder/code, board 27): the drawer the builder's `code` opens. On each opening it reads
+ * this version's text afresh (the editor's pageCode, after the fields still being sent); «Sao chép»
+ * puts it on the clipboard. What is pasted is checked by the editor as it is typed (checkPageCode,
+ * 400 ms after the last change; only the newest answer counts) and «Áp dụng» puts it into the unsaved
+ * form (applyPageCode), then closes the drawer. Lives inside the builder (its `code`, `toast`,
+ * `flush`, `closeCode`).
+ */
+export const CODE_WAIT = 400;
+
+export function pageCode(cfg) {
+    return {
+        say: cfg.say,
+        tab: 'text',
+        state: 'idle',
+        text: '',
+        segs: 0,
+        data: null,
+        paste: '',
+        report: null,
+        checking: false,
+        applying: false,
+        seq: 0,
+        timer: null,
+
+        init() {
+            this.$watch('code', (on) => {
+                if (on) {
+                    this.start();
+                } else {
+                    clearTimeout(this.timer);
+                }
+            });
+        },
+
+        async start() {
+            this.tab = 'text';
+            this.$nextTick(() => this.$refs.x?.focus());
+            await this.load();
+        },
+
+        async load() {
+            this.state = 'loading';
+            try {
+                await this.flush();
+                const r = await this.$wire.pageCode();
+                if (!r || typeof r.text !== 'string') {
+                    throw new Error('shape');
+                }
+                this.text = r.text;
+                this.segs = Number.isInteger(r.segments) ? r.segments : 0;
+                this.data = typeof r.data === 'string' ? r.data : null;
+                this.state = 'ready';
+            } catch {
+                this.state = 'error';
+            }
+        },
+
+        countText() {
+            return this.say.count.replace(':n', String(this.segs));
+        },
+
+        async copy() {
+            try {
+                await navigator.clipboard.writeText(this.text);
+                this.toast = { text: this.say.copied, tone: 'success', seq: ++this.toastSeq };
+            } catch {
+                this.toast = { text: this.say.copy_fail, tone: 'error', seq: ++this.toastSeq };
+                this.$refs.out?.focus();
+                this.$refs.out?.select();
+            }
+        },
+
+        typedPaste() {
+            clearTimeout(this.timer);
+            const mine = ++this.seq;
+            if (this.paste.trim() === '') {
+                this.report = null;
+                this.checking = false;
+
+                return;
+            }
+            this.checking = true;
+            this.timer = setTimeout(() => this.check(mine), CODE_WAIT);
+        },
+
+        async check(mine) {
+            let r = null;
+            try {
+                r = await this.$wire.checkPageCode(this.paste);
+            } catch {
+                r = { ok: false, tone: 'error', lines: [this.say.call_err] };
+            }
+            if (mine !== this.seq) {
+                return;
+            }
+            this.checking = false;
+            this.report = r && Array.isArray(r.lines) ? r : null;
+        },
+
+        canApply() {
+            return !this.checking && !this.applying && !!this.report && this.report.ok === true;
+        },
+
+        clearPaste() {
+            clearTimeout(this.timer);
+            this.seq++;
+            this.paste = '';
+            this.report = null;
+            this.checking = false;
+            this.$nextTick(() => this.$refs.paste?.focus());
+        },
+
+        async apply() {
+            if (!this.canApply()) {
+                return;
+            }
+            this.applying = true;
+            let r = null;
+            try {
+                await this.flush();
+                r = await this.$wire.applyPageCode(this.paste);
+            } catch (err) {
+                this.lost(err);
+            } finally {
+                this.applying = false;
+            }
+            if (r && r.ok === true) {
+                this.seq++;
+                this.paste = '';
+                this.report = null;
+                this.closeCode();
+            } else if (r && Array.isArray(r.lines)) {
+                this.report = r;
+            }
+        },
+    };
+}
+
+/**
  * «Chọn khối để chèn» (builder/insert): opened for a place on the page (bs-ins-pick); a block, empty or
  * ready-made, goes in there through the editor and the dialog closes, telling the builder where it went
  * (bs-ins-done); «Khối dùng chung» hands the same place to the shared block picker (bs-ref-pick). When
@@ -1781,4 +1954,5 @@ if (typeof window !== 'undefined' && window.Alpine) {
     window.Alpine.data('bsBuilder', builder);
     window.Alpine.data('bsTplPick', tplPick);
     window.Alpine.data('bsInsPick', insPick);
+    window.Alpine.data('bsPageCode', pageCode);
 }

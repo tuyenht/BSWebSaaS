@@ -63,6 +63,7 @@
         {{-- Tab out of the page in the frame, the last stop when the panels are drawers, lands here (the
              frame's own keys never reach the layer) and goes on to the layer's first stop --}}
         <span tabindex="0" class="pb-vh" data-pb-edge x-on:focus="edge()"></span>
+        @include('admin::livewire.entries.partials.builder.code')
         {{-- «Đã xóa khối “…”» with «Hoàn tác» (10 seconds), and why a step could not be put back (stays) --}}
         <x-bs-admin::toast state="toast" dismiss="toastOff" undo="toastUndo" />
         {{-- «Đã hoàn tác» / «Đã làm lại»: heard, not shown (the page itself shows the step) --}}

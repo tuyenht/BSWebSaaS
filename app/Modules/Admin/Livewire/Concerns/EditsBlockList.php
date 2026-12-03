@@ -8,6 +8,7 @@ use App\Modules\Admin\Support\BlockKinds;
 use App\Modules\Admin\Support\Builder\LayoutForStorage;
 use App\Modules\Admin\Support\EntryProseBody;
 use App\Modules\Catalog\Components\ProductGridComponent;
+use App\Modules\Cms\Support\BlockIds;
 use App\Modules\Cms\Support\GridCategoryKey;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Services\MediaLibraryUrls;
@@ -404,11 +405,20 @@ trait EditsBlockList
      * The layout as stored: each formatted-text block names its library pictures by id. A picture
      * that is not one of this site's library pictures refuses: saving would drop it (LayoutForStorage).
      *
-     * @return list<array{type: string, props: array<string, mixed>}>
+     * @return list<array{type: string, props: array<string, mixed>, id?: string, src?: string}>
      */
     private function layoutForStorage(): array
     {
-        return app(LayoutForStorage::class)->blocks($this->blocks);
+        return app(LayoutForStorage::class)->blocks($this->blocks, ids: $this->keepsBlockIds());
+    }
+
+    /**
+     * Whether this screen's blocks carry block ids (BlockIds: a page body does, for «Mã trang»). A
+     * host that keeps them declares its own keepsBlockIds() returning true.
+     */
+    private function keepsBlockIds(): bool
+    {
+        return false;
     }
 
     /**
@@ -685,7 +695,11 @@ trait EditsBlockList
     }
 
     /**
-     * @return list<array{type: string, props: array<string, mixed>}>
+     * The stored blocks in the editor's form: each its type and props (numbers pulled into range), and
+     * its block id and source id when well-formed (BlockIds; a malformed one is dropped here and a host
+     * that keeps ids gives a new one when the layout opens).
+     *
+     * @return list<array{type: string, props: array<string, mixed>, id?: string, src?: string}>
      */
     private function normalizeBlocks(mixed $blocks): array
     {
@@ -698,7 +712,7 @@ trait EditsBlockList
             if (is_array($block) && isset($block['type']) && is_string($block['type'])) {
                 /** @var array<string, mixed> $props block props are keyed by prop name (a stored body is JSON objects) */
                 $props = $this->clampNumbers($block['type'], is_array($block['props'] ?? null) ? $block['props'] : []);
-                $normalized[] = ['type' => $block['type'], 'props' => $props];
+                $normalized[] = BlockIds::keysOf($block) + ['type' => $block['type'], 'props' => $props];
             }
         }
 
