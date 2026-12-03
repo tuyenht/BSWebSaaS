@@ -57,3 +57,24 @@ if (pairs.length && 'IntersectionObserver' in window) {
     }
     mark();
 }
+
+// A product bar wider than its box: the arrows (hidden until needed) slide it by most of its width,
+// and a soft fade marks the side that has more. Swiping the bar itself works as it always did.
+if (strip) {
+    const prev = nav.querySelector('[data-toc-prev]');
+    const next = nav.querySelector('[data-toc-next]');
+    const sync = () => {
+        const start = strip.scrollLeft > 1;
+        const end = strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 1;
+        nav.toggleAttribute('data-fade-start', start);
+        nav.toggleAttribute('data-fade-end', end);
+        if (prev) prev.hidden = !start;
+        if (next) next.hidden = !end;
+    };
+    const slide = (dir) => strip.scrollBy({ left: dir * strip.clientWidth * 0.8, behavior: 'smooth' });
+    prev?.addEventListener('click', () => slide(-1));
+    next?.addEventListener('click', () => slide(1));
+    strip.addEventListener('scroll', sync, { passive: true });
+    window.addEventListener('resize', sync);
+    sync();
+}

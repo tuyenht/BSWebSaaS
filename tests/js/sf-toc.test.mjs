@@ -131,3 +131,32 @@ test('the product bar marks the pill being read and slides it into the row when 
     assert.deepEqual(p.current(), ['#muc-c']);
     assert.equal(strip.scrollLeft, 325);
 });
+
+test('the product bar shows its arrows and edge fade only on the side that has more, and the arrows slide it', async () => {
+    const withArrows = bar
+        .replace('<ul class="product-toc__list">', '<button data-toc-prev hidden></button><ul class="product-toc__list">')
+        .replace('</ul></nav>', '</ul><button data-toc-next hidden></button></nav>');
+    const p = page({ 'muc-a': 600, 'muc-b': 1500, 'muc-c': 2400 }, { body: withArrows });
+    const nav = p.doc.querySelector('.product-toc');
+    const strip = p.doc.querySelector('.product-toc__list');
+    const prev = p.doc.querySelector('[data-toc-prev]');
+    const next = p.doc.querySelector('[data-toc-next]');
+    Object.defineProperty(strip, 'clientWidth', { value: 300 });
+    Object.defineProperty(strip, 'scrollWidth', { value: 900 });
+    const slid = [];
+    strip.scrollBy = (o) => slid.push(o.left);
+    await p.start();
+    assert.equal(prev.hidden, true);
+    assert.equal(next.hidden, false);
+    assert.equal(nav.hasAttribute('data-fade-end'), true);
+    assert.equal(nav.hasAttribute('data-fade-start'), false);
+
+    next.dispatchEvent(new p.doc.defaultView.Event('click'));
+    assert.deepEqual(slid, [240]);
+
+    strip.scrollLeft = 600;
+    strip.dispatchEvent(new p.doc.defaultView.Event('scroll'));
+    assert.equal(prev.hidden, false);
+    assert.equal(next.hidden, true);
+    assert.equal(nav.hasAttribute('data-fade-start'), true);
+});

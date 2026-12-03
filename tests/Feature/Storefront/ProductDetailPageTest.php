@@ -377,6 +377,9 @@ it('splits the description at its h2 headings into a bar of links to each part, 
         // An h3 under a part is not a part of its own.
         ->toContain('<h3>Ưu điểm</h3>')
         ->toContain('<script type="module" src="/resources/js/sf-toc.js"></script>')
+        // The bar's ‹ › buttons are in the markup, hidden until the script finds the bar overflowing, each with a name.
+        ->toMatch('~<button type="button" class="product-toc__arrow product-toc__arrow--prev" data-toc-prev hidden aria-label="[^"]+"~')
+        ->toMatch('~<button type="button" class="product-toc__arrow product-toc__arrow--next" data-toc-next hidden aria-label="[^"]+"~')
         // The sheet's bar sits above the text, inside the description band, after its one hidden heading.
         ->and(strpos($html, 'id="thong-tin-san-pham"'))->toBeLessThan(strpos($html, 'class="product-toc"'))
         ->and(strpos($html, 'class="product-toc"'))->toBeLessThan(strpos($html, 'class="product__body'));

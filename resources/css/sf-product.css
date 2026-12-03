@@ -323,6 +323,8 @@
 }
 
 .product-toc {
+    display: flex;
+    align-items: center;
     position: sticky;
     top: 0;
     z-index: 10;
@@ -340,6 +342,8 @@ html:has(.sf-header--sticky) .product-toc {
 }
 
 .product-toc__list {
+    flex: 1 1 auto;
+    min-width: 0;
     display: flex;
     gap: 0.25rem;
     margin: 0;
@@ -353,6 +357,46 @@ html:has(.sf-header--sticky) .product-toc {
     display: none;
 }
 
+/* The bar runs past its edge: a soft fade on that side (the script sets the data flags) and the arrows. */
+.product-toc[data-fade-start] .product-toc__list {
+    -webkit-mask-image: linear-gradient(to right, transparent, #000 2rem);
+    mask-image: linear-gradient(to right, transparent, #000 2rem);
+}
+
+.product-toc[data-fade-end] .product-toc__list {
+    -webkit-mask-image: linear-gradient(to left, transparent, #000 2rem);
+    mask-image: linear-gradient(to left, transparent, #000 2rem);
+}
+
+.product-toc[data-fade-start][data-fade-end] .product-toc__list {
+    -webkit-mask-image: linear-gradient(to right, transparent, #000 2rem, #000 calc(100% - 2rem), transparent);
+    mask-image: linear-gradient(to right, transparent, #000 2rem, #000 calc(100% - 2rem), transparent);
+}
+
+.product-toc__arrow {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    width: 2.75rem;
+    height: 2.75rem;
+    padding: 0;
+    border: 0;
+    border-radius: 9999px;
+    background: transparent;
+    color: var(--color-text);
+    cursor: pointer;
+}
+
+.product-toc__arrow[hidden] {
+    display: none;
+}
+
+.product-toc__arrow:focus-visible {
+    outline: 2px solid var(--color-primary-text);
+    outline-offset: -2px;
+}
+
 .product-toc__list > li {
     flex-shrink: 0;
 }
@@ -360,7 +404,7 @@ html:has(.sf-header--sticky) .product-toc {
 .product-toc__link {
     display: flex;
     align-items: center;
-    min-height: 2.5rem;
+    min-height: 2.75rem;
     padding: 0.5rem 1rem;
     border-radius: 9999px;
     color: var(--color-text);
