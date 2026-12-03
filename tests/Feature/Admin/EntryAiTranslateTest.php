@@ -108,9 +108,10 @@ function aitVersion(Entry $entry, string $locale): ?EntryTranslation
     return EntryTranslation::query()->where('entry_id', $entry->id)->where('locale', $locale)->first();
 }
 
-function aitUsed(int $site = 1): int
+/** The current site's AI words (read in its own transaction: a charge not committed yet counts). */
+function aitUsed(): int
 {
-    return (int) DB::connection('pgsql_admin')->table('ai_word_usage')->where('site_id', $site)->sum('words_used');
+    return (int) DB::table('ai_word_usage')->sum('words_used');
 }
 
 it('translates the saved source into an empty version as a draft, keeping the layout and charging the words sent', function (): void {
