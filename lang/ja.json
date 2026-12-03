@@ -8349,6 +8349,7 @@
     "media.lib.ask_purge_all_title": "ゴミ箱を空にしますか?",
     "media.lib.ask_purge_l1": ":n 件 (:size) を完全に削除します — 元に戻せません。",
     "media.lib.ask_purge_l2": "商品ギャラリー内の画像もその商品から外れます。",
+    "media.lib.purge_kept_brand": ":n 件はウェブサイトのロゴ、ファビコン、または共有画像です — 差し替えのみ可能で削除できないため、ゴミ箱に残ります。",
     "media.lib.ask_purge_ok": ":n 件を完全に削除",
     "media.lib.st_label": "使用済みの容量",
     "media.lib.st_used": ":used / :limit 使用済み",

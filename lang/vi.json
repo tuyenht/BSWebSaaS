@@ -8349,6 +8349,7 @@
     "media.lib.ask_purge_all_title": "Dọn sạch Thùng rác?",
     "media.lib.ask_purge_l1": "Xóa vĩnh viễn :n tệp (:size) — không khôi phục được.",
     "media.lib.ask_purge_l2": "Ảnh nằm trong bộ ảnh sản phẩm cũng bị gỡ khỏi sản phẩm đó.",
+    "media.lib.purge_kept_brand": ":n tệp là logo, biểu tượng trang hoặc ảnh khi chia sẻ của website — những ảnh này chỉ thay được, không xóa được, nên vẫn nằm trong Thùng rác.",
     "media.lib.ask_purge_ok": "Xóa vĩnh viễn :n tệp",
     "media.lib.st_label": "Dung lượng đã dùng",
     "media.lib.st_used": "Đã dùng :used / :limit",

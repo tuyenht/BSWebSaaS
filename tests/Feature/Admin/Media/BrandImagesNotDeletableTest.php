@@ -14,6 +14,7 @@ use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Tenancy\Context\BrandMediaIds;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteProfile;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
@@ -108,9 +109,13 @@ it('keeps the brand images out of a bulk Trash move by «any», says why, and st
             ->assertSet('trashKept', 2)
             ->assertSet('trashKeptBrand', 2)
             ->assertSet('trashGo', 1)
-            ->assertSee('Chuyển 1 tệp của bạn vào Thùng rác?')
+            ->assertSet('trashGoUsed', false)
+            // «any» moves anyone's files: never «tệp của bạn»
+            ->assertSee('Chuyển 1 tệp vào Thùng rác?')
+            ->assertDontSee('tệp của bạn vào Thùng rác')
             ->assertSee('2 tệp là logo, biểu tượng trang hoặc ảnh khi chia sẻ của website — những ảnh này chỉ thay được, không xóa được, nên giữ nguyên.')
-            ->assertDontSee('của người khác hoặc đang dùng ở nơi khác — giữ nguyên.');
+            ->assertDontSee('của người khác hoặc đang dùng ở nơi khác — giữ nguyên.')
+            ->assertDontSee('Có tệp đang dùng ở nơi khác'); // the file that goes is used nowhere
         $page->call('confirmTrash')->assertSet('toast', 'Đã chuyển 1 tệp vào Thùng rác.');
 
         expect(bkTrashed())->toBe(['anh-thuong.png']);
@@ -303,5 +308,138 @@ it('reads the profile once for a whole batch, never once per file', function ():
         expect($profileReads(fn () => app(TrashMedia::class)->trash(Media::query()->whereKey($ids)->get())))->toBe(1)
             ->and($profileReads(fn () => app(PurgeMedia::class)->purge(Media::onlyTrashed()->whereKey($ids)->get())))->toBe(1)
             ->and(bkAll())->toBe(['logo.png']);
+    });
+});
+
+it('warns «any» that a file going to the Trash is in use when a brand image of the same choice stays', function (): void {
+    $editor = bkRole('editor');
+    $logo = bkFile(1, 'logo.png');
+    $used = bkFile(1, 'anh-dang-dung.png');
+    bkBrand(1, ['logo_media_id' => $logo->id]);
+    app(Tenancy::class)->enter(1, fn () => Mediable::query()->create([
+        'media_id' => $used->id, 'mediable_type' => 'entry', 'mediable_id' => 999_999, 'collection' => 'content',
+    ]));
+
+    app(Tenancy::class)->enter(1, function () use ($editor, $logo, $used): void {
+        Livewire::actingAs($editor)->test(Library::class)
+            ->call('togglePick', $logo->ulid)->call('togglePick', $used->ulid)
+            ->call('trashPicked')
+            ->assertSet('askTrashOpen', true)
+            ->assertSet('trashKeptBrand', 1)
+            ->assertSet('trashGoUsed', true)
+            ->assertSee('Chuyển 1 tệp vào Thùng rác?')
+            ->assertDontSee('tệp của bạn vào Thùng rác')
+            ->assertSee('Có tệp đang dùng ở nơi khác — chuyển vào Thùng rác thì những nơi đó mất ảnh trên website.')
+            ->call('confirmTrash')
+            ->assertSet('trashGoUsed', false);
+
+        expect(bkTrashed())->toBe(['anh-dang-dung.png']);
+    });
+});
+
+it('counts only what a purge really deletes in the library, and says how many brand images stay and why', function (): void {
+    $admin = bkUser(['media.delete.any', 'media.purge']);
+    $logo = bkFile(1, 'logo.png');
+    $plain = bkFile(1, 'anh-a.png');
+    bkBrand(1, ['logo_media_id' => $logo->id]);
+    bkTrashedLongAgo($logo, 40);
+    bkTrashedLongAgo($plain, 40);
+    $kept = '1 tệp là logo, biểu tượng trang hoặc ảnh khi chia sẻ của website — những ảnh này chỉ thay được, không xóa được, nên vẫn nằm trong Thùng rác.';
+
+    app(Tenancy::class)->enter(1, function () use ($admin, $logo, $kept): void {
+        // the whole Trash: the question counts the one file that goes, and names the logo apart
+        $page = Livewire::actingAs($admin)->test(Library::class)->call('setFolder', '~trash')
+            ->call('askPurge', true)
+            ->assertSet('askPurgeOpen', true)
+            ->assertSee('Xóa vĩnh viễn 1 tệp')
+            ->assertSee($kept);
+        $page->call('confirmPurge')
+            ->assertSet('toast', fn (string $t): bool => str_starts_with($t, 'Đã xóa vĩnh viễn 1 tệp') && str_ends_with($t, ' '.$kept));
+        expect(bkAll())->toBe(['logo.png']);
+
+        // only the logo is left: nothing to ask, the reason is said instead (the drawer, chosen files, the whole Trash)
+        $page = Livewire::actingAs($admin)->test(Library::class)->call('setFolder', '~trash');
+        $page->call('openPickerDetail', $logo->ulid)->call('purgeDetail')
+            ->assertSet('askPurgeOpen', false)->assertSet('toastTone', 'error')->assertSet('toast', $kept);
+        $page->call('closePickerDetail')->call('togglePick', $logo->ulid)->call('askPurge')
+            ->assertSet('askPurgeOpen', false)->assertSet('toast', $kept);
+        $page->call('askPurge', true)->assertSet('askPurgeOpen', false)->assertSet('toast', $kept);
+        expect(bkTrashed())->toBe(['logo.png']);
+    });
+});
+
+it('tells the picker how many brand images it kept, and never says the Trash is empty while one stays', function (): void {
+    $user = bkUser(['catalog.view', 'catalog.manage', 'media.delete.any', 'media.purge']);
+    $logo = bkFile(1, 'logo.png');
+    $dark = bkFile(1, 'logo-nen-toi.png');
+    $plain = bkFile(1, 'anh-thuong.png');
+    $old = bkFile(1, 'anh-cu.png');
+    $older = bkFile(1, 'anh-cu-hon.png');
+    bkBrand(1, ['logo_media_id' => $logo->id, 'logo_dark_media_id' => $dark->id]);
+    bkTrashedLongAgo($logo, 40);
+    bkTrashedLongAgo($old, 40);
+    bkTrashedLongAgo($older, 40);
+    $kept = '1 tệp là logo, biểu tượng trang hoặc ảnh khi chia sẻ của website — những ảnh này chỉ thay được, không xóa được, nên vẫn nằm trong Thùng rác.';
+
+    app(Tenancy::class)->enter(1, function () use ($user, $logo, $dark, $plain, $old, $kept): void {
+        // the message a picker action flashes (Livewire clears a flash at the end of the update that set it)
+        $flashed = null;
+        \Livewire\before('response', function () use (&$flashed): void {
+            $flashed = session('media-status');
+        });
+        $picker = Livewire::actingAs($user)->test(Editor::class)->call('openImagePicker', 'gallery')
+            ->set('pickerSelected', [$dark->id, $plain->id])->call('pickerBulkDelete');
+        expect($flashed)->toBe('1 tệp là logo, biểu tượng trang hoặc ảnh khi chia sẻ của website — những ảnh này chỉ thay được, không xóa được, nên giữ nguyên.');
+
+        $picker->call('openPickerTrash')->set('pickerSelected', [$logo->id, $old->id])->call('purgePickerSelection');
+        expect($flashed)->toBe('Đã xóa vĩnh viễn. '.$kept);
+
+        $picker->call('emptyPickerTrash');
+        expect($flashed)->toBe('Đã xóa vĩnh viễn. '.$kept)
+            ->and(bkTrashed())->toBe(['logo.png']);
+    });
+});
+
+it('keeps a file the profile came to name while the purge waited for its lock', function (): void {
+    $file = bkFile(1, 'logo-moi.png');
+    $favicon = bkFile(1, 'favicon.png');
+    bkBrand(1, ['favicon_media_id' => $favicon->id]);
+    bkTrashedLongAgo($file);
+
+    app(Tenancy::class)->enter(1, function () use ($file): void {
+        $named = false;
+        // what a writer that held the picture's lock (the media address backfill) has committed once
+        // the purge's lock is granted: the profile names the file now
+        DB::listen(function (QueryExecuted $query) use ($file, &$named): void {
+            if ($named || ! str_contains($query->sql, 'for update') || ! str_contains($query->sql, 'from "media"')) {
+                return;
+            }
+            $named = true;
+            DB::table('site_profiles')->where('site_id', 1)->update(['logo_media_id' => $file->id]);
+        });
+
+        $purged = app(PurgeMedia::class)->purge(Media::onlyTrashed()->whereKey([$file->id])->get());
+
+        expect($named)->toBeTrue()
+            ->and($purged['files'])->toBe(0)
+            ->and(Media::onlyTrashed()->whereKey($file->id)->exists())->toBeTrue()
+            ->and(SiteProfile::query()->value('logo_media_id'))->toBe($file->id);
+    });
+});
+
+it('restores a brand image put in the Trash before this rule', function (): void {
+    $editor = bkRole('editor');
+    $logo = bkFile(1, 'logo.png');
+    bkBrand(1, ['logo_media_id' => $logo->id]);
+    bkTrashedLongAgo($logo, 3);
+
+    app(Tenancy::class)->enter(1, function () use ($editor, $logo): void {
+        Livewire::actingAs($editor)->test(Library::class)->call('setFolder', '~trash')
+            ->call('togglePick', $logo->ulid)->call('restorePicked')
+            ->assertSet('toast', 'Đã khôi phục 1 tệp về thư mục cũ.');
+
+        expect(bkTrashed())->toBe([])
+            ->and(bkAll())->toBe(['logo.png'])
+            ->and(SiteProfile::query()->value('logo_media_id'))->toBe($logo->id);
     });
 });

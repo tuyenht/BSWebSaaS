@@ -17,6 +17,7 @@ use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Media\Support\MediaKey;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\VideoEmbed;
+use App\Modules\Tenancy\Context\BrandMediaIds;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Models\Site;
@@ -673,13 +674,18 @@ trait WithMediaLibraryPicker
     /**
      * Soft-delete the selection (Thùng rác) — per-model, through TrashMedia (the Trash total). With
      * media.delete.own only the chosen files this person uploaded and nobody uses go; the rest stay.
+     * The website's brand images always stay (they are only replaced), and the message says so.
      */
     public function pickerBulkDelete(): void
     {
         abort_unless(MediaDeleteRights::some(), 403);
 
         app(TrashMedia::class)->trash(app(MediaDeleteRights::class)->trashable(Media::query()->whereIn('id', $this->pickerSelected))->get());
+        $brand = Media::query()->whereIn('id', $this->pickerSelected)->whereIn('id', BrandMediaIds::query())->count();
         $this->pickerSelected = [];
+        if ($brand > 0) {
+            session()->flash('media-status', __('media.lib.ask_trash_kept_brand', ['n' => $brand]));
+        }
     }
 
     /*
@@ -710,8 +716,10 @@ trait WithMediaLibraryPicker
         app(SupportSession::class)->forbid();   // support staff never delete a member's files for good
 
         app(PurgeMedia::class)->handle(Media::onlyTrashed()->whereIn('id', $this->pickerSelected)->get());
+        // the website's brand images stay in the Trash (PurgeMedia): the message says how many, and why
+        $brand = Media::onlyTrashed()->whereIn('id', $this->pickerSelected)->whereIn('id', BrandMediaIds::query())->count();
         $this->pickerSelected = [];
-        session()->flash('media-status', __('media.picker_trash_purged'));
+        session()->flash('media-status', $this->pickerPurgedMessage($brand));
     }
 
     public function emptyPickerTrash(): void
@@ -720,8 +728,18 @@ trait WithMediaLibraryPicker
         app(SupportSession::class)->forbid();   // support staff never delete a member's files for good
 
         app(PurgeMedia::class)->purgeAll(Media::onlyTrashed()); // a page at a time: a whole Trash is never loaded at once
+        // a brand image left there means the Trash is not empty: never «Đã đổ sạch»
+        $brand = Media::onlyTrashed()->whereIn('id', BrandMediaIds::query())->count();
         $this->pickerSelected = [];
-        session()->flash('media-status', __('media.picker_trash_emptied'));
+        session()->flash('media-status', $brand > 0 ? $this->pickerPurgedMessage($brand) : __('media.picker_trash_emptied'));
+    }
+
+    /** «Đã xóa vĩnh viễn.», plus how many brand images stayed in the Trash and why when some did. */
+    private function pickerPurgedMessage(int $brandKept): string
+    {
+        $said = __('media.picker_trash_purged');
+
+        return $brandKept > 0 ? $said.' '.__('media.lib.purge_kept_brand', ['n' => $brandKept]) : $said;
     }
 
     /** Move the selection into a folder (null = back to the root "Tất cả ảnh" view). */

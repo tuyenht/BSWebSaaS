@@ -8349,6 +8349,7 @@
     "media.lib.ask_purge_all_title": "Empty the Trash?",
     "media.lib.ask_purge_l1": "Deletes :n files (:size) for good — this cannot be undone.",
     "media.lib.ask_purge_l2": "Images in a product gallery are removed from that product too.",
+    "media.lib.purge_kept_brand": ":n files are the website's logo, favicon or share image — these can only be replaced, never deleted, so they stay in the Trash.",
     "media.lib.ask_purge_ok": "Delete :n files forever",
     "media.lib.st_label": "Storage used",
     "media.lib.st_used": "Used :used / :limit",

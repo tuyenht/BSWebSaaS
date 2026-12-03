@@ -8349,6 +8349,7 @@
     "media.lib.ask_purge_all_title": "清空回收站？",
     "media.lib.ask_purge_l1": "永久删除 :n 个文件（:size）——无法恢复。",
     "media.lib.ask_purge_l2": "产品图集中的图片也会从该产品中移除。",
+    "media.lib.purge_kept_brand": ":n 个文件是网站的标志、网站图标或分享图片 — 只能替换，不能删除，因此仍留在回收站中。",
     "media.lib.ask_purge_ok": "永久删除 :n 个文件",
     "media.lib.st_label": "已用存储空间",
     "media.lib.st_used": "已用 :used / :limit",
