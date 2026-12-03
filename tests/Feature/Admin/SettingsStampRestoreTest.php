@@ -3,8 +3,8 @@
 use App\Modules\Admin\Livewire\AdminUiSettings;
 use App\Modules\Admin\Livewire\CatalogSettings;
 use App\Modules\Admin\Livewire\FloatingContactSettings;
-use App\Modules\Admin\Livewire\IntegrationsSettings;
 use App\Modules\Admin\Livewire\GeneralSettings;
+use App\Modules\Admin\Livewire\IntegrationsSettings;
 use App\Modules\Admin\Livewire\SeoSettings;
 use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Identity\Models\User;
