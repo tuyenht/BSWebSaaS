@@ -7,7 +7,6 @@ namespace App\Modules\Cms\Models;
 use App\Modules\Cms\Casts\SanitizedPageBody;
 use App\Modules\Cms\Concerns\CountsInCategoryPublicTotals;
 use App\Modules\Cms\Concerns\TracksContentChange;
-use App\Modules\Cms\Support\BlockIds;
 use App\Modules\Cms\Support\EntryFormPlacements;
 use App\Modules\Cms\Support\EntrySearchWords;
 use App\Modules\Shared\Support\Cast;
@@ -135,40 +134,6 @@ class EntryTranslation extends Model
     public function contentFields(): array
     {
         return ['title', 'body', 'excerpt', 'seo_title', 'seo_description'];
-    }
-
-    /**
-     * Whether a content field changed in this save. Block ids (BlockIds: `id`, `src`) are not what the
-     * page shows: a body that only gained them (an older body saved again from the editor) has not
-     * changed its content.
-     */
-    public function contentIsDirty(): bool
-    {
-        $fields = $this->contentFields();
-        if ($this->isDirty(array_values(array_diff($fields, ['body'])))) {
-            return true;
-        }
-        if (! $this->isDirty('body')) {
-            return false;
-        }
-        $before = $this->getOriginal('body');
-        $now = $this->getAttribute('body');
-
-        return ! is_array($before) || ! is_array($now)
-            || json_encode(self::sortedKeys(BlockIds::strip($before))) !== json_encode(self::sortedKeys(BlockIds::strip($now)));
-    }
-
-    /** $value with every object's keys in one order (PostgreSQL keeps its own order for jsonb). */
-    private static function sortedKeys(mixed $value): mixed
-    {
-        if (! is_array($value)) {
-            return $value;
-        }
-        if (! array_is_list($value)) {
-            ksort($value);
-        }
-
-        return array_map(self::sortedKeys(...), $value);
     }
 
     /**

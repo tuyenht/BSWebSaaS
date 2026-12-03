@@ -34,12 +34,6 @@ trait TracksContentChange
      */
     abstract public function contentFields(): array;
 
-    /** Whether a content field changed in this save; a host may leave out what the page does not show. */
-    public function contentIsDirty(): bool
-    {
-        return $this->isDirty($this->contentFields());
-    }
-
     public function initializeTracksContentChange(): void
     {
         $this->mergeCasts(['content_changed_at' => 'datetime']);
@@ -50,7 +44,7 @@ trait TracksContentChange
         static::saving(static function (self $row): void {
             // A new row starts marked (unless its writer gave a mark); a stored one moves on content only.
             $moves = $row->exists
-                ? $row->contentIsDirty()
+                ? $row->isDirty($row->contentFields())
                 : $row->getAttribute('content_changed_at') === null;
             if ($moves) {
                 $row->setAttribute('content_changed_at', $row->freshTimestamp());

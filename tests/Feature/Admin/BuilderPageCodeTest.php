@@ -108,7 +108,7 @@ function bpcAnswer(string $export, callable $fn): string
     return implode("\n", $out);
 }
 
-it('gives every block an id on opening, the same on every opening, and stores it with the next save', function (): void {
+it('gives every block an id on opening, the same on every opening, and stores it with the next save that writes the body', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $member = bpcMember();
         $page = bpcPage($member, [bpcCta('A'), bpcCta('B')]);
@@ -117,6 +117,10 @@ it('gives every block an id on opening, the same on every opening, and stores it
         expect($ids)->toHaveCount(2)
             ->and($ids[0])->toMatch(BPC_ID)->and($ids[1])->toMatch(BPC_ID)->and($ids[0])->not->toBe($ids[1])
             ->and(array_column(bpcOpen($member, $page)->get('blocks'), 'id'))->toBe($ids);
+
+        // ids alone are not a change: a save of the same page writes no body (SanitizedPageBody::compare)
+        bpcOpen($member, $page)->set('title', 'Giới thiệu mới')->call('save')->assertHasNoErrors();
+        expect(EntryTranslation::query()->where('entry_id', $page->id)->where('locale', 'vi')->firstOrFail()->body['blocks'][0])->not->toHaveKey('id');
 
         $c = bpcOpen($member, $page);
         $c->set('blocks.0.props.heading', 'A mới')->call('save')->assertHasNoErrors();
@@ -141,9 +145,9 @@ it('replaces a malformed or repeated id and drops a malformed source id', functi
             ->and($blocks[2]['id'])->toMatch(BPC_ID)->not->toBe('keep-me-1')
             ->and($blocks[2]['src'])->toBe('source-01');
 
-        // a value the browser writes into the form is checked again by the save
+        // a value the browser writes into the form is checked again by the save (one that writes the body)
         $c = bpcOpen($member, $page);
-        $c->set('blocks.0.id', 'x')->set('blocks.1.src', 'NOT OK')->call('save')->assertHasNoErrors();
+        $c->set('blocks.0.id', 'x')->set('blocks.1.src', 'NOT OK')->set('blocks.2.props.heading', 'C mới')->call('save')->assertHasNoErrors();
         $stored = EntryTranslation::query()->where('entry_id', $page->id)->where('locale', 'vi')->firstOrFail()->body['blocks'];
         expect($stored[0]['id'])->toMatch(BPC_ID)->not->toBe('x')
             ->and($stored[1])->not->toHaveKey('src');
