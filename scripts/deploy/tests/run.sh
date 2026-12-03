@@ -332,6 +332,8 @@ fresh() { # fresh <target>: a new fake prod at OLD, its fake DB files, profile a
     echo 'col|sites|extra|text|null' > "$FAKE/catalog-add-2100_01_01_000000_add_col"
     echo 'idx|sites|sites_extra_idx|valid' > "$FAKE/catalog-add-2100_01_01_000100_add_idx"
     echo 1 > "$FAKE/oneoff-count"; echo 2 > "$FAKE/pre-count"
+    mkdir -p "$PROD/storage/logs"   # an old line of each kind: from before the run, never counted
+    printf '[2026-01-01 00:00:00] production.ERROR: cached plan must not change result type\n[2026-01-01 00:00:00] production.CRITICAL: The superuser database password is loaded\n' > "$PROD/storage/logs/laravel.log"
     printf '/bai-1\n/bai-2\n' > "$FAKE/pages"; echo 404 > "$FAKE/code_bai-1"   # release_pages keeps the first that opens
     cat > "$S/profile" <<EOF
 PROD=$PROD PREFIX=fake_deploy_ COMPOSE_PROJECT=fake-deploy BK=$S/bk SECRETS=$S/secret.env DEPLOY_RUNS=$RUNS
@@ -659,6 +661,48 @@ fresh "$FULL"; touch "$FAKE/fail-reload-once"; launch
 echo 500 > "$FAKE/code_bai-2"; launch 7
 ok '[ "$RC" = 1 ] && says "DỪNG (bước 8)" && ! says "Code trên đĩa đã đổi" && ! says "NGAY"' "a step-8 stop after a passing guard does not say the code is half-updated"
 rm -f "$FAKE/code_bai-2"
+
+echo "== step 8 reads the app's own log file"
+fresh "$FULL"; echo '[2026-01-02 00:00:00] production.ERROR: SQLSTATE[0A000]: cached plan must not change result type' > "$FAKE/log-on-reload"; launch
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 8)" && says "cached plan"' "a cached-plan error the reload left in laravel.log stops step 8"
+fresh "$FULL"; echo '[2026-01-02 00:00:00] production.CRITICAL: The superuser database password is loaded in a production app process' > "$FAKE/log-on-reload"; launch
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 8)" && says "mật khẩu superuser"' "a superuser-password warning in laravel.log stops step 8"
+fresh "$FULL"; printf '[2026-01-02 00:00:00] production.ERROR: no mail for someone@example.test\n[2026-01-02 00:00:00] production.WARNING: w\n' > "$FAKE/log-on-reload"; launch
+ok '[ "$RC" = 0 ] && says "nhật ký app từ lúc nạp lại: 1" && says "[2026-01-02 00:00:00] production.ERROR" && ! says "no mail for"' "another error is counted and shown by time and level only, and does not stop the run"
+fresh "$FULL"; launch
+ok '[ "$RC" = 0 ] && says "nhật ký app từ lúc nạp lại: 0"' "lines from before the run are not counted"
+fresh "$FULL"; echo "stderr=? debug" > "$FAKE/log-channel"; launch
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 0)" && head_is "$OLD"' "an app that logs elsewhere stops the run before anything changes"
+fresh "$FULL"; echo "single=/app/storage/logs/laravel.log critical" > "$FAKE/log-channel"; launch
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 0)" && head_is "$OLD"' "a log level that drops errors stops the run before anything changes"
+fresh "$FULL"; rm "$PROD/storage/logs/laravel.log"; launch
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 0)" && head_is "$OLD"' "a missing log file stops the run before anything changes"
+fresh "$FULL"; touch "$FAKE/fail-reload-once"; launch; : > "$PROD/storage/logs/laravel.log"
+echo '[2026-01-02 00:00:00] production.ERROR: cached plan must not change result type' > "$FAKE/log-on-reload"; launch 7
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 8)" && says "cached plan"' "a log emptied between two attempts is still read"
+fresh "$FULL"; touch "$FAKE/log-emptied-on-reload"; echo '[2026-01-02 00:00:00] production.ERROR: cached plan must not change result type' > "$FAKE/log-on-reload"; launch
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 8)" && says "cached plan" && [ "$(stat -c %s "$PROD/storage/logs/laravel.log")" -lt "$(cat "$RUNS"/*/log-from)" ]' "a log emptied after its size was noted is read from its start"
+
+fresh "$FULL"; echo "daily=/app/storage/logs/laravel.log debug" > "$FAKE/log-channel-after-reload"; launch
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 8)" && says "không ghi cảnh báo và lỗi"' "a config that starts logging elsewhere stops step 8"
+fresh "$FULL"; echo no-cache > "$FAKE/log-channel-after-reload"; launch
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 8)" && says "chưa có cấu hình lưu sẵn"' "no config cache after the reload stops step 8"
+fresh "$FULL"; echo no-cache > "$FAKE/log-channel"; echo "single=/app/storage/logs/laravel.log debug" > "$FAKE/log-channel-after-reload"; launch
+ok '[ "$RC" = 0 ] && says "bước 8 kiểm nơi ghi nhật ký"' "no config cache before the run is noted, not a stop"
+fresh "$FULL"; touch "$FAKE/log-gone-on-reload"; launch
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 8)" && says "không đọc được"' "a log that vanished by step 8 stops the run instead of reading as no errors"
+fresh "$FULL"; echo 'PHP Fatal error: cached plan must not change result type' > "$FAKE/logs-fake_deploy_horizon"; launch
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 8)" && says "cached plan"' "what a container printed itself is still read"
+fresh "$FULL"; echo 'PHP Fatal error: cached plan must not change result type' > "$FAKE/logs-err-fake_deploy_horizon"; launch
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 8)" && says "cached plan"' "what a container printed to stderr is read too"
+fresh "$FULL"; printf '[Nguyen Van A 0901234567 a@b.test] x.ERROR: hi\n[Nguyen Van A a@b.test] production.ERROR: hi\n[2026-01-02 00:00:00] someone.ERROR: secret\n[2026-01-02 00:00:00] production.ERROR: \xff secret a@b.test\n' > "$FAKE/log-on-reload"; launch
+ok '[ "$RC" = 0 ] && ! says "a@b.test" && ! says "Nguyen Van A" && ! says "someone.ERROR" && says "nhật ký app từ lúc nạp lại: 1"' "a forged or odd line prints no message text"
+fresh "$FULL"; touch "$FAKE/fail-reload-once"; launch; echo "daily=/app/storage/logs/laravel.log debug" > "$FAKE/log-channel"; launch
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 8)" && ! says "DỪNG (bước 0)"' "a resume with the new code already in place is not stopped at step 0 by the log setting"
+fresh "$FULL"; touch "$FAKE/logs-fail"; launch
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 8)" && says "không đọc được docker logs"' "docker logs that cannot be read stops step 8 instead of reading as no errors"
+fresh "$FULL"; launch; rm "$PROD/storage/logs/laravel.log"; launch rollback
+ok '[ "$RC" = 0 ] && head_is "$OLD"' "a rollback goes on without the log file"
 
 echo "== lock timeout: retried, PgBouncer restarted after every attempt"
 fresh "$FULL"; echo 1 > "$FAKE/lockfail-2100_01_01_000000_add_col"; launch

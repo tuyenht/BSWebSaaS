@@ -4,7 +4,6 @@ namespace App\Modules\Admin\Notifications;
 
 use App\Modules\Admin\Notifications\Concerns\QueuesTenantMail;
 use App\Modules\Audit\Facades\Audit;
-use App\Modules\Shared\Support\Cast;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
@@ -82,7 +81,7 @@ final class EmailOtpNotification extends Notification implements ShouldQueue
 
         return (new MailMessage)
             ->subject(__('auth.otp_email_subject'))
-            ->greeting(Cast::string(config('admin.brand.name')))
+            ->greeting(__('rbac.invitation.mail_greeting'))
             ->line(__('auth.otp_email_intro'))
             ->line('# '.$this->code)
             ->line(__('auth.otp_email_outro', ['minutes' => $this->minutes]));

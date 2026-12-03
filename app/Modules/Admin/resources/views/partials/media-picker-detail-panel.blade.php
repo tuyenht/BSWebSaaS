@@ -4,10 +4,10 @@
 @php($d = $mp['detail'])
 <div class="flex w-[278px] shrink-0 flex-col overflow-auto border-l border-border bg-surface-muted
             max-[900px]:absolute max-[900px]:inset-y-0 max-[900px]:right-0 max-[900px]:z-10 max-[900px]:w-[300px] max-[900px]:max-w-[85%] max-[900px]:shadow-[-8px_0_24px_-12px_rgba(56,65,74,0.3)]">
-    <div class="flex items-center justify-between border-b border-border px-4 py-[13px]">
+    <div class="flex items-center justify-between border-b border-border py-1 pr-2 pl-4">
         <span class="text-[13px] font-semibold text-heading">{{ __('media.picker_detail_title') }}</span>
-        <button type="button" wire:click="closePickerDetail" title="{{ __('media.picker_cancel') }}"
-                class="flex size-[26px] items-center justify-center rounded-md text-body-muted hover:text-body-text">
+        <button type="button" wire:click="closePickerDetail" aria-label="{{ __('media.picker_detail_close') }}" title="{{ __('media.picker_detail_close') }}"
+                class="hit-area inline-flex min-h-control min-w-control items-center justify-center rounded-md text-text-muted hover:text-text">
             <x-bs-admin::icon name="ri-close" class="size-4" />
         </button>
     </div>
@@ -65,7 +65,7 @@
         @php($kindIcons = ['product' => 'ri-shopping-bag-3', 'post' => 'ri-article', 'page' => 'ri-file-text'])
         @php($roleIcons = ['cover' => 'ri-image', 'gallery' => 'ri-shopping-bag-3', 'description' => 'ri-file-text', 'content' => 'ri-file-text', 'brand' => 'ri-image'])
         <div>
-            <p class="mb-1.5 text-caption font-semibold text-text-muted">{{ $usages === [] ? __('media.picker_detail_used_in') : __('media.picker_detail_used_count', ['count' => count($usages) + array_sum($mp['detailMore'] ?? [])]) }}</p>
+            <p class="mb-1.5 text-caption font-semibold text-text-muted">{{ $usages === [] ? __('media.picker_detail_used_in') : __('media.picker_detail_used_count', ['count' => \Illuminate\Support\Number::format(count($usages) + array_sum($mp['detailMore'] ?? []), locale: app()->getLocale())]) }}</p>
             @if ($usages === [])
                 <p class="m-0 rounded-lg bg-surface-hover px-3 py-2 text-caption text-text-muted">{{ __('media.picker_detail_unused') }}</p>
             @else
@@ -85,7 +85,7 @@
                                     @endforeach
                                 </ul>
                                 @if (($mp['detailMore'][$role] ?? 0) > 0)
-                                    <p class="m-0 px-2 text-caption text-text-muted">{{ trans_choice('media.more_products', $mp['detailMore'][$role], ['n' => number_format($mp['detailMore'][$role], 0, ',', '.')]) }}</p>
+                                    <p class="m-0 px-2 text-caption text-text-muted">{{ trans_choice(in_array($role, ['gallery', 'description'], true) ? 'media.more_products' : 'media.more_places', $mp['detailMore'][$role], ['n' => \Illuminate\Support\Number::format($mp['detailMore'][$role], locale: app()->getLocale())]) }}</p>
                                 @endif
                             </div>
                         @endif

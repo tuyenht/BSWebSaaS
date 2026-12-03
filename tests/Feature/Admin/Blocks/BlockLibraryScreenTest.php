@@ -284,6 +284,11 @@ it('picks a block picture in the block editor through the shared «Chọn ảnh�
 
         Livewire::actingAs($editor)->test(BlockEditor::class, ['ulid' => $block->ulid])
             ->set('blocks', [['type' => 'hero', 'props' => ['heading' => 'Chào', 'image_url' => null]]])
+            // the block library keeps its forms under the rows and its own «Thêm khối» list (no builder here yet)
+            ->assertSeeHtml('id="block-form-0"')
+            ->assertSeeHtml('id="block-add-list"')
+            ->assertDontSeeHtml('data-block-edit')
+            ->assertDontSeeHtml('data-block-add-open')
             ->call('openBlockImagePicker', '0.props.image_url')
             ->assertSet('showImagePicker', true)
             ->assertSet('imagePickerMode', 'single')

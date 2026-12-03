@@ -108,6 +108,7 @@ use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Tenancy\Services\SiteCounters;
 use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Theming\AiCrawlerCheck;
+use Dom\HTMLDocument;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Http\Exceptions\ThrottleRequestsException;
@@ -298,6 +299,41 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     ])->assertOk()->getContent();
     expect($frame)->toContain('data-pb-i="4"', 'name="bs-pb"');
     file_put_contents($dir.'/editor-builder-frame.html', $frame);
+    // pages of 20 and 100 blocks (the most a page takes), each with its frame's page: builder-check
+    // measures each press's first answer on screen with them
+    foreach ([20, 100] as $many) {
+        $long = app(Tenancy::class)->enter(1, function () use ($owner, $many): Entry {
+            $entry = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'author_id' => $owner->id]);
+            $blocks = array_map(fn (int $k): array => ['type' => $k % 2 === 0 ? 'richtext' : 'cta', 'props' => ['heading' => 'Khối số '.($k + 1)]], range(0, $many - 1));
+            $entry->translations()->create(['locale' => 'vi', 'title' => 'Trang '.$many.' khối', 'slug' => 'trang-'.$many.'-khoi', 'status' => 'draft', 'body' => ['blocks' => $blocks]]);
+
+            return $entry;
+        });
+        app('livewire')->flushState();
+        $longHtml = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$long->ulid.'/edit')->assertOk()->getContent();
+        expect($longHtml)->toContain('data-pb-pick="'.($many - 1).'"');
+        file_put_contents($dir.'/editor-'.$many.'.html', $longHtml);
+        $longBlocks = app(Tenancy::class)->enter(1, fn (): array => $long->translations()->where('locale', 'vi')->firstOrFail()->body['blocks']);
+        $longFrame = $this->actingAs($owner)->post('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$long->ulid.'/builder-preview', [
+            'locale' => 'vi', 'title' => 'Trang '.$many.' khối', 'blocks' => json_encode($longBlocks, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 'nonce' => str_repeat('0', 32),
+        ])->assertOk()->getContent();
+        expect($longFrame)->toContain('data-pb-i="'.($many - 1).'"');
+        file_put_contents($dir.'/editor-builder-frame-'.$long->ulid.'.html', $longFrame);
+    }
+    // «Mẫu trang dựng sẵn» (board 27): the template dialog is drawn while the builder is open; its markup,
+    // taken from the open builder, goes into the editor screen so axe reads the dialog on its own.
+    app('livewire')->flushState();
+    $open = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$page->ulid.'/edit?builder=1')->assertOk()->getContent();
+    $openDoc = HTMLDocument::createFromString($open, LIBXML_NOERROR);
+    $picker = $openDoc->querySelector('[data-tpl-picker]');
+    expect($picker)->not->toBeNull()
+        ->and($html)->toContain('data-tpl-open');
+    file_put_contents($dir.'/editor-templates.html', str_replace('</body>', $openDoc->saveHtml($picker).'</body>', $html));
+    // «Chọn khối để chèn» (board 27), opened from the frame's «Chèn khối vào đây»: the same way.
+    $insert = $openDoc->querySelector('[data-ins-picker]');
+    expect($insert)->not->toBeNull()
+        ->and($openDoc->saveHtml($insert))->toContain('data-ins-type="hero"', 'data-ins-preset=', e(__('entries.ins.ready')));
+    file_put_contents($dir.'/editor-insert.html', str_replace('</body>', $openDoc->saveHtml($insert).'</body>', $html));
 
     // Khách liên hệ: the inbox and one quote lead, whose answers sit under the form's labels and
     // whose ticked consent box shows the sentence stored with the lead.
@@ -735,6 +771,14 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $this->flushSession();
     $html = $this->actingAs($top)->get($platform.'/notifications')->assertOk()->getContent();
     file_put_contents($dir.'/notifications-platform.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
+
+    // «Tài khoản của tôi» on the console (board 23, plane «Nền tảng»): the profile, and Tùy chọn with
+    // the console's note in place of the notification table.
+    foreach (['account-platform' => '/account', 'account-platform-prefs' => '/account?tab=prefs'] as $name => $path) {
+        $this->flushSession();
+        $html = $this->actingAs($top)->get($platform.$path)->assertOk()->getContent();
+        file_put_contents($dir.'/'.$name.'.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
+    }
 
     // The floating contact buttons: round buttons with a channel of the site's own, then the phone
     // bottom bar with the "Mua hàng" button (the site has two languages, so the language bar shows).
@@ -1813,17 +1857,22 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect($ownAsk)->toContain('giữ nguyên');
     file_put_contents($dir.'/media-trash-own-ask.html', $swap($html, $ownAsk, $media));
     // the file detail drawer: a picture with its Vietnamese description and an English one still
-    // missing, and a file in the Trash with «Khôi phục» and its days left
-    [$liveUlid, $trashUlid] = app(Tenancy::class)->enter(1, function (): array {
+    // missing, used as the cover of a post with a long title («Đang dùng ở» with a row that wraps),
+    // and a file in the Trash with «Khôi phục» and its days left
+    [$liveUlid, $trashUlid] = app(Tenancy::class)->enter(1, function () use ($owner): array {
         Media::query()->where('slug', 'anh-xuong-3')->update(['alt' => json_encode(['vi' => 'Máy phay CNC 5 trục đang gia công khuôn nhôm']),
             'title' => json_encode(['vi' => 'Máy phay CNC 5 trục'])]);
+        $covered = Entry::query()->create(['type' => 'post', 'status' => 'draft', 'author_id' => $owner->id,
+            'cover_media_id' => Media::query()->where('slug', 'anh-xuong-3')->value('id'), 'meta' => []]);
+        $covered->translations()->create(['locale' => 'vi', 'title' => 'Lắp đặt dây chuyền gia công CNC cho nhà máy số 3 tại Khu công nghiệp Quang Minh, Mê Linh',
+            'slug' => 'lap-dat-day-chuyen-cnc-nha-may-so-3', 'status' => 'draft', 'body' => ['blocks' => []]]);
         $gone = Media::query()->where('slug', 'anh-xuong-4')->firstOrFail();
         $gone->delete();
 
         return [(string) Media::query()->where('slug', 'anh-xuong-3')->value('ulid'), $gone->ulid];
     });
     $detail = app(Tenancy::class)->enter(1, fn (): string => $withSnapshot($library()->call('openDetail', $liveUlid)));
-    expect($detail)->toContain('data-bs-lazy="bsMediaDrawer"', 'wire:model="detailAlt.en"');
+    expect($detail)->toContain('data-bs-lazy="bsMediaDrawer"', 'wire:model="detailAlt.en"', 'Lắp đặt dây chuyền gia công CNC');
     file_put_contents($dir.'/media-detail.html', $swap($html, $detail, $media));
     $trashed = app(Tenancy::class)->enter(1, fn (): string => $withSnapshot(Livewire::actingAs($owner)->test(Library::class)
         ->call('setFolder', '~trash')->call('openDetail', $trashUlid)));
@@ -2034,5 +2083,5 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect(file_get_contents($dir.'/lead-trashed-toast.html'))->toContain(e(__('leads.toast_trashed')), 'undoLast')
         ->and(file_get_contents($dir.'/leads-trash.html'))->toContain('Lê Văn Tùng', e(__('leads.trash_days_left', ['n' => LeadTrash::daysLeft(now()->subDays(12), now())])))
         ->and(file_get_contents($dir.'/lead-trash-detail.html'))->toContain('data-state="in-trash"', 'restoreLead(');
-    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 188);
+    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 196);
 });

@@ -4,6 +4,11 @@
     (language, light/dark, text size, motion, high contrast, notifications). Layout and type: resources/css/admin-account.css,
     its own Vite entry linked below (@assets puts it in the head once, on a full load and after wire:navigate).
     During a support session every control is disabled and the server refuses each change.
+    On the platform console ($platform) the header names the console instead of a website, «Liên kết» starts the
+    console's own link flow (platform.oauth.start), and the notification choices give way to the board's note
+    (the console has no notification store).
+    Platform staff ($keepsAuthenticator: the console, or an operator on a website) see the «required» chip and the
+    rule line in place of «Tắt xác thực 2 lớp»; every other member keeps the off button.
     The signed-in devices list leaves a support session out: its "Nhân viên hỗ trợ" row and end
     button wait for their design (the server already ends it with "Đăng xuất mọi thiết bị khác").
 --}}
@@ -43,7 +48,9 @@
                 @if ($roleLabel)
                     <span class="ac-chip" data-t="brand"><x-bs-admin::icon name="ri-shield-user" class="{{ $small }}" />{{ $roleLabel }}</span>
                 @endif
-                @if ($siteName !== '')
+                @if ($platform)
+                    <span class="ac-chip"><x-bs-admin::icon name="ri-server" class="{{ $small }}" />{{ $t('plane_platform', ['name' => $platformName]) }}</span>
+                @elseif ($siteName !== '')
                     <span class="ac-chip"><x-bs-admin::icon name="ri-store-2" class="{{ $small }}" />{{ $t('plane_site', ['site' => $siteName]) }}</span>
                 @endif
             </div>
@@ -53,6 +60,12 @@
             <div class="ac-al" data-k="warning" role="note" id="ac-lockwhy">
                 <x-bs-admin::icon name="ri-lock" class="mt-0.5 {{ $glyph }}" />
                 <span><strong>{{ $t('ro_title') }}</strong> {{ $t('ro_body') }}</span>
+            </div>
+        @endif
+        @if ($needTwoFactor)
+            <div class="ac-al" data-k="warning" role="note">
+                <x-bs-admin::icon name="ri-shield-keyhole" class="mt-0.5 {{ $glyph }}" />
+                <span><strong>{{ $t('tfa_plat_need_title') }}</strong> {{ $t('tfa_plat_need_body') }}</span>
             </div>
         @endif
 
@@ -262,6 +275,9 @@
                                 @else
                                     <span class="ac-chip" data-t="warn"><x-bs-admin::icon name="ri-shield" class="{{ $small }}" />{{ $t('tfa_off') }}</span>
                                 @endif
+                                @if ($keepsAuthenticator)
+                                    <span class="ac-chip" data-t="brand"><x-bs-admin::icon name="ri-lock-2" class="{{ $small }}" />{{ $t('tfa_plat_chip') }}</span>
+                                @endif
                             </div>
                             <div class="ac-cb">
                                 <p class="ac-rule text-text">{{ $t('tfa_intro') }}</p>
@@ -340,6 +356,9 @@
                                             <x-bs-admin::icon name="ri-refresh" class="{{ $small }}" />{{ $t('regen') }}
                                         </x-bs-admin::button>
                                     </div>
+                                    @if ($keepsAuthenticator)
+                                        <p class="ac-rule flex items-start gap-1.5"><x-bs-admin::icon name="ri-lock-2" class="mt-0.5 {{ $small }}" /><span>{{ $t('tfa_plat_rule') }}</span></p>
+                                    @else
                                     <div class="m-0 h-px bg-border"></div>
                                     <div class="ac-tfa">
                                         <div><div class="ac-sub">{{ $t('tfa_disable') }}</div><p class="ac-rule">{{ $t('tfa_disable_body') }}</p></div>
@@ -347,6 +366,7 @@
                                             <x-bs-admin::icon name="ri-shield-cross" class="{{ $small }}" />{{ $t('tfa_disable') }}
                                         </x-bs-admin::button>
                                     </div>
+                                    @endif
                                 @endif
                                 @if ($readOnly)
                                     <span class="ac-why"><x-bs-admin::icon name="ri-lock" class="mt-0.5 {{ $small }}" />{{ $t('ro_body') }}</span>
@@ -438,6 +458,14 @@
                                                             <x-bs-admin::button variant="outline" color="secondary" size="sm" disabled>
                                                                 <x-bs-admin::icon name="ri-link" class="{{ $small }}" />{{ $t('link') }}
                                                             </x-bs-admin::button>
+                                                        @elseif ($platform)
+                                                            {{-- a form post with the CSRF token: only this page can start a console link --}}
+                                                            <form method="POST" action="{{ route('platform.oauth.start', ['provider' => $p['key']]) }}" class="contents">
+                                                                @csrf
+                                                                <x-bs-admin::button type="submit" variant="outline" color="secondary" size="sm">
+                                                                    <x-bs-admin::icon name="ri-link" class="{{ $small }}" />{{ $t('link') }}
+                                                                </x-bs-admin::button>
+                                                            </form>
                                                         @else
                                                             <x-bs-admin::button variant="outline" color="secondary" size="sm" :navigate="false"
                                                                                 :href="route('admin.oauth.start', ['provider' => $p['key'], 'purpose' => 'connect'])">
@@ -554,6 +582,9 @@
                                 @if ($readOnly)
                                     <p class="ac-why"><x-bs-admin::icon name="ri-user-shared" class="mt-0.5 {{ $small }}" /><span>{{ $t('ntf_ro') }}</span></p>
                                 @endif
+                                @if ($platform)
+                                    <div class="ac-al" data-k="info" role="note"><x-bs-admin::icon name="ri-information" class="mt-0.5 {{ $glyph }}" /><span>{{ $t('ntf_platform') }}</span></div>
+                                @else
                                 <div class="ac-nt" role="table" aria-label="{{ $t('ntf_table') }}">
                                     <div class="ac-nt-hd" role="row">
                                         <span role="columnheader">{{ $t('ntf_kind') }}</span>
@@ -595,6 +626,7 @@
                                     @endforeach
                                 </div>
                                 <p class="ac-nt-zm"><x-bs-admin::icon name="ri-chat-3" class="{{ $small }}" />{{ $t('ntf_zalo_later') }}</p>
+                                @endif
                             </div>
                         </section>
                     @endif

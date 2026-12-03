@@ -425,6 +425,8 @@ s0() {
     docker image inspect "$IMAGE" >/dev/null || die "chưa có image $IMAGE"
     [ -s "$SECRETS" ] || die "thiếu tệp mật khẩu superuser cho bước migrate"
     for x in app horizon scheduler pg pgbouncer valkey; do expect "container $PREFIX$x đang chạy" "$(docker inspect -f '{{.State.Running}}' "$PREFIX$x")" "true"; done
+    # a run stopped halfway may have left no config cache; step 8 asks again and then insists
+    if [ "$head" = "$OLD" ]; then log_channel || note "chưa có cấu hình lưu sẵn của app: bước 8 kiểm nơi ghi nhật ký"; fi
     runs=$(gh run list -R "$REPO" --workflow ci.yml --commit "$TARGET" --json event,status,conclusion) || die "không đọc được CI trên GitHub (gh)"
     x=$(printf '%s' "$runs" | jq -r 'if length > 0 and all(.status == "completed" and .conclusion == "success") and any(.event == "schedule" or .event == "workflow_dispatch") then "xanh" else "chưa" end')
     expect "CI đầy đủ trên ${TARGET:0:8}" "$x" "xanh"
@@ -648,9 +650,30 @@ s6() {
         echo "OK   bản build: ${x%% *} có '${x#* }'"
     done
 }
+# The app, Horizon and the scheduler all log to one file on the host; docker logs carries no line of Laravel's
+# log. So step 8 reads what the file gained since step 7 noted its size, and first makes sure the app still logs
+# there: a check of a log nobody writes to always passes.
+log_channel() { # dies unless the cached config logs errors to that file; returns 1 when there is no config cache
+    local x lv=
+    x=$(docker exec "${PREFIX}app" php -r '$c = @include "/app/bootstrap/cache/config.php"; if (! is_array($c)) { echo "no-cache\n"; exit; } $l = $c["logging"] ?? []; $ch = $l["channels"] ?? []; $d = $l["default"] ?? ""; foreach (($ch[$d]["driver"] ?? "") === "stack" ? $ch[$d]["channels"] : [$d] as $k) { echo $ch[$k]["driver"] ?? "?", "=", $ch[$k]["path"] ?? "?", " ", $ch[$k]["level"] ?? "debug", "\n"; }') \
+        || die "không đọc được cấu hình nhật ký của app"
+    [ "$x" != no-cache ] || return 1
+    lv=$(sed -nE 's#^single=/app/storage/logs/laravel\.log ##p' <<< "$x")
+    case "$lv" in debug|info|notice|warning) echo "OK   app ghi nhật ký vào storage/logs/laravel.log, mức $lv" ;;
+        *) die "app không ghi cảnh báo và lỗi vào storage/logs/laravel.log (cấu hình: ${x//$'\n'/; }): bước 8 không có nhật ký để kiểm" ;;
+    esac
+    [ -r "$PROD/storage/logs/laravel.log" ] || die "không đọc được $PROD/storage/logs/laravel.log"
+}
+log_since() { # the bytes the log gained since step 7
+    local f=$PROD/storage/logs/laravel.log from size
+    from=$(cat "$STATE/log-from") && size=$(stat -c %s "$f") || return 1
+    [ "$size" -ge "$from" ] || from=0   # emptied or rotated since: all of it is new
+    tail -c "+$((from + 1))" "$f"
+}
 reload() { # reload [pre]: "pre" (step 7 only, never the rollback) runs ONEOFFS_PRE between optimize and octane:reload
     local k
     date -u +%FT%TZ > "$STATE/t7"
+    stat -c %s "$PROD/storage/logs/laravel.log" > "$STATE/log-from" 2>/dev/null || echo 0 > "$STATE/log-from"   # never stops a rollback
     # No compiled view crosses the reload. The admin components compile (Blaze) into calls only the code that
     # compiled them has, and a file compiled after its source counts as fresh to either version: old workers would
     # load files the new code cached, and after a rollback the old code would load files the outgoing workers
@@ -735,8 +758,8 @@ s7() {
     date +%s > "$STATE/data-ok"
 }
 s8() {
-    local t7 x p want c css added removed
-    need_state t7 7; need_state data-ok 7
+    local t7 x p want c css added removed log out
+    need_state t7 7; need_state data-ok 7; need_state log-from 7
     fresh "$STATE/t7" "Mốc nạp lại của bước 7" "Chạy lại dòng tmux với \"7\""
     t7=$(cat "$STATE/t7")
     while read -r p want; do expect "trang $p (trước: $want)" "$(code "$p" '%{http_code}')" "$want"; done < "$STATE/pages-before"
@@ -749,18 +772,31 @@ s8() {
     removed=$(comm -23 "$STATE/schedule-before" "$STATE/schedule-after" | joinw)
     expect "lịch chạy thêm" "$added" "$(printf '%s\n' "${SCHEDULE_ADDED[@]}" | sort | joinw)"
     expect "lịch chạy bớt" "$removed" "$(printf '%s\n' "${SCHEDULE_REMOVED[@]}" | sort | joinw)"
-    x=$(docker logs --since "$t7" "${PREFIX}app" 2>&1 | grep -c 'superuser database password' || true)
+    log_channel || die "app chưa có cấu hình lưu sẵn: không biết app ghi nhật ký vào đâu"
+    log=$(log_since) || die "không đọc được phần nhật ký app từ lúc nạp lại"
+    x=$(grep -ac 'superuser database password' <<< "$log" || true)
     expect "cảnh báo mật khẩu superuser từ lúc nạp lại" "$x" "0"
+    x=$(grep -ac 'cached plan must not change result type' <<< "$log" || true)
+    expect "lỗi 'cached plan' trong nhật ký app từ lúc nạp lại" "$x" "0"
     for c in app horizon scheduler; do
         x=$(docker exec "$PREFIX$c" sh -c 'echo "env=${DB_ADMIN_PASSWORD:+SET} dotenv-lines=$(grep -c "^DB_ADMIN_PASSWORD=." /app/.env)"')
         expect "$PREFIX$c: mật khẩu trong env/.env" "$x" "env= dotenv-lines=0"
         x=$(docker exec "$PREFIX$c" php -r '$c = @include "/app/bootstrap/cache/config.php"; echo empty($c["database"]["connections"]["pgsql_admin"]["password"]) ? "unset" : "SET";')
         expect "$PREFIX$c: mật khẩu trong config cache" "$x" "unset"
-        x=$(docker logs --since "$t7" "$PREFIX$c" 2>&1 | grep -c 'cached plan must not change result type' || true)
-        expect "lỗi 'cached plan' của $PREFIX$c từ lúc nạp lại" "$x" "0"
+        # what a process prints before the logger exists (a crash at start) is only here
+        out=$(docker logs --since "$t7" "$PREFIX$c" 2>&1) || die "không đọc được docker logs của $PREFIX$c"
+        x=$(grep -ac 'cached plan must not change result type' <<< "$out" || true)
+        expect "lỗi 'cached plan' $PREFIX$c in ra từ lúc nạp lại" "$x" "0"
+        echo "Dòng lỗi $PREFIX$c in ra từ lúc nạp lại: $(grep -aciE 'error|exception|fatal' <<< "$out" || true)"
     done
     if declare -F release_smoke >/dev/null; then release_smoke; fi
-    echo "Dòng lỗi trong log app từ lúc nạp lại (vài dòng lúc nạp lại là bình thường): $(docker logs --since "$t7" "${PREFIX}app" 2>&1 | grep -ciE 'error|exception' || true)"
+    # printed, not a stop: a visitor's bad request can log an error too. Time and level only: a message can hold
+    # personal data
+    log=$(log_since) || die "không đọc được phần nhật ký app từ lúc nạp lại"
+    x=$(LC_ALL=C sed -nE 's/^(\[[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\] (production|laravel)\.(ERROR|CRITICAL|ALERT|EMERGENCY)):.*/\1/p' <<< "$log") || die "không lọc được nhật ký app"
+    echo "Dòng lỗi trong nhật ký app từ lúc nạp lại: $(grep -c . <<< "$x" || true)"
+    tail -n 5 <<< "$x"
+    echo "     (nội dung: $PROD/storage/logs/laravel.log, giờ UTC)"
 }
 rollback() { # CODE only: the schema stays (expand-only migrations; step 4 proved the old code runs on it)
     local head p

@@ -208,6 +208,16 @@ Route::domain((string) config('tenancy.platform_host'))
         Route::get('/support/back', SupportBackController::class)->name('platform.support.back');
         // "Thông báo": the console has no notification store yet — the page shows its empty state.
         Route::get('/notifications', PlatformNotifications::class)->name('platform.notifications');
+        // "Tài khoản của tôi": the operator's own account, the same page as a website's (own
+        // profile, password, two-step sign-in, devices, linked accounts, preferences).
+        Route::get('/account', Account::class)->name('platform.account');
+        // «Liên kết» on that page: links Google/Facebook to the operator's own account, on the
+        // platform's shared app. The console has no social sign-in, so this start only ever links
+        // (never signs in or makes an account); the shared callback returns to /account?tab=linked.
+        // A form post with the page's CSRF token, so another site cannot start a link for them.
+        Route::post('/oauth/{provider}/start', [OAuthController::class, 'connectFromConsole'])
+            ->where('provider', '[a-z]+')
+            ->name('platform.oauth.start');
         // Plans and features (+ the read-only website types at #loai-website); writes need platform.billing.manage
         Route::get('/plans', PlansIndex::class)->name('platform.plans.index');
         Route::get('/plans/new', PlanEdit::class)->name('platform.plans.create');

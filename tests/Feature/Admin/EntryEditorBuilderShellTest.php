@@ -279,7 +279,7 @@ it('shows the website-look card only to a member who may change the website’s 
     });
 });
 
-it('asks «Xóa khối?» before a block of «Bố cục» goes, and moves blocks with the editor’s own methods', function (): void {
+it('takes a block of «Bố cục» away without asking (its message offers «Hoàn tác»), and moves blocks with the editor’s own methods', function (): void {
     $editor = User::factory()->create();
 
     app(Tenancy::class)->enter(1, function () use ($editor): void {
@@ -290,17 +290,19 @@ it('asks «Xóa khối?» before a block of «Bố cục» goes, and moves block
         $rail = substr($html, (int) strpos($html, 'id="pb-pane-outline"'));
         $rail = substr($rail, 0, (int) strpos($rail, 'class="pb-center"'));
 
-        // the question first, the removal only on its yes (Hủy sends nothing)
-        expect($rail)->toContain('$bsConfirm({ icon: &#039;trash-danger&#039;, title: '.e(Js::from(__('entries.ed.del_title'))->toHtml()))
-            ->and($rail)->toContain('.then(ok => ok && remove(0))')
-            ->and($rail)->toContain('.then(ok => ok && remove(1))')
+        // no question in the builder (board 27, L13): the builder's own removal, then «Đã xóa khối “…”» + «Hoàn tác»
+        expect($rail)->not->toContain(e(Js::from(__('entries.ed.del_title'))->toHtml()))
+            ->and($rail)->toContain('x-on:click="remove(0)"')
+            ->and($rail)->toContain('x-on:click="remove(1)"')
             ->and($rail)->not->toContain('wire:click="removeBlock')
             ->and($rail)->toContain('x-on:click="move(0, 1)"')
             ->and($rail)->toContain('x-on:click="move(1, -1)"');
-        // the first row cannot go up, the last cannot go down
-        expect(preg_match('~data-pb-move="0:-1"[^>]*disabled~', $rail))->toBe(1)
-            ->and(preg_match('~data-pb-move="1:1"[^>]*disabled~', $rail))->toBe(1)
-            ->and(preg_match('~data-pb-move="0:1"[^>]*disabled~', $rail))->toBe(0);
+        // the first row cannot go up, the last cannot go down; while a change is on its way none moves
+        expect(preg_match('~data-pb-move="0:-1"[^>]*\sdisabled[\s>]~', $rail))->toBe(1)
+            ->and(preg_match('~data-pb-move="1:1"[^>]*\sdisabled[\s>]~', $rail))->toBe(1)
+            ->and(preg_match('~data-pb-move="0:1"[^>]*\sdisabled[\s>]~', $rail))->toBe(0)
+            ->and($rail)->toContain('data-pb-move="0:-1" x-on:click="move(0, -1)" disabled x-bind:disabled="busy || true"')
+            ->and($rail)->toContain('data-pb-move="0:1" x-on:click="move(0, 1)"  x-bind:disabled="busy || false"');
     });
 });
 
@@ -313,9 +315,11 @@ it('draws no block form for the builder while it is shut, and every one once it 
         $forms = fn (string $html): int => substr_count($html, 'wire:key="pb-insp-');
 
         $c = Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid])->assertSet('builderOpen', false);
+        // nor under the editor's rows (board 07): «Sửa nội dung» opens the builder on that block
         expect($forms($c->html()))->toBe(0)
             ->and($c->html())->not->toContain('id="pb-look-0-')
-            ->and($c->html())->toContain('data-pb-forms="0"', 'id="look-0-', 'id="look-1-');
+            ->and($c->html())->not->toContain('id="look-0-')
+            ->and($c->html())->toContain('data-pb-forms="0"', 'data-block-edit="0"', 'data-block-edit="1"');
 
         $c->call('openBuilder')->assertSet('builderOpen', true);
         expect($forms($c->html()))->toBe(2)->and($c->html())->toContain('data-pb-forms="1"', 'id="pb-look-1-');
@@ -329,7 +333,7 @@ it('draws no block form for the builder while it is shut, and every one once it 
     });
 });
 
-it('draws each block’s form a second time for the builder with ids of its own', function (): void {
+it('draws each block’s form once, in the builder, with ids of its own', function (): void {
     $editor = User::factory()->create();
 
     app(Tenancy::class)->enter(1, function () use ($editor): void {
@@ -342,9 +346,9 @@ it('draws each block’s form a second time for the builder with ids of its own'
 
         expect($twice)->toBe([])
             ->and($html)->toContain('id="pb-look-0-')
-            ->and($html)->toContain('id="look-0-')
-            // the builder's copy has no «Lên trên» / «Xuống dưới»: its rows move blocks
-            ->and(substr_count($html, 'wire:click="moveUp(0)"'))->toBe(1);
+            ->and($html)->not->toContain('id="look-0-')
+            // the builder's form has no «Lên trên» / «Xuống dưới»: its rows and toolbar move blocks
+            ->and(substr_count($html, 'wire:click="moveUp(0)"'))->toBe(0);
     });
 });
 

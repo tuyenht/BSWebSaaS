@@ -41,7 +41,7 @@ beforeEach(function (): void {
     seedTenancy();
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
-    // Print each Vite entry as a module script so the frame's script is visible.
+    // Print each Vite entry (a script or a style sheet) as a module script so the frame's entries are visible.
     $this->swap(Vite::class, new class extends Vite
     {
         public function __invoke($entrypoints, $buildDirectory = null): HtmlString
@@ -172,6 +172,9 @@ it('draws the unsaved blocks as the website would, with the preview headers, the
         ->toContain('Liên hệ báo giá ngay')
         ->not->toContain('Bản đã lưu của trang.')
         ->toContain('<meta name="bs-pb" content="'.BP_NONCE.'">')
+        // the frame's own script and the look of its layer of buttons
+        ->toContain('<script type="module" src="/resources/js/sf-builder-bridge.js"></script>')
+        ->toContain('<script type="module" src="/resources/css/sf-builder-bridge.css"></script>')
         ->toContain('<meta name="robots" content="noindex, nofollow">')
         ->not->toContain('rel="canonical"')
         ->not->toContain('name="sf-view"')
@@ -405,7 +408,7 @@ it('marks the blocks only in the builder’s frame: never on the website, with ?
 
     foreach (['http://a.test/', 'http://a.test/?marks=1'] as $url) {
         $html = (string) $this->get($url)->assertOk()->getContent();
-        expect($html)->toContain('Gọi ngay')->not->toContain('data-pb-')->not->toContain('name="bs-pb"');
+        expect($html)->toContain('Gọi ngay')->not->toContain('data-pb-')->not->toContain('name="bs-pb"')->not->toContain('sf-builder-bridge');
         bpFresh();
     }
     $html = (string) $this->actingAs($editor)->get("http://a.test/admin/content/{$home}/preview")->assertOk()->getContent();
