@@ -7,7 +7,7 @@
     <div class="flex items-center justify-between border-b border-border py-1 pr-2 pl-4">
         <span class="text-[13px] font-semibold text-heading">{{ __('media.picker_detail_title') }}</span>
         <button type="button" wire:click="closePickerDetail" aria-label="{{ __('media.picker_detail_close') }}" title="{{ __('media.picker_detail_close') }}"
-                class="hit-area inline-flex min-h-control min-w-control items-center justify-center rounded-md text-body-muted hover:text-body-text">
+                class="hit-area inline-flex min-h-control min-w-control items-center justify-center rounded-md text-text-muted hover:text-text">
             <x-bs-admin::icon name="ri-close" class="size-4" />
         </button>
     </div>
