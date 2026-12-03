@@ -6,6 +6,7 @@ use App\Modules\Shared\Contracts\TextTranslator;
 use App\Modules\Shared\Support\UntranslatedTextTranslator;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /*
  * «Tạo bản từ bản nguồn» (owner, 03/12/2026): a language version of a block-built page is made from
@@ -37,7 +38,7 @@ function bltCategory(string $vi, string $viSlug, ?string $en = null, string $voc
     $cat = Taxonomy::query()->create(['vocabulary' => $vocabulary, 'position' => 1]);
     $cat->translations()->create(['locale' => 'vi', 'name' => $vi, 'slug' => $viSlug]);
     if ($en !== null) {
-        $cat->translations()->create(['locale' => 'en', 'name' => $en, 'slug' => \Illuminate\Support\Str::slug($en)]);
+        $cat->translations()->create(['locale' => 'en', 'name' => $en, 'slug' => Str::slug($en)]);
     }
 
     return $cat->fresh() ?? $cat;

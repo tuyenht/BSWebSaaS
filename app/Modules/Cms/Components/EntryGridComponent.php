@@ -68,7 +68,7 @@ final readonly class EntryGridComponent implements Component
             'taxonomy_key' => ['type' => 'text', 'pattern' => SectionProps::ULID_PATTERN],
             // A block saved before the key: its category's slug in the body's language. Kept for old
             // bodies, content packs and seeders; the builder writes the key in its place.
-            'taxonomy_slug' => ['type' => 'text'],
+            'taxonomy_slug' => ['type' => 'text', 'translate' => false],
             'limit' => ['type' => 'int', 'default' => 6, 'min' => ListDisplay::LIMIT_MIN, 'max' => ListDisplay::LIMIT_MAX],
             'variant' => ['type' => 'enum', 'options' => SectionProps::ENTRY_GRID_VARIANTS, 'default' => 'list'],
             'tabs' => ['type' => 'enum', 'options' => SectionProps::ENTRY_GRID_TABS, 'default' => 'off'],
