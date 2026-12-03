@@ -261,6 +261,34 @@ if (nonce && window.parent !== window && error) {
         }
     };
 
+    // what lies under the pointer in block i, for the editor to find the field that holds it (board
+    // 27): the smallest element of the block there with words or a picture, read from its box (the
+    // page is inert under the layer, so nothing is hit-tested): its words (at most 300 characters)
+    // or the picture's file name
+    const under = (i, x, y) => {
+        let best = null;
+        let area = Infinity;
+        for (const root of document.querySelectorAll(`[data-pb-i="${i}"]`)) {
+            for (const el of [root, ...root.querySelectorAll('*')]) {
+                const r = el.getBoundingClientRect();
+                const a = r.width * r.height;
+                if (a > 0 && a < area && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
+                    && (el.tagName === 'IMG' || el.textContent.trim() !== '')) {
+                    best = el;
+                    area = a;
+                }
+            }
+        }
+        if (!best) {
+            return null;
+        }
+        if (best.tagName === 'IMG') {
+            return { text: '', img: (best.currentSrc || best.src || '').split(/[?#]/)[0].split('/').pop().slice(0, 200) };
+        }
+
+        return { text: best.textContent.replace(/\s+/g, ' ').trim().slice(0, 300), img: '' };
+    };
+
     layer.addEventListener('click', (e) => {
         const b = e.target.closest('button');
         if (!b || !layer.contains(b)) {
@@ -268,8 +296,10 @@ if (nonce && window.parent !== window && error) {
         }
         const i = Number(b.dataset.i);
         if (b.classList.contains('pbx-pick')) {
-            // a click from the keyboard (Enter, Space) has no pointer detail: the editor moves the focus on
-            send({ type: 'select', i, kb: e.detail === 0 });
+            // a click from the keyboard (Enter, Space) has no pointer detail: the editor moves the focus on;
+            // a pointer's click says what was under it as well
+            const hint = e.detail > 0 ? under(i, e.clientX, e.clientY) : null;
+            send({ type: 'select', i, kb: e.detail === 0, ...(hint ? { hint } : {}) });
         } else {
             send({ type: 'insert', at: i });
         }

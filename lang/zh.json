@@ -9790,7 +9790,7 @@
     "entries.prop_fallback": "内容",
     "entries.cat_pick_none": "— 选择分类 —",
     "entries.cat_pick_no_name": "(尚无 :lang 名称)",
-    "entries.cat_pick_warn": "此分类尚无 :lang 名称 — 访问 :lang 版本的访客将看到空列表。请在分类页面中命名。",
+    "entries.cat_pick_warn": "此分类尚无 :lang 名称，因此此版本中没有文章 — 该区块将为空。请在分类中添加名称，或选择其他分类。",
     "entries.cat_pick_gone": "(分类已不存在)",
     "entries.cat_pick_gone_hint": "所选分类已不在网站上 — 请选择其他分类。",
     "entries.cat_pick_empty": "网站还没有分类。请先在分类页面创建，再回来选择。",

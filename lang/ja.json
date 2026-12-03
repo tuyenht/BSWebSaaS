@@ -9790,7 +9790,7 @@
     "entries.prop_fallback": "内容",
     "entries.cat_pick_none": "— カテゴリを選択 —",
     "entries.cat_pick_no_name": "(:lang の名前なし)",
-    "entries.cat_pick_warn": "このカテゴリには :lang の名前がまだありません — :lang 版の訪問者には空の一覧が表示されます。カテゴリ画面で名前を付けてください。",
+    "entries.cat_pick_warn": "このカテゴリには :lang の名前がまだないため、この版には記事がありません — ブロックは空になります。カテゴリで名前を追加するか、別のカテゴリを選んでください。",
     "entries.cat_pick_gone": "(カテゴリはもう存在しません)",
     "entries.cat_pick_gone_hint": "選択したカテゴリはウェブサイトにもうありません。別のカテゴリを選んでください。",
     "entries.cat_pick_empty": "ウェブサイトにまだカテゴリがありません。カテゴリ画面で作成してから選んでください。",
