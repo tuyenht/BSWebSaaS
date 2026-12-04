@@ -356,7 +356,7 @@ it('puts each Settings section\'s own guide in its title row, and leaves a secti
 });
 
 it('draws the shared head with «Hướng dẫn» on the console screens moved onto it', function (string $path, string $title): void {
-    $user = User::factory()->create();
+    $user = User::factory()->withAuthenticatorApp()->create();
     app(PlatformAccess::class)->onPlatform(fn () => $user->assignRole('super_admin'));
     app(PlatformAccess::class)->forgetMemo();
     $host = (string) config('tenancy.platform_host');

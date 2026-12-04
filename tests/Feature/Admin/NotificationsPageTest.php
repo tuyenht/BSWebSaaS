@@ -336,7 +336,7 @@ it('links the bell\'s foot to the page on a website and in the platform console'
         ->assertSee('Xem tất cả thông báo');
 
     $host = (string) config('tenancy.platform_host');
-    $operator = User::factory()->create();
+    $operator = User::factory()->withAuthenticatorApp()->create();
     app(PlatformAccess::class)->onPlatform(fn () => $operator->assignRole('super_admin'));
     app(PlatformAccess::class)->forgetMemo();
     $this->actingAs($operator->fresh())->get("http://{$host}/tenants")
@@ -345,7 +345,7 @@ it('links the bell\'s foot to the page on a website and in the platform console'
 
 it('shows the platform console\'s page empty, with nothing read from a store', function (): void {
     $host = (string) config('tenancy.platform_host');
-    $operator = User::factory()->create();
+    $operator = User::factory()->withAuthenticatorApp()->create();
     app(PlatformAccess::class)->onPlatform(fn () => $operator->assignRole('super_admin'));
     app(PlatformAccess::class)->forgetMemo();
 
