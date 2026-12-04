@@ -270,6 +270,10 @@ trait EditsBlockList
         // Clear a stale save-time error so it doesn't linger over valid edits (mirrors addBlock).
         $this->resetErrorBag('blocks');
         $items = $list['items'];
+        // A full list takes no more (the form shows «Đã đủ» in place of the button; the save check refuses more too).
+        if ($list['max'] !== null && count($items) >= $list['max']) {
+            return;
+        }
         $items[] = $list['blank'];
         $this->putItems($index, $key, $items);
     }
@@ -517,7 +521,7 @@ trait EditsBlockList
      * Resolve a list-typed prop: its current items (re-indexed) + a blank item template
      * shaped by the schema `of`. Returns null when #index.$key isn't an authorable list.
      *
-     * @return array{items: array<int, mixed>, blank: mixed}|null
+     * @return array{items: array<int, mixed>, blank: mixed, max: int|null}|null
      */
     private function resolveList(int $index, string $key): ?array
     {
@@ -542,6 +546,7 @@ trait EditsBlockList
         return [
             'items' => is_array($current) ? array_values($current) : [],
             'blank' => $this->blankFromOf($spec['of'] ?? null),
+            'max' => is_int($spec['max'] ?? null) ? $spec['max'] : null,
         ];
     }
 
