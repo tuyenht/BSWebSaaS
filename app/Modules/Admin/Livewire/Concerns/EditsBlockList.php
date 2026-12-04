@@ -442,9 +442,10 @@ trait EditsBlockList
     /**
      * What each block's "Trình bày" panel shows: the colour set it paints today, whether a heavy set
      * (brand, dark) repeats on a neighbour (two such bands side by side read as one), the photo band,
-     * the first block (it never moves) and whether its spacing is shown apart.
+     * the first block (it never moves), whether its spacing is shown apart and whether it draws a section
+     * heading (its decoration and alignment are then offered).
      *
-     * @return array<int, array{scheme: string, clash: bool, image: bool, first: bool, split: bool}>
+     * @return array<int, array{scheme: string, clash: bool, image: bool, first: bool, split: bool, heading: bool}>
      */
     private function looks(): array
     {
@@ -466,6 +467,7 @@ trait EditsBlockList
                 'image' => $scheme === null,
                 'first' => $i === 0,
                 'split' => $this->spacingSplit($i),
+                'heading' => $this->takesLook($i, 'heading_decor') && $this->takesLook($i, 'heading_align'),
             ];
         }
 

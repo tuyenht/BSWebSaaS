@@ -4447,6 +4447,8 @@
     "entries.look_align": "Căn chữ",
     "entries.look_align_left": "Trái",
     "entries.look_align_center": "Giữa",
+    "entries.look_heading_decor_inherit": "Theo giao diện chung",
+    "entries.look_heading_decor_none": "Không trang trí",
     "entries.look_split": "Tách riêng khoảng cách trên/dưới",
     "entries.look_corner": "Bo góc mềm",
     "entries.look_shadow": "Đổ bóng nhẹ",

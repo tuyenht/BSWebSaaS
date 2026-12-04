@@ -83,13 +83,15 @@ final class StyleProps
 
     /**
      * The choices the editor's panel sets one at a time (Editor::setLook), each with its list.
-     * `spacing` is both steps at once (top and bottom joined).
+     * `spacing` is both steps at once (top and bottom joined). The section heading's two choices are
+     * kept only on a block that draws one (Editor::takesLook reads the block's schema).
      */
     public const array CHOICES = [
         'scheme' => self::SCHEMES, 'overlay' => self::OVERLAY, 'spacing' => self::SPACING,
         'spacing_top' => self::SPACING, 'spacing_bottom' => self::SPACING, 'width' => self::WIDTH,
         'align' => self::ALIGN, 'corner' => self::CORNER, 'shadow' => self::SHADOW,
         'hide_on' => self::HIDE_ON, 'motion' => self::MOTION,
+        'heading_decor' => HeadingDecor::BLOCK_CHOICES, 'heading_align' => HeadingDecor::HEAD_ALIGNS,
     ];
 
     /**
@@ -111,8 +113,8 @@ final class StyleProps
         'anchor_id' => ['type' => 'text', 'pattern' => self::ANCHOR_PATTERN, 'group' => 'style'],
         'motion' => ['type' => 'enum', 'options' => self::MOTION, 'default' => 'auto', 'group' => 'style'],
         'extra_style' => ['type' => 'list', 'of' => ['type' => 'enum', 'options' => ['pattern-cross']], 'group' => 'style'],
-        // Only on a block that draws a section heading (ComponentRegistry::schemaFor); the block editor
-        // lists it with the block's own props, in its own group.
+        // Only on a block that draws a section heading (ComponentRegistry::schemaFor); the builder offers
+        // them on the block's «Trình bày» panel (board 27), never in its content form.
         'heading_decor' => ['type' => 'enum', 'options' => HeadingDecor::BLOCK_CHOICES, 'default' => 'inherit', 'group' => 'heading'],
         'heading_align' => ['type' => 'enum', 'options' => HeadingDecor::HEAD_ALIGNS, 'default' => 'center', 'group' => 'heading'],
     ];

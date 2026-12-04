@@ -4447,6 +4447,8 @@
     "entries.look_align": "文字揃え",
     "entries.look_align_left": "左",
     "entries.look_align_center": "中央",
+    "entries.look_heading_decor_inherit": "テーマ全体に合わせる",
+    "entries.look_heading_decor_none": "装飾なし",
     "entries.look_split": "上下の余白を別々に設定",
     "entries.look_corner": "角を丸く",
     "entries.look_shadow": "薄い影",
