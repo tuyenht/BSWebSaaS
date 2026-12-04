@@ -170,6 +170,17 @@ final readonly class TwoFactorService
     }
 
     /**
+     * Whether $recoveryHash names the stored code $stored: its recoveryDigest(), or the hash of the
+     * code in small letters, which is what a move started before codes were compared in capitals
+     * keeps in its session (both are keyed hashes of the very code the member typed).
+     */
+    private static function digestNames(string $recoveryHash, string $stored): bool
+    {
+        return hash_equals($recoveryHash, self::recoveryDigest($stored))
+            || hash_equals($recoveryHash, hash_hmac('sha256', 'two-factor-recovery|'.Str::lower(self::recoveryForm($stored)), Cast::string(config('app.key'))));
+    }
+
+    /**
      * Move two-step sign-in to a new authenticator app while it stays on: once $code proves the
      * new app holds $secret, the account's secret is replaced and, when the member proved
      * themselves with a recovery code ($recoveryHash, its recoveryDigest()), that code is taken, both in one
@@ -197,7 +208,7 @@ final readonly class TwoFactorService
             $changes = ['two_factor_secret' => $secret];
             if ($recoveryHash !== null) {
                 $codes = Cast::strings($locked->two_factor_recovery_codes);
-                $left = array_values(array_filter($codes, static fn (string $c): bool => ! hash_equals($recoveryHash, self::recoveryDigest($c))));
+                $left = array_values(array_filter($codes, static fn (string $c): bool => ! self::digestNames($recoveryHash, $c)));
                 if (count($left) === count($codes)) {
                     return self::MOVE_RECOVERY_GONE;
                 }

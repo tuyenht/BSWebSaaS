@@ -220,3 +220,17 @@ it('tells a recovery code by its shape, new or issued earlier', function (string
     'a dash in the wrong place' => ['ABCDE-234', false],
     'empty' => ['', false],
 ]);
+
+it('finishes a move started before codes were compared in capitals, taking the earlier code once', function (): void {
+    [$user] = recoveryMember();
+    $user->forceFill(['two_factor_recovery_codes' => ['abcde-12345', 'fghij-67890']])->save();
+    $service = app(TwoFactorService::class);
+    $member = User::query()->findOrFail($user->id);
+    $from = $service->fingerprint($member->two_factor_secret);
+    // what such a move kept in its session: the keyed hash of the code in small letters
+    $kept = hash_hmac('sha256', 'two-factor-recovery|abcde-12345', (string) config('app.key'));
+
+    $new = $service->generateSecret();
+    expect($service->moveTo($member, $from, $new, totpCode($new), $kept))->toBe(TwoFactorService::MOVED)
+        ->and(storedRecoveryCodes($user))->toBe(['fghij-67890']);
+});
