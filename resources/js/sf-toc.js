@@ -57,3 +57,36 @@ if (pairs.length && 'IntersectionObserver' in window) {
     }
     mark();
 }
+
+// A product bar wider than its box: the arrows (hidden until needed) slide it by most of its width,
+// and a soft fade marks the side that has more. Swiping the bar itself works as it always did.
+if (strip) {
+    const prev = nav.querySelector('[data-toc-prev]');
+    const next = nav.querySelector('[data-toc-next]');
+    const sync = () => {
+        const start = strip.scrollLeft > 1;
+        const end = strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 1;
+        nav.toggleAttribute('data-fade-start', start);
+        nav.toggleAttribute('data-fade-end', end);
+        // an arrow that hides while it has the focus hands it on, so the keyboard is never dropped
+        const lost = document.activeElement;
+        if (prev) prev.hidden = !start;
+        if (next) next.hidden = !end;
+        if (lost && lost.hidden && (lost === prev || lost === next)) {
+            const other = lost === prev ? next : prev;
+            (other && !other.hidden ? other : strip.querySelector('a'))?.focus();
+        }
+    };
+    const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    const slide = (dir) => strip.scrollBy({ left: dir * strip.clientWidth * 0.8, behavior: calm?.matches ? 'auto' : 'smooth' });
+    prev?.addEventListener('click', () => slide(-1));
+    next?.addEventListener('click', () => slide(1));
+    strip.addEventListener('scroll', sync, { passive: true });
+    // the strip's own size: an arrow appearing narrows it, and a resize or font change does too
+    if (window.ResizeObserver) {
+        new window.ResizeObserver(sync).observe(strip);
+    } else {
+        window.addEventListener('resize', sync);
+    }
+    sync();
+}

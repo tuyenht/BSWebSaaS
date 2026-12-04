@@ -2,6 +2,7 @@
 
 namespace App\Modules\Admin\Livewire\Platform\Audit;
 
+use App\Modules\Admin\Livewire\Concerns\ConsoleOnly;
 use App\Modules\Admin\Support\AuditCatalog;
 use App\Modules\Admin\Support\AuditEntryView;
 use App\Modules\Audit\AuditService;
@@ -48,6 +49,8 @@ use Livewire\Component;
 #[Layout('admin::layouts.platform')]
 final class Index extends Component
 {
+    use ConsoleOnly;
+
     /** @var list<int> */
     public const array PER_PAGE = [10, 20, 50];
 

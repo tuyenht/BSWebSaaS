@@ -312,7 +312,9 @@ it('clears a slot whose picture went to the trash on the next save', function ()
     $logo = lookMedia(1, 'logo');
     $this->actingAs($admin);
     app(Tenancy::class)->enter(1, fn () => app(SetBrandImages::class)->handle(['logo' => $logo->storage_key]));
-    app(Tenancy::class)->enter(1, fn () => Media::query()->whereKey($logo->id)->first()?->delete());
+    // a logo trashed before brand images were kept out of the trash (today the delete is refused),
+    // so the row is moved there directly, past the model's guard
+    app(Tenancy::class)->enter(1, fn () => Media::query()->whereKey($logo->id)->update(['deleted_at' => now()]));
     expect(lookProfile()['logo_media_id'])->toBe($logo->id);   // the trash keeps the reference
 
     app(Tenancy::class)->enter(1, function () use ($admin): void {

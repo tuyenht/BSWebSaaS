@@ -643,6 +643,11 @@
     min-width: 0;
 }
 
+/* «Đang bật»: the button group keeps its own width */
+.ac-tfa > .ac-tfab {
+    flex: 0 1 auto;
+}
+
 /* preferences */
 .ac-langs {
     display: grid;
