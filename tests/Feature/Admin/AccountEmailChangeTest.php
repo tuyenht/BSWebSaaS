@@ -187,7 +187,7 @@ it('asks for the authenticator app instead of a mailed code when it is on, and t
         // again, with a recovery code: it is used up
         $page->call('cancelEmailChange')->assertSet('emailStep', 0)->call('openEmailChange')
             ->set('newEmail', emNewAddress())->set('emailPassword', 'old-password-123')->call('startEmailChange')
-            ->set('emailUseRecovery', true)->set('emailFactorCode', ' '.Str::upper($recovery).' ')->call('verifyEmailFactor')
+            ->set('emailUseRecovery', true)->set('emailFactorCode', ' '.Str::lower($recovery).' ')->call('verifyEmailFactor')
             ->assertHasNoErrors()->assertSet('emailStep', 3);
     });
 

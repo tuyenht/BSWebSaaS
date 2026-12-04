@@ -114,7 +114,7 @@ it('moves the app to a new phone with a code of the old one, keeping two-step si
     app(Tenancy::class)->enter(1, function () use ($user, $oldSecret): void {
         $page = movePhonePage($user)->assertSee('Chuyển sang điện thoại mới')
             ->call('openMove')->assertSet('mvStep', 1)
-            ->assertSee('Bước 1/3 · Xác nhận là bạn')->assertSee('Mất điện thoại cũ? Nhập một mã khôi phục, ví dụ abcde-12345.')
+            ->assertSee('Bước 1/3 · Xác nhận là bạn')->assertSee('Mất điện thoại cũ? Nhập một mã khôi phục, ví dụ ABCD-2345.')
             ->set('mvPassword', 'old-password-123')->set('mvOld', substr_replace(totpCode($oldSecret), ' ', 3, 0))
             ->call('checkMove')->assertHasNoErrors()->assertSet('mvStep', 2)->assertSet('mvPassword', '')->assertSet('mvOld', '')
             ->assertSee('Bước 2/3 · Quét mã trên điện thoại mới')->assertSee('Mở ứng dụng xác thực trên điện thoại mới.');
@@ -165,7 +165,7 @@ it('takes a recovery code only when the move finishes, and leaves it unused when
     // Step 1 with the recovery code (typed in capitals, spaced), then «Hủy» on step 2 and on step 3.
     app(Tenancy::class)->enter(1, function () use ($user, $code): void {
         $page = movePhonePage($user)->call('openMove')
-            ->set('mvPassword', 'old-password-123')->set('mvOld', ' '.Str::upper($code).' ')
+            ->set('mvPassword', 'old-password-123')->set('mvOld', ' '.Str::lower($code).' ')
             ->call('checkMove')->assertHasNoErrors()->assertSet('mvStep', 2)->assertSet('mvUsedRecovery', true);
         expect($user->fresh()->two_factor_recovery_codes)->toContain($code);
         $page->call('cancelMove')->assertSet('mvStep', 0)->assertSet('mvUsedRecovery', false);
@@ -212,7 +212,7 @@ it('puts the board wording on each step 1 mistake and changes nothing', function
         $page->set('mvPassword', 'old-password-123')->set('mvOld', '12ab')->call('checkMove')->assertSet('mvStep', 1)
             ->assertHasErrors(['mvOld'])
             // recovery codes are 10 characters, xxxxx-xxxxx, as they are made
-            ->assertSee('Mã chưa đúng dạng. Nhập 6 số trên điện thoại cũ (ví dụ 123 456) hoặc một mã khôi phục 10 ký tự (ví dụ abcde-12345).');
+            ->assertSee('Mã chưa đúng dạng. Nhập 6 số trên điện thoại cũ (ví dụ 123 456) hoặc một mã khôi phục 8 ký tự (ví dụ ABCD-2345).');
 
         // a wrong password: the code is not even looked at (nor taken)
         $page->set('mvPassword', 'wrong-password')->set('mvOld', totpCode($before['secret']))->call('checkMove')->assertSet('mvStep', 1)

@@ -599,7 +599,7 @@ final class Account extends Component
         $typed = trim($this->mvOld);
         $digits = (string) preg_replace('/\s+/', '', $typed);
         $isApp = preg_match('/^\d{6}$/', $digits) === 1;
-        $isRecovery = ! $isApp && preg_match('/^[a-z0-9]{5}-?[a-z0-9]{5}$/', TwoFactorService::recoveryForm($typed)) === 1;
+        $isRecovery = ! $isApp && TwoFactorService::looksLikeRecoveryCode($typed);
         $pwMissing = $this->mvPassword === '';
         $oldBad = $typed === '' || (! $isApp && ! $isRecovery);
         if ($pwMissing) {

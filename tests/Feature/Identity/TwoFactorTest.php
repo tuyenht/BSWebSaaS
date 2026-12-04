@@ -59,11 +59,11 @@ it('consumes a recovery code exactly once', function (): void {
         ->and($service->consumeRecoveryCode($user->refresh(), $code))->toBeFalse();
 });
 
-it('takes a recovery code typed in capitals or with spaces around it, once', function (): void {
+it('takes a recovery code typed in small letters, with spaces or without its dash, once', function (): void {
     [$user, $codes] = recoveryMember();
     $service = app(TwoFactorService::class);
 
-    expect($service->consumeRecoveryCode($user, '  '.strtoupper($codes[0]).' '))->toBeTrue()
+    expect($service->consumeRecoveryCode($user, '  '.strtolower(str_replace('-', ' ', $codes[0])).' '))->toBeTrue()
         ->and($service->consumeRecoveryCode($user->fresh(), $codes[0]))->toBeFalse()
         ->and(storedRecoveryCodes($user))->not->toContain($codes[0])
         ->and($service->consumeRecoveryCode($user->fresh(), '   '))->toBeFalse();
@@ -183,3 +183,40 @@ it('refuses a move with a recovery code used after the member was loaded, readin
         ->and(User::query()->findOrFail($user->id)->two_factor_secret)->toBe($secret)
         ->and(storedRecoveryCodes($user))->toBe(array_slice($codes, 1));
 });
+
+it('issues 8 recovery codes of 8 capitals and digits, without 0, O, 1 or I', function (): void {
+    [, $codes] = recoveryMember();
+
+    expect($codes)->toHaveCount(8)
+        ->and(array_unique($codes))->toHaveCount(8);
+    foreach ($codes as $code) {
+        expect($code)->toMatch('/^[ABCDEFGHJKLMNPQRSTUVWXYZ2-9]{4}-[ABCDEFGHJKLMNPQRSTUVWXYZ2-9]{4}$/');
+    }
+});
+
+it('still takes a recovery code issued earlier as 10 small letters and digits, however it is typed, once', function (): void {
+    [$user] = recoveryMember();
+    $user->forceFill(['two_factor_recovery_codes' => ['abcde-12345', 'fghij-67890']])->save();
+    $service = app(TwoFactorService::class);
+
+    expect($service->hasRecoveryCode($user->fresh(), 'ABCDE12345'))->toBeTrue()
+        ->and(TwoFactorService::recoveryDigest('abcde-12345'))->toBe(TwoFactorService::recoveryDigest(' ABCDE 12345 '))
+        ->and($service->consumeRecoveryCode($user->fresh(), 'ABCDE-12345'))->toBeTrue()
+        ->and($service->consumeRecoveryCode($user->fresh(), 'abcde-12345'))->toBeFalse()
+        ->and(storedRecoveryCodes($user))->toBe(['fghij-67890'])
+        ->and($service->hasRecoveryCode($user->fresh(), 'fghij67890'))->toBeTrue();
+});
+
+it('tells a recovery code by its shape, new or issued earlier', function (string $typed, bool $expected): void {
+    expect(TwoFactorService::looksLikeRecoveryCode($typed))->toBe($expected);
+})->with([
+    'new' => ['ABCD-2345', true],
+    'new in small letters without its dash' => ['abcd2345', true],
+    'new with spaces' => [' ABCD 2345 ', true],
+    'earlier' => ['abcde-12345', true],
+    'earlier in capitals without its dash' => ['ABCDE12345', true],
+    'too short' => ['ABC-2345', false],
+    'six digits' => ['123456', false],
+    'a dash in the wrong place' => ['ABCDE-234', false],
+    'empty' => ['', false],
+]);
