@@ -28,18 +28,19 @@
 #     ANTHROPIC_API_KEY the TextTranslator stays UntranslatedTextTranslator and «Dịch sang N ngôn ngữ» is shown
 #     disabled with its reason (SharedServiceProvider). Turning AI on later = put the key in prod .env and
 #     recreate the containers (a separate step for the owner, not part of this deploy).
-#   - Two one-offs after the reload (#1225): cms:fill-ulids (only if any category, menu item or redirect still
-#     has no key; expected 0, it ran in b8ff5246 → 6afbf77c and new rows get their key on save), then
-#     cms:block-category-keys: every «Danh sách bài viết» (entry_grid) block saved with a category slug gets the
-#     category's key. The storefront reads both forms, so the page looks the same before and after; step 8
-#     compares the links of every page that holds such a block with step 0.
+#   - One one-off after the reload (#1225): cms:fill-ulids, only if any category, menu item or redirect still
+#     has no key (expected 0: it ran in b8ff5246 → 6afbf77c and new rows get their key on save).
+#     cms:block-category-keys (every «Danh sách bài viết» grid saved with a slug gets its category's key) is
+#     DEFERRED to the next release on purpose (owner, 04/12): this code reads both forms, so nothing needs it
+#     now, and converting every grid here would make a code rollback show those grids empty. Run it in the next
+#     release once this code has proven itself (oneoff_block_category_keys below is kept ready for that).
+#     Step 8 still compares the links of every page that holds such a block with step 0.
 #   - Recovery codes (#1237): new codes are 8 characters; codes issued before (10 characters) keep working.
 #   - Admin CSS/JS rebuilt (builder, language bar); storefront CSS unchanged in shape.
 # Rollback: code only. ai_word_usage stays (an extra empty-ish table the old code never reads: harmless).
-#   Bodies converted by cms:block-category-keys keep their taxonomy_key and lose taxonomy_slug: the OLD code
-#   reads only taxonomy_slug, so after a rollback those grids would show no posts. A rollback after step 7
-#   therefore needs the bodies restored too: release_rollback below says so and counts them. (The dump of
-#   step 2 holds them; or roll forward again.)
+#   No grid is converted by this release. A grid an editor saves in the new builder names its category by key
+#   only; after a rollback that one grid shows no posts until it is saved again on the old code (re-pick the
+#   category) or the code rolls forward: release_rollback counts them.
 # shellcheck shell=bash disable=SC2034
 OLD=96e59fb2a1609a35482147481eb63e469c33b04f
 TARGET=b561a9306a7035fb00214e98d4b34ad7f03f1771
@@ -118,7 +119,7 @@ release_before() {
 ONEOFFS_PRE=()
 # After the reload: the old workers would keep saving grids by slug until they run the new code. fill_ulids first,
 # so every category has the key the conversion writes.
-ONEOFFS=(fill_ulids block_category_keys)
+ONEOFFS=(fill_ulids)  # block_category_keys deferred to the next release (see the header)
 
 # Rows still without their key (the three tables cms:fill-ulids fills, trashed rows included, every website)
 ULID_NULL_SQL="SELECT (SELECT count(*) FROM taxonomies WHERE ulid IS NULL) + (SELECT count(*) FROM menu_items WHERE ulid IS NULL) + (SELECT count(*) FROM redirects WHERE ulid IS NULL)"
@@ -220,6 +221,6 @@ release_smoke() {
     note "khóa ANTHROPIC_API_KEY có giá trị trong .env prod: $n"
 }
 
-release_rollback() { # bodies converted in step 7 name their category by key only: the old code shows those grids empty
-    note "LƯU Ý: khối Danh sách bài viết đã đổi sang mã danh mục ở bước 7 sẽ trống trên code cũ. Dòng có khối gọi bằng mã: $(q "SELECT count(*) FROM entry_translations WHERE jsonb_path_exists(body::jsonb, '\$.blocks[*] ? (@.type == \"entry_grid\" && exists(@.props.taxonomy_key))')"). Nhắn AI: khôi phục phần thân trang từ bản sao lưu bước 2, hoặc deploy lại bản mới."
+release_rollback() { # grids saved in the new builder name their category by key only: the old code shows those grids empty
+    note "LƯU Ý: khối Danh sách bài viết đã được lưu bằng trình dựng mới (gọi danh mục bằng mã) sẽ trống trên code cũ cho tới khi chọn lại danh mục. Dòng có khối gọi bằng mã: $(q "SELECT count(*) FROM entry_translations WHERE jsonb_path_exists(body::jsonb, '\$.blocks[*] ? (@.type == \"entry_grid\" && exists(@.props.taxonomy_key))')"). Cách xử lý: chọn lại danh mục ở các khối đó, hoặc deploy lại bản mới."
 }
