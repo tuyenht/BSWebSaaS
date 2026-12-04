@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Livewire\Platform;
 
+use App\Modules\Admin\Livewire\Concerns\ConsoleOnly;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Support\PlatformAccess;
 use Illuminate\Support\Facades\Auth;
@@ -21,6 +22,8 @@ use Livewire\Component;
 #[Layout('admin::layouts.platform')]
 final class Notifications extends Component
 {
+    use ConsoleOnly;
+
     private const array TABS = ['tat-ca', 'chua-doc'];
 
     #[Url(as: 'tab', except: 'tat-ca')]

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Livewire\Settings;
 
+use App\Modules\Admin\Livewire\Concerns\ConsoleOnly;
 use App\Modules\Admin\Support\SiteDomains;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
@@ -52,6 +53,8 @@ use Throwable;
  */
 final class Domains extends Component
 {
+    use ConsoleOnly;
+
     /** Dispatched (embedded only) after a change, so the website page re-reads its address. */
     public const string CHANGED = 'site-domains-changed';
 
@@ -134,6 +137,12 @@ final class Domains extends Component
 
     /** A change was handed to SiteDomains in this request and the website page has not been told yet. */
     private bool $touched = false;
+
+    /** The page the console opened for one site is the console's face (ConsoleOnly); a site's own admin is not. */
+    protected function isConsoleFace(): bool
+    {
+        return $this->siteUlid !== null;
+    }
 
     public function mount(?string $ulid = null, bool $embedded = false): void
     {

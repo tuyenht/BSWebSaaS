@@ -205,7 +205,7 @@ trait WithMediaDetailDrawer
         }
         $this->single = true;
         $this->purgeAll = false;
-        $this->askPurgeOpen = true;
+        $this->openPurgeQuestion(); // a brand image alone is not asked about: it stays in the Trash
     }
 
     /** «Khôi phục» for the open trashed file (with media.delete.own, only what this person put in). */
@@ -307,8 +307,8 @@ trait WithMediaDetailDrawer
             'uploader' => $uploader,
             'groups' => array_filter($groups),
             'useN' => $total,
-            // products beyond the ones listed under «Sản phẩm» and «Mô tả sản phẩm»
-            'more' => ['product' => $more['gallery'], 'description' => $more['description']],
+            // the places of each group beyond the ones listed (products, or any place for cover and content)
+            'more' => ['product' => $more['gallery'], 'description' => $more['description'], 'cover' => $more['cover'], 'content' => $more['content']],
             'mayTrash' => $mayTrash && MediaDeleteRights::some(),
             'mayRestore' => $mayRestore,
             'why' => $why,

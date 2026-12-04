@@ -221,14 +221,14 @@
 
         <section class="flex flex-col gap-2 border-t border-border pt-3" aria-labelledby="mdrw-use">
             <h3 id="mdrw-use" class="m-0 flex items-center gap-2 text-body font-semibold text-text-strong">
-                <x-bs-admin::icon name="ri-links" class="size-4 text-text-muted" />{{ __($d['trashed'] ? 'media.drw.was_used' : 'media.drw.used', ['n' => $d['useN']]) }}
+                <x-bs-admin::icon name="ri-links" class="size-4 text-text-muted" />{{ __($d['trashed'] ? 'media.drw.was_used' : 'media.drw.used', ['n' => \Illuminate\Support\Number::format($d['useN'], locale: app()->getLocale())]) }}
             </h3>
             @if ($d['useN'] === 0)
                 <p class="m-0 text-small text-text-muted">{{ __('media.drw.unused') }}</p>
             @endif
             @foreach ($d['groups'] as $g => $rows)
                 <div class="flex flex-col gap-1" wire:key="mdrw-g-{{ $g }}">
-                    <span class="text-caption font-semibold text-text-muted">{{ __('media.drw.g_'.$g) }} · {{ count($rows) + ($d['more'][$g] ?? 0) }}</span>
+                    <span class="text-caption font-semibold text-text-muted">{{ __('media.drw.g_'.$g) }} · {{ \Illuminate\Support\Number::format(count($rows) + ($d['more'][$g] ?? 0), locale: app()->getLocale()) }}</span>
                     @foreach ($rows as $u)
                         {{-- name and code wrap (never «…»): the code drops under a long name on a narrow screen --}}
                         @php $row = 'flex min-h-control w-full items-center gap-2 rounded border border-border bg-surface px-2 py-1.5 text-start text-body text-text-strong'; @endphp
@@ -252,7 +252,7 @@
                         @endif
                     @endforeach
                     @if (($d['more'][$g] ?? 0) > 0)
-                        <p class="m-0 px-2 text-small text-text-muted">{{ trans_choice('media.more_products', $d['more'][$g], ['n' => number_format($d['more'][$g], 0, ',', '.')]) }}</p>
+                        <p class="m-0 px-2 text-small text-text-muted">{{ trans_choice(in_array($g, ['product', 'description'], true) ? 'media.more_products' : 'media.more_places', $d['more'][$g], ['n' => \Illuminate\Support\Number::format($d['more'][$g], locale: app()->getLocale())]) }}</p>
                     @endif
                 </div>
             @endforeach

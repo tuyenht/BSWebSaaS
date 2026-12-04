@@ -127,11 +127,13 @@
                     <div class="product__sheet">
 @if ($sfParts !== [])
                         <nav class="product-toc" aria-label="{{ __('storefront.product_contents') }}">
+                            <button type="button" class="product-toc__arrow product-toc__arrow--prev" data-toc-prev hidden aria-label="{{ __('storefront.rail_prev') }}" title="{{ __('storefront.rail_prev') }}"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M15 19l-7-7 7-7"/></svg></button>
                             <ul class="product-toc__list">
 @foreach ($sfParts as $part)
                                 <li><a class="product-toc__link" href="#{{ $part['id'] }}">{{ $part['label'] }}</a></li>
 @endforeach
                             </ul>
+                            <button type="button" class="product-toc__arrow product-toc__arrow--next" data-toc-next hidden aria-label="{{ __('storefront.rail_next') }}" title="{{ __('storefront.rail_next') }}"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 5l7 7-7 7"/></svg></button>
                         </nav>
 @endif
                         {{-- $description is the product's pre-sanitized description HTML (HTMLPurifier at write time),

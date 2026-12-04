@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support\Builder;
 
+use App\Modules\Cms\Support\BlockIds;
 use App\Modules\Cms\Validation\EntryContentRules;
 use App\Modules\Cms\Validation\ValidPageJson;
 use App\Modules\Shared\Support\PlainText;
@@ -15,7 +16,8 @@ use Illuminate\Validation\ValidationException;
 /**
  * A layout the browser sends back (the builder's frame draws one; «Hoàn tác» / «Làm lại» put one back):
  * taken only as a save would store it — a JSON list of objects, of each only its type and props, plain
- * text fields as lines, the pictures this website's library pictures (LayoutForStorage), and what a save
+ * text fields as lines, its block id and source id when well-formed (BlockIds), the pictures this
+ * website's library pictures (LayoutForStorage), and what a save
  * checks (ValidPageJson: the kinds, their fields, links, the most blocks and bytes, shared blocks of this
  * website, a shared block the entry stores now kept allowed once gone).
  */
@@ -34,7 +36,7 @@ final readonly class ClientLayout
      * (links, numbers, references, outside pictures) the save still refuses, as for the same values
      * typed. Null when the shape is wrong.
      *
-     * @return list<array{type: string, props: array<string, mixed>}>|null
+     * @return list<array{type: string, props: array<string, mixed>, id?: string, src?: string}>|null
      */
     public function restorable(string $raw): ?array
     {
@@ -49,7 +51,7 @@ final readonly class ClientLayout
             if (! is_string($type) || ! $this->registry->has($type) || $this->registry->slotOnly($type) || ! is_array($props)) {
                 return null;
             }
-            $blocks[] = ['type' => $type, 'props' => $props];
+            $blocks[] = BlockIds::keysOf($block) + ['type' => $type, 'props' => $props];
         }
         if (count(array_filter($blocks, BlockReference::is(...))) > BlockReference::LIST_MAX) {
             return null;
@@ -63,7 +65,7 @@ final readonly class ClientLayout
     /**
      * The layout as a save would store it, or null when a save would refuse it.
      *
-     * @return list<array{type: string, props: array<string, mixed>}>|null
+     * @return list<array{type: string, props: array<string, mixed>, id?: string, src?: string}>|null
      */
     public function stored(string $raw, string $entryUlid): ?array
     {
@@ -71,13 +73,13 @@ final readonly class ClientLayout
         if (! is_array($decoded) || ! array_is_list($decoded)) {
             return null;
         }
-        // only what a block is (its type and props): nothing else of the client's is taken
+        // only what a block is (its type and props, its well-formed block and source ids): nothing else of the client's is taken
         $blocks = [];
         foreach ($decoded as $block) {
             if (! is_array($block)) {
                 return null;
             }
-            $blocks[] = ['type' => $block['type'] ?? null, 'props' => $block['props'] ?? null];
+            $blocks[] = BlockIds::keysOf($block) + ['type' => $block['type'] ?? null, 'props' => $block['props'] ?? null];
         }
         try {
             $stored = $this->layout->blocks(PlainText::linesIn($blocks));

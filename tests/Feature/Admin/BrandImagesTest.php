@@ -154,8 +154,9 @@ it('shows the saved images once the old URLs are gone, the dark logo in the foot
         ->and($tag[0])->toContain('fetchpriority="low"')
         ->not->toContain('loading="lazy"');
 
-    // A picture moved to the trash is no longer shown.
-    app(Tenancy::class)->enter(1, fn () => Media::query()->whereKey($logo->id)->first()->delete());
+    // A picture in the trash is no longer shown (a brand image never goes there now; one put there
+    // before that rule, by the database itself here, may still be).
+    DB::connection('pgsql_admin')->table('media')->where('id', $logo->id)->update(['deleted_at' => now()]);
     expect(brandHome())->not->toContain('sf-bar__logo');
 });
 
@@ -310,12 +311,14 @@ it('resets a section to its defaults and brings everything back with the undo pa
         ->toThrow(SettingsChangeRejected::class, 'section_invalid: email');
 });
 
-it('clears an image when its picture is purged, through the foreign key', function (): void {
+it('clears an image when its picture is deleted past the app, through the foreign key', function (): void {
     $logo = brandMedia(1, 'logo');
     $this->actingAs(brandAdmin());
     app(Tenancy::class)->enter(1, fn () => app(SetBrandImages::class)->handle(['logo' => $logo->storage_key, 'logo_dark' => $logo->storage_key]));
 
-    app(Tenancy::class)->enter(1, fn () => Media::query()->whereKey($logo->id)->first()->forceDelete());
+    // the app never deletes a brand image (BrandImagesNotDeletableTest); a delete in the database
+    // itself still leaves no profile naming a file that is gone
+    DB::connection('pgsql_admin')->table('media')->where('id', $logo->id)->delete();
 
     expect(brandProfile()['logo_media_id'])->toBeNull()->and(brandProfile()['logo_dark_media_id'])->toBeNull();
 });

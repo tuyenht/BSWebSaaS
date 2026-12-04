@@ -352,7 +352,21 @@ it('draws each block’s form once, in the builder, with ids of its own', functi
     });
 });
 
-it('opens another language from the builder’s chips through the unsaved-changes question, in the words of a switch', function (): void {
+it('shows nothing about language in the builder on a single-language site', function (): void {
+    $editor = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($editor): void {
+        grantRole($editor, 'editor', ['entries.view', 'entries.create', 'entries.edit.any']);
+        $page = pbPage($editor, [['type' => 'hero', 'props' => ['heading' => 'Chào']]]);
+
+        $html = Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid])->call('openBuilder')->html();
+
+        expect($html)->not->toContain('class="pb-lang"')->not->toContain('class="pb-seg__b" title="'.__('entries.language_vi'));
+        expect(preg_match('~<nav class="pb-seg"~', $html))->toBe(0);
+    });
+});
+
+it('names the version being built as a read-only tag on a multilingual site, with no language links in the builder', function (): void {
     $editor = User::factory()->create();
 
     app(Tenancy::class)->enter(1, function () use ($editor): void {
@@ -361,16 +375,17 @@ it('opens another language from the builder’s chips through the unsaved-change
         app(SiteLanguages::class)->forget();
         $page = pbPage($editor, [['type' => 'hero', 'props' => ['heading' => 'Chào']]]);
 
-        $html = Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid])->set('title', 'Đang gõ dở')->html();
-        $en = e(route('admin.entries.edit', ['ulid' => $page->ulid, 'locale' => 'en']).'&builder=1');
-        $body = e(__('admin.lb.sw_body', ['from' => __('entries.language_vi'), 'to' => __('entries.language_en')]));
+        $html = Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid])->call('openBuilder')->html();
+        $lang = __('entries.language_vi');
+        $note = e(__('entries.pb.lang_note', ['lang' => $lang]));
 
-        // a wire:navigate link with the switch's words: the shared dialog stands between the typed text and it
-        expect(preg_match('/<a href="'.preg_quote($en, '/').'" class="pb-seg__b"[^>]*wire:navigate[^>]*data-ud-body="'.preg_quote($body, '/').'"/', $html))->toBe(1)
-            ->and(preg_match('/class="pb-seg__b"[^>]*data-ud-save="'.preg_quote(e(__('admin.lb.sw_save')), '/').'" data-ud-discard="'.preg_quote(e(__('admin.lb.sw_discard')), '/').'"/', $html))->toBe(1)
-            // the open language is not a way out
-            ->and(preg_match('/class="pb-seg__b"[^>]*aria-current="true"[^>]*>/', $html, $open))->toBe(1)
-            ->and($open[0])->not->toContain('wire:navigate')->toContain('x-on:click.prevent');
+        expect($html)->toContain('class="pb-lang" title="'.$note.'"')
+            ->and($html)->toContain(e(__('entries.pb.lang_tag', ['lang' => $lang])))
+            ->and($html)->toContain('<span class="sr-only"> · '.$note.'</span>')
+            // not a control: no link, no button, not focusable, and the VI/EN/JA segmented control is gone
+            ->and(preg_match('~<(a|button)[^>]*class="pb-lang"|class="pb-lang"[^>]*(tabindex|role=|href=)~', $html))->toBe(0)
+            ->and($html)->not->toContain('class="pb-seg__b" title=')
+            ->and($html)->not->toContain('builder=1" class="pb-seg__b"');
     });
 });
 

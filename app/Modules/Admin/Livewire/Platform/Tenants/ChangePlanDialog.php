@@ -2,6 +2,7 @@
 
 namespace App\Modules\Admin\Livewire\Platform\Tenants;
 
+use App\Modules\Admin\Livewire\Concerns\ConsoleOnly;
 use App\Modules\Admin\Support\Customers\CustomerPermissions;
 use App\Modules\Admin\Support\Customers\PlanChangePreview;
 use App\Modules\Admin\Support\PlatformPlans;
@@ -33,6 +34,8 @@ use Livewire\Component;
  */
 final class ChangePlanDialog extends Component
 {
+    use ConsoleOnly;
+
     public const int REASON_MAX = 500;
 
     #[Locked]

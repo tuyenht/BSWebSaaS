@@ -1,0 +1,300 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Admin\Support\Entries;
+
+use App\Modules\Admin\Support\Ai\AiWordQuota;
+use App\Modules\Admin\Support\EntryProseBody;
+use App\Modules\Admin\Support\LangBar;
+use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\EntryTranslation;
+use App\Modules\Cms\Support\BlankEntrySlug;
+use App\Modules\Cms\Support\BlockLayoutTranslation;
+use App\Modules\Cms\Support\EntryBlockMediaReconciler;
+use App\Modules\Shared\Contracts\TextTranslator;
+use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\CurrentSite;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Throwable;
+
+/**
+ * «Dịch sang N ngôn ngữ» / «Dịch bản X» of the content editor (board 07): one EMPTY language version of
+ * a post or page made by AI from the SAVED source version (the site's default language), and stored as
+ * a version not yet published. Called once per target language by Livewire\Concerns\TranslatesWithAi,
+ * which authorizes (EntryPolicy update) and refuses an editor with unsaved changes first.
+ *
+ *  - Fill only: the target must have no version, or one with none of its fields filled
+ *    (EntryLangStates, checked again under the entry's row lock before anything is written).
+ *  - What is sent, in ONE TextTranslator call: the title, the short description, the Google title and
+ *    description, and the body's text (BlockLayoutTranslation::segments: block headings, labels,
+ *    paragraphs, formatted text), each distinct text once.
+ *  - The body: a block-built page keeps its layout one to one (BlockLayoutTranslation::applyTranslations:
+ *    the same blocks, every prop that is not text, fresh ids with `src`, category keys, the categories
+ *    named in the target language); a written body is its one formatted-text block, sanitized.
+ *  - The words: the source words sent (AiWordQuota::words). Refused before the call, nothing charged,
+ *    when they pass `bs-ai.translate.max_words` or what is left of the month; charged after the call
+ *    (AiWordQuota::charge, atomic with the limit) just before the write, so two requests near the limit
+ *    never both pass and a failed call charges nothing.
+ *  - The version: title, link (BlankEntrySlug, from the translated title), short description, Google
+ *    title and description, body; a new version is a draft (status `draft`), an existing empty one
+ *    keeps its status. Nothing is published, no revision is recorded (nothing reached visitors), and
+ *    block pictures are indexed as for any save (EntryBlockMediaReconciler).
+ *  - The mark: «AI vừa dịch — chưa kiểm» on the language bar and the report under it, kept in the
+ *    cache (mark()) until that version is next saved from the editor (forget()). Written after commit.
+ *
+ * Every read and write runs in the current site's tenant context. Holds no state.
+ *
+ * @phpstan-type Result array{ok: bool, tone: string, message: string, lines: list<string>}
+ */
+final readonly class EntryAiTranslation
+{
+    /** The translatable text fields beside the body, as stored. */
+    private const array FIELDS = ['title', 'excerpt', 'seo_title', 'seo_description'];
+
+    /** How long the «AI vừa dịch» mark lasts when the version is never saved again. */
+    private const int MARK_TTL = 2_592_000;
+
+    public function __construct(
+        private BlockLayoutTranslation $layout,
+        private TextTranslator $translator,
+        private AiWordQuota $quota,
+        private BlankEntrySlug $slugs,
+        private EntryBlockMediaReconciler $media,
+    ) {}
+
+    /**
+     * Translate $entry's saved $from version into its empty $to version.
+     *
+     * @return Result
+     */
+    public function run(Entry $entry, string $from, string $to): array
+    {
+        $toName = LangBar::name($to);
+        $fromName = LangBar::name($from);
+
+        $source = EntryTranslation::query()->where('entry_id', $entry->id)->where('locale', $from)
+            ->first(['id', 'title', 'excerpt', 'seo_title', 'seo_description', 'body']);
+        if ($source === null || trim($source->title) === '') {
+            return self::refuse(__('entries.ai.err_source', ['lang' => $fromName]));
+        }
+        if ($this->filled($entry, $to)) {
+            return self::refuse(__('entries.ai.err_filled', ['lang' => $toName]));
+        }
+
+        // what is sent: the fields, then the body's segments, each distinct text once
+        $body = Cast::arr($source->getAttribute('body'));
+        $segments = $this->layout->segments($body);
+        $fields = [];
+        foreach (self::FIELDS as $field) {
+            $value = Cast::string($source->getAttribute($field));
+            if (trim($value) !== '') {
+                $fields[$field] = $value;
+            }
+        }
+        $texts = array_values(array_unique([...array_values($fields), ...array_column($segments, 'text')]));
+        $words = AiWordQuota::words($texts);
+        $max = max(1, Cast::int(config('bs-ai.translate.max_words'), 4000));
+        if ($words > $max) {
+            return self::refuse(__('entries.ai.err_long', ['words' => self::number($words), 'max' => self::number($max)]));
+        }
+        $state = $this->quota->state();
+        if ($words > $state['left']) {
+            return self::refuse(__('entries.ai.err_quota', ['words' => self::number($words), 'left' => self::number($state['left'])]));
+        }
+
+        try {
+            $answers = $this->translator->translate($texts, $from, $to);
+        } catch (Throwable $e) {
+            report($e);
+            $answers = [];
+        }
+        $byText = [];
+        foreach ($texts as $i => $text) {
+            $answer = $answers[$i] ?? null;
+            if (is_string($answer) && trim($answer) !== '') {
+                $byText[$text] = $answer;
+            }
+        }
+        if ($byText === []) {
+            return self::refuse(__('entries.ai.err_failed'));
+        }
+
+        // the entry's row first, as every entry writer takes it; then the target must still be empty
+        Entry::query()->whereKey($entry->id)->lockForUpdate()->value('id');
+        if ($this->filled($entry, $to)) {
+            return self::refuse(__('entries.ai.err_filled', ['lang' => $toName]));
+        }
+        $charged = $this->quota->charge($words, $state['limit']);
+        if ($charged === null) {
+            $left = $this->quota->state()['left'];
+
+            return self::refuse(__('entries.ai.err_quota', ['words' => self::number($words), 'left' => self::number($left)]));
+        }
+
+        $byId = [];
+        foreach ($segments as $segment) {
+            if (isset($byText[$segment['text']])) {
+                $byId[$segment['id']] = $byText[$segment['text']];
+            }
+        }
+        $built = $this->layout->applyTranslations($body, $byId, $from, $to);
+        $blocks = $built['body']['blocks'];
+        $report = $built['report'];
+        $prose = count($blocks) === 1 && ($blocks[0]['type'] ?? null) === EntryProseBody::TYPE;
+        if ($prose) {
+            // a written body is stored without a source id (TranslatesPageCode does the same)
+            unset($blocks[0]['src']);
+        }
+
+        $values = [];
+        $fieldsDone = 0;
+        foreach (self::FIELDS as $field) {
+            $value = $fields[$field] ?? null;
+            if ($value === null) {
+                $values[$field] = null;
+
+                continue;
+            }
+            $done = $byText[$value] ?? null;
+            $fieldsDone += $done !== null ? 1 : 0;
+            $values[$field] = trim((string) preg_replace('/\s*\n\s*/u', ' ', $done ?? $value));
+        }
+        $title = Cast::string($values['title']);
+
+        $target = EntryTranslation::query()->where('entry_id', $entry->id)->where('locale', $to)->first()
+            ?? new EntryTranslation(['entry_id' => $entry->id, 'locale' => $to, 'status' => 'draft']);
+        $target->fill([
+            'title' => $title,
+            'slug' => trim(Cast::string($target->getAttribute('slug'))) !== '' ? Cast::string($target->getAttribute('slug')) : $this->slugs->make($entry, $to, $title),
+            'body' => ['blocks' => $blocks],
+            'excerpt' => $values['excerpt'],
+            'seo_title' => $values['seo_title'],
+            'seo_description' => $values['seo_description'],
+        ])->save();
+        $this->media->reconcile($entry);
+
+        $texted = $report['translated'] + $fieldsDone;
+        $lines = [self::reportLine($toName, $prose, $report['blocks'], $texted, $report['cats'])];
+        $left = $report['left'] + (count($fields) - $fieldsDone);
+        if ($left > 0) {
+            $lines[] = Cast::string(__('entries.ai.r_left', ['count' => $left, 'lang' => $fromName]));
+        }
+        if ($report['catMiss'] !== []) {
+            $lines[] = Cast::string(__('entries.code.r_cat_miss', ['lang' => $toName, 'list' => implode(', ', $report['catMiss'])]));
+        }
+        $siteId = app(CurrentSite::class)->id();
+        $ulid = $entry->ulid;
+        DB::afterCommit(static fn () => self::putMark($siteId, $ulid, $to, $from, $lines));
+
+        $remaining = max(0, $state['limit'] - $charged);
+
+        return [
+            'ok' => true,
+            'tone' => count($lines) > 1 ? 'warn' : 'ok',
+            'message' => Cast::string(__('entries.ai.done', ['lang' => $toName, 'words' => self::number($words), 'left' => self::number($remaining)])),
+            'lines' => $lines,
+        ];
+    }
+
+    /**
+     * The «AI vừa dịch» marks of one entry's versions, by language: the source language and the report.
+     *
+     * @param  list<string>  $locales
+     * @return array<string, array{from: string, lines: list<string>}>
+     */
+    public static function marks(string $ulid, array $locales): array
+    {
+        if ($locales === []) {
+            return [];
+        }
+        $siteId = app(CurrentSite::class)->id();
+        $keys = [];
+        foreach ($locales as $locale) {
+            $keys[self::markKey($siteId, $ulid, $locale)] = $locale;
+        }
+        try {
+            $stored = Cache::many(array_keys($keys));
+        } catch (Throwable $e) {
+            report($e);
+
+            return [];
+        }
+        $marks = [];
+        foreach ($stored as $key => $value) {
+            $locale = $keys[$key] ?? null;
+            if ($locale === null || ! is_array($value) || ! is_string($value['from'] ?? null)) {
+                continue;
+            }
+            $marks[$locale] = ['from' => $value['from'], 'lines' => Cast::strings($value['lines'] ?? null)];
+        }
+
+        return $marks;
+    }
+
+    /** The version was saved from the editor: it is no longer «AI vừa dịch — chưa kiểm». */
+    public static function forget(string $ulid, string $locale): void
+    {
+        try {
+            Cache::forget(self::markKey(app(CurrentSite::class)->id(), $ulid, $locale));
+        } catch (Throwable $e) {
+            report($e);
+        }
+    }
+
+    /**
+     * Whether the version in $locale has any of its translatable fields filled (EntryLangStates), read
+     * from the database at each call.
+     *
+     * @phpstan-impure
+     */
+    private function filled(Entry $entry, string $locale): bool
+    {
+        return (EntryLangStates::read($entry->id)[$locale]['done'] ?? 0) > 0;
+    }
+
+    /** @param  list<string>  $lines */
+    private static function putMark(int $siteId, string $ulid, string $to, string $from, array $lines): void
+    {
+        try {
+            Cache::put(self::markKey($siteId, $ulid, $to), ['from' => $from, 'lines' => $lines], self::MARK_TTL);
+        } catch (Throwable $e) {
+            report($e);
+        }
+    }
+
+    private static function markKey(int $siteId, string $ulid, string $locale): string
+    {
+        return "entry-ai-translated:v1:{$siteId}:{$ulid}:{$locale}";
+    }
+
+    /**
+     * «Bản X: giữ N khối đúng bố cục bản nguồn · dịch M đoạn chữ · chuyên mục tự khớp: …» (board 07).
+     *
+     * @param  list<array{0: string, 1: string}>  $cats
+     */
+    private static function reportLine(string $lang, bool $prose, int $blocks, int $texted, array $cats): string
+    {
+        $line = $prose || $blocks === 0
+            ? Cast::string(__('entries.ai.r_prose', ['lang' => $lang, 'texts' => $texted]))
+            : Cast::string(__('entries.ai.r_blocks', ['lang' => $lang, 'blocks' => $blocks, 'texts' => $texted]));
+        if ($cats !== []) {
+            $line .= Cast::string(__('entries.code.r_cats', ['list' => implode(', ', array_map(static fn (array $c): string => $c[0].' → '.$c[1], $cats))]));
+        }
+
+        return $line;
+    }
+
+    /** @return Result */
+    private static function refuse(mixed $message): array
+    {
+        return ['ok' => false, 'tone' => 'error', 'message' => Cast::string($message), 'lines' => []];
+    }
+
+    /** A count as the admin writes it (18.500). */
+    private static function number(int $n): string
+    {
+        return number_format($n, 0, ',', '.');
+    }
+}

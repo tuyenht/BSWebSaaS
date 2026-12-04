@@ -1,6 +1,7 @@
 {{-- The builder's right panel (board 27:680-826). A block chosen in «Bố cục» shows its name, «Bỏ chọn»
      and its form — the same fields and «Trình bày» as the form under its row in the editor
-     (builder/block-form, ids prefixed `pb-`, no «Lên» / «Xuống»: the rows move blocks); a shared block
+     (builder/block-form, ids prefixed `pb-`, no «Lên» / «Xuống»: the rows move blocks), its fields in
+     board 27's foldable groups (FieldGroups, the same groups in the phone drawer); a shared block
      says what it is and opens in the block library. With nothing chosen: where the website's colours
      and type are set (for a member who may change them), «Trang này» and how to choose a block. Every
      block's form is drawn while the builder is open ($builderOpen: never for an editor that does not
@@ -10,6 +11,7 @@
 @php
     $idp = 'pb-';
     $moves = false;
+    $grouped = true;
 @endphp
 <div class="pb-right" id="pb-right" role="complementary" aria-label="{{ __('entries.pb.panel') }}">
     <span class="pb-dclose">

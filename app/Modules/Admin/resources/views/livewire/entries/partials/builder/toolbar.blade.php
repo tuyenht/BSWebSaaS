@@ -3,9 +3,9 @@
      (back to the editor, the changes kept) and «Lưu & thu nhỏ». Then the bar: the page's one h1 (the
      visible title is the same words, hidden from readers), the language of the content (each chip
      opens that language's editor, in the builder, through the shared unsaved-changes question), the
-     frame size, the save state (the editor's own pill, mirrored) and «⋯» (at 1023px and below, where
-     the size buttons and both panels fold away: the panels open as drawers from «Khối» / «Thuộc
-     tính»). Takes $builder, $frame, $langBar, $title and $unit from the editor. --}}
+     frame size, the save state (the editor's own pill, mirrored) and «⋯»: «Mã trang (chữ để dịch)»
+     (builder/code) always, and the frame sizes at 1023px and below, where the size buttons and both
+     panels fold away (the panels open as drawers from «Khối» / «Thuộc tính»). Takes $builder, $frame, $langBar, $title and $unit from the editor. --}}
 @php
     $tbGlyph = 'size-[calc(0.9375rem+var(--user-text-boost)*0.5)] shrink-0';
     $devices = ['desktop' => 'ri-computer', 'tablet' => 'ri-tablet', 'phone' => 'ri-smartphone'];
@@ -34,20 +34,15 @@
         <span class="pb-title__s"><x-bs-admin::icon name="ri-shield-check" class="size-[calc(0.75rem+var(--user-text-boost)*0.5)] shrink-0 text-success-text" />{{ __('entries.pb.sub') }}</span>
     </div>
 
-    @if (count($langBar) > 1)
-        <div class="pb-tbc">
-            <span class="pb-lbl pb-wide" aria-hidden="true"><x-bs-admin::icon name="ri-translate-2" class="size-[calc(0.8125rem+var(--user-text-boost)*0.5)]" />{{ __('entries.pb.content') }}</span>
-            @php $tbFrom = collect($langBar)->firstWhere('current', true)['label'] ?? ''; @endphp
-            <nav class="pb-seg" aria-label="{{ __('entries.pb.lang_group') }}">
-                @foreach ($langBar as $lang)
-                    @php $langHref = $lang['href'].(str_contains($lang['href'], '?') ? '&' : '?').'builder=1'; @endphp
-                    {{-- as the editor's language bar: another version opens in place (wire:navigate), and with
-                         changes unsaved the shared unsaved-changes dialog asks first, in the words of a switch --}}
-                    <a href="{{ $langHref }}" class="pb-seg__b" title="{{ __('entries.pb.lang_title', ['lang' => $lang['label']]) }}"
-                       @if ($lang['current']) aria-current="true" x-on:click.prevent @else wire:navigate {{ new \Illuminate\View\ComponentAttributeBag(\App\Modules\Admin\Support\LangBar::switchWords($tbFrom, $lang['label'])) }} @endif>{{ strtoupper($lang['code']) }}<span class="sr-only"> · {{ $lang['label'] }}</span></a>
-                @endforeach
-            </nav>
-        </div>
+    @php $tbLang = collect($langBar)->firstWhere('current', true)['label'] ?? ''; @endphp
+    @if (count($langBar) > 1 && $tbLang !== '')
+        {{-- board 27: the language of this version, read-only (no link, no button, not focusable): the language is
+             chosen on the page editor's language bar. The sentence is the tip and the screen readers' text --}}
+        <span class="pb-tbc">
+            <span class="pb-lang" title="{{ __('entries.pb.lang_note', ['lang' => $tbLang]) }}">
+                <x-bs-admin::icon name="ri-translate-2" class="size-[calc(0.8125rem+var(--user-text-boost)*0.5)] shrink-0" />{{ __('entries.pb.lang_tag', ['lang' => $tbLang]) }}<span class="sr-only"> · {{ __('entries.pb.lang_note', ['lang' => $tbLang]) }}</span>
+            </span>
+        </span>
     @else
         <span class="pb-tbc" aria-hidden="true"></span>
     @endif
@@ -103,7 +98,7 @@
             </button>
             <div class="pb-menu" id="pb-menu" role="menu" aria-label="{{ __('entries.pb.more') }}" x-ref="menu" x-show="menu" style="display: none"
                  x-on:keydown="menuKey($event)" x-on:click.outside="menu = false">
-                <div role="group" aria-labelledby="pb-menu-view">
+                <div class="pb-menu__view" role="group" aria-labelledby="pb-menu-view">
                     <p class="pb-menu__h m-0" id="pb-menu-view">{{ __('entries.pb.view') }}</p>
                     @foreach ($devices as $device => $icon)
                         <button type="button" class="pb-mi" role="menuitemradio" tabindex="-1" x-on:click="setDevice('{{ $device }}'); $refs.more.focus()"
@@ -113,7 +108,12 @@
                             <x-bs-admin::icon name="ri-check" class="size-[calc(1.125rem+var(--user-text-boost)*0.5)] shrink-0" x-show="device === '{{ $device }}'" />
                         </button>
                     @endforeach
+                    <div class="pb-menu__sep" role="separator"></div>
                 </div>
+                <button type="button" class="pb-mi" role="menuitem" tabindex="-1" x-on:click="openCode()" aria-haspopup="dialog" aria-controls="pb-code" data-pb-code-open>
+                    <x-bs-admin::icon name="ri-code-s-slash" class="size-[calc(1rem+var(--user-text-boost)*0.5)] shrink-0" />
+                    <span class="min-w-0 flex-1">{{ __('entries.code.menu') }}</span>
+                </button>
             </div>
         </span>
     </div>
