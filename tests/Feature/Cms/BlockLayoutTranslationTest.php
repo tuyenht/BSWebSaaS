@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Support\BlockIds;
 use App\Modules\Cms\Support\BlockLayoutTranslation;
 use App\Modules\Shared\Contracts\TextTranslator;
 use App\Modules\Shared\Support\UntranslatedTextTranslator;
@@ -30,7 +31,7 @@ const BLT_PAGE = '01JBLT0PAGE0000000000000AA';
 const BLT_PROD_A = '01JBLT0PR0DA000000000000AA';
 const BLT_PROD_B = '01JBLT0PR0DB000000000000AA';
 const BLT_SHARED = '01JBLT0SHARED00000000000AA';
-const BLT_ULID = '/\A[0-9A-HJKMNP-TV-Z]{26}\z/';
+const BLT_ULID = '/\A[0-9a-hjkmnp-tv-z]{26}\z/'; // BlockIds::fresh, the stored block id format
 
 /** A category of the current site with a VI name and, when given, an EN name. */
 function bltCategory(string $vi, string $viSlug, ?string $en = null, string $vocabulary = 'post_cat'): Taxonomy
@@ -432,5 +433,45 @@ it('builds the one-shot version through the same segments and the same apply ste
         expect($props($oneShot))->toBe($props($pasted))
             ->and($oneShot['report'])->toBe($pasted['report'])
             ->and($oneShot['report'])->toMatchArray(['translated' => 3, 'left' => 1, 'unknown' => []]);
+    });
+});
+
+it('addresses segments by the stored block id over its place, and gives fresh ids in the stored format', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $body = ['blocks' => [
+            ['type' => 'cta', 'props' => ['heading' => 'Một']],
+            ['id' => 'kept-block-2', 'type' => 'cta', 'props' => ['heading' => 'Hai']],
+        ]];
+        $translation = app(BlockLayoutTranslation::class);
+
+        expect(array_column($translation->segments($body), 'id'))->toBe(['b1.heading', 'kept-block-2.heading']);
+        $out = $translation->applyTranslations($body, ['kept-block-2.heading' => 'Two'], 'vi', 'en');
+        expect($out['body']['blocks'][1]['src'])->toBe('kept-block-2')
+            ->and($out['body']['blocks'][1]['props']['heading'])->toBe('Two')
+            ->and($out['body']['blocks'][0]['id'])->toMatch(BlockIds::PATTERN)
+            ->and($out['body']['blocks'][1]['id'])->toMatch(BlockIds::PATTERN);
+    });
+});
+
+it('replaces text in blocks that exist, by their own id or by their source id, leaving the rest', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $translation = app(BlockLayoutTranslation::class);
+        $blocks = [
+            ['id' => 'en-block-1', 'src' => 'vi-block-1', 'type' => 'faq', 'props' => ['heading' => 'Q&A', 'items' => [['q' => 'Price?', 'a' => 'Ask']], 'columns' => '1']],
+            ['id' => 'en-block-2', 'type' => 'cta', 'props' => ['heading' => 'Mine']],
+            ['id' => 'en-block-3', 'src' => 'vi-gone-01', 'type' => 'cta', 'props' => ['heading' => 'Other']],
+        ];
+        $byId = ['vi-block-1.heading' => 'Hỏi đáp', 'vi-block-1.items.0.q' => 'Giá?', 'vi-block-1.items.0.a' => '<b>x</b>'];
+
+        $out = $translation->replaceText($blocks, $byId, true, ['vi-block-1', 'vi-block-9']);
+        expect($out['matched'])->toBe(1)->and($out['translated'])->toBe(3)->and($out['left'])->toBe(0)
+            ->and($out['blocks'][0])->toBe(['id' => 'en-block-1', 'src' => 'vi-block-1', 'type' => 'faq', 'props' => ['heading' => 'Hỏi đáp', 'items' => [['q' => 'Giá?', 'a' => '<b>x</b>']], 'columns' => '1']])
+            ->and($out['blocks'][1])->toBe($blocks[1])
+            ->and($out['blocks'][2])->toBe($blocks[2]);
+
+        $same = $translation->replaceText($blocks, ['en-block-2.heading' => 'Of mine'], false, ['en-block-1', 'en-block-2', 'en-block-3']);
+        expect($same['matched'])->toBe(3)->and($same['translated'])->toBe(1)
+            ->and($same['blocks'][1]['props']['heading'])->toBe('Of mine')
+            ->and($same['blocks'][0]['props']['heading'])->toBe('Q&A');
     });
 });

@@ -3,9 +3,9 @@
      (back to the editor, the changes kept) and «Lưu & thu nhỏ». Then the bar: the page's one h1 (the
      visible title is the same words, hidden from readers), the language of the content (each chip
      opens that language's editor, in the builder, through the shared unsaved-changes question), the
-     frame size, the save state (the editor's own pill, mirrored) and «⋯» (at 1023px and below, where
-     the size buttons and both panels fold away: the panels open as drawers from «Khối» / «Thuộc
-     tính»). Takes $builder, $frame, $langBar, $title and $unit from the editor. --}}
+     frame size, the save state (the editor's own pill, mirrored) and «⋯»: «Mã trang (chữ để dịch)»
+     (builder/code) always, and the frame sizes at 1023px and below, where the size buttons and both
+     panels fold away (the panels open as drawers from «Khối» / «Thuộc tính»). Takes $builder, $frame, $langBar, $title and $unit from the editor. --}}
 @php
     $tbGlyph = 'size-[calc(0.9375rem+var(--user-text-boost)*0.5)] shrink-0';
     $devices = ['desktop' => 'ri-computer', 'tablet' => 'ri-tablet', 'phone' => 'ri-smartphone'];
@@ -98,7 +98,7 @@
             </button>
             <div class="pb-menu" id="pb-menu" role="menu" aria-label="{{ __('entries.pb.more') }}" x-ref="menu" x-show="menu" style="display: none"
                  x-on:keydown="menuKey($event)" x-on:click.outside="menu = false">
-                <div role="group" aria-labelledby="pb-menu-view">
+                <div class="pb-menu__view" role="group" aria-labelledby="pb-menu-view">
                     <p class="pb-menu__h m-0" id="pb-menu-view">{{ __('entries.pb.view') }}</p>
                     @foreach ($devices as $device => $icon)
                         <button type="button" class="pb-mi" role="menuitemradio" tabindex="-1" x-on:click="setDevice('{{ $device }}'); $refs.more.focus()"
@@ -108,7 +108,12 @@
                             <x-bs-admin::icon name="ri-check" class="size-[calc(1.125rem+var(--user-text-boost)*0.5)] shrink-0" x-show="device === '{{ $device }}'" />
                         </button>
                     @endforeach
+                    <div class="pb-menu__sep" role="separator"></div>
                 </div>
+                <button type="button" class="pb-mi" role="menuitem" tabindex="-1" x-on:click="openCode()" aria-haspopup="dialog" aria-controls="pb-code" data-pb-code-open>
+                    <x-bs-admin::icon name="ri-code-s-slash" class="size-[calc(1rem+var(--user-text-boost)*0.5)] shrink-0" />
+                    <span class="min-w-0 flex-1">{{ __('entries.code.menu') }}</span>
+                </button>
             </div>
         </span>
     </div>

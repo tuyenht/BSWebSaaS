@@ -187,7 +187,8 @@ html.pb-lock body {
     }
 
     &[aria-current='true'],
-    &[aria-pressed='true'] {
+    &[aria-pressed='true'],
+    &[aria-selected='true'] {
         background: var(--color-surface);
         color: var(--color-primary-text);
         box-shadow: 0 1px 2px rgb(56 65 74 / 0.12), inset 0 0 0 1px var(--color-border-strong);
@@ -281,10 +282,25 @@ html.pb-lock body {
     }
 }
 
-.pb-dbtns,
-.pb-morew {
+.pb-dbtns {
     display: none;
     position: relative;
+}
+
+/* «⋯» is always there («Mã trang»); its «Xem» group only at 1023px and below, where the size buttons fold away */
+.pb-morew {
+    display: inline-block;
+    position: relative;
+}
+
+.pb-menu__view {
+    display: none;
+}
+
+.pb-menu__sep {
+    height: 1px;
+    margin: 6px 4px;
+    background: var(--color-border);
 }
 
 .pb-menu {
@@ -1178,8 +1194,8 @@ html.pb-lock body {
         gap: 8px;
     }
 
-    .pb-morew {
-        display: inline-block;
+    .pb-menu__view {
+        display: block;
     }
 
     .pb-left,
@@ -1401,5 +1417,173 @@ html.pb-lock body {
 
     & > * {
         margin: 0;
+    }
+}
+
+/* ---- «Mã trang» (builder/code): a drawer from the right over a dimmed page ------------------ */
+.pb-code-scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 340;
+    background: rgb(15 18 30 / 0.45);
+}
+
+.pb-code {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 341;
+    display: flex;
+    flex-direction: column;
+    width: min(540px, 94vw);
+    background: var(--color-surface);
+    color: var(--color-text);
+    box-shadow: 0 0 40px rgb(20 24 33 / 0.25);
+
+    @media (max-width: 639.98px) {
+        width: 100vw;
+    }
+}
+
+.pb-code__hd {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 14px 12px 12px 20px;
+    border-bottom: 1px solid var(--color-border);
+}
+
+.pb-code__t {
+    font-size: calc(1.0625rem + var(--user-text-boost));
+    font-weight: 600;
+    line-height: 1.35;
+    color: var(--color-text-strong);
+    overflow-wrap: anywhere;
+}
+
+.pb-code__s {
+    margin-top: 4px;
+    font-size: var(--text-small);
+    color: var(--color-text-muted);
+}
+
+.pb-code__tabs {
+    margin: 12px 20px 0;
+    align-self: flex-start;
+}
+
+.pb-code__bd {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 16px 20px max(20px, env(safe-area-inset-bottom));
+}
+
+.pb-code__sec {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+
+    & + & {
+        margin-top: 20px;
+        padding-top: 20px;
+        border-top: 1px solid var(--color-border);
+    }
+}
+
+.pb-code__sh {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.pb-code__h {
+    font-size: var(--text-body);
+    font-weight: 600;
+    color: var(--color-text-strong);
+}
+
+.pb-code__n,
+.pb-code__hint,
+.pb-code__note {
+    font-size: var(--text-small);
+    color: var(--color-text-muted);
+}
+
+.pb-code__n {
+    flex-shrink: 0;
+}
+
+.pb-code__stack {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.pb-code__row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+}
+
+.pb-code__ta {
+    display: block;
+    width: 100%;
+    min-height: 9rem;
+    padding: 10px 12px;
+    border: 1px solid var(--color-border-strong);
+    border-radius: 6px;
+    background: var(--color-surface);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: var(--text-small);
+    line-height: 1.5;
+    color: var(--color-text);
+    resize: vertical;
+
+    &[readonly] {
+        background: var(--color-surface-muted);
+    }
+
+    &.pb-code__ta--data {
+        min-height: 20rem;
+    }
+}
+
+.pb-code__err {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    font-size: var(--text-small);
+    color: var(--color-danger-text);
+}
+
+.pb-code__rep {
+    padding: 10px 12px;
+    border: 1px solid var(--color-border);
+    border-radius: 6px;
+    background: var(--color-surface-muted);
+    font-size: var(--text-small);
+    color: var(--color-text);
+
+    /* nothing to say yet: the live region stays, unseen */
+    &:not(.pb-code__rep--on) {
+        padding: 0;
+        border: 0;
+        background: none;
+    }
+
+    &[data-tone='warn'] {
+        border-color: color-mix(in oklab, var(--color-warning-text) 45%, transparent);
+        background: var(--color-warning-soft);
+    }
+
+    &[data-tone='error'] {
+        border-color: color-mix(in oklab, var(--color-danger-text) 45%, transparent);
+        color: var(--color-danger-text);
     }
 }
