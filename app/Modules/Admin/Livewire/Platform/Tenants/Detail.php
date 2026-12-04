@@ -2,6 +2,7 @@
 
 namespace App\Modules\Admin\Livewire\Platform\Tenants;
 
+use App\Modules\Admin\Livewire\Concerns\ConsoleOnly;
 use App\Modules\Admin\Support\Customers\CustomerHistory;
 use App\Modules\Admin\Support\Customers\CustomerPermissions;
 use App\Modules\Admin\Support\Customers\PlanChangePreview;
@@ -30,6 +31,8 @@ use Livewire\Component;
 #[Layout('admin::layouts.platform')]
 final class Detail extends Component
 {
+    use ConsoleOnly;
+
     #[Locked]
     public string $ulid = '';
 

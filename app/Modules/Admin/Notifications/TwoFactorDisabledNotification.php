@@ -18,8 +18,10 @@ use Throwable;
  * Security notice: two-step sign-in was just switched off on the account — or, with $turnedOn,
  * just switched on (a new sign-in factor). It goes to the account itself — in the bell AND by
  * mail, and cannot be switched off (NotificationKinds: locked) — so someone who took over a
- * session cannot quietly change how the account signs in without its owner hearing. Both read
- * the one locked kind `security.two_factor_disabled`; switching on reads its `enabled` sentence.
+ * session cannot quietly change how the account signs in without its owner hearing. With $moved
+ * it tells that the authenticator app was moved to a new phone (two-step sign-in stays on). All
+ * read the one locked kind `security.two_factor_disabled`; switching on reads its `enabled`
+ * sentence, a move its `moved` sentence.
  *
  * Queued like the other tenant mails (WithinSite isolation + re-applied tenant mailer); the
  * in-app row is written by the worker inside that same site context.
@@ -31,10 +33,29 @@ final class TwoFactorDisabledNotification extends Notification implements Should
 
     public int $tries = 3;
 
+    /**
+     * The move to a new phone. A plain property with its own default, not a promoted one: a notice
+     * queued before this field existed unserializes with false instead of an unset property.
+     */
+    private bool $moved = false;
+
     public function __construct(
         private readonly string $disabledAt,
         private readonly bool $turnedOn = false,
-    ) {}
+        bool $moved = false,
+    ) {
+        $this->moved = $moved;
+    }
+
+    /** Which of the three events this notice tells: 'disabled', 'enabled' or 'moved'. */
+    private function event(): string
+    {
+        return match (true) {
+            $this->moved => 'moved',
+            $this->turnedOn => 'enabled',
+            default => 'disabled',
+        };
+    }
 
     /**
      * @return list<int>
@@ -46,7 +67,7 @@ final class TwoFactorDisabledNotification extends Notification implements Should
 
     public function failed(Throwable $e): void
     {
-        Audit::record($this->turnedOn ? 'auth.2fa.enabled_notice_failed' : 'auth.2fa.disabled_notice_failed', [
+        Audit::record('auth.2fa.'.$this->event().'_notice_failed', [
             'meta' => ['site_id' => $this->tenantSiteId, 'error' => $e::class],
         ]);
         $this->recordMailFailure($e);
@@ -62,7 +83,7 @@ final class TwoFactorDisabledNotification extends Notification implements Should
 
     public function toSiteDatabase(object $notifiable): array
     {
-        $sentence = $this->turnedOn ? ['sentence' => 'enabled'] : [];
+        $sentence = $this->event() === 'disabled' ? [] : ['sentence' => $this->event()];
 
         return ['kind' => 'security.two_factor_disabled', 'data' => [...$sentence, 'at' => $this->disabledAt]];
     }
@@ -71,7 +92,7 @@ final class TwoFactorDisabledNotification extends Notification implements Should
     {
         $this->applyTenantMailer();
 
-        $mail = $this->turnedOn ? 'two_factor_enabled' : 'two_factor_disabled';
+        $mail = 'two_factor_'.$this->event();
 
         return (new MailMessage)
             ->subject(__("notifications.mail.{$mail}_subject"))

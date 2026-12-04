@@ -28,6 +28,11 @@ final class EmailOtpChallenge extends Component
     use FocusesAuthField;
     use SwitchesLocale;
 
+    /** Codes a member may try per DECAY seconds before the code is burned and the step waits. */
+    private const int ATTEMPTS = 5;
+
+    private const int DECAY = 600;
+
     public string $code = '';
 
     /** What the last "Gửi lại mã" did: 'sent', 'wait' or '' (none). The view words it, so it follows a language switch. */
@@ -83,8 +88,10 @@ final class EmailOtpChallenge extends Component
             return $this->redirectRoute(AdminPlane::prefix().'.login', navigate: false);
         }
 
+        // Each try is counted before its code is checked (an atomic increment), so codes sent side
+        // by side get no more than ATTEMPTS checks between them; a right code clears the count.
         $rlKey = self::verifyKey($user);
-        if (RateLimiter::tooManyAttempts($rlKey, 5)) {
+        if (RateLimiter::hit($rlKey, self::DECAY) > self::ATTEMPTS) {
             // Hard cap: burn the code so it can't be brute-forced — a fresh one is required.
             app(EmailOtp::class)->invalidate($user);
             Audit::record('auth.otp.locked', [
@@ -94,14 +101,13 @@ final class EmailOtpChallenge extends Component
             ]);
             // Say how long, and that a new code is needed (this one is burned): a fresh code sent
             // before the wait is over would be refused all the same.
-            $this->addError('code', __('auth.otp_locked', ['seconds' => RateLimiter::availableIn($rlKey)]));
+            $this->addError('code', __('auth.otp_locked', ['seconds' => max(1, RateLimiter::availableIn($rlKey))]));
             $this->focusField('code');
 
             return null;
         }
 
         if (! app(EmailOtp::class)->verify($user, $this->code)) {
-            RateLimiter::hit($rlKey, 600);
             $this->addError('code', __('auth.otp_invalid'));
             $this->focusField('code');
 
@@ -136,10 +142,10 @@ final class EmailOtpChallenge extends Component
 
         // Locked out after too many wrong codes: a new code would be refused until the wait is over,
         // so none is sent; the wait stays on screen instead of a "sent" that cannot be used.
-        if ($user instanceof User && RateLimiter::tooManyAttempts(self::verifyKey($user), 5)) {
+        if ($user instanceof User && RateLimiter::tooManyAttempts(self::verifyKey($user), self::ATTEMPTS)) {
             $this->resent = '';
             $this->resetErrorBag();
-            $this->addError('code', __('auth.otp_locked', ['seconds' => RateLimiter::availableIn(self::verifyKey($user))]));
+            $this->addError('code', __('auth.otp_locked', ['seconds' => max(1, RateLimiter::availableIn(self::verifyKey($user)))]));
             $this->focusField('code');
 
             return;

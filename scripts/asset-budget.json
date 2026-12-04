@@ -62,7 +62,7 @@
     },
     "resources/css/sf-product.css": {
       "js": 0,
-      "css": 1978
+      "css": 2142
     },
     "resources/css/sf-form.css": {
       "js": 0,
@@ -137,7 +137,7 @@
       "css": 0
     },
     "resources/js/sf-toc.js": {
-      "js": 578,
+      "js": 873,
       "css": 0
     },
     "resources/js/sf-turnstile.js": {
