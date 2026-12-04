@@ -2,6 +2,7 @@
 
 namespace App\Modules\Admin\Livewire\Platform\Tenants;
 
+use App\Modules\Admin\Livewire\Concerns\ConsoleOnly;
 use App\Modules\Admin\Support\Customers\CustomerDirectory;
 use App\Modules\Admin\Support\Customers\CustomerPermissions;
 use App\Modules\Identity\Models\User;
@@ -34,6 +35,8 @@ use Livewire\Component;
 #[Layout('admin::layouts.platform')]
 final class Index extends Component
 {
+    use ConsoleOnly;
+
     /** Where this list's choices live in the member's preferences. */
     public const string PREFS = 'platform.customers';
 

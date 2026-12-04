@@ -489,7 +489,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     // The platform Audit log, as a support operator, with a member's row and a support sign-in row.
     DB::connection('pgsql_admin')->statement('truncate audit_logs restart identity cascade');
     $this->artisan('rbac:sync')->assertSuccessful(); // the platform roles
-    $operator = User::factory()->create(['name' => 'Lê Hoàng Phúc']);
+    $operator = User::factory()->withAuthenticatorApp()->create(['name' => 'Lê Hoàng Phúc']);
     app(PlatformAccess::class)->onPlatform(fn () => $operator->assignRole('support'));
     app(PlatformAccess::class)->forgetMemo();
     $agent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130.0 Safari/537.36';
@@ -507,7 +507,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     }
 
     // The same log as the platform super-admin, who also gets "Dọn nhật ký" in the tool row.
-    $top = User::factory()->create(['name' => 'Trần Thu Hà']);
+    $top = User::factory()->withAuthenticatorApp()->create(['name' => 'Trần Thu Hà']);
     app(PlatformAccess::class)->onPlatform(fn () => $top->assignRole('super_admin'));
     app(PlatformAccess::class)->forgetMemo();
     $this->flushSession();
@@ -659,7 +659,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $admin->statement('truncate tenant_history restart identity cascade');
     $admin->table('tenants')->update(['plan_id' => null]);
     $admin->statement('delete from plans');
-    $billing = User::factory()->create(['name' => 'Phạm Minh Châu']);
+    $billing = User::factory()->withAuthenticatorApp()->create(['name' => 'Phạm Minh Châu']);
     app(PlatformAccess::class)->onPlatform(fn () => $billing->assignRole('billing'));
     app(PlatformAccess::class)->forgetMemo();
     $plans = app(PlatformPlans::class);
@@ -773,10 +773,14 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     file_put_contents($dir.'/notifications-platform.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
 
     // «Tài khoản của tôi» on the console (board 23, plane «Nền tảng»): the profile, and Tùy chọn with
-    // the console's note in place of the notification table.
+    // the console's note in place of the notification table. Drawn for staff who have not turned the
+    // authenticator app on yet: the page they land on, under the board's warning.
+    $newcomer = User::factory()->create(['name' => 'Trần Thu Hà']);
+    app(PlatformAccess::class)->onPlatform(fn () => $newcomer->assignRole('super_admin'));
+    app(PlatformAccess::class)->forgetMemo();
     foreach (['account-platform' => '/account', 'account-platform-prefs' => '/account?tab=prefs'] as $name => $path) {
         $this->flushSession();
-        $html = $this->actingAs($top)->get($platform.$path)->assertOk()->getContent();
+        $html = $this->actingAs($newcomer)->get($platform.$path)->assertOk()->getContent();
         file_put_contents($dir.'/'.$name.'.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
     }
 
@@ -1153,7 +1157,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect($html)->toContain('Vì sao khách hàng chọn chúng tôi?', e(__('blocks.editor_save_back')));
     file_put_contents($dir.'/categories-band.html', $html);
     // The same tree while support staff are signed in for the owner: it only looks.
-    $staff = User::factory()->create(['name' => 'Lê Hoàng Phúc']);
+    $staff = User::factory()->withAuthenticatorApp()->create(['name' => 'Lê Hoàng Phúc']);
     app(PlatformAccess::class)->onPlatform(fn () => $staff->assignRole('support'));
     app(PlatformAccess::class)->forgetMemo();
     $html = $this->withSession(['support_session' => [
@@ -1722,7 +1726,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect($html)->toContain('data-state="noperm"');
     file_put_contents($dir.'/list-noperm.html', $html);
     // The platform's websites list for the billing group, which may not see websites: the console card
-    $billing = User::factory()->create(['name' => 'Phạm Thu Ngân']);
+    $billing = User::factory()->withAuthenticatorApp()->create(['name' => 'Phạm Thu Ngân']);
     app(PlatformAccess::class)->onPlatform(fn () => $billing->assignRole('billing'));
     app(PlatformAccess::class)->forgetMemo();
     $this->flushSession();

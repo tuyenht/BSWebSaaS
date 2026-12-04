@@ -5,9 +5,11 @@ namespace App\Modules\Media\Observers;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Models\Mediable;
+use App\Modules\Media\Support\BrandImageNotDeletable;
 use App\Modules\Media\Support\MediaKey;
 use App\Modules\Media\Support\PurgedObjects;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\BrandMediaIds;
 use Illuminate\Database\Eloquent\Builder;
 
 /**
@@ -43,12 +45,26 @@ use Illuminate\Database\Eloquent\Builder;
  *
  * Support staff signed in for a member never delete the website's files for good: forceDeleting
  * refuses it before anything goes, whoever asks (a queued job or the console has no session).
+ *
+ * The website's brand images (BrandMediaIds) are only ever replaced: TrashMedia and PurgeMedia leave
+ * them out themselves, in the look they take under the row locks, and mark the rows they cleared.
+ * Any other delete of one (to the Trash or for good) is refused here, before anything changes, as
+ * the last line: one look at the profile for that row.
  */
 final class MediaObserver
 {
+    public function deleting(Media $media): void
+    {
+        if ($media->isForceDeleting()) {
+            return; // forceDeleting looked already
+        }
+        self::keepBrandImage($media);
+    }
+
     public function forceDeleting(Media $media): void
     {
         app(SupportSession::class)->forbid();
+        self::keepBrandImage($media);
         Mediable::query()->where('media_id', $media->id)->delete();
     }
 
@@ -70,5 +86,17 @@ final class MediaObserver
 
         // deleted once the purge commits, after one last look at the website's rows
         app(PurgedObjects::class)->add($media->getConnection(), Cast::int($media->site_id), $media->disk, $keys, $freedOld);
+    }
+
+    /** Refuses the delete of a file the website's profile names as a brand image. */
+    private static function keepBrandImage(Media $media): void
+    {
+        if ($media->takeBrandImageClearance()) {
+            return;
+        }
+        $id = Cast::int($media->id);
+        if (BrandMediaIds::among([$id]) !== []) {
+            throw BrandImageNotDeletable::for($id);
+        }
     }
 }
