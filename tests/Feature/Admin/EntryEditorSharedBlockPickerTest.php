@@ -5,6 +5,7 @@ use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Models\ContentBlockTranslation;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
+use App\Modules\Cms\Support\BlockIds;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -85,6 +86,12 @@ function spkCta(string $heading): array
 function spkRef(string $ulid): array
 {
     return ['type' => BlockReference::TYPE, 'props' => [BlockReference::PROP => $ulid]];
+}
+
+/** The editor's layout is $expected once its block ids are left out (BlockIds: every block has one). */
+function spkLayout(array $expected): Closure
+{
+    return static fn (mixed $blocks): bool => BlockIds::strip($blocks) === $expected;
 }
 
 /** What «Chèn khối dùng chung» lists, as the browser receives it. */
@@ -169,7 +176,7 @@ it('places the block picked at the end of the layout, holding only its ulid, and
             ->assertReturned(1)
             ->assertHasNoErrors()
             ->assertSet('openBlock', 1)
-            ->assertSet('blocks.1', spkRef(strtoupper($block->ulid)))
+            ->assertSet('blocks.1', fn (mixed $placed): bool => BlockIds::strip([$placed]) === [spkRef(strtoupper($block->ulid))])
             ->assertDispatched('bs-toast', text: 'Đã chèn khối dùng chung “Thông tin liên hệ”')
             ->assertSeeHtml('data-ref-card="ok"')
             ->assertSeeHtml('id="block-ref-1"')
@@ -177,7 +184,7 @@ it('places the block picked at the end of the layout, holding only its ulid, and
         $c->call('save')->assertHasNoErrors();
 
         $body = EntryTranslation::query()->where('entry_id', $entry->id)->where('locale', 'vi')->firstOrFail()->body;
-        expect($body['blocks'][1] ?? null)->toBe(spkRef(strtoupper($block->ulid)));
+        expect(BlockIds::strip($body['blocks'])[1] ?? null)->toBe(spkRef(strtoupper($block->ulid)));
     });
 });
 
@@ -191,7 +198,7 @@ it('turns a page of written text into a layout whose first block is the one plac
             ->assertSet('prose', true)
             ->call('insertSharedBlock', $block->ulid)
             ->assertSet('prose', false)
-            ->assertSet('blocks', [spkRef(strtoupper($block->ulid))]);
+            ->assertSet('blocks', spkLayout([spkRef(strtoupper($block->ulid))]));
     });
 });
 
@@ -206,7 +213,7 @@ it('places nothing for another website\'s block, a made-up code or something tha
             ->call('insertSharedBlock', $pick)
             ->assertReturned(null)
             ->assertHasErrors('blocks')
-            ->assertSet('blocks', [spkCta('Đầu trang')]);
+            ->assertSet('blocks', spkLayout([spkCta('Đầu trang')]));
     });
 })->with([
     'another website\'s block' => ['foreign'],
@@ -227,7 +234,7 @@ it('says every row is full and places nothing once the layout holds the most sha
         $c->call('insertSharedBlock', $block->ulid)
             ->assertReturned(null)
             ->assertHasErrors('blocks')
-            ->assertSet('blocks', $full);
+            ->assertSet('blocks', spkLayout($full));
 
         // one fewer: room for one more
         $c->call('removeBlock', 0);
@@ -250,7 +257,7 @@ it('shows a block deleted from the library as gone, with «Bỏ khỏi trang» t
             ->assertSeeHtml('data-ref-remove')
             ->assertDontSeeHtml('data-ref-open-block')
             ->call('removeBlock', 1)
-            ->assertSet('blocks', [spkCta('Đầu trang')]);
+            ->assertSet('blocks', spkLayout([spkCta('Đầu trang')]));
     });
 });
 
@@ -270,9 +277,9 @@ it('takes only the shared block it names off the page when «Bỏ khỏi trang»
         // a double click: the second call reaches the server after the first took the block away
         $c->call('removeBlock', 1, $ulid)
             ->call('removeBlock', 1, $ulid)
-            ->assertSet('blocks', [spkCta('Đầu trang'), spkCta('Cuối trang')]);
+            ->assertSet('blocks', spkLayout([spkCta('Đầu trang'), spkCta('Cuối trang')]));
         // a lower-case ulid names the same block
-        $c->call('removeBlock', 1, strtolower($ulid))->assertSet('blocks', [spkCta('Đầu trang'), spkCta('Cuối trang')]);
+        $c->call('removeBlock', 1, strtolower($ulid))->assertSet('blocks', spkLayout([spkCta('Đầu trang'), spkCta('Cuối trang')]));
     });
 });
 
@@ -288,7 +295,7 @@ it('has the builder panel name the shared block it takes off the page, and a sta
         expect(html_entity_decode($c->html(), ENT_QUOTES))->toContain("remove(1, false, '{$ulid}')");
         // the block that sat at place 1 is gone; the ulid no longer matches what is there now
         $c->call('removeBlock', 1, $ulid)->call('removeBlock', 1, $ulid)
-            ->assertSet('blocks', [spkCta('Đầu trang'), spkCta('Cuối trang')]);
+            ->assertSet('blocks', spkLayout([spkCta('Đầu trang'), spkCta('Cuối trang')]));
     });
 });
 
@@ -357,7 +364,7 @@ it('keeps a shared block\'s place free of looks: «Trình bày» changes nothing
     app(Tenancy::class)->enter(1, function () use ($user, $entry, $block): void {
         Livewire::actingAs($user)->test(Editor::class, ['ulid' => $entry->ulid])
             ->call('setLook', 0, 'scheme', 'dark')
-            ->assertSet('blocks.0', spkRef(strtoupper($block->ulid)))
+            ->assertSet('blocks', spkLayout([spkRef(strtoupper($block->ulid))]))
             // said in the builder's right panel (board 07: no panel under the editor's rows)
             ->call('openBuilder')
             ->assertSee('Khối dùng chung giữ màu, khoảng cách và cách trình bày của chính nó');
@@ -401,7 +408,7 @@ it('places a draft block that the website shows only once the block is published
             ->assertHasNoErrors();
     });
     $stored = app(Tenancy::class)->enter(1, fn (): array => EntryTranslation::query()->where('entry_id', $home->id)->where('locale', 'vi')->firstOrFail()->body);
-    expect($stored['blocks'])->toContain(spkRef(strtoupper($block->ulid)));
+    expect(BlockIds::strip($stored['blocks']))->toContain(spkRef(strtoupper($block->ulid)));
 
     $page = function (): string {
         app()->forgetScopedInstances();

@@ -7,6 +7,7 @@ namespace App\Modules\Admin\Support\Entries;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\EntryTranslation;
+use App\Modules\Cms\Support\BlockIds;
 use App\Modules\Cms\Support\DisplayDate;
 use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Media\Support\MediaRefs;
@@ -73,7 +74,8 @@ final readonly class PendingChangeDiff
             $body = $text['body'] ?? null;
             $nowBlocks = is_array($body) && is_array($body['blocks'] ?? null) ? $body['blocks'] : [];
             $wasBlocks = $seen instanceof EntryTranslation ? ($seen->body['blocks'] ?? []) : [];
-            if (self::keysSorted($nowBlocks) !== self::keysSorted($wasBlocks)) {
+            // block ids (BlockIds) are not what visitors see: a body that only gained them has not changed
+            if (self::keysSorted(BlockIds::strip($nowBlocks)) !== self::keysSorted(BlockIds::strip($wasBlocks))) {
                 $rows[] = ['code' => $code, 'label' => Cast::string(__('entries.chg.f_body')),
                     'now' => $clip($lines->plain($nowBlocks)), 'seen' => $clip($lines->plain($wasBlocks))];
             }

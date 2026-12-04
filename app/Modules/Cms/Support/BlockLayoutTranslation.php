@@ -10,7 +10,6 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\RichTextSanitizer;
 use App\Modules\Theme\Components\ButtonLink;
 use App\Modules\Theme\Components\ComponentRegistry;
-use Illuminate\Support\Str;
 
 /**
  * «Tạo bản từ bản nguồn» (owner, 03/12/2026): a language version of a block-built page, made from the
@@ -30,7 +29,7 @@ use Illuminate\Support\Str;
  *   SOURCE language (GridCategoryKey); a slug that names nothing there is left and reported.
  * - The report names each category the copy shows with its name in the target language, or lists it
  *   in `catMiss` when it has none (its grid draws empty there).
- * - Each target block gets a fresh `id` and `src` = its source block's id; a source block with no id
+ * - Each target block gets a fresh `id` (BlockIds::fresh, the stored-id format) and `src` = its source block's id; a source block with no id
  *   is given one by its place (`b<n>`), returned with the source so a caller can store both (a later
  *   «đồng bộ bố cục», and segment ids that survive a reorder).
  *
@@ -168,22 +167,7 @@ final readonly class BlockLayoutTranslation
         $known = [];
         $target = [];
         foreach ($blocks as $block) {
-            $block = $this->mapBlockText($block, function (string $text, string $id, string $type) use ($byId, &$known, &$translated, &$left): string {
-                $known[$id] = true;
-                $done = $byId[$id] ?? null;
-                if (is_string($done) && $type === 'html') {
-                    $done = $this->sanitizer->cms($done);
-                    $done = self::blankHtml($done) ? null : $done;
-                }
-                if (! is_string($done) || trim($done) === '') {
-                    $left++;
-
-                    return $text;
-                }
-                $translated++;
-
-                return $done;
-            });
+            $block = $this->mapBlockText($block, $this->taker($byId, $known, $translated, $left));
             $refs += $this->links($block);
             $sourceId = $block['id'];
             unset($block['id'], $block['src']);
@@ -210,6 +194,80 @@ final readonly class BlockLayoutTranslation
                 'unknown' => $unknown,
             ],
         ];
+    }
+
+    /**
+     * Pasted translations put straight into blocks that already exist («Mã trang», the update and
+     * same-version modes): only text leaves change, the layout, the ids and every other prop stay.
+     *
+     * - $bySource false: each block's segments are addressed by its own id (the version the text was
+     *   copied from); true: by its `src` (a language version made from the source), and a block with
+     *   no well-formed src takes nothing.
+     * - A translation is taken as applyTranslations() takes one (formatted text through the sanitizer).
+     * - `matched`: the blocks that took part (their address is one of the source's block ids,
+     *   $sourceIds); `translated` / `left`: their text leaves with / without a translation. No query.
+     *
+     * @param  array<array-key, mixed>  $blocks
+     * @param  array<array-key, mixed>  $byId  segment id => translated text
+     * @param  list<string>  $sourceIds
+     * @return array{blocks: array<array-key, mixed>, matched: int, translated: int, left: int}
+     */
+    public function replaceText(array $blocks, array $byId, bool $bySource, array $sourceIds): array
+    {
+        $ids = array_fill_keys($sourceIds, true);
+        $matched = 0;
+        $translated = 0;
+        $left = 0;
+        $known = [];
+        foreach ($blocks as $key => $block) {
+            if (! is_array($block)) {
+                continue;
+            }
+            /** @var array<string, mixed> $block */
+            $address = BlockIds::valid($block[$bySource ? 'src' : 'id'] ?? null);
+            if ($address === null || ! isset($ids[$address])) {
+                continue;
+            }
+            $matched++;
+            $own = $block['id'] ?? null;
+            $block['id'] = $address;
+            $block = $this->mapBlockText($block, $this->taker($byId, $known, $translated, $left));
+            $block['id'] = $own;
+            if ($own === null) {
+                unset($block['id']);
+            }
+            $blocks[$key] = $block;
+        }
+
+        return ['blocks' => $blocks, 'matched' => $matched, 'translated' => $translated, 'left' => $left];
+    }
+
+    /**
+     * The text leaf callback both roads share: the translation of the leaf's segment when there is a
+     * usable one (counted in $translated), else the text as it is (counted in $left).
+     *
+     * @param  array<array-key, mixed>  $byId
+     * @param  array<string, true>  $known
+     * @return callable(string, string, string): string
+     */
+    private function taker(array $byId, array &$known, int &$translated, int &$left): callable
+    {
+        return function (string $text, string $id, string $type) use ($byId, &$known, &$translated, &$left): string {
+            $known[$id] = true;
+            $done = $byId[$id] ?? null;
+            if (is_string($done) && $type === 'html') {
+                $done = $this->sanitizer->cms($done);
+                $done = self::blankHtml($done) ? null : $done;
+            }
+            if (! is_string($done) || trim($done) === '') {
+                $left++;
+
+                return $text;
+            }
+            $translated++;
+
+            return $done;
+        };
     }
 
     /**
@@ -439,6 +497,6 @@ final readonly class BlockLayoutTranslation
 
     private static function freshId(): string
     {
-        return strtoupper((string) Str::ulid());
+        return BlockIds::fresh();
     }
 }

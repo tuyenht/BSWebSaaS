@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
-import { blankHtml, builder, BYTES, CODES, current, fieldHint, fieldsIn, fit, fold, formsKeeper, history, insPick, makeNonce, markHint, matchField, moved, pacer, rankTemplates, record, stamp, STEPS, tplPick, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
+import { blankHtml, builder, BYTES, CODE_WAIT, CODES, current, fieldHint, fieldsIn, fit, fold, formsKeeper, history, insPick, makeNonce, markHint, matchField, moved, pacer, pageCode, rankTemplates, record, stamp, STEPS, tplPick, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
 
 const ORIGIN = 'https://admin.example.test';
 const shownWin = { name: 'shown' };
@@ -1650,6 +1650,115 @@ test('a step or a delete whose call did not come back says so in plain words; a 
     b.toast = null;
     await b.remove(0);
     assert.deepEqual([b.toast.text, b.toast.undo ?? false], ['LOST', false]);
+});
+
+/** A «Mã trang» part inside a stand-in builder (the builder's code, toast, flush, closeCode and lost). */
+function codePart(wire) {
+    const part = pageCode({ say: { count: ':n đoạn', copied: 'COPIED', copy_fail: 'BLOCKED', call_err: 'CALL' } });
+    Object.assign(part, {
+        code: true,
+        toast: null,
+        toastSeq: 0,
+        closed: 0,
+        flushed: 0,
+        $refs: {},
+        $nextTick: (f) => f(),
+        $wire: wire,
+        flush: async () => {
+            part.flushed++;
+        },
+        closeCode() {
+            this.code = false;
+            this.closed++;
+        },
+        lost() {
+            this.toast = { text: 'LOST', tone: 'error' };
+        },
+    });
+
+    return part;
+}
+
+test('«Mã trang» reads the text afresh after the fields still being sent, and says when it cannot', async () => {
+    let n = 0;
+    const part = codePart({ pageCode: async () => (n++ === 0 ? { text: 'T', segments: 3, data: null } : Promise.reject(new Error('lost'))) });
+    await part.load();
+    assert.equal(part.flushed, 1);
+    assert.equal(part.state, 'ready');
+    assert.equal(part.text, 'T');
+    assert.equal(part.countText(), '3 đoạn');
+    assert.equal(part.data, null, 'no technical tab without data');
+    await part.load();
+    assert.equal(part.state, 'error');
+});
+
+test('«Mã trang» checks a paste once typing stops and keeps only the newest answer', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const asked = [];
+    const answers = [];
+    const part = codePart({ checkPageCode: (text) => new Promise((go) => { asked.push(text); answers.push(go); }) });
+
+    part.paste = 'a';
+    part.typedPaste();
+    part.paste = 'ab';
+    part.typedPaste();
+    assert.equal(part.checking, true);
+    t.mock.timers.tick(CODE_WAIT);
+    assert.deepEqual(asked, ['ab'], 'one call for the last text');
+    part.paste = 'abc';
+    part.typedPaste();
+    t.mock.timers.tick(CODE_WAIT);
+    answers[0]({ ok: true, tone: 'ok', lines: ['OLD'] });
+    await Promise.resolve();
+    assert.equal(part.report, null, 'an older answer is dropped');
+    answers[1]({ ok: false, tone: 'error', lines: ['NO'] });
+    await new Promise((go) => setImmediate(go));
+    assert.deepEqual(part.report.lines, ['NO']);
+    assert.equal(part.canApply(), false, 'an error blocks «Áp dụng»');
+
+    part.paste = '   ';
+    part.typedPaste();
+    assert.equal(part.report, null);
+    assert.equal(part.checking, false);
+});
+
+test('«Áp dụng» sends the paste, then empties the box and closes the drawer; a refusal stays with its words', async () => {
+    const sent = [];
+    let answer = { ok: true, tone: 'ok', lines: ['OK'] };
+    const part = codePart({ applyPageCode: async (text) => (sent.push(text), answer) });
+    part.paste = '[#a.b] x';
+    part.report = { ok: true, tone: 'ok', lines: ['OK'] };
+    await part.apply();
+    assert.deepEqual(sent, ['[#a.b] x']);
+    assert.equal(part.paste, '');
+    assert.equal(part.closed, 1);
+
+    answer = { ok: false, tone: 'error', lines: ['GONE'] };
+    part.paste = '[#a.b] y';
+    part.report = { ok: true, tone: 'ok', lines: ['OK'] };
+    await part.apply();
+    assert.equal(part.closed, 1);
+    assert.deepEqual(part.report.lines, ['GONE']);
+    assert.equal(part.paste, '[#a.b] y');
+});
+
+test('«Sao chép» says when the browser blocks the clipboard and selects the text instead', async () => {
+    const part = codePart({});
+    let selected = false;
+    part.$refs.out = { focus() {}, select() { selected = true; } };
+    part.text = 'T';
+    const had = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    Object.defineProperty(globalThis, 'navigator', { value: { clipboard: { writeText: async () => { throw new Error('denied'); } } }, configurable: true });
+    try {
+        await part.copy();
+    } finally {
+        if (had) {
+            Object.defineProperty(globalThis, 'navigator', had);
+        }
+    }
+    assert.equal(part.toast.text, 'BLOCKED');
+    assert.equal(part.toast.tone, 'error');
+    assert.equal(selected, true);
 });
 
 // A click on the page also marks the field that holds what was clicked (board 27).
