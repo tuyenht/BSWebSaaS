@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Modules\Shared\Providers;
 
+use App\Modules\Shared\Contracts\TextTranslator;
 use App\Modules\Shared\Support\RichTextSanitizer;
+use App\Modules\Shared\Support\UntranslatedTextTranslator;
 use Illuminate\Support\ServiceProvider;
 
 /**
@@ -22,5 +24,9 @@ final class SharedServiceProvider extends ServiceProvider
         // once per worker instead of once per save is the point. Catalog, Cms (the body casts),
         // Theme (the print check) and Provisioning all resolve it.
         $this->app->singleton(RichTextSanitizer::class);
+
+        // No AI translator is installed yet: the default translates nothing (every text is kept and
+        // reported as still to translate). The module that installs one rebinds the contract.
+        $this->app->bind(TextTranslator::class, UntranslatedTextTranslator::class);
     }
 }
