@@ -41,6 +41,9 @@
 #   No grid is converted by this release. A grid an editor saves in the new builder names its category by key
 #   only; after a rollback that one grid shows no posts until it is saved again on the old code (re-pick the
 #   category) or the code rolls forward: release_rollback counts them.
+#   Recovery codes made after this release are in capitals; the old code lowercases what is typed and compares
+#   exactly, so after a rollback those codes are refused until the member makes new ones (fails closed; codes
+#   from before this release work on both).
 # shellcheck shell=bash disable=SC2034
 OLD=96e59fb2a1609a35482147481eb63e469c33b04f
 TARGET=b561a9306a7035fb00214e98d4b34ad7f03f1771
@@ -223,4 +226,5 @@ release_smoke() {
 
 release_rollback() { # grids saved in the new builder name their category by key only: the old code shows those grids empty
     note "LƯU Ý: khối Danh sách bài viết đã được lưu bằng trình dựng mới (gọi danh mục bằng mã) sẽ trống trên code cũ cho tới khi chọn lại danh mục. Dòng có khối gọi bằng mã: $(q "SELECT count(*) FROM entry_translations WHERE jsonb_path_exists(body::jsonb, '\$.blocks[*] ? (@.type == \"entry_grid\" && exists(@.props.taxonomy_key))')"). Cách xử lý: chọn lại danh mục ở các khối đó, hoặc deploy lại bản mới."
+    note "LƯU Ý: mã khôi phục tạo sau bản này (chữ in hoa) bị code cũ từ chối: thành viên đã tạo lại mã phải tạo lại lần nữa sau khi lùi bản. Mã tạo trước bản này dùng được cả hai."
 }
