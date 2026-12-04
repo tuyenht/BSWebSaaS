@@ -11,10 +11,11 @@ return [
 
     'translate' => [
         // The provider (a key of config/ai.php's `providers`) and model that translate a version.
-        // The model defaults to the design's pin (design.md §1); newer models exist — changing the
-        // default is the owner's call.
+        // The model defaults to claude-haiku-4-5, one of the design's two pins (design.md §1): the owner
+        // chose it on 04/12/2026 for cost — translation does not need the larger model. Set
+        // AI_TRANSLATE_MODEL=claude-sonnet-4-6 for a site that needs more.
         'provider' => env('AI_TRANSLATE_PROVIDER', 'anthropic'),
-        'model' => env('AI_TRANSLATE_MODEL', 'claude-sonnet-4-6'),
+        'model' => env('AI_TRANSLATE_MODEL', 'claude-haiku-4-5'),
 
         // Seconds one call may take. A version is translated inside one admin request, which Octane
         // stops after 30 s (config/octane.php max_execution_time): one call, and one retry only when

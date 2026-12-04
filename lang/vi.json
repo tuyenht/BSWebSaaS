@@ -9884,7 +9884,7 @@
     "entries.ai.quota": "Còn :left từ AI",
     "entries.ai.quota_out": "Hết từ AI tháng này",
     "entries.ai.quota_tip": "Gói tháng: :limit từ · đã dùng :used · còn :left",
-    "entries.ai.privacy": "Nội dung được gửi tới nhà cung cấp AI để dịch.",
+    "entries.ai.privacy": "Nội dung được gửi tới Anthropic (nhà cung cấp AI) để dịch; Anthropic không dùng nội dung này để huấn luyện AI. Bản dịch có thể sai — kiểm tra trước khi đăng.",
     "entries.ai.off": "Dịch bằng AI chưa được bật cho hệ thống — liên hệ bộ phận hỗ trợ.",
     "entries.ai.err_out": "Đã dùng hết từ AI tháng này — liên hệ bộ phận hỗ trợ nếu cần thêm.",
     "entries.ai.none_empty": "Mọi bản đã có nội dung — AI chỉ điền bản còn trống, không đè chữ bạn đã viết.",

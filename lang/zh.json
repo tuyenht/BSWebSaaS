@@ -9884,7 +9884,7 @@
     "entries.ai.quota": "剩余 :left 个 AI 字词",
     "entries.ai.quota_out": "本月 AI 字词已用完",
     "entries.ai.quota_tip": "每月额度：:limit 字词 · 已用 :used · 剩余 :left",
-    "entries.ai.privacy": "内容将发送给 AI 服务商进行翻译。",
+    "entries.ai.privacy": "内容将发送给 Anthropic（AI 服务商）进行翻译；Anthropic 不会用这些内容训练 AI。译文可能有误 — 发布前请检查。",
     "entries.ai.off": "本系统尚未开启 AI 翻译 — 请联系支持人员。",
     "entries.ai.err_out": "本月 AI 字词已用完 — 如需更多请联系支持人员。",
     "entries.ai.none_empty": "所有版本都已有内容 — AI 只填写空白版本，不会覆盖您写的文字。",

@@ -9884,7 +9884,7 @@
     "entries.ai.quota": ":left AI words left",
     "entries.ai.quota_out": "No AI words left this month",
     "entries.ai.quota_tip": "Monthly allowance: :limit words · used :used · left :left",
-    "entries.ai.privacy": "The content is sent to the AI provider to be translated.",
+    "entries.ai.privacy": "The content is sent to Anthropic (the AI provider) to be translated; Anthropic does not use it to train AI. A translation can be wrong — check it before publishing.",
     "entries.ai.off": "AI translation is not switched on for this system — contact support.",
     "entries.ai.err_out": "This month's AI words are used up — contact support if you need more.",
     "entries.ai.none_empty": "Every version already has content — AI fills only empty versions and never writes over your text.",

@@ -9884,7 +9884,7 @@
     "entries.ai.quota": "AI残り:left語",
     "entries.ai.quota_out": "今月のAI語数を使い切りました",
     "entries.ai.quota_tip": "月の上限: :limit語 · 使用 :used · 残り :left",
-    "entries.ai.privacy": "翻訳のため、内容はAIプロバイダーに送信されます。",
+    "entries.ai.privacy": "翻訳のため、内容はAnthropic（AIプロバイダー）に送信されます。AnthropicはこれをAIの学習に使用しません。翻訳は誤ることがあります — 公開前に確認してください。",
     "entries.ai.off": "このシステムではAI翻訳がまだ有効になっていません。サポートにお問い合わせください。",
     "entries.ai.err_out": "今月のAI語数を使い切りました。追加が必要な場合はサポートにお問い合わせください。",
     "entries.ai.none_empty": "すべての版に内容があります。AIは空の版だけを埋め、書いた文章を上書きしません。",

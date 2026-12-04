@@ -69,7 +69,7 @@ final readonly class AnthropicTextTranslator implements TextTranslator
         $response = (new TextTranslationAgent($from, $to))->prompt(
             (string) json_encode($texts, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
             provider: Cast::string(config('bs-ai.translate.provider'), 'anthropic'),
-            model: Cast::string(config('bs-ai.translate.model'), 'claude-sonnet-4-6'),
+            model: Cast::string(config('bs-ai.translate.model'), 'claude-haiku-4-5'),
             timeout: $timeout,
         );
         $list = $response->structured['translations'] ?? null;
