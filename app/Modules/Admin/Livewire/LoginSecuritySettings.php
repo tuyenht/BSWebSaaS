@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Livewire;
 
+use App\Modules\Admin\Livewire\Concerns\ConsoleOnly;
 use App\Modules\Admin\Livewire\Concerns\TracksSavedState;
 use App\Modules\Admin\Support\LoginTurnstile;
 use App\Modules\Admin\Support\PlatformSettings;
@@ -24,6 +25,7 @@ use Livewire\Component;
 #[Layout('admin::layouts.platform')]
 final class LoginSecuritySettings extends Component
 {
+    use ConsoleOnly;
     use TracksSavedState;
 
     public bool $turnstileLogin = true;

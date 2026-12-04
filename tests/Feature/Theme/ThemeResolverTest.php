@@ -513,3 +513,42 @@ it('reads secondary text on a form field even when the site paints its page and 
         expect(ReadableColor::ratio($variables['color-text-secondary'], $field))->toBeGreaterThanOrEqual(ReadableColor::AA_NORMAL_TEXT);
     });
 });
+
+it('keeps the exact brand colour on the soft set button when its text reaches 4.5:1 (a labelled button needs no 3:1 on the band)', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        SiteSetting::query()->create(['group_name' => 'theme', 'key' => 'tokens', 'value' => ['primary' => '#f59e0b', 'ink' => '#111111']]);
+
+        $variables = app(ThemeResolver::class)->cssVariables();
+
+        expect($variables['sch-soft-pri-bg'])->toBe('#f59e0b')
+            ->and($variables['sch-soft-pri-fg'])->toBe('#111111')
+            ->and(ReadableColor::ratio($variables['sch-soft-pri-fg'], $variables['sch-soft-pri-bg']))->toBeGreaterThanOrEqual(ReadableColor::AA_NORMAL_TEXT);
+    });
+});
+
+it('still shifts a mid-tone brand on the soft set button when neither white nor the ink reaches 4.5:1 on it', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $primary = '#d9480f';
+        SiteSetting::query()->create(['group_name' => 'theme', 'key' => 'tokens', 'value' => ['primary' => $primary, 'ink' => '#111111']]);
+
+        $variables = app(ThemeResolver::class)->cssVariables();
+
+        expect(ReadableColor::ratio('#ffffff', $primary))->toBeLessThan(ReadableColor::AA_NORMAL_TEXT)
+            ->and(ReadableColor::ratio('#111111', $primary))->toBeLessThan(ReadableColor::AA_NORMAL_TEXT)
+            ->and($variables['sch-soft-pri-bg'])->not->toBe($primary)
+            ->and(ReadableColor::ratio($variables['sch-soft-pri-fg'], $variables['sch-soft-pri-bg']))->toBeGreaterThanOrEqual(ReadableColor::AA_NORMAL_TEXT);
+    });
+});
+
+it('reads the main button text at 4.5:1 on its fill in every colour set, whatever the brand', function (string $primary): void {
+    app(Tenancy::class)->enter(1, function () use ($primary): void {
+        SiteSetting::query()->create(['group_name' => 'theme', 'key' => 'tokens', 'value' => ['primary' => $primary, 'ink' => '#111111']]);
+
+        $variables = app(ThemeResolver::class)->cssVariables();
+
+        foreach (['soft', 'brand', 'dark'] as $set) {
+            expect(ReadableColor::ratio($variables["sch-{$set}-pri-fg"], $variables["sch-{$set}-pri-bg"]))
+                ->toBeGreaterThanOrEqual(ReadableColor::AA_NORMAL_TEXT, "set {$set}, brand {$primary}");
+        }
+    });
+})->with(['#2050a0', '#facc15', '#16a34a', '#e11d48', '#7dd3fc', '#f59e0b']);

@@ -2,6 +2,7 @@
 
 namespace App\Modules\Admin\Livewire;
 
+use App\Modules\Admin\Livewire\Concerns\ConsoleOnly;
 use App\Modules\Admin\Support\Customers\CustomerPermissions;
 use App\Modules\Admin\Support\Entries\SectionBranch;
 use App\Modules\Admin\Support\Locales;
@@ -62,6 +63,8 @@ use Livewire\Component;
 #[Layout('admin::layouts.platform')]
 final class WorkflowSettings extends Component
 {
+    use ConsoleOnly;
+
     /** Most sections one save may name: far above any real site, low enough to bound the work. */
     private const int MAX_CHANGES = 200;
 
@@ -92,9 +95,8 @@ final class WorkflowSettings extends Component
 
     public function boot(): void
     {
-        // The screen belongs to the console: a request that carries a website's context (a
-        // website's own host) never reaches it, so it never nests one website inside another.
-        abort_if(app(CurrentSite::class)->hasId(), 404);
+        // The screen belongs to the console (ConsoleOnly answers 404 under a website's host, so it
+        // never nests one website inside another).
         // Defense-in-depth: the livewire/update endpoint bypasses route middleware, so re-check
         // on every request (mount + every action) that the member may see websites at all.
         abort_unless(app(SitePermissions::class)->canView(auth()->user()), 403);
