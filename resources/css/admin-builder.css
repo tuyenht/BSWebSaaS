@@ -1144,6 +1144,86 @@ html.pb-lock body {
     outline-offset: 0;
 }
 
+/* the panel's field groups (board 27, FieldGroups + bsFieldGroups): a button per group with its icon,
+   its name and, while closed, a one-line summary; the open group's fields follow it */
+.pb-grp {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+}
+
+.pb-grp__h {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-height: 52px;
+    padding: 8px 12px;
+    border: 1px solid var(--color-border);
+    border-radius: 10px;
+    background: var(--color-surface);
+    font: inherit;
+    text-align: start;
+    color: var(--color-text-strong);
+    cursor: pointer;
+
+    &:hover {
+        background: var(--color-surface-hover);
+    }
+
+    &[aria-expanded='true'] {
+        background: color-mix(in srgb, var(--color-primary-text) 6%, var(--color-surface));
+    }
+
+    &:focus-visible {
+        outline: 2px solid var(--color-primary-text);
+        outline-offset: 2px;
+    }
+}
+
+.pb-grp__ic {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    flex-shrink: 0;
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--color-primary-text) 10%, var(--color-surface));
+    color: var(--color-primary-text);
+}
+
+.pb-grp__t {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+}
+
+.pb-grp__n {
+    font-size: var(--text-small);
+    font-weight: 600;
+}
+
+.pb-grp__s {
+    overflow: hidden;
+    font-size: var(--text-caption);
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    color: var(--color-text-muted);
+}
+
+.pb-grp__chev {
+    flex-shrink: 0;
+    color: var(--color-text-muted);
+
+    [aria-expanded='true'] > & {
+        transform: rotate(180deg);
+    }
+}
+
 /* ---- the three-button «Còn thay đổi chưa lưu» (SweetAlert2, board 27:971): «Ở lại» and «Thoát không
    lưu» as outlines, the second in the danger colour; stacked on a phone ------------------------- */
 .bs-swal-out {

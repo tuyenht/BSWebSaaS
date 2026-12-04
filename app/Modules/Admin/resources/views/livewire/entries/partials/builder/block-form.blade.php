@@ -6,7 +6,8 @@
      Every field reads its label (PropLabel: never the prop's own name, board 27); a list's items are
      cards headed by their own name («Mục N» while empty) with ↑ ↓ ✕ in the head; a full list says so
      in place of «Thêm mục»; a «Số liệu» item draws its fields by kind (StatItemForm); a grid's category
-     is chosen from the site's categories (CategoryPicker), never typed. --}}
+     is chosen from the site's categories (CategoryPicker), never typed. With $grouped (the builder's
+     panel) the fields go in board 27's groups (FieldGroups); the inputs are the same either way. --}}
 @if ($moves ?? true)
 <div class="flex flex-wrap gap-2">
     <x-bs-admin::button variant="outline" color="secondary" size="sm" wire:click="moveUp({{ $i }})" :disabled="$i === 0">
@@ -17,13 +18,46 @@
     </x-bs-admin::button>
 </div>
 @endif
-<div class="block-props flex min-w-0 flex-col gap-4">
-    @foreach (($schemas[$block['type']] ?? []) as $prop => $spec)
-        @continue(in_array($spec['group'] ?? null, ['style', 'display'], true))
-        {{-- A background video is chosen in the page builder's video field (not built in this editor yet); its value is kept as saved. --}}
-        @continue(($spec['type'] ?? null) === 'video')
-        {{-- An article grid's old slug is never typed: its category is chosen from the list below (category-picker). --}}
-        @continue($block['type'] === \App\Modules\Cms\Support\GridCategoryKey::TYPE && $prop === 'taxonomy_slug')
+@php
+    $fgSchema = $schemas[$block['type']] ?? [];
+    // The builder's panel ($grouped) draws the fields in board 27's groups (FieldGroups): a button per
+    // group with its summary while closed, the group of a field clicked on the page opened (bsFieldGroups,
+    // admin-builder.js). The form under a block's row, and a block whose fields make one group, stay flat.
+    $fgGroups = [];
+    if ($grouped ?? false) {
+        $fgLocale = isset($this) && is_string($this->locale ?? null) && $this->locale !== '' ? $this->locale : app(\App\Modules\Tenancy\Context\SiteLocale::class)->default();
+        $fgGroups = \App\Modules\Admin\Support\Builder\FieldGroups::build($block, $fgSchema, $fgLocale);
+    }
+    $fgChrome = count($fgGroups) > 1;
+    if (! $fgChrome) {
+        // a background video is chosen in the page builder's video field (not built in this editor yet), its
+        // value kept as saved; an article grid's old slug is never typed (its category is picked): FieldGroups::drawn
+        $fgProps = [];
+        foreach ($fgSchema as $fgProp => $fgSpec) {
+            if (\App\Modules\Admin\Support\Builder\FieldGroups::drawn($block['type'], (string) $fgProp, is_array($fgSpec) ? $fgSpec : [])) {
+                $fgProps[] = (string) $fgProp;
+            }
+        }
+        $fgGroups = [['key' => '', 'label' => '', 'icon' => '', 'props' => $fgProps, 'summary' => '']];
+    }
+@endphp
+<div class="block-props flex min-w-0 flex-col gap-4"@if ($fgChrome) x-data="bsFieldGroups(@js($fgGroups[0]['key']))" x-on:pb-grp="only($event.detail)" data-pb-groups="{{ $i }}"@endif>
+  @foreach ($fgGroups as $fg)
+    @if ($fgChrome)
+        @php $fgId = ($idp ?? '').'grp-'.$i.'-'.$fg['key']; @endphp
+        <div class="pb-grp" data-pb-grp="{{ $fg['key'] }}" wire:key="grp-{{ $i }}-{{ $fg['key'] }}">
+            <button type="button" class="pb-grp__h" aria-controls="{{ $fgId }}" aria-expanded="{{ $loop->first ? 'true' : 'false' }}" x-bind:aria-expanded="isOpen(@js($fg['key'])) ? 'true' : 'false'" x-on:click="toggle(@js($fg['key']))">
+                <span class="pb-grp__ic" aria-hidden="true"><x-bs-admin::icon :name="$fg['icon']" class="size-[calc(1rem+var(--user-text-boost)*0.5)]" /></span>
+                <span class="pb-grp__t">
+                    <span class="pb-grp__n">{{ $fg['label'] }}</span>
+                    <span class="pb-grp__s" x-show="! isOpen(@js($fg['key']))"@if ($loop->first) style="display: none"@endif>{{ $fg['summary'] }}</span>
+                </span>
+                <x-bs-admin::icon name="ri-arrow-down-s" class="pb-grp__chev size-[calc(1.125rem+var(--user-text-boost)*0.5)]" />
+            </button>
+            <div class="pb-grp__b flex min-w-0 flex-col gap-4" id="{{ $fgId }}" x-show="isOpen(@js($fg['key']))"@unless ($loop->first) style="display: none"@endunless>
+    @endif
+    @foreach ($fg['props'] as $prop)
+        @php $spec = is_array($fgSchema[$prop] ?? null) ? $fgSchema[$prop] : []; @endphp
         @if (($spec['type'] ?? 'text') === 'list')
             @php
                 $listItems = is_array($block['props'][$prop] ?? null) ? $block['props'][$prop] : [];
@@ -103,5 +137,10 @@
             @include('admin::livewire.entries.partials.prop-input', ['fieldType' => ($spec['type'] ?? 'text') === 'html' ? 'textarea' : ($spec['type'] ?? 'text'), 'model' => "blocks.$i.props.$prop", 'fieldLabel' => \App\Modules\Admin\Support\Builder\PropLabel::for($prop), 'fieldKey' => $prop, 'value' => $block['props'][$prop] ?? null, 'imageUrls' => $blockImageUrls, 'options' => $spec['options'] ?? [], 'min' => $spec['min'] ?? null, 'max' => $spec['max'] ?? null])
         @endif
     @endforeach
+    @if ($fgChrome)
+            </div>
+        </div>
+    @endif
+  @endforeach
 </div>
 @include('admin::livewire.entries.partials.block-look', ['look' => $looks[$i]])
