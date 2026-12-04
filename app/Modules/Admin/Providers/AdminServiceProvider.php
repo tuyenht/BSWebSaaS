@@ -16,6 +16,7 @@ use App\Modules\Admin\Http\Controllers\BuilderPreviewController;
 use App\Modules\Admin\Http\Controllers\FacebookDataDeletionController;
 use App\Modules\Admin\Http\Middleware\AddServerTiming;
 use App\Modules\Admin\Http\Middleware\EnforceSupportSession;
+use App\Modules\Admin\Http\Middleware\RequireConsoleAuthenticator;
 use App\Modules\Admin\Http\Middleware\ResolveLivewireContext;
 use App\Modules\Admin\Http\Middleware\RestrictAdminAddress;
 use App\Modules\Admin\Http\Middleware\TrackSignedInDevice;
@@ -355,7 +356,8 @@ final class AdminServiceProvider extends ServiceProvider
         // the admin is on the tenant's own domain). Auth stays at the component/page
         // level: the guest login and the authed admin share this single route. auth.session (a no-op
         // for a guest) signs out a session whose password changed elsewhere, as on the admin pages.
+        // On the console, staff without an authenticator app may update only their account page.
         Livewire::setUpdateRoute(fn (array $handle) => Route::post('/livewire/update', $handle)
-            ->middleware([AddServerTiming::class, 'web', ResolveLivewireContext::class, EnforceSupportSession::class, RestrictAdminAddress::class, 'auth.session', TrackSignedInDevice::class]));
+            ->middleware([AddServerTiming::class, 'web', ResolveLivewireContext::class, EnforceSupportSession::class, RestrictAdminAddress::class, 'auth.session', TrackSignedInDevice::class, RequireConsoleAuthenticator::class]));
     }
 }

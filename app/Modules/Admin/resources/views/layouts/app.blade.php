@@ -231,8 +231,9 @@
             </button>
 
             {{-- Below 1024px the menu button is followed by the brand mark (the sidebar holds it from 1024px). --}}
+            {{-- Owner rule (04/12/2026): the logo keeps its look on hover — no background or colour change; keyboard focus keeps its ring. --}}
             <a href="{{ route('admin.dashboard') }}" wire:navigate aria-label="{{ config('admin.brand.name') }}" title="{{ config('admin.brand.name') }}"
-               class="topbar-logo -ms-1 inline-flex h-hit min-w-hit shrink-0 items-center justify-center rounded px-1 transition-colors hover:bg-topbar-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-topbar-fg lg:hidden">
+               class="topbar-logo -ms-1 inline-flex h-hit min-w-hit shrink-0 items-center justify-center rounded px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-topbar-fg lg:hidden">
                 <x-bs-admin::brand-logo context="topbar" />
             </a>
 

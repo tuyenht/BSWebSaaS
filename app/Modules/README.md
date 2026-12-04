@@ -72,7 +72,7 @@ Cạnh được arch test ép (ngoài "Tenancy không dùng module tính năng n
 - **Identity** nằm dưới **Rbac**; **Storefront** độc lập với **Admin**.
 - Module tính năng không chạm thẳng `Tenancy\Models` (dùng bề mặt công khai: trait
   `BelongsToSite`, các lớp `Tenancy\Context` — `Tenancy`, `CurrentSite`, `SiteLocale`,
-  `SiteTime`, `PermalinkConfig`, `SiteDirectory`, `SiteIdentity`, `ContentSections`, `SiteSettings`
+  `SiteTime`, `PermalinkConfig`, `SiteDirectory`, `SiteIdentity`, `BrandMediaIds`, `ContentSections`, `SiteSettings`
   (chỉ đọc nhóm trong `READABLE_GROUPS`; nhóm chứa thông tin đăng nhập như `email`, `oauth_social`
   không mở) — và đường ghi `Tenancy\Actions`,
   vd `ConfigureSiteLocale` bật/tắt ngôn ngữ theo hạn mức gói). Việc chạy nền quét mọi website đi qua

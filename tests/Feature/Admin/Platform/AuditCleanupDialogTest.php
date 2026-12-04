@@ -79,7 +79,7 @@ function acdOperator(string $role, string $password = 'password'): User
     seedTenancy();
     test()->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
-    $user = User::factory()->create(['password' => $password]);
+    $user = User::factory()->withAuthenticatorApp()->create(['password' => $password]);
     app(PlatformAccess::class)->onPlatform(fn () => $user->assignRole($role));
     app(PlatformAccess::class)->forgetMemo();
 
@@ -108,7 +108,7 @@ it('shows "Dọn nhật ký" to the platform super-admin only', function (string
 
 it('refuses every action of the dialog to anyone but the platform super-admin', function (string $method, array $args): void {
     $admin = acdOperator('super_admin');
-    $support = User::factory()->create();
+    $support = User::factory()->withAuthenticatorApp()->create();
     app(PlatformAccess::class)->onPlatform(fn () => $support->assignRole('support'));
     app(PlatformAccess::class)->forgetMemo();
     acdRow(acdMonth(-13).'-03 00:00:00+00');
