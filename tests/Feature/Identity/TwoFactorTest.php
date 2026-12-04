@@ -234,3 +234,28 @@ it('finishes a move started before codes were compared in capitals, taking the e
     expect($service->moveTo($member, $from, $new, totpCode($new), $kept))->toBe(TwoFactorService::MOVED)
         ->and(storedRecoveryCodes($user))->toBe(['fghij-67890']);
 });
+
+it('refuses a move resumed with the earlier hash once that code was taken meanwhile', function (): void {
+    [$user] = recoveryMember();
+    $user->forceFill(['two_factor_recovery_codes' => ['abcde-12345', 'fghij-67890']])->save();
+    $service = app(TwoFactorService::class);
+    $member = User::query()->findOrFail($user->id);
+    $from = $service->fingerprint($member->two_factor_secret);
+    $kept = hash_hmac('sha256', 'two-factor-recovery|abcde-12345', (string) config('app.key'));
+
+    expect($service->consumeRecoveryCode(User::query()->findOrFail($user->id), 'abcde-12345'))->toBeTrue();
+    $new = $service->generateSecret();
+    expect($service->moveTo($member, $from, $new, totpCode($new), $kept))->toBe(TwoFactorService::MOVE_RECOVERY_GONE)
+        ->and(storedRecoveryCodes($user))->toBe(['fghij-67890']);
+});
+
+it('never takes a code of one shape for a stored code of the other', function (): void {
+    [$user] = recoveryMember();
+    $user->forceFill(['two_factor_recovery_codes' => ['abcde-12345', 'ABCD-2345']])->save();
+    $service = app(TwoFactorService::class);
+
+    expect($service->hasRecoveryCode($user->fresh(), 'ABCDE-2345'))->toBeFalse()
+        ->and($service->hasRecoveryCode($user->fresh(), 'ABCD-12345'))->toBeFalse()
+        ->and($service->consumeRecoveryCode($user->fresh(), 'abcd2345'))->toBeTrue()
+        ->and(storedRecoveryCodes($user))->toBe(['abcde-12345']);
+});
