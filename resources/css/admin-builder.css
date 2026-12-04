@@ -139,12 +139,17 @@ html.pb-lock body {
     gap: 8px;
 }
 
-.pb-lbl {
+.pb-lang {
     display: inline-flex;
     align-items: center;
     gap: 5px;
+    padding: 2px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--color-border);
+    background: var(--color-surface);
     font-size: var(--text-caption);
     color: var(--color-text-muted);
+    cursor: default;
 }
 
 /* segmented control (languages, frame size) */
@@ -1164,7 +1169,6 @@ html.pb-lock body {
         display: block;
     }
 
-    .pb-wide,
     .pb-devseg {
         display: none;
     }
