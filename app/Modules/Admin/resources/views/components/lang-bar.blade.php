@@ -3,6 +3,7 @@
     'manage' => null,
     'focus' => null,
     'pick' => null,
+    'aiLines' => [],
 ])
 @php
     // The language bar of an editor that writes one version per language (board 07 «Bài viết / Trang —
@@ -20,6 +21,10 @@
     // and nothing is left unsaved by the switch. An item may then carry its own words: `state` (its
     // state's name) and `fields` (how much of it is filled). The `note` slot replaces the line under the
     // bar (empty: no line), the `row` slot adds to the bar's row before its count.
+    //
+    // The `actions` slot goes on the bar's right side, before the count (the content editor's «Dịch sang N
+    // ngôn ngữ» and «Còn N từ AI»). A version AI made and nobody saved since is `ai` («AI vừa dịch — chưa
+    // kiểm»): its line says so, and $aiLines (the report of that translation) follow it.
     //
     // Wide: one pill per language (a status dot, the name, a star on the source), the open version's
     // state, then how many versions are complete. When the pills do not all fit, the last ones
@@ -44,12 +49,14 @@
         $noteText = match ($cur['kind']) {
             'source' => __('admin.lb.n_source', ['code' => strtoupper($cur['code'])]).($short > 0 ? ' '.__('admin.lb.n_source_missing', ['count' => $short]) : ''),
             'stale' => __('admin.lb.n_stale', ['lang' => $cur['label']]),
+            'ai' => __('admin.lb.n_ai', ['lang' => $cur['label'], 'source' => $source['label']]),
             'empty' => $cur['source'] ? __('admin.lb.n_partial', ['lang' => $cur['label'], 'count' => $cur['total']]) : __('admin.lb.n_empty', ['lang' => $cur['label'], 'source' => $source['label']]),
             'partial' => __('admin.lb.n_partial', ['lang' => $cur['label'], 'count' => $cur['total'] - $cur['done']]),
             default => ! $cur['public'] ? __('admin.lb.n_saved_hidden', ['lang' => $cur['label']]) : __($cur['live'] ? 'admin.lb.n_saved_live' : 'admin.lb.n_saved', ['lang' => $cur['label']]),
         };
-        $tone = match ($cur['kind']) { 'stale' => 'danger', 'empty', 'partial' => 'warning', default => 'plain' };
-        $noteIcon = match ($cur['kind']) { 'source' => 'ri-star-fill', 'stale', 'partial' => 'ri-error-warning', 'empty' => 'ri-translate-2', default => 'ri-checkbox-circle' };
+        $tone = match ($cur['kind']) { 'stale' => 'danger', 'empty', 'partial' => 'warning', 'ai' => 'info', default => 'plain' };
+        $noteIcon = match ($cur['kind']) { 'source' => 'ri-star-fill', 'stale', 'partial' => 'ri-error-warning', 'empty' => 'ri-translate-2', 'ai' => 'ri-sparkling-2', default => 'ri-checkbox-circle' };
+        $aiLines = $cur['kind'] === 'ai' ? array_values(array_filter($aiLines, is_string(...))) : [];
         // A narrow bar shows the note's first part and «Xem thêm» (the board's short note).
         $noteHead = preg_match('/\s—\s|\.(\s|$)/u', $noteText, $m, PREG_OFFSET_CAPTURE) === 1 ? substr($noteText, 0, $m[0][1]) : $noteText;
         $noteFolds = trim($noteHead) !== '' && rtrim(trim($noteHead), '.') !== rtrim(trim($noteText), '.');
@@ -153,6 +160,9 @@
             <span class="lb-chip" data-k="{{ $cur['kind'] }}"><span class="lb-dot" data-k="{{ $cur['kind'] }}" aria-hidden="true"></span>{{ $state($cur) }}</span>
             {{ $row ?? '' }}
             <span class="lb-gap" aria-hidden="true"></span>
+            @isset($actions)
+                <div class="lb-act">{{ $actions }}</div>
+            @endisset
             <span class="lb-div" aria-hidden="true"></span>
             <span class="lb-prog" title="{{ __('admin.lb.prog_tip', ['done' => $full, 'total' => count($langs)]) }}">
                 <span class="lb-bar" aria-hidden="true"><span class="lb-fill" @if ($full === count($langs)) data-full @endif style="width: {{ (int) round($full / count($langs) * 100) }}%"></span></span>
@@ -165,7 +175,7 @@
         @else
         <div class="lb-note" id="lb-note" data-tone="{{ $tone }}" x-bind:data-open="noteOpen ? '' : null">
             <x-bs-admin::icon :name="$noteIcon" class="{{ $glyph }} lb-note-i" />
-            <span class="lb-note-full">{{ $noteText }}</span>
+            <span class="lb-note-full">{{ $noteText }}@foreach ($aiLines as $line)<span class="lb-note-ln">{{ $line }}</span>@endforeach</span>
             @if ($noteFolds)
                 <span class="lb-note-head">{{ $noteHead }}</span>
                 <button type="button" class="lb-note-tg" aria-expanded="false" x-bind:aria-expanded="noteOpen ? 'true' : 'false'" aria-controls="lb-note" x-on:click="noteOpen = ! noteOpen">
