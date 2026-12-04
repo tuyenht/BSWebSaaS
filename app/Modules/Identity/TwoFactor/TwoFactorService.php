@@ -37,6 +37,12 @@ final readonly class TwoFactorService
 
     private const int RECOVERY_CODES = 8;
 
+    /**
+     * The characters of a recovery code: capitals and digits without 0/O and 1/I, which read alike
+     * on paper. 32 of them over 8 places: 2^40 codes, each one tried at most a few times a window.
+     */
+    private const string RECOVERY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
     private const int VERIFY_WINDOW = 2; // tolerate ±2 periods of clock skew
 
     /** How long a taken step is remembered: longer than the 2 × VERIFY_WINDOW + 1 periods of 30 s a code can pass in. */
@@ -105,21 +111,53 @@ final readonly class TwoFactorService
 
     /**
      * Whether $code is one of the member's unused recovery codes, taking nothing (moveTo() takes
-     * it later). Typed in capitals, with spaces, or without its dash it is the same code.
+     * it later). In small letters, with spaces, or without its dash it is the same code.
      */
     public function hasRecoveryCode(User $user, string $code): bool
     {
-        $code = self::recoveryForm($code);
-
-        return $code !== '' && in_array($code, Cast::strings($user->two_factor_recovery_codes), true);
+        return self::matchRecovery(Cast::strings($user->two_factor_recovery_codes), $code) !== null;
     }
 
-    /** A recovery code as stored: lower case, no spaces, the dash in its place. */
+    /**
+     * A recovery code in the one form codes are compared in: capitals, no spaces, the dash in its
+     * place. Codes are issued as 8 characters (ABCD-2345); codes issued earlier as 10 small letters
+     * and digits (abcde-12345) are kept until the member makes new ones, and compare the same way.
+     */
     public static function recoveryForm(string $code): string
     {
-        $code = Str::lower((string) preg_replace('/\s+/', '', $code));
+        $code = Str::upper((string) preg_replace('/\s+/', '', $code));
 
-        return preg_match('/^[a-z0-9]{10}$/', $code) === 1 ? substr($code, 0, 5).'-'.substr($code, 5) : $code;
+        if (preg_match('/^[A-Z0-9]{8}$/', $code) === 1) {
+            return substr($code, 0, 4).'-'.substr($code, 4);
+        }
+
+        return preg_match('/^[A-Z0-9]{10}$/', $code) === 1 ? substr($code, 0, 5).'-'.substr($code, 5) : $code;
+    }
+
+    /** Whether $code has the shape of a recovery code, new (ABCD-2345) or earlier (abcde-12345). */
+    public static function looksLikeRecoveryCode(string $code): bool
+    {
+        return preg_match('/^(?:[A-Z0-9]{4}-[A-Z0-9]{4}|[A-Z0-9]{5}-[A-Z0-9]{5})$/', self::recoveryForm($code)) === 1;
+    }
+
+    /**
+     * The stored code $typed matches (as stored), or null: an empty entry never matches.
+     *
+     * @param  list<string>  $stored
+     */
+    private static function matchRecovery(array $stored, string $typed): ?string
+    {
+        $form = self::recoveryForm($typed);
+        if ($form === '') {
+            return null;
+        }
+        foreach ($stored as $code) {
+            if (hash_equals(self::recoveryForm($code), $form)) {
+                return $code;
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -129,6 +167,17 @@ final readonly class TwoFactorService
     public static function recoveryDigest(string $code): string
     {
         return hash_hmac('sha256', 'two-factor-recovery|'.self::recoveryForm($code), Cast::string(config('app.key')));
+    }
+
+    /**
+     * Whether $recoveryHash names the stored code $stored: its recoveryDigest(), or the hash of the
+     * code in small letters, which is what a move started before codes were compared in capitals
+     * keeps in its session (both are keyed hashes of the very code the member typed).
+     */
+    private static function digestNames(string $recoveryHash, string $stored): bool
+    {
+        return hash_equals($recoveryHash, self::recoveryDigest($stored))
+            || hash_equals($recoveryHash, hash_hmac('sha256', 'two-factor-recovery|'.Str::lower(self::recoveryForm($stored)), Cast::string(config('app.key'))));
     }
 
     /**
@@ -159,7 +208,7 @@ final readonly class TwoFactorService
             $changes = ['two_factor_secret' => $secret];
             if ($recoveryHash !== null) {
                 $codes = Cast::strings($locked->two_factor_recovery_codes);
-                $left = array_values(array_filter($codes, static fn (string $c): bool => ! hash_equals($recoveryHash, self::recoveryDigest($c))));
+                $left = array_values(array_filter($codes, static fn (string $c): bool => ! self::digestNames($recoveryHash, $c)));
                 if (count($left) === count($codes)) {
                     return self::MOVE_RECOVERY_GONE;
                 }
@@ -195,23 +244,23 @@ final readonly class TwoFactorService
      */
     public function consumeRecoveryCode(User $user, string $code): bool
     {
-        // codes are issued in lower case (generateRecoveryCodes): one typed in capitals or with
-        // spaces around it is the same code, wherever it is entered
-        $code = Str::lower(trim($code));
-        if ($code === '') {
+        // in small letters, with spaces or without its dash it is the same code, wherever it is
+        // entered (recoveryForm)
+        if (self::recoveryForm($code) === '') {
             return false;
         }
 
         $stored = $user->getConnection()->transaction(static function () use ($user, $code): ?User {
             $locked = $user->newQuery()->whereKey($user->getKey())->lockForUpdate()->first();
             $codes = $locked instanceof User ? Cast::strings($locked->two_factor_recovery_codes) : [];
+            $match = $locked instanceof User ? self::matchRecovery($codes, $code) : null;
 
-            if (! $locked instanceof User || ! in_array($code, $codes, true)) {
+            if (! $locked instanceof User || $match === null) {
                 return null;
             }
 
             $locked->forceFill([
-                'two_factor_recovery_codes' => array_values(array_filter($codes, static fn (string $c): bool => $c !== $code)),
+                'two_factor_recovery_codes' => array_values(array_filter($codes, static fn (string $c): bool => $c !== $match)),
             ])->save();
 
             return $locked;
@@ -235,8 +284,11 @@ final readonly class TwoFactorService
      */
     public function generateRecoveryCodes(int $count = self::RECOVERY_CODES): array
     {
+        $last = strlen(self::RECOVERY_ALPHABET) - 1;
+        $pick = static fn (): string => self::RECOVERY_ALPHABET[random_int(0, $last)];
+
         return array_map(
-            static fn (): string => Str::lower(Str::random(5).'-'.Str::random(5)),
+            static fn (): string => implode('', array_map($pick, range(1, 4))).'-'.implode('', array_map($pick, range(1, 4))),
             range(1, $count),
         );
     }

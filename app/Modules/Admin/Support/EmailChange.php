@@ -166,7 +166,7 @@ final class EmailChange
             }
             $service = app(TwoFactorService::class);
             $ok = $recovery
-                ? $service->consumeRecoveryCode($user, Str::lower(trim($code)))
+                ? $service->consumeRecoveryCode($user, $code)
                 : $service->verifyOnce($user, $code);
             if (! $ok) {
                 return self::WRONG;
