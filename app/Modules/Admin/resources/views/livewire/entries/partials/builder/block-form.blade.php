@@ -5,7 +5,8 @@
      $block, $blocks, $schemas, $looks, $blockImageUrls and $goneProducts from the host.
      Every field reads its label (PropLabel: never the prop's own name, board 27); a list's items are
      cards headed by their own name («Mục N» while empty) with ↑ ↓ ✕ in the head; a full list says so
-     in place of «Thêm mục»; a «Số liệu» item draws its fields by kind (StatItemForm). --}}
+     in place of «Thêm mục»; a «Số liệu» item draws its fields by kind (StatItemForm); a grid's category
+     is chosen from the site's categories (CategoryPicker), never typed. --}}
 @if ($moves ?? true)
 <div class="flex flex-wrap gap-2">
     <x-bs-admin::button variant="outline" color="secondary" size="sm" wire:click="moveUp({{ $i }})" :disabled="$i === 0">
@@ -21,6 +22,8 @@
         @continue(in_array($spec['group'] ?? null, ['style', 'display'], true))
         {{-- A background video is chosen in the page builder's video field (not built in this editor yet); its value is kept as saved. --}}
         @continue(($spec['type'] ?? null) === 'video')
+        {{-- An article grid's old slug is never typed: its category is chosen from the list below (category-picker). --}}
+        @continue($block['type'] === \App\Modules\Cms\Support\GridCategoryKey::TYPE && $prop === 'taxonomy_slug')
         @if (($spec['type'] ?? 'text') === 'list')
             @php
                 $listItems = is_array($block['props'][$prop] ?? null) ? $block['props'][$prop] : [];
@@ -94,6 +97,8 @@
                     </div>
                 @endif
             </fieldset>
+        @elseif (\App\Modules\Admin\Support\Builder\CategoryPicker::picks($block['type'], $prop))
+            @include('admin::livewire.entries.partials.builder.category-picker')
         @else
             @include('admin::livewire.entries.partials.prop-input', ['fieldType' => ($spec['type'] ?? 'text') === 'html' ? 'textarea' : ($spec['type'] ?? 'text'), 'model' => "blocks.$i.props.$prop", 'fieldLabel' => \App\Modules\Admin\Support\Builder\PropLabel::for($prop), 'fieldKey' => $prop, 'value' => $block['props'][$prop] ?? null, 'imageUrls' => $blockImageUrls, 'options' => $spec['options'] ?? [], 'min' => $spec['min'] ?? null, 'max' => $spec['max'] ?? null])
         @endif
