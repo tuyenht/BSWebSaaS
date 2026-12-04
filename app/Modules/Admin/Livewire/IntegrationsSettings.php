@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Livewire;
 
+use App\Modules\Admin\Livewire\Concerns\RestoresSettingsSection;
 use App\Modules\Admin\Livewire\Concerns\TracksSavedState;
 use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Theme\Chrome\SiteVerification;
@@ -24,6 +25,7 @@ use Livewire\Component;
 #[Layout('admin::layouts.app')]
 final class IntegrationsSettings extends Component
 {
+    use RestoresSettingsSection;
     use TracksSavedState;
 
     /** @var array<string, bool> provider → switched on; changed only through toggle() */
@@ -41,6 +43,14 @@ final class IntegrationsSettings extends Component
 
     #[Locked]
     public int $toastSeq = 0;
+
+    /**
+     * What «Khôi phục mặc định» removed, for «Hoàn tác» (kept on the server side of the component).
+     *
+     * @var array<array-key, mixed>|null
+     */
+    #[Locked]
+    public ?array $undo = null;
 
     public function boot(): void
     {
@@ -156,6 +166,7 @@ final class IntegrationsSettings extends Component
     {
         if ($seq === null || $seq === $this->toastSeq) {
             $this->toast = '';
+            $this->undo = null;
         }
     }
 
@@ -163,6 +174,7 @@ final class IntegrationsSettings extends Component
     {
         $view = view('admin::livewire.integrations-settings', [
             'changes' => $this->unsavedCount(),
+            'stamp' => $this->stampText(),
         ]);
         $view->title(__('admin.int.title'));
 
@@ -248,5 +260,17 @@ final class IntegrationsSettings extends Component
         $this->toast = $message;
         $this->toastTone = $tone;
         $this->toastSeq++;
+        $this->undo = null;
+    }
+
+    protected function settingsSection(): string
+    {
+        return 'verification';
+    }
+
+    protected function reloadSaved(): void
+    {
+        $this->load();
+        $this->resetErrorBag();
     }
 }

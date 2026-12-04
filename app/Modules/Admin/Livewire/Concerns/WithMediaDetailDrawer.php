@@ -205,7 +205,7 @@ trait WithMediaDetailDrawer
         }
         $this->single = true;
         $this->purgeAll = false;
-        $this->askPurgeOpen = true;
+        $this->openPurgeQuestion(); // a brand image alone is not asked about: it stays in the Trash
     }
 
     /** «Khôi phục» for the open trashed file (with media.delete.own, only what this person put in). */
