@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Shared\Providers;
 
+use App\Modules\Shared\Ai\AnthropicTextTranslator;
 use App\Modules\Shared\Contracts\TextTranslator;
 use App\Modules\Shared\Support\RichTextSanitizer;
 use App\Modules\Shared\Support\UntranslatedTextTranslator;
@@ -25,8 +26,12 @@ final class SharedServiceProvider extends ServiceProvider
         // Theme (the print check) and Provisioning all resolve it.
         $this->app->singleton(RichTextSanitizer::class);
 
-        // No AI translator is installed yet: the default translates nothing (every text is kept and
-        // reported as still to translate). The module that installs one rebinds the contract.
-        $this->app->bind(TextTranslator::class, UntranslatedTextTranslator::class);
+        // The AI translator (laravel/ai → Anthropic) while its key is set; else the default that
+        // translates nothing (every text is kept and reported as still to translate). Decided at each
+        // resolve, never cached in a singleton: neither holds state, and a key set or removed by a
+        // config change takes effect at the next request of every Octane worker.
+        $this->app->bind(TextTranslator::class, static fn (): TextTranslator => AnthropicTextTranslator::configured()
+            ? new AnthropicTextTranslator
+            : new UntranslatedTextTranslator);
     }
 }

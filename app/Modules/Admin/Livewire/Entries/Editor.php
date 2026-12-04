@@ -12,9 +12,11 @@ use App\Modules\Admin\Livewire\Concerns\PlacesSharedBlocks;
 use App\Modules\Admin\Livewire\Concerns\ShowsEntryRevisions;
 use App\Modules\Admin\Livewire\Concerns\StartsPageFromTemplate;
 use App\Modules\Admin\Livewire\Concerns\TranslatesPageCode;
+use App\Modules\Admin\Livewire\Concerns\TranslatesWithAi;
 use App\Modules\Admin\Livewire\Concerns\WithMediaLibraryPicker;
 use App\Modules\Admin\Support\Builder\ClientLayout;
 use App\Modules\Admin\Support\Categories\CategorySections;
+use App\Modules\Admin\Support\Entries\EntryAiTranslation;
 use App\Modules\Admin\Support\Entries\EntryLangStates;
 use App\Modules\Admin\Support\Entries\EntryRefusal;
 use App\Modules\Admin\Support\Entries\PageMoveWords;
@@ -153,6 +155,7 @@ final class Editor extends Component
     use ShowsEntryRevisions;
     use StartsPageFromTemplate;
     use TranslatesPageCode;
+    use TranslatesWithAi;
     use WithMediaLibraryPicker;
 
     /** How many trail rows the block shows before "Xem thêm" (design: 3, +3 per load). */
@@ -1433,11 +1436,15 @@ final class Editor extends Component
     {
         if (! $this->multiLocale) {
             $this->langBar = [];
+            $this->aiBar = [];
+            $this->aiMarks = [];
 
             return;
         }
         $languages = app(SiteLocale::class);
         $default = $languages->default();
+        // the versions «Dịch sang N ngôn ngữ» made that nobody saved since («AI vừa dịch — chưa kiểm»)
+        $this->aiMarks = EntryAiTranslation::marks($entry->ulid, array_values(array_diff($languages->enabled(), [$default])));
         $this->langBar = LangBar::items(
             EntryLangStates::read($entry->id),
             $languages->enabled(),
@@ -1446,7 +1453,9 @@ final class Editor extends Component
             $this->locale,
             EntryLangStates::FIELDS,
             static fn (string $code): string => route('admin.entries.edit', ['ulid' => $entry->ulid] + ($code !== $default ? ['locale' => $code] : [])),
+            array_keys($this->aiMarks),
         );
+        $this->aiBar = $this->readAiBar($entry, $this->langBar);
     }
 
     /**
@@ -4346,6 +4355,8 @@ final class Editor extends Component
             $this->frameRights($entry);
         }
         $this->saved = $this->tracked();
+        // saved from the editor: a version AI made is no longer «AI vừa dịch — chưa kiểm»
+        EntryAiTranslation::forget($entry->ulid, $this->locale);
         // what this save stored moves this language's state on the bar, and the others' when it is the source
         $this->readLangBar($entry);
         // the save stores the text; «Hẹn giờ đăng» is moved after it (save → moveSchedule), so until then it is still unsaved
@@ -4437,6 +4448,7 @@ final class Editor extends Component
             $this->loadedAt = $this->savedAt;
             $held = $this->changeMemo instanceof EntryDraft ? ($this->changeMemo->content['shared']['meta'] ?? null) : null;
             $this->jobSaved(is_array($held) ? $held : null);
+            EntryAiTranslation::forget($entry->ulid, $this->locale);
         }
         $this->resetSave();
 
