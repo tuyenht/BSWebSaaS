@@ -550,7 +550,7 @@ final readonly class OAuthController
         return redirect()->route('platform.login', ['oauth_error' => $error->value]);
     }
 
-    /** Whether a flow's origin is the platform console's host (the configured one, exactly). */
+    /** Whether the person signed in right now is platform staff (any platform role). */
     private function signedInOperator(): bool
     {
         $user = Auth::user();
@@ -558,6 +558,7 @@ final readonly class OAuthController
         return $user instanceof User && $this->platformAccess->isOperator($user);
     }
 
+    /** Whether a flow's origin is the platform console's host (the configured one, exactly). */
     private function isConsole(string $origin): bool
     {
         $console = Cast::string(config('tenancy.platform_host'));
