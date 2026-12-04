@@ -1,8 +1,8 @@
-# Release file: prod 96e59fb2 → 051f5a4f (main on 05/12). Supersedes 96e59fb2-b561a930.sh, which was never run:
-# same steps, three more commits (no migration, no package, no new .env key). If prod is already on b561a930, do not
-# use this file: write b561a930 → 051f5a4f instead. Data and one-off commands only; the
+# Release file: prod 96e59fb2 → ca24f26d (main on 05/12). Supersedes 96e59fb2-b561a930.sh, which was never run
+# (it stays as the record): same steps, six more commits (no migration, no package, no new .env key). If prod is
+# already on b561a930, do not use this file: write b561a930 → ca24f26d instead. Data and one-off commands only; the
 # engine (scripts/deploy/deploy.sh) does every generic step. Review this file and the printed plan:
-#     bash scripts/deploy/deploy.sh plan scripts/deploy/releases/96e59fb2-051f5a4f.sh
+#     bash scripts/deploy/deploy.sh plan scripts/deploy/releases/96e59fb2-ca24f26d.sh
 # Range:
 #   chore(deploy): release file 9c2e324e → 96e59fb2 (#1236)
 #   fix(admin): the topbar logo keeps its look on hover (#1230)
@@ -19,6 +19,9 @@
 #   chore(deploy): release file 96e59fb2 → b561a930 (#1238) — the file this one supersedes
 #   test(account): an earlier recovery code works once in the email change (#1239) — test only
 #   feat(builder): a section heading's alignment and decoration move to the «Trình bày» panel (#1240) — admin view only
+#   chore(deploy): release file 96e59fb2 → 051f5a4f (#1241, this file before its rename) and roadmap note
+#   chore(deploy): release 96e59fb2 → b561a930 notes the recovery-code rollback (#1242) — carried over below
+#   fix(builder): heading decoration choices in board 27's order (#1243) — admin view only
 #   (b5f7fc17 docs(oauth) #1235 is already on prod: it is the parent of 96e59fb2's own merge.)
 # What changes:
 #   - One migration (#1232): the new, empty website table ai_word_usage (RLS ENABLE + FORCE, one fail-closed
@@ -46,9 +49,12 @@
 #   No grid is converted by this release. A grid an editor saves in the new builder names its category by key
 #   only; after a rollback that one grid shows no posts until it is saved again on the old code (re-pick the
 #   category) or the code rolls forward: release_rollback counts them.
+#   Recovery codes made after this release are in capitals; the old code lowercases what is typed and compares
+#   exactly, so after a rollback those codes are refused until the member makes new ones (fails closed; codes
+#   from before this release work on both).
 # shellcheck shell=bash disable=SC2034
 OLD=96e59fb2a1609a35482147481eb63e469c33b04f
-TARGET=051f5a4f62d2a6237dd11a5b3464d37a8a29b48f
+TARGET=ca24f26d71a3797227bdc5e7e7e7d3323b77baf8
 HOST=av1.baoson.net
 PAGES=(/ /gioi-thieu /nha-xuong-may-moc /chung-chi-thanh-tuu /san-pham /jig-kiem-tap-lo-vf7 /du-an /tin-tuc /khanh-thanh-nha-may-so-3 /doi-tac /lien-he /cam-on /chinh-sach-bao-mat /nang-luc /ho-so-nang-luc /thiet-ke-lap-trinh /tuyen-dung /admin/login)
 
@@ -228,4 +234,5 @@ release_smoke() {
 
 release_rollback() { # grids saved in the new builder name their category by key only: the old code shows those grids empty
     note "LƯU Ý: khối Danh sách bài viết đã được lưu bằng trình dựng mới (gọi danh mục bằng mã) sẽ trống trên code cũ cho tới khi chọn lại danh mục. Dòng có khối gọi bằng mã: $(q "SELECT count(*) FROM entry_translations WHERE jsonb_path_exists(body::jsonb, '\$.blocks[*] ? (@.type == \"entry_grid\" && exists(@.props.taxonomy_key))')"). Cách xử lý: chọn lại danh mục ở các khối đó, hoặc deploy lại bản mới."
+    note "LƯU Ý: mã khôi phục tạo sau bản này (chữ in hoa) bị code cũ từ chối: thành viên đã tạo lại mã phải tạo lại lần nữa sau khi lùi bản. Mã tạo trước bản này dùng được cả hai."
 }
