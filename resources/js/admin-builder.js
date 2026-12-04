@@ -9,7 +9,11 @@
 // the shown one when its page says `ready` with the nonce of that load (no white flash; the old page
 // stays usable meanwhile). A refused load is a small page that says `error` with its code. A message
 // is believed only from this origin, from the frame it names, with that frame's nonce, of a listed
-// type and with whole numbers in range; anything else is dropped without a word. Loads wait 600 ms
+// type and with whole numbers in range; anything else is dropped without a word.
+// Each load goes into a frame put back in its place first (freshFrame), so it starts on a blank page
+// that the post replaces: a frame's loads never become steps of the tab's history, and the browser's
+// Back (or «Thu nhỏ», which goes back) leaves the builder instead of walking a frame back to a page
+// it could only show by sending the blocks again. Loads wait 600 ms
 // after the last keystroke and at least 2 s after the one before (the server allows 40 a minute),
 // and none is sent when what would be sent did not change.
 //
@@ -31,6 +35,19 @@ const MAX_BLOCKS = 100; // ValidPageJson::MAX_BLOCKS
 /** Lower case, no Vietnamese marks: «Tìm khối» finds «Thư viện ảnh» from «thu vien». */
 export function fold(s) {
     return String(s ?? '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').trim();
+}
+
+/** A frame put back where it was: the browser drops the page it held and the history steps its loads
+ * made, and gives it a new, blank one. The element (its name, its bindings) stays the same. */
+export function freshFrame(el) {
+    const parent = el.parentNode;
+    if (parent) {
+        const next = el.nextSibling;
+        parent.removeChild(el);
+        parent.insertBefore(el, next);
+    }
+
+    return el.contentWindow;
 }
 
 /** 128 random bits as 32 lower-case hex digits, new for every load of the frame. */
@@ -945,7 +962,7 @@ export function builder(cfg) {
             this.view = 'frame';
             const slot = this.shown === 'a' ? 'b' : 'a';
             const nonce = makeNonce();
-            this.frames[slot] = { win: this.$refs['frame_' + slot].contentWindow, nonce, rev: this.rev, print };
+            this.frames[slot] = { win: freshFrame(this.$refs['frame_' + slot]), nonce, rev: this.rev, print };
             this.loading = slot;
             const form = this.$refs.form;
             form.elements.locale.value = this.$wire.locale;
