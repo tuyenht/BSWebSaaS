@@ -12,7 +12,8 @@
         'width' => ['narrow', 'contained', 'full'],
         'align' => ['left', 'center'],
     ];
-    $decor = \App\Modules\Theme\Theming\HeadingDecor::BLOCK_CHOICES;
+    // board 27's order: the site's choice, none, the rule across the row, then the shapes
+    $decor = ['inherit', 'none', ...\App\Modules\Theme\Theming\HeadingDecor::RULE_STYLES, ...\App\Modules\Theme\Theming\HeadingDecor::STYLES];
     $headDecor = in_array($props['heading_decor'] ?? null, $decor, true) ? $props['heading_decor'] : 'inherit';
     $headAlign = ($props['heading_align'] ?? null) === 'left' ? 'left' : 'center';
     $hideOn = $props['hide_on'] ?? 'none';

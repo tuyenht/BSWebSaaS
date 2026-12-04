@@ -226,6 +226,8 @@ it('offers a section heading\'s alignment and decoration on the look panel, not 
             ->assertSee(__('entries.look_heading_decor_inherit'))
             ->assertSeeHtml("setLook(0, 'heading_align', 'left')")
             ->assertSeeHtml("setLook(0, 'heading_decor', \$event.target.value)")
+            // board 27's order: the site's choice, none, the rule across the row, then the shapes
+            ->assertSeeInOrder([__('entries.look_heading_decor_inherit'), __('entries.look_heading_decor_none'), __('entries.opt_heading_decor_line'), __('entries.opt_heading_decor_flourish'), __('entries.opt_heading_decor_wave')])
             // the content form no longer draws them
             ->assertDontSeeHtml('blocks.0.props.heading_decor"')
             ->assertDontSeeHtml('blocks.0.props.heading_align"')
