@@ -107,7 +107,7 @@ final class SettingsMenu
             return route('admin.settings.domains');
         }
 
-        return route('admin.account', ['tab' => 'security']);
+        return AdminPlane::route('account', ['tab' => 'security']);
     }
 
     /** entryUrl() for the signed-in member (the /admin/settings address). */

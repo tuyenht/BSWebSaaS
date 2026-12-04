@@ -1,8 +1,8 @@
 {{--
     Topbar user area — avatar (two-letter initials chip, DisplayName::initials) + name + primary-role line; click
     opens an account menu. Menu links are wired to REAL routes per plane so there
-    are no dead-ends: the tenant admin gets My Account + (managers) Site settings;
-    the platform console carries only sign-out (its top nav owns the rest).
+    are no dead-ends: both planes get My Account (each plane's own page); the tenant admin adds
+    (managers) Site settings, the platform console's top nav owns the rest.
     $roleLabel is provided by the layout view composer (AdminServiceProvider).
 --}}
 @php
@@ -10,7 +10,6 @@
     $name = $user?->name ?? __('admin.account');
     // Topbar shows the SHORT name (≤2 words, Velzon-tight block); menus keep the full name.
     $shortName = \App\Modules\Admin\Support\DisplayName::short($name);
-    $isPlatform = \App\Modules\Admin\Support\AdminPlane::isPlatform();
     // Below 768px the topbar drops its language and light/dark buttons: this menu carries both.
     $locales = \App\Modules\Admin\Support\Locales::available();
     $currentLocale = collect($locales)->firstWhere('active', true)
@@ -50,13 +49,11 @@
 
         {{-- Personal items ONLY — this menu belongs to the signed-in user. Site-wide
              configuration lives under the sidebar's Cài đặt group, not here. --}}
-        @unless ($isPlatform)
-            <a href="{{ route('admin.account') }}" wire:navigate role="menuitem"
-               class="flex min-h-menu-row items-center gap-2.5 px-4 py-2 text-body text-text transition-colors hover:bg-surface-hover any-pointer-coarse:min-h-menu-row-touch">
-                <x-bs-admin::icon name="user" class="size-4 text-body-muted" />
-                {{ __('admin.settings_account') }}
-            </a>
-        @endunless
+        <a href="{{ \App\Modules\Admin\Support\AdminPlane::route('account') }}" wire:navigate role="menuitem"
+           class="flex min-h-menu-row items-center gap-2.5 px-4 py-2 text-body text-text transition-colors hover:bg-surface-hover any-pointer-coarse:min-h-menu-row-touch">
+            <x-bs-admin::icon name="user" class="size-4 text-text-muted" />
+            {{ __('admin.settings_account') }}
+        </a>
 
         {{-- The look of the admin for this user: opens the Customizer panel. Focus goes back to the
              user button first, so closing the panel returns it there (the menu item is hidden by then). --}}

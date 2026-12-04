@@ -19,9 +19,11 @@ use App\Modules\Cms\Taxonomy\TaxonomyTree;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Models\Mediable;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\BrandMediaIds;
 use App\Modules\Tenancy\Models\SiteProfile;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\Builder as QueryBuilder;
+use Illuminate\Support\Collection;
 
 /**
  * Finds which content uses a media master, and constrains the library grid to used/unused. Media
@@ -57,7 +59,8 @@ final readonly class MediaUsageLocator
     private const array COLLECTIONS = [BlockMediaUsage::COLLECTION, BranchList::COLLECTION, FloatingContactInput::ICON_COLLECTION, HeadingDecorInput::MASK_COLLECTION];
 
     /** The most products listed under "gallery" and under "description" each: a logo can stand in every product of a website. */
-    public const int PRODUCTS_LISTED = 50;
+    /** The rows a group lists at most; the rest are counted (`more`). */
+    public const int LISTED = 50;
 
     public function __construct(private CategorySections $sections) {}
 
@@ -72,8 +75,8 @@ final readonly class MediaUsageLocator
      * `sub` (products and entries only) is the short line the library's detail drawer prints under
      * the label: a product's code, an entry's address in that locale.
      *
-     * Of the products that show it in their gallery, and of those that show it in a description, only
-     * the first PRODUCTS_LISTED of each are listed; placesOf() says how many more there are.
+     * Each group (gallery, description, cover, content) lists its first LISTED places; placesOf() says
+     * how many more each has.
      *
      * @return list<array{kind: string, role: string, label: string, url: string|null, sub?: string|null}>
      */
@@ -83,10 +86,10 @@ final readonly class MediaUsageLocator
     }
 
     /**
-     * The places usagesFor() lists, how many more products show the file in their gallery and in a
-     * description (`more`, by role), and the number of all of them together, as countsFor() counts it (`total`).
+     * The places usagesFor() lists, how many more each group has beyond them (`more`, by role), and the
+     * number of all of them together, as countsFor() counts it (`total`).
      *
-     * @return array{listed: list<array{kind: string, role: string, label: string, url: string|null, sub?: string|null}>, more: array{gallery: int, description: int}, total: int}
+     * @return array{listed: list<array{kind: string, role: string, label: string, url: string|null, sub?: string|null}>, more: array{gallery: int, description: int, cover: int, content: int}, total: int}
      */
     public function placesOf(Media $media, string $locale): array
     {
@@ -97,14 +100,14 @@ final readonly class MediaUsageLocator
         // first of them and the number of all. One read for both, the gallery first; of a product only
         // what its row shows.
         $inProducts = ProductImage::query()->toBase()->where('media_id', $media->id)->whereIn('product_id', Product::query()->select('id'))
-            ->orderBy('product_id')->limit(self::PRODUCTS_LISTED)
+            ->orderBy('product_id')->limit(self::LISTED)
             ->selectRaw("product_id as id, 'gallery' as role, count(*) over () as of_all")
-            ->union($this->descriptionsOf($media->id)->orderBy('mediables.mediable_id')->limit(self::PRODUCTS_LISTED)
+            ->union($this->descriptionsOf($media->id)->orderBy('mediables.mediable_id')->limit(self::LISTED)
                 ->selectRaw("mediables.mediable_id as id, 'description' as role, count(*) over () as of_all"))
             ->get();
         $products = Product::query()->with('translations:id,product_id,locale,name')->whereIn('id', $inProducts->pluck('id')->unique())
             ->orderBy('id')->get(['id', 'ulid', 'sku']);
-        $more = [];
+        $more = ['gallery' => 0, 'description' => 0, 'cover' => 0, 'content' => 0];
         foreach (['gallery', 'description'] as $role) {
             $read = $inProducts->where('role', $role);
             $ids = $read->pluck('id')->flip();
@@ -116,23 +119,31 @@ final readonly class MediaUsageLocator
             $more[$role] = max(0, Cast::int($read->max('of_all')) - $read->count());
         }
 
-        // Cover — the entry's featured/OG image (its "in use" row, kept with the entry's cover_media_id).
-        $covered = Mediable::query()->where('media_id', $media->id)->where('mediable_type', 'entry')
-            ->where('collection', EntryCoverUsage::COLLECTION)->select('mediable_id');
-        foreach (Entry::query()->with('translations')->whereIn('id', $covered)->get() as $entry) {
-            $usages[] = $this->entryUsage($entry, 'cover', $locale);
+        // Cover — the entry's featured/OG image (its "in use" row, kept with the entry's cover_media_id),
+        // then a category's picture (one for every language): the first of each and the number of all.
+        $covering = Mediable::query()->toBase()->where('media_id', $media->id)->where('mediable_type', 'entry')
+            ->where('collection', EntryCoverUsage::COLLECTION)->whereIn('mediable_id', Entry::query()->select('id'))
+            ->orderBy('mediable_id')->limit(self::LISTED)
+            ->selectRaw("mediable_id as id, 'entry' as owner, count(*) over () as of_all")
+            ->union(Taxonomy::query()->toBase()->where('cover_media_id', $media->id)->orderBy('id')->limit(self::LISTED)
+                ->selectRaw("id, 'taxonomy' as owner, count(*) over () as of_all"))
+            ->get();
+        $cover = [];
+        foreach (self::entries(self::idsOf($covering, 'entry')) as $entry) {
+            $cover[] = $this->entryUsage($entry, 'cover', $locale);
         }
-
-        // Cover — a category's picture (one for every language).
-        foreach (Taxonomy::query()->with('translations')->where('cover_media_id', $media->id)->orderBy('id')->get() as $category) {
+        $categoryIds = self::idsOf($covering, 'taxonomy');
+        foreach ($categoryIds === [] ? [] : Taxonomy::query()->with('translations')->whereIn('id', $categoryIds)->orderBy('id')->get() as $category) {
             $translation = $category->translationFor($locale);
-            $usages[] = [
+            $cover[] = [
                 'kind' => 'category',
                 'role' => 'cover',
                 'label' => $translation !== null ? $translation->name : __('catalog.untitled'),
                 'url' => route('admin.taxonomies.index'),
             ];
         }
+        [$listed, $more['cover']] = self::capped($cover, self::allOf($covering));
+        array_push($usages, ...$listed);
 
         // Brand — the site's logo, logo on a dark background, favicon or share image (one entry per
         // slot), each to the page it is changed on: the share image on "Google & mạng xã hội", the
@@ -151,40 +162,42 @@ final readonly class MediaUsageLocator
 
         // Content — a block image or a button's file (materialized into mediables on save): in an
         // entry body, in the site's block slots (around posts, lists and products) or in a
-        // category's own blocks for those slots, or in a shared block's body.
-        $owners = ['entry' => [], 'site_setting' => [], 'taxonomy' => [], ContentBlockMediaReconciler::OWNER => []];
-        $branch = false;
-        $floating = false;
-        $headingMask = false;
-        $rows = Mediable::query()
-            ->where('media_id', $media->id)->whereIn('collection', self::COLLECTIONS)->whereIn('mediable_type', array_keys($owners))
-            ->get(['mediable_type', 'mediable_id', 'collection']);
-        foreach ($rows as $row) {
-            if ($row->collection === BranchList::COLLECTION) {
-                // A branch or factory picture, named by the site's branch list (storefront.footer).
-                $branch = $branch || $row->mediable_type === 'site_setting';
-
-                continue;
-            }
-            if ($row->collection === FloatingContactInput::ICON_COLLECTION) {
-                // A channel's own icon picture, named by the floating contact (storefront.floating_contact).
-                $floating = $floating || $row->mediable_type === 'site_setting';
-
-                continue;
-            }
-            if ($row->collection === HeadingDecorInput::MASK_COLLECTION) {
-                // The picture drawn under section headings, named by the heading decoration (theme.heading_decor).
-                $headingMask = $headingMask || $row->mediable_type === 'site_setting';
-
-                continue;
-            }
-            $owners[$row->mediable_type][] = $row->mediable_id;
+        // category's own blocks for those slots, or in a shared block's body. Of the entries, the
+        // categories and the shared blocks the first of each and the number of all (one row each: one
+        // collection), of owners their own models still show, as countsFor() counts them; the site's own
+        // places are a handful of settings, read whole.
+        $parts = [];
+        foreach (['entry' => Entry::query(), 'taxonomy' => Taxonomy::query()] as $owner => $live) {
+            $parts[] = Mediable::query()->toBase()->where('media_id', $media->id)->where('mediable_type', $owner)
+                ->where('collection', BlockMediaUsage::COLLECTION)->whereIn('mediable_id', $live->select('id'))
+                ->orderBy('mediable_id')->limit(self::LISTED)
+                ->selectRaw('mediable_id as id, mediable_type as owner, count(*) over () as of_all');
         }
-        foreach (Entry::query()->with('translations')->whereIn('id', array_unique($owners['entry']))->get() as $entry) {
-            $usages[] = $this->entryUsage($entry, 'content', $locale);
+        // shared blocks are shown by name: the first of them by name
+        $parts[] = ContentBlock::query()->toBase()->whereIn('id', Mediable::query()->where('media_id', $media->id)
+            ->where('mediable_type', ContentBlockMediaReconciler::OWNER)->where('collection', BlockMediaUsage::COLLECTION)->select('mediable_id'))
+            ->orderBy('name')->orderBy('id')->limit(self::LISTED)
+            ->selectRaw("id, '".ContentBlockMediaReconciler::OWNER."' as owner, count(*) over () as of_all");
+        $inBlocks = array_shift($parts);
+        foreach ($parts as $part) {
+            $inBlocks->union($part);
         }
-        if ($owners['site_setting'] !== []) {
-            $usages[] = [
+        $inBlocks = $inBlocks->get();
+        $ofSite = Mediable::query()->where('media_id', $media->id)->where('mediable_type', 'site_setting')
+            ->whereIn('collection', self::COLLECTIONS)->distinct()->pluck('collection')->all();
+        // A branch or factory picture, named by the site's branch list (storefront.footer); a channel's own
+        // icon picture, named by the floating contact (storefront.floating_contact); the picture drawn under
+        // section headings, named by the heading decoration (theme.heading_decor).
+        $branch = in_array(BranchList::COLLECTION, $ofSite, true);
+        $floating = in_array(FloatingContactInput::ICON_COLLECTION, $ofSite, true);
+        $headingMask = in_array(HeadingDecorInput::MASK_COLLECTION, $ofSite, true);
+        $slots = in_array(BlockMediaUsage::COLLECTION, $ofSite, true);
+        $content = [];
+        foreach (self::entries(self::idsOf($inBlocks, 'entry')) as $entry) {
+            $content[] = $this->entryUsage($entry, 'content', $locale);
+        }
+        if ($slots) {
+            $content[] = [
                 'kind' => 'site',
                 'role' => 'content',
                 'label' => __('media.usage_layout_slots'),
@@ -192,7 +205,7 @@ final readonly class MediaUsageLocator
             ];
         }
         if ($branch) {
-            $usages[] = [
+            $content[] = [
                 'kind' => 'site',
                 'role' => 'content',
                 'label' => __('media.usage_branches'),
@@ -200,7 +213,7 @@ final readonly class MediaUsageLocator
             ];
         }
         if ($floating) {
-            $usages[] = [
+            $content[] = [
                 'kind' => 'site',
                 'role' => 'content',
                 'label' => __('admin.fc.title'),
@@ -208,20 +221,21 @@ final readonly class MediaUsageLocator
             ];
         }
         if ($headingMask) {
-            $usages[] = [
+            $content[] = [
                 'kind' => 'site',
                 'role' => 'content',
                 'label' => __('media.usage_heading_mask'),
                 'url' => null,
             ];
         }
-        if ($owners['taxonomy'] !== []) {
-            $categories = Taxonomy::query()->with('translations')->whereIn('id', array_unique($owners['taxonomy']))->orderBy('id')->get();
+        $categoryIds = self::idsOf($inBlocks, 'taxonomy');
+        if ($categoryIds !== []) {
+            $categories = Taxonomy::query()->with('translations')->whereIn('id', $categoryIds)->orderBy('id')->get();
             $roots = $this->rootsOf($categories->all());
             foreach ($categories as $category) {
                 $translation = $category->translationFor($locale);
                 $section = $this->sectionOf($category, $roots);
-                $usages[] = [
+                $content[] = [
                     'kind' => 'category',
                     'role' => 'content',
                     'label' => __('media.usage_layout_slots_of', ['name' => $translation !== null ? $translation->name : __('catalog.untitled')]),
@@ -230,11 +244,12 @@ final readonly class MediaUsageLocator
             }
         }
 
-        if ($owners[ContentBlockMediaReconciler::OWNER] !== []) {
-            $blocks = ContentBlock::query()->whereIn('id', array_unique($owners[ContentBlockMediaReconciler::OWNER]))
+        $blockIds = self::idsOf($inBlocks, ContentBlockMediaReconciler::OWNER);
+        if ($blockIds !== []) {
+            $blocks = ContentBlock::query()->whereIn('id', $blockIds)
                 ->orderBy('name')->orderBy('id')->get(['id', 'ulid', 'name']);
             foreach ($blocks as $block) {
-                $usages[] = [
+                $content[] = [
                     'kind' => 'block',
                     'role' => 'content',
                     'label' => __('media.usage_block', ['name' => $block->name]),
@@ -243,7 +258,56 @@ final readonly class MediaUsageLocator
             }
         }
 
-        return ['listed' => $usages, 'more' => $more, 'total' => count($usages) + $more['gallery'] + $more['description']];
+        $sitePlaces = count(array_filter([$slots, $branch, $floating, $headingMask]));
+        [$listed, $more['content']] = self::capped($content, self::allOf($inBlocks) + $sitePlaces);
+        array_push($usages, ...$listed);
+
+        return ['listed' => $usages, 'more' => $more, 'total' => count($usages) + array_sum($more)];
+    }
+
+    /**
+     * These entries with their translations, in id order; no read for none.
+     *
+     * @param  list<int>  $ids
+     * @return iterable<Entry>
+     */
+    private static function entries(array $ids): iterable
+    {
+        return $ids === [] ? [] : Entry::query()->with('translations')->whereIn('id', $ids)->orderBy('id')->get();
+    }
+
+    /**
+     * The ids one owner's part of a capped read names.
+     *
+     * @param  Collection<int, \stdClass>  $read
+     * @return list<int>
+     */
+    private static function idsOf(Collection $read, string $owner): array
+    {
+        return array_values(array_map(Cast::int(...), $read->where('owner', $owner)->pluck('id')->all()));
+    }
+
+    /**
+     * How many places all the parts of a capped read name together (each part counts all of its own).
+     *
+     * @param  Collection<int, \stdClass>  $read
+     */
+    private static function allOf(Collection $read): int
+    {
+        return Cast::int($read->groupBy('owner')->sum(static fn (Collection $part): int => Cast::int($part->max('of_all'))));
+    }
+
+    /**
+     * A group's first LISTED rows, and how many of its `$all` places are left out.
+     *
+     * @param  list<array{kind: string, role: string, label: string, url: string|null, sub?: string|null}>  $rows
+     * @return array{0: list<array{kind: string, role: string, label: string, url: string|null, sub?: string|null}>, 1: int}
+     */
+    private static function capped(array $rows, int $all): array
+    {
+        $listed = array_slice($rows, 0, self::LISTED);
+
+        return [$listed, max(0, $all - count($listed))];
     }
 
     /**
@@ -457,11 +521,7 @@ final readonly class MediaUsageLocator
         // NOT IN with a NULL in the list matches nothing, so categories without a picture stay out.
         $categoryMediaIds = Taxonomy::query()->whereNotNull('cover_media_id')->select('cover_media_id');
         // The four brand image columns of the site's profile, as one list of ids (no NULLs).
-        $brandColumns = array_values(SiteProfile::IMAGE_COLUMNS);
-        $brandMediaIds = SiteProfile::query()->whereNotNull($brandColumns[0])->select($brandColumns[0]);
-        foreach (array_slice($brandColumns, 1) as $column) {
-            $brandMediaIds->unionAll(SiteProfile::query()->whereNotNull($column)->select($column));
-        }
+        $brandMediaIds = BrandMediaIds::query();
 
         if ($used) {
             // One more list: inside an OR a question asked file by file is never planned as a join, only

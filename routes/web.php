@@ -14,6 +14,7 @@ use App\Modules\Admin\Http\Controllers\SupportSignInController;
 use App\Modules\Admin\Http\Controllers\ThemePreferenceController;
 use App\Modules\Admin\Http\Middleware\AddServerTiming;
 use App\Modules\Admin\Http\Middleware\EnforceSupportSession;
+use App\Modules\Admin\Http\Middleware\RequireConsoleAuthenticator;
 use App\Modules\Admin\Http\Middleware\RestrictAdminAddress;
 use App\Modules\Admin\Http\Middleware\SetLocale;
 use App\Modules\Admin\Http\Middleware\TrackSignedInDevice;
@@ -178,10 +179,12 @@ Route::domain((string) config('tenancy.platform_host'))
             ->where('any', '.*')->name('platform.admin-unknown');
     });
 
-// Protected: platform operators only (EnsurePlatformAccess). 2FA is enforced at login
-// (TOTP or email-OTP), so the TOTP-enrollment ' 2fa' gate is not layered here.
+// Protected: platform operators only (EnsurePlatformAccess). Signing in takes a second step (the
+// authenticator app, or an e-mailed code for staff without one); working here also needs the app
+// turned on (owner decision 03/12/2026): without it an operator reaches only the account page and
+// what it uses (RequireConsoleAuthenticator, also on /livewire/update).
 Route::domain((string) config('tenancy.platform_host'))
-    ->middleware([AddServerTiming::class, 'web', 'auth', 'auth.session', 'platform', SetLocale::class, TrackSignedInDevice::class])
+    ->middleware([AddServerTiming::class, 'web', 'auth', 'auth.session', 'platform', SetLocale::class, TrackSignedInDevice::class, RequireConsoleAuthenticator::class])
     ->group(function (): void {
         // Operator tenant management (read-only). `tenants` is GLOBAL (D6) — queried with no
         // tenant context; addressed by ulid (D2, never the raw id).
@@ -208,6 +211,16 @@ Route::domain((string) config('tenancy.platform_host'))
         Route::get('/support/back', SupportBackController::class)->name('platform.support.back');
         // "Thông báo": the console has no notification store yet — the page shows its empty state.
         Route::get('/notifications', PlatformNotifications::class)->name('platform.notifications');
+        // "Tài khoản của tôi": the operator's own account, the same page as a website's (own
+        // profile, password, two-step sign-in, devices, linked accounts, preferences).
+        Route::get('/account', Account::class)->name('platform.account');
+        // «Liên kết» on that page: links Google/Facebook to the operator's own account, on the
+        // platform's shared app. The console has no social sign-in, so this start only ever links
+        // (never signs in or makes an account); the shared callback returns to /account?tab=linked.
+        // A form post with the page's CSRF token, so another site cannot start a link for them.
+        Route::post('/oauth/{provider}/start', [OAuthController::class, 'connectFromConsole'])
+            ->where('provider', '[a-z]+')
+            ->name('platform.oauth.start');
         // Plans and features (+ the read-only website types at #loai-website); writes need platform.billing.manage
         Route::get('/plans', PlansIndex::class)->name('platform.plans.index');
         Route::get('/plans/new', PlanEdit::class)->name('platform.plans.create');
@@ -496,10 +509,12 @@ Route::get('/oauth/facebook/data-deletion/{code}', [FacebookDataDeletionControll
     ->middleware(['web', 'throttle:'.FacebookDataDeletionController::LIMITER])
     ->name('oauth.facebook.deletion.status');
 
-// ── Auth + 2FA-setup redirect targets (stubs until P1 UIs; precede the catch-all) ─
+// ── Auth redirect target (stub until a P1 UI; precedes the catch-all) ─
 Route::get('/login', fn () => response()->json(['message' => 'Authentication required.'], 401))
     ->name('login');
 
+// No gate sends anyone here (the console's authenticator gate opens the account page instead); kept
+// because it keeps «/two-factor/…» a system address on every website (RedirectRules).
 Route::get('/two-factor/setup', fn () => response()->json(['message' => 'Two-factor authentication setup required.'], 423))
     ->name('two-factor.setup');
 

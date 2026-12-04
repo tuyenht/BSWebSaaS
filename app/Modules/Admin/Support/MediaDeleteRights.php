@@ -3,6 +3,7 @@
 namespace App\Modules\Admin\Support;
 
 use App\Modules\Media\Models\Media;
+use App\Modules\Tenancy\Context\BrandMediaIds;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
@@ -16,6 +17,10 @@ use Illuminate\Support\Facades\Gate;
  *     anywhere; the Trash lists only their own files, and they take back out only what they put
  *     in themselves (media.deleted_by, or no one recorded);
  *   - neither: no Trash at all.
+ *
+ * Whichever half: the website's brand images (logo, logo on a dark background, favicon, share image)
+ * never go to the Trash; they are only replaced (BrandMediaIds; TrashMedia and PurgeMedia hold the
+ * same rule whatever a caller chose).
  *
  * Every rule is a query constraint, so a list, a count and a write all use the same one: the
  * page never decides which rows a write touches. Deleting for good stays with media.purge.
@@ -44,13 +49,13 @@ final readonly class MediaDeleteRights
     public function trashable(Builder $query): Builder
     {
         if (self::any()) {
-            return $query;
+            return BrandMediaIds::exclude($query);
         }
         if (! Gate::allows('media.delete.own')) {
             return $query->whereRaw('false');
         }
         $query->where('created_by', Auth::id());
-        $this->usage->constrain($query, false);
+        $this->usage->constrain($query, false); // a brand image is in use: never «own»-trashable
 
         return $query;
     }

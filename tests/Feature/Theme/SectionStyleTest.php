@@ -217,7 +217,7 @@ it('falls back to the colour set when the background photo is missing', function
     expect($html)->not->toContain('sf-s__bg')->not->toContain('sf-s--image');
 });
 
-it('fits every colour set to the brand: text 4.5:1 and the button fill 3:1 on its band, hovered too', function (string $primary, ?string $ink): void {
+it('fits every colour set to the brand: text 4.5:1 and the button text 4.5:1 (its fill 3:1 on the band except on soft), hovered too', function (string $primary, ?string $ink): void {
     $variables = app(Tenancy::class)->enter($this->siteId, function () use ($primary, $ink): array {
         SiteSetting::query()->create(['group_name' => 'theme', 'key' => 'tokens', 'value' => ['primary' => $primary] + ($ink === null ? [] : ['ink' => $ink])]);
 
@@ -229,8 +229,11 @@ it('fits every colour set to the brand: text 4.5:1 and the button fill 3:1 on it
         foreach (['head', 'body', 'link', 'sec-fg'] as $role) {
             expect(ReadableColor::ratio($variables["sch-{$set}-{$role}"], $bg))->toBeGreaterThanOrEqual(ReadableColor::AA_NORMAL_TEXT, "{$set} {$role} on {$primary}");
         }
-        expect(ReadableColor::ratio($variables["sch-{$set}-pri-bg"], $bg))->toBeGreaterThanOrEqual(3.0, "{$set} button on {$primary}")
-            ->and(ReadableColor::ratio($variables["sch-{$set}-pri-fg"], $variables["sch-{$set}-pri-bg"]))->toBeGreaterThanOrEqual(ReadableColor::AA_NORMAL_TEXT, "{$set} button text on {$primary}")
+        // Owner decision 04/12/2026: the soft set keeps the exact brand colour on its labelled button, so only brand/dark hold the fill to 3:1.
+        if ($set !== 'soft') {
+            expect(ReadableColor::ratio($variables["sch-{$set}-pri-bg"], $bg))->toBeGreaterThanOrEqual(3.0, "{$set} button on {$primary}");
+        }
+        expect(ReadableColor::ratio($variables["sch-{$set}-pri-fg"], $variables["sch-{$set}-pri-bg"]))->toBeGreaterThanOrEqual(ReadableColor::AA_NORMAL_TEXT, "{$set} button text on {$primary}")
             ->and(ReadableColor::ratio($variables["sch-{$set}-pri-fg"], $variables["sch-{$set}-pri-hover"]))->toBeGreaterThanOrEqual(ReadableColor::AA_NORMAL_TEXT, "{$set} hovered button text on {$primary}");
     }
     // The light set is the page itself: the brand fill as the site chose it, at rest and hovered.

@@ -46,6 +46,8 @@
     $cardTitle = 'm-0 text-[calc(1rem+var(--user-text-boost))] font-semibold leading-tight text-text';
     $chip = $multiLocale ? strtoupper($locale) : null;
     $glyph = 'size-[1.15em] shrink-0';
+    // why «Dịch sang N ngôn ngữ» is off (Concerns\TranslatesWithAi), or null while it may run
+    $aiWhy = $aiBar['why'] ?? null;
 @endphp
 <div class="entry-editor @container" data-entry-editor data-kind="{{ $type }}">
     <x-bs-admin::editor-frame :title="$frame['title']" :crumbs="$frame['crumbs']" :description="$frame['description']" :guide="$frame['guide']"
@@ -147,7 +149,45 @@
         @if (count($langBar) > 1)
             {{-- The language bar (board 07): the version open and the state of every other; another version opens
                  in this editor with its own link, through the unsaved-changes question, its title field focused. --}}
-            <x-bs-admin::lang-bar :langs="$langBar" :manage="$langManage" focus="entry-title" />
+            <x-bs-admin::lang-bar :langs="$langBar" :manage="$langManage" focus="entry-title" :ai-lines="$aiMarks[$locale]['lines'] ?? []">
+                @if ($aiBar !== [])
+                    {{-- «Dịch sang N ngôn ngữ» / «Dịch bản X» (board 07, Concerns\TranslatesWithAi): one request per empty
+                         version, «Đang dịch… 1/3 — bản X» meanwhile; off (aria-disabled, still focusable) says why. --}}
+                    <x-slot:actions>
+                        @if (($aiBar['quota'] ?? null) !== null)
+                            <span class="lb-ai-q" title="{{ $aiBar['quotaTip'] }}" @if ($aiBar['low'] ?? false) data-low @endif>
+                                <x-bs-admin::icon name="ri-sparkling-2" :class="$glyph" />{{ $aiBar['quota'] }}
+                            </span>
+                        @endif
+                        <div class="inline-flex" x-data="{ busy: '', async run() {
+                                  const codes = {{ Js::from($aiBar['targets'] ?? []) }}, names = {{ Js::from($aiBar['names'] ?? []) }}, word = {{ Js::from($aiBar['busy'] ?? '') }};
+                                  for (let i = 0; i < codes.length; i++) {
+                                      this.busy = word.replace(':at', i + 1).replace(':count', codes.length).replace(':lang', names[codes[i]] ?? codes[i]);
+                                      const answer = await $wire.aiTranslate(codes[i]);
+                                      if (! answer || ! answer.ok) break;
+                                  }
+                                  this.busy = '';
+                              } }">
+                            <x-bs-admin::button variant="soft" color="primary" size="sm" data-ai-translate
+                                                aria-label="{{ $aiBar['label'] }}" title="{{ $aiWhy ?? $aiBar['tip'] }}" aria-describedby="lb-ai-why lb-ai-pv"
+                                                :aria-disabled="$aiWhy !== null ? 'true' : null" x-bind:aria-busy="busy !== '' ? 'true' : null"
+                                                x-on:click="if ($el.getAttribute('aria-disabled') === 'true') { $dispatch('bs-toast', { text: $el.title }); return } if (busy === '') run()">
+                                <x-bs-admin::icon name="ri-sparkling-2" :class="$glyph" x-show="busy === ''" />
+                                <x-bs-admin::icon name="ri-loader-4" :class="$glyph.' animate-spin motion-reduce:animate-none'" x-show="busy !== ''" x-cloak />
+                                <span class="lb-ai-tx" x-show="busy === ''">{{ $aiBar['label'] }}</span>
+                                <span class="lb-ai-tx" x-show="busy !== ''" x-text="busy" x-cloak></span>
+                            </x-bs-admin::button>
+                            <span id="lb-ai-why" class="sr-only">{{ $aiWhy ?? $aiBar['tip'] }}</span>
+                            <span id="lb-ai-pv" class="sr-only">{{ $aiBar['privacy'] }}</span>
+                            <x-bs-admin::sr-live x-text="busy" />
+                        </div>
+                    </x-slot:actions>
+                @endif
+            </x-bs-admin::lang-bar>
+            @if (($aiBar['quota'] ?? null) !== null)
+                {{-- AI is on: what the button sends, and where (the owner's privacy wording goes here) --}}
+                <p class="m-0 text-caption text-text-muted">{{ $aiBar['privacy'] }}</p>
+            @endif
         @endif
 
         <div class="flex min-w-0 flex-wrap items-start gap-5">

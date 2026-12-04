@@ -11,9 +11,12 @@ use App\Modules\Admin\Livewire\Concerns\EditsPendingChange;
 use App\Modules\Admin\Livewire\Concerns\PlacesSharedBlocks;
 use App\Modules\Admin\Livewire\Concerns\ShowsEntryRevisions;
 use App\Modules\Admin\Livewire\Concerns\StartsPageFromTemplate;
+use App\Modules\Admin\Livewire\Concerns\TranslatesPageCode;
+use App\Modules\Admin\Livewire\Concerns\TranslatesWithAi;
 use App\Modules\Admin\Livewire\Concerns\WithMediaLibraryPicker;
 use App\Modules\Admin\Support\Builder\ClientLayout;
 use App\Modules\Admin\Support\Categories\CategorySections;
+use App\Modules\Admin\Support\Entries\EntryAiTranslation;
 use App\Modules\Admin\Support\Entries\EntryLangStates;
 use App\Modules\Admin\Support\Entries\EntryRefusal;
 use App\Modules\Admin\Support\Entries\PageMoveWords;
@@ -57,6 +60,7 @@ use App\Modules\Cms\Models\TaxonomyTranslation;
 use App\Modules\Cms\Queries\EntryRevisions;
 use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Cms\Routing\SectionResolver;
+use App\Modules\Cms\Support\BlockIds;
 use App\Modules\Cms\Support\CategoryItemCounts;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\DisplayDate;
@@ -150,6 +154,8 @@ final class Editor extends Component
     use PlacesSharedBlocks;
     use ShowsEntryRevisions;
     use StartsPageFromTemplate;
+    use TranslatesPageCode;
+    use TranslatesWithAi;
     use WithMediaLibraryPicker;
 
     /** How many trail rows the block shows before "Xem thêm" (design: 3, +3 per load). */
@@ -1430,11 +1436,15 @@ final class Editor extends Component
     {
         if (! $this->multiLocale) {
             $this->langBar = [];
+            $this->aiBar = [];
+            $this->aiMarks = [];
 
             return;
         }
         $languages = app(SiteLocale::class);
         $default = $languages->default();
+        // the versions «Dịch sang N ngôn ngữ» made that nobody saved since («AI vừa dịch — chưa kiểm»)
+        $this->aiMarks = EntryAiTranslation::marks($entry->ulid, array_values(array_diff($languages->enabled(), [$default])));
         $this->langBar = LangBar::items(
             EntryLangStates::read($entry->id),
             $languages->enabled(),
@@ -1443,7 +1453,9 @@ final class Editor extends Component
             $this->locale,
             EntryLangStates::FIELDS,
             static fn (string $code): string => route('admin.entries.edit', ['ulid' => $entry->ulid] + ($code !== $default ? ['locale' => $code] : [])),
+            array_keys($this->aiMarks),
         );
+        $this->aiBar = $this->readAiBar($entry, $this->langBar);
     }
 
     /**
@@ -1530,13 +1542,19 @@ final class Editor extends Component
 
     /**
      * Puts $new into this language's layout at $at (a whole number from 0 to the number of blocks;
-     * anything else is the end), the first of them chosen. The «Trình bày» split state of the blocks
+     * anything else is the end), the first of them chosen, each with a new block id (BlockIds: a copy,
+     * a template or a ready-made block is a block of its own). The «Trình bày» split state of the blocks
      * after it moves with them. Returns where the first one went.
      *
      * @param  list<array<string, mixed>>  $new
      */
     private function placeBlocks(array $new, mixed $at): int
     {
+        // a block that comes in is a new block: a new id, made from no other language's block
+        foreach ($new as $i => $block) {
+            unset($block['id'], $block['src']);
+            $new[$i] = ['id' => BlockIds::fresh()] + $block;
+        }
         $blocks = $this->blocks;
         $n = count($blocks);
         $place = is_int($at) && $at >= 0 && $at <= $n ? $at : $n;
@@ -1553,7 +1571,9 @@ final class Editor extends Component
     }
 
     /**
-     * The body as a block list, whatever its blocks are (no written-text reading).
+     * The body as a block list, whatever its blocks are (no written-text reading). A block saved
+     * without a block id gets one here (BlockIds::assign, by its place in this version), so the next
+     * save stores it; one put back by «Hoàn tác» keeps its own.
      *
      * @param  list<array{type: string, props: array<string, mixed>}>  $blocks
      */
@@ -1561,6 +1581,8 @@ final class Editor extends Component
     {
         $this->openBlock = null;
         $this->prose = false;
+        /** @var list<array{type: string, props: array<string, mixed>}> $blocks a block keeps its type and props */
+        $blocks = BlockIds::assign($blocks, $this->blockSeed());
         $this->blocks = $this->layoutForEditor($blocks);
         $this->bodyHtml = '';
         $this->proseLook = [];
@@ -1618,7 +1640,10 @@ final class Editor extends Component
     private function leaveProse(): void
     {
         $html = PlainText::lines($this->bodyHtml, trim: false);
-        $this->blocks = EntryProseBody::isBlank($html) ? [] : [['type' => EntryProseBody::TYPE, 'props' => $this->proseLook + ['html' => $html]]];
+        // the id the stored document gets by its place (BlockIds): text copied from it still finds it
+        /** @var list<array<string, mixed>> $document */
+        $document = EntryProseBody::isBlank($html) ? [] : BlockIds::assign([['type' => EntryProseBody::TYPE, 'props' => $this->proseLook + ['html' => $html]]], $this->blockSeed());
+        $this->blocks = $document;
         $this->prose = false;
         $this->bodyHtml = '';
         $this->proseLook = [];
@@ -2765,7 +2790,9 @@ final class Editor extends Component
         }
         if (! $this->prose && is_array($kept['blocks'] ?? null)) {
             $this->openBlock = null;
-            $this->blocks = $this->normalizeBlocks($kept['blocks']);
+            /** @var list<array<string, mixed>> $layout */
+            $layout = BlockIds::assign($this->normalizeBlocks($kept['blocks']), $this->blockSeed());
+            $this->blocks = $layout;
             // a layout put back whole: «Hoàn tác» starts from it
             $this->layoutEpoch++;
         }
@@ -2799,7 +2826,8 @@ final class Editor extends Component
         return [
             'title' => md5((string) $translation?->title),
             'slug' => md5((string) $translation?->slug),
-            'body' => md5((string) json_encode(self::keysSorted($translation instanceof EntryTranslation ? $translation->body : []))),
+            // block ids an older body gains on its next save (BlockIds) are not a change another person made
+            'body' => md5((string) json_encode(self::keysSorted(BlockIds::strip($translation instanceof EntryTranslation ? $translation->body : [])))),
             'excerpt' => md5((string) $translation?->excerpt),
             'seo_title' => md5((string) $translation?->seo_title),
             'seo_description' => md5((string) $translation?->seo_description),
@@ -4327,6 +4355,8 @@ final class Editor extends Component
             $this->frameRights($entry);
         }
         $this->saved = $this->tracked();
+        // saved from the editor: a version AI made is no longer «AI vừa dịch — chưa kiểm»
+        EntryAiTranslation::forget($entry->ulid, $this->locale);
         // what this save stored moves this language's state on the bar, and the others' when it is the source
         $this->readLangBar($entry);
         // the save stores the text; «Hẹn giờ đăng» is moved after it (save → moveSchedule), so until then it is still unsaved
@@ -4418,6 +4448,7 @@ final class Editor extends Component
             $this->loadedAt = $this->savedAt;
             $held = $this->changeMemo instanceof EntryDraft ? ($this->changeMemo->content['shared']['meta'] ?? null) : null;
             $this->jobSaved(is_array($held) ? $held : null);
+            EntryAiTranslation::forget($entry->ulid, $this->locale);
         }
         $this->resetSave();
 
@@ -5110,6 +5141,18 @@ final class Editor extends Component
         $this->saved['expiresAt'] = $this->expiresLoaded;
 
         return true;
+    }
+
+    /** A page body keeps block ids (BlockIds; EditsBlockList::layoutForStorage). */
+    private function keepsBlockIds(): bool
+    {
+        return true;
+    }
+
+    /** The seed of this language version's ids for blocks saved without one (none for a new entry). */
+    private function blockSeed(): ?string
+    {
+        return $this->ulid !== null ? BlockIds::seed($this->ulid, $this->locale) : null;
     }
 
     /**

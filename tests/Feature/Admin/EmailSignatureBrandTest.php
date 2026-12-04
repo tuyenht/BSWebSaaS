@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Admin\Livewire\EmailSettings;
+use App\Modules\Admin\Notifications\EmailOtpNotification;
 use App\Modules\Admin\Support\MailBrand;
 use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Identity\Models\User;
@@ -312,4 +313,23 @@ it('writes only the part that changed, so a colour from an older page keeps a ne
         expect(app(SettingsRepository::class)->get('email', 'signature'))->toEqual(['layout' => 'top', 'html' => '<p>Mới hơn</p>'])
             ->and(app(SettingsRepository::class)->get('email', 'brand'))->toEqual(['logo_media_id' => $logo->id, 'color' => '#15803d']);
     });
+});
+
+it('greets and closes in the reader\'s language, without the platform\'s name in the middle of a website\'s mail', function (): void {
+    esbIdentity(['brand_name' => 'An Vinh']);
+    config(['admin.brand.name' => 'Nền Tảng Mẫu']);
+
+    $html = (string) app(Tenancy::class)->enter(1, fn () => (new EmailOtpNotification('844449', 10))
+        ->toMail(new stdClass)->render());
+
+    expect($html)->toContain('Xin chào,')
+        ->toContain('Trân trọng,')
+        ->toContain('Nếu không phải bạn vừa đăng nhập, hãy bỏ qua email này.')
+        ->not->toContain('Nền Tảng Mẫu')
+        ->not->toContain('Regards');
+
+    $button = esbMail();
+
+    expect($button)->toContain('Nếu nút «Xem đơn» không bấm được, hãy chép địa chỉ dưới đây vào trình duyệt:')
+        ->not->toContain('having trouble');
 });

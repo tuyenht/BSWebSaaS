@@ -4,6 +4,7 @@ namespace App\Modules\Cms\Providers;
 
 use App\Modules\Cms\Components\EntryGridComponent;
 use App\Modules\Cms\Components\LatestPostsComponent;
+use App\Modules\Cms\Console\BlockCategoryKeys;
 use App\Modules\Cms\Console\CountWrongTemplates;
 use App\Modules\Cms\Console\FillMissingUlids;
 use App\Modules\Cms\Console\FlushEntryViews;
@@ -179,6 +180,7 @@ final class CmsServiceProvider extends ServiceProvider
                 PruneEntryRevisions::class,
                 ResanitizePageBodies::class,
                 FillMissingUlids::class,
+                BlockCategoryKeys::class,
                 PurgeTrashedMenuItems::class,
                 PurgeTrashedEntries::class,
                 PurgeTrashedRedirects::class,

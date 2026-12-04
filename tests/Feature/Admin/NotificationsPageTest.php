@@ -336,7 +336,7 @@ it('links the bell\'s foot to the page on a website and in the platform console'
         ->assertSee('Xem tất cả thông báo');
 
     $host = (string) config('tenancy.platform_host');
-    $operator = User::factory()->create();
+    $operator = User::factory()->withAuthenticatorApp()->create();
     app(PlatformAccess::class)->onPlatform(fn () => $operator->assignRole('super_admin'));
     app(PlatformAccess::class)->forgetMemo();
     $this->actingAs($operator->fresh())->get("http://{$host}/tenants")
@@ -345,7 +345,7 @@ it('links the bell\'s foot to the page on a website and in the platform console'
 
 it('shows the platform console\'s page empty, with nothing read from a store', function (): void {
     $host = (string) config('tenancy.platform_host');
-    $operator = User::factory()->create();
+    $operator = User::factory()->withAuthenticatorApp()->create();
     app(PlatformAccess::class)->onPlatform(fn () => $operator->assignRole('super_admin'));
     app(PlatformAccess::class)->forgetMemo();
 
@@ -353,8 +353,9 @@ it('shows the platform console\'s page empty, with nothing read from a store', f
         ->assertSee('Bạn chưa có thông báo mới.')
         ->assertSee('id="tb-tab-chua-doc"', false)->assertDontSee('id="tb-tab-duyet-bai"', false)
         ->assertDontSee('Chờ backend')->assertDontSee('kho thông báo riêng')
-        // The console has no account page of its own: no "Tùy chọn thông báo" there.
-        ->assertDontSee('Tùy chọn thông báo')->assertDontSee('/admin/account', false);
+        // "Tùy chọn thông báo" opens the console's own account page, never a website's.
+        ->assertSee('Tùy chọn thông báo')->assertSee(e(route('platform.account', ['tab' => 'prefs']).'#ac-h-ntf'), false)
+        ->assertDontSee('/admin/account', false);
 
     Livewire::actingAs($operator->fresh())->test(PlatformNotifications::class)->call('show', 'chua-doc')
         ->assertSee('Bạn đã đọc hết thông báo.')->call('show', 'duyet-bai')->assertStatus(404);

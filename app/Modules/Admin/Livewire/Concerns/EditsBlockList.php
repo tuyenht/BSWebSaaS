@@ -8,6 +8,8 @@ use App\Modules\Admin\Support\BlockKinds;
 use App\Modules\Admin\Support\Builder\LayoutForStorage;
 use App\Modules\Admin\Support\EntryProseBody;
 use App\Modules\Catalog\Components\ProductGridComponent;
+use App\Modules\Cms\Support\BlockIds;
+use App\Modules\Cms\Support\GridCategoryKey;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Services\MediaLibraryUrls;
 use App\Modules\Shared\Support\Cast;
@@ -270,6 +272,10 @@ trait EditsBlockList
         // Clear a stale save-time error so it doesn't linger over valid edits (mirrors addBlock).
         $this->resetErrorBag('blocks');
         $items = $list['items'];
+        // A full list takes no more (the form shows «Đã đủ» in place of the button; the save check refuses more too).
+        if ($list['max'] !== null && count($items) >= $list['max']) {
+            return;
+        }
         $items[] = $list['blank'];
         $this->putItems($index, $key, $items);
     }
@@ -371,13 +377,20 @@ trait EditsBlockList
 
     /**
      * The formatted-text blocks of a layout in the editor's form: library pictures by address, so no
-     * id reaches the browser (as in the written body).
+     * id reaches the browser (as in the written body). An article grid saved with only its category's
+     * slug opens with the category's key (read in the language being edited, the screen's `locale`), so
+     * its list shows the category chosen and saving writes the key (GridCategoryKey).
      *
      * @param  list<array{type: string, props: array<string, mixed>}>  $blocks
      * @return list<array{type: string, props: array<string, mixed>}>
      */
     private function layoutForEditor(array $blocks): array
     {
+        $locale = Cast::string(data_get($this, 'locale')); // every host screen has a public `locale`
+        if ($locale !== '') {
+            /** @var list<array{type: string, props: array<string, mixed>}> $blocks only props of article grids change */
+            $blocks = app(GridCategoryKey::class)->upgrade($blocks, $locale)['blocks'];
+        }
         $prose = app(EntryProseBody::class);
         foreach ($blocks as $index => $block) {
             if ($block['type'] === EntryProseBody::TYPE && is_string($block['props']['html'] ?? null)) {
@@ -392,11 +405,20 @@ trait EditsBlockList
      * The layout as stored: each formatted-text block names its library pictures by id. A picture
      * that is not one of this site's library pictures refuses: saving would drop it (LayoutForStorage).
      *
-     * @return list<array{type: string, props: array<string, mixed>}>
+     * @return list<array{type: string, props: array<string, mixed>, id?: string, src?: string}>
      */
     private function layoutForStorage(): array
     {
-        return app(LayoutForStorage::class)->blocks($this->blocks);
+        return app(LayoutForStorage::class)->blocks($this->blocks, ids: $this->keepsBlockIds());
+    }
+
+    /**
+     * Whether this screen's blocks carry block ids (BlockIds: a page body does, for «Mã trang»). A
+     * host that keeps them declares its own keepsBlockIds() returning true.
+     */
+    private function keepsBlockIds(): bool
+    {
+        return false;
     }
 
     /**
@@ -517,7 +539,7 @@ trait EditsBlockList
      * Resolve a list-typed prop: its current items (re-indexed) + a blank item template
      * shaped by the schema `of`. Returns null when #index.$key isn't an authorable list.
      *
-     * @return array{items: array<int, mixed>, blank: mixed}|null
+     * @return array{items: array<int, mixed>, blank: mixed, max: int|null}|null
      */
     private function resolveList(int $index, string $key): ?array
     {
@@ -542,6 +564,7 @@ trait EditsBlockList
         return [
             'items' => is_array($current) ? array_values($current) : [],
             'blank' => $this->blankFromOf($spec['of'] ?? null),
+            'max' => is_int($spec['max'] ?? null) ? $spec['max'] : null,
         ];
     }
 
@@ -672,7 +695,11 @@ trait EditsBlockList
     }
 
     /**
-     * @return list<array{type: string, props: array<string, mixed>}>
+     * The stored blocks in the editor's form: each its type and props (numbers pulled into range), and
+     * its block id and source id when well-formed (BlockIds; a malformed one is dropped here and a host
+     * that keeps ids gives a new one when the layout opens).
+     *
+     * @return list<array{type: string, props: array<string, mixed>, id?: string, src?: string}>
      */
     private function normalizeBlocks(mixed $blocks): array
     {
@@ -685,7 +712,7 @@ trait EditsBlockList
             if (is_array($block) && isset($block['type']) && is_string($block['type'])) {
                 /** @var array<string, mixed> $props block props are keyed by prop name (a stored body is JSON objects) */
                 $props = $this->clampNumbers($block['type'], is_array($block['props'] ?? null) ? $block['props'] : []);
-                $normalized[] = ['type' => $block['type'], 'props' => $props];
+                $normalized[] = BlockIds::keysOf($block) + ['type' => $block['type'], 'props' => $props];
             }
         }
 

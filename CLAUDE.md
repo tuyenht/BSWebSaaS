@@ -24,7 +24,7 @@ Mandatory conventions and guardrails, loaded every session. Full design: `docs/d
 | Storefront | **Blade SSR + Alpine islands** (JS ≤ 30KB) | |
 | Build FE | Vite 8 + Tailwind 4 | build tools, not a Laravel replacement |
 | Storage | Cloudflare **R2** (private) + **Worker/cf.image** serving (imgproxy = L4 cold) | ADR-17 |
-| AI | ⏳ Laravel AI SDK → Anthropic (sonnet-4-6 / haiku-4-5) | |
+| AI | Laravel AI SDK (`laravel/ai` 1.x) → Anthropic (sonnet-4-6 / haiku-4-5), behind `Shared\Contracts\TextTranslator` | on only with `ANTHROPIC_API_KEY`; tests fake the agent |
 | Test/QA | Pest 4 (PHPUnit 12) + Larastan 3 (max) + Pint 1 + Rector 2 (on request) + manual `--mutate` | Lighthouse/axe numbers come from CI (§6) |
 
 ⏳ = pinned in the design but **not installed** — never write code that assumes it exists.

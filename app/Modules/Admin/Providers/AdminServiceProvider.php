@@ -16,6 +16,7 @@ use App\Modules\Admin\Http\Controllers\BuilderPreviewController;
 use App\Modules\Admin\Http\Controllers\FacebookDataDeletionController;
 use App\Modules\Admin\Http\Middleware\AddServerTiming;
 use App\Modules\Admin\Http\Middleware\EnforceSupportSession;
+use App\Modules\Admin\Http\Middleware\RequireConsoleAuthenticator;
 use App\Modules\Admin\Http\Middleware\ResolveLivewireContext;
 use App\Modules\Admin\Http\Middleware\RestrictAdminAddress;
 use App\Modules\Admin\Http\Middleware\TrackSignedInDevice;
@@ -67,6 +68,7 @@ use App\Modules\Admin\Navigation\AdminNav;
 use App\Modules\Admin\Navigation\PlatformNav;
 use App\Modules\Admin\Support\AdminAddressLimit;
 use App\Modules\Admin\Support\AdminPlane;
+use App\Modules\Admin\Support\Builder\CategoryPicker;
 use App\Modules\Admin\Support\Mail\MailLogWriter;
 use App\Modules\Admin\Support\Mail\MailSendContext;
 use App\Modules\Admin\Support\Mail\MailTemplateMail;
@@ -137,6 +139,8 @@ final class AdminServiceProvider extends ServiceProvider
         $this->app->scoped(MailSendContext::class);
         // The «Mẫu thư» on/off list, read once per website for the request / job.
         $this->app->scoped(MailTemplates::class);
+        // The categories a grid block's field lists, read once per kind and language for the request.
+        $this->app->scoped(CategoryPicker::class);
         // Feature modules record a mail that failed in the website's mail log through Shared.
         $this->app->bind(MailFailureRecorder::class, MailLogWriter::class);
     }
@@ -280,7 +284,7 @@ final class AdminServiceProvider extends ServiceProvider
 
             return (new MailMessage)
                 ->subject(__('auth.verify_email_subject'))
-                ->greeting(Cast::string(config('admin.brand.name')))
+                ->greeting(__('rbac.invitation.mail_greeting'))
                 ->line(__('auth.verify_email_intro'))
                 ->action(__('auth.verify_email_action'), $url)
                 ->line(__('auth.verify_email_outro'));
@@ -352,7 +356,8 @@ final class AdminServiceProvider extends ServiceProvider
         // the admin is on the tenant's own domain). Auth stays at the component/page
         // level: the guest login and the authed admin share this single route. auth.session (a no-op
         // for a guest) signs out a session whose password changed elsewhere, as on the admin pages.
+        // On the console, staff without an authenticator app may update only their account page.
         Livewire::setUpdateRoute(fn (array $handle) => Route::post('/livewire/update', $handle)
-            ->middleware([AddServerTiming::class, 'web', ResolveLivewireContext::class, EnforceSupportSession::class, RestrictAdminAddress::class, 'auth.session', TrackSignedInDevice::class]));
+            ->middleware([AddServerTiming::class, 'web', ResolveLivewireContext::class, EnforceSupportSession::class, RestrictAdminAddress::class, 'auth.session', TrackSignedInDevice::class, RequireConsoleAuthenticator::class]));
     }
 }

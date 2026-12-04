@@ -71,7 +71,7 @@ function wfPage(User $operator): Testable
 /** A platform operator (super_admin on the platform team). */
 function wfOperator(): User
 {
-    $operator = User::factory()->create();
+    $operator = User::factory()->withAuthenticatorApp()->create();
     app(PlatformAccess::class)->onPlatform(fn () => $operator->assignRole('super_admin'));
     app(PlatformAccess::class)->forgetMemo();
 
