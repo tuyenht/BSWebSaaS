@@ -4,10 +4,13 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Livewire;
 
+use App\Modules\Admin\Livewire\Concerns\RestoresSettingsSection;
+use App\Modules\Admin\Livewire\Concerns\ShowsSettingsToast;
 use App\Modules\Admin\Livewire\Concerns\TracksSavedState;
 use App\Modules\Admin\Support\Settings\FloatingContactInput;
 use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Catalog\Support\ProductIndexLink;
+use App\Modules\Media\Models\Mediable;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Storefront\Support\ContactClickStats;
 use App\Modules\Storefront\Support\ContactIconImages;
@@ -47,6 +50,8 @@ use Livewire\Component;
 #[Layout('admin::layouts.app')]
 final class FloatingContactSettings extends Component
 {
+    use RestoresSettingsSection;
+    use ShowsSettingsToast;
     use TracksSavedState;
 
     /** Colours offered for the "Mua hàng" button (`brand` = the site's brand colour). */
@@ -136,12 +141,6 @@ final class FloatingContactSettings extends Component
     public string $lang = '';
 
     public bool $presetMenu = false;
-
-    public string $toast = '';
-
-    public string $toastTone = 'success';
-
-    public int $toastSeq = 0;
 
     public function boot(): void
     {
@@ -427,13 +426,6 @@ final class FloatingContactSettings extends Component
         $this->notify(__('admin.fc.toast_reset'));
     }
 
-    public function dismissToast(?int $seq = null): void
-    {
-        if ($seq === null || $seq === $this->toastSeq) {
-            $this->toast = '';
-        }
-    }
-
     public function render(): View
     {
         $siteLocale = app(SiteLocale::class);
@@ -463,6 +455,7 @@ final class FloatingContactSettings extends Component
             'srcdoc' => $widget === null ? null : $this->previewDocument($widget),
             'reuse' => $this->reusableNumber(),
             'icons' => $icons,
+            'stamp' => $this->stampText(),
         ]);
         $view->title(__('admin.fc.title'));
 
@@ -853,10 +846,28 @@ final class FloatingContactSettings extends Component
         return $this->stored();
     }
 
-    private function notify(string $message, string $tone = 'success'): void
+    protected function settingsSection(): string
     {
-        $this->toast = $message;
-        $this->toastTone = $tone;
-        $this->toastSeq++;
+        return 'floating_contact';
+    }
+
+    /**
+     * The saved setting back into the page after a reset or its undo, and the library's "in use" rows
+     * of the icon pictures made to match: a reset deletes the setting row (its rows would point at
+     * nothing), an undo writes a new row (the pictures belong to it again).
+     */
+    protected function reloadSaved(): void
+    {
+        $stored = app(SettingsRepository::class)->get('storefront', 'floating_contact');
+        $row = SiteSetting::query()->where('group_name', 'storefront')->where('key', 'floating_contact')->value('id');
+        if ($row !== null) {
+            FloatingContactInput::syncIconUsage(Cast::int($row), $stored);
+        } else {
+            Mediable::query()->where('mediable_type', 'site_setting')->where('collection', FloatingContactInput::ICON_COLLECTION)
+                ->whereNotIn('mediable_id', SiteSetting::query()->select('id'))->delete();
+        }
+        $this->load($stored);
+        $this->rememberSaved();
+        $this->resetErrorBag();
     }
 }

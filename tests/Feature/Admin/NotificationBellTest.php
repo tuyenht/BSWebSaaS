@@ -1,8 +1,10 @@
 <?php
 
 use App\Modules\Admin\Livewire\NotificationBell;
+use App\Modules\Admin\Support\NotificationLink;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
+use App\Modules\Notifications\Models\SiteNotification;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Http\Request;
@@ -150,6 +152,27 @@ it('reads the two-step notice as turned off or turned on, each with its own link
         ->toContain('href="/admin/account?tab=security"')
         // turned on reads as a check, not as the danger of turned off
         ->toContain('data-t="warn"')->toContain('data-t="danger"');
+});
+
+it('reads the move to a new phone as a calm notice leading to the reader\'s own account security', function (): void {
+    $me = nbMember();
+    nbNotice($me, 1, 'security.two_factor_disabled', ['sentence' => 'moved', 'at' => '13/11/2026 11:00']);
+
+    $html = app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($me)->test(NotificationBell::class)->call('load')->html());
+
+    // two-step sign-in stays on: no danger, no «turn it back on», and the member's own page, not
+    // the website's settings (a plain member may not open those)
+    expect($html)
+        ->toContain('Ứng dụng xác thực 2 lớp của tài khoản đã được chuyển sang điện thoại mới lúc 13/11/2026 11:00.')
+        ->toContain('data-t="info"')->not->toContain('data-t="danger"')
+        ->toContain('href="/admin/account?tab=security"')->toContain('Mở Bảo mật tài khoản')
+        ->not->toContain('Bật lại xác thực 2 lớp')->not->toContain('/admin/settings/security');
+
+    // on the console it leads to the operator's own account there
+    app()->instance('request', Request::create('http://'.config('tenancy.platform_host').'/account'));
+    $notice = (new SiteNotification)->forceFill(['kind' => 'security.two_factor_disabled', 'data' => ['sentence' => 'moved', 'at' => '13/11/2026 11:00']]);
+    expect(NotificationLink::for($notice))
+        ->toBe(['url' => route('platform.account', ['tab' => 'security'], false), 'act' => 'Mở Bảo mật tài khoản']);
 });
 
 it('marks one notice read when opened and follows its address', function (): void {

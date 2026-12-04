@@ -151,3 +151,35 @@ it('takes a recovery code inside a transaction the request already holds', funct
     expect($ok)->toBeTrue()
         ->and(storedRecoveryCodes($user))->toBe(array_slice($codes, 1));
 });
+
+it('refuses a move for a member loaded before the secret changed, reading the row again under its lock', function (): void {
+    [$user] = recoveryMember();
+    $service = app(TwoFactorService::class);
+    $stale = User::query()->findOrFail($user->id); // the request loaded the member here
+    $from = $service->fingerprint($stale->two_factor_secret);
+
+    // meanwhile another request moved the app (or turned it off and on again)
+    $changed = $service->generateSecret();
+    User::query()->findOrFail($user->id)->forceFill(['two_factor_secret' => $changed])->save();
+
+    $new = $service->generateSecret();
+    expect($service->moveTo($stale, $from, $new, totpCode($new), null))->toBe(TwoFactorService::MOVE_CHANGED)
+        ->and(User::query()->findOrFail($user->id)->two_factor_secret)->toBe($changed);
+});
+
+it('refuses a move with a recovery code used after the member was loaded, reading the row again under its lock', function (): void {
+    [$user, $codes] = recoveryMember();
+    $service = app(TwoFactorService::class);
+    $stale = User::query()->findOrFail($user->id);
+    $from = $service->fingerprint($stale->two_factor_secret);
+
+    // the same code signs in elsewhere meanwhile
+    expect($service->consumeRecoveryCode(User::query()->findOrFail($user->id), $codes[0]))->toBeTrue();
+    $secret = User::query()->findOrFail($user->id)->two_factor_secret;
+
+    $new = $service->generateSecret();
+    expect($service->moveTo($stale, $from, $new, totpCode($new), TwoFactorService::recoveryDigest($codes[0])))
+        ->toBe(TwoFactorService::MOVE_RECOVERY_GONE)
+        ->and(User::query()->findOrFail($user->id)->two_factor_secret)->toBe($secret)
+        ->and(storedRecoveryCodes($user))->toBe(array_slice($codes, 1));
+});
