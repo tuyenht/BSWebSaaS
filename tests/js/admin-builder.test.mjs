@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
-import { blankHtml, builder, BYTES, CODE_WAIT, CODES, current, fieldHint, fieldsIn, fit, fold, formsKeeper, history, insPick, makeNonce, markHint, matchField, moved, pacer, pageCode, rankTemplates, record, stamp, STEPS, tplPick, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
+import { blankHtml, builder, BYTES, CODE_WAIT, CODES, current, fieldGroups, fieldHint, fieldsIn, fit, fold, formsKeeper, history, insPick, makeNonce, markHint, matchField, moved, pacer, pageCode, rankTemplates, record, stamp, STEPS, tplPick, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
 
 const ORIGIN = 'https://admin.example.test';
 const shownWin = { name: 'shown' };
@@ -1946,4 +1946,89 @@ test('the builder marks a field for a pointer\'s click on the page only; a keybo
     click({ i: 1, kb: false, hint: { text: 'x'.repeat(301), img: '' } });
     await frame();
     assert.deepEqual([b.sel, marked()], [1, 0], 'a hint too long: chosen, nothing marked');
+});
+
+// The panel's fields in board 27's groups (FieldGroups.php + bsFieldGroups).
+test('field groups: the first opens at the start; a member\'s toggles stay until a click on the page opens only one', () => {
+    const g = fieldGroups('text');
+    assert.deepEqual([g.isOpen('text'), g.isOpen('btn')], [true, false]);
+    g.toggle('btn');
+    g.toggle('text');
+    assert.deepEqual([g.isOpen('text'), g.isOpen('btn')], [false, true], 'each group on its own');
+    g.toggle('media');
+    assert.deepEqual([g.isOpen('btn'), g.isOpen('media')], [true, true], 'several may be open');
+    g.only('media');
+    assert.deepEqual([g.isOpen('text'), g.isOpen('btn'), g.isOpen('media')], [false, false, true]);
+    g.only(null);
+    assert.deepEqual([g.isOpen('text'), g.isOpen('media')], [true, false], 'no field: the first again');
+});
+
+function groupsDom(t) {
+    const dom = new JSDOM(`<!doctype html><body><div id="pb-right"><div class="pb-form"><div class="block-props" data-pb-groups="1">
+        <div class="pb-grp" data-pb-grp="text"><button type="button" aria-controls="g-text">Chữ</button><div id="g-text">
+            <label>Tiêu đề <input type="text" wire:model="blocks.1.props.heading"></label></div></div>
+        <div class="pb-grp" data-pb-grp="btn"><button type="button" aria-controls="g-btn">Nút bấm</button><div id="g-btn" style="display: none">
+            <label>Chữ trên nút <input type="text" wire:model="blocks.1.props.cta_label"></label></div></div>
+    </div></div></div><button id="out">x</button></body>`, { url: `${ORIGIN}/admin`, pretendToBeVisual: true });
+    const w = dom.window;
+    const d = w.document;
+    d.querySelector('[wire\\:model="blocks.1.props.heading"]').value = 'Gia công cơ khí chính xác';
+    d.querySelector('[wire\\:model="blocks.1.props.cta_label"]').value = 'Nhận báo giá';
+    // shown = not inside an element hidden with display: none (as Alpine's x-show hides a group)
+    w.Element.prototype.getClientRects = function () {
+        return this.closest('[style*="display: none"]') ? [] : [{}];
+    };
+    const scrolled = [];
+    w.Element.prototype.scrollIntoView = function () {
+        scrolled.push(this.textContent.trim());
+    };
+    w.matchMedia = () => ({ matches: false });
+    const box = d.querySelector('[data-pb-groups]');
+    // bsFieldGroups on the box, drawing x-show by hand
+    const g = fieldGroups('text');
+    const draw = () => d.querySelectorAll('[data-pb-grp]').forEach((el) => {
+        el.lastElementChild.style.display = g.isOpen(el.dataset.pbGrp) ? '' : 'none';
+    });
+    box.addEventListener('pb-grp', (e) => {
+        g.only(e.detail);
+        draw();
+    });
+    const names = ['window', 'document', 'Node', 'requestAnimationFrame'];
+    for (const name of names) {
+        globalThis[name] = name === 'window' ? w : name === 'document' ? d : w[name];
+    }
+    t.after(() => {
+        for (const name of names) {
+            delete globalThis[name];
+        }
+        w.close();
+    });
+
+    return { d, panel: d.getElementById('pb-right'), g, draw, scrolled };
+}
+
+test('a click on the page opens the group of the field it marks, closes the others, then shows the field', async (t) => {
+    const { d, panel, g, scrolled } = groupsDom(t);
+    const at = await markHint(panel, 1, { text: 'Nhận báo giá', img: '' });
+    assert.equal(at?.textContent.trim(), 'Chữ trên nút');
+    assert.deepEqual([g.isOpen('btn'), g.isOpen('text')], [true, false]);
+    assert.equal(d.getElementById('g-btn').style.display, '', 'the group shows');
+    assert.deepEqual(scrolled, ['Chữ trên nút'], 'scrolled to once its group shows');
+    assert.ok(at.classList.contains('pb-hit'));
+});
+
+test('a member\'s own toggle is kept until the next click on the page; a click with no field opens the first group only', async (t) => {
+    const { panel, g, draw } = groupsDom(t);
+    g.toggle('btn');
+    draw();
+    assert.deepEqual([g.isOpen('text'), g.isOpen('btn')], [true, true], 'kept: nothing on the page was clicked');
+    assert.equal(await markHint(panel, 1, { text: 'Không có ở đây', img: '' }), null);
+    assert.deepEqual([g.isOpen('text'), g.isOpen('btn')], [true, false]);
+    g.toggle('text');
+    g.toggle('btn');
+    draw();
+    assert.equal(await markHint(panel, 1, null), null, 'a click with no hint');
+    assert.deepEqual([g.isOpen('text'), g.isOpen('btn')], [true, false]);
+    assert.equal((await markHint(panel, 1, { text: 'Gia công cơ khí chính xác', img: '' }))?.textContent.trim(), 'Tiêu đề');
+    assert.deepEqual([g.isOpen('text'), g.isOpen('btn')], [true, false]);
 });
