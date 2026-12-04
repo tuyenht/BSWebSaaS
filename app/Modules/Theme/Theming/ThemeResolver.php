@@ -247,9 +247,11 @@ final readonly class ThemeResolver
     /**
      * The colour sets a section can pick (StyleProps::SCHEMES; "Bộ màu" in the editor), as roles
      * `sch-{set}-{role}`: bg, head, body, link, pri-bg / pri-fg / pri-hover (the main button), sec-fg (the
-     * outlined button). Text is fitted to 4.5:1 on its background and the button fill to 3:1
-     * (ReadableColor), so any brand reads well; a fill no text reaches 4.5:1 on (a mid-tone brand
-     * on the brand set or a button) is shifted until it does. `light` is the page itself and uses the roles
+     * outlined button). Text is fitted to 4.5:1 on its background (ReadableColor), so any brand
+     * reads well. The main button on `soft` keeps the exact brand colour whenever white or the ink reaches
+     * 4.5:1 on it (a labelled button needs no 3:1 against the band, WCAG 1.4.3); on `dark` its fill is
+     * still held to 3:1 against the band. A fill no text reaches 4.5:1 on (a mid-tone brand on the brand
+     * set or a button) is shifted until it does. `light` is the page itself and uses the roles
      * above, so it prints nothing. A seed that is not hex cannot be measured and is used as it is.
      *
      * @param  array<string, string>  $variables
@@ -273,7 +275,7 @@ final readonly class ThemeResolver
                 'head' => $fit($ink, $soft),
                 'body' => $fit($variables['body'], $soft),
                 'link' => $fit($primary, $soft),
-                'pri-bg' => $fit($primary, $soft, self::FILL_CONTRAST),
+                'pri-bg' => $primary,
             ],
             'brand' => [
                 'bg' => $brand,
@@ -295,7 +297,7 @@ final readonly class ThemeResolver
         $roles = [];
         foreach ($sets as $set => $role) {
             if (! isset($role['pri-fg'])) {
-                [$role['pri-bg'], $role['pri-fg']] = $this->fillWithText($role['pri-bg'], $ink, $role['bg']);
+                [$role['pri-bg'], $role['pri-fg']] = $this->fillWithText($role['pri-bg'], $ink, $set === 'soft' ? null : $role['bg']);
             }
             $role['sec-fg'] = $role['head'];
             $role['pri-hover'] = $this->hoverFill($role['pri-bg'], $role['pri-fg']);
