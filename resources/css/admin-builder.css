@@ -1106,6 +1106,23 @@ html.pb-lock body {
     padding: 15px;
 }
 
+/* the field holding what was clicked on the page (board 27, admin-builder.js markHint): the accent's
+   tint with a 3px bar at its start; a list's item card gets the accent's outline. The tint is the
+   10% mix the chosen rows use, so the field's text keeps its contrast; the padding is taken back
+   by the margin, so nothing around it moves */
+.pb-form label.pb-hit {
+    margin: -6px -8px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--color-primary-text) 10%, var(--color-surface));
+    box-shadow: inset 3px 0 0 var(--color-primary-text);
+}
+
+.pb-form .prop-list__item.pb-hit {
+    outline: 2px solid var(--color-primary-text);
+    outline-offset: 0;
+}
+
 /* ---- the three-button «Còn thay đổi chưa lưu» (SweetAlert2, board 27:971): «Ở lại» and «Thoát không
    lưu» as outlines, the second in the danger colour; stacked on a phone ------------------------- */
 .bs-swal-out {
