@@ -218,3 +218,38 @@ it('never turns the panel photo band on for a block with a photo of its own', fu
             ->assertSet('blocks.0.props.overlay', 60);
     }, ['entries.view', 'entries.create', 'entries.edit.any', 'media.view']);
 });
+
+it('offers a section heading\'s alignment and decoration on the look panel, not in the content form', function (): void {
+    // board 27: «Tiêu đề khối — căn / trang trí» sit on the «Trình bày» tab of a block that draws a heading
+    lookEditor([['type' => 'features', 'props' => ['heading' => 'Một']], ['type' => 'richtext', 'props' => ['heading' => 'Hai']]], function (Testable $test): void {
+        $test->assertSee(__('entries.prop.heading_decor'))
+            ->assertSee(__('entries.look_heading_decor_inherit'))
+            ->assertSeeHtml("setLook(0, 'heading_align', 'left')")
+            ->assertSeeHtml("setLook(0, 'heading_decor', \$event.target.value)")
+            // the content form no longer draws them
+            ->assertDontSeeHtml('blocks.0.props.heading_decor"')
+            ->assertDontSeeHtml('blocks.0.props.heading_align"')
+            // a block with no section heading is not offered them
+            ->assertDontSeeHtml("setLook(1, 'heading_align'")
+            ->assertDontSeeHtml("setLook(1, 'heading_decor'");
+    });
+});
+
+it('keeps a listed heading choice only on a block that draws a section heading', function (): void {
+    lookEditor([['type' => 'features', 'props' => ['heading' => 'Một']], ['type' => 'richtext', 'props' => ['heading' => 'Hai']]], function (Testable $test): void {
+        $test->call('setLook', 0, 'heading_align', 'left')
+            ->call('setLook', 0, 'heading_decor', 'laurel')
+            ->assertSet('blocks.0.props.heading_align', 'left')
+            ->assertSet('blocks.0.props.heading_decor', 'laurel')
+            ->assertSeeHtml('value="laurel" selected')
+            // a value that is not listed is ignored
+            ->call('setLook', 0, 'heading_decor', 'rainbow')
+            ->call('setLook', 0, 'heading_align', 'right')
+            ->assertSet('blocks.0.props.heading_decor', 'laurel')
+            ->assertSet('blocks.0.props.heading_align', 'left')
+            // the block without a heading keeps its props as they are
+            ->call('setLook', 1, 'heading_decor', 'laurel')
+            ->call('setLook', 1, 'heading_align', 'left')
+            ->assertSet('blocks.1.props', ['heading' => 'Hai']);
+    });
+});

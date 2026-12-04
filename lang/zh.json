@@ -4447,6 +4447,8 @@
     "entries.look_align": "文字对齐",
     "entries.look_align_left": "左",
     "entries.look_align_center": "居中",
+    "entries.look_heading_decor_inherit": "跟随整体主题",
+    "entries.look_heading_decor_none": "无装饰",
     "entries.look_split": "分别设置上下间距",
     "entries.look_corner": "柔和圆角",
     "entries.look_shadow": "轻微阴影",

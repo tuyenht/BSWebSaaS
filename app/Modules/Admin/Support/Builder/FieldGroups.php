@@ -49,14 +49,15 @@ final class FieldGroups
     private const int ADDRESS_CHARS = 30;
 
     /**
-     * Whether the content form draws this prop: not a look (StyleProps / list display: «Trình bày»),
+     * Whether the content form draws this prop: not a look (StyleProps, the section heading's decoration
+     * and alignment, list display: all on «Trình bày», board 27),
      * not a background video (kept as saved), not an article grid's old slug (its category is picked).
      *
      * @param  array<array-key, mixed>  $spec
      */
     public static function drawn(string $type, string $prop, array $spec): bool
     {
-        return ! in_array($spec['group'] ?? null, ['style', 'display'], true)
+        return ! in_array($spec['group'] ?? null, ['style', 'heading', 'display'], true)
             && ($spec['type'] ?? null) !== 'video'
             && ! ($type === GridCategoryKey::TYPE && $prop === 'taxonomy_slug');
     }

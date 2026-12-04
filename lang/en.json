@@ -4447,6 +4447,8 @@
     "entries.look_align": "Text alignment",
     "entries.look_align_left": "Left",
     "entries.look_align_center": "Centre",
+    "entries.look_heading_decor_inherit": "Follow the theme",
+    "entries.look_heading_decor_none": "No decoration",
     "entries.look_split": "Set space above and below separately",
     "entries.look_corner": "Soft corners",
     "entries.look_shadow": "Light shadow",
