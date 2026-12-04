@@ -50,7 +50,7 @@ it('rings focus in the white ink of the navy Customizer header, not the navy acc
 it('heads a list table in the muted role', function (): void {
     // the operator's website list draws the shared list's header row, which the list stylesheet paints muted
     $this->artisan('rbac:sync')->assertSuccessful();
-    $operator = User::factory()->create();
+    $operator = User::factory()->withAuthenticatorApp()->create();
     app(PlatformAccess::class)->onPlatform(fn () => $operator->assignRole('super_admin'));
     app(PlatformAccess::class)->forgetMemo();
     $html = $this->actingAs($operator->fresh() ?? $operator)->get('http://'.(string) config('tenancy.platform_host').'/sites')->assertOk()->getContent();

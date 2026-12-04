@@ -118,7 +118,7 @@ it('reads nothing for the dots when the menu shows neither Email nor Tích hợp
 
 it('marks «Email hệ thống» on the platform console until the platform has a sender', function (): void {
     $host = (string) config('tenancy.platform_host');
-    $operator = User::factory()->create();
+    $operator = User::factory()->withAuthenticatorApp()->create();
     app(PlatformAccess::class)->onPlatform(fn () => $operator->assignRole('super_admin'));
     app(PlatformAccess::class)->forgetMemo();
 

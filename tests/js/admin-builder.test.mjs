@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
-import { blankHtml, builder, BYTES, CODE_WAIT, CODES, current, fit, fold, formsKeeper, history, insPick, makeNonce, moved, pacer, pageCode, rankTemplates, record, stamp, STEPS, tplPick, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
+import { blankHtml, builder, BYTES, CODE_WAIT, CODES, current, fieldHint, fieldsIn, fit, fold, formsKeeper, history, insPick, makeNonce, markHint, matchField, moved, pacer, pageCode, rankTemplates, record, stamp, STEPS, tplPick, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
 
 const ORIGIN = 'https://admin.example.test';
 const shownWin = { name: 'shown' };
@@ -1759,4 +1759,191 @@ test('«Sao chép» says when the browser blocks the clipboard and selects the t
     assert.equal(part.toast.text, 'BLOCKED');
     assert.equal(part.toast.tone, 'error');
     assert.equal(selected, true);
+});
+
+// A click on the page also marks the field that holds what was clicked (board 27).
+const field = (value, src = '') => ({ value, src });
+
+test('the field for what was clicked: the exact words first, then the words held once HTML and spacing are set aside', () => {
+    const fields = [field('Dịch vụ của chúng tôi'), field('Dịch vụ'), field('<p>Chúng tôi <strong>làm</strong>\n web</p>')];
+    assert.equal(matchField(fields, { text: '  Dịch vụ ', img: '' }), 1, 'exact (trimmed) beats a longer value holding it');
+    assert.equal(matchField(fields, { text: 'Chúng tôi làm web', img: '' }), 2, 'HTML stripped');
+    assert.equal(matchField(fields, { text: 'làm web', img: '' }), 2, 'held inside a value');
+    assert.equal(matchField([field('Xem'), field('Xem thêm')], { text: 'Xem thêm chi tiết', img: '' }), 1,
+        'words that hold a value: the value that covers most of them');
+    assert.equal(matchField([field('Đọc'), field('ab')], { text: 'ab cd', img: '' }), -1, 'a value under 3 characters is never found inside the words');
+    assert.equal(matchField([field('Giới thiệu')], { text: 'Liên hệ', img: '' }), -1, 'no match: nothing (never a guess)');
+    assert.equal(matchField([field('ab cd')], { text: 'b', img: '' }), -1, 'words under 3 characters are found only exactly');
+    assert.equal(matchField([], { text: 'x', img: '' }), -1);
+    assert.equal(matchField([field('Tom & Jerry')], { text: 'Tom & Jerry', img: '' }), 0);
+    assert.equal(matchField([field('Tom &amp; Jerry, ngày')], { text: 'Tom & Jerry', img: '' }), 0, 'entities read as their characters');
+});
+
+test('the field for what was clicked: the shortest value holding the words wins; a picture by its file name', () => {
+    const fields = [field('Thiết kế website chuyên nghiệp cho doanh nghiệp'), field('Thiết kế website chuyên nghiệp'), field('website chuyên nghiệp nhé')];
+    assert.equal(matchField(fields, { text: 'website chuyên', img: '' }), 2, 'shortest');
+    const pics = [field('', '/m/abc/hero-111111111111.webp?w=320'), field('', '/m/abc/team-222222222222.webp?w=320')];
+    assert.equal(matchField(pics, { text: '', img: 'team-222222222222.webp' }), 1);
+    assert.equal(matchField(pics, { text: '', img: 'other-3.webp' }), -1);
+    assert.equal(matchField([field('Đội ngũ'), ...pics], { text: '', img: 'hero-111111111111.webp' }), 1, 'words are not looked at for a picture');
+});
+
+test('a hint is believed only as words or a file name of bounded length; a bad one is dropped, the choice kept', () => {
+    assert.deepEqual(fieldHint({ text: 'Xin chào', img: '' }), { text: 'Xin chào', img: '' });
+    assert.deepEqual(fieldHint({ img: 'a.webp' }), { text: '', img: 'a.webp' });
+    for (const bad of [null, 'x', [], { text: 5 }, { text: 'x'.repeat(301) }, { img: 'x'.repeat(201) }, { text: '  ', img: '' }, { text: 'x', img: {} }]) {
+        assert.equal(fieldHint(bad), null, JSON.stringify(bad));
+    }
+    const at = (data) => trusted(msg({ nonce: 'a'.repeat(32), type: 'select', i: 1, kb: false, ...data }), ctx);
+    assert.deepEqual(at({ hint: { text: 'Xin chào', img: '' } }).hint, { text: 'Xin chào', img: '' });
+    const big = at({ hint: { text: 'x'.repeat(5000), img: '' } });
+    assert.deepEqual([big.i, 'hint' in big], [1, false], 'oversize: the block is chosen, no field looked for');
+    assert.equal('hint' in at({ hint: { text: ['x'] } }), false, 'not a string');
+    assert.equal(trusted(msg({ nonce: 'a'.repeat(32), type: 'select', i: 1, hint: { text: 'Xin chào' } }, { origin: 'https://evil.test' }), ctx), null, 'another origin: nothing');
+});
+
+test('the frame says what was under the pointer in the chosen block: the smallest element with words, a picture\'s file name; never from the keyboard', async (t) => {
+    const { w, doc, sent, tell, layer } = await bridge(t, [0, 1]);
+    tell({ type: 'init', names: ['A', 'B'], say: SAY });
+    // block 1 is at 100..200: a heading over the top half, a picture under it
+    const sec = doc.querySelector('[data-pb-i="1"]');
+    sec.innerHTML = '<div><h2>  Dịch vụ <em>web</em> </h2><img src="https://cdn.test/m/abc/team-222222222222.webp?w=640"></div>';
+    const rect = (el, top, h) => (el.getBoundingClientRect = () => ({ top, left: 0, right: 1000, bottom: top + h, width: 1000, height: h }));
+    rect(sec.firstChild, 100, 100);
+    rect(sec.querySelector('h2'), 100, 50);
+    sec.querySelector('em').getBoundingClientRect = () => ({ top: 110, left: 400, right: 450, bottom: 130, width: 50, height: 20 });
+    rect(sec.querySelector('img'), 150, 50);
+    const pick = layer().querySelector('.pbx-pick[data-i="1"]');
+    const click = (x, y, detail = 1) => pick.dispatchEvent(new w.MouseEvent('click', { bubbles: true, detail, clientX: x, clientY: y }));
+    const last = () => sent.filter((s) => s.m.type === 'select').at(-1).m;
+
+    click(100, 120);
+    assert.deepEqual(last().hint, { text: 'Dịch vụ web', img: '' }, 'the heading, spacing folded');
+    click(420, 120);
+    assert.deepEqual(last().hint, { text: 'web', img: '' }, 'the smallest element there');
+    click(100, 170);
+    assert.deepEqual(last().hint, { text: '', img: 'team-222222222222.webp' });
+    pick.click();
+    assert.equal('hint' in last(), false, 'a keyboard pick says nothing more');
+    assert.equal(last().kb, true);
+    click(100, 120);
+    assert.notEqual(trusted({ origin: ORIGIN, source: loadingWin, data: { ...last(), nonce: 'b'.repeat(32) } }, { ...ctx, frames: { shown: frames.loading, loading: null } }), null, 'the editor believes it');
+});
+
+function panelDom(t) {
+    const dom = new JSDOM(`<!doctype html><body><div id="pb-right"><div class="pb-form">
+        <label>Tiêu đề <input type="text" wire:model="blocks.1.props.title"></label>
+        <label>Mô tả <textarea wire:model.blur="blocks.1.props.text"></textarea></label>
+        <label>Ảnh <span data-picker-home><img class="image-prop__preview" src="/m/abc/team-222222222222.webp?w=320"><button type="button" wire:click="openBlockImagePicker('1.props.image')">Chọn</button></span></label>
+        <fieldset class="prop-list"><div class="prop-list__item"><label>Nhãn <input type="text" wire:model="blocks.1.props.items.0.label"></label></div></fieldset>
+        <label>Khác <input type="text" wire:model="blocks.10.props.title"></label>
+        <label>Kiểu <input type="radio" wire:model="blocks.1.props.align" value="Dịch vụ"></label>
+    </div></div><button id="out">x</button></body>`, { url: `${ORIGIN}/admin`, pretendToBeVisual: true });
+    const w = dom.window;
+    const d = w.document;
+    d.querySelector('[wire\\:model="blocks.1.props.title"]').value = 'Dịch vụ';
+    d.querySelector('textarea').value = '<p>Chúng tôi <b>làm</b> web</p>';
+    d.querySelector('[wire\\:model="blocks.1.props.items.0.label"]').value = 'Gói Cơ bản';
+    d.querySelector('[wire\\:model="blocks.10.props.title"]').value = 'Dịch vụ';
+    const scrolled = [];
+    w.Element.prototype.getClientRects = function () {
+        return [{}];
+    };
+    w.Element.prototype.scrollIntoView = function (o) {
+        scrolled.push([this.textContent.trim().split(/\s/)[0], o]);
+    };
+    w.matchMedia = (q) => ({ matches: q.includes('reduce') });
+    const names = ['window', 'document', 'Node', 'requestAnimationFrame'];
+    for (const name of names) {
+        globalThis[name] = name === 'window' ? w : name === 'document' ? d : w[name];
+    }
+    t.after(() => {
+        for (const name of names) {
+            delete globalThis[name];
+        }
+        w.close();
+    });
+
+    return { w, d, panel: d.getElementById('pb-right'), scrolled };
+}
+
+test('the panel reads block i\'s fields by wire:model only, a picture by its «Chọn ảnh» call', (t) => {
+    const { panel } = panelDom(t);
+    const fields = fieldsIn(panel, 1);
+    assert.deepEqual(fields.map((f) => f.value), ['Dịch vụ', '<p>Chúng tôi <b>làm</b> web</p>', '', 'Gói Cơ bản'],
+        'not block 10, not a choice button');
+    assert.equal(fields[2].src, '/m/abc/team-222222222222.webp?w=320');
+    assert.equal(fields[3].at.className, 'prop-list__item', 'a list\'s field is marked by its item card');
+    assert.equal(fields[0].at.tagName, 'LABEL');
+});
+
+test('a click on the page marks the field holding it and shows it; the mark goes at a click elsewhere or the next choice', async (t) => {
+    const { w, d, panel, scrolled } = panelDom(t);
+    const marked = () => Array.from(d.querySelectorAll('.pb-hit')).map((el) => el.textContent.trim().split(/\s/)[0]);
+
+    let at = await markHint(panel, 1, { text: 'Dịch vụ', img: '' });
+    assert.deepEqual(marked(), ['Tiêu'], 'block 1\'s field, not block 10\'s');
+    assert.deepEqual(scrolled.at(-1), ['Tiêu', { block: 'nearest', behavior: 'auto' }], 'no motion when the system asks for less');
+
+    // a click inside the field keeps it; elsewhere takes it away
+    at.querySelector('input').dispatchEvent(new w.Event('pointerdown', { bubbles: true }));
+    assert.deepEqual(marked(), ['Tiêu']);
+    d.getElementById('out').dispatchEvent(new w.Event('pointerdown', { bubbles: true }));
+    assert.deepEqual(marked(), []);
+
+    at = await markHint(panel, 1, { text: 'làm web', img: '' });
+    assert.deepEqual(marked(), ['Mô']);
+    await markHint(panel, 1, { text: 'Gói Cơ bản', img: '' });
+    assert.deepEqual(marked(), ['Nhãn'], 'the next choice moves the mark: one at a time; a list item\'s card');
+    await markHint(panel, 1, { text: '', img: 'team-222222222222.webp' });
+    assert.deepEqual(marked(), ['Ảnh']);
+    assert.equal(await markHint(panel, 1, { text: 'Không có ở đây', img: '' }), null);
+    assert.deepEqual(marked(), [], 'no match: nothing marked');
+    assert.equal(await markHint(panel, 1, { text: 'Dịch vụ', img: '' }, () => false), null, 'the block was let go meanwhile');
+    assert.deepEqual(marked(), []);
+    d.getElementById('out').focus();
+    await markHint(panel, 1, { text: 'Dịch vụ', img: '' });
+    d.querySelector('textarea').focus();
+    assert.deepEqual(marked(), [], 'the focus moved elsewhere (the keyboard)');
+});
+
+test('the form not drawn yet: the mark waits a few frames for it, then gives up', async (t) => {
+    const { w, panel } = panelDom(t);
+    let shown = false;
+    w.Element.prototype.getClientRects = function () {
+        return shown ? [{}] : [];
+    };
+    const later = markHint(panel, 1, { text: 'Dịch vụ', img: '' });
+    await new Promise((r) => w.requestAnimationFrame(() => w.requestAnimationFrame(r)));
+    shown = true;
+    assert.equal((await later)?.tagName, 'LABEL');
+    shown = false;
+    assert.equal(await markHint(panel, 1, { text: 'Dịch vụ', img: '' }), null);
+});
+
+test('the builder marks a field for a pointer\'s click on the page only; a keyboard pick keeps its focus and marks nothing', async (t) => {
+    const { w, d } = panelDom(t);
+    const b = builder({ preview: '/p', say: {}, lib: {} });
+    b.$wire = { $id: 'ed', locale: 'vi', title: 'Trang', blocks: [{ type: 'cta' }, { type: 'hero' }] };
+    b.$nextTick = (f) => f();
+    b.$refs = {};
+    const win = {};
+    const nonce = 'n'.repeat(32);
+    b.count = 2;
+    b.shown = 'a';
+    b.frames.a = { win, nonce, rev: b.rev, print: b.printNow() };
+    const click = (data) => b.message({ origin: ORIGIN, source: win, data: { type: 'select', nonce, ...data } });
+    const frame = () => new Promise((r) => w.requestAnimationFrame(r));
+    const marked = () => d.querySelectorAll('.pb-hit').length;
+
+    click({ i: 1, kb: false, hint: { text: 'Dịch vụ', img: '' } });
+    assert.equal(b.sel, 1);
+    await frame();
+    assert.equal(marked(), 1);
+    click({ i: 0, kb: true, hint: { text: 'Dịch vụ', img: '' } });
+    await frame();
+    assert.deepEqual([b.sel, marked()], [0, 0], 'from the keyboard: chosen, nothing marked');
+    click({ i: 1, kb: false, hint: { text: 'x'.repeat(301), img: '' } });
+    await frame();
+    assert.deepEqual([b.sel, marked()], [1, 0], 'a hint too long: chosen, nothing marked');
 });

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Livewire\Platform\Plans;
 
+use App\Modules\Admin\Livewire\Concerns\ConsoleOnly;
 use App\Modules\Admin\Support\Plans\PlanAccess;
 use App\Modules\Admin\Support\Plans\PlanCatalog;
 use App\Modules\Admin\Support\PlatformPlans;
@@ -45,6 +46,8 @@ use Livewire\Component;
 #[Layout('admin::layouts.platform')]
 final class Index extends Component
 {
+    use ConsoleOnly;
+
     public const array PER_PAGE = [10, 20, 50];
 
     public const array FILTERS = ['all', 'sold', 'off'];

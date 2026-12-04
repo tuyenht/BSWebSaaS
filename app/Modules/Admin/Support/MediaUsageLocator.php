@@ -19,6 +19,7 @@ use App\Modules\Cms\Taxonomy\TaxonomyTree;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Models\Mediable;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\BrandMediaIds;
 use App\Modules\Tenancy\Models\SiteProfile;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\Builder as QueryBuilder;
@@ -520,11 +521,7 @@ final readonly class MediaUsageLocator
         // NOT IN with a NULL in the list matches nothing, so categories without a picture stay out.
         $categoryMediaIds = Taxonomy::query()->whereNotNull('cover_media_id')->select('cover_media_id');
         // The four brand image columns of the site's profile, as one list of ids (no NULLs).
-        $brandColumns = array_values(SiteProfile::IMAGE_COLUMNS);
-        $brandMediaIds = SiteProfile::query()->whereNotNull($brandColumns[0])->select($brandColumns[0]);
-        foreach (array_slice($brandColumns, 1) as $column) {
-            $brandMediaIds->unionAll(SiteProfile::query()->whereNotNull($column)->select($column));
-        }
+        $brandMediaIds = BrandMediaIds::query();
 
         if ($used) {
             // One more list: inside an OR a question asked file by file is never planned as a join, only

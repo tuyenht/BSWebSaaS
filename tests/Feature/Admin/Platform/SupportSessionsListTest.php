@@ -42,7 +42,7 @@ beforeEach(function (): void {
 
 function slStaff(string $role, string $name = ''): User
 {
-    $user = User::factory()->create(['name' => $name !== '' ? $name : 'Staff '.$role.' '.Str::random(4)]);
+    $user = User::factory()->withAuthenticatorApp()->create(['name' => $name !== '' ? $name : 'Staff '.$role.' '.Str::random(4)]);
     app(PlatformAccess::class)->onPlatform(fn () => $user->assignRole($role));
     app(PlatformAccess::class)->forgetMemo();
 
