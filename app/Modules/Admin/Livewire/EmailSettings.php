@@ -2,6 +2,7 @@
 
 namespace App\Modules\Admin\Livewire;
 
+use App\Modules\Admin\Livewire\Concerns\ConsoleOnly;
 use App\Modules\Admin\Livewire\Concerns\ShowsSettingsToast;
 use App\Modules\Admin\Livewire\Concerns\TracksSavedState;
 use App\Modules\Admin\Livewire\Concerns\WithMediaLibraryPicker;
@@ -68,6 +69,7 @@ use Throwable;
  */
 final class EmailSettings extends Component
 {
+    use ConsoleOnly;
     use ShowsSettingsToast;
     use TracksSavedState;
     use WithMediaLibraryPicker {
@@ -233,6 +235,12 @@ final class EmailSettings extends Component
         abort_unless(Gate::allows('settings.manage'), 403);
         // Never on someone's behalf: staff signed in for support cannot change this.
         app(SupportSession::class)->forbid();
+    }
+
+    /** The system default is the console's face (ConsoleOnly); a website's own sender is not. */
+    protected function isConsoleFace(): bool
+    {
+        return $this->scope === 'platform';
     }
 
     public function mount(string $scope = 'site'): void

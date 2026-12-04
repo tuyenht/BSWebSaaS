@@ -55,4 +55,16 @@ class UserFactory extends Factory
             'email_verified_at' => null,
         ]);
     }
+
+    /**
+     * Indicate that the member has an authenticator app turned on (platform staff work on the
+     * console only with one). Only the confirmation is set: tests that sign in with a code use
+     * TwoFactorService to enable a real secret instead.
+     */
+    public function withAuthenticatorApp(): static
+    {
+        return $this->state(fn (array $attributes): array => [
+            'two_factor_confirmed_at' => now(),
+        ]);
+    }
 }
