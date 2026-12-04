@@ -95,7 +95,7 @@ it('keeps site defaults isolated per site', function (): void {
 
 it('emits only the scheme and the sidebar size on the platform console', function (): void {
     $host = (string) config('tenancy.platform_host');
-    $operator = User::factory()->create();
+    $operator = User::factory()->withAuthenticatorApp()->create();
     app(PlatformAccess::class)->onPlatform(fn () => $operator->assignRole('super_admin'));
     app(PlatformAccess::class)->forgetMemo();
 
@@ -116,7 +116,7 @@ it('emits only the scheme and the sidebar size on the platform console', functio
 
 it('paints an operator\'s own high contrast on the platform console too', function (): void {
     $host = (string) config('tenancy.platform_host');
-    $operator = User::factory()->create();
+    $operator = User::factory()->withAuthenticatorApp()->create();
     app(PlatformAccess::class)->onPlatform(fn () => $operator->assignRole('super_admin'));
     app(PlatformAccess::class)->forgetMemo();
 
@@ -132,7 +132,7 @@ it('paints an operator\'s own high contrast on the platform console too', functi
 
 it('renders the platform console collapsed when the operator pinned the small sidebar', function (): void {
     $host = (string) config('tenancy.platform_host');
-    $operator = User::factory()->create();
+    $operator = User::factory()->withAuthenticatorApp()->create();
     app(PlatformAccess::class)->onPlatform(fn () => $operator->assignRole('super_admin'));
     app(PlatformAccess::class)->forgetMemo();
 
@@ -193,7 +193,7 @@ it('prints the default brand colour for an unknown key', function (): void {
 it('prints the brand colour on the platform console too', function (): void {
     config(['admin.brand.color' => 'plum']);
     $host = (string) config('tenancy.platform_host');
-    $operator = User::factory()->create();
+    $operator = User::factory()->withAuthenticatorApp()->create();
     app(PlatformAccess::class)->onPlatform(fn () => $operator->assignRole('super_admin'));
     app(PlatformAccess::class)->forgetMemo();
 
@@ -267,7 +267,7 @@ it('reads the site default once per page, whatever the member pinned', function 
 it('keeps a site\'s follow-the-device off the platform console', function (): void {
     app(Tenancy::class)->enter(1, fn () => app(SettingsRepository::class)->put('admin_theme', 'config', ['scheme' => 'auto']));
     $host = (string) config('tenancy.platform_host');
-    $operator = User::factory()->create();
+    $operator = User::factory()->withAuthenticatorApp()->create();
     app(PlatformAccess::class)->onPlatform(fn () => $operator->assignRole('super_admin'));
     app(PlatformAccess::class)->forgetMemo();
 

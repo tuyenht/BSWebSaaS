@@ -2,6 +2,7 @@
 
 namespace App\Modules\Admin\Livewire\Platform\Sites;
 
+use App\Modules\Admin\Livewire\Concerns\ConsoleOnly;
 use App\Modules\Admin\Support\Sites\SiteDirectory;
 use App\Modules\Admin\Support\Sites\SitePermissions;
 use App\Modules\Identity\Models\User;
@@ -33,6 +34,8 @@ use Livewire\Component;
 #[Layout('admin::layouts.platform')]
 final class Index extends Component
 {
+    use ConsoleOnly;
+
     /** Where this list's choices live in the member's preferences. */
     public const string PREFS = 'platform.sites';
 
