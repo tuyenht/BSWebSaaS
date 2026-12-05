@@ -9927,11 +9927,14 @@
     "entries.ai.err_source": "The :lang version has no title yet — write and save the source version before translating.",
     "entries.ai.err_filled": "The :lang version already has content — AI fills only empty versions and never writes over your text.",
     "entries.ai.err_long": "This page is :words words long, more than the :max words of one translation — no AI words were used. Translate it in parts through «Page code».",
+    "entries.ai.err_size": "This page sends more than :max characters for one translation — no AI words were used. Translate it in parts through «Page code».",
     "entries.ai.err_quota": "This needs :words AI words but only :left are left this month — nothing was used.",
     "entries.ai.err_busy": "Another AI translation is running — no AI words were used. Try again in a few minutes.",
+    "entries.ai.err_paused": "The website's last few AI translations failed, so AI translation is paused for about :minutes min — no AI words were used. Try again after that.",
     "entries.ai.err_failed": "The translation did not go through — no AI words were used. Try again in a few minutes.",
     "entries.ai.done": "The :lang version is translated — :words AI words used, :left left.",
     "entries.ai.r_blocks": ":lang version: kept :blocks blocks in the source layout · translated :texts texts",
     "entries.ai.r_prose": ":lang version: translated :texts texts",
+    "entries.ai.r_cut": ":count short fields (title, short description, Google title/description) came out longer than :max characters and were shortened — check them.",
     "entries.ai.r_left": ":count texts could not be translated — they are still in :lang."
 }
