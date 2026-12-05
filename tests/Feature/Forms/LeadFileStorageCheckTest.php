@@ -107,7 +107,8 @@ it('says OK when the object is kept and handed out only as a download, and leave
     // the link is the one a download signs: 60 seconds, octet-stream, attachment, no-store
     expect($this->fetched)->toHaveCount(1);
     parse_str((string) parse_url($this->fetched[0], PHP_URL_QUERY), $query);
-    expect($query['X-Amz-Expires'])->toBe('60')
+    // 60 seconds from the signing call; the SDK reads its own clock, so a second can tick in between (59)
+    expect((int) $query['X-Amz-Expires'])->toBeGreaterThanOrEqual(59)->toBeLessThanOrEqual(60)
         ->and($query['response-content-type'])->toBe('application/octet-stream')
         ->and($query['response-content-disposition'])->toBe('attachment; filename="storage-check.txt"')
         ->and($query['response-cache-control'])->toBe('no-store, private')
