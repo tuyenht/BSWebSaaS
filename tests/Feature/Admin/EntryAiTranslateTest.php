@@ -537,6 +537,7 @@ it('keeps a translated short field to what its column stores, after a whole word
         'Giới thiệu công ty' => str_repeat('word ', 60),
         'Một đoạn tóm tắt' => 'SEO: '.str_repeat('x', 300),
         'Tiêu đề Google' => str_repeat('e', 254).'e'."\u{0301}".'tail',
+        'Mô tả Google' => str_repeat('f', 254)."\u{1F468}\u{200D}\u{1F469}".'tail',
     ];
     TextTranslationAgent::fake(fn (string $prompt): array => [
         'translations' => array_map(fn (string $text): string => $long[$text] ?? str_repeat('y ', 200), json_decode($prompt, true)),
@@ -556,7 +557,8 @@ it('keeps a translated short field to what its column stores, after a whole word
             ->and($en->excerpt)->toBe('SEO: '.str_repeat('x', 250))
             // never between a letter and its accent mark
             ->and($en->seo_title)->toBe(str_repeat('e', 254))
-            ->and(mb_strlen((string) $en->seo_description))->toBeLessThanOrEqual(255)
+            // nor inside an emoji sequence
+            ->and($en->seo_description)->toBe(str_repeat('f', 254))
             ->and(aitReturned($c)['lines'])->toContain(__('entries.ai.r_cut', ['count' => 4, 'max' => 255]));
     });
 });
@@ -678,7 +680,10 @@ it('answers in plain words when the failure count cannot be written or cleared',
 
         $c->call('aiTranslate', 'en');
         expect(aitReturned($c)['ok'])->toBe($answer === 'writes')
-            ->and(aitReturned($c)['message'])->toBe($answer === 'writes' ? aitReturned($c)['message'] : __('entries.ai.err_failed'));
+            ->and(aitReturned($c)['tone'])->toBe($answer === 'writes' ? 'ok' : 'error');
+        if ($answer === 'fails') {
+            expect(aitReturned($c)['message'])->toBe(__('entries.ai.err_failed'));
+        }
     });
 })->with(['fails', 'writes']);
 
@@ -695,6 +700,45 @@ it('does not count a call refused before the AI was asked', function (): void {
         $c = aitOpen($member, $page)->call('aiTranslate', 'en');
         expect(aitReturned($c)['ok'])->toBeFalse()
             ->and(RateLimiter::attempts('ai-translate-fail:1'))->toBe(0);
+        TextTranslationAgent::assertNeverPrompted();
+    });
+});
+
+it('pays only for the texts that came back translated, however the missed ones count', function (): void {
+    aitOn();
+    $markup = '<b>'.str_repeat('<i></i>', 30).'x</b>';
+    TextTranslationAgent::fake(fn (string $prompt): array => [
+        'translations' => array_map(fn (string $text): string => $text === $markup ? '' : 'ok '.$text, json_decode($prompt, true)),
+    ]);
+    $member = aitMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member, $markup): void {
+        aitLanguages('en');
+        $page = aitPage($member);
+        EntryTranslation::query()->where('entry_id', $page->id)->where('locale', 'vi')->update(['excerpt' => $markup]);
+
+        $c = aitOpen($member, $page)->call('aiTranslate', 'en');
+        expect(aitReturned($c)['ok'])->toBeTrue()
+            ->and(aitUsed())->toBe(AiWordQuota::words(['Giới thiệu công ty', 'Tiêu đề Google', 'Mô tả Google', 'Liên hệ ngay', 'Chúng tôi trả lời trong ngày', 'Gọi cho chúng tôi']));
+    });
+});
+
+it('refuses, calling nothing, a page that sends more characters than one call may', function (): void {
+    aitOn();
+    aitFake();
+    $member = aitMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        aitLanguages('en');
+        $page = aitPage($member);
+        // few words, each just under the long-part size: within 40 words, past 40 × 8 characters
+        config(['bs-ai.translate.max_words' => 40]);
+        EntryTranslation::query()->where('entry_id', $page->id)->where('locale', 'vi')
+            ->update(['excerpt' => trim(str_repeat('abcdefghijklmnopqrstuvw ', 10)), 'seo_description' => trim(str_repeat('abcdefghijklmnopqrstuvw ', 8))]);
+
+        $c = aitOpen($member, $page)->call('aiTranslate', 'en');
+        expect(aitReturned($c)['message'])->toBe(__('entries.ai.err_size', ['max' => '320']))
+            ->and(aitUsed())->toBe(0);
         TextTranslationAgent::assertNeverPrompted();
     });
 });

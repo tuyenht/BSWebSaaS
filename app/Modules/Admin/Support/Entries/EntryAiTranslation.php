@@ -75,6 +75,9 @@ final readonly class EntryAiTranslation
     /** The stored size of each translatable field beside the body (varchar(255)). */
     private const int FIELD_CHARS = 255;
 
+    /** Characters one call may send per word of `max_words` (markup included): text without spaces is capped too. */
+    private const int CHARS_PER_WORD = 8;
+
     /** A cut at a word boundary must keep at least this many characters, else the cut is exact. */
     private const int FIELD_KEEP = 200;
 
@@ -183,6 +186,9 @@ final readonly class EntryAiTranslation
         if ($words > $max) {
             return self::refuse(__('entries.ai.err_long', ['words' => self::number($words), 'max' => self::number($max)]));
         }
+        if (array_sum(array_map(mb_strlen(...), $texts)) > $max * self::CHARS_PER_WORD) {
+            return self::refuse(__('entries.ai.err_size', ['max' => self::number($max * self::CHARS_PER_WORD)]));
+        }
         $driver = config('cache.stores.'.Cast::string(config('cache.default')).'.driver');
         if (! in_array($driver, self::LOCK_DRIVERS, true) && ! ($driver === 'array' && app()->runningUnitTests())) {
             report(new RuntimeException('AI translation needs a cache store whose locks every worker shares (Valkey)'));
@@ -284,13 +290,12 @@ final readonly class EntryAiTranslation
             $answers = [];
         }
         $byText = [];
-        $missed = [];
+        $answered = [];
         foreach ($texts as $i => $text) {
             $answer = $answers[$i] ?? null;
             if (is_string($answer) && trim($answer) !== '') {
                 $byText[$text] = $answer;
-            } else {
-                $missed[] = $text;
+                $answered[] = $text;
             }
         }
         if ($byText === []) {
@@ -307,8 +312,9 @@ final readonly class EntryAiTranslation
 
             return self::refuse(__('entries.ai.err_filled', ['lang' => $toName]));
         }
-        // what came back untranslated is not paid for
-        $unpaid = min($words, AiWordQuota::words($missed));
+        // only what came back translated is paid for (the count is not additive: its length floor is
+        // over the whole list, so the translated texts are counted, never the missed ones subtracted)
+        $unpaid = max(0, $words - AiWordQuota::words($answered));
         $this->quota->refund($unpaid, $period);
         $charged -= $unpaid;
         $words -= $unpaid;
@@ -480,8 +486,9 @@ final readonly class EntryAiTranslation
 
     /**
      * A translation can run longer than its source: kept to what the column stores, cut after the last
-     * whole word that fits when that keeps at least FIELD_KEEP characters, else exactly at the column's
-     * size (text without spaces, one long word), never between a letter and its accent mark.
+     * whole word that fits when that keeps at least FIELD_KEEP characters, else at the column's size
+     * (text without spaces, one long word), never inside a character cluster (a letter and its marks,
+     * an emoji sequence, a flag).
      */
     private static function fit(string $text): string
     {
@@ -494,12 +501,10 @@ final readonly class EntryAiTranslation
         if ($words !== $head && mb_strlen(trim($words)) >= self::FIELD_KEEP) {
             return trim($words);
         }
-        $exact = mb_substr($text, 0, self::FIELD_CHARS);
-        if (preg_match('/^\p{M}/u', mb_substr($text, self::FIELD_CHARS, 1)) === 1) {
-            $exact = (string) preg_replace('/\X$/u', '', $exact);
-        }
 
-        return trim($exact);
+        // the character cluster that reaches past the size (a letter and its marks, an emoji
+        // sequence, a flag) is dropped whole
+        return trim((string) preg_replace('/\X$/u', '', $head));
     }
 
     /** A count as the admin writes it (18.500). */

@@ -9927,6 +9927,7 @@
     "entries.ai.err_source": "Bản :lang chưa có tiêu đề — viết và lưu bản nguồn trước khi dịch.",
     "entries.ai.err_filled": "Bản :lang đã có nội dung — AI chỉ điền bản còn trống, không đè chữ bạn đã viết.",
     "entries.ai.err_long": "Trang này dài :words từ, quá :max từ cho một lần dịch — chưa trừ từ AI nào. Dịch từng phần qua «Mã trang».",
+    "entries.ai.err_size": "Trang này gửi quá :max ký tự cho một lần dịch — chưa trừ từ AI nào. Dịch từng phần qua «Mã trang».",
     "entries.ai.err_quota": "Cần :words từ AI nhưng tháng này chỉ còn :left từ — chưa trừ từ nào.",
     "entries.ai.err_busy": "Đang có bản dịch AI khác chạy — chưa trừ từ AI nào. Thử lại sau ít phút.",
     "entries.ai.err_paused": "Mấy lần dịch AI vừa rồi của website đều lỗi nên dịch AI tạm dừng khoảng :minutes phút — chưa trừ từ AI nào. Thử lại sau khoảng thời gian đó.",
