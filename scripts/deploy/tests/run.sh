@@ -139,6 +139,102 @@ Schedule::command('x:new')->daily();"; git -C "$SRC" add -A && gitc -m sched; SC
 branch t-env; w config/app.php "<?php return ['name' => env('APP_NAME', 'x'), 'k' => env('NEW_KEY', 'd')];"; git -C "$SRC" add -A && gitc -m env; ENVK=$(git -C "$SRC" rev-parse HEAD)
 branch t-worker; w deploy/media-worker/src/index.js "export default {};"; git -C "$SRC" add -A && gitc -m worker; WORKER=$(git -C "$SRC" rev-parse HEAD)
 branch t-perm; w app/Modules/Rbac/Registry/PermissionRegistry.php '<?php // a new permission'; git -C "$SRC" add -A && gitc -m perm; PERM=$(git -C "$SRC" rev-parse HEAD)
+# outside a transaction: a column change and a CONCURRENTLY index in one file
+branch t-colconc; w database/migrations/2300_01_01_000000_add_col_and_idx.php "<?php
+return new class extends Migration {
+    public \$withinTransaction = false;
+    public function up(): void {
+        Schema::table('sites', fn (\$t) => \$t->text('extra')->nullable());
+        DB::statement('CREATE INDEX CONCURRENTLY IF NOT EXISTS sites_extra_idx ON sites (extra)');
+    }
+};"; git -C "$SRC" add -A && gitc -m colconc; COLCONC=$(git -C "$SRC" rev-parse HEAD)
+# the project's usual column add: outside a transaction with a short lock-timeout retry, no index
+branch t-briefly; w database/migrations/2300_01_01_000000_add_col_and_idx.php "<?php
+return new class extends Migration {
+    public \$withinTransaction = false;
+    public function up(): void {
+        \$this->briefly(fn () => Schema::table('sites', fn (\$t) => \$t->text('extra')->nullable()));
+    }
+};"; git -C "$SRC" add -A && gitc -m briefly; BRIEFLY=$(git -C "$SRC" rev-parse HEAD)
+branch t-newtable; w database/migrations/2300_01_01_000000_add_col_and_idx.php "<?php
+return new class extends Migration {
+    public \$withinTransaction = false;
+    public function up(): void {
+        Schema::create('counters', fn (\$t) => \$t->id());
+        DB::statement('ALTER TABLE counters ENABLE ROW LEVEL SECURITY');
+        DB::statement('ALTER TABLE counters FORCE ROW LEVEL SECURITY');
+        DB::statement('ALTER TABLE counters SET (autovacuum_vacuum_scale_factor = 0.01)');
+        DB::statement('CREATE INDEX CONCURRENTLY IF NOT EXISTS counters_type_idx ON counters (type)');
+    }
+    public function down(): void { Schema::dropIfExists('counters'); DB::statement('ALTER TABLE sites DROP COLUMN x'); }
+};"; git -C "$SRC" add -A && gitc -m newtable; NEWTABLE=$(git -C "$SRC" rev-parse HEAD)
+# inside a transaction a column change beside an index needs no MIG_NOTX_OK; outside one, a data-only file neither
+branch t-txidx; w database/migrations/2300_01_01_000000_add_col_and_idx.php "<?php
+return new class extends Migration {
+    public function up(): void {
+        Schema::table('sites', function (\$t) { \$t->text('extra')->nullable(); \$t->index('extra'); });
+    }
+};"; git -C "$SRC" add -A && gitc -m txidx; TXIDX=$(git -C "$SRC" rev-parse HEAD)
+branch t-notxdata; w database/migrations/2300_01_01_000000_add_col_and_idx.php "<?php
+return new class extends Migration {
+    public \$withinTransaction = false;
+    public function up(): void {
+        DB::table('sites')->where('id', 0)->update(['name' => 'x']);
+    }
+};"; git -C "$SRC" add -A && gitc -m notxdata; NOTXDATA=$(git -C "$SRC" rev-parse HEAD)
+branch t-notxconn; w database/migrations/2300_01_01_000000_add_col_and_idx.php "<?php
+return new class extends Migration {
+    public \$withinTransaction = false;
+    public function up(): void {
+        Schema::connection('pgsql_admin')->table('sites', fn (\$t) => \$t->text('extra')->nullable());
+        DB::connection()->getSchemaBuilder()->table('sites', fn (\$t) => \$t->index('extra'));
+    }
+};"; git -C "$SRC" add -A && gitc -m notxconn; NOTXCONN=$(git -C "$SRC" rev-parse HEAD)
+branch t-notxctor; w database/migrations/2300_01_01_000000_add_col_and_idx.php "<?php
+return new class extends Migration {
+    public function __construct() { \$this->withinTransaction = FALSE; }
+    public function up(): void {
+        Schema::table('sites', fn (\$t) => \$t->text('extra')->nullable());
+    }
+};"; git -C "$SRC" add -A && gitc -m notxctor; NOTXCTOR=$(git -C "$SRC" rev-parse HEAD)
+branch t-notxlate; w database/migrations/2300_01_01_000000_add_col_and_idx.php "<?php
+return new class extends Migration {
+    public function up(): void {
+        Schema::table('sites', fn (\$t) => \$t->text('extra')->nullable());
+    }
+    public function down(): void {
+    }
+    /** run each statement on its own */ public \$withinTransaction = false;
+};"; git -C "$SRC" add -A && gitc -m notxlate; NOTXLATE=$(git -C "$SRC" rev-parse HEAD)
+branch t-notxzero; w database/migrations/2300_01_01_000000_add_col_and_idx.php "<?php
+return new class extends Migration {
+    public \$withinTransaction = 0;
+    public function up(): void { Schema::table('sites', fn (\$t) => \$t->text('extra')->nullable()); }
+};"; git -C "$SRC" add -A && gitc -m notxzero; NOTXZERO=$(git -C "$SRC" rev-parse HEAD)
+branch t-notxtrait; w database/migrations/2300_01_01_000000_add_col_and_idx.php "<?php
+return new class extends Migration {
+    use RunsOutsideTransaction;
+    public function up(): void { Schema::table('sites', fn (\$t) => \$t->text('extra')->nullable()); }
+};"; git -C "$SRC" add -A && gitc -m notxtrait; NOTXTRAIT=$(git -C "$SRC" rev-parse HEAD)
+branch t-notxcommit; w database/migrations/2300_01_01_000000_add_col_and_idx.php "<?php
+return new class extends Migration {
+    public function up(): void {
+        DB::statement('COMMIT');
+        DB::statement('CREATE INDEX CONCURRENTLY IF NOT EXISTS sites_extra_idx ON sites (extra)');
+    }
+};"; git -C "$SRC" add -A && gitc -m notxcommit; NOTXCOMMIT=$(git -C "$SRC" rev-parse HEAD)
+branch t-txtrue; w database/migrations/2300_01_01_000000_add_col_and_idx.php "<?php
+return new class extends Migration
+{
+    public \$withinTransaction = true;
+    public function up(): void { Schema::table('sites', fn (\$t) => \$t->text('extra')->nullable()); }
+};"; git -C "$SRC" add -A && gitc -m txtrue; TXTRUE=$(git -C "$SRC" rev-parse HEAD)
+# a big file: under pipefail a grep -q that stops early used to kill its writer and lose the flags
+branch t-big; { printf '%s\n' '<?php' 'return new class extends Migration {' '    public $withinTransaction = false;' '    public function up(): void {' \
+    "        Schema::table('sites', fn (\$t) => \$t->text('extra')->nullable());"
+    for i in $(seq 1 6000); do printf "        DB::statement('SELECT %d');\n" "$i"; done
+    printf '%s\n' "        DB::statement('CREATE INDEX CONCURRENTLY IF NOT EXISTS sites_extra_idx ON sites (extra)');" '    }' '};'; } > "$SRC/database/migrations/2300_01_01_000000_add_col_and_idx.php"
+git -C "$SRC" add -A && gitc -m big; BIG=$(git -C "$SRC" rev-parse HEAD)
 branch t-kinds
 for p in database/content-packs/p/pages.json package.json resources/js/app.js routes/web.php config/octane.php \
     database/data/units.csv database/page-templates/README.md database/page-templates/media/hero.jpg database/page-templates/media/hero.png database/page-templates/media/hero.webp database/page-templates/templates.json \
@@ -195,6 +291,7 @@ DECLARED=(migration schedule sanitizer)
 MIGRATIONS=(2100_01_01_000000_add_col 2100_01_01_000100_add_idx)
 declare -gA MIG_OK=([2100_01_01_000100_add_idx]="index only, CONCURRENTLY")
 declare -gA PGB_SKIP=([2100_01_01_000100_add_idx]="index only")
+declare -gA MIG_NOTX_OK=([2100_01_01_000100_add_idx]="only CREATE INDEX CONCURRENTLY, no column change")
 SCHEDULE_ADDED=(products:purge-trash)
 ONEOFFS=(sample)
 oneoff_sample() { case "$1" in
@@ -434,6 +531,39 @@ ok '[ "$RC" = 0 ] && says "===== XONG" && says "OK   migration mới nhất đã
 [ "$RC" = 0 ] || tail -8 "$OUT"
 fresh "$FULL"; echo 2150_01_01_000000_no_file >> "$FAKE/migrations.txt"; launch
 ok '[ "$RC" = 1 ] && says "DỪNG (bước 7)" && says "không có tệp trong bản"' "a newest row on prod without its file in the target stops step 7"
+echo "== a stop in step 3, a migration run meanwhile, then a resume at 3"
+KEEP=$OLD; OLD=$LATE_OLD; fresh "$LATE_FULL"; sed -i '/^2150_01_01_000000_shipped_earlier$/d' "$FAKE/migrations.txt"; launch
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 3)"' "step 3 stops while an old migration of prod is still pending"
+echo 2150_01_01_000000_shipped_earlier >> "$FAKE/migrations.txt"; launch 3; OLD=$KEEP
+ok '[ "$RC" = 0 ] && says "===== XONG" && says "OK   migration mới nhất đã chạy = 2150_01_01_000000_shipped_earlier"' "the resume reads the newest migration again, and step 7 expects the one run meanwhile"
+[ "$RC" = 0 ] || tail -8 "$OUT"
+echo "== a new migration outside a transaction needs its reason in MIG_NOTX_OK"
+CC_REL=('DECLARED=(migration)' 'MIGRATIONS=(2300_01_01_000000_add_col_and_idx)' 'declare -gA MIG_OK=([2300_01_01_000000_add_col_and_idx]="test")')
+NOTX_REL=("${CC_REL[@]}" 'declare -gA MIG_NOTX_OK=([2300_01_01_000000_add_col_and_idx]="only a short column add")')
+fresh "$COLCONC"; release "${CC_REL[@]}"; launch
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 1)" && says "MIG_NOTX_OK" && says "tách làm hai tệp" && head_is "$OLD" && [ "$(calls "MIGRATED")" = 0 ]' "a column change and CONCURRENTLY in one file, undeclared, stop step 1 before anything runs"
+fresh "$BRIEFLY"; release "${CC_REL[@]}"; launch
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 1)" && says "MIG_NOTX_OK"' "even a short column add outside a transaction stops without its reason"
+fresh "$NEWTABLE"; release "${CC_REL[@]}"; launch
+ok '[ "$RC" = 1 ] && says "MIG_NOTX_OK"' "a new table built outside a transaction stops without its reason too"
+fresh "$BRIEFLY"; release "${NOTX_REL[@]}"; launch
+ok '! says "MIG_NOTX_OK" && says "OK   migration mới (theo thứ tự tên)" && says "ngoài giao dịch: only a short column add"' "with its reason the file passes and the plan prints the reason"
+fresh "$TXIDX"; release "${CC_REL[@]}"; launch
+ok '! says "MIG_NOTX_OK" && says "OK   migration mới (theo thứ tự tên)"' "inside a transaction a column change beside an index needs no reason"
+fresh "$NOTXDATA"; release "${CC_REL[@]}"; launch
+ok '[ "$RC" = 1 ] && says "MIG_NOTX_OK"' "outside a transaction even a data-only file stops without its reason (whether it touches a table is not read)"
+for c in "$NOTXCONN" "$NOTXCTOR" "$NOTXLATE" "$NOTXZERO" "$NOTXTRAIT" "$NOTXCOMMIT"; do
+    fresh "$c"; release "${CC_REL[@]}"; launch
+    ok '[ "$RC" = 1 ] && says "DỪNG (bước 1)" && says "MIG_NOTX_OK"' "outside a transaction, written as $(git -C "$SRC" log -1 --format=%s "$c"), stops without its reason"
+done
+fresh "$TXTRUE"; release "${CC_REL[@]}"; launch
+ok '! says "MIG_NOTX_OK" && says "OK   migration mới (theo thứ tự tên)"' "an explicit withinTransaction = true, with the brace on the next line, needs no reason"
+fresh "$TXIDX"; release "${CC_REL[@]}" 'declare -gA MIG_NOTX_OK=([2300_01_01_000000_other]="stale")'; launch
+ok '[ "$RC" = 1 ] && says "tệp khai báo nêu migration không có trong bản này: 2300_01_01_000000_other"' "a MIG_NOTX_OK reason for a migration not in the release stops"
+FL=$(for i in $(seq 1 30); do bash "$HERE/../deploy.sh" flags "$SRC" "$BIG" | awk -F'\t' '$1=="2300_01_01_000000_add_col_and_idx" {print $2}'; done | sort -u | tr '\n' ';')
+ok '[ "$FL" = "raw nonadd table concurrent;" ]' "a 200 KB migration gets the same flags on 30 runs (no flag lost to an early grep exit)"
+fresh "$BIG"; release "${CC_REL[@]}"; launch
+ok '[ "$RC" = 1 ] && says "MIG_NOTX_OK"' "the 200 KB file outside a transaction stops without its reason"
 echo "== pre-reload one-off: a stop at the reload, then resume at 7"
 fresh "$FULL"; touch "$FAKE/fail-reload-once"; launch
 ok '[ "$RC" = 1 ] && says "DỪNG (bước 7)" && [ "$(calls "artisan fake:pre")" = 1 ]' "octane:reload fails after the pre-reload one-off applied"
