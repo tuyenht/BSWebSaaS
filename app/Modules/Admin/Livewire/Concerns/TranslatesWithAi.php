@@ -26,7 +26,9 @@ use Livewire\Attributes\Locked;
  * Synchronous on purpose, not a queued job: one language is one AI call of at most
  * bs-ai.translate.budget seconds, under Octane's 30 s request limit, and the member sees each version
  * as soon as it exists with no polling. A page too long for one call is refused before the call
- * (bs-ai.translate.max_words), charging nothing.
+ * (bs-ai.translate.max_words), charging nothing. Because each call holds a worker, at most
+ * bs-ai.translate.concurrent run at once across the platform and one per website: a busy moment is
+ * refused in plain words (EntryAiTranslation).
  *
  * aiTranslate() asks authorizeEditing() first (EntryPolicy update of this entry), takes the language
  * only as one of the site's enabled ones other than its default, and refuses while the form holds

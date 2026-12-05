@@ -19,8 +19,10 @@ use Illuminate\Support\Facades\DB;
  *  - charge(): adds the words in one INSERT … ON CONFLICT DO UPDATE that refuses to go past the
  *    limit (`WHERE words_used + n <= limit`), never read then written (D15). Two requests racing for
  *    the last words queue on the month's row (ON CONFLICT re-reads the newest committed value) and
- *    the second is refused. The row stays locked until the caller's transaction ends, so a caller
- *    charges as its last step before a short write, never around a slow call.
+ *    the second is refused. The row stays locked until the caller's transaction ends: a caller that
+ *    reserves before a slow call (EntryAiTranslation) lets only one call of the website run at a time
+ *    (its own lock), so no other request of that website waits on the row.
+ *  - refund(): gives words back to the month a charge was made in (an atomic decrement, never below 0).
  *  - The website is named explicitly (site_id = ?) on top of RLS, from the current tenant context;
  *    without one every method throws (CurrentSite::id()).
  *
@@ -29,6 +31,9 @@ use Illuminate\Support\Facades\DB;
 final readonly class AiWordQuota
 {
     public const string FEATURE = 'ai.words_monthly';
+
+    /** Letters of Thai, Lao, Khmer or Myanmar counted as one word (their words average 4–6 letters). */
+    public const int SCRIPT_CHARS = 4;
 
     /**
      * The words of this month: used, the limit and what is left (never below 0).
@@ -73,6 +78,21 @@ final readonly class AiWordQuota
         return is_object($row) ? Cast::int($row->words_used ?? null) : null;
     }
 
+    /**
+     * Give back $words charged to the month $period (from period(), read before the charge, so a call
+     * that crosses midnight at the month's end refunds the month it charged). Never below 0.
+     */
+    public function refund(int $words, string $period): void
+    {
+        if ($words <= 0) {
+            return;
+        }
+        DB::update(
+            'UPDATE ai_word_usage SET words_used = GREATEST(0, words_used - ?::int), updated_at = now() WHERE site_id = ? AND period = ?::date',
+            [$words, app(CurrentSite::class)->id(), $period],
+        );
+    }
+
     /** The first day of the website's running month (its own time zone), Y-m-d. */
     public function period(): string
     {
@@ -81,7 +101,11 @@ final readonly class AiWordQuota
 
     /**
      * How many words a list of texts holds: formatted text read without its markup and entities, words
-     * split on white space (Vietnamese syllables count one each, as a reader counts them).
+     * split on white space (Vietnamese syllables count one each, as a reader counts them). Scripts
+     * written without spaces would pass as one «word» per sentence, so they are counted by character:
+     * every Chinese character, kana and fullwidth letter is a word (Japanese, Chinese), and every
+     * SCRIPT_CHARS letters of Thai, Lao, Khmer or Myanmar make one, a part rounded up. A part with no
+     * letter or digit is not a word.
      *
      * @param  list<string>  $texts
      */
@@ -90,8 +114,17 @@ final readonly class AiWordQuota
         $count = 0;
         foreach ($texts as $text) {
             $plain = html_entity_decode(strip_tags(str_replace('<', ' <', $text)), ENT_QUOTES | ENT_HTML5);
-            $parts = preg_split('/[\s\x{00A0}\x{200B}]+/u', $plain, -1, PREG_SPLIT_NO_EMPTY);
-            $count += is_array($parts) ? count($parts) : 0;
+            // each character of a script without spaces stands apart, then a run of the abugidas counts
+            // per SCRIPT_CHARS letters
+            $plain = (string) preg_replace('/([\p{Han}\p{Hiragana}\p{Katakana}\x{FF21}-\x{FF3A}\x{FF41}-\x{FF5A}\x{FF10}-\x{FF19}])/u', ' $1 ', $plain);
+            $plain = (string) preg_replace_callback(
+                '/[\p{Thai}\p{Lao}\p{Khmer}\p{Myanmar}]+/u',
+                static fn (array $run): string => ' '.str_repeat('w ', (int) ceil(mb_strlen($run[0]) / self::SCRIPT_CHARS)),
+                $plain,
+            );
+            $parts = preg_split('/[\s\x{00A0}\x{200B}\x{3000}]+/u', $plain, -1, PREG_SPLIT_NO_EMPTY);
+            // a part with no letter or digit (a lone «。», «—» or «•») is not a word
+            $count += count(preg_grep('/[\p{L}\p{N}]/u', is_array($parts) ? $parts : []) ?: []);
         }
 
         return $count;

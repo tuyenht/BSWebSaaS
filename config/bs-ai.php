@@ -26,6 +26,11 @@ return [
         // The most source words one version may send (a longer page is refused in plain words, so a
         // call never runs past the request's time limit).
         'max_words' => (int) env('AI_TRANSLATE_MAX_WORDS', 4000),
+
+        // How many translations may call the AI at once across the platform (one per website on top).
+        // Each holds an Octane worker (prod runs 4) and its request's transaction for up to `budget`
+        // seconds, so one by default; a busy moment is refused in plain words, nothing charged.
+        'concurrent' => (int) env('AI_TRANSLATE_CONCURRENT', 1),
     ],
 
     // AI words a website may use per month (its own time zone) when neither its plan nor a staff
