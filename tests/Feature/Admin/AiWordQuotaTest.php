@@ -131,6 +131,33 @@ it('counts the words of formatted text without its markup', function (): void {
     expect(AiWordQuota::words(['Xin chào bạn', '<p>Một <strong>hai</strong>&nbsp;ba</p>', '   ']))->toBe(6);
 });
 
+it('counts scripts written without spaces by character, so the quota limits them too', function (array $texts, int $words): void {
+    expect(AiWordQuota::words($texts))->toBe($words);
+})->with([
+    'Chinese: one word a character, the full stop none' => [['产品价格。'], 4],
+    'Japanese: kana and kanji one each, the comma none' => [['こんにちは、世界'], 7],
+    'Latin inside Chinese' => [['iPhone的价格'], 4],
+    'Thai: four letters a word, a part rounded up' => [['สวัสดีครับ'], 3],
+    'fullwidth letters and digits' => [['ＡＢＣ１２'], 5],
+    'a lone dash or bullet is not a word' => [['Hello — world • ok'], 3],
+    'a text of symbols alone still counts one' => [['★★★', '&mdash;', '   '], 2],
+]);
+
+it('gives words back to the month they were charged in, never below 0', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $quota = app(AiWordQuota::class);
+        $period = $quota->period();
+        expect($quota->charge(10, 100))->toBe(10);
+        $quota->refund(4, $period);
+        expect($quota->state()['used'])->toBe(6);
+        $quota->refund(50, $period);
+        expect($quota->state()['used'])->toBe(0);
+        // another month's row is not touched, and a month with no row stays without one
+        $quota->refund(3, '2020-01-01');
+        expect(AiWordUsage::query()->count())->toBe(1);
+    });
+});
+
 it('translates every text in one call, aligned to the inputs', function (): void {
     TextTranslationAgent::fake([['translations' => ['Hello', 'World']]]);
 

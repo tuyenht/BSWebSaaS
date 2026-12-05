@@ -11,7 +11,8 @@ use Illuminate\Support\Carbon;
 /**
  * A website's AI words used in one month (its own time zone): the count behind its monthly AI word
  * quota. Tenant table (site_id + RLS). Written only by the atomic upsert of
- * Admin\Support\Ai\AiWordQuota::charge(), read here; the app holds no DELETE right on the table.
+ * Admin\Support\Ai\AiWordQuota::charge() and its atomic decrement refund(), read here; the app
+ * holds no DELETE right on the table.
  *
  * @property int $id
  * @property int $site_id

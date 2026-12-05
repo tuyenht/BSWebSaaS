@@ -9928,6 +9928,7 @@
     "entries.ai.err_filled": ":lang版本已有内容 — AI 只填写空白版本，不会覆盖您写的文字。",
     "entries.ai.err_long": "本页共 :words 个字词，超过单次翻译上限 :max — 未扣除 AI 字词。请通过“页面代码”分段翻译。",
     "entries.ai.err_quota": "需要 :words 个 AI 字词，但本月只剩 :left 个 — 未扣除任何字词。",
+    "entries.ai.err_busy": "另一个 AI 翻译正在进行 — 未扣除 AI 字词。请几分钟后重试。",
     "entries.ai.err_failed": "暂时无法翻译 — 未扣除 AI 字词。请几分钟后重试。",
     "entries.ai.done": ":lang版本已翻译 — 用了 :words 个 AI 字词，剩余 :left 个。",
     "entries.ai.r_blocks": ":lang版本：按源版本布局保留 :blocks 个区块 · 翻译了 :texts 段文字",

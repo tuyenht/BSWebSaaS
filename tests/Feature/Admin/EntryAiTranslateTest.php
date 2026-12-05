@@ -386,3 +386,125 @@ it('reads the month\'s words in one statement when the editor opens, whatever th
         expect($fewUsage)->toBe(1)->and($manyUsage)->toBe(1)->and($many)->toBe($few);
     });
 });
+
+it('reserves the words before the AI is called, and gives back what came back untranslated', function (): void {
+    aitOn();
+    $seen = null;
+    // the call sees the words already counted; it answers every text but the excerpt
+    TextTranslationAgent::fake(function (string $prompt) use (&$seen): array {
+        $seen = aitUsed();
+
+        return ['translations' => array_map(fn (string $text): string => $text === 'Một đoạn tóm tắt' ? '' : 'EN: '.$text, json_decode($prompt, true))];
+    });
+    $member = aitMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member, &$seen): void {
+        aitLanguages('en');
+        $page = aitPage($member);
+        $sent = ['Giới thiệu công ty', 'Một đoạn tóm tắt', 'Tiêu đề Google', 'Mô tả Google', 'Liên hệ ngay', 'Chúng tôi trả lời trong ngày', 'Gọi cho chúng tôi'];
+
+        $c = aitOpen($member, $page)->call('aiTranslate', 'en');
+        expect(aitReturned($c)['ok'])->toBeTrue()
+            ->and($seen)->toBe(AiWordQuota::words($sent))
+            ->and(aitUsed())->toBe(AiWordQuota::words($sent) - AiWordQuota::words(['Một đoạn tóm tắt']))
+            ->and(aitVersion($page, 'en')->excerpt)->toBe('Một đoạn tóm tắt');
+    });
+});
+
+it('refuses in plain words while the AI is busy, calling nothing and charging nothing', function (string $key): void {
+    aitOn();
+    aitFake();
+    $member = aitMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member, $key): void {
+        aitLanguages('en');
+        $page = aitPage($member);
+        $held = Cache::lock($key, 60);
+        expect($held->get())->toBeTrue();
+
+        try {
+            $c = aitOpen($member, $page)->call('aiTranslate', 'en');
+            expect(aitReturned($c)['ok'])->toBeFalse()
+                ->and(aitReturned($c)['message'])->toBe(__('entries.ai.err_busy'))
+                ->and(aitVersion($page, 'en'))->toBeNull()
+                ->and(aitUsed())->toBe(0);
+            TextTranslationAgent::assertNeverPrompted();
+        } finally {
+            $held->release();
+        }
+
+        // once free, it runs, and leaves no lock behind
+        $c = aitOpen($member, $page)->call('aiTranslate', 'en');
+        expect(aitReturned($c)['ok'])->toBeTrue()
+            ->and(Cache::lock('ai-translate:site:1', 5)->get())->toBeTrue()
+            ->and(Cache::lock('ai-translate:slot:0', 5)->get())->toBeTrue();
+    });
+})->with([
+    'the platform\'s one slot' => ['ai-translate:slot:0'],
+    'another translation of this website' => ['ai-translate:site:1'],
+]);
+
+it('gives every word back when the version was filled while the AI worked', function (): void {
+    aitOn();
+    $member = aitMember();
+    $page = null;
+    // someone writes the English version while the call runs
+    TextTranslationAgent::fake(function (string $prompt) use (&$page): array {
+        $page->translations()->create(['locale' => 'en', 'title' => 'Written by hand', 'slug' => 'by-hand-'.Str::lower(Str::random(6)), 'status' => 'draft', 'body' => ['blocks' => []]]);
+
+        return ['translations' => array_map(fn (string $text): string => 'EN: '.$text, json_decode($prompt, true))];
+    });
+
+    app(Tenancy::class)->enter(1, function () use ($member, &$page): void {
+        aitLanguages('en');
+        $page = aitPage($member);
+
+        $c = aitOpen($member, $page)->call('aiTranslate', 'en');
+        expect(aitReturned($c)['ok'])->toBeFalse()
+            ->and(aitReturned($c)['message'])->toBe(__('entries.ai.err_filled', ['lang' => 'Tiếng Anh']))
+            ->and(aitVersion($page, 'en')->title)->toBe('Written by hand')
+            ->and(aitUsed())->toBe(0);
+    });
+});
+
+it('lets as many translations run at once as the platform allows', function (): void {
+    aitOn();
+    aitFake();
+    config(['bs-ai.translate.concurrent' => 2]);
+    $member = aitMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        aitLanguages('en');
+        $page = aitPage($member);
+        // another website's translation holds the first slot: the second is free
+        $held = Cache::lock('ai-translate:slot:0', 60);
+        expect($held->get())->toBeTrue();
+
+        try {
+            $c = aitOpen($member, $page)->call('aiTranslate', 'en');
+            expect(aitReturned($c)['ok'])->toBeTrue();
+        } finally {
+            $held->release();
+        }
+    });
+});
+
+it('refuses as busy, never as an error, while the cache store is down', function (): void {
+    aitOn();
+    aitFake();
+    $member = aitMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        aitLanguages('en');
+        $page = aitPage($member);
+        $c = aitOpen($member, $page);
+        Cache::partialMock()->shouldReceive('lock')->andThrow(new RuntimeException('cache down'));
+
+        $c->call('aiTranslate', 'en');
+        expect(aitReturned($c)['ok'])->toBeFalse()
+            ->and(aitReturned($c)['message'])->toBe(__('entries.ai.err_busy'))
+            ->and(aitVersion($page, 'en'))->toBeNull()
+            ->and(aitUsed())->toBe(0);
+        TextTranslationAgent::assertNeverPrompted();
+    });
+});

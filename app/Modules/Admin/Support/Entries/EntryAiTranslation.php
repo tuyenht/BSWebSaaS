@@ -15,6 +15,7 @@ use App\Modules\Cms\Support\EntryBlockMediaReconciler;
 use App\Modules\Shared\Contracts\TextTranslator;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
+use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Throwable;
@@ -34,9 +35,19 @@ use Throwable;
  *    the same blocks, every prop that is not text, fresh ids with `src`, category keys, the categories
  *    named in the target language); a written body is its one formatted-text block, sanitized.
  *  - The words: the source words sent (AiWordQuota::words). Refused before the call, nothing charged,
- *    when they pass `bs-ai.translate.max_words` or what is left of the month; charged after the call
- *    (AiWordQuota::charge, atomic with the limit) just before the write, so two requests near the limit
- *    never both pass and a failed call charges nothing.
+ *    when they pass `bs-ai.translate.max_words`. Then RESERVED before the call (AiWordQuota::charge,
+ *    atomic with the limit: past what is left of the month the call never runs), and the words of
+ *    texts that came back untranslated given back after it (AiWordQuota::refund; all of them when the
+ *    call fails or the version filled up meanwhile). An error that escapes rolls the request back, the
+ *    reservation with it. The month is read once, so a call crossing the month's midnight charges and
+ *    refunds the same month.
+ *  - At most `bs-ai.translate.concurrent` calls run at once across the platform and one per website
+ *    (locks in the cache store, Valkey; held at most budget + 15 s): the call holds an Octane worker and
+ *    the request's transaction for up to `budget` seconds, so a busy moment is refused in plain words
+ *    («thử lại sau ít phút») instead of taking every worker; so is a moment the cache store is down.
+ *    One per website also means another translation of that website never queues on the month's row
+ *    for the length of a call. The locks need a store whose locks other workers see at once (Valkey,
+ *    the pinned store); the database store would lock inside the request's own transaction.
  *  - The version: title, link (BlankEntrySlug, from the translated title), short description, Google
  *    title and description, body; a new version is a draft (status `draft`), an existing empty one
  *    keeps its status. Nothing is published, no revision is recorded (nothing reached visitors), and
@@ -63,6 +74,57 @@ final readonly class EntryAiTranslation
         private BlankEntrySlug $slugs,
         private EntryBlockMediaReconciler $media,
     ) {}
+
+    /**
+     * A free slot of the platform's AI calls and the website's own: the two locks, held, or null when
+     * either is taken (nothing is held then).
+     *
+     * @return list<Lock>|null
+     */
+    private function slots(): ?array
+    {
+        $seconds = max(1, Cast::int(config('bs-ai.translate.budget'), 25)) + 15;
+        $held = [];
+        // the cache store down: refused as busy (plain words, nothing called or charged), never an error
+        try {
+            $site = Cache::lock('ai-translate:site:'.app(CurrentSite::class)->id(), $seconds);
+            if (! $site->get()) {
+                return null;
+            }
+            $held[] = $site;
+            $slots = max(1, Cast::int(config('bs-ai.translate.concurrent'), 1));
+            for ($i = 0; $i < $slots; $i++) {
+                $slot = Cache::lock('ai-translate:slot:'.$i, $seconds);
+                if ($slot->get()) {
+                    $held[] = $slot;
+
+                    return $held;
+                }
+            }
+        } catch (Throwable $e) {
+            report($e);
+        }
+        self::release($held);
+
+        return null;
+    }
+
+    /**
+     * Let the locks go. A release that fails (the cache store down) is reported and left to the lock's
+     * own expiry, so it never turns a finished translation into an error that rolls it back.
+     *
+     * @param  list<Lock>  $locks
+     */
+    private static function release(array $locks): void
+    {
+        foreach ($locks as $lock) {
+            try {
+                $lock->release();
+            } catch (Throwable $e) {
+                report($e);
+            }
+        }
+    }
 
     /**
      * Translate $entry's saved $from version into its empty $to version.
@@ -99,9 +161,40 @@ final readonly class EntryAiTranslation
         if ($words > $max) {
             return self::refuse(__('entries.ai.err_long', ['words' => self::number($words), 'max' => self::number($max)]));
         }
-        $state = $this->quota->state();
-        if ($words > $state['left']) {
-            return self::refuse(__('entries.ai.err_quota', ['words' => self::number($words), 'left' => self::number($state['left'])]));
+        $locks = $this->slots();
+        if ($locks === null) {
+            return self::refuse(__('entries.ai.err_busy'));
+        }
+
+        try {
+            return $this->translate($entry, $from, $to, $texts, $words, $fields, $body, $segments);
+        } finally {
+            self::release($locks);
+        }
+    }
+
+    /**
+     * Reserve the words, call the AI, give back what it did not translate, and write the version.
+     *
+     * @param  list<string>  $texts
+     * @param  array<string, string>  $fields
+     * @param  array<array-key, mixed>  $body
+     * @param  list<array{id: string, type: string, text: string}>  $segments
+     * @return Result
+     */
+    private function translate(Entry $entry, string $from, string $to, array $texts, int $words, array $fields, array $body, array $segments): array
+    {
+        $toName = LangBar::name($to);
+        $fromName = LangBar::name($from);
+
+        // reserved before the call: past the month's words nothing is sent
+        $period = $this->quota->period();
+        $state = $this->quota->state($period);
+        $charged = $words <= $state['left'] ? $this->quota->charge($words, $state['limit'], $period) : null;
+        if ($charged === null) {
+            $left = $this->quota->state($period)['left'];
+
+            return self::refuse(__('entries.ai.err_quota', ['words' => self::number($words), 'left' => self::number($left)]));
         }
 
         try {
@@ -111,27 +204,33 @@ final readonly class EntryAiTranslation
             $answers = [];
         }
         $byText = [];
+        $missed = [];
         foreach ($texts as $i => $text) {
             $answer = $answers[$i] ?? null;
             if (is_string($answer) && trim($answer) !== '') {
                 $byText[$text] = $answer;
+            } else {
+                $missed[] = $text;
             }
         }
         if ($byText === []) {
+            $this->quota->refund($words, $period);
+
             return self::refuse(__('entries.ai.err_failed'));
         }
 
         // the entry's row first, as every entry writer takes it; then the target must still be empty
         Entry::query()->whereKey($entry->id)->lockForUpdate()->value('id');
         if ($this->filled($entry, $to)) {
+            $this->quota->refund($words, $period);
+
             return self::refuse(__('entries.ai.err_filled', ['lang' => $toName]));
         }
-        $charged = $this->quota->charge($words, $state['limit']);
-        if ($charged === null) {
-            $left = $this->quota->state()['left'];
-
-            return self::refuse(__('entries.ai.err_quota', ['words' => self::number($words), 'left' => self::number($left)]));
-        }
+        // what came back untranslated is not paid for
+        $unpaid = min($words, AiWordQuota::words($missed));
+        $this->quota->refund($unpaid, $period);
+        $charged -= $unpaid;
+        $words -= $unpaid;
 
         $byId = [];
         foreach ($segments as $segment) {
