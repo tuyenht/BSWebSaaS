@@ -508,3 +508,104 @@ it('refuses as busy, never as an error, while the cache store is down', function
         TextTranslationAgent::assertNeverPrompted();
     });
 });
+
+it('takes the reservation back, writes nothing and frees the locks when an error escapes after the AI answered', function (): void {
+    aitOn();
+    aitFake();
+    $member = aitMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        aitLanguages('en');
+        $page = aitPage($member);
+        $c = aitOpen($member, $page);
+        // not a database error: Laravel would answer it with an error page and still commit the request
+        EntryTranslation::saving(fn (): never => throw new RuntimeException('disk full'));
+
+        expect(fn () => $c->call('aiTranslate', 'en'))->toThrow(RuntimeException::class, 'disk full');
+        expect(aitVersion($page, 'en'))->toBeNull()
+            ->and(aitUsed())->toBe(0)
+            ->and(Cache::lock('ai-translate:site:1', 5)->get())->toBeTrue()
+            ->and(Cache::lock('ai-translate:slot:0', 5)->get())->toBeTrue();
+    });
+});
+
+it('keeps a translated short field to what its column stores', function (): void {
+    aitOn();
+    TextTranslationAgent::fake(fn (string $prompt): array => [
+        'translations' => array_map(fn (string $text): string => str_repeat('x', 400), json_decode($prompt, true)),
+    ]);
+    $member = aitMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        aitLanguages('en');
+        $page = aitPage($member);
+
+        $c = aitOpen($member, $page)->call('aiTranslate', 'en');
+        $en = aitVersion($page, 'en');
+        expect(aitReturned($c)['ok'])->toBeTrue()
+            ->and(mb_strlen($en->title))->toBe(255)
+            ->and(mb_strlen((string) $en->excerpt))->toBe(255)
+            ->and(mb_strlen((string) $en->seo_title))->toBe(255)
+            ->and(mb_strlen((string) $en->seo_description))->toBe(255);
+    });
+});
+
+it('refuses as busy, calling nothing, after five calls of a website reached the AI and wrote nothing', function (): void {
+    aitOn();
+    TextTranslationAgent::fake(fn (): array => throw new RuntimeException('provider down'));
+    config(['bs-ai.translate.timeout' => 1, 'bs-ai.translate.budget' => 5]);
+    $member = aitMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        aitLanguages('en');
+        $page = aitPage($member);
+        for ($i = 0; $i < 5; $i++) {
+            $c = aitOpen($member, $page)->call('aiTranslate', 'en');
+            expect(aitReturned($c)['message'])->toBe(__('entries.ai.err_failed'));
+        }
+        TextTranslationAgent::assertPromptedTimes(10);
+
+        $c = aitOpen($member, $page)->call('aiTranslate', 'en');
+        expect(aitReturned($c)['message'])->toBe(__('entries.ai.err_busy'))
+            ->and(aitUsed())->toBe(0);
+        TextTranslationAgent::assertPromptedTimes(10);
+    });
+});
+
+it('refuses, calling nothing, a page whose text runs long with no spaces', function (): void {
+    aitOn();
+    aitFake();
+    $member = aitMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        aitLanguages('en');
+        $page = aitPage($member);
+        // 250 letters with no space count by their length, so the page passes a cap of 30 words
+        config(['bs-ai.translate.max_words' => 30]);
+        EntryTranslation::query()->where('entry_id', $page->id)->where('locale', 'vi')
+            ->update(['excerpt' => str_repeat('x', 250)]);
+
+        $c = aitOpen($member, $page)->call('aiTranslate', 'en');
+        expect(aitReturned($c)['ok'])->toBeFalse()
+            ->and(aitReturned($c)['message'])->toContain('30')
+            ->and(aitUsed())->toBe(0);
+        TextTranslationAgent::assertNeverPrompted();
+    });
+});
+
+it('refuses as busy, calling nothing, while the cache store is the database', function (): void {
+    aitOn();
+    aitFake();
+    $member = aitMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        aitLanguages('en');
+        $page = aitPage($member);
+        config(['cache.stores.array.driver' => 'database']);
+
+        $c = aitOpen($member, $page)->call('aiTranslate', 'en');
+        expect(aitReturned($c)['message'])->toBe(__('entries.ai.err_busy'))
+            ->and(aitUsed())->toBe(0);
+        TextTranslationAgent::assertNeverPrompted();
+    });
+});

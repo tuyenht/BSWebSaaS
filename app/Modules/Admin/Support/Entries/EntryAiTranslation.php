@@ -18,6 +18,8 @@ use App\Modules\Tenancy\Context\CurrentSite;
 use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\RateLimiter;
+use RuntimeException;
 use Throwable;
 
 /**
@@ -38,8 +40,12 @@ use Throwable;
  *    when they pass `bs-ai.translate.max_words`. Then RESERVED before the call (AiWordQuota::charge,
  *    atomic with the limit: past what is left of the month the call never runs), and the words of
  *    texts that came back untranslated given back after it (AiWordQuota::refund; all of them when the
- *    call fails or the version filled up meanwhile). An error that escapes rolls the request back, the
- *    reservation with it. The month is read once, so a call crossing the month's midnight charges and
+ *    call fails or the version filled up meanwhile). Reserving, calling and writing run in their own
+ *    savepoint: any error that escapes (not only a database one, which Laravel would turn into an
+ *    error page while the request's transaction still commits) takes the reservation back with it.
+ *    A website whose calls reach the AI and write nothing FAILURES times in FAILURE_WINDOW seconds
+ *    is refused as busy until the window passes. A call also never sends more than `max_words` ×
+ *    CHARS_PER_WORD characters, so it stays inside the time budget however the words are counted. The month is read once, so a call crossing the month's midnight charges and
  *    refunds the same month.
  *  - At most `bs-ai.translate.concurrent` calls run at once across the platform and one per website
  *    (locks in the cache store, Valkey; held at most budget + 15 s): the call holds an Octane worker and
@@ -47,7 +53,8 @@ use Throwable;
  *    («thử lại sau ít phút») instead of taking every worker; so is a moment the cache store is down.
  *    One per website also means another translation of that website never queues on the month's row
  *    for the length of a call. The locks need a store whose locks other workers see at once (Valkey,
- *    the pinned store); the database store would lock inside the request's own transaction.
+ *    the pinned store); the database store would lock inside the request's own transaction, so with
+ *    it every call is refused as busy and reported.
  *  - The version: title, link (BlankEntrySlug, from the translated title), short description, Google
  *    title and description, body; a new version is a draft (status `draft`), an existing empty one
  *    keeps its status. Nothing is published, no revision is recorded (nothing reached visitors), and
@@ -63,6 +70,17 @@ final readonly class EntryAiTranslation
 {
     /** The translatable text fields beside the body, as stored. */
     private const array FIELDS = ['title', 'excerpt', 'seo_title', 'seo_description'];
+
+    /** The stored size of each translatable field beside the body (varchar(255)). */
+    private const int FIELD_CHARS = 255;
+
+    /** Characters sent per word of `max_words`: what a call may send, markup included. */
+    private const int CHARS_PER_WORD = 8;
+
+    /** Calls of one website that reached the AI and wrote nothing, allowed in FAILURE_WINDOW seconds. */
+    private const int FAILURES = 5;
+
+    private const int FAILURE_WINDOW = 3600;
 
     /** How long the «AI vừa dịch» mark lasts when the version is never saved again. */
     private const int MARK_TTL = 2_592_000;
@@ -158,8 +176,17 @@ final readonly class EntryAiTranslation
         $texts = array_values(array_unique([...array_values($fields), ...array_column($segments, 'text')]));
         $words = AiWordQuota::words($texts);
         $max = max(1, Cast::int(config('bs-ai.translate.max_words'), 4000));
-        if ($words > $max) {
-            return self::refuse(__('entries.ai.err_long', ['words' => self::number($words), 'max' => self::number($max)]));
+        $size = max($words, (int) ceil(array_sum(array_map(mb_strlen(...), $texts)) / self::CHARS_PER_WORD));
+        if ($size > $max) {
+            return self::refuse(__('entries.ai.err_long', ['words' => self::number($size), 'max' => self::number($max)]));
+        }
+        if (config('cache.stores.'.Cast::string(config('cache.default')).'.driver') === 'database') {
+            report(new RuntimeException('AI translation needs a cache store whose locks other workers see (Valkey), not the database store'));
+
+            return self::refuse(__('entries.ai.err_busy'));
+        }
+        if (RateLimiter::tooManyAttempts(self::failureKey(), self::FAILURES)) {
+            return self::refuse(__('entries.ai.err_busy'));
         }
         $locks = $this->slots();
         if ($locks === null) {
@@ -167,10 +194,22 @@ final readonly class EntryAiTranslation
         }
 
         try {
-            return $this->translate($entry, $from, $to, $texts, $words, $fields, $body, $segments);
+            $result = DB::transaction(fn (): array => $this->translate($entry, $from, $to, $texts, $words, $fields, $body, $segments));
+        } catch (Throwable $e) {
+            RateLimiter::hit(self::failureKey(), self::FAILURE_WINDOW);
+
+            throw $e;
         } finally {
             self::release($locks);
         }
+
+        return $result;
+    }
+
+    /** The failure count of the current website's AI calls. */
+    private static function failureKey(): string
+    {
+        return 'ai-translate-fail:'.Cast::int(app(CurrentSite::class)->id());
     }
 
     /**
@@ -215,6 +254,7 @@ final readonly class EntryAiTranslation
         }
         if ($byText === []) {
             $this->quota->refund($words, $period);
+            RateLimiter::hit(self::failureKey(), self::FAILURE_WINDOW);
 
             return self::refuse(__('entries.ai.err_failed'));
         }
@@ -258,7 +298,8 @@ final readonly class EntryAiTranslation
             }
             $done = $byText[$value] ?? null;
             $fieldsDone += $done !== null ? 1 : 0;
-            $values[$field] = trim((string) preg_replace('/\s*\n\s*/u', ' ', $done ?? $value));
+            // a translation can run longer than its source: kept to what the column stores
+            $values[$field] = trim(mb_substr(trim((string) preg_replace('/\s*\n\s*/u', ' ', $done ?? $value)), 0, self::FIELD_CHARS));
         }
         $title = Cast::string($values['title']);
 

@@ -143,6 +143,20 @@ it('counts scripts written without spaces by character, so the quota limits them
     'a text of symbols alone still counts one' => [['★★★', '&mdash;', '   '], 2],
 ]);
 
+it('counts long parts by their length, so text joined without spaces is paid for', function (array $texts, int $words): void {
+    expect(AiWordQuota::words($texts))->toBe($words);
+})->with([
+    'words joined by commas' => [[str_repeat('word,', 500)], 250],
+    'letters with no space at all' => [[str_repeat('a', 20000)], 2000],
+    'words joined by a word joiner' => [[str_repeat("word\u{2060}", 500)], 500],
+    'emoji in one run' => [[str_repeat('😀', 30)], 3],
+    'Tai Viet, four letters a word' => [[implode('', array_map(mb_chr(...), range(0xAA80, 0xAA87)))], 2],
+    'Yi, one word a character' => [[implode('', array_map(mb_chr(...), range(0xA000, 0xA009)))], 10],
+    'text inside markup counts by its stored length' => [['<a title="'.str_repeat('x ', 200).'">ok</a>'], 11],
+    'invalid UTF-8 still counts' => [["\xff\xfe abc"], 1],
+    'an ordinary sentence is unchanged' => [['Chúng tôi trả lời trong ngày'], 6],
+]);
+
 it('gives words back to the month they were charged in, never below 0', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         $quota = app(AiWordQuota::class);

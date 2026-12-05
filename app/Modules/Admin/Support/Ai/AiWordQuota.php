@@ -38,6 +38,12 @@ final readonly class AiWordQuota
     /** Code points of Thai, Lao, Khmer, Myanmar… counted as one word (a word averages 4–6 with its marks). */
     public const int SCRIPT_CHARS = 4;
 
+    /** A part longer than this many characters counts one word per this many, rounded up. */
+    public const int PART_CHARS = 10;
+
+    /** Every text counts at least one word per this many characters as stored (markup included). */
+    public const int RAW_CHARS = 40;
+
     /**
      * The words of this month: used, the limit and what is left (never below 0).
      *
@@ -114,6 +120,10 @@ final readonly class AiWordQuota
      * SCRIPT_CHARS code points of Thai, Lao, Khmer, Myanmar, Tibetan, Javanese or Balinese (vowel and
      * tone marks included) make one, a part rounded up. A part with no letter or digit is not a word,
      * but a text that holds anything at all counts at least one (an emoji-only heading is still sent).
+     * A part longer than PART_CHARS counts one word per PART_CHARS characters (text joined by commas,
+     * slashes or no spaces at all is still sent and paid for), and a text never counts fewer words
+     * than its stored length / RAW_CHARS (what is sent inside markup or attributes). Invalid UTF-8 is
+     * read with its broken bytes replaced, never as nothing.
      *
      * @param  list<string>  $texts
      */
@@ -121,21 +131,27 @@ final readonly class AiWordQuota
     {
         $count = 0;
         foreach ($texts as $text) {
+            $text = mb_scrub($text, 'UTF-8');
             $plain = html_entity_decode(strip_tags(str_replace('<', ' <', $text)), ENT_QUOTES | ENT_HTML5);
             // each character of a script without spaces stands apart, then a run of the abugidas counts
             // per SCRIPT_CHARS letters
-            $plain = (string) preg_replace('/([\p{Han}\p{Hiragana}\p{Katakana}\x{FF21}-\x{FF3A}\x{FF41}-\x{FF5A}\x{FF10}-\x{FF19}])/u', ' $1 ', $plain);
+            $plain = (string) preg_replace('/([\p{Han}\p{Hiragana}\p{Katakana}\p{Yi}\x{FF21}-\x{FF3A}\x{FF41}-\x{FF5A}\x{FF10}-\x{FF19}])/u', ' $1 ', $plain);
             $plain = (string) preg_replace_callback(
-                '/[\p{Thai}\p{Lao}\p{Khmer}\p{Myanmar}\p{Tibetan}\p{Javanese}\p{Balinese}]+/u',
+                '/[\p{Thai}\p{Lao}\p{Khmer}\p{Myanmar}\p{Tibetan}\p{Javanese}\p{Balinese}\p{Tai_Viet}\p{Tai_Tham}]+/u',
                 static fn (array $run): string => ' '.str_repeat('w ', (int) ceil(mb_strlen($run[0]) / self::SCRIPT_CHARS)),
                 $plain,
             );
-            $parts = preg_split('/[\s\x{00A0}\x{200B}\x{3000}]+/u', $plain, -1, PREG_SPLIT_NO_EMPTY);
+            $parts = preg_split('/[\s\x{00A0}\x{200B}\x{2060}\x{3000}]+/u', $plain, -1, PREG_SPLIT_NO_EMPTY);
             if (! is_array($parts) || $parts === []) {
                 continue;
             }
-            // a part with no letter or digit (a lone «。», «—» or «•») is not a word; a text is at least one
-            $count += max(1, count(preg_grep('/[\p{L}\p{N}]/u', $parts) ?: []));
+            // a part with no letter or digit (a lone «。», «—» or «•») is not a word; a long part is
+            // several; a text is at least one, and at least its stored length / RAW_CHARS
+            $words = 0;
+            foreach (preg_grep('/[\p{L}\p{N}\p{So}]/u', $parts) ?: [] as $part) {
+                $words += max(1, (int) ceil(mb_strlen(Cast::string($part)) / self::PART_CHARS));
+            }
+            $count += max(1, $words, (int) ceil(mb_strlen($text) / self::RAW_CHARS));
         }
 
         return $count;
