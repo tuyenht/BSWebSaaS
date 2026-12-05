@@ -1,8 +1,8 @@
-# Release file: prod 96e59fb2 → ca24f26d (main on 05/12). Supersedes 96e59fb2-b561a930.sh, which was never run
-# (it stays as the record): same steps, six more commits (no migration, no package, no new .env key). If prod is
-# already on b561a930, do not use this file: write b561a930 → ca24f26d instead. Data and one-off commands only; the
+# Release file: prod 96e59fb2 → 7b3a24f0 (main on 05/12). Supersedes 96e59fb2-b561a930.sh, which was never run
+# (it stays as the record): same steps, nine more commits (no migration, no package, no new .env key). If prod is
+# already on b561a930, do not use this file: write b561a930 → 7b3a24f0 instead. Data and one-off commands only; the
 # engine (scripts/deploy/deploy.sh) does every generic step. Review this file and the printed plan:
-#     bash scripts/deploy/deploy.sh plan scripts/deploy/releases/96e59fb2-ca24f26d.sh
+#     bash scripts/deploy/deploy.sh plan scripts/deploy/releases/96e59fb2-7b3a24f0.sh
 # Range:
 #   chore(deploy): release file 9c2e324e → 96e59fb2 (#1236)
 #   fix(admin): the topbar logo keeps its look on hover (#1230)
@@ -22,6 +22,11 @@
 #   chore(deploy): release file 96e59fb2 → 051f5a4f (#1241, this file before its rename) and roadmap note
 #   chore(deploy): release 96e59fb2 → b561a930 notes the recovery-code rollback (#1242) — carried over below
 #   fix(builder): heading decoration choices in board 27's order (#1243) — admin view only
+#   chore(deploy): release file 96e59fb2 → ca24f26d (#1244, this file before its rename)
+#   fix(deploy): a migration outside a transaction needs its reason in the release file (#1119) — engine; this file's
+#     reason for 2106_01_01_000000 already satisfies it (plan checked with the new engine)
+#   fix(editor): the pictures of a written text are judged in the HTML that is stored (#1184) — no migration; a body
+#     over the size limit is now refused on save, never emptied
 #   (b5f7fc17 docs(oauth) #1235 is already on prod: it is the parent of 96e59fb2's own merge.)
 # What changes:
 #   - One migration (#1232): the new, empty website table ai_word_usage (RLS ENABLE + FORCE, one fail-closed
@@ -54,7 +59,7 @@
 #   from before this release work on both).
 # shellcheck shell=bash disable=SC2034
 OLD=96e59fb2a1609a35482147481eb63e469c33b04f
-TARGET=ca24f26d71a3797227bdc5e7e7e7d3323b77baf8
+TARGET=7b3a24f0380e7690fa109725e70df6ed712e4ea0
 HOST=av1.baoson.net
 PAGES=(/ /gioi-thieu /nha-xuong-may-moc /chung-chi-thanh-tuu /san-pham /jig-kiem-tap-lo-vf7 /du-an /tin-tuc /khanh-thanh-nha-may-so-3 /doi-tac /lien-he /cam-on /chinh-sach-bao-mat /nang-luc /ho-so-nang-luc /thiet-ke-lap-trinh /tuyen-dung /admin/login)
 
