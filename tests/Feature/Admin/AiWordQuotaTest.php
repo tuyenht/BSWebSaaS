@@ -140,6 +140,7 @@ it('counts scripts written without spaces by character, so the quota limits them
     'Thai: four letters a word, a part rounded up' => [['สวัสดีครับ'], 3],
     'fullwidth letters and digits' => [['ＡＢＣ１２'], 5],
     'a lone dash or bullet is not a word' => [['Hello — world • ok'], 3],
+    'a text of symbols alone still counts one' => [['★★★', '&mdash;', '   '], 2],
 ]);
 
 it('gives words back to the month they were charged in, never below 0', function (): void {

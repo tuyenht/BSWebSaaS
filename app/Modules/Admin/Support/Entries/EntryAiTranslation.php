@@ -39,12 +39,15 @@ use Throwable;
  *    atomic with the limit: past what is left of the month the call never runs), and the words of
  *    texts that came back untranslated given back after it (AiWordQuota::refund; all of them when the
  *    call fails or the version filled up meanwhile). An error that escapes rolls the request back, the
- *    reservation with it.
+ *    reservation with it. The month is read once, so a call crossing the month's midnight charges and
+ *    refunds the same month.
  *  - At most `bs-ai.translate.concurrent` calls run at once across the platform and one per website
  *    (locks in the cache store, Valkey; held at most budget + 15 s): the call holds an Octane worker and
  *    the request's transaction for up to `budget` seconds, so a busy moment is refused in plain words
- *    («thử lại sau ít phút») instead of taking every worker. One per website also means no request
- *    of that website waits on the month's row the reservation locks.
+ *    («thử lại sau ít phút») instead of taking every worker; so is a moment the cache store is down.
+ *    One per website also means another translation of that website never queues on the month's row
+ *    for the length of a call. The locks need a store whose locks other workers see at once (Valkey,
+ *    the pinned store); the database store would lock inside the request's own transaction.
  *  - The version: title, link (BlankEntrySlug, from the translated title), short description, Google
  *    title and description, body; a new version is a draft (status `draft`), an existing empty one
  *    keeps its status. Nothing is published, no revision is recorded (nothing reached visitors), and
@@ -81,20 +84,46 @@ final readonly class EntryAiTranslation
     private function slots(): ?array
     {
         $seconds = max(1, Cast::int(config('bs-ai.translate.budget'), 25)) + 15;
-        $site = Cache::lock('ai-translate:site:'.app(CurrentSite::class)->id(), $seconds);
-        if (! $site->get()) {
-            return null;
-        }
-        $slots = max(1, Cast::int(config('bs-ai.translate.concurrent'), 1));
-        for ($i = 0; $i < $slots; $i++) {
-            $slot = Cache::lock('ai-translate:slot:'.$i, $seconds);
-            if ($slot->get()) {
-                return [$site, $slot];
+        $held = [];
+        // the cache store down: refused as busy (plain words, nothing called or charged), never an error
+        try {
+            $site = Cache::lock('ai-translate:site:'.app(CurrentSite::class)->id(), $seconds);
+            if (! $site->get()) {
+                return null;
             }
+            $held[] = $site;
+            $slots = max(1, Cast::int(config('bs-ai.translate.concurrent'), 1));
+            for ($i = 0; $i < $slots; $i++) {
+                $slot = Cache::lock('ai-translate:slot:'.$i, $seconds);
+                if ($slot->get()) {
+                    $held[] = $slot;
+
+                    return $held;
+                }
+            }
+        } catch (Throwable $e) {
+            report($e);
         }
-        $site->release();
+        self::release($held);
 
         return null;
+    }
+
+    /**
+     * Let the locks go. A release that fails (the cache store down) is reported and left to the lock's
+     * own expiry, so it never turns a finished translation into an error that rolls it back.
+     *
+     * @param  list<Lock>  $locks
+     */
+    private static function release(array $locks): void
+    {
+        foreach ($locks as $lock) {
+            try {
+                $lock->release();
+            } catch (Throwable $e) {
+                report($e);
+            }
+        }
     }
 
     /**
@@ -140,9 +169,7 @@ final readonly class EntryAiTranslation
         try {
             return $this->translate($entry, $from, $to, $texts, $words, $fields, $body, $segments);
         } finally {
-            foreach ($locks as $lock) {
-                $lock->release();
-            }
+            self::release($locks);
         }
     }
 
@@ -162,10 +189,10 @@ final readonly class EntryAiTranslation
 
         // reserved before the call: past the month's words nothing is sent
         $period = $this->quota->period();
-        $state = $this->quota->state();
-        $charged = $words <= $state['left'] ? $this->quota->charge($words, $state['limit']) : null;
+        $state = $this->quota->state($period);
+        $charged = $words <= $state['left'] ? $this->quota->charge($words, $state['limit'], $period) : null;
         if ($charged === null) {
-            $left = $this->quota->state()['left'];
+            $left = $this->quota->state($period)['left'];
 
             return self::refuse(__('entries.ai.err_quota', ['words' => self::number($words), 'left' => self::number($left)]));
         }
