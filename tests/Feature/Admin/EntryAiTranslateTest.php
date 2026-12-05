@@ -731,13 +731,13 @@ it('refuses, calling nothing, a page that sends more characters than one call ma
     app(Tenancy::class)->enter(1, function () use ($member): void {
         aitLanguages('en');
         $page = aitPage($member);
-        // few words, each just under the long-part size: within 40 words, past 40 × 8 characters
+        // few words, each just under the long-part size: within 40 words, past 40 × 12 characters
         config(['bs-ai.translate.max_words' => 40]);
         EntryTranslation::query()->where('entry_id', $page->id)->where('locale', 'vi')
             ->update(['excerpt' => trim(str_repeat('abcdefghijklmnopqrstuvw ', 10)), 'seo_description' => trim(str_repeat('abcdefghijklmnopqrstuvw ', 8))]);
 
         $c = aitOpen($member, $page)->call('aiTranslate', 'en');
-        expect(aitReturned($c)['message'])->toBe(__('entries.ai.err_size', ['max' => '320']))
+        expect(aitReturned($c)['message'])->toBe(__('entries.ai.err_size', ['max' => '480']))
             ->and(aitUsed())->toBe(0);
         TextTranslationAgent::assertNeverPrompted();
     });

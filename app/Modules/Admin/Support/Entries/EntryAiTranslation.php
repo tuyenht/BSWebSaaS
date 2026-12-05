@@ -75,8 +75,12 @@ final readonly class EntryAiTranslation
     /** The stored size of each translatable field beside the body (varchar(255)). */
     private const int FIELD_CHARS = 255;
 
-    /** Characters one call may send per word of `max_words` (markup included): text without spaces is capped too. */
-    private const int CHARS_PER_WORD = 8;
+    /**
+     * Characters one call may send per word of `max_words`, markup included: above what prose of any
+     * language averages (long-word languages and link-rich bodies stay near 11–16), so it binds on text
+     * that is mostly links, markup or letters without spaces, and bounds how long one call can run.
+     */
+    private const int CHARS_PER_WORD = 12;
 
     /** A cut at a word boundary must keep at least this many characters, else the cut is exact. */
     private const int FIELD_KEEP = 200;
@@ -497,14 +501,17 @@ final readonly class EntryAiTranslation
         }
         // one character past the size: a space there means the word before it ends inside
         $head = mb_substr($text, 0, self::FIELD_CHARS + 1);
-        $words = (string) preg_replace('/\s+\S*$/u', '', $head);
+        $words = (string) preg_replace('/\s+\S*\z/u', '', $head);
         if ($words !== $head && mb_strlen(trim($words)) >= self::FIELD_KEEP) {
             return trim($words);
         }
 
         // the character cluster that reaches past the size (a letter and its marks, an emoji
         // sequence, a flag) is dropped whole
-        return trim((string) preg_replace('/\X$/u', '', $head));
+        $exact = trim((string) preg_replace('/\X\z/u', '', $head));
+
+        // a head that is one cluster (a letter under hundreds of marks) is cut where it must be
+        return $exact !== '' ? $exact : mb_substr($text, 0, self::FIELD_CHARS);
     }
 
     /** A count as the admin writes it (18.500). */
