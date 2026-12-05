@@ -44,8 +44,9 @@ use Throwable;
  *    savepoint: any error that escapes (not only a database one, which Laravel would turn into an
  *    error page while the request's transaction still commits) takes the reservation back with it.
  *    A website whose calls reach the AI and write nothing FAILURES times in FAILURE_WINDOW seconds
- *    is refused as busy until the window passes. A call also never sends more than `max_words` ×
- *    CHARS_PER_WORD characters, so it stays inside the time budget however the words are counted. The month is read once, so a call crossing the month's midnight charges and
+ *    is refused, with the minutes left, until the window passes; a call that writes its version clears
+ *    the count. Words are counted with a length floor (AiWordQuota::words), so `max_words` also bounds
+ *    what one call sends. The month is read once, so a call crossing the month's midnight charges and
  *    refunds the same month.
  *  - At most `bs-ai.translate.concurrent` calls run at once across the platform and one per website
  *    (locks in the cache store, Valkey; held at most budget + 15 s): the call holds an Octane worker and
@@ -53,8 +54,8 @@ use Throwable;
  *    («thử lại sau ít phút») instead of taking every worker; so is a moment the cache store is down.
  *    One per website also means another translation of that website never queues on the month's row
  *    for the length of a call. The locks need a store whose locks other workers see at once (Valkey,
- *    the pinned store); the database store would lock inside the request's own transaction, so with
- *    it every call is refused as busy and reported.
+ *    the pinned store); any store whose locks are not shared by every worker (database, file, a
+ *    failover chain…) refuses every call as busy and is reported.
  *  - The version: title, link (BlankEntrySlug, from the translated title), short description, Google
  *    title and description, body; a new version is a draft (status `draft`), an existing empty one
  *    keeps its status. Nothing is published, no revision is recorded (nothing reached visitors), and
@@ -74,8 +75,8 @@ final readonly class EntryAiTranslation
     /** The stored size of each translatable field beside the body (varchar(255)). */
     private const int FIELD_CHARS = 255;
 
-    /** Characters sent per word of `max_words`: what a call may send, markup included. */
-    private const int CHARS_PER_WORD = 8;
+    /** Cache drivers whose locks every worker shares (an array store is one worker's own: tests only). */
+    private const array LOCK_DRIVERS = ['redis', 'memcached', 'dynamodb'];
 
     /** Calls of one website that reached the AI and wrote nothing, allowed in FAILURE_WINDOW seconds. */
     private const int FAILURES = 5;
@@ -176,31 +177,46 @@ final readonly class EntryAiTranslation
         $texts = array_values(array_unique([...array_values($fields), ...array_column($segments, 'text')]));
         $words = AiWordQuota::words($texts);
         $max = max(1, Cast::int(config('bs-ai.translate.max_words'), 4000));
-        $size = max($words, (int) ceil(array_sum(array_map(mb_strlen(...), $texts)) / self::CHARS_PER_WORD));
-        if ($size > $max) {
-            return self::refuse(__('entries.ai.err_long', ['words' => self::number($size), 'max' => self::number($max)]));
+        if ($words > $max) {
+            return self::refuse(__('entries.ai.err_long', ['words' => self::number($words), 'max' => self::number($max)]));
         }
-        if (config('cache.stores.'.Cast::string(config('cache.default')).'.driver') === 'database') {
-            report(new RuntimeException('AI translation needs a cache store whose locks other workers see (Valkey), not the database store'));
+        $driver = config('cache.stores.'.Cast::string(config('cache.default')).'.driver');
+        if (! in_array($driver, self::LOCK_DRIVERS, true) && ! ($driver === 'array' && app()->runningUnitTests())) {
+            report(new RuntimeException('AI translation needs a cache store whose locks every worker shares (Valkey)'));
 
             return self::refuse(__('entries.ai.err_busy'));
         }
-        if (RateLimiter::tooManyAttempts(self::failureKey(), self::FAILURES)) {
+        try {
+            $wait = RateLimiter::tooManyAttempts(self::failureKey(), self::FAILURES) ? RateLimiter::availableIn(self::failureKey()) : 0;
+        } catch (Throwable $e) {
+            report($e);
+
             return self::refuse(__('entries.ai.err_busy'));
+        }
+        if ($wait > 0) {
+            return self::refuse(__('entries.ai.err_paused', ['minutes' => max(1, (int) ceil($wait / 60))]));
         }
         $locks = $this->slots();
         if ($locks === null) {
             return self::refuse(__('entries.ai.err_busy'));
         }
 
+        $reached = false;
         try {
-            $result = DB::transaction(fn (): array => $this->translate($entry, $from, $to, $texts, $words, $fields, $body, $segments));
+            $result = DB::transaction(function () use ($entry, $from, $to, $texts, $words, $fields, $body, $segments, &$reached): array {
+                return $this->translate($entry, $from, $to, $texts, $words, $fields, $body, $segments, $reached);
+            });
         } catch (Throwable $e) {
-            RateLimiter::hit(self::failureKey(), self::FAILURE_WINDOW);
+            if ($reached) {
+                self::failed();
+            }
 
             throw $e;
         } finally {
             self::release($locks);
+        }
+        if ($result['ok']) {
+            self::succeeded();
         }
 
         return $result;
@@ -212,6 +228,26 @@ final readonly class EntryAiTranslation
         return 'ai-translate-fail:'.Cast::int(app(CurrentSite::class)->id());
     }
 
+    /** One more call of this website reached the AI and wrote nothing (a cache error is only reported). */
+    private static function failed(): void
+    {
+        try {
+            RateLimiter::hit(self::failureKey(), self::FAILURE_WINDOW);
+        } catch (Throwable $e) {
+            report($e);
+        }
+    }
+
+    /** A call wrote its version: the website's failures start again from none. */
+    private static function succeeded(): void
+    {
+        try {
+            RateLimiter::clear(self::failureKey());
+        } catch (Throwable $e) {
+            report($e);
+        }
+    }
+
     /**
      * Reserve the words, call the AI, give back what it did not translate, and write the version.
      *
@@ -219,9 +255,10 @@ final readonly class EntryAiTranslation
      * @param  array<string, string>  $fields
      * @param  array<array-key, mixed>  $body
      * @param  list<array{id: string, type: string, text: string}>  $segments
+     * @param  bool  $reached  set once the AI is called
      * @return Result
      */
-    private function translate(Entry $entry, string $from, string $to, array $texts, int $words, array $fields, array $body, array $segments): array
+    private function translate(Entry $entry, string $from, string $to, array $texts, int $words, array $fields, array $body, array $segments, bool &$reached): array
     {
         $toName = LangBar::name($to);
         $fromName = LangBar::name($from);
@@ -236,6 +273,7 @@ final readonly class EntryAiTranslation
             return self::refuse(__('entries.ai.err_quota', ['words' => self::number($words), 'left' => self::number($left)]));
         }
 
+        $reached = true;
         try {
             $answers = $this->translator->translate($texts, $from, $to);
         } catch (Throwable $e) {
@@ -254,7 +292,7 @@ final readonly class EntryAiTranslation
         }
         if ($byText === []) {
             $this->quota->refund($words, $period);
-            RateLimiter::hit(self::failureKey(), self::FAILURE_WINDOW);
+            self::failed();
 
             return self::refuse(__('entries.ai.err_failed'));
         }
@@ -298,8 +336,7 @@ final readonly class EntryAiTranslation
             }
             $done = $byText[$value] ?? null;
             $fieldsDone += $done !== null ? 1 : 0;
-            // a translation can run longer than its source: kept to what the column stores
-            $values[$field] = trim(mb_substr(trim((string) preg_replace('/\s*\n\s*/u', ' ', $done ?? $value)), 0, self::FIELD_CHARS));
+            $values[$field] = self::fit(trim((string) preg_replace('/\s*\n\s*/u', ' ', $done ?? $value)));
         }
         $title = Cast::string($values['title']);
 
@@ -433,6 +470,21 @@ final readonly class EntryAiTranslation
     }
 
     /** A count as the admin writes it (18.500). */
+    /**
+     * A translation can run longer than its source: kept to what the column stores, cut after the last
+     * whole word that fits (a single word longer than the column is cut where it must be).
+     */
+    private static function fit(string $text): string
+    {
+        if (mb_strlen($text) <= self::FIELD_CHARS) {
+            return $text;
+        }
+        $cut = mb_substr($text, 0, self::FIELD_CHARS + 1);
+        $words = (string) preg_replace('/\s+\S*$/u', '', $cut);
+
+        return trim($words !== '' && $words !== $cut ? $words : mb_substr($text, 0, self::FIELD_CHARS));
+    }
+
     private static function number(int $n): string
     {
         return number_format($n, 0, ',', '.');

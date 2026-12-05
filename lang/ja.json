@@ -9929,6 +9929,7 @@
     "entries.ai.err_long": "このページは:words語あり、1回の翻訳の上限:max語を超えています。AI語数は使われていません。「ページコード」で分けて翻訳してください。",
     "entries.ai.err_quota": ":words語のAI語数が必要ですが、今月の残りは:left語です。何も使われていません。",
     "entries.ai.err_busy": "別のAI翻訳が実行中です。AI語数は使われていません。数分後にもう一度お試しください。",
+    "entries.ai.err_paused": "このウェブサイトの直近のAI翻訳が続けて失敗したため、AI翻訳を約:minutes分間停止しています。AI語数は使われていません。その後もう一度お試しください。",
     "entries.ai.err_failed": "今は翻訳できませんでした。AI語数は使われていません。数分後にもう一度お試しください。",
     "entries.ai.done": "「:lang」版を翻訳しました。AI語数:words語を使用、残り:left語。",
     "entries.ai.r_blocks": "「:lang」版: 元の版のレイアウトで:blocks個のブロックを保持 · :texts個のテキストを翻訳",

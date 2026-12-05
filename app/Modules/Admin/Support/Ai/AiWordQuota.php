@@ -39,10 +39,10 @@ final readonly class AiWordQuota
     public const int SCRIPT_CHARS = 4;
 
     /** A part longer than this many characters counts one word per this many, rounded up. */
-    public const int PART_CHARS = 10;
+    public const int PART_CHARS = 16;
 
-    /** Every text counts at least one word per this many characters as stored (markup included). */
-    public const int RAW_CHARS = 40;
+    /** Every text counts at least one word per this many characters as sent (markup included). */
+    public const int RAW_CHARS = 8;
 
     /**
      * The words of this month: used, the limit and what is left (never below 0).
@@ -118,12 +118,13 @@ final readonly class AiWordQuota
      * written without spaces would pass as one «word» per sentence, so they are counted by character:
      * every Chinese character, kana and fullwidth letter is a word (Japanese, Chinese), and every
      * SCRIPT_CHARS code points of Thai, Lao, Khmer, Myanmar, Tibetan, Javanese or Balinese (vowel and
-     * tone marks included) make one, a part rounded up. A part with no letter or digit is not a word,
-     * but a text that holds anything at all counts at least one (an emoji-only heading is still sent).
-     * A part longer than PART_CHARS counts one word per PART_CHARS characters (text joined by commas,
-     * slashes or no spaces at all is still sent and paid for), and a text never counts fewer words
-     * than its stored length / RAW_CHARS (what is sent inside markup or attributes). Invalid UTF-8 is
-     * read with its broken bytes replaced, never as nothing.
+     * tone marks included) make one, a part rounded up; so does every 4 of Tai Viet and Tai Tham, and
+     * every Yi syllable is a word. A part with no letter, digit or symbol (a lone «—») is not a word,
+     * but a text that holds anything at all counts at least one. A part longer than PART_CHARS counts
+     * one word per PART_CHARS characters, and a text never counts fewer words than its length as sent
+     * / RAW_CHARS (markup and attributes are sent too): ordinary prose of any language stays above
+     * that floor, text joined by commas or written without spaces is paid by its length. Invalid
+     * UTF-8 is read with its broken bytes replaced, never as nothing.
      *
      * @param  list<string>  $texts
      */
@@ -145,7 +146,7 @@ final readonly class AiWordQuota
             if (! is_array($parts) || $parts === []) {
                 continue;
             }
-            // a part with no letter or digit (a lone «。», «—» or «•») is not a word; a long part is
+            // a part with no letter, digit or symbol (a lone «。» or «—») is not a word; a long part is
             // several; a text is at least one, and at least its stored length / RAW_CHARS
             $words = 0;
             foreach (preg_grep('/[\p{L}\p{N}\p{So}]/u', $parts) ?: [] as $part) {

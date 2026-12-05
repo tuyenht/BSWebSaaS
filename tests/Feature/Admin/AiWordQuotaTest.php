@@ -127,8 +127,9 @@ it('keeps a website\'s AI words to itself (RLS), and shows none without a websit
     });
 });
 
-it('counts the words of formatted text without its markup', function (): void {
-    expect(AiWordQuota::words(['Xin chào bạn', '<p>Một <strong>hai</strong>&nbsp;ba</p>', '   ']))->toBe(6);
+it('counts the words of formatted text, its markup only through the length floor', function (): void {
+    // 3 words; 3 words but 39 characters sent (one word per 8); nothing
+    expect(AiWordQuota::words(['Xin chào bạn', '<p>Một <strong>hai</strong>&nbsp;ba</p>', '   ']))->toBe(8);
 });
 
 it('counts scripts written without spaces by character, so the quota limits them too', function (array $texts, int $words): void {
@@ -146,15 +147,17 @@ it('counts scripts written without spaces by character, so the quota limits them
 it('counts long parts by their length, so text joined without spaces is paid for', function (array $texts, int $words): void {
     expect(AiWordQuota::words($texts))->toBe($words);
 })->with([
-    'words joined by commas' => [[str_repeat('word,', 500)], 250],
-    'letters with no space at all' => [[str_repeat('a', 20000)], 2000],
+    'words joined by commas' => [[str_repeat('word,', 500)], 313],
+    'letters with no space at all' => [[str_repeat('a', 20000)], 2500],
     'words joined by a word joiner' => [[str_repeat("word\u{2060}", 500)], 500],
-    'emoji in one run' => [[str_repeat('😀', 30)], 3],
+    'emoji in one run' => [[str_repeat('😀', 30)], 4],
     'Tai Viet, four letters a word' => [[implode('', array_map(mb_chr(...), range(0xAA80, 0xAA87)))], 2],
     'Yi, one word a character' => [[implode('', array_map(mb_chr(...), range(0xA000, 0xA009)))], 10],
-    'text inside markup counts by its stored length' => [['<a title="'.str_repeat('x ', 200).'">ok</a>'], 11],
+    'text inside markup counts by its length' => [['<a title="'.str_repeat('x ', 200).'">ok</a>'], 53],
     'invalid UTF-8 still counts' => [["\xff\xfe abc"], 1],
     'an ordinary sentence is unchanged' => [['Chúng tôi trả lời trong ngày'], 6],
+    'an English sentence counts its words' => [['We answer every request within one business day, including holidays.'], 10],
+    'a long German word is one' => [['Unternehmensberatung'], 3],
 ]);
 
 it('gives words back to the month they were charged in, never below 0', function (): void {

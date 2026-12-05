@@ -17,6 +17,7 @@ use App\Modules\Tenancy\Models\SiteFeature;
 use App\Modules\Tenancy\Models\SiteLocale;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
@@ -525,7 +526,8 @@ it('takes the reservation back, writes nothing and frees the locks when an error
         expect(aitVersion($page, 'en'))->toBeNull()
             ->and(aitUsed())->toBe(0)
             ->and(Cache::lock('ai-translate:site:1', 5)->get())->toBeTrue()
-            ->and(Cache::lock('ai-translate:slot:0', 5)->get())->toBeTrue();
+            ->and(Cache::lock('ai-translate:slot:0', 5)->get())->toBeTrue()
+            ->and(RateLimiter::attempts('ai-translate-fail:1'))->toBe(1);
     });
 });
 
@@ -550,7 +552,7 @@ it('keeps a translated short field to what its column stores', function (): void
     });
 });
 
-it('refuses as busy, calling nothing, after five calls of a website reached the AI and wrote nothing', function (): void {
+it('pauses, calling nothing, after five calls of a website reached the AI and wrote nothing', function (): void {
     aitOn();
     TextTranslationAgent::fake(fn (): array => throw new RuntimeException('provider down'));
     config(['bs-ai.translate.timeout' => 1, 'bs-ai.translate.budget' => 5]);
@@ -566,9 +568,46 @@ it('refuses as busy, calling nothing, after five calls of a website reached the 
         TextTranslationAgent::assertPromptedTimes(10);
 
         $c = aitOpen($member, $page)->call('aiTranslate', 'en');
-        expect(aitReturned($c)['message'])->toBe(__('entries.ai.err_busy'))
+        expect(aitReturned($c)['message'])->toBe(__('entries.ai.err_paused', ['minutes' => 60]))
             ->and(aitUsed())->toBe(0);
         TextTranslationAgent::assertPromptedTimes(10);
+    });
+});
+
+it('starts the failure count again from none once a call writes its version', function (): void {
+    aitOn();
+    aitFake();
+    $member = aitMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        aitLanguages('en');
+        $page = aitPage($member);
+        for ($i = 0; $i < 4; $i++) {
+            RateLimiter::hit('ai-translate-fail:1', 3600);
+        }
+
+        $c = aitOpen($member, $page)->call('aiTranslate', 'en');
+        expect(aitReturned($c)['ok'])->toBeTrue()
+            ->and(RateLimiter::attempts('ai-translate-fail:1'))->toBe(0);
+    });
+});
+
+it('refuses as busy, never as an error, while the failure count cannot be read', function (): void {
+    aitOn();
+    aitFake();
+    $member = aitMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        aitLanguages('en');
+        $page = aitPage($member);
+        $c = aitOpen($member, $page);
+        RateLimiter::shouldReceive('tooManyAttempts')->andThrow(new RuntimeException('cache down'));
+
+        $c->call('aiTranslate', 'en');
+        expect(aitReturned($c)['message'])->toBe(__('entries.ai.err_busy'))
+            ->and(aitVersion($page, 'en'))->toBeNull()
+            ->and(aitUsed())->toBe(0);
+        TextTranslationAgent::assertNeverPrompted();
     });
 });
 
