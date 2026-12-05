@@ -75,6 +75,9 @@ final readonly class EntryAiTranslation
     /** The stored size of each translatable field beside the body (varchar(255)). */
     private const int FIELD_CHARS = 255;
 
+    /** A cut at a word boundary must keep at least this many characters, else the cut is exact. */
+    private const int FIELD_KEEP = 200;
+
     /** Cache drivers whose locks every worker shares (an array store is one worker's own: tests only). */
     private const array LOCK_DRIVERS = ['redis', 'memcached', 'dynamodb'];
 
@@ -327,6 +330,7 @@ final readonly class EntryAiTranslation
 
         $values = [];
         $fieldsDone = 0;
+        $cut = 0;
         foreach (self::FIELDS as $field) {
             $value = $fields[$field] ?? null;
             if ($value === null) {
@@ -336,7 +340,9 @@ final readonly class EntryAiTranslation
             }
             $done = $byText[$value] ?? null;
             $fieldsDone += $done !== null ? 1 : 0;
-            $values[$field] = self::fit(trim((string) preg_replace('/\s*\n\s*/u', ' ', $done ?? $value)));
+            $whole = trim((string) preg_replace('/\s*\n\s*/u', ' ', $done ?? $value));
+            $values[$field] = self::fit($whole);
+            $cut += $values[$field] !== $whole ? 1 : 0;
         }
         $title = Cast::string($values['title']);
 
@@ -357,6 +363,9 @@ final readonly class EntryAiTranslation
         $left = $report['left'] + (count($fields) - $fieldsDone);
         if ($left > 0) {
             $lines[] = Cast::string(__('entries.ai.r_left', ['count' => $left, 'lang' => $fromName]));
+        }
+        if ($cut > 0) {
+            $lines[] = Cast::string(__('entries.ai.r_cut', ['count' => $cut, 'max' => self::FIELD_CHARS]));
         }
         if ($report['catMiss'] !== []) {
             $lines[] = Cast::string(__('entries.code.r_cat_miss', ['lang' => $toName, 'list' => implode(', ', $report['catMiss'])]));
@@ -469,22 +478,31 @@ final readonly class EntryAiTranslation
         return ['ok' => false, 'tone' => 'error', 'message' => Cast::string($message), 'lines' => []];
     }
 
-    /** A count as the admin writes it (18.500). */
     /**
      * A translation can run longer than its source: kept to what the column stores, cut after the last
-     * whole word that fits (a single word longer than the column is cut where it must be).
+     * whole word that fits when that keeps at least FIELD_KEEP characters, else exactly at the column's
+     * size (text without spaces, one long word), never between a letter and its accent mark.
      */
     private static function fit(string $text): string
     {
         if (mb_strlen($text) <= self::FIELD_CHARS) {
             return $text;
         }
-        $cut = mb_substr($text, 0, self::FIELD_CHARS + 1);
-        $words = (string) preg_replace('/\s+\S*$/u', '', $cut);
+        // one character past the size: a space there means the word before it ends inside
+        $head = mb_substr($text, 0, self::FIELD_CHARS + 1);
+        $words = (string) preg_replace('/\s+\S*$/u', '', $head);
+        if ($words !== $head && mb_strlen(trim($words)) >= self::FIELD_KEEP) {
+            return trim($words);
+        }
+        $exact = mb_substr($text, 0, self::FIELD_CHARS);
+        if (preg_match('/^\p{M}/u', mb_substr($text, self::FIELD_CHARS, 1)) === 1) {
+            $exact = (string) preg_replace('/\X$/u', '', $exact);
+        }
 
-        return trim($words !== '' && $words !== $cut ? $words : mb_substr($text, 0, self::FIELD_CHARS));
+        return trim($exact);
     }
 
+    /** A count as the admin writes it (18.500). */
     private static function number(int $n): string
     {
         return number_format($n, 0, ',', '.');

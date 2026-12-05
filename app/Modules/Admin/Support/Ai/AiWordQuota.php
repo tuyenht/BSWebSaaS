@@ -39,10 +39,10 @@ final readonly class AiWordQuota
     public const int SCRIPT_CHARS = 4;
 
     /** A part longer than this many characters counts one word per this many, rounded up. */
-    public const int PART_CHARS = 16;
+    public const int PART_CHARS = 24;
 
-    /** Every text counts at least one word per this many characters as sent (markup included). */
-    public const int RAW_CHARS = 8;
+    /** A list of texts counts at least one word per this many characters as sent (markup included). */
+    public const int RAW_CHARS = 16;
 
     /**
      * The words of this month: used, the limit and what is left (never below 0).
@@ -120,19 +120,22 @@ final readonly class AiWordQuota
      * SCRIPT_CHARS code points of Thai, Lao, Khmer, Myanmar, Tibetan, Javanese or Balinese (vowel and
      * tone marks included) make one, a part rounded up; so does every 4 of Tai Viet and Tai Tham, and
      * every Yi syllable is a word. A part with no letter, digit or symbol (a lone «—») is not a word,
-     * but a text that holds anything at all counts at least one. A part longer than PART_CHARS counts
-     * one word per PART_CHARS characters, and a text never counts fewer words than its length as sent
-     * / RAW_CHARS (markup and attributes are sent too): ordinary prose of any language stays above
-     * that floor, text joined by commas or written without spaces is paid by its length. Invalid
-     * UTF-8 is read with its broken bytes replaced, never as nothing.
+     * but a text that holds anything at all counts at least one. A part longer than PART_CHARS (a link,
+     * text joined by commas) counts one word per PART_CHARS characters, and the whole list never counts
+     * fewer words than its length as sent / RAW_CHARS (markup and attributes are sent too). Natural
+     * prose averages well under RAW_CHARS characters a word in every language, so the floor binds only
+     * on text that is mostly markup, links or letters without spaces. Invalid UTF-8 is read with its
+     * broken bytes replaced, never as nothing.
      *
      * @param  list<string>  $texts
      */
     public static function words(array $texts): int
     {
         $count = 0;
+        $length = 0;
         foreach ($texts as $text) {
             $text = mb_scrub($text, 'UTF-8');
+            $length += mb_strlen($text);
             $plain = html_entity_decode(strip_tags(str_replace('<', ' <', $text)), ENT_QUOTES | ENT_HTML5);
             // each character of a script without spaces stands apart, then a run of the abugidas counts
             // per SCRIPT_CHARS letters
@@ -147,14 +150,14 @@ final readonly class AiWordQuota
                 continue;
             }
             // a part with no letter, digit or symbol (a lone «。» or «—») is not a word; a long part is
-            // several; a text is at least one, and at least its stored length / RAW_CHARS
+            // several; a text that holds anything is at least one
             $words = 0;
             foreach (preg_grep('/[\p{L}\p{N}\p{So}]/u', $parts) ?: [] as $part) {
                 $words += max(1, (int) ceil(mb_strlen(Cast::string($part)) / self::PART_CHARS));
             }
-            $count += max(1, $words, (int) ceil(mb_strlen($text) / self::RAW_CHARS));
+            $count += max(1, $words);
         }
 
-        return $count;
+        return max($count, (int) ceil($length / self::RAW_CHARS));
     }
 }

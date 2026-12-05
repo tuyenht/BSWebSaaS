@@ -9934,5 +9934,6 @@
     "entries.ai.done": ":lang版本已翻译 — 用了 :words 个 AI 字词，剩余 :left 个。",
     "entries.ai.r_blocks": ":lang版本：按源版本布局保留 :blocks 个区块 · 翻译了 :texts 段文字",
     "entries.ai.r_prose": ":lang版本：翻译了 :texts 段文字",
+    "entries.ai.r_cut": "有 :count 个短字段（标题、简短描述、Google 标题/描述）译文超过 :max 个字符，已截短 — 请检查。",
     "entries.ai.r_left": "有 :count 段文字未能翻译 — 仍为:lang原文。"
 }

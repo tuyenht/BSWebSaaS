@@ -9934,5 +9934,6 @@
     "entries.ai.done": "The :lang version is translated — :words AI words used, :left left.",
     "entries.ai.r_blocks": ":lang version: kept :blocks blocks in the source layout · translated :texts texts",
     "entries.ai.r_prose": ":lang version: translated :texts texts",
+    "entries.ai.r_cut": ":count short fields (title, short description, Google title/description) came out longer than :max characters and were shortened — check them.",
     "entries.ai.r_left": ":count texts could not be translated — they are still in :lang."
 }

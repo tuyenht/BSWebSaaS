@@ -9934,5 +9934,6 @@
     "entries.ai.done": "「:lang」版を翻訳しました。AI語数:words語を使用、残り:left語。",
     "entries.ai.r_blocks": "「:lang」版: 元の版のレイアウトで:blocks個のブロックを保持 · :texts個のテキストを翻訳",
     "entries.ai.r_prose": "「:lang」版: :texts個のテキストを翻訳",
+    "entries.ai.r_cut": ":count個の短い項目（タイトル、短い説明、Googleのタイトル・説明）が:max文字を超えたため短くしました。確認してください。",
     "entries.ai.r_left": ":count個のテキストは翻訳できませんでした。「:lang」のままです。"
 }

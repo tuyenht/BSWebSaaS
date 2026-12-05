@@ -9934,5 +9934,6 @@
     "entries.ai.done": "Đã dịch bản :lang — dùng :words từ AI, còn :left từ.",
     "entries.ai.r_blocks": "Bản :lang: giữ :blocks khối đúng bố cục bản nguồn · dịch :texts đoạn chữ",
     "entries.ai.r_prose": "Bản :lang: dịch :texts đoạn chữ",
+    "entries.ai.r_cut": ":count trường ngắn (tiêu đề, mô tả ngắn, tiêu đề/mô tả Google) dịch ra dài quá :max ký tự nên đã cắt bớt — xem lại.",
     "entries.ai.r_left": ":count đoạn chưa dịch được — vẫn là chữ bản :lang."
 }
