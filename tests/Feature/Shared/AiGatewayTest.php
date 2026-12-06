@@ -111,6 +111,21 @@ it('pauses a website after five calls that wrote nothing, until one writes', fun
     expect($ai->pausedFor(AiTask::Translate, 1))->toBe(0);
 });
 
+it('pauses a website after five answered calls that could not be written, and no success clears them', function (): void {
+    $ai = app(AiGateway::class);
+    for ($i = 0; $i < 4; $i++) {
+        $ai->wasted(AiTask::Translate, 1);
+    }
+    $ai->failed(AiTask::Translate, 1);
+    // four of one kind and one of the other: neither count is reached
+    expect($ai->pausedFor(AiTask::Translate, 1))->toBe(0);
+
+    $ai->wasted(AiTask::Translate, 1);
+    $ai->succeeded(AiTask::Translate, 1);
+    expect($ai->pausedFor(AiTask::Translate, 1))->toBeGreaterThan(0)
+        ->and($ai->pausedFor(AiTask::Translate, 2))->toBe(0);
+});
+
 it('lets a slot go without an error while the cache store fails, leaving the locks to expire', function (): void {
     $lock = Mockery::mock(Lock::class);
     $lock->shouldReceive('release')->once()->andThrow(new RuntimeException('cache down'));

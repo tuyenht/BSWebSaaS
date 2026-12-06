@@ -7,6 +7,8 @@ use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Shared\Ai\AiGateway;
+use App\Modules\Shared\Ai\AiTask;
 use App\Modules\Shared\Ai\TextTranslationAgent;
 use App\Modules\Tenancy\Context\SiteLocale as SiteLanguages;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -323,8 +325,18 @@ it('counts a paid call that writes nothing toward the pause: the language was fi
             ->and($answer['message'])->toBe(__('entries.ai.err_filled', ['lang' => 'Tiếng Anh']))
             ->and(aipVersion($page, 'en')?->title)->toBe('Written by hand')
             ->and(aipUsed())->toBe(0)
-            ->and(RateLimiter::attempts('ai-translate-fail:1'))->toBe(1);
+            ->and(RateLimiter::attempts('ai-translate-wasted:1'))->toBe(1)
+            // refused: the slot goes at once, not with the request
+            ->and(Cache::lock('ai-translate:site:1:0', 5)->get())->toBeTrue();
+        Cache::lock('ai-translate:site:1:0')->forceRelease();
+
+        // a later part that writes clears provider failures, never this count
+        aipLanguages('ja');
+        aipFake();
+        expect(aipReturned(aipOpen($member, $page)->call('aiTranslatePart', 'ja'))['ok'])->toBeTrue();
     });
+
+    expect(RateLimiter::attempts('ai-translate-wasted:1'))->toBe(1);
 });
 
 it('counts a paid call that writes nothing toward the pause: the month\'s words went elsewhere while the AI worked', function (): void {
@@ -345,7 +357,8 @@ it('counts a paid call that writes nothing toward the pause: the month\'s words 
         expect($answer['ok'])->toBeFalse()
             ->and(aipVersion($page, 'en'))->toBeNull()
             ->and(aipUsed())->toBe(aipWords())
-            ->and(RateLimiter::attempts('ai-translate-fail:1'))->toBe(1);
+            ->and(RateLimiter::attempts('ai-translate-wasted:1'))->toBe(1)
+            ->and(RateLimiter::attempts('ai-translate-fail:1'))->toBe(0);
     });
 });
 
@@ -365,6 +378,45 @@ it('keeps a finished part\'s slot and words held until its charge commits, then 
 
     // committed: the hold and the locks are gone
     expect(Cache::get('ai-translate:hold:1:0'))->toBeNull()
+        ->and(Cache::lock('ai-translate:site:1:0', 5)->get())->toBeTrue()
+        ->and(Cache::lock('ai-translate:slot:0', 5)->get())->toBeTrue();
+});
+
+it('pauses a website after 5 answered calls that could not be written, whatever succeeded between them', function (): void {
+    aipFake();
+    $member = aipMember();
+    foreach (range(1, 5) as $i) {
+        app(AiGateway::class)->wasted(AiTask::Translate, 1);
+    }
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        aipLanguages('en');
+        $page = aipPage($member);
+
+        expect(aipReturned(aipOpen($member, $page)->call('aiTranslatePart', 'en'))['message'])->toBe(__('entries.ai.err_paused', ['minutes' => 60]));
+        TextTranslationAgent::assertNeverPrompted();
+    });
+});
+
+it('counts a finished part whose request rolls back toward the pause, and lets its slot go at once', function (): void {
+    aipFake();
+    $member = aipMember();
+
+    try {
+        app(Tenancy::class)->enter(1, function () use ($member): void {
+            aipLanguages('en');
+            $page = aipPage($member);
+            expect(aipReturned(aipOpen($member, $page)->call('aiTranslatePart', 'en'))['ok'])->toBeTrue();
+
+            throw new RuntimeException('the request failed after the part');
+        });
+    } catch (RuntimeException $e) {
+        expect($e->getMessage())->toBe('the request failed after the part');
+    }
+
+    expect(aipUsed())->toBe(0)
+        ->and(RateLimiter::attempts('ai-translate-wasted:1'))->toBe(1)
+        ->and(Cache::get('ai-translate:hold:1:0'))->toBeNull()
         ->and(Cache::lock('ai-translate:site:1:0', 5)->get())->toBeTrue()
         ->and(Cache::lock('ai-translate:slot:0', 5)->get())->toBeTrue();
 });

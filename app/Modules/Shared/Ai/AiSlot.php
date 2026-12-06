@@ -12,7 +12,8 @@ use Throwable;
  * One running part of an AI job (AiGateway::acquire()): the website's slot it holds (its index among
  * the website's `concurrent` ones) and the platform's, as cache locks, and the units it holds against
  * the website's book while it runs (AiGateway::reserve(), a cache value that expires with the locks).
- * Released once, by the caller, in a `finally`: a release that fails (the cache store down) is reported
+ * Released once, by the caller: at once when the part fails, after the request commits when it wrote
+ * (so its hold covers the charge until other requests can see it). A release that fails (the cache store down) is reported
  * and left to the locks' own expiry, so it never turns a finished part into an error that rolls it back.
  */
 final class AiSlot

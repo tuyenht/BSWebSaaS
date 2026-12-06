@@ -6,6 +6,7 @@ namespace App\Modules\Shared\Ai;
 
 use App\Modules\Shared\Contracts\TextTranslator;
 use App\Modules\Shared\Support\Cast;
+use Closure;
 use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Facades\Cache;
@@ -35,8 +36,10 @@ use Throwable;
  *    words. The hold is a cache value that lives and dies with the slot: the book itself is charged
  *    only once the part's result is written (the caller's savepoint), so a part that fails, is
  *    cancelled or never runs charges nothing, and a cache outage can never charge twice.
- *  - The pause (pausedFor()/failed()/succeeded()): a website whose calls reach the AI and write
- *    nothing FAILURES times in FAILURE_WINDOW seconds is refused until the window passes.
+ *  - The pause (pausedFor()/failed()/succeeded()/wasted()): a website whose calls reach the AI and
+ *    write nothing FAILURES times in FAILURE_WINDOW seconds is refused until the window passes. A
+ *    provider failure is cleared by the next call that writes; a call that was answered and then
+ *    could not be written (wasted()) is counted apart, and no success clears it.
  *
  * Holds no state (a slot carries the locks of one part).
  */
@@ -52,6 +55,9 @@ final readonly class AiGateway
     private const int FAILURES = 5;
 
     private const int FAILURE_WINDOW = 3600;
+
+    /** Answered calls of one website that could not be written, allowed in FAILURE_WINDOW seconds. */
+    private const int WASTED = 5;
 
     public function __construct(private TextTranslator $translator) {}
 
@@ -143,9 +149,13 @@ final readonly class AiGateway
      * Hold $units for the part in $slot while it runs, when they fit in $left (what the website's book
      * has left) beside what its other running parts hold: true when held, false when they do not fit
      * (nothing held), null when the cache store cannot say (refused as busy by the caller). Read and
-     * written under a short lock of the website, so two parts never both pass on the same units.
+     * written under a short lock of the website, so two parts never both pass on the same units; a
+     * closure for $left is read under that lock too, so a part that charged and let its hold go just
+     * before is seen in the book.
+     *
+     * @param  int|Closure(): int  $left
      */
-    public function reserve(AiSlot $slot, int $units, int $left): ?bool
+    public function reserve(AiSlot $slot, int $units, int|Closure $left): ?bool
     {
         $task = $slot->task;
         try {
@@ -160,7 +170,7 @@ final readonly class AiGateway
                 foreach ($keys === [] ? [] : Cache::many($keys) as $value) {
                     $others += max(0, Cast::int($value));
                 }
-                if ($units > $left - $others) {
+                if ($units > ($left instanceof Closure ? $left() : $left) - $others) {
                     return false;
                 }
                 Cache::put(AiSlot::holdKey($task, $slot->siteId, $slot->index), $units, self::lockSeconds($task));
@@ -218,9 +228,14 @@ final readonly class AiGateway
     public function pausedFor(AiTask $task, int $siteId): ?int
     {
         try {
-            $key = self::failureKey($task, $siteId);
+            $seconds = 0;
+            foreach ([[self::failureKey($task, $siteId), self::FAILURES], [self::wastedKey($task, $siteId), self::WASTED]] as [$key, $allowed]) {
+                if (RateLimiter::tooManyAttempts($key, $allowed)) {
+                    $seconds = max($seconds, 1, RateLimiter::availableIn($key));
+                }
+            }
 
-            return RateLimiter::tooManyAttempts($key, self::FAILURES) ? max(1, RateLimiter::availableIn($key)) : 0;
+            return $seconds;
         } catch (Throwable $e) {
             report($e);
 
@@ -238,7 +253,20 @@ final readonly class AiGateway
         }
     }
 
-    /** A call wrote its result: the website's failures start again from none. */
+    /**
+     * One more call of this website was answered (and paid for) but its result could not be written:
+     * counted toward the pause apart from failures, so a later success never clears it.
+     */
+    public function wasted(AiTask $task, int $siteId): void
+    {
+        try {
+            RateLimiter::hit(self::wastedKey($task, $siteId), self::FAILURE_WINDOW);
+        } catch (Throwable $e) {
+            report($e);
+        }
+    }
+
+    /** A call wrote its result: the website's provider failures start again from none. */
     public function succeeded(AiTask $task, int $siteId): void
     {
         try {
@@ -251,5 +279,10 @@ final readonly class AiGateway
     private static function failureKey(AiTask $task, int $siteId): string
     {
         return 'ai-'.$task->value.'-fail:'.$siteId;
+    }
+
+    private static function wastedKey(AiTask $task, int $siteId): string
+    {
+        return 'ai-'.$task->value.'-wasted:'.$siteId;
     }
 }

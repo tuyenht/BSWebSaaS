@@ -608,10 +608,12 @@ it('starts the failure count again from none once a call writes its version', fu
             RateLimiter::hit('ai-translate-fail:1', 3600);
         }
 
-        $c = aitOpen($member, $page)->call('aiTranslate', 'en');
-        expect(aitReturned($c)['ok'])->toBeTrue()
-            ->and(RateLimiter::attempts('ai-translate-fail:1'))->toBe(0);
+        expect(aitReturned(aitOpen($member, $page)->call('aiTranslate', 'en'))['ok'])->toBeTrue()
+            // not before the version is committed
+            ->and(RateLimiter::attempts('ai-translate-fail:1'))->toBe(4);
     });
+
+    expect(RateLimiter::attempts('ai-translate-fail:1'))->toBe(0);
 });
 
 it('refuses as busy, never as an error, while the failure count cannot be read', function (): void {
