@@ -19,6 +19,7 @@ use Illuminate\Support\Carbon;
  * @property int|null $price_vnd
  * @property int $other_cost_vnd
  * @property int $margin_floor_bp
+ * @property int $expected_usage_pct 10–100: display-only expected margin, never the guard
  * @property int|null $created_by
  * @property Carbon $created_at
  */
@@ -28,6 +29,9 @@ final class AiPlanEconomics extends Model
 
     /** The floor when no row names one: 30% (owner 06/12/2026). */
     public const int DEFAULT_FLOOR_BP = 3000;
+
+    /** «Mức dùng dự kiến» when no row names one: 50% (display only, never the margin guard). */
+    public const int DEFAULT_EXPECTED_USAGE_PCT = 50;
 
     #[\Override]
     protected $table = 'ai_plan_economics';
@@ -59,6 +63,7 @@ final class AiPlanEconomics extends Model
             'price_vnd' => 'integer',
             'other_cost_vnd' => 'integer',
             'margin_floor_bp' => 'integer',
+            'expected_usage_pct' => 'integer',
         ];
     }
 }

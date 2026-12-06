@@ -14,7 +14,10 @@ use Illuminate\Support\Facades\DB;
  *
  *  - ai_plan_economics — per plan (NULL = the platform default): price_vnd (integer VND, D5; NULL =
  *    not set — it lives here until a Billing module gives `plans` a price, then moves there by
- *    expand-contract), other_cost_vnd (non-AI cost of the plan), margin_floor_bp (3000 = 30%).
+ *    expand-contract), other_cost_vnd (non-AI cost of the plan), margin_floor_bp (3000 = 30%),
+ *    expected_usage_pct (10–100, default 50: the console's «Mức dùng dự kiến», the share of the quota
+ *    a typical customer uses — only to show the expected margin when pricing, never in the guaranteed-
+ *    margin guard, which always assumes the whole quota is used).
  *    UNIQUE NULLS NOT DISTINCT (plan_id, effective_from) leads with plan_id: the index the plan
  *    foreign key's delete lookup needs (a plan can be hard-deleted right after it was made) and the
  *    «newest row at t» lookup.
@@ -41,12 +44,14 @@ return new class extends Migration
                 price_vnd       bigint NULL,
                 other_cost_vnd  bigint NOT NULL DEFAULT 0,
                 margin_floor_bp smallint NOT NULL DEFAULT 3000,
+                expected_usage_pct smallint NOT NULL DEFAULT 50,
                 created_by      bigint NULL REFERENCES public.users (id) ON DELETE SET NULL,
                 created_at      timestamptz NOT NULL DEFAULT now(),
                 CONSTRAINT ai_plan_economics_from_unique UNIQUE NULLS NOT DISTINCT (plan_id, effective_from),
                 CONSTRAINT ai_plan_economics_price_check CHECK (price_vnd >= 0),
                 CONSTRAINT ai_plan_economics_other_cost_check CHECK (other_cost_vnd >= 0),
-                CONSTRAINT ai_plan_economics_floor_check CHECK (margin_floor_bp BETWEEN 0 AND 9999)
+                CONSTRAINT ai_plan_economics_floor_check CHECK (margin_floor_bp BETWEEN 0 AND 9999),
+                CONSTRAINT ai_plan_economics_expected_usage_check CHECK (expected_usage_pct BETWEEN 10 AND 100)
             );
 
             CREATE TABLE IF NOT EXISTS public.ai_fx_rates (

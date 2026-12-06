@@ -225,5 +225,25 @@ it('seeds the platform default economics once, with the 30% floor and no brand',
         ->and($rows[0]->price_vnd)->toBeNull()
         ->and((int) $rows[0]->other_cost_vnd)->toBe(0)
         ->and((int) $rows[0]->margin_floor_bp)->toBe(3000)
+        ->and((int) $rows[0]->expected_usage_pct)->toBe(50)
         ->and(DB::table('ai_providers')->count() + DB::table('ai_models')->count())->toBe(0);
 });
+
+it('keeps the expected usage between 10% and 100%, 50% by default', function (?int $pct, ?string $state): void {
+    $row = ['plan_id' => null, 'effective_from' => now()->subSeconds(random_int(1, 1_000_000)), 'margin_floor_bp' => 3000];
+    if ($pct !== null) {
+        $row['expected_usage_pct'] = $pct;
+    }
+
+    expect(aisFailure(fn () => DB::transaction(fn () => DB::table('ai_plan_economics')->insert($row))))->toBe($state);
+    if ($state === null) {
+        expect((int) DB::table('ai_plan_economics')->value('expected_usage_pct'))->toBe($pct ?? 50);
+    }
+})->with([
+    'default' => [null, null],
+    'lowest' => [10, null],
+    'highest' => [100, null],
+    'below' => [9, '23514'],
+    'above' => [101, '23514'],
+    'zero' => [0, '23514'],
+]);
