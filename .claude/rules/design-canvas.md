@@ -10,6 +10,8 @@ paths:
 
 # Design canvas: read before every write
 
+The owner designs every screen himself (CLAUDE.md §8, 06/12/2026): a session writes to the canvas only a change the owner asked for in so many words. Everything below is how to publish such a change safely.
+
 The owner's design canvas (link: skill `bs-design-canvas`) is the source. `plans/design-canvas/admin/project/` is only a mirror, and several sessions write to the canvas. A file published whole from an old mirror erases what another session published in between, and the Artifact tool does not prevent it: it refuses a publish only until the session has read the latest version, and reading the index alone has been enough for that. A session once read the live boards, was refused, read the index again and still sent the old files. The publish gate (`plans/tools/hooks/publish-gate.mjs`) now enforces the steps below from what is on disk: for each sent board, shared CSS / JS or `canvas.json`, the newest read of it in `plans/design-canvas/checks/live-*/project/<file>` must be at most 45 minutes old (file time), and the sent bytes must equal that read (nothing changes) or the edit base must: the file in the `BASE=` folder of the green `fix-cycle` run that measured the sent bytes. A `before` run without `BASE=` gives no base. A board new to the canvas passes without a read of itself when a fresh read of `canvas.json` (same folder rule) lists it in neither `boards` nor `order`. It also refuses a design file or `canvas.json` sent to the admin canvas from outside `plans/design-canvas/admin/project/`. The gate cannot reach the canvas, so a read kept elsewhere does not count.
 
 Before **every** publish, for **each** file sent (a board, shared CSS or JS, `canvas.json`):
