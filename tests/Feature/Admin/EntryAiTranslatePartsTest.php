@@ -2,6 +2,7 @@
 
 use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Admin\Support\Ai\AiWordQuota;
+use App\Modules\Admin\Support\LangBar;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Identity\Models\User;
@@ -11,6 +12,7 @@ use App\Modules\Tenancy\Context\SiteLocale as SiteLanguages;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteFeature;
 use App\Modules\Tenancy\Models\SiteLocale;
+use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -340,7 +342,7 @@ it('draws «Đang dịch…» on the language bar for the languages whose part i
         $page = aipPage($member);
         // Js::from writes non-ASCII as \uXXXX and the attribute escapes quotes: read the page as the browser's script does
         $c = aipOpen($member, $page);
-        $html = html_entity_decode(preg_replace_callback('/\\\\u([0-9a-f]{4})/i', fn (array $m): string => mb_chr((int) hexdec($m[1])) ?: '', $c->html()) ?? '');
+        $html = html_entity_decode(preg_replace_callback('/\\\\u([0-9a-f]{4})/i', fn (array $m): string => mb_chr((int) hexdec($m[1])) ?: '', str_replace('\\/', '/', $c->html())) ?? '');
         $total = collect($c->get('langBar'))->firstWhere('code', 'en')['total'];
         $tip = fn (string $lang, string $state): string => __('admin.lb.pill_tip', ['lang' => $lang, 'state' => $state, 'fields' => __('admin.lb.fields', ['done' => 0, 'total' => $total])]);
 
@@ -367,17 +369,13 @@ it('draws «Đang dịch…» on the language bar for the languages whose part i
     });
 });
 
-it('leaves the language bar without busy bindings where no AI run exists (no key, or a screen that never translates)', function (): void {
-    aipFake();
-    config(['ai.providers.anthropic.key' => null]);
-    $member = aipMember();
+it('leaves the language bar without busy bindings on a screen that never runs the translation (busy off)', function (): void {
+    $langs = LangBar::items([], ['vi', 'en'], 'vi', ['vi', 'en'], 'vi', 4, fn (string $code): string => '/x?locale='.$code);
+    $html = Blade::render('<x-bs-admin::lang-bar :langs="$langs" />', ['langs' => $langs]);
+    $busy = Blade::render('<x-bs-admin::lang-bar :langs="$langs" :busy="true" />', ['langs' => $langs]);
 
-    app(Tenancy::class)->enter(1, function () use ($member): void {
-        aipLanguages('en');
-        $html = aipOpen($member, aipPage($member))->html();
-
-        expect($html)->toContain('data-lb-pill="en"')->not->toContain('aiPending');
-    });
+    expect($html)->toContain('data-lb-pill="en"')->not->toContain('aiPending')->not->toContain('aria-busy')
+        ->and($busy)->toContain('aiPending.includes');
 });
 
 it('clears the busy state when a part is done, failed or cancelled (the run\'s script, exercised by tests/js/admin-ai-translate-pending.test.mjs)', function (): void {
