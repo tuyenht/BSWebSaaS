@@ -178,11 +178,11 @@ it('puts back a field still being typed in another block, so a deleted block alw
         $block = ContentBlock::query()->create(['key' => 'khac', 'name' => 'Khối site khác', 'region' => 'inline', 'status' => 'published']);
         $media = StorefrontCards::media('anh-site-khac');
 
-        return ['block' => $block->ulid, 'key' => $media->storage_key];
+        return ['block' => $block->ulid, 'key' => $media->storage_key, 'id' => (string) $media->id];
     });
     app(Tenancy::class)->enter(1, function () use ($unfinished, $saveRefuses, $foreign): void {
         /** @var array{type: string, props: array<string, mixed>} $unfinished */
-        $unfinished = json_decode(str_replace(['@block', '@key'], [$foreign['block'], $foreign['key']], (string) json_encode($unfinished)), true);
+        $unfinished = json_decode(str_replace(['@block', '@key', '@id'], [$foreign['block'], $foreign['key'], $foreign['id']], (string) json_encode($unfinished)), true);
         $member = ebuMember();
         $c = Livewire::actingAs($member)->test(Editor::class, ['ulid' => ebuPage($member, [ebuCta('A')])->ulid]);
         // the step the browser kept: the unfinished block, and B before it was deleted
@@ -195,7 +195,8 @@ it('puts back a field still being typed in another block, so a deleted block alw
             ->and($c->get('prose'))->toBeFalse();
 
         $html = (string) json_encode($c->get('blocks'));
-        expect($html)->not->toContain($foreign['key']);
+        expect($html)->not->toContain($foreign['key'])
+            ->and($html)->not->toContain('data-media-id');
         $c->assertDontSee('Khối site khác');
         if ($saveRefuses) {
             $c->call('save')->assertHasErrors();
@@ -206,6 +207,7 @@ it('puts back a field still being typed in another block, so a deleted block alw
     'a shared block gone meanwhile (or another site’s)' => [['type' => BlockReference::TYPE, 'props' => [BlockReference::PROP => '@block']], true],
     // left out, as on any load of the page (a save could not keep it either); its text comes back
     'a pasted outside picture' => [['type' => 'richtext_html', 'props' => ['html' => '<p>Ảnh</p><img src="https://files.test/@key" alt="x">']], false],
+    'another site’s picture named by its id' => [['type' => 'richtext_html', 'props' => ['html' => '<p>Ảnh</p><img data-media-id="@id" alt="x">']], false],
 ]);
 
 it('keeps plain-text blocks as blocks when a step puts them back, never as written text', function (): void {

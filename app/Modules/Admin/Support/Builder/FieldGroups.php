@@ -1,0 +1,234 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Admin\Support\Builder;
+
+use App\Modules\Cms\Support\GridCategoryKey;
+use App\Modules\Shared\Support\Cast;
+use App\Modules\Theme\Components\ListDisplay;
+use App\Modules\Theme\Components\SectionProps;
+
+/**
+ * The groups of a block's fields in the full-screen builder's properties panel (board 27): each group
+ * has an icon, a label and a one-line summary read when it is closed. Presentation only: the fields
+ * themselves (inputs, wire:model, validation) are drawn by block-form as before, in groups.
+ *
+ * A field's group (board 27's rule, first hit wins): side · btn · contact (a contact block's Zalo and
+ * hours) · media · src · list · contact (an address, phone, email or map anywhere) · text · more. The
+ * board also sends the fields a schema marks secondary to «Tùy chọn thêm»; no schema has that flag, so
+ * that rule is left out. The src rule comes before list so a grid's hand-picked keys stay with its
+ * source. Groups follow the order their first field has in the schema, «Tùy chọn thêm» always last.
+ *
+ * Summaries read the block's own props and the grid's category list, which the form's category field
+ * reads anyway (CategoryPicker's memo): no query of their own.
+ */
+final class FieldGroups
+{
+    /** Each group's icon (the admin's inline Remix set). */
+    public const array ICONS = [
+        'side' => 'ri-bar-chart-box',
+        'btn' => 'ri-cursor',
+        'contact' => 'ri-map-pin',
+        'media' => 'ri-image',
+        'src' => 'ri-database-2',
+        'list' => 'ri-list-check',
+        'text' => 'ri-text',
+        'more' => 'ri-more',
+    ];
+
+    /** The props that say where a block's content comes from. */
+    private const array SOURCE = ['taxonomy_key', 'taxonomy_slug', 'limit', 'sort', 'form_key', 'source', 'product_keys', 'entry_keys'];
+
+    /** The props of a place to reach someone. */
+    private const array CONTACT = ['address', 'phone', 'email', 'map_embed'];
+
+    /** A summary longer than this is cut, with «…». */
+    private const int TITLE_CHARS = 34;
+
+    private const int ADDRESS_CHARS = 30;
+
+    /**
+     * Whether the content form draws this prop: not a look (StyleProps, the section heading's decoration
+     * and alignment, list display: all on «Trình bày», board 27),
+     * not a background video (kept as saved), not an article grid's old slug (its category is picked).
+     *
+     * @param  array<array-key, mixed>  $spec
+     */
+    public static function drawn(string $type, string $prop, array $spec): bool
+    {
+        return ! in_array($spec['group'] ?? null, ['style', 'heading', 'display'], true)
+            && ($spec['type'] ?? null) !== 'video'
+            && ! ($type === GridCategoryKey::TYPE && $prop === 'taxonomy_slug');
+    }
+
+    /** @param  array<array-key, mixed>  $spec */
+    public static function of(string $type, string $prop, array $spec): string
+    {
+        $kind = $spec['type'] ?? 'text';
+
+        return match (true) {
+            in_array($prop, ['side', 'side_items'], true) => 'side',
+            preg_match('/^(cta|button|view_all)/', $prop) === 1 => 'btn',
+            $type === 'contact' && in_array($prop, ['zalo', 'hours'], true) => 'contact',
+            in_array($kind, ['image', 'video'], true) || $prop === 'image_alt' || ($type === 'video' && $prop === 'url') => 'media',
+            in_array($prop, self::SOURCE, true) => 'src',
+            $kind === 'list' => 'list',
+            in_array($prop, self::CONTACT, true) => 'contact',
+            in_array($kind, ['text', 'textarea', 'html'], true) => 'text',
+            default => 'more',
+        };
+    }
+
+    /**
+     * The block's drawn props in groups, in the order of each group's first prop («more» last), with
+     * the label, icon and closed summary of each. One group or none: the form draws its fields flat.
+     *
+     * @param  array{type: string, props?: array<array-key, mixed>}  $block
+     * @param  array<array-key, mixed>  $schema
+     * @return list<array{key: string, label: string, icon: string, props: list<string>, summary: string}>
+     */
+    public static function build(array $block, array $schema, string $locale): array
+    {
+        $type = $block['type'];
+        $props = is_array($block['props'] ?? null) ? $block['props'] : [];
+        $by = [];
+        foreach ($schema as $prop => $spec) {
+            $prop = (string) $prop;
+            $spec = is_array($spec) ? $spec : [];
+            if (self::drawn($type, $prop, $spec)) {
+                $by[self::of($type, $prop, $spec)][] = $prop;
+            }
+        }
+        if (isset($by['more'])) {
+            $more = $by['more'];
+            unset($by['more']);
+            $by['more'] = $more;
+        }
+
+        $groups = [];
+        foreach ($by as $key => $members) {
+            $groups[] = [
+                'key' => $key,
+                'label' => Cast::string(__('entries.grp.'.$key)),
+                'icon' => self::ICONS[$key] ?? self::ICONS['more'],
+                'props' => $members,
+                'summary' => self::summary($key, $type, $members, $props, $schema, $locale),
+            ];
+        }
+
+        return $groups;
+    }
+
+    /**
+     * @param  list<string>  $members
+     * @param  array<array-key, mixed>  $props
+     * @param  array<array-key, mixed>  $schema
+     */
+    private static function summary(string $key, string $type, array $members, array $props, array $schema, string $locale): string
+    {
+        $count = Cast::string(__('entries.grp.n_items', ['n' => count($members)]));
+        $text = static fn (string $prop): string => is_string($props[$prop] ?? null) ? trim($props[$prop]) : '';
+
+        switch ($key) {
+            case 'text':
+                $title = $text('heading') !== '' ? $text('heading') : $text('title');
+
+                return $title !== '' ? self::cut($title, self::TITLE_CHARS) : $count;
+            case 'media':
+                $image = false;
+                foreach ($members as $prop) {
+                    $spec = $schema[$prop] ?? null;
+                    $image = $image || (is_array($spec) && ($spec['type'] ?? null) === 'image' && ! in_array($props[$prop] ?? null, [null, '', 0], true));
+                }
+                $line = Cast::string(__($image ? 'entries.grp.has_image' : 'entries.grp.no_image'));
+
+                return $type === 'video' && $text('url') !== '' ? $line.' · '.Cast::string(__('entries.grp.has_video')) : $line;
+            case 'btn':
+                $labels = [];
+                foreach ($members as $prop) {
+                    if (str_ends_with($prop, '_label') && $text($prop) !== '') {
+                        $labels[] = $text($prop);
+                    }
+                }
+
+                return $labels !== [] ? implode(' · ', $labels) : Cast::string(__('entries.grp.no_button'));
+            case 'list':
+                $items = 0;
+                foreach ($members as $prop) {
+                    $items += is_array($props[$prop] ?? null) ? count($props[$prop]) : 0;
+                }
+
+                return Cast::string(__('entries.grp.n_items', ['n' => $items]));
+            case 'src':
+                return isset(CategoryPicker::VOCABULARIES[$type]) ? self::source($type, $props, $schema, $locale) : $count;
+            case 'contact':
+                $phone = (string) preg_replace('/^tel:/i', '', $text('phone'));
+                $address = (string) preg_replace('/\s+/u', ' ', $text('address'));
+
+                return match (true) {
+                    trim($phone) !== '' => trim($phone),
+                    $address !== '' => self::cut($address, self::ADDRESS_CHARS),
+                    default => $count,
+                };
+            default:
+                return $count;
+        }
+    }
+
+    /**
+     * A data grid's source: «{category} · {N} bài · {order}», or «Chọn tay · N sản phẩm» for a hand-
+     * picked list; the category named in the language being edited.
+     *
+     * @param  array<array-key, mixed>  $props
+     * @param  array<array-key, mixed>  $schema
+     */
+    private static function source(string $type, array $props, array $schema, string $locale): string
+    {
+        $products = $type !== GridCategoryKey::TYPE;
+        $unit = $products ? 'entries.grp.n_products' : 'entries.grp.n_posts';
+        $from = $products && in_array($props['source'] ?? null, SectionProps::PRODUCT_SOURCES, true) ? $props['source'] : 'latest';
+        if ($products && $from === 'picked') {
+            $picked = is_array($props['product_keys'] ?? null) ? count($props['product_keys']) : 0;
+
+            return Cast::string(__('entries.grp.picked')).' · '.Cast::string(__($unit, ['n' => $picked]));
+        }
+
+        $spec = $schema['limit'] ?? null;
+        $default = is_array($spec) && is_int($spec['default'] ?? null) ? $spec['default'] : 6;
+        $limit = is_numeric($props['limit'] ?? null)
+            ? min(ListDisplay::LIMIT_MAX, max(ListDisplay::LIMIT_MIN, Cast::int($props['limit'])))
+            : $default;
+        $sort = $products && in_array($props['sort'] ?? null, SectionProps::PRODUCT_SORTS, true) ? Cast::string($props['sort']) : 'newest';
+
+        return implode(' · ', [
+            $products && $from === 'latest' ? Cast::string(__('entries.grp.latest')) : self::category($type, $props, $locale),
+            Cast::string(__($unit, ['n' => $limit])),
+            Cast::string(__('entries.grp.sort_'.$sort)),
+        ]);
+    }
+
+    /** @param  array<array-key, mixed>  $props */
+    private static function category(string $type, array $props, string $locale): string
+    {
+        $key = $props['taxonomy_key'] ?? null;
+        if (is_string($key) && $key !== '') {
+            $chosen = CategoryPicker::chosen(app(CategoryPicker::class)->options($type, $locale), $key);
+
+            return $chosen !== null
+                ? (string) preg_replace('/^(— )+/u', '', $chosen['label'])
+                : Cast::string(__('entries.cat_pick_gone'));
+        }
+        $slug = $type === GridCategoryKey::TYPE && is_string($props['taxonomy_slug'] ?? null) ? trim($props['taxonomy_slug']) : '';
+        if ($slug !== '') {
+            return $slug;
+        }
+
+        return Cast::string(__($type === GridCategoryKey::TYPE ? 'entries.grp.no_category' : 'entries.grp.no_product_category'));
+    }
+
+    private static function cut(string $text, int $chars): string
+    {
+        return mb_strlen($text) > $chars ? rtrim(mb_substr($text, 0, $chars - 1)).'…' : $text;
+    }
+}

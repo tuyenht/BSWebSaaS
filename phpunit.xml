@@ -39,6 +39,9 @@
         <!-- Deterministic pepper + cheap Argon params keep the hashing tests fast. -->
         <env name="AUTH_PASSWORD_PEPPER" value="test-only-pepper-not-a-secret" force="true"/>
         <server name="AUTH_PASSWORD_PEPPER" value="test-only-pepper-not-a-secret" force="true"/>
+        <!-- AI is off in every test run: a test that needs it sets the key in config and fakes the agent (never a real call). -->
+        <env name="ANTHROPIC_API_KEY" value="" force="true"/>
+        <server name="ANTHROPIC_API_KEY" value="" force="true"/>
         <env name="ARGON_MEMORY" value="1024" force="true"/>
         <server name="ARGON_MEMORY" value="1024" force="true"/>
         <env name="ARGON_TIME" value="1" force="true"/>

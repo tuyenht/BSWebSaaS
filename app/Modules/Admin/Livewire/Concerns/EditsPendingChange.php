@@ -16,6 +16,7 @@ use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\TaxonomyTranslation;
+use App\Modules\Cms\Support\BlockIds;
 use App\Modules\Cms\Support\DisplayDate;
 use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Support\EntryTags;
@@ -289,7 +290,8 @@ trait EditsPendingChange
             }
         }
 
-        return self::keysSorted($before) === self::keysSorted($text['body'])
+        // block ids an older body gains on opening (BlockIds) are not what visitors see
+        return self::keysSorted(BlockIds::strip($before)) === self::keysSorted(BlockIds::strip($text['body']))
             && EntryCover::same($entry->cover_media_id, $entry->meta, $coverId, $meta)
             && ($this->type !== 'post' || ! $this->postPropsRead || (DisplayDate::of($entry->meta) === DisplayDate::of($meta) && $entry->template_override === $this->formTemplate($entry->template_override)))
             && ($this->type !== 'post' || $primary === ($this->storedCategories($entry)[0] ?? null))

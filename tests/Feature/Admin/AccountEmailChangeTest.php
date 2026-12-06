@@ -187,11 +187,29 @@ it('asks for the authenticator app instead of a mailed code when it is on, and t
         // again, with a recovery code: it is used up
         $page->call('cancelEmailChange')->assertSet('emailStep', 0)->call('openEmailChange')
             ->set('newEmail', emNewAddress())->set('emailPassword', 'old-password-123')->call('startEmailChange')
-            ->set('emailUseRecovery', true)->set('emailFactorCode', ' '.Str::upper($recovery).' ')->call('verifyEmailFactor')
+            ->set('emailUseRecovery', true)->set('emailFactorCode', ' '.Str::lower($recovery).' ')->call('verifyEmailFactor')
             ->assertHasNoErrors()->assertSet('emailStep', 3);
     });
 
     expect($user->fresh()->two_factor_recovery_codes)->not->toContain($recovery);
+});
+
+it('takes a recovery code issued before the 8-character form once, however it is typed', function (): void {
+    $user = emWithApp(emMember());
+    $user->forceFill(['two_factor_recovery_codes' => ['abcde-12345', 'fghij-67890']])->save();
+
+    app(Tenancy::class)->enter(1, function () use ($user): void {
+        $start = fn () => emPage($user->fresh())->call('openEmailChange')
+            ->set('newEmail', emNewAddress())->set('emailPassword', 'old-password-123')->call('startEmailChange')
+            ->assertSet('emailFactor', 'app')->set('emailUseRecovery', true);
+
+        $start()->set('emailFactorCode', 'ABCDE 12345')->call('verifyEmailFactor')
+            ->assertHasNoErrors()->assertSet('emailStep', 3);
+        $start()->set('emailFactorCode', 'abcde-12345')->call('verifyEmailFactor')
+            ->assertHasErrors('emailFactorCode')->assertSet('emailStep', 2);
+    });
+
+    expect($user->fresh()->two_factor_recovery_codes)->toBe(['fghij-67890']);
 });
 
 it('refuses an app code already used to sign in, and takes the next one', function (): void {

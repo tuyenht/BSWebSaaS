@@ -47,7 +47,7 @@ afterEach(function (): void {
 
 function ssOperator(string $role = 'super_admin'): User
 {
-    $user = User::factory()->create();
+    $user = User::factory()->withAuthenticatorApp()->create();
     app(PlatformAccess::class)->onPlatform(fn () => $user->assignRole($role));
     app(PlatformAccess::class)->forgetMemo();
 

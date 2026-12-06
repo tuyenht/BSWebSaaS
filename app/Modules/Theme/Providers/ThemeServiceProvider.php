@@ -57,7 +57,7 @@ final class ThemeServiceProvider extends ServiceProvider
                 'title' => ['type' => 'text'],
                 'text' => ['type' => 'textarea'],
                 // A glyph key of theme::partials.icon (unknown → no icon); shown by the top-rule cards.
-                'icon' => ['type' => 'text'],
+                'icon' => ['type' => 'text', 'translate' => false],
                 // Optional: where the card leads ("Xem chi tiết →", the whole card pressable), typed like a quick link's.
                 'url' => ['type' => 'url', 'action' => 'title'],
             ]],

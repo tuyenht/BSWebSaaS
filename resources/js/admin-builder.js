@@ -78,7 +78,17 @@ export function trusted(event, { origin, frames, count }) {
         case 'scroll':
             return whole(d.i, 0, count) && whole(d.off, 0, MAX_PX) ? d : null;
         case 'select':
-            return whole(d.i, 0, count - 1) ? d : null;
+            if (!whole(d.i, 0, count - 1)) {
+                return null;
+            }
+            // what was under the pointer (fieldHint): one that is not a hint is dropped, the choice kept
+            if (d.hint !== undefined && !fieldHint(d.hint)) {
+                const { hint, ...rest } = d;
+
+                return rest;
+            }
+
+            return d;
         case 'insert':
             return whole(d.at, 0, count) ? d : null;
         case 'key':
@@ -115,6 +125,177 @@ export function stamp(frames, keys, print, rev) {
             f.rev = rev;
         }
     }
+}
+
+// A block clicked on the page (board 27) also shows the field of its form that holds what was under
+// the pointer: the page sends `hint`, the words there (`text`, at most 300 characters) or a picture's
+// file name (`img`). The field is one whose value is those words; else one that holds them, or that
+// they hold (3 characters at least), once HTML and spacing are set aside; else a picture field
+// showing that file. Among several, the value closest in length wins: the shortest that holds the
+// words, the longest the words hold. No field: nothing is marked, never a guess.
+
+/** The hint of a `select` from the page ({ text, img }), or null when it is not one. */
+export function fieldHint(h) {
+    if (!h || typeof h !== 'object') {
+        return null;
+    }
+    const { text = '', img = '' } = h;
+
+    return typeof text === 'string' && typeof img === 'string' && text.length <= 300 && img.length <= 200
+        && (text.trim() !== '' || img !== '') ? { text, img } : null;
+}
+
+const ENT = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', '#39': "'" };
+const flat = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
+const bare = (s) => String(s ?? '').replace(/<[^>]*>/g, '').replace(/&(amp|lt|gt|quot|apos|nbsp|#39);/g, (_, k) => ENT[k])
+    .replace(/\s+/g, '').toLowerCase();
+
+/** Which of `fields` ({ value, src }) holds the hint's words or picture: its index, or -1. */
+export function matchField(fields, hint) {
+    const text = flat(hint?.text);
+    const want = bare(text);
+    const img = String(hint?.img ?? '');
+    const len = (f) => bare(f.value).length;
+    // [does the field match, is `a` a better one than `b`]
+    const tiers = [
+        [(f) => text !== '' && flat(f.value) === text, () => false],
+        [(f) => want.length >= 3 && bare(f.value).includes(want), (a, b) => len(a) < len(b)],
+        [(f) => len(f) >= 3 && want.includes(bare(f.value)), (a, b) => len(a) > len(b)],
+        [(f) => img !== '' && (String(f.src ?? '').includes(img) || String(f.value ?? '').includes(img)), (a, b) => len(a) < len(b)],
+    ];
+    for (const [ok, better] of tiers) {
+        let best = -1;
+        fields.forEach((f, k) => {
+            if (ok(f) && (best < 0 || better(f, fields[best]))) {
+                best = k;
+            }
+        });
+        if (best >= 0) {
+            return best;
+        }
+    }
+
+    return -1;
+}
+
+/**
+ * The fields of block i in the right panel: { value, src, at }, `at` being what is marked (the
+ * field's label, or the item card of a list). Read by their wire:model (a picture field by its
+ * «Chọn ảnh» call and the preview beside it), so the form's markup can change around them.
+ */
+export function fieldsIn(panel, i) {
+    const own = `blocks.${i}.props.`;
+    const pick = `openBlockImagePicker('${i}.props.`;
+    const out = [];
+    for (const el of panel.querySelectorAll('input, textarea, button')) {
+        let value = '';
+        let src = '';
+        if (el.tagName === 'BUTTON') {
+            src = (el.getAttribute('wire:click') ?? '').startsWith(pick) ? el.parentElement?.querySelector('img')?.getAttribute('src') ?? '' : '';
+            if (src === '') {
+                continue;
+            }
+        } else {
+            const model = Array.from(el.attributes).find((a) => a.name.startsWith('wire:model'))?.value ?? '';
+            if (!model.startsWith(own) || ['radio', 'checkbox', 'hidden', 'file'].includes(el.type)) {
+                continue;
+            }
+            value = el.value;
+        }
+        out.push({ value, src, at: el.closest('.prop-list__item') ?? el.closest('label') ?? el });
+    }
+
+    return out;
+}
+
+// the one field marked (board 27): it stays until another block is chosen or a click lands elsewhere
+const hit = { el: null, run: 0 };
+const away = (e) => {
+    if (hit.el && !(e.target instanceof Node && hit.el.contains(e.target))) {
+        unmark();
+    }
+};
+function unmark() {
+    if (!hit.el) {
+        return;
+    }
+    hit.el.classList.remove('pb-hit');
+    hit.el = null;
+    document.removeEventListener('pointerdown', away, true);
+    document.removeEventListener('focusin', away, true);
+}
+
+/**
+ * The groups of a block's fields in the right panel (board 27, Alpine.data 'bsFieldGroups', one per
+ * block's form; FieldGroups.php draws them): `first` opens at the start. A member's own toggles stay
+ * until the next click on the page, which opens only the group of the field it marks (`only(key)`,
+ * from markHint's `pb-grp` event) or, with no field marked, only the first again (`only(null)`).
+ * Kept in the browser: opening or closing a group asks the server nothing.
+ */
+export function fieldGroups(first) {
+    return {
+        opened: { [first]: true },
+
+        isOpen(key) {
+            return this.opened[key] === true;
+        },
+
+        toggle(key) {
+            this.opened = { ...this.opened, [key]: !this.isOpen(key) };
+        },
+
+        only(key) {
+            this.opened = { [typeof key === 'string' && key !== '' ? key : first]: true };
+        },
+    };
+}
+
+/**
+ * Block i was chosen by a click on the page with `hint`: once its form is drawn and shown (a few
+ * frames at most), the field holding the hint is marked and scrolled into view; a form in groups
+ * opens the field's group and closes the others, or opens only its first group when no field holds
+ * the hint (a click with no hint too). `still()` says whether block i is still the one chosen.
+ * Returns a promise of the field marked (or null).
+ */
+export function markHint(panel, i, hint, still = () => true) {
+    const run = ++hit.run;
+    unmark();
+
+    return new Promise((done) => {
+        let tries = 0;
+        const go = () => {
+            if (run !== hit.run || !panel || !still()) {
+                return done(null);
+            }
+            const fields = fieldsIn(panel, i);
+            const box = panel.querySelector(`[data-pb-groups="${i}"]`);
+            // a form in groups shows at least its group buttons; a field in a closed group is hidden
+            if (!(box ? box.getClientRects().length > 0 : fields.some((f) => f.at.getClientRects().length > 0))) {
+                return ++tries < 30 ? requestAnimationFrame(go) : done(null);
+            }
+            const k = hint ? matchField(fields, hint) : -1;
+            const at = k < 0 ? null : fields[k].at;
+            if (box) {
+                const Ev = box.ownerDocument.defaultView.CustomEvent;
+                box.dispatchEvent(new Ev('pb-grp', { detail: at?.closest('[data-pb-grp]')?.dataset.pbGrp ?? null }));
+            }
+            if (!at) {
+                return done(null);
+            }
+            at.classList.add('pb-hit');
+            hit.el = at;
+            document.addEventListener('pointerdown', away, true);
+            document.addEventListener('focusin', away, true);
+            // once its group shows (Alpine redraws on its next tick); a drawer slid out (narrow screens) is not scrolled
+            requestAnimationFrame(() => {
+                if (run === hit.run && shownEl(at)) {
+                    at.scrollIntoView({ block: 'nearest', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+                }
+                done(at);
+            });
+        };
+        requestAnimationFrame(go);
+    });
 }
 
 // «Hoàn tác» / «Làm lại» (board 27 undo/redo, .slice(-50)): the layouts the person went through, in the
@@ -301,6 +482,8 @@ export function builder(cfg) {
         q: '',
         device: 'desktop',
         menu: false,
+        // «Mã trang» (bsPageCode below): its drawer is open
+        code: false,
         busy: false,
         count: 0,
         view: 'empty',
@@ -864,6 +1047,13 @@ export function builder(cfg) {
             } else if ((d.type === 'select' || d.type === 'insert') && current(this.frames[this.shown], this.rev)) {
                 if (d.type === 'select') {
                     this.choose(d.i, d.kb === true);
+                    // a pointer's click: the field holding what was under it (and its group), once the form shows
+                    const panel = globalThis.document?.getElementById('pb-right');
+                    if (d.kb !== true && panel) {
+                        markHint(panel, d.i, d.hint ?? null, () => this.sel === d.i);
+                    } else {
+                        unmark();
+                    }
                 } else {
                     this.insertAt(d.at);
                 }
@@ -932,12 +1122,39 @@ export function builder(cfg) {
         toggleMenu() {
             this.menu = !this.menu;
             if (this.menu) {
-                this.$nextTick(() => this.$refs.menu?.querySelector('[aria-checked="true"]')?.focus());
+                // the checked frame size when the sizes are shown (1023px and below), else the first item
+                this.$nextTick(() => {
+                    const items = this.menuItems();
+                    (items.find((el) => el.getAttribute('aria-checked') === 'true') || items[0])?.focus();
+                });
             }
         },
 
+        // «Mã trang (chữ để dịch)» on «⋯»: the drawer opens with the focus inside it; closing it (✕, Escape,
+        // a click outside) gives the focus back to «⋯»
+        openCode() {
+            this.menu = false;
+            this.code = true;
+        },
+
+        closeCode() {
+            if (!this.code) {
+                return;
+            }
+            this.code = false;
+            this.$nextTick(() => {
+                if (shownEl(this.$refs.more)) {
+                    this.$refs.more.focus();
+                }
+            });
+        },
+
+        menuItems() {
+            return this.$refs.menu ? Array.from(this.$refs.menu.querySelectorAll('[role^=menuitem]')).filter(shownEl) : [];
+        },
+
         menuKey(e) {
-            const items = Array.from(this.$refs.menu.querySelectorAll('[role^=menuitem]'));
+            const items = this.menuItems();
             const at = items.indexOf(document.activeElement);
             if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
                 e.preventDefault();
@@ -1489,7 +1706,9 @@ export function builder(cfg) {
         // focus stays where it is)
         escape(fromPage = false) {
             this.barWant = false;
-            if (this.menu) {
+            if (this.code) {
+                this.closeCode();
+            } else if (this.menu) {
                 this.menu = false;
                 this.$refs.more?.focus();
             } else if (this.drawer) {
@@ -1504,7 +1723,10 @@ export function builder(cfg) {
         },
 
         stops() {
-            return Array.from(this.$refs.ov.querySelectorAll(focusables)).filter((el) => shownEl(el) && !el.hasAttribute('data-pb-edge'));
+            // while «Mã trang» is open, Tab goes round its drawer only
+            const box = this.code && this.$refs.code ? this.$refs.code : this.$refs.ov;
+
+            return Array.from(box.querySelectorAll(focusables)).filter((el) => shownEl(el) && !el.hasAttribute('data-pb-edge'));
         },
 
         edge() {
@@ -1559,7 +1781,7 @@ export function builder(cfg) {
                 return;
             }
             if (e.key === 'Escape' && !e.defaultPrevented) {
-                if (this.menu || this.drawer || this.sel !== null) {
+                if (this.code || this.menu || this.drawer || this.sel !== null) {
                     e.preventDefault();
                 }
                 this.escape();
@@ -1704,6 +1926,145 @@ export function tplPick(cfg) {
 }
 
 /**
+ * «Mã trang» (builder/code, board 27): the drawer the builder's `code` opens. On each opening it reads
+ * this version's text afresh (the editor's pageCode, after the fields still being sent); «Sao chép»
+ * puts it on the clipboard. What is pasted is checked by the editor as it is typed (checkPageCode,
+ * 400 ms after the last change; only the newest answer counts) and «Áp dụng» puts it into the unsaved
+ * form (applyPageCode), then closes the drawer. Lives inside the builder (its `code`, `toast`,
+ * `flush`, `closeCode`).
+ */
+export const CODE_WAIT = 400;
+
+export function pageCode(cfg) {
+    return {
+        say: cfg.say,
+        tab: 'text',
+        state: 'idle',
+        text: '',
+        segs: 0,
+        data: null,
+        paste: '',
+        report: null,
+        checking: false,
+        applying: false,
+        seq: 0,
+        timer: null,
+
+        init() {
+            this.$watch('code', (on) => {
+                if (on) {
+                    this.start();
+                } else {
+                    clearTimeout(this.timer);
+                }
+            });
+        },
+
+        async start() {
+            this.tab = 'text';
+            this.$nextTick(() => this.$refs.x?.focus());
+            await this.load();
+        },
+
+        async load() {
+            this.state = 'loading';
+            try {
+                await this.flush();
+                const r = await this.$wire.pageCode();
+                if (!r || typeof r.text !== 'string') {
+                    throw new Error('shape');
+                }
+                this.text = r.text;
+                this.segs = Number.isInteger(r.segments) ? r.segments : 0;
+                this.data = typeof r.data === 'string' ? r.data : null;
+                this.state = 'ready';
+            } catch {
+                this.state = 'error';
+            }
+        },
+
+        countText() {
+            return this.say.count.replace(':n', String(this.segs));
+        },
+
+        async copy() {
+            try {
+                await navigator.clipboard.writeText(this.text);
+                this.toast = { text: this.say.copied, tone: 'success', seq: ++this.toastSeq };
+            } catch {
+                this.toast = { text: this.say.copy_fail, tone: 'error', seq: ++this.toastSeq };
+                this.$refs.out?.focus();
+                this.$refs.out?.select();
+            }
+        },
+
+        typedPaste() {
+            clearTimeout(this.timer);
+            const mine = ++this.seq;
+            if (this.paste.trim() === '') {
+                this.report = null;
+                this.checking = false;
+
+                return;
+            }
+            this.checking = true;
+            this.timer = setTimeout(() => this.check(mine), CODE_WAIT);
+        },
+
+        async check(mine) {
+            let r = null;
+            try {
+                r = await this.$wire.checkPageCode(this.paste);
+            } catch {
+                r = { ok: false, tone: 'error', lines: [this.say.call_err] };
+            }
+            if (mine !== this.seq) {
+                return;
+            }
+            this.checking = false;
+            this.report = r && Array.isArray(r.lines) ? r : null;
+        },
+
+        canApply() {
+            return !this.checking && !this.applying && !!this.report && this.report.ok === true;
+        },
+
+        clearPaste() {
+            clearTimeout(this.timer);
+            this.seq++;
+            this.paste = '';
+            this.report = null;
+            this.checking = false;
+            this.$nextTick(() => this.$refs.paste?.focus());
+        },
+
+        async apply() {
+            if (!this.canApply()) {
+                return;
+            }
+            this.applying = true;
+            let r = null;
+            try {
+                await this.flush();
+                r = await this.$wire.applyPageCode(this.paste);
+            } catch (err) {
+                this.lost(err);
+            } finally {
+                this.applying = false;
+            }
+            if (r && r.ok === true) {
+                this.seq++;
+                this.paste = '';
+                this.report = null;
+                this.closeCode();
+            } else if (r && Array.isArray(r.lines)) {
+                this.report = r;
+            }
+        },
+    };
+}
+
+/**
  * «Chọn khối để chèn» (builder/insert): opened for a place on the page (bs-ins-pick); a block, empty or
  * ready-made, goes in there through the editor and the dialog closes, telling the builder where it went
  * (bs-ins-done); «Khối dùng chung» hands the same place to the shared block picker (bs-ref-pick). When
@@ -1781,4 +2142,6 @@ if (typeof window !== 'undefined' && window.Alpine) {
     window.Alpine.data('bsBuilder', builder);
     window.Alpine.data('bsTplPick', tplPick);
     window.Alpine.data('bsInsPick', insPick);
+    window.Alpine.data('bsPageCode', pageCode);
+    window.Alpine.data('bsFieldGroups', fieldGroups);
 }

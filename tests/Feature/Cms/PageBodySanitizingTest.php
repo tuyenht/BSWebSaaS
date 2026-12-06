@@ -183,15 +183,39 @@ describe('the model cast', function (): void {
 describe('every road that saves a body', function (): void {
     it('the content editor', function (): void {
         app(Tenancy::class)->enter(1, function (): void {
+            // the editor keeps a picture id sent back only when it is one of this site's library
+            // pictures (EntryProseBody::forStorage): the attack names one, so its tag is kept, cleaned
+            $id = (string) StorefrontCards::media('anh-tan-cong')->id;
+            $own = static fn (string $html): string => str_replace('data-media-id="5"', 'data-media-id="'.$id.'"', $html);
             Livewire::actingAs(bodyEditor())
                 ->test(Editor::class)
                 ->set('title', 'Giới thiệu')
                 ->set('slug', 'gioi-thieu')
-                ->set('blocks', attackBody()['blocks'])
+                ->set('blocks', attackBody($own(BODY_ATTACK))['blocks'])
                 ->call('save')
                 ->assertHasNoErrors();
 
-            expectStoredClean(storedHtml('entry_translations', Entry::query()->value('id'), 'blocks.1.props.html'));
+            $stored = (string) storedHtml('entry_translations', Entry::query()->value('id'), 'blocks.1.props.html');
+            expect($stored)->toBe($own(cleanAttack()))
+                ->and(strtolower($stored))->not->toContain('<script')
+                ->not->toContain('onclick')
+                ->not->toContain('onerror')
+                ->not->toContain('javascript:')
+                ->not->toContain('evil.test');
+        });
+    });
+
+    it('the content editor refuses a picture id that is not one of this site\'s library pictures', function (): void {
+        app(Tenancy::class)->enter(1, function (): void {
+            Livewire::actingAs(bodyEditor())
+                ->test(Editor::class)
+                ->set('title', 'Giới thiệu')
+                ->set('slug', 'gioi-thieu')
+                ->set('blocks', attackBody(str_replace('data-media-id="5"', 'data-media-id="999999999"', BODY_ATTACK))['blocks'])
+                ->call('save')
+                ->assertHasErrors('blocks');
+
+            expect(Entry::query()->count())->toBe(0);
         });
     });
 

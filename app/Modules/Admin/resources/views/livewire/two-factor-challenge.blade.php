@@ -20,7 +20,7 @@
                 </div>
                 <input id="code" type="text" wire:model="code" autofocus
                        autocomplete="one-time-code" inputmode="{{ $useRecovery ? 'text' : 'numeric' }}"
-                       placeholder="{{ $useRecovery ? 'xxxxx-xxxxx' : '000000' }}"
+                       placeholder="{{ $useRecovery ? 'ABCD-2345' : '000000' }}"
                        class="auth-input auth-input--no-action-right">
             </div>
         </div>

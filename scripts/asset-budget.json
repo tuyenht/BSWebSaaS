@@ -10,7 +10,7 @@
     },
     "resources/css/admin-builder.css": {
       "js": 0,
-      "css": 3964
+      "css": 4800
     },
     "resources/css/storefront.css": {
       "js": 0,
@@ -109,7 +109,7 @@
       "css": 0
     },
     "resources/js/sf-builder-bridge.js": {
-      "js": 2633,
+      "js": 2888,
       "css": 0
     },
     "resources/js/sf-footer-rot.js": {
@@ -219,7 +219,7 @@
       "css": 0
     },
     "resources/js/admin-builder.js": {
-      "js": 9203,
+      "js": 11131,
       "css": 0
     },
     "resources/js/admin-media-drawer.js": {

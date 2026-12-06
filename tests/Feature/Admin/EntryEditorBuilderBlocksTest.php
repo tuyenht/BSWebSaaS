@@ -7,6 +7,7 @@ use App\Modules\Admin\Support\Locales;
 use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Models\ContentBlockTranslation;
 use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Support\BlockIds;
 use App\Modules\Cms\Validation\ValidPageJson;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
@@ -298,7 +299,9 @@ it('places a shared block at the place chosen on the page', function (): void {
             ->assertReturned(1)
             ->assertSet('openBlock', 1);
 
-        expect($c->get('blocks')[1])->toBe(['type' => BlockReference::TYPE, 'props' => [BlockReference::PROP => strtoupper($shared->ulid)]])
+        // a placed block is a block of its own: a new block id (BlockIds)
+        expect(array_diff_key($c->get('blocks')[1], ['id' => true]))->toBe(['type' => BlockReference::TYPE, 'props' => [BlockReference::PROP => strtoupper($shared->ulid)]])
+            ->and($c->get('blocks')[1]['id'])->toMatch(BlockIds::PATTERN)
             ->and(ebbHeadings($c))->toBe(['A', null, 'B']);
 
         // no place: the end, as before
