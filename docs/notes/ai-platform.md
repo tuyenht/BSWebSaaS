@@ -1,105 +1,157 @@
-# Bộ AI — lớp quản lý chung (đặc tả, CHỜ OWNER DUYỆT)
+# Bộ AI — lớp điều phối tập trung (đặc tả, CHỜ OWNER DUYỆT)
 
-> Trạng thái: **đề xuất** (06/12/2026). Phần có schema là COUNCIL (CLAUDE.md §10.1); chưa code gì
-> ngoài tính năng dịch đã có. Nối tiếp design §20 (ADR-08: provider-agnostic, `ai_credit_ledgers`,
-> `ai_prompt_templates`, hàng đợi Horizon). Nguồn UI: canvas — `ai-quota.js` (bảng gói, hai sổ),
-> board «Gói & mức dùng», «Trợ lý viết nội dung v2», ô «Gợi ý tiêu đề & mô tả», «Tạo 1 ảnh AI».
+> Trạng thái: **đề xuất** (06/12/2026, sửa lần 2 theo yêu cầu owner 14:24). Phần có schema là COUNCIL
+> (CLAUDE.md §10.1); chưa code gì ngoài tính năng dịch đã có. Nối tiếp design §20 (ADR-08:
+> provider-agnostic, `ai_credit_ledgers`, `ai_prompt_templates`, hàng đợi Horizon). Nguồn UI phía khách:
+> canvas — `ai-quota.js`, board «Gói & mức dùng», «Trợ lý viết nội dung v2», «Gợi ý tiêu đề & mô tả»,
+> «Tạo 1 ảnh AI». Màn console điều phối AI: **⏸ chờ thiết kế** (brief: `docs/design-briefs/ai-console-brief.md`).
 
-## 1. Mục tiêu
+## 0. Yêu cầu của owner (06/12)
 
-Một chỗ để: thêm/đổi nhà cung cấp và model **không deploy lại tính năng**; biết **giá vốn thật** của
-từng lần gọi; trừ hạn mức của khách **một cách thống nhất** (giữ trước → gọi → chốt/hoàn); đổi sang
-model rẻ hơn **chỉ khi chất lượng đã được chứng minh**. Thứ tự ưu tiên: chất lượng → chi phí.
+1. **Khách chỉ mua gói và dùng.** Không thấy tên nhà cung cấp, model, khoá, cấu hình. Họ thấy đúng hai
+   đơn vị của canvas: «từ AI» và «lượt tạo ảnh», cùng câu báo bằng lời thường.
+2. **Mọi cấu hình do Bảo Sơn làm** trong console nền tảng: thêm/bỏ nhà cung cấp, khoá API, model, việc nào
+   dùng model nào, giá vốn, trần chi tiêu. Không phải sửa `.env` hay deploy để đổi.
+3. **Nhà cung cấp khác nhau về năng lực**: có cái làm đủ (chữ + ảnh + tìm kiếm), có cái chỉ chữ hoặc chỉ ảnh.
+   Hệ thống chọn **model phù hợp với từng việc**, chất lượng trước, chi phí sau.
+4. **Vận hành được**: biết giá vốn và lãi theo gói, phát hiện sự cố, tự chuyển dự phòng, có trần chi tiêu.
 
-## 2. Hiện trạng (as-built 06/12)
+## 1. Hiện trạng (as-built 06/12)
 
 | Tính năng (canvas) | Backend |
 |---|---|
-| Dịch trang «Dịch sang N ngôn ngữ» | ✅ `EntryAiTranslation` + `AiWordQuota` (sổ từ, bảng `ai_word_usage`), Anthropic haiku qua `Shared\Contracts\TextTranslator` |
-| Gợi ý tiêu đề & mô tả Google | ❌ |
-| Tạo ảnh AI (sổ ảnh, số phương án theo gói) | ❌ |
-| Trợ lý viết nội dung v2 (đọc trang tìm kiếm + bài xếp trên) | ❌ |
-| Gói & mức dùng (hai sổ, mua thêm có hạn dùng, nhật ký trừ, «đủ khoảng N…» theo mức dùng 30 ngày) | ❌ (chỉ có 1 sổ từ, 20.000/tháng) |
+| Dịch trang «Dịch sang N ngôn ngữ» | ✅ `EntryAiTranslation` + `AiWordQuota` (bảng `ai_word_usage`), Anthropic haiku qua `Shared\Contracts\TextTranslator`; khoá và model đọc từ `.env` |
+| Gợi ý tiêu đề & mô tả Google · Tạo ảnh AI · Trợ lý viết v2 · Gói & mức dùng (2 sổ, mua thêm) | ❌ |
+| Console nền tảng: quản lý nhà cung cấp / model / tuyến / giá vốn | ❌ (chưa có thiết kế) |
 
-## 3. Giá vốn — ước tính để chọn hướng (đã tra 06/12; đo thật sau P1)
+## 2. Mô hình — bốn lớp, khách chỉ chạm lớp 4
 
-| Việc | Model hợp lý | Giá vốn ước tính | Ghi chú |
+```
+Lớp 1  NHÀ CUNG CẤP   ai_providers      (khoá mã hoá, chính sách dữ liệu, trần chi tiêu, sức khoẻ)
+Lớp 2  MODEL          ai_models         (năng lực, hạng chất lượng, giá vốn có ngày hiệu lực)
+Lớp 3  TUYẾN THEO VIỆC ai_task_routes   (việc → model chính + dự phòng, tham số, ghi đè theo gói)
+Lớp 4  GÓI & SỔ       FeatureRegistry + ai_credit_ledgers/lots  (từ AI, lượt ảnh — thứ khách mua)
+        └── mọi lần gọi ghi ai_usage_events (giá vốn thật, đơn vị đã trừ, kết quả)
+```
+
+### 2.1 Việc (task) — danh mục cố định trong code
+`Shared\Ai\AiTask` (enum TitleCase), mỗi việc khai **năng lực cần** và **sổ trừ**:
+
+| Việc | Năng lực cần | Sổ | Tính năng canvas |
 |---|---|---|---|
-| Dịch / SEO / nhãn (chữ ngắn) | Claude Haiku 4.5 ($1/$5 per MTok) → Haiku 5.5 ($0.10/$0.50) nếu đạt eval | 60.000 từ/tháng ≈ 0,6 USD (4.5) · ≈ 0,06 USD (5.5) | Tiếng Việt ~1,6 token/từ; bản dịch dài hơn ~15% |
-| Viết bài dài | Claude Sonnet ($2/$10 với 5.5) | ≈ 0,1 USD/bài + phí tìm kiếm | Chất lượng quyết định |
-| Tìm kiếm cho trợ lý viết | Gemini grounding (5.000 lượt/tháng miễn phí, rồi $14/1.000) hoặc OpenAI web search ($10/1.000) | ≈ 1–1,4 cent/lượt | |
-| Ảnh | GPT Image 2 medium (~$0.05) hoặc Nano Banana 2 1K (~$0.067) | Gói Cơ bản 20 lượt ≈ 1–1,3 USD | Khoản lớn nhất |
+| `Translate` | `text` | từ | Dịch trang |
+| `SeoPair` | `text` | từ | Gợi ý tiêu đề & mô tả |
+| `Label` · `Rewrite` · `EmailTemplate` | `text` | từ | Dịch nhãn, viết lại đoạn, mẫu email |
+| `WritePost` | `text_long` (+ `web_search` cho bước nghiên cứu) | từ | Trợ lý viết v2 |
+| `Research` | `web_search` | (gộp vào WritePost) | Đọc trang tìm kiếm + bài xếp trên |
+| `ImageGenerate` | `image_gen` | ảnh | Tạo 1 ảnh AI |
 
-**Kết luận:** giá vốn AI một website dùng hết gói Cơ bản (490.000đ) ước ~2 USD, chủ yếu ở ảnh. Đủ biên
-để dùng model chất lượng cho chữ; tối ưu chi phí tập trung ở **ảnh và tìm kiếm**, không ở model chữ.
-Không đưa nội dung của khách qua nhà cung cấp không có cam kết không huấn luyện + điều khoản xử lý dữ
-liệu rõ ràng (vì vậy DeepSeek: loại cho nội dung khách — rủi ro pháp lý, không phải giá).
+Thêm việc mới = thêm một case + contract + test (cần code). Thêm **nhà cung cấp / model / đổi tuyến** = thao tác
+trong console (không cần code), miễn là nhà cung cấp thuộc các driver `laravel/ai` hỗ trợ (Anthropic, OpenAI,
+Gemini, xAI, Groq, OpenAI-compatible…). SDK cho phép dựng provider **lúc chạy** từ cấu hình (on-demand provider),
+dùng được cả trong danh sách dự phòng và cho tạo ảnh — nên khoá lưu trong DB vẫn dùng chung đường gọi.
 
-## 4. Thiết kế
+### 2.2 Dữ liệu (COUNCIL — trình migration riêng trước khi code)
 
-### 4.1 Gọi theo VIỆC, không theo nhà cung cấp
-- `Shared\Ai\AiTask` (enum TitleCase): `Translate`, `SeoPair`, `Label`, `Rewrite`, `WritePost`, `Image`, `Research`.
-- Mỗi năng lực một contract ở `Shared\Contracts` (đã có `TextTranslator`; thêm `TextWriter`,
-  `ImageGenerator`, `WebResearcher` khi tính năng tương ứng được làm — không làm trước).
-- `Shared\Ai\TaskRouter`: việc → danh sách `provider:model` theo thứ tự (chính + dự phòng), đọc từ
-  `config/bs-ai.php` `routes` (đổi bằng `.env`, không deploy code). Dùng failover sẵn có của
-  `laravel/ai`. Màn console để nhân viên chỉnh tuyến: **chờ thiết kế** → giai đoạn đầu chỉ config.
+Bảng nền tảng (D6, không RLS, chỉ console đọc/ghi):
+- `ai_providers`: `id`, `ulid`, `name`, `driver varchar CHECK`, `base_url null`, `api_key_encrypted text`
+  (mã hoá bằng khoá cài đặt như các khoá tích hợp khác — **không xem lại được, chỉ thay**), `status CHECK
+  (active|paused|retired)`, `no_training bool`, `dpa_signed_at timestamptz null`, `data_region varchar`,
+  `daily_budget_micro_usd bigint`, `created_at/updated_at timestamptz`.
+- `ai_models`: `provider_id` FK, `model varchar`, `capabilities varchar[]` (CHECK trong danh mục),
+  `quality_tier smallint`, `status CHECK`, `notes`.
+- `ai_model_prices`: `model_id` FK, `input_micro_usd_per_mtok`, `output_micro_usd_per_mtok`,
+  `image_micro_usd`, `search_micro_usd` (bigint), `effective_from timestamptz` — giá theo ngày, không sửa đè.
+- `ai_task_routes`: `task varchar CHECK`, `plan_id null` (ghi đè cho một gói; null = mặc định), `position
+  smallint` (1 = chính, 2.. = dự phòng), `model_id` FK, `params jsonb` (max token, chất lượng/kích thước ảnh,
+  nhiệt độ — chỉ tham số gửi đi, không lọc trong SQL), `share_pct smallint null` (chia lưu lượng để thử A/B).
+- `ai_eval_runs`: kết quả bộ đối chiếu (task, model, điểm, giá vốn, độ trễ, người duyệt).
 
-### 4.2 Đo mọi lần gọi (P1 — COUNCIL)
-`ai_usage_events` — bảng website (`site_id` + RLS FORCE, fail-closed), chỉ thêm (append-only):
-`id bigint identity` · `site_id` FK CASCADE · `task varchar CHECK` · `provider varchar` · `model varchar`
-· `status varchar CHECK (ok|failed|refused)` · `input_tokens int` · `output_tokens int` · `images smallint`
-· `search_calls smallint` · `cost_micro_usd bigint` (số nguyên, D5 tinh thần) · `book varchar CHECK
-(words|images)` · `units_charged int` · `user_id` FK SET NULL · `created_at timestamptz`.
-Index `(site_id, created_at)` + BRIN `created_at`. Ứng viên chia bảng RANGE theo thời gian (như
-`audit_logs`) — chỉ khi chạm ngưỡng ADR-18. Nhật ký «Các lần trừ gần nhất» của canvas đọc từ đây.
+Bảng website (`site_id` + RLS FORCE, fail-closed):
+- `ai_usage_events` (chỉ thêm): `site_id`, `task`, `model_id`, `status CHECK (ok|failed|refused|fallback)`,
+  `input_tokens`, `output_tokens`, `images`, `search_calls`, `cost_micro_usd bigint`, `book CHECK
+  (words|images)`, `units_charged int`, `user_id` SET NULL, `created_at timestamptz`. Index `(site_id,
+  created_at)` + BRIN `created_at`; ứng viên chia bảng theo thời gian khi chạm ngưỡng ADR-18.
+- `ai_credit_ledgers` (site × tháng × sổ → `used`) + `ai_credit_lots` (mua thêm: `amount`, `remaining`,
+  `expires_at`) thay `ai_word_usage` theo expand-contract.
 
-`ai_model_prices` — bảng nền tảng (D6, không RLS): `provider, model, input_micro_usd_per_mtok,
-output_micro_usd_per_mtok, image_micro_usd, search_micro_usd, effective_from timestamptz`. Giá vốn tính
-lúc gọi theo bảng này; lệnh `ai:prices` nạp/sửa (chưa có màn).
+Tổng hợp cho console (không đếm sống bảng lớn, ADR-18): `ai_usage_daily` (ngày × nhà cung cấp × model × việc
+× gói → số lần, giá vốn, đơn vị bán) cập nhật cùng giao dịch ghi event.
 
-### 4.3 Hai sổ hạn mức + phần mua thêm (P2 — COUNCIL, theo canvas)
-- `ai_credit_ledgers` (tên đã có ở §20): site × tháng × sổ (`words|images`) → `used`. Thay
-  `ai_word_usage` theo expand-contract: tạo bảng mới → chép → đổi code → bỏ bảng cũ ở bản sau.
-- `ai_credit_lots`: phần mua thêm (`book, amount, remaining, expires_at`), trừ theo thứ tự hết hạn sớm
-  trước; trừ hạn mức tháng trước, lô mua thêm sau (theo canvas «Gói tháng / Đã mua thêm»).
-- Một đường trừ cho mọi việc: **giữ trước → gọi → chốt / hoàn** (như dịch đang làm), atomic, không
-  đọc-rồi-ghi (D15). Số theo gói đọc `FeatureRegistry` (`ai.words_monthly`, thêm `ai.images_monthly`,
-  `ai.image_variants`).
+### 2.3 Bộ điều phối (`Shared\Ai\AiGateway`)
+Mỗi lần gọi đi đúng một đường:
+1. **Quyền & gói**: website có tính năng AI không (FeatureRegistry) → không thì nút ẩn/khoá như canvas.
+2. **Giữ hạn mức** ở sổ của việc (atomic, D15) → hết thì báo lời thường, không gọi.
+3. **Chọn tuyến**: tuyến của gói (nếu có) hoặc mặc định → lọc model `active`, nhà cung cấp `active`, đủ năng
+   lực, **chưa chạm trần chi tiêu ngày**, **mạch không ngắt** (nhà cung cấp lỗi liên tiếp thì tạm bỏ qua vài
+   phút) → thử lần lượt, lỗi tạm thời (quá tải, hết hạn mức phía nhà cung cấp, mạng) thì sang dự phòng; lỗi
+   nội dung (từ chối, vượt độ dài) thì không thử tiếp.
+4. **Chốt**: ghi `ai_usage_events` (giá vốn từ `ai_model_prices` hiệu lực lúc gọi), trừ thật số đã dùng, hoàn
+   phần dư — tất cả trong một savepoint như dịch đang làm.
+5. Việc dài/hàng loạt (dịch cả website, ảnh nhiều phương án, viết bài có nghiên cứu) → hàng đợi Horizon; ưu
+   tiên Batch API khi khách không chờ.
 
-### 4.4 Chất lượng trước khi đổi model — bộ đối chiếu
-- `tests/Fixtures/ai-eval/<task>/` : mẫu thật của An Vinh (vi→en/ja/zh, cặp SEO, đoạn viết lại).
-- Lệnh `ai:eval {task} --models=a,b` chạy trên máy chủ (cần khoá → issue `server-task`), xuất báo cáo:
-  giá vốn, độ trễ, chấm theo thang tiêu chí (một model mạnh chấm + owner đọc mẫu).
-- Quy tắc: đổi tuyến mặc định chỉ khi model mới ≥ model cũ về chất lượng và owner duyệt; đổi dòng ghim
-  model ở CLAUDE.md §1 là quyết định của owner.
+### 2.4 Chọn model: chất lượng trước, rồi chi phí
+- Mỗi việc có **bộ đối chiếu** (`tests/Fixtures/ai-eval/<task>/`, mẫu thật An Vinh vi→en/ja/zh, cặp SEO,
+  đoạn viết lại, mô tả ảnh sản phẩm). Lệnh `ai:eval` chạy trên máy chủ (issue `server-task`), lưu
+  `ai_eval_runs`; console hiện bảng so: điểm chất lượng · giá vốn · độ trễ.
+- Một model chỉ được làm **model chính** của một việc khi đạt ngưỡng chất lượng của việc đó và owner duyệt;
+  trong các model đạt, chọn cái rẻ hơn. Model mới có thể chạy thử qua `share_pct` (ví dụ 10%) trước khi lên chính.
+- Gói cao có thể dùng tuyến tốt hơn (ví dụ ảnh chất lượng cao, nhiều phương án) — ghi đè theo `plan_id`.
 
-### 4.5 Bảo vệ
-- Trần chi tiêu ngày theo nhà cung cấp (`bs-ai.budget.daily_usd`) đọc từ `ai_usage_events`; vượt → việc
-  đó tạm dừng, báo nhân viên nền tảng. Trần ở Console nhà cung cấp là lớp cuối.
-- Công tắc tắt từng việc; giới hạn chạy đồng thời (đã có cho dịch) áp cho mọi việc.
-- Việc hàng loạt (dịch cả website, ảnh nhiều phương án) → hàng đợi Horizon + Batch API (rẻ ~50%).
-- Câu quyền riêng tư nêu **đúng nhà cung cấp của tuyến đang dùng**, không viết cứng «Anthropic».
+## 3. Giá vốn — ước tính để chọn hướng (tra 06/12; đo thật sau P1)
 
-## 5. Phân kỳ
+| Việc | Model hợp lý | Giá vốn ước tính |
+|---|---|---|
+| Chữ ngắn (dịch, SEO, nhãn) | Claude Haiku 4.5 ($1/$5 per MTok); Haiku 5.5 ($0.10/$0.50) nếu đạt đối chiếu | 60.000 từ/tháng ≈ 0,6 USD (4.5) · ≈ 0,06 USD (5.5) |
+| Viết bài dài | Claude Sonnet ($2/$10 với 5.5) | ≈ 0,1 USD/bài + tìm kiếm |
+| Tìm kiếm | Gemini grounding (5.000 lượt/tháng miễn phí, rồi $14/1.000) hoặc OpenAI web search ($10/1.000) | ≈ 1–1,4 cent/lượt |
+| Ảnh | GPT Image 2 medium (~$0.05) · Nano Banana 2 1K (~$0.067) | Gói Cơ bản 20 lượt ≈ 1–1,3 USD |
+
+Gói Cơ bản (490.000đ) dùng hết ước ~2 USD giá vốn AI, phần lớn ở ảnh ⇒ đủ biên để dùng model chất lượng cho
+chữ; tối ưu chi phí tập trung ở ảnh và tìm kiếm.
+
+## 4. Vận hành (SaaS Admin)
+
+| Việc | Cách làm |
+|---|---|
+| Phân quyền console | Chỉ **Quản trị nền tảng** thêm/sửa nhà cung cấp, khoá, tuyến; **Nhân viên thanh toán** xem giá vốn, lãi theo gói, chỉnh số hạn mức gói; **Nhân viên hỗ trợ** xem nhật ký dùng AI của một website (không thấy khoá). Mọi thay đổi ghi nhật ký kiểm toán |
+| Khoá API | Mã hoá khi lưu, không hiện lại, chỉ thay; nút «Kiểm tra kết nối»; nhắc trước ngày hết hạn khoá; thu hồi = tắt nhà cung cấp, tuyến tự chuyển dự phòng |
+| Sức khoẻ | Tỷ lệ lỗi, độ trễ theo nhà cung cấp/model; ngắt mạch tự động; báo (chuông + mail) khi một việc không còn tuyến nào chạy được |
+| Chi phí | Trần ngày theo nhà cung cấp và tổng; báo ở 80%; vượt thì tạm dừng việc tốn kém nhất trước (ảnh), giữ việc rẻ; báo cáo tháng: giá vốn · doanh thu gói · lãi theo gói và theo website |
+| Hạn mức khách | Số theo gói trong màn Gói (FeatureRegistry), ghi đè theo website khi cần (đã có đường ghi `site:feature`); mua thêm = lô có hạn dùng |
+| Bảo trì | Bảng giá model cập nhật bằng dòng mới có ngày hiệu lực; đổi model chính luôn qua đối chiếu |
+
+## 5. Pháp lý (cần luật sư xác nhận trước khi bán)
+- Gửi nội dung của khách cho nhà cung cấp AI ở nước ngoài là **chuyển dữ liệu ra nước ngoài** nếu nội dung có
+  dữ liệu cá nhân. Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15 (hiệu lực 01/01/2026) và Nghị định
+  356/2025/NĐ-CP quy định hồ sơ đánh giá tác động chuyển dữ liệu xuyên biên giới; mức phạt có thể tới 5% doanh
+  thu. **Chưa đối chiếu điều khoản cụ thể** — cần đọc Điều 20 của Luật và các điều tương ứng của Nghị định.
+- Vì vậy: chỉ dùng nhà cung cấp có `no_training` + điều khoản xử lý dữ liệu; điều khoản dịch vụ của Bảo Sơn
+  nêu việc dùng «đối tác AI» và danh sách đối tác ở trang chính sách (không viết cứng một tên trong giao diện);
+  không gửi dữ liệu biểu mẫu khách liên hệ cho AI.
+
+## 6. Phân kỳ
 
 | Kỳ | Nội dung | Loại |
 |---|---|---|
-| P0 | `AiTask` + `TaskRouter` đọc config (dịch chuyển sang, hành vi không đổi) · câu quyền riêng tư theo nhà cung cấp · `ai:eval` + mẫu An Vinh cho dịch | ACT (không schema) |
-| P1 | `ai_usage_events` + `ai_model_prices` + ghi mọi lần gọi + trần chi tiêu ngày | COUNCIL |
-| P2 | `ai_credit_ledgers` + `ai_credit_lots` (hai sổ, mua thêm) thay `ai_word_usage` — backend của «Gói & mức dùng» | COUNCIL |
-| P3 | Tính năng theo board: Gợi ý SEO → Ảnh AI → Trợ lý viết v2 (mỗi cái port 1:1 + eval riêng) | ACT trong phạm vi đã duyệt |
+| P0 | `AiTask` + `AiGateway` bọc đường dịch hiện có (hành vi không đổi, vẫn đọc `.env`) · `ai:eval` + mẫu dịch An Vinh · câu quyền riêng tư không viết cứng tên nhà cung cấp | ACT |
+| P1 | `ai_providers` / `ai_models` / `ai_model_prices` / `ai_task_routes` + `ai_usage_events` + `ai_usage_daily`; lệnh `ai:provider` / `ai:route` để Bảo Sơn cấu hình **trước khi có màn** console; trần chi tiêu, ngắt mạch | COUNCIL |
+| P2 | `ai_credit_ledgers` + `ai_credit_lots` thay `ai_word_usage` — backend của «Gói & mức dùng» | COUNCIL |
+| P3 | Console điều phối AI (khi có thiết kế) · Gợi ý SEO → Ảnh AI → Trợ lý viết v2 (mỗi cái port 1:1 + đối chiếu riêng) | ACT trong phạm vi đã duyệt |
 
-## 6. Phương án đã loại
-- Gói router bên thứ ba / proxy ngoài: thêm phụ thuộc, khoá và dữ liệu đi qua bên thứ ba.
+## 7. Phương án đã loại
+- Cấu hình nhà cung cấp/model trong `.env`: mỗi lần đổi phải sửa máy chủ và khởi động lại — trái yêu cầu 2.
+- Gateway/proxy của bên thứ ba: khoá và nội dung khách đi qua thêm một bên, khó giải trình pháp lý.
 - Gắn cứng nhà cung cấp theo tính năng: không đổi được, không đo được giá vốn.
-- Quy đổi chung «tín dụng AI» cho chữ và ảnh: canvas đã chốt hai sổ riêng.
-- Khách tự gắn khoá AI (BYOK): để sau, khi có khách yêu cầu.
+- Một «tín dụng AI» chung cho chữ và ảnh: canvas đã chốt hai sổ riêng.
+- Khách tự gắn khoá AI (BYOK): trái yêu cầu 1; để sau nếu có khách lớn đòi.
 - Chọn model rẻ nhất mặc định: trái thứ tự chất lượng → chi phí.
 
-## 7. Tiêu chí nghiệm thu (mỗi kỳ)
-- P0: đổi model dịch chỉ bằng `.env`; test fake agent xanh; `ai:eval translate` in báo cáo trên mẫu.
-- P1: mọi lần gọi (kể cả lỗi/từ chối) có đúng 1 dòng; giá vốn khớp bảng giá; RLS fail-closed có test;
-  Query Budget không đổi trên màn soạn.
-- P2: không bao giờ vượt hạn mức khi hai yêu cầu chạy đua (test concurrency); lô hết hạn không bị trừ;
-  số «đủ khoảng N…» tính từ mức dùng 30 ngày như canvas.
+## 8. Tiêu chí nghiệm thu
+- P0: test fake agent xanh, hành vi dịch không đổi; `ai:eval translate` in báo cáo trên mẫu.
+- P1: thêm nhà cung cấp/đổi tuyến bằng lệnh, không deploy; mọi lần gọi (kể cả lỗi/dự phòng) có đúng một dòng
+  event; khoá không bao giờ ra log/màn/issue; nhà cung cấp tắt → tuyến tự chuyển dự phòng (test); vượt trần
+  ngày → dừng đúng việc (test); RLS fail-closed có test.
+- P2: không vượt hạn mức khi hai yêu cầu chạy đua (test concurrency); lô hết hạn không bị trừ.
+- Khách: không màn nào phía website lộ tên nhà cung cấp/model (test chuỗi hiển thị).
