@@ -111,6 +111,12 @@ Mỗi lần gọi đi đúng một đường:
 Gói Cơ bản (490.000đ) dùng hết ước ~2 USD giá vốn AI, phần lớn ở ảnh ⇒ đủ biên để dùng model chất lượng cho
 chữ; tối ưu chi phí tập trung ở ảnh và tìm kiếm.
 
+**Rủi ro đã thấy khi dựng console (suy luận từ hạn mức thật trong `ai-quota.js` + giá tra 06/12; tỉ lệ 20% giá gói
+cho AI là giả định):** gói Doanh nghiệp (2.690.000đ, 320 lượt ảnh) nếu để ảnh chất lượng Cao bằng GPT Image 2 high
+(~$0.21/ảnh) thì một website dùng hết ≈ 70 USD/tháng, gấp ~3 lần phần thu cho AI (≈ 538.000đ). Chuyên nghiệp ở
+chất lượng Thường suýt hoà (≈ 184.000đ so với 198.000đ). ⇒ Trước khi bán: chốt tỉ lệ thu cho AI, chất lượng ảnh theo
+gói và hạn mức ảnh của hai gói này. Console có cột «Một website dùng hết hạn mức» và cảnh báo «gói lỗ» để soát.
+
 ## 4. Vận hành (SaaS Admin)
 
 | Việc | Cách làm |
@@ -121,6 +127,7 @@ chữ; tối ưu chi phí tập trung ở ảnh và tìm kiếm.
 | Chi phí | Trần ngày theo nhà cung cấp và tổng; báo ở 80%; vượt thì tạm dừng việc tốn kém nhất trước (ảnh), giữ việc rẻ; báo cáo tháng: giá vốn · doanh thu gói · lãi theo gói và theo website |
 | Hạn mức khách | Số theo gói trong màn Gói (FeatureRegistry), ghi đè theo website khi cần (đã có đường ghi `site:feature`); mua thêm = lô có hạn dùng |
 | Bảo trì | Bảng giá model cập nhật bằng dòng mới có ngày hiệu lực; đổi model chính luôn qua đối chiếu |
+| Cách tính lãi | Phần % giá gói tính cho AI và tỷ giá USD→đồng sửa ngay trong console (Quản trị nền tảng); giá gói + hạn mức đọc từ bảng gói dùng chung, không nhập lại. Lưu ở đâu (khoá cấu hình nền tảng hay bảng có ngày hiệu lực) quyết cùng P1 — COUNCIL |
 
 ## 5. Pháp lý (cần luật sư xác nhận trước khi bán)
 - Gửi nội dung của khách cho nhà cung cấp AI ở nước ngoài là **chuyển dữ liệu ra nước ngoài** nếu nội dung có
