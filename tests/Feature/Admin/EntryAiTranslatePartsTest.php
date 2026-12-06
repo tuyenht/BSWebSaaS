@@ -254,26 +254,21 @@ it('holds a part\'s words beside the website\'s other running parts, so two neve
     });
 });
 
-it('never charges twice while the cache store fails after the AI answered', function (): void {
-    aipFake();
+it('never charges twice when the cache store loses everything while the AI works', function (): void {
+    // the cache store restarts during the call: the part's locks and hold are gone
+    TextTranslationAgent::fake(function (string $prompt): array {
+        Cache::flush();
+
+        return ['translations' => array_map(fn (string $text): string => 'EN: '.$text, json_decode($prompt, true))];
+    });
     $member = aipMember();
 
     app(Tenancy::class)->enter(1, function () use ($member): void {
         aipLanguages('en');
         $page = aipPage($member);
         $c = aipOpen($member, $page);
-        // locks are taken as usual, then every release fails: the cache store went down mid-part
-        $store = Cache::store()->getStore();
-        Cache::partialMock()->shouldReceive('lock')->andReturnUsing(function (string $name, int $seconds = 0) use ($store): mixed {
-            $lock = Mockery::mock($store->lock($name, $seconds));
-            $lock->shouldReceive('release')->andThrow(new RuntimeException('cache down'));
 
-            return $lock;
-        });
-
-        $first = aipReturned($c->call('aiTranslatePart', 'en'));
-        expect($first['message'])->toBe(__('entries.ai.done', ['lang' => 'Tiếng Anh', 'words' => (string) aipWords(), 'left' => number_format((int) $first['left'], 0, ',', '.')]))
-            ->and($first['ok'])->toBeTrue()
+        expect(aipReturned($c->call('aiTranslatePart', 'en'))['ok'])->toBeTrue()
             ->and(aipUsed())->toBe(aipWords());
 
         // asked again (the browser retried): the version is filled, nothing more is charged

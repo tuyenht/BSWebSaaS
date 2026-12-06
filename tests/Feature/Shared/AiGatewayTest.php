@@ -3,6 +3,7 @@
 use App\Modules\Shared\Ai\AiGateway;
 use App\Modules\Shared\Ai\AiSlot;
 use App\Modules\Shared\Ai\AiTask;
+use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Support\Facades\Cache;
 
 /*
@@ -108,4 +109,16 @@ it('pauses a website after five calls that wrote nothing, until one writes', fun
 
     $ai->succeeded(AiTask::Translate, 1);
     expect($ai->pausedFor(AiTask::Translate, 1))->toBe(0);
+});
+
+it('lets a slot go without an error while the cache store fails, leaving the locks to expire', function (): void {
+    $lock = Mockery::mock(Lock::class);
+    $lock->shouldReceive('release')->once()->andThrow(new RuntimeException('cache down'));
+    $slot = new AiSlot(AiTask::Translate, 1, 0, [$lock]);
+    Cache::put(AiSlot::holdKey(AiTask::Translate, 1, 0), 10, 60);
+
+    $slot->release();
+    $slot->release(); // once only: the lock is not asked twice
+
+    expect(Cache::get(AiSlot::holdKey(AiTask::Translate, 1, 0)))->toBeNull();
 });
