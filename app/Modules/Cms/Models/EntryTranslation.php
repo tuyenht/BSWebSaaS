@@ -83,14 +83,16 @@ class EntryTranslation extends Model
      * A body set equal to the stored one (SanitizedPageBody::compare: in any key order, a number
      * spelled as text, or with only the block ids an older body gains on opening) keeps the stored
      * value on the model too, so what reads the row after the save (a revision's snapshot) sees the
-     * body as stored.
+     * body as stored, and a save that leaves the body alone (status, title) never rewrites it.
      */
     #[\Override]
     protected static function booted(): void
     {
         static::saving(static function (self $row): void {
             if ($row->exists && array_key_exists('body', $row->getAttributes()) && ! $row->isDirty('body')) {
-                $row->setAttribute('body', $row->getOriginal('body'));
+                // the stored JSON itself, past the cast: setting it through the cast would sanitize it again,
+                // and a body stored under an older rule set would then be rewritten by a save that never touched it
+                $row->setRawAttributes(array_replace($row->getAttributes(), ['body' => $row->getRawOriginal('body')]));
             }
         });
         $sync = static function (self $row): void {
