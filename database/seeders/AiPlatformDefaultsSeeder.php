@@ -10,8 +10,8 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * The AI platform's configuration rows that every install needs (issue #1260): the platform-default
- * plan economics — the 30% margin floor the owner set on 06/12/2026, a 50% expected usage (display only), no VAT in the
- * price, a 10% surcharge on provider list prices, no price, no non-AI cost —
+ * plan economics — the 30% margin floor the owner set on 06/12/2026, a 50% expected usage (display only), 10% VAT inside
+ * the price, a 10% surcharge on provider list prices, no price, no non-AI cost —
  * effective from the start of time, so every plan without its own row falls back to it. Idempotent:
  * nothing is added when a platform-default row exists. No brand, provider, key, model or price is
  * seeded: those are each install's own data, entered in the platform console.

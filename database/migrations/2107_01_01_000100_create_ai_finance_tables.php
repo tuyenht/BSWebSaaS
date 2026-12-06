@@ -17,8 +17,8 @@ use Illuminate\Support\Facades\DB;
  *    expand-contract), other_cost_vnd (non-AI cost of the plan), margin_floor_bp (3000 = 30%),
  *    expected_usage_pct (10–100, default 50: the console's «Mức dùng dự kiến», the share of the quota
  *    a typical customer uses — only to show the expected margin when pricing, never in the guaranteed-
- *    margin guard, which always assumes the whole quota is used), sale_vat_bp (0–2000: the VAT inside
- *    the sale price; 0 = a software service not subject to VAT) and ai_cost_surcharge_bp (0–5000,
+ *    margin guard, which always assumes the whole quota is used), sale_vat_bp (0–2000, default 1000: the VAT
+ *    inside the sale price — AI plans are taxed like hosting, 10% (owner 06/12/2026); 0 = not subject) and ai_cost_surcharge_bp (0–5000,
  *    default 1000: what is added on top of provider list prices — foreign-contractor VAT/CIT, card
  *    fees, FX spread).
  *    UNIQUE NULLS NOT DISTINCT (plan_id, effective_from) leads with plan_id: the index the plan
@@ -48,7 +48,7 @@ return new class extends Migration
                 other_cost_vnd  bigint NOT NULL DEFAULT 0,
                 margin_floor_bp smallint NOT NULL DEFAULT 3000,
                 expected_usage_pct smallint NOT NULL DEFAULT 50,
-                sale_vat_bp     smallint NOT NULL DEFAULT 0,
+                sale_vat_bp     smallint NOT NULL DEFAULT 1000,
                 ai_cost_surcharge_bp smallint NOT NULL DEFAULT 1000,
                 created_by      bigint NULL REFERENCES public.users (id) ON DELETE SET NULL,
                 created_at      timestamptz NOT NULL DEFAULT now(),

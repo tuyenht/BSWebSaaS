@@ -36,8 +36,8 @@ final class AiPlanEconomics extends Model
     /** «Mức dùng dự kiến» when no row names one: 50% (display only, never the margin guard). */
     public const int DEFAULT_EXPECTED_USAGE_PCT = 50;
 
-    /** VAT inside the sale price when no row names one: 0 (a software service not subject to VAT). */
-    public const int DEFAULT_SALE_VAT_BP = 0;
+    /** VAT inside the sale price when no row names one: 10% (AI plans are taxed like hosting, owner 06/12/2026). */
+    public const int DEFAULT_SALE_VAT_BP = 1000;
 
     /** On top of provider list prices when no row names one: 10% (contractor tax, card fees, FX spread). */
     public const int DEFAULT_AI_COST_SURCHARGE_BP = 1000;
