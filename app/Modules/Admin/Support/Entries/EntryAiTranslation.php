@@ -194,10 +194,12 @@ final readonly class EntryAiTranslation
         }
 
         $reached = false;
+        $written = false;
         try {
             $result = DB::transaction(function () use ($entry, $from, $to, $source, $slot, &$reached): array {
                 return $this->translate($entry, $from, $to, $source, $slot, $reached);
             });
+            $written = $result['ok'];
         } catch (Throwable $e) {
             if ($reached) {
                 $this->ai->failed(AiTask::Translate, $siteId);
@@ -205,7 +207,13 @@ final readonly class EntryAiTranslation
 
             throw $e;
         } finally {
-            $slot->release();
+            if ($written) {
+                // the charge commits with the request: until then the slot and its hold stay, so another
+                // part cannot pass on words this one is about to take (a rollback leaves them to expire)
+                DB::afterCommit(static fn () => $slot->release());
+            } else {
+                $slot->release();
+            }
         }
         if ($result['ok']) {
             $this->ai->succeeded(AiTask::Translate, $siteId);
@@ -271,6 +279,9 @@ final readonly class EntryAiTranslation
         // the entry's row first, as every entry writer takes it; then the target must still be empty
         Entry::query()->whereKey($entry->id)->lockForUpdate()->value('id');
         if ($this->filled($entry, $to)) {
+            // the AI was paid for and nothing is written: counted toward the pause
+            $this->ai->failed(AiTask::Translate, $slot->siteId);
+
             return self::refuse(__('entries.ai.err_filled', ['lang' => $toName]));
         }
         // only what came back translated is paid for (the count is not additive: its length floor is
@@ -278,7 +289,9 @@ final readonly class EntryAiTranslation
         $words = min($words, AiWordQuota::words($answered));
         $charged = $this->quota->charge($words, $state['limit'], $period);
         if ($charged === null) {
-            // the month's words went elsewhere while the AI worked: nothing written, nothing charged
+            // the month's words went elsewhere while the AI worked: nothing written, nothing charged,
+            // and the paid call counts toward the pause
+            $this->ai->failed(AiTask::Translate, $slot->siteId);
             $left = $this->quota->state($period)['left'];
 
             return self::refuse(__('entries.ai.err_quota', ['words' => self::number($words), 'left' => self::number($left)]));

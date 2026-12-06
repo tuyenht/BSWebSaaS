@@ -15,6 +15,7 @@ use App\Modules\Tenancy\Models\SiteLocale;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
@@ -190,11 +191,13 @@ it('charges only the finished parts of a cancelled run: the parts never sent cos
         expect(aipVersion($page, 'en'))->not->toBeNull()
             ->and(aipVersion($page, 'ja'))->toBeNull()
             ->and(aipVersion($page, 'zh'))->toBeNull()
-            ->and(aipUsed())->toBe(aipWords())
-            ->and(Cache::get('ai-translate:hold:1:0'))->toBeNull()
-            ->and(Cache::get('ai-translate:hold:1:1'))->toBeNull();
+            ->and(aipUsed())->toBe(aipWords());
         TextTranslationAgent::assertPromptedTimes(1);
     });
+
+    // once the request commits, no word stays held
+    expect(Cache::get('ai-translate:hold:1:0'))->toBeNull()
+        ->and(Cache::get('ai-translate:hold:1:1'))->toBeNull();
 });
 
 it('lets as many parts of one website run at once as it may, never more, and never on another website\'s slots', function (): void {
@@ -216,11 +219,10 @@ it('lets as many parts of one website run at once as it may, never more, and nev
         try {
             expect(aipReturned(aipOpen($member, $page)->call('aiTranslatePart', 'en'))['ok'])->toBeTrue();
 
-            // both of this website's slots taken: the next part is refused as busy, calling nothing
-            $second = Cache::lock('ai-translate:site:1:1', 60);
-            expect($second->get())->toBeTrue();
+            // the finished part keeps its slot until its charge commits: with the running one, both of
+            // this website's slots are taken, so the next part is refused as busy, calling nothing
+            expect(Cache::lock('ai-translate:site:1:1', 60)->get())->toBeFalse();
             expect(aipReturned(aipOpen($member, $page)->call('aiTranslatePart', 'ja'))['message'])->toBe(__('entries.ai.err_busy'));
-            $second->release();
         } finally {
             foreach ([...$other, ...$running] as $lock) {
                 $lock->release();
@@ -300,6 +302,71 @@ it('answers a part in plain words, charging and writing nothing, when an error e
             ->and(Cache::lock('ai-translate:site:1:0', 5)->get())->toBeTrue()
             ->and(Cache::lock('ai-translate:slot:0', 5)->get())->toBeTrue();
     });
+});
+
+it('counts a paid call that writes nothing toward the pause: the language was filled while the AI worked', function (): void {
+    $page = null;
+    // another request writes the English version while the AI works on it
+    TextTranslationAgent::fake(function (string $prompt) use (&$page): array {
+        $page->translations()->create(['locale' => 'en', 'title' => 'Written by hand', 'slug' => 'by-hand-'.Str::lower(Str::random(6)), 'status' => 'draft']);
+
+        return ['translations' => array_map(fn (string $text): string => 'EN: '.$text, json_decode($prompt, true))];
+    });
+    $member = aipMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member, &$page): void {
+        aipLanguages('en');
+        $page = aipPage($member);
+
+        $answer = aipReturned(aipOpen($member, $page)->call('aiTranslatePart', 'en'));
+        expect($answer['ok'])->toBeFalse()
+            ->and($answer['message'])->toBe(__('entries.ai.err_filled', ['lang' => 'Tiếng Anh']))
+            ->and(aipVersion($page, 'en')?->title)->toBe('Written by hand')
+            ->and(aipUsed())->toBe(0)
+            ->and(RateLimiter::attempts('ai-translate-fail:1'))->toBe(1);
+    });
+});
+
+it('counts a paid call that writes nothing toward the pause: the month\'s words went elsewhere while the AI worked', function (): void {
+    // another part takes the month's last words while the AI works on this one
+    TextTranslationAgent::fake(function (string $prompt): array {
+        app(AiWordQuota::class)->charge(aipWords(), aipWords());
+
+        return ['translations' => array_map(fn (string $text): string => 'EN: '.$text, json_decode($prompt, true))];
+    });
+    $member = aipMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        aipLanguages('en');
+        SiteFeature::query()->create(['feature_key' => AiWordQuota::FEATURE, 'value' => aipWords()]);
+        $page = aipPage($member);
+
+        $answer = aipReturned(aipOpen($member, $page)->call('aiTranslatePart', 'en'));
+        expect($answer['ok'])->toBeFalse()
+            ->and(aipVersion($page, 'en'))->toBeNull()
+            ->and(aipUsed())->toBe(aipWords())
+            ->and(RateLimiter::attempts('ai-translate-fail:1'))->toBe(1);
+    });
+});
+
+it('keeps a finished part\'s slot and words held until its charge commits, then lets them go', function (): void {
+    aipFake();
+    $member = aipMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        aipLanguages('en');
+        $page = aipPage($member);
+
+        expect(aipReturned(aipOpen($member, $page)->call('aiTranslatePart', 'en'))['ok'])->toBeTrue()
+            // the request's transaction is still open: the charge is not visible to other requests yet
+            ->and(Cache::get('ai-translate:hold:1:0'))->toBe(aipWords())
+            ->and(Cache::lock('ai-translate:site:1:0', 5)->get())->toBeFalse();
+    });
+
+    // committed: the hold and the locks are gone
+    expect(Cache::get('ai-translate:hold:1:0'))->toBeNull()
+        ->and(Cache::lock('ai-translate:site:1:0', 5)->get())->toBeTrue()
+        ->and(Cache::lock('ai-translate:slot:0', 5)->get())->toBeTrue();
 });
 
 it('draws the run\'s job card of board 07 and names no AI provider on the website\'s screens', function (): void {
