@@ -118,6 +118,18 @@ function seedTenancy(): void
     ]);
 }
 
+/**
+ * Empties the pooled AI ledger (global, so seedTenancy's cascade does not reach it): the months, the
+ * day rollup, the attempts log and the running parts' holds (committed on their own connection, so
+ * they outlive the test that took them).
+ */
+function resetAiLedger(): void
+{
+    $admin = DB::connection('pgsql_admin');
+    $admin->statement('truncate ai_usage_holds, ai_usage_events, ai_usage_monthly, ai_usage_daily restart identity');
+    $admin->statement('select public.ai_usage_months_ensure()');
+}
+
 /** The permanent code of a site, the first folder of its media keys (read on the privileged connection). */
 function siteCode(int $siteId): string
 {

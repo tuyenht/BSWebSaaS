@@ -15,7 +15,8 @@ use Symfony\Component\Uid\Ulid;
  * The AI ledger (issue #1260): the quota and the spend are pooled per subscription — the customer
  * (tenant) whose plan every one of its websites follows — while each attempt's event keeps its
  * website. Every write goes through ai_usage_settle/hold/release, which take the website from the
- * tenant context, never from the caller, and write all or nothing.
+ * tenant context, never from the caller, and write all or nothing. A hold is one row that expires
+ * (ai_usage_holds, migration 2108_01_01_000200), committed at once on its own connection.
  *
  * seedTenancy: tenant 1 owns sites 1 and 2. Here tenant 2 owns site 3.
  */
@@ -23,14 +24,14 @@ use Symfony\Component\Uid\Ulid;
 beforeEach(function (): void {
     seedTenancy();
     $admin = DB::connection('pgsql_admin');
-    $admin->statement('truncate ai_usage_events, ai_usage_monthly, ai_usage_daily restart identity');
+    $admin->statement('truncate ai_usage_holds, ai_usage_events, ai_usage_monthly, ai_usage_daily restart identity');
     $admin->statement('select public.ai_usage_months_ensure()');
     $admin->table('tenants')->insert(['ulid' => 'TENANT0000000000000000002', 'name' => 'T2', 'settings' => '{}', 'created_at' => now(), 'updated_at' => now()]);
     $admin->table('sites')->insert(['ulid' => 'SITEC000000000000000000001', 'tenant_id' => 2, 'code' => 'cccccc', 'name' => 'C', 'status' => 'active', 'created_at' => now(), 'updated_at' => now()]);
 });
 
 afterEach(function (): void {
-    DB::connection('pgsql_admin')->statement('truncate ai_usage_events, ai_usage_monthly, ai_usage_daily restart identity');
+    DB::connection('pgsql_admin')->statement('truncate ai_usage_holds, ai_usage_events, ai_usage_monthly, ai_usage_daily restart identity');
 });
 
 function aulPeriod(): string
@@ -181,28 +182,36 @@ it('settles an attempt once, however often it is replayed', function (): void {
 });
 
 it('holds units before a call so that used + held never passes the limit', function (): void {
+    // adapted for per-row holds (2108_01_01_000200): a hold is named by its ulid and expires, the
+    // settle takes the part's units from its hold (p_hold_ulid) instead of an aggregate count
     $ledger = app(AiUsageLedger::class);
     $period = aulPeriod();
+    [$a, $b, $c, $d] = [(string) Str::ulid(), (string) Str::ulid(), (string) Str::ulid(), (string) Str::ulid()];
 
     $left = app(Tenancy::class)->enter(1, fn () => [
-        $ledger->hold($period, 'words', 60, 100),
-        $ledger->hold($period, 'words', 50, 100),  // site 1's own second part: 10 more than fit
+        $ledger->hold($a, $period, 'words', 60, 100, 300),
+        $ledger->hold($b, $period, 'words', 50, 100, 300),  // site 1's own second part: 10 more than fit
     ]);
     expect($left)->toBe([40, null]);
 
     // site 2 shares the pool: its hold sees site 1's
-    expect(app(Tenancy::class)->enter(2, fn () => $ledger->hold($period, 'words', 41, 100)))->toBeNull()
-        ->and(app(Tenancy::class)->enter(2, fn () => $ledger->hold($period, 'words', 40, 100)))->toBe(0);
+    expect(app(Tenancy::class)->enter(2, fn () => $ledger->hold($c, $period, 'words', 41, 100, 300)))->toBeNull()
+        ->and(app(Tenancy::class)->enter(2, fn () => $ledger->hold($d, $period, 'words', 40, 100, 300)))->toBe(0);
 
-    // the first part used 55 of its 60: charged 55, its hold released, 5 come back
-    $settled = aulSettle(1, aulAttempt(['units' => 55, 'releaseHeld' => 60]));
+    // the first part used 55 of its 60: charged 55, its hold gone, 5 come back
+    $settled = aulSettle(1, aulAttempt(['units' => 55, 'holdUlid' => $a]));
     expect($settled->used)->toBe(55)
         ->and($settled->held)->toBe(40)
-        ->and(aulRefusal(fn () => aulSettle(2, aulAttempt(['units' => 1, 'releaseHeld' => 41]))))->toBe('held');
+        // a hold is the website's own: site 2 cannot charge through site 1's (gone anyway) hold
+        ->and(aulRefusal(fn () => aulSettle(2, aulAttempt(['units' => 1, 'holdUlid' => $a]))))->toBe('expired')
+        // nor take more than its own hold held
+        ->and(aulRefusal(fn () => aulSettle(2, aulAttempt(['units' => 41, 'holdUlid' => $d]))))->toBe('input');
 
     // site 2's part never ran
-    expect(app(Tenancy::class)->enter(2, fn () => $ledger->release($period, 'words', 40)))->toBe(0)
-        ->and(aulMonth(1))->toMatchArray(['words_used' => 55, 'words_held' => 0]);
+    expect(app(Tenancy::class)->enter(2, fn () => $ledger->release($d)))->toBe(40)
+        ->and(app(Tenancy::class)->enter(2, fn () => $ledger->release($d)))->toBe(0)
+        ->and(aulMonth(1))->toMatchArray(['words_used' => 55, 'words_held' => 0])
+        ->and(DB::connection('pgsql_admin')->table('ai_usage_holds')->count())->toBe(0);
 });
 
 it('keeps the books apart', function (): void {
@@ -217,7 +226,7 @@ it('takes the website from the tenant context and refuses without one', function
     $ledger = app(AiUsageLedger::class);
 
     expect(aulRefusal(fn () => DB::transaction(fn () => $ledger->settle(aulAttempt()))))->toBe('context')
-        ->and(aulRefusal(fn () => DB::transaction(fn () => $ledger->hold(aulPeriod(), 'words', 1, 10))))->toBe('context')
+        ->and(aulRefusal(fn () => $ledger->hold((string) Str::ulid(), aulPeriod(), 'words', 1, 10, 60)))->toBe('context')
         ->and(aulEvents())->toBe(0);
 
     // site 3 (another customer) writes its own website and customer, and site 1 sees none of it
