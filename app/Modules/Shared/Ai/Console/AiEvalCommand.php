@@ -1,0 +1,146 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Shared\Ai\Console;
+
+use App\Modules\Shared\Ai\AiGateway;
+use App\Modules\Shared\Ai\AiTask;
+use App\Modules\Shared\Ai\TranslationScore;
+use App\Modules\Shared\Support\Cast;
+use Illuminate\Console\Command;
+use JsonException;
+
+/**
+ * `php artisan ai:eval translate [--model=…]* [--fixtures=dir]`: runs a job's fixed samples
+ * (tests/Fixtures/ai-eval/<job>/*.json, e.g. An Vinh's pages vi → en/ja/zh) through each model and
+ * prints, per model and language, the quality score (TranslationScore, 0–100), the cost from the
+ * tokens used (config bs-ai.eval.prices, USD) and the time the call took. It is how a model earns the
+ * place of a job's main model (docs/notes/ai-platform.md §2.4): quality first, then cost.
+ *
+ * Calls the provider for real (one call per model and language, through AiGateway::probe: no website,
+ * no quota); run it on the server through a `server-task` issue. Tests fake the agent. Prints no
+ * key and no sample text. P0 knows the translation job only; the results are printed, not stored
+ * (P1 keeps them in `ai_eval_runs`).
+ */
+final class AiEvalCommand extends Command
+{
+    /** @var string */
+    protected $signature = 'ai:eval {task : the job to evaluate (translate)}
+        {--model=* : a model to compare (repeatable); default: the job\'s model and bs-ai.eval.models}
+        {--fixtures= : the folder of sample files; default tests/Fixtures/ai-eval/<task>}';
+
+    /** @var string */
+    protected $description = 'Score AI models on a job\'s fixed samples: quality, cost and latency';
+
+    public function handle(AiGateway $ai): int
+    {
+        $task = AiTask::tryFrom(Cast::string($this->argument('task')));
+        if ($task !== AiTask::Translate) {
+            $this->error('Only the translate job can be evaluated in this version.');
+
+            return self::INVALID;
+        }
+        if (! AiGateway::enabled($task)) {
+            $this->error('AI translation is off: the provider has no key.');
+
+            return self::FAILURE;
+        }
+        $dir = Cast::string($this->option('fixtures'));
+        $dir = $dir !== '' ? $dir : base_path('tests/Fixtures/ai-eval/'.$task->value);
+        $sets = self::sets($dir);
+        if ($sets === []) {
+            $this->error("No sample file in {$dir}.");
+
+            return self::FAILURE;
+        }
+
+        $rows = [];
+        foreach ($this->models() as $model) {
+            $all = ['score' => 0.0, 'texts' => 0, 'cost' => 0.0, 'ms' => 0, 'errors' => 0];
+            foreach ($sets as $set) {
+                foreach ($set['references'] as $to => $references) {
+                    $run = $ai->probe($set['texts'], $set['from'], $to, $model);
+                    $score = 0.0;
+                    foreach ($set['texts'] as $i => $source) {
+                        $score += TranslationScore::of($source, $run['answers'][$i] ?? null, $references[$i] ?? '');
+                    }
+                    $cost = self::cost($model, $run['input'], $run['output']);
+                    $count = count($set['texts']);
+                    $rows[] = [$model, $set['name'], $set['from'].' → '.$to, number_format($score / max(1, $count), 1), number_format($cost, 4), $run['ms'], $run['error'] ?? ''];
+                    $all['score'] += $score;
+                    $all['texts'] += $count;
+                    $all['cost'] += $cost;
+                    $all['ms'] += $run['ms'];
+                    $all['errors'] += $run['error'] !== null ? 1 : 0;
+                }
+            }
+            $rows[] = [$model, 'all', '', number_format($all['score'] / max(1, $all['texts']), 1), number_format($all['cost'], 4), $all['ms'], $all['errors'] > 0 ? $all['errors'].' failed' : ''];
+        }
+        $this->table(['Model', 'Samples', 'Languages', 'Score', 'Cost (USD)', 'Latency (ms)', 'Error'], $rows);
+
+        return self::SUCCESS;
+    }
+
+    /**
+     * The models compared: the ones named, else the job's own and bs-ai.eval.models, each once.
+     *
+     * @return list<string>
+     */
+    private function models(): array
+    {
+        $named = array_filter(Cast::strings($this->option('model')), static fn (string $m): bool => trim($m) !== '');
+        if ($named === []) {
+            $named = [Cast::string(config('bs-ai.translate.model'), 'claude-haiku-4-5'), ...explode(',', Cast::string(config('bs-ai.eval.models')))];
+        }
+
+        return array_values(array_unique(array_filter(array_map(trim(...), $named), static fn (string $m): bool => $m !== '')));
+    }
+
+    /** USD for the tokens of one call at the model's price (micro-USD per million tokens), 0 when unknown. */
+    private static function cost(string $model, int $input, int $output): float
+    {
+        $price = config('bs-ai.eval.prices.'.$model);
+        if (! is_array($price)) {
+            return 0.0;
+        }
+
+        return ($input * Cast::int($price['input'] ?? 0) + $output * Cast::int($price['output'] ?? 0)) / 1_000_000 / 1_000_000;
+    }
+
+    /**
+     * The sample files of a folder, each read and checked: a source language, the texts, and per target
+     * language one reference per text. A file that does not hold that is skipped.
+     *
+     * @return list<array{name: string, from: string, texts: list<string>, references: array<string, list<string>>}>
+     */
+    private static function sets(string $dir): array
+    {
+        $sets = [];
+        foreach (glob(rtrim($dir, '/').'/*.json') ?: [] as $file) {
+            try {
+                $data = json_decode((string) file_get_contents($file), true, 32, JSON_THROW_ON_ERROR);
+            } catch (JsonException) {
+                continue;
+            }
+            if (! is_array($data)) {
+                continue;
+            }
+            $texts = Cast::strings($data['texts'] ?? null);
+            $references = [];
+            foreach (is_array($data['references'] ?? null) ? $data['references'] : [] as $to => $list) {
+                $list = Cast::strings($list);
+                if (is_string($to) && count($list) === count($texts)) {
+                    $references[$to] = $list;
+                }
+            }
+            $from = Cast::string($data['from'] ?? null);
+            if ($texts === [] || $references === [] || $from === '') {
+                continue;
+            }
+            $sets[] = ['name' => Cast::string($data['name'] ?? null, basename($file, '.json')), 'from' => $from, 'texts' => $texts, 'references' => $references];
+        }
+
+        return $sets;
+    }
+}

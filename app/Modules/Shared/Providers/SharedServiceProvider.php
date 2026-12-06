@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Shared\Providers;
 
 use App\Modules\Shared\Ai\AnthropicTextTranslator;
+use App\Modules\Shared\Ai\Console\AiEvalCommand;
 use App\Modules\Shared\Contracts\TextTranslator;
 use App\Modules\Shared\Support\RichTextSanitizer;
 use App\Modules\Shared\Support\UntranslatedTextTranslator;
@@ -33,5 +34,13 @@ final class SharedServiceProvider extends ServiceProvider
         $this->app->bind(TextTranslator::class, static fn (): TextTranslator => AnthropicTextTranslator::configured()
             ? new AnthropicTextTranslator
             : new UntranslatedTextTranslator);
+    }
+
+    public function boot(): void
+    {
+        if ($this->app->runningInConsole()) {
+            // `ai:eval <task>`: compares AI models on a job's fixed samples (Shared\Ai\AiGateway::probe)
+            $this->commands([AiEvalCommand::class]);
+        }
     }
 }
