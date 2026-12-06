@@ -11,7 +11,6 @@ use App\Modules\Shared\Ai\TextTranslationAgent;
 use App\Modules\Shared\Contracts\AiUsageBook;
 use App\Modules\Tenancy\Context\SiteLocale as SiteLanguages;
 use App\Modules\Tenancy\Context\Tenancy;
-use App\Modules\Tenancy\Models\SiteFeature;
 use App\Modules\Tenancy\Models\SiteLocale;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Cache;
@@ -80,9 +79,9 @@ function auhLedger(): array
 /** Translate a fresh page of $site with a monthly limit of $limit words; the run's result. */
 function auhRun(int $site, int $limit): array
 {
-    return app(Tenancy::class)->enter($site, function () use ($limit): array {
-        SiteFeature::query()->updateOrCreate(['feature_key' => AiWordQuota::FEATURE], ['value' => $limit]);
+    aiWordsPlan($limit); // sites 1 and 2 are tenant 1's: one plan, one pool
 
+    return app(Tenancy::class)->enter($site, function (): array {
         return app(EntryAiTranslation::class)->run(auhPage(), 'vi', 'en');
     });
 }

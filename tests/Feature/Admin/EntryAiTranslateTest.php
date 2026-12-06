@@ -13,7 +13,6 @@ use App\Modules\Shared\Contracts\TextTranslator;
 use App\Modules\Shared\Support\UntranslatedTextTranslator;
 use App\Modules\Tenancy\Context\SiteLocale as SiteLanguages;
 use App\Modules\Tenancy\Context\Tenancy;
-use App\Modules\Tenancy\Models\SiteFeature;
 use App\Modules\Tenancy\Models\SiteLocale;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -254,7 +253,7 @@ it('refuses past the month\'s AI words in plain words, calling nothing and charg
 
     app(Tenancy::class)->enter(1, function () use ($member): void {
         aitLanguages('en');
-        SiteFeature::query()->create(['feature_key' => AiWordQuota::FEATURE, 'value' => 5]);
+        aiWordsPlan(5); // the customer's plan (ai.words_monthly is customer-wide)
         $page = aitPage($member);
 
         $c = aitOpen($member, $page);
@@ -712,7 +711,7 @@ it('does not count a call refused before the AI was asked', function (): void {
     $member = aitMember();
 
     app(Tenancy::class)->enter(1, function () use ($member): void {
-        SiteFeature::query()->create(['feature_key' => AiWordQuota::FEATURE, 'value' => 1]);
+        aiWordsPlan(1); // the customer's plan (ai.words_monthly is customer-wide)
         aitLanguages('en');
         $page = aitPage($member);
 

@@ -10,7 +10,6 @@ use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Shared\Ai\TextTranslationAgent;
 use App\Modules\Tenancy\Context\SiteLocale as SiteLanguages;
 use App\Modules\Tenancy\Context\Tenancy;
-use App\Modules\Tenancy\Models\SiteFeature;
 use App\Modules\Tenancy\Models\SiteLocale;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\Cache;
@@ -140,7 +139,7 @@ it('refuses a run whose parts together need more words than the month has left, 
 
     app(Tenancy::class)->enter(1, function () use ($member): void {
         aipLanguages('en', 'ja', 'zh');
-        SiteFeature::query()->create(['feature_key' => AiWordQuota::FEATURE, 'value' => aipWords() * 3 - 1]);
+        aiWordsPlan(aipWords() * 3 - 1); // the customer's plan (ai.words_monthly is customer-wide)
         $page = aipPage($member);
 
         $c = aipOpen($member, $page)->call('aiTranslatePlan', ['en', 'ja', 'zh']);
@@ -252,7 +251,7 @@ it('holds a part\'s words beside the website\'s other running parts, so two neve
 
     app(Tenancy::class)->enter(1, function () use ($member): void {
         aipLanguages('en', 'ja');
-        SiteFeature::query()->create(['feature_key' => AiWordQuota::FEATURE, 'value' => aipWords() * 2]);
+        aiWordsPlan(aipWords() * 2); // the customer's plan (ai.words_monthly is customer-wide)
         $page = aipPage($member);
         // the website's other running part holds one word more than half the month (adapted: a row of
         // the ledger instead of the cache's hold key)

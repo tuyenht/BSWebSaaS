@@ -11,8 +11,9 @@ use App\Modules\Tenancy\Entitlement\Entitlement;
 use Illuminate\Support\Facades\DB;
 
 /**
- * The current website's monthly AI word quota (FeatureRegistry `ai.words_monthly`: a staff override,
- * else the plan's, else config bs-ai.words_monthly) and what its subscription used this month: the
+ * The current website's monthly AI word quota (FeatureRegistry `ai.words_monthly`, customer-wide: the
+ * customer's plan, else config bs-ai.words_monthly; no website override) and what its subscription
+ * used this month: the
  * POOLED book of every website of the customer (ai_usage_monthly through ai_usage_pool(), owner
  * decision 1), month by calendar month in Asia/Ho_Chi_Minh (Shared\Contracts\AiUsageBook::period(),
  * owner decision 9). A word is a source word sent to the AI provider.

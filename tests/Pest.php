@@ -130,6 +130,22 @@ function resetAiLedger(): void
     $admin->statement('select public.ai_usage_months_ensure()');
 }
 
+/**
+ * Puts customer $tenant on a fresh plan whose monthly AI words are $words (`ai.words_monthly` is
+ * customer-wide: only the plan sets it, shared by all the customer's websites). Written on the
+ * privileged connection, so it is committed at once. The plan key is unique per call.
+ */
+function aiWordsPlan(int $words, int $tenant = 1): void
+{
+    $admin = DB::connection('pgsql_admin');
+    $plan = (int) $admin->table('plans')->insertGetId([
+        'key' => 'ai-words-'.strtolower((string) Str::ulid()), 'name' => 'AI words '.$words, 'is_active' => true,
+        'sort_order' => 0, 'created_at' => now(), 'updated_at' => now(),
+    ]);
+    $admin->table('plan_features')->insert(['plan_id' => $plan, 'feature_key' => 'ai.words_monthly', 'value' => (string) $words]);
+    $admin->table('tenants')->where('id', $tenant)->update(['plan_id' => $plan]);
+}
+
 /** The permanent code of a site, the first folder of its media keys (read on the privileged connection). */
 function siteCode(int $siteId): string
 {

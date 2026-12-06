@@ -6,7 +6,10 @@ use App\Modules\Admin\Support\Ai\AiUsageLedger;
 use App\Modules\Admin\Support\Ai\AiWordQuota;
 use App\Modules\Shared\Ai\AnthropicTextTranslator;
 use App\Modules\Shared\Ai\TextTranslationAgent;
+use App\Modules\Tenancy\Actions\OverrideSiteFeature;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Entitlement\Entitlement;
+use App\Modules\Tenancy\Exceptions\FeatureChangeRejectedException;
 use App\Modules\Tenancy\Models\SiteFeature;
 use App\Modules\Tenancy\Registry\FeatureRegistry;
 use Illuminate\Database\QueryException;
@@ -110,19 +113,34 @@ it('counts words only while the month stays within its limit, and never passes i
     });
 });
 
-it('reads the limit from a staff override, then the plan, then config', function (): void {
-    expect(FeatureRegistry::all()[AiWordQuota::FEATURE])->toBe(['name' => 'Số từ AI mỗi tháng', 'kind' => 'limit', 'default' => 20000, 'scope' => 'site']);
+it('reads the limit from the customer\'s plan, then config, never from one website\'s override', function (): void {
+    // adapted (owner 07/12/2026: «quota per purchased plan»): the feature is customer-wide, so a
+    // website override is refused and a stray override row is not read
+    expect(FeatureRegistry::all()[AiWordQuota::FEATURE])->toBe(['name' => 'Số từ AI mỗi tháng', 'kind' => 'limit', 'default' => 20000, 'scope' => 'tenant']);
     config(['bs-ai.words_monthly' => 1500]);
     expect(FeatureRegistry::default(AiWordQuota::FEATURE))->toBe(1500);
 
     app(Tenancy::class)->enter(1, function (): void {
-        expect(app(AiWordQuota::class)->state()['limit'])->toBe(1500);
+        expect(app(AiWordQuota::class)->state()['limit'])->toBe(1500)
+            ->and(fn () => app(OverrideSiteFeature::class)->handle(AiWordQuota::FEATURE, 300))
+            ->toThrow(FeatureChangeRejectedException::class);
+        // a row written past the gate (an old override) changes nothing
         SiteFeature::query()->create(['feature_key' => AiWordQuota::FEATURE, 'value' => 300]);
-        // adapted: the state reads the pooled ledger, so the words are charged there (P0 charged
-        // ai_word_usage, which no longer counts)
-        awqSettle(100, 300);
-        expect(app(AiWordQuota::class)->state())->toBe(['used' => 100, 'limit' => 300, 'left' => 200]);
+        expect(app(AiWordQuota::class)->state()['limit'])->toBe(1500)
+            ->and(app(Entitlement::class)->featureValue(AiWordQuota::FEATURE))->toBe(1500);
     });
+
+    aiWordsPlan(400);
+    foreach ([1, 2] as $site) {
+        expect(app(Tenancy::class)->enter($site, fn (): int => app(AiWordQuota::class)->state()['limit']))->toBe(400);
+    }
+
+    app(Tenancy::class)->enter(1, function (): void {
+        // the state reads the pooled ledger, so the words are charged there
+        awqSettle(100, 400);
+        expect(app(AiWordQuota::class)->state())->toBe(['used' => 100, 'limit' => 400, 'left' => 300]);
+    });
+    expect(app(Tenancy::class)->enter(2, fn (): array => app(AiWordQuota::class)->state()))->toBe(['used' => 100, 'limit' => 400, 'left' => 300]);
 });
 
 it('keeps a website\'s AI words to itself (RLS), and shows none without a website', function (): void {

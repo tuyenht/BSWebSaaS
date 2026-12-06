@@ -42,7 +42,7 @@ return [
     ],
 
     // AI words a subscription's websites may use together per calendar month (Asia/Ho_Chi_Minh) when
-    // neither its plan nor a staff override names a number (FeatureRegistry `ai.words_monthly`).
+    // its plan names no number (FeatureRegistry `ai.words_monthly`, customer-wide: no website override).
     // Source words sent are counted, pooled per customer (ai_usage_monthly).
     'words_monthly' => (int) env('AI_WORDS_MONTHLY', 20000),
 

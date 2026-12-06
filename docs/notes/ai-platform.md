@@ -248,4 +248,5 @@ gói và hạn mức ảnh của hai gói này. Console có cột «Một websit
 | 8 | Nút ngôn ngữ đang dịch có trạng thái «đang dịch» theo board 07 | Làm thêm vào PR #1261 |
 | 9 | Thuê bao = `tenants.plan_id`; kỳ hạn mức = tháng dương lịch giờ `Asia/Ho_Chi_Minh` | Đổi khi có bảng `subscriptions` / module Billing (expand-contract) |
 | 10 | `ai_plan_economics` thêm `sale_vat_bp` (mặc định 1000 = 10%, owner: tính như hosting) và `ai_cost_surcharge_bp` (mặc định 1000 = 10%) | Trần chi tiêu tính trên doanh thu sau VAT và giá vốn đã cộng phụ phí |
+| 11 | `ai.words_monthly` là hạn mức **của gói đã mua** (`scope: tenant`): chỉ gói đặt số, dùng chung cho mọi website của khách; **không** ghi đè theo từng website (owner 07/12/2026, PR #1266) | Dòng `site_features` cũ của khoá này không còn được đọc; muốn cho một khách thêm từ thì đổi gói (hoặc gói mua thêm ở P2) |
 
