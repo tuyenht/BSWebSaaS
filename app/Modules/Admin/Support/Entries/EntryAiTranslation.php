@@ -117,7 +117,7 @@ final readonly class EntryAiTranslation
         $empty = array_values(array_filter($codes, static fn (string $code): bool => ($states[$code]['done'] ?? 0) === 0));
         if ($empty === []) {
             return self::refusePlan(count($codes) === 1
-                ? __('entries.ai.err_filled', ['lang' => LangBar::name($codes[0] ?? '')])
+                ? __('entries.ai.err_filled', ['lang' => LangBar::name($codes[0])])
                 : __('entries.ai.none_empty'));
         }
         $total = $source['words'] * count($empty);

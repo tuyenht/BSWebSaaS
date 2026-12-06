@@ -11,7 +11,6 @@ use App\Modules\Tenancy\Context\SiteLocale as SiteLanguages;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteFeature;
 use App\Modules\Tenancy\Models\SiteLocale;
-use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -263,17 +262,18 @@ it('never charges twice while the cache store fails after the AI answered', func
         aipLanguages('en');
         $page = aipPage($member);
         $c = aipOpen($member, $page);
-        // locks are taken, then every release fails: the cache store went down mid-part
-        Cache::partialMock()->shouldReceive('lock')->andReturnUsing(function (): Lock {
-            $lock = Mockery::mock(Lock::class);
-            $lock->shouldReceive('get')->andReturn(true);
-            $lock->shouldReceive('block')->andReturnUsing(fn (int $seconds, ?callable $then = null): mixed => $then === null ? true : $then());
+        // locks are taken as usual, then every release fails: the cache store went down mid-part
+        $store = Cache::store()->getStore();
+        Cache::partialMock()->shouldReceive('lock')->andReturnUsing(function (string $name, int $seconds = 0) use ($store): mixed {
+            $lock = Mockery::mock($store->lock($name, $seconds));
             $lock->shouldReceive('release')->andThrow(new RuntimeException('cache down'));
 
             return $lock;
         });
 
-        expect(aipReturned($c->call('aiTranslatePart', 'en'))['ok'])->toBeTrue()
+        $first = aipReturned($c->call('aiTranslatePart', 'en'));
+        expect($first['message'])->toBe(__('entries.ai.done', ['lang' => 'Tiếng Anh', 'words' => (string) aipWords(), 'left' => number_format((int) $first['left'], 0, ',', '.')]))
+            ->and($first['ok'])->toBeTrue()
             ->and(aipUsed())->toBe(aipWords());
 
         // asked again (the browser retried): the version is filled, nothing more is charged
