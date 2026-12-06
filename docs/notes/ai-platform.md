@@ -1,4 +1,4 @@
-# Bộ AI — lớp điều phối tập trung (đặc tả, CHỜ OWNER DUYỆT)
+# Bộ AI — lớp điều phối tập trung (đặc tả; owner duyệt hướng 06/12 — P1/P2 vẫn COUNCIL từng migration)
 
 > Trạng thái: **đề xuất** (06/12/2026, sửa lần 2 theo yêu cầu owner 14:24). Phần có schema là COUNCIL
 > (CLAUDE.md §10.1); chưa code gì ngoài tính năng dịch đã có. Nối tiếp design §20 (ADR-08:
@@ -206,7 +206,7 @@ gói và hạn mức ảnh của hai gói này. Console có cột «Một websit
 
 | Kỳ | Nội dung | Loại |
 |---|---|---|
-| P0 | `AiTask` + `AiGateway` bọc đường dịch hiện có (hành vi không đổi, vẫn đọc `.env`) · `ai:eval` + mẫu dịch An Vinh · câu quyền riêng tư không viết cứng tên nhà cung cấp | ACT |
+| P0 | `AiTask` + `AiGateway` bọc đường dịch hiện có (vẫn đọc `.env`) · dịch nhiều ngôn ngữ chạy song song theo phần, giữ/chốt/hoàn hạn mức **theo phần** (hủy giữ bản đã xong) · `ai:eval` + mẫu dịch An Vinh · câu quyền riêng tư không viết cứng tên nhà cung cấp | ACT |
 | P1 | `ai_providers` / `ai_models` / `ai_model_prices` / `ai_task_routes` + `ai_usage_events` + `ai_usage_daily`; lệnh `ai:provider` / `ai:route` để Bảo Sơn cấu hình **trước khi có màn** console; trần chi tiêu, ngắt mạch | COUNCIL |
 | P2 | `ai_credit_ledgers` + `ai_credit_lots` thay `ai_word_usage` — backend của «Gói & mức dùng» | COUNCIL |
 | P3 | Console điều phối AI (port 1:1 board `c-dieu-phoi-ai`) · Gợi ý SEO → Ảnh AI → Trợ lý viết v2 (mỗi cái port 1:1 + đối chiếu riêng) | ACT trong phạm vi đã duyệt |
@@ -220,7 +220,8 @@ gói và hạn mức ảnh của hai gói này. Console có cột «Một websit
 - Chọn model rẻ nhất mặc định: trái thứ tự chất lượng → chi phí.
 
 ## 8. Tiêu chí nghiệm thu
-- P0: test fake agent xanh, hành vi dịch không đổi; `ai:eval translate` in báo cáo trên mẫu.
+- P0: test fake agent xanh; dịch một ngôn ngữ cho kết quả như cũ; dịch N ngôn ngữ chạy song song, phần lỗi không làm hỏng
+  phần xong, hủy giữa chừng chỉ trừ phần đã xong, cache sập không trừ hai lần (test); `ai:eval translate` in báo cáo trên mẫu.
 - P1: thêm nhà cung cấp/đổi tuyến bằng lệnh, không deploy; mọi lần gọi (kể cả lỗi/dự phòng) có đúng một dòng
   event; khoá không bao giờ ra log/màn/issue; nhà cung cấp tắt → tuyến tự chuyển dự phòng (test); vượt trần
   ngày → dừng đúng việc (test); RLS fail-closed có test.
