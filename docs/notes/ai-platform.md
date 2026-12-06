@@ -154,13 +154,14 @@ chưa bảo đảm**, và gói mua thêm 500 lượt ảnh chỉ đạt 29% nế
   tăng giá. «Tự áp dụng» chạy lại khi giá model, tuyến, tỷ giá hoặc chi phí đổi; hạn mức mới hiệu lực từ kỳ gia hạn
   kế tiếp, kỳ đang chạy có trần bảo vệ. Tính cả phần miễn phí có trần (tạo lại ảnh ≤ 20%, chấm lại ≤ 3 lần/bài,
   gợi ý từ khoá ≤ 10 lượt/bài; thân bài viết lại đủ giá).
-- Thuế (06/12): lãi tính trên **doanh thu sau VAT** (ô «VAT đã gồm trong giá bán», mặc định 0% vì sản phẩm/dịch vụ phần
-  mềm không chịu thuế GTGT theo khoản 21 Điều 5 Luật 48/2024/QH15 — kế toán xác nhận trước khi bán, nhất là phần lưu trữ)
+- Thuế (owner 06/12 23:30: «tính như hosting, 10%»): giá bán **đã gồm 10% VAT**, lãi tính trên doanh thu sau VAT (ô «VAT
+  đã gồm trong giá bán», mặc định 10; nhập 0 nếu sau này niêm yết giá chưa gồm VAT)
   và giá vốn AI cộng **phụ phí 10%** (thuế GTGT nhà cung cấp nước ngoài mà doanh nghiệp khấu trừ/nộp thay, phí thẻ, chênh tỷ
   giá; đầu ra không chịu thuế nên thuế đầu vào không được khấu trừ).
-- Kết quả với chi phí tạm 20% và phụ phí 10%: Viết bài ×5 · Cơ bản 60k/20 (lãi thấp nhất 62%) · Chuyên nghiệp 200k/120
-  (38%) · Doanh nghiệp 595k/125 (31%, ảnh chất lượng Cao); gói mua thêm 63–91%, không gói nào phải tăng giá. Nếu giá bán
-  gồm 10% VAT: tự cân ra ×6, Doanh nghiệp 450k/125 (30%). Số thật phụ thuộc chi phí ngoài AI và điểm đối
+- Kết quả (chi phí tạm 20%, VAT 10% trong giá, phụ phí AI 10%): Viết bài ×6 · Cơ bản 60k/20 (lãi thấp nhất 60%, dự kiến
+  70%) · Chuyên nghiệp 200k/120 (34% / 60%) · Doanh nghiệp 450k/125 (30% / 54%, ảnh chất lượng Cao). Gói mua thêm 60–91%;
+  hai gói ảnh lớn nâng lên giá sàn: Ảnh L hằng tháng 1.890.000 → 1.919.000 đ, 500 lượt ảnh mua một lần 3.900.000 →
+  4.269.000 đ. Nếu niêm yết giá chưa gồm VAT: tự cân ra ×5, Doanh nghiệp 595k/125, giữ giá gói ảnh cũ. Số thật phụ thuộc chi phí ngoài AI và điểm đối
   chiếu thật — chạy lại khi có.
 
 **Bảng giá gói mua thêm (06/12, nguồn duy nhất `ai-quota.js` → `BSAI.ADDONS` / `BSAI.TOPUPS`):** giá vốn tệ nhất
@@ -246,5 +247,5 @@ gói và hạn mức ảnh của hai gói này. Console có cột «Một websit
 | 7 | Trừ từ AI **sau khi bản dịch đã ghi** (PR #1261); phần đang chạy giữ chỗ trong cache | Rủi ro còn lại: cache mất dữ liệu giữa lúc AI chạy → vài lần gọi Bảo Sơn chịu phí, tối đa bằng số phần chạy cùng lúc × `max_words`; khách không bao giờ bị trừ quá. P1 chuyển phần giữ chỗ vào sổ trong database (`ai_usage_settle()`) để bỏ rủi ro này |
 | 8 | Nút ngôn ngữ đang dịch có trạng thái «đang dịch» theo board 07 | Làm thêm vào PR #1261 |
 | 9 | Thuê bao = `tenants.plan_id`; kỳ hạn mức = tháng dương lịch giờ `Asia/Ho_Chi_Minh` | Đổi khi có bảng `subscriptions` / module Billing (expand-contract) |
-| 10 | `ai_plan_economics` thêm `sale_vat_bp` (mặc định 0) và `ai_cost_surcharge_bp` (mặc định 1000 = 10%) | Trần chi tiêu tính trên doanh thu sau VAT và giá vốn đã cộng phụ phí |
+| 10 | `ai_plan_economics` thêm `sale_vat_bp` (mặc định 1000 = 10%, owner: tính như hosting) và `ai_cost_surcharge_bp` (mặc định 1000 = 10%) | Trần chi tiêu tính trên doanh thu sau VAT và giá vốn đã cộng phụ phí |
 
