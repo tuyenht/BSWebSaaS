@@ -159,15 +159,15 @@ chưa bảo đảm**, và gói mua thêm 500 lượt ảnh chỉ đạt 29% nế
   chiếu thật — chạy lại khi có.
 
 **Bảng giá gói mua thêm (06/12, nguồn duy nhất `ai-quota.js` → `BSAI.ADDONS` / `BSAI.TOPUPS`):** giá vốn tệ nhất
-~1,06 đ/từ AI và ~2.115 đ/lượt ảnh Thường (gồm tạo lại miễn phí). Thang đơn giá: nâng gói rẻ nhất → đăng ký hằng tháng
-→ mua một lần đắt nhất (không ăn mòn việc nâng gói).
+~1,06 đ/từ AI và ~2.115 đ/lượt ảnh Thường (gồm tạo lại miễn phí). **Giá vốn chỉ cho giá sàn** = giá vốn ÷ (1 − lãi tối thiểu);
+giá bán = max(giá sàn, giá đang bán) — không hạ giá chỉ vì giá vốn thấp. Thang đơn giá: trong gói < hằng tháng < mua một lần.
 
 | Loại | Gói | Giá | Đơn giá | Lãi thấp nhất |
 |---|---|---|---|---|
-| Hằng tháng | Nội dung S / M / L — 30k / 100k / 300k từ | 109k / 339k / 959k đ/tháng | 3.633 / 3.390 / 3.197 đ/1.000 từ | 71 / 69 / 67% |
-| Hằng tháng | Ảnh S / M / L — 30 / 100 / 300 lượt | 179k / 579k / 1.690k đ/tháng | 5.967 / 5.790 / 5.633 đ/lượt | 65 / 63 / 62% |
-| Một lần (12 tháng) | 20k / 60k / 200k từ | 79k / 229k / 749k đ | 3.950 / 3.817 / 3.745 | 73 / 72 / 72% |
-| Một lần (12 tháng) | 50 / 150 / 500 lượt ảnh | 359k / 1.059k / 3.490k đ | 7.180 / 7.060 / 6.980 | 71 / 70 / 70% |
+| Hằng tháng | Nội dung S / M / L — 30k / 100k / 300k từ | 149k / 449k / 1.290k đ/tháng | 4.967 / 4.490 / 4.300 đ/1.000 từ | 79 / 77 / 75% |
+| Hằng tháng | Ảnh S / M / L — 30 / 100 / 300 lượt | 209k / 669k / 1.890k đ/tháng | 6.967 / 6.690 / 6.300 đ/lượt | 70 / 68 / 66% |
+| Một lần (12 tháng) | 20k / 60k / 200k từ (giữ giá cũ) | 149k / 390k / 1.190k đ | 7.450 / 6.500 / 5.950 | 86 / 84 / 82% |
+| Một lần (12 tháng) | 50 / 150 / 500 lượt ảnh (giữ giá cũ) | 490k / 1.290k / 3.900k đ | 9.800 / 8.600 / 7.800 | 78 / 75 / 73% |
 
 Đăng ký hằng tháng không dồn sang tháng sau; thứ tự trừ: hạn mức gói → đăng ký → mua một lần (lô sắp hết hạn trước).
 Giá chưa gồm VAT. Cần đối chiếu giá thị trường trước khi bán (chưa làm).
