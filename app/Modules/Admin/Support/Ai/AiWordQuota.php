@@ -19,10 +19,11 @@ use Illuminate\Support\Facades\DB;
  *  - charge(): adds the words in one INSERT … ON CONFLICT DO UPDATE that refuses to go past the
  *    limit (`WHERE words_used + n <= limit`), never read then written (D15). Two requests racing for
  *    the last words queue on the month's row (ON CONFLICT re-reads the newest committed value) and
- *    the second is refused. The row stays locked until the caller's transaction ends. A caller that
- *    reserves before a slow call (EntryAiTranslation) runs one call per website at a time (its own
- *    lock), so another translation of that website waits on the row only for the moment between the
- *    lock's release and the commit. The month's FIRST charge inserts the row, whose foreign key holds
+ *    the second is refused. The row stays locked until the caller's transaction ends, so a caller
+ *    around a slow call charges AFTER it (EntryAiTranslation: the words are held in the cache beside
+ *    the call, Shared\Ai\AiGateway::reserve, and charged with the write), and the parts of one
+ *    website running side by side wait on the row only for the moment between a charge and its
+ *    commit. The month's FIRST charge inserts the row, whose foreign key holds
  *    the website's `sites` row FOR KEY SHARE until commit: a website change that locks that row
  *    (primary domain, default language) waits for that one call, once a month.
  *  - refund(): gives words back to the month a charge was made in (an atomic decrement, never below 0).

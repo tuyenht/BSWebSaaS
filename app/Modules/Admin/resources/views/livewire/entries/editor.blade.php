@@ -147,39 +147,103 @@
             </div>
         @endif
         @if (count($langBar) > 1)
+            {{-- A run of «Dịch sang N ngôn ngữ» / «Dịch bản X» (board 07, Concerns\TranslatesWithAi): the plan of the whole
+                 run first, then one part per language, `parts` at once, each version filled in as soon as it is written;
+                 the job card above the bar says how far it is, and «Hủy» sends no further part (what finished stays and
+                 is the only thing charged). The wrapper only shares the run's state between the card and the button. --}}
+            <div class="contents" @if ($aiBar !== []) x-data="{
+                     aiBusy: false, aiStop: false, aiMany: false, aiTitle: '', aiWords: 0, aiTotal: 0, aiDone: 0, aiCharged: 0, aiLeft: null,
+                     aiBar: {{ Js::from(['targets' => $aiBar['targets'] ?? [], 'names' => $aiBar['names'] ?? [], 'label' => $aiBar['label'] ?? '', 'many' => $aiBar['many'] ?? false, 'job' => $aiBar['job'] ?? []]) }},
+                     aiNum(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.') },
+                     aiFill(text, values) { return Object.entries(values).reduce((s, [k, v]) => s.replaceAll(':' + k, v), String(text ?? '')) },
+                     aiToast(text, error) { $dispatch('bs-toast', error ? { text, icon: 'error', stay: true } : { text }) },
+                     aiUnit() {
+                         return this.aiMany
+                             ? this.aiFill(this.aiBar.job.unitMany, { done: this.aiDone, total: this.aiTotal, words: this.aiNum(this.aiWords * this.aiTotal) })
+                             : this.aiFill(this.aiBar.job.unitOne, { words: this.aiNum(this.aiWords) });
+                     },
+                     async aiStart() {
+                         if (this.aiBusy) return;
+                         Object.assign(this, { aiBusy: true, aiStop: false, aiMany: this.aiBar.many, aiTitle: this.aiBar.label, aiDone: 0, aiCharged: 0, aiLeft: null });
+                         let plan = null;
+                         try { plan = await $wire.aiTranslatePlan(this.aiBar.targets) } catch (e) {}
+                         if (! plan || ! plan.ok) { this.aiToast(plan ? plan.message : this.aiBar.job.failed, true); this.aiBusy = false; return }
+                         this.aiWords = plan.words; this.aiTotal = plan.codes.length;
+                         if (! this.aiMany) {
+                             const code = plan.codes[0];
+                             this.aiToast(this.aiFill(this.aiBar.job.startOne, { lang: this.aiBar.names[code] ?? code }));
+                             try { await $wire.aiTranslate(code) } catch (e) {}
+                             this.aiBusy = false;
+                             return;
+                         }
+                         this.aiToast(this.aiFill(this.aiBar.job.startMany, { count: this.aiTotal }));
+                         const queue = [...plan.codes];
+                         let failed = false;
+                         const part = async () => {
+                             while (queue.length && ! this.aiStop && ! failed) {
+                                 const code = queue.shift();
+                                 let answer = null;
+                                 try { answer = await $wire.aiTranslatePart(code) } catch (e) {}
+                                 if (answer && answer.ok) {
+                                     this.aiDone++; this.aiCharged += answer.words;
+                                     this.aiLeft = this.aiLeft === null ? answer.left : Math.min(this.aiLeft, answer.left);
+                                     $wire.aiTranslateShow(code);
+                                 } else {
+                                     failed = true;
+                                     this.aiToast(answer ? answer.message : this.aiBar.job.failed, true);
+                                 }
+                             }
+                         };
+                         await Promise.all(Array.from({ length: Math.max(1, Math.min(plan.parts, plan.codes.length)) }, part));
+                         const stopped = this.aiStop, charged = this.aiNum(this.aiCharged);
+                         this.aiBusy = false;
+                         if (stopped) {
+                             this.aiToast(this.aiDone ? this.aiFill(this.aiBar.job.cancelSome, { done: this.aiDone, words: charged }) : this.aiBar.job.cancelNone);
+                         } else if (! failed) {
+                             this.aiToast(this.aiFill(this.aiBar.job.doneMany, { count: this.aiDone, words: charged, left: this.aiNum(this.aiLeft ?? 0) }));
+                         }
+                         await $wire.aiTranslateShow(null);
+                     },
+                 }" @endif>
+                @if ($aiBar !== [])
+                    {{-- the run's job card (board 07 «.jb»): what runs, how far, «Hủy»; gone once the run ends or is cancelled --}}
+                    <x-bs-admin::job-card tone="wait" icon="ri-loader-4" :spin="true" x-show="aiBusy && ! aiStop" x-cloak data-ai-job>
+                        <div class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-body leading-[1.45] font-semibold text-text-strong">
+                            <span x-text="aiTitle"></span>
+                            <span class="text-small font-medium text-text-muted" x-text="aiUnit()"></span>
+                        </div>
+                        <p class="mt-0.5 text-small leading-normal text-pretty text-text-muted">{{ $aiBar['job']['note'] ?? '' }}</p>
+                        <x-slot:actions>
+                            <x-bs-admin::button variant="outline" color="neutral" size="sm" data-ai-cancel x-on:click="aiStop = true">
+                                <x-bs-admin::icon name="ri-close" :class="$glyph" />{{ $aiBar['job']['cancel'] ?? __('admin.cancel') }}
+                            </x-bs-admin::button>
+                        </x-slot:actions>
+                    </x-bs-admin::job-card>
+                @endif
             {{-- The language bar (board 07): the version open and the state of every other; another version opens
                  in this editor with its own link, through the unsaved-changes question, its title field focused. --}}
             <x-bs-admin::lang-bar :langs="$langBar" :manage="$langManage" focus="entry-title" :ai-lines="$aiMarks[$locale]['lines'] ?? []">
                 @if ($aiBar !== [])
-                    {{-- «Dịch sang N ngôn ngữ» / «Dịch bản X» (board 07, Concerns\TranslatesWithAi): one request per empty
-                         version, «Đang dịch… 1/3 — bản X» meanwhile; off (aria-disabled, still focusable) says why. --}}
+                    {{-- «Dịch sang N ngôn ngữ» / «Dịch bản X»: «Đang dịch…» while the run lasts; off (aria-disabled, still
+                         focusable) says why. --}}
                     <x-slot:actions>
                         @if (($aiBar['quota'] ?? null) !== null)
                             <span class="lb-ai-q" title="{{ $aiBar['quotaTip'] }}" @if ($aiBar['low'] ?? false) data-low @endif>
                                 <x-bs-admin::icon name="ri-sparkling-2" :class="$glyph" />{{ $aiBar['quota'] }}
                             </span>
                         @endif
-                        <div class="inline-flex" x-data="{ busy: '', async run() {
-                                  const codes = {{ Js::from($aiBar['targets'] ?? []) }}, names = {{ Js::from($aiBar['names'] ?? []) }}, word = {{ Js::from($aiBar['busy'] ?? '') }};
-                                  for (let i = 0; i < codes.length; i++) {
-                                      this.busy = word.replace(':at', i + 1).replace(':count', codes.length).replace(':lang', names[codes[i]] ?? codes[i]);
-                                      const answer = await $wire.aiTranslate(codes[i]);
-                                      if (! answer || ! answer.ok) break;
-                                  }
-                                  this.busy = '';
-                              } }">
+                        <div class="inline-flex">
                             <x-bs-admin::button variant="soft" color="primary" size="sm" data-ai-translate
                                                 aria-label="{{ $aiBar['label'] }}" title="{{ $aiWhy ?? $aiBar['tip'] }}" aria-describedby="lb-ai-why lb-ai-pv"
-                                                :aria-disabled="$aiWhy !== null ? 'true' : null" x-bind:aria-busy="busy !== '' ? 'true' : null"
-                                                x-on:click="if ($el.getAttribute('aria-disabled') === 'true') { $dispatch('bs-toast', { text: $el.title }); return } if (busy === '') run()">
-                                <x-bs-admin::icon name="ri-sparkling-2" :class="$glyph" x-show="busy === ''" />
-                                <x-bs-admin::icon name="ri-loader-4" :class="$glyph.' animate-spin motion-reduce:animate-none'" x-show="busy !== ''" x-cloak />
-                                <span class="lb-ai-tx" x-show="busy === ''">{{ $aiBar['label'] }}</span>
-                                <span class="lb-ai-tx" x-show="busy !== ''" x-text="busy" x-cloak></span>
+                                                :aria-disabled="$aiWhy !== null ? 'true' : null" x-bind:aria-busy="aiBusy ? 'true' : null"
+                                                x-on:click="if ($el.getAttribute('aria-disabled') === 'true') { $dispatch('bs-toast', { text: $el.title }); return } aiStart()">
+                                <x-bs-admin::icon name="ri-sparkling-2" :class="$glyph" x-show="! aiBusy" />
+                                <x-bs-admin::icon name="ri-loader-4" :class="$glyph.' animate-spin motion-reduce:animate-none'" x-show="aiBusy" x-cloak />
+                                <span class="lb-ai-tx" x-show="! aiBusy">{{ $aiBar['label'] }}</span>
+                                <span class="lb-ai-tx" x-show="aiBusy" x-cloak>{{ $aiBar['busy'] }}</span>
                             </x-bs-admin::button>
                             <span id="lb-ai-why" class="sr-only">{{ $aiWhy ?? $aiBar['tip'] }}</span>
                             <span id="lb-ai-pv" class="sr-only">{{ $aiBar['privacy'] }}</span>
-                            <x-bs-admin::sr-live x-text="busy" />
                         </div>
                     </x-slot:actions>
                 @endif
@@ -188,6 +252,7 @@
                 {{-- AI is on: what the button sends, and where (the owner's privacy wording goes here) --}}
                 <p class="m-0 text-caption text-text-muted">{{ $aiBar['privacy'] }}</p>
             @endif
+            </div>
         @endif
 
         <div class="flex min-w-0 flex-wrap items-start gap-5">
