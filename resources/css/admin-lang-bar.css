@@ -108,7 +108,7 @@
 
     /* «Đang dịch…»: its part of «Dịch sang N ngôn ngữ» is queued or running (board 07, KM.busy) */
     .lb-dot[data-k='busy'] {
-        background: var(--color-accent);
+        background: var(--color-primary-text);
     }
 
     .lb-star {
@@ -201,8 +201,8 @@
     }
 
     .lb-chip[data-k='busy'] {
-        background: color-mix(in srgb, var(--color-accent) 12%, transparent);
-        color: var(--color-accent);
+        background: color-mix(in srgb, var(--color-primary-text) 12%, transparent);
+        color: var(--color-primary-text);
     }
 
     .lb-chip[data-k='ai'] {
