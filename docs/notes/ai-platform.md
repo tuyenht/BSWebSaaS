@@ -227,3 +227,17 @@ gói và hạn mức ảnh của hai gói này. Console có cột «Một websit
   ngày → dừng đúng việc (test); RLS fail-closed có test.
 - P2: không vượt hạn mức khi hai yêu cầu chạy đua (test concurrency); lô hết hạn không bị trừ.
 - Khách: không màn nào phía website lộ tên nhà cung cấp/model (test chuỗi hiển thị).
+
+## Quyết định của owner cho P1 (06/12/2026, issue #1260)
+
+| # | Quyết định | Ghi chú |
+|---|---|---|
+| 1 | Hạn mức AI tính theo **gói đã mua (thuê bao)**, dùng chung cho 1 hoặc nhiều website của gói | Mỗi sự kiện dùng AI vẫn ghi `site_id` để xem website nào dùng bao nhiêu |
+| 2 | `ai_usage_events` chia phân vùng theo tháng ngay từ đầu (ngoại lệ ADR-18) | Đây là cách **lưu nhật ký**, không phải hạn mức. Hạn mức tháng vẫn đặt lại đầu mỗi kỳ ở bảng đếm riêng. Chia từ đầu thì xoá tháng cũ (giữ 13 tháng) chỉ là bỏ một phân vùng; chia sau khi bảng đã to phải chép lại hàng trăm triệu dòng |
+| 3 | Hoãn Vertex | Chưa có driver trong `laravel/ai` 1.5 |
+| 4 | Một công thức lãi: giá gói − chi phí ngoài AI − giá vốn AI | Console hiện hai số: **lãi dự kiến** (khách dùng 50% hạn mức bằng model chính, dùng để cân giá bán) và **lãi thấp nhất — bảo đảm** (dùng hết bằng model đắt nhất, phải ≥ 30%, dùng để chặn lỗ). Với chi phí tạm 20%: dự kiến 72% / 62% / 55%; bảo đảm 62% / 38% / 30% |
+| 5 | Giá gói (`price_vnd`), chi phí ngoài AI và sàn lãi lưu ở bảng `ai_plan_economics`, có ngày hiệu lực | Đổi giá giữ được lịch sử. Khi có module Billing thì chuyển giá về `plans` |
+| 6 | Bedrock để sẵn trong dữ liệu kênh, chưa cần tài khoản AWS | Bật khi lưu lượng chạm 50% giới hạn tier Anthropic, hoặc khi cần một kênh Claude dự phòng thứ hai |
+| 7 | Trừ từ AI **sau khi bản dịch đã ghi** (PR #1261); phần đang chạy giữ chỗ trong cache | Rủi ro còn lại: cache mất dữ liệu giữa lúc AI chạy → vài lần gọi Bảo Sơn chịu phí, tối đa bằng số phần chạy cùng lúc × `max_words`; khách không bao giờ bị trừ quá. P1 chuyển phần giữ chỗ vào sổ trong database (`ai_usage_settle()`) để bỏ rủi ro này |
+| 8 | Nút ngôn ngữ đang dịch có trạng thái «đang dịch» theo board 07 | Làm thêm vào PR #1261 |
+
