@@ -29,8 +29,10 @@ use Tests\Fixtures\StorefrontCards;
  * behind the model's back — the case of data written before the cast existed.
  */
 
-const BODY_ATTACK = '<h2>Câu chuyện</h2><p onclick="steal()">Đoạn <a href="javascript:alert(1)">liên kết</a></p>'
-    .'<script>alert(1)</script><figure><img data-media-id="5" src="https://evil.test/x.png" onerror="alert(1)" alt="Ảnh"></figure>';
+const BODY_ATTACK_WORDS = '<h2>Câu chuyện</h2><p onclick="steal()">Đoạn <a href="javascript:alert(1)">liên kết</a></p>'
+    .'<script>alert(1)</script>';
+
+const BODY_ATTACK = BODY_ATTACK_WORDS.'<figure><img data-media-id="5" src="https://evil.test/x.png" onerror="alert(1)" alt="Ảnh"></figure>';
 
 beforeEach(function (): void {
     truncateRbac();
@@ -48,9 +50,9 @@ function attackBody(string $html = BODY_ATTACK): array
     ]];
 }
 
-function cleanAttack(): string
+function cleanAttack(string $source = BODY_ATTACK): string
 {
-    return app(RichTextSanitizer::class)->cms(BODY_ATTACK);
+    return app(RichTextSanitizer::class)->cms($source);
 }
 
 /** The formatted text as the database holds it, read past the model. */
@@ -64,15 +66,17 @@ function storedHtml(string $table, int $entryId, string $path, ?string $locale =
     return data_get(json_decode((string) $query->value($table === 'entry_drafts' ? 'content' : 'body'), true), $path);
 }
 
-function expectStoredClean(mixed $html): void
+function expectStoredClean(mixed $html, string $source = BODY_ATTACK): void
 {
-    expect($html)->toBe(cleanAttack())
+    expect($html)->toBe(cleanAttack($source))
         ->and(strtolower((string) $html))->not->toContain('<script')
         ->not->toContain('onclick')
         ->not->toContain('onerror')
         ->not->toContain('javascript:')
-        ->not->toContain('evil.test')
-        ->and((string) $html)->toContain('<img data-media-id="5" alt="Ảnh" />');
+        ->not->toContain('evil.test');
+    if (str_contains($source, '<img')) {
+        expect((string) $html)->toContain('<img data-media-id="5" alt="Ảnh" />');
+    }
 }
 
 /** Overwrite a stored JSON column with $value as is, past the model and its cast (inside the tenant transaction). */
@@ -275,7 +279,8 @@ describe('every road that saves a body', function (): void {
 
         try {
             ContentPacks::item($folder, 'posts.json', 'post:thiet-ke-mau', function (array $item): array {
-                $item['body'] = ['vi' => attackBody()['blocks']];
+                // a pack names its pictures as slots, never by id (refused before loading), so its attack has words only
+                $item['body'] = ['vi' => attackBody(BODY_ATTACK_WORDS)['blocks']];
 
                 return $item;
             });
@@ -285,7 +290,7 @@ describe('every road that saves a body', function (): void {
 
             ContentPacks::in($siteId, function (): void {
                 $entryId = (int) EntryTranslation::query()->where('slug', 'thiet-ke-mau')->value('entry_id');
-                expectStoredClean(storedHtml('entry_translations', $entryId, 'blocks.1.props.html'));
+                expectStoredClean(storedHtml('entry_translations', $entryId, 'blocks.1.props.html'), BODY_ATTACK_WORDS);
             });
 
             // the plan compares the pack's body as the database will hold it, so a pack whose html the

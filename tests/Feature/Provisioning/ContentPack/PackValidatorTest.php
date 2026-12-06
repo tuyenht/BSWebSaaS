@@ -555,3 +555,63 @@ it('accepts a menu item icon from the website icon set and refuses any other nam
     'not a string' => [['info'], false],
     'empty' => ['', false],
 ]);
+
+it('refuses a page or post body that names a library picture by id: a pack names pictures by slot', function (string $file, string $key, string $type, array $props): void {
+    ContentPacks::item($this->folder, $file, $key, function (array $item) use ($type, $props): array {
+        $item['body']['vi'][] = ['type' => $type, 'props' => $props];
+
+        return $item;
+    });
+
+    expect(implode("\n", cpProblems()))->toContain("{$key}: body (vi): block ")
+        ->toContain("({$type}) names a library picture by id; a pack names its pictures as {\"media\": slot}.");
+})->with([
+    'an image prop' => ['pages.json', 'page:/gioi-thieu', 'about', ['heading' => 'Giới thiệu', 'image_url' => 7]],
+    'a gallery picture' => ['pages.json', 'page:/gioi-thieu', 'gallery', ['heading' => 'Ảnh', 'images' => [['image' => ['media' => 'about']], ['image' => 7]]]],
+    'a background picture' => ['pages.json', 'page:/gioi-thieu', 'cta', ['heading' => 'Liên hệ', 'button_label' => 'Gửi', 'button_url' => '/lien-he', 'bg_image' => 7]],
+    'a background video' => ['pages.json', 'page:/gioi-thieu', 'hero', ['heading' => 'Chào', 'bg_video' => 7]],
+    'a text, double quotes' => ['pages.json', 'page:/gioi-thieu', 'richtext_html', ['html' => '<p>Ảnh</p><img data-media-id="7" alt="x">']],
+    'a text, single quotes' => ['pages.json', 'page:/gioi-thieu', 'richtext_html', ['html' => "<p>Ảnh</p><img data-media-id='7' alt='x'>"]],
+    'a text, no quotes' => ['pages.json', 'page:/gioi-thieu', 'richtext_html', ['html' => '<p>Ảnh</p><img data-media-id=7 alt=x>']],
+    'a text, «>» in an earlier attribute' => ['pages.json', 'page:/gioi-thieu', 'richtext_html', ['html' => '<p>Ảnh</p><img alt="a>b" data-media-id="7">']],
+    'a text, capital letters' => ['pages.json', 'page:/gioi-thieu', 'richtext_html', ['html' => '<p>Ảnh</p><IMG DATA-MEDIA-ID="7" ALT="x">']],
+    'a text, a hidden character in the name' => ['pages.json', 'page:/gioi-thieu', 'richtext_html', ['html' => "<p>Ảnh</p><img data-media\u{0001}-id=\"7\" alt=\"x\">"]],
+    'a text, an id with leading zeros' => ['pages.json', 'page:/gioi-thieu', 'richtext_html', ['html' => '<p>Ảnh</p><img data-media-id="007" alt="x">']],
+    'a post body' => ['posts.json', 'post:thiet-ke-mau', 'richtext_html', ['html' => '<p>Ảnh</p><img data-media-id="7" alt="x">']],
+]);
+
+it('refuses a second-language body that names a library picture by id', function (): void {
+    ContentPacks::edit($this->folder, 'pack.json', fn (array $pack): array => ['locales' => ['vi', 'en']] + $pack);
+    ContentPacks::item($this->folder, 'pages.json', 'page:/gioi-thieu', function (array $page): array {
+        $page['body']['en'] = [['type' => 'richtext_html', 'props' => ['html' => '<p>Photo</p><img data-media-id="7" alt="x">']]];
+
+        return $page;
+    });
+
+    expect(implode("\n", cpProblems()))->toContain('page:/gioi-thieu: body (en): block 1 (richtext_html) names a library picture by id');
+});
+
+it('accepts a body that names its pictures by slot, writes a tag as words, or leaves a picture unset', function (): void {
+    ContentPacks::item($this->folder, 'pages.json', 'page:/gioi-thieu', function (array $page): array {
+        $page['body']['vi'][] = ['type' => 'about', 'props' => ['heading' => 'Giới thiệu', 'image_url' => ['media' => 'about']]];
+        $page['body']['vi'][] = ['type' => 'gallery', 'props' => ['heading' => 'Ảnh', 'images' => [['image' => ['media' => 'about'], 'caption' => 'Xưởng']]]];
+        $page['body']['vi'][] = ['type' => 'hero', 'props' => ['heading' => 'Chào', 'image_url' => null]];
+        $page['body']['vi'][] = ['type' => 'richtext_html', 'props' => ['html' => '<p>Viết &lt;img data-media-id="7"&gt; là sai.</p>']];
+
+        return $page;
+    });
+
+    expect(cpProblems())->toBe([]);
+});
+
+it('refuses a block slot text naming a picture by id however the tag is written', function (string $html): void {
+    cpAddSetting($this->folder, 'setting:storefront.layout_blocks', ['post_aside' => ['vi' => ['blocks' => [['type' => 'richtext_html', 'props' => ['html' => $html]]]]]]);
+
+    expect(cpProblems())->toContain("setting:storefront.layout_blocks: 'post_aside' (vi): block 1 (richtext_html) names a library picture or file by id or key; a block slot of a pack cannot reference media.");
+})->with([
+    'double quotes' => ['<p>x</p><img data-media-id="7" alt="x">'],
+    'single quotes' => ["<p>x</p><img data-media-id='7' alt='x'>"],
+    'no quotes' => ['<p>x</p><img data-media-id=7 alt=x>'],
+    '«>» in an earlier attribute' => ['<p>x</p><img alt="a>b" data-media-id="7">'],
+    'a hidden character in the name' => ["<p>x</p><img data-media\u{0001}-id=\"7\" alt=\"x\">"],
+]);
