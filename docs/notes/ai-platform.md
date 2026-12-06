@@ -61,8 +61,16 @@ Bảng nền tảng (D6, không RLS, chỉ console đọc/ghi):
 - `ai_provider_keys`: `provider_id` FK CASCADE, `label`, `scope varchar` (workspace/project), `purpose CHECK
   (interactive|batch|any)`, `key_encrypted text` (mã hoá bằng khoá cài đặt — **không xem lại được, chỉ thay**),
   `last4`, `status CHECK (active|off)`, `created_at/updated_at timestamptz`. Nhiều khoá để tách việc, xoay khoá không
-  gián đoạn, theo dõi chi phí — **không** để nhân giới hạn tốc độ (giới hạn tính theo tổ chức; lập nhiều tài khoản
-  để vượt giới hạn trái điều khoản, OpenAI ghi rõ).
+  gián đoạn, theo dõi chi phí — **không** để nhân giới hạn tốc độ (giới hạn tính theo tổ chức).
+- **Kênh** (owner 06/12 muốn nhiều nguồn chạy song song): một model có thể có nhiều kênh — `ai_model_channels`
+  (`model_id`, `provider_id`, `model_ref` theo kênh) — ví dụ Claude qua Anthropic + AWS Bedrock + Google Vertex,
+  OpenAI qua Azure. Mỗi kênh có giới hạn tốc độ riêng, hợp lệ; bộ điều phối chia đều phần việc cho các kênh còn chạy.
+  Driver Bedrock/Vertex/Azure cần kiểm `laravel/ai` có hỗ trợ trước P1 (chưa kiểm). Hồ sơ chuyển dữ liệu ra nước ngoài
+  phải ghi thêm mỗi kênh.
+- **Tổ chức thứ hai của cùng nhà cung cấp**: chỉ thêm được thành nhà cung cấp riêng, kèm xác nhận «dùng hợp lệ theo
+  điều khoản» ghi nhật ký kiểm toán. Căn cứ: điều khoản OpenAI cấm «circumvent any rate limits»; Usage Policy của
+  Anthropic cấm «create multiple accounts to avoid detection» và «bypass … restrictions … established within our
+  products» (không có câu riêng về giới hạn tốc độ — owner/luật sư đọc lại). Rủi ro: bị khoá mọi tổ chức liên quan.
 - `ai_models`: `provider_id` FK, `model varchar`, `capabilities varchar[]` (CHECK trong danh mục),
   `quality_tier smallint`, `status CHECK`, `notes`.
 - `ai_model_prices`: `model_id` FK, `input_micro_usd_per_mtok`, `output_micro_usd_per_mtok`,
