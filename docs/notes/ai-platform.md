@@ -158,6 +158,20 @@ chưa bảo đảm**, và gói mua thêm 500 lượt ảnh chỉ đạt 29% nế
   nghiệp 600k/125 (31%, ảnh chất lượng Cao); gói mua thêm 73–86%. Số thật phụ thuộc chi phí ngoài AI và điểm đối
   chiếu thật — chạy lại khi có.
 
+**Bảng giá gói mua thêm (06/12, nguồn duy nhất `ai-quota.js` → `BSAI.ADDONS` / `BSAI.TOPUPS`):** giá vốn tệ nhất
+~1,06 đ/từ AI và ~2.115 đ/lượt ảnh Thường (gồm tạo lại miễn phí). Thang đơn giá: nâng gói rẻ nhất → đăng ký hằng tháng
+→ mua một lần đắt nhất (không ăn mòn việc nâng gói).
+
+| Loại | Gói | Giá | Đơn giá | Lãi thấp nhất |
+|---|---|---|---|---|
+| Hằng tháng | Nội dung S / M / L — 30k / 100k / 300k từ | 109k / 339k / 959k đ/tháng | 3.633 / 3.390 / 3.197 đ/1.000 từ | 71 / 69 / 67% |
+| Hằng tháng | Ảnh S / M / L — 30 / 100 / 300 lượt | 179k / 579k / 1.690k đ/tháng | 5.967 / 5.790 / 5.633 đ/lượt | 65 / 63 / 62% |
+| Một lần (12 tháng) | 20k / 60k / 200k từ | 79k / 229k / 749k đ | 3.950 / 3.817 / 3.745 | 73 / 72 / 72% |
+| Một lần (12 tháng) | 50 / 150 / 500 lượt ảnh | 359k / 1.059k / 3.490k đ | 7.180 / 7.060 / 6.980 | 71 / 70 / 70% |
+
+Đăng ký hằng tháng không dồn sang tháng sau; thứ tự trừ: hạn mức gói → đăng ký → mua một lần (lô sắp hết hạn trước).
+Giá chưa gồm VAT. Cần đối chiếu giá thị trường trước khi bán (chưa làm).
+
 **Rủi ro đã thấy khi dựng console (suy luận từ hạn mức thật trong `ai-quota.js` + giá tra 06/12; tỉ lệ 20% giá gói
 cho AI là giả định):** gói Doanh nghiệp (2.690.000đ, 320 lượt ảnh) nếu để ảnh chất lượng Cao bằng GPT Image 2 high
 (~$0.21/ảnh) thì một website dùng hết ≈ 70 USD/tháng, gấp ~3 lần phần thu cho AI (≈ 538.000đ). Chuyên nghiệp ở
