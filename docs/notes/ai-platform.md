@@ -54,10 +54,15 @@ dùng được cả trong danh sách dự phòng và cho tạo ảnh — nên kh
 ### 2.2 Dữ liệu (COUNCIL — trình migration riêng trước khi code)
 
 Bảng nền tảng (D6, không RLS, chỉ console đọc/ghi):
-- `ai_providers`: `id`, `ulid`, `name`, `driver varchar CHECK`, `base_url null`, `api_key_encrypted text`
-  (mã hoá bằng khoá cài đặt như các khoá tích hợp khác — **không xem lại được, chỉ thay**), `status CHECK
+- `ai_providers`: `id`, `ulid`, `name`, `driver varchar CHECK`, `base_url null`, `org_ref varchar` (mã tổ chức đọc
+  từ khoá đầu tiên; mọi khoá phải cùng tổ chức), `status CHECK
   (active|paused|retired)`, `no_training bool`, `dpa_signed_at timestamptz null`, `data_region varchar`,
   `daily_budget_micro_usd bigint`, `created_at/updated_at timestamptz`.
+- `ai_provider_keys`: `provider_id` FK CASCADE, `label`, `scope varchar` (workspace/project), `purpose CHECK
+  (interactive|batch|any)`, `key_encrypted text` (mã hoá bằng khoá cài đặt — **không xem lại được, chỉ thay**),
+  `last4`, `status CHECK (active|off)`, `created_at/updated_at timestamptz`. Nhiều khoá để tách việc, xoay khoá không
+  gián đoạn, theo dõi chi phí — **không** để nhân giới hạn tốc độ (giới hạn tính theo tổ chức; lập nhiều tài khoản
+  để vượt giới hạn trái điều khoản, OpenAI ghi rõ).
 - `ai_models`: `provider_id` FK, `model varchar`, `capabilities varchar[]` (CHECK trong danh mục),
   `quality_tier smallint`, `status CHECK`, `notes`.
 - `ai_model_prices`: `model_id` FK, `input_micro_usd_per_mtok`, `output_micro_usd_per_mtok`,
@@ -97,6 +102,13 @@ Mỗi lần gọi đi đúng một đường:
    phần dư — tất cả trong một savepoint như dịch đang làm.
 5. Việc dài/hàng loạt (dịch cả website, ảnh nhiều phương án, viết bài có nghiên cứu) → hàng đợi Horizon; ưu
    tiên Batch API khi khách không chờ.
+6. **Song song & tốc độ** (board, thẻ «Tốc độ & chạy song song»): một lần bấm chia thành phần (mỗi ngôn ngữ / khối
+   dài / phương án ảnh) chạy cùng lúc, tối đa `parts` phần; mỗi website tối đa `site` lượt cùng lúc (thay
+   `AI_TRANSLATE_CONCURRENT` mặc định 1 hiện nay); giữ mỗi nhà cung cấp dưới `head`% giới hạn đọc từ header trả về,
+   phần dư sang nhà cung cấp kế trong tuyến thay vì chờ; hai hàng Horizon `ai-interactive` (trước) và `ai-batch`
+   (khoá purpose=batch, Batch API); phần xong đẩy về trình sửa ngay (tiến độ «2/4 ngôn ngữ»). Gửi kép cho việc ngắn
+   tắt mặc định, khi bật thì tính +5% giá vốn vào kiểm lãi. Chọn khoá: khoá `active` đúng purpose, ít lượt đang chạy
+   nhất.
 
 ### 2.4 Chọn model: chất lượng trước, rồi chi phí
 - Mỗi việc có **bộ đối chiếu** (`tests/Fixtures/ai-eval/<task>/`, mẫu thật An Vinh vi→en/ja/zh, cặp SEO,
