@@ -172,7 +172,7 @@ giá bán = max(giá sàn, giá đang bán) — không hạ giá chỉ vì giá 
 Đăng ký hằng tháng không dồn sang tháng sau; thứ tự trừ: hạn mức gói → đăng ký → mua một lần (lô sắp hết hạn trước).
 Console kiểm mỗi gói theo mục tiêu riêng (một lần ≥ 70%, hằng tháng ≥ 60%; dưới sàn 30% = lỗi), hiện giá sàn; «Tự áp
 dụng» chỉ NÂNG giá lên giá sàn khi giá vốn tăng (cho lần mua mới), không bao giờ hạ. Nâng giá mạnh (ví dụ model ảnh
-tăng giá) nên cân nhắc đổi model ảnh trước — console hiện cả hai để Quản trị nền tảng chọn.
+tăng giá) nên cân nhắc đổi model ảnh trong tuyến trước khi để tự nâng giá.
 Giá chưa gồm VAT. Cần đối chiếu giá thị trường trước khi bán (chưa làm).
 
 **Rủi ro đã thấy khi dựng console (suy luận từ hạn mức thật trong `ai-quota.js` + giá tra 06/12; tỉ lệ 20% giá gói
