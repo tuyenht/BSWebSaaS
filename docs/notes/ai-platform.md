@@ -106,7 +106,9 @@ Mỗi lần gọi đi đúng một đường:
    dài / phương án ảnh) chạy cùng lúc, tối đa `parts` phần; mỗi website tối đa `site` lượt cùng lúc (thay
    `AI_TRANSLATE_CONCURRENT` mặc định 1 hiện nay); giữ mỗi nhà cung cấp dưới `head`% giới hạn đọc từ header trả về,
    phần dư sang nhà cung cấp kế trong tuyến thay vì chờ; hai hàng Horizon `ai-interactive` (trước) và `ai-batch`
-   (khoá purpose=batch, Batch API); phần xong đẩy về trình sửa ngay (tiến độ «2/4 ngôn ngữ»). Gửi kép cho việc ngắn
+   (khoá purpose=batch, Batch API); phần xong đẩy về trình sửa ngay (tiến độ «2/4 ngôn ngữ», board 07). Giữ/trừ hạn
+   mức **theo phần** (giữ cả lần, chốt từng phần xong, hoàn phần chưa chạy) — khách hủy giữa chừng giữ bản đã xong và chỉ
+   trừ phần đó; hiện `EntryAiTranslation` giữ/hoàn theo cả lần nên cần sửa ở P0. Gửi kép cho việc ngắn
    tắt mặc định, khi bật thì tính +5% giá vốn vào kiểm lãi. Chọn khoá: khoá `active` đúng purpose, ít lượt đang chạy
    nhất.
 
