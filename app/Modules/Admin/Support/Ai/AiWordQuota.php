@@ -4,31 +4,29 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support\Ai;
 
+use App\Modules\Shared\Contracts\AiUsageBook;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
-use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use Illuminate\Support\Facades\DB;
 
 /**
  * The current website's monthly AI word quota (FeatureRegistry `ai.words_monthly`: a staff override,
- * else the plan's, else config bs-ai.words_monthly) and what it used this month (`ai_word_usage`,
- * the month of the website's own time zone). A word is a source word sent to the AI provider.
+ * else the plan's, else config bs-ai.words_monthly) and what its subscription used this month: the
+ * POOLED book of every website of the customer (ai_usage_monthly through ai_usage_pool(), owner
+ * decision 1), month by calendar month in Asia/Ho_Chi_Minh (Shared\Contracts\AiUsageBook::period(),
+ * owner decision 9). A word is a source word sent to the AI provider.
  *
- *  - state(): the month's use and limit in ONE statement (the limit read in SQL beside the use).
- *  - charge(): adds the words in one INSERT … ON CONFLICT DO UPDATE that refuses to go past the
- *    limit (`WHERE words_used + n <= limit`), never read then written (D15). Two requests racing for
- *    the last words queue on the month's row (ON CONFLICT re-reads the newest committed value) and
- *    the second is refused. The row stays locked until the caller's transaction ends, so a caller
- *    around a slow call charges AFTER it (EntryAiTranslation: the words are held in the cache beside
- *    the call, Shared\Ai\AiGateway::reserve, and charged with the write), and the parts of one
- *    website running side by side wait on the row only for the moment between a charge and its
- *    commit. The month's FIRST charge inserts the row, whose foreign key holds
- *    the website's `sites` row FOR KEY SHARE until commit: a website change that locks that row
- *    (primary domain, default language) waits for that one call, once a month.
- *  - refund(): gives words back to the month a charge was made in (an atomic decrement, never below 0).
- *  - The website is named explicitly (site_id = ?) on top of RLS, from the current tenant context;
- *    without one every method throws (CurrentSite::id()).
+ *  - state(): the month's pooled use and the limit in ONE statement (the limit read in SQL beside
+ *    the use). The units a running part holds are not «used» here: AiGateway::reserve() checks them.
+ *  - words(): how many words a list of texts counts.
+ *  - charge() / refund(): the P0 per-website book (`ai_word_usage`), kept for its tests until the
+ *    contract step drops that table. Nothing charges it any more: the translate gateway holds and
+ *    settles through Shared\Contracts\AiUsageBook (Admin\Support\Ai\AiQuotaBook) since migration
+ *    2108_01_01_000200, which copied the running month of `ai_word_usage` into the pool. charge()
+ *    adds the words in one INSERT … ON CONFLICT DO UPDATE that refuses to go past the limit, never
+ *    read then written (D15); refund() is an atomic decrement, never below 0.
+ *  - The website is the current tenant context; without one every method throws.
  *
  * Resolves its request-scoped collaborators at each call; holds no state.
  */
@@ -46,7 +44,8 @@ final readonly class AiWordQuota
     public const int RAW_CHARS = 16;
 
     /**
-     * The words of this month: used, the limit and what is left (never below 0).
+     * The words of this month: used by the subscription's websites together, the limit and what is
+     * left (never below 0).
      *
      * @param  string|null  $period  the month to read (period()); the running one when null
      * @return array{used: int, limit: int, left: int}
@@ -56,8 +55,8 @@ final readonly class AiWordQuota
         $entitlement = app(Entitlement::class);
         [$limitSql, $limitBindings] = $entitlement->featureValueExpression(self::FEATURE);
         $row = (array) DB::selectOne(
-            "SELECT (SELECT words_used FROM ai_word_usage WHERE site_id = ? AND period = ?::date) AS used, ({$limitSql}) AS lim",
-            [app(CurrentSite::class)->id(), $period ?? $this->period(), ...$limitBindings],
+            "SELECT ({$limitSql}) AS lim, p.used FROM public.ai_usage_pool(?::date, 'words') AS p",
+            [...$limitBindings, $period ?? $this->period()],
         );
         $used = Cast::int($row['used'] ?? 0);
         $limit = max(0, Cast::int($entitlement->valueFrom($row['lim'] ?? null, self::FEATURE)));
@@ -107,10 +106,10 @@ final readonly class AiWordQuota
         );
     }
 
-    /** The first day of the website's running month (its own time zone), Y-m-d. */
+    /** The first day of the quota's running month (AiUsageBook::period(): Asia/Ho_Chi_Minh), Y-m-d. */
     public function period(): string
     {
-        return app(SiteTime::class)->now()->startOfMonth()->toDateString();
+        return app(AiUsageBook::class)->period();
     }
 
     /**

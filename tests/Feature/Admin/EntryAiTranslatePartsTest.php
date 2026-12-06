@@ -29,7 +29,8 @@ use Livewire\Livewire;
 
 beforeEach(function (): void {
     truncateRbac();
-    seedTenancy(); // sites 1 / 2; the cascade empties ai_word_usage and site_features
+    seedTenancy(); // sites 1 / 2; the cascade empties site_features
+    resetAiLedger();
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
     app()->setLocale('vi');
@@ -98,9 +99,22 @@ function aipVersion(Entry $entry, string $locale): ?EntryTranslation
     return EntryTranslation::query()->where('entry_id', $entry->id)->where('locale', $locale)->first();
 }
 
+/** The AI words of the customer of sites 1 and 2 (tenant 1), read in the test's own transaction. */
 function aipUsed(): int
 {
-    return (int) DB::table('ai_word_usage')->sum('words_used');
+    return (int) DB::table('ai_usage_monthly')->where('tenant_id', 1)->sum('words_used');
+}
+
+/** A running part of $site holding $units, as another worker would have committed it. */
+function aipHoldOf(int $site, int $units, int $seconds = 300): string
+{
+    $ulid = (string) Str::ulid();
+    DB::connection('pgsql_admin')->table('ai_usage_holds')->insert([
+        'ulid' => $ulid, 'site_id' => $site, 'period' => now('Asia/Ho_Chi_Minh')->startOfMonth()->toDateString(),
+        'book' => 'words', 'units' => $units, 'expires_at' => now()->addSeconds($seconds),
+    ]);
+
+    return $ulid;
 }
 
 it('plans the whole run — the empty languages, the words of one part, how many at once — charging nothing', function (): void {
@@ -191,8 +205,8 @@ it('charges only the finished parts of a cancelled run: the parts never sent cos
             ->and(aipVersion($page, 'ja'))->toBeNull()
             ->and(aipVersion($page, 'zh'))->toBeNull()
             ->and(aipUsed())->toBe(aipWords())
-            ->and(Cache::get('ai-translate:hold:1:0'))->toBeNull()
-            ->and(Cache::get('ai-translate:hold:1:1'))->toBeNull();
+            // adapted: no hold left behind (P0 checked the cache's hold keys)
+            ->and((int) DB::table('ai_usage_holds')->count())->toBe(0);
         TextTranslationAgent::assertPromptedTimes(1);
     });
 });
@@ -240,8 +254,9 @@ it('holds a part\'s words beside the website\'s other running parts, so two neve
         aipLanguages('en', 'ja');
         SiteFeature::query()->create(['feature_key' => AiWordQuota::FEATURE, 'value' => aipWords() * 2]);
         $page = aipPage($member);
-        // the website's other running part holds all but one word less than a part needs
-        Cache::put('ai-translate:hold:1:1', aipWords() + 1, 60);
+        // the website's other running part holds one word more than half the month (adapted: a row of
+        // the ledger instead of the cache's hold key)
+        $other = aipHoldOf(1, aipWords() + 1);
 
         $c = aipOpen($member, $page)->call('aiTranslatePart', 'en');
         expect(aipReturned($c)['ok'])->toBeFalse()
@@ -250,7 +265,7 @@ it('holds a part\'s words beside the website\'s other running parts, so two neve
         TextTranslationAgent::assertNeverPrompted();
 
         // once it has finished (its hold gone), the part fits
-        Cache::forget('ai-translate:hold:1:1');
+        DB::connection('pgsql_admin')->table('ai_usage_holds')->where('ulid', $other)->delete();
         expect(aipReturned(aipOpen($member, $page)->call('aiTranslatePart', 'en'))['ok'])->toBeTrue()
             ->and(aipUsed())->toBe(aipWords());
     });

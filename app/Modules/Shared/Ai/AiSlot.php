@@ -4,20 +4,32 @@ declare(strict_types=1);
 
 namespace App\Modules\Shared\Ai;
 
+use App\Modules\Shared\Contracts\AiUsageBook;
 use Illuminate\Contracts\Cache\Lock;
-use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Str;
 use Throwable;
 
 /**
  * One running part of an AI job (AiGateway::acquire()): the website's slot it holds (its index among
- * the website's `concurrent` ones) and the platform's, as cache locks, and the units it holds against
- * the website's book while it runs (AiGateway::reserve(), a cache value that expires with the locks).
- * Released once, by the caller, in a `finally`: a release that fails (the cache store down) is reported
- * and left to the locks' own expiry, so it never turns a finished part into an error that rolls it back.
+ * the website's `concurrent` ones) and the platform's, as cache locks, and the hold it takes on the
+ * subscription's book while it runs (AiGateway::reserve(), a database row that expires by itself).
+ * Released once, by the caller, in a `finally`: the hold is let go unless the part settled it, and a
+ * release that fails (the cache store or the database down) is reported and left to the locks' and
+ * the hold's own expiry, so it never turns a finished part into an error that rolls it back.
+ *
+ * One request's object (never shared between requests).
  */
 final class AiSlot
 {
     private bool $released = false;
+
+    private ?AiHold $hold = null;
+
+    private bool $settled = false;
+
+    private ?string $attempt = null;
+
+    private ?int $started = null;
 
     /** @param  list<Lock>  $locks */
     public function __construct(
@@ -25,25 +37,66 @@ final class AiSlot
         public readonly int $siteId,
         public readonly int $index,
         private readonly array $locks,
+        private readonly ?AiUsageBook $book = null,
     ) {}
 
-    /** The cache key of the units the part in the website's slot $index holds. */
-    public static function holdKey(AiTask $task, int $siteId, int $index): string
+    /** The part's hold on the book, once AiGateway::reserve() took it. */
+    public function hold(): ?AiHold
     {
-        return 'ai-'.$task->value.':hold:'.$siteId.':'.$index;
+        return $this->hold;
     }
 
-    /** Let the hold and the locks go (once). */
+    /** AiGateway::reserve() took $hold for this part. */
+    public function held(AiHold $hold): void
+    {
+        $this->hold = $hold;
+        $this->settled = false;
+    }
+
+    /** The part's attempt at the AI starts now: its ulid (made now, so its time is the call's) and its clock. */
+    public function begin(): void
+    {
+        $this->attempt = (string) Str::ulid();
+        $this->started = hrtime(true);
+    }
+
+    /** The ulid of the attempt begun (one made now when none was). */
+    public function attempt(): string
+    {
+        return $this->attempt ??= (string) Str::ulid();
+    }
+
+    /** Milliseconds since begin(), or null when the attempt never began. */
+    public function latencyMs(): ?int
+    {
+        return $this->started === null ? null : (int) round((hrtime(true) - $this->started) / 1_000_000);
+    }
+
+    /** The hold was settled in the caller's transaction: release() leaves it to that transaction. */
+    public function settled(): void
+    {
+        $this->settled = true;
+    }
+
+    /** The caller's savepoint that settled the hold was rolled back: the hold is back and release() lets it go. */
+    public function unsettled(): void
+    {
+        $this->settled = false;
+    }
+
+    /** Let the hold (unless settled) and the locks go (once). */
     public function release(): void
     {
         if ($this->released) {
             return;
         }
         $this->released = true;
-        try {
-            Cache::forget(self::holdKey($this->task, $this->siteId, $this->index));
-        } catch (Throwable $e) {
-            report($e);
+        if ($this->hold !== null && ! $this->settled && $this->book !== null) {
+            try {
+                $this->book->release($this->hold);
+            } catch (Throwable $e) {
+                report($e);
+            }
         }
         self::releaseAll($this->locks);
     }

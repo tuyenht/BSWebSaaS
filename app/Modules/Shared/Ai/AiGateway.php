@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace App\Modules\Shared\Ai;
 
+use App\Modules\Shared\Contracts\AiUsageBook;
 use App\Modules\Shared\Contracts\TextTranslator;
 use App\Modules\Shared\Support\Cast;
 use Illuminate\Contracts\Cache\Lock;
-use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Str;
+use LogicException;
 use RuntimeException;
 use Throwable;
 
@@ -21,8 +23,9 @@ use Throwable;
  * `.env` (config/bs-ai.php, `Shared\Contracts\TextTranslator`); P1 moves them to the console's tables
  * behind this same class.
  *
- * The caller (a module that owns the book, e.g. Admin's EntryAiTranslation with AiWordQuota) names the
- * website: Shared depends on no module, so the website's id comes in as a number.
+ * The caller (a module, e.g. Admin's EntryAiTranslation) names the website for the slots: Shared
+ * depends on no module, so the website's id comes in as a number. The book behind the holds is
+ * Shared\Contracts\AiUsageBook (Admin's database ledger, pooled per subscription).
  *
  *  - Parts at once (acquire()): one job split in parts (one per target language) runs its parts in
  *    separate requests, at most `bs-ai.<job>.concurrent` per website and `bs-ai.<job>.platform`
@@ -30,15 +33,18 @@ use Throwable;
  *    for up to `budget` seconds, so a busy moment is refused in plain words by the caller, as is a
  *    moment the cache store is down; a store whose locks are not shared by every worker (database,
  *    file, a failover chain…) refuses every call and is reported.
- *  - Holding (reserve()): a part holds its units against the website's book before it calls, beside
- *    the units the website's other running parts hold, so two parts never both pass on the same last
- *    words. The hold is a cache value that lives and dies with the slot: the book itself is charged
- *    only once the part's result is written (the caller's savepoint), so a part that fails, is
- *    cancelled or never runs charges nothing, and a cache outage can never charge twice.
+ *  - Holding (reserve()): a part holds its units in the subscription's book before it calls, beside
+ *    what every running part of the subscription's websites holds, so two parts never both pass on
+ *    the same last words. The hold is a database row committed at once on its own (AiUsageBook::hold),
+ *    alive for holdSeconds(): a cache outage loses no hold, and a worker that dies mid-call leaves a
+ *    hold that stops counting by itself. The book is charged only by settle(), once the part's result
+ *    is written, in the caller's savepoint; a part that fails, is cancelled or never runs charges
+ *    nothing (its hold is let go by AiSlot::release(), or expires).
  *  - The pause (pausedFor()/failed()/succeeded()): a website whose calls reach the AI and write
  *    nothing FAILURES times in FAILURE_WINDOW seconds is refused until the window passes.
  *
- * Holds no state (a slot carries the locks of one part).
+ * Holds no state (a slot carries the locks and the hold of one part). The cache keeps only the slots'
+ * locks and the failure pause, never a unit of the book.
  */
 final readonly class AiGateway
 {
@@ -53,7 +59,13 @@ final readonly class AiGateway
 
     private const int FAILURE_WINDOW = 3600;
 
-    public function __construct(private TextTranslator $translator) {}
+    /**
+     * Seconds a hold outlives the slot's locks: the settle needs at least 60 s of its hold left (so its
+     * request commits before the hold could stop counting), and the AI call ends within `budget`.
+     */
+    private const int HOLD_MARGIN = 120;
+
+    public function __construct(private TextTranslator $translator, private AiUsageBook $book) {}
 
     /** Whether the job can run on this system (P0: translation, while its provider has a key). */
     public static function enabled(AiTask $task): bool
@@ -83,6 +95,12 @@ final readonly class AiGateway
     private static function lockSeconds(AiTask $task): int
     {
         return max(1, Cast::int(config("bs-ai.{$task->value}.budget"), 25)) + 15;
+    }
+
+    /** How long a part's hold on the book lasts when the part never settles nor lets it go (a dead worker). */
+    public static function holdSeconds(AiTask $task): int
+    {
+        return self::lockSeconds($task) + self::HOLD_MARGIN;
     }
 
     /** Whether the cache store's locks are seen at once by every worker (else every call is refused). */
@@ -124,10 +142,8 @@ final readonly class AiGateway
                     $lock = Cache::lock("{$prefix}:slot:{$i}", $seconds);
                     if ($lock->get()) {
                         $held[] = $lock;
-                        // what an earlier holder of this slot left behind is not this part's
-                        Cache::forget(AiSlot::holdKey($task, $siteId, $index));
 
-                        return new AiSlot($task, $siteId, $index, $held);
+                        return new AiSlot($task, $siteId, $index, $held, $this->book);
                     }
                 }
             }
@@ -139,43 +155,53 @@ final readonly class AiGateway
         return null;
     }
 
-    /**
-     * Hold $units for the part in $slot while it runs, when they fit in $left (what the website's book
-     * has left) beside what its other running parts hold: true when held, false when they do not fit
-     * (nothing held), null when the cache store cannot say (refused as busy by the caller). Read and
-     * written under a short lock of the website, so two parts never both pass on the same units.
-     */
-    public function reserve(AiSlot $slot, int $units, int $left): ?bool
+    /** The quota period running now (AiUsageBook::period()), Y-m-d. */
+    public function period(): string
     {
-        $task = $slot->task;
+        return $this->book->period();
+    }
+
+    /**
+     * Hold $units of the job's book for the part in $slot, when what the subscription used and what
+     * its running parts hold leave room for them within $limit: true when held, false when they do
+     * not fit (nothing held), null when the book cannot say (refused as busy by the caller).
+     */
+    public function reserve(AiSlot $slot, int $units, int $limit): ?bool
+    {
         try {
-            $held = Cache::lock('ai-'.$task->value.':hold-guard:'.$slot->siteId, 5)->block(3, static function () use ($slot, $task, $units, $left): bool {
-                $keys = [];
-                for ($i = 0; $i < self::perSite($task); $i++) {
-                    if ($i !== $slot->index) {
-                        $keys[] = AiSlot::holdKey($task, $slot->siteId, $i);
-                    }
-                }
-                $others = 0;
-                foreach ($keys === [] ? [] : Cache::many($keys) as $value) {
-                    $others += max(0, Cast::int($value));
-                }
-                if ($units > $left - $others) {
-                    return false;
-                }
-                Cache::put(AiSlot::holdKey($task, $slot->siteId, $slot->index), $units, self::lockSeconds($task));
-
-                return true;
-            });
-
-            return $held === true;
-        } catch (LockTimeoutException) {
-            return null;
+            $hold = new AiHold((string) Str::ulid(), $slot->task, $units, $limit, $this->book->period(), self::holdSeconds($slot->task));
+            $left = $this->book->hold($hold);
         } catch (Throwable $e) {
             report($e);
 
             return null;
         }
+        if ($left === null) {
+            return false;
+        }
+        $slot->held($hold);
+
+        return true;
+    }
+
+    /**
+     * Record the part's attempt and charge $units of its hold ($status ok), or record a call that
+     * charged nothing ($status failed / skipped, $units 0): inside the caller's transaction, the hold
+     * let go with it. The subscription's used units after, or null when the charge was refused (the
+     * hold ran out: nothing written, the hold left to AiSlot::release()).
+     */
+    public function settle(AiSlot $slot, string $status, int $units, ?string $errorCode = null): ?int
+    {
+        $hold = $slot->hold();
+        if ($hold === null) {
+            throw new LogicException('An AI part is settled only after its units were held.');
+        }
+        $used = $this->book->settle($hold, $slot->attempt(), $status, $units, $errorCode, $slot->latencyMs());
+        if ($used !== null) {
+            $slot->settled();
+        }
+
+        return $used;
     }
 
     /**
