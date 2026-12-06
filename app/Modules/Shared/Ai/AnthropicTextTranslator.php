@@ -66,24 +66,38 @@ final readonly class AnthropicTextTranslator implements TextTranslator
      */
     private function ask(array $texts, string $from, string $to, int $timeout): ?array
     {
+        return self::once($texts, $from, $to, Cast::string(config('bs-ai.translate.model'), 'claude-haiku-4-5'), $timeout)['answers'];
+    }
+
+    /**
+     * One call with $model, and the tokens it used (read by `ai:eval` through AiGateway::probe() to
+     * compare models; the website's path goes through translate()). The answers are null when the answer
+     * is not exactly one string per text. An error of the call is thrown to the caller.
+     *
+     * @param  list<string>  $texts
+     * @return array{answers: list<string|null>|null, input: int, output: int}
+     */
+    public static function once(array $texts, string $from, string $to, string $model, int $timeout): array
+    {
         $response = (new TextTranslationAgent($from, $to))->prompt(
             (string) json_encode($texts, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
             provider: Cast::string(config('bs-ai.translate.provider'), 'anthropic'),
-            model: Cast::string(config('bs-ai.translate.model'), 'claude-haiku-4-5'),
+            model: $model,
             timeout: $timeout,
         );
+        $usage = ['input' => max(0, $response->usage->inputTokens), 'output' => max(0, $response->usage->outputTokens)];
         $list = $response->structured['translations'] ?? null;
         if (! is_array($list) || ! array_is_list($list) || count($list) !== count($texts)) {
-            return null;
+            return ['answers' => null, ...$usage];
         }
         $out = [];
         foreach ($list as $value) {
             if (! is_string($value)) {
-                return null;
+                return ['answers' => null, ...$usage];
             }
             $out[] = trim($value) === '' ? null : $value;
         }
 
-        return $out;
+        return ['answers' => $out, ...$usage];
     }
 }
