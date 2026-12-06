@@ -51,8 +51,7 @@ use Throwable;
  *    takes the charge and the version back together. The month is read once per part, so a call
  *    crossing the month's midnight charges the month it was held in.
  *  - A website whose calls reach the AI and write nothing 5 times in an hour is paused, with the
- *    minutes left (AiGateway::pausedFor); a call that writes its version clears the provider
- *    failures, never the answered calls that could not be written (AiGateway::wasted).
+ *    minutes left (AiGateway::pausedFor); a call that writes its version never clears the count.
  *  - At most `bs-ai.translate.concurrent` parts of one website and `bs-ai.translate.platform` across the
  *    platform run at once (AiGateway::acquire, cache locks): each holds an Octane worker and its
  *    request's transaction for up to `budget` seconds, so a busy moment is refused in plain words
@@ -189,7 +188,8 @@ final readonly class EntryAiTranslation
         if ($paused > 0) {
             return self::refuse(__('entries.ai.err_paused', ['minutes' => max(1, (int) ceil($paused / 60))]));
         }
-        $slot = $this->ai->acquire(AiTask::Translate, $siteId);
+        // one part per entry and language at a time: a second tab asking the same is refused before it pays
+        $slot = $this->ai->acquire(AiTask::Translate, $siteId, $entry->id.':'.$to);
         if ($slot === null) {
             return self::refuse(__('entries.ai.err_busy'));
         }
@@ -217,12 +217,9 @@ final readonly class EntryAiTranslation
             // part cannot pass on words this one is about to take. Should the request roll back, the
             // paid answer is lost: counted toward the pause, and the slot goes at once.
             $ai = $this->ai;
-            DB::afterCommit(static function () use ($ai, $slot): void {
-                $ai->succeeded(AiTask::Translate, $slot->siteId);
-                $slot->release();
-            });
+            DB::afterCommit(static fn () => $slot->release());
             DB::afterRollBack(static function () use ($ai, $slot): void {
-                $ai->wasted(AiTask::Translate, $slot->siteId);
+                $ai->failed(AiTask::Translate, $slot->siteId);
                 $slot->release();
             });
         }
@@ -290,7 +287,7 @@ final readonly class EntryAiTranslation
         Entry::query()->whereKey($entry->id)->lockForUpdate()->value('id');
         if ($this->filled($entry, $to)) {
             // the AI was paid for and nothing is written: counted toward the pause
-            $this->ai->wasted(AiTask::Translate, $slot->siteId);
+            $this->ai->failed(AiTask::Translate, $slot->siteId);
 
             return self::refuse(__('entries.ai.err_filled', ['lang' => $toName]));
         }
@@ -302,7 +299,7 @@ final readonly class EntryAiTranslation
             // the month's words went elsewhere while the AI worked: nothing written, nothing charged,
             // and the paid call counts toward the pause (after the read, so an error there counts it once)
             $left = $this->quota->state($period)['left'];
-            $this->ai->wasted(AiTask::Translate, $slot->siteId);
+            $this->ai->failed(AiTask::Translate, $slot->siteId);
 
             return self::refuse(__('entries.ai.err_quota', ['words' => self::number($words), 'left' => self::number($left)]));
         }

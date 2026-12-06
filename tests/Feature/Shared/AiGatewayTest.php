@@ -97,7 +97,7 @@ it('holds a part\'s units only when they fit beside the website\'s other running
         ->and($ai->reserve($b, 100, 100))->toBeTrue();
 });
 
-it('pauses a website after five calls that wrote nothing, until one writes', function (): void {
+it('pauses a website after five calls that wrote nothing', function (): void {
     $ai = app(AiGateway::class);
     expect($ai->pausedFor(AiTask::Translate, 1))->toBe(0);
 
@@ -106,24 +106,34 @@ it('pauses a website after five calls that wrote nothing, until one writes', fun
     }
     expect($ai->pausedFor(AiTask::Translate, 1))->toBeGreaterThan(0)
         ->and($ai->pausedFor(AiTask::Translate, 2))->toBe(0);
-
-    $ai->succeeded(AiTask::Translate, 1);
-    expect($ai->pausedFor(AiTask::Translate, 1))->toBe(0);
 });
 
-it('pauses a website after five answered calls that could not be written, and no success clears them', function (): void {
+it('reads the book under the hold lock when given a closure, so a charge made since an earlier read is seen', function (): void {
     $ai = app(AiGateway::class);
-    for ($i = 0; $i < 4; $i++) {
-        $ai->wasted(AiTask::Translate, 1);
-    }
-    $ai->failed(AiTask::Translate, 1);
-    // four of one kind and one of the other: neither count is reached
-    expect($ai->pausedFor(AiTask::Translate, 1))->toBe(0);
+    $slot = $ai->acquire(AiTask::Translate, 1);
+    $read = 0;
 
-    $ai->wasted(AiTask::Translate, 1);
-    $ai->succeeded(AiTask::Translate, 1);
-    expect($ai->pausedFor(AiTask::Translate, 1))->toBeGreaterThan(0)
-        ->and($ai->pausedFor(AiTask::Translate, 2))->toBe(0);
+    // read 100 left before; another part charged 60 and let its hold go since: 40 left now
+    expect($ai->reserve($slot, 50, function () use (&$read): int {
+        $read++;
+
+        return 40;
+    }))->toBeFalse()
+        ->and($read)->toBe(1)
+        ->and(Cache::get(AiSlot::holdKey(AiTask::Translate, 1, 0)))->toBeNull();
+});
+
+it('runs one part per job at a time, the job\'s lock going with the slot', function (): void {
+    $ai = app(AiGateway::class);
+    $a = $ai->acquire(AiTask::Translate, 1, '7:en');
+
+    expect($a)->not->toBeNull()
+        ->and($ai->acquire(AiTask::Translate, 1, '7:en'))->toBeNull()
+        ->and($b = $ai->acquire(AiTask::Translate, 1, '7:ja'))->not->toBeNull();
+
+    $b?->release();
+    $a?->release();
+    expect($ai->acquire(AiTask::Translate, 1, '7:en'))->not->toBeNull();
 });
 
 it('lets a slot go without an error while the cache store fails, leaving the locks to expire', function (): void {
