@@ -145,15 +145,18 @@ chữ; tối ưu chi phí tập trung ở ảnh và tìm kiếm.
 mỗi từ của Dịch trang), mọi lần gọi rơi vào model đắt nhất trong tuyến kể cả dự phòng, giá đã hẹn tăng tính giá
 mới. Với hạn mức hiện tại trong `ai-quota.js`, phần thu cho AI 20% và lãi tối thiểu 30%: **cả ba gói trả tiền đều
 chưa bảo đảm**, và gói mua thêm 500 lượt ảnh chỉ đạt 29% nếu ảnh chất lượng Cao.
-**Đã áp dụng trên canvas (06/12, owner giao «xử lý để luôn lãi > 30%»):** 30% giá gói tính cho AI · Viết bài trừ
-×4 từ AI mỗi từ thân bài (`BSAI.WEIGHTS.post`) · ảnh kèm gói Chuyên nghiệp 120 → 50, Doanh nghiệp 320 → 120 · trần
-phần miễn phí: tạo lại ảnh ≤ 20% lượt ảnh/tháng, chấm lại ≤ 3 lần/bài (`BSAI.FREE`) · ảnh mua thêm chất lượng Thường.
-Nghiệm thu (06/12) tìm thêm hai phần miễn phí chưa có trần: gợi ý từ khoá (nay ≤ 10 lượt/bài) và viết lại thân bài
-lần đầu nửa giá (nay thân bài viết lại đủ giá; nửa giá giữ cho tiêu đề / mô tả / tóm tắt). Kết quả: Cơ bản lãi thấp nhất
-39% không cần trần; Chuyên nghiệp / Doanh nghiệp đạt 30% nhờ trần, nhưng ngưỡng chuyển sang model tiết kiệm rất thấp
-(≈ 5.300đ / 4.400đ chi vượt mức tiết kiệm mỗi tháng) ⇒ khách dùng nhiều sẽ sớm chạy model tiết kiệm. Nới chất lượng cần
-owner chọn: 35% (≈ 40.000đ / 99.000đ) · ×6 (≈ 46.500đ / 128.000đ) · 35% + ×6 (Chuyên nghiệp không cần trần, lãi thấp
-nhất 39%; Doanh nghiệp ≈ 222.000đ).
+**Tự cân hạn mức gói (owner 06/12: «tự động tính toán để các gói luôn lãi > 30%, không bao giờ lỗ»):**
+- Lãi tính trên **cả gói**: giá gói − chi phí ngoài AI (hạ tầng, hỗ trợ… — Quản trị nền tảng nhập mỗi gói; đang là số
+  mẫu 10k / 80k / 150k / 400k đồng) − giá vốn AI ≥ sàn (mặc định 30%). Bỏ giả định «x% giá gói cho AI».
+- «Tự cân» (console, báo cáo Lãi theo gói) chọn hệ số Viết bài nhỏ nhất và hạn mức lớn nhất (không quá hạn mức gốc
+  60k/20 · 200k/120 · 600k/320) sao cho khách **dùng hết hạn mức bằng model tốt nhất trong tuyến** vẫn lãi ≥ sàn
+  — không phải hạ chất lượng. Thiếu thì co lượt ảnh trước (không dưới 40%), rồi mới co từ AI; giá gói quá thấp thì báo
+  tăng giá. «Tự áp dụng» chạy lại khi giá model, tuyến, tỷ giá hoặc chi phí đổi; hạn mức mới hiệu lực từ kỳ gia hạn
+  kế tiếp, kỳ đang chạy có trần bảo vệ. Tính cả phần miễn phí có trần (tạo lại ảnh ≤ 20%, chấm lại ≤ 3 lần/bài,
+  gợi ý từ khoá ≤ 10 lượt/bài; thân bài viết lại đủ giá).
+- Kết quả với số mẫu: Viết bài ×3 · Cơ bản 60k/20 (lãi thấp nhất 62%) · Chuyên nghiệp 200k/120 (38%) · Doanh
+  nghiệp 600k/125 (31%, ảnh chất lượng Cao); gói mua thêm 73–86%. Số thật phụ thuộc chi phí ngoài AI và điểm đối
+  chiếu thật — chạy lại khi có.
 
 **Rủi ro đã thấy khi dựng console (suy luận từ hạn mức thật trong `ai-quota.js` + giá tra 06/12; tỉ lệ 20% giá gói
 cho AI là giả định):** gói Doanh nghiệp (2.690.000đ, 320 lượt ảnh) nếu để ảnh chất lượng Cao bằng GPT Image 2 high
