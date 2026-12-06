@@ -82,7 +82,7 @@ final class ResetPasswordLinkNotification extends Notification implements Should
 
         return (new MailMessage)
             ->subject(__('auth.reset_email_subject'))
-            ->greeting(Cast::string(config('admin.brand.name')))
+            ->greeting(__('rbac.invitation.mail_greeting'))
             ->line(__('auth.reset_email_intro'))
             ->action(__('auth.reset_password'), $this->resetUrl)
             ->line(__('auth.reset_email_outro'));

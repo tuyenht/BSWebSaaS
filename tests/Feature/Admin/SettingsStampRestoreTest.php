@@ -2,7 +2,9 @@
 
 use App\Modules\Admin\Livewire\AdminUiSettings;
 use App\Modules\Admin\Livewire\CatalogSettings;
+use App\Modules\Admin\Livewire\FloatingContactSettings;
 use App\Modules\Admin\Livewire\GeneralSettings;
+use App\Modules\Admin\Livewire\IntegrationsSettings;
 use App\Modules\Admin\Livewire\SeoSettings;
 use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Identity\Models\User;
@@ -64,7 +66,7 @@ it('draws the stamp line and «Khôi phục mặc định» on each section, and
         ->and($dom->querySelector('[data-set-stamp]')?->getAttribute('class'))->toContain('max-md:hidden')   // phones: only once saved
         ->and($dom->querySelector('[data-set-restore]')?->getAttribute('wire:click'))->toBe('restoreDefaults')
         ->and($dom->querySelector('[data-set-more]')?->getAttribute('aria-label'))->toStartWith('Việc khác cho mục ');
-})->with(['general' => 'general', 'admin-ui' => 'admin-ui', 'catalog' => 'catalog', 'seo' => 'seo', 'appearance' => 'appearance']);
+})->with(['general' => 'general', 'admin-ui' => 'admin-ui', 'catalog' => 'catalog', 'seo' => 'seo', 'appearance' => 'appearance', 'floating' => 'floating-contact', 'integrations' => 'integrations']);
 
 it('names who saved the section last, today by the hour', function (): void {
     $admin = ssrAdmin(1, 'Anh Minh');
@@ -198,7 +200,7 @@ it('is refused to a member who lost settings.manage, and resets nothing', functi
     });
 
     expect(ssrSetting('catalog', 'mode'))->toBe(['value' => 'commerce']);
-})->with([CatalogSettings::class, AdminUiSettings::class, GeneralSettings::class, SeoSettings::class]);
+})->with([CatalogSettings::class, AdminUiSettings::class, GeneralSettings::class, SeoSettings::class, FloatingContactSettings::class, IntegrationsSettings::class]);
 
 it('leaves another site\'s settings alone', function (): void {
     $admin = ssrAdmin();
@@ -209,4 +211,64 @@ it('leaves another site\'s settings alone', function (): void {
 
     expect(ssrSetting('admin_theme', 'config', 1))->toBeNull()
         ->and(ssrSetting('admin_theme', 'config', 2))->toBe(['scheme' => 'dark']);
+});
+
+it('shows when the floating buttons and the verification codes were last saved, and by whom', function (): void {
+    $admin = ssrAdmin(1, 'Anh Minh');
+
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        Livewire::actingAs($admin)->test(FloatingContactSettings::class)->assertDontSee('Cập nhật lần cuối')
+            ->set('enabled', true)->call('save')->assertHasNoErrors()
+            ->assertSee('Cập nhật lần cuối')->assertSee('· Anh Minh');
+        Livewire::actingAs($admin)->test(IntegrationsSettings::class)->assertDontSee('Cập nhật lần cuối')
+            ->call('toggle', 'google')->set('tokens.google', 'abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG')
+            ->call('save')->assertHasNoErrors()
+            ->assertSee('Cập nhật lần cuối')->assertSee('· Anh Minh');
+    });
+});
+
+it('puts the floating buttons back to their defaults, touches no other screen, and «Hoàn tác» brings the saved setting back', function (): void {
+    $admin = ssrAdmin();
+    $stored = ['enabled' => true, 'theme' => 'horizontal', 'position' => 'left', 'offset_x' => 40, 'offset_y' => 100];
+    app(Tenancy::class)->enter(1, function () use ($stored): void {
+        app(SettingsRepository::class)->put('storefront', 'floating_contact', $stored);
+        app(SettingsRepository::class)->put('storefront', 'verification', ['google' => ['on' => true, 'token' => 'abc']]);
+        app(SettingsRepository::class)->put('catalog', 'mode', ['value' => 'commerce']);
+    });
+
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        $page = Livewire::actingAs($admin)->test(FloatingContactSettings::class)->assertSet('enabled', true)->assertSet('position', 'left')
+            ->call('restoreDefaults')->assertSet('enabled', false)->assertSet('position', 'right')
+            ->assertNotSet('undo', null)->assertSee('Đã khôi phục thiết lập mặc định')->assertSee('Hoàn tác');
+
+        expect(ssrRow('storefront', 'floating_contact'))->toBeNull()
+            ->and(ssrRow('storefront', 'verification'))->toBe(['google' => ['on' => true, 'token' => 'abc']])
+            ->and(ssrRow('catalog', 'mode'))->toBe(['value' => 'commerce']);
+
+        $page->call('undoRestore')->assertSet('enabled', true)->assertSet('position', 'left')->assertSet('undo', null);
+    });
+
+    expect(ssrSetting('storefront', 'floating_contact'))->toMatchArray($stored);
+});
+
+it('puts the verification codes back to all off, keeps the floating buttons, and «Hoàn tác» brings the codes back', function (): void {
+    $admin = ssrAdmin();
+    $codes = ['google' => ['on' => true, 'token' => 'abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG']];
+    app(Tenancy::class)->enter(1, function () use ($codes): void {
+        app(SettingsRepository::class)->put('storefront', 'verification', $codes);
+        app(SettingsRepository::class)->put('storefront', 'floating_contact', ['enabled' => true]);
+    });
+
+    app(Tenancy::class)->enter(1, function () use ($admin, $codes): void {
+        $page = Livewire::actingAs($admin)->test(IntegrationsSettings::class)->assertSet('on.google', true)
+            ->call('restoreDefaults')->assertSet('on.google', false)->assertSet('tokens.google', '')
+            ->assertSee('Hoàn tác');
+
+        expect(ssrRow('storefront', 'verification'))->toBeNull()
+            ->and(ssrRow('storefront', 'floating_contact'))->toMatchArray(['enabled' => true]);
+
+        $page->call('undoRestore')->assertSet('on.google', true)->assertSet('tokens.google', $codes['google']['token']);
+    });
+
+    expect(ssrSetting('storefront', 'verification'))->toBe($codes);
 });

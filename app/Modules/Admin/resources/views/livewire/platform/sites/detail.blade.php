@@ -15,7 +15,8 @@
     $why = 'm-0 flex items-start gap-1.5 text-small text-text-muted';
     $tabs = array_map(fn (string $key): array => ['key' => $key, 'label' => __('admin.psites.tab_'.str_replace('-', '_', $key))], Detail::TABS);
 @endphp
-<div class="@container/ws flex flex-col gap-4">
+{{-- wfDirty: the unsaved changes of the embedded «Quy trình duyệt» tab, which keep the member on it (board 04) --}}
+<div class="@container/ws flex flex-col gap-4" x-data="{ wfDirty: 0 }" x-on:wf-dirty="wfDirty = $event.detail.n">
     <div>
         <a href="{{ route('platform.sites.index') }}" wire:navigate
            class="inline-flex min-h-hit items-center gap-1 rounded pe-2 text-body font-medium text-primary-text hover:underline">
@@ -66,7 +67,9 @@
         <x-bs-admin::alert color="warning" icon="ri-pause-circle" role="status">{{ __('admin.psites.suspended_alert') }}</x-bs-admin::alert>
     @endif
 
-    <x-bs-admin::kind-tabs :tabs="$tabs" :active="$tab" model="tab" :label="__('admin.psites.tabs_label')" panel="ws-panel" />
+    {{-- A refused switch puts focus back on the open tab: the arrow keys (kind-tabs) move focus before they click --}}
+    <x-bs-admin::kind-tabs :tabs="$tabs" :active="$tab" model="tab" :label="__('admin.psites.tabs_label')" panel="ws-panel"
+        x-on:click.capture="const t = $event.target.closest('[role=tab]'); if (wfDirty > 0 && t && t.getAttribute('aria-selected') !== 'true') { $event.preventDefault(); $event.stopPropagation(); $el.querySelector('[role=tab][aria-selected=true]')?.focus(); $dispatch('bs-toast', { text: {{ Js::from(__('admin.psites.wf_tab_blocked')) }} }) }" />
 
     <div id="ws-panel" role="tabpanel" aria-labelledby="ws-panel-tab-{{ $tab }}" tabindex="-1" class="min-w-0">
         @if ($tab === 'tong-quan')
@@ -114,6 +117,8 @@
                     </div>
                 </section>
             </div>
+        @elseif ($tab === 'quy-trinh')
+            @livewire(\App\Modules\Admin\Livewire\WorkflowSettings::class, ['ulid' => $site->ulid, 'embedded' => true], key('ws-workflow-'.$site->ulid))
         @else
             <div class="flex flex-col gap-3.5">
                 @if (($domainState['state'] ?? null) === 'ip')

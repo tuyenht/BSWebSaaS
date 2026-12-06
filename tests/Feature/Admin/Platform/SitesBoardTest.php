@@ -44,7 +44,7 @@ beforeEach(function (): void {
 
 function wsStaff(string $role): User
 {
-    $user = User::factory()->create();
+    $user = User::factory()->withAuthenticatorApp()->create();
     app(PlatformAccess::class)->onPlatform(fn () => $user->assignRole($role));
     app(PlatformAccess::class)->forgetMemo();
 
@@ -315,9 +315,16 @@ it('reads the list and a website in a fixed number of queries, however many ther
 
         return countQueries(fn () => $this->actingAs($staff)->get(wsHost().'/sites/'.$ulid)->assertOk());
     };
+    // the «Quy trình duyệt» tab, as support sees it (the lock card, with the website's switched-on count)
+    $workflowQueries = function () use ($staff, $ulid): int {
+        $this->actingAs($staff)->get(wsHost().'/sites/'.$ulid.'?tab=quy-trinh')->assertOk();
+
+        return countQueries(fn () => $this->actingAs($staff)->get(wsHost().'/sites/'.$ulid.'?tab=quy-trinh')->assertOk());
+    };
 
     $fewList = $listQueries();
     $fewDetail = $detailQueries();
+    $fewWorkflow = $workflowQueries();
     for ($t = 0; $t < 5; $t++) {
         $tenant = (int) $admin->table('tenants')->insertGetId(['ulid' => (string) Str::ulid(), 'name' => 'Khách '.$t, 'plan_id' => $plan, 'status' => 'active', 'settings' => '{}', 'created_at' => now(), 'updated_at' => now()]);
         for ($i = 0; $i < 4; $i++) {
@@ -329,8 +336,10 @@ it('reads the list and a website in a fixed number of queries, however many ther
 
     expect($listQueries())->toBe($fewList)
         ->and($detailQueries())->toBe($fewDetail)
+        ->and($workflowQueries())->toBe($fewWorkflow)
         ->and($fewList)->toBeLessThanOrEqual(30)
-        ->and($fewDetail)->toBeLessThanOrEqual(30);
+        ->and($fewDetail)->toBeLessThanOrEqual(30)
+        ->and($fewWorkflow)->toBeLessThanOrEqual(15); // 14 measured
 });
 
 it('shows a website page with its facts, its customer and plan, and its domain names in a tab', function (): void {

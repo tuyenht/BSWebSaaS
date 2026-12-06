@@ -279,7 +279,7 @@ it('shows the website-look card only to a member who may change the website’s 
     });
 });
 
-it('asks «Xóa khối?» before a block of «Bố cục» goes, and moves blocks with the editor’s own methods', function (): void {
+it('takes a block of «Bố cục» away without asking (its message offers «Hoàn tác»), and moves blocks with the editor’s own methods', function (): void {
     $editor = User::factory()->create();
 
     app(Tenancy::class)->enter(1, function () use ($editor): void {
@@ -290,17 +290,19 @@ it('asks «Xóa khối?» before a block of «Bố cục» goes, and moves block
         $rail = substr($html, (int) strpos($html, 'id="pb-pane-outline"'));
         $rail = substr($rail, 0, (int) strpos($rail, 'class="pb-center"'));
 
-        // the question first, the removal only on its yes (Hủy sends nothing)
-        expect($rail)->toContain('$bsConfirm({ icon: &#039;trash-danger&#039;, title: '.e(Js::from(__('entries.ed.del_title'))->toHtml()))
-            ->and($rail)->toContain('.then(ok => ok && remove(0))')
-            ->and($rail)->toContain('.then(ok => ok && remove(1))')
+        // no question in the builder (board 27, L13): the builder's own removal, then «Đã xóa khối “…”» + «Hoàn tác»
+        expect($rail)->not->toContain(e(Js::from(__('entries.ed.del_title'))->toHtml()))
+            ->and($rail)->toContain('x-on:click="remove(0)"')
+            ->and($rail)->toContain('x-on:click="remove(1)"')
             ->and($rail)->not->toContain('wire:click="removeBlock')
             ->and($rail)->toContain('x-on:click="move(0, 1)"')
             ->and($rail)->toContain('x-on:click="move(1, -1)"');
-        // the first row cannot go up, the last cannot go down
-        expect(preg_match('~data-pb-move="0:-1"[^>]*disabled~', $rail))->toBe(1)
-            ->and(preg_match('~data-pb-move="1:1"[^>]*disabled~', $rail))->toBe(1)
-            ->and(preg_match('~data-pb-move="0:1"[^>]*disabled~', $rail))->toBe(0);
+        // the first row cannot go up, the last cannot go down; while a change is on its way none moves
+        expect(preg_match('~data-pb-move="0:-1"[^>]*\sdisabled[\s>]~', $rail))->toBe(1)
+            ->and(preg_match('~data-pb-move="1:1"[^>]*\sdisabled[\s>]~', $rail))->toBe(1)
+            ->and(preg_match('~data-pb-move="0:1"[^>]*\sdisabled[\s>]~', $rail))->toBe(0)
+            ->and($rail)->toContain('data-pb-move="0:-1" x-on:click="move(0, -1)" disabled x-bind:disabled="busy || true"')
+            ->and($rail)->toContain('data-pb-move="0:1" x-on:click="move(0, 1)"  x-bind:disabled="busy || false"');
     });
 });
 
@@ -313,9 +315,11 @@ it('draws no block form for the builder while it is shut, and every one once it 
         $forms = fn (string $html): int => substr_count($html, 'wire:key="pb-insp-');
 
         $c = Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid])->assertSet('builderOpen', false);
+        // nor under the editor's rows (board 07): «Sửa nội dung» opens the builder on that block
         expect($forms($c->html()))->toBe(0)
             ->and($c->html())->not->toContain('id="pb-look-0-')
-            ->and($c->html())->toContain('data-pb-forms="0"', 'id="look-0-', 'id="look-1-');
+            ->and($c->html())->not->toContain('id="look-0-')
+            ->and($c->html())->toContain('data-pb-forms="0"', 'data-block-edit="0"', 'data-block-edit="1"');
 
         $c->call('openBuilder')->assertSet('builderOpen', true);
         expect($forms($c->html()))->toBe(2)->and($c->html())->toContain('data-pb-forms="1"', 'id="pb-look-1-');
@@ -329,7 +333,7 @@ it('draws no block form for the builder while it is shut, and every one once it 
     });
 });
 
-it('draws each block’s form a second time for the builder with ids of its own', function (): void {
+it('draws each block’s form once, in the builder, with ids of its own', function (): void {
     $editor = User::factory()->create();
 
     app(Tenancy::class)->enter(1, function () use ($editor): void {
@@ -342,13 +346,27 @@ it('draws each block’s form a second time for the builder with ids of its own'
 
         expect($twice)->toBe([])
             ->and($html)->toContain('id="pb-look-0-')
-            ->and($html)->toContain('id="look-0-')
-            // the builder's copy has no «Lên trên» / «Xuống dưới»: its rows move blocks
-            ->and(substr_count($html, 'wire:click="moveUp(0)"'))->toBe(1);
+            ->and($html)->not->toContain('id="look-0-')
+            // the builder's form has no «Lên trên» / «Xuống dưới»: its rows and toolbar move blocks
+            ->and(substr_count($html, 'wire:click="moveUp(0)"'))->toBe(0);
     });
 });
 
-it('opens another language from the builder’s chips through the unsaved-changes question, in the words of a switch', function (): void {
+it('shows nothing about language in the builder on a single-language site', function (): void {
+    $editor = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($editor): void {
+        grantRole($editor, 'editor', ['entries.view', 'entries.create', 'entries.edit.any']);
+        $page = pbPage($editor, [['type' => 'hero', 'props' => ['heading' => 'Chào']]]);
+
+        $html = Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid])->call('openBuilder')->html();
+
+        expect($html)->not->toContain('class="pb-lang"')->not->toContain('class="pb-seg__b" title="'.__('entries.language_vi'));
+        expect(preg_match('~<nav class="pb-seg"~', $html))->toBe(0);
+    });
+});
+
+it('names the version being built as a read-only tag on a multilingual site, with no language links in the builder', function (): void {
     $editor = User::factory()->create();
 
     app(Tenancy::class)->enter(1, function () use ($editor): void {
@@ -357,16 +375,17 @@ it('opens another language from the builder’s chips through the unsaved-change
         app(SiteLanguages::class)->forget();
         $page = pbPage($editor, [['type' => 'hero', 'props' => ['heading' => 'Chào']]]);
 
-        $html = Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid])->set('title', 'Đang gõ dở')->html();
-        $en = e(route('admin.entries.edit', ['ulid' => $page->ulid, 'locale' => 'en']).'&builder=1');
-        $body = e(__('admin.lb.sw_body', ['from' => __('entries.language_vi'), 'to' => __('entries.language_en')]));
+        $html = Livewire::actingAs($editor->fresh())->test(Editor::class, ['ulid' => $page->ulid])->call('openBuilder')->html();
+        $lang = __('entries.language_vi');
+        $note = e(__('entries.pb.lang_note', ['lang' => $lang]));
 
-        // a wire:navigate link with the switch's words: the shared dialog stands between the typed text and it
-        expect(preg_match('/<a href="'.preg_quote($en, '/').'" class="pb-seg__b"[^>]*wire:navigate[^>]*data-ud-body="'.preg_quote($body, '/').'"/', $html))->toBe(1)
-            ->and(preg_match('/class="pb-seg__b"[^>]*data-ud-save="'.preg_quote(e(__('admin.lb.sw_save')), '/').'" data-ud-discard="'.preg_quote(e(__('admin.lb.sw_discard')), '/').'"/', $html))->toBe(1)
-            // the open language is not a way out
-            ->and(preg_match('/class="pb-seg__b"[^>]*aria-current="true"[^>]*>/', $html, $open))->toBe(1)
-            ->and($open[0])->not->toContain('wire:navigate')->toContain('x-on:click.prevent');
+        expect($html)->toContain('class="pb-lang" title="'.$note.'"')
+            ->and($html)->toContain(e(__('entries.pb.lang_tag', ['lang' => $lang])))
+            ->and($html)->toContain('<span class="sr-only"> · '.$note.'</span>')
+            // not a control: no link, no button, not focusable, and the VI/EN/JA segmented control is gone
+            ->and(preg_match('~<(a|button)[^>]*class="pb-lang"|class="pb-lang"[^>]*(tabindex|role=|href=)~', $html))->toBe(0)
+            ->and($html)->not->toContain('class="pb-seg__b" title=')
+            ->and($html)->not->toContain('builder=1" class="pb-seg__b"');
     });
 });
 

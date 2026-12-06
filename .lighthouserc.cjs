@@ -47,11 +47,12 @@ module.exports = {
     assert: {
       // The first three pages gated. Calibration (CI, 24/09): / 18 samples, /lien-he + /tin-tuc 12
       // each — LCP 750–1055 ms (two clusters from simulated throttling), JS 0 bytes, axe clean.
-      // A page added later joins at 'warn' with the same budgets: /do-kiem and /ban-tin since
-      // 02/11, promoted to 'error' once their own CI samples show headroom.
+      // A page added later joins at 'warn' with the same budgets and is promoted to 'error' once its own
+      // CI samples show headroom: /do-kiem since 02/11; /ban-tin promoted after 18 CI samples of 01/12
+      // (6 runs): LCP 1351–1422 ms, JS at most 4.9 KB.
       assertMatrix: [
-        { matchingUrlPattern: '/(do-kiem|ban-tin)$', assertions: budgets('warn') },
-        { matchingUrlPattern: '^https?://[^/]+(/|/lien-he|/tin-tuc|/khanh-thanh-xuong-moi|/do-kiem-gioi-thieu|/do-kiem-noi-dung|/do-kiem-thuong-mai)$', assertions: budgets('error') },
+        { matchingUrlPattern: '/do-kiem$', assertions: budgets('warn') },
+        { matchingUrlPattern: '^https?://[^/]+(/|/lien-he|/tin-tuc|/ban-tin|/khanh-thanh-xuong-moi|/do-kiem-gioi-thieu|/do-kiem-noi-dung|/do-kiem-thuong-mai)$', assertions: budgets('error') },
       ],
     },
     upload: {

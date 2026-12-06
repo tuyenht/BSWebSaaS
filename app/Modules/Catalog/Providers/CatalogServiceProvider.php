@@ -8,6 +8,7 @@ use App\Modules\Catalog\Components\ProductGridComponent;
 use App\Modules\Catalog\Console\NormalizeProductSkus;
 use App\Modules\Catalog\Console\PurgeTrashedProducts;
 use App\Modules\Catalog\Console\RebuildProductSearchWords;
+use App\Modules\Catalog\Console\ReconcileDescriptionUsage;
 use App\Modules\Catalog\Console\UnpublishDueProducts;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Models\ProductTranslation;
@@ -46,7 +47,7 @@ final class CatalogServiceProvider extends ServiceProvider
         Gate::policy(Product::class, CatalogPolicy::class);
 
         if ($this->app->runningInConsole()) {
-            $this->commands([NormalizeProductSkus::class, PurgeTrashedProducts::class, RebuildProductSearchWords::class, UnpublishDueProducts::class]);
+            $this->commands([NormalizeProductSkus::class, PurgeTrashedProducts::class, RebuildProductSearchWords::class, ReconcileDescriptionUsage::class, UnpublishDueProducts::class]);
         }
 
         // Register the catalog's data-bound grid into the shared Section Library, so a page (e.g. the

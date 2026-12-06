@@ -2,6 +2,7 @@
 
 namespace App\Modules\Admin\Livewire\Entries;
 
+use App\Modules\Admin\Livewire\Concerns\AppliesPageTemplates;
 use App\Modules\Admin\Livewire\Concerns\EditsBlockList;
 use App\Modules\Admin\Livewire\Concerns\EditsButtonActions;
 use App\Modules\Admin\Livewire\Concerns\EditsJobCard;
@@ -10,14 +11,19 @@ use App\Modules\Admin\Livewire\Concerns\EditsPendingChange;
 use App\Modules\Admin\Livewire\Concerns\PlacesSharedBlocks;
 use App\Modules\Admin\Livewire\Concerns\ShowsEntryRevisions;
 use App\Modules\Admin\Livewire\Concerns\StartsPageFromTemplate;
+use App\Modules\Admin\Livewire\Concerns\TranslatesPageCode;
+use App\Modules\Admin\Livewire\Concerns\TranslatesWithAi;
 use App\Modules\Admin\Livewire\Concerns\WithMediaLibraryPicker;
+use App\Modules\Admin\Support\Builder\ClientLayout;
 use App\Modules\Admin\Support\Categories\CategorySections;
+use App\Modules\Admin\Support\Entries\EntryAiTranslation;
 use App\Modules\Admin\Support\Entries\EntryLangStates;
 use App\Modules\Admin\Support\Entries\EntryRefusal;
 use App\Modules\Admin\Support\Entries\PageMoveWords;
 use App\Modules\Admin\Support\Entries\PageParentChoices;
 use App\Modules\Admin\Support\Entries\PostCategoryChoices;
 use App\Modules\Admin\Support\Entries\ScheduleInput;
+use App\Modules\Admin\Support\Entries\SharedBlockPicker;
 use App\Modules\Admin\Support\EntryProseBody;
 use App\Modules\Admin\Support\Guide\EditorGuide;
 use App\Modules\Admin\Support\LangBar;
@@ -54,6 +60,7 @@ use App\Modules\Cms\Models\TaxonomyTranslation;
 use App\Modules\Cms\Queries\EntryRevisions;
 use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Cms\Routing\SectionResolver;
+use App\Modules\Cms\Support\BlockIds;
 use App\Modules\Cms\Support\CategoryItemCounts;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\DisplayDate;
@@ -80,6 +87,7 @@ use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Models\ContentSection;
+use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Components\ComponentRegistry;
 use App\Modules\Theme\Rendering\TemplateCatalog;
 use App\Modules\Workflow\Exceptions\InvalidTransitionException;
@@ -136,6 +144,7 @@ use Throwable;
 #[Layout('admin::layouts.app')]
 final class Editor extends Component
 {
+    use AppliesPageTemplates;
     use AuthorizesRequests;
     use EditsBlockList;
     use EditsButtonActions;
@@ -145,6 +154,8 @@ final class Editor extends Component
     use PlacesSharedBlocks;
     use ShowsEntryRevisions;
     use StartsPageFromTemplate;
+    use TranslatesPageCode;
+    use TranslatesWithAi;
     use WithMediaLibraryPicker;
 
     /** How many trail rows the block shows before "Xem thêm" (design: 3, +3 per load). */
@@ -215,6 +226,14 @@ final class Editor extends Component
      */
     #[Locked]
     public bool $builderOpen = false;
+
+    /**
+     * How many changes of the layout were refused in «Trình dựng» (refuseBlocks): the reason shown over
+     * the page is drawn anew for each, so a second refusal for the same reason shows again after the
+     * first one was closed.
+     */
+    #[Locked]
+    public int $blocksNote = 0;
 
     /**
      * Primary category id (posts only; index 0 of entry_taxonomies drives the URL): the first of
@@ -1417,11 +1436,15 @@ final class Editor extends Component
     {
         if (! $this->multiLocale) {
             $this->langBar = [];
+            $this->aiBar = [];
+            $this->aiMarks = [];
 
             return;
         }
         $languages = app(SiteLocale::class);
         $default = $languages->default();
+        // the versions «Dịch sang N ngôn ngữ» made that nobody saved since («AI vừa dịch — chưa kiểm»)
+        $this->aiMarks = EntryAiTranslation::marks($entry->ulid, array_values(array_diff($languages->enabled(), [$default])));
         $this->langBar = LangBar::items(
             EntryLangStates::read($entry->id),
             $languages->enabled(),
@@ -1430,15 +1453,29 @@ final class Editor extends Component
             $this->locale,
             EntryLangStates::FIELDS,
             static fn (string $code): string => route('admin.entries.edit', ['ulid' => $entry->ulid] + ($code !== $default ? ['locale' => $code] : [])),
+            array_keys($this->aiMarks),
         );
+        $this->aiBar = $this->readAiBar($entry, $this->langBar);
     }
 
-    public function addBlock(string $type): void
+    /**
+     * A block of «Thêm Khối» (the end of the page) or of «Chọn khối để chèn» (at $at, the place chosen
+     * on the page in «Trình dựng»; anything that is not a place in this language's layout is the end),
+     * its form opened. Returns where it went, or null when nothing was added (a kind the website does
+     * not list, a page that already holds the most blocks).
+     */
+    public function addBlock(string $type, mixed $at = null): ?int
     {
+        $this->authorizeEditing();
         if (! in_array($type, app(ComponentRegistry::class)->listedTypes(), true)) {
-            $this->addError('blocks', __('entries.block_unsupported', ['type' => $type]));
+            $this->refuseBlocks(Cast::string(__('entries.block_unsupported', ['type' => $type])));
 
-            return;
+            return null;
+        }
+        if ($this->blockCount() >= ValidPageJson::MAX_BLOCKS) {
+            $this->refuseBlocks(Cast::string(__('entries.pb.err_full', ['max' => ValidPageJson::MAX_BLOCKS])));
+
+            return null;
         }
 
         $this->resetErrorBag('blocks');
@@ -1446,26 +1483,129 @@ final class Editor extends Component
         if ($this->prose) {
             $this->leaveProse();
         }
-        $this->blocks[] = ['type' => $type, 'props' => $this->defaultProps($type)];
-        $this->openBlock = array_key_last($this->blocks);
+
+        return $this->placeBlocks([['type' => $type, 'props' => $this->defaultProps($type)]], $at);
+    }
+
+    /**
+     * «Nhân bản» on a block in «Trình dựng»: a copy of it right after it, chosen; unsaved. Refused when
+     * the page holds the most blocks, or, for a shared block, the most shared blocks.
+     */
+    public function duplicateBlock(int $index): ?int
+    {
+        $this->authorizeEditing();
+        if ($this->prose || ! array_key_exists($index, $this->blocks)) {
+            return null;
+        }
+        if (count($this->blocks) >= ValidPageJson::MAX_BLOCKS) {
+            $this->refuseBlocks(Cast::string(__('entries.pb.err_full', ['max' => ValidPageJson::MAX_BLOCKS])));
+
+            return null;
+        }
+        $block = $this->blocks[$index];
+        if (BlockReference::is($block)) {
+            // one more place of a shared block: only where shared blocks may be placed at all
+            $this->authorizeSharedPlacing();
+        }
+        if (BlockReference::is($block) && SharedBlockPicker::referenceCount($this->blocks) >= BlockReference::LIST_MAX) {
+            $this->refuseBlocks(Cast::string(__('entries.err_block_refs_too_many', ['max' => BlockReference::LIST_MAX])));
+
+            return null;
+        }
+
+        $this->resetErrorBag('blocks');
+        // an anchor names one place on the page: the copy goes without it
+        if (is_array($block['props'] ?? null)) {
+            unset($block['props']['anchor_id']);
+        }
+        $at = $this->placeBlocks([$block], $index + 1);
+        if ($this->lookSplit[$index] ?? false) {
+            $this->lookSplit[$at] = true;
+        }
+        $this->dispatch('bs-toast', text: Cast::string(__('entries.pb.duplicated')));
+
+        return $at;
+    }
+
+    /** Why a change of the layout was refused, shown over the page in «Trình dựng» until closed or the next change goes through. */
+    private function refuseBlocks(string $why): void
+    {
+        $this->addError('blocks', $why);
+        $this->blocksNote++;
+    }
+
+    /** How many blocks this language's body holds (a written body is one, or none when blank). */
+    private function blockCount(): int
+    {
+        return $this->prose ? (EntryProseBody::isBlank($this->bodyHtml) ? 0 : 1) : count($this->blocks);
+    }
+
+    /**
+     * Puts $new into this language's layout at $at (a whole number from 0 to the number of blocks;
+     * anything else is the end), the first of them chosen, each with a new block id (BlockIds: a copy,
+     * a template or a ready-made block is a block of its own). The «Trình bày» split state of the blocks
+     * after it moves with them. Returns where the first one went.
+     *
+     * @param  list<array<string, mixed>>  $new
+     */
+    private function placeBlocks(array $new, mixed $at): int
+    {
+        // a block that comes in is a new block: a new id, made from no other language's block
+        foreach ($new as $i => $block) {
+            unset($block['id'], $block['src']);
+            $new[$i] = ['id' => BlockIds::fresh()] + $block;
+        }
+        $blocks = $this->blocks;
+        $n = count($blocks);
+        $place = is_int($at) && $at >= 0 && $at <= $n ? $at : $n;
+        array_splice($blocks, $place, 0, $new);
+        $this->blocks = $blocks;
+        $split = [];
+        foreach ($this->lookSplit as $i => $on) {
+            $split[$i >= $place ? $i + count($new) : $i] = $on;
+        }
+        $this->lookSplit = $split;
+        $this->openBlock = $place;
+
+        return $place;
+    }
+
+    /**
+     * The body as a block list, whatever its blocks are (no written-text reading). A block saved
+     * without a block id gets one here (BlockIds::assign, by its place in this version), so the next
+     * save stores it; one put back by «Hoàn tác» keeps its own.
+     *
+     * @param  list<array{type: string, props: array<string, mixed>}>  $blocks
+     */
+    private function openLayout(array $blocks): void
+    {
+        $this->openBlock = null;
+        $this->prose = false;
+        /** @var list<array{type: string, props: array<string, mixed>}> $blocks a block keeps its type and props */
+        $blocks = BlockIds::assign($blocks, $this->blockSeed());
+        $this->blocks = $this->layoutForEditor($blocks);
+        $this->bodyHtml = '';
+        $this->proseLook = [];
+        $this->converted = false;
     }
 
     /**
      * Which editor the body opens in (EntryProseBody::read): the rich editor for a written body, the
      * block list for a layout. Nothing is written: a converted body is saved by the person's save.
      *
+     * A body loaded whole in place starts «Hoàn tác» again ($whole); one put back by «Hoàn tác» does not.
+     *
      * @param  list<array{type: string, props: array<string, mixed>}>  $blocks
      */
-    private function openBody(array $blocks): void
+    private function openBody(array $blocks, bool $whole = true): void
     {
+        if ($whole) {
+            $this->layoutEpoch++;
+        }
         $this->openBlock = null;
         $prose = app(EntryProseBody::class)->read($blocks);
         if ($prose === null) {
-            $this->prose = false;
-            $this->blocks = $this->layoutForEditor($blocks);
-            $this->bodyHtml = '';
-            $this->proseLook = [];
-            $this->converted = false;
+            $this->openLayout($blocks);
 
             return;
         }
@@ -1500,18 +1640,75 @@ final class Editor extends Component
     private function leaveProse(): void
     {
         $html = PlainText::lines($this->bodyHtml, trim: false);
-        $this->blocks = EntryProseBody::isBlank($html) ? [] : [['type' => EntryProseBody::TYPE, 'props' => $this->proseLook + ['html' => $html]]];
+        // the id the stored document gets by its place (BlockIds): text copied from it still finds it
+        /** @var list<array<string, mixed>> $document */
+        $document = EntryProseBody::isBlank($html) ? [] : BlockIds::assign([['type' => EntryProseBody::TYPE, 'props' => $this->proseLook + ['html' => $html]]], $this->blockSeed());
+        $this->blocks = $document;
         $this->prose = false;
         $this->bodyHtml = '';
         $this->proseLook = [];
         $this->resetErrorBag('bodyHtml');
     }
 
-    /** «Xóa khối» on a block's row in «Trình dựng» (asked first in the browser): the block leaves this language's layout, unsaved. */
-    public function removeBlock(int $index): void
+    /**
+     * «Hoàn tác» / «Làm lại» of «Trình dựng»: the layout the browser kept goes back, in one call — only
+     * from the version the browser saw ($baseVersion; another change in between, this request's own
+     * field updates included, refuses it: «Trang vừa thay đổi») and only in a layout's shape
+     * (ClientLayout::restorable: the kinds, the most blocks and bytes). A field still being typed in
+     * the step comes back as it was, for the save to check, as it does when typed. An empty layout, or
+     * one formatted-text block, is the written body again (the rule removeBlock follows); plain-text
+     * blocks stay blocks. Returns the layout's version once put back, or null when refused (nothing
+     * changes, the history stays). A refusal writes nothing into the form: the builder says why itself,
+     * from the version it gets back (newer than the one it named: «Trang vừa thay đổi»; the same: the
+     * layout is not taken).
+     */
+    public function restoreLayout(mixed $json, mixed $baseVersion): ?int
+    {
+        $this->authorizeEditing();
+        $changedHere = $this->layoutPrintIn !== null && $this->layoutPrint() !== $this->layoutPrintIn;
+        if (! is_int($baseVersion) || $baseVersion !== $this->layoutVersion || $changedHere) {
+            return null;
+        }
+        $stored = is_string($json) && strlen($json) <= 2 * ValidPageJson::MAX_BYTES && $this->ulid !== null
+            ? app(ClientLayout::class)->restorable($json)
+            : null;
+        if ($stored === null) {
+            return null;
+        }
+
+        $wasProse = $this->prose;
+        $layout = $this->normalizeBlocks($stored);
+        if ($layout === [] || (count($layout) === 1 && $layout[0]['type'] === EntryProseBody::TYPE)) {
+            $this->openBody($layout, whole: false);
+        } else {
+            $this->openLayout($layout);
+        }
+        $this->lookSplit = [];
+        $this->resetErrorBag(['blocks', 'bodyHtml']);
+        if ($this->prose) {
+            // the writing area shows the text put back; it starts if it was not on the page
+            $this->dispatch('admin-editor-set-html', target: 'bodyHtml', html: $this->bodyHtml);
+            if (! $wasProse) {
+                $this->js("document.dispatchEvent(new Event('bs-rich-editors-remount'))");
+            }
+        }
+
+        return $this->layoutPrint() !== $this->layoutPrintIn ? $this->layoutVersion + 1 : $this->layoutVersion;
+    }
+
+    /**
+     * «Xóa khối» on a block's row: the block leaves this language's layout, unsaved. The editor's form
+     * asks first and says «Đã xóa khối»; «Trình dựng» asks nothing and says it itself, with «Hoàn tác»
+     * ($quiet). «Bỏ khỏi trang» on a shared block names the block it means ($ref, its ulid): when
+     * another block is at that place by now (the same press sent twice), nothing goes.
+     */
+    public function removeBlock(int $index, mixed $ref = null, bool $quiet = false): void
     {
         $this->authorizeEditing();
         if (! array_key_exists($index, $this->blocks)) {
+            return;
+        }
+        if (is_string($ref) && BlockReference::ulid($this->blocks[$index]) !== strtoupper($ref)) {
             return;
         }
 
@@ -1519,6 +1716,8 @@ final class Editor extends Component
         array_splice($blocks, $index, 1);
         $this->blocks = $blocks;
         $this->lookSplit = [];
+        // a page that was full has room again: the reason it was refused goes
+        $this->resetErrorBag('blocks');
         if ($this->openBlock !== null) {
             $this->openBlock = match (true) {
                 $this->openBlock === $index => null,
@@ -1526,7 +1725,9 @@ final class Editor extends Component
                 default => $this->openBlock,
             };
         }
-        $this->dispatch('bs-toast', text: Cast::string(__('entries.ed.block_removed')));
+        if (! $quiet) {
+            $this->dispatch('bs-toast', text: Cast::string(__('entries.ed.block_removed')));
+        }
         // No block left, or only one formatted text: the body is written text again, in «Soạn thảo».
         if ($blocks === [] || (count($blocks) === 1 && $blocks[0]['type'] === EntryProseBody::TYPE)) {
             /** @var array<string, mixed> $props */
@@ -2584,10 +2785,16 @@ final class Editor extends Component
         if ($this->prose && is_string($kept['bodyHtml'] ?? null)) {
             $this->bodyHtml = $kept['bodyHtml'];
             $this->dispatch('admin-editor-set-html', target: 'bodyHtml', html: $this->bodyHtml);
+            // the text put back whole: «Hoàn tác» starts from it
+            $this->layoutEpoch++;
         }
         if (! $this->prose && is_array($kept['blocks'] ?? null)) {
             $this->openBlock = null;
-            $this->blocks = $this->normalizeBlocks($kept['blocks']);
+            /** @var list<array<string, mixed>> $layout */
+            $layout = BlockIds::assign($this->normalizeBlocks($kept['blocks']), $this->blockSeed());
+            $this->blocks = $layout;
+            // a layout put back whole: «Hoàn tác» starts from it
+            $this->layoutEpoch++;
         }
     }
 
@@ -2619,7 +2826,8 @@ final class Editor extends Component
         return [
             'title' => md5((string) $translation?->title),
             'slug' => md5((string) $translation?->slug),
-            'body' => md5((string) json_encode(self::keysSorted($translation instanceof EntryTranslation ? $translation->body : []))),
+            // block ids an older body gains on its next save (BlockIds) are not a change another person made
+            'body' => md5((string) json_encode(self::keysSorted(BlockIds::strip($translation instanceof EntryTranslation ? $translation->body : [])))),
             'excerpt' => md5((string) $translation?->excerpt),
             'seo_title' => md5((string) $translation?->seo_title),
             'seo_description' => md5((string) $translation?->seo_description),
@@ -4147,6 +4355,8 @@ final class Editor extends Component
             $this->frameRights($entry);
         }
         $this->saved = $this->tracked();
+        // saved from the editor: a version AI made is no longer «AI vừa dịch — chưa kiểm»
+        EntryAiTranslation::forget($entry->ulid, $this->locale);
         // what this save stored moves this language's state on the bar, and the others' when it is the source
         $this->readLangBar($entry);
         // the save stores the text; «Hẹn giờ đăng» is moved after it (save → moveSchedule), so until then it is still unsaved
@@ -4238,6 +4448,7 @@ final class Editor extends Component
             $this->loadedAt = $this->savedAt;
             $held = $this->changeMemo instanceof EntryDraft ? ($this->changeMemo->content['shared']['meta'] ?? null) : null;
             $this->jobSaved(is_array($held) ? $held : null);
+            EntryAiTranslation::forget($entry->ulid, $this->locale);
         }
         $this->resetSave();
 
@@ -4930,6 +5141,18 @@ final class Editor extends Component
         $this->saved['expiresAt'] = $this->expiresLoaded;
 
         return true;
+    }
+
+    /** A page body keeps block ids (BlockIds; EditsBlockList::layoutForStorage). */
+    private function keepsBlockIds(): bool
+    {
+        return true;
+    }
+
+    /** The seed of this language version's ids for blocks saved without one (none for a new entry). */
+    private function blockSeed(): ?string
+    {
+        return $this->ulid !== null ? BlockIds::seed($this->ulid, $this->locale) : null;
     }
 
     /**

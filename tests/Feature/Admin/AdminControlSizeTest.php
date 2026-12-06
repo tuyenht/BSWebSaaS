@@ -279,18 +279,18 @@ it('leaves the workflow status buttons to the shared button size', function (): 
     expect($source)->not->toContain('min-h-11');
 });
 
-it('gives the workflow list text links the main-control height, the touch size on touch', function (): void {
-    // "Xem sơ đồ các bước" and "… bài chờ duyệt" sit in a list row, not a table name cell: they
-    // take the normal hit size (40 with a mouse at the default text size, 44 from Lớn and on touch)
+it('gives the workflow list text button the main-control height, the touch size on touch', function (): void {
+    // "Xem sơ đồ các bước" sits in a list row, not a table name cell: it takes the normal hit size
+    // (40 with a mouse at the default text size, 44 from Lớn and on touch). "… bài chờ duyệt" beside
+    // it is plain text on the platform console (no control to size): the review inbox it counts is
+    // on the website's own admin, where the operator has no session.
     $source = (string) file_get_contents(app_path('Modules/Admin/resources/views/livewire/workflow-settings.blade.php'));
-    preg_match('/<a href="\{\{ route\(\'admin\.entries\.review\'.*?class="([^"]*)"/s', $source, $pending);
     preg_match('/<button\b[^>]*?class="([^"]*)"[^>]*>\{\{ __\(\'admin\.wf\.view_steps\'\) \}\}/s', $source, $steps);
 
-    foreach ([$pending[1] ?? '', $steps[1] ?? ''] as $class) {
-        expect($class)->toMatch('/\bmin-h-control\b(?!-)/')
-            ->toContain('any-pointer-coarse:min-h-hit')
-            ->not->toContain('min-h-tap-cell');
-    }
+    expect($steps[1] ?? '')->toMatch('/\bmin-h-control\b(?!-)/')
+        ->toContain('any-pointer-coarse:min-h-hit')
+        ->not->toContain('min-h-tap-cell')
+        ->and($source)->not->toContain("route('admin.entries.review'");
 });
 
 it('sizes touch targets for any touch screen, touch laptops included', function (): void {

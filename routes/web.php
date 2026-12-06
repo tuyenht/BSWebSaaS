@@ -14,6 +14,7 @@ use App\Modules\Admin\Http\Controllers\SupportSignInController;
 use App\Modules\Admin\Http\Controllers\ThemePreferenceController;
 use App\Modules\Admin\Http\Middleware\AddServerTiming;
 use App\Modules\Admin\Http\Middleware\EnforceSupportSession;
+use App\Modules\Admin\Http\Middleware\RequireConsoleAuthenticator;
 use App\Modules\Admin\Http\Middleware\RestrictAdminAddress;
 use App\Modules\Admin\Http\Middleware\SetLocale;
 use App\Modules\Admin\Http\Middleware\TrackSignedInDevice;
@@ -91,9 +92,11 @@ use App\Modules\Storefront\Http\Middleware\EdgeCacheHeaders;
 use App\Modules\Storefront\Http\Middleware\PreloadHeadAssets;
 use App\Modules\Storefront\Http\Middleware\ShowSiteStatePage;
 use App\Modules\Storefront\Http\Middleware\StorefrontSession;
+use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Http\Controllers\CaddyAskController;
 use App\Modules\Tenancy\Http\Middleware\ServeOnPrimaryDomain;
 use App\Modules\Tenancy\Http\Middleware\SetCurrentSite;
+use App\Modules\Tenancy\Models\Site;
 use App\Modules\Theme\Theming\SiteSeo;
 use Illuminate\Auth\Events\Verified;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
@@ -176,10 +179,12 @@ Route::domain((string) config('tenancy.platform_host'))
             ->where('any', '.*')->name('platform.admin-unknown');
     });
 
-// Protected: platform operators only (EnsurePlatformAccess). 2FA is enforced at login
-// (TOTP or email-OTP), so the TOTP-enrollment ' 2fa' gate is not layered here.
+// Protected: platform operators only (EnsurePlatformAccess). Signing in takes a second step (the
+// authenticator app, or an e-mailed code for staff without one); working here also needs the app
+// turned on (owner decision 03/12/2026): without it an operator reaches only the account page and
+// what it uses (RequireConsoleAuthenticator, also on /livewire/update).
 Route::domain((string) config('tenancy.platform_host'))
-    ->middleware([AddServerTiming::class, 'web', 'auth', 'auth.session', 'platform', SetLocale::class, TrackSignedInDevice::class])
+    ->middleware([AddServerTiming::class, 'web', 'auth', 'auth.session', 'platform', SetLocale::class, TrackSignedInDevice::class, RequireConsoleAuthenticator::class])
     ->group(function (): void {
         // Operator tenant management (read-only). `tenants` is GLOBAL (D6) — queried with no
         // tenant context; addressed by ulid (D2, never the raw id).
@@ -192,6 +197,10 @@ Route::domain((string) config('tenancy.platform_host'))
         // One site's domain names; reading needs platform.sites.view, changing platform.sites.manage
         // (checked by the component on every request, including Livewire updates).
         Route::get('/sites/{ulid}/domains', DomainSettings::class)->name('platform.sites.domains');
+        // One site's approval workflow per content type (also the website page's «Quy trình duyệt» tab);
+        // seeing it needs platform.sites.view, changing a flow platform.workflows.manage (checked by
+        // the component on every request, including Livewire updates).
+        Route::get('/sites/{ulid}/workflows', WorkflowSettings::class)->name('platform.sites.workflows');
         Route::get('/audit', AuditIndex::class)->name('platform.audit.index');
         // "Đăng nhập hỗ trợ": every support session, read out of the audit trail; needs
         // platform.sites.impersonate (checked by the component on every request, actions included).
@@ -202,6 +211,16 @@ Route::domain((string) config('tenancy.platform_host'))
         Route::get('/support/back', SupportBackController::class)->name('platform.support.back');
         // "Thông báo": the console has no notification store yet — the page shows its empty state.
         Route::get('/notifications', PlatformNotifications::class)->name('platform.notifications');
+        // "Tài khoản của tôi": the operator's own account, the same page as a website's (own
+        // profile, password, two-step sign-in, devices, linked accounts, preferences).
+        Route::get('/account', Account::class)->name('platform.account');
+        // «Liên kết» on that page: links Google/Facebook to the operator's own account, on the
+        // platform's shared app. The console has no social sign-in, so this start only ever links
+        // (never signs in or makes an account); the shared callback returns to /account?tab=linked.
+        // A form post with the page's CSRF token, so another site cannot start a link for them.
+        Route::post('/oauth/{provider}/start', [OAuthController::class, 'connectFromConsole'])
+            ->where('provider', '[a-z]+')
+            ->name('platform.oauth.start');
         // Plans and features (+ the read-only website types at #loai-website); writes need platform.billing.manage
         Route::get('/plans', PlansIndex::class)->name('platform.plans.index');
         Route::get('/plans/new', PlanEdit::class)->name('platform.plans.create');
@@ -340,9 +359,14 @@ Route::prefix(config('admin.prefix', 'admin'))
         // The site's domain names: whoever holds domains.view may look, domains.manage may change.
         // The component checks both itself (no route gate: a viewer gets the no-permission card).
         Route::get('/settings/domains', DomainSettings::class)->name('admin.settings.domains');
-        // Approval-workflow switchboard — platform operators only (no tenant role template
-        // grants this permission; super_admin passes via Gate::before).
-        Route::get('/settings/workflows', WorkflowSettings::class)->middleware('can:platform.workflows.manage')->name('admin.settings.workflows');
+        // The approval-workflow switchboard moved to the platform console: the older address sends an
+        // operator to this website's «Quy trình duyệt» tab there. The gate stays (no tenant role template
+        // grants the permission; super_admin passes via Gate::before), so a member learns nothing. 302,
+        // not 301: the target depends on the website and must not be cached by the browser.
+        Route::get('/settings/workflows', fn () => redirect()->route('platform.sites.show', [
+            'ulid' => Site::query()->whereKey(app(CurrentSite::class)->id())->value('ulid'),
+            'tab' => 'quy-trinh',
+        ]))->middleware('can:platform.workflows.manage')->name('admin.settings.workflows');
 
         // Per-user Customizer persistence (fetch/JSON) — any authenticated member, own prefs only.
         Route::post('/theme-preference', [ThemePreferenceController::class, 'store'])->name('admin.theme.save');
@@ -485,10 +509,12 @@ Route::get('/oauth/facebook/data-deletion/{code}', [FacebookDataDeletionControll
     ->middleware(['web', 'throttle:'.FacebookDataDeletionController::LIMITER])
     ->name('oauth.facebook.deletion.status');
 
-// ── Auth + 2FA-setup redirect targets (stubs until P1 UIs; precede the catch-all) ─
+// ── Auth redirect target (stub until a P1 UI; precedes the catch-all) ─
 Route::get('/login', fn () => response()->json(['message' => 'Authentication required.'], 401))
     ->name('login');
 
+// No gate sends anyone here (the console's authenticator gate opens the account page instead); kept
+// because it keeps «/two-factor/…» a system address on every website (RedirectRules).
 Route::get('/two-factor/setup', fn () => response()->json(['message' => 'Two-factor authentication setup required.'], 423))
     ->name('two-factor.setup');
 

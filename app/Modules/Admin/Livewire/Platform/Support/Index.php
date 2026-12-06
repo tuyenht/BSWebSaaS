@@ -2,6 +2,7 @@
 
 namespace App\Modules\Admin\Livewire\Platform\Support;
 
+use App\Modules\Admin\Livewire\Concerns\ConsoleOnly;
 use App\Modules\Admin\Support\SupportSessions;
 use App\Modules\Admin\Support\SupportSignIn;
 use App\Modules\Identity\Models\User;
@@ -35,6 +36,8 @@ use Livewire\Component;
 #[Layout('admin::layouts.platform')]
 final class Index extends Component
 {
+    use ConsoleOnly;
+
     public const string PREFS = 'platform.support';
 
     /** The optional columns, in the screen's order (also what a phone card may show). */

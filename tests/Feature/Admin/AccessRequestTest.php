@@ -270,7 +270,7 @@ it('offers nothing to ask where there is nothing to ask: the list itself, a lone
     $list = $this->actingAs($editor)->get('http://a.test/admin/content')->assertOk()->getContent();
     $this->actingAs($editor)->post('http://a.test/admin/access-requests', askFor('admin.entries.index'))->assertStatus(422);
 
-    $billing = User::factory()->create();
+    $billing = User::factory()->withAuthenticatorApp()->create();
     app(PlatformAccess::class)->onPlatform(fn () => $billing->assignRole('billing'));
     app(PlatformAccess::class)->forgetMemo();
     $sites = $this->actingAs($billing)->get('http://'.config('tenancy.platform_host').'/sites')->assertOk()->getContent();
@@ -305,7 +305,7 @@ it('lets nobody ask while support staff are signed in as the member', function (
     $requests = app(AccessRequests::class);
 
     $before = app(Tenancy::class)->enter(1, fn (): ?string => $requests->askable($member, 'admin.settings.general'));
-    $staff = User::factory()->create();
+    $staff = User::factory()->withAuthenticatorApp()->create();
     app(PlatformAccess::class)->onPlatform(fn () => $staff->assignRole('support'));
     app(PlatformAccess::class)->forgetMemo();
     app(SupportSession::class)->start($staff, $member, 1, 'Hỗ trợ kiểm tra lỗi', now()->addMinutes(30));

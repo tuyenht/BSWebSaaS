@@ -59,11 +59,11 @@ it('consumes a recovery code exactly once', function (): void {
         ->and($service->consumeRecoveryCode($user->refresh(), $code))->toBeFalse();
 });
 
-it('takes a recovery code typed in capitals or with spaces around it, once', function (): void {
+it('takes a recovery code typed in small letters, with spaces or without its dash, once', function (): void {
     [$user, $codes] = recoveryMember();
     $service = app(TwoFactorService::class);
 
-    expect($service->consumeRecoveryCode($user, '  '.strtoupper($codes[0]).' '))->toBeTrue()
+    expect($service->consumeRecoveryCode($user, '  '.strtolower(str_replace('-', ' ', $codes[0])).' '))->toBeTrue()
         ->and($service->consumeRecoveryCode($user->fresh(), $codes[0]))->toBeFalse()
         ->and(storedRecoveryCodes($user))->not->toContain($codes[0])
         ->and($service->consumeRecoveryCode($user->fresh(), '   '))->toBeFalse();
@@ -150,4 +150,112 @@ it('takes a recovery code inside a transaction the request already holds', funct
 
     expect($ok)->toBeTrue()
         ->and(storedRecoveryCodes($user))->toBe(array_slice($codes, 1));
+});
+
+it('refuses a move for a member loaded before the secret changed, reading the row again under its lock', function (): void {
+    [$user] = recoveryMember();
+    $service = app(TwoFactorService::class);
+    $stale = User::query()->findOrFail($user->id); // the request loaded the member here
+    $from = $service->fingerprint($stale->two_factor_secret);
+
+    // meanwhile another request moved the app (or turned it off and on again)
+    $changed = $service->generateSecret();
+    User::query()->findOrFail($user->id)->forceFill(['two_factor_secret' => $changed])->save();
+
+    $new = $service->generateSecret();
+    expect($service->moveTo($stale, $from, $new, totpCode($new), null))->toBe(TwoFactorService::MOVE_CHANGED)
+        ->and(User::query()->findOrFail($user->id)->two_factor_secret)->toBe($changed);
+});
+
+it('refuses a move with a recovery code used after the member was loaded, reading the row again under its lock', function (): void {
+    [$user, $codes] = recoveryMember();
+    $service = app(TwoFactorService::class);
+    $stale = User::query()->findOrFail($user->id);
+    $from = $service->fingerprint($stale->two_factor_secret);
+
+    // the same code signs in elsewhere meanwhile
+    expect($service->consumeRecoveryCode(User::query()->findOrFail($user->id), $codes[0]))->toBeTrue();
+    $secret = User::query()->findOrFail($user->id)->two_factor_secret;
+
+    $new = $service->generateSecret();
+    expect($service->moveTo($stale, $from, $new, totpCode($new), TwoFactorService::recoveryDigest($codes[0])))
+        ->toBe(TwoFactorService::MOVE_RECOVERY_GONE)
+        ->and(User::query()->findOrFail($user->id)->two_factor_secret)->toBe($secret)
+        ->and(storedRecoveryCodes($user))->toBe(array_slice($codes, 1));
+});
+
+it('issues 8 recovery codes of 8 capitals and digits, without 0, O, 1 or I', function (): void {
+    [, $codes] = recoveryMember();
+
+    expect($codes)->toHaveCount(8)
+        ->and(array_unique($codes))->toHaveCount(8);
+    foreach ($codes as $code) {
+        expect($code)->toMatch('/^[ABCDEFGHJKLMNPQRSTUVWXYZ2-9]{4}-[ABCDEFGHJKLMNPQRSTUVWXYZ2-9]{4}$/');
+    }
+});
+
+it('still takes a recovery code issued earlier as 10 small letters and digits, however it is typed, once', function (): void {
+    [$user] = recoveryMember();
+    $user->forceFill(['two_factor_recovery_codes' => ['abcde-12345', 'fghij-67890']])->save();
+    $service = app(TwoFactorService::class);
+
+    expect($service->hasRecoveryCode($user->fresh(), 'ABCDE12345'))->toBeTrue()
+        ->and(TwoFactorService::recoveryDigest('abcde-12345'))->toBe(TwoFactorService::recoveryDigest(' ABCDE 12345 '))
+        ->and($service->consumeRecoveryCode($user->fresh(), 'ABCDE-12345'))->toBeTrue()
+        ->and($service->consumeRecoveryCode($user->fresh(), 'abcde-12345'))->toBeFalse()
+        ->and(storedRecoveryCodes($user))->toBe(['fghij-67890'])
+        ->and($service->hasRecoveryCode($user->fresh(), 'fghij67890'))->toBeTrue();
+});
+
+it('tells a recovery code by its shape, new or issued earlier', function (string $typed, bool $expected): void {
+    expect(TwoFactorService::looksLikeRecoveryCode($typed))->toBe($expected);
+})->with([
+    'new' => ['ABCD-2345', true],
+    'new in small letters without its dash' => ['abcd2345', true],
+    'new with spaces' => [' ABCD 2345 ', true],
+    'earlier' => ['abcde-12345', true],
+    'earlier in capitals without its dash' => ['ABCDE12345', true],
+    'too short' => ['ABC-2345', false],
+    'six digits' => ['123456', false],
+    'a dash in the wrong place' => ['ABCDE-234', false],
+    'empty' => ['', false],
+]);
+
+it('finishes a move started before codes were compared in capitals, taking the earlier code once', function (): void {
+    [$user] = recoveryMember();
+    $user->forceFill(['two_factor_recovery_codes' => ['abcde-12345', 'fghij-67890']])->save();
+    $service = app(TwoFactorService::class);
+    $member = User::query()->findOrFail($user->id);
+    $from = $service->fingerprint($member->two_factor_secret);
+    // what such a move kept in its session: the keyed hash of the code in small letters
+    $kept = hash_hmac('sha256', 'two-factor-recovery|abcde-12345', (string) config('app.key'));
+
+    $new = $service->generateSecret();
+    expect($service->moveTo($member, $from, $new, totpCode($new), $kept))->toBe(TwoFactorService::MOVED)
+        ->and(storedRecoveryCodes($user))->toBe(['fghij-67890']);
+});
+
+it('refuses a move resumed with the earlier hash once that code was taken meanwhile', function (): void {
+    [$user] = recoveryMember();
+    $user->forceFill(['two_factor_recovery_codes' => ['abcde-12345', 'fghij-67890']])->save();
+    $service = app(TwoFactorService::class);
+    $member = User::query()->findOrFail($user->id);
+    $from = $service->fingerprint($member->two_factor_secret);
+    $kept = hash_hmac('sha256', 'two-factor-recovery|abcde-12345', (string) config('app.key'));
+
+    expect($service->consumeRecoveryCode(User::query()->findOrFail($user->id), 'abcde-12345'))->toBeTrue();
+    $new = $service->generateSecret();
+    expect($service->moveTo($member, $from, $new, totpCode($new), $kept))->toBe(TwoFactorService::MOVE_RECOVERY_GONE)
+        ->and(storedRecoveryCodes($user))->toBe(['fghij-67890']);
+});
+
+it('never takes a code of one shape for a stored code of the other', function (): void {
+    [$user] = recoveryMember();
+    $user->forceFill(['two_factor_recovery_codes' => ['abcde-12345', 'ABCD-2345']])->save();
+    $service = app(TwoFactorService::class);
+
+    expect($service->hasRecoveryCode($user->fresh(), 'ABCDE-2345'))->toBeFalse()
+        ->and($service->hasRecoveryCode($user->fresh(), 'ABCD-12345'))->toBeFalse()
+        ->and($service->consumeRecoveryCode($user->fresh(), 'abcd2345'))->toBeTrue()
+        ->and(storedRecoveryCodes($user))->toBe(['abcde-12345']);
 });

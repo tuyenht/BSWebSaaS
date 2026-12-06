@@ -6,6 +6,7 @@ namespace App\Modules\Provisioning\ContentPack;
 
 use App\Modules\Admin\Support\Entries\SectionListViews;
 use App\Modules\Catalog\Models\Product;
+use App\Modules\Catalog\Support\ProductDescriptionUsage;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Menu;
 use App\Modules\Cms\Models\MenuAssignment;
@@ -255,6 +256,9 @@ final readonly class Backup
             'images' => $product->images->map(fn (Model $row): array => $row->attributesToArray())->all(),
             'routes' => SiteRoute::query()->where('product_id', $id)->get()->map(fn (Model $row): array => $row->attributesToArray())->all(),
             'categories' => $this->pivot('product_taxonomies', 'product_id', $id),
+            // The "in use" rows of the pictures its descriptions show, rewritten when one changes.
+            'mediables' => array_values(DB::table('mediables')->where('site_id', $this->site->id())->where('mediable_type', ProductDescriptionUsage::OWNER)
+                ->where('mediable_id', $id)->orderBy('id')->get()->map(fn (object $row): array => Cast::arr((array) $row))->all()),
         ];
     }
 

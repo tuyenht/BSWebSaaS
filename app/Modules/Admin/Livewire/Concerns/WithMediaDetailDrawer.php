@@ -205,7 +205,7 @@ trait WithMediaDetailDrawer
         }
         $this->single = true;
         $this->purgeAll = false;
-        $this->askPurgeOpen = true;
+        $this->openPurgeQuestion(); // a brand image alone is not asked about: it stays in the Trash
     }
 
     /** «Khôi phục» for the open trashed file (with media.delete.own, only what this person put in). */
@@ -253,8 +253,8 @@ trait WithMediaDetailDrawer
         $trashed = $media->trashed();
         $image = str_starts_with($media->mime, 'image/');
         $urls = app(MediaUrlResolver::class);
-        $usages = app(MediaUsageLocator::class)->usagesFor($media, $source);
-        $groups = ['product' => [], 'cover' => [], 'content' => [], 'brand' => []];
+        ['listed' => $usages, 'more' => $more, 'total' => $total] = app(MediaUsageLocator::class)->placesOf($media, $source);
+        $groups = ['product' => [], 'description' => [], 'cover' => [], 'content' => [], 'brand' => []];
         foreach ($usages as $u) {
             $groups[$u['role'] === 'gallery' ? 'product' : $u['role']][] = $u;
         }
@@ -275,7 +275,7 @@ trait WithMediaDetailDrawer
         } elseif (! $trashed && $own && ! $mayTrash) {
             $why = ! $mine
                 ? __('media.drw.why_theirs', ['name' => $uploader !== '' ? $uploader : __('media.drw.someone')])
-                : __('media.drw.why_used', ['n' => count($usages)]);
+                : __('media.drw.why_used', ['n' => $total]);
         }
 
         $retention = Cast::int(config('media.trash_retention_days', 30), 30);
@@ -306,7 +306,9 @@ trait WithMediaDetailDrawer
             'base' => $this->detailBase,
             'uploader' => $uploader,
             'groups' => array_filter($groups),
-            'useN' => count($usages),
+            'useN' => $total,
+            // the places of each group beyond the ones listed (products, or any place for cover and content)
+            'more' => ['product' => $more['gallery'], 'description' => $more['description'], 'cover' => $more['cover'], 'content' => $more['content']],
             'mayTrash' => $mayTrash && MediaDeleteRights::some(),
             'mayRestore' => $mayRestore,
             'why' => $why,

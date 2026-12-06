@@ -35,7 +35,7 @@ final class FormComponent implements Component
     public function schema(): array
     {
         return [
-            'form_key' => ['type' => 'text', 'default' => 'contact'],
+            'form_key' => ['type' => 'text', 'default' => 'contact', 'translate' => false],
             // The form's title on this page; empty means the form's own name.
             'heading' => ['type' => 'text'],
             // Optional, opt-in: a line under the heading, and a map that puts the form in a card beside it.

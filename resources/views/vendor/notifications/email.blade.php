@@ -33,11 +33,11 @@
 @endif
 @else
 @if ($level === 'error')
-# @lang('Whoops!')
+# @lang('auth.mail_whoops')
 @elseif ($brand !== null)
-<x-mail::brand-heading :color="$brand['color']">@lang('Hello!')</x-mail::brand-heading>
+<x-mail::brand-heading :color="$brand['color']">@lang('auth.mail_hello')</x-mail::brand-heading>
 @else
-# @lang('Hello!')
+# @lang('auth.mail_hello')
 @endif
 @endif
 
@@ -76,7 +76,7 @@
 @if (! empty($salutation))
 {{ $salutation }}
 @else
-@lang('Regards,')<br>
+@lang('auth.mail_regards')<br>
 {{ $brand !== null && $brand['name'] !== '' ? $brand['name'] : config('app.name') }}
 @endif
 @endisset
@@ -86,8 +86,7 @@
 <x-slot:subcopy>
 <x-mail::subcopy>
 @lang(
-    "If you're having trouble clicking the \":actionText\" button, copy and paste the URL below\n".
-    'into your web browser:',
+    'auth.mail_button_trouble',
     [
         'actionText' => $actionText,
     ]
@@ -100,7 +99,7 @@
 <x-slot:footer>
 @if ($brand === null)
 <x-mail::footer>
-© {{ date('Y') }} {{ config('app.name') }}. @lang('All rights reserved.')
+© {{ date('Y') }} {{ config('app.name') }}. @lang('auth.rights')
 </x-mail::footer>
 @else
 <x-mail::brand-signature :brand="$brand" />

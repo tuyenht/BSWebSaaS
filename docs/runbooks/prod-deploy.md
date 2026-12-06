@@ -179,7 +179,7 @@ Rollback: the old code ignores the table; `down()` drops it and no source data i
 - Rotating `APP_KEY` ends every device listed under "Tài khoản của tôi › Phiên đăng nhập" (each member signs in again) and voids the marks of devices signed out from there: the device keys and password fingerprints are keyed with it. Rotate at a quiet hour and expect every member to sign in again.
 - The superuser password is **not** in `.env`. It lives in `/opt/bswebsaas/secrets/db-admin.env` (`DB_ADMIN_PASSWORD` and `POSTGRES_PASSWORD`, the same value; root only), read by the `postgres` and `migrate` services alone.
   - `DB_ADMIN_USERNAME` stays in `.env`: the postgres service, its healthcheck and every `psql -U "$POSTGRES_USER"` in the backup scripts need it.
-  - A production app process that loads the password anyway logs a critical line on boot: `docker logs --since 10m bsweb_prod_app 2>&1 | grep -c 'superuser database password'` should print 0.
+  - A production app process that loads the password anyway logs a critical line on boot: `grep -a 'superuser database password' /opt/bswebsaas/prod/storage/logs/laravel.log | tail -1` should show nothing newer than the last reload (the file's times are UTC).
   - Postgres reads the file only to initialise an empty data directory, so a host without it keeps running; only `migrate` fails (it cannot sign in).
 
 ### Moving the superuser password out of the app (once per host)
@@ -209,7 +209,7 @@ Rollback (any step): `sed -i '/^DB_ADMIN_PASSWORD=/d' /opt/bswebsaas/prod/.env &
 ## After
 
 - Check from the host: `docker exec bsweb_prod_app curl -sI -H 'Host: <domain>' http://localhost:80/<path>`. Octane listens on :80.
-- Errors go to the container's stderr: `docker logs --since 10m bsweb_prod_app`. `storage/logs/laravel.log` is not written.
+- The app, Horizon and the scheduler log to `/opt/bswebsaas/prod/storage/logs/laravel.log` (times in UTC; time and level only, since a message can hold personal data): `grep -aoE '^\[[^]]+\] [a-z]+\.(ERROR|CRITICAL|ALERT|EMERGENCY)' /opt/bswebsaas/prod/storage/logs/laravel.log | tail -5`. `docker logs` holds only what the server processes print themselves, such as a crash at start; it carries no line of Laravel's log, so an empty result there proves nothing.
 - No app process holds the superuser password: in the process environment, `/app/.env` or the config cache. The check prints only SET or nothing, never a value; expect `env= dotenv-lines=0` and `config-cache=unset` for each container:
   ```bash
   for c in bsweb_prod_app bsweb_prod_horizon bsweb_prod_scheduler; do

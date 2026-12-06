@@ -108,6 +108,7 @@ use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Tenancy\Services\SiteCounters;
 use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Theming\AiCrawlerCheck;
+use Dom\HTMLDocument;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Http\Exceptions\ThrottleRequestsException;
@@ -298,6 +299,41 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     ])->assertOk()->getContent();
     expect($frame)->toContain('data-pb-i="4"', 'name="bs-pb"');
     file_put_contents($dir.'/editor-builder-frame.html', $frame);
+    // pages of 20 and 100 blocks (the most a page takes), each with its frame's page: builder-check
+    // measures each press's first answer on screen with them
+    foreach ([20, 100] as $many) {
+        $long = app(Tenancy::class)->enter(1, function () use ($owner, $many): Entry {
+            $entry = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'author_id' => $owner->id]);
+            $blocks = array_map(fn (int $k): array => ['type' => $k % 2 === 0 ? 'richtext' : 'cta', 'props' => ['heading' => 'Khối số '.($k + 1)]], range(0, $many - 1));
+            $entry->translations()->create(['locale' => 'vi', 'title' => 'Trang '.$many.' khối', 'slug' => 'trang-'.$many.'-khoi', 'status' => 'draft', 'body' => ['blocks' => $blocks]]);
+
+            return $entry;
+        });
+        app('livewire')->flushState();
+        $longHtml = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$long->ulid.'/edit')->assertOk()->getContent();
+        expect($longHtml)->toContain('data-pb-pick="'.($many - 1).'"');
+        file_put_contents($dir.'/editor-'.$many.'.html', $longHtml);
+        $longBlocks = app(Tenancy::class)->enter(1, fn (): array => $long->translations()->where('locale', 'vi')->firstOrFail()->body['blocks']);
+        $longFrame = $this->actingAs($owner)->post('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$long->ulid.'/builder-preview', [
+            'locale' => 'vi', 'title' => 'Trang '.$many.' khối', 'blocks' => json_encode($longBlocks, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 'nonce' => str_repeat('0', 32),
+        ])->assertOk()->getContent();
+        expect($longFrame)->toContain('data-pb-i="'.($many - 1).'"');
+        file_put_contents($dir.'/editor-builder-frame-'.$long->ulid.'.html', $longFrame);
+    }
+    // «Mẫu trang dựng sẵn» (board 27): the template dialog is drawn while the builder is open; its markup,
+    // taken from the open builder, goes into the editor screen so axe reads the dialog on its own.
+    app('livewire')->flushState();
+    $open = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$page->ulid.'/edit?builder=1')->assertOk()->getContent();
+    $openDoc = HTMLDocument::createFromString($open, LIBXML_NOERROR);
+    $picker = $openDoc->querySelector('[data-tpl-picker]');
+    expect($picker)->not->toBeNull()
+        ->and($html)->toContain('data-tpl-open');
+    file_put_contents($dir.'/editor-templates.html', str_replace('</body>', $openDoc->saveHtml($picker).'</body>', $html));
+    // «Chọn khối để chèn» (board 27), opened from the frame's «Chèn khối vào đây»: the same way.
+    $insert = $openDoc->querySelector('[data-ins-picker]');
+    expect($insert)->not->toBeNull()
+        ->and($openDoc->saveHtml($insert))->toContain('data-ins-type="hero"', 'data-ins-preset=', e(__('entries.ins.ready')));
+    file_put_contents($dir.'/editor-insert.html', str_replace('</body>', $openDoc->saveHtml($insert).'</body>', $html));
 
     // Khách liên hệ: the inbox and one quote lead, whose answers sit under the form's labels and
     // whose ticked consent box shows the sentence stored with the lead.
@@ -453,7 +489,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     // The platform Audit log, as a support operator, with a member's row and a support sign-in row.
     DB::connection('pgsql_admin')->statement('truncate audit_logs restart identity cascade');
     $this->artisan('rbac:sync')->assertSuccessful(); // the platform roles
-    $operator = User::factory()->create(['name' => 'Lê Hoàng Phúc']);
+    $operator = User::factory()->withAuthenticatorApp()->create(['name' => 'Lê Hoàng Phúc']);
     app(PlatformAccess::class)->onPlatform(fn () => $operator->assignRole('support'));
     app(PlatformAccess::class)->forgetMemo();
     $agent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130.0 Safari/537.36';
@@ -471,7 +507,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     }
 
     // The same log as the platform super-admin, who also gets "Dọn nhật ký" in the tool row.
-    $top = User::factory()->create(['name' => 'Trần Thu Hà']);
+    $top = User::factory()->withAuthenticatorApp()->create(['name' => 'Trần Thu Hà']);
     app(PlatformAccess::class)->onPlatform(fn () => $top->assignRole('super_admin'));
     app(PlatformAccess::class)->forgetMemo();
     $this->flushSession();
@@ -623,7 +659,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $admin->statement('truncate tenant_history restart identity cascade');
     $admin->table('tenants')->update(['plan_id' => null]);
     $admin->statement('delete from plans');
-    $billing = User::factory()->create(['name' => 'Phạm Minh Châu']);
+    $billing = User::factory()->withAuthenticatorApp()->create(['name' => 'Phạm Minh Châu']);
     app(PlatformAccess::class)->onPlatform(fn () => $billing->assignRole('billing'));
     app(PlatformAccess::class)->forgetMemo();
     $plans = app(PlatformPlans::class);
@@ -649,24 +685,30 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     file_put_contents($dir.'/plans-billing.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
     $admin->table('tenants')->update(['plan_id' => null]); // the screens below show the site's own limits, not the plan's
 
-    // The approval workflow settings, one collection on and one off, as the platform super-admin.
-    app(Tenancy::class)->enter(1, function () use ($top): void {
-        foreach ([['pv-news', 'Dự án', 'du-an-pv', true], ['pv-jobs', 'Tuyển dụng', 'tuyen-dung-pv', false]] as [$key, $label, $slug, $on]) {
+    // The approval workflow settings of one website, one collection on and one off, as the platform
+    // super-admin on the console: the stand-alone screen and the website page's «Quy trình duyệt» tab.
+    // The console enters the website's context itself, so the page is driven outside any context.
+    foreach ([['pv-news', 'Dự án', 'du-an-pv', true], ['pv-jobs', 'Tuyển dụng', 'tuyen-dung-pv', false]] as [$key, $label, $slug, $on]) {
+        app(Tenancy::class)->enter(1, function () use ($key, $label, $slug): void {
             $category = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 0]);
             $category->translations()->create(['locale' => 'vi', 'name' => $label, 'slug' => $slug]);
             ContentSection::query()->create(['key' => $key, 'label' => $label, 'entry_type' => 'post', 'taxonomy_id' => $category->id,
                 'permission_prefix' => 'entries', 'sort_order' => 1]);
-            Livewire::actingAs($top)->test(WorkflowSettings::class)
-                ->call('save', [['key' => $key, 'template' => 'admin_approval', 'active' => $on, 'from' => ['template' => null, 'active' => false]]])->assertReturned(true);
-        }
-    });
-    $this->flushSession();
-    $html = $this->actingAs($top)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/workflows')->assertOk()->getContent();
-    // every collection's row carries its switch (shown once it has a flow); only "Dự án" is on
-    expect(substr_count($html, 'role="switch"'))->toBeGreaterThanOrEqual(2)
-        ->and(substr_count($html, 'aria-checked="true"'))->toBe(1)
-        ->and($html)->toContain('Dự án', 'Tuyển dụng');
-    file_put_contents($dir.'/workflows.html', $html);
+        });
+        Livewire::actingAs($top)->test(WorkflowSettings::class, ['ulid' => $siteUlid])
+            ->call('save', [['key' => $key, 'template' => 'admin_approval', 'active' => $on, 'from' => ['template' => null, 'active' => false]]])->assertReturned(true);
+    }
+    foreach (['workflows' => '/sites/'.$siteUlid.'/workflows', 'site-workflow' => '/sites/'.$siteUlid.'?tab=quy-trinh'] as $name => $path) {
+        $this->flushSession();
+        app(PlatformAccess::class)->forgetMemo();
+        $html = $this->actingAs($top)->get($platform.$path)->assertOk()->getContent();
+        // every collection's row carries its switch (shown once it has a flow); only "Dự án" is on
+        expect(substr_count($html, 'role="switch"'))->toBeGreaterThanOrEqual(2)
+            ->and(substr_count($html, 'aria-checked="true"'))->toBe(1)
+            ->and($html)->toContain('Dự án', 'Tuyển dụng');
+        file_put_contents($dir.'/'.$name.'.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
+    }
+    expect(file_get_contents($dir.'/site-workflow.html'))->toContain(e(__('admin.psites.wf_save_region')), e(__('admin.psites.wf_lang_note', ['lang' => 'Tiếng Việt'])));
 
     // The domain screen with its "add a name" dialog open on the first step (the www switch).
     $this->flushSession();
@@ -729,6 +771,18 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $this->flushSession();
     $html = $this->actingAs($top)->get($platform.'/notifications')->assertOk()->getContent();
     file_put_contents($dir.'/notifications-platform.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
+
+    // «Tài khoản của tôi» on the console (board 23, plane «Nền tảng»): the profile, and Tùy chọn with
+    // the console's note in place of the notification table. Drawn for staff who have not turned the
+    // authenticator app on yet: the page they land on, under the board's warning.
+    $newcomer = User::factory()->create(['name' => 'Trần Thu Hà']);
+    app(PlatformAccess::class)->onPlatform(fn () => $newcomer->assignRole('super_admin'));
+    app(PlatformAccess::class)->forgetMemo();
+    foreach (['account-platform' => '/account', 'account-platform-prefs' => '/account?tab=prefs'] as $name => $path) {
+        $this->flushSession();
+        $html = $this->actingAs($newcomer)->get($platform.$path)->assertOk()->getContent();
+        file_put_contents($dir.'/'.$name.'.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
+    }
 
     // The floating contact buttons: round buttons with a channel of the site's own, then the phone
     // bottom bar with the "Mua hàng" button (the site has two languages, so the language bar shows).
@@ -1103,7 +1157,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect($html)->toContain('Vì sao khách hàng chọn chúng tôi?', e(__('blocks.editor_save_back')));
     file_put_contents($dir.'/categories-band.html', $html);
     // The same tree while support staff are signed in for the owner: it only looks.
-    $staff = User::factory()->create(['name' => 'Lê Hoàng Phúc']);
+    $staff = User::factory()->withAuthenticatorApp()->create(['name' => 'Lê Hoàng Phúc']);
     app(PlatformAccess::class)->onPlatform(fn () => $staff->assignRole('support'));
     app(PlatformAccess::class)->forgetMemo();
     $html = $this->withSession(['support_session' => [
@@ -1672,7 +1726,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect($html)->toContain('data-state="noperm"');
     file_put_contents($dir.'/list-noperm.html', $html);
     // The platform's websites list for the billing group, which may not see websites: the console card
-    $billing = User::factory()->create(['name' => 'Phạm Thu Ngân']);
+    $billing = User::factory()->withAuthenticatorApp()->create(['name' => 'Phạm Thu Ngân']);
     app(PlatformAccess::class)->onPlatform(fn () => $billing->assignRole('billing'));
     app(PlatformAccess::class)->forgetMemo();
     $this->flushSession();
@@ -1807,17 +1861,22 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect($ownAsk)->toContain('giữ nguyên');
     file_put_contents($dir.'/media-trash-own-ask.html', $swap($html, $ownAsk, $media));
     // the file detail drawer: a picture with its Vietnamese description and an English one still
-    // missing, and a file in the Trash with «Khôi phục» and its days left
-    [$liveUlid, $trashUlid] = app(Tenancy::class)->enter(1, function (): array {
+    // missing, used as the cover of a post with a long title («Đang dùng ở» with a row that wraps),
+    // and a file in the Trash with «Khôi phục» and its days left
+    [$liveUlid, $trashUlid] = app(Tenancy::class)->enter(1, function () use ($owner): array {
         Media::query()->where('slug', 'anh-xuong-3')->update(['alt' => json_encode(['vi' => 'Máy phay CNC 5 trục đang gia công khuôn nhôm']),
             'title' => json_encode(['vi' => 'Máy phay CNC 5 trục'])]);
+        $covered = Entry::query()->create(['type' => 'post', 'status' => 'draft', 'author_id' => $owner->id,
+            'cover_media_id' => Media::query()->where('slug', 'anh-xuong-3')->value('id'), 'meta' => []]);
+        $covered->translations()->create(['locale' => 'vi', 'title' => 'Lắp đặt dây chuyền gia công CNC cho nhà máy số 3 tại Khu công nghiệp Quang Minh, Mê Linh',
+            'slug' => 'lap-dat-day-chuyen-cnc-nha-may-so-3', 'status' => 'draft', 'body' => ['blocks' => []]]);
         $gone = Media::query()->where('slug', 'anh-xuong-4')->firstOrFail();
         $gone->delete();
 
         return [(string) Media::query()->where('slug', 'anh-xuong-3')->value('ulid'), $gone->ulid];
     });
     $detail = app(Tenancy::class)->enter(1, fn (): string => $withSnapshot($library()->call('openDetail', $liveUlid)));
-    expect($detail)->toContain('data-bs-lazy="bsMediaDrawer"', 'wire:model="detailAlt.en"');
+    expect($detail)->toContain('data-bs-lazy="bsMediaDrawer"', 'wire:model="detailAlt.en"', 'Lắp đặt dây chuyền gia công CNC');
     file_put_contents($dir.'/media-detail.html', $swap($html, $detail, $media));
     $trashed = app(Tenancy::class)->enter(1, fn (): string => $withSnapshot(Livewire::actingAs($owner)->test(Library::class)
         ->call('setFolder', '~trash')->call('openDetail', $trashUlid)));
@@ -2028,5 +2087,5 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect(file_get_contents($dir.'/lead-trashed-toast.html'))->toContain(e(__('leads.toast_trashed')), 'undoLast')
         ->and(file_get_contents($dir.'/leads-trash.html'))->toContain('Lê Văn Tùng', e(__('leads.trash_days_left', ['n' => LeadTrash::daysLeft(now()->subDays(12), now())])))
         ->and(file_get_contents($dir.'/lead-trash-detail.html'))->toContain('data-state="in-trash"', 'restoreLead(');
-    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 187);
+    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 196);
 });

@@ -669,8 +669,11 @@ it('renders the member\'s own account page within its query budget', function ()
 
     $this->actingAs($user)->get('http://a.test/admin/account')->assertOk(); // warm the caches a signed-in member has
     $count = countQueries(fn () => $this->actingAs($user)->get('http://a.test/admin/account?tab=prefs')->assertOk());
+    // «Bảo mật» asks once whether the member is platform staff, who may not turn the app off
+    // (measured 17, the prefs tab 16).
+    $security = countQueries(fn () => $this->actingAs($user)->get('http://a.test/admin/account?tab=security')->assertOk());
 
-    expect($count)->toBeLessThanOrEqual($budget);
+    expect($count)->toBeLessThanOrEqual($budget)->and($security)->toBeLessThanOrEqual($budget);
 });
 
 /*
