@@ -148,10 +148,12 @@ chưa bảo đảm**, và gói mua thêm 500 lượt ảnh chỉ đạt 29% nế
 **Đã áp dụng trên canvas (06/12, owner giao «xử lý để luôn lãi > 30%»):** 30% giá gói tính cho AI · Viết bài trừ
 ×4 từ AI mỗi từ thân bài (`BSAI.WEIGHTS.post`) · ảnh kèm gói Chuyên nghiệp 120 → 50, Doanh nghiệp 320 → 120 · trần
 phần miễn phí: tạo lại ảnh ≤ 20% lượt ảnh/tháng, chấm lại ≤ 3 lần/bài (`BSAI.FREE`) · ảnh mua thêm chất lượng Thường.
-Kết quả kiểm: Cơ bản lãi thấp nhất 40% không cần trần; Chuyên nghiệp / Doanh nghiệp đạt 30% nhờ trần bảo vệ, nhưng
-ngưỡng chuyển sang model tiết kiệm thấp (≈ 9.800đ / 17.800đ chi vượt mức tiết kiệm mỗi tháng) ⇒ khách dùng nhiều
-sẽ sớm chạy model tiết kiệm. Nới chất lượng cần owner chọn: 35% giá gói (ngưỡng ≈ 44.000đ / 112.000đ) hoặc Viết
-bài ×6 (≈ 49.500đ / 137.000đ) hoặc 35% + ×6 (Chuyên nghiệp không cần trần, lãi thấp nhất 40%).
+Nghiệm thu (06/12) tìm thêm hai phần miễn phí chưa có trần: gợi ý từ khoá (nay ≤ 10 lượt/bài) và viết lại thân bài
+lần đầu nửa giá (nay thân bài viết lại đủ giá; nửa giá giữ cho tiêu đề / mô tả / tóm tắt). Kết quả: Cơ bản lãi thấp nhất
+39% không cần trần; Chuyên nghiệp / Doanh nghiệp đạt 30% nhờ trần, nhưng ngưỡng chuyển sang model tiết kiệm rất thấp
+(≈ 5.300đ / 4.400đ chi vượt mức tiết kiệm mỗi tháng) ⇒ khách dùng nhiều sẽ sớm chạy model tiết kiệm. Nới chất lượng cần
+owner chọn: 35% (≈ 40.000đ / 99.000đ) · ×6 (≈ 46.500đ / 128.000đ) · 35% + ×6 (Chuyên nghiệp không cần trần, lãi thấp
+nhất 39%; Doanh nghiệp ≈ 222.000đ).
 
 **Rủi ro đã thấy khi dựng console (suy luận từ hạn mức thật trong `ai-quota.js` + giá tra 06/12; tỉ lệ 20% giá gói
 cho AI là giả định):** gói Doanh nghiệp (2.690.000đ, 320 lượt ảnh) nếu để ảnh chất lượng Cao bằng GPT Image 2 high
