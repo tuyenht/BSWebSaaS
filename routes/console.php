@@ -162,6 +162,10 @@ Schedule::command('audit:prune')->monthlyOn(1, '03:30')->timezone('UTC')->withou
 Schedule::command('mail:months')->dailyAt('03:05')->timezone('UTC')->withoutOverlapping();
 Schedule::command('mail:prune')->dailyAt('03:35')->timezone('UTC')->withoutOverlapping();
 
+// The AI usage log is one table per month (UTC), kept 13 months: same pair as the mail log.
+Schedule::command('ai:usage-months')->dailyAt('03:10')->timezone('UTC')->withoutOverlapping();
+Schedule::command('ai:usage-prune')->dailyAt('03:40')->timezone('UTC')->withoutOverlapping();
+
 // Error notices: the morning summary of the counting day that just closed, at a local time set
 // explicitly (the app clock stays UTC). Mails only when there is something to say.
 Schedule::command('monitoring:summary')
