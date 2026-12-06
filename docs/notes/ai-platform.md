@@ -85,7 +85,14 @@ Mỗi lần gọi đi đúng một đường:
 3. **Chọn tuyến**: tuyến của gói (nếu có) hoặc mặc định → lọc model `active`, nhà cung cấp `active`, đủ năng
    lực, **chưa chạm trần chi tiêu ngày**, **mạch không ngắt** (nhà cung cấp lỗi liên tiếp thì tạm bỏ qua vài
    phút) → thử lần lượt, lỗi tạm thời (quá tải, hết hạn mức phía nhà cung cấp, mạng) thì sang dự phòng; lỗi
-   nội dung (từ chối, vượt độ dài) thì không thử tiếp.
+   nội dung (từ chối, vượt độ dài) thì không thử tiếp. Cụ thể (board `c-dieu-phoi-ai`, thẻ «Chuyển dự phòng tự
+   động»): thử lại 1 lần sau 1 giây trên cùng model với lỗi tạm thời → sang dự phòng kế tiếp khi vẫn lỗi / quá
+   thời gian chờ của việc (đặt theo việc) / quá tải / chạm trần ngày / nhà cung cấp tạm dừng → ngắt mạch 5 lỗi
+   trong 1 phút thì bỏ qua 2 phút. Mỗi việc phải có model của **ít nhất hai nhà cung cấp** (console chặn lưu nếu
+   thiếu). Dự phòng chỉ dùng model có điểm đối chiếu ≥ ngưỡng (mặc định 85). Hết đường mới báo khách, không trừ.
+   **Bảo vệ lãi**: cộng giá vốn tháng của cả thuê bao; chạm `trần = phần thu cho AI × (1 − lãi tối thiểu) −
+   giá vốn dùng hết hạn mức bằng model tiết kiệm` thì mọi việc của thuê bao chạy model tiết kiệm (rẻ nhất đạt
+   ngưỡng). Gói Miễn phí luôn chạy model tiết kiệm.
 4. **Chốt**: ghi `ai_usage_events` (giá vốn từ `ai_model_prices` hiệu lực lúc gọi), trừ thật số đã dùng, hoàn
    phần dư — tất cả trong một savepoint như dịch đang làm.
 5. Việc dài/hàng loạt (dịch cả website, ảnh nhiều phương án, viết bài có nghiên cứu) → hàng đợi Horizon; ưu
@@ -110,6 +117,13 @@ Mỗi lần gọi đi đúng một đường:
 
 Gói Cơ bản (490.000đ) dùng hết ước ~2 USD giá vốn AI, phần lớn ở ảnh ⇒ đủ biên để dùng model chất lượng cho
 chữ; tối ưu chi phí tập trung ở ảnh và tìm kiếm.
+
+**Quy tắc lãi (owner 06/12): lãi ≥ 30% ở mọi gói và mọi gói mua thêm, không gói nào lỗ.** Console kiểm
+«bảo đảm» theo trường hợp tệ nhất: khách dồn hết từ AI vào việc tốn nhất (Viết bài + nghiên cứu ≈ 16 lần giá
+mỗi từ của Dịch trang), mọi lần gọi rơi vào model đắt nhất trong tuyến kể cả dự phòng, giá đã hẹn tăng tính giá
+mới. Với hạn mức hiện tại trong `ai-quota.js`, phần thu cho AI 20% và lãi tối thiểu 30%: **cả ba gói trả tiền đều
+chưa bảo đảm**, và gói mua thêm 500 lượt ảnh chỉ đạt 29% nếu ảnh chất lượng Cao. Hướng xử lý cần owner chốt:
+xem PR #1255.
 
 **Rủi ro đã thấy khi dựng console (suy luận từ hạn mức thật trong `ai-quota.js` + giá tra 06/12; tỉ lệ 20% giá gói
 cho AI là giả định):** gói Doanh nghiệp (2.690.000đ, 320 lượt ảnh) nếu để ảnh chất lượng Cao bằng GPT Image 2 high
