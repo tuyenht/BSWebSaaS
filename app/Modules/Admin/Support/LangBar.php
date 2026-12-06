@@ -24,7 +24,9 @@ use Illuminate\Support\Facades\Lang;
  *   saved    every translatable field filled;
  *   ai       made by «Dịch sang N ngôn ngữ» and not saved from the editor since («AI vừa dịch — chưa
  *            kiểm», Entries\EntryAiTranslation's mark); a stale version stays stale.
- * The board's "Đang dịch…" is the button's own state while it runs, never a version's.
+ * "Đang dịch…" is never a stored state of a version: it is a live overlay the editor sets on a pill
+ * while that language's translate part is pending or running (lang-bar `busy` prop), cleared when the
+ * part finishes, fails or is cancelled.
  *
  * A screen reads its rows once per load (and again after it saves), then hands them here.
  */

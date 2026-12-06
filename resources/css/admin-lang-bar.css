@@ -106,6 +106,11 @@
         background: var(--color-info);
     }
 
+    /* «Đang dịch…»: its part of «Dịch sang N ngôn ngữ» is queued or running (board 07, KM.busy) */
+    .lb-dot[data-k='busy'] {
+        background: var(--color-primary-text);
+    }
+
     .lb-star {
         display: inline-flex;
         color: var(--color-warning);
@@ -193,6 +198,11 @@
     .lb-chip[data-k='stale'] {
         background: color-mix(in srgb, var(--color-danger) 12%, transparent);
         color: var(--color-danger-text);
+    }
+
+    .lb-chip[data-k='busy'] {
+        background: color-mix(in srgb, var(--color-primary-text) 12%, transparent);
+        color: var(--color-primary-text);
     }
 
     .lb-chip[data-k='ai'] {

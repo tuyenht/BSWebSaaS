@@ -4,6 +4,7 @@
     'focus' => null,
     'pick' => null,
     'aiLines' => [],
+    'busy' => false,
 ])
 @php
     // The language bar of an editor that writes one version per language (board 07 «Bài viết / Trang —
@@ -26,6 +27,11 @@
     // ngôn ngữ» and «Còn N từ AI»). A version AI made and nobody saved since is `ai` («AI vừa dịch — chưa
     // kiểm»): its line says so, and $aiLines (the report of that translation) follow it.
     //
+    // $busy: the page runs «Dịch sang N ngôn ngữ» / «Dịch bản X» (board 07): its Alpine scope holds `aiPending`,
+    // the languages whose part is queued or running. Each such version (never the source) shows «Đang dịch…»
+    // — accent dot, that state in its tip / aria-label, aria-busy, its row in the panel, the chip when it is
+    // the open one — until its part is done, failed or cancelled. Off: nothing here reads `aiPending`.
+    //
     // Wide: one pill per language (a status dot, the name, a star on the source), the open version's
     // state, then how many versions are complete. When the pills do not all fit, the last ones
     // (never the source nor the open one) give way to «+N», which opens the panel of every version;
@@ -44,8 +50,12 @@
         $short = count(array_filter($langs, fn (array $l): bool => ! $l['source'] && $l['done'] < $l['total']));
         $state = fn (array $l): string => $l['state'] ?? __('admin.lb.k_'.$l['kind']);
         $fields = fn (array $l): string => $l['fields'] ?? __('admin.lb.fields', ['done' => $l['done'], 'total' => $l['total']]);
-        $tip = fn (array $l): string => __('admin.lb.pill_tip', ['lang' => $l['label'], 'state' => $state($l), 'fields' => $fields($l)])
+        $tip = fn (array $l, ?string $as = null): string => __('admin.lb.pill_tip', ['lang' => $l['label'], 'state' => $as ?? $state($l), 'fields' => $fields($l)])
             .($l['public'] ? '' : ' · '.__('admin.lb.not_public'));
+        $wait = __('admin.lb.k_busy');
+        // the languages a running AI part can be on: every version but the source
+        $pend = fn (array $l): string => 'aiPending.includes('.$Js::from($l['code']).')';
+        $when = fn (array $l, string $then, string $else): string => $pend($l).' ? '.$Js::from($then).' : '.$Js::from($else);
         $noteText = match ($cur['kind']) {
             'source' => __('admin.lb.n_source', ['code' => strtoupper($cur['code'])]).($short > 0 ? ' '.__('admin.lb.n_source_missing', ['count' => $short]) : ''),
             'stale' => __('admin.lb.n_stale', ['lang' => $cur['label']]),
@@ -88,8 +98,13 @@
                 @foreach ($langs as $l)
                     <{!! $open($l) !!} class="lb-pill" data-lb-pill="{{ $l['code'] }}" data-k="{{ $l['kind'] }}" @if ($l['source'] || $l['current']) data-keep @endif
                        title="{{ $tip($l) }}" aria-label="{{ $tip($l) }}" x-bind:hidden="cut.includes({{ $Js::from($l['code']) }})"
-                       @if ($l['current']) aria-current="true" @endif {{ $go($l, 'close(false)') }}>
-                        <span class="lb-dot" data-k="{{ $l['kind'] }}" aria-hidden="true"></span>
+                       @if ($l['current']) aria-current="true" @endif
+                       @if ($busy && ! $l['source'])
+                           x-bind:data-k="{{ $when($l, 'busy', $l['kind']) }}" x-bind:title="{{ $when($l, $tip($l, $wait), $tip($l)) }}"
+                           x-bind:aria-label="{{ $when($l, $tip($l, $wait), $tip($l)) }}" x-bind:aria-busy="{{ $pend($l) }} ? 'true' : null"
+                       @endif
+                       {{ $go($l, 'close(false)') }}>
+                        <span class="lb-dot" data-k="{{ $l['kind'] }}" @if ($busy && ! $l['source']) x-bind:data-k="{{ $when($l, 'busy', $l['kind']) }}" @endif aria-hidden="true"></span>
                         <span class="lb-nm">{{ $l['label'] }}</span>
                         @if ($l['source'])
                             <span class="lb-star" title="{{ __('admin.lb.source_tip') }}"><x-bs-admin::icon name="ri-star-fill" class="{{ $glyph }}" /></span>
@@ -101,7 +116,7 @@
                 <button type="button" class="lb-sel" x-ref="sel" title="{{ __('admin.lb.sel_tip') }}" aria-label="{{ __('admin.lb.sel_aria', ['lang' => $cur['label']]) }}"
                         aria-haspopup="dialog" aria-controls="lb-panel" aria-expanded="false" x-bind:aria-expanded="open ? 'true' : 'false'"
                         x-on:click="toggle($el)" x-on:keydown.down.prevent="show($el)">
-                    <span class="lb-dot" data-k="{{ $cur['kind'] }}" aria-hidden="true"></span>
+                    <span class="lb-dot" data-k="{{ $cur['kind'] }}" @if ($busy && ! $cur['source']) x-bind:data-k="{{ $when($cur, 'busy', $cur['kind']) }}" @endif aria-hidden="true"></span>
                     <span class="lb-sel-nm">{{ $cur['label'] }}</span>
                     <span class="lb-sel-cd" aria-hidden="true">{{ strtoupper($cur['code']) }}</span>
                     @if ($cur['source'])
@@ -133,10 +148,11 @@
                             <{!! $open($l) !!} role="menuitemradio" aria-checked="{{ $l['current'] ? 'true' : 'false' }}" tabindex="{{ $l['current'] ? '0' : '-1' }}"
                                @class(['lb-it', 'cursor-pointer text-start' => $pick !== null]) data-lb-row="{{ $l['code'] }}" x-show="hit({{ $Js::from($l['code']) }})"
                                {{ $go($l, 'close(true)') }}>
-                                <span class="lb-dot" data-k="{{ $l['kind'] }}" aria-hidden="true"></span>
+                                <span class="lb-dot" data-k="{{ $l['kind'] }}" @if ($busy && ! $l['source']) x-bind:data-k="{{ $when($l, 'busy', $l['kind']) }}" @endif aria-hidden="true"></span>
                                 <span class="lb-it-tx">
                                     <span class="lb-it-nm">{{ $l['label'] }}</span>
-                                    <span class="lb-it-sub">{{ $state($l) }}{{ $l['public'] ? '' : ' · '.__('admin.lb.not_public') }}</span>
+                                    @php($sub = $l['public'] ? '' : ' · '.__('admin.lb.not_public'))
+                                    <span class="lb-it-sub" @if ($busy && ! $l['source']) x-text="{{ $when($l, $wait.$sub, $state($l).$sub) }}" @endif>{{ $state($l) }}{{ $sub }}</span>
                                 </span>
                                 @if ($l['source'])
                                     <span class="lb-star" title="{{ __('admin.lb.source_tip') }}"><x-bs-admin::icon name="ri-star-fill" class="{{ $glyph }}" /></span>
@@ -157,7 +173,7 @@
                     @endif
                 </x-bs-admin::lang-panel>
             </div>
-            <span class="lb-chip" data-k="{{ $cur['kind'] }}"><span class="lb-dot" data-k="{{ $cur['kind'] }}" aria-hidden="true"></span>{{ $state($cur) }}</span>
+            <span class="lb-chip" data-k="{{ $cur['kind'] }}" @if ($busy && ! $cur['source']) x-bind:data-k="{{ $when($cur, 'busy', $cur['kind']) }}" @endif><span class="lb-dot" data-k="{{ $cur['kind'] }}" @if ($busy && ! $cur['source']) x-bind:data-k="{{ $when($cur, 'busy', $cur['kind']) }}" @endif aria-hidden="true"></span>@if ($busy && ! $cur['source'])<span x-text="{{ $when($cur, $wait, $state($cur)) }}">{{ $state($cur) }}</span>@else{{ $state($cur) }}@endif</span>
             {{ $row ?? '' }}
             <span class="lb-gap" aria-hidden="true"></span>
             @isset($actions)

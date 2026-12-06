@@ -27,14 +27,29 @@ return [
         // call never runs past the request's time limit).
         'max_words' => (int) env('AI_TRANSLATE_MAX_WORDS', 4000),
 
-        // How many translations may call the AI at once across the platform (one per website on top).
-        // Each holds an Octane worker (prod runs 4) and its request's transaction for up to `budget`
-        // seconds, so one by default; a busy moment is refused in plain words, nothing charged.
-        'concurrent' => (int) env('AI_TRANSLATE_CONCURRENT', 1),
+        // A run of «Dịch sang N ngôn ngữ» sends one part per language (Shared\Ai\AiGateway): how many
+        // parts of ONE website may call the AI at once (1–8), and how many across the platform. Each
+        // part holds an Octane worker (prod runs 4) and its request's transaction for up to `budget`
+        // seconds, so the platform's number stays below the workers; a busy moment is refused in plain
+        // words, nothing charged.
+        'concurrent' => (int) env('AI_TRANSLATE_CONCURRENT', 2),
+        'platform' => (int) env('AI_TRANSLATE_PLATFORM', 2),
     ],
 
     // AI words a website may use per month (its own time zone) when neither its plan nor a staff
     // override names a number (FeatureRegistry `ai.words_monthly`). Source words sent are counted.
     'words_monthly' => (int) env('AI_WORDS_MONTHLY', 20000),
+
+    // `php artisan ai:eval <task>`: the models compared when no --model is named (comma-separated;
+    // the job's own model is always one), and each model's price in micro-USD per million tokens
+    // (input, output) to print a cost beside the score. Prices only estimate: P1 reads them from the
+    // console's dated price table.
+    'eval' => [
+        'models' => env('AI_EVAL_MODELS', ''),
+        'prices' => [
+            'claude-haiku-4-5' => ['input' => 1_000_000, 'output' => 5_000_000],
+            'claude-sonnet-4-6' => ['input' => 3_000_000, 'output' => 15_000_000],
+        ],
+    ],
 
 ];
