@@ -165,21 +165,21 @@ chưa bảo đảm**, và gói mua thêm 500 lượt ảnh chỉ đạt 29% nế
   chiếu thật — chạy lại khi có.
 
 **Bảng giá gói mua thêm (06/12, nguồn duy nhất `ai-quota.js` → `BSAI.ADDONS` / `BSAI.TOPUPS`):** giá vốn tệ nhất
-~1,06 đ/từ AI và ~2.115 đ/lượt ảnh Thường (gồm tạo lại miễn phí). **Giá vốn chỉ cho giá sàn** = giá vốn ÷ (1 − lãi tối thiểu);
+~1,06 đ/từ AI và ~2.115 đ/lượt ảnh Thường (gồm tạo lại miễn phí; chưa cộng phụ phí 10%). **Giá vốn chỉ cho giá sàn** = giá vốn ÷ (1 − lãi tối thiểu);
 giá bán = max(giá sàn, giá đang bán) — không hạ giá chỉ vì giá vốn thấp. Thang đơn giá: trong gói < hằng tháng < mua một lần.
 
 | Loại | Gói | Giá | Đơn giá | Lãi thấp nhất |
 |---|---|---|---|---|
-| Hằng tháng | Nội dung S / M / L — 30k / 100k / 300k từ | 149k / 449k / 1.290k đ/tháng | 4.967 / 4.490 / 4.300 đ/1.000 từ | 79 / 77 / 75% |
-| Hằng tháng | Ảnh S / M / L — 30 / 100 / 300 lượt | 209k / 669k / 1.890k đ/tháng | 6.967 / 6.690 / 6.300 đ/lượt | 70 / 68 / 66% |
-| Một lần (12 tháng) | 20k / 60k / 200k từ (giữ giá cũ) | 149k / 390k / 1.190k đ | 7.450 / 6.500 / 5.950 | 86 / 84 / 82% |
-| Một lần (12 tháng) | 50 / 150 / 500 lượt ảnh (giữ giá cũ) | 490k / 1.290k / 3.900k đ | 9.800 / 8.600 / 7.800 | 78 / 75 / 73% |
+| Hằng tháng | Nội dung S / M / L — 30k / 100k / 300k từ | 149k / 449k / 1.290k đ/tháng | 4.967 / 4.490 / 4.300 đ/1.000 từ | 87 / 86 / 85% |
+| Hằng tháng | Ảnh S / M / L — 30 / 100 / 300 lượt | 209k / 669k / 1.919k đ/tháng | 6.967 / 6.690 / 6.397 đ/lượt | 63 / 62 / 60% |
+| Một lần (12 tháng) | 20k / 60k / 200k từ (giữ giá cũ) | 149k / 390k / 1.190k đ | 7.450 / 6.500 / 5.950 | 91 / 90 / 89% |
+| Một lần (12 tháng) | 50 / 150 / 500 lượt ảnh | 490k / 1.290k / 4.269k đ | 9.800 / 8.600 / 8.538 | 74 / 70 / 70% |
 
 Đăng ký hằng tháng không dồn sang tháng sau; thứ tự trừ: hạn mức gói → đăng ký → mua một lần (lô sắp hết hạn trước).
 Console kiểm mỗi gói theo mục tiêu riêng (một lần ≥ 70%, hằng tháng ≥ 60%; dưới sàn 30% = lỗi), hiện giá sàn; «Tự áp
 dụng» chỉ NÂNG giá lên giá sàn khi giá vốn tăng (cho lần mua mới), không bao giờ hạ. Nâng giá mạnh (ví dụ model ảnh
 tăng giá) nên cân nhắc đổi model ảnh trong tuyến trước khi để tự nâng giá.
-Giá chưa gồm VAT. Cần đối chiếu giá thị trường trước khi bán (chưa làm).
+Giá đã gồm 10% VAT; lãi trong bảng tính trên doanh thu sau VAT và giá vốn đã cộng phụ phí 10%. Cần đối chiếu giá thị trường trước khi bán (chưa làm).
 
 **Rủi ro đã thấy khi dựng console (suy luận từ hạn mức thật trong `ai-quota.js` + giá tra 06/12; tỉ lệ 20% giá gói
 cho AI là giả định):** gói Doanh nghiệp (2.690.000đ, 320 lượt ảnh) nếu để ảnh chất lượng Cao bằng GPT Image 2 high
