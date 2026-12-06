@@ -4,7 +4,7 @@
 > (CLAUDE.md §10.1); chưa code gì ngoài tính năng dịch đã có. Nối tiếp design §20 (ADR-08:
 > provider-agnostic, `ai_credit_ledgers`, `ai_prompt_templates`, hàng đợi Horizon). Nguồn UI phía khách:
 > canvas — `ai-quota.js`, board «Gói & mức dùng», «Trợ lý viết nội dung v2», «Gợi ý tiêu đề & mô tả»,
-> «Tạo 1 ảnh AI». Màn console điều phối AI: **⏸ chờ thiết kế** (brief: `docs/design-briefs/ai-console-brief.md`).
+> «Tạo 1 ảnh AI». Màn console điều phối AI: board `c-dieu-phoi-ai` (mở từ Khung, menu «Điều phối AI», quyền `platform.ai.manage` / `platform.ai.view`).
 
 ## 0. Yêu cầu của owner (06/12)
 
@@ -22,7 +22,7 @@
 |---|---|
 | Dịch trang «Dịch sang N ngôn ngữ» | ✅ `EntryAiTranslation` + `AiWordQuota` (bảng `ai_word_usage`), Anthropic haiku qua `Shared\Contracts\TextTranslator`; khoá và model đọc từ `.env` |
 | Gợi ý tiêu đề & mô tả Google · Tạo ảnh AI · Trợ lý viết v2 · Gói & mức dùng (2 sổ, mua thêm) | ❌ |
-| Console nền tảng: quản lý nhà cung cấp / model / tuyến / giá vốn | ❌ (chưa có thiết kế) |
+| Console nền tảng: quản lý nhà cung cấp / model / tuyến / giá vốn (board `c-dieu-phoi-ai`) | ❌ |
 
 ## 2. Mô hình — bốn lớp, khách chỉ chạm lớp 4
 
@@ -138,7 +138,7 @@ chữ; tối ưu chi phí tập trung ở ảnh và tìm kiếm.
 | P0 | `AiTask` + `AiGateway` bọc đường dịch hiện có (hành vi không đổi, vẫn đọc `.env`) · `ai:eval` + mẫu dịch An Vinh · câu quyền riêng tư không viết cứng tên nhà cung cấp | ACT |
 | P1 | `ai_providers` / `ai_models` / `ai_model_prices` / `ai_task_routes` + `ai_usage_events` + `ai_usage_daily`; lệnh `ai:provider` / `ai:route` để Bảo Sơn cấu hình **trước khi có màn** console; trần chi tiêu, ngắt mạch | COUNCIL |
 | P2 | `ai_credit_ledgers` + `ai_credit_lots` thay `ai_word_usage` — backend của «Gói & mức dùng» | COUNCIL |
-| P3 | Console điều phối AI (khi có thiết kế) · Gợi ý SEO → Ảnh AI → Trợ lý viết v2 (mỗi cái port 1:1 + đối chiếu riêng) | ACT trong phạm vi đã duyệt |
+| P3 | Console điều phối AI (port 1:1 board `c-dieu-phoi-ai`) · Gợi ý SEO → Ảnh AI → Trợ lý viết v2 (mỗi cái port 1:1 + đối chiếu riêng) | ACT trong phạm vi đã duyệt |
 
 ## 7. Phương án đã loại
 - Cấu hình nhà cung cấp/model trong `.env`: mỗi lần đổi phải sửa máy chủ và khởi động lại — trái yêu cầu 2.
