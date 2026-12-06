@@ -5,7 +5,10 @@
  *
  * AI is on only when the provider's key is set (ANTHROPIC_API_KEY, config/ai.php): without it the
  * TextTranslator stays UntranslatedTextTranslator and «Dịch sang N ngôn ngữ» is shown disabled with
- * the reason. The key is never stored in the database or shown in the admin.
+ * the reason. The translate path (P0) still reads that key from `.env`. The platform console's keys
+ * (P1, `ai_provider_keys`) ARE stored in the database, encrypted per row with the settings key
+ * (Admin\Support\Ai\AiKeyVault / AiKeyCipher); the app cannot read the ciphertext column, and no
+ * key is ever shown again, logged or put in an issue.
  */
 return [
 
@@ -31,13 +34,16 @@ return [
         // parts of ONE website may call the AI at once (1–8), and how many across the platform. Each
         // part holds an Octane worker (prod runs 4) and its request's transaction for up to `budget`
         // seconds, so the platform's number stays below the workers; a busy moment is refused in plain
-        // words, nothing charged.
+        // words, nothing charged. A running part holds its words in the database ledger
+        // (ai_usage_holds) for `budget` + 135 seconds at most (Shared\Ai\AiGateway::holdSeconds):
+        // a worker that dies mid-call never keeps them longer.
         'concurrent' => (int) env('AI_TRANSLATE_CONCURRENT', 2),
         'platform' => (int) env('AI_TRANSLATE_PLATFORM', 2),
     ],
 
-    // AI words a website may use per month (its own time zone) when neither its plan nor a staff
-    // override names a number (FeatureRegistry `ai.words_monthly`). Source words sent are counted.
+    // AI words a subscription's websites may use together per calendar month (Asia/Ho_Chi_Minh) when
+    // neither its plan nor a staff override names a number (FeatureRegistry `ai.words_monthly`).
+    // Source words sent are counted, pooled per customer (ai_usage_monthly).
     'words_monthly' => (int) env('AI_WORDS_MONTHLY', 20000),
 
     // `php artisan ai:eval <task>`: the models compared when no --model is named (comma-separated;

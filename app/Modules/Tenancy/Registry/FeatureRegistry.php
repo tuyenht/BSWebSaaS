@@ -59,9 +59,11 @@ final class FeatureRegistry
             // (config mail.quota.abuse_multiplier); security mails and contact-form notices are never
             // held, and mail through the website's own outbox is counted, never limited (MailQuotaGate).
             'mail.platform_daily' => ['name' => 'Số thư qua hộp thư chung mỗi ngày', 'kind' => 'limit', 'default' => 30, 'scope' => 'site'],
-            // AI words the website may use per month (its own time zone): «Dịch sang N ngôn ngữ» counts
-            // the source words it sends (Admin\Support\Ai\AiWordQuota) and refuses a translation that
-            // would go past it, charging nothing. The default is config bs-ai.words_monthly (20,000).
+            // AI words per calendar month (Asia/Ho_Chi_Minh), counted in the customer's pool shared by
+            // all its websites (ai_usage_monthly): «Dịch sang N ngôn ngữ» counts the source words it
+            // sends (Admin\Support\Ai\AiWordQuota) and refuses a translation that would take the pool
+            // past the limit the website reads here, charging nothing. The default is config
+            // bs-ai.words_monthly (20,000).
             'ai.words_monthly' => ['name' => 'Số từ AI mỗi tháng', 'kind' => 'limit', 'default' => self::aiWordsDefault(), 'scope' => 'site'],
             // Whether the website's «Chuyển hướng» may send a visitor to another website (an https
             // address). Off: the screen does not offer it and the storefront ignores such rows.
