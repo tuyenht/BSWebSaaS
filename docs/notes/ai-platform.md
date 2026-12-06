@@ -146,16 +146,16 @@ mỗi từ của Dịch trang), mọi lần gọi rơi vào model đắt nhất 
 mới. Với hạn mức hiện tại trong `ai-quota.js`, phần thu cho AI 20% và lãi tối thiểu 30%: **cả ba gói trả tiền đều
 chưa bảo đảm**, và gói mua thêm 500 lượt ảnh chỉ đạt 29% nếu ảnh chất lượng Cao.
 **Tự cân hạn mức gói (owner 06/12: «tự động tính toán để các gói luôn lãi > 30%, không bao giờ lỗ»):**
-- Lãi tính trên **cả gói**: giá gói − chi phí ngoài AI (hạ tầng, hỗ trợ… — Quản trị nền tảng nhập mỗi gói; đang là số
-  mẫu 10k / 80k / 150k / 400k đồng) − giá vốn AI ≥ sàn (mặc định 30%). Bỏ giả định «x% giá gói cho AI».
+- Lãi tính trên **cả gói**: giá gói − chi phí ngoài AI (hạ tầng, hỗ trợ… — Quản trị nền tảng nhập mỗi gói; chưa có số
+  thật nên tạm tính **thận trọng 20% giá gói**: 10k / 98k / 198k / 538k đồng) − giá vốn AI ≥ sàn (mặc định 30%). Bỏ giả định «x% giá gói cho AI».
 - «Tự cân» (console, báo cáo Lãi theo gói) chọn hệ số Viết bài nhỏ nhất và hạn mức lớn nhất (không quá hạn mức gốc
   60k/20 · 200k/120 · 600k/320) sao cho khách **dùng hết hạn mức bằng model tốt nhất trong tuyến** vẫn lãi ≥ sàn
   — không phải hạ chất lượng. Thiếu thì co lượt ảnh trước (không dưới 40%), rồi mới co từ AI; giá gói quá thấp thì báo
   tăng giá. «Tự áp dụng» chạy lại khi giá model, tuyến, tỷ giá hoặc chi phí đổi; hạn mức mới hiệu lực từ kỳ gia hạn
   kế tiếp, kỳ đang chạy có trần bảo vệ. Tính cả phần miễn phí có trần (tạo lại ảnh ≤ 20%, chấm lại ≤ 3 lần/bài,
   gợi ý từ khoá ≤ 10 lượt/bài; thân bài viết lại đủ giá).
-- Kết quả với số mẫu: Viết bài ×3 · Cơ bản 60k/20 (lãi thấp nhất 62%) · Chuyên nghiệp 200k/120 (38%) · Doanh
-  nghiệp 600k/125 (31%, ảnh chất lượng Cao); gói mua thêm 73–86%. Số thật phụ thuộc chi phí ngoài AI và điểm đối
+- Kết quả với chi phí tạm 20%: Viết bài ×4 · Cơ bản 60k/20 (lãi thấp nhất 62%) · Chuyên nghiệp 200k/120 (38%) ·
+  Doanh nghiệp 600k/130 (30%, ảnh chất lượng Cao); gói mua thêm 66–89%. Số thật phụ thuộc chi phí ngoài AI và điểm đối
   chiếu thật — chạy lại khi có.
 
 **Bảng giá gói mua thêm (06/12, nguồn duy nhất `ai-quota.js` → `BSAI.ADDONS` / `BSAI.TOPUPS`):** giá vốn tệ nhất
