@@ -428,7 +428,34 @@ it('refuses a part, paying nothing, when the language was written by a part that
         TextTranslationAgent::assertNeverPrompted();
         expect($armed)->toBeFalse()
             ->and(RateLimiter::attempts('ai-translate-fail:1'))->toBe(0)
-            ->and(Cache::lock('ai-translate:job:1:'.$page->id.':en', 5)->get())->toBeTrue();
+            ->and(Cache::lock('ai-translate:job:1:'.$page->id.':en', 5)->get())->toBeTrue()
+            ->and(Cache::lock('ai-translate:site:1:0', 5)->get())->toBeTrue()
+            ->and(Cache::lock('ai-translate:slot:0', 5)->get())->toBeTrue();
+    });
+});
+
+it('lets the slot and the job go when the second look at the languages fails, paying and counting nothing', function (): void {
+    aipFake();
+    $member = aipMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        aipLanguages('en');
+        $page = aipPage($member);
+        $c = aipOpen($member, $page);
+        $looks = 0;
+        DB::listen(function (QueryExecuted $query) use (&$looks): void {
+            if (str_contains($query->sql, 'regexp_replace(title') && ++$looks === 2) {
+                throw new RuntimeException('connection lost');
+            }
+        });
+
+        expect(aipReturned($c->call('aiTranslatePart', 'en'))['message'])->toBe(__('entries.ai.err_failed'))
+            ->and($looks)->toBe(2)
+            ->and(RateLimiter::attempts('ai-translate-fail:1'))->toBe(0)
+            ->and(Cache::lock('ai-translate:job:1:'.$page->id.':en', 5)->get())->toBeTrue()
+            ->and(Cache::lock('ai-translate:site:1:0', 5)->get())->toBeTrue()
+            ->and(Cache::lock('ai-translate:slot:0', 5)->get())->toBeTrue();
+        TextTranslationAgent::assertNeverPrompted();
     });
 });
 
