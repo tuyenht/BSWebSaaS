@@ -178,6 +178,37 @@ describe('the model cast', function (): void {
             expect($translation->isDirty('body'))->toBeFalse();
         });
     });
+
+    it('leaves a stored body exactly as it is when a save does not touch it', function (Closure $save): void {
+        app(Tenancy::class)->enter(1, function () use ($save): void {
+            $entry = livePage(bodyEditor());
+            $translation = $entry->translationFor('vi');
+            // a body stored under an older rule set: today's sanitizer would change it
+            $old = attackBody('<p>Ảnh cũ <img src="https://cdn.test/old.png" alt="Ảnh cũ"></p>');
+            forceStored('entry_translations', $translation->id, 'body', $old);
+            $raw = DB::table('entry_translations')->where('id', $translation->id)->value('body');
+            expect(app(RichTextSanitizer::class)->cms($old['blocks'][1]['props']['html']))
+                ->not->toBe($old['blocks'][1]['props']['html']);
+
+            $row = EntryTranslation::query()->findOrFail($translation->id);
+            $save($row);
+
+            expect(DB::table('entry_translations')->where('id', $translation->id)->value('body'))->toBe($raw)
+                ->and($row->wasChanged('body'))->toBeFalse();
+        });
+    })->with([
+        'its status' => [fn (EntryTranslation $t) => $t->update(['status' => 'draft'])],
+        'its title' => [fn (EntryTranslation $t) => $t->update(['title' => 'Giới thiệu công ty'])],
+        'nothing at all' => [fn (EntryTranslation $t) => $t->save()],
+    ]);
+    // A body set to new content is a write and is cleaned (ADR-19); a save that leaves the body alone keeps it
+    // byte for byte.
+
+    it('cleans formatted text to a fixed point, so a body set equal to the stored one stays as stored', function (): void {
+        $once = app(RichTextSanitizer::class)->cms(BODY_ATTACK);
+
+        expect(app(RichTextSanitizer::class)->cms($once))->toBe($once);
+    });
 });
 
 describe('every road that saves a body', function (): void {
