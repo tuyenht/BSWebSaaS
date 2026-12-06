@@ -62,6 +62,26 @@ function aulAttempt(array $with = []): AiAttempt
     ]);
 }
 
+/**
+ * A ULID whose time is $time, built by hand: Ulid::generate() with a future time would make every later
+ * ULID of this process monotonic after it (Symfony keeps the last time), poisoning later tests.
+ */
+function aulUlidAt(DateTimeImmutable $time): string
+{
+    $alphabet = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+    $ms = (int) $time->format('Uv');
+    $head = '';
+    for ($i = 9; $i >= 0; $i--) {
+        $head .= $alphabet[($ms >> (5 * $i)) & 31];
+    }
+    $tail = '';
+    for ($i = 0; $i < 16; $i++) {
+        $tail .= $alphabet[random_int(0, 31)];
+    }
+
+    return $head.$tail;
+}
+
 function aulSettle(int $site, AiAttempt $attempt): AiSettlement
 {
     return app(Tenancy::class)->enter($site, fn (): AiSettlement => app(AiUsageLedger::class)->settle($attempt));
@@ -208,8 +228,8 @@ it('takes the website from the tenant context and refuses without one', function
 });
 
 it('refuses an attempt that did not start within the last two days, and bad values', function (): void {
-    $old = Ulid::generate(new DateTimeImmutable('-3 days'));
-    $future = Ulid::generate(new DateTimeImmutable('+1 hour'));
+    $old = aulUlidAt(new DateTimeImmutable('-3 days'));
+    $future = aulUlidAt(new DateTimeImmutable('+1 hour'));
 
     expect(aulRefusal(fn () => aulSettle(1, aulAttempt(['ulid' => $old]))))->toBe('input')
         ->and(aulRefusal(fn () => aulSettle(1, aulAttempt(['ulid' => $future]))))->toBe('input')

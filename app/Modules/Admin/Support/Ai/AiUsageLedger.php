@@ -69,18 +69,18 @@ final readonly class AiUsageLedger
             return DB::transaction(fn (): mixed => $write());
         } catch (QueryException $e) {
             $state = Cast::string($e->errorInfo[0] ?? null);
-            [$reason, $message] = match ($state) {
+            $refusal = match ($state) {
                 'AIQTA' => ['quota', 'The AI units would pass the subscription\'s monthly limit.'],
                 'AIHLD' => ['held', 'More AI units released than were held.'],
                 'AINOS' => ['context', 'AI usage is recorded only inside a website context.'],
                 '22023', '23514' => ['input', "The AI usage values were refused ({$state})."],
-                default => [null, null],
+                default => null,
             };
-            if ($reason === null) {
+            if ($refusal === null) {
                 throw $e;
             }
 
-            throw new AiUsageRefused($reason, $message);
+            throw new AiUsageRefused($refusal[0], $refusal[1]);
         }
     }
 }

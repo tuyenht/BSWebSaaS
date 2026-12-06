@@ -43,7 +43,7 @@ final class AiModel extends Model
     {
         $raw = trim(Cast::string($this->getAttribute('capabilities')), '{}');
 
-        return $raw === '' ? [] : array_values(array_map(fn (string $c): string => trim($c, '"'), explode(',', $raw)));
+        return $raw === '' ? [] : array_map(fn (string $c): string => trim($c, '"'), explode(',', $raw));
     }
 
     /** @param  list<string>  $capabilities */
