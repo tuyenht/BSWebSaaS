@@ -10,7 +10,8 @@ use Illuminate\Support\Carbon;
 /**
  * A plan's economics from `effective_from` on (plan_id null = the platform default): price and non-AI
  * cost in integer VND (D5), margin floor in basis points (3000 = 30%). Append-only (the app holds no
- * UPDATE or DELETE right). The one margin rule: price − other cost − AI cost ≥ price × floor
+ * UPDATE or DELETE right). The one margin rule: net revenue − other cost − AI cost × (1 + surcharge)
+ * ≥ net revenue × floor, net revenue = price ÷ (1 + VAT)
  * (Admin\Support\Ai\AiSpendCeiling).
  *
  * @property int $id
@@ -20,6 +21,8 @@ use Illuminate\Support\Carbon;
  * @property int $other_cost_vnd
  * @property int $margin_floor_bp
  * @property int $expected_usage_pct 10–100: display-only expected margin, never the guard
+ * @property int $sale_vat_bp 0–2000: VAT included in the sale price
+ * @property int $ai_cost_surcharge_bp 0–5000: added on top of provider list prices
  * @property int|null $created_by
  * @property Carbon $created_at
  */
@@ -32,6 +35,12 @@ final class AiPlanEconomics extends Model
 
     /** «Mức dùng dự kiến» when no row names one: 50% (display only, never the margin guard). */
     public const int DEFAULT_EXPECTED_USAGE_PCT = 50;
+
+    /** VAT inside the sale price when no row names one: 0 (a software service not subject to VAT). */
+    public const int DEFAULT_SALE_VAT_BP = 0;
+
+    /** On top of provider list prices when no row names one: 10% (contractor tax, card fees, FX spread). */
+    public const int DEFAULT_AI_COST_SURCHARGE_BP = 1000;
 
     #[\Override]
     protected $table = 'ai_plan_economics';
@@ -64,6 +73,8 @@ final class AiPlanEconomics extends Model
             'other_cost_vnd' => 'integer',
             'margin_floor_bp' => 'integer',
             'expected_usage_pct' => 'integer',
+            'sale_vat_bp' => 'integer',
+            'ai_cost_surcharge_bp' => 'integer',
         ];
     }
 }

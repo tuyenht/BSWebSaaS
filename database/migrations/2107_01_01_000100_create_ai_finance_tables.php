@@ -17,7 +17,10 @@ use Illuminate\Support\Facades\DB;
  *    expand-contract), other_cost_vnd (non-AI cost of the plan), margin_floor_bp (3000 = 30%),
  *    expected_usage_pct (10–100, default 50: the console's «Mức dùng dự kiến», the share of the quota
  *    a typical customer uses — only to show the expected margin when pricing, never in the guaranteed-
- *    margin guard, which always assumes the whole quota is used).
+ *    margin guard, which always assumes the whole quota is used), sale_vat_bp (0–2000: the VAT inside
+ *    the sale price; 0 = a software service not subject to VAT) and ai_cost_surcharge_bp (0–5000,
+ *    default 1000: what is added on top of provider list prices — foreign-contractor VAT/CIT, card
+ *    fees, FX spread).
  *    UNIQUE NULLS NOT DISTINCT (plan_id, effective_from) leads with plan_id: the index the plan
  *    foreign key's delete lookup needs (a plan can be hard-deleted right after it was made) and the
  *    «newest row at t» lookup.
@@ -45,13 +48,17 @@ return new class extends Migration
                 other_cost_vnd  bigint NOT NULL DEFAULT 0,
                 margin_floor_bp smallint NOT NULL DEFAULT 3000,
                 expected_usage_pct smallint NOT NULL DEFAULT 50,
+                sale_vat_bp     smallint NOT NULL DEFAULT 0,
+                ai_cost_surcharge_bp smallint NOT NULL DEFAULT 1000,
                 created_by      bigint NULL REFERENCES public.users (id) ON DELETE SET NULL,
                 created_at      timestamptz NOT NULL DEFAULT now(),
                 CONSTRAINT ai_plan_economics_from_unique UNIQUE NULLS NOT DISTINCT (plan_id, effective_from),
                 CONSTRAINT ai_plan_economics_price_check CHECK (price_vnd >= 0),
                 CONSTRAINT ai_plan_economics_other_cost_check CHECK (other_cost_vnd >= 0),
                 CONSTRAINT ai_plan_economics_floor_check CHECK (margin_floor_bp BETWEEN 0 AND 9999),
-                CONSTRAINT ai_plan_economics_expected_usage_check CHECK (expected_usage_pct BETWEEN 10 AND 100)
+                CONSTRAINT ai_plan_economics_expected_usage_check CHECK (expected_usage_pct BETWEEN 10 AND 100),
+                CONSTRAINT ai_plan_economics_sale_vat_check CHECK (sale_vat_bp BETWEEN 0 AND 2000),
+                CONSTRAINT ai_plan_economics_surcharge_check CHECK (ai_cost_surcharge_bp BETWEEN 0 AND 5000)
             );
 
             CREATE TABLE IF NOT EXISTS public.ai_fx_rates (

@@ -226,6 +226,8 @@ it('seeds the platform default economics once, with the 30% floor and no brand',
         ->and((int) $rows[0]->other_cost_vnd)->toBe(0)
         ->and((int) $rows[0]->margin_floor_bp)->toBe(3000)
         ->and((int) $rows[0]->expected_usage_pct)->toBe(50)
+        ->and((int) $rows[0]->sale_vat_bp)->toBe(0)
+        ->and((int) $rows[0]->ai_cost_surcharge_bp)->toBe(1000)
         ->and(DB::table('ai_providers')->count() + DB::table('ai_models')->count())->toBe(0);
 });
 
@@ -246,4 +248,27 @@ it('keeps the expected usage between 10% and 100%, 50% by default', function (?i
     'below' => [9, '23514'],
     'above' => [101, '23514'],
     'zero' => [0, '23514'],
+]);
+
+it('keeps the sale VAT within 0–20% and the AI cost surcharge within 0–50%, defaults 0 and 10%', function (string $column, ?int $value, ?string $state): void {
+    $row = ['plan_id' => null, 'effective_from' => now()->subSeconds(random_int(1, 1_000_000)), 'margin_floor_bp' => 3000];
+    if ($value !== null) {
+        $row[$column] = $value;
+    }
+
+    expect(aisFailure(fn () => DB::transaction(fn () => DB::table('ai_plan_economics')->insert($row))))->toBe($state);
+    if ($state === null) {
+        expect((int) DB::table('ai_plan_economics')->value($column))->toBe($value ?? ($column === 'sale_vat_bp' ? 0 : 1000));
+    }
+})->with([
+    'vat default' => ['sale_vat_bp', null, null],
+    'vat 0' => ['sale_vat_bp', 0, null],
+    'vat 2000' => ['sale_vat_bp', 2000, null],
+    'vat 2001' => ['sale_vat_bp', 2001, '23514'],
+    'vat -1' => ['sale_vat_bp', -1, '23514'],
+    'surcharge default' => ['ai_cost_surcharge_bp', null, null],
+    'surcharge 0' => ['ai_cost_surcharge_bp', 0, null],
+    'surcharge 5000' => ['ai_cost_surcharge_bp', 5000, null],
+    'surcharge 5001' => ['ai_cost_surcharge_bp', 5001, '23514'],
+    'surcharge -1' => ['ai_cost_surcharge_bp', -1, '23514'],
 ]);
