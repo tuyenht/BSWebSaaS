@@ -6,8 +6,10 @@ namespace App\Modules\Shared\Ai;
 
 use App\Modules\Shared\Contracts\TextTranslator;
 use App\Modules\Shared\Support\Cast;
+use Closure;
 use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\RateLimiter;
 use RuntimeException;
@@ -35,8 +37,10 @@ use Throwable;
  *    words. The hold is a cache value that lives and dies with the slot: the book itself is charged
  *    only once the part's result is written (the caller's savepoint), so a part that fails, is
  *    cancelled or never runs charges nothing, and a cache outage can never charge twice.
- *  - The pause (pausedFor()/failed()/succeeded()): a website whose calls reach the AI and write
- *    nothing FAILURES times in FAILURE_WINDOW seconds is refused until the window passes.
+ *  - The pause (pausedFor()/failed()): a website whose calls reach the AI and write nothing FAILURES
+ *    times in FAILURE_WINDOW seconds is refused until the window passes. No call that writes clears
+ *    the count: whether a provider answered cannot always be told apart from no answer, so a cheap
+ *    success between costly ones must never reset it.
  *
  * Holds no state (a slot carries the locks of one part).
  */
@@ -94,10 +98,11 @@ final readonly class AiGateway
     }
 
     /**
-     * A free slot of the website's and one of the platform's, held; null when either is taken, the
+     * A free slot of the website's and one of the platform's, held; null when either is taken, when
+     * $job (one piece of work of the website, such as an entry's language) is already running, when the
      * cache store is down or its locks are not shared (nothing is held then).
      */
-    public function acquire(AiTask $task, int $siteId): ?AiSlot
+    public function acquire(AiTask $task, int $siteId, ?string $job = null): ?AiSlot
     {
         if (! self::sharedLocks()) {
             report(new RuntimeException('AI calls need a cache store whose locks every worker shares (Valkey)'));
@@ -109,6 +114,14 @@ final readonly class AiGateway
         /** @var list<Lock> $held */
         $held = [];
         try {
+            // one part per job (an entry's language): a second request for it is refused before it pays
+            if ($job !== null) {
+                $lock = Cache::lock("{$prefix}:job:{$siteId}:{$job}", $seconds);
+                if (! $lock->get()) {
+                    return null;
+                }
+                $held[] = $lock;
+            }
             $index = null;
             for ($i = 0; $i < self::perSite($task); $i++) {
                 $lock = Cache::lock("{$prefix}:site:{$siteId}:{$i}", $seconds);
@@ -143,9 +156,13 @@ final readonly class AiGateway
      * Hold $units for the part in $slot while it runs, when they fit in $left (what the website's book
      * has left) beside what its other running parts hold: true when held, false when they do not fit
      * (nothing held), null when the cache store cannot say (refused as busy by the caller). Read and
-     * written under a short lock of the website, so two parts never both pass on the same units.
+     * written under a short lock of the website, so two parts never both pass on the same units; a
+     * closure for $left is read under that lock too, so a part that charged and let its hold go just
+     * before is seen in the book.
+     *
+     * @param  int|Closure(): int  $left
      */
-    public function reserve(AiSlot $slot, int $units, int $left): ?bool
+    public function reserve(AiSlot $slot, int $units, int|Closure $left): ?bool
     {
         $task = $slot->task;
         try {
@@ -160,7 +177,7 @@ final readonly class AiGateway
                 foreach ($keys === [] ? [] : Cache::many($keys) as $value) {
                     $others += max(0, Cast::int($value));
                 }
-                if ($units > $left - $others) {
+                if ($units > ($left instanceof Closure ? $left() : $left) - $others) {
                     return false;
                 }
                 Cache::put(AiSlot::holdKey($task, $slot->siteId, $slot->index), $units, self::lockSeconds($task));
@@ -171,6 +188,9 @@ final readonly class AiGateway
             return $held === true;
         } catch (LockTimeoutException) {
             return null;
+        } catch (QueryException $e) {
+            // the book could not be read: a database error is the caller's, never an answer of «busy»
+            throw $e;
         } catch (Throwable $e) {
             report($e);
 
@@ -233,16 +253,6 @@ final readonly class AiGateway
     {
         try {
             RateLimiter::hit(self::failureKey($task, $siteId), self::FAILURE_WINDOW);
-        } catch (Throwable $e) {
-            report($e);
-        }
-    }
-
-    /** A call wrote its result: the website's failures start again from none. */
-    public function succeeded(AiTask $task, int $siteId): void
-    {
-        try {
-            RateLimiter::clear(self::failureKey($task, $siteId));
         } catch (Throwable $e) {
             report($e);
         }

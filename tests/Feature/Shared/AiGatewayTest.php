@@ -4,6 +4,7 @@ use App\Modules\Shared\Ai\AiGateway;
 use App\Modules\Shared\Ai\AiSlot;
 use App\Modules\Shared\Ai\AiTask;
 use Illuminate\Contracts\Cache\Lock;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Cache;
 
 /*
@@ -97,7 +98,7 @@ it('holds a part\'s units only when they fit beside the website\'s other running
         ->and($ai->reserve($b, 100, 100))->toBeTrue();
 });
 
-it('pauses a website after five calls that wrote nothing, until one writes', function (): void {
+it('pauses a website after five calls that wrote nothing', function (): void {
     $ai = app(AiGateway::class);
     expect($ai->pausedFor(AiTask::Translate, 1))->toBe(0);
 
@@ -106,9 +107,44 @@ it('pauses a website after five calls that wrote nothing, until one writes', fun
     }
     expect($ai->pausedFor(AiTask::Translate, 1))->toBeGreaterThan(0)
         ->and($ai->pausedFor(AiTask::Translate, 2))->toBe(0);
+});
 
-    $ai->succeeded(AiTask::Translate, 1);
-    expect($ai->pausedFor(AiTask::Translate, 1))->toBe(0);
+it('reads the book under the hold lock when given a closure, so a charge made since an earlier read is seen', function (): void {
+    $ai = app(AiGateway::class);
+    $slot = $ai->acquire(AiTask::Translate, 1);
+    $read = 0;
+
+    // read 100 left before; another part charged 60 and let its hold go since: 40 left now
+    expect($ai->reserve($slot, 50, function () use (&$read): int {
+        $read++;
+
+        return 40;
+    }))->toBeFalse()
+        ->and($read)->toBe(1)
+        ->and(Cache::get(AiSlot::holdKey(AiTask::Translate, 1, 0)))->toBeNull();
+});
+
+it('lets a database error while reading the book reach the caller, holding nothing and leaving the hold lock free', function (): void {
+    $ai = app(AiGateway::class);
+    $slot = $ai->acquire(AiTask::Translate, 1);
+
+    expect(fn () => $ai->reserve($slot, 10, fn (): int => throw new QueryException('pgsql', 'select 1', [], new RuntimeException('connection lost'))))
+        ->toThrow(QueryException::class);
+    expect(Cache::get(AiSlot::holdKey(AiTask::Translate, 1, 0)))->toBeNull()
+        ->and(Cache::lock('ai-translate:hold-guard:1', 5)->get())->toBeTrue();
+});
+
+it('runs one part per job at a time, the job\'s lock going with the slot', function (): void {
+    $ai = app(AiGateway::class);
+    $a = $ai->acquire(AiTask::Translate, 1, '7:en');
+
+    expect($a)->not->toBeNull()
+        ->and($ai->acquire(AiTask::Translate, 1, '7:en'))->toBeNull()
+        ->and($b = $ai->acquire(AiTask::Translate, 1, '7:ja'))->not->toBeNull();
+
+    $b?->release();
+    $a?->release();
+    expect($ai->acquire(AiTask::Translate, 1, '7:en'))->not->toBeNull();
 });
 
 it('lets a slot go without an error while the cache store fails, leaving the locks to expire', function (): void {
