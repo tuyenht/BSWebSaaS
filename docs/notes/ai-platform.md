@@ -144,8 +144,14 @@ chữ; tối ưu chi phí tập trung ở ảnh và tìm kiếm.
 «bảo đảm» theo trường hợp tệ nhất: khách dồn hết từ AI vào việc tốn nhất (Viết bài + nghiên cứu ≈ 16 lần giá
 mỗi từ của Dịch trang), mọi lần gọi rơi vào model đắt nhất trong tuyến kể cả dự phòng, giá đã hẹn tăng tính giá
 mới. Với hạn mức hiện tại trong `ai-quota.js`, phần thu cho AI 20% và lãi tối thiểu 30%: **cả ba gói trả tiền đều
-chưa bảo đảm**, và gói mua thêm 500 lượt ảnh chỉ đạt 29% nếu ảnh chất lượng Cao. Hướng xử lý cần owner chốt:
-xem PR #1255.
+chưa bảo đảm**, và gói mua thêm 500 lượt ảnh chỉ đạt 29% nếu ảnh chất lượng Cao.
+**Đã áp dụng trên canvas (06/12, owner giao «xử lý để luôn lãi > 30%»):** 30% giá gói tính cho AI · Viết bài trừ
+×4 từ AI mỗi từ thân bài (`BSAI.WEIGHTS.post`) · ảnh kèm gói Chuyên nghiệp 120 → 50, Doanh nghiệp 320 → 120 · trần
+phần miễn phí: tạo lại ảnh ≤ 20% lượt ảnh/tháng, chấm lại ≤ 3 lần/bài (`BSAI.FREE`) · ảnh mua thêm chất lượng Thường.
+Kết quả kiểm: Cơ bản lãi thấp nhất 40% không cần trần; Chuyên nghiệp / Doanh nghiệp đạt 30% nhờ trần bảo vệ, nhưng
+ngưỡng chuyển sang model tiết kiệm thấp (≈ 9.800đ / 17.800đ chi vượt mức tiết kiệm mỗi tháng) ⇒ khách dùng nhiều
+sẽ sớm chạy model tiết kiệm. Nới chất lượng cần owner chọn: 35% giá gói (ngưỡng ≈ 44.000đ / 112.000đ) hoặc Viết
+bài ×6 (≈ 49.500đ / 137.000đ) hoặc 35% + ×6 (Chuyên nghiệp không cần trần, lãi thấp nhất 40%).
 
 **Rủi ro đã thấy khi dựng console (suy luận từ hạn mức thật trong `ai-quota.js` + giá tra 06/12; tỉ lệ 20% giá gói
 cho AI là giả định):** gói Doanh nghiệp (2.690.000đ, 320 lượt ảnh) nếu để ảnh chất lượng Cao bằng GPT Image 2 high
