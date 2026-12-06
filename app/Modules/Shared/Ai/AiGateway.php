@@ -189,7 +189,7 @@ final readonly class AiGateway
         } catch (LockTimeoutException) {
             return null;
         } catch (QueryException $e) {
-            // the book could not be read: the request's transaction is broken, so the error is the caller's
+            // the book could not be read: a database error is the caller's, never an answer of «busy»
             throw $e;
         } catch (Throwable $e) {
             report($e);

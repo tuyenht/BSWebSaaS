@@ -14,6 +14,7 @@ use App\Modules\Tenancy\Context\SiteLocale as SiteLanguages;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteFeature;
 use App\Modules\Tenancy\Models\SiteLocale;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -402,6 +403,32 @@ it('pauses a website after 5 calls that wrote nothing in an hour, a part that wr
         $page = Entry::query()->latest('id')->firstOrFail();
         expect(aipReturned(aipOpen($member, $page)->call('aiTranslatePart', 'ja'))['message'])->toBe(__('entries.ai.err_paused', ['minutes' => 60]));
         TextTranslationAgent::assertPromptedTimes(1);
+    });
+});
+
+it('refuses a part, paying nothing, when the language was written by a part that finished just before it took the job', function (): void {
+    aipFake();
+    $member = aipMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        aipLanguages('en');
+        $page = aipPage($member);
+        $c = aipOpen($member, $page);
+        // another tab's part writes English right after this part's first look at the languages, before
+        // it takes the job's lock
+        $armed = true;
+        DB::listen(function (QueryExecuted $query) use (&$armed, $page): void {
+            if ($armed && str_contains($query->sql, 'regexp_replace(title')) {
+                $armed = false;
+                $page->translations()->create(['locale' => 'en', 'title' => 'Written by the other tab', 'slug' => 'other-'.Str::lower(Str::random(6)), 'status' => 'draft']);
+            }
+        });
+
+        expect(aipReturned($c->call('aiTranslatePart', 'en'))['message'])->toBe(__('entries.ai.err_filled', ['lang' => 'Tiếng Anh']));
+        TextTranslationAgent::assertNeverPrompted();
+        expect($armed)->toBeFalse()
+            ->and(RateLimiter::attempts('ai-translate-fail:1'))->toBe(0)
+            ->and(Cache::lock('ai-translate:job:1:'.$page->id.':en', 5)->get())->toBeTrue();
     });
 });
 

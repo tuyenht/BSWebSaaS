@@ -4,6 +4,7 @@ use App\Modules\Shared\Ai\AiGateway;
 use App\Modules\Shared\Ai\AiSlot;
 use App\Modules\Shared\Ai\AiTask;
 use Illuminate\Contracts\Cache\Lock;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Cache;
 
 /*
@@ -121,6 +122,16 @@ it('reads the book under the hold lock when given a closure, so a charge made si
     }))->toBeFalse()
         ->and($read)->toBe(1)
         ->and(Cache::get(AiSlot::holdKey(AiTask::Translate, 1, 0)))->toBeNull();
+});
+
+it('lets a database error while reading the book reach the caller, holding nothing and leaving the hold lock free', function (): void {
+    $ai = app(AiGateway::class);
+    $slot = $ai->acquire(AiTask::Translate, 1);
+
+    expect(fn () => $ai->reserve($slot, 10, fn (): int => throw new QueryException('pgsql', 'select 1', [], new RuntimeException('connection lost'))))
+        ->toThrow(QueryException::class);
+    expect(Cache::get(AiSlot::holdKey(AiTask::Translate, 1, 0)))->toBeNull()
+        ->and(Cache::lock('ai-translate:hold-guard:1', 5)->get())->toBeTrue();
 });
 
 it('runs one part per job at a time, the job\'s lock going with the slot', function (): void {

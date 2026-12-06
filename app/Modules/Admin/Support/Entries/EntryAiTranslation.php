@@ -193,6 +193,13 @@ final readonly class EntryAiTranslation
         if ($slot === null) {
             return self::refuse(__('entries.ai.err_busy'));
         }
+        // read again under the job's lock: a part that wrote this language lets the lock go only after
+        // its commit, so one that finished since the check above is seen here, before anything is paid
+        if ($this->filled($entry, $to)) {
+            $slot->release();
+
+            return self::refuse(__('entries.ai.err_filled', ['lang' => LangBar::name($to)]));
+        }
 
         $reached = false;
         $written = false;
