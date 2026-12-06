@@ -89,10 +89,13 @@ class EntryTranslation extends Model
     protected static function booted(): void
     {
         static::saving(static function (self $row): void {
-            if ($row->exists && array_key_exists('body', $row->getAttributes()) && ! $row->isDirty('body')) {
-                // the stored JSON itself, past the cast: setting it through the cast would sanitize it again,
-                // and a body stored under an older rule set would then be rewritten by a save that never touched it
-                $row->setRawAttributes(array_replace($row->getAttributes(), ['body' => $row->getRawOriginal('body')]));
+            $attributes = $row->getAttributes();
+            // Only a body that was set equal to the stored one: setting the stored body again goes through
+            // the cast, which cleans it, so a body left untouched (status or title saves) is never set, or
+            // one stored under an older rule set would be rewritten by a save that never touched it.
+            if ($row->exists && array_key_exists('body', $attributes) && ! $row->isDirty('body')
+                && $attributes['body'] !== $row->getRawOriginal('body')) {
+                $row->setAttribute('body', $row->getOriginal('body'));
             }
         });
         $sync = static function (self $row): void {

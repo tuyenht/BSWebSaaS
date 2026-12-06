@@ -201,8 +201,14 @@ describe('the model cast', function (): void {
         'its title' => [fn (EntryTranslation $t) => $t->update(['title' => 'Giới thiệu công ty'])],
         'nothing at all' => [fn (EntryTranslation $t) => $t->save()],
     ]);
-    // A body that is set, even to what is stored, is a write and is cleaned (ADR-19): only saves that leave
-    // the body alone keep it byte for byte.
+    // A body set to new content is a write and is cleaned (ADR-19); a save that leaves the body alone keeps it
+    // byte for byte.
+
+    it('cleans formatted text to a fixed point, so a body set equal to the stored one stays as stored', function (): void {
+        $once = app(RichTextSanitizer::class)->cms(BODY_ATTACK);
+
+        expect(app(RichTextSanitizer::class)->cms($once))->toBe($once);
+    });
 });
 
 describe('every road that saves a body', function (): void {
