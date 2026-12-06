@@ -152,10 +152,11 @@
                  the job card above the bar says how far it is, and «Hủy» sends no further part (what finished stays and
                  is the only thing charged). The wrapper only shares the run's state between the card and the button. --}}
             <div class="contents" @if ($aiBar !== []) x-data="{
-                     aiBusy: false, aiStop: false, aiMany: false, aiTitle: '', aiWords: 0, aiTotal: 0, aiDone: 0, aiCharged: 0, aiLeft: null,
+                     aiBusy: false, aiPending: [], aiStop: false, aiMany: false, aiTitle: '', aiWords: 0, aiTotal: 0, aiDone: 0, aiCharged: 0, aiLeft: null,
                      aiBar: {{ Js::from(['targets' => $aiBar['targets'] ?? [], 'names' => $aiBar['names'] ?? [], 'label' => $aiBar['label'] ?? '', 'many' => $aiBar['many'] ?? false, 'job' => $aiBar['job'] ?? []]) }},
                      aiNum(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.') },
                      aiFill(text, values) { return Object.entries(values).reduce((s, [k, v]) => s.replaceAll(':' + k, v), String(text ?? '')) },
+                     aiDrop(codes) { this.aiPending = this.aiPending.filter((c) => ! codes.includes(c)) },
                      aiToast(text, error) { $dispatch('bs-toast', error ? { text, icon: 'error', stay: true } : { text }) },
                      aiUnit() {
                          return this.aiMany
@@ -168,12 +169,12 @@
                          let plan = null;
                          try { plan = await $wire.aiTranslatePlan(this.aiBar.targets) } catch (e) {}
                          if (! plan || ! plan.ok) { this.aiToast(plan ? plan.message : this.aiBar.job.failed, true); this.aiBusy = false; return }
-                         this.aiWords = plan.words; this.aiTotal = plan.codes.length;
+                         this.aiWords = plan.words; this.aiTotal = plan.codes.length; this.aiPending = [...plan.codes];
                          if (! this.aiMany) {
                              const code = plan.codes[0];
                              this.aiToast(this.aiFill(this.aiBar.job.startOne, { lang: this.aiBar.names[code] ?? code }));
                              try { await $wire.aiTranslate(code) } catch (e) {}
-                             this.aiBusy = false;
+                             this.aiBusy = false; this.aiPending = [];
                              return;
                          }
                          this.aiToast(this.aiFill(this.aiBar.job.startMany, { count: this.aiTotal }));
@@ -187,11 +188,13 @@
                                  if (answer && answer.ok) {
                                      this.aiDone++; this.aiCharged += answer.words;
                                      this.aiLeft = this.aiLeft === null ? answer.left : Math.min(this.aiLeft, answer.left);
-                                     $wire.aiTranslateShow(code);
+                                     Promise.resolve($wire.aiTranslateShow(code)).catch(() => {}).finally(() => this.aiDrop([code]));
                                  } else {
                                      failed = true;
                                      this.aiToast(answer ? answer.message : this.aiBar.job.failed, true);
+                                     this.aiDrop([code]);
                                  }
+                                 if (failed || this.aiStop) this.aiDrop(queue);
                              }
                          };
                          await Promise.all(Array.from({ length: Math.max(1, Math.min(plan.parts, plan.codes.length)) }, part));
@@ -203,6 +206,7 @@
                              this.aiToast(this.aiFill(this.aiBar.job.doneMany, { count: this.aiDone, words: charged, left: this.aiNum(this.aiLeft ?? 0) }));
                          }
                          await $wire.aiTranslateShow(null);
+                         this.aiPending = [];
                      },
                  }" @endif>
                 @if ($aiBar !== [])
@@ -222,7 +226,7 @@
                 @endif
             {{-- The language bar (board 07): the version open and the state of every other; another version opens
                  in this editor with its own link, through the unsaved-changes question, its title field focused. --}}
-            <x-bs-admin::lang-bar :langs="$langBar" :manage="$langManage" focus="entry-title" :ai-lines="$aiMarks[$locale]['lines'] ?? []">
+            <x-bs-admin::lang-bar :langs="$langBar" :manage="$langManage" focus="entry-title" :ai-lines="$aiMarks[$locale]['lines'] ?? []" :busy="$aiBar !== []">
                 @if ($aiBar !== [])
                     {{-- «Dịch sang N ngôn ngữ» / «Dịch bản X»: «Đang dịch…» while the run lasts; off (aria-disabled, still
                          focusable) says why. --}}

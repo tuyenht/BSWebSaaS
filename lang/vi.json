@@ -6312,6 +6312,7 @@
     "admin.lb.k_partial": "Còn thiếu trường",
     "admin.lb.k_stale": "Lỗi thời so với bản nguồn",
     "admin.lb.k_ai": "AI vừa dịch — chưa kiểm",
+    "admin.lb.k_busy": "Đang dịch…",
     "admin.lb.k_saved": "Đủ nội dung",
     "admin.lb.fields": ":done/:total trường đã có nội dung",
     "admin.lb.not_public": "chưa hiển thị ra ngoài",

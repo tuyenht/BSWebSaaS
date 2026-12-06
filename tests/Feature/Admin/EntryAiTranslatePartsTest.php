@@ -330,3 +330,61 @@ it('draws the run\'s job card of board 07 and names no AI provider on the websit
         }
     }
 });
+
+it('draws «Đang dịch…» on the language bar for the languages whose part is queued or running (board 07), never on the source', function (): void {
+    aipFake();
+    $member = aipMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        aipLanguages('en', 'ja');
+        $page = aipPage($member);
+        // Js::from writes non-ASCII as \uXXXX and the attribute escapes quotes: read the page as the browser's script does
+        $c = aipOpen($member, $page);
+        $html = html_entity_decode(preg_replace_callback('/\\\\u([0-9a-f]{4})/i', fn (array $m): string => mb_chr((int) hexdec($m[1])) ?: '', $c->html()) ?? '');
+        $total = collect($c->get('langBar'))->firstWhere('code', 'en')['total'];
+        $tip = fn (string $lang, string $state): string => __('admin.lb.pill_tip', ['lang' => $lang, 'state' => $state, 'fields' => __('admin.lb.fields', ['done' => 0, 'total' => $total])]);
+
+        expect(__('admin.lb.k_busy'))->toBe('Đang dịch…')
+            // the run's state: nobody is busy before it starts
+            ->and($html)->toContain('aiPending: []')
+            ->and($html)->not->toContain('aria-busy="true"');
+
+        // a target's pill: «Đang dịch…» is its accessible name (and tip), aria-busy and accent dot while it is pending...
+        expect(preg_match('/<a href="[^"]*" class="lb-pill" data-lb-pill="en"[^>]*>/', $html, $en))->toBe(1)
+            ->and($en[0])->toContain("x-bind:aria-busy=\"aiPending.includes('en') ? 'true' : null\"")
+            ->and($en[0])->toContain("x-bind:data-k=\"aiPending.includes('en') ? 'busy' : 'empty'\"")
+            ->and($en[0])->toContain("x-bind:aria-label=\"aiPending.includes('en') ? '".$tip('Tiếng Anh', 'Đang dịch…')."' : '".$tip('Tiếng Anh', __('admin.lb.k_empty'))."'\"")
+            ->and($en[0])->toContain("x-bind:title=\"aiPending.includes('en') ? '".$tip('Tiếng Anh', 'Đang dịch…')."'")
+            // ...and its own state again (as drawn) once its part is done, failed or cancelled
+            ->and($en[0])->toContain('data-k="empty"');
+
+        // the source is never busy: its pill carries no binding
+        expect(preg_match('/<a href="[^"]*" class="lb-pill" data-lb-pill="vi"[^>]*>/', $html, $vi))->toBe(1)
+            ->and($vi[0])->not->toContain('aiPending')->not->toContain('aria-busy');
+
+        // the panel's row names the state too
+        expect($html)->toContain("x-text=\"aiPending.includes('ja') ? 'Đang dịch…' : '".__('admin.lb.k_empty')."'\"");
+    });
+});
+
+it('leaves the language bar without busy bindings where no AI run exists (no key, or a screen that never translates)', function (): void {
+    aipFake();
+    config(['ai.providers.anthropic.key' => null]);
+    $member = aipMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        aipLanguages('en');
+        $html = aipOpen($member, aipPage($member))->html();
+
+        expect($html)->toContain('data-lb-pill="en"')->not->toContain('aiPending');
+    });
+});
+
+it('clears the busy state when a part is done, failed or cancelled (the run\'s script, exercised by tests/js/admin-ai-translate-pending.test.mjs)', function (): void {
+    $view = (string) file_get_contents(base_path('app/Modules/Admin/resources/views/livewire/entries/editor.blade.php'));
+
+    expect($view)->toContain('this.aiPending = [...plan.codes]')
+        ->and($view)->toContain('.finally(() => this.aiDrop([code]))')
+        ->and($view)->toContain('if (failed || this.aiStop) this.aiDrop(queue)')
+        ->and(substr_count($view, 'this.aiPending = []'))->toBe(2);
+});

@@ -6312,6 +6312,7 @@
     "admin.lb.k_partial": "未入力の項目があります",
     "admin.lb.k_stale": "元の版より古くなっています",
     "admin.lb.k_ai": "AIが翻訳 — 未確認",
+    "admin.lb.k_busy": "翻訳中…",
     "admin.lb.k_saved": "内容がそろっています",
     "admin.lb.fields": ":total 項目中 :done 項目に内容があります",
     "admin.lb.not_public": "まだ公開されていません",

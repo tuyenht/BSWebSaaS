@@ -6312,6 +6312,7 @@
     "admin.lb.k_partial": "Fields missing",
     "admin.lb.k_stale": "Out of date with the source",
     "admin.lb.k_ai": "Translated by AI — not checked yet",
+    "admin.lb.k_busy": "Translating…",
     "admin.lb.k_saved": "Complete",
     "admin.lb.fields": ":done/:total fields filled",
     "admin.lb.not_public": "not shown to visitors yet",

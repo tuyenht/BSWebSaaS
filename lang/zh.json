@@ -6312,6 +6312,7 @@
     "admin.lb.k_partial": "还有字段未填写",
     "admin.lb.k_stale": "已落后于源版本",
     "admin.lb.k_ai": "AI 刚翻译 — 尚未检查",
+    "admin.lb.k_busy": "翻译中…",
     "admin.lb.k_saved": "内容已完整",
     "admin.lb.fields": ":total 个字段中已填写 :done 个",
     "admin.lb.not_public": "尚未对访客显示",
