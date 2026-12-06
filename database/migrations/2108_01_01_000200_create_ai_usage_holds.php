@@ -481,7 +481,9 @@ return new class extends Migration
             SQL);
         DB::unprepared('ALTER FUNCTION public.ai_usage_settle('.self::SETTLE_ARGS.') OWNER TO ai_owner');
         DB::unprepared('REVOKE ALL ON FUNCTION public.ai_usage_settle('.self::SETTLE_ARGS.') FROM PUBLIC');
-        DB::unprepared(str_replace('{SETTLE}', self::SETTLE_ARGS, <<<'SQL'
+        DB::unprepared('DO $do$ BEGIN IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = \'app_user\') THEN '
+            .'GRANT EXECUTE ON FUNCTION public.ai_usage_settle('.self::SETTLE_ARGS.') TO app_user; END IF; END $do$;');
+        DB::unprepared(<<<'SQL'
             DO $do$
             BEGIN
                 IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_user') THEN
@@ -490,14 +492,13 @@ return new class extends Migration
                     GRANT EXECUTE ON FUNCTION public.ai_usage_pool(date, text) TO app_user;
                     GRANT EXECUTE ON FUNCTION public.ai_usage_hold(text, date, text, bigint, bigint, integer) TO app_user;
                     GRANT EXECUTE ON FUNCTION public.ai_usage_release(text) TO app_user;
-                    GRANT EXECUTE ON FUNCTION public.ai_usage_settle({SETTLE}) TO app_user;
                     -- aggregate holds never expire: the app takes holds by row only
                     REVOKE EXECUTE ON FUNCTION public.ai_usage_hold(date, text, bigint, bigint) FROM app_user;
                     REVOKE EXECUTE ON FUNCTION public.ai_usage_release(date, text, bigint) FROM app_user;
                 END IF;
             END
             $do$;
-            SQL));
+            SQL);
 
         // P0 charged the website's own month (ai_word_usage); the pool starts from what this month
         // already used, per subscription (re-runnable: never lowers a count).
@@ -534,16 +535,17 @@ return new class extends Migration
             DB::unprepared('ALTER FUNCTION public.ai_usage_settle('.self::OLD_SETTLE_ARGS.') OWNER TO ai_owner');
             DB::unprepared('REVOKE ALL ON FUNCTION public.ai_usage_settle('.self::OLD_SETTLE_ARGS.') FROM PUBLIC');
         }
-        DB::unprepared(str_replace('{SETTLE}', self::OLD_SETTLE_ARGS, <<<'SQL'
+        DB::unprepared('DO $do$ BEGIN IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = \'app_user\') THEN '
+            .'GRANT EXECUTE ON FUNCTION public.ai_usage_settle('.self::OLD_SETTLE_ARGS.') TO app_user; END IF; END $do$;');
+        DB::unprepared(<<<'SQL'
             DO $do$
             BEGIN
                 IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_user') THEN
-                    GRANT EXECUTE ON FUNCTION public.ai_usage_settle({SETTLE}) TO app_user;
                     GRANT EXECUTE ON FUNCTION public.ai_usage_hold(date, text, bigint, bigint) TO app_user;
                     GRANT EXECUTE ON FUNCTION public.ai_usage_release(date, text, bigint) TO app_user;
                 END IF;
             END
             $do$;
-            SQL));
+            SQL);
     }
 };
