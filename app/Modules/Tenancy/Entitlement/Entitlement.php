@@ -20,6 +20,12 @@ use LogicException;
  */
 final class Entitlement
 {
+    /** Content languages a site may have switched on, its default included (plan or own value). */
+    public const string LOCALES_MAX = 'locales.max';
+
+    /** Languages bought for one website, added on top of LOCALES_MAX. */
+    public const string LOCALES_EXTRA = 'locales.extra';
+
     /** @var array<int, list<string>> entitledModuleKeys() per site id, for this request only */
     private array $moduleKeys = [];
 
@@ -105,18 +111,58 @@ final class Entitlement
             }
         }
 
-        // A switch no plan carries is the website's own value alone: a stray plan row never turns it on.
+        // A feature no plan carries is the website's own value alone: a stray plan row never changes it.
         if (FeatureRegistry::siteOnly($key)) {
             return FeatureRegistry::default($key);
         }
 
-        // Else the tenant's plan grant. sites/tenants are global (D6) so this join is context-free.
-        $planId = Site::query()
-            ->whereKey($current->id())
+        return $this->planValue($this->planIdOf($current->id()), $key);
+    }
+
+    /**
+     * How many content languages the current site may have switched on, its default included: what
+     * `locales.max` gives it (its own value, else its plan's) plus the languages bought for it alone
+     * (`locales.extra`). The bought ones add to the plan, never replace it, so they stay when the
+     * customer changes plan. Same queries as featureValue('locales.max'): both own values in one read.
+     * No site context → the registry defaults.
+     */
+    public function localeLimit(): int
+    {
+        $current = app(CurrentSite::class);
+
+        if (! $current->hasId()) {
+            return self::localeLimitOf((int) FeatureRegistry::default(self::LOCALES_MAX), (int) FeatureRegistry::default(self::LOCALES_EXTRA));
+        }
+
+        // BelongsToSite scopes the read to the current site.
+        $own = SiteFeature::query()->whereIn('feature_key', [self::LOCALES_MAX, self::LOCALES_EXTRA])->get(['feature_key', 'value'])->keyBy('feature_key');
+
+        $max = $own->has(self::LOCALES_MAX)
+            ? $this->coerce($own->get(self::LOCALES_MAX)?->value, self::LOCALES_MAX)
+            : $this->planValue($this->planIdOf($current->id()), self::LOCALES_MAX);
+        $extra = $own->has(self::LOCALES_EXTRA)
+            ? $this->coerce($own->get(self::LOCALES_EXTRA)?->value, self::LOCALES_EXTRA)
+            : FeatureRegistry::default(self::LOCALES_EXTRA);
+
+        return self::localeLimitOf((int) $max, (int) $extra);
+    }
+
+    /**
+     * The language limit from its two parts: at least the default language, plus the bought ones
+     * (never fewer than none). For a reader that already holds both values (a plan-change preview).
+     */
+    public static function localeLimitOf(int $max, int $extra): int
+    {
+        return max(1, $max) + max(0, $extra);
+    }
+
+    /** The plan of the site's customer, or null. sites/tenants are global (D6) so this join is context-free. */
+    private function planIdOf(int $siteId): mixed
+    {
+        return Site::query()
+            ->whereKey($siteId)
             ->join('tenants', 'sites.tenant_id', '=', 'tenants.id')
             ->value('tenants.plan_id');
-
-        return $this->planValue($planId, $key);
     }
 
     /**
