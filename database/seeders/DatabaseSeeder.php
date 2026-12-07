@@ -51,6 +51,8 @@ class DatabaseSeeder extends Seeder
         app(PermissionRegistrar::class)->setPermissionsTeamId(PermissionRegistry::PLATFORM_TEAM_ID);
         $user->assignRole('super_admin');
 
+        $this->call(AiPlatformDefaultsSeeder::class);
+
         // Local/CI convenience fixture only — never in production.
         if (! app()->environment('production')) {
             User::factory()->create([

@@ -28,7 +28,8 @@ use Livewire\Component;
  * Settings › Ngôn ngữ website: which languages editors write in («Đang soạn»), which of them
  * visitors see («Khách thấy») and which one is the default (the star: the source for
  * translations and the version the bare domain opens). Every platform content language is a row;
- * the plan's `locales.max` (the default included) locks the ones that would go over it.
+ * the website's language limit (Entitlement::localeLimit: the plan's `locales.max` plus the
+ * languages bought for it, the default included) locks the ones that would go over it.
  *
  * Changes are a draft until «Lưu» (the shared save bar). Turning a public language off, opening a
  * language that is off to visitors and changing the default each ask first and say what happens.
@@ -376,7 +377,7 @@ final class LanguageSettings extends Component
 
     private function limit(): int
     {
-        return max(1, (int) app(Entitlement::class)->featureValue('locales.max'));
+        return app(Entitlement::class)->localeLimit();
     }
 
     private function limitNotice(): void

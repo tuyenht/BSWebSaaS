@@ -12,50 +12,50 @@ use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Support\BlankEntrySlug;
 use App\Modules\Cms\Support\BlockLayoutTranslation;
 use App\Modules\Cms\Support\EntryBlockMediaReconciler;
-use App\Modules\Shared\Contracts\TextTranslator;
+use App\Modules\Shared\Ai\AiGateway;
+use App\Modules\Shared\Ai\AiSlot;
+use App\Modules\Shared\Ai\AiTask;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
-use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\RateLimiter;
-use RuntimeException;
 use Throwable;
 
 /**
  * «Dịch sang N ngôn ngữ» / «Dịch bản X» of the content editor (board 07): one EMPTY language version of
  * a post or page made by AI from the SAVED source version (the site's default language), and stored as
- * a version not yet published. Called once per target language by Livewire\Concerns\TranslatesWithAi,
- * which authorizes (EntryPolicy update) and refuses an editor with unsaved changes first.
+ * a version not yet published. Each target language is one PART (docs/notes/ai-platform.md §2.3): the
+ * editor asks plan() once for the whole run, then run() once per language, several at once
+ * (Livewire\Concerns\TranslatesWithAi authorizes (EntryPolicy update) and refuses an editor with unsaved
+ * changes first). Every AI call goes through Shared\Ai\AiGateway (AiTask::Translate).
  *
  *  - Fill only: the target must have no version, or one with none of its fields filled
  *    (EntryLangStates, checked again under the entry's row lock before anything is written).
- *  - What is sent, in ONE TextTranslator call: the title, the short description, the Google title and
+ *  - What is sent, in ONE call per part: the title, the short description, the Google title and
  *    description, and the body's text (BlockLayoutTranslation::segments: block headings, labels,
  *    paragraphs, formatted text), each distinct text once.
  *  - The body: a block-built page keeps its layout one to one (BlockLayoutTranslation::applyTranslations:
  *    the same blocks, every prop that is not text, fresh ids with `src`, category keys, the categories
  *    named in the target language); a written body is its one formatted-text block, sanitized.
- *  - The words: the source words sent (AiWordQuota::words). Refused before the call, nothing charged,
- *    when they pass `bs-ai.translate.max_words`. Then RESERVED before the call (AiWordQuota::charge,
- *    atomic with the limit: past what is left of the month the call never runs), and the words of
- *    texts that came back untranslated given back after it (AiWordQuota::refund; all of them when the
- *    call fails or the version filled up meanwhile). Reserving, calling and writing run in their own
- *    savepoint: any error that escapes (not only a database one, which Laravel would turn into an
- *    error page while the request's transaction still commits) takes the reservation back with it.
- *    A website whose calls reach the AI and write nothing FAILURES times in FAILURE_WINDOW seconds
- *    is refused, with the minutes left, until the window passes; a call that writes its version clears
- *    the count. Words are counted with a length floor (AiWordQuota::words), so `max_words` also bounds
- *    what one call sends. The month is read once, so a call crossing the month's midnight charges and
- *    refunds the same month.
- *  - At most `bs-ai.translate.concurrent` calls run at once across the platform and one per website
- *    (locks in the cache store, Valkey; held at most budget + 15 s): the call holds an Octane worker and
- *    the request's transaction for up to `budget` seconds, so a busy moment is refused in plain words
- *    («thử lại sau ít phút») instead of taking every worker; so is a moment the cache store is down.
- *    One per website also means another translation of that website never queues on the month's row
- *    for the length of a call. The locks need a store whose locks other workers see at once (Valkey,
- *    the pinned store); any store whose locks are not shared by every worker (database, file, a
- *    failover chain…) refuses every call as busy and is reported.
+ *  - The words of a part: the source words sent (AiWordQuota::words). Refused before the call, nothing
+ *    charged, when they pass `bs-ai.translate.max_words`. plan() refuses a run whose parts together do
+ *    not fit in what is left of the month. Each part then HOLDS its words while it runs
+ *    (AiGateway::reserve: beside what the website's other running parts hold, so two parts never both
+ *    pass on the same last words; past what is left the call never runs) and is CHARGED only once its
+ *    version is written, for the texts that came back translated (AiWordQuota::charge, atomic with the
+ *    limit, in the same savepoint as the write). So a part that fails, finds its version filled, or is
+ *    never run (the member cancelled) charges nothing, a finished part keeps its version and its
+ *    charge whatever happens to the others, and a cache outage can never charge twice (the book is in
+ *    the database, charged once per written version). No row of the month is locked while the AI
+ *    works, so the parts of one website really run side by side. Any error that escapes after the call
+ *    takes the charge and the version back together. The month is read once per part, so a call
+ *    crossing the month's midnight charges the month it was held in.
+ *  - A website whose calls reach the AI and write nothing 5 times in an hour is paused, with the
+ *    minutes left (AiGateway::pausedFor); a call that writes its version never clears the count.
+ *  - At most `bs-ai.translate.concurrent` parts of one website and `bs-ai.translate.platform` across the
+ *    platform run at once (AiGateway::acquire, cache locks): each holds an Octane worker and its
+ *    request's transaction for up to `budget` seconds, so a busy moment is refused in plain words
+ *    («thử lại sau ít phút»), as is a moment the cache store is down or its locks are not shared.
  *  - The version: title, link (BlankEntrySlug, from the translated title), short description, Google
  *    title and description, body; a new version is a draft (status `draft`), an existing empty one
  *    keeps its status. Nothing is published, no revision is recorded (nothing reached visitors), and
@@ -65,7 +65,9 @@ use Throwable;
  *
  * Every read and write runs in the current site's tenant context. Holds no state.
  *
- * @phpstan-type Result array{ok: bool, tone: string, message: string, lines: list<string>}
+ * @phpstan-type Result array{ok: bool, tone: string, message: string, lines: list<string>, words: int, left: int|null}
+ * @phpstan-type Plan array{ok: bool, tone: string, message: string, codes: list<string>, words: int, parts: int}
+ * @phpstan-type Source array{refused: Result|null, texts: list<string>, words: int, fields: array<string, string>, body: array<array-key, mixed>, segments: list<array{id: string, type: string, text: string}>}
  */
 final readonly class EntryAiTranslation
 {
@@ -85,93 +87,61 @@ final readonly class EntryAiTranslation
     /** A cut at a word boundary must keep at least this many characters, else the cut is exact. */
     private const int FIELD_KEEP = 200;
 
-    /** Cache drivers whose locks every worker shares (an array store is one worker's own: tests only). */
-    private const array LOCK_DRIVERS = ['redis', 'memcached', 'dynamodb'];
-
-    /** Calls of one website that reached the AI and wrote nothing, allowed in FAILURE_WINDOW seconds. */
-    private const int FAILURES = 5;
-
-    private const int FAILURE_WINDOW = 3600;
-
     /** How long the «AI vừa dịch» mark lasts when the version is never saved again. */
     private const int MARK_TTL = 2_592_000;
 
     public function __construct(
         private BlockLayoutTranslation $layout,
-        private TextTranslator $translator,
+        private AiGateway $ai,
         private AiWordQuota $quota,
         private BlankEntrySlug $slugs,
         private EntryBlockMediaReconciler $media,
+        private EntryTranslationContext $context,
     ) {}
 
     /**
-     * A free slot of the platform's AI calls and the website's own: the two locks, held, or null when
-     * either is taken (nothing is held then).
+     * The whole run of «Dịch sang N ngôn ngữ» before any part is sent: the languages of $codes still
+     * empty, the words ONE part sends, and how many parts the editor may send at once; refused (nothing
+     * sent, nothing charged) when the source cannot be sent, no language is empty, or the parts together
+     * need more words than the month has left. Charges nothing: each part holds and pays its own words.
      *
-     * @return list<Lock>|null
+     * @param  list<string>  $codes
+     * @return Plan
      */
-    private function slots(): ?array
+    public function plan(Entry $entry, string $from, array $codes): array
     {
-        $seconds = max(1, Cast::int(config('bs-ai.translate.budget'), 25)) + 15;
-        $held = [];
-        // the cache store down: refused as busy (plain words, nothing called or charged), never an error
-        try {
-            $site = Cache::lock('ai-translate:site:'.app(CurrentSite::class)->id(), $seconds);
-            if (! $site->get()) {
-                return null;
-            }
-            $held[] = $site;
-            $slots = max(1, Cast::int(config('bs-ai.translate.concurrent'), 1));
-            for ($i = 0; $i < $slots; $i++) {
-                $slot = Cache::lock('ai-translate:slot:'.$i, $seconds);
-                if ($slot->get()) {
-                    $held[] = $slot;
-
-                    return $held;
-                }
-            }
-        } catch (Throwable $e) {
-            report($e);
+        $source = $this->source($entry, $from);
+        if ($source['refused'] !== null) {
+            return self::refusePlan($source['refused']['message']);
         }
-        self::release($held);
+        $states = EntryLangStates::read($entry->id);
+        $empty = array_values(array_filter($codes, static fn (string $code): bool => ($states[$code]['done'] ?? 0) === 0));
+        if ($empty === []) {
+            return self::refusePlan(count($codes) === 1
+                ? __('entries.ai.err_filled', ['lang' => LangBar::name($codes[0])])
+                : __('entries.ai.none_empty'));
+        }
+        $total = $source['words'] * count($empty);
+        $left = $this->quota->state()['left'];
+        if ($total > $left) {
+            return self::refusePlan(__('entries.ai.err_quota', ['words' => self::number($total), 'left' => self::number($left)]));
+        }
 
-        return null;
+        return ['ok' => true, 'tone' => 'ok', 'message' => '', 'codes' => $empty, 'words' => $source['words'], 'parts' => AiGateway::parts(AiTask::Translate)];
     }
 
     /**
-     * Let the locks go. A release that fails (the cache store down) is reported and left to the lock's
-     * own expiry, so it never turns a finished translation into an error that rolls it back.
+     * What one part sends from the saved $from version, or why it cannot be sent (`refused`, with
+     * nothing else filled).
      *
-     * @param  list<Lock>  $locks
+     * @return Source
      */
-    private static function release(array $locks): void
+    private function source(Entry $entry, string $from): array
     {
-        foreach ($locks as $lock) {
-            try {
-                $lock->release();
-            } catch (Throwable $e) {
-                report($e);
-            }
-        }
-    }
-
-    /**
-     * Translate $entry's saved $from version into its empty $to version.
-     *
-     * @return Result
-     */
-    public function run(Entry $entry, string $from, string $to): array
-    {
-        $toName = LangBar::name($to);
-        $fromName = LangBar::name($from);
-
         $source = EntryTranslation::query()->where('entry_id', $entry->id)->where('locale', $from)
             ->first(['id', 'title', 'excerpt', 'seo_title', 'seo_description', 'body']);
         if ($source === null || trim($source->title) === '') {
-            return self::refuse(__('entries.ai.err_source', ['lang' => $fromName]));
-        }
-        if ($this->filled($entry, $to)) {
-            return self::refuse(__('entries.ai.err_filled', ['lang' => $toName]));
+            return self::unsendable(__('entries.ai.err_source', ['lang' => LangBar::name($from)]));
         }
 
         // what is sent: the fields, then the body's segments, each distinct text once
@@ -188,107 +158,121 @@ final readonly class EntryAiTranslation
         $words = AiWordQuota::words($texts);
         $max = max(1, Cast::int(config('bs-ai.translate.max_words'), 4000));
         if ($words > $max) {
-            return self::refuse(__('entries.ai.err_long', ['words' => self::number($words), 'max' => self::number($max)]));
+            return self::unsendable(__('entries.ai.err_long', ['words' => self::number($words), 'max' => self::number($max)]));
         }
         if (array_sum(array_map(mb_strlen(...), $texts)) > $max * self::CHARS_PER_WORD) {
-            return self::refuse(__('entries.ai.err_size', ['max' => self::number($max * self::CHARS_PER_WORD)]));
+            return self::unsendable(__('entries.ai.err_size', ['max' => self::number($max * self::CHARS_PER_WORD)]));
         }
-        $driver = config('cache.stores.'.Cast::string(config('cache.default')).'.driver');
-        if (! in_array($driver, self::LOCK_DRIVERS, true) && ! ($driver === 'array' && app()->runningUnitTests())) {
-            report(new RuntimeException('AI translation needs a cache store whose locks every worker shares (Valkey)'));
 
+        return ['refused' => null, 'texts' => $texts, 'words' => $words, 'fields' => $fields, 'body' => $body, 'segments' => $segments];
+    }
+
+    /**
+     * One part: translate $entry's saved $from version into its empty $to version.
+     *
+     * @return Result
+     */
+    public function run(Entry $entry, string $from, string $to): array
+    {
+        $source = $this->source($entry, $from);
+        if ($source['refused'] !== null) {
+            return $source['refused'];
+        }
+        if ($this->filled($entry, $to)) {
+            return self::refuse(__('entries.ai.err_filled', ['lang' => LangBar::name($to)]));
+        }
+        $siteId = app(CurrentSite::class)->id();
+        $paused = $this->ai->pausedFor(AiTask::Translate, $siteId);
+        if ($paused === null) {
             return self::refuse(__('entries.ai.err_busy'));
         }
-        try {
-            $wait = RateLimiter::tooManyAttempts(self::failureKey(), self::FAILURES) ? RateLimiter::availableIn(self::failureKey()) : 0;
-        } catch (Throwable $e) {
-            report($e);
-
-            return self::refuse(__('entries.ai.err_busy'));
+        if ($paused > 0) {
+            return self::refuse(__('entries.ai.err_paused', ['minutes' => max(1, (int) ceil($paused / 60))]));
         }
-        if ($wait > 0) {
-            return self::refuse(__('entries.ai.err_paused', ['minutes' => max(1, (int) ceil($wait / 60))]));
-        }
-        $locks = $this->slots();
-        if ($locks === null) {
+        // one part per entry and language at a time: a second tab asking the same is refused before it pays
+        $slot = $this->ai->acquire(AiTask::Translate, $siteId, $entry->id.':'.$to);
+        if ($slot === null) {
             return self::refuse(__('entries.ai.err_busy'));
         }
 
         $reached = false;
+        $written = false;
         try {
-            $result = DB::transaction(function () use ($entry, $from, $to, $texts, $words, $fields, $body, $segments, &$reached): array {
-                return $this->translate($entry, $from, $to, $texts, $words, $fields, $body, $segments, $reached);
+            // read again under the job's lock: a part that wrote this language lets the lock go only after
+            // its commit, so one that finished since the check above is seen here, before anything is paid
+            // (inside the try: the slot goes in the finally, even when the read fails)
+            if ($this->filled($entry, $to)) {
+                return self::refuse(__('entries.ai.err_filled', ['lang' => LangBar::name($to)]));
+            }
+            $result = DB::transaction(function () use ($entry, $from, $to, $source, $slot, &$reached): array {
+                return $this->translate($entry, $from, $to, $source, $slot, $reached);
             });
+            $written = $result['ok'];
         } catch (Throwable $e) {
             if ($reached) {
-                self::failed();
+                $this->ai->failed(AiTask::Translate, $siteId);
             }
 
             throw $e;
         } finally {
-            self::release($locks);
+            if (! $written) {
+                $slot->release();
+            }
         }
-        if ($result['ok']) {
-            self::succeeded();
+        if ($written) {
+            // the charge commits with the request: until then the slot and its hold stay, so another
+            // part cannot pass on words this one is about to take. Should the request roll back, the
+            // paid answer is lost: counted toward the pause, and the slot goes at once.
+            $ai = $this->ai;
+            DB::afterCommit(static fn () => $slot->release());
+            DB::afterRollBack(static function () use ($ai, $slot): void {
+                $ai->failed(AiTask::Translate, $slot->siteId);
+                $slot->release();
+            });
         }
 
         return $result;
     }
 
-    /** The failure count of the current website's AI calls. */
-    private static function failureKey(): string
-    {
-        return 'ai-translate-fail:'.Cast::int(app(CurrentSite::class)->id());
-    }
-
-    /** One more call of this website reached the AI and wrote nothing (a cache error is only reported). */
-    private static function failed(): void
-    {
-        try {
-            RateLimiter::hit(self::failureKey(), self::FAILURE_WINDOW);
-        } catch (Throwable $e) {
-            report($e);
-        }
-    }
-
-    /** A call wrote its version: the website's failures start again from none. */
-    private static function succeeded(): void
-    {
-        try {
-            RateLimiter::clear(self::failureKey());
-        } catch (Throwable $e) {
-            report($e);
-        }
-    }
-
     /**
-     * Reserve the words, call the AI, give back what it did not translate, and write the version.
+     * Hold the words, call the AI, and write the version with the words of what came back translated.
      *
-     * @param  list<string>  $texts
-     * @param  array<string, string>  $fields
-     * @param  array<array-key, mixed>  $body
-     * @param  list<array{id: string, type: string, text: string}>  $segments
+     * @param  Source  $source
      * @param  bool  $reached  set once the AI is called
      * @return Result
      */
-    private function translate(Entry $entry, string $from, string $to, array $texts, int $words, array $fields, array $body, array $segments, bool &$reached): array
+    private function translate(Entry $entry, string $from, string $to, array $source, AiSlot $slot, bool &$reached): array
     {
         $toName = LangBar::name($to);
         $fromName = LangBar::name($from);
+        $texts = $source['texts'];
+        $words = $source['words'];
+        $fields = $source['fields'];
+        $body = $source['body'];
+        $segments = $source['segments'];
 
-        // reserved before the call: past the month's words nothing is sent
+        // held before the call, beside the website's other running parts: past the month's words
+        // nothing is sent
         $period = $this->quota->period();
         $state = $this->quota->state($period);
-        $charged = $words <= $state['left'] ? $this->quota->charge($words, $state['limit'], $period) : null;
-        if ($charged === null) {
-            $left = $this->quota->state($period)['left'];
-
-            return self::refuse(__('entries.ai.err_quota', ['words' => self::number($words), 'left' => self::number($left)]));
+        if ($words > $state['left']) {
+            return self::refuse(__('entries.ai.err_quota', ['words' => self::number($words), 'left' => self::number($state['left'])]));
+        }
+        // the book is read again under the website's hold lock: a part that charged and let its hold go
+        // since the read above is seen there
+        $held = $this->ai->reserve($slot, $words, fn (): int => $this->quota->state($period)['left']);
+        if ($held === null) {
+            return self::refuse(__('entries.ai.err_busy'));
+        }
+        if (! $held) {
+            return self::refuse(__('entries.ai.err_held'));
         }
 
+        // built before the call: a fault reading the website's own data is not the AI's failure
+        $context = $this->context->for($entry, $from, $to, $fields, $texts);
         $reached = true;
         try {
-            $answers = $this->translator->translate($texts, $from, $to);
+            $answers = $this->ai->translate($texts, $from, $to, $context);
         } catch (Throwable $e) {
             report($e);
             $answers = [];
@@ -303,8 +287,7 @@ final readonly class EntryAiTranslation
             }
         }
         if ($byText === []) {
-            $this->quota->refund($words, $period);
-            self::failed();
+            $this->ai->failed(AiTask::Translate, $slot->siteId);
 
             return self::refuse(__('entries.ai.err_failed'));
         }
@@ -312,16 +295,23 @@ final readonly class EntryAiTranslation
         // the entry's row first, as every entry writer takes it; then the target must still be empty
         Entry::query()->whereKey($entry->id)->lockForUpdate()->value('id');
         if ($this->filled($entry, $to)) {
-            $this->quota->refund($words, $period);
+            // the AI was paid for and nothing is written: counted toward the pause
+            $this->ai->failed(AiTask::Translate, $slot->siteId);
 
             return self::refuse(__('entries.ai.err_filled', ['lang' => $toName]));
         }
         // only what came back translated is paid for (the count is not additive: its length floor is
         // over the whole list, so the translated texts are counted, never the missed ones subtracted)
-        $unpaid = max(0, $words - AiWordQuota::words($answered));
-        $this->quota->refund($unpaid, $period);
-        $charged -= $unpaid;
-        $words -= $unpaid;
+        $words = min($words, AiWordQuota::words($answered));
+        $charged = $this->quota->charge($words, $state['limit'], $period);
+        if ($charged === null) {
+            // the month's words went elsewhere while the AI worked: nothing written, nothing charged,
+            // and the paid call counts toward the pause (after the read, so an error there counts it once)
+            $left = $this->quota->state($period)['left'];
+            $this->ai->failed(AiTask::Translate, $slot->siteId);
+
+            return self::refuse(__('entries.ai.err_quota', ['words' => self::number($words), 'left' => self::number($left)]));
+        }
 
         $byId = [];
         foreach ($segments as $segment) {
@@ -391,6 +381,8 @@ final readonly class EntryAiTranslation
             'tone' => count($lines) > 1 ? 'warn' : 'ok',
             'message' => Cast::string(__('entries.ai.done', ['lang' => $toName, 'words' => self::number($words), 'left' => self::number($remaining)])),
             'lines' => $lines,
+            'words' => $words,
+            'left' => $remaining,
         ];
     }
 
@@ -485,7 +477,19 @@ final readonly class EntryAiTranslation
     /** @return Result */
     private static function refuse(mixed $message): array
     {
-        return ['ok' => false, 'tone' => 'error', 'message' => Cast::string($message), 'lines' => []];
+        return ['ok' => false, 'tone' => 'error', 'message' => Cast::string($message), 'lines' => [], 'words' => 0, 'left' => null];
+    }
+
+    /** @return Source */
+    private static function unsendable(mixed $message): array
+    {
+        return ['refused' => self::refuse($message), 'texts' => [], 'words' => 0, 'fields' => [], 'body' => [], 'segments' => []];
+    }
+
+    /** @return Plan */
+    private static function refusePlan(mixed $message): array
+    {
+        return ['ok' => false, 'tone' => 'error', 'message' => Cast::string($message), 'codes' => [], 'words' => 0, 'parts' => 0];
     }
 
     /**
