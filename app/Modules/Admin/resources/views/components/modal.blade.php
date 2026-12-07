@@ -28,9 +28,9 @@
     // is open while it is set) and `close` (the Alpine call that clears it) instead of `model`: the
     // same form dialog, the opener taken and focused again the same way. A `heading` slot replaces
     // the title when it is drawn from that state.
-    $sizes = ['sm' => 'max-w-sm', 'md' => 'max-w-lg', 'lg' => 'max-w-2xl', 'wide' => 'max-w-160', 'wider' => 'max-w-205', 'narrow' => 'max-w-120', 'mid' => 'max-w-180'];
+    $sizes = ['sm' => 'max-w-sm', 'md' => 'max-w-lg', 'lg' => 'max-w-2xl', 'wide' => 'max-w-160', 'wider' => 'max-w-205', 'narrow' => 'max-w-120', 'mid' => 'max-w-180', 'form' => 'max-w-140'];
     $box = $sizes[$size] ?? $sizes['md'];
-    $sheetBoxes = ['sm' => 'min-[600px]:max-w-sm', 'md' => 'min-[600px]:max-w-lg', 'lg' => 'min-[600px]:max-w-2xl', 'wide' => 'min-[600px]:max-w-160', 'wider' => 'min-[600px]:max-w-205', 'narrow' => 'min-[600px]:max-w-120', 'mid' => 'min-[600px]:max-w-180'];
+    $sheetBoxes = ['sm' => 'min-[600px]:max-w-sm', 'md' => 'min-[600px]:max-w-lg', 'lg' => 'min-[600px]:max-w-2xl', 'wide' => 'min-[600px]:max-w-160', 'wider' => 'min-[600px]:max-w-205', 'narrow' => 'min-[600px]:max-w-120', 'mid' => 'min-[600px]:max-w-180', 'form' => 'min-[600px]:max-w-140'];
     $sheetBox = $sheetBoxes[$size] ?? $sheetBoxes['md'];
     $tid = ($model ?? $state) !== null ? 'modal-title-'.substr(md5((string) ($model ?? $state)), 0, 8) : 'modal-title-'.\Illuminate\Support\Str::random(6);
     $alpine = $state !== null;

@@ -35,6 +35,7 @@ use App\Modules\Admin\Livewire\LanguageSettings;
 use App\Modules\Admin\Livewire\Media\Library;
 use App\Modules\Admin\Livewire\NotificationBell;
 use App\Modules\Admin\Livewire\Platform\Audit\CleanupDialog;
+use App\Modules\Admin\Livewire\Platform\Sites\Features as SiteFeaturesTab;
 use App\Modules\Admin\Livewire\Platform\Support\StartDialog;
 use App\Modules\Admin\Livewire\Roles\Index as RolesIndex;
 use App\Modules\Admin\Livewire\SeoSettings;
@@ -514,13 +515,20 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $auditHtml = $this->actingAs($top)->get($platform.'/audit')->assertOk()->getContent();
     file_put_contents($dir.'/audit-cleanup.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $auditHtml));
 
-    // «Website nền tảng»: the list, one website's overview and its «Tên miền» tab (the console's domain screen inside it)
+    // «Website nền tảng»: the list, one website's overview, its «Tên miền» tab (the console's domain screen inside it)
+    // and its «Tính năng» tab
     $siteUlid = trim((string) DB::connection('pgsql_admin')->table('sites')->where('id', 1)->value('ulid'));
-    foreach (['sites' => '/sites', 'site-detail' => '/sites/'.$siteUlid, 'site-domains' => '/sites/'.$siteUlid.'?tab=ten-mien'] as $name => $path) {
+    foreach (['sites' => '/sites', 'site-detail' => '/sites/'.$siteUlid, 'site-domains' => '/sites/'.$siteUlid.'?tab=ten-mien', 'site-features' => '/sites/'.$siteUlid.'?tab=tinh-nang'] as $name => $path) {
         $this->flushSession();
         $html = $this->actingAs($top)->get($platform.$path)->assertOk()->getContent();
         file_put_contents($dir.'/'.$name.'.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
     }
+    // «Ghi đè “…”» open on a limit after a save with a lower value and no reason: the warning that what is
+    // there stays, and the reason's error (drawn over the website's overview, which has no «Tính năng» list)
+    $this->flushSession();
+    $override = Livewire::actingAs($top)->test(SiteFeaturesTab::class, ['ulid' => $siteUlid])
+        ->call('edit', 'locales.max')->set('value', '0')->call('save')->assertSet('tried', true);
+    file_put_contents($dir.'/site-features-edit.html', str_replace('</body>', $override->html().'</body>', (string) file_get_contents($dir.'/site-detail.html')));
     // «Đăng nhập dưới tên khách hàng» open on the list (it opens from the browser, never from a URL): ready,
     // back from the website with what went wrong, and locked while the website is paused
     $sitesHtml = (string) file_get_contents($dir.'/sites.html');
@@ -2087,5 +2095,5 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect(file_get_contents($dir.'/lead-trashed-toast.html'))->toContain(e(__('leads.toast_trashed')), 'undoLast')
         ->and(file_get_contents($dir.'/leads-trash.html'))->toContain('Lê Văn Tùng', e(__('leads.trash_days_left', ['n' => LeadTrash::daysLeft(now()->subDays(12), now())])))
         ->and(file_get_contents($dir.'/lead-trash-detail.html'))->toContain('data-state="in-trash"', 'restoreLead(');
-    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 196);
+    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 198);
 });
