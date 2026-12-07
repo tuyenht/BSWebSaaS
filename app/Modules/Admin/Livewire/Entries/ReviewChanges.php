@@ -40,6 +40,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Js;
 use Illuminate\View\View;
 use Livewire\Attributes\Locked;
+use Livewire\Attributes\Renderless;
 use Livewire\Component;
 use PDOException;
 
@@ -224,6 +225,7 @@ final class ReviewChanges extends Component
         }
     }
 
+    #[Renderless]
     public function closeChange(): void
     {
         $this->shut();

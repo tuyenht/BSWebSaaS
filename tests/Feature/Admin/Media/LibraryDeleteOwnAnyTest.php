@@ -135,7 +135,7 @@ it('counts the question from the files still there when a chosen one is gone mea
         $page = Livewire::actingAs($me)->test(Library::class)
             ->call('togglePick', $mine->ulid)->call('togglePick', $gone->ulid)->call('togglePick', $theirs->ulid);
         Media::query()->whereKey($gone->id)->first()?->forceDelete(); // someone deleted it for good meanwhile
-        $page->call('cancelTrash') // a re-render: the line under the buttons counts only what is still there
+        $page->call('$refresh') // a re-render: the line under the buttons counts only what is still there
             ->assertSee('1 tệp còn lại là của người khác')
             ->call('trashPicked')
             ->assertSet('askTrashOpen', true)

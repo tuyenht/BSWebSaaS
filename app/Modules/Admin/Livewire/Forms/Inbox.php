@@ -39,6 +39,7 @@ use Illuminate\Support\Number;
 use Illuminate\View\View;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
+use Livewire\Attributes\Renderless;
 use Livewire\Attributes\Url;
 use Livewire\Component;
 
@@ -313,6 +314,7 @@ final class Inbox extends Component
         $this->say(__('leads.toast_erased'));
     }
 
+    #[Renderless]
     public function cancelErase(): void
     {
         $this->guardRead();

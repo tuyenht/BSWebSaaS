@@ -37,6 +37,7 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 use Livewire\Attributes\Locked;
+use Livewire\Attributes\Renderless;
 
 /**
  * The pending change of a live entry, in the editor (design.md §8, board 07). While an approval
@@ -421,6 +422,7 @@ trait EditsPendingChange
         }
     }
 
+    #[Renderless]
     public function cancelChangeAsk(): void
     {
         $this->changeApplyAsk = false;
@@ -651,6 +653,7 @@ trait EditsPendingChange
     }
 
     /** «Ở lại» (or Escape, the backdrop) on «Tải bản mới nhất?»: the form keeps what was typed, nothing loaded. */
+    #[Renderless]
     public function keepTypedText(): void
     {
         $this->changeReloadAsk = false;
