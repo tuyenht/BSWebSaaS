@@ -27,6 +27,9 @@ use App\Modules\Shared\Support\SafeLink;
 use App\Modules\Storefront\EdgeCache\PageEndTime;
 use App\Modules\Storefront\Rendering\EntryPage;
 use App\Modules\Storefront\Rendering\EntryPreviewPage;
+use App\Modules\Storefront\Search\SearchHit;
+use App\Modules\Storefront\Search\SearchText;
+use App\Modules\Storefront\Search\SiteSearch;
 use App\Modules\Storefront\Support\Breadcrumbs;
 use App\Modules\Storefront\Support\ListPage;
 use App\Modules\Storefront\Support\NotFoundPage;
@@ -371,13 +374,33 @@ final readonly class StorefrontController
             ->where('entries.status', 'published')
             ->whereHas('translations', fn (Builder $query) => $query->where('locale', $locale)->where('status', 'published'))
             ->with(['translations', 'routes']);
-        ['rows' => $rows, 'more' => $more] = $this->lists->window($query, Entry::class, $position);
+        $news = $cards && TemplateCatalog::cards($listTemplate) === 'news';
+        // A news list's own search box: the words typed (kept in the box) and, when there are words to look
+        // for, the matching posts of this category and those below it in place of the newest ones.
+        $search = $news ? SearchText::from(request()->query('q')) : null;
+        $root = $search !== null && $search->searchable() ? self::postRoot($taxonomy) : null;
+        if ($search !== null && $root !== null) {
+            // asked for at the call, as ProductIndexLink is: it reads the request's site
+            $found = app(SiteSearch::class)->inCategory($search, $locale, $root, $taxonomy->id, $position['after'], ListPage::PER_PAGE);
+            $ids = array_map(fn (SearchHit $hit): int => $hit->id, $found->hits);
+            // read in one statement, then put back in the search's order
+            $order = array_flip($ids);
+            $rows = $ids === [] ? $query->getModel()->newCollection() : $query->whereIn('entries.id', $ids)->get()->sortBy(fn (Entry $row): int => $order[$row->id] ?? PHP_INT_MAX)->values();
+            $more = $found->more;
+            $last = $found->cursor ?? ($found->hits === [] ? null : $found->hits[array_key_last($found->hits)]->ulid);
+        } else {
+            ['rows' => $rows, 'more' => $more] = $this->lists->window($query, Entry::class, $position);
+            $last = ListPage::ulidOf($rows->last());
+        }
 
         $posts = [];
         $extra = $chrome;
+        if ($search !== null) {
+            $extra['listSearch'] = ['q' => $search->text, 'on' => $root !== null];
+        }
         if ($cards) {
             ['chips' => $chips, 'labels' => $labels] = $this->lists->chips($taxonomy, $locale);
-            $extra['cards'] = $this->lists->postCards($rows, $locale, $labels, TemplateCatalog::cards($listTemplate) === 'news');
+            $extra['cards'] = $this->lists->postCards($rows, $locale, $labels, $news);
             $extra['chips'] = $chips;
             $extra['band'] = $this->listBand($resolved);
         } else {
@@ -400,7 +423,21 @@ final readonly class StorefrontController
             }
         }
 
-        return $this->listResponse($resolved, $locale, $path, $position, $more, ListPage::ulidOf($rows->last()), $posts, $extra, $listTemplate);
+        return $this->listResponse($resolved, $locale, $path, $position, $more, $last, $posts, $extra, $listTemplate);
+    }
+
+    /**
+     * The level-1 post category a category sits under (itself when it is one), as the site search groups
+     * posts; null when it is not a post category. Pure: the path labels are ids, the first is the top.
+     */
+    private static function postRoot(Taxonomy $category): ?int
+    {
+        if ($category->vocabulary !== 'post_cat') {
+            return null;
+        }
+        $top = explode('.', (string) $category->path)[0];
+
+        return ctype_digit($top) ? (int) $top : ($category->parent_id === null ? $category->id : null);
     }
 
     /**
@@ -520,7 +557,12 @@ final readonly class StorefrontController
         // canonicaling page-N→page-1 would drop the deeper pages from the index.
         $base = url($this->paths->publicUrl($path, $locale));
         $canonical = $base;
-        if ($position['after'] !== null) {
+        $listSearch = is_array($extra['listSearch'] ?? null) ? $extra['listSearch'] : [];
+        $searching = ($listSearch['on'] ?? false) === true;
+        if ($searching) {
+            // a search's results are not a page of their own: the plain list is the one indexed
+            $extra['robots'] = 'noindex,follow';
+        } elseif ($position['after'] !== null) {
             $canonical .= '?sau='.$position['after'];
             $extra['robots'] = 'noindex,follow';
         } elseif ($position['page'] > 1) {
@@ -547,7 +589,16 @@ final readonly class StorefrontController
         $extra['slotBlocks'] = app(ReusableBlockExpander::class)->expand([], $this->slots->blocks(SlotContext::LIST_SLOTS, $locale, $resolved->taxonomy), $locale)['slots'];
         $extra['slotContext'] = $this->slots->context($extra['slotBlocks'], $resolved->taxonomy, $locale, is_array($extra['brand'] ?? null) ? $extra['brand'] : null);
 
-        $links = $this->lists->links(request()->url(), $position, $more, $lastUlid);
+        if ($searching) {
+            // the next results keep the words; a page after the first leads back to the first results
+            $words = ['q' => Cast::string($listSearch['q'] ?? '')];
+            $links = ['prevUrl' => null, 'nextUrl' => $more && $lastUlid !== null ? request()->url().'?'.http_build_query([...$words, 'sau' => $lastUlid]) : null];
+            if ($position['after'] !== null) {
+                $links['firstUrl'] = request()->url().'?'.http_build_query($words);
+            }
+        } else {
+            $links = $this->lists->links(request()->url(), $position, $more, $lastUlid);
+        }
         // a tag's page from the second on also leads back to the first, beside "previous"
         if ($resolved->taxonomy->vocabulary === Taxonomy::TAG && $position['after'] === null && $position['page'] > 1) {
             $links['firstUrl'] = request()->url();
