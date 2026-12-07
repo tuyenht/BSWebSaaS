@@ -303,6 +303,29 @@ it('counts the languages bought for the website before it says the language limi
         ->and($over())->toBe($before - 1);
 });
 
+it('counts the languages bought when the dialog says whether a lower language limit keeps what is there', function (): void {
+    $staff = sftStaff('super_admin');
+    DB::connection('pgsql_admin')->table('site_locales')->insert([
+        ['site_id' => 1, 'locale' => 'en', 'is_default' => false, 'enabled' => true, 'created_at' => now(), 'updated_at' => now()],
+        ['site_id' => 1, 'locale' => 'ja', 'is_default' => false, 'enabled' => true, 'created_at' => now(), 'updated_at' => now()],
+    ]);
+    app(Tenancy::class)->enter(1, function (): void {
+        SiteFeature::query()->create(['feature_key' => 'locales.max', 'value' => 4]);
+        SiteFeature::query()->create(['feature_key' => 'locales.extra', 'value' => 1]);
+    });
+    $used = __('admin.customers_usage_locales', ['n' => 3]);
+
+    // 2 + 1 bought still holds the three languages: nothing goes past the limit
+    Livewire::actingAs($staff)->test(Features::class, ['ulid' => $this->ulid])->call('edit', 'locales.max')->set('value', '2')
+        ->assertSee(__('admin.psites.feat_low_used', ['used' => $used]), false)
+        ->assertDontSee(__('admin.psites.feat_low_used_keep_limit', ['used' => $used, 'n' => '2']), false)
+        ->assertDontSee(__('admin.psites.feat_low_used_keep_limit', ['used' => $used, 'n' => '3']), false);
+
+    // 1 + 1 bought is below the three: the limit named is the sum
+    Livewire::actingAs($staff)->test(Features::class, ['ulid' => $this->ulid])->call('edit', 'locales.max')->set('value', '1')
+        ->assertSee(__('admin.psites.feat_low_used_keep_limit', ['used' => $used, 'n' => '2']), false);
+});
+
 it('answers an unknown website with not found', function (): void {
     Livewire::actingAs(sftStaff('super_admin'))->test(Features::class, ['ulid' => (string) Str::ulid()])->assertNotFound();
 });

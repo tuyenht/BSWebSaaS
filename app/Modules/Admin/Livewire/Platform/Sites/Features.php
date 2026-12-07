@@ -83,7 +83,7 @@ final class Features extends Component
     /**
      * The feature rows read once per request; a change empties it, so the page shows what was written.
      *
-     * @var list<array{key: string, name: string, kind: 'boolean'|'limit', wide: bool, siteOnly: bool, plan: bool|int, own: bool|int|null, value: bool|int, used: int|null, over: bool}>|null
+     * @var list<array{key: string, name: string, kind: 'boolean'|'limit', wide: bool, siteOnly: bool, plan: bool|int, own: bool|int|null, value: bool|int, used: int|null, over: bool, extra: int}>|null
      */
     private ?array $rowsRead = null;
 
@@ -276,7 +276,7 @@ final class Features extends Component
     }
 
     /**
-     * @return array{key: string, name: string, kind: 'boolean'|'limit', wide: bool, siteOnly: bool, plan: bool|int, own: bool|int|null, value: bool|int, used: int|null, over: bool}|null
+     * @return array{key: string, name: string, kind: 'boolean'|'limit', wide: bool, siteOnly: bool, plan: bool|int, own: bool|int|null, value: bool|int, used: int|null, over: bool, extra: int}|null
      */
     private function row(string $key): ?array
     {
@@ -293,7 +293,7 @@ final class Features extends Component
     }
 
     /**
-     * @return list<array{key: string, name: string, kind: 'boolean'|'limit', wide: bool, siteOnly: bool, plan: bool|int, own: bool|int|null, value: bool|int, used: int|null, over: bool}>
+     * @return list<array{key: string, name: string, kind: 'boolean'|'limit', wide: bool, siteOnly: bool, plan: bool|int, own: bool|int|null, value: bool|int, used: int|null, over: bool, extra: int}>
      */
     private function rows(): array
     {

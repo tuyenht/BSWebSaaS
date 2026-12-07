@@ -3,6 +3,7 @@
     use App\Modules\Admin\Support\Customers\PlanChangePreview;
     use App\Modules\Admin\Support\Plans\PlanFeatureText;
     use App\Modules\Admin\Support\Sites\SiteFeatureRows;
+    use App\Modules\Tenancy\Entitlement\Entitlement;
     use Illuminate\Support\Js;
 
     $why = 'm-0 flex items-start gap-1.5 text-small text-text-muted';
@@ -20,13 +21,15 @@
     $lowText = null;
     if ($low) {
         $used = (int) ($editing['used'] ?? 0);
-        $keeps = $used > 0 && ($isSwitch ? $typed === false : (int) $typed < $used);
+        // the limit the typed value gives: the language row adds the languages bought for the website
+        $cap = $isSwitch ? 0 : ($editing['extra'] > 0 ? Entitlement::localeLimitOf((int) $typed, $editing['extra']) : (int) $typed);
+        $keeps = $used > 0 && ($isSwitch ? $typed === false : $cap < $used);
         $lowText = __($isSwitch ? 'admin.psites.feat_low_switch' : 'admin.psites.feat_low_limit', ['name' => $editing['name']]);
         if ($used > 0) {
             $lowText .= ' '.match (true) {
                 ! $keeps => __('admin.psites.feat_low_used', ['used' => $editUsed]),
                 $isSwitch => __('admin.psites.feat_low_used_keep_switch', ['used' => $editUsed]),
-                default => __('admin.psites.feat_low_used_keep_limit', ['used' => $editUsed, 'n' => PlanFeatureText::number((int) $typed)]),
+                default => __('admin.psites.feat_low_used_keep_limit', ['used' => $editUsed, 'n' => PlanFeatureText::number($cap)]),
             };
         }
     }

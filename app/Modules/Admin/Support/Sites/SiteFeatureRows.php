@@ -46,7 +46,7 @@ final readonly class SiteFeatureRows
     public function __construct(private Tenancy $tenancy, private PlanChangePreview $plans) {}
 
     /**
-     * @return list<array{key: string, name: string, kind: 'boolean'|'limit', wide: bool, siteOnly: bool, plan: bool|int, own: bool|int|null, value: bool|int, used: int|null, over: bool}>
+     * @return list<array{key: string, name: string, kind: 'boolean'|'limit', wide: bool, siteOnly: bool, plan: bool|int, own: bool|int|null, value: bool|int, used: int|null, over: bool, extra: int}>
      */
     public function rows(Site $site, ?int $planId): array
     {
@@ -94,6 +94,8 @@ final readonly class SiteFeatureRows
             $rows[] = [
                 'key' => $key, 'name' => PlanFeatureText::name($key), 'kind' => $feature['kind'], 'wide' => $wide, 'siteOnly' => $siteOnly,
                 'plan' => $plan, 'own' => $mine, 'value' => $value, 'used' => $n, 'over' => $over,
+                // the languages bought on top of this row's limit (the language row only)
+                'extra' => $key === 'locales.max' ? $extra : 0,
             ];
         }
 
