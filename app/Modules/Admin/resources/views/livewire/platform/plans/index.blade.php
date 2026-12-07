@@ -195,12 +195,12 @@
                                         <x-bs-admin::icon name="ri-file-copy" :class="$glyph" />{{ __('admin.plans_duplicate') }}
                                     </button>
                                     <button type="button" class="gap-2 border-t border-border px-3 text-start text-text hover:bg-surface-hover aria-disabled:cursor-not-allowed aria-disabled:text-text-muted"
-                                            aria-disabled="{{ $first ? 'true' : 'false' }}" @unless ($first) wire:click="move({{ Js::from($row['key']) }}, -1)" @click="open = false" @endunless>
+                                            aria-disabled="{{ $first ? 'true' : 'false' }}" @unless ($first) data-repeat wire:click="move({{ Js::from($row['key']) }}, -1)" @click="open = false" @endunless>
                                         <x-bs-admin::icon name="ri-arrow-up" :class="$glyph" />{{ __('admin.plans_move_up') }}
                                     </button>
                                     @if ($first)<p class="m-0 px-3 pb-1 text-caption text-text-muted">{{ __('admin.plans_move_up_why') }}</p>@endif
                                     <button type="button" class="gap-2 px-3 text-start text-text hover:bg-surface-hover aria-disabled:cursor-not-allowed aria-disabled:text-text-muted"
-                                            aria-disabled="{{ $last ? 'true' : 'false' }}" @unless ($last) wire:click="move({{ Js::from($row['key']) }}, 1)" @click="open = false" @endunless>
+                                            aria-disabled="{{ $last ? 'true' : 'false' }}" @unless ($last) data-repeat wire:click="move({{ Js::from($row['key']) }}, 1)" @click="open = false" @endunless>
                                         <x-bs-admin::icon name="ri-arrow-down" :class="$glyph" />{{ __('admin.plans_move_down') }}
                                     </button>
                                     @if ($last)<p class="m-0 px-3 pb-1 text-caption text-text-muted">{{ __('admin.plans_move_down_why') }}</p>@endif
