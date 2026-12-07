@@ -22,7 +22,8 @@ use Illuminate\Support\Facades\RateLimiter;
  * - no staged member → back to sign-in;
  * - on the console, a member who is not platform staff is never signed in;
  * - each try is counted in SecondFactorGuesses BEFORE it is checked (one budget shared with app and
- *   recovery codes, so switching ways buys no extra tries), and a lock is on record;
+ *   recovery codes; an emailed code keeps its own count, and a passkey cannot be guessed), and a
+ *   lock is on record;
  * - on success: the count is cleared, the session id renewed, and `auth.login.succeeded` is
  *   recorded with factor `passkey` (and the Google/Facebook provider when that was step one).
  *

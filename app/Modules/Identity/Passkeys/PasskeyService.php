@@ -6,6 +6,7 @@ namespace App\Modules\Identity\Passkeys;
 
 use App\Modules\Identity\Models\Passkey;
 use App\Modules\Identity\Models\User;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use ParagonIE\ConstantTime\Base64UrlSafe;
 use Symfony\Component\Serializer\Encoder\JsonEncode;
@@ -117,7 +118,17 @@ final readonly class PasskeyService
         $credentialId = Base64UrlSafe::encodeUnpadded($record->publicKeyCredentialId);
         $label = $name === null ? null : (mb_substr(trim($name), 0, 80) ?: null);
 
-        $passkey = DB::transaction(function () use ($user, $host, $credentialId, $record, $label): ?Passkey {
+        try {
+            return $this->keep($user, $host, $credentialId, $record, $label);
+        } catch (UniqueConstraintViolationException) {
+            // the same credential sent for two members at the same moment: the second one is refused
+            return null;
+        }
+    }
+
+    private function keep(User $user, string $host, string $credentialId, CredentialRecord $record, ?string $label): ?Passkey
+    {
+        return DB::transaction(function () use ($user, $host, $credentialId, $record, $label): ?Passkey {
             // the member row is the lock that makes the cap hold for adds sent side by side
             User::query()->whereKey($user->id)->lockForUpdate()->value('id');
             if (Passkey::query()->where('user_id', $user->id)->where('rp_id', $host)->count() >= self::MAX_PER_HOST
@@ -133,8 +144,6 @@ final readonly class PasskeyService
                 'name' => $label,
             ]);
         });
-
-        return $passkey;
     }
 
     /** Whether the member holds a passkey for this host (the sign-in step offers it only then). */
@@ -167,8 +176,11 @@ final readonly class PasskeyService
 
     /**
      * Checks the browser's answer to assertionOptions(): one of THIS member's passkeys on THIS host
-     * signed THIS challenge. On success the sign counter and last use are saved under a row lock,
-     * so two answers sent side by side cannot both pass the counter check.
+     * signed THIS challenge. The counter check and the saved counter run under a row lock, which
+     * stops a copied key only on authenticators that count; synced passkeys (iCloud, Google) always
+     * report 0, and the library then skips the counter. The session is not locked either, so two
+     * requests sent side by side in one session can both read the challenge before one pull is
+     * saved; each still needs a valid signature from the member's own passkey.
      */
     public function verify(User $user, string $host, string $response): bool
     {

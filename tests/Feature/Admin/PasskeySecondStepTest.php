@@ -7,6 +7,7 @@ use App\Modules\Admin\Support\SecondFactorGuesses;
 use App\Modules\Identity\Models\Passkey;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Passkeys\PasskeyService;
+use App\Modules\Rbac\Support\PlatformAccess;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -236,4 +237,96 @@ it('drops a member’s passkeys with the member', function (): void {
     DB::connection('pgsql_admin')->table('users')->where('id', $user->id)->delete();
 
     expect(DB::connection('pgsql_admin')->table('user_passkeys')->where('user_id', $user->id)->count())->toBe(0);
+});
+
+it('refuses a successful passkey answer sent a second time', function (): void {
+    [$user, $key] = pkEnrolled();
+    pkStage($user);
+    $signIn = app(PasskeySignIn::class);
+    $answer = $key->get((string) $signIn->options());
+    expect($signIn->attempt($answer))->toBe(PasskeySignInResult::SignedIn);
+
+    pkStage($user);
+    $signIn->options();
+    expect($signIn->attempt($answer))->toBe(PasskeySignInResult::Refused);
+    $this->assertGuest();
+});
+
+it('refuses an answer signed for another relying party id', function (): void {
+    [$user, $key] = pkEnrolled();
+    pkStage($user);
+    $signIn = app(PasskeySignIn::class);
+
+    expect($signIn->attempt($key->get((string) $signIn->options(), rpId: 'site-b.test')))->toBe(PasskeySignInResult::Refused);
+    $this->assertGuest();
+});
+
+it('keeps adding a passkey and signing in with one apart', function (): void {
+    [$user, $key] = pkEnrolled();
+    $accounts = app(AccountPasskeys::class);
+
+    // sign-in answers to the options for adding one
+    pkStage($user);
+    $register = $accounts->options($user);
+    expect(app(PasskeySignIn::class)->attempt($key->get($register, rpId: 'site-a.test')))->toBe(PasskeySignInResult::Refused);
+
+    // an add answering the options for signing in
+    pkStage($user);
+    $assert = (string) app(PasskeySignIn::class)->options();
+    $fresh = new SoftPasskey('site-a.test');
+    $asRegistration = json_encode([...json_decode($assert, true), 'rp' => ['id' => 'site-a.test'], 'user' => ['id' => rtrim(strtr(base64_encode($user->ulid), '+/', '-_'), '=')]]);
+    expect($accounts->add($user, $fresh->create($asRegistration)))->toBeNull()
+        ->and(Passkey::query()->where('user_id', $user->id)->count())->toBe(1);
+});
+
+it('refuses an add answering a challenge made for another member, or one that ran out', function (): void {
+    $owner = User::factory()->create();
+    $other = User::factory()->create();
+    $accounts = app(AccountPasskeys::class);
+
+    $forOwner = $accounts->options($owner);
+    expect($accounts->add($other, (new SoftPasskey('site-a.test'))->create($forOwner)))->toBeNull();
+
+    $late = (new SoftPasskey('site-a.test'))->create($accounts->options($owner));
+    $this->travel(PasskeyService::TTL + 1)->seconds();
+    expect($accounts->add($owner, $late))->toBeNull()
+        ->and(Passkey::query()->whereIn('user_id', [$owner->id, $other->id])->count())->toBe(0);
+});
+
+it('refuses a sign-in challenge made while another member waited at step two', function (): void {
+    [$first, $firstKey] = pkEnrolled();
+    [$second] = pkEnrolled();
+    pkStage($first);
+    $options = (string) app(PasskeySignIn::class)->options();
+
+    session(['2fa.user_id' => $second->id]);
+    expect(app(PasskeySignIn::class)->attempt($firstKey->get($options)))->toBe(PasskeySignInResult::Refused);
+    $this->assertGuest();
+});
+
+it('signs platform staff in on the console with a console passkey', function (): void {
+    truncateRbac();
+    $this->artisan('rbac:sync')->assertSuccessful();
+    $console = (string) config('tenancy.platform_host');
+    $staff = User::factory()->create();
+    app(PlatformAccess::class)->onPlatform(fn () => $staff->assignRole('super_admin'));
+    app(PlatformAccess::class)->forgetMemo();
+    [$staff, $key] = pkEnrolled($staff, $console);
+    pkStage($staff);
+    $signIn = app(PasskeySignIn::class);
+
+    expect($signIn->attempt($key->get((string) $signIn->options())))->toBe(PasskeySignInResult::SignedIn)
+        ->and(Auth::id())->toBe($staff->id);
+});
+
+it('names the provider of step one in the sign-in record', function (): void {
+    [$user, $key] = pkEnrolled();
+    pkStage($user);
+    session(['2fa.via' => 'google']);
+    $signIn = app(PasskeySignIn::class);
+
+    expect($signIn->attempt($key->get((string) $signIn->options())))->toBe(PasskeySignInResult::SignedIn)
+        ->and(DB::connection('pgsql_admin')->table('audit_logs')->where('action', 'auth.login.succeeded')
+            ->where('actor_id', $user->id)->whereRaw("meta->>'factor' = 'passkey'")->whereRaw("meta->>'provider' = 'google'")->count())->toBe(1)
+        ->and(session()->has('2fa.via'))->toBeFalse();
 });
