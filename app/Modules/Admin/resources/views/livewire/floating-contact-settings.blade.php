@@ -275,7 +275,7 @@
                                     </span>
                                     <div class="flex shrink-0 flex-col gap-2" wire:sort:ignore>
                                         @foreach ([[-1, 'ri-arrow-up-s', 'up', $loop->first], [1, 'ri-arrow-down-s', 'down', $loop->last]] as [$step, $icon, $dir, $edge])
-                                            <button type="button" wire:click="move({{ Js::from($key) }}, {{ $step }})" @disabled($edge)
+                                            <button type="button" wire:click="move({{ Js::from($key) }}, {{ $step }})" @disabled($edge) data-repeat
                                                     aria-label="{{ __('admin.fc.'.$dir, ['name' => $label]) }}" title="{{ __('admin.fc.'.$dir, ['name' => $label]) }}"
                                                     class="inline-flex size-6 items-center justify-center rounded text-text-muted hover:bg-surface-hover hover:text-text disabled:opacity-40 any-pointer-coarse:size-11">
                                                 <x-bs-admin::icon :name="$icon" class="size-[min(1.5rem,calc(0.9375rem+var(--user-text-boost)))]" />
@@ -471,8 +471,11 @@
                             @endforeach
                         </div>
 
+                        {{-- The ready-made channels: drawn by the server when opened (togglePresetMenu); the
+                             button closes them in the browser at once and sets presetMenu back without a request of
+                             its own (the server reads it with the next one). --}}
                         @if ($presetMenu)
-                            <div class="grid grid-cols-1 gap-2 rounded-lg border border-border bg-surface-muted p-2.5 @min-[24rem]/fc:grid-cols-2">
+                            <div class="grid grid-cols-1 gap-2 rounded-lg border border-border bg-surface-muted p-2.5 @min-[24rem]/fc:grid-cols-2" x-show="$wire.presetMenu">
                                 @foreach ($hasPresets as $k)
                                     <button type="button" wire:click="addPreset({{ Js::from($k) }})" @disabled($full)
                                             class="flex min-h-control items-center gap-2 rounded-lg border border-border bg-surface px-2.5 py-2 text-start text-[calc(0.78125rem+var(--user-text-boost))] font-semibold text-text hover:bg-surface-hover any-pointer-coarse:min-h-hit">
@@ -492,7 +495,7 @@
                                 <x-bs-admin::icon name="ri-add-circle" class="{{ $glyph }} text-primary-text" />{{ __('admin.fc.add_title') }}
                             </p>
                             <div class="flex flex-wrap gap-2">
-                                <button type="button" wire:click="togglePresetMenu" aria-expanded="{{ $presetMenu ? 'true' : 'false' }}"
+                                <button type="button" x-on:click="$wire.presetMenu ? $wire.$set('presetMenu', false, false) : $wire.togglePresetMenu()" aria-expanded="{{ $presetMenu ? 'true' : 'false' }}" x-bind:aria-expanded="$wire.presetMenu ? 'true' : 'false'"
                                         class="flex min-w-[min(12rem,100%)] flex-1 flex-col items-center gap-1 rounded-lg border-[1.5px] border-dashed border-border-strong bg-surface-muted px-2 py-3 text-primary-text hover:bg-primary-soft">
                                     <span class="flex items-center gap-1.5 text-[calc(0.78125rem+var(--user-text-boost))] font-semibold"><x-bs-admin::icon name="ri-apps-2" class="size-[min(1.5rem,calc(0.9375rem+var(--user-text-boost)))]" />{{ __('admin.fc.add_preset') }}</span>
                                     <span class="text-center text-caption text-text-muted">{{ __('admin.fc.add_preset_sub') }}</span>
