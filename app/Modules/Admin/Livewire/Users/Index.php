@@ -646,6 +646,7 @@ final class Index extends Component
         $this->explainOpen = true;
     }
 
+    #[Renderless]
     public function closeExplain(): void
     {
         $this->explainOpen = false;

@@ -48,6 +48,7 @@ use Illuminate\Support\Js;
 use Illuminate\View\View;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
+use Livewire\Attributes\Renderless;
 use Livewire\Attributes\Url;
 use Livewire\Component;
 use PDOException;
@@ -139,6 +140,10 @@ final class ReviewInbox extends Component
      */
     #[Locked]
     public array $bulkFailed = [];
+
+    /** Counts «Duyệt đăng N bài» runs: the failed-list band is keyed by it, so a band hidden in the browser never hides the next run's list. */
+    #[Locked]
+    public int $bulkRun = 0;
 
     /** How many rows the list shows; grows by PAGE (see listQuery for why not a keyset cursor). */
     #[Locked]
@@ -437,6 +442,7 @@ final class ReviewInbox extends Component
     }
 
     /** The ✕ on the list of posts the last «Duyệt đăng N bài» could not move. */
+    #[Renderless]
     public function dismissBulk(): void
     {
         $this->bulkFailed = [];
@@ -453,6 +459,7 @@ final class ReviewInbox extends Component
     {
         $this->resetErrorBag();
         $this->bulkFailed = [];
+        $this->bulkRun++;
 
         $targets = $this->publishable();
         if ($this->loadFailed) {

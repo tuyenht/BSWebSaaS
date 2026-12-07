@@ -265,6 +265,7 @@ final class Domains extends Component
         $this->announceChange();
     }
 
+    #[Renderless]
     public function closeAdd(): void
     {
         $this->authorizeView();
