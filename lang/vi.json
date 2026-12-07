@@ -7891,6 +7891,8 @@
     "admin.plans_f_locales_name": "Số ngôn ngữ",
     "admin.plans_f_locales_ben": "Số ngôn ngữ một website soạn và hiện cho khách.",
     "admin.plans_f_locales_unit": "ngôn ngữ",
+    "admin.plans_f_locales_extra_name": "Ngôn ngữ mua thêm",
+    "admin.plans_f_locales_extra_unit": "ngôn ngữ",
     "admin.plans_f_locales_see": ":n ngôn ngữ mỗi website",
     "admin.plans_f_locales_short": ":n ngôn ngữ",
     "admin.plans_f_domains_name": "Số tên miền riêng",

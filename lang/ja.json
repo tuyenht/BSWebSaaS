@@ -7891,6 +7891,8 @@
     "admin.plans_f_locales_name": "言語数",
     "admin.plans_f_locales_ben": "ウェブサイトで作成・表示できる言語数。",
     "admin.plans_f_locales_unit": "言語",
+    "admin.plans_f_locales_extra_name": "追加購入した言語",
+    "admin.plans_f_locales_extra_unit": "言語",
     "admin.plans_f_locales_see": "ウェブサイトごとに :n 言語",
     "admin.plans_f_locales_short": ":n 言語",
     "admin.plans_f_domains_name": "独自ドメイン数",

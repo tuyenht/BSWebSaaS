@@ -262,11 +262,14 @@ it('leaves a feature of the whole customer to the plan on the customer’s page'
 it('lets a member who may grant features change them, but leaves a switch no plan carries to a super admin', function (): void {
     $granter = sftGranted('platform.sites.view', 'platform.entitlements.manage');
 
-    // no lock line; only the switch no plan carries has its buttons locked
+    // no lock line; only the features no plan carries (a switch, the languages bought) have their buttons locked
     $html = Livewire::actingAs($granter)->test(Features::class, ['ulid' => $this->ulid])->assertDontSeeHtml('id="sf-lock"')->html();
     preg_match('/<[^>]*data-sf-edit="redirects\.external"[^>]*>/', $html, $locked);
-    expect(substr_count($html, 'aria-disabled="true"'))->toBe(1)
-        ->and($locked[0] ?? '')->toContain('aria-disabled="true"');
+    preg_match('/<[^>]*data-sf-edit="locales\.extra"[^>]*>/', $html, $lockedExtra);
+    expect(substr_count($html, 'aria-disabled="true"'))->toBe(2)
+        ->and($locked[0] ?? '')->toContain('aria-disabled="true"')
+        ->and($lockedExtra[0] ?? '')->toContain('aria-disabled="true"');
+    Livewire::actingAs($granter)->test(Features::class, ['ulid' => $this->ulid])->call('edit', 'locales.extra')->assertForbidden();
     Livewire::actingAs($granter)->test(Features::class, ['ulid' => $this->ulid])->call('edit', 'redirects.external')->assertForbidden();
     app(Tenancy::class)->enter(1, fn () => SiteFeature::query()->create(['feature_key' => 'redirects.external', 'value' => true]));
     Livewire::actingAs($granter)->test(Features::class, ['ulid' => $this->ulid])->call('clear', 'redirects.external')->assertForbidden();
@@ -278,6 +281,26 @@ it('lets a member who may grant features change them, but leaves a switch no pla
 
     expect(sftState('locales.max'))->toBe([3, 3])
         ->and(sftState('redirects.external'))->toBe([false, null]);
+});
+
+it('counts the languages bought for the website before it says the language limit is passed', function (): void {
+    $staff = sftStaff('super_admin');
+    // three languages on a plan that gives two
+    DB::connection('pgsql_admin')->table('site_locales')->insert([
+        ['site_id' => 1, 'locale' => 'en', 'is_default' => false, 'enabled' => true, 'created_at' => now(), 'updated_at' => now()],
+        ['site_id' => 1, 'locale' => 'ja', 'is_default' => false, 'enabled' => true, 'created_at' => now(), 'updated_at' => now()],
+    ]);
+    $over = fn (): int => substr_count(Livewire::actingAs($staff)->test(Features::class, ['ulid' => $this->ulid])->html(), __('admin.psites.feat_over'));
+    $before = $over();   // the language limit, and whatever else the seeded website passes
+    expect($before)->toBeGreaterThan(0);
+
+    // one language bought: 2 + 1 covers the three
+    Livewire::actingAs($staff)->test(Features::class, ['ulid' => $this->ulid])
+        ->call('edit', 'locales.extra')->set('value', '1')->set('reason', 'Khách mua thêm tiếng Nhật')->call('save')
+        ->assertSet('open', false)
+        ->assertSee(PlanFeatureText::name('locales.extra'));
+    expect(sftState('locales.extra'))->toBe([1, 1])
+        ->and($over())->toBe($before - 1);
 });
 
 it('answers an unknown website with not found', function (): void {

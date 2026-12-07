@@ -7891,6 +7891,8 @@
     "admin.plans_f_locales_name": "语言数",
     "admin.plans_f_locales_ben": "一个网站可编写和展示的语言数。",
     "admin.plans_f_locales_unit": "种语言",
+    "admin.plans_f_locales_extra_name": "额外购买的语言",
+    "admin.plans_f_locales_extra_unit": "种语言",
     "admin.plans_f_locales_see": "每个网站 :n 种语言",
     "admin.plans_f_locales_short": ":n 种语言",
     "admin.plans_f_domains_name": "自有域名数",

@@ -7891,6 +7891,8 @@
     "admin.plans_f_locales_name": "Languages",
     "admin.plans_f_locales_ben": "How many languages a website is written in and shown in.",
     "admin.plans_f_locales_unit": "languages",
+    "admin.plans_f_locales_extra_name": "Extra languages bought",
+    "admin.plans_f_locales_extra_unit": "languages",
     "admin.plans_f_locales_see": ":n languages per website",
     "admin.plans_f_locales_short": ":n languages",
     "admin.plans_f_domains_name": "Custom domains",

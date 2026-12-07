@@ -11,6 +11,7 @@ use App\Modules\Rbac\Models\Role;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Domains\DomainName;
+use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\SiteFeature;
@@ -75,6 +76,10 @@ final readonly class SiteFeatureRows
             'rbac.custom_roles' => Cast::int($read->roles ?? null),
         ];
 
+        // Languages bought for this website add to the language limit (Entitlement::localeLimit), so
+        // its usage is over only past both together.
+        $extra = array_key_exists('locales.extra', $own) ? (int) self::coerce($own['locales.extra'], 'limit') : (int) FeatureRegistry::default('locales.extra');
+
         $rows = [];
         foreach (FeatureRegistry::all() as $key => $feature) {
             $wide = $feature['scope'] !== 'site';
@@ -83,7 +88,8 @@ final readonly class SiteFeatureRows
             $mine = ! $wide && array_key_exists($key, $own) ? self::coerce($own[$key], $feature['kind']) : null;
             $value = $mine ?? $plan;
             $n = $used[$key] ?? null;
-            $over = $n !== null && ($feature['kind'] === 'limit' ? $n > (int) $value : ($value === false && $n > 0));
+            $limit = $key === 'locales.max' ? Entitlement::localeLimitOf((int) $value, $extra) : (int) $value;
+            $over = $n !== null && ($feature['kind'] === 'limit' ? $n > $limit : ($value === false && $n > 0));
 
             $rows[] = [
                 'key' => $key, 'name' => PlanFeatureText::name($key), 'kind' => $feature['kind'], 'wide' => $wide, 'siteOnly' => $siteOnly,
