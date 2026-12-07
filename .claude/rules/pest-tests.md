@@ -19,6 +19,7 @@ paths:
   - One printed line → one `expectsOutputToContain` holding the whole substring.
   - Query budgets across two renders → warm up after any grant/role change (Spatie flushes its cache: +2 queries).
 - Arch tests: never put an ARRAY on the expectation side under negation — `expect([A, B])->not->toUse(X)` passes as soon as ONE namespace is clean. Loop one rule per namespace; arrays on the target side are fine.
+- A case one second past a time limit (expiry, clock-drift window) is exact only on a frozen clock: freeze in `beforeEach` (`$this->freezeSecond()`) and build the input from `now()`, never `time()`, or a tick between building and checking flips the result on a slow runner.
 - Environment-guard tests (e.g. PHP upload ceiling ≥ media cap) fail on runners not configured like dev/prod — fix the runner config, never weaken the guard.
 - The full suite takes ~5–6 minutes.
   - `composer qa` disables the process timeout; for `composer exec pest` pass `-e COMPOSER_PROCESS_TIMEOUT=0`.
