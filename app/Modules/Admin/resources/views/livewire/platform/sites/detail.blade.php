@@ -70,7 +70,7 @@
     {{-- A refused switch puts focus back on the open tab: the arrow keys (count-tabs) move focus before they click --}}
     {{-- The tabs wrap instead of scrolling (board 04 .wn-tabs); in a column of 340px or less each tab takes its own row --}}
     <x-bs-admin::count-tabs :tabs="$tabs" :active="$tab" model="tab" :label="__('admin.psites.tabs_label')" panel="ws-panel"
-        class="@max-[21.25rem]/ws:[&>[role=tab]]:flex-[1_1_100%]"
+        class="@max-[21.25rem]/ws:*:flex-[1_1_100%]"
         x-on:click.capture="const t = $event.target.closest('[role=tab]'); if (wfDirty > 0 && t && t.getAttribute('aria-selected') !== 'true') { $event.preventDefault(); $event.stopPropagation(); $el.querySelector('[role=tab][aria-selected=true]')?.focus(); $dispatch('bs-toast', { text: {{ Js::from(__('admin.psites.wf_tab_blocked')) }} }) }" />
 
     <div id="ws-panel" role="tabpanel" aria-labelledby="ws-panel-tab-{{ $tab }}" tabindex="-1" class="min-w-0">

@@ -126,7 +126,7 @@
                     <input id="sf-value" type="number" inputmode="numeric" min="0" step="1" placeholder="5"
                         wire:model.live.debounce.400ms="value" aria-invalid="{{ $valueBad ? 'true' : 'false' }}" @if ($valueBad) aria-describedby="sf-value-e" @endif
                         x-effect="open && setTimeout(() => (document.activeElement === $el || document.activeElement?.id === 'sf-reason' ? null : $el.focus()), 60)"
-                        class="field block w-full max-w-50 rounded border border-border-input bg-surface px-3 text-body text-text placeholder:text-placeholder transition-colors focus:border-primary-text aria-invalid:border-danger-text">
+                        class="field block w-full max-w-50 rounded border border-border-input bg-surface px-3 text-text placeholder:text-placeholder transition-colors focus:border-primary-text aria-invalid:border-danger-text">
                     @if ($valueBad)
                         <x-bs-admin::field-error id="sf-value-e" class="mt-1.5">{{ $belowMin ? __('admin.plans_err_min', ['min' => PlanFeatureText::min($editing['key']), 'unit' => PlanFeatureText::unit($editing['key'])]) : __('admin.psites.feat_dlg_limit_error') }}</x-bs-admin::field-error>
                     @endif
