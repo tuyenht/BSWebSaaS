@@ -36,6 +36,13 @@ final class PasskeyProviders
         // Microsoft Learn, entra/identity/authentication/how-to-enable-authenticator-passkey
         'de1e552d-db1d-4423-a619-566b625cdc84' => 'microsoft_authenticator', // Authenticator for Android
         '90a3ccdf-635c-4729-a248-9b709135078f' => 'microsoft_authenticator', // Authenticator for iOS
+        // Microsoft Learn, entra/identity/authentication/how-to-authentication-entra-passkeys-on-windows
+        // («Supported Windows Hello passkey AAGUIDs»)
+        '08987058-cadc-4b81-b6e1-30de50dcbe96' => 'windows_hello', // Hardware Authenticator (TPM)
+        '9ddd1817-af5a-4672-a2b9-3e3dd95000a9' => 'windows_hello', // VBS Hardware Authenticator
+        '6028b017-b1d4-4c02-b4b3-afcdafc96bb2' => 'windows_hello', // Software Authenticator
+        // Yubico, docs.yubico.com/hardware/yubikey-guidance/best-practices/glossary.html («the AAGUID for the YubiKey 5 NFC is …»)
+        'd7781e5d-e353-46aa-afe2-3ca49f13332a' => 'yubikey',
     ];
 
     /** The provider family of an AAGUID, or null when it is unknown (all zeros included). */
