@@ -693,30 +693,33 @@ it('tells a passkey no one holds here apart from other refusals at step two, aft
     RateLimiter::clear(SecondFactorGuesses::key($user));
 });
 
-it('lets a passkey be added within five minutes of signing in with an app code, without the password', function (): void {
-    $this->freezeSecond();
+it('offers a passkey without the password right after an app code, and drops the grant when no offer fits', function (): void {
     $service = app(TwoFactorService::class);
     $secret = $service->generateSecret();
     $user = User::factory()->create();
     $service->enable($user, $secret, totpCode($secret, -1));
     session(['2fa.user_id' => $user->id]);
 
-    // a browser without passkeys gets no offer; the grant it leaves is reachable only through the offer
+    // a browser without passkeys gets no offer, and no grant is left behind
     Livewire::test(TwoFactorChallenge::class)->set('pkSupported', false)->set('code', (new Google2FA)->getCurrentOtp($secret))->call('verify')->assertHasNoErrors();
     $this->assertAuthenticatedAs($user);
-    $grant = session(AccountPasskeys::FRESH_GRANT);
-    expect($grant)->toBe(['user' => $user->id, 'host' => $grant['host'], 'until' => now()->getTimestamp() + 300]);
+    expect(session()->has(AccountPasskeys::FRESH_GRANT))->toBeFalse()
+        ->and(session()->has(PasskeyService::REGISTER))->toBeFalse();
 
-    pkOnHost($grant['host']);
-    $this->travel(AccountPasskeys::FRESH_SECONDS)->seconds();
-    $options = app(AccountPasskeys::class)->optionsAfterSignIn($user);
-    expect($options)->toBeString();
-    $passkey = app(AccountPasskeys::class)->add($user, (new SoftPasskey($grant['host']))->create((string) $options), afterSignIn: true);
-    expect($passkey)->not->toBeNull()
+    // a browser with passkeys gets the offer, and the passkey is made without the password
+    Auth::logout();
+    $user = User::factory()->create();
+    $secret = $service->generateSecret();
+    $service->enable($user, $secret, totpCode($secret, -1));
+    session(['2fa.user_id' => $user->id]);
+    $page = Livewire::test(TwoFactorChallenge::class)->set('code', (new Google2FA)->getCurrentOtp($secret))->call('verify')->assertSet('phase', 'offer');
+    $host = request()->getHost();
+    $page->call('offerBegin')->call('offerCreated', (new SoftPasskey($host))->create($page->get('offerOptions')));
+    expect(Passkey::query()->where('user_id', $user->id)->count())->toBe(1)
         ->and(pkAuditWith('auth.passkey.added', $user, 'context', 'after_sign_in'))->toBe(1);
 });
 
-it('leaves the grant after an emailed code too, but not after a passkey sign-in', function (): void {
+it('offers a passkey after an emailed code too, but not after a passkey sign-in', function (): void {
     seedTenancy();
     Notification::fake();
     $user = User::factory()->create();
@@ -730,9 +733,8 @@ it('leaves the grant after an emailed code too, but not after a passkey sign-in'
 
             return true;
         });
-        Livewire::test(EmailOtpChallenge::class)->set('pkSupported', false)->set('code', (string) $code)->call('verify')->assertHasNoErrors();
+        Livewire::test(EmailOtpChallenge::class)->set('code', (string) $code)->call('verify')->assertHasNoErrors()->assertSet('phase', 'offer');
     });
-    expect(session(AccountPasskeys::FRESH_GRANT)['user'] ?? null)->toBe($user->id);
 
     [$user, $key] = pkEnrolled();
     session()->forget(AccountPasskeys::FRESH_GRANT);
@@ -747,6 +749,12 @@ it('refuses a passkey without the password once five minutes after sign-in have 
     $user = User::factory()->create();
     AccountPasskeys::grantAfterSignIn($user);
 
+    $this->travel(AccountPasskeys::FRESH_SECONDS)->seconds();
+    expect(session(AccountPasskeys::FRESH_GRANT))->toBe(['user' => $user->id, 'host' => request()->getHost(), 'until' => now()->getTimestamp()])
+        ->and(app(AccountPasskeys::class)->optionsAfterSignIn($user))->toBeString();
+
+    session()->forget(PasskeyService::REGISTER);
+    AccountPasskeys::grantAfterSignIn($user);
     $this->travel(AccountPasskeys::FRESH_SECONDS + 1)->seconds();
     expect(app(AccountPasskeys::class)->optionsAfterSignIn($user))->toBeNull()
         ->and(session()->has(PasskeyService::REGISTER))->toBeFalse()

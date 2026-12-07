@@ -322,8 +322,9 @@ trait PasskeySecondStep
     {
         $this->phase = 'done';
         $this->offerOptions = '';
-        // the offer's challenge ends with the offer: «Để sau» leaves nothing a replayed screen could finish
-        session()->forget(PasskeyService::REGISTER);
+        // the offer's grant and challenge end with the offer (or when it does not fit): nothing is
+        // left that a replayed screen could finish without the password
+        session()->forget([PasskeyService::REGISTER, AccountPasskeys::FRESH_GRANT]);
         $this->offerBusy = false;
         $this->dispatch('step2-passkey-abort');
 
