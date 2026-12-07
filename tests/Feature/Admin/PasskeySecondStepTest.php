@@ -701,7 +701,7 @@ it('lets a passkey be added within five minutes of signing in with an app code, 
     $service->enable($user, $secret, totpCode($secret, -1));
     session(['2fa.user_id' => $user->id]);
 
-    // a browser without passkeys: the grant stays for «Tài khoản của tôi»
+    // a browser without passkeys gets no offer; the grant it leaves is reachable only through the offer
     Livewire::test(TwoFactorChallenge::class)->set('pkSupported', false)->set('code', (new Google2FA)->getCurrentOtp($secret))->call('verify')->assertHasNoErrors();
     $this->assertAuthenticatedAs($user);
     $grant = session(AccountPasskeys::FRESH_GRANT);
@@ -711,7 +711,7 @@ it('lets a passkey be added within five minutes of signing in with an app code, 
     $this->travel(AccountPasskeys::FRESH_SECONDS)->seconds();
     $options = app(AccountPasskeys::class)->optionsAfterSignIn($user);
     expect($options)->toBeString();
-    $passkey = app(AccountPasskeys::class)->add($user, (new SoftPasskey($grant['host']))->create((string) $options));
+    $passkey = app(AccountPasskeys::class)->add($user, (new SoftPasskey($grant['host']))->create((string) $options), afterSignIn: true);
     expect($passkey)->not->toBeNull()
         ->and(pkAuditWith('auth.passkey.added', $user, 'context', 'after_sign_in'))->toBe(1);
 });
@@ -817,7 +817,7 @@ it('tells the member in the bell and by mail, and puts after_sign_in on record, 
     AccountPasskeys::grantAfterSignIn($user);
     $options = (string) app(AccountPasskeys::class)->optionsAfterSignIn($user);
 
-    expect(app(AccountPasskeys::class)->add($user, (new SoftPasskey('site-a.test'))->create($options)))->not->toBeNull()
+    expect(app(AccountPasskeys::class)->add($user, (new SoftPasskey('site-a.test'))->create($options), afterSignIn: true))->not->toBeNull()
         ->and(pkAuditWith('auth.passkey.added', $user, 'context', 'after_sign_in'))->toBe(1)
         ->and(pkAuditWith('auth.passkey.added', $user, 'hostname', 'site-a.test'))->toBe(1);
     Notification::assertSentTo($user, TwoFactorDisabledNotification::class, function (TwoFactorDisabledNotification $notice) use ($user): bool {

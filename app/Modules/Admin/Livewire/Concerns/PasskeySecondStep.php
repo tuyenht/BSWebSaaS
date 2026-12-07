@@ -279,7 +279,7 @@ trait PasskeySecondStep
         $this->offerBusy = false;
         // add() takes the challenge whatever it says: these options are spent
         $this->offerOptions = '';
-        $passkey = app(AccountPasskeys::class)->add($user, $response);
+        $passkey = app(AccountPasskeys::class)->add($user, $response, afterSignIn: true);
         if ($passkey === null) {
             $this->offerError = true;
 
@@ -322,6 +322,8 @@ trait PasskeySecondStep
     {
         $this->phase = 'done';
         $this->offerOptions = '';
+        // the offer's challenge ends with the offer: «Để sau» leaves nothing a replayed screen could finish
+        session()->forget(PasskeyService::REGISTER);
         $this->offerBusy = false;
         $this->dispatch('step2-passkey-abort');
 

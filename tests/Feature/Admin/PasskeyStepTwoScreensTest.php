@@ -577,3 +577,32 @@ function pkStepAudit(string $action, User $user, string $key, string $value): in
         ->whereRaw('meta->>? = ?', [$key, $value])
         ->count();
 }
+
+it('ends the offer challenge with «Để sau», so a replayed offer cannot add a passkey afterwards', function (): void {
+    [$user, $secret] = s2Member(true);
+    s2Stage($user);
+
+    $page = Livewire::test(TwoFactorChallenge::class)->set('code', totpCode((string) $secret))->call('verify')->assertSet('phase', 'offer');
+    $response = (new SoftPasskey('site-a.test'))->create($page->get('offerOptions'));
+    $page->call('offerLater');
+
+    expect(session()->has(PasskeyService::REGISTER))->toBeFalse()
+        ->and(app(AccountPasskeys::class)->add($user, $response, afterSignIn: true))->toBeNull()
+        ->and(Passkey::query()->where('user_id', $user->id)->count())->toBe(0);
+});
+
+it('keeps the offer challenge and the account screen challenge apart', function (): void {
+    [$user] = s2Member(true);
+    $accounts = app(AccountPasskeys::class);
+
+    // the offer's challenge finished from the account screen: refused, and spent
+    AccountPasskeys::grantAfterSignIn($user);
+    $offered = (new SoftPasskey('site-a.test'))->create((string) $accounts->optionsAfterSignIn($user));
+    expect($accounts->add($user, $offered))->toBeNull()
+        ->and(session()->has(PasskeyService::REGISTER))->toBeFalse();
+
+    // the account screen's challenge (after the password) finished as the offer: refused too
+    $asked = (new SoftPasskey('site-a.test'))->create((string) $accounts->options($user, 'password'));
+    expect($accounts->add($user, $asked, afterSignIn: true))->toBeNull()
+        ->and(Passkey::query()->where('user_id', $user->id)->count())->toBe(0);
+});

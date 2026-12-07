@@ -94,10 +94,12 @@ final readonly class AccountPasskeys
     }
 
     /**
-     * Keeps the passkey the browser made for one of the challenges above. With no name, it is
-     * called after its provider, else after the device the browser says it runs on.
+     * Keeps the passkey the browser made for one of the challenges above: $afterSignIn says which
+     * one the caller began (the offer right after sign-in, or the account screen), and a challenge
+     * of the other kind is refused. With no name, it is called after its provider, else after the
+     * device the browser says it runs on.
      */
-    public function add(User $user, string $response, ?string $name = null): ?Passkey
+    public function add(User $user, string $response, ?string $name = null, bool $afterSignIn = false): ?Passkey
     {
         if (app(SupportSession::class)->active()) {
             session()->forget(PasskeyService::REGISTER);
@@ -105,7 +107,15 @@ final readonly class AccountPasskeys
             return null;
         }
 
+        // Each way in finishes only the challenge it began: the account screen (password) never
+        // spends a challenge the after-sign-in offer opened, and the offer never one of the account's.
         $context = $this->passkeys->registrationContext();
+        if (($context === self::AFTER_SIGN_IN) !== $afterSignIn) {
+            session()->forget(PasskeyService::REGISTER);
+
+            return null;
+        }
+
         $passkey = $this->passkeys->register($user, request()->getHost(), $response, $name, (string) request()->userAgent());
         if ($passkey !== null) {
             Audit::record('auth.passkey.added', [
