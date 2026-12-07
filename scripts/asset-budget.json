@@ -93,7 +93,7 @@
       "css": 1073
     },
     "resources/js/app.js": {
-      "js": 23879,
+      "js": 23925,
       "css": 0
     },
     "resources/js/sections.js": {
@@ -227,7 +227,7 @@
       "css": 0
     },
     "resources/js/admin-menus.js": {
-      "js": 32849,
+      "js": 33859,
       "css": 0
     },
     "resources/js/admin-bell.js": {
@@ -239,7 +239,7 @@
       "css": 0
     },
     "resources/js/admin-passkey.js": {
-      "js": 1880,
+      "js": 1845,
       "css": 0
     },
     "resources/js/admin-notifications.js": {
