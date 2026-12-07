@@ -8,6 +8,7 @@ use App\Modules\Admin\Support\Locales;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Validation\ValidPageJson;
 use App\Modules\Identity\Models\User;
+use App\Modules\Media\Jobs\DropFreedObjects;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Support\MediaStorage;
 use App\Modules\Rbac\Context\TeamContext;
@@ -15,6 +16,7 @@ use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteFeature;
 use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Services\SiteCounters;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 use Livewire\Livewire;
@@ -331,6 +333,7 @@ it('counts a template\'s pictures against the website\'s storage: a website that
 
 it('copies all of a template\'s pictures or none: one that does not fit takes back those copied before it', function (): void {
     config(['media.storage_enforce' => true]);
+    Queue::fake([DropFreedObjects::class]);
     $library = app(PageTemplateLibrary::class);
     $files = $library->slots();
     $template = null;
@@ -359,10 +362,18 @@ it('copies all of a template\'s pictures or none: one that does not fit takes ba
             ->call('applyPageTemplate', $template['key'])
             ->assertHasErrors('blocks')
             ->assertSet('blocks', []);
+        // the copies made before the refusal wait for the delayed look every freed object gets
+        $jobs = Queue::pushed(DropFreedObjects::class);
+        $queued = $jobs->flatMap(fn (DropFreedObjects $job): array => $job->keys)->sort()->values()->all();
         expect(Media::query()->withTrashed()->count())->toBe(0)
-            ->and(Storage::disk('r2')->allFiles())->toBe([])
+            ->and(Storage::disk('r2')->allFiles())->toBe($queued)
             ->and(app(SiteCounters::class)->read([MediaStorage::BYTES])['values'][MediaStorage::BYTES])->toBe(1048576 - $first);
     });
+
+    // that look deletes them, since nothing names them
+    $this->travel(DropFreedObjects::DELAYS[0] + 1)->minutes();
+    Queue::pushed(DropFreedObjects::class)->each(fn (DropFreedObjects $job) => app()->call([$job, 'handle']));
+    expect(Storage::disk('r2')->allFiles())->toBe([]);
 });
 
 it('refuses a key that is not a template', function (): void {
