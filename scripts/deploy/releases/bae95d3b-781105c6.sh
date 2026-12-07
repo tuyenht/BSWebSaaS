@@ -54,6 +54,7 @@ AV_LOCALE_OVERRIDE_SQL="select count(*) from site_features sf join domains d on 
 AV_OVERRIDES_SQL="select coalesce(string_agg(sf.feature_key || '=' || sf.value::text, ' ' order by sf.feature_key), 'không có') from site_features sf join domains d on d.site_id = sf.site_id where d.hostname = 'av1.baoson.net'"
 PLANS_EXISTING_SQL="select coalesce(string_agg(key || ' («' || name || '»)', ', ' order by id), 'chưa có') from plans where name in ('Miễn phí', 'Khởi đầu', 'Cơ bản', 'Chuyên nghiệp', 'Doanh nghiệp')"
 PRO_LOCALES_SQL="select coalesce(max(f.value::text), 'none') from plan_features f where f.plan_id = (select min(id) from plans where name = 'Chuyên nghiệp') and f.feature_key = 'locales.max'"
+PRO_NOT_SOLD_SQL="select count(*) from plans where id = (select min(id) from plans where name = 'Chuyên nghiệp') and not is_active"
 AV_ON_PRO_SQL="select count(*) from domains d join sites s on s.id = d.site_id join tenants t on t.id = s.tenant_id where d.hostname = 'av1.baoson.net' and t.plan_id = (select min(id) from plans where name = 'Chuyên nghiệp')"
 
 plan_key() { # plan_key <name>: the key of the first plan with that name (none: nothing printed); a plan the owner
@@ -64,6 +65,7 @@ plan_key() { # plan_key <name>: the key of the first plan with that name (none: 
 release_before() { # read-only, before the code switch: stop while nothing has changed yet
     expect "không có hai gói trùng tên trong 5 gói của đề xuất" "$(q "$PLANS_DUPLICATE_SQL")" "0"
     expect "av1 không có giá trị riêng về số ngôn ngữ (nếu có, nó thắng gói và av1 sẽ không thấy 5)" "$(q "$AV_LOCALE_OVERRIDE_SQL")" "0"
+    expect "gói «Chuyên nghiệp» dùng lại (nếu có) vẫn đang bán, để gán được cho khách" "$(q "$PRO_NOT_SOLD_SQL")" "0"
     note "gói cùng tên đã có (dùng lại, đặt lại quyền lợi theo đề xuất): $(q "$PLANS_EXISTING_SQL")"
     note "giá trị riêng hiện có của av1 (chỉ để xem, vẫn thắng gói): $(q "$AV_OVERRIDES_SQL")"
 }
