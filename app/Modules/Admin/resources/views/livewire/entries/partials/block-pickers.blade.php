@@ -2,8 +2,10 @@
      picture for an image field goes through the shared «Chọn ảnh» dialog (EditsBlockList →
      WithMediaLibraryPicker, the host includes partials/media-picker-modal); a library document for a
      button is chosen here (EditsButtonActions). The host gives $buttonPanel. --}}
-{{-- "Tải tệp": a document of the library for a button to hand out. --}}
-<x-bs-admin::modal model="showButtonFilePicker" :title="__('entries.btn_file_dialog_title')" :subtitle="__('entries.btn_file_dialog_sub')" :close-label="__('entries.btn_file_dialog_close')">
+{{-- "Tải tệp": a document of the library for a button to hand out. ✕, «Hủy», Escape and the backdrop hide it
+     at once, then closeButtonFilePicker (draws nothing) clears the button it was for and puts the focus back
+     on that button's file row. --}}
+<x-bs-admin::modal model="showButtonFilePicker" dismiss="closeButtonFilePicker" :title="__('entries.btn_file_dialog_title')" :subtitle="__('entries.btn_file_dialog_sub')" :close-label="__('entries.btn_file_dialog_close')">
     @if ($buttonPanel['documents'] === [])
         <div class="btn-act__docs-empty">
             <b>{{ __('entries.btn_file_dialog_empty_title') }}</b>
@@ -28,6 +30,6 @@
         @if ($buttonPanel['documents'] !== [])
             <a class="btn-act__lib me-auto max-[599.98px]:w-auto! max-[599.98px]:self-start" href="{{ route('admin.media.index') }}" target="_blank" rel="noopener"><x-bs-admin::icon name="ri-folder-open" class="btn-act__btn-ic" />{{ __('entries.btn_file_dialog_library') }}<span class="sr-only"> {{ __('entries.btn_new_tab') }}</span></a>
         @endif
-        <x-bs-admin::button variant="outline" color="secondary" wire:click="closeButtonFilePicker">{{ __('entries.btn_file_dialog_cancel') }}</x-bs-admin::button>
+        <x-bs-admin::button variant="outline" color="secondary" x-on:click="hide()">{{ __('entries.btn_file_dialog_cancel') }}</x-bs-admin::button>
     </x-slot:footer>
 </x-bs-admin::modal>

@@ -544,3 +544,60 @@ it('ties the notice of a gone product to its field in plain text, not as an aler
             ->assertDontSeeHtml('id="pb-gone-0-0" role="alert"');
     });
 });
+
+it('closes the list of kinds in the browser: the server is told with the next request and draws the value again', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $c = actionBuilder()
+            ->set('blocks', [['type' => 'cta', 'props' => ['button_label' => 'Báo giá', 'button_url_do' => ['k' => 'tel', 'phone' => '0915668383']]]])
+            ->assertDontSeeHtml('wire:click="toggleButtonKinds')
+            ->assertDontSeeHtml('role="radiogroup"');
+        $html = fn (): string => html_entity_decode($c->html(), ENT_QUOTES | ENT_HTML5);
+        $valuePart = '~<div class="contents" x-show="! open"\s*(style="display: none")?\s*>~';
+        expect($html())->toContain("get open() { return this.\$wire.buttonOpen === '0.props.button_url'; }")
+            ->toContain("x-on:click=\"open ? \$wire.\$set('buttonOpen', null, false) : \$wire.toggleButtonKinds('0.props.button_url')\"")
+            ->toContain("x-bind:aria-expanded=\"open ? 'true' : 'false'\"")
+            ->and(preg_match($valuePart, $html(), $m))->toBe(1)
+            ->and($m[1] ?? '')->toBe('');
+
+        // opening draws the list on the server; the value part stays on the page, hidden, so closing needs no request
+        $c->call('toggleButtonKinds', '0.props.button_url')
+            ->assertSet('buttonOpen', '0.props.button_url')
+            ->assertSeeHtml('aria-expanded="true"')
+            ->assertSeeHtml('value="0915668383"');
+        expect($html())->toMatch('~role="radiogroup" aria-label="[^"]+" x-show="open"~')
+            ->and(preg_match($valuePart, $html(), $m))->toBe(1)
+            ->and($m[1] ?? '')->toBe('style="display: none"');
+
+        // the browser set the flag back without a request; the next request carries it and draws the list away
+        $c->set('buttonOpen', null)
+            ->assertDontSeeHtml('role="radiogroup"')
+            ->assertSeeHtml('aria-expanded="false"');
+        expect(preg_match($valuePart, $html(), $m))->toBe(1)
+            ->and($m[1] ?? '')->toBe('');
+
+        // a path that is no button of the block opens nothing
+        $c->call('toggleButtonKinds', '0.props.button_label')->assertSet('buttonOpen', null);
+    });
+});
+
+it('hides the file dialog in the browser first, then clears it without drawing and puts the focus back on the button', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        actionDoc('a/library/ho-so-cccccccccccc.pdf');
+
+        $c = actionBuilder()
+            ->set('blocks', [['type' => 'cta', 'props' => ['button_label' => 'Tải hồ sơ', 'button_url_do' => ['k' => 'file']]]])
+            ->call('openButtonFilePicker', '0.props.button_url')
+            ->assertSet('showButtonFilePicker', true)
+            ->assertSet('buttonFilePath', '0.props.button_url')
+            ->assertSeeHtml('this.open = false; this.$wire.closeButtonFilePicker(); }')
+            ->assertDontSeeHtml('wire:click="closeButtonFilePicker"');
+        expect(html_entity_decode($c->html(), ENT_QUOTES | ENT_HTML5))
+            ->toMatch('~<button[^>]*x-on:click="hide\(\)"[^>]*>(?:\s|<[^>]+>)*'.preg_quote(__('entries.btn_file_dialog_cancel'), '~').'~u');
+
+        $c->call('closeButtonFilePicker')
+            ->assertSet('showButtonFilePicker', false)
+            ->assertSet('buttonFilePath', '');
+        expect($c->effects)->not->toHaveKey('html')
+            ->and(json_encode($c->effects['xjs'] ?? []))->toContain('btn-act-0-props-button_url-file');
+    });
+});
