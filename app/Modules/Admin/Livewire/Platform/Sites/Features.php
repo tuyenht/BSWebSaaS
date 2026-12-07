@@ -7,6 +7,7 @@ namespace App\Modules\Admin\Livewire\Platform\Sites;
 use App\Modules\Admin\Livewire\Concerns\ConsoleOnly;
 use App\Modules\Admin\Support\Customers\CustomerPermissions;
 use App\Modules\Admin\Support\Customers\PlanChangePreview;
+use App\Modules\Admin\Support\Plans\PlanFeatureText;
 use App\Modules\Admin\Support\SiteFeatures;
 use App\Modules\Admin\Support\Sites\SiteFeatureRows;
 use App\Modules\Admin\Support\Sites\SitePermissions;
@@ -133,7 +134,7 @@ final class Features extends Component
         }
 
         $this->reason = mb_substr($this->reason, 0, self::REASON_MAX);
-        $value = self::parse($row['kind'], $this->value);
+        $value = self::parse($row['kind'], $this->value, PlanFeatureText::min($this->feature));
         if ($value === null || trim($this->reason) === '') {
             $this->tried = true;
             if ($value !== null) {
@@ -193,14 +194,9 @@ final class Features extends Component
         $this->authorizeFeature($undo['key']);
         $this->toast = '';
         $this->undo = null;
-        // only while the website still follows its plan: a value set since then stays
-        $row = $this->row($undo['key']);
-        if ($row === null || $row['own'] !== null) {
-            return;
-        }
-
+        // only while the website still follows its plan (checked where it is written): a value set since then stays
         try {
-            app(SiteFeatures::class)->override($this->member(), $this->site(), $undo['key'], $undo['value']);
+            app(SiteFeatures::class)->restore($this->member(), $this->site(), $undo['key'], $undo['value']);
             $this->rowsRead = null;
         } catch (AuthorizationException) {
             abort(403);
@@ -248,12 +244,14 @@ final class Features extends Component
             'lockWhy' => __('admin.psites.feat_lock', ['role' => app(CustomerPermissions::class)->groupName($user)]),
             'canOpenCustomers' => $permissions->canOpenCustomers($user),
             'editing' => $editing,
-            'typed' => $editing === null ? null : self::parse($editing['kind'], $this->value),
+            'typed' => $editing === null ? null : self::parse($editing['kind'], $this->value, PlanFeatureText::min($editing['key'])),
+            // a whole number under the least a plan may give (one language): said as the plan editor says it
+            'belowMin' => $editing !== null && preg_match('/^\d{1,9}$/', trim($this->value)) === 1 && (int) trim($this->value) < PlanFeatureText::min($editing['key']),
         ]);
     }
 
-    /** What $raw means for a feature of $kind, or null when it is not a value of that kind. */
-    public static function parse(string $kind, string $raw): bool|int|null
+    /** What $raw means for a feature of $kind, or null when it is not a value of that kind (a limit under $min included). */
+    public static function parse(string $kind, string $raw, int $min = 0): bool|int|null
     {
         if ($kind === 'boolean') {
             return match ($raw) {
@@ -267,7 +265,7 @@ final class Features extends Component
         // would overflow what a limit counts in (megabytes become bytes)
         $raw = trim($raw);
 
-        return preg_match('/^\d{1,9}$/', $raw) === 1 ? (int) $raw : null;
+        return preg_match('/^\d{1,9}$/', $raw) === 1 && (int) $raw >= $min ? (int) $raw : null;
     }
 
     private function flash(string $message): void

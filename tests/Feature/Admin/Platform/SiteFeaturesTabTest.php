@@ -154,7 +154,7 @@ it('gives a website its own value for a switch, with the reason in the audit ent
 it('gives a website its own limit, warning that a lower one keeps what is there', function (): void {
     Livewire::actingAs(sftStaff('super_admin'))->test(Features::class, ['ulid' => $this->ulid])
         ->call('edit', 'locales.max')->assertSet('value', '2')
-        ->set('value', '0')
+        ->set('value', '1')
         ->assertSee(__('admin.psites.feat_dlg_save_low'))
         ->assertSee(__('admin.psites.feat_low_limit'))
         ->set('value', '5')
@@ -175,10 +175,15 @@ it('says in plain words what is wrong, keeps what was typed and writes nothing',
         ->call('save')
         ->assertSet('open', true)->assertSet('tried', true)->assertSet('value', $value);
 
-    $valueBad = Features::parse('limit', $value) === null;
-    $valueBad
+    // a whole number under the least a plan gives (one language) is said as the plan editor says it
+    $belowMin = $value === '0';
+    $valueBad = Features::parse('limit', $value, 1) === null;
+    $valueBad && ! $belowMin
         ? $tab->assertSee(__('admin.psites.feat_dlg_limit_error'))
         : $tab->assertDontSee(__('admin.psites.feat_dlg_limit_error'));
+    $belowMin
+        ? $tab->assertSee(__('admin.plans_err_min', ['min' => 1, 'unit' => PlanFeatureText::unit('locales.max')]))
+        : $tab->assertDontSee(__('admin.plans_err_min', ['min' => 1, 'unit' => PlanFeatureText::unit('locales.max')]));
     $reasonGiven
         ? $tab->assertDontSee(__('admin.psites.feat_dlg_reason_error'))
         : $tab->assertSee(__('admin.psites.feat_dlg_reason_error'));
@@ -190,6 +195,7 @@ it('says in plain words what is wrong, keeps what was typed and writes nothing',
     'a fraction' => ['2.5', true],
     'empty' => ['', true],
     'wider than a plan takes (10 digits)' => ['1000000000', true],
+    'under the least a plan gives (no language)' => ['0', true],
     'no reason' => ['3', false],
 ]);
 
@@ -216,17 +222,17 @@ it('hands a feature back to the plan, and «Hoàn tác» puts the website’s ow
 });
 
 it('keeps a value set after «Bỏ ghi đè» when «Hoàn tác» comes late', function (): void {
-    app(Tenancy::class)->enter(1, fn () => SiteFeature::query()->create(['feature_key' => 'rbac.custom_roles', 'value' => false]));
+    app(Tenancy::class)->enter(1, fn () => SiteFeature::query()->create(['feature_key' => 'rbac.custom_roles', 'value' => true]));
 
     $tab = Livewire::actingAs(sftStaff('super_admin'))->test(Features::class, ['ulid' => $this->ulid])
         ->call('clear', 'rbac.custom_roles')
-        ->assertSet('undo', ['key' => 'rbac.custom_roles', 'value' => false]);
+        ->assertSet('undo', ['key' => 'rbac.custom_roles', 'value' => true]);
 
-    // another member gives the website a new value meanwhile
-    app(Tenancy::class)->enter(1, fn () => SiteFeature::query()->create(['feature_key' => 'rbac.custom_roles', 'value' => true]));
+    // another member gives the website a new value meanwhile: «Tắt», the same as its plan
+    app(Tenancy::class)->enter(1, fn () => SiteFeature::query()->create(['feature_key' => 'rbac.custom_roles', 'value' => false]));
 
     $tab->call('undoClear')->assertSet('undo', null)->assertSet('toast', '');
-    expect(sftState('rbac.custom_roles'))->toBe([true, true])
+    expect(sftState('rbac.custom_roles'))->toBe([false, false])
         ->and(AuditLog::query()->where('site_id', 1)->pluck('action')->all())->toBe(['tenancy.site.feature_override_cleared']);
 });
 

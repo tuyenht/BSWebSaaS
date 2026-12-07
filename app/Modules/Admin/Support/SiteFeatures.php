@@ -13,6 +13,7 @@ use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Exceptions\FeatureChangeRejectedException;
 use App\Modules\Tenancy\Models\Site;
+use App\Modules\Tenancy\Models\SiteFeature;
 use App\Modules\Tenancy\Registry\FeatureRegistry;
 use Illuminate\Auth\Access\AuthorizationException;
 
@@ -58,7 +59,17 @@ final readonly class SiteFeatures
         return $this->change($actor, $site, $key, null, 'tenancy.site.feature_override_cleared');
     }
 
-    private function change(User $actor, Site $site, string $key, bool|int|null $value, string $action, string $reason = ''): bool|int|null
+    /**
+     * «Hoàn tác» after «Bỏ ghi đè»: gives the website its own value back only while it still has none,
+     * checked in the same transaction as the write, so a value another member set since then stays.
+     * Whether the value went back.
+     */
+    public function restore(User $actor, Site $site, string $key, bool|int $value): bool
+    {
+        return $this->change($actor, $site, $key, $value, 'tenancy.site.feature_overridden', '', onlyIfNone: true) !== null;
+    }
+
+    private function change(User $actor, Site $site, string $key, bool|int|null $value, string $action, string $reason = '', bool $onlyIfNone = false): bool|int|null
     {
         if (! $this->platform->isSuperAdmin($actor) && ! $this->platform->can($actor, 'platform.entitlements.manage')) {
             throw new AuthorizationException;
@@ -72,7 +83,11 @@ final readonly class SiteFeatures
 
         $reason = trim($reason);
 
-        return $this->tenancy->enter($siteId, function () use ($actor, $siteId, $key, $value, $action, $reason): bool|int|null {
+        return $this->tenancy->enter($siteId, function () use ($actor, $siteId, $key, $value, $action, $reason, $onlyIfNone): bool|int|null {
+            if ($onlyIfNone && SiteFeature::query()->where('feature_key', $key)->lockForUpdate()->exists()) {
+                return null;
+            }
+
             // What the website had before the change — its override, or what its plan gave it.
             $was = app(Entitlement::class)->featureValue($key);
 

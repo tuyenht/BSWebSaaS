@@ -88,6 +88,8 @@ it('refuses a feature that does not exist, a value of the wrong kind, and a cust
     'a number for a switch' => ['rbac.custom_roles', 3, 'wrong_kind'],
     'a switch for a limit' => ['locales.max', true, 'wrong_kind'],
     'a negative limit' => ['locales.max', -1, 'wrong_kind'],
+    // a limit is at most 9 digits, as a plan takes it: a wider one overflows what it counts in
+    'a limit wider than 9 digits' => ['media.storage_mb', 1_000_000_000, 'wrong_kind'],
     // How many websites a customer may have is the customer's, not one website's.
     'customer-wide feature' => ['sites.max', 5, 'customer_wide'],
 ]);
@@ -161,6 +163,7 @@ it('refuses a console change it cannot make, in words the operator can act on', 
     'unknown feature' => [['host' => 'a.test', 'feature' => 'nope.nope', 'value' => 'on'], 'unknown_feature'],
     'customer-wide feature' => [['host' => 'a.test', 'feature' => 'sites.max', 'value' => '5'], 'customer_wide'],
     'a number for a switch' => [['host' => 'a.test', 'feature' => 'rbac.custom_roles', 'value' => '3'], 'wrong_kind'],
+    'a limit wider than 9 digits' => [['host' => 'a.test', 'feature' => 'media.storage_mb', 'value' => '99999999999999999999'], 'wrong_kind'],
     'not a value' => [['host' => 'a.test', 'feature' => 'locales.max', 'value' => 'many'], 'is not a value'],
     'neither a value nor --clear' => [['host' => 'a.test', 'feature' => 'locales.max'], 'one of the two'],
     'both a value and --clear' => [['host' => 'a.test', 'feature' => 'locales.max', 'value' => '2', '--clear' => true], 'one of the two'],

@@ -524,11 +524,28 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         file_put_contents($dir.'/'.$name.'.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
     }
     // «Ghi đè “…”» open on a limit after a save with a lower value and no reason: the warning that what is
-    // there stays, and the reason's error (drawn over the website's overview, which has no «Tính năng» list)
+    // there stays, and the reason's error, put in place of the tab on its page (it opens from the browser)
     $this->flushSession();
     $override = Livewire::actingAs($top)->test(SiteFeaturesTab::class, ['ulid' => $siteUlid])
-        ->call('edit', 'locales.max')->set('value', '0')->call('save')->assertSet('tried', true);
-    file_put_contents($dir.'/site-features-edit.html', str_replace('</body>', $override->html().'</body>', (string) file_get_contents($dir.'/site-detail.html')));
+        ->call('edit', 'locales.max')->set('value', '1')->call('save')->assertSet('tried', true);
+    $snapshot = (fn () => $this->lastState->getSnapshot())->call($override);
+    $root = (string) preg_replace('/^<div wire:id="([^"]+)"/', '<div wire:snapshot="'.e(is_string($snapshot) ? $snapshot : (string) json_encode($snapshot)).'" wire:effects="[]" wire:id="$1"', $override->html(), 1);
+    expect($root)->toContain('wire:snapshot=');
+    $featuresPage = (string) file_get_contents($dir.'/site-features.html');
+    expect(preg_match('/<div (?:wire:key="[^"]*" )?wire:snapshot="[^"]*platform\.sites\.features/', $featuresPage, $found, PREG_OFFSET_CAPTURE))->toBe(1);
+    $from = $found[0][1];
+    preg_match_all('~<div\b|</div>~', $featuresPage, $tags, PREG_OFFSET_CAPTURE, $from);
+    $depth = 0;
+    $to = null;
+    foreach ($tags[0] as [$tag, $at]) {
+        $depth += $tag === '</div>' ? -1 : 1;
+        if ($depth === 0) {
+            $to = $at + 6;
+            break;
+        }
+    }
+    expect($to)->not->toBeNull();
+    file_put_contents($dir.'/site-features-edit.html', substr($featuresPage, 0, $from).$root.substr($featuresPage, (int) $to));
     // «Đăng nhập dưới tên khách hàng» open on the list (it opens from the browser, never from a URL): ready,
     // back from the website with what went wrong, and locked while the website is paused
     $sitesHtml = (string) file_get_contents($dir.'/sites.html');
