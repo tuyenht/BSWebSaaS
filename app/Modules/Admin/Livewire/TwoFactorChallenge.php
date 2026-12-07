@@ -5,6 +5,7 @@ namespace App\Modules\Admin\Livewire;
 use App\Modules\Admin\Errors\AdminErrorPages;
 use App\Modules\Admin\Livewire\Concerns\FocusesAuthField;
 use App\Modules\Admin\Livewire\Concerns\SwitchesLocale;
+use App\Modules\Admin\Support\AccountPasskeys;
 use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\SecondFactorGuesses;
 use App\Modules\Audit\Facades\Audit;
@@ -105,6 +106,9 @@ final class TwoFactorChallenge extends Component
             'actor_label' => $user->email,
             'meta' => array_filter(['factor' => $this->useRecovery ? 'recovery' : 'totp', 'provider' => $via]),
         ]);
+        // A code just passed: the member may add a passkey here in the next minutes without typing
+        // the password again (once; AccountPasskeys::optionsAfterSignIn).
+        AccountPasskeys::grantAfterSignIn($user);
 
         // Back to the page that sent the visitor to sign in (a protected page, or an invitation
         // link) — the session's intended URL, set on this host only — else the plane's first page.

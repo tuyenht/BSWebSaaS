@@ -11,23 +11,53 @@ use App\Modules\Identity\Actions\IdentityCheck;
 use App\Modules\Identity\Models\Passkey;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Passkeys\PasskeyService;
+use App\Modules\Identity\Support\SupportSession;
+use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteTime;
 
 /**
- * Adding and removing a passkey from «Tài khoản của tôi», on the host the page is open on, with the
- * change on record (`auth.passkey.added` / `auth.passkey.removed`, the host as detail) and told to
- * the member in the bell and by mail (the locked security notice the app's changes use), so a new
- * way to sign in is never added quietly.
+ * Adding, renaming and removing a passkey, on the host the page is open on, with the change on
+ * record (`auth.passkey.added` / `.renamed` / `.removed`, the host as detail). Adding and removing
+ * are also told to the member in the bell and by mail (the locked security notice the app's
+ * changes use), so a new way to sign in is never added quietly.
  *
- * Adding starts with the member's password (ConfirmIdentity, with its own try limit), as turning
- * the app off does: only then is a challenge made, and add() accepts nothing without one, so a
- * session left open is not enough to plant a passkey. A member with no password (Google/Facebook
- * only) sets one first. Removing works on this host's passkeys only. Called once the owner's
- * design for the passkey section exists.
+ * Adding starts in one of two ways, and add() accepts nothing without one of their challenges, so
+ * a session left open is not enough to plant a passkey:
+ * - «Tài khoản của tôi»: options() asks for the member's password every time (ConfirmIdentity,
+ *   with its own try limit), as turning the app off does. A member with no password sets one first.
+ * - Right after sign-in: passing step two WITH A CODE (app, recovery or emailed code) leaves a
+ *   one-time grant in the session (grantAfterSignIn(), FRESH_GRANT) for FRESH_SECONDS, bound to
+ *   the member and the host; optionsAfterSignIn() spends it, so the offer to add a passkey needs
+ *   no second password. A passkey sign-in leaves no grant. The add is on record with context
+ *   `after_sign_in`.
+ *
+ * Nothing here works in a support session (staff signed in as the member): sign-in ways are
+ * never changed on someone's behalf.
  */
 final readonly class AccountPasskeys
 {
+    /** The session key of the one-time grant to add a passkey right after sign-in. */
+    public const string FRESH_GRANT = 'auth.fresh_passkey';
+
+    /** How long the grant lasts after step two (seconds): the passkey challenge's own life. */
+    public const int FRESH_SECONDS = PasskeyService::TTL;
+
+    public const string AFTER_SIGN_IN = 'after_sign_in';
+
     public function __construct(private PasskeyService $passkeys) {}
+
+    /**
+     * Called by the second-step screens when a code passed: the member may add a passkey on this
+     * host without typing the password again, once, within FRESH_SECONDS.
+     */
+    public static function grantAfterSignIn(User $user): void
+    {
+        session()->put(self::FRESH_GRANT, [
+            'user' => $user->id,
+            'host' => request()->getHost(),
+            'until' => now()->getTimestamp() + self::FRESH_SECONDS,
+        ]);
+    }
 
     /** The options for navigator.credentials.create() once the password is right, else why not. */
     public function options(User $user, string $password): string|IdentityCheck
@@ -43,14 +73,48 @@ final readonly class AccountPasskeys
         return $this->passkeys->registrationOptions($user, request()->getHost());
     }
 
+    /**
+     * The options for navigator.credentials.create() right after sign-in, without the password:
+     * only with this member's grant for this host, not run out, and never in a support session.
+     * The grant is taken first, whatever the outcome, so it is used once. Null when refused.
+     */
+    public function optionsAfterSignIn(User $user): ?string
+    {
+        $grant = session()->pull(self::FRESH_GRANT);
+        $host = request()->getHost();
+        if (! is_array($grant)
+            || ($grant['user'] ?? null) !== $user->id
+            || ($grant['host'] ?? null) !== $host
+            || Cast::int($grant['until'] ?? null) < now()->getTimestamp()
+            || app(SupportSession::class)->active()) {
+            return null;
+        }
+
+        return $this->passkeys->registrationOptions($user, $host, self::AFTER_SIGN_IN);
+    }
+
+    /**
+     * Keeps the passkey the browser made for one of the challenges above. With no name, it is
+     * called after its provider, else after the device the browser says it runs on.
+     */
     public function add(User $user, string $response, ?string $name = null): ?Passkey
     {
-        $passkey = $this->passkeys->register($user, request()->getHost(), $response, $name);
+        if (app(SupportSession::class)->active()) {
+            session()->forget(PasskeyService::REGISTER);
+
+            return null;
+        }
+
+        $context = $this->passkeys->registrationContext();
+        $passkey = $this->passkeys->register($user, request()->getHost(), $response, $name, (string) request()->userAgent());
         if ($passkey !== null) {
             Audit::record('auth.passkey.added', [
                 'actor_id' => $user->getKey(),
                 'actor_label' => $user->email,
-                'meta' => ['hostname' => $passkey->rp_id],
+                'meta' => array_filter([
+                    'hostname' => $passkey->rp_id,
+                    'context' => $context === self::AFTER_SIGN_IN ? $context : null,
+                ]),
             ]);
             $this->tell($user, true, $passkey->rp_id);
         }
@@ -58,11 +122,43 @@ final readonly class AccountPasskeys
         return $passkey;
     }
 
-    public function remove(User $user, string $ulid): bool
+    /**
+     * Renames one of the member's own passkeys on this host. The name is trimmed and must then be
+     * 1 to 80 characters; false when it is not, or there is no such passkey.
+     */
+    public function rename(User $user, string $ulid, string $name): bool
     {
-        $passkey = $this->passkeys->remove($user, request()->getHost(), $ulid);
+        $name = (string) preg_replace('/^\s+|\s+$/u', '', $name);
+        $length = mb_strlen($name);
+        if ($length < 1 || $length > 80 || preg_match('/\p{Cc}/u', $name) !== 0 || app(SupportSession::class)->active()) {
+            return false;
+        }
+
+        $passkey = $this->passkeys->rename($user, request()->getHost(), $ulid, $name);
         if ($passkey === null) {
             return false;
+        }
+
+        Audit::record('auth.passkey.renamed', [
+            'actor_id' => $user->getKey(),
+            'actor_label' => $user->email,
+            'meta' => ['hostname' => $passkey->rp_id],
+        ]);
+
+        return true;
+    }
+
+    /**
+     * Removes one of the member's own passkeys on this host. Null when there is no such passkey;
+     * else the passkeys this host still accepts for the member, for the browser's
+     * signalAllAcceptedCredentials() (AcceptedPasskeys::toArray()).
+     */
+    public function remove(User $user, string $ulid): ?AcceptedPasskeys
+    {
+        $host = request()->getHost();
+        $passkey = app(SupportSession::class)->active() ? null : $this->passkeys->remove($user, $host, $ulid);
+        if ($passkey === null) {
+            return null;
         }
 
         Audit::record('auth.passkey.removed', [
@@ -72,7 +168,7 @@ final readonly class AccountPasskeys
         ]);
         $this->tell($user, false, $passkey->rp_id);
 
-        return true;
+        return new AcceptedPasskeys($host, PasskeyService::userHandle($user), $this->passkeys->credentialIds($user, $host));
     }
 
     private function tell(User $user, bool $added, string $host): void

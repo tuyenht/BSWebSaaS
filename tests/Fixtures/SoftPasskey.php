@@ -30,8 +30,15 @@ final class SoftPasskey
 
     private string $userHandle = '';
 
-    public function __construct(public readonly string $host)
-    {
+    /**
+     * @param  string  $aaguid  the provider's AAGUID it reports (all zeros: provider unknown)
+     * @param  bool  $backupEligible  whether it says the passkey may sync to the member's other devices
+     */
+    public function __construct(
+        public readonly string $host,
+        public readonly string $aaguid = '00000000-0000-0000-0000-000000000000',
+        public readonly bool $backupEligible = false,
+    ) {
         $key = openssl_pkey_new(['curve_name' => 'prime256v1', 'private_key_type' => OPENSSL_KEYTYPE_EC]);
         if ($key === false) {
             throw new RuntimeException('openssl could not make a P-256 key');
@@ -57,9 +64,9 @@ final class SoftPasskey
             ->add(NegativeIntegerObject::create(-3), ByteStringObject::create(str_pad($ec['y'], 32, "\0", STR_PAD_LEFT)));
 
         $authData = hash('sha256', (string) $options['rp']['id'], true)
-            ."\x45" // user present + user verified + attested credential data
+            .chr(0x45 | $this->backupFlags()) // user present + user verified + attested credential data
             .pack('N', $this->counter)
-            .str_repeat("\0", 16) // aaguid
+            .(string) hex2bin(str_replace('-', '', $this->aaguid))
             .pack('n', strlen($this->rawId)).$this->rawId
             .$cose;
 
@@ -90,7 +97,7 @@ final class SoftPasskey
         $options = json_decode($optionsJson, true, flags: JSON_THROW_ON_ERROR);
         $this->counter = $counter ?? $this->counter + 1;
         $clientData = $this->clientData('webauthn.get', (string) $options['challenge'], $origin, $clientExtra);
-        $authData = hash('sha256', $rpId ?? (string) $options['rpId'], true)."\x05".pack('N', $this->counter);
+        $authData = hash('sha256', $rpId ?? (string) $options['rpId'], true).chr(0x05 | $this->backupFlags()).pack('N', $this->counter);
 
         openssl_sign($authData.hash('sha256', $clientData, true), $signature, $this->key, OPENSSL_ALGO_SHA256);
 
@@ -110,6 +117,18 @@ final class SoftPasskey
     public function id(): string
     {
         return Base64UrlSafe::encodeUnpadded($this->rawId);
+    }
+
+    /** The user handle the site gave at create(), base64url as this authenticator sends it back. */
+    public function userHandle(): string
+    {
+        return Base64UrlSafe::encodeUnpadded($this->userHandle);
+    }
+
+    /** Backup eligible (and backed up) flags of the authenticator data, when it syncs. */
+    private function backupFlags(): int
+    {
+        return $this->backupEligible ? 0x18 : 0;
     }
 
     /** @param  array<string, mixed>  $extra */

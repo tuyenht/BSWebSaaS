@@ -6,6 +6,7 @@ namespace App\Modules\Admin\Support;
 
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Passkeys\PasskeyCheck;
 use App\Modules\Identity\Passkeys\PasskeyService;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Support\Cast;
@@ -25,7 +26,9 @@ use Illuminate\Support\Facades\RateLimiter;
  *   recovery codes; an emailed code keeps its own count, and a passkey cannot be guessed), and a
  *   lock is on record;
  * - on success: the count is cleared, the session id renewed, and `auth.login.succeeded` is
- *   recorded with factor `passkey` (and the Google/Facebook provider when that was step one).
+ *   recorded with factor `passkey` (and the Google/Facebook provider when that was step one);
+ * - every refusal reads the same, except a passkey no member holds on this host (Unknown), which
+ *   the browser may be told to forget; that try is counted like any other.
  *
  * Called by the sign-in screens once the owner's design for the passkey button exists.
  */
@@ -68,8 +71,9 @@ final readonly class PasskeySignIn
             return PasskeySignInResult::Locked;
         }
 
-        if (! $this->passkeys->verify($user, request()->getHost(), $response)) {
-            return PasskeySignInResult::Refused;
+        $check = $this->passkeys->verify($user, request()->getHost(), $response);
+        if ($check !== PasskeyCheck::Passed) {
+            return $check === PasskeyCheck::Unknown ? PasskeySignInResult::Unknown : PasskeySignInResult::Refused;
         }
 
         RateLimiter::clear(SecondFactorGuesses::key($user));
@@ -84,6 +88,15 @@ final readonly class PasskeySignIn
         ]);
 
         return PasskeySignInResult::SignedIn;
+    }
+
+    /**
+     * The credential id (base64url) of an answer attempt() called Unknown, for the browser's
+     * signalUnknownCredential(); read from the same answer, nothing is kept between requests.
+     */
+    public function unknownCredentialId(string $response): ?string
+    {
+        return $this->passkeys->credentialIdOf($response);
     }
 
     private function staged(): ?User

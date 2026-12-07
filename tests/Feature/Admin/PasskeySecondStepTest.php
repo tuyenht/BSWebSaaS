@@ -1,7 +1,13 @@
 <?php
 
+use App\Modules\Admin\Livewire\EmailOtpChallenge;
+use App\Modules\Admin\Livewire\TwoFactorChallenge;
+use App\Modules\Admin\Notifications\EmailOtpNotification;
 use App\Modules\Admin\Notifications\TwoFactorDisabledNotification;
+use App\Modules\Admin\Support\AcceptedPasskeys;
 use App\Modules\Admin\Support\AccountPasskeys;
+use App\Modules\Admin\Support\AuditCatalog;
+use App\Modules\Admin\Support\EmailOtp;
 use App\Modules\Admin\Support\PasskeySignIn;
 use App\Modules\Admin\Support\PasskeySignInResult;
 use App\Modules\Admin\Support\SecondFactorGuesses;
@@ -10,8 +16,11 @@ use App\Modules\Identity\Actions\IdentityCheck;
 use App\Modules\Identity\Models\Passkey;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Passkeys\PasskeyService;
+use App\Modules\Identity\Support\SupportSession;
+use App\Modules\Identity\TwoFactor\TwoFactorService;
 use App\Modules\Notifications\Channels\SiteDatabaseChannel;
 use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -19,7 +28,9 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
+use Livewire\Livewire;
 use ParagonIE\ConstantTime\Base64UrlSafe;
+use PragmaRX\Google2FA\Google2FA;
 use Tests\Fixtures\SoftPasskey;
 
 /*
@@ -243,9 +254,9 @@ it('removes only the member’s own passkey, on record', function (): void {
     $ulid = Passkey::query()->where('user_id', $owner->id)->value('ulid');
     $accounts = app(AccountPasskeys::class);
 
-    expect($accounts->remove($other, $ulid))->toBeFalse()
+    expect($accounts->remove($other, $ulid))->toBeNull()
         ->and(Passkey::query()->where('ulid', $ulid)->exists())->toBeTrue()
-        ->and($accounts->remove($owner, $ulid))->toBeTrue()
+        ->and($accounts->remove($owner, $ulid))->not->toBeNull()
         ->and(Passkey::query()->where('ulid', $ulid)->exists())->toBeFalse()
         ->and(pkAuditCount('auth.passkey.removed', $owner))->toBe(1)
         ->and(pkAuditCount('auth.passkey.removed', $other))->toBe(0);
@@ -467,13 +478,14 @@ it('no longer signs in with a passkey that was removed, and removes only on its 
     $ulid = Passkey::query()->where('user_id', $user->id)->value('ulid');
 
     pkOnHost('site-b.test');
-    expect(app(AccountPasskeys::class)->remove($user, $ulid))->toBeFalse();
+    expect(app(AccountPasskeys::class)->remove($user, $ulid))->toBeNull();
 
     pkOnHost('site-a.test');
     pkStage($user);
     $options = (string) app(PasskeySignIn::class)->options();
-    expect(app(AccountPasskeys::class)->remove($user, $ulid))->toBeTrue()
-        ->and(app(PasskeySignIn::class)->attempt($key->get($options)))->toBe(PasskeySignInResult::Refused);
+    expect(app(AccountPasskeys::class)->remove($user, $ulid))->not->toBeNull()
+        // no one holds it here any more: refused, and told apart so the browser may forget it
+        ->and(app(PasskeySignIn::class)->attempt($key->get($options)))->toBe(PasskeySignInResult::Unknown);
     $this->assertGuest();
 });
 
@@ -482,9 +494,9 @@ it('tells the member in the bell and by mail when a passkey is added or removed'
     app()->setLocale('vi');
     [$user] = pkEnrolled();
     $ulid = Passkey::query()->where('user_id', $user->id)->value('ulid');
-    expect(app(AccountPasskeys::class)->remove($user, $ulid))->toBeTrue();
+    expect(app(AccountPasskeys::class)->remove($user, $ulid))->not->toBeNull();
 
-    foreach (['passkey_added' => 'Đã thêm khoá truy cập', 'passkey_removed' => 'Đã xoá khoá truy cập'] as $sentence => $subject) {
+    foreach (['passkey_added' => 'Đã thêm khóa truy cập', 'passkey_removed' => 'Đã xóa khóa truy cập'] as $sentence => $subject) {
         Notification::assertSentTo($user, TwoFactorDisabledNotification::class, function (TwoFactorDisabledNotification $notice) use ($user, $sentence, $subject): bool {
             $row = $notice->toSiteDatabase($user);
             $mail = $notice->toMail($user);
@@ -498,7 +510,320 @@ it('tells the member in the bell and by mail when a passkey is added or removed'
 
     // nothing is told when nothing changed
     Notification::fake();
-    expect(app(AccountPasskeys::class)->remove($user, $ulid))->toBeFalse()
+    expect(app(AccountPasskeys::class)->remove($user, $ulid))->toBeNull()
         ->and(app(AccountPasskeys::class)->add($user, '{}'))->toBeNull();
     Notification::assertNothingSent();
+});
+
+/** The audit lines of $action for $user whose meta has $key = $value. */
+function pkAuditWith(string $action, User $user, string $key, string $value): int
+{
+    return DB::connection('pgsql_admin')->table('audit_logs')
+        ->where('action', $action)->where('actor_id', $user->id)
+        ->whereRaw('meta->>? = ?', [$key, $value])
+        ->count();
+}
+
+/** Staff signed in on this host as $member («đăng nhập thay»), the session on the request as StartSession leaves it. */
+function pkSupportSession(User $member): void
+{
+    request()->setLaravelSession(app('session')->driver());
+    Auth::login($member);
+    app(SupportSession::class)->start(User::factory()->create(), $member, 1, 'Kiểm tra', now()->addMinutes(30));
+    expect(app(SupportSession::class)->active())->toBeTrue();
+}
+
+it('renames only the member’s own passkey on this host, on record and without a notice', function (): void {
+    [$owner] = pkEnrolled();
+    [$other] = pkEnrolled();
+    $ulid = Passkey::query()->where('user_id', $owner->id)->value('ulid');
+    $accounts = app(AccountPasskeys::class);
+    Notification::fake();
+
+    expect($accounts->rename($other, $ulid, 'Của người khác'))->toBeFalse();
+    pkOnHost('site-b.test');
+    expect($accounts->rename($owner, $ulid, 'Trên trang khác'))->toBeFalse();
+
+    pkOnHost('site-a.test');
+    expect($accounts->rename($owner, $ulid, "  Máy làm việc \n"))->toBeTrue()
+        ->and(Passkey::query()->where('ulid', $ulid)->value('name'))->toBe('Máy làm việc')
+        ->and(pkAuditWith('auth.passkey.renamed', $owner, 'hostname', 'site-a.test'))->toBe(1)
+        ->and(pkAuditCount('auth.passkey.renamed', $other))->toBe(0);
+    Notification::assertNothingSent();
+
+    app()->setLocale('vi');
+    expect(app(AuditCatalog::class)->label('auth.passkey.renamed'))->toBe('Đổi tên khóa truy cập')
+        ->and(app(AuditCatalog::class)->groupOf('auth.passkey.renamed'))->toBe('sign_in');
+});
+
+it('takes a passkey name of 1 to 80 characters once trimmed, and nothing else', function (string $name, bool $taken): void {
+    [$user] = pkEnrolled();
+    $ulid = Passkey::query()->where('user_id', $user->id)->value('ulid');
+
+    expect(app(AccountPasskeys::class)->rename($user, $ulid, $name))->toBe($taken)
+        ->and(Passkey::query()->where('ulid', $ulid)->value('name'))->toBe($taken ? trim($name) : 'Điện thoại')
+        ->and(pkAuditCount('auth.passkey.renamed', $user))->toBe($taken ? 1 : 0);
+})->with([
+    'empty' => ['', false],
+    'only spaces' => ['   ', false],
+    'one letter' => ['A', true],
+    '80 letters with marks' => [str_repeat('ữ', 80), true],
+    '81 letters with marks' => [str_repeat('ữ', 81), false],
+    'a control character' => ["Máy\x07tính", false],
+]);
+
+it('names a new passkey after its provider when the AAGUID is a known one', function (): void {
+    app()->setLocale('vi');
+    $user = User::factory()->create();
+    $key = new SoftPasskey('site-a.test', 'ea9b8d66-4d01-1d21-3ce4-b6b48cb575d4');
+    $passkey = app(AccountPasskeys::class)->add($user, $key->create(pkAddOptions($user)));
+
+    expect($passkey)->not->toBeNull()
+        ->and($passkey->name)->toBe('Trình quản lý mật khẩu Google')
+        ->and($passkey->providerIcon())->toBe('ri-google-line');
+
+    // read back from the stored record alone, in the reader's language
+    $row = Passkey::query()->whereKey($passkey->id)->sole();
+    app()->setLocale('en');
+    expect($row->aaguid())->toBe('ea9b8d66-4d01-1d21-3ce4-b6b48cb575d4')
+        ->and($row->providerName())->toBe('Google Password Manager')
+        ->and($row->providerIcon())->toBe('ri-google-line');
+});
+
+it('names a new passkey after the device when the provider is unknown', function (string $userAgent, string $name): void {
+    app()->setLocale('vi');
+    request()->headers->set('User-Agent', $userAgent);
+    $user = User::factory()->create();
+    $passkey = app(AccountPasskeys::class)->add($user, (new SoftPasskey('site-a.test'))->create(pkAddOptions($user)));
+
+    expect($passkey?->name)->toBe($name)
+        ->and($passkey?->providerName())->toBeNull()
+        ->and($passkey?->providerIcon())->toBe('ri-fingerprint-line');
+})->with([
+    'Windows' => ['Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36', 'Máy tính Windows'],
+    'Mac' => ['Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15', 'Máy Mac'],
+    'iPhone' => ['Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1', 'iPhone'],
+    'iPad' => ['Mozilla/5.0 (iPad; CPU OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1', 'iPad'],
+    'Android' => ['Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36', 'Điện thoại Android'],
+    'Linux' => ['Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0', 'Khóa truy cập'],
+    'none' => ['', 'Khóa truy cập'],
+]);
+
+it('reads an all-zero or unlisted AAGUID as provider unknown, and keeps a name the member gave', function (): void {
+    app()->setLocale('vi');
+    request()->headers->set('User-Agent', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)');
+    $user = User::factory()->create();
+    $accounts = app(AccountPasskeys::class);
+
+    $zero = $accounts->add($user, (new SoftPasskey('site-a.test', '00000000-0000-0000-0000-000000000000'))->create(pkAddOptions($user)));
+    $unlisted = $accounts->add($user, (new SoftPasskey('site-a.test', 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'))->create(pkAddOptions($user)));
+    $named = $accounts->add($user, (new SoftPasskey('site-a.test', 'ea9b8d66-4d01-1d21-3ce4-b6b48cb575d4'))->create(pkAddOptions($user)), '  Điện thoại của Lan ');
+
+    expect($zero?->aaguid())->toBeNull()
+        ->and($zero?->providerName())->toBeNull()
+        ->and($zero?->name)->toBe('Máy tính Windows')
+        ->and($unlisted?->aaguid())->toBe('aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee')
+        ->and($unlisted?->providerName())->toBeNull()
+        ->and($unlisted?->providerIcon())->toBe('ri-fingerprint-line')
+        ->and($unlisted?->name)->toBe('Máy tính Windows')
+        ->and($named?->name)->toBe('Điện thoại của Lan')
+        ->and($named?->providerName())->toBe('Trình quản lý mật khẩu Google');
+});
+
+it('says whether a passkey syncs to the member’s other devices, from its stored record', function (): void {
+    $user = User::factory()->create();
+    $accounts = app(AccountPasskeys::class);
+    $synced = new SoftPasskey('site-a.test', backupEligible: true);
+    $accounts->add($user, $synced->create(pkAddOptions($user)), 'Đồng bộ');
+    $accounts->add($user, (new SoftPasskey('site-a.test'))->create(pkAddOptions($user)), 'Một máy');
+
+    $rows = Passkey::query()->where('user_id', $user->id)->get()->keyBy('name');
+    expect($rows['Đồng bộ']->synced())->toBeTrue()
+        ->and($rows['Một máy']->synced())->toBeFalse()
+        ->and((new Passkey(['credential' => []]))->synced())->toBeFalse();
+
+    // a syncing passkey still signs in
+    pkStage($user);
+    $signIn = app(PasskeySignIn::class);
+    expect($signIn->attempt($synced->get((string) $signIn->options())))->toBe(PasskeySignInResult::SignedIn);
+});
+
+it('gives back the passkeys this host still accepts after one is removed, with the member’s user handle', function (): void {
+    [$user, $first] = pkEnrolled();
+    [, $second] = pkEnrolled($user);
+    pkEnrolled($user, 'site-b.test');
+    pkOnHost('site-a.test');
+    $ulid = Passkey::query()->where('credential_id', $first->id())->value('ulid');
+
+    $left = app(AccountPasskeys::class)->remove($user, $ulid);
+
+    expect($left)->toBeInstanceOf(AcceptedPasskeys::class)
+        ->and($left->rpId)->toBe('site-a.test')
+        ->and($left->credentialIds)->toBe([$second->id()])
+        // the handle the authenticator was given at create() and sends back at sign-in
+        ->and($left->userId)->toBe($first->userHandle())
+        ->and($left->userId)->toBe(PasskeyService::userHandle($user))
+        ->and($left->toArray())->toBe(['rpId' => 'site-a.test', 'userId' => $first->userHandle(), 'allAcceptedCredentialIds' => [$second->id()]]);
+
+    $ulid = Passkey::query()->where('credential_id', $second->id())->value('ulid');
+    expect(app(AccountPasskeys::class)->remove($user, $ulid)?->credentialIds)->toBe([]);
+});
+
+it('tells a passkey no one holds here apart from other refusals at step two, after counting the try', function (): void {
+    [$user, $key] = pkEnrolled();
+    [$other, $otherKey] = pkEnrolled();
+    $stranger = new SoftPasskey('site-a.test');
+    $stranger->create(app(PasskeyService::class)->registrationOptions($user, 'site-a.test'));
+    pkStage($user);
+    RateLimiter::clear(SecondFactorGuesses::key($user));
+    $signIn = app(PasskeySignIn::class);
+
+    $answer = $stranger->get((string) $signIn->options());
+    expect($signIn->attempt($answer))->toBe(PasskeySignInResult::Unknown)
+        ->and($signIn->unknownCredentialId($answer))->toBe($stranger->id())
+        ->and(RateLimiter::attempts(SecondFactorGuesses::key($user)))->toBe(1);
+
+    // another member’s passkey on this host, a broken answer, a stale challenge: all read the same
+    expect($signIn->attempt($otherKey->get((string) $signIn->options())))->toBe(PasskeySignInResult::Refused)
+        ->and($signIn->attempt('{"broken":'))->toBe(PasskeySignInResult::Refused)
+        ->and($signIn->attempt($stranger->get(json_encode(['challenge' => 'AAAA', 'rpId' => 'site-a.test']))))->toBe(PasskeySignInResult::Refused)
+        ->and(RateLimiter::attempts(SecondFactorGuesses::key($user)))->toBe(4);
+    $this->assertGuest();
+
+    RateLimiter::clear(SecondFactorGuesses::key($user));
+});
+
+it('lets a passkey be added within five minutes of signing in with an app code, without the password', function (): void {
+    $this->freezeSecond();
+    $service = app(TwoFactorService::class);
+    $secret = $service->generateSecret();
+    $user = User::factory()->create();
+    $service->enable($user, $secret, totpCode($secret, -1));
+    session(['2fa.user_id' => $user->id]);
+
+    Livewire::test(TwoFactorChallenge::class)->set('code', (new Google2FA)->getCurrentOtp($secret))->call('verify')->assertHasNoErrors();
+    $this->assertAuthenticatedAs($user);
+    $grant = session(AccountPasskeys::FRESH_GRANT);
+    expect($grant)->toBe(['user' => $user->id, 'host' => $grant['host'], 'until' => now()->getTimestamp() + 300]);
+
+    pkOnHost($grant['host']);
+    $this->travel(AccountPasskeys::FRESH_SECONDS)->seconds();
+    $options = app(AccountPasskeys::class)->optionsAfterSignIn($user);
+    expect($options)->toBeString();
+    $passkey = app(AccountPasskeys::class)->add($user, (new SoftPasskey($grant['host']))->create((string) $options));
+    expect($passkey)->not->toBeNull()
+        ->and(pkAuditWith('auth.passkey.added', $user, 'context', 'after_sign_in'))->toBe(1);
+});
+
+it('leaves the grant after an emailed code too, but not after a passkey sign-in', function (): void {
+    seedTenancy();
+    Notification::fake();
+    $user = User::factory()->create();
+    session(['2fa.user_id' => $user->id]);
+
+    app(Tenancy::class)->enter(1, function () use ($user): void {
+        app(EmailOtp::class)->send($user);
+        $code = null;
+        Notification::assertSentTo($user, EmailOtpNotification::class, function (EmailOtpNotification $note) use (&$code): bool {
+            $code = (new ReflectionProperty($note, 'code'))->getValue($note);
+
+            return true;
+        });
+        Livewire::test(EmailOtpChallenge::class)->set('code', (string) $code)->call('verify')->assertHasNoErrors();
+    });
+    expect(session(AccountPasskeys::FRESH_GRANT)['user'] ?? null)->toBe($user->id);
+
+    [$user, $key] = pkEnrolled();
+    session()->forget(AccountPasskeys::FRESH_GRANT);
+    pkStage($user);
+    $signIn = app(PasskeySignIn::class);
+    expect($signIn->attempt($key->get((string) $signIn->options())))->toBe(PasskeySignInResult::SignedIn)
+        ->and(session()->has(AccountPasskeys::FRESH_GRANT))->toBeFalse();
+});
+
+it('refuses a passkey without the password once five minutes after sign-in have passed', function (): void {
+    $this->freezeSecond();
+    $user = User::factory()->create();
+    AccountPasskeys::grantAfterSignIn($user);
+
+    $this->travel(AccountPasskeys::FRESH_SECONDS + 1)->seconds();
+    expect(app(AccountPasskeys::class)->optionsAfterSignIn($user))->toBeNull()
+        ->and(session()->has(PasskeyService::REGISTER))->toBeFalse()
+        ->and(session()->has(AccountPasskeys::FRESH_GRANT))->toBeFalse();
+});
+
+it('uses the sign-in grant once, for its own member and host only', function (): void {
+    $user = User::factory()->create();
+    $other = User::factory()->create();
+    $accounts = app(AccountPasskeys::class);
+
+    AccountPasskeys::grantAfterSignIn($user);
+    expect($accounts->optionsAfterSignIn($user))->toBeString()
+        ->and($accounts->optionsAfterSignIn($user))->toBeNull();
+
+    AccountPasskeys::grantAfterSignIn($user);
+    expect($accounts->optionsAfterSignIn($other))->toBeNull()
+        // the try above spent it
+        ->and($accounts->optionsAfterSignIn($user))->toBeNull();
+
+    AccountPasskeys::grantAfterSignIn($user);
+    pkOnHost('site-b.test');
+    expect($accounts->optionsAfterSignIn($user))->toBeNull();
+});
+
+it('always asks for the password on the account page, whether a sign-in grant is there or not', function (): void {
+    $user = User::factory()->create();
+    $accounts = app(AccountPasskeys::class);
+
+    AccountPasskeys::grantAfterSignIn($user);
+    expect($accounts->options($user, 'wrong-password'))->toBe(IdentityCheck::Wrong)
+        ->and($accounts->options($user, ''))->toBe(IdentityCheck::Missing)
+        ->and(session()->has(PasskeyService::REGISTER))->toBeFalse()
+        // neither spent nor honoured by the account page
+        ->and(session()->has(AccountPasskeys::FRESH_GRANT))->toBeTrue();
+
+    $options = $accounts->options($user, 'password');
+    expect($options)->toBeString()
+        ->and($accounts->add($user, (new SoftPasskey('site-a.test'))->create((string) $options)))->not->toBeNull()
+        ->and(pkAuditCount('auth.passkey.added', $user))->toBe(1)
+        ->and(pkAuditWith('auth.passkey.added', $user, 'context', 'after_sign_in'))->toBe(0)
+        ->and(session()->has(AccountPasskeys::FRESH_GRANT))->toBeTrue();
+
+    session()->forget(AccountPasskeys::FRESH_GRANT);
+    expect($accounts->options($user, 'wrong-password'))->toBe(IdentityCheck::Wrong);
+});
+
+it('refuses every passkey change in a support sign-in-as session', function (): void {
+    [$user, $key] = pkEnrolled();
+    $ulid = Passkey::query()->where('user_id', $user->id)->value('ulid');
+    $accounts = app(AccountPasskeys::class);
+    $answer = (new SoftPasskey('site-a.test'))->create(pkAddOptions($user));
+    pkSupportSession($user);
+
+    AccountPasskeys::grantAfterSignIn($user);
+    expect($accounts->optionsAfterSignIn($user))->toBeNull()
+        ->and($accounts->add($user, $answer))->toBeNull()
+        ->and($accounts->rename($user, $ulid, 'Đổi trộm'))->toBeFalse()
+        ->and($accounts->remove($user, $ulid))->toBeNull()
+        ->and(Passkey::query()->where('user_id', $user->id)->pluck('name')->all())->toBe(['Điện thoại'])
+        ->and(pkAuditCount('auth.passkey.added', $user))->toBe(1);
+});
+
+it('tells the member in the bell and by mail, and puts after_sign_in on record, when a passkey is added after sign-in', function (): void {
+    Notification::fake();
+    app()->setLocale('vi');
+    $user = User::factory()->create();
+    AccountPasskeys::grantAfterSignIn($user);
+    $options = (string) app(AccountPasskeys::class)->optionsAfterSignIn($user);
+
+    expect(app(AccountPasskeys::class)->add($user, (new SoftPasskey('site-a.test'))->create($options)))->not->toBeNull()
+        ->and(pkAuditWith('auth.passkey.added', $user, 'context', 'after_sign_in'))->toBe(1)
+        ->and(pkAuditWith('auth.passkey.added', $user, 'hostname', 'site-a.test'))->toBe(1);
+    Notification::assertSentTo($user, TwoFactorDisabledNotification::class, function (TwoFactorDisabledNotification $notice) use ($user): bool {
+        $row = $notice->toSiteDatabase($user);
+
+        return ($row['data']['sentence'] ?? null) === 'passkey_added' && ($row['data']['host'] ?? null) === 'site-a.test'
+            && $notice->toMail($user)->subject === 'Đã thêm khóa truy cập'
+            && $notice->via($user) === [SiteDatabaseChannel::class, 'mail'];
+    });
 });
