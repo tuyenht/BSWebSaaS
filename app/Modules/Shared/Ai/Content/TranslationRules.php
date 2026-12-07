@@ -14,7 +14,7 @@ namespace App\Modules\Shared\Ai\Content;
  */
 final class TranslationRules
 {
-    public const VERSION = '2';
+    public const VERSION = '3';
 
     /** What the prompt says must stay exactly as written (one bullet each). */
     public const KEEP = [

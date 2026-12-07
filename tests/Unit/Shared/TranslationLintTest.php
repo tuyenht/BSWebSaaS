@@ -107,6 +107,17 @@ it('blocks a placeholder the answer holds and the source lacks, and keeps one bo
         ->and(lintBlocks('Xem [1]', 'See [1]'))->toBe([]);
 });
 
+it('blocks a title, excerpt or Google text left unchanged at any length, but not the brand', function (): void {
+    $title = new TranslationContext('page', true, 'Cơ Khí Chính Xác An Vinh', roles: [0 => [TranslationRole::Title]]);
+
+    expect(lintBlocks('Giới thiệu', 'Giới thiệu', 'en', $title))->toContain('untranslated')
+        ->and(lintBlocks('Gia công chính xác', 'Gia công chính xác', 'en', $title))->toContain('untranslated')
+        ->and(lintBlocks('Giới thiệu', 'About Us', 'en', $title))->toBe([])
+        ->and(lintBlocks('Cơ Khí Chính Xác An Vinh', 'Cơ Khí Chính Xác An Vinh', 'en', $title))->toBe([])
+        // body text (no role): a bare label kept is only a hint
+        ->and(lintBlocks('Gia công chính xác', 'Gia công chính xác', 'en', new TranslationContext('page', true, null)))->not->toContain('untranslated');
+});
+
 it('blocks an answer identical to a source of three words or more that has Vietnamese letters', function (): void {
     expect(lintBlocks('Chúng tôi gia công chính xác của', 'Chúng tôi gia công chính xác của'))->toContain('untranslated')
         // two words, a name, a bare label with no function word, or a source with no Vietnamese letter: left alone

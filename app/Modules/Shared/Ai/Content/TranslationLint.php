@@ -93,10 +93,13 @@ final class TranslationLint
             $issues[] = new LintIssue($i, 'placeholder_left', LintSeverity::Block, 'A placeholder the source lacks: '.self::quote($placeholder));
         }
 
-        if ($answer === $source && self::wordCount($source) >= TranslationRules::UNTRANSLATED_WORDS
+        // a title, excerpt or Google text left as it was is what a visitor sees first, so it is blocked at any
+        // length («Giới thiệu» kept on an English page); elsewhere a sentence (it holds a function word) is
+        // blocked and a bare name or label (a legal name kept in the body) is only a hint
+        $headline = $context !== null && ($context->roles[$i] ?? []) !== [];
+        if ($answer === $source && ($headline || self::wordCount($source) >= TranslationRules::UNTRANSLATED_WORDS)
             && self::hasVietnamese($source, $from === 'vi' ? 'vi' : $to) && ! self::isBrand($source, $context)) {
-            // a sentence (it holds a function word) is blocked; a bare name or label is only a hint
-            $sentence = $from !== 'vi' || self::functionWords($source, 'en', []) !== [];
+            $sentence = $headline || $from !== 'vi' || self::functionWords($source, 'en', []) !== [];
             $issues[] = new LintIssue($i, 'untranslated', $sentence ? LintSeverity::Block : LintSeverity::Warn, 'The answer is the source text unchanged.');
         }
 
