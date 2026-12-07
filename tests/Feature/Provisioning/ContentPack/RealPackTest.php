@@ -208,12 +208,19 @@ it('shows no working hours on the contact cards or under the thank-you call', fu
         ->and($call['props'])->not->toHaveKey('text');
 });
 
-it('follows the storefront design: capability posts let the layout draw their band, projects lead with their sector', function (): void {
+it('follows the storefront design: capability posts open with a photo title band, projects lead with their sector', function (): void {
     $pack = (new PackReader)->read('an-vinh');
     $items = collect($pack->items)->keyBy(fn ($item) => $item->key);
 
+    // The capability board draws the post's photo behind its title band (no separate cover, no dates): a leading
+    // page_header with the post's own cover picture, its title left to the post so the two never differ.
     foreach (['thiet-ke-lap-trinh', 'gia-cong-cat-day-xung-dien', 'do-kiem-qa-qc', 'gia-cong-phay-tien-cnc', 'han-lap-rap-co-khi'] as $slug) {
-        expect($items['post:'.$slug]->data['body']['vi'][0]['type'])->not->toBe('page_header', $slug);
+        $post = $items['post:'.$slug]->data;
+        $band = $post['body']['vi'][0];
+        expect($band['type'])->toBe('page_header', $slug)
+            ->and($band['props']['image_url'])->toBe($post['image'], $slug)
+            ->and($band['props'])->not->toHaveKey('title')
+            ->and(trim((string) $band['props']['subtitle']))->not->toBe('', $slug);
     }
     $projects = $items->filter(fn ($item) => str_starts_with($item->key, 'post:') && in_array('tax:post_cat/du-an', $item->data['categories'], true));
     expect($projects)->toHaveCount(9);
