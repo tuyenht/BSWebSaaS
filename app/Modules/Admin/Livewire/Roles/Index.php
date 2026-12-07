@@ -35,6 +35,7 @@ use Illuminate\Support\Str;
 use Illuminate\View\View;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
+use Livewire\Attributes\Renderless;
 use Livewire\Attributes\Url;
 use Livewire\Component;
 
@@ -506,6 +507,7 @@ final class Index extends Component
     }
 
     /** «Hủy», «Ở lại», «Đóng», Escape or the backdrop. */
+    #[Renderless]
     public function cancelAsk(): void
     {
         $this->ensureOpen();

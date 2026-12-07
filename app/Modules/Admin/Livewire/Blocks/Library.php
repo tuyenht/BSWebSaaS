@@ -26,6 +26,7 @@ use Illuminate\Support\Str;
 use Illuminate\View\View;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
+use Livewire\Attributes\Renderless;
 use Livewire\Attributes\Url;
 use Livewire\Component;
 
@@ -405,6 +406,7 @@ final class Library extends Component
         }
     }
 
+    #[Renderless]
     public function cancelDelete(): void
     {
         $this->authorizeLibrary();

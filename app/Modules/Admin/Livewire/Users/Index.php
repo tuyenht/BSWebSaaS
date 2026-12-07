@@ -51,6 +51,7 @@ use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\Renderless;
 use Livewire\Attributes\Url;
 use Livewire\Component;
 
@@ -408,6 +409,7 @@ final class Index extends Component
         $this->confirmOpen = true;
     }
 
+    #[Renderless]
     public function cancelRemove(): void
     {
         $this->confirmOpen = false;

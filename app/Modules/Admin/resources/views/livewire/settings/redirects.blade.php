@@ -379,7 +379,7 @@
              anything is written — the rows that will be added, and each one that will be skipped, with why --}}
         @if ($csvOpen)
             @php($csvFileErr = $csvError !== '' ? $csvError : $errors->first('csvFile'))
-            <x-bs-admin::modal model="csvOpen" :title="__('admin.rd.csv_title')" :close-label="__('admin.rd.csv_close')">
+            <x-bs-admin::modal model="csvOpen" dismiss="closeCsv" :title="__('admin.rd.csv_title')" :close-label="__('admin.rd.csv_close')">
                 <div class="flex flex-col gap-3 text-body text-text" data-rd-csv>
                     @if (! $csvReady)
                         <p class="m-0">{{ __('admin.rd.csv_how') }}</p>
