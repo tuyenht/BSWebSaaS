@@ -8,8 +8,8 @@ use Tests\Fixtures\StorefrontCards;
 /*
  * A capability post whose body opens with a title band that carries a photo: the band is the page's
  * head (the photo behind the post's own title, its breadcrumb, the subtitle), so the layout draws
- * neither its dark band nor the cover photo again under it, and the band's photo is the page's one
- * high-priority image. A capability post without such a band keeps the layout's band and cover.
+ * neither its dark band nor the cover photo again under it, the band stays full width above the text
+ * and its side column, and the band's photo is the page's one high-priority image. A capability post without such a band keeps the layout's band and cover.
  */
 
 beforeEach(function (): void {
@@ -47,7 +47,9 @@ it('draws the leading photo band as the page head, with no second band or cover 
         ->and($html)->toContain('page-band__crumbs')
         ->and($html)->not->toContain('class="post-band')
         ->and($html)->not->toContain('class="post-cover')
-        ->and(substr_count($html, 'fetchpriority="high"'))->toBe(1);
+        ->and(substr_count($html, 'fetchpriority="high"'))->toBe(1)
+        // Full width above the text and its side column, as on the board: never inside the body column.
+        ->and(strpos($html, '<section class="page-band'))->toBeLessThan(strpos($html, 'class="post__body'));
 });
 
 it('keeps the layout band and the cover photo when the body opens with no band', function (): void {
