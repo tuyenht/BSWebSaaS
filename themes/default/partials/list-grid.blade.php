@@ -65,7 +65,7 @@
             </nav>
 @endif
 @if ($sfSearch !== null)
-                <form class="sf-list-search" role="search" action="{{ url()->current() }}" method="get">
+                <form class="sf-list-search" role="search" aria-label="{{ __('storefront.list_search') }}" action="{{ url()->current() }}" method="get">
                     <label class="sf-list-search__field">
                         <span class="sr-only">{{ __('storefront.list_search') }}</span>
                         <input class="sf-list-search__in" type="search" name="q" value="{{ $sfSearch['q'] ?? '' }}" placeholder="{{ __('storefront.list_search_placeholder') }}" autocomplete="off" enterkeyhint="search" maxlength="{{ \App\Modules\Storefront\Search\SearchText::MAX_LENGTH }}">
@@ -124,6 +124,12 @@
                 <a class="sf-empty-box__link" href="{{ $sfAll['url'] }}">{{ $sfAll['name'] }}</a>
 @endif
             </div>
+@if ($sfSearching && ! empty($pagination['nextUrl']))
+            {{-- a large site's search found none in the newest posts it read: older ones may still match --}}
+            <nav class="pagination" aria-label="{{ __('storefront.pagination') }}">
+                <a class="pagination__next" rel="next" href="{{ $pagination['nextUrl'] }}">{{ __('storefront.next_page') }}</a>
+            </nav>
+@endif
 @endif
 @endif
         </div>

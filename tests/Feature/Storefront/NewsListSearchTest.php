@@ -1,8 +1,11 @@
 <?php
 
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Storefront\Search\SiteSearch;
 use App\Modules\Tenancy\Context\Tenancy;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Tests\Fixtures\StorefrontCards;
 
 /*
@@ -54,7 +57,7 @@ it('shows the search box beside the chips on a news list, and the plain list sta
     newsSearchSite();
     $html = newsSearchGet('/tin-tuc');
 
-    expect($html)->toContain('<form class="sf-list-search" role="search" action="http://mau.platform.test/tin-tuc" method="get">')
+    expect($html)->toContain('<form class="sf-list-search" role="search" aria-label="Tìm bài viết" action="http://mau.platform.test/tin-tuc" method="get">')
         ->and($html)->toContain('name="q" value=""')
         ->and($html)->toContain('placeholder="Tìm bài viết..."')
         ->and($html)->toContain('<span class="sr-only">Tìm bài viết</span>')
@@ -136,4 +139,44 @@ it('reads the results in a fixed number of reads, however many posts match', fun
     $many = $count(12);
 
     expect($many)->toBe($few);
+});
+
+it('reads on past the newest posts of a large site until the page holds the older matches of a small category', function (): void {
+    newsSearchSite();
+    $siteId = (int) DB::table('sites')->where('name', 'Xưởng Mẫu')->value('id');
+    // more uncategorized posts with the words than the search gathers, all newer than the category's posts:
+    // the search walks the newest posts a window at a time, and the first window holds none of Tin ngành's
+    $at = CarbonImmutable::parse('2026-12-01 08:00', 'UTC');
+    $rows = [];
+    foreach (range(1, SiteSearch::EXAMINE + 5) as $n) {
+        $rows[] = ['site_id' => $siteId, 'ulid' => (string) Str::ulid(), 'type' => 'post', 'status' => 'published', 'published_at' => $at->subMinutes($n), 'meta' => '{}', 'created_at' => now(), 'updated_at' => now()];
+    }
+    app(Tenancy::class)->enter($siteId, function () use ($rows, $siteId): void {
+        foreach (array_chunk($rows, 500) as $chunk) {
+            DB::table('entries')->insert($chunk);
+        }
+        $ids = DB::table('entries')->whereIn('ulid', array_column($rows, 'ulid'))->pluck('id');
+        $translations = [];
+        $words = [];
+        foreach ($ids as $id) {
+            $translations[] = ['site_id' => $siteId, 'entry_id' => $id, 'locale' => 'vi', 'title' => 'Nhà máy chung', 'slug' => 'chung-'.$id, 'status' => 'published', 'body' => '{}', 'created_at' => now(), 'updated_at' => now()];
+            foreach (['nha', 'may'] as $word) {
+                $words[] = ['site_id' => $siteId, 'locale' => 'vi', 'word' => $word, 'entry_id' => $id, 'weight' => 1];
+            }
+        }
+        foreach (array_chunk($translations, 500) as $chunk) {
+            DB::table('entry_translations')->insert($chunk);
+        }
+        foreach (array_chunk($words, 1000) as $chunk) {
+            DB::table('entry_search_words')->insert($chunk);
+        }
+        $industry = Taxonomy::query()->where('parent_id', StorefrontCards::news()->id)->where('position', 1)->firstOrFail();
+        StorefrontCards::post($industry, 'Nhà máy thép mới mở', 'nha-may-thep', CarbonImmutable::parse('2026-11-10 08:00', 'UTC'));
+    });
+
+    $html = newsSearchGet('/tin-nganh?q=nha+may');
+
+    expect($html)->toContain('Nhà máy thép mới mở')
+        ->and($html)->not->toContain('Nhà máy chung')
+        ->and($html)->not->toContain('Không tìm thấy bài viết phù hợp.');
 });
