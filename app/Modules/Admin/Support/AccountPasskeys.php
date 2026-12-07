@@ -4,16 +4,20 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support;
 
+use App\Modules\Admin\Notifications\TwoFactorDisabledNotification;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Actions\ConfirmIdentity;
 use App\Modules\Identity\Actions\IdentityCheck;
 use App\Modules\Identity\Models\Passkey;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Passkeys\PasskeyService;
+use App\Modules\Tenancy\Context\SiteTime;
 
 /**
  * Adding and removing a passkey from «Tài khoản của tôi», on the host the page is open on, with the
- * change on record (`auth.passkey.added` / `auth.passkey.removed`, the host as detail).
+ * change on record (`auth.passkey.added` / `auth.passkey.removed`, the host as detail) and told to
+ * the member in the bell and by mail (the locked security notice the app's changes use), so a new
+ * way to sign in is never added quietly.
  *
  * Adding starts with the member's password (ConfirmIdentity, with its own try limit), as turning
  * the app off does: only then is a challenge made, and add() accepts nothing without one, so a
@@ -48,6 +52,7 @@ final readonly class AccountPasskeys
                 'actor_label' => $user->email,
                 'meta' => ['hostname' => $passkey->rp_id],
             ]);
+            $this->tell($user, true, $passkey->rp_id);
         }
 
         return $passkey;
@@ -65,7 +70,17 @@ final readonly class AccountPasskeys
             'actor_label' => $user->email,
             'meta' => ['hostname' => $passkey->rp_id],
         ]);
+        $this->tell($user, false, $passkey->rp_id);
 
         return true;
+    }
+
+    private function tell(User $user, bool $added, string $host): void
+    {
+        $user->notify((new TwoFactorDisabledNotification(
+            app(SiteTime::class)->now()->format('d/m/Y H:i'),
+            passkeyAdded: $added,
+            host: $host,
+        ))->forCurrentSite());
     }
 }

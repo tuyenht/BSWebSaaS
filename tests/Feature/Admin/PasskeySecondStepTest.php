@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Admin\Notifications\TwoFactorDisabledNotification;
 use App\Modules\Admin\Support\AccountPasskeys;
 use App\Modules\Admin\Support\PasskeySignIn;
 use App\Modules\Admin\Support\PasskeySignInResult;
@@ -9,11 +10,13 @@ use App\Modules\Identity\Actions\IdentityCheck;
 use App\Modules\Identity\Models\Passkey;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Passkeys\PasskeyService;
+use App\Modules\Notifications\Channels\SiteDatabaseChannel;
 use App\Modules\Rbac\Support\PlatformAccess;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use ParagonIE\ConstantTime\Base64UrlSafe;
@@ -472,4 +475,30 @@ it('no longer signs in with a passkey that was removed, and removes only on its 
     expect(app(AccountPasskeys::class)->remove($user, $ulid))->toBeTrue()
         ->and(app(PasskeySignIn::class)->attempt($key->get($options)))->toBe(PasskeySignInResult::Refused);
     $this->assertGuest();
+});
+
+it('tells the member in the bell and by mail when a passkey is added or removed', function (): void {
+    Notification::fake();
+    app()->setLocale('vi');
+    [$user] = pkEnrolled();
+    $ulid = Passkey::query()->where('user_id', $user->id)->value('ulid');
+    expect(app(AccountPasskeys::class)->remove($user, $ulid))->toBeTrue();
+
+    foreach (['passkey_added' => 'Đã thêm khoá truy cập', 'passkey_removed' => 'Đã xoá khoá truy cập'] as $sentence => $subject) {
+        Notification::assertSentTo($user, TwoFactorDisabledNotification::class, function (TwoFactorDisabledNotification $notice) use ($user, $sentence, $subject): bool {
+            $row = $notice->toSiteDatabase($user);
+            $mail = $notice->toMail($user);
+
+            return $row['kind'] === 'security.two_factor_disabled' && ($row['data']['sentence'] ?? null) === $sentence
+                && ($row['data']['host'] ?? null) === 'site-a.test'
+                && $mail->subject === $subject && str_contains((string) $mail->introLines[0], 'site-a.test')
+                && $notice->via($user) === [SiteDatabaseChannel::class, 'mail'];
+        });
+    }
+
+    // nothing is told when nothing changed
+    Notification::fake();
+    expect(app(AccountPasskeys::class)->remove($user, $ulid))->toBeFalse()
+        ->and(app(AccountPasskeys::class)->add($user, '{}'))->toBeNull();
+    Notification::assertNothingSent();
 });
