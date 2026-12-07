@@ -138,6 +138,7 @@ it('saves the rest of a plan that holds a limit stored before limits were held t
     // a new value still has to fit
     expect(fn () => app(PlatformPlans::class)->setFeatures($staff, $plan, ['media.storage_mb' => 6_000_000_000]))
         ->toThrow(fn (FeatureChangeRejectedException $e) => expect($e->reason)->toBe('wrong_kind'));
+    expect(pwGrants($plan))->toBe(['locales.max' => 3, 'media.storage_mb' => 5_000_000_000]);
 });
 
 it('orders the plans as given, and refuses a list that is not exactly the plans', function (): void {

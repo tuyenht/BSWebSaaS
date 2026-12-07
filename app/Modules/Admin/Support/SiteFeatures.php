@@ -16,7 +16,6 @@ use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\SiteFeature;
 use App\Modules\Tenancy\Registry\FeatureRegistry;
 use Illuminate\Auth\Access\AuthorizationException;
-use Illuminate\Support\Facades\DB;
 
 /**
  * Who may give ONE website its own value for a feature, and the trail it leaves (design.md §15.2)
@@ -87,7 +86,7 @@ final readonly class SiteFeatures
         return $this->tenancy->enter($siteId, function () use ($actor, $siteId, $key, $value, $action, $reason, $onlyIfNone): bool|int|null {
             // one change of this website's feature at a time, so «Hoàn tác» never lands on a value
             // another member is writing (a row lock cannot hold a row that is not there yet)
-            DB::select('select pg_advisory_xact_lock(hashtextextended(?, 0))', ['site_feature:'.$siteId.':'.$key]);
+            OverrideSiteFeature::lock($key);
             if ($onlyIfNone && SiteFeature::query()->where('feature_key', $key)->exists()) {
                 return false;
             }

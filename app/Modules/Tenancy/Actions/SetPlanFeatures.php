@@ -17,8 +17,9 @@ use Illuminate\Support\Facades\DB;
  * single write path to `plan_features`.
  *
  * Every entry is checked before anything is written — the feature exists, a switch takes
- * true/false, a limit a whole number from 0 to 999,999,999 — so a refused table changes nothing. A plan may
- * grant customer-wide features (how many websites) as well as per-website ones.
+ * true/false, a limit a whole number from 0 to 999,999,999 — so a refused table changes nothing.
+ * A value the plan already holds is kept as it is (see handle). A plan may grant customer-wide
+ * features (how many websites) as well as per-website ones.
  *
  * A lowered limit or a feature switched off only changes what a customer may do NEXT; what their
  * websites already have stays.
@@ -32,25 +33,27 @@ final readonly class SetPlanFeatures
      */
     public function handle(Plan $plan, array $features): void
     {
-        // a value the plan already holds is not a change: one stored before a rule was tightened (a limit
-        // wider than 9 digits) never stops the rest of the table from being saved or copied
-        $stored = PlanFeature::query()->where('plan_id', $plan->id)->pluck('value', 'feature_key')->all();
-        foreach ($features as $key => $value) {
-            if (array_key_exists($key, $stored) && $stored[$key] === $value && ! FeatureRegistry::siteOnly($key) && FeatureRegistry::has($key)) {
-                continue;
-            }
-            // a switch no plan carries is not a feature of a plan
-            $refusal = FeatureRegistry::siteOnly($key) ? 'unknown_feature' : FeatureRegistry::refusal($key, $value);
-
-            if ($refusal !== null) {
-                throw new FeatureChangeRejectedException($refusal);
-            }
-        }
-
         DB::transaction(function () use ($plan, $features): void {
             // the plan row is locked first, like every other writer of a plan, so a table written
             // here can never interleave with a discard that is comparing it
             Plan::query()->whereKey($plan->id)->lockForUpdate()->value('id');
+            // Checked after the plan row is locked, so the values compared are the ones being replaced.
+            // A value the plan already holds is not a change: one stored before a rule was tightened (a
+            // limit wider than 9 digits) never stops the rest of the table from being saved. A copy of
+            // the plan is new, so its values are all checked. A refusal rolls back: nothing is written.
+            $stored = PlanFeature::query()->where('plan_id', $plan->id)->pluck('value', 'feature_key')->all();
+            foreach ($features as $key => $value) {
+                if (array_key_exists($key, $stored) && $stored[$key] === $value && ! FeatureRegistry::siteOnly($key) && FeatureRegistry::has($key)) {
+                    continue;
+                }
+                // a switch no plan carries is not a feature of a plan
+                $refusal = FeatureRegistry::siteOnly($key) ? 'unknown_feature' : FeatureRegistry::refusal($key, $value);
+
+                if ($refusal !== null) {
+                    throw new FeatureChangeRejectedException($refusal);
+                }
+            }
+
             PlanFeature::query()->where('plan_id', $plan->id)->whereNotIn('feature_key', array_keys($features))->delete();
 
             foreach ($features as $key => $value) {
