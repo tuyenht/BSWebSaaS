@@ -30,7 +30,7 @@ it('scores each model on the samples, per language, with its cost and latency', 
         return ['translations' => $model === 'model-good' ? $refs[$calls[$model] % 3] : array_map(fn (): string => '#', $texts)];
     });
 
-    $code = Artisan::call('ai:eval', ['task' => 'translate', '--model' => ['model-good', 'model-bad']]);
+    $code = Artisan::call('ai:eval', ['task' => 'translate', '--model' => ['model-good', 'model-bad'], '--no-repair' => true]);
     $out = Artisan::output();
 
     expect($code)->toBe(0)
@@ -74,4 +74,50 @@ it('refuses a job it cannot evaluate yet, and runs nothing while AI is off', fun
     config(['ai.providers.anthropic.key' => '']);
     expect(Artisan::call('ai:eval', ['task' => 'translate']))->toBe(1);
     TextTranslationAgent::assertNeverPrompted();
+});
+
+it('prints the Block issues of the first answers and the final ones after the one repair call, scores the final answers, and counts the navigation title of the final answers', function (): void {
+    $refs = aieReferences();
+    $call = 0;
+    // each run: the first answer of a language leaves a Vietnamese sentence in text 6 once, the repair fixes it
+    TextTranslationAgent::fake(function (string $prompt) use (&$call, $refs): array {
+        $texts = json_decode($prompt, true);
+        $call++;
+        if (count($texts) === 1) {
+            return ['translations' => [$refs['en'][5]]];
+        }
+        $answers = $refs['en'];
+        if ($call === 1) {
+            $answers[5] = 'Chúng tôi cung cấp các dịch vụ gia công của nhà máy';
+        }
+
+        return ['translations' => $answers];
+    });
+
+    $code = Artisan::call('ai:eval', ['task' => 'translate', '--model' => ['model-a'], '--repeat' => 2]);
+    $out = Artisan::output();
+
+    expect($code)->toBe(0)
+        ->and($out)->toContain('Translation rules version')->toContain('2 run(s)')->toContain('Blocks (first → final)')->toContain('Score (final)')
+        // en: 1 block in the first answers, 0 in the final ones; the score is that of the final answers (all references)
+        ->and($out)->toMatch('/vi → en\s*\|\s*100\.0\s*\|[^\n]*\|\s*1 → 0\s*\|\s*2\/2\s*\|/');
+});
+
+it('keeps going and records the error when the repair call fails', function (): void {
+    $refs = aieReferences();
+    TextTranslationAgent::fake(function (string $prompt) use ($refs): array {
+        $texts = json_decode($prompt, true);
+        if (count($texts) === 1) {
+            throw new RuntimeException('provider down');
+        }
+        $answers = $refs['en'];
+        $answers[5] = 'Chúng tôi cung cấp các dịch vụ gia công của nhà máy';
+
+        return ['translations' => $answers];
+    });
+
+    $code = Artisan::call('ai:eval', ['task' => 'translate', '--model' => ['model-a']]);
+    $out = Artisan::output();
+
+    expect($code)->toBe(0)->and($out)->toContain('RuntimeException')->toContain('vi → ja')->toContain('vi → zh');
 });
