@@ -81,6 +81,13 @@ final class Media extends Model
     protected $guarded = [];
 
     /**
+     * Set by TrashMedia and PurgeMedia on a row their own look (taken under its row lock) found not to
+     * be a brand image, so MediaObserver's last check does not ask again for each file. Never stored;
+     * the observer uses it once (BrandMediaIds).
+     */
+    private bool $brandImageCleared = false;
+
+    /**
      * @return array<string, string>
      */
     #[\Override]
@@ -125,6 +132,21 @@ final class Media extends Model
         self::restoring(function (Media $media): void {
             $media->deleted_by = null;
         });
+    }
+
+    /** Marks this row as looked at and found not to be one of the website's brand images. */
+    public function clearAsNotBrandImage(): void
+    {
+        $this->brandImageCleared = true;
+    }
+
+    /** Whether a chokepoint cleared this row (clearAsNotBrandImage), forgetting it: one delete per mark. */
+    public function takeBrandImageClearance(): bool
+    {
+        $cleared = $this->brandImageCleared;
+        $this->brandImageCleared = false;
+
+        return $cleared;
     }
 
     /**

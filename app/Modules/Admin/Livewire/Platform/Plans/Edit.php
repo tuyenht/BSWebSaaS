@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Livewire\Platform\Plans;
 
+use App\Modules\Admin\Livewire\Concerns\ConsoleOnly;
 use App\Modules\Admin\Support\Plans\PlanAccess;
 use App\Modules\Admin\Support\Plans\PlanCatalog;
 use App\Modules\Admin\Support\Plans\PlanFeatureText;
@@ -42,6 +43,8 @@ use Livewire\Component;
 #[Layout('admin::layouts.platform')]
 final class Edit extends Component
 {
+    use ConsoleOnly;
+
     public const int NAME_MAX = 60;
 
     #[Locked]

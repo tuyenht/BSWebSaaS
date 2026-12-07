@@ -154,7 +154,7 @@ final class AdminNav
             return [];
         }
 
-        if (! $request->routeIs('admin.account')) {
+        if (! $request->routeIs('admin.account', 'platform.account')) {
             foreach ($items as $item) {
                 if (! $item->active) {
                     continue;

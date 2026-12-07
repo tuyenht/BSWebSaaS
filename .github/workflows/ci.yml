@@ -325,6 +325,14 @@ jobs:
           if [ "$SHARD" = arch ]; then
             php -d memory_limit=2G vendor/bin/pest --testsuite=Arch
           else
+            # --shard first lists the suite in a child `php` that does not get this command's
+            # -d flag: it read php.ini's 256M and ran out while loading the test files (measured
+            # 02/12/2026: about 263M to list 12,600 tests outside Arch, so any branch adding tests
+            # tipped it). An extra ini file, scanned after php.ini, gives the child the same 1G.
+            mkdir -p "$RUNNER_TEMP/pest-ini"
+            printf 'memory_limit=1G\n' > "$RUNNER_TEMP/pest-ini/memory.ini"
+            export PHP_INI_SCAN_DIR="${PHP_INI_SCAN_DIR:-$(php -r 'echo PHP_CONFIG_FILE_SCAN_DIR;')}:$RUNNER_TEMP/pest-ini"
+            php -r 'echo "memory_limit for the listing: ", ini_get("memory_limit"), PHP_EOL;'
             php -d memory_limit=1G vendor/bin/pest --exclude-testsuite=Arch --shard="$SHARD"
           fi
 

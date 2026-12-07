@@ -1,5 +1,6 @@
 {{-- The shared frame of every notification mail (Laravel's own, with a website's look when one is in context:
-     its logo on top, buttons and the greeting in its colour, its signature at the foot — Admin\Support\MailBrand).
+     its logo or name centred above the card as in the system's own mail, buttons in its colour, its signature
+     at the foot — Admin\Support\MailBrand; the greeting keeps the frame's own dark heading).
      The body is Markdown: keep each HTML part on its own lines, unindented, with no blank line inside it.
      A mail built from a «Mẫu thư» template (Admin\Support\Mail\MailTemplateMail) brings its own body:
      it takes the place of the greeting, the lines, the button and the closing words. --}}
@@ -12,32 +13,22 @@
 {{ config('app.name') }}
 </x-mail::header>
 @else
-<x-mail::brand-space />
+<x-mail::brand-header :brand="$brand" />
 @endif
 </x-slot:header>
 
-@if ($brand !== null)
-<x-mail::brand-logo :brand="$brand" />
-
-@endif
 @isset($templateHtml)
 <x-mail::template-body :html="$templateHtml" :text="$templateText ?? ''" />
 
 @else
 {{-- Greeting --}}
 @if (! empty($greeting))
-@if ($brand !== null)
-<x-mail::brand-heading :color="$brand['color']">{{ $greeting }}</x-mail::brand-heading>
-@else
 # {{ $greeting }}
-@endif
 @else
 @if ($level === 'error')
-# @lang('Whoops!')
-@elseif ($brand !== null)
-<x-mail::brand-heading :color="$brand['color']">@lang('Hello!')</x-mail::brand-heading>
+# @lang('auth.mail_whoops')
 @else
-# @lang('Hello!')
+# @lang('auth.mail_hello')
 @endif
 @endif
 
@@ -76,7 +67,7 @@
 @if (! empty($salutation))
 {{ $salutation }}
 @else
-@lang('Regards,')<br>
+@lang('auth.mail_regards')<br>
 {{ $brand !== null && $brand['name'] !== '' ? $brand['name'] : config('app.name') }}
 @endif
 @endisset
@@ -86,8 +77,7 @@
 <x-slot:subcopy>
 <x-mail::subcopy>
 @lang(
-    "If you're having trouble clicking the \":actionText\" button, copy and paste the URL below\n".
-    'into your web browser:',
+    'auth.mail_button_trouble',
     [
         'actionText' => $actionText,
     ]
@@ -100,7 +90,7 @@
 <x-slot:footer>
 @if ($brand === null)
 <x-mail::footer>
-© {{ date('Y') }} {{ config('app.name') }}. @lang('All rights reserved.')
+© {{ date('Y') }} {{ config('app.name') }}. @lang('auth.rights')
 </x-mail::footer>
 @else
 <x-mail::brand-signature :brand="$brand" />

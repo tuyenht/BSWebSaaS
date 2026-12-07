@@ -1,7 +1,24 @@
 @php
     use Illuminate\Support\Js;
     use Illuminate\Support\Number;
-
+@endphp
+@if (! $allowed)
+    {{-- A member who may see websites but not change their flows (board 04, tab «Quy trình duyệt»: the lock card) --}}
+    <div class="flex max-w-295 flex-col gap-4">
+        @unless ($embedded)
+            <x-bs-admin::screen-head :title="__('admin.workflow_settings')" :desc="__('admin.wf.desc')" :guide="false"
+                :crumb="[['label' => __('admin.platform_sites'), 'url' => route('platform.sites.index')], ['label' => __('admin.workflow_settings')]]" />
+        @endunless
+        <div class="rounded-md border border-border bg-surface shadow-card">
+            <div class="flex flex-col items-start gap-2.5 px-4 py-6">
+                <x-bs-admin::icon name="ri-lock" class="size-[min(1.5rem,calc(1.5rem+var(--user-text-boost)))] shrink-0 text-text-muted" />
+                <h2 class="m-0 text-[calc(1rem+var(--user-text-boost))] font-semibold leading-snug text-text-strong">{{ __('admin.psites.wf_lock_title') }}</h2>
+                <p class="m-0 max-w-[60ch] text-small text-text-muted [overflow-wrap:anywhere]">{{ __('admin.psites.wf_lock_body', ['role' => $role, 'types' => $types]) }}</p>
+            </div>
+        </div>
+    </div>
+@else
+@php
     // Screen 18 "Quy trình duyệt" (design 18-quy-trinh-duyet): which approval flow each content type
     // uses. Picks and switches are staged in the page (resources/js/admin-workflow-settings.js) and
     // saved together by "Lưu — hiệu lực ngay". Every row and every dialog is drawn here, server
@@ -46,11 +63,18 @@
     <script type="application/json" data-wf-state>@json($state)</script>
 
     <div class="flex max-w-295 flex-col gap-4">
+        @if ($embedded)
+            {{-- Inside the console's website page (board 04): the page has the title; the stored stage names follow the website's language --}}
+            <p class="m-0 flex items-start gap-1.5 text-small text-text-muted">
+                <x-bs-admin::icon name="ri-translate-2" class="mt-0.5 size-4 shrink-0" />
+                <span>{{ __('admin.psites.wf_lang_note', ['lang' => $siteLanguage]) }}</span>
+            </p>
+        @else
         {{-- The shared screen head: the trail, the name, «Hướng dẫn», «Tải lại», the unsaved cluster (the board's
              shellSave: «Chưa lưu · Bỏ thay đổi · Lưu thay đổi», from 600px; below, the bar at the bottom), the line
              about the screen --}}
         <x-bs-admin::screen-head :title="__('admin.workflow_settings')"
-            :crumb="[['label' => __('admin.wf.crumb_settings'), 'url' => route('admin.settings')], ['label' => __('admin.workflow_settings')]]"
+            :crumb="[['label' => __('admin.platform_sites'), 'url' => route('platform.sites.index')], ['label' => __('admin.workflow_settings')]]"
             :desc="__('admin.wf.desc')"
             :guide="\App\Modules\Admin\Support\Guide\ScreenGuide::print('workflow', __('admin.workflow_settings'))">
             <x-bs-admin::button variant="outline" color="secondary" wire:click="$refresh" wire:loading.attr="disabled" wire:target="$refresh" data-guide="reload">
@@ -61,6 +85,7 @@
                 <x-bs-admin::head-save wire:ignore dirty="dirtyCount() > 0" busy="busy" save="save()" reset="discard()" />
             </x-slot:save>
         </x-bs-admin::screen-head>
+        @endif
 
         {{-- Why the last save was refused: stays until a save goes through or it is closed --}}
         @if ($saveError !== '')
@@ -185,11 +210,10 @@
                                             <span>{{ __('admin.wf.posts_writers', ['posts' => $num($row['total']), 'writers' => $num($row['writers'])]) }}</span>
                                             @if ($row['pending'] > 0)
                                                 <span aria-hidden="true">·</span>
-                                                <a href="{{ route('admin.entries.review', ['type' => $row['key']]) }}" wire:navigate
-                                                   title="{{ __('admin.wf.pending_title', ['count' => $row['pending'], 'name' => $row['label']]) }}"
-                                                   class="wf-pend inline-flex min-h-control items-center gap-1 font-semibold whitespace-nowrap text-warning-text hover:underline any-pointer-coarse:min-h-hit">
+                                                {{-- plain text: the review inbox lives on the website's own admin, where a platform operator has no session --}}
+                                                <span class="inline-flex items-center gap-1 font-semibold whitespace-nowrap text-warning-text">
                                                     <x-bs-admin::icon name="ri-time" class="size-[min(1.5rem,calc(0.75rem+var(--user-text-boost)))] shrink-0" />{{ __('admin.wf.pending_line', ['count' => $num($row['pending'])]) }}
-                                                </a>
+                                                </span>
                                             @endif
                                         </span>
                                     </span>
@@ -241,6 +265,19 @@
             @endif
         </div>
 
+        @if ($embedded)
+            {{-- The website page's save bar (board 04 .wn-savebar), at every width; the page is told how many changes wait, so it keeps the tab --}}
+            <span hidden x-effect="$dispatch('wf-dirty', { n: dirtyCount() })"></span>
+            <div wire:ignore.self x-show="dirtyCount() > 0" style="display: none" data-sticky-savebar role="region" aria-label="{{ __('admin.psites.wf_save_region') }}"
+                 class="sticky bottom-0 z-10 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-border bg-surface px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-4px_16px_rgb(15_23_41/0.08)]">
+                <span class="min-w-0 flex-[1_1_12.5rem] font-semibold text-text-strong">{{ __('admin.psites.wf_dirty') }}</span>
+                <x-bs-admin::button wire:ignore.self variant="outline" color="secondary" x-on:click="discard()" x-bind:disabled="busy">{{ __('admin.wf.discard') }}</x-bs-admin::button>
+                <x-bs-admin::button wire:ignore.self color="primary" x-on:click="save()" x-bind:disabled="busy" x-bind:aria-busy="busy ? 'true' : 'false'">
+                    <x-bs-admin::icon name="ri-save" :class="$glyph" />
+                    <span>{{ __('admin.save') }}</span>
+                </x-bs-admin::button>
+            </div>
+        @else
         {{-- Staged changes on a phone: discard or save them all at once (from 600px the head's cluster does) --}}
         <div wire:ignore.self x-show="dirtyCount() > 0" style="display: none"
              class="sticky bottom-4 z-10 flex flex-wrap items-center gap-3 rounded-md border border-border bg-surface px-4 py-3 shadow-card min-[600px]:hidden">
@@ -255,6 +292,7 @@
                 </x-bs-admin::button>
             </span>
         </div>
+        @endif
     </div>
 
     @if ($rows !== [])
@@ -498,3 +536,4 @@
 
     <x-bs-admin::toast :message="$toast" dismiss="dismissToast" :seq="$toastSeq" />
 </div>
+@endif

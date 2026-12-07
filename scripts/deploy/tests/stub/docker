@@ -7,7 +7,7 @@ mig_table() { sort -u "$FAKE/migrations.txt"; }
 answer_sql() {
     local s=$1
     case "$s" in
-        *"max(migration)"*) mig_table | tail -n 1 ;;
+        *"max(migration COLLATE"*) mig_table | tail -n 1 ;;
         *"FROM migrations WHERE migration IN"*)
             local n=0 m
             for m in $(printf '%s' "$s" | grep -oE "'[0-9]{4}_[0-9_a-z]+'" | tr -d "'"); do grep -qxF "$m" "$FAKE/migrations.txt" && n=$((n + 1)); done
@@ -27,6 +27,10 @@ artisan() {
         --version) echo "Laravel Framework 13.1.0" ;;
         octane:reload) if [ -e "$FAKE/fail-reload-once" ]; then rm -f "$FAKE/fail-reload-once"; echo "reload failed"; exit 1; fi
             if [ -e "$FAKE/fail-reload-after-sync" ] && grep -q "artisan rbac:sync" "$FAKE/calls.log" 2>/dev/null; then rm -f "$FAKE/fail-reload-after-sync"; echo "reload failed"; exit 1; fi
+            if [ -e "$FAKE/log-channel-after-reload" ]; then cp "$FAKE/log-channel-after-reload" "$FAKE/log-channel"; fi
+            if [ -e "$FAKE/log-gone-on-reload" ]; then rm -f "$FAKE_PROD/storage/logs/laravel.log"; echo "ok $1"; return 0; fi
+            if [ -e "$FAKE/log-emptied-on-reload" ]; then : > "$FAKE_PROD/storage/logs/laravel.log"; fi
+            if [ -e "$FAKE/log-on-reload" ]; then cat "$FAKE/log-on-reload" >> "$FAKE_PROD/storage/logs/laravel.log"; fi
             echo "ok $1" ;;
         view:clear|view:cache|optimize|rbac:sync|media:reconcile-content-usage|fake:oneoff|fake:pre) echo "ok $1" ;;
         list) # a long list with the command near the top, like the real one: a reader that stops at the match cuts the writer off
@@ -90,7 +94,7 @@ case "$1" in
     inspect) echo true ;;
     ps) exit 0 ;;
     restart) [ ! -e "$FAKE/fail-restart" ] || exit 1; exit 0 ;;
-    logs) n=${*: -1}; cat "$FAKE/logs-$n" 2>/dev/null; exit 0 ;;
+    logs) n=${*: -1}; [ ! -e "$FAKE/logs-fail" ] || { echo "error from daemon"; exit 1; }; cat "$FAKE/logs-$n" 2>/dev/null; cat "$FAKE/logs-err-$n" >&2 2>/dev/null; exit 0 ;;
     compose) shift; compose_migrate "$@" ;;
     exec)
         shift; q=
@@ -105,7 +109,7 @@ case "$1" in
                 *) echo "stub docker: pg no answer: $*" >&2; exit 3 ;;
             esac ;;
             *:php) if [ "$2" = artisan ]; then shift 2; artisan "$@"
-                   elif [ "$2" = -r ]; then case "$3" in *"echo 1"*) echo 1 ;; *config.php*) echo unset ;; *) exit 3 ;; esac
+                   elif [ "$2" = -r ]; then case "$3" in *"echo 1"*) echo 1 ;; *logging*) if [ -e "$FAKE/log-channel" ]; then cat "$FAKE/log-channel"; else echo "single=/app/storage/logs/laravel.log debug"; fi ;; *config.php*) echo unset ;; *) exit 3 ;; esac
                    else exit 3; fi ;;
             *:curl) shift; curl_sim "$@" ;;
             *:composer) echo "Nothing to install, update or remove" ;;

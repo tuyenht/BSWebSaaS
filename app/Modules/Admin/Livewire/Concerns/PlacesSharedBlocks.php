@@ -7,6 +7,7 @@ namespace App\Modules\Admin\Livewire\Concerns;
 use App\Modules\Admin\Support\Entries\SharedBlockPicker;
 use App\Modules\Admin\Support\Locales;
 use App\Modules\Cms\Models\ContentBlock;
+use App\Modules\Cms\Validation\ValidPageJson;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Entitlement\Entitlement;
@@ -64,27 +65,34 @@ trait PlacesSharedBlocks
     }
 
     /**
-     * A row of «Chèn khối dùng chung»: the block goes at the end of this language's layout (a written
-     * body becomes the layout's first block), its card opened; returns its position, for the browser to
+     * A row of «Chèn khối dùng chung»: the block goes at $at, the place chosen on the page in
+     * «Trình dựng» («Chọn khối để chèn»), else at the end of this language's layout (a written body
+     * becomes the layout's first block), its card opened; returns its position, for the browser to
      * move the focus there. A ulid that is not one of this website's blocks (another website's, one
-     * deleted meanwhile, made up) places nothing, nor does a layout that already holds the most.
+     * deleted meanwhile, made up) places nothing, nor does a layout that already holds the most shared
+     * blocks or the most blocks.
      */
-    public function insertSharedBlock(mixed $ulid): ?int
+    public function insertSharedBlock(mixed $ulid, mixed $at = null): ?int
     {
         $this->authorizeSharedPlacing();
         if (! is_string($ulid) || strlen($ulid) !== 26 || preg_match(SectionProps::ULID_PATTERN, $ulid) !== 1) {
-            $this->addError('blocks', __('entries.ref.gone_pick'));
+            $this->refuseBlocks(Cast::string(__('entries.ref.gone_pick')));
 
             return null;
         }
         if ($this->sharedCapReached()) {
-            $this->addError('blocks', __('entries.err_block_refs_too_many', ['max' => BlockReference::LIST_MAX]));
+            $this->refuseBlocks(Cast::string(__('entries.err_block_refs_too_many', ['max' => BlockReference::LIST_MAX])));
+
+            return null;
+        }
+        if ($this->blockCount() >= ValidPageJson::MAX_BLOCKS) {
+            $this->refuseBlocks(Cast::string(__('entries.pb.err_full', ['max' => ValidPageJson::MAX_BLOCKS])));
 
             return null;
         }
         $block = ContentBlock::query()->where('ulid', strtoupper($ulid))->first(['id', 'ulid', 'name']);
         if (! $block instanceof ContentBlock) {
-            $this->addError('blocks', __('entries.ref.gone_pick'));
+            $this->refuseBlocks(Cast::string(__('entries.ref.gone_pick')));
 
             return null;
         }
@@ -93,11 +101,10 @@ trait PlacesSharedBlocks
         if ($this->prose) {
             $this->leaveProse();
         }
-        $this->blocks[] = ['type' => BlockReference::TYPE, 'props' => [BlockReference::PROP => strtoupper($block->ulid)]];
-        $this->openBlock = array_key_last($this->blocks);
+        $place = $this->placeBlocks([['type' => BlockReference::TYPE, 'props' => [BlockReference::PROP => strtoupper($block->ulid)]]], $at);
         $this->dispatch('bs-toast', text: Cast::string(__('entries.ref.placed', ['name' => $block->name])));
 
-        return $this->openBlock;
+        return $place;
     }
 
     /** Whether «Khối dùng chung» is offered on this editor at all (the plan's module, and the right to see blocks). */
@@ -184,4 +191,11 @@ trait PlacesSharedBlocks
     abstract private function authorizeEditing(): void;
 
     abstract private function leaveProse(): void;
+
+    abstract private function blockCount(): int;
+
+    abstract private function refuseBlocks(string $why): void;
+
+    /** @param  list<array<string, mixed>>  $new */
+    abstract private function placeBlocks(array $new, mixed $at): int;
 }

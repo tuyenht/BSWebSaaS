@@ -24,7 +24,7 @@ Mandatory conventions and guardrails, loaded every session. Full design: `docs/d
 | Storefront | **Blade SSR + Alpine islands** (JS ≤ 30KB) | |
 | Build FE | Vite 8 + Tailwind 4 | build tools, not a Laravel replacement |
 | Storage | Cloudflare **R2** (private) + **Worker/cf.image** serving (imgproxy = L4 cold) | ADR-17 |
-| AI | ⏳ Laravel AI SDK → Anthropic (sonnet-4-6 / haiku-4-5) | |
+| AI | Laravel AI SDK (`laravel/ai` 1.x) → Anthropic (sonnet-4-6 / haiku-4-5), behind `Shared\Contracts\TextTranslator` | on only with `ANTHROPIC_API_KEY`; tests fake the agent |
 | Test/QA | Pest 4 (PHPUnit 12) + Larastan 3 (max) + Pint 1 + Rector 2 (on request) + manual `--mutate` | Lighthouse/axe numbers come from CI (§6) |
 
 ⏳ = pinned in the design but **not installed** — never write code that assumes it exists.
@@ -141,8 +141,9 @@ docker compose restart horizon                                  # after Job/List
 5. Guardrails (§6) green.
 6. Small commit, clear message; one thing per PR. The dev tree is shared with parallel sessions: `git add <paths>` (never `-A`) and check `git diff --cached --name-only`.
 7. **Done means proposed:** a finished branch gets its PR (or is merged) before the session reports done; a pushed branch with no PR is not done. A session that queues follow-ups for parallel or cloud runs sends at most one task per file at a time.
+8. **Server steps go to GitHub, not to the owner** <!-- owner 05/12/2026 18:3x: messages between the web chat and the server rooms must sync without his screenshots -->: a session that cannot reach the server (a cloud or web session) never ends with server commands for the owner to type (deploy lines, `git pull` on the host, prod `.env`, prod checks). It opens a GitHub issue labelled `server-task` (title = what to do; body = the target commit, the release file and what must be true first, e.g. "Opus + Fable passed") or comments on its PR with that label set. A local room watches the label, runs the step under its own rules, answers on the issue with the result and the log path, and closes it. Secrets are never put in an issue: a step that needs one (an API key) stays an owner step, named as such. A prod deploy line also needs the owner's OK for that one release, given in the local room (the issue is not that OK): the issue says so, and the local room asks him once with the exact line.
 
-**UI without a design handoff = don't build it** (owner, every session): still do the backend + tests (ACT), mark the UI `⏸ awaiting design`, and output a self-contained Claude Design prompt (recipe: `docs/README.md`). With a handoff, port it 1:1. Small edits to an already-designed screen (one button/column): ask the owner — existing tokens or Claude Design.
+**No session designs screens** <!-- owner 06/12/2026 15:0x: «Tôi yêu cầu toàn bộ các phiên Claude Code không được tự ý thiết kế màn hình; các màn hình cần thiết tối sẽ tự thiết kế ở Admin Shell + Canvas sử dụng Artifact.» Replaces "UI without a design handoff = don't build it" (Claude Design prompt, small edits). -->: the owner designs every screen himself, in the Admin Shell and the design canvas (Artifact). No session creates or changes a screen design on its own: no new or edited canvas boards (`.dc.html`, shared design CSS/JS, `canvas.json`), no Claude Design prompts, no UI invented in Blade/Livewire, small edits included. A session may read the canvas, port the owner's boards 1:1, build the backend and tests (ACT), and report a missing screen or a design fault as a row in the owner's list, marking the UI `⏸ awaiting the owner's design`. A canvas edit happens only when the owner asks for that exact change.
 
 **Design leads, backend follows** <!-- owner 29/09/2026 -->: when an approved design does more than the backend, extend the backend to match — never trim the design, prompt it down to the backend, or ship stand-in UI states. Schema parts still go through COUNCIL (how, not whether). Only §2 security/tenancy, §3.1 scale or legal limits go back to the owner as a question. Before auditing, prompting or building an admin screen, open its board on the owner's design canvas first: the link is in the local `bs-design-canvas` skill, the mirror is `plans/design-canvas/admin/project/<NN-…>.dc.html`. Check that the mirror matches the canvas (Artifact `read`), then port 1:1 and never invent UI. `docs/design-source/` is an old export, kept as history only, never a source. Sync loop: `docs/README.md` ("Nối Claude Code ↔ Claude Design").
 
@@ -154,7 +155,7 @@ Status/order: `docs/roadmap.md` + `git log`. `plans/` is gitignored (local draft
 - ❌ EAV/`meta` for queried fields (graduation rule) · float money · naive `timestamp` · native ENUM · reserved words as column names.
 - ❌ Queries without `site_id` · bypassing RLS · raw bigint ids in URLs/APIs.
 - ❌ Major-version bumps or heavy dependencies without discussion · Reverb/realtime in phase 1 (YAGNI) · microservices (this is a modular monolith).
-- ❌ Building UI without a design handoff (§8).
+- ❌ Designing a screen, editing the canvas unasked, or building UI the owner has not designed (§8).
 
 ## 10. Decision protocol & quality bar
 

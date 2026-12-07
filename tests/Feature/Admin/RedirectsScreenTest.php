@@ -297,6 +297,15 @@ it('filters by source, language and kind, searches both addresses, and counts ea
     });
 });
 
+it('lets the list buttons wrap on a narrow screen instead of pushing the page sideways', function (): void {
+    $user = blockLibraryUser(1, 'admin');
+
+    $html = app(Tenancy::class)->enter(1, fn (): string => Livewire::actingAs($user)->test(Redirects::class)->html());
+
+    expect((string) HTMLDocument::createFromString($html, LIBXML_NOERROR)->querySelector('[data-rd-csv-open]')?->parentElement?->className)
+        ->toContain('flex-wrap')->toContain('min-w-0')->not->toContain('flex-nowrap')->not->toContain('shrink-0');
+});
+
 it('pages with Trước/Sau through rows of the same time, each once, by the id tie-break', function (): void {
     $admin = blockLibraryUser(1, 'admin');
     foreach (range(1, 25) as $i) {

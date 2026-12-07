@@ -151,8 +151,11 @@ it('renders a picker button (not a text input) and a preview for a set media_id'
         grantRole($editor, 'editor', ['entries.create', 'entries.edit.any', 'media.view']);
         $mine = blockPickerMedia('a/library/x-aaaaaaaaaaaa.png', 'a');
 
+        // the block's form is drawn in the builder's right panel, which opens once the page is saved
         $component = Livewire::actingAs($editor->fresh())->test(Editor::class)
-            ->set('blocks', [['type' => 'hero', 'props' => ['image_url' => null]]]);
+            ->set('title', 'Trang thử')
+            ->set('blocks', [['type' => 'hero', 'props' => ['image_url' => null]]])
+            ->call('openBuilder')->assertSet('builderOpen', true);
 
         $component->assertSee(__('entries.image_pick'))
             ->assertSeeHtml("openBlockImagePicker('0.props.image_url')");

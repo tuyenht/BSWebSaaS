@@ -35,8 +35,8 @@
 @endif
 @if (\App\Modules\Shared\Support\BuilderPreview::on())
 <meta name="bs-pb" content="{{ \App\Modules\Shared\Support\BuilderPreview::nonce() }}">
-{{-- the builder's frame only: its own entry, never on a visitor's page --}}
-@vite(['resources/js/sf-builder-bridge.js'])
+{{-- the builder's frame only: its own entries (the script and its layer's look), never on a visitor's page --}}
+@vite(['resources/css/sf-builder-bridge.css', 'resources/js/sf-builder-bridge.js'])
 @endif
 @foreach (($verification ?? []) as $verify)
 <meta name="{{ $verify['name'] }}" content="{{ $verify['content'] }}">

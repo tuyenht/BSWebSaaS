@@ -7,7 +7,7 @@
     from it follow as news cards. A side column (the table of contents on a wide screen, and the
     blocks of the `post_aside` slot) sits beside the body and the links when either has something;
     with neither, the body keeps its single column. The `after_post` slot's blocks close the page. A post whose body opens with a title band gets its h1 and
-    breadcrumb from that band instead. A post's own look («Mẫu hiển thị», $layoutVariant) changes two
+    breadcrumb from that band instead, printed full width above the columns. A post's own look («Mẫu hiển thị», $layoutVariant) changes two
     things on any layout that includes this one: `hero` puts the cover photo at the full page width
     above the band, `wide` draws no side column (the contents stay as the closed list above the text).
     Everything comes server-built from the controller; no id reaches the markup.
@@ -125,6 +125,10 @@
 @endif
             </figure>
 @endif
+@endif
+@if (! $sfOwnBand)
+            {{-- The title band that opens the body (split off by PageRenderer): full width above the columns. --}}
+            {!! $band ?? '' !!}
 @endif
             {{-- $sections is pre-rendered, per-block Blade-escaped HTML (BlockRenderer). Post
                  bodies reuse the block-list Page-JSON (D1), so they render exactly like a page. --}}

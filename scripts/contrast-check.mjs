@@ -325,6 +325,7 @@ const ROWS = [
 
     // The brand fill and the brand ink where the approved brand table measures them.
     { item: 'Primary', role: 'Nút chính / badge — chữ trên nền --color-primary', fg: '--color-on-primary', bg: ['--color-primary'], min: 4.5 },
+    { item: 'Primary làm chữ/viền', role: 'Viền lựa chọn phân đoạn (seg) đang chọn — trên thẻ', fg: '--color-primary-text', bg: ['--color-surface'], min: 3 },
     { item: 'Primary làm chữ/viền', role: 'Link — trên thẻ và nền trang', fg: '--color-primary-text', bgs: [['--color-surface'], ['--color-bg']], min: 4.5 },
     { item: 'Primary làm chữ/viền', role: 'Mục đang chọn (nền brand 10%) — trên thẻ và nền trang', fg: '--color-primary-text', bgs: [['--color-surface', '--color-primary-soft'], ['--color-bg', '--color-primary-soft']], min: 4.5 },
 

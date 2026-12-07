@@ -49,7 +49,7 @@ function scMember(string $role, array $permissions): User
 
 function scStaff(string $role): User
 {
-    $user = User::factory()->create();
+    $user = User::factory()->withAuthenticatorApp()->create();
     app(PlatformAccess::class)->onPlatform(fn () => $user->assignRole($role));
     app(PlatformAccess::class)->forgetMemo();
 
@@ -298,6 +298,15 @@ it('offers no «Chọn ngôn ngữ» on a one-language plan, so the list can fin
 
     scLocales(3);
     expect(scStepKeys($member))->toBe(['general', 'logo', 'langs', 'home', 'menus', 'domain']);
+});
+
+it('offers «Chọn ngôn ngữ» on a one-language plan once a language is bought for the website', function (): void {
+    $member = scMember('owner-like', ['settings.manage', 'entries.view', 'entries.edit.any', 'menus.manage', 'domains.manage']);
+    scLocales(1);
+    expect(scStepKeys($member))->not->toContain('langs');
+
+    app(Tenancy::class)->enter(1, fn () => SiteFeature::query()->updateOrCreate(['feature_key' => 'locales.extra'], ['value' => 1]));
+    expect(scStepKeys($member))->toContain('langs');
 });
 
 it('offers each «Bắt đầu» step only to a member who may do it, the menus only where the website has them', function (): void {

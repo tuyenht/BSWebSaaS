@@ -27,7 +27,9 @@ interface Component
      * The author-facing prop schema (§E7): prop name → spec. Each spec has a `type`
      * (text|textarea|url|int|list); a `list` adds `of` = the item schema (a scalar spec
      * like ['type'=>'text'], or a map of fields for object items). One declaration drives
-     * the editor inputs, the repeater, the default props, and per-prop handling.
+     * the editor inputs, the repeater, the default props, and per-prop handling. A text prop
+     * that is a key or an address rather than words a visitor reads (an icon key, a form key,
+     * a slug) adds `translate => false`; one with a `pattern` is never translated either.
      *
      * @return array<string, array<string, mixed>>
      */

@@ -70,9 +70,9 @@ it('renders the sidebar logo at the reference sizes (48px full, 22px collapsed m
         ->assertSee('brand-logo--sm h-[22px]', false); // collapsed rail mark = 22px
 });
 
-it('gives the platform console the shared tools but omits tenant account links', function (): void {
+it('gives the platform console the shared tools and its own account link, never a website\'s', function (): void {
     $host = (string) config('tenancy.platform_host');
-    $operator = User::factory()->create();
+    $operator = User::factory()->withAuthenticatorApp()->create();
     app(PlatformAccess::class)->onPlatform(fn () => $operator->assignRole('super_admin'));
     app(PlatformAccess::class)->forgetMemo();
 
@@ -89,6 +89,7 @@ it('gives the platform console the shared tools but omits tenant account links',
         ->assertSee('>Quản trị nền tảng</span>', false)                           // operator's primary-role label
         ->assertDontSee('Super Admin', false)
         ->assertSee(route('platform.logout', absolute: false), false)            // platform sign-out
+        ->assertSee('href="'.route('platform.account').'"', false)              // "Tài khoản của tôi" → the console's own page
         ->assertDontSee(route('admin.account', absolute: false), false); // no tenant account link on the operator plane
 });
 
@@ -116,7 +117,7 @@ function platformShellClasses(Element $element): array
 
 it('gives the platform console a menu button that drives the drawer, the laid-over menu and the collapse', function (): void {
     $host = (string) config('tenancy.platform_host');
-    $operator = User::factory()->create();
+    $operator = User::factory()->withAuthenticatorApp()->create();
     app(PlatformAccess::class)->onPlatform(fn () => $operator->assignRole('super_admin'));
     app(PlatformAccess::class)->forgetMemo();
 
@@ -244,7 +245,7 @@ it('sizes the shell text by the text roles and gives its small links a 44px hit 
 
 it('gives the platform console logo and footer link a 44px hit area and caption-size footer text', function (): void {
     $host = (string) config('tenancy.platform_host');
-    $operator = User::factory()->create();
+    $operator = User::factory()->withAuthenticatorApp()->create();
     app(PlatformAccess::class)->onPlatform(fn () => $operator->assignRole('super_admin'));
     app(PlatformAccess::class)->forgetMemo();
 
@@ -366,6 +367,9 @@ it('puts the brand mark after the menu button below 1024px and a chevron on the 
     $logo = platformShellOne($dom, 'header.admin-topbar a.topbar-logo');
     expect($logo->getAttribute('href'))->toBe(route('admin.dashboard'))
         ->and(platformShellClasses($logo))->toContain('lg:hidden', 'h-hit', 'min-w-hit')
+        // owner rule 04/12/2026: the logo never changes background or colour on hover
+        ->and(platformShellClasses($logo))->not->toContain('hover:bg-topbar-hover')
+        ->and(platformShellClasses($logo))->not->toContain('transition-colors')
         ->and($logo->getAttribute('aria-label'))->toBe((string) config('admin.brand.name'));
 
     $userButton = platformShellOne($dom, 'header.admin-topbar button[aria-haspopup="true"][aria-label^="Topbar Tester"]');
@@ -438,7 +442,7 @@ it('draws the top bar\'s icon buttons with one shared button on both planes', fu
     $site = platformShellDom((string) $this->actingAs($user->fresh())->get('http://a.test/admin/content')->assertOk()->getContent());
 
     $host = (string) config('tenancy.platform_host');
-    $operator = User::factory()->create();
+    $operator = User::factory()->withAuthenticatorApp()->create();
     app(PlatformAccess::class)->onPlatform(fn () => $operator->assignRole('super_admin'));
     app(PlatformAccess::class)->forgetMemo();
     $console = platformShellDom((string) $this->actingAs($operator->fresh())->get("http://{$host}/tenants")->assertOk()->getContent());
@@ -508,7 +512,7 @@ it('keeps the library\'s trail on phones for a member who may not upload: no «T
 it('leaves the console screens on the shared screen head to it, and hides the trail on phones on a top-level screen', function (): void {
     app()->setLocale('vi');
     $host = (string) config('tenancy.platform_host');
-    $operator = User::factory()->create();
+    $operator = User::factory()->withAuthenticatorApp()->create();
     app(PlatformAccess::class)->onPlatform(fn () => $operator->assignRole('super_admin'));
     app(PlatformAccess::class)->forgetMemo();
     $get = fn (string $path): array => shellMainAndTrail((string) $this->actingAs($operator->fresh())->withSession(['locale' => 'vi'])->get("http://{$host}{$path}")->assertOk()->getContent());
@@ -546,7 +550,7 @@ it('leaves the console screens on the shared screen head to it, and hides the tr
 it('keeps the plans screen off the short head for an operator who cannot add a plan', function (): void {
     app()->setLocale('vi');
     $host = (string) config('tenancy.platform_host');
-    $operator = User::factory()->create();
+    $operator = User::factory()->withAuthenticatorApp()->create();
     // support may open the console but not edit plans
     app(PlatformAccess::class)->onPlatform(fn () => $operator->assignRole('support'));
     app(PlatformAccess::class)->forgetMemo();

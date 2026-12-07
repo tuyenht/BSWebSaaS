@@ -101,6 +101,16 @@
         background: var(--color-danger);
     }
 
+    /* «AI vừa dịch — chưa kiểm»: a version AI made that nobody saved since */
+    .lb-dot[data-k='ai'] {
+        background: var(--color-info);
+    }
+
+    /* «Đang dịch…»: its part of «Dịch sang N ngôn ngữ» is queued or running (board 07, KM.busy) */
+    .lb-dot[data-k='busy'] {
+        background: var(--color-primary-text);
+    }
+
     .lb-star {
         display: inline-flex;
         color: var(--color-warning);
@@ -187,6 +197,43 @@
 
     .lb-chip[data-k='stale'] {
         background: color-mix(in srgb, var(--color-danger) 12%, transparent);
+        color: var(--color-danger-text);
+    }
+
+    .lb-chip[data-k='busy'] {
+        background: color-mix(in srgb, var(--color-primary-text) 12%, transparent);
+        color: var(--color-primary-text);
+    }
+
+    .lb-chip[data-k='ai'] {
+        background: var(--color-info-soft);
+        color: var(--color-info-text);
+    }
+
+    /* the right side's actions (the content editor's «Dịch sang N ngôn ngữ» and «Còn N từ AI») */
+    .lb-act {
+        display: inline-flex;
+        flex-shrink: 0;
+        align-items: center;
+        gap: 0.5rem;
+    }
+
+    .lb-ai-q {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.3125rem;
+        font-size: var(--text-caption);
+        color: var(--color-text-muted);
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+    }
+
+    .lb-ai-q[data-low] {
+        font-weight: 600;
+        color: var(--color-warning-text);
+    }
+
+    .lb-ai-q[data-out] {
         color: var(--color-danger-text);
     }
 
@@ -423,6 +470,16 @@
         color: var(--color-danger-text);
     }
 
+    .lb-note[data-tone='info'] {
+        background: color-mix(in srgb, var(--color-info-base) 8%, var(--color-surface));
+        color: var(--color-info-text);
+    }
+
+    /* the report of the translation that made an «AI vừa dịch» version, one line each */
+    .lb-note-ln {
+        display: block;
+    }
+
     .lb-note-full,
     .lb-note-head {
         min-width: 0;
@@ -471,7 +528,8 @@
     }
 
     @container (max-width: 53.75rem) {
-        .lb-chip {
+        .lb-chip,
+        .lb-ai-q {
             display: none;
         }
     }
@@ -498,7 +556,8 @@
             display: none;
         }
 
-        .lb-sel-nm {
+        .lb-sel-nm,
+        .lb-ai-tx {
             display: none;
         }
 

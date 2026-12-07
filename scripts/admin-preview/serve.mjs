@@ -5,7 +5,9 @@
  *   /screens/<name>.html  → storage/app/admin-preview/<name>.html (preview host rewritten to relative)
  *   /livewire-<hash>/*    → the installed livewire dist, so Alpine/Livewire boot (tabs, modal work)
  *   POST /livewire/update → each component sent back as it came, with no effects (no back end behind
- *                            this static copy): nothing redraws, and a script awaiting the call goes on
+ *                            this static copy): nothing redraws, and a script awaiting the call goes on;
+ *                            a call that changes a page's blocks counts one change (layoutVersion + 1),
+ *                            as the editor does, so the builder's «Hoàn tác» sees a step
  *   POST …/builder-preview → the builder frame's page saved by the render (editor-builder-frame.html),
  *                            carrying the nonce the form sent, so the full-screen builder draws its page
  *   everything else       → public/ (the built assets live under public/build)
@@ -13,6 +15,7 @@
  * Not shipped to any environment — a local dev helper driven by run.sh. Port via PORT (default 8098).
  */
 import { createServer } from 'node:http';
+import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { dirname, extname, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -28,6 +31,25 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 
 // Livewire prints its <script> and its styles (which hide wire:loading parts until a request runs)
 // only once per app instance; a multi-page render leaves them on the first page only. Borrow the
 // dashboard's for any page that lacks them, so Alpine boots and loading parts stay hidden everywhere.
+const CHANGES = new Set(['addBlock', 'duplicateBlock', 'moveUp', 'moveDown', 'removeBlock', 'insertBlockPreset', 'applyPageTemplate']);
+function counted(c) {
+    if (!(c.calls ?? []).some((x) => CHANGES.has(x.method))) {
+        return c.snapshot;
+    }
+    try {
+        const snap = JSON.parse(c.snapshot);
+        if (Number.isInteger(snap.data?.layoutVersion)) {
+            snap.data.layoutVersion++;
+
+            return JSON.stringify(snap);
+        }
+    } catch {
+        // not a snapshot this copy knows: back as it came
+    }
+
+    return c.snapshot;
+}
+
 async function livewireTag(pattern) {
     try {
         const dashboard = await readFile(join(SCREENS, 'dashboard.html'), 'utf8');
@@ -54,7 +76,10 @@ createServer(async (req, res) => {
                 body += chunk;
             }
             const nonce = (body.match(/name="nonce"\r\n\r\n([0-9a-f]{32})\r\n/) ?? [])[1] ?? '';
-            const page = (await readFile(join(SCREENS, 'editor-builder-frame.html'), 'utf8')).replaceAll('0'.repeat(32), nonce);
+            // a page of its own for an entry that has one (editor-builder-frame-{ulid}.html), else the editor's
+            const ulid = (url.pathname.match(/\/content\/([0-9A-Za-z]{26})\/builder-preview$/) ?? [])[1];
+            const own = ulid ? join(SCREENS, `editor-builder-frame-${ulid}.html`) : null;
+            const page = (await readFile(own && existsSync(own) ? own : join(SCREENS, 'editor-builder-frame.html'), 'utf8')).replaceAll('0'.repeat(32), nonce);
 
             return send(res, 200, TYPES['.html'], unhost(page));
         }
@@ -69,7 +94,7 @@ createServer(async (req, res) => {
             } catch {
                 sent = [];
             }
-            const components = sent.map((c) => ({ snapshot: c.snapshot, effects: { returns: (c.calls ?? []).map(() => null) } }));
+            const components = sent.map((c) => ({ snapshot: counted(c), effects: { returns: (c.calls ?? []).map(() => null) } }));
 
             return send(res, 200, TYPES['.json'], JSON.stringify({ components, assets: [] }));
         }

@@ -2,10 +2,12 @@
 
 namespace App\Modules\Catalog\Models;
 
+use App\Modules\Catalog\Support\ProductDescriptionUsage;
 use App\Modules\Catalog\Support\ProductSearchWords;
 use App\Modules\Catalog\Support\ProductSiteWords;
 use App\Modules\Cms\Concerns\CountsInCategoryPublicTotals;
 use App\Modules\Cms\Concerns\TracksContentChange;
+use App\Modules\Media\Support\MediaAddresses;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Concerns\BelongsToSite;
 use Illuminate\Database\Eloquent\Model;
@@ -53,6 +55,9 @@ class ProductTranslation extends Model
      * transaction; a changed summary rewrites the storefront ones; a row moved to another language or
      * product rewrites both where it was and where it is. A save that leaves these as they were writes
      * nothing.
+     *
+     * A description that shows pictures, or showed them before the save, makes the product's "in use"
+     * rows again from all its languages (ProductDescriptionUsage), likewise.
      */
     #[\Override]
     protected static function booted(): void
@@ -77,6 +82,29 @@ class ProductTranslation extends Model
             }
         });
         static::deleted($sync);
+
+        static::created(static function (self $row): void {
+            if (MediaAddresses::mayShowPictures($row->description)) {
+                ProductDescriptionUsage::sync($row->site_id, $row->product_id);
+            }
+        });
+        static::updated(static function (self $row): void {
+            $moved = $row->wasChanged('product_id');
+            if ($moved) {
+                ProductDescriptionUsage::sync($row->site_id, Cast::int($row->getOriginal('product_id')));
+            }
+            // a row read without its description may have shown pictures before
+            if ($moved || ($row->wasChanged('description')
+                && (! array_key_exists('description', $row->getRawOriginal()) || MediaAddresses::mayShowPictures(Cast::stringOrNull($row->getOriginal('description'))) || MediaAddresses::mayShowPictures($row->description)))) {
+                ProductDescriptionUsage::sync($row->site_id, $row->product_id);
+            }
+        });
+        static::deleted(static function (self $row): void {
+            // a row read without its description may have shown pictures
+            if (! array_key_exists('description', $row->getAttributes()) || MediaAddresses::mayShowPictures($row->description)) {
+                ProductDescriptionUsage::sync($row->site_id, $row->product_id);
+            }
+        });
     }
 
     /** The columns the product page shows as its main content: name, summary, description, Google's title and description. */

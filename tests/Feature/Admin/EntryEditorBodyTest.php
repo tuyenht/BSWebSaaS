@@ -204,7 +204,7 @@ describe('in the editor', function (): void {
         expect(BlockKinds::of('khong_co')['label'])->toBe('Khối');
     });
 
-    it('opens one block content form at a time, following its block when blocks move', function (): void {
+    it('keeps the open block following its block when blocks move; «Sửa nội dung» opens the builder on it', function (): void {
         app(Tenancy::class)->enter(1, function (): void {
             $entry = bodyEntry($this->editor, [
                 ['type' => 'hero', 'props' => ['heading' => 'Một']],
@@ -214,10 +214,11 @@ describe('in the editor', function (): void {
             $c = Livewire::actingAs($this->editor->fresh())
                 ->test(Editor::class, ['ulid' => $entry->ulid])
                 ->assertSet('openBlock', null)
-                ->assertSeeHtml('aria-controls="block-form-1" aria-expanded="false"')
+                // board 07: no form under a row; the builder opens with that block chosen
+                ->assertSeeHtml("x-on:click=\"\$dispatch('bs-builder-open', { opener: \$el, sel: 1 })\"")
+                ->assertDontSeeHtml('aria-controls="block-form-1"')
+                ->assertDontSeeHtml('id="block-form-0"')
                 ->set('openBlock', 1)
-                ->assertSeeHtml('aria-controls="block-form-1" aria-expanded="true"')
-                ->assertSeeHtml('aria-controls="block-form-0" aria-expanded="false"')
                 ->call('moveUp', 1)
                 ->assertSet('openBlock', 0)
                 ->assertSet('blocks.0.type', 'cta')
@@ -235,12 +236,14 @@ describe('in the editor', function (): void {
     it('offers every kind a body may hold by its name in «Thêm khối»', function (): void {
         app(Tenancy::class)->enter(1, function (): void {
             $entry = bodyEntry($this->editor, []);
+            // board 07: «Thêm khối» opens the builder on «Thêm Khối», which lists them
             $c = Livewire::actingAs($this->editor->fresh())
                 ->test(Editor::class, ['ulid' => $entry->ulid])
-                ->assertSee('Chọn loại khối muốn thêm')
+                ->assertDontSee('Chọn loại khối muốn thêm')
+                ->assertSeeHtml("x-on:click=\"\$dispatch('bs-builder-open', { opener: \$el, tab: 'lib' })\"")
                 ->assertSee('Bản này chưa có nội dung. Soạn ở tab Soạn thảo hoặc thêm khối bên dưới.');
             foreach (app(ComponentRegistry::class)->listedTypes() as $type) {
-                $c->assertSeeHtml("wire:click=\"addBlock('{$type}')\"")->assertSee(BlockKinds::of($type)['label']);
+                $c->assertSeeHtml("x-on:click=\"add('{$type}')\"")->assertSee(BlockKinds::of($type)['label']);
             }
         });
     });
@@ -345,6 +348,46 @@ describe('in the editor', function (): void {
         });
     })->with(['another website', 'a pasted link']);
 
+    it('refuses a picture sent in the stored form by an id that is not one of this website\'s library pictures', function (string $where): void {
+        $other = app(Tenancy::class)->enter(2, fn () => StorefrontCards::media('anh-site-khac'));
+
+        app(Tenancy::class)->enter(1, function () use ($where, $other): void {
+            $own = StorefrontCards::media('anh-cua-minh');
+            $id = $where === 'another website' ? (int) $other->id : (int) $own->id + 1_000_000;
+            $entry = bodyEntry($this->editor, [['type' => 'richtext_html', 'props' => ['html' => '<p>Cũ</p>']]]);
+
+            // the browser never gets an id (forEditor), so one sent back is not trusted: only an id of
+            // this website's library is kept, next to the site's own picture
+            Livewire::actingAs($this->editor->fresh())
+                ->test(Editor::class, ['ulid' => $entry->ulid])
+                ->set('bodyHtml', '<p>Mới</p><img data-media-id="'.$own->id.'" alt=""><img data-media-id="'.$id.'" alt="">')
+                ->call('save')
+                ->assertHasErrors('bodyHtml')
+                ->assertSee('Có 1 ảnh không nằm trong thư viện ảnh của website');
+
+            expect(storedBlocks($entry)[0]['props']['html'])->toBe('<p>Cũ</p>');
+        });
+    })->with(['another website', 'an id that is no picture']);
+
+    it('keeps a picture sent in the stored form by an id of this website\'s library, Trash included', function (): void {
+        app(Tenancy::class)->enter(1, function (): void {
+            $kept = StorefrontCards::media('anh-giu');
+            $trashed = StorefrontCards::media('anh-thung-rac');
+            $trashed->delete();
+            $entry = bodyEntry($this->editor, []);
+
+            Livewire::actingAs($this->editor->fresh())
+                ->test(Editor::class, ['ulid' => $entry->ulid])
+                ->set('bodyHtml', '<p>Ảnh</p><img data-media-id="'.$kept->id.'" alt="Một"><img data-media-id="'.$trashed->id.'" alt="Hai">')
+                ->call('save')
+                ->assertHasNoErrors();
+
+            expect(storedBlocks($entry)[0]['props']['html'])
+                ->toContain('data-media-id="'.$kept->id.'"')
+                ->toContain('data-media-id="'.$trashed->id.'"');
+        });
+    });
+
     it('keeps picture ids out of the browser when a written body becomes a layout, and back on save', function (): void {
         app(Tenancy::class)->enter(1, function (): void {
             $media = StorefrontCards::media('khoi-anh');
@@ -356,6 +399,7 @@ describe('in the editor', function (): void {
                 ->call('addBlock', 'cta')
                 ->assertSet('prose', false)
                 ->assertDontSeeHtml('data-media-id')
+                ->call('openBuilder')
                 // the document is edited as several lines, never squeezed into one
                 ->assertSeeHtml('wire:model="blocks.0.props.html"');
             expect($c->get('blocks.0.props.html'))->toContain($media->storage_key)->not->toContain('data-media-id');

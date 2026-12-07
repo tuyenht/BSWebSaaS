@@ -37,6 +37,8 @@ final class EdgeCachePurges
 
     /** Tenant tables no public page reads: a write to them purges nothing. */
     public const array NOT_SHOWN = [
+        // the website's AI words per month (the admin's «Còn N từ AI») and its AI attempts log
+        'ai_usage_events', 'ai_word_usage',
         // where a library block is placed: written with the page that places it, read by the admin
         'block_usages',
         // the contact-button click tally: written by visitors, read by the admin's statistics

@@ -7,6 +7,7 @@ namespace App\Modules\Media\Actions;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Support\MediaStorage;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\BrandMediaIds;
 use Illuminate\Database\Eloquent\Collection;
 
 /**
@@ -19,6 +20,13 @@ use Illuminate\Database\Eloquent\Collection;
  * on: a file someone else trashed (or took back) meanwhile is neither moved nor counted twice. Each
  * goes one by one (the model's own soft delete records who trashed it; restore clears it), then
  * their sizes are counted as the last write.
+ *
+ * The website's brand images never go to the Trash (BrandMediaIds), whoever asks and whatever the
+ * caller chose: once the rows are locked, one more look at the profile, in a statement of its own,
+ * leaves them out. A brand save waiting on one of these rows (it locks the image it names) has
+ * committed by then, so that look sees it; one coming after waits for this move and then finds the
+ * file in the Trash, and refuses it. The rows that go are marked as looked at, so MediaObserver's
+ * last check asks nothing more for them.
  */
 final readonly class TrashMedia
 {
@@ -64,11 +72,16 @@ final readonly class TrashMedia
 
         $state = Media::withTrashed()->whereKey($rows->modelKeys())->orderBy('id')->lockForUpdate()
             ->toBase()->get(['id', 'size', 'deleted_at'])->keyBy('id');
+        // to the Trash: never a brand image (one look for the whole batch, after the locks)
+        $brand = $trashed ? [] : array_flip(BrandMediaIds::among(array_values(array_map(Cast::int(...), $state->keys()->all()))));
         $bytes = 0;
-        $kept = $rows->filter(function (Media $media) use ($state, $trashed, &$bytes): bool {
+        $kept = $rows->filter(function (Media $media) use ($state, $trashed, $brand, &$bytes): bool {
             $row = $state->get($media->id);
-            if ($row === null || ($row->deleted_at !== null) !== $trashed) {
+            if ($row === null || ($row->deleted_at !== null) !== $trashed || isset($brand[$media->id])) {
                 return false;
+            }
+            if (! $trashed) {
+                $media->clearAsNotBrandImage();
             }
             $bytes += max(0, Cast::int($row->size));
 

@@ -2,6 +2,7 @@
 
 namespace App\Modules\Admin\Livewire\Platform\Tenants;
 
+use App\Modules\Admin\Livewire\Concerns\ConsoleOnly;
 use App\Modules\Admin\Support\Customers\CustomerPermissions;
 use App\Modules\Admin\Support\Customers\PlanChangePreview;
 use App\Modules\Admin\Support\PlatformPlans;
@@ -33,6 +34,8 @@ use Livewire\Component;
  */
 final class ChangePlanDialog extends Component
 {
+    use ConsoleOnly;
+
     public const int REASON_MAX = 500;
 
     #[Locked]
@@ -59,7 +62,7 @@ final class ChangePlanDialog extends Component
     /**
      * What each live website already uses (PlanChangePreview::usage), once read; null = not yet.
      *
-     * @var list<array{site: string, own: list<string>, domains: int, locales: int}>|null
+     * @var list<array{site: string, own: list<string>, domains: int, locales: int, locales_extra: int}>|null
      */
     #[Locked]
     public ?array $usage = null;

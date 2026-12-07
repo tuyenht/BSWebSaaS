@@ -47,6 +47,20 @@ afterEach(function (): void {
     Livewire::flushState();   // a full-page GET leaves Livewire's asset-injection flag set for the next file's pages
 });
 
+/**
+ * Runs $test where $page lives: the console's login security on the console (no website, as
+ * Livewire\Concerns\ConsoleOnly needs), every other settings screen inside website 1.
+ */
+function sbOn(string $page, Closure $test): void
+{
+    if ($page === LoginSecuritySettings::class) {
+        $test();
+
+        return;
+    }
+    app(Tenancy::class)->enter(1, $test);
+}
+
 function sbAdmin(): User
 {
     $admin = User::factory()->create();
@@ -129,7 +143,7 @@ it('shows exactly one bar on every settings section that saves, with the shared 
 it('turns the bar on after one change, and "Bỏ thay đổi" puts the saved value back', function (string $page, Closure $change, string $property, mixed $saved, ?Closure $who = null): void {
     $admin = $who instanceof Closure ? $who() : sbAdmin();
 
-    app(Tenancy::class)->enter(1, function () use ($admin, $page, $change, $property, $saved): void {
+    sbOn($page, function () use ($admin, $page, $change, $property, $saved): void {
         $lw = Livewire::actingAs($admin)->test($page);
         expect(sbClean($lw->html()))->toBeTrue();
 
@@ -156,7 +170,7 @@ it('turns the bar on after one change, and "Bỏ thay đổi" puts the saved val
 it('goes back to nothing to save once the change is saved', function (string $page, Closure $change, ?Closure $who = null): void {
     $admin = $who instanceof Closure ? $who() : sbAdmin();
 
-    app(Tenancy::class)->enter(1, function () use ($admin, $page, $change): void {
+    sbOn($page, function () use ($admin, $page, $change): void {
         $lw = Livewire::actingAs($admin)->test($page);
         $change($lw);
         expect(sbClean($lw->html()))->toBeFalse();
@@ -206,7 +220,7 @@ it('keeps the section\'s message above the bar, never over "Lưu"', function ():
 it('still refuses the save and the discard once the settings permission is gone', function (string $page, string $action, bool $operator = false): void {
     $admin = $operator ? sbOperator() : sbAdmin();
 
-    app(Tenancy::class)->enter(1, function () use ($admin, $page, $action, $operator): void {
+    sbOn($page, function () use ($admin, $page, $action, $operator): void {
         $lw = Livewire::actingAs($admin)->test($page);
         if ($operator) {
             app(PlatformAccess::class)->onPlatform(fn () => $admin->removeRole('super_admin'));
@@ -285,7 +299,7 @@ it('never stores a login security switch that is not on or off', function (): vo
 it('answers the bar with true only when a section really saved', function (string $page, Closure $change, ?Closure $who = null): void {
     $admin = $who instanceof Closure ? $who() : sbAdmin();
 
-    app(Tenancy::class)->enter(1, function () use ($admin, $page, $change): void {
+    sbOn($page, function () use ($admin, $page, $change): void {
         $lw = Livewire::actingAs($admin)->test($page);
         $change($lw);
         $lw->call('save')->assertHasNoErrors();
@@ -401,7 +415,7 @@ it('says plainly when the bar could not load, with a "Lưu" that works without i
 it('sends Enter in a settings form through the bar, never straight to the save', function (string $page, ?Closure $who = null): void {
     $admin = $who instanceof Closure ? $who() : sbAdmin();
 
-    app(Tenancy::class)->enter(1, function () use ($admin, $page): void {
+    sbOn($page, function () use ($admin, $page): void {
         $html = Livewire::actingAs($admin)->test($page)->html();
 
         expect($html)->not->toMatch('/<form(?![^>]*\\bhidden\\b)[^>]*wire:submit/')

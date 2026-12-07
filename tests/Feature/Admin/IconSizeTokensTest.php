@@ -18,5 +18,5 @@ it('draws the notifications page’s icons with the shared sizes, none written o
     $view = (string) file_get_contents(base_path('app/Modules/Admin/resources/views/livewire/notifications.blade.php'));
 
     expect($view)->not->toContain('size-[calc(')
-        ->and(substr_count($view, 'size-ic'))->toBe(9);
+        ->and(substr_count($view, 'size-ic'))->toBe(10); // «Tùy chọn thông báo» added the tenth
 });

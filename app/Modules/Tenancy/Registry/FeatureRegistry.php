@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Tenancy\Registry;
 
+use Throwable;
+
 /**
  * The code-defined catalog of plan features (design.md §15.2), the peer of ModuleCatalog for the
  * finer-grained grants a plan carries. A feature is a capability or a limit; feature_key is the
@@ -20,8 +22,9 @@ final class FeatureRegistry
     /**
      * `scope` says whose the feature is: `site` — one website holds it, so a single website can be
      * given its own value; `tenant` — it belongs to the customer across all their websites, so only
-     * the plan sets it. `plans` false marks a switch no plan carries: it is off until a super_admin
-     * turns it on for one website (SiteFeatures), and a plan grant for it is never stored or read.
+     * the plan sets it. `plans` false marks a feature no plan carries: it keeps its default (a switch
+     * off, a limit at its default) until a super_admin sets it for one website (SiteFeatures), and a
+     * plan grant for it is never stored or read.
      *
      * @return array<string, array{name: string, kind: 'boolean'|'limit', default: bool|int, scope: 'site'|'tenant', plans?: false}>
      */
@@ -39,6 +42,10 @@ final class FeatureRegistry
             // one foreign language. Checked only when a language is switched on, so a site already
             // above its plan keeps what it has.
             'locales.max' => ['name' => 'Số ngôn ngữ tối đa', 'kind' => 'limit', 'default' => 1, 'scope' => 'site'],
+            // Languages bought for one website on top of what locales.max gives it (an add-on sold per
+            // website). Added to locales.max, never replacing it, so the website keeps them whatever plan
+            // its customer moves to (Entitlement::localeLimit). Set by a super_admin only; no plan grants it.
+            'locales.extra' => ['name' => 'Ngôn ngữ mua thêm', 'kind' => 'limit', 'default' => 0, 'scope' => 'site', 'plans' => false],
             // Customer-owned domains a site may attach. A root domain and its `www` count as one.
             'custom_domains.max' => ['name' => 'Số tên miền riêng tối đa', 'kind' => 'limit', 'default' => 1, 'scope' => 'site'],
             // Whether the site may create its own roles (fork a system role or start blank). The
@@ -57,6 +64,10 @@ final class FeatureRegistry
             // (config mail.quota.abuse_multiplier); security mails and contact-form notices are never
             // held, and mail through the website's own outbox is counted, never limited (MailQuotaGate).
             'mail.platform_daily' => ['name' => 'Số thư qua hộp thư chung mỗi ngày', 'kind' => 'limit', 'default' => 30, 'scope' => 'site'],
+            // AI words the website may use per month (its own time zone): «Dịch sang N ngôn ngữ» counts
+            // the source words it sends (Admin\Support\Ai\AiWordQuota) and refuses a translation that
+            // would go past it, charging nothing. The default is config bs-ai.words_monthly (20,000).
+            'ai.words_monthly' => ['name' => 'Số từ AI mỗi tháng', 'kind' => 'limit', 'default' => self::aiWordsDefault(), 'scope' => 'site'],
             // Whether the website's «Chuyển hướng» may send a visitor to another website (an https
             // address). Off: the screen does not offer it and the storefront ignores such rows.
             'redirects.external' => ['name' => 'Chuyển hướng sang website khác', 'kind' => 'boolean', 'default' => false, 'scope' => 'site', 'plans' => false],
@@ -67,8 +78,8 @@ final class FeatureRegistry
     }
 
     /**
-     * The features a plan may carry: every one but the switches only a super_admin turns on for one
-     * website. What the plan screens list, edit and compare.
+     * The features a plan may carry: every one but those only a website's own value sets (a
+     * super_admin's switch or limit for that one website). What the plan screens list, edit and compare.
      *
      * @return array<string, array{name: string, kind: 'boolean'|'limit', default: bool|int, scope: 'site'|'tenant', plans?: false}>
      */
@@ -77,7 +88,7 @@ final class FeatureRegistry
         return array_filter(self::all(), static fn (array $feature): bool => ($feature['plans'] ?? true) !== false);
     }
 
-    /** Whether $key is a switch no plan carries: only a website's own value (set by a super_admin) turns it on. */
+    /** Whether $key is a feature no plan carries: only a website's own value (set by a super_admin) changes it. */
     public static function siteOnly(string $key): bool
     {
         return self::has($key) && ! array_key_exists($key, self::onPlans());
@@ -105,6 +116,18 @@ final class FeatureRegistry
         $ofKind = $feature['kind'] === 'limit' ? is_int($value) && $value >= 0 : is_bool($value);
 
         return $ofKind ? null : 'wrong_kind';
+    }
+
+    /** The monthly AI words of a website with no plan value and no override (config bs-ai.words_monthly). */
+    private static function aiWordsDefault(): int
+    {
+        try {
+            $value = config('bs-ai.words_monthly');
+        } catch (Throwable) {
+            $value = null; // read with no application booted (a plain unit test): the built-in default
+        }
+
+        return is_numeric($value) && (int) $value >= 0 ? (int) $value : 20_000;
     }
 
     /** The fail-closed default for a feature, or false for an unknown key. */

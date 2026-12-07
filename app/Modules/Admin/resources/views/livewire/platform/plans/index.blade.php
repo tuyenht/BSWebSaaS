@@ -70,7 +70,7 @@
             <div class="grid gap-3 min-[720px]:grid-cols-2">
                 @foreach ([false, true] as $on)
                     @php $now = $invitation === $on; @endphp
-                    <figure @class(['m-0 flex flex-col gap-2 rounded-md border p-3', 'border-primary-text bg-primary-soft' => $now, 'border-border' => ! $now])>
+                    <figure @class(['m-0 flex min-w-0 flex-col gap-2 rounded-md border p-3', 'border-primary-text bg-primary-soft' => $now, 'border-border' => ! $now])>
                         <figcaption class="flex flex-wrap items-center gap-2 text-caption font-semibold text-text">
                             {{ $on ? __('admin.plans_inv_when_on') : __('admin.plans_inv_when_off') }}
                             @if ($now)

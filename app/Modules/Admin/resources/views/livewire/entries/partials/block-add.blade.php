@@ -1,7 +1,15 @@
 {{-- «+ Thêm khối» of «Trình dựng»: the kinds a body may hold, by name (the host gives $availableTypes,
      $kinds and $glyph). In a content body, a block added to written text makes the document the
      layout's first block (addBlock). A host that offers shared blocks gives $sharedPicker: the list
-     starts with «Khối dùng chung» (board 27), which opens «Chèn khối dùng chung» (shared-block-picker). --}}
+     starts with «Khối dùng chung» (board 27), which opens «Chèn khối dùng chung» (shared-block-picker). A
+     host that gives $opensBuilder (the content editor, board 07) has no list here: «Thêm khối» opens
+     «Trình dựng» on «Thêm Khối». --}}
+@if ($opensBuilder ?? false)
+    <button type="button" class="hit-area inline-flex min-h-(--spacing-control) items-center justify-center gap-1.5 rounded-lg border-[1.5px] border-dashed border-border-input bg-transparent px-3 text-small font-semibold text-primary-text transition-colors hover:bg-surface-hover"
+            x-on:click="$dispatch('bs-builder-open', { opener: $el, tab: 'lib' })" data-block-add-open>
+        <x-bs-admin::icon name="ri-add" :class="$glyph" />{{ __('entries.ed.add_block') }}
+    </button>
+@else
 <div x-data="{ adding: false }" x-on:bs-ref-placed.window="adding = false" class="flex flex-col gap-2">
     <button type="button" class="hit-area inline-flex min-h-(--spacing-control) items-center justify-center gap-1.5 rounded-lg border-[1.5px] border-dashed border-border-input bg-transparent px-3 text-small font-semibold text-primary-text transition-colors hover:bg-surface-hover"
             x-on:click="adding = ! adding" x-bind:aria-expanded="adding ? 'true' : 'false'" aria-expanded="false" aria-controls="block-add-list">
@@ -38,3 +46,4 @@
         </ul>
     </div>
 </div>
+@endif

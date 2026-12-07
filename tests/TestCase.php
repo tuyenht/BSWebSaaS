@@ -9,7 +9,7 @@ use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
 use Illuminate\Support\ConfigurationUrlParser;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
-use Livewire\Features\SupportDisablingBackButtonCache\SupportDisablingBackButtonCache;
+use Livewire\Livewire;
 use PDO;
 
 abstract class TestCase extends BaseTestCase
@@ -59,10 +59,12 @@ abstract class TestCase extends BaseTestCase
         self::holdSharedDatabaseLock();
         self::watchPooledStatements();
 
-        // Livewire turns this static flag on whenever a component boots and turns it off only when an
-        // HTTP response passes its middleware. A test that ends after Livewire::test leaves it on, and
-        // the next test's first request then gets Livewire's no-cache headers instead of its own.
-        SupportDisablingBackButtonCache::$disableBackButtonCache = false;
+        // Livewire keeps per-request flags in static properties, and a test's application does not reset
+        // them: "a component rendered, so inject the scripts into this page" and "send no-cache headers"
+        // are turned off only at the end of Livewire::test's own render or when an HTTP response passes
+        // Livewire's middleware. A component rendered any other way leaves them on, and the next test's
+        // first page would then carry Livewire's scripts, styles or no-cache headers. Clear them all.
+        Livewire::flushState();
 
         // Admin views use @vite; under test there is no asset build (the pest CI job does
         // not run vite), so stub Vite to render nothing instead of throwing on a missing

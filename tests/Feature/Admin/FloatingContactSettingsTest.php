@@ -1004,7 +1004,8 @@ it('opens on a flat query budget, the taps read in one query', function (): void
         // (a first visit with nothing saved also reads the footer's list once, for the map link the maps channel starts with.)
         // +2: the settings menu's «Chưa cấu hình» dot reads the site's sender and codes in one query, and the
         // platform's sender when the site has none of its own (this site has none).
-        ->and($count)->toBeLessThanOrEqual(13);
+        // +1: the «Cập nhật lần cuối» line reads the setting's own save time and who saved it.
+        ->and($count)->toBeLessThanOrEqual(14);
 });
 
 it('says the bottom position is a phone position only while that position is chosen', function (): void {
@@ -1270,4 +1271,15 @@ it('draws the phone preview at the visitor phone width and gives every colour sw
             ->and($html)->toContain('class="'.$hit.' focus-ring-within relative"')
             ->and($html)->not->toContain('size-[1.625rem] rounded-[7px] any-pointer-coarse:size-11');
     });
+});
+
+it('draws the preview toggles and the block look options in the soft segmented look, not the brand fill', function (): void {
+    $views = base_path('app/Modules/Admin/resources/views/livewire');
+    $fc = file_get_contents($views.'/floating-contact-settings.blade.php');
+    $look = file_get_contents($views.'/entries/partials/block-look.blade.php');
+
+    expect($fc)->toContain('class="seg seg-soft" role="group" aria-label="{{ __(\'admin.fc.pv_page\') }}"')
+        ->and($fc)->toContain('class="seg seg-soft" role="group" aria-label="{{ __(\'admin.fc.device\') }}"')
+        ->and(substr_count($look, 'class="seg seg-soft"'))->toBe(substr_count($look, 'class="seg'))
+        ->and($look)->not->toContain('<div class="seg">');
 });

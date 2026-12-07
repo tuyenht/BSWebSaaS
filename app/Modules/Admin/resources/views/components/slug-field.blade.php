@@ -119,7 +119,7 @@
            class="hit-area min-w-0 truncate text-primary-text no-underline hover:underline" dir="ltr" x-text="url">{{ $now }}</a>
         <span x-show="open" class="inline-flex shrink-0" @unless ($isOpen) style="display: none" @endunless><x-bs-admin::icon name="ri-external-link" class="size-[1.05em]" /></span>
         <span x-show="! open" class="min-w-0 truncate" dir="ltr" x-text="url" @if ($isOpen) style="display: none" @endif>{{ $now }}</span>
-        <span x-show="live === null" class="inline-flex shrink-0 items-center gap-1 whitespace-nowrap" @if ($liveFull !== null) style="display: none" @endif><x-bs-admin::icon name="ri-lock-2" class="size-[1.05em]" />{{ __('entries.ed.slug_not_live') }}</span>
+        <span x-show="live === null" class="inline-flex min-w-0 items-center gap-1 [overflow-wrap:anywhere]" @if ($liveFull !== null) style="display: none" @endif><x-bs-admin::icon name="ri-lock-2" class="size-[1.05em] shrink-0" />{{ __('entries.ed.slug_not_live') }}</span>
         <button type="button" class="hit-area inline-flex size-6 shrink-0 items-center justify-center rounded text-text-muted hover:bg-surface-hover hover:text-primary-text"
                 title="{{ __('entries.ed.slug_copy') }}" aria-label="{{ __('entries.ed.slug_copy') }}" x-on:click="copy()">
             <x-bs-admin::icon name="ri-file-copy" class="size-[1.1em]" />

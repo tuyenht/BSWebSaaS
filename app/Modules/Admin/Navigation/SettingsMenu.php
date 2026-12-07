@@ -107,7 +107,7 @@ final class SettingsMenu
             return route('admin.settings.domains');
         }
 
-        return route('admin.account', ['tab' => 'security']);
+        return AdminPlane::route('account', ['tab' => 'security']);
     }
 
     /** entryUrl() for the signed-in member (the /admin/settings address). */
@@ -152,9 +152,6 @@ final class SettingsMenu
         // Bảo mật & Nâng cao is in the menu for the owner only (maintenance and the other switches
         // only the owner changes); another holder of settings.manage who opens the address reads it.
         $advanced = $manage && ($active === 'advanced' || SiteOwner::is(auth()->user()));
-        // The approval-workflow switchboard is for platform operators only (super_admin enables
-        // approval per site × content type); no tenant role carries this permission.
-        $workflow = $manage && Gate::allows('platform.workflows.manage');
 
         $groups[] = self::group('general', $manage ? [
             self::item('general', 'admin.settings.general', 'admin.gs.title', 'ri-information-2'),
@@ -179,7 +176,6 @@ final class SettingsMenu
         ]);
         $groups[] = self::group('advanced', [
             $advanced ? self::item('advanced', 'admin.settings.advanced', 'admin.adv.title', 'ri-lock-2') : null,
-            $workflow ? self::item('workflow', 'admin.settings.workflows', 'admin.workflow_settings', 'ri-git-branch') : null,
         ], fold: true);
 
         return $groups;

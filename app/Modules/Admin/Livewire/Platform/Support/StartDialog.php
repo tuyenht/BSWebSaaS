@@ -2,6 +2,7 @@
 
 namespace App\Modules\Admin\Livewire\Platform\Support;
 
+use App\Modules\Admin\Livewire\Concerns\ConsoleOnly;
 use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\SiteOwner;
 use App\Modules\Admin\Support\Sites\SiteDirectory;
@@ -52,6 +53,8 @@ use Livewire\Component;
  */
 final class StartDialog extends Component
 {
+    use ConsoleOnly;
+
     public const int MEMBER_CAP = 50;
 
     public const int REASON_MAX = 500;

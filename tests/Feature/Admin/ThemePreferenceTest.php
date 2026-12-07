@@ -115,7 +115,7 @@ it('drops the whole override on reset so the site default shows through', functi
 
 it('resets only the scheme on the platform console, keeping tenant-plane pins', function (): void {
     $host = (string) config('tenancy.platform_host');
-    $operator = User::factory()->create();
+    $operator = User::factory()->withAuthenticatorApp()->create();
     app(PlatformAccess::class)->onPlatform(fn () => $operator->assignRole('super_admin'));
     app(PlatformAccess::class)->forgetMemo();
 
@@ -136,7 +136,7 @@ it('resets only the scheme on the platform console, keeping tenant-plane pins', 
 
 it('saves the sidebar size from the platform console and renders the console collapsed', function (): void {
     $host = (string) config('tenancy.platform_host');
-    $operator = User::factory()->create();
+    $operator = User::factory()->withAuthenticatorApp()->create();
     app(PlatformAccess::class)->onPlatform(fn () => $operator->assignRole('super_admin'));
     app(PlatformAccess::class)->forgetMemo();
 
@@ -156,7 +156,7 @@ it('saves the sidebar size from the platform console and renders the console col
 
 it('persists on the platform plane through the mirrored route', function (): void {
     $host = (string) config('tenancy.platform_host');
-    $operator = User::factory()->create();
+    $operator = User::factory()->withAuthenticatorApp()->create();
     app(PlatformAccess::class)->onPlatform(fn () => $operator->assignRole('super_admin'));
     app(PlatformAccess::class)->forgetMemo();
 
