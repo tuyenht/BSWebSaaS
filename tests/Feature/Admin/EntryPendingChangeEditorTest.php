@@ -1389,18 +1389,25 @@ it('shows «Chưa sửa được» in the dialog when a sent change is saved, wi
         expect(pcStored($post))->toBe($before)
             ->and(pcChange($post)->content['locales']['vi']['title'])->toBe('Bản đã gửi');
 
-        // «Đóng»: the dialog goes, the typed text stays
+        // «Đóng» hides it in the browser at once and puts the focus back; the server drops it without drawing
+        // the page again, and it leaves the page with the next redraw. The typed text stays.
+        $form->assertSeeHtml('hide() { shut = true; back(); $wire.closeRefusal(); }');
+        $key = fn (): string => preg_match('/wire:key="(entry-refusal-[^"]+)"/', $form->html(), $m) === 1 ? $m[1] : '';
+        $first = $key();
         $form->call('closeRefusal')
             ->assertSet('refusal', null)
-            ->assertDontSeeHtml('data-entry-refusal')
             ->assertSet('title', 'Gõ thêm sau khi gửi');
-        expect(pcStored($post))->toBe($before);
+        expect($form->effects)->not->toHaveKey('html')
+            ->and(pcStored($post))->toBe($before);
+        $form->call('$refresh')->assertDontSeeHtml('data-entry-refusal');
 
-        // «Gửi duyệt thay đổi» of the sent change: the same «Chưa sửa được»
+        // «Gửi duyệt thay đổi» of the sent change: the same «Chưa sửa được», under a new key, so it shows
+        // even where the closed one is still on the page, hidden
         $form->call('submitChange')
             ->assertHasNoErrors()
             ->assertSet('refusal', pcRefusal('locked', 'change_locked'));
-        expect(pcStored($post))->toBe($before);
+        expect(pcStored($post))->toBe($before)
+            ->and($key())->not->toBe('')->not->toBe($first);
     });
 });
 

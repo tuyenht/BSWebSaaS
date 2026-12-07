@@ -1,9 +1,11 @@
 <?php
 
 use App\Modules\Admin\Livewire\Blocks\Library as BlockLibrary;
+use App\Modules\Admin\Livewire\Concerns\EditsButtonActions;
 use App\Modules\Admin\Livewire\Concerns\EditsPendingChange;
 use App\Modules\Admin\Livewire\Concerns\WithMediaLibraryPicker;
 use App\Modules\Admin\Livewire\EmailTemplates;
+use App\Modules\Admin\Livewire\Entries\Editor as EntryEditor;
 use App\Modules\Admin\Livewire\Entries\ReviewChanges;
 use App\Modules\Admin\Livewire\Forms\FormList;
 use App\Modules\Admin\Livewire\Forms\Inbox;
@@ -90,4 +92,7 @@ it('draws nothing again when a question is cancelled or the picker is closed', f
     'inbox' => [Inbox::class, 'cancelErase'],
     'review changes' => [ReviewChanges::class, 'closeChange'],
     'media picker' => [WithMediaLibraryPicker::class, 'closeImagePicker'],
+    'entry editor: stale question' => [EntryEditor::class, 'closeStale'],
+    'entry editor: refused change' => [EditsPendingChange::class, 'closeRefusal'],
+    'block button: file dialog' => [EditsButtonActions::class, 'closeButtonFilePicker'],
 ]);

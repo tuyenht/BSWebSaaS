@@ -3,6 +3,9 @@
     ButtonActions::views(). The kind sits in one button that opens the list of kinds; under it the
     value of that kind. Every call names the button by its path; each typed field is saved and
     checked when it is left (wire:blur), and its problem is read with the field (aria-describedby).
+    The list is drawn by the server when opened (toggleButtonKinds). Closing it happens in the browser at
+    once: `buttonOpen` is set back without a request of its own (the server reads it with the next one),
+    the list hides and the value shows again; the value part is therefore drawn while the list is open too.
 --}}
 @php
     $b = $button;
@@ -18,16 +21,23 @@
     $group = $b['label'] !== '' ? __('entries.btn_group_named', ['label' => $b['label']]) : __('entries.btn_group');
     $fieldEdge = $err !== null ? ' border-danger-text btn-act__in--bad' : ' border-border-input';
 @endphp
-<div class="btn-act" id="{{ $id }}" wire:key="btn-act-{{ $b['fid'] }}" role="group" aria-labelledby="{{ $id }}-t">
+<div class="btn-act" id="{{ $id }}" wire:key="btn-act-{{ $b['fid'] }}" role="group" aria-labelledby="{{ $id }}-t"
+     x-data="{ get open() { return this.$wire.buttonOpen === {{ \Illuminate\Support\Js::from($p) }}; } }">
     <span class="btn-act__title" id="{{ $id }}-t">{{ $title }}</span>
-    <button type="button" class="btn-act__cur" id="{{ $id }}-cur" wire:click="toggleButtonKinds('{{ $p }}')" aria-expanded="{{ $b['open'] ? 'true' : 'false' }}">
+    <button type="button" class="btn-act__cur" id="{{ $id }}-cur" x-on:click="open ? $wire.$set('buttonOpen', null, false) : $wire.toggleButtonKinds({{ \Illuminate\Support\Js::from($p) }})"
+            aria-expanded="{{ $b['open'] ? 'true' : 'false' }}" x-bind:aria-expanded="open ? 'true' : 'false'">
         <x-bs-admin::icon :name="$b['icon']" class="btn-act__glyph" />
         <span class="btn-act__ct"><span class="sr-only">{{ __('entries.btn_doing') }} </span>{{ $kindLabel }}</span>
-        <span class="btn-act__chg">{{ $b['open'] ? __('entries.btn_close') : __('entries.btn_change') }}<x-bs-admin::icon :name="$b['open'] ? 'ri-arrow-up-s' : 'ri-arrow-down-s'" class="btn-act__chg-ic" /></span>
+        @if ($b['open'])
+            {{-- only an open list can be closed in the browser, so only it carries the closed look too --}}
+            <span class="btn-act__chg"><span x-text="open ? {{ \Illuminate\Support\Js::from(__('entries.btn_close')) }} : {{ \Illuminate\Support\Js::from(__('entries.btn_change')) }}">{{ __('entries.btn_close') }}</span><x-bs-admin::icon name="ri-arrow-up-s" class="btn-act__chg-ic" x-show="open" /><x-bs-admin::icon name="ri-arrow-down-s" class="btn-act__chg-ic" x-show="! open" style="display: none" /></span>
+        @else
+            <span class="btn-act__chg">{{ __('entries.btn_change') }}<x-bs-admin::icon name="ri-arrow-down-s" class="btn-act__chg-ic" /></span>
+        @endif
     </button>
 
     @if ($b['open'])
-        <div class="btn-act__list" role="radiogroup" aria-label="{{ $group }}">
+        <div class="btn-act__list" role="radiogroup" aria-label="{{ $group }}" x-show="open">
             @foreach (\App\Modules\Theme\Components\ButtonLink::KINDS as $kind)
                 <button type="button" class="btn-act__mi" role="radio" aria-checked="{{ $kind === $b['kind'] ? 'true' : 'false' }}" wire:click="setButtonKind('{{ $p }}', '{{ $kind }}')">
                     <x-bs-admin::icon :name="\App\Modules\Admin\Support\ButtonActions::ICONS[$kind]" class="btn-act__glyph" />
@@ -38,7 +48,8 @@
                 </button>
             @endforeach
         </div>
-    @else
+    @endif
+    <div class="contents" x-show="! open" @if ($b['open']) style="display: none" @endif>
         @if ($b['auto'])
             <p class="btn-act__hint btn-act__mig"><x-bs-admin::icon name="ri-information" class="btn-act__mig-ic" /><span>{{ __('entries.btn_migrated', ['raw' => $b['raw'], 'kind' => $kindLabel]) }}</span></p>
         @endif
@@ -183,5 +194,5 @@
                 @endif
                 @break
         @endswitch
-    @endif
+    </div>
 </div>
