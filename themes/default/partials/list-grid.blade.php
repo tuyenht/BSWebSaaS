@@ -9,6 +9,9 @@
     of a news list with more than three posts, the newest is the wide featured card above the grid.
     `cards` and `chips` are built by the controller from stored routes; no id reaches the markup.
     `band.pattern` gives the plain band its diagonal pattern (a tag's page).
+    A news list has its own search box beside the chips (`listSearch`: the words typed, and whether its
+    results are shown): a plain GET form to the list itself. Its results are a plain grid, with no featured
+    card, and a search that finds nothing says so.
 --}}
 @php
     $sfKind = in_array($kind ?? 'news', ['product', 'project', 'news', 'job'], true) ? $kind : 'news';
@@ -17,8 +20,11 @@
         ? '(min-width:1360px) 408px, (min-width:1024px) calc((100vw - 8.5rem)/3), (min-width:640px) calc((100vw - 5rem)/2), calc((100vw - 2.75rem)/2)'
         : '(min-width:1360px) 408px, (min-width:1024px) calc((100vw - 8.5rem)/3), (min-width:768px) calc((100vw - 5rem)/2), calc(100vw - 2rem)';
     $sfCards = $cards ?? [];
-    // Page 1 only (no "previous" or "first page" link): a later page is a plain grid.
-    $sfFeatured = $sfKind === 'news' && count($sfCards) > 3 && empty($pagination['prevUrl']) && empty($pagination['firstUrl'])
+    // A news list's search box (beside the chips): the words typed, and whether its results are shown.
+    $sfSearch = $sfKind === 'news' && is_array($listSearch ?? null) ? $listSearch : null;
+    $sfSearching = ($sfSearch['on'] ?? false) === true;
+    // Page 1 only (no "previous" or "first page" link): a later page is a plain grid, and so are search results.
+    $sfFeatured = $sfKind === 'news' && ! $sfSearching && count($sfCards) > 3 && empty($pagination['prevUrl']) && empty($pagination['firstUrl'])
         ? array_shift($sfCards) : null;
     // The lead is the page's one high-priority photo: the band cover, else the featured card, but only
     // when that card has a photo; otherwise the first grid card that has one takes the role.
@@ -46,6 +52,9 @@
         <div class="slot-band">{!! $slotHtml['before_list'] !!}</div>
 @endif
         <div class="sf-container sf-list__body">
+@if ($sfSearch !== null)
+            <div class="sf-list-tools">
+@endif
 @if ($sfChips !== [])
             <nav class="sf-chips" aria-label="{{ __('storefront.filter_categories') }}">
                 <ul class="sf-chips__list">
@@ -54,6 +63,16 @@
 @endforeach
                 </ul>
             </nav>
+@endif
+@if ($sfSearch !== null)
+                <form class="sf-list-search" role="search" aria-label="{{ __('storefront.list_search') }}" action="{{ url()->current() }}" method="get">
+                    <label class="sf-list-search__field">
+                        <span class="sr-only">{{ __('storefront.list_search') }}</span>
+                        <input class="sf-list-search__in" type="search" name="q" value="{{ $sfSearch['q'] ?? '' }}" placeholder="{{ __('storefront.list_search_placeholder') }}" autocomplete="off" enterkeyhint="search" maxlength="{{ \App\Modules\Storefront\Search\SearchText::MAX_LENGTH }}">
+                        <svg class="sf-list-search__icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21 21l-4.35-4.35M17 11a6 6 0 11-12 0 6 6 0 0112 0z"/></svg>
+                    </label>
+                </form>
+            </div>
 @endif
 @if ($sfFeatured !== null)
             @include('theme::partials.sf-card', ['card' => $sfFeatured, 'kind' => 'news', 'level' => 'h2', 'featured' => true, 'sizes' => '(min-width:1360px) 640px, (min-width:1024px) calc((100vw - 4rem)/2), calc(100vw - 2rem)', 'priority' => (empty($band['image']) && ! empty($sfFeatured['image'])) ? 'high' : 'lazy'])
@@ -100,11 +119,20 @@
             </div>
 @else
             <div class="sf-empty-box">
-                <p>{{ __($emptyKey ?? 'storefront.no_posts') }}</p>
+                <p>{{ __($sfSearching ? 'storefront.list_search_none' : ($emptyKey ?? 'storefront.no_posts')) }}</p>
 @if ($sfAll !== null && $sfAll['all'] && ! $sfAll['current'])
                 <a class="sf-empty-box__link" href="{{ $sfAll['url'] }}">{{ $sfAll['name'] }}</a>
 @endif
             </div>
+@if ($sfSearching && ! empty($pagination['nextUrl']))
+            {{-- a large site's search found none in the newest posts it read: older ones may still match --}}
+            <nav class="pagination" aria-label="{{ __('storefront.pagination') }}">
+@if (! empty($pagination['firstUrl']))
+                <a class="pagination__first" href="{{ $pagination['firstUrl'] }}">{{ __('storefront.back_to_first') }}</a>
+@endif
+                <a class="pagination__next" rel="next" href="{{ $pagination['nextUrl'] }}">{{ __('storefront.next_page') }}</a>
+            </nav>
+@endif
 @endif
 @endif
         </div>
