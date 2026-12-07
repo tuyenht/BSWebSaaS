@@ -2,25 +2,46 @@
      component that `use`s WithMediaLibraryPicker; all state/actions live on that trait, so the
      host's own render() needs nothing. Contract kept from v1: openImagePicker(mode) opens it,
      insert dispatches `admin-editor-insert-image` (editor) / addGalleryImage() (gallery) / pickedSingleImage() (single).
-     $pickedIds (optional, from the host view) still marks already-attached gallery items.
+     The host's already-attached gallery items are marked through its pickerPickedIds().
      Focus (design 13, as board 07 opens it): the first control takes it on open, Tab stays inside,
      Esc closes, and on close it goes back to the button that opened the picker — or, when that button
      is gone or hidden (an empty slot that now shows its picture), to the opener's [data-picker-home]
-     area: its visible [data-picker-focus] button («Đổi ảnh»), else its first visible button. Without media.upload there is no upload tab (design 13 tabs="library"). --}}
+     area: its visible [data-picker-focus] button («Đổi ảnh»), else its first visible button. Without media.upload there is no upload tab (design 13 tabs="library").
+     The picker is a Livewire island: its own actions (and an opener marked wire:island="mediaPicker")
+     redraw only the picker, not the host page; an action that changes the host (a pick, an insert, a
+     file trashed) redraws both. ✕, «Hủy», Escape and the backdrop hide it in the browser at once
+     (`shut`) and tell the server without a redraw; each open is keyed afresh, so a late answer to an
+     earlier click never brings a closed picker back. Variables from the including view do not reach
+     an island: the partial asks the host ($this) for what it needs. --}}
+@island(name: 'mediaPicker', always: true)
 @php($mp = $this->mediaPickerState())
+{{-- The picker's frame, empty and busy: the browser shows it the moment an opener is clicked
+     (resources/js/admin-picker-wait.js) and the picker is drawn over it when the server answers.
+     Escape or a click beside it hides it, and the picker then closes as soon as it arrives. Only
+     for who may open the picker (media.view, as openImagePicker checks). --}}
+@can('media.view')
+<div data-picker-wait hidden wire:key="media-picker-wait"
+     class="fixed inset-0 z-90 flex items-center justify-center bg-black/50 p-4 max-[599.98px]:p-0"
+     role="dialog" aria-modal="true" aria-busy="true" aria-label="{{ __('media.picker_title') }}">
+    <div class="h-[min(660px,calc(100dvh-2rem))] w-[min(1040px,calc(100vw-2rem))] rounded-[14px] border border-border-strong bg-surface shadow-[0_24px_60px_-22px_rgba(56,65,74,0.4)] max-[599.98px]:h-dvh max-[599.98px]:w-full max-[599.98px]:rounded-none max-[599.98px]:border-0"></div>
+</div>
+@endcan
 @if ($showImagePicker && ($mp['open'] ?? false))
     @php($canUpload = auth()->user()?->can('media.upload') ?? false)
     @php($words = $mp['words'] ?? null)
+    @php($pickedIds = $this->pickerPickedIds())
+    @php($editorLibraryOnly = ! $this->editorHotlinks())
     <div class="fixed inset-0 z-90 flex items-center justify-center bg-black/50 p-4 max-[599.98px]:p-0"
-         role="dialog" aria-modal="true" aria-label="{{ __('media.picker_title') }}"
-         x-data="{ back: null, home: null, init() { const a = document.activeElement; this.back = a; this.home = a && a.closest ? a.closest('[data-picker-home]') : null; }, destroy() { const b = this.back, h = this.home, seen = (e) => e && e.isConnected && e.getClientRects().length > 0; setTimeout(() => { if (seen(b)) { b.focus(); return; } if (! h || ! h.isConnected) { return; } const f = [...h.querySelectorAll('[data-picker-focus]')].find(seen) || [...h.querySelectorAll('button:not([disabled])')].find(seen); if (f) { f.focus(); } }, 0); } }"
-         x-on:keydown.escape.window="$wire.closeImagePicker()"
-         wire:click.self="closeImagePicker">
+         role="dialog" aria-modal="true" aria-label="{{ __('media.picker_title') }}" wire:key="media-picker-{{ $pickerOpens }}" data-picker-root
+         x-data="{ back: null, home: null, shut: false, init() { const a = document.activeElement; this.back = a; this.home = a && a.closest ? a.closest('[data-picker-home]') : null; }, refocus() { const b = this.back, h = this.home, seen = (e) => e && e.isConnected && e.getClientRects().length > 0; setTimeout(() => { if (seen(b)) { b.focus(); return; } if (! h || ! h.isConnected) { return; } const f = [...h.querySelectorAll('[data-picker-focus]')].find(seen) || [...h.querySelectorAll('button:not([disabled])')].find(seen); if (f) { f.focus(); } }, 0); }, close() { if (this.shut) { return; } this.shut = true; this.refocus(); this.$wire.closeImagePicker(); }, destroy() { if (! this.shut) { this.refocus(); } } }"
+         x-show="! shut"
+         x-on:keydown.escape.window="close()"
+         x-on:click.self="close()">
         {{-- Responsive envelope (handoff Fidelity): caps at 1040×660 but shrinks to the viewport
              (minus a 16px gutter each side) on any smaller screen — 768, 1280, 1920 all fit
              with no horizontal overflow. Below 600px (design 13, phones) it fills the screen with
              no gutter, edge or rounding. Inner panes carry their own breakpoints. --}}
-        <div x-trap="true" class="flex h-[min(660px,calc(100dvh-2rem))] w-[min(1040px,calc(100vw-2rem))] flex-col overflow-hidden rounded-[14px] border border-border-strong bg-surface text-sm text-text shadow-[0_24px_60px_-22px_rgba(56,65,74,0.4)] max-[599.98px]:h-dvh max-[599.98px]:w-full max-[599.98px]:rounded-none max-[599.98px]:border-0">
+        <div x-trap="! shut" class="flex h-[min(660px,calc(100dvh-2rem))] w-[min(1040px,calc(100vw-2rem))] flex-col overflow-hidden rounded-[14px] border border-border-strong bg-surface text-sm text-text shadow-[0_24px_60px_-22px_rgba(56,65,74,0.4)] max-[599.98px]:h-dvh max-[599.98px]:w-full max-[599.98px]:rounded-none max-[599.98px]:border-0">
 
             {{-- Header --}}
             <div class="flex shrink-0 items-center justify-between gap-4 px-5 pb-[9px] pt-[15px]">
@@ -33,7 +54,7 @@
                         <span class="text-xs text-text-muted">{{ $canUpload ? __('media.picker_subtitle') : __('media.picker_subtitle_library') }}</span>
                     </div>
                 </div>
-                <button type="button" wire:click="closeImagePicker" title="{{ __('admin.dismiss') }}"
+                <button type="button" x-on:click="close()" title="{{ __('admin.dismiss') }}"
                         class="hit-area flex size-control items-center justify-center rounded-lg bg-surface-hover text-text-muted transition-colors hover:text-text">
                     <x-bs-admin::icon name="ri-close" class="size-[17px]" />
                 </button>
@@ -83,7 +104,7 @@
             @if ($pickerTab === 'library' && $pickerTrash)
                 <div class="flex shrink-0 items-center gap-3.5 border-t border-border bg-surface px-[18px] py-3">
                     <span class="min-w-0 flex-1 text-[12.5px] text-body-muted">{{ __('media.picker_trash_footer_hint') }}</span>
-                    <button type="button" wire:click="closeImagePicker"
+                    <button type="button" x-on:click="close()"
                             class="shrink-0 rounded-lg border border-border-strong bg-surface px-4 py-[9px] text-[13px] font-medium text-body-text">{{ __('media.picker_cancel') }}</button>
                 </div>
             @else
@@ -115,7 +136,7 @@
                 @else
                     <span class="min-w-0 flex-1 text-[12.5px] text-text-muted max-[599.98px]:order-[-2] max-[599.98px]:basis-full">{{ $words['note'] ?? __('media.picker_footer_hint') }}</span>
                 @endif
-                <button type="button" wire:click="closeImagePicker"
+                <button type="button" x-on:click="close()"
                         class="shrink-0 rounded-lg border border-border-strong bg-surface px-4 py-[9px] text-[13px] font-medium text-text max-[599.98px]:min-h-control max-[599.98px]:min-w-fit max-[599.98px]:flex-[1_1_0]">{{ __('media.picker_cancel') }}</button>
                 @if ($pickCount === 0)
                     <span id="mp-ihint" role="status" aria-live="polite" class="absolute size-px overflow-hidden" x-bind:class="hint ? 'static! size-auto! overflow-visible! max-[599.98px]:order-[-1] max-[599.98px]:basis-full' : ''"><span x-show="hint" x-cloak class="inline-flex items-center gap-1.5 text-[12.5px] font-semibold leading-normal text-warning-text"><x-bs-admin::icon name="ri-information" class="size-ic shrink-0" />{{ __('media.picker_pick_first') }}</span></span>
@@ -133,3 +154,4 @@
         </div>
     </div>
 @endif
+@endisland

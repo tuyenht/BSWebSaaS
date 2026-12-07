@@ -25,6 +25,7 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Number;
 use Illuminate\View\View;
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\Renderless;
 use Livewire\Component;
 
 /**
@@ -124,6 +125,7 @@ final class Permalinks extends Component
         $this->load();
     }
 
+    #[Renderless]
     public function cancelConfirm(): void
     {
         $this->authorized();
