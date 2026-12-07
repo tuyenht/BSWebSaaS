@@ -23,7 +23,8 @@ use Illuminate\Support\Facades\DB;
  *    separate operation, because it moves every canonical URL;
  *  - hiding a language from editors also hides it from visitors (public implies enabled);
  *  - a language cannot be made public while a permalink section uses its code as the base segment;
- *  - switching a language on counts against the plan's `locales.max`, the default included. A site
+ *  - switching a language on counts against the site's language limit (Entitlement::localeLimit: the
+ *    plan's `locales.max` plus the languages bought for it), the default included. A site
  *    already above its limit keeps what it has; it just cannot switch on another.
  *
  * Who may change site settings is the caller's check; this enforces the site's data rules and plan
@@ -68,7 +69,7 @@ final readonly class ConfigureSiteLocale
 
             $switchingOn = $enabled && ($row === null || ! $row->enabled);
             if ($switchingOn) {
-                $limit = (int) $this->entitlement->featureValue('locales.max');
+                $limit = $this->entitlement->localeLimit();
                 if (SiteLocaleModel::query()->where('enabled', true)->count() >= $limit) {
                     throw new SiteLocaleChangeRejectedException('limit_reached');
                 }

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Support\Mail;
 
 use App\Modules\Shared\Support\RichTextSanitizer;
+use App\Modules\Theme\Theming\ReadableColor;
 use DOMDocument;
 use DOMElement;
 use DOMNode;
@@ -304,7 +305,8 @@ final class MailTemplateRenderer
         $a->setAttribute('href', $filled);
         $a->setAttribute('target', '_blank');
         $a->setAttribute('rel', 'noopener');
-        $a->setAttribute('style', 'color:'.$color.';text-decoration:underline;');
+        // link words are small text on the white card: a light brand colour (amber) is deepened, hue kept, until it reads 4.5:1
+        $a->setAttribute('style', 'color:'.(ReadableColor::on($color, '#ffffff') ?? '#18181b').';text-decoration:underline;');
     }
 
     /** @param  list<string>  $schemes */
