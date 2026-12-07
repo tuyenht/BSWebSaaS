@@ -6,6 +6,8 @@ namespace App\Modules\Shared\Ai\Console;
 
 use App\Modules\Shared\Ai\AiGateway;
 use App\Modules\Shared\Ai\AiTask;
+use App\Modules\Shared\Ai\TranslationContext;
+use App\Modules\Shared\Ai\TranslationRole;
 use App\Modules\Shared\Ai\TranslationScore;
 use App\Modules\Shared\Support\Cast;
 use Illuminate\Console\Command;
@@ -20,8 +22,10 @@ use JsonException;
  *
  * Calls the provider for real (one call per model and language, through AiGateway::probe: no website,
  * no quota); run it on the server through a `server-task` issue. Tests fake the agent. Prints no
- * key and no sample text. P0 knows the translation job only; the results are printed, not stored
- * (P1 keeps them in `ai_eval_runs`).
+ * key and no sample text. A sample file may say what its texts are (`context`: the kind of page, a
+ * navigation page, the brand and the places of the page titles in `texts`, from 0), sent as the
+ * website's editor sends it (TranslationContext). P0 knows the translation job only; the results are
+ * printed, not stored (P1 keeps them in `ai_eval_runs`).
  */
 final class AiEvalCommand extends Command
 {
@@ -60,7 +64,7 @@ final class AiEvalCommand extends Command
             $all = ['score' => 0.0, 'texts' => 0, 'cost' => 0.0, 'ms' => 0, 'errors' => 0];
             foreach ($sets as $set) {
                 foreach ($set['references'] as $to => $references) {
-                    $run = $ai->probe($set['texts'], $set['from'], $to, $model);
+                    $run = $ai->probe($set['texts'], $set['from'], $to, $model, $set['context']);
                     $score = 0.0;
                     foreach ($set['texts'] as $i => $source) {
                         $score += TranslationScore::of($source, $run['answers'][$i] ?? null, $references[$i] ?? '');
@@ -112,7 +116,7 @@ final class AiEvalCommand extends Command
      * The sample files of a folder, each read and checked: a source language, the texts, and per target
      * language one reference per text. A file that does not hold that is skipped.
      *
-     * @return list<array{name: string, from: string, texts: list<string>, references: array<string, list<string>>}>
+     * @return list<array{name: string, from: string, texts: list<string>, references: array<string, list<string>>, context: TranslationContext|null}>
      */
     private static function sets(string $dir): array
     {
@@ -138,9 +142,31 @@ final class AiEvalCommand extends Command
             if ($texts === [] || $references === [] || $from === '') {
                 continue;
             }
-            $sets[] = ['name' => Cast::string($data['name'] ?? null, basename($file, '.json')), 'from' => $from, 'texts' => $texts, 'references' => $references];
+            $sets[] = ['name' => Cast::string($data['name'] ?? null, basename($file, '.json')), 'from' => $from, 'texts' => $texts, 'references' => $references, 'context' => self::sampleContext($data['context'] ?? null, count($texts))];
         }
 
         return $sets;
+    }
+
+    /** A sample file's `context`, or null when it has none. */
+    private static function sampleContext(mixed $data, int $count): ?TranslationContext
+    {
+        if (! is_array($data)) {
+            return null;
+        }
+        $roles = [];
+        foreach (Cast::arr($data['titles'] ?? null) as $position) {
+            if (is_int($position) && $position >= 0 && $position < $count) {
+                $roles[$position] = [TranslationRole::Title];
+            }
+        }
+        $brand = trim(Cast::string($data['brand'] ?? null));
+
+        return new TranslationContext(
+            kind: Cast::string($data['kind'] ?? null) === 'post' ? 'post' : 'page',
+            navigation: ($data['navigation'] ?? false) === true,
+            brand: $brand !== '' ? $brand : null,
+            roles: $roles,
+        );
     }
 }

@@ -40,6 +40,25 @@ it('scores each model on the samples, per language, with its cost and latency', 
     TextTranslationAgent::assertPromptedTimes(6);
 });
 
+it('sends the An Vinh sample as one navigation page with a single title, and the preferred label of that title only', function (): void {
+    TextTranslationAgent::fake(fn (string $prompt): array => ['translations' => json_decode($prompt, true)]);
+
+    Artisan::call('ai:eval', ['task' => 'translate', '--model' => ['model-a']]);
+
+    TextTranslationAgent::assertPrompted(function ($prompt): bool {
+        $instructions = (string) $prompt->agent->instructions();
+
+        return str_contains($instructions, 'into English (en)')
+            && str_contains($instructions, 'whose brand is "Cơ Khí Chính Xác An Vinh"')
+            && str_contains($instructions, '- 10: the page title;')
+            && str_contains($instructions, "This page is one of the website's navigation pages")
+            && str_contains($instructions, '- "Giới thiệu" → "About Us"')
+            && ! str_contains($instructions, '- 11')
+            && ! str_contains($instructions, 'Company Profile')
+            && ! str_contains($instructions, '→ "Contact"');
+    });
+});
+
 it('prints a failed call as an error, not a crash', function (): void {
     TextTranslationAgent::fake(fn (): array => ['translations' => ['too few']]);
 
