@@ -153,7 +153,7 @@ it('logs the user in with a single-use recovery code', function (): void {
     $this->assertAuthenticatedAs($user);
 });
 
-it('logs the user in with a recovery code typed in capitals, as the email change step takes it', function (): void {
+it('logs the user in with a recovery code typed in small letters, as the email change step takes it', function (): void {
     $service = app(TwoFactorService::class);
     $secret = $service->generateSecret();
     $user = User::factory()->create();
@@ -163,12 +163,31 @@ it('logs the user in with a recovery code typed in capitals, as the email change
 
     Livewire::test(TwoFactorChallenge::class)
         ->set('useRecovery', true)
-        ->set('code', strtoupper($recovery))
+        ->set('code', strtolower($recovery))
         ->call('verify')
         ->assertHasNoErrors()
         ->assertRedirect(route('admin.dashboard'));
 
     $this->assertAuthenticatedAs($user);
+});
+
+it('logs the user in with a recovery code issued earlier as 10 small letters and digits, once', function (): void {
+    $service = app(TwoFactorService::class);
+    $secret = $service->generateSecret();
+    $user = User::factory()->create();
+    $service->enable($user, $secret, totpCode($secret, -1));
+    $user->forceFill(['two_factor_recovery_codes' => ['abcde-12345', 'fghij-67890']])->save();
+    session(['2fa.user_id' => $user->getAuthIdentifier()]);
+
+    Livewire::test(TwoFactorChallenge::class)
+        ->set('useRecovery', true)
+        ->set('code', 'ABCDE 12345')
+        ->call('verify')
+        ->assertHasNoErrors()
+        ->assertRedirect(route('admin.dashboard'));
+
+    $this->assertAuthenticatedAs($user);
+    expect($user->fresh()->two_factor_recovery_codes)->toBe(['fghij-67890']);
 });
 
 it('rejects an invalid TOTP code and stays guest', function (): void {

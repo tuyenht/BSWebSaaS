@@ -11,6 +11,7 @@ use App\Modules\Admin\Support\Mail\MailTemplateStore;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Theme\Theming\ReadableColor;
 use Illuminate\Auth\Notifications\VerifyEmail;
 use Illuminate\Database\QueryException;
 use Illuminate\Notifications\AnonymousNotifiable;
@@ -203,6 +204,19 @@ it('opens only the templates of the website\'s modules, and only in its language
             ->call('pickLang', 'en')               // not one of the website's languages
             ->assertSet('lang', 'vi');
     });
+});
+
+it('writes a link in the website colour, deepened when that colour is too light to read on white', function (): void {
+    $r = app(MailTemplateRenderer::class);
+    $body = '<p>Xem <a href="https://a.test/">trang của chúng tôi</a> nhé.</p>';   // a link inside a sentence (a link alone on its line becomes a button)
+
+    $dark = $r->html($body, [], '#2050a0', '#ffffff');
+    expect($dark)->toContain('style="color:#2050a0;text-decoration:underline;"');   // a readable colour stays as chosen
+
+    $amber = $r->html($body, [], '#f59e0b', '#212529');
+    preg_match('/<a [^>]*style="color:(#[0-9a-f]{6});/', $amber, $m);
+    expect($m[1] ?? null)->not->toBeNull()->not->toBe('#f59e0b')
+        ->and(ReadableColor::ratio($m[1], '#ffffff'))->toBeGreaterThanOrEqual(4.5);   // the amber link is deepened until it reads
 });
 
 it('fills the variables after cleaning: a link only with a web address, every other value as text', function (): void {

@@ -12,6 +12,10 @@
         'width' => ['narrow', 'contained', 'full'],
         'align' => ['left', 'center'],
     ];
+    // board 27's order: the site's choice, none, the rule across the row, then the shapes
+    $decor = ['inherit', 'none', ...\App\Modules\Theme\Theming\HeadingDecor::RULE_STYLES, ...\App\Modules\Theme\Theming\HeadingDecor::STYLES];
+    $headDecor = in_array($props['heading_decor'] ?? null, $decor, true) ? $props['heading_decor'] : 'inherit';
+    $headAlign = ($props['heading_align'] ?? null) === 'left' ? 'left' : 'center';
     $hideOn = $props['hide_on'] ?? 'none';
     $motion = in_array($props['motion'] ?? null, \App\Modules\Theme\Components\StyleProps::MOTION, true) ? $props['motion'] : 'auto';
     $autoMotion = \App\Modules\Theme\Components\StyleProps::autoMotion($block['type']);
@@ -99,6 +103,25 @@
                 </div>
             </div>
         @endforeach
+        @if ($look['heading'] ?? false)
+            {{-- board 27: a block that draws a section heading — its alignment, then its decoration --}}
+            <div class="block-look__setting" role="group" aria-labelledby="{{ $idp ?? '' }}look-{{ $i }}-heading_align">
+                <span class="block-look__label" id="{{ $idp ?? '' }}look-{{ $i }}-heading_align">{{ __('entries.prop.heading_align') }}</span>
+                <div class="seg seg-soft">
+                    @foreach (['center', 'left'] as $value)
+                        <button type="button" wire:click="setLook({{ $i }}, 'heading_align', '{{ $value }}')" aria-pressed="{{ $headAlign === $value ? 'true' : 'false' }}">{{ __('entries.look_align_'.$value) }}</button>
+                    @endforeach
+                </div>
+            </div>
+            <div class="block-look__setting">
+                <label class="block-look__label" for="{{ $idp ?? '' }}look-{{ $i }}-heading_decor">{{ __('entries.prop.heading_decor') }}</label>
+                <select id="{{ $idp ?? '' }}look-{{ $i }}-heading_decor" wire:change="setLook({{ $i }}, 'heading_decor', $event.target.value)" class="field block w-full rounded border border-border-input bg-surface px-3 font-normal text-text transition-colors focus:border-primary-text">
+                    @foreach ($decor as $value)
+                        <option value="{{ $value }}" @selected($headDecor === $value)>{{ in_array($value, ['inherit', 'none'], true) ? __('entries.look_heading_decor_'.$value) : __('entries.opt_heading_decor_'.$value) }}</option>
+                    @endforeach
+                </select>
+            </div>
+        @endif
         <div>
             <button type="button" role="switch" class="switch-row" wire:click="toggleLookSplit({{ $i }})" aria-checked="{{ $look['split'] ? 'true' : 'false' }}">{{ __('entries.look_split') }}</button>
             @foreach (['corner', 'shadow'] as $prop)

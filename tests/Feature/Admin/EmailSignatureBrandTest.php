@@ -242,6 +242,39 @@ it('draws the logo, the colour and the filled signature into every mail', functi
         ->not->toContain('{site_tagline}');
 });
 
+it('opens a website\'s mail with its logo centred above the card, as the system\'s own mail does', function (): void {
+    $logo = esbLogo();
+    esbIdentity(['brand_name' => 'Cơ khí An Vinh']);
+    app(Tenancy::class)->enter(1, function () use ($logo): void {
+        app(SettingsRepository::class)->put('email', 'brand', ['logo_media_id' => $logo->id, 'color' => '#9d174d']);
+    });
+
+    $html = esbMail();
+    $header = (string) preg_replace('/\s+/', ' ', (string) strstr((string) strstr($html, 'class="header"'), 'class="inner-body"', true));
+
+    // the logo sits in the frame's centred header row, before the card opens
+    expect($header)->toContain('s/library/logo-an-vinh')->toContain('alt="Cơ khí An Vinh"')
+        // and no longer inside the card (the signature band under it keeps its own copy)
+        ->and((string) strstr((string) strstr($html, 'class="inner-body"'), 'fafbfc', true))->not->toContain('s/library/logo-an-vinh');
+});
+
+it('keeps the greeting in the frame\'s dark heading: the website\'s colour is for its buttons only', function (): void {
+    esbIdentity(['brand_name' => 'Cơ khí An Vinh']);
+    app(Tenancy::class)->enter(1, function (): void {
+        app(SettingsRepository::class)->put('email', 'brand', ['logo_media_id' => null, 'color' => '#9d174d']);
+    });
+
+    $html = esbMail();
+    preg_match('/<h1[^>]*>\s*Xin chào\s*<\/h1>/u', $html, $h1);
+    $header = (string) strstr((string) strstr($html, 'class="header"'), 'class="inner-body"', true);
+
+    expect($h1)->not->toBeEmpty()
+        ->and($h1[0])->not->toContain('#9d174d')
+        // with no logo, the website's name is the header, above the card
+        ->and($header)->toContain('Cơ khí An Vinh')
+        ->and($html)->toContain('background-color: #9d174d');
+});
+
 it('writes the signature into the plain-text part too', function (): void {
     esbIdentity(['brand_name' => 'An Vinh', 'hotline' => '0909 123 456']);
     app(Tenancy::class)->enter(1, fn () => app(SettingsRepository::class)->put('email', 'signature', ['layout' => 'text', 'html' => null]));

@@ -9,7 +9,9 @@ use Illuminate\Support\Facades\DB;
  * Two translations of one website racing for its last AI words of the month. Each charges its words
  * in one statement (an upsert that refuses to go past the limit), so the second waits on the month's
  * row until the first commits, then sees the first's count and is refused: the quota is never
- * passed and nothing is counted twice. Another website does not wait.
+ * passed and nothing is counted twice. Another website does not wait. The translate screen adds cache locks on
+ * top (one call per website, EntryAiTranslation), so in the app the row is held only briefly; this is
+ * the guarantee underneath, whatever calls charge().
  *
  * PHP runs one statement at a time, so the race is staged on two real connections: the first
  * translation's charge runs on pgsql_admin and stays uncommitted while the second runs on the app
