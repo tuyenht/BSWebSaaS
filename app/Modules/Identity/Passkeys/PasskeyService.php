@@ -1,0 +1,318 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Identity\Passkeys;
+
+use App\Modules\Identity\Models\Passkey;
+use App\Modules\Identity\Models\User;
+use Illuminate\Support\Facades\DB;
+use ParagonIE\ConstantTime\Base64UrlSafe;
+use Symfony\Component\Serializer\Encoder\JsonEncode;
+use Symfony\Component\Serializer\Normalizer\AbstractObjectNormalizer;
+use Symfony\Component\Serializer\SerializerInterface;
+use Throwable;
+use Webauthn\AttestationStatement\AttestationStatementSupportManager;
+use Webauthn\AttestationStatement\NoneAttestationStatementSupport;
+use Webauthn\AuthenticatorAssertionResponse;
+use Webauthn\AuthenticatorAssertionResponseValidator;
+use Webauthn\AuthenticatorAttestationResponse;
+use Webauthn\AuthenticatorAttestationResponseValidator;
+use Webauthn\AuthenticatorSelectionCriteria;
+use Webauthn\CeremonyStep\CeremonyStepManagerFactory;
+use Webauthn\CredentialRecord;
+use Webauthn\Denormalizer\WebauthnSerializerFactory;
+use Webauthn\PublicKeyCredential;
+use Webauthn\PublicKeyCredentialCreationOptions;
+use Webauthn\PublicKeyCredentialDescriptor;
+use Webauthn\PublicKeyCredentialParameters;
+use Webauthn\PublicKeyCredentialRequestOptions;
+use Webauthn\PublicKeyCredentialRpEntity;
+use Webauthn\PublicKeyCredentialUserEntity;
+
+/**
+ * A member's passkeys: making one (registration) and proving one (assertion), on one host.
+ *
+ * A passkey is bound to the exact host it is made on: the relying party id is that host and the
+ * browser's origin must be exactly `https://<host>` (no other port, no subdomain). Each ceremony
+ * starts with options that carry a fresh 32-byte challenge, kept in the session with the member,
+ * the host and an expiry; finishing pulls it from the session BEFORE checking the browser's answer,
+ * so a challenge is used once whatever the outcome. The authenticator learns the member's ulid as
+ * the user handle, never the bigint id.
+ *
+ * Every refusal (expired or missing challenge, another member or host, wrong origin, bad signature,
+ * a sign counter that went backwards, malformed input) reads the same to the caller: false/null.
+ * The reason stays in the library; nothing here tells an attacker which check failed.
+ *
+ * Nothing here is on record: the Audit module sits above Identity, so the admin side
+ * (Admin\Support\AccountPasskeys, PasskeySignIn) writes the audit lines.
+ */
+final readonly class PasskeyService
+{
+    /** Passkeys one member may hold on one host. */
+    public const int MAX_PER_HOST = 10;
+
+    /** How long the browser may take, and how long a challenge stays usable (seconds). */
+    public const int TTL = 300;
+
+    private const string REGISTER = 'passkey.register';
+
+    private const string ASSERT = 'passkey.assert';
+
+    /** COSE ids: ES256 (every platform authenticator), RS256 (Windows Hello on older builds). */
+    private const array ALGORITHMS = [-7, -257];
+
+    private SerializerInterface $serializer;
+
+    public function __construct()
+    {
+        $this->serializer = (new WebauthnSerializerFactory(
+            new AttestationStatementSupportManager([new NoneAttestationStatementSupport]),
+        ))->create();
+    }
+
+    /**
+     * The options for navigator.credentials.create() (JSON), and the challenge kept for register().
+     * The member's passkeys on this host are excluded, so one authenticator is not added twice.
+     */
+    public function registrationOptions(User $user, string $host): string
+    {
+        $options = PublicKeyCredentialCreationOptions::create(
+            rp: PublicKeyCredentialRpEntity::create($host, $host),
+            user: PublicKeyCredentialUserEntity::create($user->email, $user->ulid, $user->name !== '' ? $user->name : $user->email),
+            challenge: random_bytes(32),
+            pubKeyCredParams: array_map(PublicKeyCredentialParameters::createPk(...), self::ALGORITHMS),
+            authenticatorSelection: AuthenticatorSelectionCriteria::create(
+                userVerification: AuthenticatorSelectionCriteria::USER_VERIFICATION_REQUIREMENT_PREFERRED,
+                residentKey: AuthenticatorSelectionCriteria::RESIDENT_KEY_REQUIREMENT_PREFERRED,
+            ),
+            attestation: PublicKeyCredentialCreationOptions::ATTESTATION_CONVEYANCE_PREFERENCE_NONE,
+            excludeCredentials: $this->descriptors($user, $host),
+            timeout: self::TTL * 1000,
+        );
+
+        return $this->remember(self::REGISTER, $user, $host, $options);
+    }
+
+    /**
+     * Checks the browser's answer to registrationOptions() and keeps the new passkey. Null when it
+     * is refused, when the member already holds MAX_PER_HOST passkeys on this host, or when the
+     * same authenticator credential is already on record (for anyone).
+     */
+    public function register(User $user, string $host, string $response, ?string $name = null): ?Passkey
+    {
+        $options = $this->recall(self::REGISTER, $user, $host, PublicKeyCredentialCreationOptions::class);
+        $credential = $this->credential($response);
+        if ($options === null || $credential === null || ! $credential->response instanceof AuthenticatorAttestationResponse) {
+            return null;
+        }
+
+        try {
+            $record = AuthenticatorAttestationResponseValidator::create($this->ceremonies($host)->creationCeremony())
+                ->check($credential->response, $options, $host);
+        } catch (Throwable) {
+            return null;
+        }
+
+        $credentialId = Base64UrlSafe::encodeUnpadded($record->publicKeyCredentialId);
+        $label = $name === null ? null : (mb_substr(trim($name), 0, 80) ?: null);
+
+        $passkey = DB::transaction(function () use ($user, $host, $credentialId, $record, $label): ?Passkey {
+            // the member row is the lock that makes the cap hold for adds sent side by side
+            User::query()->whereKey($user->id)->lockForUpdate()->value('id');
+            if (Passkey::query()->where('user_id', $user->id)->where('rp_id', $host)->count() >= self::MAX_PER_HOST
+                || Passkey::query()->where('credential_id', $credentialId)->exists()) {
+                return null;
+            }
+
+            return Passkey::query()->create([
+                'user_id' => $user->id,
+                'rp_id' => $host,
+                'credential_id' => $credentialId,
+                'credential' => $this->store($record),
+                'name' => $label,
+            ]);
+        });
+
+        return $passkey;
+    }
+
+    /** Whether the member holds a passkey for this host (the sign-in step offers it only then). */
+    public function has(User $user, string $host): bool
+    {
+        return Passkey::query()->where('user_id', $user->id)->where('rp_id', $host)->exists();
+    }
+
+    /**
+     * The options for navigator.credentials.get() (JSON), listing only the member's passkeys on
+     * this host; null when there are none (no challenge is kept then).
+     */
+    public function assertionOptions(User $user, string $host): ?string
+    {
+        $allowed = $this->descriptors($user, $host);
+        if ($allowed === []) {
+            return null;
+        }
+
+        $options = PublicKeyCredentialRequestOptions::create(
+            challenge: random_bytes(32),
+            rpId: $host,
+            allowCredentials: $allowed,
+            userVerification: PublicKeyCredentialRequestOptions::USER_VERIFICATION_REQUIREMENT_PREFERRED,
+            timeout: self::TTL * 1000,
+        );
+
+        return $this->remember(self::ASSERT, $user, $host, $options);
+    }
+
+    /**
+     * Checks the browser's answer to assertionOptions(): one of THIS member's passkeys on THIS host
+     * signed THIS challenge. On success the sign counter and last use are saved under a row lock,
+     * so two answers sent side by side cannot both pass the counter check.
+     */
+    public function verify(User $user, string $host, string $response): bool
+    {
+        $options = $this->recall(self::ASSERT, $user, $host, PublicKeyCredentialRequestOptions::class);
+        $credential = $this->credential($response);
+        if ($options === null || $credential === null || ! $credential->response instanceof AuthenticatorAssertionResponse) {
+            return false;
+        }
+        $assertion = $credential->response;
+        $credentialId = Base64UrlSafe::encodeUnpadded($credential->rawId);
+
+        return DB::transaction(function () use ($user, $host, $credentialId, $assertion, $options): bool {
+            $passkey = Passkey::query()
+                ->where('user_id', $user->id)
+                ->where('rp_id', $host)
+                ->where('credential_id', $credentialId)
+                ->lockForUpdate()
+                ->first();
+            $record = $passkey === null ? null : $this->load($passkey->credential);
+            if ($passkey === null || $record === null) {
+                return false;
+            }
+
+            try {
+                $record = AuthenticatorAssertionResponseValidator::create($this->ceremonies($host)->requestCeremony())
+                    ->check($record, $assertion, $options, $host, $user->ulid);
+            } catch (Throwable) {
+                return false;
+            }
+
+            $passkey->forceFill(['credential' => $this->store($record), 'last_used_at' => now()])->save();
+
+            return true;
+        });
+    }
+
+    /** Removes one of the member's own passkeys by its ulid; the removed one, or null when there is no such passkey. */
+    public function remove(User $user, string $ulid): ?Passkey
+    {
+        $passkey = Passkey::query()->where('user_id', $user->id)->where('ulid', $ulid)->first();
+        $passkey?->delete();
+
+        return $passkey;
+    }
+
+    /** @return list<PublicKeyCredentialDescriptor> */
+    private function descriptors(User $user, string $host): array
+    {
+        $descriptors = [];
+        foreach (Passkey::query()->where('user_id', $user->id)->where('rp_id', $host)->pluck('credential') as $stored) {
+            $record = is_array($stored) ? $this->load($stored) : null;
+            if ($record !== null) {
+                $descriptors[] = $record->getPublicKeyCredentialDescriptor();
+            }
+        }
+
+        return $descriptors;
+    }
+
+    /** The checks for this host: the origin must be exactly https://<host>, no subdomain. */
+    private function ceremonies(string $host): CeremonyStepManagerFactory
+    {
+        $factory = new CeremonyStepManagerFactory;
+        $factory->setAllowedOrigins(['https://'.$host], false);
+
+        return $factory;
+    }
+
+    private function remember(string $kind, User $user, string $host, PublicKeyCredentialCreationOptions|PublicKeyCredentialRequestOptions $options): string
+    {
+        $json = $this->serializer->serialize($options, 'json', [
+            AbstractObjectNormalizer::SKIP_NULL_VALUES => true,
+            JsonEncode::OPTIONS => JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES,
+        ]);
+        session()->put($kind, [
+            'user' => $user->id,
+            'host' => $host,
+            'until' => now()->getTimestamp() + self::TTL,
+            'options' => $json,
+        ]);
+
+        return $json;
+    }
+
+    /**
+     * The options kept by remember(), taken out of the session first: null when there are none,
+     * they ran out, or they were made for another member or host.
+     *
+     * @template T of PublicKeyCredentialCreationOptions|PublicKeyCredentialRequestOptions
+     *
+     * @param  class-string<T>  $class
+     * @return T|null
+     */
+    private function recall(string $kind, User $user, string $host, string $class): ?object
+    {
+        $kept = session()->pull($kind);
+        if (! is_array($kept)
+            || ($kept['user'] ?? null) !== $user->id
+            || ($kept['host'] ?? null) !== $host
+            || ! is_int($kept['until'] ?? null) || $kept['until'] < now()->getTimestamp()
+            || ! is_string($kept['options'] ?? null)) {
+            return null;
+        }
+
+        try {
+            $options = $this->serializer->deserialize($kept['options'], $class, 'json');
+        } catch (Throwable) {
+            return null;
+        }
+
+        return $options instanceof $class ? $options : null;
+    }
+
+    private function credential(string $response): ?PublicKeyCredential
+    {
+        if ($response === '' || strlen($response) > 65_536) {
+            return null;
+        }
+
+        try {
+            return $this->serializer->deserialize($response, PublicKeyCredential::class, 'json');
+        } catch (Throwable) {
+            return null;
+        }
+    }
+
+    /** @return array<string, mixed> */
+    private function store(CredentialRecord $record): array
+    {
+        $decoded = json_decode($this->serializer->serialize($record, 'json', [
+            AbstractObjectNormalizer::SKIP_NULL_VALUES => true,
+        ]), true, flags: JSON_THROW_ON_ERROR);
+
+        /** @var array<string, mixed> $decoded a JSON object: the record's fields by name */
+        return $decoded;
+    }
+
+    /** @param  array<mixed>  $stored */
+    private function load(array $stored): ?CredentialRecord
+    {
+        try {
+            return $this->serializer->deserialize(json_encode($stored, JSON_THROW_ON_ERROR), CredentialRecord::class, 'json');
+        } catch (Throwable) {
+            return null;
+        }
+    }
+}
