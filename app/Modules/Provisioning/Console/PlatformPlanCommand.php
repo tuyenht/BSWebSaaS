@@ -134,21 +134,30 @@ final class PlatformPlanCommand extends Command
             return self::FAILURE;
         }
 
-        /** @var array<string, bool|int> $grants */
-        $grants = PlanFeature::query()->where('plan_id', $plan->id)->pluck('value', 'feature_key')->all();
+        // The table is read and written under the plan row lock, as every other writer of a plan takes
+        // it first: a change made meanwhile (another run, the plan screen) is never written over.
+        $grants = DB::transaction(function () use ($plan, $feature, $raw): array {
+            Plan::query()->whereKey($plan->id)->lockForUpdate()->value('id');
 
-        if ($raw === null) {
-            unset($grants[$feature]);
-        } else {
-            $grants[$feature] = match (true) {
-                in_array($raw, ['on', 'true'], true) => true,
-                in_array($raw, ['off', 'false'], true) => false,
-                ctype_digit($raw) => (int) $raw,
-                default => -1,   // not a value of any kind: refused below as wrong_kind
-            };
-        }
+            /** @var array<string, bool|int> $grants */
+            $grants = PlanFeature::query()->where('plan_id', $plan->id)->pluck('value', 'feature_key')->all();
 
-        app(SetPlanFeatures::class)->handle($plan, $grants);
+            if ($raw === null) {
+                unset($grants[$feature]);
+            } else {
+                $grants[$feature] = match (true) {
+                    in_array($raw, ['on', 'true'], true) => true,
+                    in_array($raw, ['off', 'false'], true) => false,
+                    ctype_digit($raw) => (int) $raw,
+                    default => -1,   // not a value of any kind: refused below as wrong_kind
+                };
+            }
+
+            app(SetPlanFeatures::class)->handle($plan, $grants);
+
+            return $grants;
+        });
+
         $this->audit('provisioning.plan.features_changed', ['plan' => $plan->key, 'features' => $grants]);
 
         return $this->done();
