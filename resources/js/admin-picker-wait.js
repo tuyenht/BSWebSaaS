@@ -8,8 +8,12 @@
 //   that closes at once;
 // - while an action of the picker is on its way, the element it came from cannot send another, and
 //   while an opener is on its way no other opener of that page can. Livewire marks the clicked element
-//   [data-loading] meanwhile.
+//   [data-loading] meanwhile. The shared guard (admin-click-guard.js, hooked first) already drops a second
+//   click on any element; this one keeps its own for the picker and adds the one-opener-at-a-time rule.
+//   Both drop through drop(), so a click Livewire had queued is not sent later after all.
 // `node --test tests/js/admin-picker-wait.test.mjs`.
+
+import { drop } from './admin-click-guard.js';
 
 const ISLAND = 'mediaPicker';
 // the second tap of a double tap lands on the frame: a click on it this soon is not a way out
@@ -75,14 +79,14 @@ function closeArrived(component, win) {
 }
 
 export function guard({ action, onFinish }, doc = document) {
-    if (! forPicker(action)) {
+    if (! forPicker(action) || action.isCancelled?.()) {
         return;
     }
     // a click (wire:click) only: a field's typing (wire:model) must never be dropped
     const el = action.origin?.directive?.value === 'click' ? action.origin.el ?? null : null;
     const opener = opens(action);
     if ((el && sending.has(el)) || (opener && opening.has(action.component))) {
-        action.cancel();
+        drop(action);
         return;
     }
     if (el) {
