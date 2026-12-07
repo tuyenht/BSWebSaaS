@@ -1,7 +1,8 @@
 // Passkeys in the browser (resources/js/admin-passkey.js) without a browser: base64url both ways, the
 // options parsed with and without the browser's JSON helpers, the answer's JSON, how a prompt that
 // ended is read, the signals that do nothing where the browser lacks them, and the account card's
-// part (unsupported flag, answers handed to Livewire, an aborted prompt dropped).
+// part and the sign-in step's part (unsupported flag, answers handed to Livewire, an aborted prompt dropped,
+// fresh options opened from the click, the offer after a code).
 // `node --test tests/js/admin-passkey.test.mjs`.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -163,4 +164,155 @@ test('the card hands the answer back, and drops the answer of a prompt it aborte
     await running;
     assert.deepEqual(slow.sent, []);
     assert.equal(typeof release, 'function');
+});
+
+// ── the sign-in step's part (bsPasskeyStep) ─────────────────────────────────────────────
+
+const REQUEST = JSON.stringify({ challenge: '-_8', rpId: 'a.test', allowCredentials: [{ type: 'public-key', id: 'BAU' }] });
+
+function stepPart(w, wire = {}) {
+    const sent = [];
+    const watched = {};
+    Object.assign(globalThis, { PublicKeyCredential: w.PublicKeyCredential });
+    Object.defineProperty(globalThis, 'navigator', { value: w.navigator, configurable: true, writable: true });
+    const p = m.bsPasskeyStep();
+    p.$wire = {
+        pkSupported: true,
+        pkMsg: '',
+        pkOptions: REQUEST,
+        offerOptions: OPTIONS,
+        $set: (k, v) => sent.push(['$set', k, v]),
+        $watch: (k, fn) => { watched[k] = fn; },
+        $refresh: () => sent.push(['refresh']),
+        passkeyBegin: () => sent.push(['begin']),
+        passkeyStart: () => sent.push(['start']),
+        passkeyAnswer: (r) => sent.push(['answer', r]),
+        passkeyFailed: (r) => sent.push(['failed', r]),
+        offerBegin: () => sent.push(['offerBegin']),
+        offerCreate: () => sent.push(['offerCreate']),
+        offerCreated: (r) => sent.push(['offerCreated', r]),
+        offerFailed: (r) => sent.push(['offerFailed', r]),
+        ...wire,
+    };
+    return { p, sent, watched };
+}
+
+test('a click opens the prompt at once with fresh options, else asks the server', () => {
+    assert.equal(m.startMode({ busy: true, locked: false, options: REQUEST, age: 0 }), 'none');
+    assert.equal(m.startMode({ busy: false, locked: false, options: REQUEST, age: 1000 }), 'prompt');
+    assert.equal(m.startMode({ busy: false, locked: true, options: REQUEST, age: 0 }), 'server');
+    assert.equal(m.startMode({ busy: false, locked: false, options: '', age: 0 }), 'server');
+    assert.equal(m.startMode({ busy: false, locked: false, options: REQUEST, age: m.FRESH_MS + 1 }), 'server');
+});
+
+test('the step says once that the browser has no passkeys, and opens no prompt by itself', () => {
+    let opened = 0;
+    const none = stepPart({ PublicKeyCredential: undefined, navigator: {} });
+    none.p.init();
+    assert.deepEqual(none.sent, [['$set', 'pkSupported', false]]);
+
+    const ok = stepPart(browser({ get: async () => (opened++, null) }));
+    ok.p.init();
+    assert.deepEqual(ok.sent, []);
+    assert.equal(opened, 0);
+    assert.deepEqual(Object.keys(ok.watched).sort(), ['offerOptions', 'pkOptions']);
+});
+
+test('the passkey button proves the passkey and hands the answer back', async () => {
+    const asked = [];
+    const { p, sent } = stepPart(browser({ get: async (arg) => (asked.push(arg), { toJSON: () => ({ id: 'BAU' }) }) }));
+    p.init();
+    p.start();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.deepEqual(sent, [['begin'], ['answer', '{"id":"BAU"}']]);
+    assert.equal(asked.length, 1);
+    assert.ok(asked[0].signal);
+});
+
+test('the passkey button asks the server when locked or the options are old, and opens nothing itself', () => {
+    let opened = 0;
+    const locked = stepPart(browser({ get: async () => (opened++, null) }), { pkMsg: 'locked' });
+    locked.p.init();
+    locked.p.start();
+    assert.deepEqual(locked.sent, [['start']]);
+
+    const old = stepPart(browser({ get: async () => (opened++, null) }));
+    old.p.init();
+    old.p.at = Date.now() - m.FRESH_MS - 1;
+    old.p.start();
+    assert.deepEqual(old.sent, [['start']]);
+    assert.equal(opened, 0);
+});
+
+test('a closed prompt, or a browser without passkeys, is said to the server', async () => {
+    const closed = stepPart(browser({ get: async () => { throw err('NotAllowedError'); } }));
+    await closed.p.get(REQUEST);
+    assert.deepEqual(closed.sent, [['failed', 'cancel']]);
+
+    const none = stepPart({ PublicKeyCredential: undefined, navigator: {} });
+    await none.p.get(REQUEST);
+    assert.deepEqual(none.sent, [['failed', 'unsupported']]);
+});
+
+test('«Hủy, nhập mã thay thế» aborts the prompt and its answer is dropped', async () => {
+    const { p, sent } = stepPart(browser({ get: (arg) => new Promise((resolve, reject) => {
+        arg.signal.addEventListener('abort', () => reject(err('AbortError')));
+    }) }));
+    const running = p.get(REQUEST);
+    assert.ok(p.ctl);
+    p.abort();
+    await running;
+    assert.deepEqual(sent, []);
+    assert.equal(p.ctl, null);
+});
+
+test('a second click while a prompt is open does nothing', () => {
+    const { p, sent } = stepPart(browser({ get: () => new Promise(() => {}) }));
+    p.init();
+    p.start();
+    p.start();
+    assert.deepEqual(sent, [['begin']]);
+    p.abort();
+});
+
+test('the offer makes the passkey from the options at hand, else goes on through the server', async () => {
+    const made = stepPart(browser({ create: async () => ({ toJSON: () => ({ id: 'new' }) }) }));
+    made.p.init();
+    made.p.offer();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.deepEqual(made.sent, [['offerBegin'], ['offerCreated', '{"id":"new"}']]);
+
+    const failed = stepPart(browser({ create: async () => { throw err('NotAllowedError'); } }));
+    failed.p.init();
+    failed.p.offer();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.deepEqual(failed.sent, [['offerBegin'], ['offerFailed', 'cancel']]);
+
+    const spent = stepPart(browser(), { offerOptions: '' });
+    spent.p.offer();
+    assert.deepEqual(spent.sent, [['offerCreate']]);
+});
+
+test('the step forgets an unknown passkey only where the browser can, and redraws once a lock is over', async () => {
+    const seen = [];
+    const { p, sent } = stepPart(browser({ PKC: { signalUnknownCredential: async (a) => seen.push(a) } }));
+    p.unknown({ rpId: 'a.test', credentialId: 'BAU' });
+    await new Promise((r) => setTimeout(r, 0));
+    assert.deepEqual(seen, [{ rpId: 'a.test', credentialId: 'BAU' }]);
+
+    const timers = [];
+    const realSet = globalThis.setTimeout;
+    const realClear = globalThis.clearTimeout;
+    globalThis.setTimeout = (fn, ms) => (timers.push([fn, ms]), timers.length);
+    globalThis.clearTimeout = () => {};
+    try {
+        p.relock(30);
+    } finally {
+        globalThis.setTimeout = realSet;
+        globalThis.clearTimeout = realClear;
+    }
+    assert.equal(timers.length, 1);
+    assert.equal(timers[0][1], 30_500);
+    timers[0][0]();
+    assert.deepEqual(sent, [['refresh']]);
 });
