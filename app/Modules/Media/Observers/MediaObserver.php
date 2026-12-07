@@ -10,7 +10,6 @@ use App\Modules\Media\Support\MediaKey;
 use App\Modules\Media\Support\PurgedObjects;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\BrandMediaIds;
-use Illuminate\Database\Eloquent\Builder;
 
 /**
  * Force-purge cleanup for a media master (design.md §16, D3). Soft-delete (Thùng rác) keeps the R2
