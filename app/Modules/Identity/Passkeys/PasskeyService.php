@@ -56,7 +56,7 @@ final readonly class PasskeyService
     /** How long the browser may take, and how long a challenge stays usable (seconds). */
     public const int TTL = 300;
 
-    private const string REGISTER = 'passkey.register';
+    public const string REGISTER = 'passkey.register';
 
     private const string ASSERT = 'passkey.assert';
 

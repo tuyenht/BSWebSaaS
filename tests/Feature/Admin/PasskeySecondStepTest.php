@@ -4,6 +4,7 @@ use App\Modules\Admin\Support\AccountPasskeys;
 use App\Modules\Admin\Support\PasskeySignIn;
 use App\Modules\Admin\Support\PasskeySignInResult;
 use App\Modules\Admin\Support\SecondFactorGuesses;
+use App\Modules\Identity\Actions\ConfirmIdentity;
 use App\Modules\Identity\Actions\IdentityCheck;
 use App\Modules\Identity\Models\Passkey;
 use App\Modules\Identity\Models\User;
@@ -359,6 +360,16 @@ it('asks for the member’s password before a passkey can be added', function ()
     session()->forget('passkey.register');
     expect($accounts->add($user, (new SoftPasskey('site-a.test'))->create($seen)))->toBeNull();
 
+    // a challenge made after the right password is dropped by a wrong one, and too many tries lock it
+    expect($accounts->options($user, 'password'))->toBeString()
+        ->and($accounts->options($user, 'wrong-password'))->toBe(IdentityCheck::Wrong)
+        ->and(session()->has(PasskeyService::REGISTER))->toBeFalse();
+    foreach (range(1, ConfirmIdentity::ATTEMPTS) as $ignored) {
+        $accounts->options($user, 'wrong-password');
+    }
+    expect($accounts->options($user, 'password'))->toBe(IdentityCheck::Throttled)
+        ->and(session()->has(PasskeyService::REGISTER))->toBeFalse();
+
     $social = User::factory()->create();
     DB::connection('pgsql_admin')->table('users')->where('id', $social->id)->update(['password' => '']);
     $social = $social->fresh();
@@ -441,9 +452,10 @@ it('refuses answers a page in a frame, an attestation it does not take, or an ov
     $signIn = app(PasskeySignIn::class);
     expect($signIn->attempt($key->get((string) $signIn->options(), clientExtra: ['crossOrigin' => true, 'topOrigin' => 'https://evil.test'])))->toBe(PasskeySignInResult::Refused);
 
+    // a right answer padded past 64 KB is turned away before it is read
     pkStage($user);
-    $signIn->options();
-    expect($signIn->attempt(str_repeat('x', 70_000)))->toBe(PasskeySignInResult::Refused);
+    $padded = $key->get((string) $signIn->options()).str_repeat(' ', 70_000);
+    expect($signIn->attempt($padded))->toBe(PasskeySignInResult::Refused);
     $this->assertGuest();
 });
 

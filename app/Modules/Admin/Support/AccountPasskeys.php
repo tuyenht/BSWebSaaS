@@ -30,6 +30,9 @@ final readonly class AccountPasskeys
     {
         $check = app(ConfirmIdentity::class)->password($user, $password);
         if ($check !== IdentityCheck::Confirmed) {
+            // a challenge made after an earlier right password does not outlive a wrong one
+            session()->forget(PasskeyService::REGISTER);
+
             return $check;
         }
 
