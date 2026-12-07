@@ -17,6 +17,9 @@ use Illuminate\Support\Facades\DB;
  */
 
 beforeEach(function (): void {
+    // The controller reads the clock through now(); a request signed with the same frozen second
+    // keeps the one-second edges (300 s ahead, a day old) exact on a slow runner.
+    $this->freezeSecond();
     seedTenancy();
     DB::connection('pgsql_admin')->statement('truncate platform_settings, social_identities restart identity cascade');
     DB::connection('pgsql_admin')->table('audit_logs')->where('action', 'auth.social.facebook_deletion')->delete();
@@ -47,7 +50,7 @@ function fbSignedRequest(array $payload, string $secret = 'fb-app-secret'): stri
 function fbSignedRequestStandardBase64(): string
 {
     for ($i = 1; ; $i++) {
-        $encoded = base64_encode((string) json_encode(['algorithm' => 'HMAC-SHA256', 'issued_at' => time(), 'user_id' => '1234567890', 'n' => $i]));
+        $encoded = base64_encode((string) json_encode(['algorithm' => 'HMAC-SHA256', 'issued_at' => now()->getTimestamp(), 'user_id' => '1234567890', 'n' => $i]));
         $signature = base64_encode(hash_hmac('sha256', $encoded, 'fb-app-secret', true));
         if (strpbrk($signature, '+/') !== false && str_ends_with($signature, '=')) {
             return $signature.'.'.$encoded;
@@ -72,7 +75,7 @@ it('deletes only that person\'s Facebook link and answers with a confirmation', 
     $sameSubOtherProvider = fbLink('google', '1234567890');
 
     $response = $this->post('http://platform.bswebsaas.test/oauth/facebook/data-deletion', [
-        'signed_request' => fbSignedRequest(['algorithm' => 'HMAC-SHA256', 'issued_at' => time(), 'user_id' => '1234567890']),
+        'signed_request' => fbSignedRequest(['algorithm' => 'HMAC-SHA256', 'issued_at' => now()->getTimestamp(), 'user_id' => '1234567890']),
     ]);
 
     $response->assertOk()->assertJsonStructure(['url', 'confirmation_code']);
@@ -102,13 +105,13 @@ it('takes a numeric user id and the padded standard-base64 spelling', function (
 
     expect(SocialIdentity::query()->whereKey($link->getKey())->exists())->toBeFalse();
 })->with([
-    'numeric user id' => [fn (): string => fbSignedRequest(['algorithm' => 'HMAC-SHA256', 'issued_at' => time(), 'user_id' => 1234567890])],
+    'numeric user id' => [fn (): string => fbSignedRequest(['algorithm' => 'HMAC-SHA256', 'issued_at' => now()->getTimestamp(), 'user_id' => 1234567890])],
     'standard base64 with padding' => [fn (): string => fbSignedRequestStandardBase64()],
 ]);
 
 it('confirms a request for a person with no link', function (): void {
     $this->post('http://platform.bswebsaas.test/oauth/facebook/data-deletion', [
-        'signed_request' => fbSignedRequest(['algorithm' => 'HMAC-SHA256', 'issued_at' => time(), 'user_id' => '42']),
+        'signed_request' => fbSignedRequest(['algorithm' => 'HMAC-SHA256', 'issued_at' => now()->getTimestamp(), 'user_id' => '42']),
     ])->assertOk()->assertJsonStructure(['url', 'confirmation_code']);
 
     expect(json_decode((string) (fbDeletionAudits()[0]->meta ?? ''), true))->toBe(['provider' => 'facebook', 'links_removed' => 0]);
@@ -124,19 +127,19 @@ it('refuses a request not signed right, saying nothing about why', function (Clo
         ->and(SocialIdentity::query()->whereKey($link->getKey())->exists())->toBeTrue()
         ->and(fbDeletionAudits())->toBe([]);
 })->with([
-    'wrong secret' => [fn (): string => fbSignedRequest(['algorithm' => 'HMAC-SHA256', 'issued_at' => time(), 'user_id' => '1234567890'], 'other-secret')],
-    'other algorithm' => [fn (): string => fbSignedRequest(['algorithm' => 'HMAC-SHA1', 'issued_at' => time(), 'user_id' => '1234567890'])],
-    'no algorithm' => [fn (): string => fbSignedRequest(['issued_at' => time(), 'user_id' => '1234567890'])],
-    'no user' => [fn (): string => fbSignedRequest(['algorithm' => 'HMAC-SHA256', 'issued_at' => time()])],
+    'wrong secret' => [fn (): string => fbSignedRequest(['algorithm' => 'HMAC-SHA256', 'issued_at' => now()->getTimestamp(), 'user_id' => '1234567890'], 'other-secret')],
+    'other algorithm' => [fn (): string => fbSignedRequest(['algorithm' => 'HMAC-SHA1', 'issued_at' => now()->getTimestamp(), 'user_id' => '1234567890'])],
+    'no algorithm' => [fn (): string => fbSignedRequest(['issued_at' => now()->getTimestamp(), 'user_id' => '1234567890'])],
+    'no user' => [fn (): string => fbSignedRequest(['algorithm' => 'HMAC-SHA256', 'issued_at' => now()->getTimestamp()])],
     'payload changed after signing' => [function (): string {
-        [$signature] = explode('.', fbSignedRequest(['algorithm' => 'HMAC-SHA256', 'issued_at' => time(), 'user_id' => '999']));
+        [$signature] = explode('.', fbSignedRequest(['algorithm' => 'HMAC-SHA256', 'issued_at' => now()->getTimestamp(), 'user_id' => '999']));
 
-        return $signature.'.'.fbBase64Url((string) json_encode(['algorithm' => 'HMAC-SHA256', 'issued_at' => time(), 'user_id' => '1234567890']));
+        return $signature.'.'.fbBase64Url((string) json_encode(['algorithm' => 'HMAC-SHA256', 'issued_at' => now()->getTimestamp(), 'user_id' => '1234567890']));
     }],
     'no issued_at' => [fn (): string => fbSignedRequest(['algorithm' => 'HMAC-SHA256', 'user_id' => '1234567890'])],
-    'issued_at not a whole number' => [fn (): string => fbSignedRequest(['algorithm' => 'HMAC-SHA256', 'issued_at' => (string) time(), 'user_id' => '1234567890'])],
-    'issued more than a day ago' => [fn (): string => fbSignedRequest(['algorithm' => 'HMAC-SHA256', 'issued_at' => time() - 86401, 'user_id' => '1234567890'])],
-    'issued more than five minutes ahead' => [fn (): string => fbSignedRequest(['algorithm' => 'HMAC-SHA256', 'issued_at' => time() + 301, 'user_id' => '1234567890'])],
+    'issued_at not a whole number' => [fn (): string => fbSignedRequest(['algorithm' => 'HMAC-SHA256', 'issued_at' => (string) now()->getTimestamp(), 'user_id' => '1234567890'])],
+    'issued more than a day ago' => [fn (): string => fbSignedRequest(['algorithm' => 'HMAC-SHA256', 'issued_at' => now()->getTimestamp() - 86401, 'user_id' => '1234567890'])],
+    'issued more than five minutes ahead' => [fn (): string => fbSignedRequest(['algorithm' => 'HMAC-SHA256', 'issued_at' => now()->getTimestamp() + 301, 'user_id' => '1234567890'])],
     'no dot' => [fn (): string => 'garbage'],
     'empty' => [fn (): string => ''],
 ]);
@@ -146,7 +149,7 @@ it('refuses every request while the shared app has no secret', function (): void
     $link = fbLink('facebook', '1234567890');
 
     $this->post('http://platform.bswebsaas.test/oauth/facebook/data-deletion', [
-        'signed_request' => fbSignedRequest(['algorithm' => 'HMAC-SHA256', 'issued_at' => time(), 'user_id' => '1234567890'], ''),
+        'signed_request' => fbSignedRequest(['algorithm' => 'HMAC-SHA256', 'issued_at' => now()->getTimestamp(), 'user_id' => '1234567890'], ''),
     ])->assertStatus(400);
 
     expect(SocialIdentity::query()->whereKey($link->getKey())->exists())->toBeTrue();
@@ -160,7 +163,7 @@ it('takes a request a little ahead of this clock or almost a day old', function 
     $link = fbLink('facebook', '1234567890');
 
     $this->post('http://platform.bswebsaas.test/oauth/facebook/data-deletion', [
-        'signed_request' => fbSignedRequest(['algorithm' => 'HMAC-SHA256', 'issued_at' => time() + $offset, 'user_id' => '1234567890']),
+        'signed_request' => fbSignedRequest(['algorithm' => 'HMAC-SHA256', 'issued_at' => now()->getTimestamp() + $offset, 'user_id' => '1234567890']),
     ])->assertOk();
 
     expect(SocialIdentity::query()->whereKey($link->getKey())->exists())->toBeFalse();
@@ -168,7 +171,7 @@ it('takes a request a little ahead of this clock or almost a day old', function 
 
 it('answers the same signed request sent again with the first answer and deletes nothing more', function (): void {
     fbLink('facebook', '1234567890');
-    $signed = fbSignedRequest(['algorithm' => 'HMAC-SHA256', 'issued_at' => time(), 'user_id' => '1234567890']);
+    $signed = fbSignedRequest(['algorithm' => 'HMAC-SHA256', 'issued_at' => now()->getTimestamp(), 'user_id' => '1234567890']);
     $url = 'http://platform.bswebsaas.test/oauth/facebook/data-deletion';
 
     $first = $this->post($url, ['signed_request' => $signed])->assertOk();
@@ -183,7 +186,7 @@ it('answers the same signed request sent again with the first answer and deletes
 
 it('treats another spelling of the same signature as the same request', function (): void {
     fbLink('facebook', '1234567890');
-    $signed = fbSignedRequest(['algorithm' => 'HMAC-SHA256', 'issued_at' => time(), 'user_id' => '1234567890']);
+    $signed = fbSignedRequest(['algorithm' => 'HMAC-SHA256', 'issued_at' => now()->getTimestamp(), 'user_id' => '1234567890']);
     [$signature, $payload] = explode('.', $signed, 2);
     $respelled = strtr($signature, '-_', '+/').'='.'.'.$payload;
     $url = 'http://platform.bswebsaas.test/oauth/facebook/data-deletion';
