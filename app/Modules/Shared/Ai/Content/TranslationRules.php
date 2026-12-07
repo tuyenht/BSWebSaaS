@@ -14,7 +14,7 @@ namespace App\Modules\Shared\Ai\Content;
  */
 final class TranslationRules
 {
-    public const VERSION = '3';
+    public const VERSION = '4';
 
     /** What the prompt says must stay exactly as written (one bullet each). */
     public const KEEP = [
@@ -41,17 +41,19 @@ final class TranslationRules
     /** Target languages that use SHARED_LETTERS themselves: only STRONG_LETTERS count as a leftover there. */
     public const SHARED_LETTER_LANGUAGES = ['fr', 'pt', 'es', 'it', 'ca', 'ro', 'gl', 'oc', 'tr', 'cy', 'wa'];
 
-    /**
-     * Vietnamese function words with diacritics that are never names: two distinct ones in an answer mean a
-     * sentence was left untranslated. Other leftover words (food, places, legal names) only warn.
-     */
-    public const FUNCTION_WORDS = ['và', 'của', 'là', 'các', 'những', 'được', 'với', 'này', 'không', 'một', 'để', 'từ', 'tại', 'đã', 'sẽ', 'đến', 'về', 'cũng', 'rất', 'nhiều', 'hoặc'];
-
     /** A number difference is a Block only when a differing number has this many digits (prices, years, phones). */
     public const FIGURE_DIGITS = 3;
 
-    /** Function words needed in one answer before it is blocked. */
-    public const LEFTOVER_WORDS = 2;
+    /**
+     * Leftover Vietnamese words (lower-case, with a Vietnamese letter, not a brand word) needed in one answer
+     * before it is blocked; and, outside ja/zh/ko, the share of the answer's words they must make up.
+     */
+    public const LEFTOVER_WORDS = 3;
+
+    public const LEFTOVER_RATIO = 0.2;
+
+    /** Targets where any 3 leftover words block (a Vietnamese word in a CJK sentence is never a name). */
+    public const CJK_LANGUAGES = ['ja', 'zh', 'ko'];
 
     /** Words an untranslated answer (identical to its source) needs before it is blocked. */
     public const UNTRANSLATED_WORDS = 3;
@@ -88,6 +90,12 @@ final class TranslationRules
     public static function sharesLetters(string $language): bool
     {
         return in_array(self::base($language), self::SHARED_LETTER_LANGUAGES, true);
+    }
+
+    /** Whether the language is Japanese, Chinese (any region) or Korean. */
+    public static function isCjk(string $language): bool
+    {
+        return in_array(self::base($language), self::CJK_LANGUAGES, true);
     }
 
     /** The language code without its region (`en-GB` → `en`). */

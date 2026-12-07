@@ -250,7 +250,7 @@ it('stores the repaired text when the first answer leaves a Vietnamese sentence 
             return ['translations' => ['We reply within the day']];
         }
 
-        return ['translations' => array_map(fn (string $text): string => $text === 'Chúng tôi trả lời trong ngày' ? 'Chúng tôi trả lời được trong ngày của' : 'EN: '.$text, $texts)];
+        return ['translations' => array_map(fn (string $text): string => $text === 'Chúng tôi trả lời trong ngày' ? 'Chúng tôi trả lời được trong ngày của' : 'Translated '.Str::ascii($text), $texts)];
     });
     $member = aicMember();
 
@@ -261,6 +261,6 @@ it('stores the repaired text when the first answer leaves a Vietnamese sentence 
     });
 
     TextTranslationAgent::assertPromptedTimes(2);
-    $stored = json_encode($en?->body);
+    $stored = json_encode($en?->body, JSON_UNESCAPED_UNICODE);
     expect($stored)->toContain('We reply within the day')->not->toContain('được trong ngày');
 });

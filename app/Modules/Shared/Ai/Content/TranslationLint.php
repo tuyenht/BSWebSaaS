@@ -11,14 +11,14 @@ use Normalizer;
 
 /**
  * The deterministic check of a translation (no AI, no cost): compares each answer with its source and
- * reports LintIssues. Block: an empty answer, source-language leftovers (two distinct Vietnamese function
- * words), figures of three or more digits that differ, placeholders the source lacks, an untranslated
- * sentence. Warn: other Vietnamese words left, small numbers that differ (weekday, month, hour), the Google
+ * reports LintIssues. Block: an empty answer, source-language leftovers (three or more lower-case Vietnamese
+ * words, in ja/zh/ko, else at least a fifth of the answer), times, figures of three or more digits, percentages
+ * or substituted small numbers that differ, placeholders the source lacks, an untranslated headline or sentence.
+ * Warn: other Vietnamese words left, small numbers only lost or only added (weekday, month, ordinal), the Google
  * title / description length (hints only). Values of alt/title/aria-label attributes are not read. Rule data and limits: TranslationRules. Pure and stateless (safe under Octane).
  *
- * Leftover words: words carrying Vietnamese-specific letters, minus the website's brand words (source
- * and target brand from the context) and minus capitalized words inside a sentence (names of people
- * and places stay as they are). Tags, web addresses and e-mail addresses are not read as words.
+ * Leftover words: lower-case words carrying Vietnamese-specific letters, minus the website's brand words
+ * (source and target brand from the context); capitalized words are names of people and places and stay. Tags, web addresses and e-mail addresses are not read as words.
  */
 final class TranslationLint
 {
@@ -76,16 +76,14 @@ final class TranslationLint
         $brandWords = self::brandWords($context);
 
         if ($from === 'vi' && $to !== 'vi') {
-            $function = self::functionWords($answer, $to, $brandWords);
-            if (count($function) >= TranslationRules::LEFTOVER_WORDS) {
-                $issues[] = new LintIssue($i, 'source_language_left', LintSeverity::Block, 'Words of the source language remain: '.self::quote(implode(' ', $function)));
+            $left = self::lowerLeftovers($answer, $to, $brandWords);
+            if (self::leftoverBlocks($answer, $left, $to)) {
+                $issues[] = new LintIssue($i, 'source_language_left', LintSeverity::Block, 'Words of the source language remain: '.self::quote(implode(' ', $left)));
             }
         }
 
-        [$missing, $extra] = self::numberDifference($source, $answer);
-        if ($missing !== [] || $extra !== []) {
-            $figure = array_filter([...$missing, ...$extra], static fn (string $n): bool => strlen($n) >= TranslationRules::FIGURE_DIGITS) !== [];
-            $issues[] = new LintIssue($i, $figure ? 'numbers_differ' : 'small_numbers_differ', $figure ? LintSeverity::Block : LintSeverity::Warn, self::quote('missing: '.implode(' ', $missing).'; extra: '.implode(' ', $extra)));
+        foreach (self::numberIssues($i, $source, $answer) as $issue) {
+            $issues[] = $issue;
         }
 
         $placeholder = self::newPlaceholder($source, $answer);
@@ -94,12 +92,12 @@ final class TranslationLint
         }
 
         // a title, excerpt or Google text left as it was is what a visitor sees first, so it is blocked at any
-        // length («Giới thiệu» kept on an English page); elsewhere a sentence (it holds a function word) is
-        // blocked and a bare name or label (a legal name kept in the body) is only a hint
+        // length («Giới thiệu» kept on an English page) unless it is a proper name (every word capitalized);
+        // elsewhere a sentence (enough leftover words) is blocked and a bare name or label is only a hint
         $headline = $context !== null && ($context->roles[$i] ?? []) !== [];
         if ($answer === $source && ($headline || self::wordCount($source) >= TranslationRules::UNTRANSLATED_WORDS)
             && self::hasVietnamese($source, $from === 'vi' ? 'vi' : $to) && ! self::isBrand($source, $context)) {
-            $sentence = $headline || $from !== 'vi' || self::functionWords($source, 'en', []) !== [];
+            $sentence = ! self::allCapitalized($source) && ($headline || $from !== 'vi' || self::leftoverBlocks($source, self::lowerLeftovers($source, 'en', $brandWords), 'en'));
             $issues[] = new LintIssue($i, 'untranslated', $sentence ? LintSeverity::Block : LintSeverity::Warn, 'The answer is the source text unchanged.');
         }
 
@@ -113,7 +111,7 @@ final class TranslationLint
         if ($from === 'vi' && $to !== 'vi') {
             $brandWords = self::brandWords($context);
             $left = self::leftovers($answer, $to, $brandWords);
-            if ($left !== [] && count(self::functionWords($answer, $to, $brandWords)) < TranslationRules::LEFTOVER_WORDS) {
+            if ($left !== [] && ! self::leftoverBlocks($answer, self::lowerLeftovers($answer, $to, $brandWords), $to)) {
                 $issues[] = new LintIssue($i, 'source_language_words', LintSeverity::Warn, 'Words with Vietnamese letters remain (names and kept terms are fine): '.self::quote(implode(' ', $left)));
             }
         }
@@ -169,31 +167,61 @@ final class TranslationLint
     }
 
     /**
-     * The distinct Vietnamese function words (TranslationRules::FUNCTION_WORDS) an answer still holds, as
-     * whole words, brand words excluded. In a language that shares Vietnamese's tone-marked letters only the
-     * function words with Vietnamese-only letters count.
+     * The words of an answer that start with a lower-case letter and carry a Vietnamese letter (not a brand
+     * word) and is not part of a name. In a language that shares Vietnamese's tone-marked letters only the Vietnamese-only letters count.
      *
      * @param  array<string, true>  $brandWords
      * @return list<string>
      */
-    private static function functionWords(string $answer, string $to, array $brandWords): array
+    private static function lowerLeftovers(string $answer, string $to, array $brandWords): array
     {
-        $strong = '/'.TranslationRules::STRONG_LETTERS.'/u';
-        $shares = TranslationRules::sharesLetters($to);
+        $letters = '/'.(TranslationRules::sharesLetters($to) ? TranslationRules::STRONG_LETTERS : '(?:'.TranslationRules::STRONG_LETTERS.'|'.TranslationRules::SHARED_LETTERS.')').'/u';
         $found = [];
-        preg_match_all('/[\p{L}\p{M}]+/u', self::plain($answer), $words);
-        foreach ($words[0] as $word) {
-            $lower = mb_strtolower($word);
-            if (isset($brandWords[$lower]) || ! in_array($lower, TranslationRules::FUNCTION_WORDS, true)) {
-                continue;
+        foreach (preg_split('/(?<=[.!?:;])\s+|\n+/u', self::plain($answer)) ?: [] as $sentence) {
+            preg_match_all('/[\p{L}\p{M}]+/u', $sentence, $words);
+            foreach ($words[0] as $position => $word) {
+                $lower = mb_strtolower($word);
+                if ($lower !== $word || isset($brandWords[$lower]) || preg_match($letters, $word) !== 1) {
+                    continue;
+                }
+                // a lower-case word right after a capitalized one inside a sentence is part of a name («Thương mại», «Dịch vụ»)
+                $before = $words[0][$position - 1] ?? '';
+                if ($position > 1 && $before !== '' && mb_strtolower($before) !== $before) {
+                    continue;
+                }
+                $found[] = $word;
             }
-            if ($shares && preg_match($strong, $lower) !== 1) {
-                continue;
-            }
-            $found[$lower] = $lower;
         }
 
-        return array_values($found);
+        return $found;
+    }
+
+    /**
+     * Whether that many leftover words block: at least LEFTOVER_WORDS, and in a language other than ja/zh/ko
+     * also LEFTOVER_RATIO of all the answer's words.
+     *
+     * @param  list<string>  $left
+     */
+    private static function leftoverBlocks(string $answer, array $left, string $to): bool
+    {
+        if (count($left) < TranslationRules::LEFTOVER_WORDS) {
+            return false;
+        }
+
+        return TranslationRules::isCjk($to) || count($left) >= TranslationRules::LEFTOVER_RATIO * (preg_match_all('/[\p{L}\p{M}]+/u', self::plain($answer)) ?: 1);
+    }
+
+    /** Whether every word with letters starts with a capital (a proper name such as «Nguyễn Văn An»). */
+    private static function allCapitalized(string $text): bool
+    {
+        preg_match_all('/[\p{L}\p{M}]+/u', self::plain($text), $words);
+        foreach ($words[0] as $word) {
+            if (mb_strtolower(mb_substr($word, 0, 1)) === mb_substr($word, 0, 1)) {
+                return false;
+            }
+        }
+
+        return $words[0] !== [];
     }
 
     /** @return array<string, true> */
@@ -246,19 +274,28 @@ final class TranslationLint
     }
 
     /**
-     * Numbers of the source the answer lacks and numbers the answer adds (multiset difference, numbers
-     * normalised). A date-shaped token is not compared; the numbers of the source's dates are tolerated in
-     * the answer, which may write the date in words («December 7, 2026»), and an added «1» is tolerated
-     * (Japanese counters: 製品1個).
+     * Time, figure, percentage and small-number issues. Times (8h00, 17h30, 08:00, 5:30 PM, 5 PM) are
+     * normalised to 24-hour HH:MM and compared on their own: any difference blocks. Of the other numbers
+     * (multiset difference, numbers normalised): a differing figure of FIGURE_DIGITS digits or more, a
+     * differing percentage, or a small number both lost and added (a substitution) blocks; small numbers only
+     * lost (a weekday, month or ordinal written in words) or only added warn. A date-shaped token is not
+     * compared (the answer may write it in words) and a lone added «1» is a counter or article (製品1個).
      *
-     * @return array{list<string>, list<string>}
+     * @return list<LintIssue>
      */
-    private static function numberDifference(string $source, string $answer): array
+    private static function numberIssues(int $i, string $source, string $answer): array
     {
+        [$sourceTimes, $sourceText] = self::times(self::plain($source));
+        [$answerTimes, $answerText] = self::times(self::plain($answer));
+        $issues = [];
+        if ($sourceTimes !== $answerTimes) {
+            $issues[] = new LintIssue($i, 'times_differ', LintSeverity::Block, self::quote('source: '.implode(' ', $sourceTimes).'; answer: '.implode(' ', $answerTimes)));
+        }
+
         $tolerated = [];
-        $sourceNumbers = self::numbers(self::stripDates(self::plain($source), $tolerated));
         $ignore = [];
-        $answerNumbers = self::numbers(self::stripDates(self::plain($answer), $ignore));
+        $sourceNumbers = self::numbers(self::stripDates($sourceText, $tolerated));
+        $answerNumbers = self::numbers(self::stripDates($answerText, $ignore));
         $extra = $answerNumbers;
         $missing = [];
         foreach ($sourceNumbers as $n) {
@@ -276,11 +313,64 @@ final class TranslationLint
                 unset($extra[$at]);
             }
         }
+        $extra = array_values(array_filter($extra, static fn (string $n): bool => $n !== '1'));
+        if ($missing === [] && $extra === []) {
+            return $issues;
+        }
 
-        // a lone «1» the answer adds is a counter or article («1個», «1 piece»), not a figure
-        $extra = array_filter($extra, static fn (string $n): bool => $n !== '1');
+        $figure = array_filter([...$missing, ...$extra], static fn (string $n): bool => strlen($n) >= TranslationRules::FIGURE_DIGITS) !== [];
+        $percent = array_intersect($missing, self::percentages($sourceText)) !== [] || array_intersect($extra, self::percentages($answerText)) !== [];
+        $block = $figure || $percent || ($missing !== [] && $extra !== []);
+        $issues[] = new LintIssue($i, $block ? 'numbers_differ' : 'small_numbers_differ', $block ? LintSeverity::Block : LintSeverity::Warn, self::quote('missing: '.implode(' ', $missing).'; extra: '.implode(' ', $extra)));
 
-        return [$missing, array_values($extra)];
+        return $issues;
+    }
+
+    /**
+     * The normalised numbers written directly before a percent sign.
+     *
+     * @return list<string>
+     */
+    private static function percentages(string $text): array
+    {
+        preg_match_all('/(\d+(?:[.,]\d+)*)\s?%/u', $text, $m);
+
+        return array_map(self::normalise(...), $m[1]);
+    }
+
+    /**
+     * The times of a text as sorted 24-hour «HH:MM» tokens, and the text without them. Forms: 8h, 8h00, 17h30
+     * («chiều» / «tối» after an hour below 12 add 12), 08:00, 5:30 PM, 5 PM.
+     *
+     * @return array{list<string>, string}
+     */
+    private static function times(string $text): array
+    {
+        $found = [];
+        $clock = static function (int $hour, int $minute, ?string $meridiem = null) use (&$found): ?string {
+            if ($meridiem !== null) {
+                $hour = $hour % 12 + ($meridiem === 'p' ? 12 : 0);
+            }
+            if ($hour > 23 || $minute > 59) {
+                return null;
+            }
+            $found[] = sprintf('%02d:%02d', $hour, $minute);
+
+            return ' ';
+        };
+        $text = (string) preg_replace_callback('/(?<![\p{L}\d.,:])(\d{1,2})h(\d{2})?(?![\p{L}\d])(\s*(?:chiều|tối))?/iu', static function (array $m) use ($clock): string {
+            $hour = (int) $m[1];
+            if (isset($m[3]) && $hour < 12) {
+                $hour += 12;
+            }
+
+            return $clock($hour, (int) ($m[2] ?? 0)) ?? $m[0];
+        }, $text);
+        $text = (string) preg_replace_callback('/(?<![\p{L}\d.,:])(\d{1,2}):(\d{2})(?::\d{2})?(?!\d)(?:\s*([ap])\.?m\b\.?)?/iu', static fn (array $m): string => $clock((int) $m[1], (int) $m[2], isset($m[3]) ? strtolower($m[3]) : null) ?? $m[0], $text);
+        $text = (string) preg_replace_callback('/(?<![\p{L}\d.,:])(\d{1,2})\s?([ap])\.?m\b\.?/iu', static fn (array $m): string => ((int) $m[1] >= 1 && (int) $m[1] <= 12 ? $clock((int) $m[1], 0, strtolower($m[2])) : null) ?? $m[0], $text);
+        sort($found);
+
+        return [$found, $text];
     }
 
     /**
