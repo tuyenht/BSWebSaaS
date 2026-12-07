@@ -22,7 +22,7 @@ use Throwable;
 
 /**
  * A website's look in the mail it sends («Chữ ký & thương hiệu» on the Email page): the logo at the
- * top of every mail, the colour of its buttons and headings, and the signature at its foot. Stored in
+ * top of every mail, the colour of its buttons and links, and the signature at its foot. Stored in
  * the site's settings, group `email`: `brand` = {logo_media_id, color} (null colour = the website's own
  * brand colour, so a later change there carries over) and `signature` = {layout, html} (null html = the
  * layout's default, written with the website's variables, so editing «Thông tin chung» updates it).

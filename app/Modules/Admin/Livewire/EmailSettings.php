@@ -744,7 +744,7 @@ final class EmailSettings extends Component
         return in_array($this->siteColor, $colors, true) ? $colors : [$this->siteColor, ...$colors];
     }
 
-    /** A swatch: the mail's buttons and headings take that colour (the website's own is stored as following it). */
+    /** A swatch: the mail's buttons and links take that colour (the website's own is stored as following it). */
     public function pickBrandColor(string $color): void
     {
         if ($this->scope !== 'site') {
