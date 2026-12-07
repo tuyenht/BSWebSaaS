@@ -151,7 +151,7 @@ final readonly class AnthropicTextTranslator implements TextTranslator
 
         $subCounts = TranslationLint::blockCounts(TranslationLint::check($subTexts, $call['answers'], $from, $to, $subContext));
         foreach ($positions as $new => $old) {
-            if (($subCounts[$new] ?? 0) < $counts[$old]) {
+            if ($call['answers'][$new] !== null && trim($call['answers'][$new]) !== '' && ($subCounts[$new] ?? 0) < $counts[$old]) {
                 $result['answers'][$old] = $call['answers'][$new];
                 $result['repaired'] = true;
             }

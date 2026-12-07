@@ -14,7 +14,7 @@ namespace App\Modules\Shared\Ai\Content;
  */
 final class TranslationRules
 {
-    public const VERSION = '1';
+    public const VERSION = '2';
 
     /** What the prompt says must stay exactly as written (one bullet each). */
     public const KEEP = [
@@ -41,7 +41,16 @@ final class TranslationRules
     /** Target languages that use SHARED_LETTERS themselves: only STRONG_LETTERS count as a leftover there. */
     public const SHARED_LETTER_LANGUAGES = ['fr', 'pt', 'es', 'it', 'ca', 'ro', 'gl', 'oc', 'tr', 'cy', 'wa'];
 
-    /** Leftover words needed in one answer before it is blocked. */
+    /**
+     * Vietnamese function words with diacritics that are never names: two distinct ones in an answer mean a
+     * sentence was left untranslated. Other leftover words (food, places, legal names) only warn.
+     */
+    public const FUNCTION_WORDS = ['và', 'của', 'là', 'các', 'những', 'được', 'với', 'này', 'không', 'một', 'để', 'từ', 'tại', 'đã', 'sẽ', 'đến', 'về', 'cũng', 'rất', 'nhiều', 'hoặc'];
+
+    /** A number difference is a Block only when a differing number has this many digits (prices, years, phones). */
+    public const FIGURE_DIGITS = 3;
+
+    /** Function words needed in one answer before it is blocked. */
     public const LEFTOVER_WORDS = 2;
 
     /** Words an untranslated answer (identical to its source) needs before it is blocked. */

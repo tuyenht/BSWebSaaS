@@ -24,7 +24,7 @@ it('sends one repair call with only the failing text and what to fix, and uses t
         $prompts[] = $prompt;
 
         return ['translations' => count($prompts) === 1
-            ? ['Our machining', 'We gia công chính xác today', 'Contact']
+            ? ['Our machining', 'We cung cấp các dịch vụ của today', 'Contact']
             : ['We machine precisely today']];
     });
     Log::spy();
@@ -111,4 +111,16 @@ it('makes no repair call when the repair setting is off', function (): void {
 
     expect((new AnthropicTextTranslator)->translate(['Giá 100'], 'vi', 'en'))->toBe(['Price 99']);
     TextTranslationAgent::assertPromptedTimes(1);
+});
+
+it('keeps the first answer when the repaired one is blank, even if the first has Block issues', function (): void {
+    $calls = 0;
+    TextTranslationAgent::fake(function () use (&$calls): array {
+        return ['translations' => ++$calls === 1 ? ['Chúng tôi cung cấp các dịch vụ price 99'] : ['  ']];
+    });
+
+    $out = (new AnthropicTextTranslator)->translate(['Chúng tôi cung cấp các dịch vụ giá 100'], 'vi', 'en');
+
+    expect($out)->toBe(['Chúng tôi cung cấp các dịch vụ price 99']);
+    TextTranslationAgent::assertPromptedTimes(2);
 });

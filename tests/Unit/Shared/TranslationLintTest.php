@@ -39,9 +39,23 @@ it('blocks an empty or missing answer to a text, and ignores an empty source', f
 
 it('blocks an answer that still holds two Vietnamese words, and one that holds a single one is let through', function (): void {
     expect(lintBlocks('Chúng tôi gia công chính xác', 'We cung cấp precision machining', 'en'))->toBe([])
-        ->and(lintBlocks('Chúng tôi gia công chính xác', 'We gia công chính precision machining', 'en'))->toBe(['source_language_left'])
-        // a word with ơ left in English, twice
-        ->and(lintBlocks('Thời gian giờ làm việc', 'Opening giờ and thời gian', 'en'))->toBe(['source_language_left']);
+        ->and(lintBlocks('Chúng tôi gia công chính xác', 'We gia công chính precision machining', 'en'))->toBe([])
+        ->and(lintBlocks('Chúng tôi cung cấp các dịch vụ gia công của nhà máy', 'Chúng tôi cung cấp các dịch vụ gia công của nhà máy', 'en'))->toContain('source_language_left')
+        ->and(lintBlocks('Giờ làm việc và địa chỉ', 'Opening hours và địa chỉ của us', 'en'))->toBe(['source_language_left'])
+        // one function word is not enough, the same word twice is one
+        ->and(lintBlocks('Giờ làm việc và địa chỉ', 'Opening hours và địa chỉ', 'en'))->toBe([])
+        ->and(lintBlocks('Giờ làm việc và địa chỉ', 'Opening hours và và', 'en'))->toBe([]);
+});
+
+it('lets kept Vietnamese terms, names and addresses through, and only warns about them', function (): void {
+    $brand = new TranslationContext('page', false, 'An Vinh');
+    expect(lintBlocks('Phở và bánh mì', 'phở and bánh mì'))->toBe([])
+        ->and(lintBlocks('Hà Nội: 12 Lê Lợi', "Hà Nội: 12 Lê Lợi\nĐà Nẵng: 5 Trần Phú"))->toBe([])
+        ->and(lintBlocks('Công ty TNHH Cơ khí Chính xác An Vinh', 'Công ty TNHH Cơ khí Chính xác An Vinh', 'en', $brand))->toBe([]);
+    $warn = array_map(fn ($i) => $i->code, TranslationLint::check(['Phở và bánh mì'], ['phở and bánh mì'], 'vi', 'en'));
+    expect($warn)->toBe(['source_language_words']);
+    // a function word matched by whole word only
+    expect(lintBlocks('Của hàng', 'Our của-shop', 'en'))->toBe([]);
 });
 
 it('does not count the brand, a name inside a sentence, tags or addresses as leftovers', function (): void {
@@ -53,7 +67,7 @@ it('does not count the brand, a name inside a sentence, tags or addresses as lef
 
 it('counts the letters French and Portuguese share with Vietnamese as theirs, but not the Vietnamese-only ones', function (): void {
     expect(lintBlocks('Chúng tôi ở gần đây', 'Nous sommes côté près de être là', 'fr'))->toBe([])
-        ->and(lintBlocks('Chúng tôi ở gần đây', 'Nous sommes ở gần đây', 'fr'))->toBe(['source_language_left']);
+        ->and(lintBlocks('Chúng tôi ở gần đây', 'Nous sommes của được', 'fr'))->toBe(['source_language_left']);
 });
 
 it('treats 1.000.000 đ and 1,000,000 VND as the same number, and a date written in words as the same date', function (): void {
@@ -65,15 +79,25 @@ it('treats 1.000.000 đ and 1,000,000 VND as the same number, and a date written
         ->and(lintBlocks('Phòng 007', 'Room 7', 'en'))->toBe([]);
 });
 
-it('blocks a number that changed, was lost or was added', function (): void {
-    $issues = TranslationLint::check(['Nhịp chuyền giảm từ 60 xuống 28 giây'], ['Cycle time fell from 60 to 82 seconds'], 'vi', 'en');
+it('blocks a figure of three digits or more that changed, was lost or was added', function (): void {
+    $issues = TranslationLint::check(['Giá 1.500.000 đ'], ['Price 1,200,000 VND'], 'vi', 'en');
 
     expect($issues)->toHaveCount(1)
         ->and($issues[0]->code)->toBe('numbers_differ')
         ->and($issues[0]->severity)->toBe(LintSeverity::Block)
-        ->and($issues[0]->detail)->toContain('28')->toContain('82');
-    expect(lintBlocks('Gồm 6 trạm', 'Includes stations'))->toBe(['numbers_differ'])
-        ->and(lintBlocks('Gồm trạm', 'Includes 6 stations'))->toBe(['numbers_differ']);
+        ->and($issues[0]->detail)->toContain('1500000')->toContain('1200000');
+    expect(lintBlocks('Từ năm 2026', 'Since 2025'))->toBe(['numbers_differ'])
+        ->and(lintBlocks('Gồm 600 trạm', 'Includes stations'))->toBe(['numbers_differ'])
+        ->and(lintBlocks('Gồm trạm', 'Includes 600 stations'))->toBe(['numbers_differ']);
+});
+
+it('only warns when 1-2 digit numbers differ (weekdays, months, hours, ordinals)', function (): void {
+    foreach ([['Thứ 2 - Thứ 6: 8h00 - 17h30', 'Monday - Friday: 8:00 AM - 5:30 PM'], ['tháng 12', 'December'], ['Lần thứ 2', 'the second time'], ['Gồm 6 trạm', 'Includes stations']] as [$source, $answer]) {
+        $issues = TranslationLint::check([$source], [$answer], 'vi', 'en');
+        expect(array_filter($issues, fn ($i) => $i->severity === LintSeverity::Block))->toBe([])
+            ->and(array_map(fn ($i) => $i->code, $issues))->toContain('small_numbers_differ');
+    }
+    expect(lintBlocks('Nhịp chuyền giảm từ 60 xuống 28 giây', 'Cycle time fell from 60 to 82 seconds'))->toBe([]);
 });
 
 it('blocks a placeholder the answer holds and the source lacks, and keeps one both hold', function (): void {
@@ -84,8 +108,9 @@ it('blocks a placeholder the answer holds and the source lacks, and keeps one bo
 });
 
 it('blocks an answer identical to a source of three words or more that has Vietnamese letters', function (): void {
-    expect(lintBlocks('Gia công chính xác', 'Gia công chính xác'))->toContain('untranslated')
-        // two words, a name, or a source with no Vietnamese letter: left alone
+    expect(lintBlocks('Chúng tôi gia công chính xác của', 'Chúng tôi gia công chính xác của'))->toContain('untranslated')
+        // two words, a name, a bare label with no function word, or a source with no Vietnamese letter: left alone
+        ->and(lintBlocks('Gia công chính xác', 'Gia công chính xác'))->not->toContain('untranslated')
         ->and(lintBlocks('Gia công', 'Gia công'))->not->toContain('untranslated')
         ->and(lintBlocks('CNC machining center', 'CNC machining center'))->toBe([])
         ->and(lintBlocks('Cơ Khí Chính Xác An Vinh', 'Cơ Khí Chính Xác An Vinh', 'en', new TranslationContext('page', false, 'Cơ Khí Chính Xác An Vinh')))->toBe([]);

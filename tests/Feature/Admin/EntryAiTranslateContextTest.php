@@ -241,3 +241,26 @@ it('sends a formatted text\'s alt for translation and takes nothing else of its 
         ->toBe(['<p><img data-media-id="5" alt="Welding fixture"> <a href="/lien-he">More</a></p>']);
     TextTranslationAgent::assertPrompted(fn (AgentPrompt $prompt): bool => str_contains((string) $prompt->agent->instructions(), 'translate only the text between tags and the values of'));
 });
+
+it('stores the repaired text when the first answer leaves a Vietnamese sentence in the body, with exactly two agent calls', function (): void {
+    config(['bs-ai.translate.repair' => true, 'bs-ai.translate.timeout' => 20, 'bs-ai.translate.budget' => 25]);
+    TextTranslationAgent::fake(function (string $prompt): array {
+        $texts = json_decode($prompt, true);
+        if (count($texts) === 1) {
+            return ['translations' => ['We reply within the day']];
+        }
+
+        return ['translations' => array_map(fn (string $text): string => $text === 'Chúng tôi trả lời trong ngày' ? 'Chúng tôi trả lời được trong ngày của' : 'EN: '.$text, $texts)];
+    });
+    $member = aicMember();
+
+    $en = app(Tenancy::class)->enter(1, function () use ($member): ?EntryTranslation {
+        aicEnglish();
+
+        return aicTranslate($member, aicPage($member, 'Giới thiệu'));
+    });
+
+    TextTranslationAgent::assertPromptedTimes(2);
+    $stored = json_encode($en?->body);
+    expect($stored)->toContain('We reply within the day')->not->toContain('được trong ngày');
+});

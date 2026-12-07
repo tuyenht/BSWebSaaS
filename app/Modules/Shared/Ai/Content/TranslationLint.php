@@ -11,9 +11,10 @@ use Normalizer;
 
 /**
  * The deterministic check of a translation (no AI, no cost): compares each answer with its source and
- * reports LintIssues. Block: an empty answer, source-language leftovers, numbers that differ,
- * placeholders the source lacks, an untranslated answer. Warn: the Google title / description length
- * (a hint only). Rule data and limits: TranslationRules. Pure and stateless (safe under Octane).
+ * reports LintIssues. Block: an empty answer, source-language leftovers (two distinct Vietnamese function
+ * words), figures of three or more digits that differ, placeholders the source lacks, an untranslated
+ * sentence. Warn: other Vietnamese words left, small numbers that differ (weekday, month, hour), the Google
+ * title / description length (hints only). Values of alt/title/aria-label attributes are not read. Rule data and limits: TranslationRules. Pure and stateless (safe under Octane).
  *
  * Leftover words: words carrying Vietnamese-specific letters, minus the website's brand words (source
  * and target brand from the context) and minus capitalized words inside a sentence (names of people
@@ -42,7 +43,7 @@ final class TranslationLint
             foreach (self::blocks($i, $source, $answer, $from, $to, $context) as $issue) {
                 $issues[] = $issue;
             }
-            foreach (self::warnings($i, $answer, $to, $context) as $issue) {
+            foreach (self::warnings($i, $answer, $from, $to, $context) as $issue) {
                 $issues[] = $issue;
             }
         }
@@ -75,15 +76,16 @@ final class TranslationLint
         $brandWords = self::brandWords($context);
 
         if ($from === 'vi' && $to !== 'vi') {
-            $left = self::leftovers($answer, $to, $brandWords);
-            if (count($left) >= TranslationRules::LEFTOVER_WORDS) {
-                $issues[] = new LintIssue($i, 'source_language_left', LintSeverity::Block, 'Words of the source language remain: '.self::quote(implode(' ', $left)));
+            $function = self::functionWords($answer, $to, $brandWords);
+            if (count($function) >= TranslationRules::LEFTOVER_WORDS) {
+                $issues[] = new LintIssue($i, 'source_language_left', LintSeverity::Block, 'Words of the source language remain: '.self::quote(implode(' ', $function)));
             }
         }
 
         [$missing, $extra] = self::numberDifference($source, $answer);
         if ($missing !== [] || $extra !== []) {
-            $issues[] = new LintIssue($i, 'numbers_differ', LintSeverity::Block, self::quote('missing: '.implode(' ', $missing).'; extra: '.implode(' ', $extra)));
+            $figure = array_filter([...$missing, ...$extra], static fn (string $n): bool => strlen($n) >= TranslationRules::FIGURE_DIGITS) !== [];
+            $issues[] = new LintIssue($i, $figure ? 'numbers_differ' : 'small_numbers_differ', $figure ? LintSeverity::Block : LintSeverity::Warn, self::quote('missing: '.implode(' ', $missing).'; extra: '.implode(' ', $extra)));
         }
 
         $placeholder = self::newPlaceholder($source, $answer);
@@ -93,21 +95,30 @@ final class TranslationLint
 
         if ($answer === $source && self::wordCount($source) >= TranslationRules::UNTRANSLATED_WORDS
             && self::hasVietnamese($source, $from === 'vi' ? 'vi' : $to) && ! self::isBrand($source, $context)) {
-            $issues[] = new LintIssue($i, 'untranslated', LintSeverity::Block, 'The answer is the source text unchanged.');
+            // a sentence (it holds a function word) is blocked; a bare name or label is only a hint
+            $sentence = $from !== 'vi' || self::functionWords($source, 'en', []) !== [];
+            $issues[] = new LintIssue($i, 'untranslated', $sentence ? LintSeverity::Block : LintSeverity::Warn, 'The answer is the source text unchanged.');
         }
 
         return $issues;
     }
 
     /** @return list<LintIssue> */
-    private static function warnings(int $i, string $answer, string $to, ?TranslationContext $context): array
+    private static function warnings(int $i, string $answer, string $from, string $to, ?TranslationContext $context): array
     {
+        $issues = [];
+        if ($from === 'vi' && $to !== 'vi') {
+            $brandWords = self::brandWords($context);
+            $left = self::leftovers($answer, $to, $brandWords);
+            if ($left !== [] && count(self::functionWords($answer, $to, $brandWords)) < TranslationRules::LEFTOVER_WORDS) {
+                $issues[] = new LintIssue($i, 'source_language_words', LintSeverity::Warn, 'Words with Vietnamese letters remain (names and kept terms are fine): '.self::quote(implode(' ', $left)));
+            }
+        }
         if ($context === null) {
-            return [];
+            return $issues;
         }
         $roles = $context->roles[$i] ?? [];
         $length = mb_strlen(trim(self::plain($answer)));
-        $issues = [];
         foreach ([[TranslationRole::SeoTitle, 'seo_title_length', TranslationRules::TITLE_RANGE], [TranslationRole::SeoDescription, 'seo_description_length', TranslationRules::DESCRIPTION_RANGE]] as [$role, $code, $base]) {
             if (! in_array($role, $roles, true)) {
                 continue;
@@ -152,6 +163,34 @@ final class TranslationLint
         }
 
         return $found;
+    }
+
+    /**
+     * The distinct Vietnamese function words (TranslationRules::FUNCTION_WORDS) an answer still holds, as
+     * whole words, brand words excluded. In a language that shares Vietnamese's tone-marked letters only the
+     * function words with Vietnamese-only letters count.
+     *
+     * @param  array<string, true>  $brandWords
+     * @return list<string>
+     */
+    private static function functionWords(string $answer, string $to, array $brandWords): array
+    {
+        $strong = '/'.TranslationRules::STRONG_LETTERS.'/u';
+        $shares = TranslationRules::sharesLetters($to);
+        $found = [];
+        preg_match_all('/[\p{L}\p{M}]+/u', self::plain($answer), $words);
+        foreach ($words[0] as $word) {
+            $lower = mb_strtolower($word);
+            if (isset($brandWords[$lower]) || ! in_array($lower, TranslationRules::FUNCTION_WORDS, true)) {
+                continue;
+            }
+            if ($shares && preg_match($strong, $lower) !== 1) {
+                continue;
+            }
+            $found[$lower] = $lower;
+        }
+
+        return array_values($found);
     }
 
     /** @return array<string, true> */

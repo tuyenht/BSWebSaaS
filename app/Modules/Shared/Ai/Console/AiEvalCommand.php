@@ -14,6 +14,7 @@ use App\Modules\Shared\Ai\TranslationScore;
 use App\Modules\Shared\Support\Cast;
 use Illuminate\Console\Command;
 use JsonException;
+use Throwable;
 
 /**
  * `php artisan ai:eval translate [--model=…]* [--fixtures=dir]`: runs a job's fixed samples
@@ -84,20 +85,27 @@ final class AiEvalCommand extends Command
                     $errors = [];
                     for ($run = 0; $run < $repeat; $run++) {
                         $result = $ai->probe($set['texts'], $set['from'], $to, $model, $set['context']);
-                        foreach ($set['texts'] as $i => $source) {
-                            $score += TranslationScore::of($source, $result['answers'][$i] ?? null, $references[$i] ?? '');
-                        }
                         $cost += self::cost($model, $result['input'], $result['output']);
                         $ms += $result['ms'];
+                        // what the user gets: the first answers, or the repaired ones when the repair succeeds
+                        $final = $result['answers'];
                         if ($result['error'] !== null) {
                             $errors[$result['error']] = $result['error'];
                         } else {
-                            $lint = AnthropicTextTranslator::repair($set['texts'], $result['answers'], $set['from'], $to, $model, $timeout, $set['context'], $repair);
-                            $first += $lint['blocks_first'];
-                            $after += $lint['blocks_after'];
-                            $cost += self::cost($model, $lint['input'], $lint['output']);
+                            try {
+                                $lint = AnthropicTextTranslator::repair($set['texts'], $result['answers'], $set['from'], $to, $model, $timeout, $set['context'], $repair);
+                                $first += $lint['blocks_first'];
+                                $after += $lint['blocks_after'];
+                                $cost += self::cost($model, $lint['input'], $lint['output']);
+                                $final = $lint['answers'];
+                            } catch (Throwable $e) {
+                                $errors[$e::class] = $e::class;
+                            }
                         }
-                        if ($titles !== [] && trim($result['answers'][$titles[0]] ?? '') === trim($references[$titles[0]] ?? "\0")) {
+                        foreach ($set['texts'] as $i => $source) {
+                            $score += TranslationScore::of($source, $final[$i] ?? null, $references[$i] ?? '');
+                        }
+                        if ($titles !== [] && trim($final[$titles[0]] ?? '') === trim($references[$titles[0]] ?? "\0")) {
                             $hits++;
                         }
                     }
@@ -115,7 +123,7 @@ final class AiEvalCommand extends Command
             $rows[] = [$model, 'all', '', number_format($all['score'] / max(1, $all['texts']), 1), number_format($all['cost'], 4), $all['ms'], $all['errors'] > 0 ? $all['errors'].' failed' : '', $all['first'].' → '.$all['after'], ''];
         }
         $this->line('Translation rules version '.TranslationRules::VERSION.($repair ? '' : ' (no repair)').', '.$repeat.' run(s) per sample and language.');
-        $this->table(['Model', 'Samples', 'Languages', 'Score', 'Cost (USD)', 'Latency (ms)', 'Error', 'Blocks (first → repaired)', 'Nav title'], $rows);
+        $this->table(['Model', 'Samples', 'Languages', 'Score (final)', 'Cost incl. repair (USD)', 'Latency (ms)', 'Error', 'Blocks (first → final)', 'Nav title (final)'], $rows);
 
         return self::SUCCESS;
     }
