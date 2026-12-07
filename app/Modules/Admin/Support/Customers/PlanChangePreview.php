@@ -7,6 +7,7 @@ namespace App\Modules\Admin\Support\Customers;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Domains\DomainName;
+use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Models\PlanFeature;
 use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\SiteFeature;
@@ -27,7 +28,8 @@ use Illuminate\Support\Number;
  * Usage is counted where the database already knows it:
  * - websites: the customer's live websites against `sites.max`;
  * - per live website, own domains (a name and its www. spelling count once, as AttachDomain does)
- *   against `custom_domains.max`, and switched-on languages against `locales.max`.
+ *   against `custom_domains.max`, and switched-on languages against `locales.max` plus the
+ *   languages bought for that website (`locales.extra`, which stays whatever the plan).
  * A website with its own value for a feature keeps it, so it is never over the plan's. Languages
  * and own values live in tenant tables (RLS): each website is read inside its own tenant context.
  */
@@ -89,11 +91,11 @@ final readonly class PlanChangePreview
      *
      * Own domains for every website come in one query (`domains` is platform-wide). Languages and
      * own feature values live in tenant tables (RLS) and can only be read inside each website's own
-     * tenant context, so each website costs one statement there (both reads as sub-selects), plus
+     * tenant context, so each website costs one statement there (every read a sub-select), plus
      * the context's own setup: a few queries per website, the customer's handful of websites.
      *
      * @param  Collection<int, Site>  $liveSites  the customer's live websites (id, name)
-     * @return list<array{site: string, own: list<string>, domains: int, locales: int}>
+     * @return list<array{site: string, own: list<string>, domains: int, locales: int, locales_extra: int}>
      */
     public function usage(Collection $liveSites): array
     {
@@ -110,6 +112,8 @@ final readonly class PlanChangePreview
             $row = $this->tenancy->enter($site->id, fn (): ?object => DB::query()
                 ->selectSub(SiteFeature::query()->selectRaw("coalesce(json_agg(feature_key), '[]'::json)"), 'own')
                 ->selectSub(SiteLocale::query()->where('enabled', true)->selectRaw('count(*)'), 'locales')
+                // the languages bought for this website: added to whatever plan it moves to
+                ->selectSub(SiteFeature::query()->where('feature_key', Entitlement::LOCALES_EXTRA)->selectRaw("value #>> '{}'"), 'locales_extra')
                 ->first());
             $own = json_decode(Cast::string($row->own ?? null, '[]'), true);
 
@@ -122,6 +126,7 @@ final readonly class PlanChangePreview
                     Cast::arr($domains->get($site->id)),
                 ))),
                 'locales' => Cast::int($row->locales ?? null),
+                'locales_extra' => Cast::int($row->locales_extra ?? null),
             ];
         }
 
@@ -133,7 +138,7 @@ final readonly class PlanChangePreview
      * websites' usage comes from usage().
      *
      * @param  int  $sites  how many live websites the customer has
-     * @param  list<array{site: string, own: list<string>, domains: int, locales: int}>  $usage
+     * @param  list<array{site: string, own: list<string>, domains: int, locales: int, locales_extra: int}>  $usage
      * @param  array<string, bool|int>  $to
      * @return list<string>
      */
@@ -146,9 +151,12 @@ final readonly class PlanChangePreview
         }
 
         foreach ($usage as $site) {
-            $used = ['custom_domains.max' => [$site['domains'], 'admin.customers_usage_domains'], 'locales.max' => [$site['locales'], 'admin.customers_usage_locales']];
-            foreach ($used as $key => [$n, $label]) {
-                $limit = (int) ($to[$key] ?? 0);
+            $used = [
+                'custom_domains.max' => [$site['domains'], 'admin.customers_usage_domains', (int) ($to['custom_domains.max'] ?? 0)],
+                // the new plan's languages plus the ones bought for this website, as Entitlement counts them
+                'locales.max' => [$site['locales'], 'admin.customers_usage_locales', Entitlement::localeLimitOf((int) ($to['locales.max'] ?? 0), $site['locales_extra'])],
+            ];
+            foreach ($used as $key => [$n, $label, $limit]) {
                 if (! in_array($key, $site['own'], true) && $n > $limit) {
                     $out[] = __('admin.customers_dlg_over_limit', [
                         'site' => $site['site'], 'used' => __($label, ['n' => self::num($n)]), 'max' => self::format($key, $limit),

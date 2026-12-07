@@ -300,6 +300,15 @@ it('offers no «Chọn ngôn ngữ» on a one-language plan, so the list can fin
     expect(scStepKeys($member))->toBe(['general', 'logo', 'langs', 'home', 'menus', 'domain']);
 });
 
+it('offers «Chọn ngôn ngữ» on a one-language plan once a language is bought for the website', function (): void {
+    $member = scMember('owner-like', ['settings.manage', 'entries.view', 'entries.edit.any', 'menus.manage', 'domains.manage']);
+    scLocales(1);
+    expect(scStepKeys($member))->not->toContain('langs');
+
+    app(Tenancy::class)->enter(1, fn () => SiteFeature::query()->updateOrCreate(['feature_key' => 'locales.extra'], ['value' => 1]));
+    expect(scStepKeys($member))->toContain('langs');
+});
+
 it('offers each «Bắt đầu» step only to a member who may do it, the menus only where the website has them', function (): void {
     scLocales(2);
     $all = ['settings.manage', 'entries.view', 'entries.edit.any', 'menus.manage', 'domains.manage'];
