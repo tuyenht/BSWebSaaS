@@ -1,6 +1,7 @@
 // The shared «Chọn ảnh» picker (partials/media-picker-modal.blade.php, a Livewire island) answers a
 // click at once and never twice:
-// - an opener (an action of the picker's island whose name starts with "open") shows the picker's
+// - an opener (an action of the picker's island named open…Picker, e.g. openCoverPicker; the picker's own
+//   openPickerTrash / openPickerSource / openPickerDetail run inside an open picker and are not openers) shows the picker's
 //   empty, busy frame ([data-picker-wait]) on the spot; the island's answer draws the picker over it,
 //   and an answer that opens nothing (a refusal, a lost connection) hides it again. Escape or a click
 //   beside the frame (not the second tap of a double tap) hides it, and a picker that arrives after
@@ -17,7 +18,7 @@ const sending = new WeakSet();
 const opening = new WeakMap();
 
 export const forPicker = (action) => action?.metadata?.island?.name === ISLAND;
-export const opens = (action) => forPicker(action) && typeof action.name === 'string' && action.name.startsWith('open');
+export const opens = (action) => forPicker(action) && typeof action.name === 'string' && /^open[A-Z]\w*Picker$/.test(action.name);
 
 // the component's own element of that kind, not one inside a nested component
 function ownOf(component, selector) {

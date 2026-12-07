@@ -40,6 +40,12 @@ test('only the picker island\'s actions are its, and only those named open… op
     assert.equal(forPicker({ metadata: {} }), false);
     assert.equal(opens({ name: 'openCoverPicker', metadata: { island: { name: 'mediaPicker' } } }), true);
     assert.equal(opens({ name: 'pickerNext', metadata: { island: { name: 'mediaPicker' } } }), false);
+    for (const inside of ['openPickerTrash', 'openPickerSource', 'openPickerDetail']) {
+        assert.equal(opens({ name: inside, metadata: { island: { name: 'mediaPicker' } } }), false, inside);
+    }
+    for (const opener of ['openImagePicker', 'openBlockImagePicker']) {
+        assert.equal(opens({ name: opener, metadata: { island: { name: 'mediaPicker' } } }), true, opener);
+    }
     assert.equal(opens({ name: 'openCoverPicker', metadata: {} }), false);
 });
 

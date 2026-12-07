@@ -51,7 +51,7 @@ it('hides a question in the browser before its cancel reaches the server, and sh
 
     expect($html)->toContain("open: \$wire.entangle('asking').live, shut: false, get up() { return !! this.open && ! this.shut; }")
         ->toContain("this.\$watch('open', (v) => { if (v) { this.shut = false; } })")
-        ->toContain('dismiss() { this.shut = true; this.$wire.cancelAsk(); }')
+        ->toContain('dismiss() { this.shut = true; this.$wire.cancelAsk().catch(() => { this.shut = false; }); }')
         ->toContain('x-show="up"', 'x-trap="up"', '@keydown.escape.window="up && dismiss()"', '@click="dismiss()"', 'x-on:click="dismiss()"')
         ->not->toContain('wire:click="cancelAsk"');
 });

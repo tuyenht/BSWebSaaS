@@ -35,12 +35,13 @@
     //
     // With `model`, Hủy, Escape and the backdrop hide the dialog in the browser at once (`shut`), then
     // call the host's `cancel`, which resets the question on the server (#[Renderless] where nothing it
-    // resets is drawn outside the dialog). The next time the server opens it, `shut` is dropped.
+    // resets is drawn outside the dialog). The next time the server opens it, `shut` is dropped; a cancel
+    // that fails (lost connection, a refused guard) shows the dialog again, as the server still has it open.
     $cancelCall = $alpine ? $cancel : 'dismiss()';
     $data = $alpine
         ? '{ get open() { return !!('.$state.'); }, get up() { return this.open; } }'
         : "{ open: \$wire.entangle('".$model."').live, shut: false, get up() { return !! this.open && ! this.shut; },"
-            ." init() { this.\$watch('open', (v) => { if (v) { this.shut = false; } }); }, dismiss() { this.shut = true; this.\$wire.".$cancel.'(); } }';
+            ." init() { this.\$watch('open', (v) => { if (v) { this.shut = false; } }); }, dismiss() { this.shut = true; this.\$wire.".$cancel.'().catch(() => { this.shut = false; }); } }';
 @endphp
 <div x-data="{{ $data }}"
      x-effect="document.body.style.overflow = up ? 'hidden' : ''"
