@@ -13,7 +13,7 @@
 | `notes/design-tokens.md` | Chuẩn tên biến thiết kế (màu, cỡ chữ, khoảng cách…) cho trang quản trị và website khách: 3 tầng theo Tailwind 4, bảng tên cũ → tên mới, cách đổi tông bằng một màu (owner chốt 07/10) | Trước mọi CSS mới, khi chuyển màn thiết kế sang code |
 | `adr/` | Bản chi tiết ADR-19..22 (Draft). Chỉ mục chính thức vẫn ở `design.md` | Theo từng ADR |
 | `builder_v3_spec.md`, `builder_v3_section_catalog.md`, `reusable_blocks_spec.md`, `tracking_*.md`, `admin-architecture-decision.md` | Spec theo mạch (Builder v3, khối tái dùng, tracking, admin) | Theo mạch |
-| `design-briefs/` | Brief và bộ prompt gửi Claude Design (đã được owner duyệt) | Khi đặt thiết kế mới |
+| `design-briefs/` | Brief và prompt Claude Design cũ (lịch sử; từ 06/12/2026 không soạn prompt mới — CLAUDE.md §8) | Chỉ đọc |
 | `design-source/` | Bản export cũ của dự án Claude Design — **chỉ là lịch sử, không phải nguồn thiết kế**. Nguồn duy nhất của giao diện quản trị là canvas thiết kế của owner (link trong skill `bs-design-canvas`, bản sao `plans/design-canvas/admin/project/`) | Không nhập thêm |
 | `design_handoff_<slug>/` | Handoff thiết kế đã nhận: `.dc.html` + `README.md` — port 1:1 (CLAUDE.md §8) | Khi nhận export từ Claude Design |
 | `runbooks/` | Quy trình vận hành (deploy ứng dụng prod, deploy media worker, backup/restore DB, sổ tay sự cố máy chủ một trang) | Khi quy trình đổi |
@@ -39,18 +39,9 @@ File mới dùng **kebab-case** (`admin-ux-conventions.md`). Không đổi tên 
 11. Kết quả 12 tiêu chí dễ dùng (`design-briefs/saas-starter-design-first/README.md`)
 12. Việc cho backend — tính năng thiết kế có mà repo chưa có (dữ liệu cần lưu · luật); backend làm theo (CLAUDE.md §8)
 
-## Prompt tự-đứng gửi Claude Design (UI chưa có handoff — CLAUDE.md §8)
-Claude Design đọc repo qua GitHub (nhánh `main`) nhưng không chạy code; prompt vẫn phải đứng một mình và gồm đủ:
-1. Bối cảnh: BSWebSaaS — SaaS website builder đa tenant, đa ngôn ngữ, admin phong cách Velzon (AdminKit).
-2. Màn hình/luồng cần thiết kế + mục tiêu của người dùng.
-3. Đối tượng không rành công nghệ: trạng thái trống · đang tải · lỗi bằng lời thường · không ngõ cụt · mobile-first ·
-   tương phản WCAG AA (CLAUDE.md §10.3 mục 6).
-4. Mô hình dữ liệu thật của repo (bảng/cột/registry; không lộ id số).
-5. Ràng buộc kỹ thuật: Livewire 4 + Blade + Tailwind 4, component `<x-bs-admin::*>`, icon Remix dạng inline-SVG,
-   KHÔNG Bootstrap/Flux; chỉ dùng token AdminKit (`admin-architecture-decision.md`).
-6. Đầu ra: prototype tương tác `.dc.html` + README theo mẫu ở trên, lưu vào `design_handoff_<slug>/`.
-
-Trong báo cáo: đánh dấu phần "⏸ chờ design" và dán nguyên văn prompt trong một khối code để owner chuyển tay.
+## Màn hình chưa có thiết kế (CLAUDE.md §8)
+Owner tự thiết kế mọi màn hình trong Admin Shell và canvas thiết kế (owner 06/12/2026 15:0x: «Tôi yêu cầu toàn bộ các phiên Claude Code không được tự ý thiết kế màn hình; các màn hình cần thiết tối sẽ tự thiết kế ở Admin Shell + Canvas sử dụng Artifact.»).
+Phiên Claude Code không soạn prompt gửi Claude Design, không tự vẽ hay sửa bảng canvas (chỉ sửa khi owner yêu cầu đúng thay đổi đó), không tự dựng giao diện; được đọc canvas và port bảng của owner 1:1. Thiếu màn hình hoặc thấy lỗi thiết kế thì ghi một dòng vào danh sách việc của owner, đánh dấu giao diện «⏸ chờ owner thiết kế»; backend và kiểm thử vẫn làm được. `design-briefs/` chỉ còn là lịch sử.
 
 ## Nối Claude Code ↔ Claude Design (không để vênh)
 Luật: **thiết kế dẫn, backend theo** (CLAUDE.md §8). Mỗi bên chỉ ghi phần của mình, nên không bao giờ hai bên cùng sửa một chỗ.
@@ -59,7 +50,7 @@ Luật: **thiết kế dẫn, backend theo** (CLAUDE.md §8). Mỗi bên chỉ g
 |---|---|---|
 | Thiết kế → code | Canvas thiết kế của owner (link trong skill `bs-design-canvas`) và bản sao `plans/design-canvas/admin/project/` | Owner và Claude Code sửa trên canvas; Claude Code đọc khi port |
 | Thiết kế → code | README `design_handoff_<slug>/` — bảng "Việc cho backend" của từng màn | Claude Code |
-| Code → thiết kế | `main` trên GitHub: prompt `design-briefs/`, README handoff, mã lỗi, bảng/cột | Claude Code (owner merge) |
+| Code → thiết kế | Danh sách việc của owner: dòng «⏸ chờ owner thiết kế» cho màn thiếu hoặc lỗi thiết kế | Claude Code |
 | Trạng thái | `saas-starter-screen-map.md` — mục "Nguồn thiết kế" | Claude Code |
 
 Vòng nhận thiết kế (Claude Code làm, mở đầu mỗi `/bs:next` và khi owner gửi link):
