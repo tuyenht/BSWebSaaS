@@ -118,6 +118,41 @@ final class SiteSearch
     }
 
     /**
+     * The posts of one category and those below it that match the words (a list page's own search box):
+     * the rows of its level-1 post category's group ($root) whose main category is $category or under it,
+     * ranked and continued as more() does, $page rows at a time (after the row with ulid $after).
+     *
+     * When even the rarest word is too common to gather, the newest posts are walked a window at a time and a
+     * small category may have none in a window: up to $windows windows are read (one plan for all) until the
+     * page is full, so the page never says "nothing found" while older posts still match. The group's cursor
+     * and `more` then speak for the last window read.
+     *
+     * @param  positive-int  $page
+     * @param  positive-int  $windows
+     */
+    public function inCategory(SearchText $q, string $locale, int $root, int $category, ?string $after, int $page, int $windows = 1): SearchGroup
+    {
+        $empty = new SearchGroup('c'.$root, 0, false, [], false);
+        if (! $q->searchable()) {
+            return $empty;
+        }
+        $plan = $this->plan($q, $locale);
+        $hits = [];
+        $last = $empty;
+        for ($read = 0; $read < $windows; $read++) {
+            $last = $this->entries($q, $locale, $plan, $root, $after, false, $category, max(1, $page - count($hits)))[0] ?? $empty;
+            $hits = [...$hits, ...$last->hits];
+            // the page is full, the search ended, or rows were held back (the next page goes on from the last shown)
+            if (! $last->more || $last->cursor === null || count($hits) >= $page) {
+                break;
+            }
+            $after = $last->cursor;
+        }
+
+        return new SearchGroup($last->key, $last->count, $last->capped, $hits, $last->more, $last->cursor);
+    }
+
+    /**
      * How many items the first page would list for these words (the same candidates and rules as
      * overview(): every word in any field, or a matched category), counted up to $cap at most of each
      * kind and in all, with no ranking and no rows read: the plan and ONE statement. `lower` when a kind
@@ -293,12 +328,14 @@ final class SiteSearch
 
     /**
      * The posts and pages: on the first page every group with its count and first rows, else the next
-     * rows of one group ($root: a level-1 post category's id, 0 = the rest).
+     * rows of one group ($root: a level-1 post category's id, 0 = the rest), $page at a time; $within keeps
+     * the rows whose main category is that category or one below it.
      *
      * @param  array{entries: list<int>, products: list<int>, categories: list<int>}  $plan
+     * @param  positive-int  $page
      * @return list<SearchGroup>
      */
-    private function entries(SearchText $q, string $locale, array $plan, ?int $root, ?string $after, bool $overview): array
+    private function entries(SearchText $q, string $locale, array $plan, ?int $root, ?string $after, bool $overview, ?int $within = null, int $page = self::PAGE): array
     {
         $site = $this->current->id();
         $counts = $plan['entries'];
@@ -385,6 +422,10 @@ final class SiteSearch
             $sql .= ' and coalesce(root.id, 0) = ?';
             $b[] = $root;
         }
+        if ($within !== null) {
+            $sql .= ' and (pt.id = ? or pt.path <@ (select w.path from taxonomies w where w.site_id = ? and w.id = ?))';
+            $b = [...$b, $within, $site, $within];
+        }
         $order = $walk ? 'r.published_at desc nulls last, r.id desc' : 'r.accent desc, r.weight, r.published_at desc nulls last, r.id desc';
         $sql .= "), ranked as (select r.*, row_number() over (partition by r.root_id order by {$order}) as rn, count(*) over (partition by r.root_id) as n from r)";
 
@@ -399,15 +440,15 @@ final class SiteSearch
             $b[] = self::PER_GROUP;
         } elseif ($walk) {
             $sql .= self::withEdge('select id, ulid, primary_id, root_id, rn, n from ranked order by rn limit ?', 'x.rn');
-            $b[] = self::PAGE + 1;
+            $b[] = $page + 1;
         } else {
             $sql .= ' select id, ulid, primary_id, root_id, rn, n from ranked where rn > coalesce((select k.rn from ranked k where k.ulid = ?), 0) order by rn limit ?';
-            $b = [...$b, (string) $after, self::PAGE + 1];
+            $b = [...$b, (string) $after, $page + 1];
         }
 
         $key = fn (int $rootId): string => $rootId === 0 ? self::OTHER : 'c'.$rootId;
 
-        return $this->groups(DB::select($sql, $b), $walk, $overview, $key, $root === null ? null : $key($root));
+        return $this->groups(DB::select($sql, $b), $walk, $overview, $key, $root === null ? null : $key($root), $page);
     }
 
     /**
@@ -537,9 +578,10 @@ final class SiteSearch
      * @param  array<array-key, mixed>  $rows
      * @param  \Closure(int): string  $key
      * @param  string|null  $only  the group continued (null on the first page)
+     * @param  positive-int  $page  rows a continued page shows
      * @return list<SearchGroup>
      */
-    private function groups(array $rows, bool $walk, bool $overview, \Closure $key, ?string $only = null): array
+    private function groups(array $rows, bool $walk, bool $overview, \Closure $key, ?string $only = null, int $page = self::PAGE): array
     {
         /** @var array<string, array{count: int, hits: list<SearchHit>}> $groups */
         $groups = [];
@@ -574,7 +616,7 @@ final class SiteSearch
         foreach ($groups as $group => $found) {
             $hits = $found['hits'];
             // rows held back: the next page goes on from the last row shown
-            $held = $overview ? $found['count'] > count($hits) : count($hits) > self::PAGE;
+            $held = $overview ? $found['count'] > count($hits) : count($hits) > $page;
             if ($held && ! $overview) {
                 array_pop($hits);
             }
