@@ -424,9 +424,13 @@ it('holds the words while the AI works without charging the month, then charges 
             ->and($held)->toBe(AiWordQuota::words($sent))
             ->and(aitUsed())->toBe($paid)
             ->and(aitReturned($c)['words'])->toBe($paid)
+            // inside the request the settle took the hold row; others see it until the commit
             ->and(aitHeld())->toBe(0)
             ->and(aitVersion($page, 'en')->excerpt)->toBe('Một đoạn tóm tắt');
     });
+
+    // the hold goes once the charge has committed (adapted: a ledger row, no longer a cache value)
+    expect(DB::connection('pgsql_admin')->table('ai_usage_holds')->count())->toBe(0);
 });
 
 it('refuses in plain words while the AI is busy, calling nothing and charging nothing', function (string $key): void {
@@ -452,12 +456,13 @@ it('refuses in plain words while the AI is busy, calling nothing and charging no
             $held->release();
         }
 
-        // once free, it runs, and leaves no lock behind
-        $c = aitOpen($member, $page)->call('aiTranslate', 'en');
-        expect(aitReturned($c)['ok'])->toBeTrue()
-            ->and(Cache::lock('ai-translate:site:1:0', 5)->get())->toBeTrue()
-            ->and(Cache::lock('ai-translate:slot:0', 5)->get())->toBeTrue();
+        // once free, it runs
+        expect(aitReturned(aitOpen($member, $page)->call('aiTranslate', 'en'))['ok'])->toBeTrue();
     });
+
+    // and once the request commits, it leaves no lock behind
+    expect(Cache::lock('ai-translate:site:1:0', 5)->get())->toBeTrue()
+        ->and(Cache::lock('ai-translate:slot:0', 5)->get())->toBeTrue();
 })->with([
     'the platform\'s one slot' => ['ai-translate:slot:0'],
     'another translation of this website' => ['ai-translate:site:1:0'],
@@ -603,7 +608,7 @@ it('pauses, calling nothing, after five calls of a website reached the AI and wr
     });
 });
 
-it('starts the failure count again from none once a call writes its version', function (): void {
+it('keeps the failure count when a call writes its version, so a cheap success never resets it', function (): void {
     aitOn();
     aitFake();
     $member = aitMember();
@@ -615,10 +620,11 @@ it('starts the failure count again from none once a call writes its version', fu
             RateLimiter::hit('ai-translate-fail:1', 3600);
         }
 
-        $c = aitOpen($member, $page)->call('aiTranslate', 'en');
-        expect(aitReturned($c)['ok'])->toBeTrue()
-            ->and(RateLimiter::attempts('ai-translate-fail:1'))->toBe(0);
+        expect(aitReturned(aitOpen($member, $page)->call('aiTranslate', 'en'))['ok'])->toBeTrue()
+            ->and(RateLimiter::attempts('ai-translate-fail:1'))->toBe(4);
     });
+
+    expect(RateLimiter::attempts('ai-translate-fail:1'))->toBe(4);
 });
 
 it('refuses as busy, never as an error, while the failure count cannot be read', function (): void {

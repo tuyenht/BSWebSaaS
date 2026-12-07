@@ -51,9 +51,10 @@ final readonly class AiUsageLedger
         return $left === null ? null : Cast::int($left);
     }
 
-    public function release(string $holdUlid): int
+    /** $siteId: the hold's website when the tenant context is already gone (a release after rollback). */
+    public function release(string $holdUlid, ?int $siteId = null): int
     {
-        return Cast::int($this->apart(static fn (Connection $db): mixed => $db->scalar('select public.ai_usage_release(?)', [$holdUlid])));
+        return Cast::int($this->apart(static fn (Connection $db): mixed => $db->scalar('select public.ai_usage_release(?)', [$holdUlid]), $siteId));
     }
 
     /** @return array{used: int, held: int} */
@@ -103,15 +104,23 @@ final readonly class AiUsageLedger
      * website's context (SET LOCAL, as Tenancy::enter does). Never nested in another transaction of
      * that connection: the hold must be visible to every worker before the AI call starts.
      *
+     * $siteId names the website when the current tenant context is gone (only a release of that
+     * website's own hold uses it); it must match the context when there is one.
+     *
      * @param  callable(Connection): mixed  $write
      */
-    private function apart(callable $write): mixed
+    private function apart(callable $write, ?int $siteId = null): mixed
     {
         $current = app(CurrentSite::class);
-        if (! $current->hasId()) {
+        if ($current->hasId()) {
+            if ($siteId !== null && $siteId !== $current->id()) {
+                throw new LogicException('An AI hold is let go only inside its own website\'s context.');
+            }
+            $siteId = $current->id();
+        }
+        if ($siteId === null) {
             throw new AiUsageRefused('context', 'AI usage is recorded only inside a website context.');
         }
-        $siteId = $current->id();
         $db = DB::connection(self::CONNECTION);
         if ($db->transactionLevel() > 0) {
             throw new LogicException('An AI hold commits on its own: its connection is already in a transaction.');

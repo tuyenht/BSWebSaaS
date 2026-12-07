@@ -80,7 +80,7 @@ final readonly class AiQuotaBook implements AiUsageBook
     public function release(AiHold $hold): void
     {
         try {
-            $this->ledger->release($hold->ulid);
+            $this->ledger->release($hold->ulid, $hold->siteId);
         } catch (Throwable $e) {
             report($e);
         }

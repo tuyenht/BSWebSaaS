@@ -13,9 +13,11 @@ use Throwable;
  * One running part of an AI job (AiGateway::acquire()): the website's slot it holds (its index among
  * the website's `concurrent` ones) and the platform's, as cache locks, and the hold it takes on the
  * subscription's book while it runs (AiGateway::reserve(), a database row that expires by itself).
- * Released once, by the caller, in a `finally`: the hold is let go unless the part settled it, and a
- * release that fails (the cache store or the database down) is reported and left to the locks' and
- * the hold's own expiry, so it never turns a finished part into an error that rolls it back.
+ * Released once, by the caller: at once when the part fails, after the request commits when it wrote
+ * (so the job's lock covers the charge until other requests can see it). The hold is let go unless
+ * the part settled it, and a release that fails (the cache store or the database down) is reported
+ * and left to the locks' and the hold's own expiry, so it never turns a finished part into an error
+ * that rolls it back.
  *
  * One request's object (never shared between requests).
  */

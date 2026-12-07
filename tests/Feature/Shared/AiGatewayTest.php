@@ -1,12 +1,18 @@
 <?php
 
+use App\Modules\Admin\Support\Ai\AiAttempt;
+use App\Modules\Admin\Support\Ai\AiUsageLedger;
 use App\Modules\Shared\Ai\AiGateway;
+use App\Modules\Shared\Ai\AiHold;
 use App\Modules\Shared\Ai\AiSlot;
 use App\Modules\Shared\Ai\AiTask;
+use App\Modules\Shared\Contracts\AiUsageBook;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Contracts\Cache\Lock;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /*
  * Shared\Ai\AiGateway (AI P0, docs/notes/ai-platform.md §2.3): the one road of a website's AI calls —
@@ -127,7 +133,7 @@ it('answers «cannot say» when the book cannot be reached, holding nothing', fu
     $slot->release();
 });
 
-it('pauses a website after five calls that wrote nothing, until one writes', function (): void {
+it('pauses a website after five calls that wrote nothing', function (): void {
     $ai = app(AiGateway::class);
     expect($ai->pausedFor(AiTask::Translate, 1))->toBe(0);
 
@@ -136,9 +142,87 @@ it('pauses a website after five calls that wrote nothing, until one writes', fun
     }
     expect($ai->pausedFor(AiTask::Translate, 1))->toBeGreaterThan(0)
         ->and($ai->pausedFor(AiTask::Translate, 2))->toBe(0);
+});
 
-    $ai->succeeded(AiTask::Translate, 1);
-    expect($ai->pausedFor(AiTask::Translate, 1))->toBe(0);
+it('reads the book under the hold lock when given a closure, so a charge made since an earlier read is seen', function (): void {
+    // adapted to the ledger (PR #1266): the hold reads the pooled book in the database at the moment
+    // it is taken, under the subscription's hold lock, so there is no earlier read to pass as a closure
+    seedTenancy();
+    resetAiLedger();
+    $ai = app(AiGateway::class);
+    $slot = $ai->acquire(AiTask::Translate, 1);
+
+    // another part (site 2, the same customer) charged 60 of 100 since the editor read 100 left
+    app(Tenancy::class)->enter(2, function (): void {
+        $ulid = (string) Str::ulid();
+        app(AiUsageLedger::class)->settle(new AiAttempt(
+            ulid: $ulid, requestUlid: $ulid, attempt: 1, task: 'translate', channelId: 0, keyId: null, status: 'ok',
+            period: app(AiUsageBook::class)->period(), book: 'words', units: 60, limit: 100,
+        ));
+    });
+
+    expect(app(Tenancy::class)->enter(1, fn (): ?bool => $ai->reserve($slot, 50, 100)))->toBeFalse()
+        ->and($slot->hold())->toBeNull()
+        ->and(DB::connection('pgsql_admin')->table('ai_usage_holds')->count())->toBe(0);
+    $slot->release();
+});
+
+it('lets a database error while reading the book reach the caller, holding nothing and leaving the hold lock free', function (): void {
+    // adapted to the ledger (PR #1266): the book is Shared\Contracts\AiUsageBook; a lock wait is «busy»
+    $book = new class implements AiUsageBook
+    {
+        public string $state = 'XX000';
+
+        public function period(): string
+        {
+            return now()->startOfMonth()->toDateString();
+        }
+
+        public function pool(string $book, string $period): array
+        {
+            return ['used' => 0, 'held' => 0];
+        }
+
+        public function hold(AiHold $hold): ?int
+        {
+            $e = new QueryException('pgsql', 'select 1', [], new RuntimeException('connection lost'));
+            $e->errorInfo = [$this->state, 7, 'connection lost'];
+
+            throw $e;
+        }
+
+        public function settle(AiHold $hold, string $attemptUlid, string $status, int $units, ?string $errorCode = null, ?int $latencyMs = null): ?int
+        {
+            return null;
+        }
+
+        public function release(AiHold $hold): void {}
+    };
+    app()->instance(AiUsageBook::class, $book);
+    $ai = app(AiGateway::class);
+    $slot = $ai->acquire(AiTask::Translate, 1);
+
+    expect(fn () => $ai->reserve($slot, 10, 100))->toThrow(QueryException::class);
+    expect($slot->hold())->toBeNull();
+
+    // waiting too long for another part's hold is «busy», not an error
+    $book->state = '55P03';
+    expect($ai->reserve($slot, 10, 100))->toBeNull()
+        ->and($slot->hold())->toBeNull();
+    $slot->release();
+});
+
+it('runs one part per job at a time, the job\'s lock going with the slot', function (): void {
+    $ai = app(AiGateway::class);
+    $a = $ai->acquire(AiTask::Translate, 1, '7:en');
+
+    expect($a)->not->toBeNull()
+        ->and($ai->acquire(AiTask::Translate, 1, '7:en'))->toBeNull()
+        ->and($b = $ai->acquire(AiTask::Translate, 1, '7:ja'))->not->toBeNull();
+
+    $b?->release();
+    $a?->release();
+    expect($ai->acquire(AiTask::Translate, 1, '7:en'))->not->toBeNull();
 });
 
 it('lets a slot go without an error while the cache store fails, leaving the locks to expire', function (): void {
