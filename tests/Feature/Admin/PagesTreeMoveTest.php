@@ -254,7 +254,10 @@ it('draws the grip and the move items only for who may move a page', function ()
         // the Home page has no grip and no «Chuyển đến…»; «a» has both
         expect(substr_count($html, 'data-grip'))->toBe(1)
             ->and(substr_count($html, 'data-move="to"'))->toBe(1)
-            ->and(substr_count($html, 'data-move="up"'))->toBe(2);
+            ->and(substr_count($html, 'data-move="up"'))->toBe(2)
+            // a one-place move may be pressed again while the last one is on its way (admin-click-guard.js)
+            ->and(substr_count($html, 'wire:click="movePageStep('))->toBeGreaterThan(0)
+            ->and(preg_match_all('/<button[^>]*\sdata-repeat[\s=][^>]*wire:click="movePageStep\(/', $html))->toBe(substr_count($html, 'wire:click="movePageStep('));
 
         $seen = Livewire::actingAs($viewer->fresh())->test(Index::class)->html();
         expect($seen)->not->toContain('data-grip')->and($seen)->not->toContain('data-move=');
