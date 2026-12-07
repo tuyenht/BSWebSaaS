@@ -239,7 +239,7 @@
     </p>
 
     {{-- «Tạo / Sửa khối dùng chung»: the name and the region; the content is made in the block editor --}}
-    <x-bs-admin::modal model="formOpen" :title="$editing === null ? __('blocks.form_title_new') : __('blocks.form_title_edit')" :close-label="__('blocks.close')">
+    <x-bs-admin::modal model="formOpen" dismiss="closeForm" :title="$editing === null ? __('blocks.form_title_new') : __('blocks.form_title_edit')" :close-label="__('blocks.close')">
         <form id="block-form" wire:submit="saveBlock" class="flex flex-col gap-4" novalidate>
             <x-bs-admin::input :label="__('blocks.f_name')" wire:model="name" id="block-name" maxlength="{{ ContentBlock::NAME_MAX }}"
                 :placeholder="__('blocks.f_name_placeholder')" autocomplete="off" autofocus />
@@ -265,7 +265,7 @@
             </p>
         </form>
         <x-slot:footer>
-            <x-bs-admin::button variant="outline" color="secondary" wire:click="closeForm">{{ __('blocks.cancel') }}</x-bs-admin::button>
+            <x-bs-admin::button variant="outline" color="secondary" @click="hide()">{{ __('blocks.cancel') }}</x-bs-admin::button>
             @if ($editing !== null)
                 <x-bs-admin::button variant="soft" color="primary" wire:click="openContent">
                     <x-bs-admin::icon name="ri-artboard-2" class="size-4" /> {{ __('blocks.open_content') }}
@@ -278,7 +278,7 @@
     </x-bs-admin::modal>
 
     {{-- «Nơi đang dùng khối» --}}
-    <x-bs-admin::modal model="usageOpen" :title="__('blocks.usage_title')"
+    <x-bs-admin::modal model="usageOpen" dismiss="closeUsage" :title="__('blocks.usage_title')"
         :subtitle="$usage !== null ? __('blocks.usage_sub', ['name' => $usage['name'], 'places' => trans_choice('blocks.n_places', $usage['total'], ['n' => $num($usage['total'])])]) : null"
         :close-label="__('blocks.close')">
         @if ($usage !== null)
@@ -310,7 +310,7 @@
             <p class="m-0 mt-3 text-small text-text-muted">{{ __('blocks.usage_hint') }}</p>
         @endif
         <x-slot:footer>
-            <x-bs-admin::button variant="outline" color="secondary" wire:click="closeUsage">{{ __('blocks.close') }}</x-bs-admin::button>
+            <x-bs-admin::button variant="outline" color="secondary" @click="hide()">{{ __('blocks.close') }}</x-bs-admin::button>
         </x-slot:footer>
     </x-bs-admin::modal>
 
