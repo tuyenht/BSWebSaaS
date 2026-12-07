@@ -79,6 +79,13 @@ final class Features extends Component
     /** The website read once per request (its key, name and customer). */
     private ?Site $siteModel = null;
 
+    /**
+     * The feature rows read once per request; a change empties it, so the page shows what was written.
+     *
+     * @var list<array{key: string, name: string, kind: 'boolean'|'limit', wide: bool, siteOnly: bool, plan: bool|int, own: bool|int|null, value: bool|int, used: int|null, over: bool}>|null
+     */
+    private ?array $rowsRead = null;
+
     public function boot(): void
     {
         abort_unless(app(SitePermissions::class)->canView(auth()->user()), 403);
@@ -138,6 +145,7 @@ final class Features extends Component
 
         try {
             app(SiteFeatures::class)->override($this->member(), $this->site(), $this->feature, $value, $this->reason);
+            $this->rowsRead = null;
         } catch (AuthorizationException) {
             abort(403);
         } catch (FeatureChangeRejectedException $e) {
@@ -163,6 +171,7 @@ final class Features extends Component
 
         try {
             $was = app(SiteFeatures::class)->clear($this->member(), $this->site(), $key);
+            $this->rowsRead = null;
         } catch (AuthorizationException) {
             abort(403);
         } catch (FeatureChangeRejectedException) {
@@ -182,17 +191,22 @@ final class Features extends Component
             return;
         }
         $this->authorizeFeature($undo['key']);
+        $this->toast = '';
+        $this->undo = null;
+        // only while the website still follows its plan: a value set since then stays
+        $row = $this->row($undo['key']);
+        if ($row === null || $row['own'] !== null) {
+            return;
+        }
 
         try {
             app(SiteFeatures::class)->override($this->member(), $this->site(), $undo['key'], $undo['value']);
+            $this->rowsRead = null;
         } catch (AuthorizationException) {
             abort(403);
         } catch (FeatureChangeRejectedException) {
             // the feature changed kind meanwhile: nothing to put back
         }
-
-        $this->toast = '';
-        $this->undo = null;
     }
 
     /** The message $seq hid itself or was closed; a newer one stays. */
@@ -209,7 +223,7 @@ final class Features extends Component
         $user = $this->member();
         $site = $this->site();
         $permissions = app(SitePermissions::class);
-        $rows = app(SiteFeatureRows::class)->rows($site, $this->planId());
+        $rows = $this->rows();
         $canEdit = $permissions->canOverrideFeatures($user);
         // a switch no plan carries is a super admin's alone: its buttons lock for anyone else
         $may = [];
@@ -249,10 +263,11 @@ final class Features extends Component
             };
         }
 
+        // a limit is a whole number of at most 9 digits, as the plan editor takes it: a wider one
+        // would overflow what a limit counts in (megabytes become bytes)
         $raw = trim($raw);
-        $n = ctype_digit($raw) ? filter_var($raw, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]) : false;
 
-        return is_int($n) ? $n : null;
+        return preg_match('/^\d{1,9}$/', $raw) === 1 ? (int) $raw : null;
     }
 
     private function flash(string $message): void
@@ -270,13 +285,21 @@ final class Features extends Component
         if (! FeatureRegistry::has($key)) {
             return null;
         }
-        foreach (app(SiteFeatureRows::class)->rows($this->site(), $this->planId()) as $row) {
+        foreach ($this->rows() as $row) {
             if ($row['key'] === $key) {
                 return $row;
             }
         }
 
         return null;
+    }
+
+    /**
+     * @return list<array{key: string, name: string, kind: 'boolean'|'limit', wide: bool, siteOnly: bool, plan: bool|int, own: bool|int|null, value: bool|int, used: int|null, over: bool}>
+     */
+    private function rows(): array
+    {
+        return $this->rowsRead ??= app(SiteFeatureRows::class)->rows($this->site(), $this->planId());
     }
 
     /** The website, read once per request with its customer's plan; an unknown key answers 404. */

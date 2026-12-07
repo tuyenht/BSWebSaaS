@@ -189,6 +189,7 @@ it('says in plain words what is wrong, keeps what was typed and writes nothing',
     'below zero' => ['-1', true],
     'a fraction' => ['2.5', true],
     'empty' => ['', true],
+    'wider than a plan takes (10 digits)' => ['1000000000', true],
     'no reason' => ['3', false],
 ]);
 
@@ -207,6 +208,36 @@ it('hands a feature back to the plan, and «Hoàn tác» puts the website’s ow
 
     $tab->call('undoClear')->assertSet('undo', null)->assertSet('toast', '');
     expect(sftState('locales.max'))->toBe([4, 4]);
+
+    $back = AuditLog::query()->where('site_id', 1)->where('action', 'tenancy.site.feature_overridden')->sole();
+    expect($back->actor_id)->not->toBeNull()
+        ->and($back->meta)->toMatchArray(['feature' => 'locales.max', 'value' => 4, 'was' => 2])
+        ->and($back->meta)->not->toHaveKey('reason');
+});
+
+it('keeps a value set after «Bỏ ghi đè» when «Hoàn tác» comes late', function (): void {
+    app(Tenancy::class)->enter(1, fn () => SiteFeature::query()->create(['feature_key' => 'rbac.custom_roles', 'value' => false]));
+
+    $tab = Livewire::actingAs(sftStaff('super_admin'))->test(Features::class, ['ulid' => $this->ulid])
+        ->call('clear', 'rbac.custom_roles')
+        ->assertSet('undo', ['key' => 'rbac.custom_roles', 'value' => false]);
+
+    // another member gives the website a new value meanwhile
+    app(Tenancy::class)->enter(1, fn () => SiteFeature::query()->create(['feature_key' => 'rbac.custom_roles', 'value' => true]));
+
+    $tab->call('undoClear')->assertSet('undo', null)->assertSet('toast', '');
+    expect(sftState('rbac.custom_roles'))->toBe([true, true])
+        ->and(AuditLog::query()->where('site_id', 1)->pluck('action')->all())->toBe(['tenancy.site.feature_override_cleared']);
+});
+
+it('writes only to the website it was opened for', function (): void {
+    Livewire::actingAs(sftStaff('super_admin'))->test(Features::class, ['ulid' => $this->ulid])
+        ->call('edit', 'locales.max')->set('value', '4')->set('reason', 'Khách cần thêm ngôn ngữ')->call('save')
+        ->assertSet('open', false);
+
+    expect(sftState('locales.max'))->toBe([4, 4])
+        ->and(app(Tenancy::class)->enter(2, fn (): int => SiteFeature::query()->count()))->toBe(0)
+        ->and(AuditLog::query()->where('site_id', 2)->count())->toBe(0);
 });
 
 it('leaves a feature of the whole customer to the plan on the customer’s page', function (): void {
@@ -231,6 +262,9 @@ it('lets a member who may grant features change them, but leaves a switch no pla
     expect(substr_count($html, 'aria-disabled="true"'))->toBe(1)
         ->and($locked[0] ?? '')->toContain('aria-disabled="true"');
     Livewire::actingAs($granter)->test(Features::class, ['ulid' => $this->ulid])->call('edit', 'redirects.external')->assertForbidden();
+    app(Tenancy::class)->enter(1, fn () => SiteFeature::query()->create(['feature_key' => 'redirects.external', 'value' => true]));
+    Livewire::actingAs($granter)->test(Features::class, ['ulid' => $this->ulid])->call('clear', 'redirects.external')->assertForbidden();
+    app(Tenancy::class)->enter(1, fn () => SiteFeature::query()->where('feature_key', 'redirects.external')->delete());
 
     Livewire::actingAs($granter)->test(Features::class, ['ulid' => $this->ulid])
         ->call('edit', 'locales.max')->set('value', '3')->set('reason', 'Khách cần thêm một ngôn ngữ')->call('save')
