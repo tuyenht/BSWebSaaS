@@ -252,6 +252,6 @@
 </div>
 <input type="hidden" data-rich-sync="{{ $target }}" wire:model="{{ $target }}">
 <span class="hidden" aria-hidden="true">
-    <button type="button" data-rich-action="image" tabindex="-1" wire:click="openImagePicker('editor')"></button>
+    <button type="button" data-rich-action="image" tabindex="-1" wire:island="mediaPicker" wire:click="openImagePicker('editor')"></button>
     <button type="button" data-rich-action="video" tabindex="-1" wire:click="openVideoDialog"></button>
 </span>

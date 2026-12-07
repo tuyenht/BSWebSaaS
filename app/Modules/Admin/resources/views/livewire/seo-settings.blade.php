@@ -246,7 +246,7 @@
                                             @unless ($locked)
                                                 <div class="flex shrink-0 items-center gap-[7px]">
                                                     @if ($canPick)
-                                                        <x-bs-admin::button size="sm" variant="outline" color="secondary" wire:click="openImagePicker" data-share-change
+                                                        <x-bs-admin::button size="sm" variant="outline" color="secondary" wire:island="mediaPicker" wire:click="openImagePicker" data-share-change
                                                                             :data-ferr-focus="$imgBad" :aria-describedby="trim(($imgBad ? $errId.' ' : '').$fid.'-hint')">{{ __('admin.seoset.share_change') }}</x-bs-admin::button>
                                                     @endif
                                                     <x-bs-admin::tooltip :text="__('admin.seoset.share_remove')">
@@ -258,7 +258,7 @@
                                             @endunless
                                         </div>
                                     @elseif ($canPick && ! $locked)
-                                        <button type="button" wire:click="openImagePicker" data-share-change aria-labelledby="{{ $fid }}-l {{ $fid }}-pick"
+                                        <button type="button" wire:island="mediaPicker" wire:click="openImagePicker" data-share-change aria-labelledby="{{ $fid }}-l {{ $fid }}-pick"
                                                 @if ($imgBad) data-ferr-focus @endif aria-describedby="{{ trim(($imgBad ? $errId.' ' : '').$fid.'-hint') }}"
                                                 class="flex min-h-control w-full items-center gap-3.5 rounded-lg border border-dashed bg-surface p-4 text-start hover:border-primary-text {{ $imgBad ? 'border-danger-text' : 'border-border-strong' }}">
                                             <x-bs-admin::icon name="ri-image-add" class="size-6 shrink-0 text-text-muted" />
