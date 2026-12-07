@@ -33,12 +33,18 @@ final readonly class PasskeySignIn
 {
     public function __construct(private PasskeyService $passkeys) {}
 
-    /** The options for navigator.credentials.get(), or null when nobody is staged or they hold no passkey here. */
+    /**
+     * The options for navigator.credentials.get(), or null when nobody is staged, they are not
+     * staff on the console, or they hold no passkey here (no list of passkeys is handed out then).
+     */
     public function options(): ?string
     {
         $user = $this->staged();
+        if ($user === null || (AdminPlane::isPlatform() && ! app(PlatformAccess::class)->isOperator($user))) {
+            return null;
+        }
 
-        return $user === null ? null : $this->passkeys->assertionOptions($user, request()->getHost());
+        return $this->passkeys->assertionOptions($user, request()->getHost());
     }
 
     public function attempt(string $response): PasskeySignInResult

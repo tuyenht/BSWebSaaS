@@ -217,10 +217,13 @@ final readonly class PasskeyService
         });
     }
 
-    /** Removes one of the member's own passkeys by its ulid; the removed one, or null when there is no such passkey. */
-    public function remove(User $user, string $ulid): ?Passkey
+    /**
+     * Removes one of the member's own passkeys for this host by its ulid; the removed one, or null
+     * when there is no such passkey. A session on one host never touches a passkey of another.
+     */
+    public function remove(User $user, string $host, string $ulid): ?Passkey
     {
-        $passkey = Passkey::query()->where('user_id', $user->id)->where('ulid', $ulid)->first();
+        $passkey = Passkey::query()->where('user_id', $user->id)->where('rp_id', $host)->where('ulid', $ulid)->first();
         $passkey?->delete();
 
         return $passkey;

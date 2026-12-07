@@ -41,11 +41,12 @@ final class SoftPasskey
     }
 
     /** The answer to registration options (JSON in, JSON out). */
-    public function create(string $optionsJson, ?string $origin = null): string
+    /** @param  array<string, mixed>  $clientExtra  more clientDataJSON fields (crossOrigin, topOrigin …) */
+    public function create(string $optionsJson, ?string $origin = null, array $clientExtra = [], string $format = 'none'): string
     {
         $options = json_decode($optionsJson, true, flags: JSON_THROW_ON_ERROR);
         $this->userHandle = Base64UrlSafe::decodeNoPadding(rtrim((string) $options['user']['id'], '='));
-        $clientData = $this->clientData('webauthn.create', (string) $options['challenge'], $origin);
+        $clientData = $this->clientData('webauthn.create', (string) $options['challenge'], $origin, $clientExtra);
 
         $ec = openssl_pkey_get_details($this->key)['ec'] ?? throw new RuntimeException('no EC details');
         $cose = MapObject::create()
@@ -63,7 +64,7 @@ final class SoftPasskey
             .$cose;
 
         $attestation = MapObject::create()
-            ->add(TextStringObject::create('fmt'), TextStringObject::create('none'))
+            ->add(TextStringObject::create('fmt'), TextStringObject::create($format))
             ->add(TextStringObject::create('attStmt'), MapObject::create())
             ->add(TextStringObject::create('authData'), ByteStringObject::create($authData));
 
@@ -79,12 +80,16 @@ final class SoftPasskey
         ], JSON_THROW_ON_ERROR);
     }
 
-    /** The answer to sign-in options: signs the challenge; the counter goes up by one unless given. */
-    public function get(string $optionsJson, ?string $origin = null, ?int $counter = null, ?string $rpId = null): string
+    /**
+     * The answer to sign-in options: signs the challenge; the counter goes up by one unless given.
+     *
+     * @param  array<string, mixed>  $clientExtra  more clientDataJSON fields (crossOrigin, topOrigin …)
+     */
+    public function get(string $optionsJson, ?string $origin = null, ?int $counter = null, ?string $rpId = null, array $clientExtra = []): string
     {
         $options = json_decode($optionsJson, true, flags: JSON_THROW_ON_ERROR);
         $this->counter = $counter ?? $this->counter + 1;
-        $clientData = $this->clientData('webauthn.get', (string) $options['challenge'], $origin);
+        $clientData = $this->clientData('webauthn.get', (string) $options['challenge'], $origin, $clientExtra);
         $authData = hash('sha256', $rpId ?? (string) $options['rpId'], true)."\x05".pack('N', $this->counter);
 
         openssl_sign($authData.hash('sha256', $clientData, true), $signature, $this->key, OPENSSL_ALGO_SHA256);
@@ -107,13 +112,15 @@ final class SoftPasskey
         return Base64UrlSafe::encodeUnpadded($this->rawId);
     }
 
-    private function clientData(string $type, string $challenge, ?string $origin): string
+    /** @param  array<string, mixed>  $extra */
+    private function clientData(string $type, string $challenge, ?string $origin, array $extra = []): string
     {
         return json_encode([
             'type' => $type,
             'challenge' => rtrim($challenge, '='),
             'origin' => $origin ?? 'https://'.$this->host,
             'crossOrigin' => false,
+            ...$extra,
         ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
     }
 }

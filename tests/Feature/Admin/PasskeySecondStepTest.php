@@ -4,14 +4,17 @@ use App\Modules\Admin\Support\AccountPasskeys;
 use App\Modules\Admin\Support\PasskeySignIn;
 use App\Modules\Admin\Support\PasskeySignInResult;
 use App\Modules\Admin\Support\SecondFactorGuesses;
+use App\Modules\Identity\Actions\IdentityCheck;
 use App\Modules\Identity\Models\Passkey;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Passkeys\PasskeyService;
 use App\Modules\Rbac\Support\PlatformAccess;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Str;
 use ParagonIE\ConstantTime\Base64UrlSafe;
 use Tests\Fixtures\SoftPasskey;
 
@@ -44,10 +47,19 @@ function pkEnrolled(?User $user = null, string $host = 'site-a.test'): array
     pkOnHost($host);
     $user ??= User::factory()->create();
     $key = new SoftPasskey($host);
-    $added = app(AccountPasskeys::class)->add($user, $key->create(app(AccountPasskeys::class)->options($user)), 'Điện thoại');
+    $added = app(AccountPasskeys::class)->add($user, $key->create(pkAddOptions($user)), 'Điện thoại');
     expect($added)->toBeInstanceOf(Passkey::class);
 
     return [$user, $key];
+}
+
+/** The options for adding a passkey, after the member's password (the factory's is «password»). */
+function pkAddOptions(User $user): string
+{
+    $options = app(AccountPasskeys::class)->options($user, 'password');
+    expect($options)->toBeString();
+
+    return $options;
 }
 
 /** The member waits at step two, as Login leaves them. */
@@ -91,7 +103,7 @@ it('refuses a passkey answer from any origin but https on this exact host', func
     $accounts = app(AccountPasskeys::class);
 
     $key = new SoftPasskey('site-a.test');
-    expect($accounts->add($user, $key->create($accounts->options($user), $origin)))->toBeNull();
+    expect($accounts->add($user, $key->create(pkAddOptions($user), $origin)))->toBeNull();
 
     [$user, $key] = pkEnrolled($user);
     pkStage($user);
@@ -196,8 +208,11 @@ it('never signs a member who is not platform staff in on the console', function 
     [$user, $key] = pkEnrolled(host: $console);
     pkStage($user);
     $signIn = app(PasskeySignIn::class);
+    // the screen hands out no options here; an answer built on options made another way still fails
+    $options = (string) app(PasskeyService::class)->assertionOptions($user, $console);
 
-    expect($signIn->attempt($key->get((string) $signIn->options())))->toBe(PasskeySignInResult::NotStaged)
+    expect($signIn->options())->toBeNull()
+        ->and($signIn->attempt($key->get($options)))->toBe(PasskeySignInResult::NotStaged)
         ->and(session()->has('2fa.user_id'))->toBeFalse();
     $this->assertGuest();
 });
@@ -206,16 +221,16 @@ it('keeps at most ten passkeys per member and host, and one authenticator once',
     [$user, $key] = pkEnrolled();
     $accounts = app(AccountPasskeys::class);
 
-    expect($accounts->add($user, $key->create($accounts->options($user))))->toBeNull();
+    expect($accounts->add($user, $key->create(pkAddOptions($user))))->toBeNull();
 
     foreach (range(2, PasskeyService::MAX_PER_HOST) as $ignored) {
-        expect($accounts->add($user, (new SoftPasskey('site-a.test'))->create($accounts->options($user))))->not->toBeNull();
+        expect($accounts->add($user, (new SoftPasskey('site-a.test'))->create(pkAddOptions($user))))->not->toBeNull();
     }
-    expect($accounts->add($user, (new SoftPasskey('site-a.test'))->create($accounts->options($user))))->toBeNull()
+    expect($accounts->add($user, (new SoftPasskey('site-a.test'))->create(pkAddOptions($user))))->toBeNull()
         ->and(Passkey::query()->where('user_id', $user->id)->count())->toBe(PasskeyService::MAX_PER_HOST);
 
     pkOnHost('site-b.test');
-    expect($accounts->add($user, (new SoftPasskey('site-b.test'))->create($accounts->options($user))))->not->toBeNull();
+    expect($accounts->add($user, (new SoftPasskey('site-b.test'))->create(pkAddOptions($user))))->not->toBeNull();
 });
 
 it('removes only the member’s own passkey, on record', function (): void {
@@ -267,7 +282,7 @@ it('keeps adding a passkey and signing in with one apart', function (): void {
 
     // sign-in answers to the options for adding one
     pkStage($user);
-    $register = $accounts->options($user);
+    $register = pkAddOptions($user);
     expect(app(PasskeySignIn::class)->attempt($key->get($register, rpId: 'site-a.test')))->toBe(PasskeySignInResult::Refused);
 
     // an add answering the options for signing in
@@ -284,10 +299,10 @@ it('refuses an add answering a challenge made for another member, or one that ra
     $other = User::factory()->create();
     $accounts = app(AccountPasskeys::class);
 
-    $forOwner = $accounts->options($owner);
+    $forOwner = pkAddOptions($owner);
     expect($accounts->add($other, (new SoftPasskey('site-a.test'))->create($forOwner)))->toBeNull();
 
-    $late = (new SoftPasskey('site-a.test'))->create($accounts->options($owner));
+    $late = (new SoftPasskey('site-a.test'))->create(pkAddOptions($owner));
     $this->travel(PasskeyService::TTL + 1)->seconds();
     expect($accounts->add($owner, $late))->toBeNull()
         ->and(Passkey::query()->whereIn('user_id', [$owner->id, $other->id])->count())->toBe(0);
@@ -329,4 +344,120 @@ it('names the provider of step one in the sign-in record', function (): void {
         ->and(DB::connection('pgsql_admin')->table('audit_logs')->where('action', 'auth.login.succeeded')
             ->where('actor_id', $user->id)->whereRaw("meta->>'factor' = 'passkey'")->whereRaw("meta->>'provider' = 'google'")->count())->toBe(1)
         ->and(session()->has('2fa.via'))->toBeFalse();
+});
+
+it('asks for the member’s password before a passkey can be added', function (): void {
+    $user = User::factory()->create();
+    $accounts = app(AccountPasskeys::class);
+
+    expect($accounts->options($user, 'wrong-password'))->toBe(IdentityCheck::Wrong)
+        ->and($accounts->options($user, ''))->toBe(IdentityCheck::Missing)
+        ->and(session()->has('passkey.register'))->toBeFalse();
+
+    // with no challenge made, an answer built on options seen elsewhere is refused
+    $seen = app(PasskeyService::class)->registrationOptions($user, 'site-a.test');
+    session()->forget('passkey.register');
+    expect($accounts->add($user, (new SoftPasskey('site-a.test'))->create($seen)))->toBeNull();
+
+    $social = User::factory()->create();
+    DB::connection('pgsql_admin')->table('users')->where('id', $social->id)->update(['password' => '']);
+    $social = $social->fresh();
+    expect($accounts->options($social, 'anything'))->toBe(IdentityCheck::NoPassword)
+        ->and(Passkey::query()->whereIn('user_id', [$user->id, $social->id])->count())->toBe(0);
+});
+
+it('renews the session id and clears the guess count when a passkey signs in', function (): void {
+    [$user, $key] = pkEnrolled();
+    pkStage($user);
+    RateLimiter::clear(SecondFactorGuesses::key($user));
+    $signIn = app(PasskeySignIn::class);
+    expect($signIn->attempt('{}'))->toBe(PasskeySignInResult::Refused)
+        ->and(RateLimiter::attempts(SecondFactorGuesses::key($user)))->toBe(1);
+
+    $before = session()->getId();
+    $token = session()->token();
+    expect($signIn->attempt($key->get((string) $signIn->options())))->toBe(PasskeySignInResult::SignedIn)
+        ->and(session()->getId())->not->toBe($before)
+        ->and(session()->token())->not->toBe($token)
+        ->and(RateLimiter::attempts(SecondFactorGuesses::key($user)))->toBe(0);
+});
+
+it('does not even check a passkey once the budget is spent', function (): void {
+    [$user, $key] = pkEnrolled();
+    pkStage($user);
+    $signIn = app(PasskeySignIn::class);
+    foreach (range(1, SecondFactorGuesses::ATTEMPTS) as $ignored) {
+        RateLimiter::hit(SecondFactorGuesses::key($user), SecondFactorGuesses::DECAY);
+    }
+
+    expect($signIn->attempt($key->get((string) $signIn->options())))->toBe(PasskeySignInResult::Locked)
+        ->and(Passkey::query()->where('user_id', $user->id)->value('last_used_at'))->toBeNull();
+
+    RateLimiter::clear(SecondFactorGuesses::key($user));
+});
+
+it('refuses an add answered on another host than the one that made the options', function (): void {
+    $user = User::factory()->create();
+    $options = pkAddOptions($user);
+
+    pkOnHost('site-b.test');
+    // the browser on site-b, its own origin, answering options site-a made
+    expect(app(AccountPasskeys::class)->add($user, (new SoftPasskey('site-b.test'))->create($options)))->toBeNull()
+        ->and(Passkey::query()->where('user_id', $user->id)->count())->toBe(0);
+});
+
+it('refuses one authenticator added for two members at the same moment, without an error', function (): void {
+    $user = User::factory()->create();
+    $other = User::factory()->create();
+    $key = new SoftPasskey('site-a.test');
+    $answer = $key->create(pkAddOptions($user));
+
+    // the other member's add of the same credential lands between the duplicate check and the insert
+    $fired = false;
+    DB::listen(function (QueryExecuted $query) use (&$fired, $other, $key): void {
+        if ($fired || $query->connectionName === 'pgsql_admin' || ! str_contains($query->sql, 'user_passkeys') || ! str_contains($query->sql, 'exists')) {
+            return;
+        }
+        $fired = true;
+        DB::connection('pgsql_admin')->table('user_passkeys')->insert([
+            'ulid' => (string) Str::ulid(), 'user_id' => $other->id, 'rp_id' => 'site-a.test',
+            'credential_id' => $key->id(), 'credential' => '{}', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+    });
+
+    expect(app(AccountPasskeys::class)->add($user, $answer))->toBeNull()
+        ->and($fired)->toBeTrue()
+        ->and(Passkey::query()->where('user_id', $user->id)->count())->toBe(0);
+});
+
+it('refuses answers a page in a frame, an attestation it does not take, or an oversized body would give', function (): void {
+    $user = User::factory()->create();
+    $accounts = app(AccountPasskeys::class);
+    expect($accounts->add($user, (new SoftPasskey('site-a.test'))->create(pkAddOptions($user), format: 'packed')))->toBeNull()
+        ->and($accounts->add($user, (new SoftPasskey('site-a.test'))->create(pkAddOptions($user), clientExtra: ['crossOrigin' => true, 'topOrigin' => 'https://evil.test'])))->toBeNull();
+
+    [$user, $key] = pkEnrolled($user);
+    pkStage($user);
+    $signIn = app(PasskeySignIn::class);
+    expect($signIn->attempt($key->get((string) $signIn->options(), clientExtra: ['crossOrigin' => true, 'topOrigin' => 'https://evil.test'])))->toBe(PasskeySignInResult::Refused);
+
+    pkStage($user);
+    $signIn->options();
+    expect($signIn->attempt(str_repeat('x', 70_000)))->toBe(PasskeySignInResult::Refused);
+    $this->assertGuest();
+});
+
+it('no longer signs in with a passkey that was removed, and removes only on its own host', function (): void {
+    [$user, $key] = pkEnrolled();
+    $ulid = Passkey::query()->where('user_id', $user->id)->value('ulid');
+
+    pkOnHost('site-b.test');
+    expect(app(AccountPasskeys::class)->remove($user, $ulid))->toBeFalse();
+
+    pkOnHost('site-a.test');
+    pkStage($user);
+    $options = (string) app(PasskeySignIn::class)->options();
+    expect(app(AccountPasskeys::class)->remove($user, $ulid))->toBeTrue()
+        ->and(app(PasskeySignIn::class)->attempt($key->get($options)))->toBe(PasskeySignInResult::Refused);
+    $this->assertGuest();
 });

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 /**
@@ -33,6 +34,17 @@ return new class extends Migration
             // the member's passkeys on one host: the sign-in offer, the cap, the account list
             $table->index(['user_id', 'rp_id']);
         });
+
+        // said here so the table never depends on the migrating role's default privileges
+        DB::statement(<<<'SQL'
+            DO $$ BEGIN
+                IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_user') THEN
+                    REVOKE ALL ON user_passkeys FROM app_user;
+                    GRANT SELECT, INSERT, UPDATE, DELETE ON user_passkeys TO app_user;
+                    EXECUTE format('GRANT USAGE, SELECT ON SEQUENCE %s TO app_user', pg_get_serial_sequence('user_passkeys', 'id'));
+                END IF;
+            END $$
+            SQL);
     }
 
     public function down(): void
