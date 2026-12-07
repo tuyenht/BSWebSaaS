@@ -2,7 +2,7 @@
 // whose first click is still on its way and sends it afterwards, so a nervous double tap made two saves, two
 // copies, two posts. Here, while a wire:click's action is on its way:
 // - another click on that same element is dropped cleanly (no request; its promise rejects quietly);
-// - the element carries aria-busy="true" (no style reads it: nothing changes on screen), and a wire:submit
+// - the element carries aria-busy="true" (no admin button style reads it; the owner's busy look on .sx-ud-b and the builder's library tiles does, by design), and a wire:submit
 //   form's submit button does too.
 // Left alone:
 // - actions with no element of their own ($wire.x() from Alpine, a keyboard shortcut, a dispatched event, a
