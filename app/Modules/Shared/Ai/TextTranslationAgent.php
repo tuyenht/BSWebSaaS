@@ -13,13 +13,22 @@ use Locale;
 /**
  * The laravel/ai agent behind AnthropicTextTranslator: one call translates a JSON list of a page's
  * texts from one language to another and answers `{"translations": [...]}`, one string per text in
- * the same order (structured output). Built per call with its two languages; holds nothing else.
+ * the same order (structured output). Built per call with its two languages and, when the caller
+ * gives one, what the texts are (TranslationContext: what each text is, the brand, the kind of page,
+ * a navigation page) and the usual labels for a navigation page's title (WebLabels, as preferred
+ * wording); holds nothing else.
  */
 final class TextTranslationAgent implements Agent, HasStructuredOutput
 {
     use Promptable;
 
-    public function __construct(private readonly string $from, private readonly string $to) {}
+    /** @param  array<string, string>  $labels  a navigation page's title → the usual label in the target language */
+    public function __construct(
+        private readonly string $from,
+        private readonly string $to,
+        private readonly ?TranslationContext $context = null,
+        private readonly array $labels = [],
+    ) {}
 
     public function instructions(): string
     {
@@ -34,14 +43,78 @@ final class TextTranslationAgent implements Agent, HasStructuredOutput
             should not change (a number, a code, a name), return it as it is.
 
             Keep exactly as they are:
-            - every HTML tag and attribute, in the same order (translate only the text between tags);
+            - every HTML tag and attribute, in the same order: translate only the text between tags and the values of
+              the alt, title and aria-label attributes;
             - placeholders such as :name, {name}, {{ name }}, %s and %d;
             - web addresses, email addresses, phone numbers, numbers, prices and units;
             - brand, company, product and personal names.
 
             Write natural {$to} for a website visitor, keeping the meaning, tone and length of the source.
             Never add explanations, notes or quotation marks around a translation.
-            PROMPT;
+            PROMPT.$this->about($to);
+    }
+
+    /** What the texts are, from the caller's context: nothing without one. */
+    private function about(string $to): string
+    {
+        $context = $this->context;
+        if ($context === null) {
+            return '';
+        }
+        $page = $context->kind === 'post' ? 'post' : 'page';
+        $lines = [];
+        $site = 'The strings come from one '.$page.' of a website';
+        if ($context->brand !== null && trim($context->brand) !== '') {
+            $brand = self::quote($context->brand);
+            $site .= $context->targetBrand !== null && trim($context->targetBrand) !== '' && $context->targetBrand !== $context->brand
+                ? " whose brand is {$brand}: write the brand as ".self::quote($context->targetBrand)." in {$to}."
+                : " whose brand is {$brand}: keep the brand as it is.";
+        } else {
+            $site .= '.';
+        }
+        $lines[] = $site;
+        if ($context->roles !== []) {
+            $lines[] = '';
+            $lines[] = 'What the strings are, by their place in the list (the first string is 1); every string not listed is body text:';
+            $roles = $context->roles;
+            ksort($roles);
+            foreach ($roles as $position => $list) {
+                $lines[] = '- '.($position + 1).': '.implode(', and ', array_map(fn (TranslationRole $role): string => $this->role($role, $page), $list)).';';
+            }
+        }
+        if ($context->navigation && $page === 'page' && $context->titles() !== []) {
+            $lines[] = '';
+            $lines[] = "This page is one of the website's navigation pages (in its menu or at the top of the site), so its title is";
+            $lines[] = "a website label: translate the page title as the label {$to} websites usually give that kind of page (about";
+            $lines[] = 'us, contact, careers, company profile, privacy policy, products, projects, news, partners, thank you…), not';
+            $lines[] = 'word for word: an English website, for example, says "About Us", not "Introduction". A Google title that';
+            $lines[] = 'repeats the page title uses the same label.';
+            if ($this->labels !== []) {
+                $lines[] = '';
+                $lines[] = "Preferred {$to} labels for these titles (use them unless the page is clearly about something else):";
+                foreach ($this->labels as $title => $label) {
+                    $lines[] = '- '.self::quote($title).' → '.self::quote($label);
+                }
+            }
+        }
+
+        return "\n\n".implode("\n", $lines);
+    }
+
+    private function role(TranslationRole $role, string $page): string
+    {
+        return match ($role) {
+            TranslationRole::Title => "the {$page} title",
+            TranslationRole::Excerpt => "the {$page}'s short description (shown under its title and in lists)",
+            TranslationRole::SeoTitle => 'the Google title (the title in search results: about 60 characters at most)',
+            TranslationRole::SeoDescription => 'the Google description (the text in search results: about 160 characters at most)',
+        };
+    }
+
+    /** A value inside the prompt, in double quotes (JSON string, letters kept as they are). */
+    private static function quote(string $value): string
+    {
+        return (string) json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     }
 
     /** @return array<string, mixed> */

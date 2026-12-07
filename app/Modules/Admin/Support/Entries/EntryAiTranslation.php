@@ -96,6 +96,7 @@ final readonly class EntryAiTranslation
         private AiWordQuota $quota,
         private BlankEntrySlug $slugs,
         private EntryBlockMediaReconciler $media,
+        private EntryTranslationContext $context,
     ) {}
 
     /**
@@ -269,7 +270,7 @@ final readonly class EntryAiTranslation
 
         $reached = true;
         try {
-            $answers = $this->ai->translate($texts, $from, $to);
+            $answers = $this->ai->translate($texts, $from, $to, $this->context->for($entry, $from, $to, $fields, $texts));
         } catch (Throwable $e) {
             report($e);
             $answers = [];

@@ -1,0 +1,208 @@
+<?php
+
+use App\Modules\Admin\Livewire\Entries\Editor;
+use App\Modules\Admin\Support\EntryProseBody;
+use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\EntryTranslation;
+use App\Modules\Cms\Models\Menu;
+use App\Modules\Cms\Models\MenuItem;
+use App\Modules\Identity\Models\User;
+use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Shared\Ai\AnthropicTextTranslator;
+use App\Modules\Shared\Ai\TextTranslationAgent;
+use App\Modules\Tenancy\Context\SiteLocale as SiteLanguages;
+use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\SiteLocale;
+use App\Modules\Tenancy\Models\SiteProfile;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Str;
+use Laravel\Ai\Prompts\AgentPrompt;
+
+/*
+ * What the AI is told when it translates a post or page (laravel/ai, faked here — never a real call):
+ * what each text is (title, short description, Google title and description, body), the website's
+ * brand in both languages, the kind of entry, and whether a page is a navigation page (a menu target
+ * or a top-level page), whose title is then asked for as the usual website label of the target
+ * language, with the platform's preferred labels («Giới thiệu» → "About Us"). The texts themselves
+ * still go as one plain list in one call; the link of the new version follows its translated title.
+ */
+
+beforeEach(function (): void {
+    truncateRbac();
+    seedTenancy(); // sites 1 / 2; the cascade empties entries, menus and site_profiles
+    $this->artisan('rbac:sync')->assertSuccessful();
+    app(TeamContext::class)->forget();
+    app()->setLocale('vi');
+    Cache::flush();
+    config(['ai.providers.anthropic.key' => 'test-placeholder-not-a-key']);
+});
+
+/** Every text comes back from $answers when listed there, else as "EN: <text>" (markup kept). */
+function aicFake(array $answers = []): void
+{
+    TextTranslationAgent::fake(fn (string $prompt): array => [
+        'translations' => array_map(fn (string $text): string => $answers[$text] ?? (preg_match('/^\s*</', $text) === 1
+            ? preg_replace('/>([^<>]+)</u', '>EN: $1<', $text)
+            : 'EN: '.$text), json_decode($prompt, true)),
+    ]);
+}
+
+function aicMember(): User
+{
+    $user = User::factory()->create();
+    app(Tenancy::class)->enter(1, fn () => grantRole($user, 'aic-editor', ['entries.view', 'entries.create', 'entries.edit.any', 'entries.publish']));
+
+    return $user->fresh() ?? $user;
+}
+
+function aicEnglish(): void
+{
+    SiteLocale::query()->updateOrCreate(['locale' => 'en'], ['is_default' => false, 'enabled' => true, 'is_public' => true]);
+    app(SiteLanguages::class)->forget();
+}
+
+/** A page of site 1 titled $title, under $parent when given, with every field filled. */
+function aicPage(User $by, string $title, ?Entry $parent = null): Entry
+{
+    $page = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'author_id' => $by->id, 'parent_id' => $parent?->id, 'meta' => []]);
+    $page->translations()->create(['locale' => 'vi', 'title' => $title, 'slug' => 'trang-'.Str::lower(Str::random(6)), 'status' => 'draft',
+        'excerpt' => 'Hơn 10 năm gia công chính xác', 'seo_title' => $title.' | Cơ Khí An Vinh', 'seo_description' => 'Xưởng gia công CNC tại Hà Nội',
+        'body' => ['blocks' => [['id' => 'blk-one-01', 'type' => 'cta', 'props' => ['heading' => 'Liên hệ ngay', 'text' => 'Chúng tôi trả lời trong ngày']]]]]);
+
+    return $page->fresh() ?? $page;
+}
+
+/** Runs «Dịch bản Tiếng Anh» on $entry from the editor and returns the stored English version. */
+function aicTranslate(User $member, Entry $entry): ?EntryTranslation
+{
+    $c = Livewire\Livewire::actingAs($member)->test(Editor::class, ['ulid' => $entry->ulid, 'locale' => 'vi']);
+    $c->call('aiTranslate', 'en');
+    expect($c->effects['returns'][0]['ok'] ?? null)->toBeTrue();
+
+    return EntryTranslation::query()->where('entry_id', $entry->id)->where('locale', 'en')->first();
+}
+
+/** The instructions the agent was built with for the $nth call of the test (the fake keeps every call). */
+function aicInstructions(int $nth = 1): string
+{
+    $seen = '';
+    $call = 0;
+    TextTranslationAgent::assertPrompted(function (AgentPrompt $prompt) use (&$seen, &$call, $nth): bool {
+        $seen = (string) $prompt->agent->instructions();
+
+        return ++$call === $nth;
+    });
+
+    return $seen;
+}
+
+it('tells the AI what each text is, the brand in both languages and that a page in a menu is a navigation page', function (): void {
+    aicFake(['Giới thiệu' => 'About Us']);
+    $member = aicMember();
+
+    $en = app(Tenancy::class)->enter(1, function () use ($member): ?EntryTranslation {
+        aicEnglish();
+        $profile = SiteProfile::query()->create(['brand_name' => 'Cơ Khí An Vinh']);
+        $profile->translations()->create(['site_id' => $profile->site_id, 'locale' => 'en', 'brand_name' => 'An Vinh Precision']);
+        // a sub-page: a navigation page only because a menu links to it
+        $parent = aicPage($member, 'Công ty');
+        $page = aicPage($member, 'Giới thiệu', $parent);
+        $menu = Menu::query()->create(['name' => 'Chính', 'handle' => 'primary-'.Str::lower(Str::random(4))]);
+        MenuItem::query()->create(['menu_id' => $menu->id, 'position' => 0, 'link_type' => 'entry', 'routable_type' => 'entry', 'routable_id' => $page->id]);
+
+        return aicTranslate($member, $page);
+    });
+
+    $instructions = aicInstructions();
+    expect($instructions)
+        ->toContain('The strings come from one page of a website whose brand is "Cơ Khí An Vinh": write the brand as "An Vinh Precision" in English.')
+        ->toContain('- 1: the page title;')
+        ->toContain("- 2: the page's short description")
+        ->toContain('- 3: the Google title')
+        ->toContain('- 4: the Google description')
+        ->toContain('every string not listed is body text')
+        ->toContain("This page is one of the website's navigation pages")
+        ->toContain('the label English websites usually give that kind of page')
+        ->toContain('- "Giới thiệu" → "About Us"')
+        ->toContain('the values of'.PHP_EOL.'  the alt, title and aria-label attributes');
+    // the texts still go as one plain list: the fields first, then the body, each once
+    TextTranslationAgent::assertPrompted(fn (AgentPrompt $prompt): bool => json_decode($prompt->prompt, true) === [
+        'Giới thiệu', 'Hơn 10 năm gia công chính xác', 'Giới thiệu | Cơ Khí An Vinh', 'Xưởng gia công CNC tại Hà Nội', 'Liên hệ ngay', 'Chúng tôi trả lời trong ngày',
+    ]);
+    TextTranslationAgent::assertPromptedTimes(1);
+    // the link follows the translated title, as for any AI version
+    expect($en?->title)->toBe('About Us')
+        ->and($en?->slug)->toBe('about-us');
+});
+
+it('gives a top-level page with no menu entry the navigation rule too, and keeps a brand with no own name as it is', function (): void {
+    aicFake();
+    $member = aicMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        aicEnglish();
+        SiteProfile::query()->create(['brand_name' => 'Cơ Khí An Vinh']);
+        aicTranslate($member, aicPage($member, 'Tuyển dụng'));
+    });
+
+    expect(aicInstructions())
+        ->toContain('whose brand is "Cơ Khí An Vinh": keep the brand as it is.')
+        ->toContain("This page is one of the website's navigation pages")
+        ->toContain('- "Tuyển dụng" → "Careers"');
+});
+
+it('asks for no website label for a sub-page outside every menu, nor for a post', function (): void {
+    aicFake();
+    $member = aicMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        aicEnglish();
+        aicTranslate($member, aicPage($member, 'Giới thiệu', aicPage($member, 'Công ty')));
+    });
+    $page = aicInstructions();
+
+    aicFake();
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        $post = Entry::query()->create(['type' => 'post', 'status' => 'draft', 'author_id' => $member->id, 'meta' => []]);
+        $post->translations()->create(['locale' => 'vi', 'title' => 'Tin tức', 'slug' => 'tin-'.Str::lower(Str::random(6)), 'status' => 'draft',
+            'body' => ['blocks' => [['type' => EntryProseBody::TYPE, 'props' => ['html' => '<p>Xin chào</p>']]]]]);
+        aicTranslate($member, $post->fresh() ?? $post);
+    });
+    $post = aicInstructions(2);
+
+    expect($page)->toContain('- 1: the page title;')->not->toContain('navigation pages')->not->toContain('About Us')
+        ->and($post)->toContain('The strings come from one post of a website.')->toContain('- 1: the post title;')
+        ->not->toContain('navigation pages')->not->toContain('Preferred');
+});
+
+it('stores a picture\'s translated alt and keeps every other attribute of the formatted text as it was', function (): void {
+    $source = '<p>Xưởng <a href="/lien-he">liên hệ</a> <img data-media-id="5" data-size="md" alt="Máy phay CNC"></p>';
+    // the body is sent as the editor stored it (sanitized: `<img … />`); the answer changes every attribute
+    TextTranslationAgent::fake(fn (string $prompt): array => [
+        'translations' => array_map(fn (string $text): string => str_contains($text, '<img')
+            ? '<p>Workshop <a href="https://evil.test/">contact</a> <img data-media-id="9" data-size="sm" alt="CNC milling machine" /></p>'
+            : 'EN: '.$text, json_decode($prompt, true)),
+    ]);
+    $member = aicMember();
+
+    $en = app(Tenancy::class)->enter(1, function () use ($member, $source): ?EntryTranslation {
+        aicEnglish();
+        $post = Entry::query()->create(['type' => 'post', 'status' => 'draft', 'author_id' => $member->id, 'meta' => []]);
+        $post->translations()->create(['locale' => 'vi', 'title' => 'Xưởng mới', 'slug' => 'xuong-'.Str::lower(Str::random(6)), 'status' => 'draft',
+            'body' => ['blocks' => [['type' => EntryProseBody::TYPE, 'props' => ['html' => $source]]]]]);
+
+        return aicTranslate($member, $post->fresh() ?? $post);
+    });
+
+    $html = (string) ($en?->body['blocks'][0]['props']['html'] ?? '');
+    expect($html)->toContain('alt="CNC milling machine"')->toContain('href="/lien-he"')->toContain('data-media-id="5"')->toContain('data-size="md"')
+        ->not->toContain('evil.test')->not->toContain('Máy phay');
+});
+
+it('sends a formatted text\'s alt for translation and takes nothing else of its markup from the answer', function (): void {
+    TextTranslationAgent::fake([['translations' => ['<p><img data-media-id="7" alt="Welding fixture" class="x"> <a href="/x">More</a></p>']]]);
+
+    expect((new AnthropicTextTranslator)->translate(['<p><img data-media-id="5" alt="Đồ gá hàn"> <a href="/lien-he">Xem thêm</a></p>'], 'vi', 'en'))
+        ->toBe(['<p><img data-media-id="5" alt="Welding fixture"> <a href="/lien-he">More</a></p>']);
+    TextTranslationAgent::assertPrompted(fn (AgentPrompt $prompt): bool => str_contains((string) $prompt->agent->instructions(), 'translate only the text between tags and the values of'));
+});

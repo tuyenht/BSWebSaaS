@@ -12,7 +12,11 @@ use Throwable;
 /**
  * The TextTranslator through the Laravel AI SDK (laravel/ai → Anthropic, config/bs-ai.php `translate`):
  * every text of one job in ONE call (TextTranslationAgent, structured output: one string per text, in
- * order). Bound by SharedServiceProvider only while the provider's key is set (configured()).
+ * order). Bound by SharedServiceProvider only while the provider's key is set (configured()). The
+ * caller's TranslationContext goes into the agent's instructions, with the usual labels (WebLabels) of
+ * a navigation page's title; the user message stays the plain list of texts. A formatted text's
+ * answer gets its source's tags back, but for the values of its alt, title and aria-label attributes
+ * (TranslatedMarkup).
  *
  * All or nothing: an answer that is not one string per text (a list too short or too long, a value
  * that is not text) is no answer, so a caller never stores half a page or texts on the wrong fields.
@@ -30,7 +34,7 @@ final readonly class AnthropicTextTranslator implements TextTranslator
         return trim(Cast::string(config("ai.providers.{$provider}.key"))) !== '';
     }
 
-    public function translate(array $texts, string $from, string $to): array
+    public function translate(array $texts, string $from, string $to, ?TranslationContext $context = null): array
     {
         $none = array_map(static fn (string $text): ?string => null, $texts);
         if ($texts === [] || $from === $to) {
@@ -42,7 +46,7 @@ final readonly class AnthropicTextTranslator implements TextTranslator
         $started = microtime(true);
         for ($attempt = 1; $attempt <= 2; $attempt++) {
             try {
-                $answer = $this->ask($texts, $from, $to, $timeout);
+                $answer = $this->ask($texts, $from, $to, $timeout, $context);
                 if ($answer !== null) {
                     return $answer;
                 }
@@ -64,9 +68,9 @@ final readonly class AnthropicTextTranslator implements TextTranslator
      * @param  list<string>  $texts
      * @return list<string|null>|null
      */
-    private function ask(array $texts, string $from, string $to, int $timeout): ?array
+    private function ask(array $texts, string $from, string $to, int $timeout, ?TranslationContext $context): ?array
     {
-        return self::once($texts, $from, $to, Cast::string(config('bs-ai.translate.model'), 'claude-haiku-4-5'), $timeout)['answers'];
+        return self::once($texts, $from, $to, Cast::string(config('bs-ai.translate.model'), 'claude-haiku-4-5'), $timeout, $context)['answers'];
     }
 
     /**
@@ -77,9 +81,19 @@ final readonly class AnthropicTextTranslator implements TextTranslator
      * @param  list<string>  $texts
      * @return array{answers: list<string|null>|null, input: int, output: int}
      */
-    public static function once(array $texts, string $from, string $to, string $model, int $timeout): array
+    public static function once(array $texts, string $from, string $to, string $model, int $timeout, ?TranslationContext $context = null): array
     {
-        $response = (new TextTranslationAgent($from, $to))->prompt(
+        $labels = [];
+        if ($context !== null && $context->navigation) {
+            $titles = [];
+            foreach ($context->titles() as $position) {
+                if (isset($texts[$position])) {
+                    $titles[] = $texts[$position];
+                }
+            }
+            $labels = WebLabels::for($titles, $from, $to);
+        }
+        $response = (new TextTranslationAgent($from, $to, $context, $labels))->prompt(
             (string) json_encode($texts, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
             provider: Cast::string(config('bs-ai.translate.provider'), 'anthropic'),
             model: $model,
@@ -91,11 +105,11 @@ final readonly class AnthropicTextTranslator implements TextTranslator
             return ['answers' => null, ...$usage];
         }
         $out = [];
-        foreach ($list as $value) {
+        foreach ($list as $i => $value) {
             if (! is_string($value)) {
                 return ['answers' => null, ...$usage];
             }
-            $out[] = trim($value) === '' ? null : $value;
+            $out[] = trim($value) === '' ? null : TranslatedMarkup::keep($texts[$i], $value);
         }
 
         return ['answers' => $out, ...$usage];

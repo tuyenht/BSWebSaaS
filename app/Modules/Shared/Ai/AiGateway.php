@@ -203,11 +203,12 @@ final readonly class AiGateway
      * one string per text, null for a text left untranslated (Shared\Contracts\TextTranslator).
      *
      * @param  list<string>  $texts
+     * @param  TranslationContext|null  $context  what the texts are (a title, a navigation page…), when known
      * @return list<string|null>
      */
-    public function translate(array $texts, string $from, string $to): array
+    public function translate(array $texts, string $from, string $to, ?TranslationContext $context = null): array
     {
-        return $this->translator->translate($texts, $from, $to);
+        return $this->translator->translate($texts, $from, $to, $context);
     }
 
     /**
@@ -217,12 +218,12 @@ final readonly class AiGateway
      * @param  list<string>  $texts
      * @return array{answers: list<string|null>, input: int, output: int, ms: int, error: string|null}
      */
-    public function probe(array $texts, string $from, string $to, string $model): array
+    public function probe(array $texts, string $from, string $to, string $model, ?TranslationContext $context = null): array
     {
         $started = hrtime(true);
         $none = array_map(static fn (string $text): ?string => null, $texts);
         try {
-            $answer = AnthropicTextTranslator::once($texts, $from, $to, $model, max(1, Cast::int(config('bs-ai.translate.timeout'), 20)));
+            $answer = AnthropicTextTranslator::once($texts, $from, $to, $model, max(1, Cast::int(config('bs-ai.translate.timeout'), 20)), $context);
             $result = ['answers' => $answer['answers'] ?? $none, 'input' => $answer['input'], 'output' => $answer['output'], 'error' => $answer['answers'] === null ? 'shape' : null];
         } catch (Throwable $e) {
             $result = ['answers' => $none, 'input' => 0, 'output' => 0, 'error' => $e::class];
