@@ -701,7 +701,8 @@ it('lets a passkey be added within five minutes of signing in with an app code, 
     $service->enable($user, $secret, totpCode($secret, -1));
     session(['2fa.user_id' => $user->id]);
 
-    Livewire::test(TwoFactorChallenge::class)->set('code', (new Google2FA)->getCurrentOtp($secret))->call('verify')->assertHasNoErrors();
+    // a browser without passkeys: the grant stays for «Tài khoản của tôi»
+    Livewire::test(TwoFactorChallenge::class)->set('pkSupported', false)->set('code', (new Google2FA)->getCurrentOtp($secret))->call('verify')->assertHasNoErrors();
     $this->assertAuthenticatedAs($user);
     $grant = session(AccountPasskeys::FRESH_GRANT);
     expect($grant)->toBe(['user' => $user->id, 'host' => $grant['host'], 'until' => now()->getTimestamp() + 300]);
@@ -729,7 +730,7 @@ it('leaves the grant after an emailed code too, but not after a passkey sign-in'
 
             return true;
         });
-        Livewire::test(EmailOtpChallenge::class)->set('code', (string) $code)->call('verify')->assertHasNoErrors();
+        Livewire::test(EmailOtpChallenge::class)->set('pkSupported', false)->set('code', (string) $code)->call('verify')->assertHasNoErrors();
     });
     expect(session(AccountPasskeys::FRESH_GRANT)['user'] ?? null)->toBe($user->id);
 

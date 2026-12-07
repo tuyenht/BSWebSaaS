@@ -232,7 +232,7 @@ it('sends an operator who passes a second-factor step on the console straight to
         app(TwoFactorService::class)->enable($user, $secret, totpCode($secret, -1));
         $this->app->instance('request', Request::create('http://platform.bswebsaas.test/two-factor/challenge', 'GET'));
         session(['2fa.user_id' => $user->getKey()]);
-        $page = Livewire::test(TwoFactorChallenge::class)->set('code', totpCode($secret));
+        $page = Livewire::test(TwoFactorChallenge::class)->set('pkSupported', false)->set('code', totpCode($secret));
     } else {
         $this->app->instance('request', Request::create('http://platform.bswebsaas.test/otp/challenge', 'GET'));
         app(EmailOtp::class)->send($user);
@@ -243,7 +243,7 @@ it('sends an operator who passes a second-factor step on the console straight to
             return true;
         });
         session(['2fa.user_id' => $user->getKey()]);
-        $page = Livewire::test(EmailOtpChallenge::class)->set('code', (string) $code);
+        $page = Livewire::test(EmailOtpChallenge::class)->set('pkSupported', false)->set('code', (string) $code);
     }
 
     $page->call('verify')->assertHasNoErrors()->assertRedirect(route('platform.tenants.index'));

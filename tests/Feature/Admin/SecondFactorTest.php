@@ -125,7 +125,9 @@ it('logs the user in after a valid TOTP code', function (): void {
     $service->enable($user, $secret, totpCode($secret, -1));
     session(['2fa.user_id' => $user->getAuthIdentifier()]);
 
+    // a browser without passkeys: no offer to make one, straight on
     Livewire::test(TwoFactorChallenge::class)
+        ->set('pkSupported', false)
         ->set('code', (new Google2FA)->getCurrentOtp($secret))
         ->call('verify')
         ->assertHasNoErrors()
@@ -144,6 +146,7 @@ it('logs the user in with a single-use recovery code', function (): void {
     session(['2fa.user_id' => $user->getAuthIdentifier()]);
 
     Livewire::test(TwoFactorChallenge::class)
+        ->set('pkSupported', false)
         ->set('useRecovery', true)
         ->set('code', $recovery)
         ->call('verify')
@@ -162,6 +165,7 @@ it('logs the user in with a recovery code typed in small letters, as the email c
     session(['2fa.user_id' => $user->getAuthIdentifier()]);
 
     Livewire::test(TwoFactorChallenge::class)
+        ->set('pkSupported', false)
         ->set('useRecovery', true)
         ->set('code', strtolower($recovery))
         ->call('verify')
@@ -180,6 +184,7 @@ it('logs the user in with a recovery code issued earlier as 10 small letters and
     session(['2fa.user_id' => $user->getAuthIdentifier()]);
 
     Livewire::test(TwoFactorChallenge::class)
+        ->set('pkSupported', false)
         ->set('useRecovery', true)
         ->set('code', 'ABCDE 12345')
         ->call('verify')
@@ -201,7 +206,7 @@ it('rejects an invalid TOTP code and stays guest', function (): void {
         ->set('code', '000000')
         ->call('verify')
         ->assertHasErrors('code')
-        ->assertSee(__('admin.account.tfa_code_wrong'));
+        ->assertSee(__('auth.step2_err_app'));
 
     $this->assertGuest();
 });
@@ -214,12 +219,13 @@ it('words a wrong recovery code without the app hint', function (): void {
     session(['2fa.user_id' => $user->getAuthIdentifier()]);
 
     Livewire::test(TwoFactorChallenge::class)
+        ->set('pkSupported', false)
         ->set('useRecovery', true)
         ->set('code', 'aaaaa-bbbbb')
         ->call('verify')
         ->assertHasErrors('code')
         ->assertSee(__('auth.two_factor_invalid'))
-        ->assertDontSee(__('admin.account.tfa_code_wrong'));
+        ->assertDontSee(__('auth.step2_err_app'));
 
     $this->assertGuest();
 });
@@ -297,7 +303,7 @@ it('shows "please wait" for a resend too soon as a refusal, not as good news', f
     app(Tenancy::class)->enter(1, function (): void {
         Livewire::test(EmailOtpChallenge::class)
             ->call('resend')
-            ->assertSeeHtml('auth-alert auth-alert--success')
+            ->assertDispatched('bs-toast')
             ->set('code', '000000')
             ->call('verify')
             ->assertHasErrors('code')
@@ -321,15 +327,18 @@ it('keeps the wait on screen when switching code kind while locked', function ()
     $page->call('switchMode')->assertSet('useRecovery', true)->assertSet('code', '')->assertHasErrors('code');
 });
 
-it('words the resend notice in the language just switched to, in the right colour', function (): void {
+it('says a resent code in a toast, and words a resend too soon in the language just switched to', function (): void {
     seedTenancy();
     Notification::fake();
-    $user = User::factory()->create();
+    $user = User::factory()->create(['email' => 'hoa@anvinh.vn']);
     session(['2fa.user_id' => $user->getAuthIdentifier()]);
 
     app(Tenancy::class)->enter(1, function (): void {
-        $page = Livewire::test(EmailOtpChallenge::class)->call('resend')->call('switchLocale', 'en');
-        $page->assertSee(trans('auth.otp_resent', [], 'en'), false)->assertSeeHtml('auth-alert auth-alert--success');
+        $page = Livewire::test(EmailOtpChallenge::class)->call('resend')
+            ->assertDispatched('bs-toast', text: __('auth.step2_resent_toast', ['email' => 'h•••@anvinh.vn']))
+            ->call('resend')->assertSet('resent', 'wait')
+            ->call('switchLocale', 'en');
+        $page->assertSee(trans('auth.otp_resend_wait', [], 'en'), false)->assertSeeHtml('auth-alert auth-alert--error');
     });
 });
 
@@ -468,8 +477,8 @@ it('counts each recovery code at sign-in before checking it, and clears the coun
         }
     });
 
-    $page = Livewire::test(TwoFactorChallenge::class)->set('useRecovery', true);
-    $page->set('code', 'not-a-code')->call('verify')->assertHasErrors('code');
+    $page = Livewire::test(TwoFactorChallenge::class)->set('pkSupported', false)->set('useRecovery', true);
+    $page->set('code', 'ZZZZ-ZZZZ')->call('verify')->assertHasErrors('code');
     $page->set('code', $recovery)->call('verify')->assertHasNoErrors()->assertRedirect(route('admin.dashboard'));
 
     expect($seen)->toBe([1, 2])->and(RateLimiter::attempts($key))->toBe(0);
@@ -502,7 +511,8 @@ it('counts each emailed code before checking it, burns the code on the sixth try
         // one wrong code, then the right one: both looked at only after being counted
         $right = $code();
         $seen = [];
-        $page = Livewire::test(EmailOtpChallenge::class);
+        // a browser without passkeys: no offer to make one, straight on
+        $page = Livewire::test(EmailOtpChallenge::class)->set('pkSupported', false);
         $page->set('code', '000000')->call('verify')->assertHasErrors('code');
         $page->set('code', $right)->call('verify')->assertHasNoErrors()->assertRedirect(route('admin.dashboard'));
         expect($seen)->toBe([1, 2])->and(RateLimiter::attempts($key))->toBe(0);

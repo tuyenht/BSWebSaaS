@@ -30,11 +30,25 @@ use Illuminate\Support\Facades\RateLimiter;
  * - every refusal reads the same, except a passkey no member holds on this host (Unknown), which
  *   the browser may be told to forget; that try is counted like any other.
  *
- * Called by the sign-in screens once the owner's design for the passkey button exists.
+ * Called by both second-step screens (Livewire\Concerns\PasskeySecondStep).
  */
 final readonly class PasskeySignIn
 {
     public function __construct(private PasskeyService $passkeys) {}
+
+    /**
+     * Whether $user, about to be staged at step two on this host, will be offered a passkey there:
+     * they hold one for this host, and on the console they are platform staff. Step one sends no
+     * emailed code then; the member asks for one on the emailed-code screen.
+     */
+    public function available(User $user): bool
+    {
+        if (AdminPlane::isPlatform() && ! app(PlatformAccess::class)->isOperator($user)) {
+            return false;
+        }
+
+        return $this->passkeys->has($user, request()->getHost());
+    }
 
     /**
      * The options for navigator.credentials.get(), or null when nobody is staged, they are not
