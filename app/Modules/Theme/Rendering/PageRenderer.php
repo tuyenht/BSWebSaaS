@@ -23,6 +23,9 @@ use Illuminate\Contracts\View\Factory as ViewFactory;
  */
 final readonly class PageRenderer
 {
+    /** The layouts that print a post's opening title band (`$band`) full width above their columns: the post layout and the two that include it. */
+    private const array BAND_ABOVE_COLUMNS = ['theme::layouts.post', 'theme::layouts.capability', 'theme::layouts.job'];
+
     /** Ids the product layout itself prints (never made into a part's anchor). */
     private const array PRODUCT_IDS = ['thong-tin-san-pham', 'san-pham-cung-nhom'];
 
@@ -145,6 +148,10 @@ final readonly class PageRenderer
             $toc = ArticleToc::numbered($sections, array_map('strval', array_keys((array) request()->attributes->get('sf_zigzag_ids', []))));
             $sections = $toc['html'];
             $tocOwn = $toc['own'];
+        } elseif ($leadBlock === 'page_header' && in_array($layout, self::BAND_ABOVE_COLUMNS, true)) {
+            // A post whose body opens with a title band: the band is the page head, so the post layout prints it full
+            // width above the text and its side column, not inside the text column.
+            [$band, $sections] = self::splitBand($sections);
         }
 
         // Whether a section already printed a high-priority image (a hero, about, slider or a
