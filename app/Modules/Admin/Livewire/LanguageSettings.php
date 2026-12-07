@@ -22,6 +22,7 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\View\View;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
+use Livewire\Attributes\Renderless;
 use Livewire\Component;
 
 /**
@@ -164,6 +165,7 @@ final class LanguageSettings extends Component
         }
     }
 
+    #[Renderless]
     public function cancelAsk(): void
     {
         $this->asking = false;

@@ -262,7 +262,7 @@ it('sizes the image picker and theme panel buttons by the shared control tokens'
             ->not->toContain('size-7', 'size-8');
     }
 })->with([
-    'picker close' => ['partials/media-picker-modal.blade.php', 'wire:click="closeImagePicker" title=', 'hit-area size-control'],
+    'picker close' => ['partials/media-picker-modal.blade.php', 'x-on:click="close()" title=', 'hit-area size-control'],
     'picker file details (list row)' => ['partials/media-picker-library-pane.blade.php', 'shrink-0 items-center justify-center', 'hit-area size-control-row'],
     'picker previous page' => ['partials/media-picker-library-pane.blade.php', 'wire:click="pickerPrev"', 'pager-link'],
     'picker next page' => ['partials/media-picker-library-pane.blade.php', 'wire:click="pickerNext"', 'pager-link'],

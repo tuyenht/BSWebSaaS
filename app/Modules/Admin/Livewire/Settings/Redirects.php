@@ -371,6 +371,7 @@ final class Redirects extends Component
         $this->csvOpen = true;
     }
 
+    #[Renderless]
     public function closeCsv(): void
     {
         $this->authorized();
@@ -584,6 +585,7 @@ final class Redirects extends Component
         $this->purgeOpen = true;
     }
 
+    #[Renderless]
     public function cancelPurge(): void
     {
         $this->authorized();

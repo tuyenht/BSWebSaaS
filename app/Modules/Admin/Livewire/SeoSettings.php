@@ -37,6 +37,7 @@ use Illuminate\View\View;
 use Livewire\Attributes\Authorize;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
+use Livewire\Attributes\Renderless;
 use Livewire\Component;
 
 /**
@@ -161,6 +162,7 @@ final class SeoSettings extends Component
     }
 
     #[Authorize('settings.manage')]
+    #[Renderless]
     public function cancelHide(): void
     {
         $this->confirmHide = false;
