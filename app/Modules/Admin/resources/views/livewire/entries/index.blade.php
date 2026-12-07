@@ -890,8 +890,8 @@
                                              (the reason under the first of the two otherwise); «Chuyển đến…» in every view, never on the Home page --}}
                                         @if ($may['move'])
                                             @if ($treeMode)
-                                                <x-bs-admin::list.menu-item icon="ri-arrow-up" data-move="up" wire:click="movePageStep('{{ $entry->ulid }}', 'up')">{{ __('entries.row_move_up') }}</x-bs-admin::list.menu-item>
-                                                <x-bs-admin::list.menu-item icon="ri-arrow-down" data-move="down" wire:click="movePageStep('{{ $entry->ulid }}', 'down')">{{ __('entries.row_move_down') }}</x-bs-admin::list.menu-item>
+                                                <x-bs-admin::list.menu-item icon="ri-arrow-up" data-move="up" data-repeat wire:click="movePageStep('{{ $entry->ulid }}', 'up')">{{ __('entries.row_move_up') }}</x-bs-admin::list.menu-item>
+                                                <x-bs-admin::list.menu-item icon="ri-arrow-down" data-move="down" data-repeat wire:click="movePageStep('{{ $entry->ulid }}', 'down')">{{ __('entries.row_move_down') }}</x-bs-admin::list.menu-item>
                                             @else
                                                 <x-bs-admin::list.menu-item icon="ri-arrow-up" data-move="up" :why="__('entries.move_off_why')" x-on:click="$bsToast({{ $lockToast(__('entries.move_off_why')) }})">{{ __('entries.row_move_up') }}</x-bs-admin::list.menu-item>
                                                 <x-bs-admin::list.menu-item icon="ri-arrow-down" data-move="down" off x-on:click="$bsToast({{ $lockToast(__('entries.move_off_why')) }})">{{ __('entries.row_move_down') }}</x-bs-admin::list.menu-item>
