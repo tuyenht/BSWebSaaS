@@ -892,7 +892,7 @@
                     @enderror
                 </div>
             @elseif ($pkStep === 'wait')
-                <div class="ac-al" data-k="info" role="status"><x-bs-admin::icon name="ri-fingerprint" class="mt-0.5 {{ $glyph }}" /><span>{{ $pkWaiting ? $t('pk_wait') : $t('pk_wait_closed') }}</span></div>
+                <div class="ac-al" data-k="info" role="note"><x-bs-admin::icon name="ri-fingerprint" class="mt-0.5 {{ $glyph }}" /><span>{{ $pkWaiting ? $t('pk_wait') : $t('pk_wait_closed') }}</span></div>
                 @if ($pkError !== '')
                     <p class="ac-err" id="ac-pk-err"><x-bs-admin::icon name="ri-error-warning" class="mt-0.5 {{ $small }}" />{{ $t('pk_err_'.$pkError) }}</p>
                 @endif
