@@ -100,7 +100,11 @@ it('prints the Block issues of the first answers and the final ones after the on
     expect($code)->toBe(0)
         ->and($out)->toContain('Translation rules version')->toContain('2 run(s)')->toContain('Blocks (first → final)')->toContain('Score (final)')
         // en: 1 block in the first answers, 0 in the final ones; the score is that of the final answers (all references)
-        ->and($out)->toMatch('/vi → en\s*\|\s*100\.0\s*\|[^\n]*\|\s*1 → 0\s*\|\s*2\/2\s*\|/');
+        ->and($out)->toMatch('/vi → en\s*\|\s*100\.0\s*\|[^\n]*\|\s*1 → 0\s*\|\s*2\/2\s*\|/')
+        // ja and zh got the English answers: their title misses are listed with the answer and how often; en has none
+        ->and($out)->toContain('Nav title not the sample label, model-a · vi → ja: «About Us» ×2')
+        ->and($out)->toContain('Nav title not the sample label, model-a · vi → zh: «About Us» ×2')
+        ->and($out)->not->toContain('model-a · vi → en:');
 });
 
 it('keeps going and records the error when the repair call fails', function (): void {

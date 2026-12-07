@@ -71,6 +71,7 @@ final class AiEvalCommand extends Command
         $repair = $this->option('no-repair') !== true;
         $timeout = max(1, Cast::int(config('bs-ai.translate.timeout'), 20));
         $rows = [];
+        $misses = [];
         foreach ($this->models() as $model) {
             $all = ['score' => 0.0, 'texts' => 0, 'cost' => 0.0, 'ms' => 0, 'errors' => 0, 'first' => 0, 'after' => 0];
             foreach ($sets as $set) {
@@ -105,8 +106,14 @@ final class AiEvalCommand extends Command
                         foreach ($set['texts'] as $i => $source) {
                             $score += TranslationScore::of($source, $final[$i] ?? null, $references[$i] ?? '');
                         }
-                        if ($titles !== [] && trim($final[$titles[0]] ?? '') === trim($references[$titles[0]] ?? "\0")) {
-                            $hits++;
+                        if ($titles !== []) {
+                            $answer = trim($final[$titles[0]] ?? '');
+                            if ($answer === trim($references[$titles[0]] ?? "\0")) {
+                                $hits++;
+                            } else {
+                                $key = $model.' · '.$set['from'].' → '.$to;
+                                $misses[$key][$answer] = ($misses[$key][$answer] ?? 0) + 1;
+                            }
                         }
                     }
                     $count = count($set['texts']) * $repeat;
@@ -124,6 +131,17 @@ final class AiEvalCommand extends Command
         }
         $this->line('Translation rules version '.TranslationRules::VERSION.($repair ? '' : ' (no repair)').', '.$repeat.' run(s) per sample and language.');
         $this->table(['Model', 'Samples', 'Languages', 'Score (final)', 'Cost incl. repair (USD)', 'Latency (ms)', 'Error', 'Blocks (first → final)', 'Nav title (final)'], $rows);
+        // the navigation titles that differ from the sample's label, so a reader can tell a wrong label from
+        // another usual one (the sample holds one label per language)
+        foreach ($misses as $key => $answers) {
+            arsort($answers);
+            $this->line('Nav title not the sample label, '.$key.': '.implode(', ', array_map(
+                // a numeric answer («2024») comes back as an int key
+                static fn (int|string $answer, int $times): string => '«'.((string) $answer === '' ? '(empty)' : $answer).'» ×'.$times,
+                array_keys($answers),
+                $answers,
+            )));
+        }
 
         return self::SUCCESS;
     }
