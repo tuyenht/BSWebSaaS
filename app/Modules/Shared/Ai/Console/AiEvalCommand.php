@@ -136,7 +136,8 @@ final class AiEvalCommand extends Command
         foreach ($misses as $key => $answers) {
             arsort($answers);
             $this->line('Nav title not the sample label, '.$key.': '.implode(', ', array_map(
-                static fn (string $answer, int $times): string => '«'.($answer === '' ? '(empty)' : $answer).'» ×'.$times,
+                // a numeric answer («2024») comes back as an int key
+                static fn (int|string $answer, int $times): string => '«'.((string) $answer === '' ? '(empty)' : $answer).'» ×'.$times,
                 array_keys($answers),
                 $answers,
             )));
