@@ -136,8 +136,10 @@ final class PlatformPlanCommand extends Command
 
         // The table is read and written under the plan row lock, as every other writer of a plan takes
         // it first: a change made meanwhile (another run, the plan screen) is never written over.
-        $grants = DB::transaction(function () use ($plan, $feature, $raw): array {
-            Plan::query()->whereKey($plan->id)->lockForUpdate()->value('id');
+        $grants = DB::transaction(function () use ($plan, $feature, $raw): ?array {
+            if (Plan::query()->whereKey($plan->id)->lockForUpdate()->value('id') === null) {
+                return null;   // removed since it was looked up (a discarded copy)
+            }
 
             /** @var array<string, bool|int> $grants */
             $grants = PlanFeature::query()->where('plan_id', $plan->id)->pluck('value', 'feature_key')->all();
@@ -157,6 +159,12 @@ final class PlatformPlanCommand extends Command
 
             return $grants;
         });
+
+        if ($grants === null) {
+            $this->error("No plan has the key '{$plan->key}'.");
+
+            return self::FAILURE;
+        }
 
         $this->audit('provisioning.plan.features_changed', ['plan' => $plan->key, 'features' => $grants]);
 
