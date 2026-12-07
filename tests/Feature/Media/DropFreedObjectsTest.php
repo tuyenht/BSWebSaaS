@@ -398,7 +398,7 @@ it('searches every column that can hold a file’s address, or says why not', fu
     $sent = 'what a visitor or a colleague sent or an event recorded: no page shows it as a picture or a link';
     $left = [
         'audit_logs' => $sent, 'form_submissions' => $sent, 'form_submission_files' => 'private lead files, another disk folder', 'workflow_log' => $sent,
-        'site_notifications' => $sent, 'invitations' => $sent, 'mail_logs' => $sent,
+        'site_notifications' => $sent, 'invitations' => $sent, 'mail_logs' => $sent, 'ai_usage_events' => $sent,
         'entry_search_words' => $derived, 'product_search_words' => $derived, 'product_site_words' => $derived, 'taxonomy_search_words' => $derived,
         'lead_search_terms' => $derived, 'contact_click_daily' => $derived, 'mail_daily' => $derived, 'site_counters' => $derived, 'routes' => $derived,
         'block_usages' => $words, 'content_blocks' => $words, 'form_placements' => $words, 'menu_assignments' => $words, 'menu_item_translations' => $words,
