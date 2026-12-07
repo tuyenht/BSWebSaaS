@@ -122,13 +122,34 @@ final class SiteSearch
      * the rows of its level-1 post category's group ($root) whose main category is $category or under it,
      * ranked and continued as more() does, $page rows at a time (after the row with ulid $after).
      *
+     * When even the rarest word is too common to gather, the newest posts are walked a window at a time and a
+     * small category may have none in a window: up to $windows windows are read (one plan for all) until the
+     * page is full, so the page never says "nothing found" while older posts still match. The group's cursor
+     * and `more` then speak for the last window read.
+     *
      * @param  positive-int  $page
+     * @param  positive-int  $windows
      */
-    public function inCategory(SearchText $q, string $locale, int $root, int $category, ?string $after, int $page): SearchGroup
+    public function inCategory(SearchText $q, string $locale, int $root, int $category, ?string $after, int $page, int $windows = 1): SearchGroup
     {
-        $groups = $q->searchable() ? $this->entries($q, $locale, $this->plan($q, $locale), $root, $after, false, $category, $page) : [];
+        $empty = new SearchGroup('c'.$root, 0, false, [], false);
+        if (! $q->searchable()) {
+            return $empty;
+        }
+        $plan = $this->plan($q, $locale);
+        $hits = [];
+        $last = $empty;
+        for ($read = 0; $read < $windows; $read++) {
+            $last = $this->entries($q, $locale, $plan, $root, $after, false, $category, max(1, $page - count($hits)))[0] ?? $empty;
+            $hits = [...$hits, ...$last->hits];
+            // the page is full, the search ended, or rows were held back (the next page goes on from the last shown)
+            if (! $last->more || $last->cursor === null || count($hits) >= $page) {
+                break;
+            }
+            $after = $last->cursor;
+        }
 
-        return $groups[0] ?? new SearchGroup('c'.$root, 0, false, [], false);
+        return new SearchGroup($last->key, $last->count, $last->capped, $hits, $last->more, $last->cursor);
     }
 
     /**

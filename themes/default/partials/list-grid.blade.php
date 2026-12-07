@@ -127,6 +127,9 @@
 @if ($sfSearching && ! empty($pagination['nextUrl']))
             {{-- a large site's search found none in the newest posts it read: older ones may still match --}}
             <nav class="pagination" aria-label="{{ __('storefront.pagination') }}">
+@if (! empty($pagination['firstUrl']))
+                <a class="pagination__first" href="{{ $pagination['firstUrl'] }}">{{ __('storefront.back_to_first') }}</a>
+@endif
                 <a class="pagination__next" rel="next" href="{{ $pagination['nextUrl'] }}">{{ __('storefront.next_page') }}</a>
             </nav>
 @endif

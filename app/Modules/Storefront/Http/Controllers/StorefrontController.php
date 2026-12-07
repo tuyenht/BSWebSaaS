@@ -383,24 +383,11 @@ final readonly class StorefrontController
         $search = $news ? SearchText::from(request()->query('q')) : null;
         $root = $search !== null && $search->searchable() ? self::postRoot($taxonomy) : null;
         if ($search !== null && $root !== null) {
-            // asked for at the call, as ProductIndexLink is: it reads the request's site. On a large site the search
-            // walks the newest posts a window at a time, and a small category may have none in a window: the page
-            // goes on to the next windows (a few at most) until it is full, so it never says "nothing found" early.
-            $hits = [];
-            $after = $position['after'];
-            $more = false;
-            $cursor = null;
-            for ($call = 0; $call < self::SEARCH_WINDOWS; $call++) {
-                $found = app(SiteSearch::class)->inCategory($search, $locale, $root, $taxonomy->id, $after, max(1, ListPage::PER_PAGE - count($hits)));
-                $hits = [...$hits, ...$found->hits];
-                $more = $found->more;
-                $cursor = $found->cursor;
-                // the page is full, the search ended, or rows were held back (the next page goes on from the last shown)
-                if (! $more || $cursor === null || count($hits) >= ListPage::PER_PAGE) {
-                    break;
-                }
-                $after = $cursor;
-            }
+            // asked for at the call, as ProductIndexLink is: it reads the request's site
+            $found = app(SiteSearch::class)->inCategory($search, $locale, $root, $taxonomy->id, $position['after'], ListPage::PER_PAGE, self::SEARCH_WINDOWS);
+            $hits = $found->hits;
+            $cursor = $found->cursor;
+            $more = $found->more;
             $ids = array_map(fn (SearchHit $hit): int => $hit->id, $hits);
             // read in one statement, then put back in the search's order
             $order = array_flip($ids);
