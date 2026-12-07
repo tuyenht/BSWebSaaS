@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Shared\Ai;
 
+use App\Modules\Shared\Ai\Content\TranslationRules;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Laravel\Ai\Contracts\Agent;
 use Laravel\Ai\Contracts\HasStructuredOutput;
@@ -22,18 +23,24 @@ final class TextTranslationAgent implements Agent, HasStructuredOutput
 {
     use Promptable;
 
-    /** @param  array<string, string>  $labels  a navigation page's title → the usual label in the target language */
+    /**
+     * @param  array<string, string>  $labels  a navigation page's title → the usual label in the target language
+     * @param  array<int, list<string>>  $fixes  a repair call: position in the list (from 0) → what the automatic check found wrong in an earlier answer
+     */
     public function __construct(
         private readonly string $from,
         private readonly string $to,
         private readonly ?TranslationContext $context = null,
         private readonly array $labels = [],
+        private readonly array $fixes = [],
     ) {}
 
     public function instructions(): string
     {
         $from = self::languageName($this->from);
         $to = self::languageName($this->to);
+        $keep = TranslationRules::keepLines();
+        $style = str_replace('{to}', $to, implode("\n", TranslationRules::STYLE));
 
         return <<<PROMPT
             You translate the text of a business website from {$from} ({$this->from}) into {$to} ({$this->to}).
@@ -43,15 +50,26 @@ final class TextTranslationAgent implements Agent, HasStructuredOutput
             should not change (a number, a code, a name), return it as it is.
 
             Keep exactly as they are:
-            - every HTML tag and attribute, in the same order: translate only the text between tags and the values of
-              the alt, title and aria-label attributes;
-            - placeholders such as :name, {name}, {{ name }}, %s and %d;
-            - web addresses, email addresses, phone numbers, numbers, prices and units;
-            - brand, company, product and personal names.
+            {$keep}
 
-            Write natural {$to} for a website visitor, keeping the meaning, tone and length of the source.
-            Never add explanations, notes or quotation marks around a translation.
-            PROMPT.$this->about($to);
+            {$style}
+            PROMPT.$this->about($to).$this->repair();
+    }
+
+    /** The repair call's list of what to fix, by place in the list (the first string is 1): nothing in a first call. */
+    private function repair(): string
+    {
+        if ($this->fixes === []) {
+            return '';
+        }
+        $lines = ['', '', 'An earlier translation of these strings failed an automatic check. Translate them again and fix exactly what is listed:'];
+        $fixes = $this->fixes;
+        ksort($fixes);
+        foreach ($fixes as $position => $problems) {
+            $lines[] = '- '.($position + 1).': '.implode(' ', $problems);
+        }
+
+        return implode("\n", $lines);
     }
 
     /** What the texts are, from the caller's context: nothing without one. */

@@ -30,7 +30,7 @@ it('scores each model on the samples, per language, with its cost and latency', 
         return ['translations' => $model === 'model-good' ? $refs[$calls[$model] % 3] : array_map(fn (): string => '#', $texts)];
     });
 
-    $code = Artisan::call('ai:eval', ['task' => 'translate', '--model' => ['model-good', 'model-bad']]);
+    $code = Artisan::call('ai:eval', ['task' => 'translate', '--model' => ['model-good', 'model-bad'], '--no-repair' => true]);
     $out = Artisan::output();
 
     expect($code)->toBe(0)
@@ -74,4 +74,31 @@ it('refuses a job it cannot evaluate yet, and runs nothing while AI is off', fun
     config(['ai.providers.anthropic.key' => '']);
     expect(Artisan::call('ai:eval', ['task' => 'translate']))->toBe(1);
     TextTranslationAgent::assertNeverPrompted();
+});
+
+it('prints the Block issues of the first answers and after the one repair call, and how often the navigation title is the expected label', function (): void {
+    $refs = aieReferences();
+    $call = 0;
+    // each run: the first answer of a language keeps a number wrong in text 6 once, the repair fixes it
+    TextTranslationAgent::fake(function (string $prompt) use (&$call, $refs): array {
+        $texts = json_decode($prompt, true);
+        $call++;
+        if (count($texts) === 1) {
+            return ['translations' => [$refs['en'][5]]];
+        }
+        $answers = $refs['en'];
+        if ($call === 1) {
+            $answers[5] = str_replace('28', '82', $answers[5]);
+        }
+
+        return ['translations' => $answers];
+    });
+
+    $code = Artisan::call('ai:eval', ['task' => 'translate', '--model' => ['model-a'], '--repeat' => 2]);
+    $out = Artisan::output();
+
+    expect($code)->toBe(0)
+        ->and($out)->toContain('Translation rules version')->toContain('2 run(s)')
+        // en: 1 block in the first answers, repaired to 0 (the ja/zh runs get the en text, so they differ: only the en row is read)
+        ->and($out)->toMatch('/vi → en\s*\|[^\n]*\|\s*1 → 0\s*\|\s*2\/2\s*\|/');
 });
