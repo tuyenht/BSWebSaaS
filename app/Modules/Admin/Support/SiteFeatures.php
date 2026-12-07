@@ -16,6 +16,7 @@ use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\SiteFeature;
 use App\Modules\Tenancy\Registry\FeatureRegistry;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Who may give ONE website its own value for a feature, and the trail it leaves (design.md §15.2)
@@ -66,7 +67,7 @@ final readonly class SiteFeatures
      */
     public function restore(User $actor, Site $site, string $key, bool|int $value): bool
     {
-        return $this->change($actor, $site, $key, $value, 'tenancy.site.feature_overridden', '', onlyIfNone: true) !== null;
+        return $this->change($actor, $site, $key, $value, 'tenancy.site.feature_overridden', '', onlyIfNone: true) === true;
     }
 
     private function change(User $actor, Site $site, string $key, bool|int|null $value, string $action, string $reason = '', bool $onlyIfNone = false): bool|int|null
@@ -84,8 +85,11 @@ final readonly class SiteFeatures
         $reason = trim($reason);
 
         return $this->tenancy->enter($siteId, function () use ($actor, $siteId, $key, $value, $action, $reason, $onlyIfNone): bool|int|null {
-            if ($onlyIfNone && SiteFeature::query()->where('feature_key', $key)->lockForUpdate()->exists()) {
-                return null;
+            // one change of this website's feature at a time, so «Hoàn tác» never lands on a value
+            // another member is writing (a row lock cannot hold a row that is not there yet)
+            DB::select('select pg_advisory_xact_lock(hashtextextended(?, 0))', ['site_feature:'.$siteId.':'.$key]);
+            if ($onlyIfNone && SiteFeature::query()->where('feature_key', $key)->exists()) {
+                return false;
             }
 
             // What the website had before the change — its override, or what its plan gave it.
@@ -100,7 +104,7 @@ final readonly class SiteFeatures
                 'meta' => array_filter(['feature' => $key, 'value' => $value, 'was' => $was, 'reason' => $reason === '' ? null : $reason], fn (mixed $v): bool => $v !== null),
             ]);
 
-            return $own;
+            return $onlyIfNone ? true : $own;
         });
     }
 }

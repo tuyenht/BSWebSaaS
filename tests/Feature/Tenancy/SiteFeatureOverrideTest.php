@@ -94,6 +94,18 @@ it('refuses a feature that does not exist, a value of the wrong kind, and a cust
     'customer-wide feature' => ['sites.max', 5, 'customer_wide'],
 ]);
 
+it('puts a website’s own value back only while it has none, and says whether it did', function (): void {
+    $staff = sfStaff('super_admin');
+    $site = Site::query()->findOrFail(1);
+
+    expect(app(SiteFeatures::class)->restore($staff, $site, 'locales.max', 4))->toBeTrue()
+        ->and(sfState(1, 'locales.max'))->toBe([4, 4]);
+
+    expect(app(SiteFeatures::class)->restore($staff, $site, 'locales.max', 7))->toBeFalse()
+        ->and(sfState(1, 'locales.max'))->toBe([4, 4])
+        ->and(AuditLog::query()->where('site_id', 1)->count())->toBe(1);
+});
+
 it('lets platform staff who manage websites set and clear an override, and names them in the trail', function (): void {
     $staff = sfStaff('super_admin');
     $site = Site::query()->findOrFail(1);

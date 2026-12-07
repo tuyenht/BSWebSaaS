@@ -63,7 +63,7 @@ final class PlatformPlanCommand extends Command
                 'reason_required' => 'reason_required — add --reason="…" (up to 500 characters): it is the only record of why the customer changed plan.',
                 'plan_not_sold' => 'plan_not_sold — this plan is no longer sold; use --sell first, or pick another plan.',
                 'unknown_feature' => 'unknown_feature — no feature has that key; run site:feature with a host to list them.',
-                default => 'wrong_kind — a switch takes on or off, a limit takes a whole number of 0 or more.',
+                default => 'wrong_kind — a switch takes on or off, a limit takes a whole number from 0 to 999999999.',
             });
 
             return self::FAILURE;

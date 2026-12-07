@@ -17,7 +17,7 @@ use App\Modules\Tenancy\Registry\FeatureRegistry;
  * write path to `site_features`, so the rules hold whoever calls it:
  *
  *  - the feature exists in the FeatureRegistry;
- *  - a switch takes true/false, a limit takes a whole number of 0 or more;
+ *  - a switch takes true/false, a limit takes a whole number from 0 to 999,999,999;
  *  - the feature is one a single website can hold: a customer-wide one (how many websites they may
  *    have) is set by the plan only.
  *

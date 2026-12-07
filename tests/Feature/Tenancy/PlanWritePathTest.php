@@ -123,7 +123,22 @@ it('refuses a table holding a feature that does not exist or a value of the wron
     'a number for a switch' => [['rbac.custom_roles' => 2], 'wrong_kind'],
     'a switch for a limit' => [['locales.max' => true], 'wrong_kind'],
     'a negative limit' => [['sites.max' => -1], 'wrong_kind'],
+    'a limit wider than 9 digits' => [['media.storage_mb' => 1_000_000_000], 'wrong_kind'],
 ]);
+
+it('saves the rest of a plan that holds a limit stored before limits were held to 9 digits', function (): void {
+    $staff = pwStaff('billing');
+    $plan = app(PlatformPlans::class)->create($staff, 'Pro');
+    app(PlatformPlans::class)->setFeatures($staff, $plan, ['locales.max' => 2]);
+    DB::connection('pgsql_admin')->table('plan_features')->insert(['plan_id' => $plan->id, 'feature_key' => 'media.storage_mb', 'value' => json_encode(5_000_000_000)]);
+
+    app(PlatformPlans::class)->setFeatures($staff, $plan, ['locales.max' => 3, 'media.storage_mb' => 5_000_000_000]);
+    expect(pwGrants($plan))->toBe(['locales.max' => 3, 'media.storage_mb' => 5_000_000_000]);
+
+    // a new value still has to fit
+    expect(fn () => app(PlatformPlans::class)->setFeatures($staff, $plan, ['media.storage_mb' => 6_000_000_000]))
+        ->toThrow(fn (FeatureChangeRejectedException $e) => expect($e->reason)->toBe('wrong_kind'));
+});
 
 it('orders the plans as given, and refuses a list that is not exactly the plans', function (): void {
     $staff = pwStaff('billing');

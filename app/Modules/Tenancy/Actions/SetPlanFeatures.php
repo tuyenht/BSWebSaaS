@@ -17,7 +17,7 @@ use Illuminate\Support\Facades\DB;
  * single write path to `plan_features`.
  *
  * Every entry is checked before anything is written — the feature exists, a switch takes
- * true/false, a limit a whole number of 0 or more — so a refused table changes nothing. A plan may
+ * true/false, a limit a whole number from 0 to 999,999,999 — so a refused table changes nothing. A plan may
  * grant customer-wide features (how many websites) as well as per-website ones.
  *
  * A lowered limit or a feature switched off only changes what a customer may do NEXT; what their
@@ -32,7 +32,13 @@ final readonly class SetPlanFeatures
      */
     public function handle(Plan $plan, array $features): void
     {
+        // a value the plan already holds is not a change: one stored before a rule was tightened (a limit
+        // wider than 9 digits) never stops the rest of the table from being saved or copied
+        $stored = PlanFeature::query()->where('plan_id', $plan->id)->pluck('value', 'feature_key')->all();
         foreach ($features as $key => $value) {
+            if (array_key_exists($key, $stored) && $stored[$key] === $value && ! FeatureRegistry::siteOnly($key) && FeatureRegistry::has($key)) {
+                continue;
+            }
             // a switch no plan carries is not a feature of a plan
             $refusal = FeatureRegistry::siteOnly($key) ? 'unknown_feature' : FeatureRegistry::refusal($key, $value);
 

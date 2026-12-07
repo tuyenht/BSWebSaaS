@@ -99,7 +99,7 @@ final class FeatureRegistry
 
     /**
      * Why $value cannot be stored for $key, or null when it can: the feature must exist, a switch
-     * takes true/false, a limit a whole number of 0 or more.
+     * takes true/false, a limit a whole number from 0 to LIMIT_MAX (9 digits).
      *
      * @return 'unknown_feature'|'wrong_kind'|null
      */
