@@ -247,6 +247,9 @@ it('saves renamed, reordered, removed and new fields in place and keeps the cons
         $page = Livewire::actingAs($manager)->test(FormEditor::class, ['ulid' => $form->ulid])
             ->assertSet('saved.name', 'Yêu cầu báo giá');
         expect($page->instance()->changeCount())->toBe(0);
+        // up/down are meant to be pressed again and again: the shared double-click guard leaves them alone
+        expect(substr_count($page->html(), 'wire:click="move('))->toBeGreaterThan(0)
+            ->toBe(preg_match_all('/wire:click="move\([^"]*\)" data-repeat/', $page->html()));
 
         $page->set('fields.0.label', 'Tên của bạn')
             ->call('move', 'email', -1)
