@@ -40,7 +40,7 @@ it('scores each model on the samples, per language, with its cost and latency', 
     TextTranslationAgent::assertPromptedTimes(6);
 });
 
-it('sends the An Vinh navigation titles as navigation page titles, with the preferred labels', function (): void {
+it('sends the An Vinh sample as one navigation page with a single title, and the preferred label of that title only', function (): void {
     TextTranslationAgent::fake(fn (string $prompt): array => ['translations' => json_decode($prompt, true)]);
 
     Artisan::call('ai:eval', ['task' => 'translate', '--model' => ['model-a']]);
@@ -53,8 +53,9 @@ it('sends the An Vinh navigation titles as navigation page titles, with the pref
             && str_contains($instructions, '- 10: the page title;')
             && str_contains($instructions, "This page is one of the website's navigation pages")
             && str_contains($instructions, '- "Giới thiệu" → "About Us"')
-            && str_contains($instructions, '- "Hồ sơ năng lực" → "Company Profile"')
-            && str_contains($instructions, '- "Liên hệ" → "Contact"');
+            && ! str_contains($instructions, '- 11')
+            && ! str_contains($instructions, 'Company Profile')
+            && ! str_contains($instructions, '→ "Contact"');
     });
 });
 

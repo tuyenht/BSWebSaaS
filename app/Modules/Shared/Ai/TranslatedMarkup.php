@@ -21,7 +21,12 @@ final class TranslatedMarkup
     /** The attributes whose values are text a visitor reads or hears. */
     public const array TRANSLATED = ['alt', 'title', 'aria-label'];
 
-    private const string TAG = '/<[^<>]*>/';
+    /**
+     * A real tag: `<` then a name (a letter, then letters, digits or hyphens; `/` first for a closing
+     * tag), then attributes whose quoted values may hold `<` or `>`. A `<` of plain text («<5A», «< 100k»)
+     * is not one.
+     */
+    private const string TAG = '/<\/?[a-z][a-z0-9-]*(?:\s(?:[^<>"\']|"[^"]*"|\'[^\']*\')*)?\/?>/i';
 
     /** One attribute of a tag, its quoted value read whole (a quote holds no other attribute). */
     private const string ATTRIBUTE = '/([^\s=\/>"\']+)(?:(\s*=\s*)("[^"]*"|\'[^\']*\'|[^\s"\'=<>`]+))?/';
@@ -57,7 +62,7 @@ final class TranslatedMarkup
     /** `p`, `/p`, `img`: what a tag is, without its attributes. */
     private static function name(string $tag): string
     {
-        preg_match('/^<\s*(\/?)\s*([^\s\/>]*)/', $tag, $m);
+        preg_match('/^<(\/?)([a-z][a-z0-9-]*)/i', $tag, $m);
 
         return strtolower(($m[1] ?? '').($m[2] ?? ''));
     }
@@ -66,7 +71,7 @@ final class TranslatedMarkup
     private static function merge(string $source, string $answer): string
     {
         $values = self::values($answer);
-        if ($values === [] || ! preg_match('/^(<\s*[^\s\/>]+)(.*)$/s', $source, $parts)) {
+        if ($values === [] || ! preg_match('/^(<[a-z][a-z0-9-]*)(.*)$/is', $source, $parts)) {
             return $source;
         }
 
@@ -87,7 +92,7 @@ final class TranslatedMarkup
      */
     private static function values(string $tag): array
     {
-        if (! preg_match('/^<\s*[^\s\/>]+(.*)$/s', $tag, $parts)) {
+        if (! preg_match('/^<[a-z][a-z0-9-]*(.*)$/is', $tag, $parts)) {
             return [];
         }
         preg_match_all(self::ATTRIBUTE, $parts[1], $all, PREG_SET_ORDER);

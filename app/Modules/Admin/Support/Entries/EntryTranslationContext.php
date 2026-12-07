@@ -18,8 +18,9 @@ use App\Modules\Tenancy\Context\SiteIdentity;
  * text once, so a text two fields share carries both roles), the entry's kind, whether the page is a
  * navigation page, and the website's brand name in both languages.
  *
- *  - A navigation page: a page some menu item links to, or a page at the top level (no parent page),
- *    so a page with no menu entry yet is one too when it sits at the top.
+ *  - A navigation page: a page some menu item links to, or a page at the top level (no parent page)
+ *    whose source title has at most four words, so a page with no menu entry yet is one too when it
+ *    sits at the top and is named like a label.
  *  - The brand: the name the website shows in the source language and, when the target language has
  *    its own name (SiteIdentity falls back to the source's), that one.
  *
@@ -27,6 +28,9 @@ use App\Modules\Tenancy\Context\SiteIdentity;
  */
 final readonly class EntryTranslationContext
 {
+    /** The most words a top-level page's title may have to be taken as a website label. */
+    private const int LABEL_WORDS = 4;
+
     public function __construct(private SiteIdentity $identity) {}
 
     /**
@@ -48,24 +52,28 @@ final readonly class EntryTranslationContext
 
         return new TranslationContext(
             kind: $entry->type === 'post' ? 'post' : 'page',
-            navigation: $entry->type === 'page' && $this->navigation($entry),
+            navigation: $entry->type === 'page' && $this->navigation($entry, $from),
             brand: $brand,
             targetBrand: $own !== $brand ? $own : null,
             roles: $roles,
         );
     }
 
-    /** Whether the page is at the top level or a menu links to it. */
-    private function navigation(Entry $entry): bool
+    /** Whether a menu links to the page, or it is at the top level with a short title (a label, not a sentence). */
+    private function navigation(Entry $entry, string $from): bool
     {
+        if (MenuItem::query()->where('routable_type', $entry->getMorphClass())->where('routable_id', $entry->id)->exists()) {
+            return true;
+        }
         $parent = array_key_exists('parent_id', $entry->getAttributes())
             ? $entry->getAttribute('parent_id')
             : Entry::query()->whereKey($entry->id)->value('parent_id');
-        if ($parent === null) {
-            return true;
+        if ($parent !== null) {
+            return false;
         }
+        $title = trim(Cast::string($entry->translations()->where('locale', $from)->value('title')));
 
-        return MenuItem::query()->where('routable_type', $entry->getMorphClass())->where('routable_id', $entry->id)->exists();
+        return $title !== '' && count(preg_split('/\s+/u', $title) ?: []) <= self::LABEL_WORDS;
     }
 
     private function brand(string $locale): ?string

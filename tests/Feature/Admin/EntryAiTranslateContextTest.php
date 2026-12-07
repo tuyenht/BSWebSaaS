@@ -151,6 +151,41 @@ it('gives a top-level page with no menu entry the navigation rule too, and keeps
         ->toContain('- "Tuyển dụng" → "Careers"');
 });
 
+it('takes a top-level page for a navigation page only when its title is short like a label', function (): void {
+    aicFake();
+    $member = aicMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        aicEnglish();
+        aicTranslate($member, aicPage($member, 'Gia công CNC chi tiết cho ngành ô tô'));
+    });
+    $long = aicInstructions();
+
+    aicFake();
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        aicTranslate($member, aicPage($member, 'Giới thiệu'));
+    });
+    $short = aicInstructions(2);
+
+    expect($long)->toContain('- 1: the page title;')->not->toContain('navigation pages')
+        ->and($short)->toContain("This page is one of the website's navigation pages");
+});
+
+it('takes a long-titled page for a navigation page when a menu links to it', function (): void {
+    aicFake();
+    $member = aicMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        aicEnglish();
+        $page = aicPage($member, 'Gia công CNC chi tiết cho ngành ô tô');
+        $menu = Menu::query()->create(['name' => 'Chính', 'handle' => 'primary-'.Str::lower(Str::random(4))]);
+        MenuItem::query()->create(['menu_id' => $menu->id, 'position' => 0, 'link_type' => 'entry', 'routable_type' => 'entry', 'routable_id' => $page->id]);
+        aicTranslate($member, $page);
+    });
+
+    expect(aicInstructions())->toContain("This page is one of the website's navigation pages");
+});
+
 it('asks for no website label for a sub-page outside every menu, nor for a post', function (): void {
     aicFake();
     $member = aicMember();

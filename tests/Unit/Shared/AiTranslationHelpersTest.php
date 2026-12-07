@@ -50,3 +50,22 @@ it('leaves an answer whose tags are not the source\'s, and plain text, as they c
         ->and(TranslatedMarkup::keep('<img alt="a title=b" data-media-id="5">', '<img alt="x title=y" data-media-id="6">'))
         ->toBe('<img alt="x title=y" data-media-id="5">');
 });
+
+it('does not take a «<» or «>» of plain text for a tag', function (): void {
+    expect(TranslatedMarkup::keep('Dòng điện <5A và điện áp >220V', 'Current <5A and voltage >220V'))->toBe('Current <5A and voltage >220V')
+        ->and(TranslatedMarkup::keep('Giá <b>rẻ</b> < 100k và > 50k', 'Price <b>cheap</b> < 100k and > 50k'))->toBe('Price <b>cheap</b> < 100k and > 50k')
+        ->and(TranslatedMarkup::keep('Nhiệt độ < 5 và > 3', 'Temperature < 5 and > 3'))->toBe('Temperature < 5 and > 3');
+});
+
+it('reads a «>» inside a quoted attribute value as part of the value', function (): void {
+    expect(TranslatedMarkup::keep('<a title="a > b" href="/x">x</a>', '<a title="c > d" href="/y">y</a>'))
+        ->toBe('<a title="c > d" href="/x">y</a>');
+});
+
+it('cannot be broken out of by a quote or a tag in an answer\'s alt', function (): void {
+    $merged = TranslatedMarkup::keep('<img data-media-id="5" alt="Máy">', '<img data-media-id="9" alt=\'"><script>alert(1)</script>\'>');
+
+    expect($merged)->toBe('<img data-media-id="5" alt="&quot;><script>alert(1)</script>">')
+        ->and(preg_match_all('/<img\b/', $merged))->toBe(1)
+        ->and(preg_match('/^<img data-media-id="5" alt="(?:[^"]|&quot;)*">$/', $merged))->toBe(1);
+});

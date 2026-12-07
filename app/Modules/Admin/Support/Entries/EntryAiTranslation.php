@@ -268,9 +268,11 @@ final readonly class EntryAiTranslation
             return self::refuse(__('entries.ai.err_held'));
         }
 
+        // built before the call: a fault reading the website's own data is not the AI's failure
+        $context = $this->context->for($entry, $from, $to, $fields, $texts);
         $reached = true;
         try {
-            $answers = $this->ai->translate($texts, $from, $to, $this->context->for($entry, $from, $to, $fields, $texts));
+            $answers = $this->ai->translate($texts, $from, $to, $context);
         } catch (Throwable $e) {
             report($e);
             $answers = [];

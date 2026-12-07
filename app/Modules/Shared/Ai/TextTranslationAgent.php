@@ -78,17 +78,27 @@ final class TextTranslationAgent implements Agent, HasStructuredOutput
             $lines[] = 'What the strings are, by their place in the list (the first string is 1); every string not listed is body text:';
             $roles = $context->roles;
             ksort($roles);
+            // consecutive positions with the same roles share one line («5–15: …»)
+            $runs = [];
             foreach ($roles as $position => $list) {
-                $lines[] = '- '.($position + 1).': '.implode(', and ', array_map(fn (TranslationRole $role): string => $this->role($role, $page), $list)).';';
+                $text = implode(', and ', array_map(fn (TranslationRole $role): string => $this->role($role, $page), $list));
+                $last = array_key_last($runs);
+                if ($last !== null && $runs[$last]['to'] === $position - 1 && $runs[$last]['text'] === $text) {
+                    $runs[$last]['to'] = $position;
+
+                    continue;
+                }
+                $runs[] = ['from' => $position, 'to' => $position, 'text' => $text];
+            }
+            foreach ($runs as $run) {
+                $lines[] = '- '.($run['from'] + 1).($run['to'] > $run['from'] ? '–'.($run['to'] + 1) : '').': '.$run['text'].';';
             }
         }
         if ($context->navigation && $page === 'page' && $context->titles() !== []) {
             $lines[] = '';
-            $lines[] = "This page is one of the website's navigation pages (in its menu or at the top of the site), so its title is";
-            $lines[] = "a website label: translate the page title as the label {$to} websites usually give that kind of page (about";
-            $lines[] = 'us, contact, careers, company profile, privacy policy, products, projects, news, partners, thank you…), not';
-            $lines[] = 'word for word: an English website, for example, says "About Us", not "Introduction". A Google title that';
-            $lines[] = 'repeats the page title uses the same label.';
+            $lines[] = "This page is one of the website's navigation pages (in its menu or at the top of the site): translate its";
+            $lines[] = "title as the label {$to} websites usually give that kind of page (about us, contact, careers, privacy policy…),";
+            $lines[] = 'not word for word ("About Us", not "Introduction"). A Google title that repeats the page title uses the same label.';
             if ($this->labels !== []) {
                 $lines[] = '';
                 $lines[] = "Preferred {$to} labels for these titles (use them unless the page is clearly about something else):";

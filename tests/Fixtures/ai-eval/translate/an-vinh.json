@@ -1,23 +1,13 @@
 {
     "name": "An Vinh — năng lực và trang giới thiệu (vi → en/ja/zh)",
     "from": "vi",
-    "note": "Source texts from database/content-packs/an-vinh (verified content). Reference translations drafted 06/12/2026 for AI P0 (#1259); the owner reviews them before any model is promoted on these scores. The navigation page titles (Liên hệ and the ten after it) were added 07/12/2026 with the usual website label of each language as reference; `context` sends them as the titles of navigation pages.",
+    "note": "Source texts from database/content-packs/an-vinh (verified content). Reference translations drafted 06/12/2026 for AI P0 (#1259); the owner reviews them before any model is promoted on these scores. The navigation page titles (Liên hệ and the ten after it) were added 07/12/2026 with the usual website label of each language as reference; `context` marks one of them («Giới thiệu», position 9) as the page title of a navigation page; the others are body text, as the strings of a real page are.",
     "context": {
         "kind": "page",
         "navigation": true,
         "brand": "Cơ Khí Chính Xác An Vinh",
         "titles": [
-            8,
-            9,
-            10,
-            11,
-            12,
-            13,
-            14,
-            15,
-            16,
-            17,
-            18
+            9
         ]
     },
     "texts": [
