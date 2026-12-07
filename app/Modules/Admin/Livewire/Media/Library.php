@@ -653,6 +653,7 @@ final class Library extends Component
         $this->reparentOpen = true;
     }
 
+    #[Renderless]
     public function cancelReparent(): void
     {
         $this->reparentOpen = false;
@@ -891,6 +892,7 @@ final class Library extends Component
         $this->moveOpen = $this->picked !== [];
     }
 
+    #[Renderless]
     public function cancelMove(): void
     {
         $this->moveOpen = false;

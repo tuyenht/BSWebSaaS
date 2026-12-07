@@ -48,7 +48,7 @@
                         <div class="flex items-center gap-1.5 text-[11px]">
                             <x-bs-admin::icon name="ri-link" class="size-3 shrink-0 text-body-muted" />
                             <span class="text-body-muted">/</span>
-                            <input type="text" wire:model.live="pickerNewFolderSlug"
+                            <input type="text" wire:model.live.debounce.300ms="pickerNewFolderSlug"
                                    class="field field-row min-w-0 flex-1 rounded border border-border-strong bg-surface px-1.5 font-semibold text-primary-text focus:border-primary-text">
                         </div>
                     @elseif ($pickerNewFolderSlug !== '')
