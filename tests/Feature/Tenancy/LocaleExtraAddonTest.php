@@ -5,6 +5,7 @@ use App\Modules\Admin\Support\SiteFeatures;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Tenancy\Actions\ChangeDefaultSiteLocale;
 use App\Modules\Tenancy\Actions\ConfigureSiteLocale;
 use App\Modules\Tenancy\Actions\SetPlanFeatures;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -207,4 +208,35 @@ it('lets the operator set the bought languages from the console', function (): v
 
     $this->artisan('site:feature', ['host' => 'a.test', 'feature' => 'locales.extra', '--clear' => true])->assertSuccessful();
     expect(lxLimit(1))->toBe(1);
+});
+
+/** Why making $locale the default at site 1 was refused, or null when it went through. */
+function lxMakeDefault(string $locale, bool $oldOn = true): ?string
+{
+    return app(Tenancy::class)->enter(1, function () use ($locale, $oldOn): ?string {
+        try {
+            app(ChangeDefaultSiteLocale::class)->handle($locale, $oldOn);
+        } catch (SiteLocaleChangeRejectedException $e) {
+            return $e->reason;
+        }
+
+        return null;
+    });
+}
+
+it('lets a new default keep the old language on when the bought languages make room for both', function (): void {
+    lxPlan('one', 1);
+    expect(lxMakeDefault('en'))->toBe('limit_reached');
+
+    lxOwn(1, 'locales.extra', 1);
+    expect(lxMakeDefault('en'))->toBeNull()
+        ->and(app(Tenancy::class)->enter(1, fn (): int => DB::table('site_locales')->where('enabled', true)->count()))->toBe(2);
+});
+
+it('lets a new default replace the old language when the own-website limit is 0', function (): void {
+    lxPlan('one', 1);
+    lxOwn(1, 'locales.max', 0);
+
+    expect(lxMakeDefault('en', false))->toBeNull()
+        ->and(app(Tenancy::class)->enter(1, fn (): string => (string) DB::table('site_locales')->where('is_default', true)->value('locale')))->toBe('en');
 });

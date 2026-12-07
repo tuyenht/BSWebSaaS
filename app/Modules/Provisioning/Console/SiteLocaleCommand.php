@@ -18,7 +18,7 @@ use Illuminate\Console\Command;
  * Operator tool for a site's content languages until the platform console has a screen for it. A
  * website starts with ONE language; more are a separate grant at the SaaS tier:
  *
- *   site:locale av1.baoson.net --limit=3        grant up to 3 languages (per-site override of the plan)
+ *   site:locale av1.baoson.net --limit=3        set the website's own locales.max (plan override); bought locales.extra adds on top
  *   site:feature av1.baoson.net locales.extra 1 languages bought on top of the plan (added to it)
  *   site:locale av1.baoson.net en               switch English on for editors, visitors unchanged
  *   site:locale av1.baoson.net en --public      …and open it to visitors

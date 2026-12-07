@@ -78,8 +78,8 @@ final class FeatureRegistry
     }
 
     /**
-     * The features a plan may carry: every one but the switches only a super_admin turns on for one
-     * website. What the plan screens list, edit and compare.
+     * The features a plan may carry: every one but those only a website's own value sets (a
+     * super_admin's switch or limit for that one website). What the plan screens list, edit and compare.
      *
      * @return array<string, array{name: string, kind: 'boolean'|'limit', default: bool|int, scope: 'site'|'tenant', plans?: false}>
      */
