@@ -1479,7 +1479,10 @@ it('keeps the typed text on «Ở lại», and loads nothing unless a refusal of
             ->call('reloadChange')->assertSet('changeReloadAsk', true)
             ->call('keepTypedText')
             ->assertSet('changeReloadAsk', false)->assertSet('reloadReplaces', null)
-            ->assertSet('title', 'Bản của tab cũ')->assertSet('changeSeen', $seen)
+            ->assertSet('title', 'Bản của tab cũ')->assertSet('changeSeen', $seen);
+        // «Ở lại» hides the question in the browser and draws nothing; the next drawing has no question
+        expect($old->effects)->not->toHaveKey('html');
+        $old->call('$refresh')
             ->assertDontSeeHtml('data-entry-reload-ask')
             ->call('confirmReloadChange')
             ->assertSet('title', 'Bản của tab cũ')->assertSet('changeSeen', $seen);

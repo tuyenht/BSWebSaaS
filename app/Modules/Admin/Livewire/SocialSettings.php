@@ -20,6 +20,7 @@ use App\Modules\Shared\Support\Cast;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\View\View;
 use Livewire\Attributes\Locked;
+use Livewire\Attributes\Renderless;
 use Livewire\Component;
 
 /**
@@ -152,6 +153,7 @@ final class SocialSettings extends Component
         }
     }
 
+    #[Renderless]
     public function cancelAsk(): void
     {
         $this->askOpen = false;

@@ -36,6 +36,9 @@ import './admin-list-state.js';
 // Where the focus goes back to after a row's ⋮ pick or status change (window.bsListFocus).
 import './admin-list-focus.js';
 
+// The «Chọn ảnh» picker: its frame shows the moment an opener is clicked, and no picker click is sent twice.
+import './admin-picker-wait.js';
+
 // Where a toast stands while a dialog is open, so it never covers the dialog's buttons (window.bsToastSpot).
 import './admin-toast-spot.js';
 

@@ -651,7 +651,7 @@
                                  language (the cover is changed in the source), and the kept files are let go when the
                                  server says no, so no later device upload picks them up. --}}
                             @php($mayDrop = ! $sharedLock && (auth()->user()?->can('media.upload') ?? false))
-                            <button type="button" data-cover-pick wire:click="openCoverPicker" class="absolute inset-0 flex flex-col items-center justify-center gap-1.5 px-3 text-center text-[calc(0.8125rem+var(--user-text-boost))] leading-normal text-text transition-colors hover:bg-surface-hover"
+                            <button type="button" data-cover-pick wire:island="mediaPicker" wire:click="openCoverPicker" class="absolute inset-0 flex flex-col items-center justify-center gap-1.5 px-3 text-center text-[calc(0.8125rem+var(--user-text-boost))] leading-normal text-text transition-colors hover:bg-surface-hover"
                                     @if ($mayDrop) x-data x-on:dragover.prevent x-on:drop.prevent="if (window.bsStagePickerFiles($event.dataTransfer?.files, 'image/')) { $wire.dropCover().then((ok) => ok || (window.__pendingPickerFiles = null), () => (window.__pendingPickerFiles = null)); }" @endif>
                                 <x-bs-admin::icon name="ri-image-add" class="size-6 text-primary-text" />
                                 <span><span class="font-semibold text-primary-text">{{ __('entries.ed.cover_choose') }}</span>@if ($mayDrop)<br>{{ __('entries.ed.cover_drop') }}@endif</span>
@@ -664,7 +664,7 @@
                     </div>
                     @if ($cover)
                         @if ($mayPick)
-                            <x-bs-admin::button variant="outline" color="neutral" size="sm" class="w-full" wire:click="openCoverPicker" data-picker-focus>
+                            <x-bs-admin::button variant="outline" color="neutral" size="sm" class="w-full" wire:island="mediaPicker" wire:click="openCoverPicker" data-picker-focus>
                                 <x-bs-admin::icon name="ri-image-add" :class="$glyph" /> {{ __('entries.ed.cover_change') }}
                             </x-bs-admin::button>
                         @endif
@@ -1066,7 +1066,7 @@
         {{-- The shared «Chọn ảnh» (WithMediaLibraryPicker): the body's «Chèn ảnh», the cover and a block's
              picture (one each). Library pictures only: a picture taken from a link is always saved into
              the library, so the body never points elsewhere. --}}
-        @include('admin::partials.media-picker-modal', ['pickedIds' => [], 'editorLibraryOnly' => true])
+        @include('admin::partials.media-picker-modal')
     @endcan
     {{-- After a cover pick or «Bỏ ảnh» (design 07 notify): «Đã gỡ ảnh đại diện» carries «Hoàn tác». --}}
      <x-bs-admin::toast :message="$formToast" :seq="$formToastSeq" dismiss="closeFormToast" :undo="$formUndo !== null ? 'undoFormClear' : null" :raised="true" />
