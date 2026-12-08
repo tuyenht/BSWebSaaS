@@ -14,7 +14,7 @@ use Illuminate\Support\Facades\DB;
  *  - the AI words it already grants (plan_features `ai.words_monthly`, when set as a number) as its
  *    included AI; images stay unknown (NULL) until staff set them;
  *  - its name as the source text (the console writes plan names in Vietnamese, `vi`);
- *  - its counter: the websites not in the trash whose customer is on the plan (tenants.plan_id is
+ *  - its counter: the websites not in the trash, of customers not removed, on the plan (tenants.plan_id is
  *    still the plan's home until sites.plan_id lands).
  *
  * No price is copied: ai_plan_economics.price_vnd was entered as a price WITH tax (decision of
@@ -54,7 +54,7 @@ return new class extends Migration
         DB::statement(
             "insert into billing_item_counters (item_id, active_count)
             select b.id, (select count(*) from sites s join tenants t on t.id = s.tenant_id
-                          where t.plan_id = b.plan_id and s.deleted_at is null)
+                          where t.plan_id = b.plan_id and t.deleted_at is null and s.deleted_at is null)
             from billing_items b where b.kind = 'plan'
             on conflict do nothing",
         );

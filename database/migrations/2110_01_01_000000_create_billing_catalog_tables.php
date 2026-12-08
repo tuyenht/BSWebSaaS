@@ -22,7 +22,8 @@ use Illuminate\Support\Facades\DB;
  *    from this table and billing_plan_items by one Action: limits add up value × qty, switches OR.
  *  - billing_plan_items — a plan's components: feature items × quantity.
  *  - billing_item_prices — dated prices, append-only: the price in force is the newest row not cancelled
- *    with effective_from ≤ now. The app may only add rows and cancel a row not yet in force.
+ *    with effective_from ≤ now. The app may only add rows starting from now, cancel one not yet in
+ *    force and record once that a price's notice went out (billing_dated_row_guard).
  *  - billing_item_costs — dated marginal cost per item (the price floor's input), append-only.
  *  - billing_item_translations — name, «Phù hợp», benefits per locale; one `source` row per item.
  *  - billing_item_counters — «Khách đang dùng» per item, kept in the writing transaction (no live COUNT).
@@ -85,6 +86,7 @@ return new class extends Migration
                 CONSTRAINT billing_items_plan_kind_check CHECK ((kind = 'plan') = (plan_id IS NOT NULL)),
                 CONSTRAINT billing_items_pack_kind_check CHECK ((kind = 'ai_pack') = (book IS NOT NULL AND units IS NOT NULL)),
                 CONSTRAINT billing_items_units_kind_check CHECK (kind = 'ai_pack' OR units IS NULL),
+                CONSTRAINT billing_items_book_kind_check CHECK (kind = 'ai_pack' OR book IS NULL),
                 CONSTRAINT billing_items_valid_months_kind_check CHECK ((recurrence = 'once' AND kind = 'ai_pack') = (valid_months IS NOT NULL)),
                 CONSTRAINT billing_items_plan_shape_check CHECK (kind <> 'plan' OR (recurrence = 'monthly' AND scope = 'site')),
                 CONSTRAINT billing_items_pack_scope_check CHECK (kind <> 'ai_pack' OR scope = 'account'),
@@ -103,7 +105,7 @@ return new class extends Migration
                 -- CASE, not OR: SQL does not promise to skip the cast of a boolean.
                 CONSTRAINT billing_item_grants_value_check CHECK (CASE jsonb_typeof(value)
                     WHEN 'boolean' THEN true
-                    WHEN 'number' THEN value::numeric >= 0 AND value::numeric = trunc(value::numeric)
+                    WHEN 'number' THEN value::numeric BETWEEN 0 AND 2147483647 AND value::numeric = trunc(value::numeric)
                     ELSE false END)
             );
 
@@ -201,29 +203,73 @@ return new class extends Migration
                 CONSTRAINT billing_discount_rules_apply_to_check CHECK (apply_to IN ('renewal', 'new_only'))
             );
             CREATE INDEX billing_discount_rules_group_index ON public.billing_discount_rules (group_key, basis, effective_from DESC, id DESC);
+            CREATE UNIQUE INDEX billing_discount_rules_live_unique ON public.billing_discount_rules (group_key, basis, min_value, effective_from) WHERE cancelled_at IS NULL;
 
-            -- Dated rows are cancelled, never changed: only a row not yet in force; a cancelled row is final.
-            CREATE FUNCTION public.billing_dated_row_cancel_guard() RETURNS trigger
+            -- An item keeps what it is: a different code, kind, plan, book or size is a new item, so a
+            -- sold item and its dated prices never change meaning.
+            CREATE FUNCTION public.billing_item_identity_guard() RETURNS trigger
                 LANGUAGE plpgsql AS $fn$
             BEGIN
-                IF OLD.cancelled_at IS NOT NULL THEN
-                    RAISE EXCEPTION 'billing: % row % is already cancelled', TG_TABLE_NAME, OLD.id USING ERRCODE = 'check_violation';
-                END IF;
-                IF NEW.cancelled_at IS DISTINCT FROM OLD.cancelled_at OR NEW.cancelled_by IS DISTINCT FROM OLD.cancelled_by THEN
-                    IF OLD.effective_from <= now() THEN
-                        RAISE EXCEPTION 'billing: % row % is already in force', TG_TABLE_NAME, OLD.id USING ERRCODE = 'check_violation';
-                    END IF;
-                    IF NEW.cancelled_at IS NULL THEN
-                        RAISE EXCEPTION 'billing: % row % needs cancelled_at', TG_TABLE_NAME, OLD.id USING ERRCODE = 'check_violation';
-                    END IF;
+                IF (NEW.code, NEW.kind, NEW.plan_id, NEW.book, NEW.units) IS DISTINCT FROM (OLD.code, OLD.kind, OLD.plan_id, OLD.book, OLD.units) THEN
+                    RAISE EXCEPTION 'billing: item % keeps its code, kind, plan, book and units', OLD.id USING ERRCODE = 'check_violation';
                 END IF;
                 RETURN NEW;
             END
             $fn$;
-            CREATE TRIGGER billing_item_prices_cancel_guard BEFORE UPDATE ON public.billing_item_prices
-                FOR EACH ROW EXECUTE FUNCTION public.billing_dated_row_cancel_guard();
-            CREATE TRIGGER billing_discount_rules_cancel_guard BEFORE UPDATE ON public.billing_discount_rules
-                FOR EACH ROW EXECUTE FUNCTION public.billing_dated_row_cancel_guard();
+            CREATE TRIGGER billing_items_identity_guard BEFORE UPDATE ON public.billing_items
+                FOR EACH ROW EXECUTE FUNCTION public.billing_item_identity_guard();
+
+            -- Dated rows (prices, costs, discount rules) are added, never changed. The app may not add one
+            -- that starts in the past (that would rewrite what was in force); install data does, as the
+            -- privileged role. After that, only: a row not yet in force is cancelled, once, stamped by the
+            -- database; a price records once that its notice went out; an erased staff account's id is
+            -- cleared (the foreign keys' SET NULL). A cancelled row is final.
+            CREATE FUNCTION public.billing_dated_row_guard() RETURNS trigger
+                LANGUAGE plpgsql AS $fn$
+            DECLARE
+                o jsonb;
+                n jsonb;
+                changed text[];
+            BEGIN
+                IF TG_OP = 'INSERT' THEN
+                    IF NEW.effective_from < now() - interval '5 minutes'
+                        AND NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = current_user AND (rolsuper OR rolbypassrls)) THEN
+                        RAISE EXCEPTION 'billing: a % row cannot start in the past', TG_TABLE_NAME USING ERRCODE = 'check_violation';
+                    END IF;
+                    RETURN NEW;
+                END IF;
+
+                o := to_jsonb(OLD);
+                n := to_jsonb(NEW);
+                SELECT coalesce(array_agg(e.key), '{}') INTO changed FROM jsonb_each(n) e WHERE e.value IS DISTINCT FROM o -> e.key;
+                IF cardinality(changed) = 0 THEN
+                    RETURN NEW;
+                END IF;
+                IF changed <@ ARRAY['created_by', 'cancelled_by'] AND NOT EXISTS (SELECT 1 FROM unnest(changed) c WHERE n -> c <> 'null'::jsonb) THEN
+                    RETURN NEW;
+                END IF;
+                IF o ->> 'cancelled_at' IS NOT NULL THEN
+                    RAISE EXCEPTION 'billing: % row % is cancelled', TG_TABLE_NAME, OLD.id USING ERRCODE = 'check_violation';
+                END IF;
+                IF changed = ARRAY['notified_at'] AND o -> 'notified_at' = 'null'::jsonb THEN
+                    RETURN NEW;
+                END IF;
+                IF changed <@ ARRAY['cancelled_at', 'cancelled_by'] AND n ->> 'cancelled_at' IS NOT NULL THEN
+                    IF (o ->> 'effective_from')::timestamptz <= clock_timestamp() THEN
+                        RAISE EXCEPTION 'billing: % row % is already in force', TG_TABLE_NAME, OLD.id USING ERRCODE = 'check_violation';
+                    END IF;
+                    NEW.cancelled_at := clock_timestamp();
+                    RETURN NEW;
+                END IF;
+                RAISE EXCEPTION 'billing: % row % is append-only (changed: %)', TG_TABLE_NAME, OLD.id, changed USING ERRCODE = 'check_violation';
+            END
+            $fn$;
+            CREATE TRIGGER billing_item_prices_guard BEFORE INSERT OR UPDATE ON public.billing_item_prices
+                FOR EACH ROW EXECUTE FUNCTION public.billing_dated_row_guard();
+            CREATE TRIGGER billing_item_costs_guard BEFORE INSERT OR UPDATE ON public.billing_item_costs
+                FOR EACH ROW EXECUTE FUNCTION public.billing_dated_row_guard();
+            CREATE TRIGGER billing_discount_rules_guard BEFORE INSERT OR UPDATE ON public.billing_discount_rules
+                FOR EACH ROW EXECUTE FUNCTION public.billing_dated_row_guard();
 
             REVOKE ALL ON public.billing_item_prices, public.billing_item_costs, public.billing_discount_rules FROM PUBLIC;
             DO $do$
@@ -232,6 +278,7 @@ return new class extends Migration
                     REVOKE ALL ON public.billing_item_prices, public.billing_item_costs, public.billing_discount_rules FROM app_user;
                     GRANT SELECT, INSERT ON public.billing_item_prices, public.billing_item_costs, public.billing_discount_rules TO app_user;
                     GRANT UPDATE (cancelled_at, cancelled_by) ON public.billing_item_prices, public.billing_discount_rules TO app_user;
+                    GRANT UPDATE (notified_at) ON public.billing_item_prices TO app_user;
                 END IF;
             END
             $do$;
@@ -248,7 +295,7 @@ return new class extends Migration
             DROP TABLE IF EXISTS public.billing_discount_rules, public.billing_item_counters, public.billing_item_translations,
                 public.billing_item_costs, public.billing_item_prices, public.billing_plan_items, public.billing_item_grants,
                 public.billing_items, public.billing_discount_groups;
-            DROP FUNCTION IF EXISTS public.billing_dated_row_cancel_guard();
+            DROP FUNCTION IF EXISTS public.billing_dated_row_guard(), public.billing_item_identity_guard();
             ALTER TABLE public.plans DROP COLUMN IF EXISTS is_free;
             SQL);
     }

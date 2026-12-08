@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Database\Seeders;
 
+use Illuminate\Database\Connection;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
@@ -24,10 +25,12 @@ use RuntimeException;
  *    level) with one child item per level; a level the canvas quotes on request is quote-only.
  *
  * It fills only what is missing, so it can run again and never overwrites what staff changed since:
- * an item, plan, text or counter that exists is kept, except a plan item that has no price yet
- * (the migration makes a bare one for each plan that existed), which the canvas completes; grants,
- * prices, costs and components are added only to an item that has none; discount rules only to a group that
- * has none. Install data, like
+ * an item, text or counter that exists is kept; a plan whose key exists is left alone with its item;
+ * grants, prices, costs and components are added only to an item that has none; discount rules only to
+ * a group that has none. The canvas plans it makes are not on sale until PR 2 derives their features.
+ *
+ * It writes as the privileged role (`pgsql_admin`): the starting prices take effect from SINCE, and
+ * the database lets only that role add a dated row that starts in the past. Install data, like
  * AiPlatformDefaultsSeeder: run by hand or by a release one-off, not by the catalog's Actions.
  */
 final class BillingCatalogSeeder extends Seeder
@@ -41,7 +44,7 @@ final class BillingCatalogSeeder extends Seeder
     {
         $data = self::data();
 
-        DB::transaction(function () use ($data): void {
+        $this->db()->transaction(function () use ($data): void {
             foreach ($data['discount_groups'] as $group) {
                 $this->discountGroup($group);
             }
@@ -59,11 +62,14 @@ final class BillingCatalogSeeder extends Seeder
             }
 
             foreach ($data['plans'] as $plan) {
-                [$planId, $isActive] = $this->plan($plan);
+                $planId = $this->plan($plan);
+                if ($planId === null) {
+                    continue;
+                }
                 $id = $this->item($plan['code'], [
                     'kind' => 'plan', 'plan_id' => $planId, 'recurrence' => 'monthly', 'scope' => 'site', 'sort_order' => $plan['sort'],
-                    // «Đang bán» of a plan has one source, plans.is_active (spec §2.2a)
-                    'is_sold' => $isActive, 'is_coming_soon' => $plan['coming_soon'], 'is_recommended' => $plan['recommended'],
+                    // «Đang bán» of a plan has one source, plans.is_active (spec §2.2a): not yet, see plan()
+                    'is_sold' => false, 'is_coming_soon' => $plan['coming_soon'], 'is_recommended' => $plan['recommended'],
                     'ai_words_monthly' => $plan['ai_words'], 'ai_images_monthly' => $plan['ai_images'],
                 ], $plan['text']);
                 $this->components($id, $plan['components'], $features);
@@ -104,6 +110,11 @@ final class BillingCatalogSeeder extends Seeder
         });
     }
 
+    private function db(): Connection
+    {
+        return DB::connection('pgsql_admin');
+    }
+
     /**
      * The catalog data file, checked against the shape the seeder reads.
      *
@@ -133,44 +144,39 @@ final class BillingCatalogSeeder extends Seeder
     /** @param  array{key: string, min_order_qty: int|null, rules: list<array{0: string, 1: int, 2: int}>}  $group */
     private function discountGroup(array $group): void
     {
-        DB::table('billing_discount_groups')->insertOrIgnore(['key' => $group['key'], 'min_order_qty' => $group['min_order_qty']]);
-        if (DB::table('billing_discount_rules')->where('group_key', $group['key'])->exists()) {
+        $this->db()->table('billing_discount_groups')->insertOrIgnore(['key' => $group['key'], 'min_order_qty' => $group['min_order_qty']]);
+        if ($this->db()->table('billing_discount_rules')->where('group_key', $group['key'])->exists()) {
             return;
         }
 
         foreach ($group['rules'] as [$basis, $min, $bp]) {
-            DB::table('billing_discount_rules')->insert([
+            $this->db()->table('billing_discount_rules')->insert([
                 'group_key' => $group['key'], 'basis' => $basis, 'min_value' => $min, 'discount_bp' => $bp, 'effective_from' => self::SINCE,
             ]);
         }
     }
 
     /**
-     * The `plans` row the plan item belongs to and whether it is on sale; made when missing (its key is
-     * the canvas key). A plan staff already made under that key keeps its own «Đang bán»; one the canvas
-     * holds back while a feature is not built is reported, not switched off behind staff's back.
+     * The new `plans` row for a canvas plan, or null when a plan with its key already exists: that one
+     * is staff's (with its customers and features), so the seeder leaves it and its item alone and says
+     * so. A new plan is not on sale yet: its plan_features are derived from the catalog by
+     * SavePlanComposition (billing-pricing-spec §13.6 PR 2), and a plan on sale without them would give
+     * customers the registry defaults.
      *
-     * @param  array{key: string, sort: int, free: bool, sold: bool, coming_soon: bool, text: array<string, array{name: string, fit?: string|null, benefits?: list<string>}>}  $plan
-     * @return array{0: int, 1: bool}
+     * @param  array{key: string, sort: int, free: bool, text: array<string, array{name: string, fit?: string|null, benefits?: list<string>}>}  $plan
      */
-    private function plan(array $plan): array
+    private function plan(array $plan): ?int
     {
-        $row = DB::table('plans')->where('key', $plan['key'])->first(['id', 'is_active']);
-        if ($row !== null && is_int($row->id)) {
-            $isActive = (bool) $row->is_active;
-            if ($isActive && $plan['coming_soon']) {
-                $this->command?->warn("Plan {$plan['key']} is on sale but holds a feature not built yet: stop its sale in the console.");
-            }
+        if ($this->db()->table('plans')->where('key', $plan['key'])->exists()) {
+            $this->command?->warn("Plan {$plan['key']} already exists: left as it is, set its catalog item in the console.");
 
-            return [$row->id, $isActive];
+            return null;
         }
 
-        $id = (int) DB::table('plans')->insertGetId([
-            'key' => $plan['key'], 'name' => $plan['text'][self::SOURCE_LOCALE]['name'], 'is_active' => $plan['sold'],
+        return (int) $this->db()->table('plans')->insertGetId([
+            'key' => $plan['key'], 'name' => $plan['text'][self::SOURCE_LOCALE]['name'], 'is_active' => false,
             'is_free' => $plan['free'], 'sort_order' => $plan['sort'], 'created_at' => now(), 'updated_at' => now(),
         ]);
-
-        return [$id, $plan['sold']];
     }
 
     /**
@@ -181,18 +187,14 @@ final class BillingCatalogSeeder extends Seeder
      */
     private function item(string $code, array $columns, array $texts): int
     {
-        $id = DB::table('billing_items')->where('code', $code)->value('id');
+        $id = $this->db()->table('billing_items')->where('code', $code)->value('id');
         if (! is_int($id)) {
-            $id = (int) DB::table('billing_items')->insertGetId(['code' => $code, ...$columns]);
-        } elseif ($columns['kind'] === 'plan' && ! DB::table('billing_item_prices')->where('item_id', $id)->exists()) {
-            // a plan item without a price was never set up (the migration made it bare for a plan that
-            // existed): the canvas completes it
-            DB::table('billing_items')->where('id', $id)->update([...$columns, 'updated_at' => now()]);
+            $id = (int) $this->db()->table('billing_items')->insertGetId(['code' => $code, ...$columns]);
         }
 
         foreach ($texts as $locale => $text) {
             $source = $locale === self::SOURCE_LOCALE;
-            DB::table('billing_item_translations')->insertOrIgnore([
+            $this->db()->table('billing_item_translations')->insertOrIgnore([
                 'item_id' => $id, 'locale' => $locale, 'name' => $text['name'], 'fit' => $text['fit'] ?? null,
                 'benefits' => self::pgArray($text['benefits'] ?? []),
                 // the other locales are the owner's own wording on the canvas: approved, not an AI draft
@@ -200,7 +202,7 @@ final class BillingCatalogSeeder extends Seeder
             ]);
         }
 
-        DB::table('billing_item_counters')->insertOrIgnore(['item_id' => $id]);
+        $this->db()->table('billing_item_counters')->insertOrIgnore(['item_id' => $id]);
 
         return $id;
     }
@@ -208,12 +210,12 @@ final class BillingCatalogSeeder extends Seeder
     /** @param  array<string, bool|int>  $grants */
     private function grants(int $itemId, array $grants): void
     {
-        if (DB::table('billing_item_grants')->where('item_id', $itemId)->exists()) {
+        if ($this->db()->table('billing_item_grants')->where('item_id', $itemId)->exists()) {
             return;
         }
 
         foreach ($grants as $key => $value) {
-            DB::table('billing_item_grants')->insertOrIgnore(['item_id' => $itemId, 'feature_key' => $key, 'value' => json_encode($value)]);
+            $this->db()->table('billing_item_grants')->insertOrIgnore(['item_id' => $itemId, 'feature_key' => $key, 'value' => json_encode($value)]);
         }
     }
 
@@ -223,24 +225,24 @@ final class BillingCatalogSeeder extends Seeder
      */
     private function components(int $planItemId, array $components, array $features): void
     {
-        if (DB::table('billing_plan_items')->where('plan_item_id', $planItemId)->exists()) {
+        if ($this->db()->table('billing_plan_items')->where('plan_item_id', $planItemId)->exists()) {
             return;
         }
 
         foreach ($components as $code => $qty) {
             $featureId = $features[$code] ?? throw new RuntimeException("billing catalog: unknown component {$code}");
-            DB::table('billing_plan_items')->insert(['plan_item_id' => $planItemId, 'feature_item_id' => $featureId, 'qty' => $qty]);
+            $this->db()->table('billing_plan_items')->insert(['plan_item_id' => $planItemId, 'feature_item_id' => $featureId, 'qty' => $qty]);
         }
     }
 
     /** @param  array{tax_code: string, vat_rate_bp: int}  $tax */
     private function price(int $itemId, int $priceVnd, ?int $yearlyMonths, array $tax): void
     {
-        if (DB::table('billing_item_prices')->where('item_id', $itemId)->exists()) {
+        if ($this->db()->table('billing_item_prices')->where('item_id', $itemId)->exists()) {
             return;
         }
 
-        DB::table('billing_item_prices')->insert([
+        $this->db()->table('billing_item_prices')->insert([
             'item_id' => $itemId, 'effective_from' => self::SINCE, 'price_vnd' => $priceVnd, 'yearly_months' => $yearlyMonths,
             'tax_code' => $tax['tax_code'], 'vat_rate_bp' => $tax['vat_rate_bp'],
         ]);
@@ -248,11 +250,11 @@ final class BillingCatalogSeeder extends Seeder
 
     private function cost(int $itemId, int $costVnd): void
     {
-        if (DB::table('billing_item_costs')->where('item_id', $itemId)->exists()) {
+        if ($this->db()->table('billing_item_costs')->where('item_id', $itemId)->exists()) {
             return;
         }
 
-        DB::table('billing_item_costs')->insert(['item_id' => $itemId, 'effective_from' => self::SINCE, 'cost_vnd' => $costVnd]);
+        $this->db()->table('billing_item_costs')->insert(['item_id' => $itemId, 'effective_from' => self::SINCE, 'cost_vnd' => $costVnd]);
     }
 
     /**

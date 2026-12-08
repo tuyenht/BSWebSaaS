@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Identity\Models\User;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -98,19 +99,21 @@ it('grants a boolean or a whole number that is not negative', function (): void 
         ->and(bcFailure($grant('a.negative', '-1')))->toBe('23514')
         ->and(bcFailure($grant('a.fraction', '1.5')))->toBe('23514')
         ->and(bcFailure($grant('a.null', 'null')))->toBe('23514')
-        ->and(bcFailure($grant('a.list', '[1]')))->toBe('23514');
+        ->and(bcFailure($grant('a.list', '[1]')))->toBe('23514')
+        ->and(bcFailure($grant('a.huge', '1e10')))->toBe('23514');                     // read as an int
 });
 
 it('keeps prices, costs and discount rules append-only for the app, cancelling only what is not in force yet', function (): void {
+    $admin = DB::connection('pgsql_admin');
     $item = bcItem();
-    $price = fn (string $from, int $vnd = 39_000): int => (int) DB::table('billing_item_prices')->insertGetId(['item_id' => $item, 'effective_from' => $from, 'price_vnd' => $vnd]);
-    $inForce = $price(now()->subDay()->toIso8601String());
-    $next = $price(now()->addMonth()->toIso8601String(), 49_000);
-    DB::table('billing_item_costs')->insert(['item_id' => $item, 'effective_from' => now(), 'cost_vnd' => 5_000]);
+    // rows already in force are install data, written by the privileged role
+    $inForce = (int) $admin->table('billing_item_prices')->insertGetId(['item_id' => $item, 'effective_from' => now()->subDay(), 'price_vnd' => 39_000]);
+    $next = (int) DB::table('billing_item_prices')->insertGetId(['item_id' => $item, 'effective_from' => now()->addMonth(), 'price_vnd' => 49_000]);
+    $admin->table('billing_item_costs')->insert(['item_id' => $item, 'effective_from' => now()->subDay(), 'cost_vnd' => 5_000]);
     DB::table('billing_discount_groups')->insert(['key' => 'content_updates', 'min_order_qty' => 3]);
-    $rule = fn (string $from): int => (int) DB::table('billing_discount_rules')->insertGetId(['group_key' => 'content_updates', 'basis' => 'quantity', 'min_value' => 10, 'discount_bp' => 500, 'effective_from' => $from]);
-    $ruleInForce = $rule(now()->subDay()->toIso8601String());
-    $ruleNext = $rule(now()->addWeek()->toIso8601String());
+    $rule = ['group_key' => 'content_updates', 'basis' => 'quantity', 'min_value' => 10, 'discount_bp' => 500];
+    $ruleInForce = (int) $admin->table('billing_discount_rules')->insertGetId([...$rule, 'effective_from' => now()->subDay()]);
+    $ruleNext = (int) DB::table('billing_discount_rules')->insertGetId([...$rule, 'effective_from' => now()->addWeek()]);
     $cancel = fn (string $table, int $id): Closure => fn () => DB::table($table)->where('id', $id)->update(['cancelled_at' => now()]);
 
     expect(bcFailure(fn () => DB::update('update billing_item_prices set price_vnd = 1')))->toBe('42501')
@@ -119,17 +122,54 @@ it('keeps prices, costs and discount rules append-only for the app, cancelling o
         ->and(bcFailure(fn () => DB::delete('delete from billing_item_costs')))->toBe('42501')
         ->and(bcFailure(fn () => DB::update('update billing_discount_rules set discount_bp = 0')))->toBe('42501')
         ->and(bcFailure(fn () => DB::delete('delete from billing_discount_rules')))->toBe('42501')
-        // a price or rule in force stays; one not in force yet is cancelled once, with its time
+        // the app never adds a row that starts in the past: that would rewrite what was in force
+        ->and(bcFailure(fn () => DB::table('billing_item_prices')->insert(['item_id' => $item, 'effective_from' => now()->subHour(), 'price_vnd' => 1])))->toBe('23514')
+        ->and(bcFailure(fn () => DB::table('billing_item_costs')->insert(['item_id' => $item, 'effective_from' => now()->subHour(), 'cost_vnd' => 1])))->toBe('23514')
+        ->and(bcFailure(fn () => DB::table('billing_discount_rules')->insert([...$rule, 'min_value' => 30, 'effective_from' => now()->subHour()])))->toBe('23514')
+        // a price or rule in force stays; one not in force yet is cancelled once
         ->and(bcFailure($cancel('billing_item_prices', $inForce)))->toBe('23514')
+        ->and(bcFailure(fn () => DB::table('billing_item_prices')->where('id', $next)->update(['cancelled_by' => null])))->toBeNull()   // nothing changes
         ->and(bcFailure($cancel('billing_item_prices', $next)))->toBeNull()
         ->and(bcFailure($cancel('billing_item_prices', $next)))->toBe('23514')
         ->and(bcFailure($cancel('billing_discount_rules', $ruleInForce)))->toBe('23514')
         ->and(bcFailure($cancel('billing_discount_rules', $ruleNext)))->toBeNull()
-        // one live price per item and time: a cancelled one makes room again
+        // one live price per item and time, one live step per rule and time: a cancelled one makes room again
         ->and(bcFailure(fn () => DB::table('billing_item_prices')->insert(['item_id' => $item, 'effective_from' => DB::table('billing_item_prices')->where('id', $next)->value('effective_from'), 'price_vnd' => 45_000])))->toBeNull()
-        ->and(bcFailure(fn () => DB::table('billing_item_prices')->insert(['item_id' => $item, 'effective_from' => DB::table('billing_item_prices')->where('id', $inForce)->value('effective_from'), 'price_vnd' => 1])))->toBe('23505')
+        ->and(bcFailure(fn () => DB::table('billing_item_prices')->insert(['item_id' => $item, 'effective_from' => DB::table('billing_item_prices')->where('id', $next)->value('effective_from'), 'price_vnd' => 46_000])))->toBe('23505')
+        ->and(bcFailure(fn () => DB::table('billing_discount_rules')->insert([...$rule, 'effective_from' => DB::table('billing_discount_rules')->where('id', $ruleNext)->value('effective_from')])))->toBeNull()
+        ->and(bcFailure(fn () => DB::table('billing_discount_rules')->insert([...$rule, 'effective_from' => DB::table('billing_discount_rules')->where('id', $ruleNext)->value('effective_from')])))->toBe('23505')
         // an item with a price is never deleted
         ->and(bcFailure(fn () => DB::table('billing_items')->where('id', $item)->delete()))->toBe('23503');
+
+    // the database stamps the cancel time, whatever the app sent
+    expect(DB::table('billing_item_prices')->where('id', $next)->value('cancelled_at'))->not->toBeNull();
+});
+
+it('records once that a price notice went out, and clears an erased staff account from dated rows', function (): void {
+    $item = bcItem();
+    $staff = User::factory()->create();
+    $price = (int) DB::table('billing_item_prices')->insertGetId(['item_id' => $item, 'effective_from' => now()->addMonth(), 'price_vnd' => 49_000, 'created_by' => $staff->id]);
+    $cancelled = (int) DB::table('billing_item_prices')->insertGetId(['item_id' => $item, 'effective_from' => now()->addMonths(2), 'price_vnd' => 59_000, 'created_by' => $staff->id]);
+    DB::table('billing_item_prices')->where('id', $cancelled)->update(['cancelled_at' => now(), 'cancelled_by' => $staff->id]);
+    $notify = fn (int $minutes): Closure => fn (): int => DB::table('billing_item_prices')->where('id', $price)->update(['notified_at' => now()->addMinutes($minutes)]);
+
+    expect(bcFailure($notify(0)))->toBeNull()
+        ->and(bcFailure($notify(1)))->toBe('23514')                                                   // once
+        ->and(bcFailure(fn () => DB::table('billing_item_prices')->where('id', $cancelled)->update(['notified_at' => now()])))->toBe('23514')
+        // erasing the account clears its id from every row, a cancelled one too (ON DELETE SET NULL)
+        ->and(bcFailure(fn () => DB::connection('pgsql_admin')->table('users')->where('id', $staff->id)->delete()))->toBeNull()
+        ->and(DB::table('billing_item_prices')->whereNotNull('created_by')->orWhereNotNull('cancelled_by')->count())->toBe(0);
+});
+
+it('keeps an item what it is: code, kind, plan, book and size never change', function (): void {
+    $pack = bcItem(['code' => 'ai.words.ws', 'kind' => 'ai_pack', 'book' => 'words', 'units' => 30_000, 'scope' => 'account']);
+    $change = fn (array $set): Closure => fn () => DB::table('billing_items')->where('id', $pack)->update($set);
+
+    expect(bcFailure($change(['units' => 300_000])))->toBe('23514')
+        ->and(bcFailure($change(['book' => 'images'])))->toBe('23514')
+        ->and(bcFailure($change(['code' => 'ai.words.big'])))->toBe('23514')
+        ->and(bcFailure($change(['is_sold' => true, 'sort_order' => 5, 'is_recommended' => true])))->toBeNull()
+        ->and(bcFailure(fn () => bcItem(['book' => 'words'])))->toBe('23514');                     // a book is an AI pack's
 });
 
 it('checks the values of a price and a discount rule', function (): void {

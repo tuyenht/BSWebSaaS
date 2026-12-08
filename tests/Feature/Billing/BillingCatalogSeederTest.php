@@ -107,13 +107,15 @@ it('seeds the plans, features, AI packs and services of the canvas, before tax',
     ])
         ->and(DB::table('billing_item_prices')->where(fn ($q) => $q->where('tax_code', '<>', 'vat')->orWhere('vat_rate_bp', '<>', 1000)->orWhere('effective_from', '>', now()))->count())->toBe(0);
 
-    // plans: the price of each, a year is 10 months, the trial is free, «Cửa hàng» waits for orders
+    // plans: the price of each, a year is 10 months, the trial is free, «Cửa hàng» waits for orders;
+    // none on sale until their features are derived from the catalog (PR 2)
     expect(collect(['free', 'lpk', 'biz', 'ind', 'shop'])->mapWithKeys(fn (string $k): array => [$k => bcsPrice("plan.{$k}")])->all())
         ->toBe(['free' => 0, 'lpk' => 129_000, 'biz' => 299_000, 'ind' => 499_000, 'shop' => 649_000])
         ->and(DB::table('billing_item_prices')->where('item_id', bcsItem('plan.lpk')->id)->value('yearly_months'))->toBe(10)
         ->and(DB::table('billing_item_prices')->where('item_id', bcsItem('plan.free')->id)->value('yearly_months'))->toBeNull()
         ->and(DB::table('plans')->orderBy('sort_order')->get(['key', 'is_active', 'is_free'])->map(fn ($p): array => [$p->key, $p->is_active, $p->is_free])->all())
-        ->toBe([['free', true, true], ['lpk', true, false], ['biz', true, false], ['ind', true, false], ['shop', false, false]]);
+        ->toBe([['free', false, true], ['lpk', false, false], ['biz', false, false], ['ind', false, false], ['shop', false, false]])
+        ->and(DB::table('billing_items')->where('kind', 'plan')->where('is_sold', true)->count())->toBe(0);
 
     $shop = bcsItem('plan.shop');
     $ind = bcsItem('plan.ind');
@@ -157,18 +159,20 @@ it('seeds the plans, features, AI packs and services of the canvas, before tax',
         ->and(DB::table('billing_item_costs')->where('item_id', bcsItem('feature.news')->id)->value('cost_vnd'))->toBeInt();
 });
 
-it('runs again without changing what staff changed, and completes the bare item of a plan that existed', function (): void {
+it('leaves a plan that exists alone, and runs again without changing what staff changed', function (): void {
     $admin = DB::connection('pgsql_admin');
-    $biz = (int) $admin->table('plans')->insertGetId(['key' => 'biz', 'name' => 'Doanh nghiệp (cũ)', 'is_active' => false, 'sort_order' => 1, 'created_at' => now(), 'updated_at' => now()]);
+    $biz = (int) $admin->table('plans')->insertGetId(['key' => 'biz', 'name' => 'Doanh nghiệp (cũ)', 'is_active' => true, 'sort_order' => 1, 'created_at' => now(), 'updated_at' => now()]);
+    $admin->table('plan_features')->insert(['plan_id' => $biz, 'feature_key' => 'ai.words_monthly', 'value' => '60000']);
     bcsMigrate('up');
 
     $this->seed(BillingCatalogSeeder::class);
     $counts = bcsCounts();
     $item = bcsItem('plan.biz');
-    expect([$item->plan_id, $item->is_sold, $item->ai_images_monthly, bcsPrice('plan.biz')])->toBe([$biz, false, 10, 299_000])
-        ->and(DB::table('plans')->where('id', $biz)->value('name'))->toBe('Doanh nghiệp (cũ)')
-        ->and(DB::table('billing_item_translations')->where('item_id', $item->id)->where('locale', 'vi')->value('name'))->toBe('Doanh nghiệp (cũ)')
-        ->and(DB::table('billing_plan_items')->where('plan_item_id', $item->id)->count())->toBe(4);
+    // staff's plan keeps its item as the migration made it: its AI words, no canvas price or components
+    expect([$item->plan_id, $item->is_sold, $item->ai_words_monthly, $item->ai_images_monthly, bcsPrice('plan.biz')])->toBe([$biz, true, 60_000, null, null])
+        ->and(DB::table('billing_plan_items')->where('plan_item_id', $item->id)->count())->toBe(0)
+        ->and(DB::table('billing_item_translations')->where('item_id', $item->id)->pluck('name', 'locale')->all())->toBe(['vi' => 'Doanh nghiệp (cũ)'])
+        ->and($counts['plans'])->toBe(5);
 
     $news = bcsItem('feature.news');
     DB::table('billing_item_translations')->where('item_id', $news->id)->where('locale', 'vi')->update(['name' => 'Tin tức & sự kiện']);
@@ -180,5 +184,6 @@ it('runs again without changing what staff changed, and completes the bare item 
 
     expect(bcsCounts())->toBe([...$counts, 'billing_item_prices' => $counts['billing_item_prices'] + 1, 'billing_item_grants' => $counts['billing_item_grants'] - 1])
         ->and(DB::table('billing_item_translations')->where('item_id', $news->id)->where('locale', 'vi')->value('name'))->toBe('Tin tức & sự kiện')
-        ->and(bcsItem('feature.news')->is_sold)->toBeFalse();
+        ->and(bcsItem('feature.news')->is_sold)->toBeFalse()
+        ->and(bcsPrice('plan.biz'))->toBeNull();
 });
