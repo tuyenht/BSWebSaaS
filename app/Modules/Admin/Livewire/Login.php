@@ -9,6 +9,7 @@ use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\ClientAddress;
 use App\Modules\Admin\Support\EmailOtp;
 use App\Modules\Admin\Support\LoginTurnstile;
+use App\Modules\Admin\Support\PasskeySignIn;
 use App\Modules\Admin\Support\TenantMailer;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
@@ -204,7 +205,9 @@ final class Login extends Component
         // Only (re)send a code when one isn't already outstanding — a valid credential check
         // must not flood the address with OTP emails (cost / nuisance vector). The existing
         // code stays usable; the cooldown bounds sends per identity regardless of source IP.
-        if (app(EmailOtp::class)->canResend($user)) {
+        // A member with a passkey for this host gets no mail yet: the next screen offers the
+        // passkey first and sends the code when they ask for it (or their browser has no passkeys).
+        if (! app(PasskeySignIn::class)->available($user) && app(EmailOtp::class)->canResend($user)) {
             app(EmailOtp::class)->send($user);
         }
 

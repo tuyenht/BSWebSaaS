@@ -94,8 +94,8 @@ final class NotificationRows
             'lead.new' => ['ri-mail', 'ok'],
             'security.new_device_login' => ['ri-device', 'danger'],
             'security.two_factor_disabled' => match ($sentence) {
-                'enabled' => ['ri-shield-check', 'warn'],
-                'moved' => ['ri-shield-keyhole', 'info'], // still on, only on another phone
+                'enabled', 'passkey_added' => ['ri-shield-check', 'warn'], // a new way to sign in
+                'moved', 'passkey_removed' => ['ri-shield-keyhole', 'info'], // still on, one way changed
                 default => ['ri-shield-cross', 'danger'],
             },
             'security.support_sign_in' => ['ri-user-shared', 'danger'],
