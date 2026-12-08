@@ -220,10 +220,11 @@ return new class extends Migration
                 FOR EACH ROW EXECUTE FUNCTION public.billing_item_identity_guard();
 
             -- Dated rows (prices, costs, discount rules) are added, never changed. The app may not add one
-            -- that starts in the past (that would rewrite what was in force); install data does, as the
-            -- privileged role. After that, only: a row not yet in force is cancelled, once, stamped by the
-            -- database; a price records once that its notice went out; an erased staff account's id is
-            -- cleared (the foreign keys' SET NULL). A cancelled row is final.
+            -- that starts in the past (more than 5 minutes, for clock skew: that would rewrite what was in
+            -- force); install data does, as the privileged role. A new row is neither cancelled nor
+            -- notified. After that, only: a row not yet in force is cancelled, once; a price records once
+            -- that its notice went out (both stamped by the database clock); the id of a staff account
+            -- that no longer exists is cleared (the foreign keys' SET NULL). A cancelled row is final.
             CREATE FUNCTION public.billing_dated_row_guard() RETURNS trigger
                 LANGUAGE plpgsql AS $fn$
             DECLARE
@@ -236,6 +237,9 @@ return new class extends Migration
                         AND NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = current_user AND (rolsuper OR rolbypassrls)) THEN
                         RAISE EXCEPTION 'billing: a % row cannot start in the past', TG_TABLE_NAME USING ERRCODE = 'check_violation';
                     END IF;
+                    IF to_jsonb(NEW) ->> 'cancelled_at' IS NOT NULL OR to_jsonb(NEW) ->> 'notified_at' IS NOT NULL THEN
+                        RAISE EXCEPTION 'billing: a new % row is neither cancelled nor notified', TG_TABLE_NAME USING ERRCODE = 'check_violation';
+                    END IF;
                     RETURN NEW;
                 END IF;
 
@@ -245,13 +249,18 @@ return new class extends Migration
                 IF cardinality(changed) = 0 THEN
                     RETURN NEW;
                 END IF;
-                IF changed <@ ARRAY['created_by', 'cancelled_by'] AND NOT EXISTS (SELECT 1 FROM unnest(changed) c WHERE n -> c <> 'null'::jsonb) THEN
+                -- only for an account that is gone: the app cannot hide who set or cancelled a row
+                IF changed <@ ARRAY['created_by', 'cancelled_by'] AND NOT EXISTS (
+                    SELECT 1 FROM unnest(changed) c
+                    WHERE n -> c <> 'null'::jsonb OR EXISTS (SELECT 1 FROM public.users u WHERE u.id = (o ->> c)::bigint)
+                ) THEN
                     RETURN NEW;
                 END IF;
                 IF o ->> 'cancelled_at' IS NOT NULL THEN
                     RAISE EXCEPTION 'billing: % row % is cancelled', TG_TABLE_NAME, OLD.id USING ERRCODE = 'check_violation';
                 END IF;
                 IF changed = ARRAY['notified_at'] AND o -> 'notified_at' = 'null'::jsonb THEN
+                    NEW.notified_at := clock_timestamp();
                     RETURN NEW;
                 END IF;
                 IF changed <@ ARRAY['cancelled_at', 'cancelled_by'] AND n ->> 'cancelled_at' IS NOT NULL THEN

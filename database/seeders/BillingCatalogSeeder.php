@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Database\Seeders;
 
 use Illuminate\Database\Connection;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
@@ -27,7 +28,8 @@ use RuntimeException;
  * It fills only what is missing, so it can run again and never overwrites what staff changed since:
  * an item, text or counter that exists is kept; a plan whose key exists is left alone with its item;
  * grants, prices, costs and components are added only to an item that has none; discount rules only to
- * a group that has none. The canvas plans it makes are not on sale until PR 2 derives their features.
+ * a group that has none. The canvas plans it makes are not on sale until their plan_features are
+ * derived from the catalog.
  *
  * It writes as the privileged role (`pgsql_admin`): the starting prices take effect from SINCE, and
  * the database lets only that role add a dated row that starts in the past. Install data, like
@@ -160,15 +162,22 @@ final class BillingCatalogSeeder extends Seeder
      * The new `plans` row for a canvas plan, or null when a plan with its key already exists: that one
      * is staff's (with its customers and features), so the seeder leaves it and its item alone and says
      * so. A new plan is not on sale yet: its plan_features are derived from the catalog by
-     * SavePlanComposition (billing-pricing-spec §13.6 PR 2), and a plan on sale without them would give
+     * SavePlanComposition (billing-pricing-spec §13.6), and a plan on sale without them would give
      * customers the registry defaults.
      *
      * @param  array{key: string, sort: int, free: bool, text: array<string, array{name: string, fit?: string|null, benefits?: list<string>}>}  $plan
      */
     private function plan(array $plan): ?int
     {
-        if ($this->db()->table('plans')->where('key', $plan['key'])->exists()) {
-            $this->command?->warn("Plan {$plan['key']} already exists: left as it is, set its catalog item in the console.");
+        $existing = $this->db()->table('plans')->where('key', $plan['key'])->value('id');
+        if ($existing !== null) {
+            // one this seeder made has its priced item already; only staff's own plan is worth a word
+            $seeded = $this->db()->table('billing_items')->where('plan_id', $existing)
+                ->whereExists(fn (Builder $q) => $q->selectRaw('1')->from('billing_item_prices')->whereColumn('billing_item_prices.item_id', 'billing_items.id'))
+                ->exists();
+            if (! $seeded) {
+                $this->command?->warn("Plan {$plan['key']} already exists: left as it is, set its catalog item in the console.");
+            }
 
             return null;
         }

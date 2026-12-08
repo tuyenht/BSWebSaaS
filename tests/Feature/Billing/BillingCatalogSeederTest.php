@@ -108,7 +108,7 @@ it('seeds the plans, features, AI packs and services of the canvas, before tax',
         ->and(DB::table('billing_item_prices')->where(fn ($q) => $q->where('tax_code', '<>', 'vat')->orWhere('vat_rate_bp', '<>', 1000)->orWhere('effective_from', '>', now()))->count())->toBe(0);
 
     // plans: the price of each, a year is 10 months, the trial is free, «Cửa hàng» waits for orders;
-    // none on sale until their features are derived from the catalog (PR 2)
+    // none on sale until their features are derived from the catalog
     expect(collect(['free', 'lpk', 'biz', 'ind', 'shop'])->mapWithKeys(fn (string $k): array => [$k => bcsPrice("plan.{$k}")])->all())
         ->toBe(['free' => 0, 'lpk' => 129_000, 'biz' => 299_000, 'ind' => 499_000, 'shop' => 649_000])
         ->and(DB::table('billing_item_prices')->where('item_id', bcsItem('plan.lpk')->id)->value('yearly_months'))->toBe(10)

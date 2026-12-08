@@ -154,7 +154,7 @@ final readonly class PlatformPlans
             }
             $name = $locked->name;
             // the bare sales item the catalog made for the copy goes with it; one with a price is in use
-            $item = DB::table('billing_items')->where('plan_id', $locked->id)->value('id');
+            $item = DB::table('billing_items')->where('plan_id', $locked->id)->lockForUpdate()->value('id');
             if ($item !== null && DB::table('billing_item_prices')->where('item_id', $item)->exists()) {
                 throw new PlanChangeRejectedException('plan_in_use');
             }

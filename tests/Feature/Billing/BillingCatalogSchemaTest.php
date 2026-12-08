@@ -129,7 +129,7 @@ it('keeps prices, costs and discount rules append-only for the app, cancelling o
         // a price or rule in force stays; one not in force yet is cancelled once
         ->and(bcFailure($cancel('billing_item_prices', $inForce)))->toBe('23514')
         ->and(bcFailure(fn () => DB::table('billing_item_prices')->where('id', $next)->update(['cancelled_by' => null])))->toBeNull()   // nothing changes
-        ->and(bcFailure($cancel('billing_item_prices', $next)))->toBeNull()
+        ->and(bcFailure(fn () => DB::table('billing_item_prices')->where('id', $next)->update(['cancelled_at' => '2000-01-01 00:00:00+00'])))->toBeNull()
         ->and(bcFailure($cancel('billing_item_prices', $next)))->toBe('23514')
         ->and(bcFailure($cancel('billing_discount_rules', $ruleInForce)))->toBe('23514')
         ->and(bcFailure($cancel('billing_discount_rules', $ruleNext)))->toBeNull()
@@ -141,8 +141,12 @@ it('keeps prices, costs and discount rules append-only for the app, cancelling o
         // an item with a price is never deleted
         ->and(bcFailure(fn () => DB::table('billing_items')->where('id', $item)->delete()))->toBe('23503');
 
-    // the database stamps the cancel time, whatever the app sent
-    expect(DB::table('billing_item_prices')->where('id', $next)->value('cancelled_at'))->not->toBeNull();
+    // the database stamps the cancel time, whatever the app sent (it sent the year 2000)
+    $row = DB::connection('pgsql_admin')->selectOne('select cancelled_at >= created_at as stamped from billing_item_prices where id = ?', [$next]);
+    expect($row->stamped)->toBeTrue()
+        // a new row is neither cancelled nor notified
+        ->and(bcFailure(fn () => DB::table('billing_item_prices')->insert(['item_id' => $item, 'effective_from' => now()->addYear(), 'price_vnd' => 1, 'cancelled_at' => now()])))->toBe('23514')
+        ->and(bcFailure(fn () => DB::table('billing_item_prices')->insert(['item_id' => $item, 'effective_from' => now()->addYear(), 'price_vnd' => 1, 'notified_at' => now()])))->toBe('23514');
 });
 
 it('records once that a price notice went out, and clears an erased staff account from dated rows', function (): void {
@@ -155,6 +159,9 @@ it('records once that a price notice went out, and clears an erased staff accoun
 
     expect(bcFailure($notify(0)))->toBeNull()
         ->and(bcFailure($notify(1)))->toBe('23514')                                                   // once
+        // the app cannot hide who set or cancelled a row while that account exists
+        ->and(bcFailure(fn () => DB::table('billing_item_prices')->where('id', $cancelled)->update(['cancelled_by' => null])))->toBe('23514')
+        ->and(bcFailure(fn () => DB::table('billing_item_prices')->where('id', $price)->update(['cancelled_by' => null])))->toBeNull()   // nothing changes
         ->and(bcFailure(fn () => DB::table('billing_item_prices')->where('id', $cancelled)->update(['notified_at' => now()])))->toBe('23514')
         // erasing the account clears its id from every row, a cancelled one too (ON DELETE SET NULL)
         ->and(bcFailure(fn () => DB::connection('pgsql_admin')->table('users')->where('id', $staff->id)->delete()))->toBeNull()
