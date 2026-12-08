@@ -26,6 +26,10 @@ return [
         'timeout' => (int) env('AI_TRANSLATE_TIMEOUT', 20),
         'budget' => (int) env('AI_TRANSLATE_BUDGET', 25),
 
+        // One repair call for the texts that fail the automatic check (Shared\Ai\Content\TranslationLint),
+        // inside the time left in `budget` (at least 5 s). Set AI_TRANSLATE_REPAIR=false to turn it off.
+        'repair' => (bool) env('AI_TRANSLATE_REPAIR', true),
+
         // The most source words one version may send (a longer page is refused in plain words, so a
         // call never runs past the request's time limit).
         'max_words' => (int) env('AI_TRANSLATE_MAX_WORDS', 4000),

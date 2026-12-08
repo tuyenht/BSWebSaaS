@@ -34,6 +34,7 @@ use Illuminate\Support\Str;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\On;
+use Livewire\Attributes\Renderless;
 use RuntimeException;
 
 /**
@@ -62,9 +63,17 @@ trait WithMediaLibraryPicker
      */
     public bool $pickerManageMode = false;
 
+    /**
+     * Counts the opens: the dialog is keyed by it, so each open draws a fresh dialog in the browser
+     * (one closed there stays hidden until the server opens the picker again).
+     */
+    #[Locked]
+    public int $pickerOpens = 0;
+
     public function openImagePicker(string $mode = 'gallery'): void
     {
         abort_unless(Gate::allows('media.view'), 403);
+        $this->pickerOpens++;
 
         $this->imagePickerMode = in_array($mode, ['editor', 'single'], true) ? $mode : 'gallery';
         // Fresh modal per open — stale filters/selection from a previous pick would surprise;
@@ -80,6 +89,11 @@ trait WithMediaLibraryPicker
         $this->showImagePicker = true;
     }
 
+    /**
+     * ✕, «Hủy», Escape and the backdrop hide the dialog in the browser first; this only drops the
+     * server's state (and a staged URL preview's bytes), so nothing is drawn again.
+     */
+    #[Renderless]
     public function closeImagePicker(): void
     {
         $this->discardStagedUrlPreview();
@@ -98,6 +112,7 @@ trait WithMediaLibraryPicker
     public function pickImage(int $mediaId): void
     {
         abort_unless(Gate::allows('media.view'), 403);
+        $this->forceRender(); // the pick changes the host, not just the picker
 
         // Only ids from THIS site's LIVE library — never an arbitrary id from the wire payload.
         $media = Media::query()->whereKey($mediaId)->first();
@@ -159,6 +174,17 @@ trait WithMediaLibraryPicker
 
     /** Gallery-mode hook — components that carry a gallery override this; default: no-op. */
     protected function addGalleryImage(int $mediaId): void {}
+
+    /**
+     * Library ids the picker marks as already attached (a host's gallery). The picker draws on its
+     * own (a Livewire island), so it asks the host here rather than reading the including view.
+     *
+     * @return list<int>
+     */
+    protected function pickerPickedIds(): array
+    {
+        return [];
+    }
 
     /**
      * Single-mode hook: the one live picture of THIS site that was picked (re-resolved through the
@@ -395,6 +421,7 @@ trait WithMediaLibraryPicker
     public function savePickerDetailAlt(): void
     {
         abort_unless(Gate::allows('media.upload'), 403);
+        $this->forceRender(); // the host may show this file's text too
 
         $media = $this->pickerDetailMedia($this->pickerDetailUlid);
         if ($media === null) {
@@ -629,6 +656,7 @@ trait WithMediaLibraryPicker
     public function insertPicked(): void
     {
         abort_unless(Gate::allows('media.view'), 403);
+        $this->forceRender(); // the insert changes the host, not just the picker
 
         if ($this->hasUrlPick()) {
             $this->insertUrlPreview();
@@ -679,6 +707,7 @@ trait WithMediaLibraryPicker
     public function pickerBulkDelete(): void
     {
         abort_unless(MediaDeleteRights::some(), 403);
+        $this->forceRender(); // the host may show a file that goes
 
         app(TrashMedia::class)->trash(app(MediaDeleteRights::class)->trashable(Media::query()->whereIn('id', $this->pickerSelected))->get());
         $brand = Media::query()->whereIn('id', $this->pickerSelected)->whereIn('id', BrandMediaIds::query())->count();
@@ -702,6 +731,7 @@ trait WithMediaLibraryPicker
     public function restorePickerSelection(): void
     {
         abort_unless(MediaDeleteRights::some(), 403);
+        $this->forceRender(); // the host may show a file that comes back
 
         // restore() clears deleted_at → the row returns to its original folder (folder_id was
         // kept; if that folder was itself deleted the FK already SET NULL it to the root view).
@@ -715,6 +745,7 @@ trait WithMediaLibraryPicker
     {
         abort_unless(Gate::allows('media.purge'), 403);
         app(SupportSession::class)->forbid();   // support staff never delete a member's files for good
+        $this->forceRender(); // the host may show a file that goes
 
         app(PurgeMedia::class)->handle(Media::onlyTrashed()->whereIn('id', $this->pickerSelected)->get());
         // the website's brand images stay in the Trash (PurgeMedia): the message says how many, and why
@@ -727,6 +758,7 @@ trait WithMediaLibraryPicker
     {
         abort_unless(Gate::allows('media.purge'), 403);
         app(SupportSession::class)->forbid();   // support staff never delete a member's files for good
+        $this->forceRender(); // the host may show a file that goes
 
         app(PurgeMedia::class)->purgeAll(Media::onlyTrashed()); // a page at a time: a whole Trash is never loaded at once
         // a brand image left there means the Trash is not empty: never «Đã đổ sạch»
@@ -747,6 +779,7 @@ trait WithMediaLibraryPicker
     public function pickerBulkMove(?int $folderId): void
     {
         abort_unless(Gate::allows('media.upload'), 403);
+        $this->forceRender(); // a host listing files by folder redraws too
 
         $target = $folderId === null ? null : MediaFolder::query()->whereKey($folderId)->first()?->id;
         if ($folderId !== null && $target === null) {

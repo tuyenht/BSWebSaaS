@@ -24,6 +24,7 @@ use Illuminate\Support\Str;
 use Illuminate\View\View;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
+use Livewire\Attributes\Renderless;
 use Livewire\Attributes\Url;
 use Livewire\Component;
 
@@ -157,6 +158,7 @@ final class FormList extends Component
             : __('form_builder.toast_deleted'));
     }
 
+    #[Renderless]
     public function cancelDelete(): void
     {
         $this->confirmOpen = false;

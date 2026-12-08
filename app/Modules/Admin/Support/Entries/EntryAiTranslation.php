@@ -104,6 +104,7 @@ final readonly class EntryAiTranslation
         private AiWordQuota $quota,
         private BlankEntrySlug $slugs,
         private EntryBlockMediaReconciler $media,
+        private EntryTranslationContext $context,
     ) {}
 
     /**
@@ -277,10 +278,12 @@ final readonly class EntryAiTranslation
             return self::refuse(__('entries.ai.err_held'));
         }
 
+        // built before the call: a fault reading the website's own data is not the AI's failure
+        $context = $this->context->for($entry, $from, $to, $fields, $texts);
         $reached = true;
         $slot->begin();
         try {
-            $answers = $this->ai->translate($texts, $from, $to);
+            $answers = $this->ai->translate($texts, $from, $to, $context);
         } catch (Throwable $e) {
             report($e);
             $answers = [];

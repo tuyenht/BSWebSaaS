@@ -42,6 +42,8 @@
         <!-- AI is off in every test run: a test that needs it sets the key in config and fakes the agent (never a real call). -->
         <env name="ANTHROPIC_API_KEY" value="" force="true"/>
         <server name="ANTHROPIC_API_KEY" value="" force="true"/>
+        <env name="AI_TRANSLATE_REPAIR" value="false" force="true"/>
+        <server name="AI_TRANSLATE_REPAIR" value="false" force="true"/>
         <env name="ARGON_MEMORY" value="1024" force="true"/>
         <server name="ARGON_MEMORY" value="1024" force="true"/>
         <env name="ARGON_TIME" value="1" force="true"/>

@@ -37,6 +37,7 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 use Livewire\Attributes\Locked;
+use Livewire\Attributes\Renderless;
 
 /**
  * The pending change of a live entry, in the editor (design.md §8, board 07). While an approval
@@ -81,6 +82,14 @@ trait EditsPendingChange
     public ?array $refusal = null;
 
     /**
+     * Raised each time «Chưa làm được» or the stale question (Editor::askBeforeOverwrite) is asked. Closing
+     * one only hides it in the browser; it leaves the page with the next redraw. The same question asked
+     * again before then gets a new key from this, so it shows again instead of keeping the hidden one.
+     */
+    #[Locked]
+    public int $asked = 0;
+
+    /**
      * The reasons the dialog says (the board draws these; a schedule refused while a change is open
      * keeps its line on the screen).
      */
@@ -105,8 +114,10 @@ trait EditsPendingChange
      * button may be gone or hidden (it sat in the question before «Duyệt đăng» / «Bỏ thay đổi», or in the
      * dialog before this one): then the band's first move, else the bar's main button, else its «⋯» button.
      */
-    public const string REFUSAL_REFOCUS = 'opener: null, init() { this.opener = document.activeElement; }, '
-        .'destroy() { const opener = this.opener; setTimeout(() => { '
+    public const string REFUSAL_REFOCUS = 'opener: null, left: false, init() { this.opener = document.activeElement; }, '
+        // back() runs once: on the close (the dialog is only hidden then) or when the dialog leaves the page
+        .'destroy() { this.back(); }, '
+        .'back() { if (this.left) { return; } this.left = true; const opener = this.opener; setTimeout(() => { '
         .'const shown = (el) => el instanceof HTMLElement && el !== document.body && el.isConnected && el.getClientRects().length > 0; '
         .'if (shown(document.activeElement)) { return; } '
         .'[opener, ...["[data-change-band] [data-change-act]:not([aria-disabled])", "[data-guide=main]", "[data-guide=main-b]", "[data-guide=more]"].flatMap((q) => [...document.querySelectorAll(q)])].find(shown)?.focus(); }); }';
@@ -421,6 +432,7 @@ trait EditsPendingChange
         }
     }
 
+    #[Renderless]
     public function cancelChangeAsk(): void
     {
         $this->changeApplyAsk = false;
@@ -608,10 +620,15 @@ trait EditsPendingChange
             return;
         }
         $title = $reason === 'change_locked' && in_array($this->changeAct, ['save', 'submit'], true) ? 'entries.refuse.t_locked' : 'entries.refuse.t_'.$this->changeAct;
+        $this->asked++;
         $this->refusal = ['title' => Cast::string(__($title)), 'text' => $text, 'reload' => $reason === 'change_stale'];
     }
 
-    /** «Đóng» (or Escape, the backdrop) on «Chưa làm được»: nothing else changes. */
+    /**
+     * «Đóng» (or Escape, the backdrop) on «Chưa làm được»: nothing else changes. The browser has hidden it
+     * already and nothing else draws `refusal`, so nothing is drawn again.
+     */
+    #[Renderless]
     public function closeRefusal(): void
     {
         $this->refusal = null;
@@ -651,6 +668,7 @@ trait EditsPendingChange
     }
 
     /** «Ở lại» (or Escape, the backdrop) on «Tải bản mới nhất?»: the form keeps what was typed, nothing loaded. */
+    #[Renderless]
     public function keepTypedText(): void
     {
         $this->changeReloadAsk = false;

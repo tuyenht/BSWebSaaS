@@ -381,12 +381,15 @@
                         <div class="text-[calc(0.8125rem+var(--user-text-boost))] text-text-muted [overflow-wrap:anywhere]">{{ __('admin.mt_from') }} <span class="font-semibold text-text-strong">{{ $fromName }}</span>@if ($editor['fromAddress'] !== '') &lt;{{ $editor['fromAddress'] }}&gt;@endif</div>
                         <div class="mt-[3px] text-[calc(0.84375rem+var(--user-text-boost))] font-semibold text-text-strong [overflow-wrap:anywhere]" x-text="pv.subject">{{ $editor['preview']['subject'] ?? '' }}</div>
                     </div>
-                    <div class="p-[26px] font-[Arial,Helvetica,sans-serif] text-[calc(1rem+var(--user-text-boost))] leading-normal text-text [overflow-wrap:anywhere] @max-[35rem]:p-4 [&_ol]:list-decimal [&_ol]:ps-6 [&_p]:mb-4 [&_ul]:list-disc [&_ul]:ps-6">
+                    {{-- the mail opens with the website's logo (or its name) centred above its card, as it is sent --}}
+                    <div class="flex justify-center border-b border-border bg-bg px-[26px] py-5 @max-[35rem]:px-4">
                         @if ($brand['logo'] !== null)
-                            <img src="{{ $brand['logo']['url'] }}" alt="{{ $brand['name'] }}" width="{{ $brand['logo']['width'] }}" height="{{ $brand['logo']['height'] }}" class="mb-5 max-w-full">
+                            <img src="{{ $brand['logo']['url'] }}" alt="{{ $brand['name'] }}" width="{{ $brand['logo']['width'] }}" height="{{ $brand['logo']['height'] }}" class="max-w-full">
                         @else
-                            <p class="mb-5 font-semibold text-text-strong">{{ $brand['name'] }}</p>
+                            <p class="m-0 text-center font-[Arial,Helvetica,sans-serif] text-[calc(1.1875rem+var(--user-text-boost))] font-bold text-text-strong [overflow-wrap:anywhere]">{{ $brand['name'] }}</p>
                         @endif
+                    </div>
+                    <div class="p-[26px] font-[Arial,Helvetica,sans-serif] text-[calc(1rem+var(--user-text-boost))] leading-normal text-text [overflow-wrap:anywhere] @max-[35rem]:p-4 [&_ol]:list-decimal [&_ol]:ps-6 [&_p]:mb-4 [&_ul]:list-disc [&_ul]:ps-6">
                         <p x-show="pvState === 'wait'" x-cloak class="text-text-muted">{{ __('admin.mt_preview_loading') }}</p>
                         <x-bs-admin::alert color="danger" icon="ri-error-warning" x-show="pvState === 'error'" x-cloak>{{ __('admin.mt_preview_failed') }}</x-bs-admin::alert>
                         <div x-show="pvState === 'ok'" x-html="pv.html">{!! $editor['preview']['html'] ?? '' !!}</div>

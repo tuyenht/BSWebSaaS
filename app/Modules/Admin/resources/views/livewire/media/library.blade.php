@@ -553,7 +553,7 @@
     @endif
 
     @if ($canUpload)
-        <x-bs-admin::modal model="moveOpen" :title="__('media.lib.move_title', ['n' => $num($targetN)])" :close-label="__('media.lib.cancel')">
+        <x-bs-admin::modal model="moveOpen" dismiss="cancelMove" :title="__('media.lib.move_title', ['n' => $num($targetN)])" :close-label="__('media.lib.cancel')">
             <fieldset class="m-0 flex flex-col gap-1 border-0 p-0">
                 <legend class="sr-only">{{ __('media.lib.move_title', ['n' => $num($targetN)]) }}</legend>
                 @foreach ($folders as $f)
@@ -569,7 +569,7 @@
                 </label>
             </fieldset>
             <x-slot:footer>
-                <x-bs-admin::button variant="outline" color="secondary" wire:click="cancelMove">{{ __('media.lib.cancel') }}</x-bs-admin::button>
+                <x-bs-admin::button variant="outline" color="secondary" x-on:click="hide()">{{ __('media.lib.cancel') }}</x-bs-admin::button>
                 @php $moveName = $moveTo === '-' ? __('media.lib.unfiled') : $folders->firstWhere('slug', $moveTo)?->name; @endphp
                 <x-bs-admin::button color="primary" aria-disabled="{{ $moveTo === '' ? 'true' : 'false' }}" wire:click="confirmMove">
                     <x-bs-admin::icon name="ri-folder-transfer" class="size-4" />{{ $moveTo === '' || $moveName === null ? __('media.lib.move_pick') : __('media.lib.move_ok', ['n' => $num($targetN), 'folder' => $moveName]) }}
@@ -631,7 +631,7 @@
             $moving = $reparentFolder === '' ? null : $folders->firstWhere('slug', $reparentFolder);
             $intoName = $reparentTo === '' || $reparentTo === '-' ? null : $tops->firstWhere('slug', $reparentTo)?->name;
         @endphp
-        <x-bs-admin::modal model="reparentOpen" :title="__('media.lib.reparent_title', ['name' => $moving?->name ?? ''])" :close-label="__('media.lib.cancel')">
+        <x-bs-admin::modal model="reparentOpen" dismiss="cancelReparent" :title="__('media.lib.reparent_title', ['name' => $moving?->name ?? ''])" :close-label="__('media.lib.cancel')">
             <fieldset class="m-0 flex flex-col gap-1 border-0 p-0">
                 <legend class="sr-only">{{ __('media.lib.reparent_title', ['name' => $moving?->name ?? '']) }}</legend>
                 @if ($moving?->parent_id !== null)
@@ -652,7 +652,7 @@
                 @endforeach
             </fieldset>
             <x-slot:footer>
-                <x-bs-admin::button variant="outline" color="secondary" wire:click="cancelReparent">{{ __('media.lib.cancel') }}</x-bs-admin::button>
+                <x-bs-admin::button variant="outline" color="secondary" x-on:click="hide()">{{ __('media.lib.cancel') }}</x-bs-admin::button>
                 <x-bs-admin::button color="primary" aria-disabled="{{ $reparentTo === '' ? 'true' : 'false' }}" wire:click="confirmReparent">
                     <x-bs-admin::icon name="ri-folder-transfer" class="size-4" />{{ $reparentTo === '' ? __('media.lib.reparent_pick') : ($reparentTo === '-' ? __('media.lib.reparent_ok_top') : __('media.lib.reparent_ok', ['folder' => $intoName ?? ''])) }}
                 </x-bs-admin::button>

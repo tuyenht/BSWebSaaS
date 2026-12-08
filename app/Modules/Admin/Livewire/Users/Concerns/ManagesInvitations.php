@@ -21,6 +21,7 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Str;
+use Livewire\Attributes\Renderless;
 use Livewire\Attributes\Url;
 
 /**
@@ -120,6 +121,7 @@ trait ManagesInvitations
         }
     }
 
+    #[Renderless]
     public function cancelRevoke(): void
     {
         $this->revokeOpen = false;
