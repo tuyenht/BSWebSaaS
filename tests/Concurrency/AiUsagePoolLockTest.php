@@ -94,13 +94,16 @@ it('lets exactly one of two websites of a subscription take its last words', fun
         $admin->commit();
     }
 
-    // once the first committed, the second does not fit: refused, nothing counted
-    expect(aplSettle(2, 8))->toBe('quota')
-        ->and(aplSettle(2, 2))->toBe('settled')
+    // once the first committed, the second sees its count: only the 2 words left are charged
+    // (adapted: clamped and recorded with its cost, no longer refused), never past the pool
+    expect(aplSettle(2, 8))->toBe('clamped')
+        ->and(aplUsed(1))->toBe(100)
+        ->and(aplSettle(2, 1))->toBe('clamped')
         ->and(aplUsed(1))->toBe(100)
         ->and(aplUsed(2))->toBe(8)
-        ->and((int) $admin->table('ai_usage_monthly')->where('tenant_id', 1)->value('calls'))->toBe(3)
-        ->and($admin->table('ai_usage_events')->count())->toBe(4);
+        ->and((int) $admin->table('ai_usage_monthly')->where('tenant_id', 1)->value('calls'))->toBe(4)
+        ->and((int) $admin->table('ai_usage_monthly')->where('tenant_id', 1)->value('cost_micro_usd'))->toBe(400)
+        ->and($admin->table('ai_usage_events')->count())->toBe(5);
 });
 
 it('lets exactly one first settle of the month make the pool\'s row', function (): void {
@@ -113,8 +116,8 @@ it('lets exactly one first settle of the month make the pool\'s row', function (
         $admin->commit();
     }
 
-    expect(aplSettle(2, 60))->toBe('quota')
-        ->and(aplSettle(2, 40))->toBe('settled')
+    // adapted: the second charge is clamped to the 40 left instead of refused
+    expect(aplSettle(2, 60))->toBe('clamped')
         ->and(aplUsed(1))->toBe(100)
         ->and($admin->table('ai_usage_monthly')->where('tenant_id', 1)->count())->toBe(1);
 });

@@ -137,13 +137,16 @@ it('records an attempt — its event, its cost, its units and the day — in one
 });
 
 it('pools the quota of every website of one subscription, and never goes past it', function (): void {
+    // adapted: a charge without a hold past the limit is no longer refused (its cost would be lost):
+    // it is charged only what is left and answered `clamped`
     aulSettle(1, aulAttempt(['units' => 60]));
 
     // site 2 belongs to the same customer: 40 words are left for both
-    expect(aulRefusal(fn () => aulSettle(2, aulAttempt(['units' => 41]))))->toBe('quota')
-        ->and(aulSettle(2, aulAttempt(['units' => 40]))->used)->toBe(100)
-        ->and(aulRefusal(fn () => aulSettle(1, aulAttempt(['units' => 1]))))->toBe('quota')
-        ->and(aulMonth(1))->toMatchArray(['words_used' => 100, 'calls' => 2]);
+    $over = aulSettle(2, aulAttempt(['units' => 41]));
+    expect($over->isClamped())->toBeTrue()
+        ->and($over->used)->toBe(100)
+        ->and(aulSettle(1, aulAttempt(['units' => 1]))->outcome)->toBe('clamped')
+        ->and(aulMonth(1))->toMatchArray(['words_used' => 100, 'calls' => 3]);
 
     // another customer has its own pool
     expect(aulSettle(3, aulAttempt(['units' => 90]))->used)->toBe(90)
@@ -151,14 +154,33 @@ it('pools the quota of every website of one subscription, and never goes past it
 
     // a cost-only attempt (nothing charged) always records its cost, whatever the quota
     expect(aulSettle(1, aulAttempt(['book' => null, 'units' => 0, 'limit' => null, 'costMicroUsd' => 40]))->outcome)->toBe('settled')
-        ->and(aulMonth(1))->toMatchArray(['words_used' => 100, 'cost_micro_usd' => 540, 'calls' => 3]);
+        ->and(aulMonth(1))->toMatchArray(['words_used' => 100, 'cost_micro_usd' => 790, 'calls' => 4]);
+});
+
+it('records the full cost of an attempt past the limit, charging only what is left, flagged over_limit', function (): void {
+    // adapted: the settle used to refuse (AIQTA) and write nothing, so the provider's bill for that
+    // call never reached the month's or the day's cost
+    aulSettle(1, aulAttempt(['units' => 95]));
+    $over = aulAttempt(['units' => 6, 'costMicroUsd' => 999, 'inputTokens' => 70, 'outputTokens' => 30]);
+
+    expect(aulSettle(1, $over)->outcome)->toBe('clamped');
+    $event = (array) DB::connection('pgsql_admin')->table('ai_usage_events')->where('ulid', $over->ulid)->sole();
+    expect($event)->toMatchArray(['units_charged' => 5, 'cost_micro_usd' => 999, 'error_code' => 'over_limit', 'input_tokens' => 70, 'output_tokens' => 30])
+        ->and(aulMonth(1))->toMatchArray(['words_used' => 100, 'cost_micro_usd' => 1249, 'calls' => 2]);
+    $day = (array) DB::connection('pgsql_admin')->table('ai_usage_daily')->sole();
+    expect($day)->toMatchArray(['calls' => 2, 'cost_micro_usd' => 1249, 'words_charged' => 100, 'input_tokens' => 1270]);
+
+    // nothing left: charged 0, the cost still recorded
+    expect(aulSettle(2, aulAttempt(['units' => 1, 'costMicroUsd' => 5]))->outcome)->toBe('clamped')
+        ->and(aulMonth(1))->toMatchArray(['words_used' => 100, 'cost_micro_usd' => 1254, 'calls' => 3]);
 });
 
 it('writes nothing at all when an attempt is refused', function (): void {
     aulSettle(1, aulAttempt(['units' => 95]));
-    $refused = aulAttempt(['units' => 6, 'costMicroUsd' => 999]);
+    // a charge through a hold that is gone
+    $refused = aulAttempt(['units' => 1, 'costMicroUsd' => 999, 'holdUlid' => (string) Str::ulid()]);
 
-    expect(aulRefusal(fn () => aulSettle(1, $refused)))->toBe('quota')
+    expect(aulRefusal(fn () => aulSettle(1, $refused)))->toBe('expired')
         ->and(aulEvents())->toBe(1)
         ->and(DB::connection('pgsql_admin')->table('ai_usage_events')->where('ulid', $refused->ulid)->exists())->toBeFalse()
         ->and(aulMonth(1))->toMatchArray(['words_used' => 95, 'cost_micro_usd' => 250, 'calls' => 1])
@@ -217,7 +239,8 @@ it('holds units before a call so that used + held never passes the limit', funct
 it('keeps the books apart', function (): void {
     aulSettle(1, aulAttempt(['book' => 'images', 'units' => 3, 'limit' => 3, 'task' => 'image_generate']));
 
-    expect(aulRefusal(fn () => aulSettle(1, aulAttempt(['book' => 'images', 'units' => 1, 'limit' => 3, 'task' => 'image_generate']))))->toBe('quota')
+    // adapted: past the images limit the charge is clamped to 0, never taken from the words
+    expect(aulSettle(1, aulAttempt(['book' => 'images', 'units' => 1, 'limit' => 3, 'task' => 'image_generate']))->outcome)->toBe('clamped')
         ->and(aulSettle(1, aulAttempt(['units' => 100]))->used)->toBe(100)
         ->and(aulMonth(1))->toMatchArray(['images_used' => 3, 'words_used' => 100]);
 });
@@ -257,7 +280,9 @@ it('keeps the request transaction usable after a refusal', function (): void {
     $done = app(Tenancy::class)->enter(1, function (): string {
         $ledger = app(AiUsageLedger::class);
         try {
-            $ledger->settle(aulAttempt(['units' => 101]));
+            // adapted: a charge past the limit is clamped now, never refused; a charge through a hold
+            // that is gone still is
+            $ledger->settle(aulAttempt(['units' => 1, 'holdUlid' => (string) Str::ulid()]));
         } catch (AiUsageRefused) {
             // refused in its own savepoint
         }

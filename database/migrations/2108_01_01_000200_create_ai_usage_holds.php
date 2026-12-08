@@ -39,7 +39,10 @@ use Illuminate\Support\Facades\DB;
  *    could stop counting; otherwise it raises AIEXP and writes nothing. Charging through a live hold
  *    turns held units into used ones and never raises used + held, so it needs no limit check and
  *    no lock beyond the month's row. A settle that charges with no hold (not the gateway's path)
- *    checks the limit against used + every live hold under the same advisory lock as a hold.
+ *    checks the limit against used + every live hold under the same advisory lock as a hold; past it,
+ *    it is charged only what is left (never below 0), flagged `over_limit` and answered `clamped`,
+ *    so the call's tokens and cost are always recorded (the provider billed it) and the customer
+ *    never passes the limit. Nothing raises AIQTA any more.
  *  - The aggregate ai_usage_hold(date, text, bigint, bigint) / ai_usage_release(date, text, bigint)
  *    stay, but app_user may no longer run them: their holds never expire.
  *  - The current month of ai_word_usage (per website, P0) is copied into the pool once, so a
@@ -98,6 +101,9 @@ return new class extends Migration
             v_held bigint;
             v_hold record;
             v_found boolean := false;
+            v_units integer := p_units;
+            v_room bigint;
+            v_clamped boolean := false;
         BEGIN
             ctx := public.ai_usage_context();
             PERFORM public.ai_usage_check_period(p_period);
@@ -112,15 +118,31 @@ return new class extends Migration
                 RAISE EXCEPTION 'AI usage settle: bad book, units, hold, limit or cost' USING ERRCODE = '22023';
             END IF;
 
+            -- A charge without a hold queues with the holds of the subscription. The provider billed the
+            -- call already: past the limit it is charged only what is left (never below 0) and flagged
+            -- over_limit, so its cost and tokens are always recorded and the customer never passes the limit.
+            IF p_hold_ulid IS NULL AND p_units > 0 THEN
+                PERFORM public.ai_usage_pool_lock(ctx.tenant_id, p_period, p_book);
+                SELECT CASE WHEN p_book = 'words' THEN m.words_used + m.words_held ELSE m.images_used + m.images_held END
+                INTO v_room
+                FROM public.ai_usage_monthly m WHERE m.tenant_id = ctx.tenant_id AND m.period = p_period;
+                v_room := p_limit - COALESCE(v_room, 0) - public.ai_usage_live_held(ctx.tenant_id, p_period, p_book, NULL);
+                IF v_room < p_units THEN
+                    v_units := GREATEST(v_room, 0)::integer;
+                    v_clamped := true;
+                END IF;
+            END IF;
+
             INSERT INTO public.ai_usage_events (
                 ulid, site_id, tenant_id, plan_id, request_ulid, attempt, part, task, channel_id, key_id, status,
                 error_code, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, images, search_calls,
                 cost_micro_usd, book, units_charged, latency_ms, user_id, created_at)
             VALUES (
                 p_ulid, ctx.site_id, ctx.tenant_id, ctx.plan_id, p_request_ulid, p_attempt, p_part, p_task, p_channel_id,
-                p_key_id, p_status, p_error_code, COALESCE(p_input_tokens, 0), COALESCE(p_output_tokens, 0),
+                p_key_id, p_status, CASE WHEN v_clamped THEN 'over_limit' ELSE p_error_code END,
+                COALESCE(p_input_tokens, 0), COALESCE(p_output_tokens, 0),
                 COALESCE(p_cache_read_tokens, 0), COALESCE(p_cache_write_tokens, 0), COALESCE(p_images, 0),
-                COALESCE(p_search_calls, 0), p_cost_micro_usd, p_book, p_units, p_latency_ms, p_user_id, v_created)
+                COALESCE(p_search_calls, 0), p_cost_micro_usd, p_book, v_units, p_latency_ms, p_user_id, v_created)
             ON CONFLICT (ulid, created_at) DO NOTHING
             RETURNING id INTO v_event;
 
@@ -150,8 +172,6 @@ return new class extends Migration
                         RAISE EXCEPTION 'AI usage settle: units do not match the hold' USING ERRCODE = '22023';
                     END IF;
                 END IF;
-            ELSIF p_units > 0 THEN
-                PERFORM public.ai_usage_pool_lock(ctx.tenant_id, p_period, p_book);
             END IF;
 
             INSERT INTO public.ai_usage_monthly (tenant_id, period) VALUES (ctx.tenant_id, p_period)
@@ -160,13 +180,13 @@ return new class extends Migration
             UPDATE public.ai_usage_monthly m SET
                 cost_micro_usd = m.cost_micro_usd + p_cost_micro_usd,
                 calls = m.calls + 1,
-                words_used  = m.words_used  + CASE WHEN p_book = 'words'  THEN p_units ELSE 0 END,
-                images_used = m.images_used + CASE WHEN p_book = 'images' THEN p_units ELSE 0 END,
+                words_used  = m.words_used  + CASE WHEN p_book = 'words'  THEN v_units ELSE 0 END,
+                images_used = m.images_used + CASE WHEN p_book = 'images' THEN v_units ELSE 0 END,
                 updated_at = now()
             WHERE m.tenant_id = ctx.tenant_id AND m.period = p_period
-              AND (p_units = 0 OR v_found
+              AND (v_units = 0 OR v_found
                    OR CASE WHEN p_book = 'words' THEN m.words_used + m.words_held ELSE m.images_used + m.images_held END
-                      + public.ai_usage_live_held(ctx.tenant_id, p_period, p_book, NULL) + p_units <= p_limit)
+                      + public.ai_usage_live_held(ctx.tenant_id, p_period, p_book, NULL) + v_units <= p_limit)
             RETURNING CASE WHEN p_book = 'images' THEN m.images_used ELSE m.words_used END,
                       CASE WHEN p_book = 'images' THEN m.images_held ELSE m.words_held END
             INTO v_used, v_held;
@@ -182,7 +202,7 @@ return new class extends Migration
                 (v_created AT TIME ZONE 'UTC')::date, p_channel_id, p_key_id, p_task, ctx.plan_id, (ctx.site_id % 16)::smallint,
                 1, CASE WHEN p_status = 'ok' THEN 0 ELSE 1 END, COALESCE(p_input_tokens, 0), COALESCE(p_output_tokens, 0),
                 COALESCE(p_images, 0), COALESCE(p_search_calls, 0), p_cost_micro_usd,
-                CASE WHEN p_book = 'words' THEN p_units ELSE 0 END, CASE WHEN p_book = 'images' THEN p_units ELSE 0 END)
+                CASE WHEN p_book = 'words' THEN v_units ELSE 0 END, CASE WHEN p_book = 'images' THEN v_units ELSE 0 END)
             ON CONFLICT ON CONSTRAINT ai_usage_daily_key DO UPDATE SET
                 calls = d.calls + 1,
                 failed = d.failed + EXCLUDED.failed,
@@ -194,7 +214,7 @@ return new class extends Migration
                 words_charged = d.words_charged + EXCLUDED.words_charged,
                 images_charged = d.images_charged + EXCLUDED.images_charged;
 
-            RETURN QUERY SELECT 'settled'::text, v_used,
+            RETURN QUERY SELECT (CASE WHEN v_clamped THEN 'clamped' ELSE 'settled' END)::text, v_used,
                 v_held + public.ai_usage_live_held(ctx.tenant_id, p_period, COALESCE(p_book, 'words'), NULL);
         END
         $fn$;
