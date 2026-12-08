@@ -36,13 +36,6 @@
     $filtering = $tab !== 'all' || $narrowed;
     $matched = count($rows);
     $summary = __('form_builder.match_of', ['n' => $num($matched), 'm' => $num($total)]);
-    // Board 15 draws «Liên hệ đã nhận» from 900px as its plain button (.sx-btn: square corners, the field edge on the
-    // card fill, a light grey on hover), not the tinted pill of the other lists; while it filters or is open it keeps
-    // the pill's accent edge.
-    // (written out in full: Tailwind reads the class names from this file)
-    $outlined = "[&_[data-fsec]]:rounded [&_[data-fsec][data-act='0']:not([aria-expanded=true])]:border-border-input"
-        ." [&_[data-fsec][data-act='0']:not([aria-expanded=true])]:bg-surface"
-        ." [&_[data-fsec][data-act='0']:not([aria-expanded=true]):hover]:bg-surface-hover";
 @endphp
 <div class="flex flex-col gap-4" x-data="{ pick: false }">
     <x-bs-admin::screen-head :title="__('form_builder.title')" :crumb="[['label' => __('form_builder.title')]]"
@@ -73,7 +66,7 @@
                     <x-bs-admin::search id="forms-search" :label="__('form_builder.search_label')" :placeholder="__('form_builder.search_placeholder')"
                         maxlength="100" wire:model.live.debounce.300ms="search" data-guide="search" />
                 </div>
-                <x-bs-admin::filter-panel opens="dropdown" class="shrink-0 flex-nowrap min-[900px]:ms-auto {{ $outlined }}" :sections="$sections" :label="__('admin.list.filter')"
+                <x-bs-admin::filter-panel opens="dropdown" look="outline" class="shrink-0 flex-nowrap min-[900px]:ms-auto" :sections="$sections" :label="__('admin.list.filter')"
                     :active="count($has)" :active-narrow="count($has) + ($tab !== 'all' ? 1 : 0)"
                     :results="__('form_builder.filter_see', ['n' => $num($matched)])" clear="clearFilters" />
             </div>
