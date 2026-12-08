@@ -6,7 +6,6 @@ use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Models\Mediable;
 use App\Modules\Media\Support\BrandImageNotDeletable;
-use App\Modules\Media\Support\MediaKey;
 use App\Modules\Media\Support\PurgedObjects;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\BrandMediaIds;

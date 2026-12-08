@@ -367,6 +367,7 @@ it('copies all of a template\'s pictures or none: one that does not fit takes ba
         $queued = $jobs->flatMap(fn (DropFreedObjects $job): array => $job->keys)->sort()->values()->all();
         expect(Media::query()->withTrashed()->count())->toBe(0)
             ->and(Storage::disk('r2')->allFiles())->toBe($queued)
+            ->and($jobs->every(fn (DropFreedObjects $job): bool => $job->siteId === 1 && $job->disk === 'r2'))->toBeTrue()
             ->and(app(SiteCounters::class)->read([MediaStorage::BYTES])['values'][MediaStorage::BYTES])->toBe(1048576 - $first);
     });
 
