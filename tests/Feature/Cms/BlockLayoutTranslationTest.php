@@ -3,6 +3,7 @@
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Support\BlockIds;
 use App\Modules\Cms\Support\BlockLayoutTranslation;
+use App\Modules\Shared\Ai\AiUsageMeter;
 use App\Modules\Shared\Ai\TranslationContext;
 use App\Modules\Shared\Contracts\TextTranslator;
 use App\Modules\Shared\Support\UntranslatedTextTranslator;
@@ -57,7 +58,7 @@ function bltFakeTranslator(array $leave = []): object
         /** @param list<string> $leave */
         public function __construct(private array $leave) {}
 
-        public function translate(array $texts, string $from, string $to, ?TranslationContext $context = null): array
+        public function translate(array $texts, string $from, string $to, ?TranslationContext $context = null, ?AiUsageMeter $meter = null): array
         {
             $this->calls[] = ['texts' => $texts, 'from' => $from, 'to' => $to];
 

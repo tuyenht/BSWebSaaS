@@ -44,7 +44,8 @@ function onceSignIn(User $user, string $code): mixed
     Auth::logout();
     session(['2fa.user_id' => $user->getAuthIdentifier()]);
 
-    return Livewire::test(TwoFactorChallenge::class)->set('code', $code)->call('verify');
+    // a browser without passkeys: no offer to make one after the code, straight on
+    return Livewire::test(TwoFactorChallenge::class)->set('pkSupported', false)->set('code', $code)->call('verify');
 }
 
 it('takes a code once, and the same code sent twice side by side passes only once', function (): void {
@@ -114,7 +115,7 @@ it('refuses a code used at sign-in for a second sign-in and for the re-check', f
     onceSignIn($user, $code)->assertHasNoErrors()->assertRedirect(route('admin.dashboard'));
     $this->assertAuthenticatedAs($user);
 
-    onceSignIn($user, $code)->assertHasErrors('code')->assertSee(__('admin.account.tfa_code_wrong'))->assertNoRedirect();
+    onceSignIn($user, $code)->assertHasErrors('code')->assertSee(__('auth.step2_err_app'))->assertNoRedirect();
     $this->assertGuest();
 
     expect(app(ConfirmIdentity::class)->code($user, $code))->toBe(IdentityCheck::Wrong)
