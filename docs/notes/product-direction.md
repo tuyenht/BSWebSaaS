@@ -15,14 +15,17 @@ Việc nào chạm schema, hợp đồng hay §2 vẫn phải qua COUNCIL (CLAUD
   4. An toàn và đúng luật Việt Nam: Luật BVDLCN 91/2025, passkey, tách dữ liệu từng website.
   5. Sẵn sàng cho tìm kiếm bằng AI: JSON-LD, cấu trúc nội dung để AI dẫn nguồn.
   6. Điểm Google PageSpeed cao.
-- **Số đo thật đầu tiên** — PageSpeed Insights ngày 08/12/2026, trang chủ av1.baoson.net (An Vinh):
+- **Số đo thật** — Google PageSpeed Insights ngày 08/12/2026 trên av1.baoson.net (An Vinh), thứ tự cột: Hiệu suất · Hỗ trợ tiếp cận · Phương pháp hay nhất · SEO · Agentic Browsing:
 
-  | | Hiệu suất | Hỗ trợ tiếp cận | Phương pháp hay nhất | SEO | Agentic Browsing |
-  |---|---|---|---|---|---|
-  | Di động | 99 | 100 | 100 | 100 | 2/2 |
-  | Máy tính | 100 | 100 | 100 | 100 | 2/2 |
+  | Trang | Di động | Máy tính |
+  |---|---|---|
+  | Trang chủ `/` | 99 · 100 · 100 · 100 · 2/2 | 100 · 100 · 100 · 100 · 2/2 |
+  | Sản phẩm `/jig-kiem-tap-lo-vf7` | 99 · 100 · 100 · 100 · 2/2 | chưa đo |
+  | Bài viết `/an-vinh-to-chuc-team-building-2024` | 98 · **97** · 100 · 100 · 2/2 | chưa đo |
 
-  Chưa có dữ liệu người dùng thật (CrUX) vì site còn ít truy cập. Vì vậy **không được hứa «đạt Core Web Vitals»** cho website mới.
+  - **Hiệu suất ≥ 98** trên cả 3 loại trang. Có thể cam kết công khai «≥ 90».
+  - **Trang bài viết chỉ đạt 97 về hỗ trợ tiếp cận.** Cổng CI hiện chỉ đo `/`, `/lien-he`, `/tin-tuc`, chưa đo trang chi tiết bài viết. Cần sửa lỗi này và thêm một trang bài viết vào cổng đo. Trước khi sửa xong, chỉ được nói «100 trên các trang chính», không được nói «100 mọi trang».
+  - Chưa có dữ liệu người dùng thật (CrUX) vì site còn ít truy cập, nên **không hứa «đạt Core Web Vitals»** cho website mới.
 
 ## 2. Ngách
 
@@ -65,7 +68,7 @@ Dịch vụ thu một lần: chuyển nhà kèm cài đặt; biên dịch viên 
 
 ## 5. Thứ tự triển khai
 
-1. **P0 · Hệ thống chạy được cho website thật** (An Vinh và các khách sau). Gồm: đợt mở lại hàng chờ (#1315, #906, #1274, #1182, #1269); **soát độ khớp giữa màn hình thật và thiết kế** (Admin Shell + Canvas) rồi sửa theo danh sách ưu tiên; An Vinh hoàn tất lát B và chạy trên tên miền riêng; storefront đủ các mục SEO, form, Zalo.
+1. **P0 · Hệ thống chạy được cho website thật** (An Vinh và các khách sau). Gồm: sửa lỗi hỗ trợ tiếp cận ở trang bài viết (97 → 100) và đưa trang chi tiết vào cổng đo cwv; đợt mở lại hàng chờ (#1315, #906, #1274, #1182, #1269); **soát độ khớp giữa màn hình thật và thiết kế** (Admin Shell + Canvas) rồi sửa theo danh sách ưu tiên; An Vinh hoàn tất lát B và chạy trên tên miền riêng; storefront đủ các mục SEO, form, Zalo.
 2. **P1 · Bán được.** Gồm: mô hình 1 gói = 1 website + bảng giá mới (COUNCIL #1312); cổng thanh toán (giai đoạn đầu WHMCS); trang /bang-gia; luật gói Miễn phí; bộ tuân thủ BVDLCN; xuất Excel + ZIP; cổng CI chặn Hiệu suất ≥ 90 (COUNCIL); công cụ «Kiểm tra website».
 3. **P2 · Khác biệt.** Gồm: bảng thuật ngữ ngành; form hỏi giá B2B; mẫu website theo ngách (A1, A2, B1); Content Import API + MCP server; AI hỗ trợ khách.
 4. **P3 · Mở rộng.** Gồm: chương trình đại lý; trình hướng dẫn chuyển nhà trong ứng dụng; giỏ hàng, COD, VietQR đầy đủ; Meilisearch; dịch vụ bản chạy độc lập. Đăng nhập không mật khẩu giai đoạn 2 (#1296) chạy theo lịch riêng: sớm nhất 2–4 tuần sau bản 28.
