@@ -93,7 +93,7 @@ Vì sao +1 ngôn ngữ là 149k: Weglot Starter €15/tháng (~460k) cho 1 ngôn
 | Website tin tức, văn bản (Tin tức, Dự án/hoạt động, Thư viện tài liệu; duyệt một cấp có sẵn) — hội, quỹ, cơ quan, tổ chức | 299k | 366k | 18% | 15.000 · 10 | 78% |
 | Website sản phẩm — tầng 1 (Sản phẩm, Nhận yêu cầu báo giá kèm tệp, Tài liệu, Tin tức, Dự án) | 469k | 594k | 21% | 20.000 · 15 | 80% |
 | **Website sản phẩm đa ngôn ngữ** (gợi ý; tầng 1 + 2 ngôn ngữ) — nhà cung cấp cho FDI, xuất khẩu | 699k | 892k | 22% | 30.000 · 15 | 83% |
-| Website nhận đặt hàng — tầng 2 (đặt hàng lưu đơn, COD/chuyển khoản VietQR; sắp mở bán) | 479k | 565k | 15% | 15.000 · 15 | 82% |
+| Website nhận đặt hàng — tầng 2 (trọn tầng 1 + đặt hàng lưu đơn, mã giảm giá; COD/chuyển khoản VietQR; sắp mở bán) | 619k | 782k | 21% | 20.000 · 15 | 80% |
 | Đại lý | Liên hệ | | | | Từ 10 website, gắn thương hiệu riêng |
 
 Tầng sản phẩm (owner 08/12/2026 tối): tầng 1 Website sản phẩm (trưng bày + báo giá) → tầng 2 Website nhận đặt hàng (lưu đơn) → tầng 3 thanh toán trực tuyến (thẻ, ví; tùy chọn đưa vào sau, tính giá sau). Ngôn ngữ là tùy chọn riêng; gói tin tức, văn bản không kèm ngôn ngữ khác.
