@@ -47,7 +47,7 @@ function formsPlanCard(string $html): array
     $links = [];
     foreach ($xp->query('.//a', $inner) ?: [] as $a) {
         /** @var DOMElement $a */
-        $links[] = ['text' => trim(preg_replace('/\s+/', ' ', $a->textContent) ?? ''), 'href' => $a->getAttribute('href'), 'class' => $a->getAttribute('class')];
+        $links[] = ['text' => trim(preg_replace('/\s+/', ' ', $a->textContent) ?? ''), 'href' => $a->getAttribute('href'), 'class' => $a->getAttribute('class'), 'navigate' => $a->hasAttribute('wire:navigate')];
     }
 
     return [
@@ -72,6 +72,7 @@ it('says «… chưa có trong gói của website» with «Xem gói nâng cấp�
         ->and($card['links'][0]['text'])->toBe('Xem gói nâng cấp')
         ->and($card['links'][0]['href'])->toBe('mailto:hotro@example.test')
         ->and($card['links'][0]['class'])->toContain('bg-admin-primary')
+        ->and($card['links'][0]['navigate'])->toBeFalse()
         // the board's state block: left-aligned, not a centred card
         ->and($card['inner'])->toContain('items-start')->toContain('max-w-160')->not->toContain('text-center');
 })->with([
@@ -90,6 +91,8 @@ it('keeps the neutral «Chưa bật cho website này» with «Liên hệ hỗ tr
         ->and($card['links'])->toHaveCount(1)
         ->and($card['links'][0]['text'])->toBe('Liên hệ hỗ trợ')
         ->and($card['links'][0]['href'])->toBe('mailto:hotro@example.test')
+        // a mailto link is left to the browser: Livewire must not try to navigate to it
+        ->and($card['links'][0]['navigate'])->toBeFalse()
         ->and($card['inner'])->toContain('items-start')->not->toContain('text-center');
 })->with([
     'Biểu mẫu' => ['/admin/form-builder', 'Mục Biểu mẫu chưa được bật. Liên hệ bộ phận hỗ trợ nếu bạn cần dùng.'],

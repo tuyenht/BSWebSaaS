@@ -16,7 +16,7 @@
             @if ($upsell)
                 <x-bs-admin::plan-lock tone="primary" size="md" icon="ri-vip-crown" :href="$supportMail !== '' ? 'mailto:'.$supportMail : false" />
             @elseif ($supportMail !== '')
-                <x-bs-admin::button variant="outline" color="secondary" :href="'mailto:'.$supportMail">
+                <x-bs-admin::button variant="outline" color="secondary" :navigate="false" :href="'mailto:'.$supportMail">
                     <x-bs-admin::icon name="ri-customer-service-2" class="size-4" /> {{ __('form_builder.plan_support') }}
                 </x-bs-admin::button>
             @endif
