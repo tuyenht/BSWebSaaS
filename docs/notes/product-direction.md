@@ -77,7 +77,7 @@ Nguồn số liệu trên canvas: `ai-quota.js › BSAI.PRICING` (bản 17967213
 | Trang nội dung | Tin tức 49k · Dịch vụ 49k · Dự án 49k · Sản phẩm 99k · Tuyển dụng 39k · Thư viện tài liệu 39k |
 | Khách hàng | Biểu mẫu hỏi giá kèm bản vẽ 79k (đã có trong ứng dụng từ 23/11) · Chat trực tuyến có AI trả lời 99k (sắp có; chat Zalo OA/Messenger/Tawk.to đã miễn phí qua Tích hợp) |
 | Bán hàng (sắp có) | Giỏ hàng & quản lý đơn hàng (COD, VietQR) 149k · Mã giảm giá 39k |
-| Làm việc nhóm | Duyệt bài nhiều cấp 79k · Nhóm quyền tùy chỉnh 49k |
+| Làm việc nhóm | Duyệt bài nhiều cấp 199k (tính năng cao cấp, owner 08/12: giá theo giá trị) · Nhóm quyền tùy chỉnh 49k |
 | Mở rộng | +1 ngôn ngữ 149k (dịch AI lần đầu tới 20.000 từ + 5.000 từ dịch bài mới/tháng) · +10 trang 29k · +1 tên miền 29k · +5 GB 35k (7.000 ₫/GB, ngang giá dung lượng thêm của Cloud Server 60–70k/10 GB; giá vốn R2 + sao lưu ~1.000 ₫/GB) |
 
 Vì sao +1 ngôn ngữ là 149k: Weglot Starter €15/tháng (~460k) cho 1 ngôn ngữ, 10.000 từ; thuê dịch 150–400k/trang A4. 149k rẻ hơn cả hai mà vẫn đủ trả phần dịch AI.
@@ -92,13 +92,13 @@ Vì sao +1 ngôn ngữ là 149k: Weglot Starter €15/tháng (~460k) cho 1 ngôn
 | Website giới thiệu công ty (Tin tức, Dịch vụ, Dự án) | 299k | 376k | 20% | 10.000 · 10 | 76% |
 | **Website nhận hỏi giá** (gợi ý) | 549k | 693k | 21% | 20.000 · 15 | 79% |
 | Website bán ra nước ngoài (3 ngôn ngữ) | 749k | 991k | 24% | 30.000 · 15 | 80% |
-| Website cho hội, tổ chức | 399k | 484k | 18% | 15.000 · 10 | 80% |
+| Website cho hội, tổ chức (Tin tức, Dự án, Tài liệu, Duyệt nhiều cấp, Nhóm quyền) | 449k | 614k | 26% | 15.000 · 10 | 80% |
 | Website bán hàng online (sắp mở bán, chờ Giỏ hàng) | 479k | 565k | 15% | 15.000 · 15 | 79% |
 | Đại lý | Liên hệ | | | | Từ 10 website, gắn thương hiệu riêng |
 
 Gói tùy chỉnh (owner 08/12/2026): khách bỏ hoặc thêm từng việc từ gói đã chọn. Bậc giảm theo số việc (không tính trang, tên miền, dung lượng; mỗi ngôn ngữ tính một việc): 2 việc 5%, 3 việc 8%, 5 việc 12%, từ 7 việc 15% — luôn kém gói chọn sẵn (18–24%). Giá = mức thấp nhất giữa «tính từ đầu theo bậc» và «gói chọn sẵn nằm trọn trong lựa chọn + phần thêm theo bậc», rồi làm tròn xuống tận cùng 9.000 ₫; lãi gộp sàn 60% (kiểm 4.000 cấu hình ngẫu nhiên, thấp nhất 79%). Khi gộp thêm một gói cho cùng giá hoặc rẻ hơn mà được thêm việc, màn chọn gói gợi ý «Lấy thêm các việc này».
 
-Gói Dùng thử chạy ngay ở địa chỉ miễn phí của nền tảng (xem và gửi link được, noindex); gắn tên miền riêng thì lên Google.
+Gói Dùng thử (owner 08/12/2026, thay bản trước): chạy ở tên miền con do nền tảng cấp, không thời hạn, xem và gửi link được, noindex. 15 ngày đầu không có quảng cáo; từ ngày 16 website hiện quảng cáo của chính nền tảng (khối tĩnh render phía máy chủ, không dùng mạng quảng cáo bên thứ ba, không vượt ngân sách JS 30KB, không gây xê dịch bố cục). Chân trang thay dòng bản quyền bằng «Đang dùng thử website từ <tên nền tảng>». Gắn tên miền riêng, bỏ quảng cáo và dòng dùng thử = gói trả phí. Gói «Website cho hội, tổ chức» đổi Tuyển dụng thành Dự án/chương trình (ngách B1); giá 449k sau khi Duyệt nhiều cấp lên 199k.
 
 Cách trình bày cho khách (owner 08/12/2026): khách không chọn theo tên gói mà theo việc website làm được. Tên gói là tên của kết quả (dùng trên hóa đơn và khi hỏi hỗ trợ); thẻ gói mở đầu bằng một câu «website giúp bạn …», rồi danh sách «Website của bạn làm được» viết bằng động từ của khách (sinh từ từng tính năng), cuối cùng mới tới «Hợp với: ngành …». Bảng so sánh dùng cùng câu đó cho mỗi dòng.
 
