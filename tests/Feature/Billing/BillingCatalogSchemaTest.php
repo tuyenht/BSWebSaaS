@@ -171,7 +171,7 @@ it('records once that a price notice went out, and clears an erased staff accoun
         ->and(DB::table('billing_item_prices')->whereNotNull('created_by')->orWhereNotNull('cancelled_by')->count())->toBe(0);
 });
 
-it('keeps an item what it is: code, kind, plan, book, size, recurrence and term never change', function (): void {
+it('keeps an item what it is: code, kind, plan, book, size, recurrence, term, scope and parent never change', function (): void {
     $pack = bcItem(['code' => 'ai.words.ws', 'kind' => 'ai_pack', 'book' => 'words', 'units' => 30_000, 'scope' => 'account']);
     $change = fn (array $set): Closure => fn () => DB::table('billing_items')->where('id', $pack)->update($set);
 
@@ -182,6 +182,32 @@ it('keeps an item what it is: code, kind, plan, book, size, recurrence and term 
         ->and(bcFailure($change(['recurrence' => 'once', 'valid_months' => 12])))->toBe('23514')
         ->and(bcFailure($change(['is_sold' => true, 'sort_order' => 5, 'is_recommended' => true])))->toBeNull()
         ->and(bcFailure(fn () => bcItem(['book' => 'words'])))->toBe('23514');                     // a book is an AI pack's
+
+    // one column at a time, each change one the CHECKs allow on a new item, so only the guard refuses it
+    $once = bcItem(['code' => 'ai.words.once', 'kind' => 'ai_pack', 'book' => 'words', 'units' => 20_000, 'scope' => 'account', 'recurrence' => 'once', 'valid_months' => 12]);
+    $service = bcItem(['code' => 'service.a', 'kind' => 'service']);
+    $other = bcItem(['code' => 'service.b', 'kind' => 'service', 'recurrence' => 'once', 'scope' => 'account']);   // allowed when new
+    $level = bcItem(['code' => 'service.a.1', 'kind' => 'service', 'recurrence' => 'once', 'parent_item_id' => $service]);
+    $set = fn (int $id, array $values): Closure => fn () => DB::table('billing_items')->where('id', $id)->update($values);
+
+    expect(bcFailure($set($once, ['valid_months' => 6])))->toBe('23514')
+        ->and(bcFailure($set($service, ['recurrence' => 'once'])))->toBe('23514')
+        ->and(bcFailure($set($service, ['scope' => 'account'])))->toBe('23514')
+        ->and(bcFailure($set($level, ['parent_item_id' => $other])))->toBe('23514')
+        ->and(bcFailure($set($service, ['discount_group' => null, 'is_quote_only' => true])))->toBeNull();
+});
+
+it('cannot be fooled by a table the app names pg_roles', function (): void {
+    $item = bcItem();
+    // a temporary table is searched before the system catalog unless the function pins its path
+    $backdate = fn () => DB::transaction(function () use ($item): void {
+        DB::statement('create temp table pg_roles (rolname name, rolsuper boolean, rolbypassrls boolean) on commit drop');
+        DB::statement('insert into pg_roles values (current_user, true, true)');
+        DB::table('billing_item_prices')->insert(['item_id' => $item, 'effective_from' => now()->subYear(), 'price_vnd' => 1]);
+    });
+
+    expect(bcFailure($backdate))->toBe('23514')
+        ->and(DB::table('billing_item_prices')->count())->toBe(0);
 });
 
 it('pins the guards to the system catalog, so a table the app names pg_roles cannot pass for a superuser', function (): void {

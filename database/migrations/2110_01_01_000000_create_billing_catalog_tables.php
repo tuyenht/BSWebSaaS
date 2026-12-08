@@ -206,13 +206,14 @@ return new class extends Migration
             CREATE UNIQUE INDEX billing_discount_rules_live_unique ON public.billing_discount_rules (group_key, basis, min_value, effective_from) WHERE cancelled_at IS NULL;
 
             -- An item keeps what it is: a different code (case included), kind, plan, book, size,
-            -- recurrence or term is a new item, so a sold item and its dated prices never change meaning.
+            -- recurrence, term, scope (per website or per account) or parent service is a new item, so a
+            -- sold item and its dated prices never change meaning.
             CREATE FUNCTION public.billing_item_identity_guard() RETURNS trigger
                 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $fn$
             BEGIN
-                IF (NEW.code::text, NEW.kind, NEW.plan_id, NEW.book, NEW.units, NEW.recurrence, NEW.valid_months)
-                    IS DISTINCT FROM (OLD.code::text, OLD.kind, OLD.plan_id, OLD.book, OLD.units, OLD.recurrence, OLD.valid_months) THEN
-                    RAISE EXCEPTION 'billing: item % keeps its code, kind, plan, book, units, recurrence and term', OLD.id USING ERRCODE = 'check_violation';
+                IF (NEW.code::text, NEW.kind, NEW.plan_id, NEW.book, NEW.units, NEW.recurrence, NEW.valid_months, NEW.scope, NEW.parent_item_id)
+                    IS DISTINCT FROM (OLD.code::text, OLD.kind, OLD.plan_id, OLD.book, OLD.units, OLD.recurrence, OLD.valid_months, OLD.scope, OLD.parent_item_id) THEN
+                    RAISE EXCEPTION 'billing: item % keeps its code, kind, plan, book, units, recurrence, term, scope and parent', OLD.id USING ERRCODE = 'check_violation';
                 END IF;
                 RETURN NEW;
             END

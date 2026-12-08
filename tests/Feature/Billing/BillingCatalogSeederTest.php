@@ -84,6 +84,20 @@ it('gives every plan that exists its item, text and customer count, once', funct
     expect(bcsCounts())->toMatchArray(['billing_items' => 0, 'billing_item_translations' => 0, 'plans' => 2]);
 });
 
+it('copies a plan\'s AI words only when they are a whole number that fits', function (): void {
+    $admin = DB::connection('pgsql_admin');
+    $words = ['w-ok' => '40000', 'w-half' => '1.5', 'w-big' => '3000000000', 'w-neg' => '-1', 'w-huge' => '1e400', 'w-text' => '"nhiều"'];
+    foreach ($words as $key => $value) {
+        $id = $admin->table('plans')->insertGetId(['key' => $key, 'name' => "Gói {$key}", 'created_at' => now(), 'updated_at' => now()]);
+        $admin->table('plan_features')->insert(['plan_id' => $id, 'feature_key' => 'ai.words_monthly', 'value' => $value]);
+    }
+
+    bcsMigrate('up');
+
+    expect(collect(array_keys($words))->mapWithKeys(fn (string $key): array => [$key => bcsItem("plan.{$key}")->ai_words_monthly])->all())
+        ->toBe(['w-ok' => 40_000, 'w-half' => null, 'w-big' => null, 'w-neg' => null, 'w-huge' => null, 'w-text' => null]);
+});
+
 it('copies the canvas it names', function (): void {
     $data = BillingCatalogSeeder::data();
     $grantKeys = collect($data['features'])->flatMap(fn (array $f): array => array_keys($f['grants']))->merge(array_keys($data['trial_overrides']))->unique();
