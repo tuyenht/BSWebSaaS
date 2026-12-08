@@ -17,6 +17,10 @@
 $prices = [
     'claude-haiku-4-5' => ['input' => 1_000_000, 'output' => 5_000_000],
     'claude-sonnet-4-6' => ['input' => 3_000_000, 'output' => 15_000_000],
+    // Same list prices as AiCatalogSeeder (checked 2026-12-07). Haiku 5.5 costs 0.50 / 2.50 USD per 1M
+    // above 100k prompt tokens; a translate call stays far below that (bs-ai.translate.max_words).
+    'claude-haiku-5-5' => ['input' => 100_000, 'output' => 500_000],
+    'claude-sonnet-5-5' => ['input' => 2_000_000, 'output' => 10_000_000],
 ];
 
 return [
