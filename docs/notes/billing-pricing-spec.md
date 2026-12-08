@@ -3,32 +3,23 @@
 > **Trạng thái: ĐỀ XUẤT, chờ owner duyệt.** Chưa có code, chưa có migration (CLAUDE.md §10.1). Hướng đã chốt: phương án C (#1312, owner 08/12 09:33). Mô hình gói: `docs/notes/product-direction.md` §4 (owner 08/12).
 > Soạn 08/12/2026. Nguồn đã đọc: CLAUDE.md §2/§3/§3.1/§5/§10; design.md §15.2, §17 (D6), §22.1, §27; ai-platform.md; mã sổ hạn mức AI (#1263/#1266); issue #1312 và mọi comment; canvas bản `1796716836-dfdf` (các bảng `c-gia-va-ban-hang`, `c-bang-gia-cong-khai`, `30-goi-tinh-nang`, `c-dieu-phoi-ai`, `c-han-ngach-ai-va-mua-them`, tệp `ai-quota.js`).
 
-## 0. Tóm tắt một trang
+## 0. Tóm tắt một trang (viết lại sau audit 09/12 — bản hiện hành)
 
-- **Một danh mục bán hàng duy nhất trong ứng dụng.** Gói, tính năng mua lẻ, gói AI mua thêm và dịch vụ thu một lần đều là một **mặt hàng** (`billing_items`). Mỗi mặt hàng có lịch sử giá theo ngày hiệu lực (`billing_item_prices`, chỉ thêm, không sửa) và tên/lợi ích theo ngôn ngữ (`billing_item_translations`). Cách này cho một đường ghi giá, một luật báo trước, một lịch sử và một chỗ dịch.
-- **Gói gắn với từng website.** Cột mới `sites.plan_id` là nguồn cho Entitlement. Các bảng tiền mới:
-  - `subscriptions`: thuê bao, mỗi website một gói, cộng các gói mua thêm;
-  - `billing_checkouts`: mỗi lần thu tiền;
-  - `billing_events`: hộp thư webhook;
-  - `billing_accounts`: khách ↔ client của cổng, kèm thông tin xuất hóa đơn.
-  `tenants.plan_id` được thay theo kiểu expand-contract.
-- **Hạn mức AI cộng dồn ở tài khoản.** Hạn mức tháng của tài khoản = tổng hạn mức gói của các website đang hoạt động + các gói AI đăng ký tháng. Gói AI mua một lần thành **lô** (`ai_credit_lots`, hạn 12 tháng). Lô được trừ ngay trong hàm `ai_usage_settle`, theo đúng thứ tự gói → đăng ký → lô sắp hết hạn trước. Mỗi lần thanh toán đã xác nhận cho đúng một lô.
-- **WHMCS chỉ giữ hóa đơn và việc thu tiền, không giữ giá.**
-  - Mỗi lần thu, ứng dụng gửi hóa đơn với từng dòng tiền cụ thể.
-  - Khi đã trả, WHMCS báo về qua hook có ký HMAC.
-  - Ứng dụng không tin nội dung báo về: nó hỏi lại WHMCS rồi mới áp dụng, và áp dụng đúng một lần.
-  - Thuê bao, gia hạn, nâng/hạ gói và tính phần chênh do ứng dụng giữ.
-  - Hóa đơn điện tử đi qua một cổng nối thứ hai (`EInvoiceIssuer`), vì không tìm thấy module WHMCS nào xuất hóa đơn điện tử Việt Nam (xem câu hỏi (b)).
-- **Giá sàn** do Điều phối AI tính qua hợp đồng `PriceFloor`. Giá dưới sàn bị chặn ở Action, tức cả giao diện lẫn dòng lệnh.
-- **Thuế suất lưu kèm từng mức giá** (`tax_code` + `vat_rate_bp`), không gắn cứng 10%. Lý do: phần mềm và dịch vụ phần mềm có thể thuộc diện không chịu thuế theo Luật Thuế GTGT 48/2024 Điều 5 khoản 21, và mức 8% áp tới 31/12/2026.
-- **Trang `/bang-gia`:** dựng sẵn trên máy chủ (SSR), cache theo ngôn ngữ, cache hết hạn đúng lúc giá mới có hiệu lực. Có JSON-LD Product + Offer, canonical và hreflang. Tắt trang thì trả 404.
-- Chia **9 PR nhỏ** (§8). Các PR đụng tiền, sổ AI hoặc Entitlement qua review Opus và Fable 5.2 trước khi merge.
+> **Thứ tự hiệu lực:** §13 (audit 09/12) → §12 (bổ sung 08/12) → §1–§11 (đề xuất gốc). Chỗ nào khác nhau thì mục sau cùng thắng. §1–§11 giữ làm lý do và lịch sử; các mục đã bị thay có ghi «(đã thay)» ở tiêu đề. Giá cụ thể (số tiền) **không** ghi trong tài liệu này: nguồn duy nhất là `docs/notes/product-direction.md` §4.
 
-Cần owner trả lời bốn câu (§11), câu nào cũng đã có phương án soạn sẵn cho mỗi câu trả lời:
-- **(a)** số ngày báo trước khi tăng giá;
-- **(b)** WHMCS có xuất hóa đơn điện tử không, qua nhà cung cấp nào;
-- **(c)** ký ngoại lệ RLS cho hai bảng tiền;
-- **(d)** bỏ việc đồng bộ giá sang WHMCS.
+- **Một danh mục bán hàng trong ứng dụng** (`billing_items`): nền website, tính năng, gói chọn sẵn, gói AI mua thêm và dịch vụ.
+  - Giá có ngày hiệu lực, chỉ thêm (`billing_item_prices`).
+  - **Giá niêm yết là số nguyên VND CHƯA gồm VAT** (owner 08/12 23:21). VAT tính khi thu và lưu riêng; thuế suất lưu theo từng mức giá, mặc định 10%.
+  - Tên và lợi ích theo ngôn ngữ (`billing_item_translations`), trạng thái bản gốc / AI dịch / đã duyệt.
+  - Gói = 1 nền + tính năng × số lượng (`billing_plan_items`); `plan_features` của gói được sinh ra từ đó. Gói tùy chỉnh và bậc giảm giá dùng chung bảng luật giảm giá có ngày hiệu lực (`billing_discount_rules`, §13.4).
+- **Mỗi website một gói** (`sites.plan_id`; `subscriptions` + `subscription_items`). Hạn mức AI cộng dồn ở tài khoản; gói AI mua một lần thành lô 12 tháng, trừ trong hàm sổ (§3).
+- **Thu tiền giai đoạn 1 = `SelfGateway`:** chuyển khoản / VietQR, nội dung là mã đơn; nhân viên xác nhận «đã nhận tiền» trong ứng dụng. Không đồng bộ gì với WHMCS. Mỗi lần thu được áp dụng đúng một lần.
+- **Hóa đơn điện tử giai đoạn 1:** hàng đợi «yêu cầu xuất hóa đơn»; nhân viên xuất tay trên Bkav eHoadon rồi nhập số hóa đơn và mã tra cứu. Giai đoạn 2 nối API Bkav.
+- **Giá sàn:** chi phí biên các tính năng + giá vốn AI × 1,5, so trên giá chưa VAT. Chặn ở Action.
+- **Tăng giá cho khách đang dùng:** báo trước 15 ngày (cài đặt), áp từ kỳ gia hạn.
+- **Ngoại lệ RLS** cho `subscriptions` và `billing_checkouts`: owner đã ký 08/12 16:11 (§12.7).
+- **Trang `/bang-gia`:** SSR, cache, JSON-LD Offer với `valueAddedTaxIncluded=false`, canonical, hreflang, tắt thì 404.
+- **Kế hoạch PR hiện hành:** §13.6. **Việc còn chờ owner:** §13.8.
 
 ---
 
@@ -113,7 +104,7 @@ Quy ước chung cho mọi bảng dưới đây:
   - `(kind='ai_pack') = (book IS NOT NULL AND units IS NOT NULL)`;
   - `(kind='feature') = (feature_key IS NOT NULL AND units IS NOT NULL)`;
   - `(recurrence='once' AND kind='ai_pack') = (valid_months IS NOT NULL)`;
-  - `kind<>'plan' OR (recurrence='monthly' AND scope='site')`; `kind<>'ai_pack' OR scope='account'`; `kind<>'service' OR recurrence='once'`.
+  - `kind<>'plan' OR (recurrence='monthly' AND scope='site')`; `kind<>'ai_pack' OR scope='account'`. (Dịch vụ được phép `monthly`: «Đăng bài và sản phẩm mới» có hợp đồng tháng — §13.4.)
 - Luật chéo bảng mà CHECK không làm được do Action giữ, có test riêng: `yearly_months` chỉ có trên giá của mặt hàng `plan` (`SchedulePrice`); `subscriptions.kind` và `cycle='yearly'` phải khớp mặt hàng (`OpenCheckout`, `ApplyPaidCheckout`).
 - Với gói, «Đang bán» chỉ có một nguồn là `plans.is_active` (đã có, `SavePlan`). Cột `billing_items.is_sold` của dòng gói được Action ghi theo, không sửa riêng.
 - Index: UNIQUE `code`; UNIQUE `plan_id`; `(kind, sort_order, id)`. Bảng nhỏ, chừng vài chục dòng.
@@ -125,7 +116,7 @@ Quy ước chung cho mọi bảng dưới đây:
 | `id` | bigint identity | |
 | `item_id` | FK `billing_items` RESTRICT | |
 | `effective_from` | timestamptz | ≥ thời điểm lưu; tăng giá cho khách đang dùng thì ≥ lúc lưu + N ngày (§5) |
-| `price_vnd` | bigint CHECK ≥ 0 | **đã gồm thuế**: theo tháng nếu `monthly`, theo lần nếu `once` |
+| `price_vnd` | bigint CHECK ≥ 0 | **chưa gồm thuế** (giá niêm yết, owner 08/12 23:21; §13.1): theo tháng nếu `monthly`, theo lần nếu `once` |
 | `yearly_months` | smallint NULL CHECK BETWEEN 9 AND 12 | «Trả trước 12 tháng chỉ tính» (G:530-570); NULL với `once` |
 | `tax_code` | varchar(8) CHECK IN (`vat`,`exempt`,`none`) | `vat` = có thuế suất; `exempt` = không chịu thuế (KCT); `none` = không kê khai, tính thuế |
 | `vat_rate_bp` | smallint CHECK 0..2000 | phần vạn: 1000 = 10%, 800 = 8%; CHECK `tax_code='vat' OR vat_rate_bp=0` |
@@ -148,7 +139,7 @@ Quy ước chung cho mọi bảng dưới đây:
 - **Lịch sử** = mọi dòng, kèm trạng thái suy ra: «Đã áp dụng», «Đã hẹn», «Đã hủy».
 - Index: UNIQUE `(item_id, effective_from) WHERE cancelled_at IS NULL`; `(item_id, effective_from DESC, id DESC)`.
 - **Thuế:**
-  - Giá sau thuế = `price_vnd`. Giá trước thuế = `round(price_vnd × 10000 / (10000 + vat_rate_bp))`, làm tròn nửa lên. Tiền thuế = phần còn lại.
+  - Giá trước thuế = `price_vnd`. Tiền thuế = `round(price_vnd × vat_rate_bp / 10000)`, làm tròn nửa lên. Phải trả = trước thuế + thuế (§13.1).
   - Ba con số này được chụp vào từng lần thu (§2.2 e), không tính lại về sau.
   - Đổi thuế suất là thêm một dòng giá mới.
 
@@ -381,7 +372,7 @@ Hiện trạng đã kiểm:
 
 ---
 
-## 5. Mục 4 — Luật đổi giá
+## 5. Mục 4 — Luật đổi giá (số ngày: đã thay bởi §12.7 — 15 ngày)
 
 - **N = `billing.price_increase_notice_days`** (cài đặt nền tảng, mặc định 30, chờ owner chốt ở câu (a)). Số N được chụp vào `notice_days` của từng dòng giá.
 - **Tăng giá với `apply_to='renewal'` và đang có khách** (`active_count > 0`):
@@ -402,7 +393,7 @@ Hiện trạng đã kiểm:
 
 ---
 
-## 6. Mục 5 — `Shared\Contracts\BillingGateway` (và `EInvoiceIssuer`)
+## 6. Mục 5 — `Shared\Contracts\BillingGateway` (và `EInvoiceIssuer`) (phần WHMCS và webhook: đã thay bởi §12.7 và §13.2)
 
 ```php
 interface BillingGateway
@@ -473,7 +464,7 @@ interface EInvoiceIssuer
   - TTL = min(1 giờ, thời gian tới `effective_from` gần nhất trong tương lai), nên giá hẹn lên đúng giờ mà không cần job xóa cache.
 - **SEO** (P:202, `.claude/rules/storefront-seo.md`):
   - `<title>` «Bảng giá — {brand}», meta description, canonical tự trỏ, hreflang cho các ngôn ngữ trang có.
-  - JSON-LD `Product` + `Offer` cho mỗi gói: `price`, `priceCurrency=VND`, `PriceSpecification.valueAddedTaxIncluded=true`, `priceValidUntil` = ngày trước lịch đổi giá kế tiếp (nếu có).
+  - JSON-LD `Product` + `Offer` cho mỗi gói: `price`, `priceCurrency=VND`, `PriceSpecification.valueAddedTaxIncluded=false` (§13.1), `priceValidUntil` = ngày trước lịch đổi giá kế tiếp (nếu có).
   - Ô chưa duyệt hiện bản tiếng Việt, đúng như bảng.
 - **Tắt trang:** trả HTTP **404** kèm `noindex` (G:497 và brief). Thân trang dùng câu của bảng P (P:103-105) để khách vẫn có lối liên hệ.
   - Hai bảng đang nói hai cách (P vẽ trang «Đang cập nhật», ghi chú SEO và G nói 404). Cách trên giữ cả hai; ghi để owner biết, không cần sửa bảng.
@@ -483,7 +474,7 @@ interface EInvoiceIssuer
 
 ---
 
-## 8. Mục 8 — Kế hoạch PR (mỗi PR một việc, có đường lùi)
+## 8. Mục 8 — Kế hoạch PR (đã thay bởi §13.6)
 
 | PR | Nội dung | Tầng merge | Review |
 |---|---|---|---|
@@ -575,7 +566,7 @@ interface EInvoiceIssuer
 
 ---
 
-## 9. Mục 7 — Đoạn sửa design.md §27 (đề xuất, chỉ áp khi owner duyệt)
+## 9. Mục 7 — Đoạn sửa design.md §27 (đã thay bởi §13.7)
 
 > **§27 Billing.**
 > - Danh mục bán hàng (gói, tính năng mua lẻ, gói AI mua thêm, dịch vụ thu một lần) và giá theo ngày hiệu lực nằm **trong ứng dụng**: `billing_items`, `billing_item_prices` (chỉ thêm, giá nguyên VND đã gồm thuế, thuế suất lưu theo từng mức giá), `billing_item_translations`. Đây là nguồn duy nhất của giá.
@@ -594,7 +585,7 @@ Kèm theo:
 
 ---
 
-## 10. Việc canvas còn theo mô hình cũ hoặc thiếu — **cần owner sửa thiết kế**
+## 10. Việc canvas còn theo mô hình cũ hoặc thiếu (đã xử lý phần lớn, xem §12.4 và §13.5)
 
 1. **Còn «nhiều website trên một gói»:**
    - `ai-quota.js`:144-147 (`sites.max` 1/3/8/20);
@@ -627,7 +618,7 @@ Kèm theo:
 
 ---
 
-## 11. Câu hỏi cho owner (mỗi câu có phương án soạn sẵn)
+## 11. Câu hỏi cho owner (đã trả lời 08/12, xem §12.7)
 
 **(a) Báo trước bao nhiêu ngày khi tăng giá cho khách đang dùng?**
 - **30 ngày (khuyến nghị):** khớp bảng (G:659, G:850) và câu Hỏi đáp số 5; đủ cho khách trả tháng gặp ít nhất một kỳ gia hạn trước khi giá mới áp. Không phải sửa gì thêm.
@@ -679,6 +670,8 @@ Ký hiệu bảng canvas dùng trong văn bản này:
 
 ## 12. Bổ sung sau audit 08/12/2026 (giá tính trên đầu tính năng — owner chốt cùng ngày)
 
+> Số tiền ghi trong §12 là bản chụp chiều/tối 08/12 và một số đã đổi (ví dụ Duyệt nhiều cấp, +1 ngôn ngữ). Giá hiện hành chỉ ở product-direction §4; chỗ nào §12 khác §13 thì §13 thắng.
+
 Đề xuất ở trên viết trước quyết định «giá tính trên đầu tính năng» (product-direction §4, PR #1334, canvas 1796718731-c683). Các mục dưới đây **thay** chỗ tương ứng; phần còn lại giữ nguyên.
 
 **12.1 Thành phần gói (bổ sung §2.2).** Gói theo ngành = 1 nền website + tính năng × số lượng. Thêm bảng D6:
@@ -706,7 +699,7 @@ Ký hiệu bảng canvas dùng trong văn bản này:
 
 **12.4 Mục §10 đã xử lý trên canvas (1796716836 → 1796718731).**
 - Mỗi gói một website: `sites.max = 1` cho 6 gói ngành; bảng 30 và «Hạn ngạch AI» đổi chữ «gói thuộc khách hàng» thành «mỗi website một gói»; nút «Tạo website mới» báo cần chọn gói riêng.
-- Gói Miễn phí: công khai khi gắn tên miền riêng, tên miền phụ chỉ xem thử (noindex), xác minh số điện thoại.
+- ~~Gói Miễn phí: công khai khi gắn tên miền riêng…~~ Đã thay bởi §12.9: gói Dùng thử chạy trên tên miền con, `custom_domains.max = 0`, noindex, quảng cáo nền tảng từ ngày 16; muốn gắn tên miền riêng thì mua gói.
 - Tên miền chuyển hướng ghi trong nền website; ba dịch vụ thu một lần và gói Đại lý có trên «Giá tính năng» và `/bang-gia` (báo giá riêng). Gói Tổ chức = gói «Hiệp hội · tổ chức».
 - Tên gói: sáu gói ngành, product-direction §4 đã cập nhật (#1334).
 - Toast «đã gửi sang cổng thanh toán» đã bỏ; ghi chú nói rõ cổng chỉ thu tiền và xuất hóa đơn.
@@ -752,3 +745,142 @@ Ký hiệu bảng canvas dùng trong văn bản này:
 - `permalinks.custom` (mặc định bật) và chuyển hướng nội bộ thuộc nhóm miễn phí; `redirects.external` vẫn tắt, chưa bán.
 - **Hạ gói / bỏ tiện ích (chưa có luật, cần chốt):** đề xuất nội dung giữ nguyên nhưng ẩn khỏi website và chỉ đọc trong quản trị; tài khoản vượt `users.max` giữ quyền đọc, không mời thêm; ngôn ngữ bỏ đi chuyển sang nháp.
 - Dịch vụ «Dựng website trọn gói» (thu một lần, báo giá theo khối lượng) đứng trước phí tháng; mốc owner: website làm một lần ~35 triệu.
+
+---
+
+## 13. Audit 09/12/2026 (đối chiếu với product-direction §4 tới #1376, canvas 1796747008-ce57 và mã trên `main`)
+
+Hội đồng: DBA · Laravel · Thanh toán/kế toán · Bảo mật. Mỗi mục ghi: vấn đề → phương án chọn (lý do) → tiêu chí kiểm. Phương án bị loại ghi một dòng.
+
+**13.1 Giá niêm yết CHƯA gồm VAT** (product-direction §4, owner 08/12 23:21: «mọi giá niêm yết (gói, tính năng, dịch vụ) CHƯA gồm 10% VAT — thay quyết định 06/12 và 08/12»; canvas G «Luật giá» và P JSON-LD đã theo).
+- Chọn: `price_vnd` = giá niêm yết **chưa thuế**.
+  - Tiền thuế = `round(price_vnd × vat_rate_bp / 10000)`, làm tròn nửa lên. Phải trả = giá + thuế.
+  - Trả năm: giá năm = `price_vnd × yearly_months`, rồi tính thuế trên tổng năm.
+  - `billing_checkouts` giữ nguyên `net_vnd + vat_vnd = amount_vnd`. VietQR lấy `amount_vnd`.
+  - Giá sàn và lãi tính trên giá chưa thuế (NETF = 1). Vì vậy bỏ «× (1 + VAT)» trong §12.2.
+  - JSON-LD: `valueAddedTaxIncluded=false`.
+- Loại:
+  - Giữ giá gồm thuế rồi tách ngược: trái quyết định mới, và làm tròn ngược sinh lệch 1 đồng.
+  - Lưu cả hai số: hai nguồn cho một giá.
+- Kiểm: test tiền với 10%, 8%, 0% và `exempt` cho ra `net + vat = amount`; giá năm tính thuế một lần trên tổng; JSON-LD có `false`.
+
+**13.2 Thu tiền giai đoạn 1 = `SelfGateway`** (owner (d) 08/12; §12.7). Phần WHMCS ở §6 và §8 không còn làm.
+- Chọn: Action `ConfirmPayment(checkout_ulid, received_vnd, bank_ref)`, nhân viên bấm trong ứng dụng.
+  - Cần quyền `platform.billing.manage`.
+  - `received_vnd ≥ amount_vnd`, nếu không thì từ chối.
+  - `bank_ref` (mã giao dịch ngân hàng) ghi vào `gateway_ref`, có UNIQUE `(gateway, gateway_ref)`: **một khoản chuyển không xác nhận được hai đơn**.
+  - Ghi Audit, rồi gọi `ApplyPaidCheckout`, đường áp dụng duy nhất (điều kiện `status IN ('open','expired') AND applied_at IS NULL`, §2.2 e).
+- `billing_events`, tệp hook WHMCS và `billing:reconcile` **hoãn sang giai đoạn 2**, khi có cổng tự động (biến động số dư ngân hàng hoặc công cụ thay WHMCS). Giai đoạn 1 không tạo bảng `billing_events` (YAGNI). Hợp đồng `BillingGateway` giữ nguyên để thay cổng không đổi schema.
+- Loại:
+  - Đối soát sao kê tự động ngay giai đoạn 1: cần hợp đồng với ngân hàng hoặc dịch vụ trung gian, chưa có quyết định.
+  - Quyền riêng «xác nhận tiền»: chưa có yêu cầu tách người.
+- Kiểm:
+  - cùng `bank_ref` cho hai đơn thì lần thứ hai bị từ chối;
+  - nhận thiếu bị từ chối;
+  - bấm hai lần chỉ áp dụng một lần (test Concurrency);
+  - người không có quyền nhận 403.
+
+**13.3 Hóa đơn điện tử giai đoạn 1 = hàng đợi xuất tay qua Bkav** (§12.7 b). Bảng `einvoices` của §2.2 e làm luôn hàng đợi:
+- `status` `requested → issued`;
+- thêm `issued_by` (FK users SET NULL) và `buyer_snapshot` jsonb (tên, MST, địa chỉ, email lúc mua: chỉ dữ liệu hóa đơn bắt buộc);
+- `number` và `lookup_code` do nhân viên nhập, ghi Audit; ứng dụng gửi email cho khách.
+Thời hạn lưu: chứng từ nằm ở Bkav; ứng dụng chỉ giữ tham chiếu, nên không cần chốt 7 hay 10 năm ở đây.
+- Kiểm: mỗi lần thu đã trả có đúng một yêu cầu (UNIQUE `checkout_id`); nhập số hóa đơn hai lần thì từ chối lần sau.
+
+**13.4 Sửa schema trong §12** (cùng bảng, không thêm ngoại lệ):
+1. Bảng thành phần gói của §12.1 chưa có tên → **`billing_plan_items`** (khớp comment #1312).
+2. §12.8 `site_subscription_items (… site_id + RLS)` sai hai chỗ:
+   - tên bảng cha là `subscriptions`;
+   - bảng cha đã miễn RLS (owner ký), nên bảng con có RLS thì console nền tảng đọc thành phần sẽ bị chặn (fail-closed khi không có ngữ cảnh website).
+   → **`subscription_items (id, subscription_id FK CASCADE, feature_item_id FK RESTRICT, qty smallint CHECK 1..20)`**, **không có `site_id`** (website suy từ bảng cha). Đây là bảng D6 thường như `plan_features`, nên không cần mở rộng ngoại lệ RLS đã ký.
+3. AI kèm gói (§12.1): hai cột `ai_words_monthly`/`ai_images_monthly` trên `billing_items` là **đầu vào**; `plan_features` là đầu ra do `SavePlanComposition` sinh, nên chỉ có một nguồn. Khóa `ai.images_monthly` **chưa có** trong FeatureRegistry (trên main chỉ có `ai.words_monthly`): thêm ở PR Entitlement.
+4. Bậc giảm giá dùng một bảng chung thay cho cấu hình `billing.custom_tiers` của §12.8. Lý do: owner muốn đổi bậc qua lịch đổi giá có báo trước 15 ngày, mà cấu hình thì không có ngày hiệu lực hay lịch sử.
+   - **`billing_discount_rules`** (D6, chỉ thêm như `billing_item_prices`):
+     - `id`, `scope` CHECK IN (`custom_pack`,`item`), `item_id` NULL FK;
+     - `basis` CHECK IN (`task_count`,`quantity`,`contract_months`), `min_value` smallint, `discount_bp` smallint CHECK 0..5000;
+     - `combine` CHECK IN (`best`,`add`), `cap_bp` NULL;
+     - `effective_from`, `apply_to`, `created_by`, `cancelled_at`.
+   - Một bảng phục vụ ba thứ:
+     - bậc của gói tùy chỉnh;
+     - bậc theo số mục của «Đăng bài và sản phẩm mới» (từ 10 mục, từ 30 mục);
+     - ưu đãi hợp đồng 12 tháng cộng thêm, có trần.
+   - `billing_items` thêm `min_quantity` smallint NULL CHECK ≥ 1 cho «đặt tối thiểu 3 mục/lần».
+   - Phụ phí ngôn ngữ (+ bản tiếng Anh, + bản Trung/Nhật/Hàn) là mặt hàng `service` riêng, không cần cột mới.
+   - Loại:
+     - cấu hình JSON: không có lịch và lịch sử;
+     - mỗi loại giảm một bảng: chép logic lịch ba lần, cùng lý do loại ở §1.
+   - Kiểm:
+     - 15% trần hợp đồng cộng bậc không vượt `cap_bp`;
+     - đổi bậc làm tăng giá gia hạn của khách cũ thì phải báo trước 15 ngày;
+     - `QuoteSiteComposition` dùng đúng bộ luật đang hiệu lực, và ghi mã phiên bản vào lần thu.
+5. Bỏ CHECK «dịch vụ chỉ thu một lần» (§2.2 a), vì dịch vụ cập nhật nội dung có hợp đồng tháng. Đã sửa tại chỗ.
+6. Tên miền và email Google (product-direction, owner 22:26): giai đoạn 1 là mặt hàng `is_quote_only`.
+   - Tên miền ghi «theo bảng giá» và trỏ tới bảng giá chung của Bảo Sơn (cấu hình URL).
+   - Email hiện giá «từ» và «trả theo năm»; bán qua yêu cầu liên hệ, nhân viên làm tay.
+   - Không thêm chu kỳ «chỉ trả năm» vào schema cho tới khi bán thẳng trong ứng dụng (YAGNI).
+7. Ghi `site_features` từ việc thu tiền:
+   - `ApplyPaidCheckout` chạy trên host nền tảng (không có ngữ cảnh website), còn `site_features` có RLS.
+   - Vì vậy phần ghi `*.extra` và `site_features` sinh từ `subscription_items` chạy trong `$tenancy->enter($siteId, …)`, đúng mẫu đang dùng ở `Admin/Support/SiteFeatures.php:68` → `OverrideSiteFeature`.
+   - Kiểm: test ghi tính năng sau xác nhận tiền, chạy với `tenancy.assert=strict`.
+8. Giá sàn của gói tùy chỉnh:
+   - product-direction ghi «lãi gộp sàn 60%»; canvas (`ai-quota.js` PRICING.quote) chỉ dùng sàn §12.2.
+   - Chọn: **chặn** theo §12.2, **cảnh báo** (không chặn) khi lãi gộp < 60%. Lý do: bảng thiết kế là nguồn cho hành vi, và lượt kiểm 4.000 cấu hình cho lãi thấp nhất 79%, nên hiện không có cấu hình nào chạm 60%.
+   - Nếu owner muốn chặn cứng thì chỉ đổi một dòng trong Action.
+
+**13.5 Canvas còn lệch** (đọc bản 1796747008-ce57 ngày 09/12, **cần owner sửa thiết kế**, phòng Design không tự sửa):
+- `ai-quota.js`:155-160 `PLAN_FEATURES` còn bốn gói cũ free/basic/pro/ent với `sites.max` 1/3/8/20 (khối «ĐỀ XUẤT của thiết kế»).
+- `c-gia-va-ban-hang` dòng ~385: «Giá sàn = chi phí biên … (đã gồm VAT)», trái với giá chưa VAT.
+- `c-gia-va-ban-hang` ghi chú ~857-858: «giai đoạn đầu WHMCS» và «đồng bộ giá sang cổng», trái với câu (d).
+- Còn thiếu bảng thiết kế: khối quảng cáo và dòng chân trang của gói Dùng thử (§12.9); màn thêm/bớt việc khi website đang chạy (§12.8); màn «Thanh toán & hóa đơn» của khách và hàng đợi «xác nhận tiền / xuất hóa đơn» của nhân viên (§13.2, §13.3).
+
+**13.6 Kế hoạch PR hiện hành** (thay §8; mỗi PR một việc; migration từ tầng kế tiếp trên `main`, expand-contract):
+
+| PR | Nội dung | Tầng | Review |
+|---|---|---|---|
+| 1 | Danh mục: `billing_items` (+ `min_quantity`, `is_included_everywhere`, cột AI), `billing_item_prices`, `billing_item_translations`, `billing_item_costs`, `billing_item_counters`, `billing_plan_items`, `billing_discount_rules`; mặt hàng ban đầu cho các gói đang có | owner | Opus |
+| 2 | Action danh mục, giá, bản dịch, thành phần gói (`SavePlanComposition`), `PriceFloor`, luật giảm giá; port màn «Giá & bán hàng» 1:1 | owner (tiền) | Opus + Fable |
+| 3 | `sites.plan_id` (expand, ghi kép); Entitlement đọc theo website; AI cộng dồn; khóa mới (`ai.images_monthly`, `site.pages_max`, `sections.*`, `forms.attachments` giữ quyền cho khách đang dùng, khóa Dùng thử của §12.9); cột «Lý do» của #1274 | owner | Opus + Fable |
+| 4 | `billing_accounts`, `subscriptions`, `subscription_items`, `billing_checkouts`, `einvoices`; hợp đồng `BillingGateway` + `EInvoiceIssuer`; danh sách loại trừ của `RlsCoverageTest` (ngoại lệ đã ký) + arch test chỉ module Billing chạm các bảng này | owner | Opus + Fable |
+| 5 | `SelfGateway` + VietQR theo mã đơn + `ConfirmPayment` + `ApplyPaidCheckout` + `ChangeSitePlan` + `QuoteSiteComposition` + `billing:renew` + hàng đợi Bkav thủ công; mua lô AI bị khóa tới PR6 | owner | Opus + Fable |
+| 6 | `ai_credit_lots` + cột `*_from_lots` + `ai_credit_grant(checkout_ulid)` + sửa `ai_usage_hold`/`ai_usage_settle` | owner | Opus + Fable |
+| 7 | Trang `/bang-gia` + đo CWV/axe | session nếu không đụng tiền | Opus |
+| 8 | Contract: bỏ `tenants.plan_id`, `ai_plan_economics.price_vnd`/`sale_vat_bp` | owner | Opus |
+| sau | Giai đoạn 2: cổng tự động + `billing_events` + webhook có chữ ký; `BkavEInvoiceIssuer` qua API | owner | Opus + Fable |
+
+Màn hình chỉ làm khi đã có bảng của owner. Thiếu bảng thì backend + test trước, giao diện ghi «⏸ chờ owner thiết kế».
+
+**Test bổ sung** (cộng vào danh sách §8):
+- tiền chưa VAT (13.1);
+- xác nhận tiền: `bank_ref` trùng, nhận thiếu, bấm đôi, không quyền (13.2);
+- hàng đợi hóa đơn (13.3);
+- `billing_discount_rules`: bậc, trần, báo trước (13.4.4);
+- `subscription_items` đọc được từ console mà không cần ngữ cảnh website (13.4.2);
+- ghi `site_features` trong `enter()` với `assert=strict` (13.4.7).
+
+Bỏ khỏi danh sách: test webhook WHMCS, `fetchPayment`, `billing:reconcile` (chuyển sang giai đoạn 2).
+
+**13.7 Đoạn sửa design.md §27 (thay §9):**
+> **§27 Billing.**
+> - Danh mục bán hàng và giá theo ngày hiệu lực nằm **trong ứng dụng** (`billing_items`, `billing_item_prices` chỉ thêm, `billing_item_translations`, `billing_plan_items`, `billing_discount_rules`) và là nguồn duy nhất của giá. Giá niêm yết là số nguyên VND **chưa gồm VAT**; thuế suất lưu theo từng mức giá; VAT tính khi thu.
+> - Mỗi website một gói (`sites.plan_id`, `subscriptions`, `subscription_items`). Hạn mức AI cộng dồn theo khách hàng.
+> - Thu tiền qua `Shared\Contracts\BillingGateway`. Giai đoạn 1 là chuyển khoản / VietQR có nhân viên xác nhận, mỗi lần thu áp dụng đúng một lần. **Không đồng bộ với WHMCS**: WHMCS quản lý độc lập.
+> - Hóa đơn điện tử qua `Shared\Contracts\EInvoiceIssuer`: giai đoạn 1 xuất tay trên Bkav eHoadon từ hàng đợi trong ứng dụng.
+> - `subscriptions` và `billing_checkouts` là bảng D6 có `site_id` tham chiếu, miễn RLS theo mẫu `audit_logs` (owner ký 08/12/2026), chỉ module Billing chạm tới.
+
+Kèm theo:
+- §17 D6 thêm `plan_features` (sai lệch tài liệu) cùng các bảng `billing_*`, `subscriptions`, `subscription_items` và `ai_credit_lots`;
+- ADR-24 «Danh mục và giá trong ứng dụng; cổng thanh toán chỉ thu tiền» với nội dung như trên.
+
+**13.8 Việc còn chờ owner** (các câu (a)–(d) đã trả lời):
+1. **Duyệt phần lược đồ** ở §12.1, §12.8 và §13.4: `billing_plan_items`, `subscription_items`, `billing_discount_rules`, `min_quantity`, `ai.images_monthly`. §12.8 đã ghi «chờ owner duyệt phần lược đồ».
+2. **Luật hạ gói / bỏ tiện ích** (§12.10, «chưa có luật, cần chốt»). Đề xuất của §12.10 vẫn là khuyến nghị.
+3. **Các bảng thiết kế còn thiếu và chỗ lệch** ở §13.5.
+4. **Kế toán:** gói phần mềm có thuộc diện không chịu VAT không (Luật 48/2024/QH15, Điều 5, khoản 21). Câu này không chặn schema.
+
+**13.9 Ngoài phạm vi #1312, mỗi việc cần một COUNCIL riêng** (product-direction 08/12 tối):
+- đo dung lượng gồm cả nội dung (bộ đếm byte theo `site_id`);
+- mục «Văn bản» (`sections.legal_documents`, bảng phụ 3 trường);
+- khóa `forms.cv`;
+- chống lạm dụng Dùng thử: một lần dùng thử cho mỗi số điện thoại đã xác minh (cần chỗ lưu số đã xác minh), tên miền con dùng thử trên một tên miền riêng có trong Public Suffix List, chặn mã nhúng;
+- giới hạn của Dùng thử: 30 bài, 30 sản phẩm, 50 lượt biểu mẫu mỗi tháng.
+Đề xuất này không thiết kế các việc trên, chỉ để chừa chỗ: chúng là khóa Entitlement và bảng riêng, không đụng bảng tiền.
