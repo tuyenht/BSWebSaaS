@@ -126,12 +126,14 @@
                     :chips="$searchChips" clear="clearFilters" />
             @endif
 
-            <div class="mt-3">
-                <div class="hidden grid-cols-[minmax(10rem,1.3fr)_minmax(9rem,0.9fr)_minmax(8rem,0.9fr)_minmax(10rem,2fr)_auto] gap-3 border-y border-border bg-surface-muted px-4 py-2 text-caption font-semibold text-text-muted @min-[52rem]/pl:grid" aria-hidden="true">
+            {{-- one grid on a wide card: the header and every row take its columns (subgrid), so each heading stands over its cells
+                 even though a row's actions (Sửa + ⋯) are wider than the word «Thao tác» --}}
+            <div class="mt-3 @min-[52rem]/pl:grid @min-[52rem]/pl:grid-cols-[minmax(10rem,1.3fr)_minmax(9rem,0.9fr)_minmax(8rem,0.9fr)_minmax(10rem,2fr)_auto] @min-[52rem]/pl:gap-x-3">
+                <div class="hidden gap-3 border-y border-border bg-surface-muted px-4 py-2 text-caption font-semibold text-text-muted @min-[52rem]/pl:col-span-full @min-[52rem]/pl:grid @min-[52rem]/pl:grid-cols-subgrid" aria-hidden="true">
                     <span>{{ __('admin.plans_col_plan') }}</span><span>{{ __('admin.plans_col_sold') }}</span><span>{{ __('admin.plans_col_customers') }}</span><span>{{ __('admin.plans_col_features') }}</span><span class="text-end">{{ __('admin.plans_col_actions') }}</span>
                 </div>
 
-                <div wire:loading.delay wire:target="search,filter,per,page,previousPage,nextPage,clearFilters" class="w-full">
+                <div wire:loading.delay wire:target="search,filter,per,page,previousPage,nextPage,clearFilters" class="w-full @min-[52rem]/pl:col-span-full">
                     @foreach (range(1, 4) as $i)
                         <div class="flex flex-col gap-2 border-b border-border px-4 py-4" aria-hidden="true">
                             <div class="h-3.5 w-1/2 animate-pulse rounded bg-surface-muted"></div>
@@ -141,7 +143,7 @@
                     <p class="sr-only">{{ __('admin.plans_loading') }}</p>
                 </div>
 
-                <div wire:loading.remove.delay wire:target="search,filter,per,page,previousPage,nextPage,clearFilters">
+                <div wire:loading.remove.delay wire:target="search,filter,per,page,previousPage,nextPage,clearFilters" class="@min-[52rem]/pl:col-span-full @min-[52rem]/pl:grid @min-[52rem]/pl:grid-cols-subgrid @min-[52rem]/pl:*:col-span-full">
                     @if ($failed)
                         <div class="{{ $empty }}" role="alert">
                             <h3 class="{{ $h3 }}">{{ __('admin.plans_failed_title') }}</h3>
@@ -168,7 +170,7 @@
                             $first = $at === 0;
                             $last = $at === count($order) - 1;
                         @endphp
-                        <div wire:key="plan-{{ $row['key'] }}" class="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-2 border-b border-border px-4 py-3 @min-[52rem]/pl:grid-cols-[minmax(10rem,1.3fr)_minmax(9rem,0.9fr)_minmax(8rem,0.9fr)_minmax(10rem,2fr)_auto]">
+                        <div wire:key="plan-{{ $row['key'] }}" class="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-2 border-b border-border px-4 py-3 @min-[52rem]/pl:grid-cols-subgrid">
                             <div class="min-w-0">
                                 <div class="font-semibold text-text-strong [overflow-wrap:anywhere]">{{ $row['name'] }}</div>
                                 <div class="{{ $sub }}">{{ __('admin.plans_position', ['n' => $row['pos']]) }}</div>
