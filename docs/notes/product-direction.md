@@ -50,21 +50,81 @@ Việc nào chạm schema, hợp đồng hay §2 vẫn phải qua COUNCIL (CLAUD
 | **Công cụ «Kiểm tra website» công khai** | Dùng lại `scripts/storefront/seo-audit.mjs` và điểm PageSpeed. Mục đích: thu khách tiềm năng |
 | Giỏ hàng · COD · VietQR đầy đủ, tìm kiếm Meilisearch | Làm sau, theo `docs/roadmap.md` |
 
-## 4. Giá (đề xuất — chốt sau khi chạy lại biên lãi trên Điều phối AI)
+## 4. Giá — tính trên đầu tính năng (owner chốt 08/12/2026)
 
-Mỗi gói ứng với **1 website**. Hạn mức AI cộng dồn ở cấp tài khoản. Giá đã gồm VAT. Trả năm tính 10 tháng. Không thu phí khởi tạo.
+Nguồn số liệu trên canvas: `ai-quota.js › BSAI.PRICING` (bản 1796721313-94c7). Schema đi COUNCIL #1312. Mọi con số là **giả định**: chi phí biên chờ đo, giá lẻ chờ phỏng vấn khách.
 
-| Gói | Giá/tháng | Nội dung chính |
-|---|---|---|
-| Miễn phí | 0 | Bắt buộc tên miền riêng mới được công khai (gợi ý biz.vn miễn phí 3 năm từ 01/01/2027 theo TT 149/2026/TT-BTC). Tên miền phụ chỉ để xem thử, đặt noindex. Xác minh số điện thoại. 10 trang, 1 ngôn ngữ, ghi «Tạo bởi…» |
-| Khởi đầu | ~249.000 | Website giới thiệu doanh nghiệp, 2 ngôn ngữ, 1 tên miền chính + 2 tên miền chuyển hướng |
-| Kinh doanh | ~499.000 | Bán hàng trong nước, 3 ngôn ngữ |
-| **Quốc tế** | ~990.000 | 6 ngôn ngữ, bảng thuật ngữ, form hỏi giá B2B, duyệt 2 cấp |
-| Tổ chức | ~990.000 | Duyệt nhiều cấp, 20 thành viên, bộ tuân thủ |
-| Đại lý | Liên hệ | Từ 10 website trở lên, gắn thương hiệu riêng |
+**Nguyên tắc**
+- Bán ra ngoài là **gói theo ngành**. Mỗi gói = 1 website = 1 nền website + các tính năng chọn sẵn.
+- **Giá gói = tổng giá lẻ các tính năng − ưu đãi trọn gói (10–35%).** Gói luôn rẻ hơn mua lẻ. Khách mua gói rồi vẫn mua lẻ thêm được từng tính năng.
+- **Tính năng nhà tự làm:** định giá theo giá trị và giá thị trường. Sàn = chi phí biên (hạ tầng + hỗ trợ). Không áp tỷ lệ lãi cố định.
+- **AI** (tốn tiền theo lượng dùng): giá ≥ giá vốn × 1,5 (lãi ≥ 50% trên vốn), mục tiêu × 1,7–2.
+- Mỗi gói kèm một ít AI để dùng thử. Dùng nhiều thì mua gói AI riêng (đăng ký hằng tháng hoặc mua một lần).
+- Giá đã gồm VAT 10% (owner 08/12). Trả năm tính 10 tháng. Tăng giá cho khách đang dùng: báo trước ≥ 15 ngày (owner 08/12).
+- Thanh toán giai đoạn đầu: chuyển khoản / VietQR trong ứng dụng, nhân viên xác nhận; WHMCS quản lý độc lập, không đồng bộ (sau thay bằng công cụ riêng). Hóa đơn VAT xuất qua Bkav eHoadon, giai đoạn đầu làm tay.
 
-Dịch vụ thu một lần: chuyển nhà kèm cài đặt; biên dịch viên đối tác duyệt bản dịch; bản chạy độc lập. Tên miền tính theo từng website: 1 tên miền chính + www + các tên miền chuyển hướng.
-**Vẫn mở:** khả năng chi trả của khách B2B ở mức ~990k (cần phỏng vấn 5–10 doanh nghiệp); biên lãi AI của gói Quốc tế; hợp đồng cổng thanh toán (COUNCIL #1312).
+**Có sẵn ở mọi gói, miễn phí** (owner 08/12: điểm mạnh để bán, kể cả gói Dùng thử)
+- **Tích hợp & theo dõi: hơn 15 công cụ nối sẵn** — GA4, Tag Manager, Google Ads, Search Console, Bing, Clarity; Pixel của Meta, TikTok, Zalo, LinkedIn, Pinterest, X; chat Zalo OA, Messenger, Tawk.to; webhook (theo bảng «Tích hợp» trên canvas).
+- **Nút liên hệ nổi & thanh hỗ trợ: hơn 12 kênh** — Zalo, gọi, SMS, Messenger, WhatsApp, Telegram, Viber, Email, Google Maps, TikTok, YouTube, Instagram; thanh liên hệ dưới màn hình điện thoại; đếm lượt bấm 30 ngày không cần GA (theo bảng Floating Contact).
+- Biểu mẫu + hộp thư khách (có ô đồng ý bảo vệ dữ liệu cá nhân) · SEO chuẩn và tốc độ cao (sitemap, dữ liệu có cấu trúc, kiểu đường dẫn, chuyển hướng 301) · Tìm kiếm trong website · Email thông báo (30 thư/ngày qua hộp thư chung, không giới hạn với SMTP riêng) · Bảo mật & sao lưu (HTTPS, passkey/2 lớp, phân quyền, nhật ký, sao lưu hằng ngày) · Tự xuất dữ liệu (Excel + ZIP).
+- Chi phí các tiện ích này (~6k/website/tháng) tính vào giá nền.
+
+**Giá lẻ (mỗi tháng)**
+
+| Nhóm | Tính năng · giá |
+|---|---|
+| Nền website (chọn một) | Website một trang 129k · Website nhiều trang tới 15 trang 229k (đã gồm lưu trữ, HTTPS, sao lưu, 1 tên miền chính + www + tên miền chuyển hướng, 1 ngôn ngữ và mọi tiện ích miễn phí ở trên) |
+| Trang nội dung | Tin tức 49k · Dịch vụ 49k · Dự án 49k · Sản phẩm 99k · Tuyển dụng 39k · Thư viện tài liệu 39k |
+| Khách hàng | Nhận yêu cầu báo giá kèm tệp 129k (module đặc thù B2B, owner 08/12 tối; đã có trong ứng dụng từ 23/11) · Chat trực tuyến có AI trả lời 99k (sắp có; chat Zalo OA/Messenger/Tawk.to đã miễn phí qua Tích hợp) |
+| Bán hàng (sắp có) | Giỏ hàng & quản lý đơn hàng (COD, VietQR) 149k · Mã giảm giá 39k |
+| Làm việc nhóm | Duyệt bài nhiều cấp 299k · Nhóm quyền tùy chỉnh 499k (tùy chọn nâng cao: phức tạp, ít phổ biến, không nằm sẵn trong gói nào — owner 08/12 tối) |
+| Mở rộng | +1 ngôn ngữ 149k (dịch AI lần đầu tới 20.000 từ + 5.000 từ dịch bài mới/tháng) · +10 trang 29k · +1 tên miền 29k · +5 GB 35k (7.000 ₫/GB, ngang giá dung lượng thêm của Cloud Server 60–70k/10 GB; giá vốn R2 + sao lưu ~1.000 ₫/GB) |
+
+Vì sao +1 ngôn ngữ là 149k: Weglot Starter €15/tháng (~460k) cho 1 ngôn ngữ, 10.000 từ; thuê dịch 150–400k/trang A4. 149k rẻ hơn cả hai mà vẫn đủ trả phần dịch AI.
+
+**Gói theo ngành**
+
+| Gói | Giá/tháng | Mua lẻ | Khách tiết kiệm | AI kèm theo/tháng | Lãi gộp* |
+|---|---|---|---|---|---|
+| Dùng thử miễn phí (đủ tính năng gói Sản phẩm; 300 MB, 2 tài khoản, 1 ngôn ngữ, tên miền con, noindex, quảng cáo nền tảng từ ngày 16) | 0 | — | — | 2.000 từ · 2 ảnh | chi phí tệ nhất ~50k/website (ước tính) |
+| Trang giới thiệu sản phẩm, dịch vụ (một trang chạy quảng cáo) | 129k | 129k | giá nền, không ưu đãi | 5.000 · 5 | 79% |
+| Website doanh nghiệp, tổ chức (tới 15 trang, Tin tức, Dịch vụ/năng lực, Dự án/hoạt động) — mọi doanh nghiệp, hội, quỹ, cơ quan | 299k | 376k | 20% | 10.000 · 10 | 81% |
+| **Website doanh nghiệp + Sản phẩm** (gợi ý; trọn gói trên + Sản phẩm, Tài liệu tải về, Nhận yêu cầu báo giá kèm tệp) | 499k | 643k | 22% | 20.000 · 15 | 81% |
+| Website doanh nghiệp + Đặt hàng (trọn gói Sản phẩm + đặt hàng lưu đơn, mã giảm giá; sắp mở bán) | 649k | 831k | 22% | 20.000 · 15 | 84% |
+| Đại lý | Liên hệ | | | | Từ 10 website, gắn thương hiệu riêng |
+
+Dùng thử (owner 08/12/2026 tối): đủ tính năng của «Website doanh nghiệp + Sản phẩm» vì đã có quảng cáo nền tảng và chưa lên Google; khách trả tiền để gắn tên miền, bỏ quảng cáo, lên Google. Bảng giá: Dùng thử là dải riêng phía trên, 4 gói trả phí một hàng (màn hẹp trượt ngang). Màn tùy chỉnh không còn ô chọn Một trang/Nhiều trang: loại website theo gói đã chọn.
+
+Thang gói (owner 08/12/2026 tối, thay các bản trước): một trục duy nhất, gói sau chứa trọn gói trước — Trang giới thiệu (một trang) → Website doanh nghiệp, tổ chức → + Sản phẩm (tầng 1) → + Đặt hàng (tầng 2) → + Thanh toán trực tuyến (tầng 3, tính giá sau). Không còn gói theo mục đích (tin tức, đa ngôn ngữ, tự chọn): đó là tiện ích chọn thêm trên nền Website doanh nghiệp. Ví dụ An Vinh = Website doanh nghiệp + Sản phẩm + Tuyển dụng + 3 ngôn ngữ = 939k/tháng (chỉ tiếng Việt: 529k).
+
+Gói tùy chỉnh (owner 08/12/2026): khách bỏ hoặc thêm từng việc từ gói đã chọn. Bậc giảm theo số việc (không tính trang, tên miền, dung lượng; mỗi ngôn ngữ tính một việc): 2 việc 5%, 3 việc 8%, 5 việc 12%, từ 7 việc 15% — luôn kém gói chọn sẵn (18–24%). Giá = mức thấp nhất giữa «tính từ đầu theo bậc» và «gói chọn sẵn nằm trọn trong lựa chọn + phần thêm theo bậc», rồi làm tròn xuống tận cùng 9.000 ₫; lãi gộp sàn 60% (kiểm 4.000 cấu hình ngẫu nhiên, thấp nhất 79%). Khi gộp thêm một gói cho cùng giá hoặc rẻ hơn mà được thêm việc, màn chọn gói gợi ý «Lấy thêm các việc này».
+
+Gói Dùng thử (owner 08/12/2026, thay bản trước): chạy ở tên miền con do nền tảng cấp, không thời hạn, xem và gửi link được, noindex. 15 ngày đầu không có quảng cáo; từ ngày 16 website hiện quảng cáo của chính nền tảng (khối tĩnh render phía máy chủ, không dùng mạng quảng cáo bên thứ ba, không vượt ngân sách JS 30KB, không gây xê dịch bố cục). Chân trang thay dòng bản quyền bằng «Đang dùng thử website từ <tên nền tảng>». Gắn tên miền riêng, bỏ quảng cáo và dòng dùng thử = gói trả phí. Gói «Website cho hội, tổ chức» đổi Tuyển dụng thành Dự án/chương trình (ngách B1); giá 399k; Duyệt nhiều cấp và Nhóm quyền là tùy chọn nâng cao, không nằm sẵn trong gói (owner 08/12 tối).
+
+Cách trình bày cho khách (owner 08/12/2026): khách không chọn theo tên gói mà theo việc website làm được. Tên gói là tên của kết quả (dùng trên hóa đơn và khi hỏi hỗ trợ); thẻ gói mở đầu bằng một câu «website giúp bạn …», rồi danh sách «Website của bạn làm được» viết bằng động từ của khách (sinh từ từng tính năng), cuối cùng mới tới «Hợp với: ngành …». Bảng so sánh dùng cùng câu đó cho mỗi dòng.
+
+\*Sau VAT, chi phí biên + giá vốn AI khi khách dùng hết; số giả định. Đối chiếu: Sapo Web Standard 499k, Haravan Standard 300k.
+
+**Gói miễn phí** (giữ như bản trước):
+- Website chỉ công khai khi gắn tên miền riêng. Gợi ý biz.vn, miễn phí 3 năm từ 01/01/2027 theo TT 149/2026/TT-BTC.
+- Tên miền phụ chỉ để xem thử, đặt noindex.
+- Xác minh số điện thoại. Website ghi «Tạo bởi…».
+- Chi phí thu hút khách khoảng 18k mỗi website mỗi tháng.
+
+**Dịch vụ thu một lần** (báo giá riêng, có trên `/bang-gia`): chuyển nhà kèm cài đặt; biên dịch viên đối tác duyệt bản dịch; bản chạy độc lập.
+
+
+**Khóa tính năng:**
+- Dùng lại `FeatureRegistry` / `ModuleCatalog`: `locales.extra` cho ngôn ngữ mua thêm, `ai.words_monthly` cho từ AI, `module.catalog` / `module.contacts` cho Sản phẩm và Biểu mẫu.
+- Đề xuất thêm: `site.pages_max`, `sections.*` (content_sections, **không** thêm `entries.type`), `forms.attachments` (website đang dùng ô tệp phải được giữ quyền), `contact.floating`, `contact.chat`, `tracking.integrations`.
+
+**Tạo website thứ hai:** màn «Tạo website mới · chọn gói» trên canvas — 3 bước, gợi ý gói theo lĩnh vực, tự gợi ý gói rẻ hơn khi mua lẻ vượt giá gói.
+
+**Vẫn mở:**
+- Gói đang gắn theo khách hàng, chưa theo từng website (ví dụ An Vinh có 3 website). Cần COUNCIL #1312.
+- Phỏng vấn 5–10 doanh nghiệp B2B về mức 569–749k.
+- Hợp đồng cổng thanh toán.
+- Gói «Cơ bản» 60.000 từ AI trong #1266 thuộc mô hình cũ: khách cũ giữ nguyên, gói mới dùng hạn mức ở bảng trên.
 
 ## 5. Thứ tự triển khai
 
