@@ -8,7 +8,7 @@ namespace App\Modules\Admin\Support\Ai;
  * One attempt at a channel, as AiUsageLedger::settle() records it: counts only (never a prompt, an
  * answer or a customer's name). `ulid` is made when the attempt starts (its time becomes the event's
  * created_at, so a replay of the same attempt is recognised); `book`/`units` are what the website is
- * charged, `releaseHeld` what it had held for this part; `limit` is the subscription's quota of that
+ * charged, `holdUlid` the part's hold (ai_usage_holds) the charge is taken from and lets go; `limit` is the subscription's quota of that
  * book; `period` the quota month (Y-m-01).
  */
 final readonly class AiAttempt
@@ -25,7 +25,7 @@ final readonly class AiAttempt
         public int $costMicroUsd = 0,
         public ?string $book = null,
         public int $units = 0,
-        public int $releaseHeld = 0,
+        public ?string $holdUlid = null,
         public ?int $limit = null,
         public ?int $part = null,
         public ?string $errorCode = null,

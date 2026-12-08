@@ -2462,6 +2462,7 @@
     "admin.audit.act.provisioning.plan.upgrade_invitation_changed": "Upgrade invitation changed",
     "admin.audit.act.tenancy.site.feature_overridden": "Website feature overridden",
     "admin.audit.act.provisioning.site.feature_overridden": "Website feature overridden",
+    "admin.audit.act.provisioning.site.ai_unpaused": "Website AI pause lifted",
     "admin.audit.act.tenancy.site.feature_override_cleared": "Website feature override removed",
     "admin.audit.act.provisioning.site.feature_override_cleared": "Website feature override removed",
     "admin.audit.act.provisioning.site.locale_changed": "Website languages changed",

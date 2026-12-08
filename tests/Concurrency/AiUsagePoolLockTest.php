@@ -22,14 +22,14 @@ use Illuminate\Support\Str;
 beforeEach(function (): void {
     seedTenancy(); // tenant 1: sites 1 and 2
     $admin = DB::connection('pgsql_admin');
-    $admin->statement('truncate ai_usage_events, ai_usage_monthly, ai_usage_daily restart identity');
+    $admin->statement('truncate ai_usage_holds, ai_usage_events, ai_usage_monthly, ai_usage_daily restart identity');
     $admin->statement('select public.ai_usage_months_ensure()');
     $admin->table('tenants')->insert(['ulid' => 'TENANT0000000000000000002', 'name' => 'T2', 'settings' => '{}', 'created_at' => now(), 'updated_at' => now()]);
     $admin->table('sites')->insert(['ulid' => 'SITEC000000000000000000001', 'tenant_id' => 2, 'code' => 'cccccc', 'name' => 'C', 'status' => 'active', 'created_at' => now(), 'updated_at' => now()]);
 });
 
 afterEach(function (): void {
-    DB::connection('pgsql_admin')->statement('truncate ai_usage_events, ai_usage_monthly, ai_usage_daily restart identity');
+    DB::connection('pgsql_admin')->statement('truncate ai_usage_holds, ai_usage_events, ai_usage_monthly, ai_usage_daily restart identity');
 });
 
 function aplAttempt(int $units): AiAttempt
@@ -74,7 +74,7 @@ function aplHoldOpen(int $site, int $units): void
         'select * from public.ai_usage_settle(p_ulid => ?, p_request_ulid => ?, p_attempt => 1::smallint, p_part => null, p_task => ?, '
         .'p_channel_id => 1, p_key_id => 1, p_status => ?, p_error_code => null, p_input_tokens => 0, p_output_tokens => 0, '
         .'p_cache_read_tokens => 0, p_cache_write_tokens => 0, p_images => 0::smallint, p_search_calls => 0::smallint, '
-        .'p_cost_micro_usd => 100, p_book => ?, p_units => ?, p_release_held => 0, p_limit => 100, p_period => ?::date, '
+        .'p_cost_micro_usd => 100, p_book => ?, p_units => ?, p_hold_ulid => null, p_limit => 100, p_period => ?::date, '
         .'p_latency_ms => null, p_user_id => null)',
         [$a->ulid, $a->requestUlid, $a->task, $a->status, $a->book, $units, $a->period],
     );
@@ -94,13 +94,16 @@ it('lets exactly one of two websites of a subscription take its last words', fun
         $admin->commit();
     }
 
-    // once the first committed, the second does not fit: refused, nothing counted
-    expect(aplSettle(2, 8))->toBe('quota')
-        ->and(aplSettle(2, 2))->toBe('settled')
+    // once the first committed, the second sees its count: only the 2 words left are charged
+    // (adapted: clamped and recorded with its cost, no longer refused), never past the pool
+    expect(aplSettle(2, 8))->toBe('clamped')
+        ->and(aplUsed(1))->toBe(100)
+        ->and(aplSettle(2, 1))->toBe('clamped')
         ->and(aplUsed(1))->toBe(100)
         ->and(aplUsed(2))->toBe(8)
-        ->and((int) $admin->table('ai_usage_monthly')->where('tenant_id', 1)->value('calls'))->toBe(3)
-        ->and($admin->table('ai_usage_events')->count())->toBe(4);
+        ->and((int) $admin->table('ai_usage_monthly')->where('tenant_id', 1)->value('calls'))->toBe(4)
+        ->and((int) $admin->table('ai_usage_monthly')->where('tenant_id', 1)->value('cost_micro_usd'))->toBe(400)
+        ->and($admin->table('ai_usage_events')->count())->toBe(5);
 });
 
 it('lets exactly one first settle of the month make the pool\'s row', function (): void {
@@ -113,8 +116,8 @@ it('lets exactly one first settle of the month make the pool\'s row', function (
         $admin->commit();
     }
 
-    expect(aplSettle(2, 60))->toBe('quota')
-        ->and(aplSettle(2, 40))->toBe('settled')
+    // adapted: the second charge is clamped to the 40 left instead of refused
+    expect(aplSettle(2, 60))->toBe('clamped')
         ->and(aplUsed(1))->toBe(100)
         ->and($admin->table('ai_usage_monthly')->where('tenant_id', 1)->count())->toBe(1);
 });

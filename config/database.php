@@ -101,6 +101,25 @@ return [
             'sslmode' => env('DB_SSLMODE', 'prefer'),
         ],
 
+        // The AI ledger's holds (Admin\Support\Ai\AiUsageLedger::hold/release): the same role and
+        // pool as `pgsql`, on a second connection so a hold commits at once, in its own transaction
+        // with its own SET LOCAL app.current_site_id, while the request's transaction runs on. Other
+        // workers then see the hold during the AI call, and the month's row is never locked by it.
+        'pgsql_ledger' => [
+            'driver' => 'pgsql',
+            'url' => env('DB_URL'),
+            'host' => env('DB_HOST', '127.0.0.1'),
+            'port' => env('DB_PORT', '5432'),
+            'database' => env('DB_DATABASE', 'laravel'),
+            'username' => env('DB_USERNAME', 'app_user'),
+            'password' => env('DB_PASSWORD', ''),
+            'charset' => env('DB_CHARSET', 'utf8'),
+            'prefix' => '',
+            'prefix_indexes' => true,
+            'search_path' => 'public',
+            'sslmode' => env('DB_SSLMODE', 'prefer'),
+        ],
+
         // Gate #1: privileged DDL/migration connection. Superuser/owner, DIRECT to
         // Postgres (bypasses PgBouncer). Run: php artisan migrate --database=pgsql_admin
         'pgsql_admin' => [

@@ -77,6 +77,7 @@ final class AiSpendCeiling
     /** Whether net − other cost − AI list cost × (1 + surcharge) ≥ net × floor (all VND). */
     public static function marginHolds(int $priceVnd, int $otherCostVnd, int $aiListCostVnd, int $floorBp, int $vatBp = 0, int $surchargeBp = 0): bool
     {
+        self::check($otherCostVnd >= 0, 'the non-AI cost is ≥ 0.');
         self::check($floorBp >= 0 && $floorBp <= 9999, 'the floor is 0–9999 basis points.');
         $net = self::netRevenueVnd($priceVnd, $vatBp);
 
