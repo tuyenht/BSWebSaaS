@@ -45,7 +45,7 @@ final class SecondFactorGuesses
         return max(1, RateLimiter::availableIn(self::key($user)));
     }
 
-    /** A try refused because the budget is spent; $factor is 'totp' or 'recovery'. */
+    /** A try refused because the budget is spent; $factor is 'totp', 'recovery' or 'passkey'. */
     public static function recordLocked(User $user, string $factor): void
     {
         Audit::record('auth.2fa.locked', [

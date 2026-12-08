@@ -79,6 +79,14 @@ class User extends Authenticatable implements MustVerifyEmail
     }
 
     /**
+     * @return HasMany<Passkey, $this>
+     */
+    public function passkeys(): HasMany
+    {
+        return $this->hasMany(Passkey::class);
+    }
+
+    /**
      * Users who hold any of $permissions on the current team (site): granted directly, or through
      * a role of that site or a role every site shares (site_id NULL). The same people as spatie's
      * permission() scope, asked by NAME through the same team-scoped relations: spatie's scope

@@ -36,10 +36,10 @@ final class NotificationLink
                 ? self::to(route('admin.forms.show', ['ulid' => $lead], false), 'lead') : null,
             'system.domain_problem', 'security.domain_taken_over' => self::to(route('admin.settings.domains', absolute: false), 'domains'),
             // The one kind also tells of two-step sign-in turned ON ('enabled') and of the app moved to a
-            // new phone ('moved', it stays on): nothing to turn back on there, so both lead to the
-            // reader's own account security, on the plane they read it on.
+            // new phone ('moved', it stays on), and of a passkey added or removed: nothing to turn back
+            // on there, so they lead to the reader's own account security, on the plane they read it on.
             'security.two_factor_disabled' => match ($data['sentence'] ?? null) {
-                'enabled', 'moved' => self::to(route(AdminPlane::prefix().'.account', ['tab' => 'security'], false), 'security'),
+                'enabled', 'moved', 'passkey_added', 'passkey_removed' => self::to(route(AdminPlane::prefix().'.account', ['tab' => 'security'], false), 'security'),
                 default => self::to(route('admin.settings.security', absolute: false), 'two_factor'),
             },
             'security.new_device_login' => self::to(route('admin.settings.security', absolute: false), 'devices'),

@@ -273,15 +273,18 @@ final class EmailChange
         }
     }
 
-    /** "nguyen.van@congty.vn" → "n***@congty.vn": enough for the old address to know it, no more. */
-    public static function mask(string $email): string
+    /**
+     * "nguyen.van@congty.vn" → "n***@congty.vn": enough for the old address to know it, no more.
+     * $hidden stands for the rest of the name (the sign-in step writes "n•••@congty.vn").
+     */
+    public static function mask(string $email, string $hidden = '***'): string
     {
         $at = strrpos($email, '@');
         if ($at === false || $at === 0) {
-            return '***';
+            return $hidden;
         }
 
-        return mb_substr(substr($email, 0, $at), 0, 1).'***'.substr($email, $at);
+        return mb_substr(substr($email, 0, $at), 0, 1).$hidden.substr($email, $at);
     }
 
     /**
