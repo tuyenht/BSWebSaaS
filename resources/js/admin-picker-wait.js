@@ -57,15 +57,28 @@ function focusOpener(frame) {
 // has a picker, so admin pages without one never load it
 let draw = null;
 let drawing = null;
+let source = () => import('./admin-picker-wait-frame.js');
 export function loadDrawing() {
-    drawing ??= import('./admin-picker-wait-frame.js').then((m) => {
+    drawing ??= source().then((m) => {
         draw = m.build;
         return draw;
+    }, (error) => {
+        // not fetched (the network, or a newer release's files): the next show asks again
+        drawing = null;
+        throw error;
     });
     return drawing;
 }
 
-function drawn(frame) {
+// tests only: start again without the drawing, fetched from `from`
+export function forgetDrawing(from) {
+    draw = null;
+    drawing = null;
+    source = from;
+}
+
+function drawn(wait) {
+    const frame = wait.frame;
     if (draw) {
         draw(frame);
         return;
@@ -76,7 +89,15 @@ function drawn(frame) {
         if (! frame.hidden && frame.dataset.state === 'failed') {
             frame.querySelector('[role="alert"] [data-wait-retry]')?.focus();
         }
-    }, () => {});
+    }, () => {
+        // no inside to show: this turn goes on as if there were no frame (the picker when it is in,
+        // Livewire's own word when it fails), never an empty backdrop
+        if (frame.pickerWait === wait && ! wait.done) {
+            wait.bare = true;
+            clearTimeout(wait.timer);
+            hide(frame);
+        }
+    });
 }
 
 function show(wait, doc) {
@@ -84,7 +105,7 @@ function show(wait, doc) {
     if (! frame) {
         return;
     }
-    drawn(frame);
+    drawn(wait);
     if (! frame.pickerOnKey) {
         // a new run of the frame (not a «Tải lại» in it): remember where the user was
         const active = doc.activeElement;
@@ -206,12 +227,15 @@ export function guard({ action, onFinish, onError, onFailure }, doc = document) 
     }
     const frame = opener ? ownOf(action.component, '[data-picker-wait]') : null;
     const again = frame?.pickerAgain === true;
-    const wait = frame ? { frame, action, dismissed: false, failed: false, handedOver: false, retired: false, done: false, timer: null } : null;
+    const wait = frame ? { frame, action, dismissed: false, failed: false, handedOver: false, bare: false, retired: false, done: false, timer: null } : null;
     if (wait) {
         opening.set(action.component, wait);
         show(wait, doc);
         frame.pickerAgain = false;
         onError?.(({ response, preventDefault }) => {
+            if (wait.bare) {
+                return;
+            }
             if (again && response?.status === 419) {
                 // the page itself has expired and trying again cannot help: Livewire asks to reload it
                 // (the page's guard for unsaved work asks first)
@@ -238,7 +262,7 @@ export function guard({ action, onFinish, onError, onFailure }, doc = document) 
         if (opening.get(action.component) === wait) {
             opening.delete(action.component);
         }
-        if (wait.retired) {
+        if (wait.retired || wait.bare) {
             return;
         }
         if (wait.dismissed) {

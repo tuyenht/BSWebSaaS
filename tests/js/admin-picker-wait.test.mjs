@@ -17,7 +17,7 @@ const dom = new JSDOM(`<!doctype html><html><body>
 const { window } = dom;
 globalThis.window = window;
 globalThis.document = window.document;
-const { guard, forPicker, opens, loadDrawing, QUIET_MS, SLOW_MS } = await import('../../resources/js/admin-picker-wait.js');
+const { guard, forPicker, opens, loadDrawing, forgetDrawing, QUIET_MS, SLOW_MS } = await import('../../resources/js/admin-picker-wait.js');
 const { build } = await import('../../resources/js/admin-picker-wait-frame.js');
 // a page with a picker fetches the frame's drawing at once; the tests start once it is in
 assert.equal(await loadDrawing(), build);
@@ -445,4 +445,69 @@ test('a frame on a part of the page added later is drawn on its first show, and 
     finish.forEach((cb) => cb());
     assert.equal(doc.activeElement, frame.querySelector('[role="alert"] [data-wait-retry]'));
     late.remove();
+});
+
+// a host with its own frame, not drawn yet, and an opener turn on it with its callbacks
+function lateHost(id) {
+    const el = doc.createElement('div');
+    el.setAttribute('wire:id', id);
+    el.innerHTML = '<div data-picker-wait hidden data-state="loading" data-upload="0" data-t="{}"></div>';
+    doc.body.appendChild(el);
+    const finish = [];
+    const error = [];
+    const failure = [];
+    let prevented = 0;
+    const a = { name: 'openImagePicker', params: [], component: { el, $wire: host.$wire }, metadata: { island: { name: 'mediaPicker', mode: 'morph' } }, origin: null, cancel() {} };
+    const run = () => guard({ action: a, onFinish: (cb) => finish.push(cb), onError: (cb) => error.push(cb), onFailure: (cb) => failure.push(cb) }, doc);
+    return {
+        el,
+        frame: el.querySelector('[data-picker-wait]'),
+        run,
+        finish: () => finish.forEach((cb) => cb()),
+        error: () => error.forEach((cb) => cb({ response: { status: 500 }, preventDefault: () => { prevented += 1; } })),
+        failure: () => failure.forEach((cb) => cb({})),
+        prevented: () => prevented,
+    };
+}
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+test('a frame shown before its drawing arrived is drawn when it lands, a failure meanwhile included', async () => {
+    let land;
+    forgetDrawing(() => new Promise((resolve) => { land = resolve; }));
+    const one = lateHost('late1');
+    one.run();
+    assert.equal(one.frame.hidden, false);
+    assert.equal(one.frame.querySelector('[data-wait-close]'), null, 'nothing drawn yet');
+    one.failure();
+    one.finish();
+    assert.equal(one.frame.dataset.state, 'failed');
+    land(await import('../../resources/js/admin-picker-wait-frame.js'));
+    await settle();
+    assert.ok(one.frame.querySelector('[data-wait-close]'));
+    assert.equal(doc.activeElement, one.frame.querySelector('[role="alert"] [data-wait-retry]'));
+    one.el.remove();
+});
+
+test('a drawing that cannot be fetched leaves no empty backdrop: that turn goes on without the frame, the next asks again', async () => {
+    forgetDrawing(() => Promise.reject(new Error('offline')));
+    const one = lateHost('late2');
+    one.run();
+    await settle();
+    assert.equal(one.frame.hidden, true, 'the empty backdrop is taken away');
+    one.error();
+    one.finish();
+    assert.equal(one.prevented(), 0, 'Livewire says what went wrong, as without the frame');
+    assert.equal(one.frame.hidden, true);
+
+    forgetDrawing(() => import('../../resources/js/admin-picker-wait-frame.js'));
+    const two = lateHost('late3');
+    two.run();
+    await settle();
+    assert.equal(two.frame.hidden, false);
+    assert.ok(two.frame.querySelector('[data-wait-close]'), 'fetched again and drawn');
+    two.finish();
+    assert.equal(two.frame.hidden, true);
+    one.el.remove();
+    two.el.remove();
+    await loadDrawing();
 });
