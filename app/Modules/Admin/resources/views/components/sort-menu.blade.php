@@ -4,6 +4,7 @@
     'lit' => false,
     'set',
     'copy' => '',
+    'named' => false,
 ])
 @php
     // The Sort button of a record list's tools row (canvas .ql-sort, K69): "⇅ Sắp xếp" opens a menu headed
@@ -15,6 +16,8 @@
     // $options: list<array{key: string, label: string, icon?: string|null}>. $active: the key in force.
     // $set: the host's public method a choice calls with the key, e.g. "setSort" — a fixed name, never input.
     // $copy: names a second Sort button on the same page (one per layout, the other hidden), so the menus' ids differ.
+    // $named: the button reads "Sắp xếp: Mới nhất" (the order in force) instead of "Sắp xếp" (board c-chuyen-huong);
+    // below a 37.5rem-wide container it keeps only the icon, its name and tooltip still saying the order.
     //
     // Opens with Enter, Space or ↓ (focus goes to the order in force); ↑ ↓ move through it, Home / End jump to
     // the first / last; Esc or Tab closes it and focus returns to the button. One item at a time is in the
@@ -52,7 +55,7 @@
             @click="open ? hide() : show()" @keydown.down.prevent="show()"
             class="{{ $pill }} {{ $state }}">
         <x-bs-admin::icon name="ri-arrow-up-down" @class(['size-4 shrink-0 group-aria-expanded:text-primary-text', 'text-primary-text' => $lit, 'text-text-muted' => ! $lit]) />
-        <span data-sort-text>{{ __('admin.list.sort') }}</span>
+        <span data-sort-text{!! $named ? ' class="@max-[37.5rem]:hidden"' : '' !!}>{{ $named ? $name : __('admin.list.sort') }}</span>
     </button>
     <div x-show="open" x-cloak x-ref="menu" id="{{ $menuId }}" role="menu" aria-label="{{ __('admin.list.sort_by') }}"
          @keydown.down.prevent="step(1)" @keydown.up.prevent="step(-1)" @keydown.home.prevent="edge(false)" @keydown.end.prevent="edge(true)"

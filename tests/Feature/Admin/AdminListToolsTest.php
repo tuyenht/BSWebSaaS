@@ -1,5 +1,8 @@
 <?php
 
+use Dom\Element;
+use Dom\HTMLDocument;
+
 /*
  * The list tools row: the search field and the Filter panel shared by every record list. The
  * field's name is the full label even when the visible hint is shorter; the Filter button says how
@@ -335,4 +338,46 @@ it('closes the filter sheet on Bỏ lọc only for a list that asks for it', fun
 
     expect($clear($make('')))->not->toContain('hide()')
         ->and($clear($make(':clear-closes="true"')))->toContain('hide()');
+});
+
+/** @return list<string> the group row's items in order: each group's key, «Khác» as "more" */
+function groupRowOrder(string $html): array
+{
+    $row = HTMLDocument::createFromString($html, LIBXML_NOERROR)->querySelector('nav > div');
+
+    return array_map(fn (Element $el): string => $el->getAttribute('data-g') ?? ($el->querySelector('[data-guide="tabs-more"]') !== null ? 'more' : '?'),
+        iterator_to_array($row?->children ?? []));
+}
+
+it('keeps Trash where the groups put it with :trash-end="false": no gap before it, «Khác» after the last group', function (): void {
+    $render = fn (string $extra): string => (string) $this->blade('<x-bs-admin::group-row :groups="$groups" active="all" model="group" label="Nhóm tệp" '.$extra.' />', ['groups' => statusGroups()]);
+    $trashClass = fn (string $html): array => preg_split('/\s+/', (string) HTMLDocument::createFromString($html, LIBXML_NOERROR)->querySelector('[data-g="trash"]')?->getAttribute('class')) ?: [];
+
+    // default: Trash at the far end, «Khác» before it
+    expect(groupRowOrder($render('')))->toBe(['all', 'used', 'unused', 'more', 'trash'])
+        ->and($trashClass($render('')))->toContain('ms-auto')
+        ->and($render(''))->toContain('trashEnd: true');
+    // in place: Trash right after the group before it, still pinned in the row, «Khác» last
+    $inPlace = $render(':trash-end="false"');
+    expect(groupRowOrder($inPlace))->toBe(['all', 'used', 'unused', 'trash', 'more'])
+        ->and($trashClass($inPlace))->not->toContain('ms-auto')
+        ->and($inPlace)->toContain('trashEnd: false')
+        ->toMatch('/data-g="trash" data-guide="tab-trash" data-pin="1"/');
+});
+
+it('names the order in force on the Sort button itself with named, and drops the words when its container is narrow', function (): void {
+    app()->setLocale('vi');
+    $options = [['key' => 'new', 'label' => 'Mới nhất'], ['key' => 'old', 'label' => 'Cũ nhất']];
+    $text = function (string $html): ?Element {
+        return HTMLDocument::createFromString($html, LIBXML_NOERROR)->querySelector('button[x-ref="button"] [data-sort-text]');
+    };
+
+    $plain = $text((string) $this->blade('<x-bs-admin::sort-menu :options="$o" active="old" set="setSort" />', ['o' => $options]));
+    $named = $text((string) $this->blade('<x-bs-admin::sort-menu :options="$o" active="old" set="setSort" named />', ['o' => $options]));
+
+    expect(trim((string) $plain?->textContent))->toBe('Sắp xếp')
+        ->and(trim((string) $named?->textContent))->toBe('Sắp xếp: Cũ nhất');
+    // the button keeps its name with the words hidden (aria-label carries the order)
+    expect(preg_split('/\s+/', (string) $named?->getAttribute('class')))->toContain('@max-[37.5rem]:hidden')
+        ->and(preg_split('/\s+/', (string) $plain?->getAttribute('class')))->not->toContain('@max-[37.5rem]:hidden');
 });
