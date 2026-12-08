@@ -17,6 +17,7 @@ use App\Modules\Theme\Components\ButtonLink;
 use App\Modules\Theme\Components\ComponentRegistry;
 use Illuminate\Support\Facades\Gate;
 use Livewire\Attributes\Locked;
+use Livewire\Attributes\Renderless;
 
 /**
  * The page editor's "Khi bấm nút" control for every block button (ButtonLink): pick what the button
@@ -188,6 +189,12 @@ trait EditsButtonActions
         }
     }
 
+    /**
+     * ✕, «Hủy», Escape or the backdrop on "Tải tệp" (the dialog's `dismiss`, called once the browser has hidden
+     * it): what it resets is drawn only inside that hidden dialog, so nothing is drawn again; the focus
+     * still goes back to the button's file row.
+     */
+    #[Renderless]
     public function closeButtonFilePicker(): void
     {
         $this->authorizeEditing();

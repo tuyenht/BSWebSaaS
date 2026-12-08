@@ -36,6 +36,7 @@ use Illuminate\View\View;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\On;
+use Livewire\Attributes\Renderless;
 use Livewire\Component;
 use LogicException;
 use RuntimeException;
@@ -652,6 +653,7 @@ final class Library extends Component
         $this->reparentOpen = true;
     }
 
+    #[Renderless]
     public function cancelReparent(): void
     {
         $this->reparentOpen = false;
@@ -803,6 +805,7 @@ final class Library extends Component
         $this->askFolderOpen = true;
     }
 
+    #[Renderless]
     public function cancelDeleteFolder(): void
     {
         $this->askFolderOpen = false;
@@ -889,6 +892,7 @@ final class Library extends Component
         $this->moveOpen = $this->picked !== [];
     }
 
+    #[Renderless]
     public function cancelMove(): void
     {
         $this->moveOpen = false;
@@ -953,6 +957,7 @@ final class Library extends Component
         $this->undoTrash = Cast::strings($rows->pluck('ulid')->all()); // after say(): this toast's Hoàn tác
     }
 
+    #[Renderless]
     public function cancelTrash(): void
     {
         $this->askTrashOpen = false;
@@ -1077,6 +1082,7 @@ final class Library extends Component
         return $this->purgeAll ? Media::onlyTrashed() : Media::onlyTrashed()->whereIn('ulid', $this->targets());
     }
 
+    #[Renderless]
     public function cancelPurge(): void
     {
         $this->askPurgeOpen = false;

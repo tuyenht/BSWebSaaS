@@ -1213,6 +1213,16 @@ final class Editor extends Component
     }
 
     /**
+     * The product's pictures are marked as already in the strip while the picker adds to it.
+     *
+     * @return list<int>
+     */
+    protected function pickerPickedIds(): array
+    {
+        return $this->imagePickerMode === 'gallery' ? $this->imageMediaIds : [];
+    }
+
+    /**
      * Gallery hook for the shared picker (gallery mode): append once — duplicates are the
      * UNIQUE(product_id, media_id) guard, app-side. The picker stays open for multi-pick.
      */

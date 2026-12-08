@@ -231,7 +231,7 @@
 
     @if ($manage)
         {{-- Add a name: 1 type it, 2 how to point it (or prove it is yours) --}}
-        <x-bs-admin::modal model="addOpen" size="wide" :title="__('admin.domains_dlg_title')" :subtitle="__('admin.domains_dlg_step', ['n' => $addStep])" :close-label="__('admin.domains_dlg_close')">
+        <x-bs-admin::modal model="addOpen" dismiss="closeAdd" size="wide" :title="__('admin.domains_dlg_title')" :subtitle="__('admin.domains_dlg_step', ['n' => $addStep])" :close-label="__('admin.domains_dlg_close')">
             @if ($addStep === 1)
                 <div>
                     <label for="tm-in" class="mb-1.5 block text-body font-medium text-text">{{ __('admin.domains_dlg_name_label') }} <span class="text-danger-text" aria-hidden="true">*</span></label>
@@ -274,13 +274,13 @@
 
             <x-slot:footer>
                 @if ($addStep === 1)
-                    <x-bs-admin::button variant="outline" color="secondary" wire:click="closeAdd">{{ __('admin.cancel') }}</x-bs-admin::button>
+                    <x-bs-admin::button variant="outline" color="secondary" @click="hide()">{{ __('admin.cancel') }}</x-bs-admin::button>
                     <x-bs-admin::button wire:click="submitAdd" wire:loading.attr="disabled" wire:target="submitAdd">
                         <span>{{ __('admin.domains_dlg_continue') }}</span>
                         <x-bs-admin::icon name="ri-arrow-right" :class="$glyph" />
                     </x-bs-admin::button>
                 @else
-                    <x-bs-admin::button variant="outline" color="secondary" wire:click="closeAdd">{{ __('admin.domains_dlg_later') }}</x-bs-admin::button>
+                    <x-bs-admin::button variant="outline" color="secondary" @click="hide()">{{ __('admin.domains_dlg_later') }}</x-bs-admin::button>
                     <x-bs-admin::button wire:click="checkFromAdd">
                         <x-bs-admin::icon name="ri-radar" :class="$glyph" />
                         <span>{{ __('admin.domains_dlg_check_now') }}</span>

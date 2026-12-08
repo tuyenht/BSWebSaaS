@@ -18,6 +18,7 @@ use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
+use Livewire\Attributes\Renderless;
 use Livewire\Attributes\Url;
 use Livewire\Component;
 
@@ -213,6 +214,7 @@ final class Index extends Component
         $this->endOpen = true;
     }
 
+    #[Renderless]
     public function cancelEnd(): void
     {
         $this->authorized();

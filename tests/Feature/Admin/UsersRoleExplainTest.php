@@ -189,6 +189,7 @@ it('opens «Nhóm này làm được gì?» from a member\'s row, an invitation\
         ->assertSee('Không được đổi cài đặt website')
         ->call('closeExplain')
         ->assertSet('explainOpen', false)
+        ->call('$refresh')
         ->assertDontSee(__('admin.members.x_title', ['role' => 'Biên tập']))
         ->call('openInvite')
         ->assertSee(__('admin.members.x_more'))
