@@ -314,6 +314,7 @@ final class Redirects extends Component
         ]);
     }
 
+    #[Renderless]
     public function closeEditor(): void
     {
         $this->authorized();

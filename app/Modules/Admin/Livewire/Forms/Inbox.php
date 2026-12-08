@@ -395,6 +395,7 @@ final class Inbox extends Component
         $this->exportError = '';
     }
 
+    #[Renderless]
     public function cancelExport(): void
     {
         $this->guardWrite();
@@ -467,6 +468,7 @@ final class Inbox extends Component
         $this->retentionOpen = true;
     }
 
+    #[Renderless]
     public function cancelRetention(): void
     {
         $this->guardWrite();
