@@ -333,11 +333,30 @@ it('deletes the chosen file and clears the preview when the dialog is closed in 
         $file = $page->get('csvFile');
         expect($file)->toBeInstanceOf(TemporaryUploadedFile::class)->and($file->exists())->toBeTrue();
 
-        // Escape, the backdrop or the × set csvOpen through entangle; no method is called
+        // a request that only carries the flag closed (the dialog's dismiss call carries it too)
         $page->set('csvOpen', false)
             ->assertSet('csvFile', null)->assertSet('csvReady', false)->assertSet('csvOkN', 0)->assertSet('csvOk', []);
 
         expect($file->exists())->toBeFalse();
+    });
+
+    expect(rimpRows(1))->toBe([]);
+});
+
+it('deletes the chosen file at once when the dialog is closed in the browser, drawing nothing again', function (): void {
+    $admin = blockLibraryUser(1, 'admin');
+
+    rimpIn(function () use ($admin): void {
+        $page = Livewire::actingAs($admin)->test(Redirects::class)->call('openCsv')
+            ->set('csvFile', rimpFile("vi,/mot,/dich-1,301\n"))->assertSet('csvReady', true);
+        $file = $page->get('csvFile');
+
+        // ✕, Escape or the backdrop: hidden in the browser, then dismiss="closeCsv" runs on the server
+        $page->call('closeCsv')
+            ->assertSet('csvOpen', false)->assertSet('csvFile', null)->assertSet('csvReady', false);
+
+        expect($page->effects)->not->toHaveKey('html')
+            ->and($file->exists())->toBeFalse();
     });
 
     expect(rimpRows(1))->toBe([]);

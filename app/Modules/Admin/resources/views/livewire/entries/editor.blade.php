@@ -651,7 +651,7 @@
                                  language (the cover is changed in the source), and the kept files are let go when the
                                  server says no, so no later device upload picks them up. --}}
                             @php($mayDrop = ! $sharedLock && (auth()->user()?->can('media.upload') ?? false))
-                            <button type="button" data-cover-pick wire:click="openCoverPicker" class="absolute inset-0 flex flex-col items-center justify-center gap-1.5 px-3 text-center text-[calc(0.8125rem+var(--user-text-boost))] leading-normal text-text transition-colors hover:bg-surface-hover"
+                            <button type="button" data-cover-pick wire:island="mediaPicker" wire:click="openCoverPicker" class="absolute inset-0 flex flex-col items-center justify-center gap-1.5 px-3 text-center text-[calc(0.8125rem+var(--user-text-boost))] leading-normal text-text transition-colors hover:bg-surface-hover"
                                     @if ($mayDrop) x-data x-on:dragover.prevent x-on:drop.prevent="if (window.bsStagePickerFiles($event.dataTransfer?.files, 'image/')) { $wire.dropCover().then((ok) => ok || (window.__pendingPickerFiles = null), () => (window.__pendingPickerFiles = null)); }" @endif>
                                 <x-bs-admin::icon name="ri-image-add" class="size-6 text-primary-text" />
                                 <span><span class="font-semibold text-primary-text">{{ __('entries.ed.cover_choose') }}</span>@if ($mayDrop)<br>{{ __('entries.ed.cover_drop') }}@endif</span>
@@ -664,7 +664,7 @@
                     </div>
                     @if ($cover)
                         @if ($mayPick)
-                            <x-bs-admin::button variant="outline" color="neutral" size="sm" class="w-full" wire:click="openCoverPicker" data-picker-focus>
+                            <x-bs-admin::button variant="outline" color="neutral" size="sm" class="w-full" wire:island="mediaPicker" wire:click="openCoverPicker" data-picker-focus>
                                 <x-bs-admin::icon name="ri-image-add" :class="$glyph" /> {{ __('entries.ed.cover_change') }}
                             </x-bs-admin::button>
                         @endif
@@ -952,14 +952,21 @@
              stale question). «Xem khác biệt» shows each field that differs; «Lấy bản mới» keeps this
              form's text on this device first (the «Khôi phục» band), then takes the saved version;
              «Giữ bản của tôi» saves over it. Escape or the backdrop close it without saving. Below
-             600px it is a sheet from the bottom. --}}
-        <div wire:key="entry-stale-{{ md5(json_encode($stale['print'])) }}" data-entry-stale
+             600px it is a sheet from the bottom. Escape or the backdrop hide it at once (`shut`) and focus
+             goes back; the server then drops it without drawing the page again (it leaves with the next
+             redraw). `asked` gives the same question asked again a new key, so it shows instead of the
+             hidden one. --}}
+        <div wire:key="entry-stale-{{ $asked }}-{{ md5(json_encode($stale['print'])) }}" data-entry-stale
              x-data="{
                 diff: false,
                 keepFailed: false,
+                shut: false,
                 opener: null,
+                left: false,
                 init() { this.opener = document.activeElement; },
-                destroy() { const o = this.opener; if (o && o.isConnected) { o.focus(); } },
+                // once: on the close (the question is only hidden then) or when it leaves the page
+                back() { if (this.left) { return; } this.left = true; const o = this.opener; if (o && o.isConnected) { o.focus(); } },
+                destroy() { this.back(); },
                 // True when the text is on this device now; false (a full or blocked store) keeps the
                 // question open, because taking the new version would lose it.
                 keep() {
@@ -971,7 +978,7 @@
                     return !!rec;
                 },
              }">
-            <x-bs-admin::modal state="true" close="$wire.closeStale()" size="narrow" compact alert :close-label="__('admin.dismiss')">
+            <x-bs-admin::modal state="! shut" close="shut = true; back(); $wire.closeStale()" size="narrow" compact alert :close-label="__('admin.dismiss')">
                 <x-slot:heading>
                     <span class="flex items-center gap-2.5">
                         <span class="inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--color-warning-text)_12%,var(--color-surface))] text-warning-text" aria-hidden="true">
@@ -1014,10 +1021,12 @@
              The move as its title, the reason in plain words; «Đóng» takes the focus and closes it, like
              Escape and the backdrop, keeping what was typed. When the change moved on elsewhere,
              «Tải lại» loads it into the form (asking first when edits would be replaced). --}}
-        <div wire:key="entry-refusal-{{ md5(json_encode($refusal)) }}" data-entry-refusal
+        <div wire:key="entry-refusal-{{ $asked }}-{{ md5(json_encode($refusal)) }}" data-entry-refusal
              x-data="{ shut: false, {{ \App\Modules\Admin\Livewire\Entries\Editor::REFUSAL_REFOCUS }} }">
-            {{-- `shut` hides it at once on «Đóng», Escape or the backdrop; the server then drops it --}}
-            <x-bs-admin::modal state="! shut" close="shut = true; $wire.closeRefusal()" size="narrow" compact alert describedby="entry-refusal-d" :close-label="__('admin.dismiss')">
+            {{-- `shut` hides it at once on «Đóng», Escape or the backdrop and focus goes back; the server then
+                 drops it without drawing the page again (it leaves with the next redraw). `asked` gives the
+                 same refusal again a new key, so it shows instead of the hidden one. --}}
+            <x-bs-admin::modal state="! shut" close="shut = true; back(); $wire.closeRefusal()" size="narrow" compact alert describedby="entry-refusal-d" :close-label="__('admin.dismiss')">
                 <x-slot:heading>
                     <span class="flex items-center gap-2.5">
                         <span class="inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--color-danger-text)_10%,var(--color-surface))] text-danger-text" aria-hidden="true">
@@ -1066,7 +1075,7 @@
         {{-- The shared «Chọn ảnh» (WithMediaLibraryPicker): the body's «Chèn ảnh», the cover and a block's
              picture (one each). Library pictures only: a picture taken from a link is always saved into
              the library, so the body never points elsewhere. --}}
-        @include('admin::partials.media-picker-modal', ['pickedIds' => [], 'editorLibraryOnly' => true])
+        @include('admin::partials.media-picker-modal')
     @endcan
     {{-- After a cover pick or «Bỏ ảnh» (design 07 notify): «Đã gỡ ảnh đại diện» carries «Hoàn tác». --}}
      <x-bs-admin::toast :message="$formToast" :seq="$formToastSeq" dismiss="closeFormToast" :undo="$formUndo !== null ? 'undoFormClear' : null" :raised="true" />

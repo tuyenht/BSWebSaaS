@@ -202,7 +202,7 @@
                         @endif
                         <span class="flex-1"></span>
                         @if ($mayAddImages)
-                            <x-bs-admin::button variant="outline" color="secondary" size="sm" wire:click="openImagePicker">
+                            <x-bs-admin::button variant="outline" color="secondary" size="sm" wire:island="mediaPicker" wire:click="openImagePicker">
                                 <x-bs-admin::icon name="ri-image-add" :class="$glyph" /> {{ __('catalog.ed.img_add') }}
                             </x-bs-admin::button>
                         @endif
@@ -213,7 +213,7 @@
                                 <x-bs-admin::icon name="ri-image-add" class="size-7" />
                                 <span>{{ $sharedLock ? $sharedWhy : __('catalog.ed.img_empty') }}</span>
                                 @if ($mayAddImages)
-                                    <x-bs-admin::button variant="outline" color="secondary" wire:click="openImagePicker">
+                                    <x-bs-admin::button variant="outline" color="secondary" wire:island="mediaPicker" wire:click="openImagePicker">
                                         <x-bs-admin::icon name="ri-image-add" :class="$glyph" /> {{ __('catalog.ed.img_choose') }}
                                     </x-bs-admin::button>
                                 @endif
@@ -265,7 +265,7 @@
                                     @endforeach
                                     @if ($mayAddImages)
                                         <div class="ped-imaddw" role="listitem">
-                                            <button type="button" class="ped-imadd" wire:click="openImagePicker" aria-label="{{ __('catalog.ed.img_add_media') }}" title="{{ __('catalog.ed.img_add_media_why') }}">
+                                            <button type="button" class="ped-imadd" wire:island="mediaPicker" wire:click="openImagePicker" aria-label="{{ __('catalog.ed.img_add_media') }}" title="{{ __('catalog.ed.img_add_media_why') }}">
                                                 <x-bs-admin::icon name="ri-add" class="size-6" /><span>{{ __('catalog.ed.img_add_short') }}</span>
                                             </button>
                                         </div>
@@ -634,6 +634,6 @@
 
     {{-- Shared library picker (WithMediaLibraryPicker): gallery mode marks already-attached
          images and stays open for multi-pick; editor mode inserts at the caret and closes. --}}
-    @include('admin::partials.media-picker-modal', ['pickedIds' => $imagePickerMode === 'gallery' ? $imageMediaIds : []])
+    @include('admin::partials.media-picker-modal')
     @include('admin::partials.video-embed-modal')
 </div>

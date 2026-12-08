@@ -311,7 +311,7 @@
                 $fromErr = $errors->first('edFrom');
                 $toErr = $errors->first('edTo');
             @endphp
-            <x-bs-admin::modal model="edOpen" :title="__($edUlid === null ? 'admin.rd.ed_add' : 'admin.rd.ed_edit')" :close-label="__('admin.rd.ed_close')">
+            <x-bs-admin::modal model="edOpen" dismiss="closeEditor" :title="__($edUlid === null ? 'admin.rd.ed_add' : 'admin.rd.ed_edit')" :close-label="__('admin.rd.ed_close')">
                 <div class="flex flex-col gap-4" x-on:rd-first-error.window="$nextTick(() => { const f = $el.querySelector('[aria-invalid=true]'); f && f.focus() })">
                     @if ($edAuto)
                         <x-bs-admin::alert color="info" icon="ri-information">{{ __('admin.rd.ed_auto', ['what' => $edAutoFor]) }}</x-bs-admin::alert>
@@ -367,7 +367,7 @@
                     </div>
                 </div>
                 <x-slot:footer>
-                    <x-bs-admin::button variant="outline" color="secondary" wire:click="closeEditor">{{ __('admin.cancel') }}</x-bs-admin::button>
+                    <x-bs-admin::button variant="outline" color="secondary" @click="hide()">{{ __('admin.cancel') }}</x-bs-admin::button>
                     <x-bs-admin::button color="primary" wire:click="save" wire:loading.attr="aria-busy" wire:target="save">
                         <x-bs-admin::icon name="ri-save-3" class="size-4" /> {{ __('admin.rd.ed_save') }}
                     </x-bs-admin::button>
@@ -379,7 +379,7 @@
              anything is written — the rows that will be added, and each one that will be skipped, with why --}}
         @if ($csvOpen)
             @php($csvFileErr = $csvError !== '' ? $csvError : $errors->first('csvFile'))
-            <x-bs-admin::modal model="csvOpen" :title="__('admin.rd.csv_title')" :close-label="__('admin.rd.csv_close')">
+            <x-bs-admin::modal model="csvOpen" dismiss="closeCsv" :title="__('admin.rd.csv_title')" :close-label="__('admin.rd.csv_close')">
                 <div class="flex flex-col gap-3 text-body text-text" data-rd-csv>
                     @if (! $csvReady)
                         <p class="m-0">{{ __('admin.rd.csv_how') }}</p>
