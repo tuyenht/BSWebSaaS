@@ -4,25 +4,15 @@
 > vốn bị `.gitignore` và đã lỗi thời). Chi tiết thiết kế ở `design.md`; tiến độ từng commit ở `git log`.
 > Không ghi SHA của prod ở đây (lỗi thời nhanh) — xem nhật ký deploy.
 
-## 0. Hiện trạng 07/12/2026 (hàng đợi PR — kiểm qua GitHub 07/12 23:35)
+## 0. Hiện trạng 08/12/2026 (kiểm qua GitHub 08/12 10:20)
 
-Chỗ tắc hiện nay là **PR chờ merge**, không phải thiếu việc. Không mở mạch mới cho tới khi hàng đợi dưới đây vơi.
-
-| Thứ tự | PR | Việc | Trạng thái 07/12 | Bước tiếp |
-|---|---|---|---|---|
-| 1 | #1272 | Bảng giá AI theo nhà cung cấp (`AiCatalogSeeder`) | CI xanh, không xung đột | Owner merge |
-| 2 | #1266 | Sổ hạn mức AI dùng chung theo gói (giữ chỗ có hạn) | CI xanh, không xung đột; trùng `FeatureRegistry.php` với #1274 | Owner merge sau #1272 → tệp release + issue `server-task` (migration 2108, nạp seeder một lần, `plan_features` `ai.words_monthly`) |
-| 3 | #1292 | Khóa truy cập (passkey) ở bước 2 đăng nhập | CI xanh; chờ phòng code port 2 màn mới (board 23 + `c-buoc-2-dang-nhap`) và cách C | Owner merge khi port xong → release |
-| 4 | #1274 | Tab «Tính năng» trong chi tiết website | CI xanh; trùng `FeatureRegistry.php` (#1266), `modal.blade.php` + `asset-budget.json` (#1298) | Cập nhật theo `main` sau #1266, chạy lại CI rồi merge |
-| 5 | #1298 | Admin đóng hộp thoại phía trình duyệt trước | CI đang chạy | Merge khi xanh |
-| 6 | #1207, #1199 | Sửa builder (lịch sử khung xem trước) · 55 mẫu trang theme default | **Giữ** theo lệnh owner 03/12: tạm dừng mọi việc Trình dựng tới khi owner thiết kế lại (cùng #1176, #1194, #1197) | Không merge. #1207 chỉ sửa lỗi «gửi lại dữ liệu», không đổi giao diện: mở khi owner nhắn «mở #1207» |
-| 7 | #1182 | «Thay tệp» trong thư viện media | **Xung đột** với `main` + CI đỏ (Pest shard 3) | Giao một phiên gỡ xung đột (opus: đường upload là §2.5) |
-| 8 | #1194 → #1197 | Kéo thả/sao chép khối · hỏi trước khi áp mẫu | Xếp chồng trên nhánh của #1176; CI đỏ | Chờ #1176 (owner) — không tự xử lý |
-| 9 | #906, #1269 | Valkey 8.1.12 (bản vá) · FrankenPHP 1.14.1 | CI xanh | #906 merge được; #1269 sau đợt release AI, chạy thử worker pool + D14 trên máy thật trước (§6 tier 2) |
-
-**Mạch đang chạy:** điều phối AI nhiều nhà cung cấp (P0+P1 trên prod; còn #1266/#1272 + tính giá vốn thật từ `ai_model_prices`) · khóa truy cập bước 2 (#1292) · giai đoạn 2 đăng nhập không mật khẩu (#1296, COUNCIL — chỉ bắt đầu sau khi #1292 lên prod 2–4 tuần).
-
-**Còn chờ owner chọn:** hạn mức gói Cơ bản · chuyển phần dịch sang Haiku 5.5 sau `ai:eval` · 3 quyết định của #1296.
+- ✅ **Bản 27** (#1272 + #1266, sổ hạn mức AI + bảng giá AI theo nhà cung cấp) đã lên prod 08/12 09:50 (#1310, #1311; phòng TT3 kiểm độc lập: 146 OK, 0 lỗi). Hạn mức `ai.words_monthly` theo gói đã đúng số owner chốt; không website nào ghi đè.
+- 🔶 **Bản 28** = #1292 (khóa truy cập ở bước 2): CI đang chạy → soát Opus + Fable → owner merge → deploy. **`main` khóa cho tới khi bản 28 lên prod** (ngoại lệ: PR chỉ sửa tài liệu). #1313 (giá Haiku/Sonnet 5.5) cũng phải chờ hoặc được TT xác nhận đi cùng bản nào.
+- ⏳ Sau bản 27: `ai:eval` so Haiku 5.5 với mô hình dịch hiện tại (phòng TT) → owner quyết.
+- ⏳ **Dòng 130** (khung chờ hộp Chọn ảnh): thiết kế xong (canvas bảng 13), giao phòng Design port; merge sau bản 28.
+- ⏳ **Dòng 126** (giá, gói mua thêm, tên theo ngôn ngữ, bảng giá công khai): owner chốt phương án C 08/12 (#1312); thiết kế 2 bảng đã lên canvas; chờ owner duyệt → COUNCIL backend (schema giá theo ngày hiệu lực, gói mua thêm, bản dịch, hợp đồng `BillingGateway` / WHMCS) trước khi code.
+- Sau bản 28, mở hàng đợi lần lượt: #906 (Valkey, ghi «tạo lại container Valkey» vào tệp phát hành) → #1274 (chờ owner duyệt 4 chỗ lệch) → #1182 (soát Opus, đường tải tệp lên) → #1269 FrankenPHP (thử worker pool + D14 trên máy thật trước). Trình dựng giữ nguyên lệnh tạm dừng 03/12: #1176, #1194, #1197, #1199; #1207 chỉ mở khi owner nhắn «mở #1207».
+- ⏭ Giai đoạn 2 đăng nhập không mật khẩu (#1296, đã chốt 3 quyết định): sau khi bản 28 chạy ổn 2–4 tuần.
 
 **Website khách An Vinh (02/11):** ✅ lát A — đầu trang, chân trang, dải tiêu đề (#344) → 🔶 lát B — slider, thẻ dịch vụ/sản phẩm/dự án/tin, danh sách dạng thẻ có lọc chuyên mục, phân trang không COUNT, trang đo `/do-kiem` trong CI (PR mở) → ⬜ các trang còn lại theo demo.
 
