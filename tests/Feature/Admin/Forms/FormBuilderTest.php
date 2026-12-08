@@ -767,3 +767,31 @@ it('draws a form\'s card as the board does: its switch on the buttons\' row belo
     $edit = $row->querySelector('.list-c-act [data-row-btn]');
     expect((string) $edit->getAttribute('class'))->toContain('border-border-input')->toContain('bg-surface')->not->toMatch('#(^|\s)bg-admin-primary/10(\s|$)#');
 });
+
+it('draws the list\'s tool row as the board does: the search across the row, «Liên hệ đã nhận» an outlined button with the filter mark', function (): void {
+    $manager = builderManager();
+    seedBuilderForm(1, 'bao-gia', 'Yêu cầu báo giá');
+
+    $html = $this->actingAs($manager)->get('http://a.test/admin/form-builder')->assertOk()->getContent();
+    $dom = HTMLDocument::createFromString((string) $html, LIBXML_NOERROR);
+    $filters = $dom->querySelector('.list-filters');
+    expect($filters)->not->toBeNull();
+
+    // the search box grows to the filter button: nothing caps its width
+    $search = $filters->parentElement->firstElementChild;
+    expect($search->querySelector('#forms-search'))->not->toBeNull()
+        ->and((string) $search->getAttribute('class'))->toContain('flex-[1_1_')->not->toContain('max-w-');
+
+    // from 900px «Liên hệ đã nhận» is the board's plain button (.sx-btn: square corners, the field edge on the card
+    // fill) while it filters nothing and is closed, and carries the filter mark of «Lọc», not the envelope
+    $outline = (string) $filters->getAttribute('class');
+    $idle = "[&_[data-fsec][data-act='0']:not([aria-expanded=true])]";
+    expect($outline)->toContain('[&_[data-fsec]]:rounded ')
+        ->toContain($idle.':border-border-input')
+        ->toContain($idle.':bg-surface ')
+        ->toContain("[&_[data-fsec][data-act='0']:not([aria-expanded=true]):hover]:bg-surface-hover");
+    $leads = $filters->querySelector('button[data-fsec="leads"]');
+    $lf = $filters->querySelector('button[data-lf]');
+    expect($leads)->not->toBeNull()->and($lf)->not->toBeNull()
+        ->and($leads->querySelector('svg path')->getAttribute('d'))->toBe($lf->querySelector('svg path')->getAttribute('d'));
+});
