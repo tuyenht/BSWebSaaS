@@ -78,7 +78,7 @@ Nguồn số liệu trên canvas: `ai-quota.js › BSAI.PRICING` (bản 17967213
 | Khách hàng | Biểu mẫu hỏi giá kèm bản vẽ 79k (đã có trong ứng dụng từ 23/11) · Chat trực tuyến có AI trả lời 99k (sắp có; chat Zalo OA/Messenger/Tawk.to đã miễn phí qua Tích hợp) |
 | Bán hàng (sắp có) | Giỏ hàng & quản lý đơn hàng (COD, VietQR) 149k · Mã giảm giá 39k |
 | Làm việc nhóm | Duyệt bài nhiều cấp 79k · Nhóm quyền tùy chỉnh 49k |
-| Mở rộng | +1 ngôn ngữ 149k (dịch AI lần đầu tới 20.000 từ + 5.000 từ dịch bài mới/tháng) · +10 trang 29k · +1 tên miền 29k · +5 GB 29k |
+| Mở rộng | +1 ngôn ngữ 149k (dịch AI lần đầu tới 20.000 từ + 5.000 từ dịch bài mới/tháng) · +10 trang 29k · +1 tên miền 29k · +5 GB 35k (7.000 ₫/GB, ngang giá dung lượng thêm của Cloud Server 60–70k/10 GB; giá vốn R2 + sao lưu ~1.000 ₫/GB) |
 
 Vì sao +1 ngôn ngữ là 149k: Weglot Starter €15/tháng (~460k) cho 1 ngôn ngữ, 10.000 từ; thuê dịch 150–400k/trang A4. 149k rẻ hơn cả hai mà vẫn đủ trả phần dịch AI.
 
