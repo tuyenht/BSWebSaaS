@@ -78,6 +78,13 @@
     }
     $ariaSort = fn (string $key): string => $sortOn !== $key ? 'none' : (\App\Modules\Admin\Support\Catalog\ProductListQuery::SORTS[$key] === 'asc' ? 'ascending' : 'descending');
     $title = __('catalog.title');
+    // The role strip over the list (data and empty states): the member's role, the website's product mode with what
+    // customers see in it (a title, and read out), «Đổi» to the product settings for who may change them, and what
+    // the member may do here.
+    $member = auth()->user();
+    $stripRole = ($member instanceof \App\Modules\Identity\Models\User ? \App\Modules\Rbac\Support\RoleLabel::topOf($member) : null) ?? __('entries.role_member');
+    $stripMode = $selling ? 'commerce' : 'brochure';
+    $stripSettings = $member instanceof \App\Modules\Identity\Models\User && $member->can('settings.manage');
     $statusText = fn (string $status): string => __('catalog.tab_'.$status);
     // what the status menu offers from each state (the ones the row is not already in)
     $statusMoves = ['published' => ['archived', 'draft'], 'draft' => ['published', 'archived'], 'archived' => ['published', 'draft']];
@@ -167,6 +174,25 @@
         @endif
     </x-bs-admin::screen-head>
 
+    @unless ($failed)
+        <section aria-label="{{ __('catalog.role_aria') }}" data-role-strip class="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 rounded-md border border-border bg-surface px-3.5 py-2 text-small text-text">
+            <x-bs-admin::icon name="ri-shield-user" class="size-ic shrink-0 text-primary-text" />
+            <span class="inline-flex items-center whitespace-nowrap rounded-full bg-primary/12 px-2.5 py-0.5 text-caption font-bold text-primary-text">{{ $stripRole }}</span>
+            <span class="inline-flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1" title="{{ __('catalog.mode_tip_'.$stripMode) }}">
+                <span data-mode-chip class="inline-flex min-h-6 max-w-full items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-caption font-semibold text-primary-text">
+                    <x-bs-admin::icon :name="$selling ? 'ri-shopping-bag-3' : 'ri-presentation'" class="size-[calc(0.8125rem+var(--user-text-boost))] shrink-0" />{{ __('catalog.mode_chip_'.$stripMode) }}
+                </span>
+                <span class="sr-only">{{ __('catalog.mode_tip_'.$stripMode) }}</span>
+                @if ($stripSettings)
+                    <span class="text-text-muted" aria-hidden="true">·</span>
+                    <x-bs-admin::button variant="ghost" color="primary" size="sm" class="-my-2" :href="route('admin.settings.catalog')" data-mode-change
+                        aria-label="{{ __('catalog.mode_change_aria') }}" title="{{ __('catalog.mode_change_aria') }}">{{ __('catalog.mode_change') }}</x-bs-admin::button>
+                @endif
+            </span>
+            <span class="min-w-0 flex-[1_1_16.25rem] [overflow-wrap:anywhere]">{{ $canManage ? __('catalog.role_text_manage') : __('catalog.role_text_view') }}</span>
+        </section>
+    @endunless
+
     @if ($failed)
         <x-bs-admin::card flush role="alert" data-state="error" class="min-w-0 p-6 text-center">
             <x-bs-admin::icon name="ri-wifi-off" class="mx-auto size-8 text-text-muted" />
@@ -208,7 +234,7 @@
                  {{-- the row's "Xem" button shows from 600 on: always on a card line, and in the table only while the name column keeps 340px (+6px per pixel of text boost) after the button takes its room, measured as if the button were not there so showing it cannot flip the decision; a short landscape screen has none --}}
                  fitXv(rem, boost) { const main = this.$refs.rows?.querySelector('.list-rows .list-hd .list-c-main'); let back = 0; this.$refs.rows?.querySelectorAll('[data-row-view]').forEach((b) => { if (b.getClientRects().length) { back = Math.max(back, b.getBoundingClientRect().width + (parseFloat(getComputedStyle(b.parentElement).columnGap) || 0)); } }); this.xv = this.mode === 'cols' && !! main && main.getBoundingClientRect().width + back - 6 * rem >= 340 + 6 * boost; },
                  get xvVis() { return ! this.lowH && (this.mode === 'line' || (this.mode === 'cols' && this.xv)); },
-                 {{-- as the table narrows or the text grows, the label, category, stock and price columns fold into the line under the name (in that order) until the name keeps the shared minimum; one pass: clear the fold, read every width, write the fold once --}}
+                 {{-- as the table narrows or the text grows, the label, category, stock and price columns fold into the line under the name (in that order) until the name keeps the shared minimum; from a 1366px window up they stand as columns only within what the table gained over its width at 1366 (at 1366 itself all four sit under the name, price under the path); one pass: clear the fold, read every width, write the fold once --}}
                  foldCols(rem, boost) {
                      const list = this.$refs.rows?.querySelector('.list-rows'), head = list?.querySelector('.list-hd'), main = head?.querySelector('.list-c-main');
                      if (! list || ! main) { return; }
@@ -217,6 +243,7 @@
                          list.removeAttribute('data-fold');
                          const cols = ['badge', 'cat', 'stock', 'price'].map((k) => [k, head.querySelector('.list-c-' + k)?.getBoundingClientRect().width ?? 0]);
                          out = window.bsListFold.nameFold(main.getBoundingClientRect().width - 3.75 * rem, cols, boost);
+                         out = out.concat(window.bsListFold.wideFold(window.bsListFold.wideSpare(list), cols, out));
                      }
                      this.fold = out.join(' ');
                      this.fold === '' ? list.removeAttribute('data-fold') : list.setAttribute('data-fold', this.fold);
@@ -451,12 +478,15 @@ JS, ['@ULID@' => (string) Js::from($product->ulid)]) : '{}';
                                                 <span x-show="slugErr !== ''" role="alert" class="mt-1 flex items-start gap-1 font-sans text-caption text-danger-text"><x-bs-admin::icon name="ri-error-warning" class="mt-0.5 size-3.5 shrink-0" /><span x-text="slugErr"></span></span>
                                             </span>
                                         @endif
+                                        {{-- the price stands right under the SKU and path (a line of its own while the table folds it in) --}}
+                                        @if ($selling)
+                                            <span class="list-m" data-for="price" x-show="vPrice">{{ $priceText }}@if ($oldText !== null) <span class="list-old">{{ __('catalog.price_old_card', ['price' => $oldText]) }}</span>@endif</span>
+                                        @endif
                                         <x-bs-admin::list.langs :locales="$locales" :source="$locale" :name="$name" show="vLangs"
                                             :has="$langHas" :only="[$locale]" :note="! $trashed"
                                             :href="$canManage && ! $trashed ? fn (string $lc): string => route('admin.catalog.edit', ['ulid' => $product->ulid]) : null"
                                             :why="$langWhy" />
                                         @if ($selling)
-                                            <span class="list-m" data-for="price" x-show="vPrice">{{ $priceText }}@if ($oldText !== null) <span class="list-old">{{ __('catalog.price_old_card', ['price' => $oldText]) }}</span>@endif</span>
                                             <span class="list-m" data-for="stock" x-show="vQty">{{ $stockText }}</span>
                                         @endif
                                         <span class="list-m" data-for="cat" x-show="vCat">{{ $categoryName ?? __('catalog.cat_none') }}</span>

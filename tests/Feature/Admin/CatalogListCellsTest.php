@@ -11,6 +11,9 @@ use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteSetting;
+use Dom\Element;
+use Dom\HTMLDocument;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Number;
@@ -349,4 +352,101 @@ it('words a row edited today or yesterday in the short form of a card', function
         expect($html)->toContain(__('admin.list.edited_yesterday', ['time' => '08:15']))
             ->and($html)->toContain(__('admin.list.edited_today', ['time' => $zone->forDisplay($today->fresh()->updated_at)->format('H:i')]));
     });
+});
+
+/** The role strip above the list (board 08 .ql-role), or null when the page draws none. */
+function cellStrip(string $html): ?Element
+{
+    return HTMLDocument::createFromString('<!doctype html><html><body>'.$html.'</body></html>', LIBXML_NOERROR)->querySelector('section[data-role-strip]');
+}
+
+it('draws the role strip: the role, the selling mode with its meaning, «Đổi» to the settings, and what the member may do', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        cellSelling();
+        cellProduct('Máy tiện', ['price' => 1000000]);
+        $owner = User::factory()->create();
+        grantRole($owner, 'cat-owner', ['catalog.view', 'catalog.manage', 'settings.manage']);
+
+        $strip = cellStrip(Livewire::actingAs($owner->fresh())->test(Index::class)->html());
+
+        expect($strip)->not->toBeNull();
+        // icon, role chip, mode group, sentence: in that order, as the board draws them
+        $parts = array_values(iterator_to_array($strip->children));
+        expect(array_map(fn (Element $e): string => strtolower($e->tagName), $parts))->toBe(['svg', 'span', 'span', 'span'])
+            ->and($strip->getAttribute('aria-label'))->toBe(__('catalog.role_aria'))
+            ->and(trim($parts[1]->textContent))->toBe('cat-owner')
+            ->and(trim($parts[3]->textContent))->toBe(__('catalog.role_text_manage'));
+
+        $mode = $parts[2];
+        expect($mode->getAttribute('title'))->toBe(__('catalog.mode_tip_commerce'))
+            ->and(trim((string) $mode->querySelector('[data-mode-chip]')?->textContent))->toBe(__('catalog.mode_chip_commerce'))
+            ->and($mode->querySelector('[data-mode-chip] svg'))->not->toBeNull()
+            // the meaning is read out, not only shown on hover
+            ->and(trim((string) $mode->querySelector('.sr-only')?->textContent))->toBe(__('catalog.mode_tip_commerce'));
+
+        $change = $mode->querySelector('a[data-mode-change]');
+        expect($change)->not->toBeNull()
+            ->and($change?->getAttribute('href'))->toBe(route('admin.settings.catalog'))
+            ->and($change?->getAttribute('aria-label'))->toBe(__('catalog.mode_change_aria'))
+            ->and(trim((string) $change?->textContent))->toBe(__('catalog.mode_change'));
+    });
+});
+
+it('tells a member who may only view on a brochure website so, with no «Đổi»', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        cellProduct('Giới thiệu');
+        $viewer = User::factory()->create();
+        grantRole($viewer, 'cat-viewer', ['catalog.view']);
+
+        $strip = cellStrip(Livewire::actingAs($viewer->fresh())->test(Index::class)->html());
+
+        expect($strip)->not->toBeNull()
+            ->and(trim((string) $strip?->querySelector('[data-mode-chip]')?->textContent))->toBe(__('catalog.mode_chip_brochure'))
+            ->and($strip?->querySelector('[title]')?->getAttribute('title'))->toBe(__('catalog.mode_tip_brochure'))
+            ->and($strip?->querySelector('a[data-mode-change]'))->toBeNull()
+            ->and((string) $strip?->textContent)->toContain(__('catalog.role_text_view'))->not->toContain(__('catalog.role_text_manage'));
+    });
+});
+
+it('draws the role strip over an empty list too, and none over the error card', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $manager = cellManager();
+        expect(cellStrip(Livewire::actingAs($manager)->test(Index::class)->html()))->not->toBeNull();
+
+        cellProduct('Máy tiện');
+        DB::beforeExecuting(function (string $query): void {
+            if (str_contains($query, 'distinct on (product_id)')) {
+                throw new QueryException('pgsql', $query, [], new RuntimeException('server busy'));
+            }
+        });
+        $html = Livewire::actingAs($manager)->test(Index::class)->assertSee(__('catalog.error_title'))->html();
+        expect(cellStrip($html))->toBeNull();
+    });
+});
+
+it('puts the price under the SKU and path, before the languages and the stock, in the line under the name', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        cellSelling();
+        SiteLocale::query()->create(['locale' => 'en', 'is_default' => false, 'enabled' => true]);
+        $product = cellProduct('Máy tiện', ['price' => 1000000, 'stock' => 4, 'sku' => 'MT-1']);
+
+        $html = Livewire::actingAs(cellManager())->test(Index::class)->html();
+        $meta = HTMLDocument::createFromString('<!doctype html><html><body>'.cellRowOf($html, $product).'</body></html>', LIBXML_NOERROR)->querySelector('.list-meta');
+        $order = array_values(array_filter(array_map(fn (Element $e): string => (string) $e->getAttribute('data-for'), iterator_to_array($meta?->children ?? []))));
+
+        expect(array_slice($order, 0, 5))->toBe(['sku', 'slug', 'price', 'langs', 'stock']);
+    });
+});
+
+it('folds the price into its own line under the path, and lets the status column grow to its widest pill', function (): void {
+    $css = (string) file_get_contents(resource_path('css/admin-list.css'));
+
+    expect($css)->toMatch("/\\.list-rows\\[data-kind='catalog'\\]\\[data-fold~='price'\\] \\.list-m\\[data-for='price'\\]\\s*\\{\\s*flex: 0 0 100%;/")
+        ->toContain('[badge] fit-content(var(--list-w-badge)) [st] minmax(11.5rem, max-content) [act] auto [end];')
+        ->not->toContain('[st] 11.5rem [act]');
+
+    // from a 1366 window up, the side columns stand only within what the table gained over 1366
+    $source = (string) file_get_contents(app_path('Modules/Admin/resources/views/livewire/catalog/index.blade.php'));
+    expect($source)->toContain('window.bsListFold.nameFold(')
+        ->toContain('window.bsListFold.wideFold(window.bsListFold.wideSpare(list), cols, out)');
 });
