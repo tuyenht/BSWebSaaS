@@ -78,7 +78,7 @@ Nguồn số liệu trên canvas: `ai-quota.js › BSAI.PRICING` (bản 17967213
 | Khách hàng | Nhận yêu cầu báo giá kèm tệp 99k (module đặc thù B2B, owner 08/12 tối; đã có trong ứng dụng từ 23/11) · Chat trực tuyến có AI trả lời 99k (sắp có; chat Zalo OA/Messenger/Tawk.to đã miễn phí qua Tích hợp) |
 | Bán hàng (sắp có) | Giỏ hàng & quản lý đơn hàng (COD, VietQR) 149k · Mã giảm giá 39k |
 | Làm việc nhóm | Duyệt bài nhiều cấp 399k · Nhóm quyền tùy chỉnh 499k (tùy chọn nâng cao: phức tạp, ít phổ biến, không nằm sẵn trong gói nào — owner 08/12 tối) |
-| Mở rộng | +1 ngôn ngữ 149k (dịch AI lần đầu tới 20.000 từ + 5.000 từ dịch bài mới/tháng) · +10 trang 29k · +1 tên miền 29k · +1 GB 19k (owner 08/12 tối; giá vốn ~1k/GB; gói đã kèm 1–5 GB) |
+| Mở rộng | +1 ngôn ngữ 199k (dịch AI lần đầu tới 20.000 từ + 5.000 từ dịch bài mới/tháng) · +10 trang 29k · +1 tên miền 29k · +1 GB 19k (owner 08/12 tối; giá vốn ~1k/GB; gói đã kèm 1–5 GB) |
 
 Vì sao +1 ngôn ngữ là 149k: Weglot Starter €15/tháng (~460k) cho 1 ngôn ngữ, 10.000 từ; thuê dịch 150–400k/trang A4. 149k rẻ hơn cả hai mà vẫn đủ trả phần dịch AI.
 
@@ -99,7 +99,12 @@ Câu chữ (owner 08/12/2026 tối): không hứa kết quả nền tảng khôn
 
 Dung lượng theo gói (hiện trên thẻ và bảng so sánh): Trang giới thiệu 1 GB, Website doanh nghiệp 2 GB, + Sản phẩm 5 GB (Sản phẩm kèm 3 GB), Dùng thử 300 MB.
 
-Thang gói (owner 08/12/2026 tối, thay các bản trước): một trục duy nhất, gói sau chứa trọn gói trước — Trang giới thiệu (một trang) → Website doanh nghiệp, tổ chức → + Sản phẩm (tầng 1) → + Đặt hàng (tầng 2) → + Thanh toán trực tuyến (tầng 3, tính giá sau). Không còn gói theo mục đích (tin tức, đa ngôn ngữ, tự chọn): đó là tiện ích chọn thêm trên nền Website doanh nghiệp. Ví dụ An Vinh = Website doanh nghiệp + Sản phẩm + Tuyển dụng + 3 ngôn ngữ = 909k/tháng (chỉ tiếng Việt: 529k).
+Dịch vụ giá trị gia tăng (owner 08/12/2026 tối; giá ĐỀ XUẤT, giả định ~300.000 ₫/giờ công + AI viết nháp; đã gồm VAT; mua được cho mọi gói):
+- Thu một lần: Hoàn thiện dữ liệu trọn gói từ 4.990.000 (Trang giới thiệu 1.990.000 · Website doanh nghiệp 4.990.000 · + Sản phẩm 7.990.000) · Dựng lại từ website cũ từ 2.990.000 · Viết bài ban đầu 10 bài 1.490.000 · Biên dịch viên duyệt từ 1.990.000/ngôn ngữ · Giao diện riêng từ 5.000.000.
+- Hằng tháng (chăm sóc): Cơ bản 1.490.000 (4 bài, 10 cập nhật) · Tiêu chuẩn 2.490.000 (8 bài, 30 cập nhật, 2 banner) · Nâng cao 3.990.000 (16 bài, 100 cập nhật, 5 banner).
+- Đối chiếu P.A Việt Nam (08/12/2026): WebCare 1.500.000 / 2.500.000 / 4.000.000 ₫/tháng niêm yết, chưa VAT, kỳ 2 năm, gói tính theo lượt cập nhật; web dựng sẵn Web30s 199k–999k/tháng (199k đã có 4 GB, 75 trang, 2 ngôn ngữ).
+
+Thang gói (owner 08/12/2026 tối, thay các bản trước): một trục duy nhất, gói sau chứa trọn gói trước — Trang giới thiệu (một trang) → Website doanh nghiệp, tổ chức → + Sản phẩm (tầng 1) → + Đặt hàng (tầng 2) → + Thanh toán trực tuyến (tầng 3, tính giá sau). Không còn gói theo mục đích (tin tức, đa ngôn ngữ, tự chọn): đó là tiện ích chọn thêm trên nền Website doanh nghiệp. Ví dụ An Vinh = Website doanh nghiệp + Sản phẩm + Tuyển dụng + 3 ngôn ngữ = 1.039k/tháng (chỉ tiếng Việt: 529k).
 
 Gói tùy chỉnh (owner 08/12/2026): khách bỏ hoặc thêm từng việc từ gói đã chọn. Bậc giảm theo số việc (không tính trang, tên miền, dung lượng; mỗi ngôn ngữ tính một việc): 2 việc 5%, 3 việc 8%, 5 việc 12%, từ 7 việc 15% — luôn kém gói chọn sẵn (18–24%). Giá = mức thấp nhất giữa «tính từ đầu theo bậc» và «gói chọn sẵn nằm trọn trong lựa chọn + phần thêm theo bậc», rồi làm tròn xuống tận cùng 9.000 ₫; lãi gộp sàn 60% (kiểm 4.000 cấu hình ngẫu nhiên, thấp nhất 79%). Khi gộp thêm một gói cho cùng giá hoặc rẻ hơn mà được thêm việc, màn chọn gói gợi ý «Lấy thêm các việc này».
 
