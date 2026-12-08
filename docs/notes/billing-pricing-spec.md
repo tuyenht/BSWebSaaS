@@ -732,3 +732,13 @@ Ký hiệu bảng canvas dùng trong văn bản này:
 - **(d) Không đồng bộ gì với WHMCS.** WHMCS quản lý độc lập; sau này Bảo Sơn làm công cụ thay WHMCS. `BillingGateway` giai đoạn 1 = `SelfGateway`: chuyển khoản / VietQR với nội dung là mã đơn, nhân viên xác nhận «đã nhận tiền» trong ứng dụng (Action có Audit, idempotent). Bỏ webhook WHMCS khỏi kế hoạch PR; `billing_accounts.gateway` giữ CHECK (`whmcs`,`self`) để thay cổng sau không đổi schema.
 - **Thuế:** VAT **10%** (owner 08/12). `tax_code='vat'`, `vat_rate_bp=1000` mặc định; vẫn lưu theo từng giá.
 - **Màn «Tạo website mới · chọn gói»** đã có trên canvas (1796720885-bb79): 3 bước (website mới → chọn gói + tính năng thêm → xác nhận và thanh toán), gợi ý gói theo lĩnh vực, tự gợi ý gói rẻ hơn khi mua lẻ vượt giá gói, chưa trả sau 7 ngày thì về gói Dùng thử, giữ dữ liệu.
+
+**12.8 Gói tùy chỉnh (owner 08/12/2026 chiều) — COUNCIL, chờ owner duyệt phần lược đồ.**
+- **Luật giá** (canvas `ai-quota.js › PRICING.quote`, cùng một hàm cho màn «Tạo website mới · chọn gói» và bảng giá):
+  - Bậc giảm theo số việc chọn (không tính thêm trang / tên miền / dung lượng; mỗi ngôn ngữ = 1 việc): 2 → 5%, 3 → 8%, 5 → 12%, ≥ 7 → 15%. Luôn thấp hơn ưu đãi gói chọn sẵn (18–24%).
+  - Giá = min(Σ giá lẻ × (1 − bậc), min trên các gói chọn sẵn nằm trọn trong lựa chọn của (giá gói + phần thêm × (1 − bậc của phần thêm))); trùng đúng một gói → giá gói.
+  - Làm tròn XUỐNG tới số tận cùng 9.000 ₫. Không thấp hơn giá sàn §12.2. Kiểm 4.000 cấu hình ngẫu nhiên: 100% tận cùng 9.000, không vượt giá lẻ, lãi gộp thấp nhất 79%.
+  - AI kèm: theo gói chọn sẵn được dùng để tính giá; không có thì 5.000 từ + 1.000/việc, 5 ảnh + 1/việc.
+- **Máy chủ tự tính giá** (Action `QuoteSiteComposition`), không tin số tiền từ trình duyệt; mã đơn (billing_checkouts) lưu bản chụp thành phần + giá đã tính + phiên bản bảng giá.
+- **Lược đồ đề xuất:** `site_subscription_items (id, site_subscription_id FK CASCADE, feature_item_id FK RESTRICT, qty smallint CHECK 1..20, site_id + RLS)` — thành phần thực tế của từng website, `site_features` sinh từ đây như `SavePlanComposition`. Bậc giảm lưu ở cấu hình nền tảng (D6) `billing.custom_tiers` để owner chỉnh qua lịch đổi giá §12.2 (báo trước 15 ngày).
+- **Thêm/bớt việc khi website đang chạy:** giá mới = `quote(thành phần mới)`; thêm việc thu phần chênh theo số ngày còn lại của kỳ; bớt việc có hiệu lực từ kỳ sau. Chưa có màn hình cho việc này — chờ owner thiết kế.
