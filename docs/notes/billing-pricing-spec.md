@@ -717,3 +717,10 @@ Ký hiệu bảng canvas dùng trong văn bản này:
 **12.5 Kiểm chứng dữ kiện pháp lý (08/12).**
 - Nghị định 254/2026/NĐ-CP ngày 30/6/2026, hiệu lực 01/7/2026, thay NĐ 123/2020 và NĐ 70/2025: khớp EY, Crowe, MISA và công văn 4831/CT-CS của Cục Thuế (qua thuvienphapluat). Vẫn nên đọc văn bản gốc trước khi viết `EInvoiceIssuer`.
 - Luật Thuế GTGT 48/2024, Điều 5 khoản 21 (không chịu thuế) có nhắc sản phẩm và dịch vụ phần mềm theo nhiều nguồn; việc **thuê bao website SaaS có thuộc «dịch vụ phần mềm» hay là dịch vụ lưu trữ chịu 10%** vẫn phải kế toán/cơ quan thuế xác nhận. Canvas đang ghi 10% (owner 06/12: tính như hosting); `tax_code` theo từng giá giữ được cả hai khả năng.
+
+**12.6 Tiện ích miễn phí ở mọi gói (owner 08/12, sau §12.1).**
+- Tích hợp & theo dõi, biểu mẫu + hộp thư, nút liên hệ nổi, SEO, xuất dữ liệu là mặt hàng `kind='feature'` có giá 0 và cờ `is_included_everywhere`.
+- `SavePlanComposition` cấp các khóa này cho **mọi** gói, kể cả Dùng thử: `tracking.integrations`, `module.contacts`, `contact.floating`. Không tính vào «tổng giá lẻ», nhưng có tính vào giá sàn qua chi phí biên.
+- Gói chỉ có một nền website (Landing bán hàng 129k) được phép bán **đúng** giá nền: luật «rẻ hơn tổng giá lẻ» bỏ qua khi thành phần chỉ có một dòng nền.
+- Tính năng sắp có mới: `module.orders` (Giỏ hàng & đơn hàng, 149k) và `orders.coupons` (Mã giảm giá, 39k) cho gói «Cửa hàng trực tuyến» 479k. Gói có tính năng `is_coming_soon` thì không mở bán (`is_sold` không bật được) cho tới khi tính năng có.
+- Bảng giá hiện hành: product-direction §4 (PR #1338).
