@@ -8,6 +8,7 @@
     'navigate' => true,
     'label' => null,
     'short' => null,
+    'framedNarrow' => false,
 ])
 @php
     // Mirrors Velzon .btn / .btn-soft-* / .btn-outline-* / .btn-ghost-*.
@@ -38,6 +39,9 @@
     // `variant="outline" color="secondary"` is the same button: every board draws a bordered button
     // beside a main one, or on a list row (board 10's «Sửa» / «Mục con»), as the plain `.sx-btn` (field
     // edge, card fill, body ink, its icon 6px from its words), never in the secondary hue.
+    // `framed-narrow` gives a ghost button the field edge on the card fill where its container is
+    // narrower than 900px (56.25rem), as board 10 draws «Thu gọn» beside «Lọc» on one tools row;
+    // wider, it stays the plain ghost button. Off by default: every other ghost button is unchanged.
     // A button marked `aria-disabled="true"` (kept focusable so a tap can say why it is off) looks off
     // as the boards draw it (`.sx-btn[aria-disabled="true"]`): faded, with the not-allowed cursor.
     $neutral = $variant === 'outline' && in_array($color, ['neutral', 'secondary'], true);
@@ -90,7 +94,7 @@
     $tone = match ($variant) {
         'soft' => $soft[$color] ?? $soft['primary'],
         'outline' => $outline[$color] ?? $outline['primary'],
-        'ghost' => $ghost[$color] ?? $ghost['primary'],
+        'ghost' => ($ghost[$color] ?? $ghost['primary']).($framedNarrow ? ' @max-[56.24rem]:border @max-[56.24rem]:border-border-input @max-[56.24rem]:bg-surface' : ''),
         default => $solid[$color] ?? $solid['primary'],
     };
 
