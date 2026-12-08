@@ -62,6 +62,7 @@ it('stores a token encrypted, keeps it out of arrays and JSON, and reads it back
     expect($stored->secret_enc)->not->toBe($token)->not->toContain($token)
         ->and($stored->secret_last4)->toBe('9876')
         ->and($row->toArray())->not->toHaveKey('secret_enc')
+        ->and(trkAs(1, fn (SiteIntegrations $tools) => $tools->all()['meta']->getAttributes()))->not->toHaveKey('secret_enc')
         ->and($row->toJson())->not->toContain($token)->not->toContain((string) $stored->secret_enc)
         ->and(trkAs(1, fn (SiteIntegrations $tools) => $tools->secret('meta')))->toBe($token)
         ->and(trkAs(2, fn (SiteIntegrations $tools) => $tools->secret('meta')))->toBeNull();
@@ -98,6 +99,8 @@ it('accepts only what the page can send', function (array $args): void {
     'a share the page does not offer' => [['clarity', true, 'abcdef123', null, null, null, 33]],
     'a token too short to mask' => [['meta', true, '123456789012345', 'short-token-15c']],
     'a token longer than the table keeps' => [['meta', true, '123456789012345', str_repeat('ậ', 683)]],   // 683 characters, 2049 bytes
+    'a token with a C1 control character' => [['meta', true, '123456789012345', "EAAG-token\u{0085}-0123456789"]],
+    'a token that is not UTF-8' => [['meta', true, '123456789012345', "EAAG-token-\xff-0123456789"]],
     'a token on two lines' => [['meta', true, '123456789012345', "EAAG-first-line\nsecond-line"]],
     'an id with a line break' => [['tawk', true, "64f1a2b3c4d5e6f7a8b9c0d1/1h\nabc"]],
 ]);

@@ -78,20 +78,19 @@ final class TrackingProviders
         return isset(self::all()[$key]);
     }
 
-    /** Whether $value (already trimmed) is a well-formed id for the tool. */
     /** The longest id the table stores (site_integrations.public_id). */
     public const int ID_MAX = 2048;
 
     /**
-     * Whether $value (already trimmed) is a well-formed id for the tool: one line, no control
-     * characters, at most ID_MAX characters, and fitting the tool's pattern.
+     * Whether $value (already trimmed) is a well-formed id for the tool: valid UTF-8 with no control
+     * character (C0, DEL or C1, as the table's CHECK refuses them), at most ID_MAX characters, and fitting the tool's pattern.
      */
     public static function accepts(string $key, string $value): bool
     {
         $tool = self::get($key);
 
         return $tool !== null && $value !== '' && mb_strlen($value) <= self::ID_MAX
-            && preg_match('/[[:cntrl:]]/u', $value) === 0 && preg_match($tool['pattern'], $value) === 1;
+            && preg_match('/\p{Cc}/u', $value) === 0 && preg_match($tool['pattern'], $value) === 1;
     }
 
     /**

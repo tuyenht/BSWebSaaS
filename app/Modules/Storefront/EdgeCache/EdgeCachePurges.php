@@ -23,7 +23,7 @@ final class EdgeCachePurges
 {
     /**
      * Tables whose rows reach a public page (content, catalogue, menus, settings, theme, addresses,
-     * the block library a page places, the words the search suggestions match). Every tenant table
+     * the block library a page places, the words the search suggestions match, the tracking tags). Every tenant table
      * is here or in NOT_SHOWN (a test holds it).
      */
     public const array TABLES = [
@@ -31,7 +31,7 @@ final class EdgeCachePurges
         'content_section_categories', 'content_sections', 'entries', 'entry_search_words', 'entry_taxonomies', 'entry_translations', 'form_fields', 'forms',
         'media', 'mediables', 'menu_assignments', 'menu_item_translations', 'menu_items', 'menus',
         'product_images', 'product_site_words', 'product_taxonomies', 'product_translations', 'products', 'redirects', 'routes',
-        'site_features', 'site_locales', 'site_modules', 'site_profile_translations', 'site_profiles',
+        'site_features', 'site_integrations', 'site_locales', 'site_modules', 'site_profile_translations', 'site_profiles',
         'site_settings', 'taxonomies', 'taxonomy_search_words', 'taxonomy_translations',
     ];
 

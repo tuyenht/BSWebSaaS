@@ -7,13 +7,15 @@ use Illuminate\Support\Facades\DB;
  * A website's tracking and integration tools (`site_integrations`, the «Tích hợp & Theo dõi» page):
  * one row per website and tool once the tool has been switched on or given an id.
  *
- *  - UNIQUE (site_id, provider) is the save's conflict target, the reader's lookup (one query per
- *    website) and the index the site_id foreign key needs when a website is deleted.
+ *  - UNIQUE (site_id, provider): one id and one token per tool and website, as the page has one
+ *    field per tool; it is also the reader's lookup (one query per website) and the index the
+ *    site_id foreign key needs when a website is deleted.
  *  - provider is varchar + CHECK (D13), a lower-case code (`ga4`, `meta`, `zalo_oa`); the codes and
  *    what each tool may hold live in code (Storefront\Tracking\TrackingProviders), so a new tool
  *    needs no migration.
- *  - public_id is what the tool shows the world anyway (a GA4 measurement id, a pixel id, a webhook
- *    address); ≤ 2048 characters, one line.
+ *  - public_id is what the tool shows the world anyway (a GA4 measurement id, a pixel id, a chat
+ *    widget's property); ≤ 2048 characters, one line. A webhook address is not one: it works like a
+ *    password and is kept as a secret.
  *  - secret_enc is a server-only token (Conversions API access token, GA4 API secret, a webhook
  *    signing key) encrypted with the platform's settings key; it never reaches a page, a Livewire
  *    property, a cache or a queued job. secret_last4 lets the page say which one is stored.

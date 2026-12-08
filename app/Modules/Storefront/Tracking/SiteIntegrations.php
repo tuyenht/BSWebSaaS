@@ -26,12 +26,12 @@ final readonly class SiteIntegrations
 
     public function __construct(private SecretBox $box) {}
 
-    /** @return array<string, SiteIntegration> the website's tools by key (one query) */
+    /** @return array<string, SiteIntegration> the website's tools by key (one query; the ciphertext stays in the table) */
     public function all(): array
     {
         /** @var array<string, SiteIntegration> */
         return SiteIntegration::query()
-            ->select(['id', 'site_id', 'provider', 'enabled', 'public_id', 'secret_enc', 'secret_last4', 'load_strategy', 'tag_scope', 'sample_rate'])
+            ->select(['id', 'site_id', 'provider', 'enabled', 'public_id', 'secret_last4', 'load_strategy', 'tag_scope', 'sample_rate'])
             ->orderBy('provider')
             ->get()
             ->keyBy('provider')
@@ -68,7 +68,7 @@ final readonly class SiteIntegrations
             throw new InvalidArgumentException("[{$provider}] takes no token.");
         }
         $secret = $secret === null ? null : trim($secret);
-        if ($secret !== null && $secret !== '' && (mb_strlen($secret) < self::TOKEN_MIN || strlen($secret) > self::TOKEN_MAX || preg_match('/[[:cntrl:]]/u', $secret) === 1)) {
+        if ($secret !== null && $secret !== '' && (mb_strlen($secret) < self::TOKEN_MIN || strlen($secret) > self::TOKEN_MAX || preg_match('/\p{Cc}/u', $secret) !== 0)) {
             // shorter would make the last four shown on the page most of the token; longer than any tool issues
             throw new InvalidArgumentException("[{$provider}] token must be one line of ".self::TOKEN_MIN.'–'.self::TOKEN_MAX.' characters (bytes at most).');
         }
@@ -82,8 +82,9 @@ final readonly class SiteIntegrations
             throw new InvalidArgumentException("[{$provider}] does not offer a {$sampleRate}% share.");
         }
 
-        // a double submit or a second tab on a new tool finds the row the first one made (savepoint, no 500)
-        $row = SiteIntegration::query()->createOrFirst(['provider' => $provider]);
+        // read first, so an edit makes no failed insert; a double submit or a second tab on a new tool
+        // finds the row the first one made (createOrFirst in a savepoint, no 500)
+        $row = SiteIntegration::query()->firstOrCreate(['provider' => $provider]);
         $row->enabled = $enabled;
         $row->public_id = $publicId;
         if ($secret !== null) {

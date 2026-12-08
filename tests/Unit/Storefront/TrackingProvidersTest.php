@@ -19,6 +19,8 @@ it('accepts each tool’s own id and refuses another’s', function (string $too
     ['tiktok', 'CABCDEFGHIJK1', 'createElement'],
     ['tawk', '64f1a2b3c4d5e6f7a8b9c0d1/1habcde', "64f1a2b3c4d5e6f7a8b9c0d1/1h\nabc"],
     ['tawk', '64f1a2b3c4d5e6f7a8b9c0d1/1habcde', str_repeat('a', 2049)],
+    ['tawk', '64f1a2b3c4d5e6f7a8b9c0d1/1habcde', "64f1a2b3c4d5e6f7a8b9c0d1/1h\u{0085}abc"],   // a C1 control character, refused by the table too
+    ['tawk', '64f1a2b3c4d5e6f7a8b9c0d1/1habcde', "64f1a2b3c4d5e6f7a8b9c0d1/1h\xffabc"],       // not UTF-8
     ['reddit', 't2_abc123', 'abc123'],
 ]);
 
