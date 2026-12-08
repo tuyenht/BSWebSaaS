@@ -106,7 +106,6 @@
     background: linear-gradient(90deg, var(--color-surface-hover) 0%, color-mix(in srgb, var(--color-border) 70%, var(--color-surface)) 50%, var(--color-surface-hover) 100%);
     background-size: 300% 100%;
     animation: mp-sk-run 1.4s ease-in-out infinite;
-    border-radius: 6px;
 }
 @media (prefers-reduced-motion: reduce) {
     .mp-sk { animation: none; }

@@ -70,8 +70,8 @@ function action(name, { el = null, island = 'mediaPicker', directive = 'click', 
         run,
         finish: () => finish.forEach((cb) => cb()),
         // an error answer (500, an expired page): Livewire calls the error callbacks, then the finish ones
-        error: () => {
-            error.forEach((cb) => cb({ response: { status: 500 }, body: '', preventDefault: () => { prevented += 1; } }));
+        error: (status = 500) => {
+            error.forEach((cb) => cb({ response: { status }, body: '', preventDefault: () => { prevented += 1; } }));
             finish.forEach((cb) => cb());
         },
         // no answer at all (a lost connection)
@@ -205,7 +205,7 @@ test('the frame says «loading» and busy at once, and «slow» after 8 seconds 
     assert.equal(state(), 'loading');
     mock.timers.tick(1);
     assert.equal(state(), 'slow');
-    assert.equal($('wait').getAttribute('aria-busy'), 'true');
+    assert.equal($('wait').getAttribute('aria-busy'), 'false', 'the slow notice is said, so the frame is no longer busy');
     one.finish();
     assert.equal($('wait').hidden, true);
     assert.equal(state(), 'loading', 'the next open starts from the start');
@@ -262,7 +262,7 @@ test('«Thử lại» sends the same opener again as a new turn, once however of
     assert.deepEqual([sent[0].name, sent[0].options, sent[0].method, sent[0].params], ['mediaPicker', { name: 'mediaPicker', mode: 'morph' }, 'openBlockImagePicker', ['0.props.bg_image']]);
     assert.equal(state(), 'loading');
     assert.equal($('wait').hidden, false);
-    assert.equal(doc.activeElement, $('block'), 'the picker that arrives gives focus back to the opener');
+    assert.equal(doc.activeElement, $('cancel'), 'focus stays in the frame while the new turn is on its way');
     // while the new turn is on its way, the page's openers stay blocked
     const other = action('openCoverPicker', { el: $('cover') });
     other.run();
@@ -337,4 +337,46 @@ test('✕ / «Hủy» hide the loading frame like Escape', () => {
     one.finish();
     assert.equal(closed, 1);
     picker.remove();
+});
+
+test('an expired page: the first answer leaves «Chưa mở được»; the same again after «Thử lại» goes to Livewire, which asks to reload', () => {
+    sent.length = 0;
+    $('cover').focus();
+    const one = action('openCoverPicker', { el: $('cover') });
+    one.run();
+    one.error(419);
+    assert.equal(state(), 'failed');
+    assert.equal(one.prevented(), 1);
+    click('retryFailed');
+    assert.equal(sent.length, 1);
+    const again = sent[0].turn;
+    again.error(419);
+    assert.equal(again.prevented(), 0, 'Livewire\'s own «page expired» question is shown this time');
+    assert.equal($('wait').hidden, true);
+    assert.equal(doc.activeElement, $('cover'));
+    // a later open starts afresh: its first expired answer is the frame's again
+    const later = action('openCoverPicker', { el: $('cover') });
+    later.run();
+    later.error(419);
+    assert.equal(later.prevented(), 1);
+    assert.equal(state(), 'failed');
+    click('closeFailed');
+});
+
+test('a hidden frame listens to nothing, and a frame redrawn hidden while it waits keeps its one set of listeners', () => {
+    const one = action('openCoverPicker', { el: $('cover') });
+    one.run();
+    assert.equal(typeof $('wait').pickerOnKey, 'function');
+    one.finish();
+    assert.equal($('wait').pickerOnKey, null);
+    assert.equal($('wait').pickerOnClick, null);
+    const two = action('openCoverPicker', { el: $('cover') });
+    two.run();
+    const onKey = $('wait').pickerOnKey;
+    $('wait').hidden = true;
+    two.failure();
+    assert.equal($('wait').pickerOnKey, onKey);
+    assert.equal($('wait').hidden, false, 'the failure is shown, not left on a hidden frame');
+    click('closeFailed');
+    assert.equal($('wait').pickerOnKey, null);
 });

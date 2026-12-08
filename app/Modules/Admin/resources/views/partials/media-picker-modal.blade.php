@@ -25,7 +25,7 @@
      openImagePicker checks). --}}
 @can('media.view')
 @php($waitUpload = auth()->user()?->can('media.upload') ?? false)
-<div data-picker-wait hidden wire:key="media-picker-wait" data-state="loading"
+<div data-picker-wait hidden wire:key="media-picker-wait" wire:ignore.self data-state="loading"
      class="group fixed inset-0 z-90 flex items-center justify-center bg-black/50 p-4 max-[599.98px]:p-0"
      role="dialog" aria-modal="true" aria-busy="true" aria-label="{{ __('media.picker_title') }}">
     <div class="flex h-[min(660px,calc(100dvh-2rem))] w-[min(1040px,calc(100vw-2rem))] flex-col overflow-hidden rounded-[14px] border border-border-strong bg-surface text-sm text-text shadow-[0_24px_60px_-22px_rgba(56,65,74,0.4)] max-[599.98px]:h-dvh max-[599.98px]:w-full max-[599.98px]:rounded-none max-[599.98px]:border-0">
@@ -59,7 +59,7 @@
         {{-- while loading it holds grey blocks only, so it does not scroll (nothing in it to reach); the slow and failed states scroll, their buttons in reach --}}
         <div class="flex min-h-0 flex-1 flex-col overflow-hidden bg-surface group-data-[state=failed]:overflow-auto group-data-[state=slow]:overflow-auto">
             <p role="status" class="sr-only group-data-[state=failed]:hidden">{{ __('media.picker_wait_status') }}</p>
-            <div class="mx-4 mt-4 hidden flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-border bg-surface-muted px-3 py-2.5 text-[13px] text-text group-data-[state=slow]:flex">
+            <div role="status" class="mx-4 mt-4 hidden flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-border bg-surface-muted px-3 py-2.5 text-[13px] text-text group-data-[state=slow]:flex">
                 <x-bs-admin::icon name="ri-time" class="size-4 shrink-0 text-text-muted" />
                 <span class="flex-[1_1_14rem]">{{ __('media.picker_wait_slow') }}</span>
                 <button type="button" data-wait-retry
@@ -68,7 +68,7 @@
             <div aria-hidden="true" class="flex min-h-0 flex-1 group-data-[state=failed]:hidden">
                 <div class="flex w-[200px] shrink-0 flex-col gap-3.5 border-r border-border px-3 py-4 max-[599.98px]:hidden">
                     @foreach (['70%', '55%', '62%', '48%', '66%', '52%'] as $w)
-                        <div class="mp-sk h-[13px]" style="width: {{ $w }}"></div>
+                        <div class="mp-sk h-[13px] rounded-md" style="width: {{ $w }}"></div>
                     @endforeach
                 </div>
                 <div class="flex min-w-0 flex-1 flex-col">
@@ -80,7 +80,7 @@
                         @foreach (['72%', '58%', '80%', '64%', '50%', '76%', '60%', '70%', '54%', '78%', '62%', '68%'] as $w)
                             <div class="flex flex-col overflow-hidden rounded-[11px] border border-border bg-surface">
                                 <div class="mp-sk aspect-square rounded-none"></div>
-                                <div class="border-t border-border p-2"><div class="mp-sk h-3" style="width: {{ $w }}"></div></div>
+                                <div class="border-t border-border p-2"><div class="mp-sk h-3 rounded-md" style="width: {{ $w }}"></div></div>
                             </div>
                         @endforeach
                     </div>

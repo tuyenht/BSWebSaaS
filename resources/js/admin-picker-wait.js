@@ -27,7 +27,6 @@ export const QUIET_MS = 600;
 export const SLOW_MS = 8000;
 const sending = new WeakSet();
 const opening = new WeakMap();
-let turns = 0;
 
 export const forPicker = (action) => action?.metadata?.island?.name === ISLAND;
 export const opens = (action) => forPicker(action) && typeof action.name === 'string' && /^open[A-Z]\w*Picker$/.test(action.name);
@@ -43,7 +42,8 @@ function ownOf(component, selector) {
 
 function setState(frame, state) {
     frame.dataset.state = state;
-    frame.setAttribute('aria-busy', state === 'failed' ? 'false' : 'true');
+    // busy only while nothing is said: a screen reader holds back what changes in a busy region
+    frame.setAttribute('aria-busy', state === 'loading' ? 'true' : 'false');
 }
 
 function focusOpener(frame) {
@@ -58,7 +58,7 @@ function show(wait, doc) {
     if (! frame) {
         return;
     }
-    if (frame.hidden) {
+    if (! frame.pickerOnKey) {
         // a new run of the frame (not a «Tải lại» in it): remember where the user was
         const active = doc.activeElement;
         frame.pickerOpener = active && active !== doc.body && ! frame.contains(active) ? active : null;
@@ -101,7 +101,10 @@ function show(wait, doc) {
 function hide(frame) {
     frame.removeEventListener('click', frame.pickerOnClick);
     frame.ownerDocument.defaultView?.removeEventListener('keydown', frame.pickerOnKey);
+    frame.pickerOnClick = null;
+    frame.pickerOnKey = null;
     frame.pickerWait = null;
+    frame.pickerAgain = false;
     frame.hidden = true;
     setState(frame, 'loading');
 }
@@ -116,7 +119,8 @@ function dismiss(frame) {
     focusOpener(frame);
 }
 
-// the same opener again, as a new turn of the island (the guard below shows the frame for it)
+// the same opener again, as a new turn of the island (the guard below shows the frame for it); an
+// opener carries no metadata beyond its island (wire:island), so the island and the params are the call
 function refire(action) {
     const island = action.metadata?.island;
     const wire = action.component?.$wire;
@@ -143,8 +147,10 @@ function retry(frame) {
         wait.action.cancel();
     }
     opening.delete(wait.action.component);
-    // the picker that arrives takes the opener as the place to give focus back to
-    focusOpener(frame);
+    // focus stays in the frame (the button pressed is about to hide); the picker that arrives
+    // gives it back to the opener
+    frame.querySelector('[data-wait-close]')?.focus({ preventScroll: true });
+    frame.pickerAgain = true;
     refire(wait.action);
 }
 
@@ -172,13 +178,21 @@ export function guard({ action, onFinish, onError, onFailure }, doc = document) 
         sending.add(el);
     }
     const frame = opener ? ownOf(action.component, '[data-picker-wait]') : null;
-    const wait = frame ? { frame, action, turn: ++turns, dismissed: false, failed: false, retired: false, done: false, timer: null } : null;
+    const again = frame?.pickerAgain === true;
+    const wait = frame ? { frame, action, dismissed: false, failed: false, handedOver: false, retired: false, done: false, timer: null } : null;
     if (wait) {
         opening.set(action.component, wait);
         show(wait, doc);
-        onError?.(({ preventDefault }) => {
+        frame.pickerAgain = false;
+        onError?.(({ response, preventDefault }) => {
+            if (again && response?.status === 419) {
+                // the page itself has expired and trying again cannot help: Livewire asks to reload it
+                // (the page's guard for unsaved work asks first)
+                wait.handedOver = true;
+                return;
+            }
             wait.failed = true;
-            // the frame says it; Livewire's own dialog (or its page reload on an expired page) is not shown
+            // the frame says it; Livewire's own dialog (or its reload on an expired page) is not shown
             preventDefault?.();
         });
         onFailure?.(() => {
@@ -208,10 +222,14 @@ export function guard({ action, onFinish, onError, onFailure }, doc = document) 
         }
         if (wait.failed) {
             setState(frame, 'failed');
+            frame.hidden = false;
             frame.querySelector('[role="alert"] [data-wait-retry]')?.focus();
             return;
         }
         hide(frame);
+        if (wait.handedOver) {
+            focusOpener(frame);
+        }
     });
 }
 

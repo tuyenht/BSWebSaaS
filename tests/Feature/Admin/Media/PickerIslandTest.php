@@ -193,6 +193,9 @@ it('draws the waiting frame as board 13 does: the fixed words at once, grey bloc
         $frame = pickerWaitFrame(Livewire::actingAs($editor->fresh())->test(EntryEditor::class)->html());
         expect($frame)
             ->toContain('data-state="loading"', 'aria-busy="true"')
+            // a redraw of the island keeps the frame's state (shown, slow, failed): only its insides are redrawn
+            ->toContain('wire:key="media-picker-wait" wire:ignore.self')
+            ->toMatch('/<div role="status" class="[^"]*group-data-\\[state=slow\\]:flex"/')
             ->toContain(e(__('media.picker_title')), e(__('media.picker_subtitle')))
             // both tabs by name, the library chosen (every open lands there), with no count
             ->toContain(e(__('media.picker_tab_upload')), e(__('media.picker_tab_library')))
