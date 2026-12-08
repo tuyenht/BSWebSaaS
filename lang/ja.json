@@ -3494,7 +3494,7 @@
     "catalog.video_autoplay": "自動再生",
     "catalog.video_autoplay_hint": "自動再生の動画はミュートで始まります（ブラウザの仕様）。",
     "catalog.video_insert": "動画を挿入",
-    "catalog.video_invalid": "有効な YouTube または Vimeo のリンクのみ使えます。",
+    "catalog.video_invalid": "リンクを認識できません — https:// で始まる完全なアドレスを貼り付けてください",
     "catalog.trash_tab": "ゴミ箱",
     "catalog.back_to_list": "← 商品一覧",
     "catalog.restore_action": "復元",

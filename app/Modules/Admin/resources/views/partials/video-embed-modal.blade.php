@@ -10,8 +10,14 @@
             <label for="video-embed-url" class="mb-1.5 block text-sm font-medium text-body-text">{{ __('catalog.video_url_label') }}</label>
             <input type="url" id="video-embed-url" wire:model="videoUrl" wire:keydown.enter="insertVideo"
                    placeholder="https://www.youtube.com/watch?v=… · https://vimeo.com/…"
+                   @error('videoUrl') aria-invalid="true" aria-describedby="video-embed-url-error" @enderror
                    class="field block w-full rounded border border-border-strong bg-surface px-3 text-text placeholder:text-placeholder transition-colors focus:border-primary-text">
-            @error('videoUrl') <p class="mt-1 text-xs text-admin-danger-text">{{ $message }}</p> @enderror
+            {{-- A link the server cannot turn into a player: the editor board's warning line under the field. --}}
+            @error('videoUrl')
+                <p id="video-embed-url-error" class="mt-1.5 mb-0 flex items-center gap-1.5 text-caption text-warning-text">
+                    <x-bs-admin::icon name="ri-error-warning" class="size-[1em] shrink-0" />{{ $message }}
+                </p>
+            @enderror
             <label class="mt-3 flex cursor-pointer items-center gap-2 text-sm text-body-text">
                 <input type="checkbox" wire:model="videoAutoplay" class="accent-admin-primary">
                 {{ __('catalog.video_autoplay') }}

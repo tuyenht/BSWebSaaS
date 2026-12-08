@@ -3494,7 +3494,7 @@
     "catalog.video_autoplay": "自动播放",
     "catalog.video_autoplay_hint": "自动播放的视频会静音开始（浏览器规则）。",
     "catalog.video_insert": "插入视频",
-    "catalog.video_invalid": "仅接受有效的 YouTube 或 Vimeo 链接。",
+    "catalog.video_invalid": "无法识别该链接 — 请粘贴以 https:// 开头的完整地址",
     "catalog.trash_tab": "回收站",
     "catalog.back_to_list": "← 产品列表",
     "catalog.restore_action": "恢复",

@@ -3494,7 +3494,7 @@
     "catalog.video_autoplay": "Auto play",
     "catalog.video_autoplay_hint": "Auto-playing videos start muted (a browser rule).",
     "catalog.video_insert": "Insert video",
-    "catalog.video_invalid": "Only valid YouTube or Vimeo links are accepted.",
+    "catalog.video_invalid": "Link not recognised — paste the full address starting with https://",
     "catalog.trash_tab": "Trash",
     "catalog.back_to_list": "← Product list",
     "catalog.restore_action": "Restore",
