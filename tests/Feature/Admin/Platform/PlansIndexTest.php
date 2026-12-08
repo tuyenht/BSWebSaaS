@@ -384,3 +384,55 @@ it('refuses, without an error page, a copy whose key another staffer took at tha
     expect($raced)->toBeTrue()
         ->and(Plan::query()->where('name', 'Gói của người khác')->exists())->toBeFalse();
 });
+
+it('lays the plan rows out in the header order on a wide card, and keeps the invitation switch beside its title on a narrow one', function (): void {
+    plPlan('Cơ bản');
+
+    $page = Livewire::actingAs(plStaff('billing'))->test(Index::class);
+
+    $doc = new DOMDocument;
+    libxml_use_internal_errors(true);
+    $doc->loadHTML('<?xml encoding="utf-8"?>'.$page->html());
+    libxml_clear_errors();
+    $xpath = new DOMXPath($doc);
+    $class = fn (?DOMNode $node): string => (string) $node?->attributes?->getNamedItem('class')?->nodeValue;
+    $wide = '@min-[52rem]/pl:';
+    $columns = 'grid-cols-[minmax(10rem,1.3fr)_minmax(9rem,0.9fr)_minmax(8rem,0.9fr)_minmax(10rem,2fr)_auto]';
+
+    // board «Gói & tính năng», the plan table: on a wide card the column grid sits on the table once, and the header
+    // and every plan row take its columns (subgrid). A grid per row sized its own «Thao tác» column (Sửa + ⋯ is wider
+    // than the heading), so «Đang bán», «Khách đang dùng» and «Tính năng chính» stood left of their cells.
+    $head = $xpath->query('//div[@aria-hidden="true"][span[normalize-space()="'.__('admin.plans_col_sold').'"]]')->item(0);
+    $table = $head?->parentNode;
+    expect($class($table))->toContain($wide.'grid')->toContain($wide.$columns)
+        ->and($class($head))->toContain($wide.'grid')->toContain($wide.'col-span-full')->toContain($wide.'grid-cols-subgrid')->not->toContain('grid-cols-[minmax');
+    $rows = $xpath->query('//div[starts-with(@*[name()="wire:key"], "plan-")]');
+    expect($rows->length)->toBe(1);
+    foreach ($rows as $row) {
+        // the rows sit inside the list wrapper, which passes the table's columns down and stretches every child across them
+        expect($class($row->parentNode))->toContain($wide.'grid')->toContain($wide.'grid-cols-subgrid')->toContain($wide.'*:col-span-full')
+            ->and($row->parentNode?->parentNode)->toBe($table)
+            ->and($class($row))->toContain($wide.'grid-cols-subgrid')->not->toContain($wide.'grid-cols-[')
+            // one cell per header column, in the header's order
+            ->and($xpath->query('./div', $row)->length)->toBe($xpath->query('./span', $head)->length);
+        // on a narrow card the sale switch sits top right of the name (row 1, column 2); on a wide one it must leave
+        // row 1 too, or it is placed first and the name lands under «Đang bán»
+        expect($class($xpath->query('./div', $row)->item(1)))->toContain('col-start-2 row-start-1')
+            ->toContain($wide.'col-start-auto')->toContain($wide.'row-start-auto');
+    }
+
+    $page
+        // the invitation card: the title and the switch share the first line while the card is under the board's
+        // 480px page width (inner 445px or less), the explanation takes the next line; wider, the text and the switch stand side by side
+        ->assertSee('<section class="min-w-0 rounded-md border border-border bg-surface shadow-card @container/inv', false)
+        ->assertSeeInOrder([
+            '@max-[27.875rem]/inv:flex-wrap',
+            '@max-[27.875rem]/inv:contents',
+            '@max-[27.875rem]/inv:flex-[1_1_9em]',
+            __('admin.plans_inv_title'),
+            '@max-[27.875rem]/inv:order-2 @max-[27.875rem]/inv:basis-full',
+            __('admin.plans_inv_sub'),
+            '@max-[27.875rem]/inv:order-1',
+            'role="switch"',
+        ], false);
+});
