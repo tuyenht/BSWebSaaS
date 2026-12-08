@@ -13,7 +13,7 @@ use Livewire\Livewire;
 
 /*
  * The members screen's "your role" note (design board 22-thanh-vien): its «Đã hiểu» is a quiet text
- * link in the accent colour (no border, no fill), underlined when the list is narrower than 600px,
+ * link in the accent colour (no border, no fill), underlined when the list is narrower than 37.5rem (600px),
  * and it ends the note's row (on its own line, at the right, when the sentence wraps). The shared
  * «Đã hiểu» keeps its outlined look everywhere else unless a page asks for the link.
  */
@@ -57,7 +57,7 @@ it('draws «Đã hiểu» in the members note as a text link at the end of the r
     $wrapper = youHintClasses($html, "//div[@role='note']/span[button[@data-hint-ok='{$key}']]");
 
     expect($wrapper)->toContain('ms-auto')
-        ->and($button)->toContain('text-accent', 'bg-transparent', 'hover:bg-admin-primary/10', '@max-[600px]:underline', 'text-small', 'min-h-control-row', 'hit-area')
+        ->and($button)->toContain('text-primary-text', 'bg-transparent', 'hover:bg-primary-soft', '@max-[37.5rem]:underline', 'text-small', 'min-h-control-row', 'hit-area')
         ->and($button)->not->toContain('border', 'border-secondary-text', 'text-secondary-text', 'hover:bg-secondary');
 });
 
@@ -67,5 +67,5 @@ it('keeps the outlined «Đã hiểu» for pages that do not ask for the link', 
     $button = youHintClasses($html, "//span/button[@data-hint-ok='lang-src']");
 
     expect($button)->toContain('border', 'border-secondary-text', 'text-secondary-text', 'hover:bg-secondary')
-        ->and($button)->not->toContain('@max-[600px]:underline');
+        ->and($button)->not->toContain('@max-[37.5rem]:underline');
 });
