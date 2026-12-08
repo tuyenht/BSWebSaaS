@@ -88,9 +88,9 @@ Vì sao +1 ngôn ngữ là 149k: Weglot Starter €15/tháng (~460k) cho 1 ngôn
 |---|---|---|---|---|---|
 | Dùng thử miễn phí | 0 | — | — | 2.000 từ · 2 ảnh | chi phí thu hút ~22k/website |
 | Landing bán hàng | 129k | 129k | giá nền, không ưu đãi | 5.000 · 5 | 72% |
-| Tự ghép theo nhu cầu (nền Website doanh nghiệp, tự thêm tính năng theo giá lẻ) | 229k | 229k | giá nền, không ưu đãi | 5.000 · 5 | 74% |
+| Tự ghép theo nhu cầu (nền Website doanh nghiệp, tự thêm tính năng theo giá lẻ) | 229k | 229k | giá nền, không ưu đãi | 5.000 · 5 | 82% |
 | Website doanh nghiệp (Tin tức, Dịch vụ, Dự án) | 299k | 376k | 20% | 10.000 · 10 | 76% |
-| **Nhà cung cấp công nghiệp** (gợi ý) | 549k | 693k | 21% | 20.000 · 15 | 78% |
+| **Nhà cung cấp công nghiệp** (gợi ý) | 549k | 693k | 21% | 20.000 · 15 | 79% |
 | Xuất khẩu đa ngôn ngữ (3 ngôn ngữ) | 749k | 991k | 24% | 30.000 · 15 | 80% |
 | Hiệp hội · tổ chức | 399k | 484k | 18% | 15.000 · 10 | 80% |
 | Cửa hàng trực tuyến (sắp mở bán, chờ Giỏ hàng) | 479k | 565k | 15% | 15.000 · 15 | 79% |
