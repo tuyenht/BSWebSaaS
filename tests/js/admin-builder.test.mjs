@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
-import { blankHtml, builder, BYTES, CODE_WAIT, CODES, current, fieldGroups, fieldHint, fieldsIn, fit, fold, formsKeeper, history, insPick, makeNonce, markHint, matchField, moved, pacer, pageCode, rankTemplates, record, stamp, STEPS, tplPick, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
+import { blankHtml, builder, BYTES, CODE_WAIT, CODES, current, fieldGroups, fieldHint, fieldsIn, fit, fold, formsKeeper, freshFrame, history, insPick, makeNonce, markHint, matchField, moved, pacer, pageCode, rankTemplates, record, stamp, STEPS, tplPick, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
 
 const ORIGIN = 'https://admin.example.test';
 const shownWin = { name: 'shown' };
@@ -1650,6 +1650,27 @@ test('a step or a delete whose call did not come back says so in plain words; a 
     b.toast = null;
     await b.remove(0);
     assert.deepEqual([b.toast.text, b.toast.undo ?? false], ['LOST', false]);
+});
+
+// A load posted into a frame that already holds a page is a step of the tab's history in Chrome, so the
+// builder's «Thu nhỏ» (history.back) walked the frame back to a posted page («Confirm Form Resubmission»)
+// and left the address on ?builder=1. Each load now goes into a frame put back in its place.
+test('a frame put back in its place keeps its element, name and position, with a new window', () => {
+    const dom = new JSDOM('<div id="box"><iframe name="pb-frame-a" id="a"></iframe><iframe name="pb-frame-b" id="b"></iframe></div>');
+    const { document } = dom.window;
+    const a = document.getElementById('a');
+    const was = a.contentWindow;
+    const win = freshFrame(a);
+    assert.equal(document.getElementById('a'), a, 'the same element');
+    assert.deepEqual(Array.from(document.getElementById('box').children, (el) => el.id), ['a', 'b'], 'in the same place');
+    assert.equal(a.name, 'pb-frame-a');
+    assert.ok(win, 'it has a window');
+    assert.notEqual(win, was, 'a new one: the old page and its history steps are gone');
+    assert.equal(win, a.contentWindow);
+    const b = document.getElementById('b');
+    freshFrame(b);
+    assert.deepEqual(Array.from(document.getElementById('box').children, (el) => el.id), ['a', 'b'], 'the last child stays last');
+    dom.window.close();
 });
 
 /** A «Mã trang» part inside a stand-in builder (the builder's code, toast, flush, closeCode and lost). */
