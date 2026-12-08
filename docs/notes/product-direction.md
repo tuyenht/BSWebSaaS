@@ -73,7 +73,7 @@ Nguồn số liệu trên canvas: `ai-quota.js › BSAI.PRICING` (bản 17967213
 
 | Nhóm | Tính năng · giá |
 |---|---|
-| Nền website (chọn một) | Landing page 1 trang 129k · Website doanh nghiệp tới 15 trang 229k (đã gồm lưu trữ, HTTPS, sao lưu, 1 tên miền chính + www + tên miền chuyển hướng, 1 ngôn ngữ và mọi tiện ích miễn phí ở trên) |
+| Nền website (chọn một) | Website một trang 129k · Website nhiều trang tới 15 trang 229k (đã gồm lưu trữ, HTTPS, sao lưu, 1 tên miền chính + www + tên miền chuyển hướng, 1 ngôn ngữ và mọi tiện ích miễn phí ở trên) |
 | Trang nội dung | Tin tức 49k · Dịch vụ 49k · Dự án 49k · Sản phẩm 99k · Tuyển dụng 39k · Thư viện tài liệu 39k |
 | Khách hàng | Biểu mẫu hỏi giá kèm bản vẽ 79k (đã có trong ứng dụng từ 23/11) · Chat trực tuyến có AI trả lời 99k (sắp có; chat Zalo OA/Messenger/Tawk.to đã miễn phí qua Tích hợp) |
 | Bán hàng (sắp có) | Giỏ hàng & quản lý đơn hàng (COD, VietQR) 149k · Mã giảm giá 39k |
@@ -87,14 +87,16 @@ Vì sao +1 ngôn ngữ là 149k: Weglot Starter €15/tháng (~460k) cho 1 ngôn
 | Gói | Giá/tháng | Mua lẻ | Khách tiết kiệm | AI kèm theo/tháng | Lãi gộp* |
 |---|---|---|---|---|---|
 | Dùng thử miễn phí | 0 | — | — | 2.000 từ · 2 ảnh | chi phí thu hút ~22k/website |
-| Landing bán hàng | 129k | 129k | giá nền, không ưu đãi | 5.000 · 5 | 72% |
-| Tự ghép theo nhu cầu (nền Website doanh nghiệp, tự thêm tính năng theo giá lẻ) | 229k | 229k | giá nền, không ưu đãi | 5.000 · 5 | 82% |
-| Website doanh nghiệp (Tin tức, Dịch vụ, Dự án) | 299k | 376k | 20% | 10.000 · 10 | 76% |
-| **Nhà cung cấp công nghiệp** (gợi ý) | 549k | 693k | 21% | 20.000 · 15 | 79% |
-| Xuất khẩu đa ngôn ngữ (3 ngôn ngữ) | 749k | 991k | 24% | 30.000 · 15 | 80% |
-| Hiệp hội · tổ chức | 399k | 484k | 18% | 15.000 · 10 | 80% |
-| Cửa hàng trực tuyến (sắp mở bán, chờ Giỏ hàng) | 479k | 565k | 15% | 15.000 · 15 | 79% |
+| Trang bán một sản phẩm | 129k | 129k | giá nền, không ưu đãi | 5.000 · 5 | 72% |
+| Website tự chọn tính năng (nền website nhiều trang, tự thêm tính năng theo giá lẻ) | 229k | 229k | giá nền, không ưu đãi | 5.000 · 5 | 82% |
+| Website giới thiệu công ty (Tin tức, Dịch vụ, Dự án) | 299k | 376k | 20% | 10.000 · 10 | 76% |
+| **Website nhận hỏi giá** (gợi ý) | 549k | 693k | 21% | 20.000 · 15 | 79% |
+| Website bán ra nước ngoài (3 ngôn ngữ) | 749k | 991k | 24% | 30.000 · 15 | 80% |
+| Website cho hội, tổ chức | 399k | 484k | 18% | 15.000 · 10 | 80% |
+| Website bán hàng online (sắp mở bán, chờ Giỏ hàng) | 479k | 565k | 15% | 15.000 · 15 | 79% |
 | Đại lý | Liên hệ | | | | Từ 10 website, gắn thương hiệu riêng |
+
+Cách trình bày cho khách (owner 08/12/2026): khách không chọn theo tên gói mà theo việc website làm được. Tên gói là tên của kết quả (dùng trên hóa đơn và khi hỏi hỗ trợ); thẻ gói mở đầu bằng một câu «website giúp bạn …», rồi danh sách «Website của bạn làm được» viết bằng động từ của khách (sinh từ từng tính năng), cuối cùng mới tới «Hợp với: ngành …». Bảng so sánh dùng cùng câu đó cho mỗi dòng.
 
 \*Sau VAT, chi phí biên + giá vốn AI khi khách dùng hết; số giả định. Đối chiếu: Sapo Web Standard 499k, Haravan Standard 300k.
 
