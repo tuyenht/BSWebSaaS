@@ -438,7 +438,7 @@ it('lays each list row out on two lines while the folder column sits beside a fi
         ->and($html)->toContain('@min-[56.25rem]/tvm:hidden '.$band.'hidden!');
 });
 
-it('gives the select-all and every row\'s tick box of the list a 44px box to tap, as board 12', function (): void {
+it('gives the select-all and every row\'s tick box of the list a 44px box to tap without widening the tick column', function (): void {
     $me = mfMember('admin', 'Bảo Ngọc');
     mfFile(1, 'anh.png');
     mfFile(1, 'anh-2.png');
@@ -453,10 +453,20 @@ it('gives the select-all and every row\'s tick box of the list a 44px box to tap
     $ticks = $xpath->query('//table//input[@type="checkbox"]');
     expect($ticks->length)->toBe(3); // select-all + two rows
     foreach ($ticks as $tick) {
+        // the label wraps the box, so a tap anywhere on it ticks; it is 44 tall and as wide as the box, and the shared
+        // hit-area grows the touch target sideways to 44 — a 44-wide label pushed the picture right and cut the name short
         $box = $tick->parentNode;
+        $classes = preg_split('/\s+/', (string) $box?->attributes?->getNamedItem('class')?->nodeValue) ?: [];
         expect($box?->nodeName)->toBe('label')
-            ->and((string) $box?->attributes?->getNamedItem('class')?->nodeValue)->toContain('size-hit');
+            ->and($box?->childNodes->length)->toBe(1)
+            ->and($classes)->toContain('hit-area')->toContain('h-hit')->toContain('w-5')
+            ->not->toContain('size-hit')->not->toContain('w-hit')->not->toContain('w-11');
+        $cell = $box?->parentNode;
+        expect($cell?->nodeName)->toBeIn(['th', 'td'])
+            ->and($xpath->query('preceding-sibling::*', $cell)->length)->toBe(0); // the first column
     }
+    // the tick column stays 44 wide, as before the tap area grew
+    expect(preg_split('/\s+/', (string) $xpath->query('//thead/tr/th')->item(0)?->attributes?->getNamedItem('class')?->nodeValue))->toContain('w-11');
 });
 
 it('counts each «Loại tệp», «Định dạng» and «Tình trạng» choice with every other condition on, only while the filters are open', function (): void {
