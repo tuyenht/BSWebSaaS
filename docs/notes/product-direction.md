@@ -52,7 +52,7 @@ Việc nào chạm schema, hợp đồng hay §2 vẫn phải qua COUNCIL (CLAUD
 
 ## 4. Giá — tính trên đầu tính năng (owner chốt 08/12/2026)
 
-Nguồn số liệu trên canvas: `ai-quota.js › BSAI.PRICING` (bản 1796719352-2fd0). Schema đi COUNCIL #1312. Mọi con số là **giả định**: chi phí biên chờ đo, giá lẻ chờ phỏng vấn khách.
+Nguồn số liệu trên canvas: `ai-quota.js › BSAI.PRICING` (bản 1796721313-94c7). Schema đi COUNCIL #1312. Mọi con số là **giả định**: chi phí biên chờ đo, giá lẻ chờ phỏng vấn khách.
 
 **Nguyên tắc**
 - Bán ra ngoài là **gói theo ngành**. Mỗi gói = 1 website = 1 nền website + các tính năng chọn sẵn.
@@ -60,23 +60,25 @@ Nguồn số liệu trên canvas: `ai-quota.js › BSAI.PRICING` (bản 17967193
 - **Tính năng nhà tự làm:** định giá theo giá trị và giá thị trường. Sàn = chi phí biên (hạ tầng + hỗ trợ). Không áp tỷ lệ lãi cố định.
 - **AI** (tốn tiền theo lượng dùng): giá ≥ giá vốn × 1,5 (lãi ≥ 50% trên vốn), mục tiêu × 1,7–2.
 - Mỗi gói kèm một ít AI để dùng thử. Dùng nhiều thì mua gói AI riêng (đăng ký hằng tháng hoặc mua một lần).
-- Giá đã gồm VAT. Trả năm tính 10 tháng. Tăng giá cho khách đang dùng: báo trước ≥ 30 ngày.
+- Giá đã gồm VAT 10% (owner 08/12). Trả năm tính 10 tháng. Tăng giá cho khách đang dùng: báo trước ≥ 15 ngày (owner 08/12).
+- Thanh toán giai đoạn đầu: chuyển khoản / VietQR trong ứng dụng, nhân viên xác nhận; WHMCS quản lý độc lập, không đồng bộ (sau thay bằng công cụ riêng). Hóa đơn VAT xuất qua Bkav eHoadon, giai đoạn đầu làm tay.
 
 **Có sẵn ở mọi gói, miễn phí** (owner 08/12: điểm mạnh để bán, kể cả gói Dùng thử)
 - **Tích hợp & theo dõi: hơn 15 công cụ nối sẵn** — GA4, Tag Manager, Google Ads, Search Console, Bing, Clarity; Pixel của Meta, TikTok, Zalo, LinkedIn, Pinterest, X; chat Zalo OA, Messenger, Tawk.to; webhook (theo bảng «Tích hợp» trên canvas).
-- Biểu mẫu + hộp thư khách (có ô đồng ý bảo vệ dữ liệu cá nhân) · Nút liên hệ nổi · SEO chuẩn và tốc độ cao · Tự xuất dữ liệu (Excel + ZIP).
-- Chi phí các tiện ích này (~4k/website/tháng) tính vào giá nền.
+- **Nút liên hệ nổi & thanh hỗ trợ: hơn 12 kênh** — Zalo, gọi, SMS, Messenger, WhatsApp, Telegram, Viber, Email, Google Maps, TikTok, YouTube, Instagram; thanh liên hệ dưới màn hình điện thoại; đếm lượt bấm 30 ngày không cần GA (theo bảng Floating Contact).
+- Biểu mẫu + hộp thư khách (có ô đồng ý bảo vệ dữ liệu cá nhân) · SEO chuẩn và tốc độ cao (sitemap, dữ liệu có cấu trúc, kiểu đường dẫn, chuyển hướng 301) · Tìm kiếm trong website · Email thông báo (30 thư/ngày qua hộp thư chung, không giới hạn với SMTP riêng) · Bảo mật & sao lưu (HTTPS, passkey/2 lớp, phân quyền, nhật ký, sao lưu hằng ngày) · Tự xuất dữ liệu (Excel + ZIP).
+- Chi phí các tiện ích này (~6k/website/tháng) tính vào giá nền.
 
 **Giá lẻ (mỗi tháng)**
 
 | Nhóm | Tính năng · giá |
 |---|---|
-| Nền website (chọn một) | Landing page 1 trang 129k · Website doanh nghiệp tới 15 trang 229k (đã gồm lưu trữ, HTTPS, sao lưu, 1 tên miền chính + www + tên miền chuyển hướng, 1 ngôn ngữ và mọi tiện ích miễn phí ở trên) |
+| Nền website (chọn một) | Website một trang 129k · Website nhiều trang tới 15 trang 229k (đã gồm lưu trữ, HTTPS, sao lưu, 1 tên miền chính + www + tên miền chuyển hướng, 1 ngôn ngữ và mọi tiện ích miễn phí ở trên) |
 | Trang nội dung | Tin tức 49k · Dịch vụ 49k · Dự án 49k · Sản phẩm 99k · Tuyển dụng 39k · Thư viện tài liệu 39k |
 | Khách hàng | Biểu mẫu hỏi giá kèm bản vẽ 79k (đã có trong ứng dụng từ 23/11) · Chat trực tuyến có AI trả lời 99k (sắp có; chat Zalo OA/Messenger/Tawk.to đã miễn phí qua Tích hợp) |
 | Bán hàng (sắp có) | Giỏ hàng & quản lý đơn hàng (COD, VietQR) 149k · Mã giảm giá 39k |
 | Làm việc nhóm | Duyệt bài nhiều cấp 79k · Nhóm quyền tùy chỉnh 49k |
-| Mở rộng | +1 ngôn ngữ 149k (dịch AI lần đầu tới 20.000 từ + 5.000 từ dịch bài mới/tháng) · +10 trang 29k · +1 tên miền 29k · +5 GB 29k |
+| Mở rộng | +1 ngôn ngữ 149k (dịch AI lần đầu tới 20.000 từ + 5.000 từ dịch bài mới/tháng) · +10 trang 29k · +1 tên miền 29k · +5 GB 35k (7.000 ₫/GB, ngang giá dung lượng thêm của Cloud Server 60–70k/10 GB; giá vốn R2 + sao lưu ~1.000 ₫/GB) |
 
 Vì sao +1 ngôn ngữ là 149k: Weglot Starter €15/tháng (~460k) cho 1 ngôn ngữ, 10.000 từ; thuê dịch 150–400k/trang A4. 149k rẻ hơn cả hai mà vẫn đủ trả phần dịch AI.
 
@@ -84,14 +86,21 @@ Vì sao +1 ngôn ngữ là 149k: Weglot Starter €15/tháng (~460k) cho 1 ngôn
 
 | Gói | Giá/tháng | Mua lẻ | Khách tiết kiệm | AI kèm theo/tháng | Lãi gộp* |
 |---|---|---|---|---|---|
-| Dùng thử miễn phí | 0 | — | — | 2.000 từ · 2 ảnh | chi phí thu hút ~24k/website |
-| Landing bán hàng | 129k | 129k | giá nền, không ưu đãi | 5.000 · 5 | 71% |
-| Website doanh nghiệp (Tin tức, Dịch vụ, Dự án) | 299k | 376k | 20% | 10.000 · 10 | 76% |
-| **Nhà cung cấp công nghiệp** (gợi ý) | 549k | 693k | 21% | 20.000 · 15 | 78% |
-| Xuất khẩu đa ngôn ngữ (3 ngôn ngữ) | 749k | 991k | 24% | 30.000 · 15 | 80% |
-| Hiệp hội · tổ chức | 399k | 484k | 18% | 15.000 · 10 | 79% |
-| Cửa hàng trực tuyến (sắp mở bán, chờ Giỏ hàng) | 479k | 565k | 15% | 15.000 · 15 | 79% |
+| Dùng thử miễn phí | 0 | — | — | 2.000 từ · 2 ảnh | chi phí thu hút ~22k/website |
+| Trang bán một sản phẩm | 129k | 129k | giá nền, không ưu đãi | 5.000 · 5 | 72% |
+| Website tự chọn tính năng (nền website nhiều trang, tự thêm tính năng theo giá lẻ) | 229k | 229k | giá nền, không ưu đãi | 5.000 · 5 | 82% |
+| Website giới thiệu công ty (Tin tức, Dịch vụ, Dự án) | 299k | 376k | 20% | 10.000 · 10 | 76% |
+| **Website nhận hỏi giá** (gợi ý) | 549k | 693k | 21% | 20.000 · 15 | 79% |
+| Website bán ra nước ngoài (3 ngôn ngữ) | 749k | 991k | 24% | 30.000 · 15 | 80% |
+| Website cho hội, tổ chức | 399k | 484k | 18% | 15.000 · 10 | 80% |
+| Website bán hàng online (sắp mở bán, chờ Giỏ hàng) | 479k | 565k | 15% | 15.000 · 15 | 79% |
 | Đại lý | Liên hệ | | | | Từ 10 website, gắn thương hiệu riêng |
+
+Gói tùy chỉnh (owner 08/12/2026): khách bỏ hoặc thêm từng việc từ gói đã chọn. Bậc giảm theo số việc (không tính trang, tên miền, dung lượng; mỗi ngôn ngữ tính một việc): 2 việc 5%, 3 việc 8%, 5 việc 12%, từ 7 việc 15% — luôn kém gói chọn sẵn (18–24%). Giá = mức thấp nhất giữa «tính từ đầu theo bậc» và «gói chọn sẵn nằm trọn trong lựa chọn + phần thêm theo bậc», rồi làm tròn xuống tận cùng 9.000 ₫; lãi gộp sàn 60% (kiểm 4.000 cấu hình ngẫu nhiên, thấp nhất 79%). Khi gộp thêm một gói cho cùng giá hoặc rẻ hơn mà được thêm việc, màn chọn gói gợi ý «Lấy thêm các việc này».
+
+Gói Dùng thử chạy ngay ở địa chỉ miễn phí của nền tảng (xem và gửi link được, noindex); gắn tên miền riêng thì lên Google.
+
+Cách trình bày cho khách (owner 08/12/2026): khách không chọn theo tên gói mà theo việc website làm được. Tên gói là tên của kết quả (dùng trên hóa đơn và khi hỏi hỗ trợ); thẻ gói mở đầu bằng một câu «website giúp bạn …», rồi danh sách «Website của bạn làm được» viết bằng động từ của khách (sinh từ từng tính năng), cuối cùng mới tới «Hợp với: ngành …». Bảng so sánh dùng cùng câu đó cho mỗi dòng.
 
 \*Sau VAT, chi phí biên + giá vốn AI khi khách dùng hết; số giả định. Đối chiếu: Sapo Web Standard 499k, Haravan Standard 300k.
 
@@ -107,6 +116,8 @@ Vì sao +1 ngôn ngữ là 149k: Weglot Starter €15/tháng (~460k) cho 1 ngôn
 **Khóa tính năng:**
 - Dùng lại `FeatureRegistry` / `ModuleCatalog`: `locales.extra` cho ngôn ngữ mua thêm, `ai.words_monthly` cho từ AI, `module.catalog` / `module.contacts` cho Sản phẩm và Biểu mẫu.
 - Đề xuất thêm: `site.pages_max`, `sections.*` (content_sections, **không** thêm `entries.type`), `forms.attachments` (website đang dùng ô tệp phải được giữ quyền), `contact.floating`, `contact.chat`, `tracking.integrations`.
+
+**Tạo website thứ hai:** màn «Tạo website mới · chọn gói» trên canvas — 3 bước, gợi ý gói theo lĩnh vực, tự gợi ý gói rẻ hơn khi mua lẻ vượt giá gói.
 
 **Vẫn mở:**
 - Gói đang gắn theo khách hàng, chưa theo từng website (ví dụ An Vinh có 3 website). Cần COUNCIL #1312.
