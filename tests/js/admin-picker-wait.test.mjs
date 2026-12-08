@@ -511,3 +511,32 @@ test('a drawing that cannot be fetched leaves no empty backdrop: that turn goes 
     two.el.remove();
     await loadDrawing();
 });
+
+test('a turn that fails before the drawing is in: an error answer is Livewire\'s to tell; a lost connection waits for the drawing, and if that never comes the frame goes', async () => {
+    let refuse;
+    forgetDrawing(() => new Promise((resolve, reject) => { refuse = reject; }));
+    const one = lateHost('late4');
+    one.run();
+    one.error();
+    one.finish();
+    assert.equal(one.prevented(), 0);
+    assert.equal(one.frame.hidden, true);
+
+    const opener = doc.createElement('button');
+    one.el.appendChild(opener);
+    opener.focus();
+    const two = lateHost('late5');
+    two.run();
+    two.failure();
+    two.finish();
+    assert.equal(two.frame.hidden, false);
+    assert.equal(two.frame.dataset.state, 'failed');
+    refuse(new Error('offline'));
+    await settle();
+    assert.equal(two.frame.hidden, true, 'never an empty backdrop left in the failed state');
+    assert.equal(doc.activeElement, opener);
+    one.el.remove();
+    two.el.remove();
+    forgetDrawing(() => import('../../resources/js/admin-picker-wait-frame.js'));
+    await loadDrawing();
+});

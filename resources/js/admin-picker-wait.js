@@ -92,10 +92,13 @@ function drawn(wait) {
     }, () => {
         // no inside to show: this turn goes on as if there were no frame (the picker when it is in,
         // Livewire's own word when it fails), never an empty backdrop
-        if (frame.pickerWait === wait && ! wait.done) {
+        if (frame.pickerWait === wait) {
             wait.bare = true;
             clearTimeout(wait.timer);
             hide(frame);
+            if (wait.done) {
+                focusOpener(frame);
+            }
         }
     });
 }
@@ -233,7 +236,8 @@ export function guard({ action, onFinish, onError, onFailure }, doc = document) 
         show(wait, doc);
         frame.pickerAgain = false;
         onError?.(({ response, preventDefault }) => {
-            if (wait.bare) {
+            // with no inside drawn yet there is nothing to say it with: Livewire says it
+            if (wait.bare || ! draw) {
                 return;
             }
             if (again && response?.status === 419) {
