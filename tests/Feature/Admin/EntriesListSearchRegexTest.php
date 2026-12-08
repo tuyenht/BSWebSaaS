@@ -96,8 +96,11 @@ it('builds a bracket of every form of each letter', function (): void {
 it('matches the characters whose lower case or fold PostgreSQL treats as the needle letter', function (): void {
     $author = User::factory()->create();
     // each pair was a disagreement between the old LIKE and an earlier regex bracket (either way)
-    $chars = ['i', 'İ', 'ı', 'I', 'k', 'K', 'K', 'ω', 'Ω', 'Ω', 'å', 'Å', 'Å', 'ß', 'ẞ', 'ǆ', 'ǅ', 'Ǆ', 'ǉ', 'ǈ', 'Ǉ', 'θ', 'ϴ', 'Θ',
-        'ſ', 's', 'S', 'µ', 'μ', 'Μ', 'ς', 'σ', 'Σ', 'ẛ', 'ṡ', 'Ṡ'];
+    // escapes, not literals: an editor saving in NFC turns the Kelvin, Ohm and Angstrom signs into K, Ω and Å
+    $chars = ['i', 'İ', 'ı', 'I', 'k', 'K', "\u{212A}", 'ω', 'Ω', "\u{2126}", 'å', 'Å', "\u{212B}", 'ß', 'ẞ', 'ǆ', 'ǅ', 'Ǆ', 'ǉ', 'ǈ', 'Ǉ', 'θ', 'ϴ', 'Θ',
+        'ſ', 's', 'S', 'µ', 'μ', 'Μ', 'ς', 'σ', 'Σ', 'ẛ', 'ṡ', 'Ṡ',
+        // outside the letters: Roman numerals, circled letters and a supplementary-plane script (Deseret)
+        "\u{216B}", "\u{217B}", "\u{24B6}", "\u{24D0}", "\u{10400}", "\u{10428}"];
 
     app(Tenancy::class)->enter(1, function () use ($author, $chars): void {
         $titles = [];

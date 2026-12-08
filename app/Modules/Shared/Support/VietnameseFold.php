@@ -99,8 +99,8 @@ final class VietnameseFold
                 $out .= $char;
             } elseif (strlen($char) === 1) {
                 $out .= '\\'.$char;
-            } elseif (preg_match('/^\p{L}$/u', $char) === 1) {
-                $out .= '['.$char.(self::lowerSources()[$char] ?? '').']';
+            } elseif (isset(self::lowerSources()[$char])) {
+                $out .= '['.$char.self::lowerSources()[$char].']';
             } else {
                 $out .= $char;
             }
@@ -149,12 +149,14 @@ final class VietnameseFold
         }
 
         $sources = [];
-        for ($code = 0x80; $code <= 0xFFFF; $code++) {
+        // up to U+1FFFF: the supplementary plane's cased scripts (Deseret, Osage, Adlam…) end below it
+        for ($code = 0x80; $code <= 0x1FFFF; $code++) {
             if ($code >= 0xD800 && $code <= 0xDFFF) {
                 continue;
             }
             $char = mb_chr($code, 'UTF-8');
-            if (preg_match('/^\p{L}$/u', $char) !== 1) {
+            // letters, Roman numerals (Nl) and circled letters (So) are the characters lower() changes
+            if (preg_match('/^[\p{L}\p{Nl}\p{So}]$/u', $char) !== 1) {
                 continue;
             }
             $lower = mb_strtolower($char);
