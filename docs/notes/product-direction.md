@@ -105,6 +105,17 @@ Dịch vụ giá trị gia tăng (owner 08/12/2026 tối; giá ĐỀ XUẤT, gi�
 - Thêm ngôn ngữ 199k: chọn phương án (a) (owner 08/12/2026 tối) — giữ giá, bảng giá ghi rõ đã kèm AI dịch 20.000 từ ban đầu + 5.000 từ bài mới/tháng.
 - Đối chiếu P.A Việt Nam (08/12/2026): WebCare 1.500.000 / 2.500.000 / 4.000.000 ₫/tháng niêm yết, chưa VAT, kỳ 2 năm, gói tính theo lượt cập nhật; web dựng sẵn Web30s 199k–999k/tháng (199k đã có 4 GB, 75 trang, 2 ngôn ngữ).
 
+Đối chiếu đối thủ (tra 08/12/2026; nguồn là trang và blog của từng hãng, chưa xác minh bảng giá chính thức hiện hành):
+
+| Hãng | Thuê tháng | Làm một lần | Chăm sóc / phát sinh |
+|---|---|---|---|
+| P.A Việt Nam (Web30s) | 199k / 299k / 499k / 999k (199k đã có 4 GB, 75 trang, 2 ngôn ngữ) | — | WebCare 1,5 / 2,5 / 4 triệu/tháng chưa VAT, kỳ 2 năm |
+| Nhân Hòa (Web4s) | Basic 292k · Professional 492k | WordPress 2,388 / 3,588 / 5,988 triệu · VIP 40 triệu trọn đời | banner lẻ 200–500k |
+| Sapo Web | Standard 499k | giao diện 3–5 triệu, lập trình 3–10 triệu (blog Sapo) | bảo trì 2–5 triệu/năm |
+| Mắt Bão WS (matbao.ws) | — | trọn gói từ 2 triệu (mẫu 2–7 triệu); giới thiệu 5–15 triệu | — |
+
+Vị trí của mình: thuê tháng ở giữa (299k / 499k); làm một lần 1,99–7,99 triệu nằm trong khoảng thị trường; chăm sóc theo trang nội dung, có biên tập + dịch. Đã thêm: banner lẻ 290k, tên miền & email (bán chéo sản phẩm Bảo Sơn), 1 buổi hướng dẫn quản trị kèm Hoàn thiện dữ liệu.
+
 Thang gói (owner 08/12/2026 tối, thay các bản trước): một trục duy nhất, gói sau chứa trọn gói trước — Trang giới thiệu (một trang) → Website doanh nghiệp, tổ chức → + Sản phẩm (tầng 1) → + Đặt hàng (tầng 2) → + Thanh toán trực tuyến (tầng 3, tính giá sau). Không còn gói theo mục đích (tin tức, đa ngôn ngữ, tự chọn): đó là tiện ích chọn thêm trên nền Website doanh nghiệp. Ví dụ An Vinh = Website doanh nghiệp + Sản phẩm + Tuyển dụng + 3 ngôn ngữ = 1.039k/tháng (chỉ tiếng Việt: 529k).
 
 Gói tùy chỉnh (owner 08/12/2026): khách bỏ hoặc thêm từng việc từ gói đã chọn. Bậc giảm theo số việc (không tính trang, tên miền, dung lượng; mỗi ngôn ngữ tính một việc): 2 việc 5%, 3 việc 8%, 5 việc 12%, từ 7 việc 15% — luôn kém gói chọn sẵn (18–24%). Giá = mức thấp nhất giữa «tính từ đầu theo bậc» và «gói chọn sẵn nằm trọn trong lựa chọn + phần thêm theo bậc», rồi làm tròn xuống tận cùng 9.000 ₫; lãi gộp sàn 60% (kiểm 4.000 cấu hình ngẫu nhiên, thấp nhất 79%). Khi gộp thêm một gói cho cùng giá hoặc rẻ hơn mà được thêm việc, màn chọn gói gợi ý «Lấy thêm các việc này».
