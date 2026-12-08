@@ -88,14 +88,12 @@ Vì sao +1 ngôn ngữ là 149k: Weglot Starter €15/tháng (~460k) cho 1 ngôn
 |---|---|---|---|---|---|
 | Dùng thử miễn phí | 0 | — | — | 2.000 từ · 2 ảnh | chi phí thu hút ~22k/website |
 | Trang giới thiệu sản phẩm, dịch vụ (một trang chạy quảng cáo) | 129k | 129k | giá nền, không ưu đãi | 5.000 · 5 | 79% |
-| Website tự chọn tính năng (nền website nhiều trang, tự thêm tính năng theo giá lẻ) | 229k | 229k | giá nền, không ưu đãi | 5.000 · 5 | 82% |
-| Website giới thiệu công ty (Tin tức, Dịch vụ, Dự án) | 299k | 376k | 20% | 10.000 · 10 | 81% |
-| Website tin tức, hoạt động (Tin tức, Dự án/hoạt động; duyệt một cấp có sẵn) — hội, quỹ, cơ quan, tổ chức | 269k | 327k | 18% | 15.000 · 10 | 77% |
-| **Website sản phẩm** — tầng 1 (gợi ý) (Sản phẩm, Nhận yêu cầu báo giá kèm tệp, Tài liệu, Tin tức, Dự án) | 469k | 594k | 21% | 20.000 · 15 | 80% |
-| Website nhận đặt hàng — tầng 2 (trọn tầng 1 + đặt hàng lưu đơn, mã giảm giá; COD/chuyển khoản VietQR; sắp mở bán) | 619k | 782k | 21% | 20.000 · 15 | 80% |
+| Website doanh nghiệp, tổ chức (tới 15 trang, Tin tức, Dịch vụ/năng lực, Dự án/hoạt động) — mọi doanh nghiệp, hội, quỹ, cơ quan | 299k | 376k | 20% | 10.000 · 10 | 81% |
+| **Website doanh nghiệp + Sản phẩm** (gợi ý; trọn gói trên + Sản phẩm, Tài liệu tải về, Nhận yêu cầu báo giá kèm tệp) | 499k | 643k | 22% | 20.000 · 15 | 81% |
+| Website doanh nghiệp + Đặt hàng (trọn gói Sản phẩm + đặt hàng lưu đơn, mã giảm giá; sắp mở bán) | 649k | 831k | 22% | 20.000 · 15 | 84% |
 | Đại lý | Liên hệ | | | | Từ 10 website, gắn thương hiệu riêng |
 
-Tầng sản phẩm (owner 08/12/2026 tối): tầng 1 Website sản phẩm (trưng bày + báo giá) → tầng 2 Website nhận đặt hàng (lưu đơn) → tầng 3 thanh toán trực tuyến (thẻ, ví; tùy chọn đưa vào sau, tính giá sau). Nguyên tắc (owner 08/12/2026 tối): gói chỉ gồm phần lõi; đa ngôn ngữ, phân quyền, duyệt nhiều cấp, Văn bản là tiện ích chọn thêm, không tạo gói riêng. «Văn bản, quy định» (số hiệu, ngày ban hành, cơ quan ban hành, tra cứu) là tiện ích đặc thù cho hội và cơ quan nhà nước, 199k (sắp có), khác «Thư viện tài liệu» (catalogue tải về, 39k). Mốc so sánh: một website như t5g.org.vn có ngân sách nâng cấp một lần hàng chục đến hàng trăm triệu, nên thu trọn gói hàng tháng ở mức này là bình thường.
+Thang gói (owner 08/12/2026 tối, thay các bản trước): một trục duy nhất, gói sau chứa trọn gói trước — Trang giới thiệu (một trang) → Website doanh nghiệp, tổ chức → + Sản phẩm (tầng 1) → + Đặt hàng (tầng 2) → + Thanh toán trực tuyến (tầng 3, tính giá sau). Không còn gói theo mục đích (tin tức, đa ngôn ngữ, tự chọn): đó là tiện ích chọn thêm trên nền Website doanh nghiệp. Ví dụ An Vinh = Website doanh nghiệp + Sản phẩm + Tuyển dụng + 3 ngôn ngữ = 939k/tháng (chỉ tiếng Việt: 529k).
 
 Gói tùy chỉnh (owner 08/12/2026): khách bỏ hoặc thêm từng việc từ gói đã chọn. Bậc giảm theo số việc (không tính trang, tên miền, dung lượng; mỗi ngôn ngữ tính một việc): 2 việc 5%, 3 việc 8%, 5 việc 12%, từ 7 việc 15% — luôn kém gói chọn sẵn (18–24%). Giá = mức thấp nhất giữa «tính từ đầu theo bậc» và «gói chọn sẵn nằm trọn trong lựa chọn + phần thêm theo bậc», rồi làm tròn xuống tận cùng 9.000 ₫; lãi gộp sàn 60% (kiểm 4.000 cấu hình ngẫu nhiên, thấp nhất 79%). Khi gộp thêm một gói cho cùng giá hoặc rẻ hơn mà được thêm việc, màn chọn gói gợi ý «Lấy thêm các việc này».
 
