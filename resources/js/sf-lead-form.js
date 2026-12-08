@@ -6,7 +6,9 @@ document.addEventListener('submit', (e) => {
     if (!note) {
         return;
     }
-    if (navigator.onLine === false) {
+    // Held only while the line is still hidden: once it shows, «Gửi lại» always goes out, so a browser that
+    // wrongly reports offline can never lock the form.
+    if (navigator.onLine === false && note.hidden) {
         e.preventDefault();
         e.stopImmediatePropagation();
         note.setAttribute('role', 'alert');

@@ -71,3 +71,14 @@ test('a form without the line is left alone, even offline', async () => {
     submit('other-send');
     assert.deepEqual(sent, ['other']);
 });
+
+test('«Gửi lại» still goes out while the browser keeps saying offline, so the form never locks', async () => {
+    const online = { value: false };
+    const { doc, sent, submit } = await start(online);
+
+    submit('send');
+    assert.deepEqual(sent, [], 'the first offline send is held');
+    submit('again');
+    assert.equal(doc.getElementById('lf-contact--offline').hidden, true);
+    assert.deepEqual(sent, ['lead-form__form'], 'the retry is not held a second time');
+});
