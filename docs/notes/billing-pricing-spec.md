@@ -125,7 +125,7 @@ Quy ước chung cho mọi bảng dưới đây:
 | `id` | bigint identity | |
 | `item_id` | FK `billing_items` RESTRICT | |
 | `effective_from` | timestamptz | ≥ thời điểm lưu; tăng giá cho khách đang dùng thì ≥ lúc lưu + N ngày (§5) |
-| `price_vnd` | bigint CHECK ≥ 0 | **đã gồm thuế**: theo tháng nếu `monthly`, theo lần nếu `once` |
+| `price_vnd` | bigint CHECK ≥ 0 | **chưa gồm thuế** (owner 08/12 23:21, §12.11): theo tháng nếu `monthly`, theo lần nếu `once` |
 | `yearly_months` | smallint NULL CHECK BETWEEN 9 AND 12 | «Trả trước 12 tháng chỉ tính» (G:530-570); NULL với `once` |
 | `tax_code` | varchar(8) CHECK IN (`vat`,`exempt`,`none`) | `vat` = có thuế suất; `exempt` = không chịu thuế (KCT); `none` = không kê khai, tính thuế |
 | `vat_rate_bp` | smallint CHECK 0..2000 | phần vạn: 1000 = 10%, 800 = 8%; CHECK `tax_code='vat' OR vat_rate_bp=0` |
@@ -148,7 +148,7 @@ Quy ước chung cho mọi bảng dưới đây:
 - **Lịch sử** = mọi dòng, kèm trạng thái suy ra: «Đã áp dụng», «Đã hẹn», «Đã hủy».
 - Index: UNIQUE `(item_id, effective_from) WHERE cancelled_at IS NULL`; `(item_id, effective_from DESC, id DESC)`.
 - **Thuế:**
-  - Giá sau thuế = `price_vnd`. Giá trước thuế = `round(price_vnd × 10000 / (10000 + vat_rate_bp))`, làm tròn nửa lên. Tiền thuế = phần còn lại.
+  - Giá trước thuế = `price_vnd`. Tiền thuế = `round(price_vnd × vat_rate_bp / 10000)`, làm tròn nửa lên, tính trên tổng của lần thu. Giá sau thuế = giá trước thuế + tiền thuế (§12.11).
   - Ba con số này được chụp vào từng lần thu (§2.2 e), không tính lại về sau.
   - Đổi thuế suất là thêm một dòng giá mới.
 
@@ -369,8 +369,8 @@ Hiện trạng đã kiểm:
 - Hợp đồng mới `Shared\Contracts\PriceFloor::floorFor(string $itemCode, CarbonImmutable $at): ?int` trả giá sàn tính theo tháng (gói và gói tháng) hoặc theo lần (mua một lần). NULL nghĩa là «Không áp dụng».
 - Bên cài đặt nằm ở khu Điều phối AI (`Admin\Support\Ai`). Dùng hợp đồng để module Billing không phụ thuộc Admin: Admin dùng Billing, nên gọi ngược sẽ thành vòng (CLAUDE.md §5).
 - **Công thức theo Điều phối AI** (ai-platform.md:149-180; A:421, 686, 695):
-  - **Gói:** (chi phí ngoài AI + giá vốn AI khi dùng hết hạn mức × (1 + phụ phí)) ÷ (1 − lãi tối thiểu), rồi cộng VAT theo `vat_rate_bp` của dòng giá đang soạn (không dùng `ai_plan_economics.sale_vat_bp`; xem §2.1).
-  - **Gói AI:** giá vốn tệ nhất ÷ (1 − mục tiêu: một lần 70%, tháng 60%), rồi cộng VAT.
+  - **Gói:** (chi phí ngoài AI + giá vốn AI khi dùng hết hạn mức × (1 + phụ phí)) ÷ (1 − lãi tối thiểu), không cộng VAT vì giá niêm yết chưa gồm thuế (§12.11); `vat_rate_bp` của dòng giá chỉ dùng khi lập lần thu (không dùng `ai_plan_economics.sale_vat_bp`; xem §2.1).
+  - **Gói AI:** giá vốn tệ nhất ÷ (1 − mục tiêu: một lần 70%, tháng 60%); không cộng VAT (§12.11).
   - **Tính năng lẻ:** chi phí biên × 1,1 (G:684-685).
   - Chi phí ngoài AI của gói và chi phí biên của tính năng hiện nằm ở `ai_plan_economics.other_cost_vnd` (theo gói) và ở số liệu thiết kế. Chi phí theo tính năng cần chỗ lưu: thêm `billing_item_costs (item_id, effective_from, cost_vnd, created_by)`, chỉ thêm, ghi dưới `platform.ai.manage`.
 - **Chặn hai lớp:**
@@ -697,9 +697,9 @@ Ký hiệu bảng canvas dùng trong văn bản này:
 
 **12.2 Luật giá gói (thay §4 phần «Gói»).**
 - `SchedulePrice` cho gói chặn khi `price_vnd ≥ Σ giá lẻ hiện hành của thành phần` (gói phải rẻ hơn mua lẻ) và cảnh báo khi ưu đãi ngoài 10–35%.
-- **Giá sàn gói = (Σ chi phí biên các tính năng × qty + giá vốn AI kèm gói × 1,5) × (1 + VAT)**. Không còn «÷ (1 − lãi tối thiểu)» cho cả gói: owner 08/12 bỏ tỷ lệ lãi cố định cho phần nhà tự làm.
-- **Gói AI:** sàn = giá vốn tệ nhất × 1,5 × (1 + VAT) (lãi ≥ 50% trên vốn), mục tiêu × 1,7–2. Bỏ «÷ (1 − 70%/60%)»: công thức đó là sàn cao hơn quyết định của owner, sẽ chặn việc hạ giá hợp lệ.
-- **Tính năng lẻ:** giữ «chi phí biên × (1 + VAT)».
+- **Giá sàn gói = (Σ chi phí biên các tính năng × qty + giá vốn AI kèm gói × 1,5)**, không nhân (1 + VAT) vì giá niêm yết chưa gồm thuế (§12.11). Không còn «÷ (1 − lãi tối thiểu)» cho cả gói: owner 08/12 bỏ tỷ lệ lãi cố định cho phần nhà tự làm.
+- **Gói AI:** sàn = giá vốn tệ nhất × 1,5 (giá chưa thuế, §12.11) (lãi ≥ 50% trên vốn), mục tiêu × 1,7–2. Bỏ «÷ (1 − 70%/60%)»: công thức đó là sàn cao hơn quyết định của owner, sẽ chặn việc hạ giá hợp lệ.
+- **Tính năng lẻ:** sàn = chi phí biên (giá chưa thuế, §12.11).
 - Chi phí biên theo tính năng lưu ở `billing_item_costs` như §4 đã đề xuất.
 
 **12.3 Khóa FeatureRegistry.** Dùng lại `locales.extra` (mua thêm ngôn ngữ), `ai.words_monthly`, `module.catalog`, `module.contacts`. Khóa mới đề xuất: `site.pages_max`, `sections.{news,services,projects,jobs,documents}`, `forms.attachments`, `contact.floating`, `contact.chat`, `tracking.integrations`. **`forms.attachments` khóa một tính năng đã chạy** (ô tệp trong biểu mẫu, 23/11): migration phải đặt `site_features` = true cho mọi website đang có biểu mẫu chứa ô tệp trước khi khóa có hiệu lực (giữ quyền cho khách cũ).
@@ -743,7 +743,7 @@ Ký hiệu bảng canvas dùng trong văn bản này:
 - **Lược đồ đề xuất:** `site_subscription_items (id, site_subscription_id FK CASCADE, feature_item_id FK RESTRICT, qty smallint CHECK 1..20, site_id + RLS)` — thành phần thực tế của từng website, `site_features` sinh từ đây như `SavePlanComposition`. Bậc giảm lưu ở cấu hình nền tảng (D6) `billing.custom_tiers` để owner chỉnh qua lịch đổi giá §12.2 (báo trước 15 ngày).
 - **Thêm/bớt việc khi website đang chạy:** giá mới = `quote(thành phần mới)`; thêm việc thu phần chênh theo số ngày còn lại của kỳ; bớt việc có hiệu lực từ kỳ sau. Chưa có màn hình cho việc này — chờ owner thiết kế.
 
-**12.9 Gói Dùng thử (owner 08/12/2026, thay §12.7 phần tương ứng).** Đủ tính năng của «Website doanh nghiệp + Sản phẩm» (owner 08/12 tối); giới hạn: `media.storage_mb = 300`, `users.max = 2`, 1 ngôn ngữ, AI 2.000 từ · 2 ảnh. Chi phí tệ nhất ước ~50k/website/tháng → bắt buộc xác minh SĐT, tạm dừng sau 60 ngày không đăng nhập, nút báo vi phạm. Tên miền con do nền tảng cấp, không thời hạn, `custom_domains.max = 0`. Khóa FeatureRegistry mới: `trial.ads_after_days` (limit, gói dùng thử = 15), `trial.footer_notice` (boolean), `seo.indexable` (boolean, mặc định true; gói dùng thử = false → `noindex` + loại khỏi sitemap). Mốc 15 ngày tính từ `sites.created_at` (timestamptz). Khối quảng cáo nền tảng: render phía máy chủ, không JS bên thứ ba, giữ chỗ cố định để CLS = 0, nằm trong ngân sách JS 30KB; nội dung quảng cáo do nền tảng quản lý ở cấu hình D6. **Chờ owner thiết kế** khối quảng cáo và dòng chân trang trên canvas. Điều khoản sử dụng phải ghi việc hiện quảng cáo trên website dùng thử (owner soạn). Giá (owner 08/12 tối): Duyệt nhiều cấp 299k, Nhóm quyền 499k — tùy chọn nâng cao, không nằm sẵn trong gói nào; Biểu mẫu hỏi giá 129k. Gói (owner 08/12 tối, bản cuối): một thang xếp tầng — Trang giới thiệu 129k → Website doanh nghiệp, tổ chức 299k → + Sản phẩm 499k (`parent: biz`) → + Đặt hàng 649k (`parent: ind`, sắp có) → + Thanh toán (sau). Ngôn ngữ, phân quyền, duyệt nhiều cấp, «Văn bản, quy định» (199k, `module.legal_documents`, sắp có), Tuyển dụng… là tiện ích chọn thêm.
+**12.9 Gói Dùng thử (owner 08/12/2026, thay §12.7 phần tương ứng).** Phần cơ bản của «Website doanh nghiệp + Sản phẩm» dùng thật, phần nâng cao chỉ xem (owner 08/12 22:54, chi tiết §12.12); giới hạn: `media.storage_mb = 300`, `users.max = 2`, 1 ngôn ngữ, AI 2.000 từ · 2 ảnh. Chi phí tệ nhất ước ~50k/website/tháng → bắt buộc xác minh SĐT, tạm dừng sau 60 ngày không đăng nhập, nút báo vi phạm. Tên miền con do nền tảng cấp, không thời hạn, `custom_domains.max = 0`. Khóa FeatureRegistry mới: `trial.ads_after_days` (limit, gói dùng thử = 15), `trial.footer_notice` (boolean), `seo.indexable` (boolean, mặc định true; gói dùng thử = false → `noindex` + loại khỏi sitemap). Mốc 15 ngày tính từ `sites.created_at` (timestamptz). Khối quảng cáo nền tảng: render phía máy chủ, không JS bên thứ ba, giữ chỗ cố định để CLS = 0, nằm trong ngân sách JS 30KB; nội dung quảng cáo do nền tảng quản lý ở cấu hình D6. **Chờ owner thiết kế** khối quảng cáo và dòng chân trang trên canvas. Điều khoản sử dụng phải ghi việc hiện quảng cáo trên website dùng thử (owner soạn). Giá (owner 08/12 tối): Duyệt nhiều cấp 299k, Nhóm quyền 499k — tùy chọn nâng cao, không nằm sẵn trong gói nào; Biểu mẫu hỏi giá 129k. Gói (owner 08/12 tối, bản cuối): một thang xếp tầng — Trang giới thiệu 129k → Website doanh nghiệp, tổ chức 299k → + Sản phẩm 499k (`parent: biz`) → + Đặt hàng 649k (`parent: ind`, sắp có) → + Thanh toán (sau). Ngôn ngữ, phân quyền, duyệt nhiều cấp, «Văn bản, quy định» (199k, `module.legal_documents`, sắp có), Tuyển dụng… là tiện ích chọn thêm.
 
 **12.10 Khớp tiện ích với khóa quyền trên main (đối chiếu FeatureRegistry 08/12/2026).**
 - `users.max` (đã chặn mời thành viên): nền một trang 2, nền nhiều trang 10 (= mặc định hiện tại, khách cũ không đổi), Dùng thử 2; tiện ích «Thêm 10 tài khoản quản trị» 99k/10 tài khoản.
@@ -752,3 +752,15 @@ Ký hiệu bảng canvas dùng trong văn bản này:
 - `permalinks.custom` (mặc định bật) và chuyển hướng nội bộ thuộc nhóm miễn phí; `redirects.external` vẫn tắt, chưa bán.
 - **Hạ gói / bỏ tiện ích (chưa có luật, cần chốt):** đề xuất nội dung giữ nguyên nhưng ẩn khỏi website và chỉ đọc trong quản trị; tài khoản vượt `users.max` giữ quyền đọc, không mời thêm; ngôn ngữ bỏ đi chuyển sang nháp.
 - Dịch vụ «Dựng website trọn gói» (thu một lần, báo giá theo khối lượng) đứng trước phí tháng; mốc owner: website làm một lần ~35 triệu.
+
+**12.11 Owner 08/12/2026 23:21 — mọi giá niêm yết CHƯA gồm VAT (thay §12.7 «Thuế» và quyết định 06/12 «giá đã gồm VAT»).**
+- `billing_item_prices.price_vnd` là giá **trước thuế**. Lần thu (`billing_checkouts`) lưu `net_vnd` = tổng giá trước thuế, `vat_vnd` = `round(net_vnd × vat_rate_bp / 10000)`, `amount_vnd` = `net_vnd + vat_vnd` (CHECK giữ nguyên). VietQR và hóa đơn lấy `amount_vnd`.
+- Bảng giá, màn chọn gói, email báo giá ghi «chưa gồm 10% VAT»; màn xác nhận hiện 3 dòng: cộng trước VAT · VAT 10% · phải trả. JSON-LD `Offer` khai `priceSpecification.valueAddedTaxIncluded=false`.
+- Giá sàn, lãi, so «gói rẻ hơn mua lẻ» đều tính trên giá trước thuế (không còn ÷ 1,1).
+- Phần chênh khi nâng gói: tính trước thuế, rồi cộng thuế theo `vat_rate_bp` của giá gói mới.
+- Chờ kế toán: dịch vụ phần mềm có thể không chịu VAT (khoản 21 Điều 5 Luật 48/2024/QH15). Nếu vậy chỉ đổi `tax_code='exempt'`, `vat_rate_bp=0` trên dòng giá; không đổi cấu trúc.
+
+**12.12 Dùng thử: cơ bản dùng thật, nâng cao chỉ xem (owner 08/12/2026 22:54, thay phần «đủ tính năng» ở §12.9).**
+- Dùng thật: trang, tin tức, dịch vụ, dự án, sản phẩm (`trial.entries_max` 30, `trial.products_max` 30), biểu mẫu (`trial.form_submissions_monthly` 50), giao diện mẫu, logo, màu; 300 MB; 2 tài khoản; 1 ngôn ngữ.
+- Chỉ xem, không lưu (`trial.readonly`): tên miền riêng, thêm ngôn ngữ, duyệt nhiều cấp, nhóm quyền, mã nhúng/theo dõi, chuyển hướng ngoài, nhập từ website cũ. Xuất dữ liệu vẫn mở.
+- Chống lạm dụng: tên miền dùng thử khác tên miền thương hiệu (đăng ký Public Suffix List), 1 dùng thử / số điện thoại, không cho trường mật khẩu/thẻ trong biểu mẫu, nút báo vi phạm, noindex. Các khóa `trial.*` là ĐỀ XUẤT, chờ COUNCIL cùng #1312.
