@@ -769,7 +769,7 @@ Ký hiệu bảng canvas dùng trong văn bản này:
 - Issue #1381 (mục «Văn bản», bảng phụ `legal_document_details`, chặn trùng cơ quan + số hiệu + năm) được duyệt.
 - **Dung lượng lưu trữ tính cả nội dung:** duyệt. Bộ đếm byte theo `site_id` cộng/trừ trong cùng giao dịch ghi + tổng `media.size`, reconcile hằng đêm (issue riêng).
 - **Giới hạn dùng thử:** 30 bài, 30 sản phẩm, 50 lượt biểu mẫu/tháng (`trial.*`, §12.12).
-- **Hạ gói (§12.10):** theo đề xuất — không xóa dữ liệu; phần vượt hạn mức gói mới chuyển chỉ đọc (vẫn hiện trên website, không thêm mới) cho tới khi khách xóa bớt hoặc mua thêm; tính năng không còn trong gói thì ẩn mục, giữ dữ liệu.
+- **Hạ gói / bỏ tiện ích (§12.10):** duyệt đúng đề xuất — nội dung giữ nguyên nhưng ẩn khỏi website và chỉ đọc trong quản trị; tài khoản vượt `users.max` giữ quyền đọc, không mời thêm; ngôn ngữ bỏ đi chuyển sang nháp. Không xóa dữ liệu.
 - **Tách `forms.cv` khỏi `forms.attachments`:** duyệt (hồ sơ ứng tuyển là khóa riêng của tính năng Tuyển dụng).
 - **Thiết kế giao diện riêng:** từ 4.990.000 ₫.
 
@@ -912,7 +912,7 @@ Kèm theo:
 - §17 D6 thêm `plan_features` (sai lệch tài liệu) cùng các bảng `billing_*`, `subscriptions`, `subscription_items` và `ai_credit_lots`;
 - ADR-24 «Danh mục và giá trong ứng dụng; cổng thanh toán chỉ thu tiền» với nội dung như trên.
 
-**13.8 Việc còn chờ owner** (các câu (a)–(d) đã trả lời):
+**13.8 Việc còn chờ owner** (các câu (a)–(d) đã trả lời) — **owner 08/12/2026 23:54 duyệt mục 1, 2; 23:55 trả lời mục 4 (VAT 10%), xem §12.13:**
 1. **Duyệt phần lược đồ** ở §12.1, §12.8 và §13.4: `billing_plan_items`, `subscription_items`, `billing_discount_groups` + `billing_discount_rules`, `billing_checkout_lines`, các cột thêm (`commitment_months`, `received_vnd`, `pricing_version`, `discount_group`) và khóa `ai.images_monthly`. §12.8 đã ghi «chờ owner duyệt phần lược đồ».
 2. **Luật hạ gói / bỏ tiện ích** (§12.10, «chưa có luật, cần chốt»). Đề xuất của §12.10 vẫn là khuyến nghị.
 3. **Các bảng thiết kế còn thiếu và chỗ lệch** ở §13.5.
