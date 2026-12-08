@@ -75,7 +75,7 @@ Nguồn số liệu trên canvas: `ai-quota.js › BSAI.PRICING` (bản 17967213
 |---|---|
 | Nền website (chọn một) | Website một trang 129k · Website nhiều trang tới 15 trang 229k (đã gồm lưu trữ, HTTPS, sao lưu, 1 tên miền chính + www + tên miền chuyển hướng, 1 ngôn ngữ và mọi tiện ích miễn phí ở trên) |
 | Trang nội dung | Tin tức 49k · Dịch vụ 49k · Dự án 49k · Sản phẩm 99k · Tuyển dụng 39k · Thư viện tài liệu 39k |
-| Khách hàng | Biểu mẫu hỏi giá kèm bản vẽ 129k (module đặc thù B2B, owner 08/12 tối; đã có trong ứng dụng từ 23/11) · Chat trực tuyến có AI trả lời 99k (sắp có; chat Zalo OA/Messenger/Tawk.to đã miễn phí qua Tích hợp) |
+| Khách hàng | Nhận yêu cầu báo giá kèm tệp 129k (module đặc thù B2B, owner 08/12 tối; đã có trong ứng dụng từ 23/11) · Chat trực tuyến có AI trả lời 99k (sắp có; chat Zalo OA/Messenger/Tawk.to đã miễn phí qua Tích hợp) |
 | Bán hàng (sắp có) | Giỏ hàng & quản lý đơn hàng (COD, VietQR) 149k · Mã giảm giá 39k |
 | Làm việc nhóm | Duyệt bài nhiều cấp 299k · Nhóm quyền tùy chỉnh 499k (tùy chọn nâng cao: phức tạp, ít phổ biến, không nằm sẵn trong gói nào — owner 08/12 tối) |
 | Mở rộng | +1 ngôn ngữ 149k (dịch AI lần đầu tới 20.000 từ + 5.000 từ dịch bài mới/tháng) · +10 trang 29k · +1 tên miền 29k · +5 GB 35k (7.000 ₫/GB, ngang giá dung lượng thêm của Cloud Server 60–70k/10 GB; giá vốn R2 + sao lưu ~1.000 ₫/GB) |
@@ -90,13 +90,12 @@ Vì sao +1 ngôn ngữ là 149k: Weglot Starter €15/tháng (~460k) cho 1 ngôn
 | Trang giới thiệu sản phẩm, dịch vụ (một trang chạy quảng cáo) | 129k | 129k | giá nền, không ưu đãi | 5.000 · 5 | 79% |
 | Website tự chọn tính năng (nền website nhiều trang, tự thêm tính năng theo giá lẻ) | 229k | 229k | giá nền, không ưu đãi | 5.000 · 5 | 82% |
 | Website giới thiệu công ty (Tin tức, Dịch vụ, Dự án) | 299k | 376k | 20% | 10.000 · 10 | 81% |
-| Website tin tức, văn bản (Tin tức, Dự án/hoạt động, Thư viện tài liệu; duyệt một cấp có sẵn) — hội, quỹ, cơ quan, tổ chức | 299k | 366k | 18% | 15.000 · 10 | 78% |
-| Website sản phẩm — tầng 1 (Sản phẩm, Nhận yêu cầu báo giá kèm tệp, Tài liệu, Tin tức, Dự án) | 469k | 594k | 21% | 20.000 · 15 | 80% |
-| **Website sản phẩm đa ngôn ngữ** (gợi ý; tầng 1 + 2 ngôn ngữ) — nhà cung cấp cho FDI, xuất khẩu | 699k | 892k | 22% | 30.000 · 15 | 83% |
+| Website tin tức, hoạt động (Tin tức, Dự án/hoạt động; duyệt một cấp có sẵn) — hội, quỹ, cơ quan, tổ chức | 269k | 327k | 18% | 15.000 · 10 | 77% |
+| **Website sản phẩm** — tầng 1 (gợi ý) (Sản phẩm, Nhận yêu cầu báo giá kèm tệp, Tài liệu, Tin tức, Dự án) | 469k | 594k | 21% | 20.000 · 15 | 80% |
 | Website nhận đặt hàng — tầng 2 (trọn tầng 1 + đặt hàng lưu đơn, mã giảm giá; COD/chuyển khoản VietQR; sắp mở bán) | 619k | 782k | 21% | 20.000 · 15 | 80% |
 | Đại lý | Liên hệ | | | | Từ 10 website, gắn thương hiệu riêng |
 
-Tầng sản phẩm (owner 08/12/2026 tối): tầng 1 Website sản phẩm (trưng bày + báo giá) → tầng 2 Website nhận đặt hàng (lưu đơn) → tầng 3 thanh toán trực tuyến (thẻ, ví; tùy chọn đưa vào sau, tính giá sau). Ngôn ngữ là tùy chọn riêng; gói tin tức, văn bản không kèm ngôn ngữ khác.
+Tầng sản phẩm (owner 08/12/2026 tối): tầng 1 Website sản phẩm (trưng bày + báo giá) → tầng 2 Website nhận đặt hàng (lưu đơn) → tầng 3 thanh toán trực tuyến (thẻ, ví; tùy chọn đưa vào sau, tính giá sau). Nguyên tắc (owner 08/12/2026 tối): gói chỉ gồm phần lõi; đa ngôn ngữ, phân quyền, duyệt nhiều cấp, Văn bản là tiện ích chọn thêm, không tạo gói riêng. «Văn bản, quy định» (số hiệu, ngày ban hành, cơ quan ban hành, tra cứu) là tiện ích đặc thù cho hội và cơ quan nhà nước, 199k (sắp có), khác «Thư viện tài liệu» (catalogue tải về, 39k). Mốc so sánh: một website như t5g.org.vn có ngân sách nâng cấp một lần hàng chục đến hàng trăm triệu, nên thu trọn gói hàng tháng ở mức này là bình thường.
 
 Gói tùy chỉnh (owner 08/12/2026): khách bỏ hoặc thêm từng việc từ gói đã chọn. Bậc giảm theo số việc (không tính trang, tên miền, dung lượng; mỗi ngôn ngữ tính một việc): 2 việc 5%, 3 việc 8%, 5 việc 12%, từ 7 việc 15% — luôn kém gói chọn sẵn (18–24%). Giá = mức thấp nhất giữa «tính từ đầu theo bậc» và «gói chọn sẵn nằm trọn trong lựa chọn + phần thêm theo bậc», rồi làm tròn xuống tận cùng 9.000 ₫; lãi gộp sàn 60% (kiểm 4.000 cấu hình ngẫu nhiên, thấp nhất 79%). Khi gộp thêm một gói cho cùng giá hoặc rẻ hơn mà được thêm việc, màn chọn gói gợi ý «Lấy thêm các việc này».
 
