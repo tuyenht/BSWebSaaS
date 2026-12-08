@@ -56,7 +56,8 @@
             </span>
         </div>
         @endif
-        <div class="flex min-h-0 flex-1 flex-col overflow-auto bg-surface">
+        {{-- while loading it holds grey blocks only, so it does not scroll (nothing in it to reach); the slow and failed states scroll, their buttons in reach --}}
+        <div class="flex min-h-0 flex-1 flex-col overflow-hidden bg-surface group-data-[state=failed]:overflow-auto group-data-[state=slow]:overflow-auto">
             <p role="status" class="sr-only group-data-[state=failed]:hidden">{{ __('media.picker_wait_status') }}</p>
             <div class="mx-4 mt-4 hidden flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-border bg-surface-muted px-3 py-2.5 text-[13px] text-text group-data-[state=slow]:flex">
                 <x-bs-admin::icon name="ri-time" class="size-4 shrink-0 text-text-muted" />

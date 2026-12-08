@@ -202,6 +202,8 @@ it('draws the waiting frame as board 13 does: the fixed words at once, grey bloc
             // grey blocks where the library goes: six folder lines, the filter bar's two, twelve tiles with a name line each
             ->and(substr_count($frame, 'class="mp-sk'))->toBe(6 + 2 + 12 * 2)
             ->and($frame)->toContain('max-[599.98px]:hidden')
+            // grey blocks alone leave nothing to reach by keyboard, so the body only scrolls once it has buttons
+            ->toContain('overflow-hidden bg-surface group-data-[state=failed]:overflow-auto group-data-[state=slow]:overflow-auto')
             // slow: the line and «Tải lại», shown only in that state
             ->toMatch('/hidden[^"]*group-data-\[state=slow\]:flex[^>]*>.*?'.preg_quote(e(__('media.picker_wait_slow')), '/').'.*?data-wait-retry[^>]*>'.preg_quote(e(__('media.picker_wait_reload')), '/').'</s')
             // failed: an alert with «Thử lại» and «Đóng», shown only in that state
