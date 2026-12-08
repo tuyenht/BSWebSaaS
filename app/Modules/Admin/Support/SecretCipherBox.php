@@ -10,7 +10,7 @@ use App\Modules\Shared\Contracts\SecretBox;
 final class SecretCipherBox implements SecretBox
 {
     #[\Override]
-    public function encrypt(string $plain): string
+    public function encrypt(#[\SensitiveParameter] string $plain): string
     {
         return SecretCipher::encrypt($plain);
     }

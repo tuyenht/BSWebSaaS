@@ -16,6 +16,14 @@ use InvalidArgumentException;
  */
 final readonly class SiteIntegrations
 {
+    /**
+     * A tool's token: at least TOKEN_MIN characters, so the last four shown on the page reveal little,
+     * and at most TOKEN_MAX bytes, so its ciphertext (about 1.8× plus 200) stays under the table's 8000.
+     */
+    public const int TOKEN_MIN = 16;
+
+    public const int TOKEN_MAX = 2048;
+
     public function __construct(private SecretBox $box) {}
 
     /** @return array<string, SiteIntegration> the website's tools by key (one query) */
@@ -38,7 +46,7 @@ final readonly class SiteIntegrations
         string $provider,
         bool $enabled,
         ?string $publicId,
-        ?string $secret = null,
+        #[\SensitiveParameter] ?string $secret = null,
         ?string $loadStrategy = null,
         ?string $tagScope = null,
         ?int $sampleRate = null,
@@ -59,6 +67,11 @@ final readonly class SiteIntegrations
         if ($secret !== null && ! $tool['secret']) {
             throw new InvalidArgumentException("[{$provider}] takes no token.");
         }
+        $secret = $secret === null ? null : trim($secret);
+        if ($secret !== null && $secret !== '' && (mb_strlen($secret) < self::TOKEN_MIN || strlen($secret) > self::TOKEN_MAX || preg_match('/[[:cntrl:]]/u', $secret) === 1)) {
+            // shorter would make the last four shown on the page most of the token; longer than any tool issues
+            throw new InvalidArgumentException("[{$provider}] token must be one line of ".self::TOKEN_MIN.'–'.self::TOKEN_MAX.' characters (bytes at most).');
+        }
         if ($loadStrategy !== null && ! in_array($loadStrategy, TrackingProviders::strategies($provider), true)) {
             throw new InvalidArgumentException("[{$provider}] does not offer the [{$loadStrategy}] strategy.");
         }
@@ -69,11 +82,11 @@ final readonly class SiteIntegrations
             throw new InvalidArgumentException("[{$provider}] does not offer a {$sampleRate}% share.");
         }
 
-        $row = SiteIntegration::query()->firstOrNew(['provider' => $provider]);
+        // a double submit or a second tab on a new tool finds the row the first one made (savepoint, no 500)
+        $row = SiteIntegration::query()->createOrFirst(['provider' => $provider]);
         $row->enabled = $enabled;
         $row->public_id = $publicId;
         if ($secret !== null) {
-            $secret = trim($secret);
             $row->secret_enc = $secret === '' ? null : $this->box->encrypt($secret);
             $row->secret_last4 = $secret === '' ? null : mb_substr($secret, -4);
         }

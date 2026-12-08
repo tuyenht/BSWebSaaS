@@ -16,8 +16,9 @@ it('accepts each tool’s own id and refuses another’s', function (string $too
     ['gads', 'AW-11223344', 'AW-12'],
     ['tiktok', 'CABCDEFGHIJK1', 'ABCDEFGHIJK1'],
     ['gtm', 'GTM-ABC12', 'GTM-A'],
-    ['webhook', 'https://hooks.zapier.com/x/1', 'http://hooks.zapier.com/x/1'],
-    ['webhook', 'https://hooks.zapier.com/x/1', 'https://a b'],
+    ['tiktok', 'CABCDEFGHIJK1', 'createElement'],
+    ['tawk', '64f1a2b3c4d5e6f7a8b9c0d1/1habcde', "64f1a2b3c4d5e6f7a8b9c0d1/1h\nabc"],
+    ['tawk', '64f1a2b3c4d5e6f7a8b9c0d1/1habcde', str_repeat('a', 2049)],
     ['reddit', 't2_abc123', 'abc123'],
 ]);
 
@@ -34,7 +35,8 @@ it('takes the id out of a pasted snippet and leaves a bare id alone', function (
     'TikTok code' => ['tiktok', "ttq.load('CABCDEFGHIJK12');", 'CABCDEFGHIJK12'],
     'Zalo OA widget' => ['zalo_oa', '<div class="zalo-chat-widget" data-oaid="3388776655"></div>', '3388776655'],
     'Tawk property link' => ['tawk', 'https://embed.tawk.to/64f1a2b3c4d5e6f7a8b9c0d1/1habcde', '64f1a2b3c4d5e6f7a8b9c0d1/1habcde'],
-    'webhook in a sentence' => ['webhook', 'Gửi về https://hooks.zapier.com/x/1 nhé', 'https://hooks.zapier.com/x/1'],
+    'TikTok full base code' => ['tiktok', "!function (w, d, t) { var o=d.createElement(t); ttq.load('CABCDEFGHIJK12'); ttq.page(); }(window, document, 'ttq');", 'CABCDEFGHIJK12'],
+    'TikTok id in a sentence' => ['tiktok', 'Pixel ID: CABCDEFGHIJK12 nhé', 'CABCDEFGHIJK12'],
     'nothing to find' => ['ga4', 'xin chào', null],
     'a tool with no extractor' => ['linkedin', 'Partner 12345', null],
 ]);
@@ -51,9 +53,9 @@ it('says whose id a wrong one looks like', function (): void {
 it('offers a click-to-load choice only for heavy widgets and campaign-only visits only for browser-only ad tags', function (): void {
     expect(TrackingProviders::strategies('zalo_oa'))->toBe(['facade', 'idle', 'now'])
         ->and(TrackingProviders::strategies('ga4'))->toBe(['idle', 'now'])
-        ->and(TrackingProviders::strategies('webhook'))->toBe([])
+        ->and(TrackingProviders::strategies('nope'))->toBe([])
         ->and(TrackingProviders::recommendedStrategy('messenger'))->toBe('facade')
-        ->and(TrackingProviders::recommendedStrategy('webhook'))->toBeNull()
+        ->and(TrackingProviders::recommendedStrategy('nope'))->toBeNull()
         ->and(TrackingProviders::scopable('zalo'))->toBeTrue()
         ->and(TrackingProviders::scopable('meta'))->toBeFalse()      // sent from the server too
         ->and(TrackingProviders::scopable('ga4'))->toBeFalse()       // analytics, not ads

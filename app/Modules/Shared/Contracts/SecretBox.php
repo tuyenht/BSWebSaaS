@@ -11,7 +11,7 @@ namespace App\Modules\Shared\Contracts;
  */
 interface SecretBox
 {
-    public function encrypt(string $plain): string;
+    public function encrypt(#[\SensitiveParameter] string $plain): string;
 
     /** The plain secret, or '' when the payload is empty or can no longer be decrypted. */
     public function decrypt(string $payload): string;
