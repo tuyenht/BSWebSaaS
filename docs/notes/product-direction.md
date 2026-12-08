@@ -74,8 +74,8 @@ Nguồn số liệu trên canvas: `ai-quota.js › BSAI.PRICING` (bản 17967213
 | Nhóm | Tính năng · giá |
 |---|---|
 | Nền website (chọn một) | Website một trang 129k · Website nhiều trang tới 15 trang 229k (đã gồm lưu trữ, HTTPS, sao lưu, 1 tên miền chính + www + tên miền chuyển hướng, 1 ngôn ngữ và mọi tiện ích miễn phí ở trên) |
-| Trang nội dung | Tin tức 49k · Dịch vụ 49k · Dự án 49k · Sản phẩm 99k · Tuyển dụng 39k · Thư viện tài liệu 39k |
-| Khách hàng | Nhận yêu cầu báo giá kèm tệp 129k (module đặc thù B2B, owner 08/12 tối; đã có trong ứng dụng từ 23/11) · Chat trực tuyến có AI trả lời 99k (sắp có; chat Zalo OA/Messenger/Tawk.to đã miễn phí qua Tích hợp) |
+| Trang nội dung | Tin tức 29k · Dịch vụ 49k · Dự án 49k · Sản phẩm 99k · Tuyển dụng 39k · Thư viện tài liệu 39k |
+| Khách hàng | Nhận yêu cầu báo giá kèm tệp 99k (module đặc thù B2B, owner 08/12 tối; đã có trong ứng dụng từ 23/11) · Chat trực tuyến có AI trả lời 99k (sắp có; chat Zalo OA/Messenger/Tawk.to đã miễn phí qua Tích hợp) |
 | Bán hàng (sắp có) | Giỏ hàng & quản lý đơn hàng (COD, VietQR) 149k · Mã giảm giá 39k |
 | Làm việc nhóm | Duyệt bài nhiều cấp 299k · Nhóm quyền tùy chỉnh 499k (tùy chọn nâng cao: phức tạp, ít phổ biến, không nằm sẵn trong gói nào — owner 08/12 tối) |
 | Mở rộng | +1 ngôn ngữ 149k (dịch AI lần đầu tới 20.000 từ + 5.000 từ dịch bài mới/tháng) · +10 trang 29k · +1 tên miền 29k · +5 GB 35k (7.000 ₫/GB, ngang giá dung lượng thêm của Cloud Server 60–70k/10 GB; giá vốn R2 + sao lưu ~1.000 ₫/GB) |
@@ -88,14 +88,14 @@ Vì sao +1 ngôn ngữ là 149k: Weglot Starter €15/tháng (~460k) cho 1 ngôn
 |---|---|---|---|---|---|
 | Dùng thử miễn phí (đủ tính năng gói Sản phẩm; 300 MB, 2 tài khoản, 1 ngôn ngữ, tên miền con, noindex, quảng cáo nền tảng từ ngày 16) | 0 | — | — | 2.000 từ · 2 ảnh | chi phí tệ nhất ~50k/website (ước tính) |
 | Trang giới thiệu sản phẩm, dịch vụ (một trang chạy quảng cáo) | 129k | 129k | giá nền, không ưu đãi | 5.000 · 5 | 79% |
-| Website doanh nghiệp, tổ chức (tới 15 trang, Tin tức, Dịch vụ/năng lực, Dự án/hoạt động) — mọi doanh nghiệp, hội, quỹ, cơ quan | 299k | 376k | 20% | 10.000 · 10 | 81% |
-| **Website doanh nghiệp + Sản phẩm** (gợi ý; trọn gói trên + Sản phẩm, Tài liệu tải về, Nhận yêu cầu báo giá kèm tệp) | 499k | 643k | 22% | 20.000 · 15 | 81% |
-| Website doanh nghiệp + Đặt hàng (trọn gói Sản phẩm + đặt hàng lưu đơn, mã giảm giá; sắp mở bán) | 649k | 831k | 22% | 20.000 · 15 | 84% |
+| Website doanh nghiệp, tổ chức (tới 15 trang, Tin tức, Dịch vụ/năng lực, Dự án/hoạt động) — mọi doanh nghiệp, hội, quỹ, cơ quan | 299k | 356k | 16% | 10.000 · 10 | 81% |
+| **Website doanh nghiệp + Sản phẩm** (gợi ý; trọn gói trên + Sản phẩm, Tài liệu tải về, Nhận yêu cầu báo giá kèm tệp) | 499k | 593k | 16% | 20.000 · 15 | 81% |
+| Website doanh nghiệp + Đặt hàng (trọn gói Sản phẩm + đặt hàng lưu đơn, mã giảm giá; sắp mở bán) | 649k | 781k | 17% | 20.000 · 15 | 84% |
 | Đại lý | Liên hệ | | | | Từ 10 website, gắn thương hiệu riêng |
 
 Dùng thử (owner 08/12/2026 tối): đủ tính năng của «Website doanh nghiệp + Sản phẩm» vì đã có quảng cáo nền tảng và chưa lên Google; khách trả tiền để gắn tên miền, bỏ quảng cáo, lên Google. Bảng giá: Dùng thử là dải riêng phía trên, 4 gói trả phí một hàng (màn hẹp trượt ngang). Màn tùy chỉnh không còn ô chọn Một trang/Nhiều trang: loại website theo gói đã chọn.
 
-Thang gói (owner 08/12/2026 tối, thay các bản trước): một trục duy nhất, gói sau chứa trọn gói trước — Trang giới thiệu (một trang) → Website doanh nghiệp, tổ chức → + Sản phẩm (tầng 1) → + Đặt hàng (tầng 2) → + Thanh toán trực tuyến (tầng 3, tính giá sau). Không còn gói theo mục đích (tin tức, đa ngôn ngữ, tự chọn): đó là tiện ích chọn thêm trên nền Website doanh nghiệp. Ví dụ An Vinh = Website doanh nghiệp + Sản phẩm + Tuyển dụng + 3 ngôn ngữ = 939k/tháng (chỉ tiếng Việt: 529k).
+Thang gói (owner 08/12/2026 tối, thay các bản trước): một trục duy nhất, gói sau chứa trọn gói trước — Trang giới thiệu (một trang) → Website doanh nghiệp, tổ chức → + Sản phẩm (tầng 1) → + Đặt hàng (tầng 2) → + Thanh toán trực tuyến (tầng 3, tính giá sau). Không còn gói theo mục đích (tin tức, đa ngôn ngữ, tự chọn): đó là tiện ích chọn thêm trên nền Website doanh nghiệp. Ví dụ An Vinh = Website doanh nghiệp + Sản phẩm + Tuyển dụng + 3 ngôn ngữ = 909k/tháng (chỉ tiếng Việt: 529k).
 
 Gói tùy chỉnh (owner 08/12/2026): khách bỏ hoặc thêm từng việc từ gói đã chọn. Bậc giảm theo số việc (không tính trang, tên miền, dung lượng; mỗi ngôn ngữ tính một việc): 2 việc 5%, 3 việc 8%, 5 việc 12%, từ 7 việc 15% — luôn kém gói chọn sẵn (18–24%). Giá = mức thấp nhất giữa «tính từ đầu theo bậc» và «gói chọn sẵn nằm trọn trong lựa chọn + phần thêm theo bậc», rồi làm tròn xuống tận cùng 9.000 ₫; lãi gộp sàn 60% (kiểm 4.000 cấu hình ngẫu nhiên, thấp nhất 79%). Khi gộp thêm một gói cho cùng giá hoặc rẻ hơn mà được thêm việc, màn chọn gói gợi ý «Lấy thêm các việc này».
 
