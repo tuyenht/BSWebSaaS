@@ -52,13 +52,14 @@
 
     @if ($canPlans)
         {{-- Lời mời nâng gói: one switch for every website on the platform, and what a website sees either way --}}
-        <section class="{{ $card }} flex flex-col gap-4 p-4" aria-labelledby="plans-inv-h">
-            <div class="flex flex-wrap items-start justify-between gap-3">
-                <div class="flex min-w-0 flex-[1_1_16rem] flex-col gap-1">
-                    <h2 id="plans-inv-h" class="{{ $h2 }}">{{ __('admin.plans_inv_title') }}</h2>
-                    <p class="{{ $sub }}">{{ __('admin.plans_inv_sub') }}</p>
+        {{-- under the board's 480px page width (card inner 445px or less) the title and the switch share the first line and the explanation takes the next --}}
+        <section class="{{ $card }} @container/inv flex flex-col gap-4 p-4" aria-labelledby="plans-inv-h">
+            <div class="flex items-start gap-x-4 gap-y-3 @max-[27.875rem]/inv:flex-wrap @max-[27.875rem]/inv:items-center @max-[27.875rem]/inv:gap-x-3 @max-[27.875rem]/inv:gap-y-1">
+                <div class="flex min-w-0 flex-auto flex-col gap-1 @max-[27.875rem]/inv:contents">
+                    <h2 id="plans-inv-h" class="{{ $h2 }} @max-[27.875rem]/inv:min-w-0 @max-[27.875rem]/inv:flex-[1_1_9em]">{{ __('admin.plans_inv_title') }}</h2>
+                    <p class="{{ $sub }} @max-[27.875rem]/inv:order-2 @max-[27.875rem]/inv:basis-full">{{ __('admin.plans_inv_sub') }}</p>
                 </div>
-                <div class="flex items-center gap-2.5">
+                <div class="flex shrink-0 items-center gap-2.5 @max-[27.875rem]/inv:order-1">
                     <span class="text-body text-text">{{ $invitation ? __('admin.plans_on') : __('admin.plans_off') }}</span>
                     <button type="button" class="switch hit-area" role="switch" aria-checked="{{ $invitation ? 'true' : 'false' }}"
                             aria-label="{{ __('admin.plans_inv_title') }}" wire:click="toggleInvitation" wire:loading.attr="disabled" wire:target="toggleInvitation"></button>
@@ -172,7 +173,7 @@
                                 <div class="font-semibold text-text-strong [overflow-wrap:anywhere]">{{ $row['name'] }}</div>
                                 <div class="{{ $sub }}">{{ __('admin.plans_position', ['n' => $row['pos']]) }}</div>
                             </div>
-                            <div class="col-start-2 row-start-1 flex items-center gap-2.5 justify-self-end @min-[52rem]/pl:col-start-auto @min-[52rem]/pl:justify-self-start">
+                            <div class="col-start-2 row-start-1 flex items-center gap-2.5 justify-self-end @min-[52rem]/pl:col-start-auto @min-[52rem]/pl:row-start-auto @min-[52rem]/pl:justify-self-start">
                                 <button type="button" class="switch hit-area" data-guide="row-switch" role="switch" aria-checked="{{ $row['sold'] ? 'true' : 'false' }}"
                                         aria-label="{{ __('admin.plans_sold_aria', ['name' => $row['name']]) }}"
                                         wire:click="toggleSold({{ Js::from($row['key']) }})" wire:loading.attr="disabled" wire:target="toggleSold"></button>

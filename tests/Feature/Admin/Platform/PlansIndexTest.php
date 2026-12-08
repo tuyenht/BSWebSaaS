@@ -384,3 +384,25 @@ it('refuses, without an error page, a copy whose key another staffer took at tha
     expect($raced)->toBeTrue()
         ->and(Plan::query()->where('name', 'Gói của người khác')->exists())->toBeFalse();
 });
+
+it('lays the plan rows out in the header order on a wide card, and keeps the invitation switch beside its title on a narrow one', function (): void {
+    plPlan('Cơ bản');
+
+    Livewire::actingAs(plStaff('billing'))->test(Index::class)
+        // on a narrow card the sale switch sits top right of the name (row 1, column 2); on a wide one it must leave
+        // row 1 too, or it is placed first and the name lands under «Đang bán» (board «Gói & tính năng», the plan table)
+        ->assertSee('col-start-2 row-start-1 flex items-center gap-2.5 justify-self-end @min-[52rem]/pl:col-start-auto @min-[52rem]/pl:row-start-auto', false)
+        // the invitation card: the title and the switch share the first line while the card is under the board's
+        // 480px page width (inner 445px or less), the explanation takes the next line; wider, the text and the switch stand side by side
+        ->assertSee('<section class="min-w-0 rounded-md border border-border bg-surface shadow-card @container/inv', false)
+        ->assertSeeInOrder([
+            '@max-[27.875rem]/inv:flex-wrap',
+            '@max-[27.875rem]/inv:contents',
+            '@max-[27.875rem]/inv:flex-[1_1_9em]',
+            __('admin.plans_inv_title'),
+            '@max-[27.875rem]/inv:order-2 @max-[27.875rem]/inv:basis-full',
+            __('admin.plans_inv_sub'),
+            '@max-[27.875rem]/inv:order-1',
+            'role="switch"',
+        ], false);
+});
