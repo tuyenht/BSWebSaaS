@@ -63,3 +63,36 @@ it('lets exactly one of two websites of a customer hold the last words, and keep
         ->and(ahrHold(2, 40))->toBe(0)
         ->and(DB::connection('pgsql_admin')->table('ai_usage_holds')->whereIn('site_id', [1, 2])->sum('units'))->toEqual(100);
 });
+
+it('keeps counting the hold of a part while its settle is uncommitted, so another website never takes those words twice', function (): void {
+    $period = app(AiQuotaBook::class)->period();
+    $held = (string) Str::ulid();
+    expect(app(Tenancy::class)->enter(1, fn (): ?int => app(AiUsageLedger::class)->hold($held, $period, 'words', 60, 100, 300)))->toBe(40);
+
+    // site 1 settles its hold of 60 in its request's transaction, still open
+    $admin = DB::connection('pgsql_admin');
+    $admin->beginTransaction();
+    try {
+        $admin->select('select set_config(?, ?, true)', ['app.current_site_id', '1']);
+        $ulid = (string) Str::ulid();
+        $admin->select(
+            'select * from public.ai_usage_settle(p_ulid => ?, p_request_ulid => ?, p_attempt => 1::smallint, p_part => null, p_task => ?, '
+            .'p_channel_id => 1, p_key_id => 1, p_status => ?, p_error_code => null, p_input_tokens => 0, p_output_tokens => 0, '
+            .'p_cache_read_tokens => 0, p_cache_write_tokens => 0, p_images => 0::smallint, p_search_calls => 0::smallint, '
+            .'p_cost_micro_usd => 100, p_book => ?, p_units => 60, p_hold_ulid => ?, p_limit => 100, p_period => ?::date, '
+            .'p_latency_ms => null, p_user_id => null)',
+            [$ulid, $ulid, 'translate', 'ok', 'words', $held, $period],
+        );
+
+        // a settle does not take the pool lock (it runs in the request's transaction, which may hold
+        // the next part's turn): site 2 does not wait, and still counts the 60 as held
+        expect(ahrHold(2, 41))->toBeNull();
+    } finally {
+        $admin->commit();
+    }
+
+    // after the commit the 60 count as used: 40 fit, 41 do not
+    expect(ahrHold(2, 41))->toBeNull()
+        ->and(ahrHold(2, 40))->toBe(0)
+        ->and((int) $admin->table('ai_usage_monthly')->where('tenant_id', 1)->value('words_used'))->toBe(60);
+});

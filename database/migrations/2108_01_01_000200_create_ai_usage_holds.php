@@ -103,6 +103,7 @@ return new class extends Migration
             v_found boolean := false;
             v_units integer := p_units;
             v_room bigint;
+            v_live bigint;
             v_clamped boolean := false;
         BEGIN
             ctx := public.ai_usage_context();
@@ -123,10 +124,13 @@ return new class extends Migration
             -- over_limit, so its cost and tokens are always recorded and the customer never passes the limit.
             IF p_hold_ulid IS NULL AND p_units > 0 THEN
                 PERFORM public.ai_usage_pool_lock(ctx.tenant_id, p_period, p_book);
+                -- live holds first, the used count second: a settle of another part (it does not take
+                -- this lock) committing between the two reads is then counted twice, never nowhere
+                v_live := public.ai_usage_live_held(ctx.tenant_id, p_period, p_book, NULL);
                 SELECT CASE WHEN p_book = 'words' THEN m.words_used + m.words_held ELSE m.images_used + m.images_held END
                 INTO v_room
                 FROM public.ai_usage_monthly m WHERE m.tenant_id = ctx.tenant_id AND m.period = p_period;
-                v_room := p_limit - COALESCE(v_room, 0) - public.ai_usage_live_held(ctx.tenant_id, p_period, p_book, NULL);
+                v_room := p_limit - COALESCE(v_room, 0) - v_live;
                 IF v_room < p_units THEN
                     v_units := GREATEST(v_room, 0)::integer;
                     v_clamped := true;
@@ -381,7 +385,7 @@ return new class extends Migration
             AS $fn$
                 SELECT COALESCE(SUM(h.units), 0)::bigint
                 FROM public.ai_usage_holds h
-                WHERE h.site_id IN (SELECT s.id FROM public.sites s WHERE s.tenant_id = p_tenant)
+                WHERE h.site_id IN (SELECT s.id FROM public.sites s WHERE s.tenant_id = p_tenant AND s.deleted_at IS NULL)
                   AND h.period = p_period AND h.book = p_book AND h.expires_at > clock_timestamp()
                   AND (p_except IS NULL OR h.ulid <> p_except)
             $fn$;
@@ -440,15 +444,17 @@ return new class extends Migration
                 -- rows of this subscription dead for an hour go (they count for nothing already)
                 DELETE FROM public.ai_usage_holds d WHERE d.id IN (
                     SELECT h.id FROM public.ai_usage_holds h
-                    WHERE h.site_id IN (SELECT s.id FROM public.sites s WHERE s.tenant_id = ctx.tenant_id)
+                    WHERE h.site_id IN (SELECT s.id FROM public.sites s WHERE s.tenant_id = ctx.tenant_id AND s.deleted_at IS NULL)
                       AND h.expires_at < clock_timestamp() - interval '1 hour'
                     FOR UPDATE SKIP LOCKED);
 
+                -- live holds first, the used count second: a settle (it does not take this lock) that
+                -- turns a hold into used words between the two reads is then counted twice, never nowhere
+                v_held := public.ai_usage_live_held(ctx.tenant_id, p_period, p_book, p_hold_ulid);
                 SELECT CASE WHEN p_book = 'words' THEN m.words_used + m.words_held ELSE m.images_used + m.images_held END
                 INTO v_used
                 FROM public.ai_usage_monthly m WHERE m.tenant_id = ctx.tenant_id AND m.period = p_period;
                 v_used := COALESCE(v_used, 0);
-                v_held := public.ai_usage_live_held(ctx.tenant_id, p_period, p_book, p_hold_ulid);
                 IF v_used + v_held + p_units > p_limit THEN
                     RETURN NULL;
                 END IF;
@@ -487,6 +493,8 @@ return new class extends Migration
 
         DB::unprepared(<<<'SQL'
             GRANT SELECT, INSERT, UPDATE, DELETE ON public.ai_usage_holds TO ai_owner;
+            -- the holds of a subscription count only its live websites (sites_tenant_id_live_index)
+            GRANT SELECT (deleted_at) ON public.sites TO ai_owner;
             ALTER FUNCTION public.ai_usage_live_held(bigint, date, text, text) OWNER TO ai_owner;
             ALTER FUNCTION public.ai_usage_pool_lock(bigint, date, text) OWNER TO ai_owner;
             ALTER FUNCTION public.ai_usage_pool(date, text) OWNER TO ai_owner;
@@ -548,6 +556,7 @@ return new class extends Migration
             DROP FUNCTION IF EXISTS public.ai_usage_pool(date, text);
             DROP FUNCTION IF EXISTS public.ai_usage_pool_lock(bigint, date, text);
             DROP FUNCTION IF EXISTS public.ai_usage_live_held(bigint, date, text, text);
+            REVOKE SELECT (deleted_at) ON public.sites FROM ai_owner;
             DROP TABLE IF EXISTS public.ai_usage_holds;
             SQL);
         if (DB::scalar("select to_regprocedure('public.ai_usage_settle(".self::OLD_SETTLE_ARGS.")')") === null) {
