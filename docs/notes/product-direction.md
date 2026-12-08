@@ -92,7 +92,7 @@ Vì sao +1 ngôn ngữ là 149k: Weglot Starter €15/tháng (~460k) cho 1 ngôn
 | Website giới thiệu công ty (Tin tức, Dịch vụ, Dự án) | 299k | 376k | 20% | 10.000 · 10 | 76% |
 | **Website nhận hỏi giá** (gợi ý) | 549k | 693k | 21% | 20.000 · 15 | 79% |
 | Website bán ra nước ngoài (3 ngôn ngữ) | 749k | 991k | 24% | 30.000 · 15 | 80% |
-| Website cho hội, tổ chức (Tin tức, Dự án, Tài liệu, Duyệt nhiều cấp, Nhóm quyền) | 599k | 864k | 31% | 15.000 · 10 | 80% |
+| Website cho hội, tổ chức (Tin tức, Dự án, Tài liệu, Duyệt nhiều cấp, Nhóm quyền) | 599k | 864k | 31% | 15.000 · 10 | 89% |
 | Website bán hàng online (sắp mở bán, chờ Giỏ hàng) | 479k | 565k | 15% | 15.000 · 15 | 79% |
 | Đại lý | Liên hệ | | | | Từ 10 website, gắn thương hiệu riêng |
 
