@@ -12,6 +12,8 @@ use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteProfile;
 use App\Modules\Tenancy\Models\SiteSetting;
+use Dom\HTMLDocument;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
 /*
@@ -142,6 +144,43 @@ it('suggests at most five links next to the home and contact buttons, under the 
         ->and($html)->toContain('Liên hệ Ánh Kim Hà</a>')
         ->toMatch('~<div class="sf-404__search">\s*<form class="sf-sform" role="search" action="/tim-kiem" method="get" data-suggest="/tim-kiem/goi-y" data-suggest-js="~')
         ->and(strpos($html, 'class="sf-404__search"'))->toBeLessThan(strpos($html, 'sf-404__btn--home'));
+});
+
+it('names its search box «Tìm trong website», as the header\'s and the search page\'s', function (): void {
+    $html = $this->get('http://a.test/khong-co-trang-nay')->assertNotFound()->getContent();
+    $box = HTMLDocument::createFromString($html, LIBXML_NOERROR)->querySelector('.sf-404__search form[role="search"]');
+
+    expect(trim((string) $box?->querySelector('label[for="sf-404-q"]')?->textContent))->toBe('Tìm trong website')
+        ->and($box?->getAttribute('action'))->toBe('/tim-kiem')
+        ->and($box?->querySelector('input#sf-404-q[type="search"][name="q"]'))->not->toBeNull();
+});
+
+it('reads its menu suggestions with no query of their own: as many queries for seven menu links as for two', function (): void {
+    $this->get('http://a.test/khong-co-trang-nay')->assertNotFound(); // warm the per-site reads that outlive a request
+    app()->forgetScopedInstances();
+    $html = '';
+    $two = countQueries(function () use (&$html): void {
+        $html = $this->get('http://a.test/khong-co-trang-nay')->assertNotFound()->getContent();
+    });
+    expect(substr_count($html, 'class="sf-404__link"'))->toBe(2);
+
+    app(Tenancy::class)->enter(1, function (): void {
+        $menu = Menu::query()->firstOrFail();
+        foreach (['Một', 'Hai', 'Ba', 'Bốn', 'Năm'] as $i => $label) {
+            $item = MenuItem::query()->create(['menu_id' => $menu->id, 'link_type' => 'url', 'url' => '/muc-'.($i + 1), 'position' => 10 + $i]);
+            $item->translations()->create(['locale' => 'vi', 'label' => $label]);
+        }
+    });
+    Cache::flush();
+    $this->get('http://a.test/khong-co-trang-nay')->assertNotFound();
+    app()->forgetScopedInstances();
+    $seven = countQueries(function () use (&$html): void {
+        $html = $this->get('http://a.test/khong-co-trang-nay')->assertNotFound()->getContent();
+    });
+
+    expect(substr_count($html, 'class="sf-404__link"'))->toBe(5)
+        ->and($html)->toContain('<meta name="robots" content="noindex">')
+        ->and($seven)->toBe($two);
 });
 
 it('keeps the 404 page out of search engines, with no address, share tags or alternates of its own', function (): void {
