@@ -753,7 +753,7 @@ Ký hiệu bảng canvas dùng trong văn bản này:
 - Bảng giá, màn chọn gói, email báo giá ghi «chưa gồm 10% VAT»; màn xác nhận hiện 3 dòng: cộng trước VAT · VAT 10% · phải trả. JSON-LD `Offer` khai `priceSpecification.valueAddedTaxIncluded=false`.
 - Giá sàn, lãi, so «gói rẻ hơn mua lẻ» đều tính trên giá trước thuế (không còn ÷ 1,1).
 - Phần chênh khi nâng gói: tính trước thuế, rồi cộng thuế theo `vat_rate_bp` của giá gói mới.
-- Chờ kế toán: dịch vụ phần mềm có thể không chịu VAT (khoản 21 Điều 5 Luật 48/2024/QH15). Nếu vậy chỉ đổi `tax_code='exempt'`, `vat_rate_bp=0` trên dòng giá; không đổi cấu trúc.
+- **Owner 08/12/2026 23:55 (kế toán):** dịch vụ thuê bao cloud tính **VAT 10%** → `tax_code='vat'`, `vat_rate_bp=1000` cho gói, tính năng mua thêm, gói AI. Vẫn lưu thuế suất theo từng dòng giá, nên nếu sau này có mặt hàng không chịu thuế chỉ đổi trên dòng đó.
 
 **12.12 Dùng thử: cơ bản dùng thật, nâng cao chỉ xem (owner 08/12/2026 22:54, thay phần «đủ tính năng» ở §12.9).**
 - Dùng thật: trang, tin tức, dịch vụ, dự án, sản phẩm (`trial.entries_max` 30, `trial.products_max` 30), biểu mẫu (`trial.form_submissions_monthly` 50), giao diện mẫu, logo, màu; 300 MB; 2 tài khoản; 1 ngôn ngữ.
@@ -763,6 +763,16 @@ Ký hiệu bảng canvas dùng trong văn bản này:
 ---
 
 ## 13. Audit 09/12/2026 (đối chiếu với product-direction §4 tới #1376, canvas 1796747008-ce57 và mã trên `main`)
+
+**12.13 Owner duyệt toàn bộ mục A (08/12/2026 23:54).**
+- PR này (đặc tả thanh toán) được merge.
+- Issue #1381 (mục «Văn bản», bảng phụ `legal_document_details`, chặn trùng cơ quan + số hiệu + năm) được duyệt.
+- **Dung lượng lưu trữ tính cả nội dung:** duyệt. Bộ đếm byte theo `site_id` cộng/trừ trong cùng giao dịch ghi + tổng `media.size`, reconcile hằng đêm (issue riêng).
+- **Giới hạn dùng thử:** 30 bài, 30 sản phẩm, 50 lượt biểu mẫu/tháng (`trial.*`, §12.12).
+- **Hạ gói (§12.10):** theo đề xuất — không xóa dữ liệu; phần vượt hạn mức gói mới chuyển chỉ đọc (vẫn hiện trên website, không thêm mới) cho tới khi khách xóa bớt hoặc mua thêm; tính năng không còn trong gói thì ẩn mục, giữ dữ liệu.
+- **Tách `forms.cv` khỏi `forms.attachments`:** duyệt (hồ sơ ứng tuyển là khóa riêng của tính năng Tuyển dụng).
+- **Thiết kế giao diện riêng:** từ 4.990.000 ₫.
+
 
 Hội đồng: DBA · Laravel · Thanh toán/kế toán · Bảo mật. Mỗi mục ghi: vấn đề → phương án chọn (lý do) → tiêu chí kiểm. Phương án bị loại ghi một dòng.
 
