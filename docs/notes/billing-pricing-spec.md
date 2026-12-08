@@ -89,8 +89,8 @@ Quy ước chung cho mọi bảng dưới đây:
 | `code` | citext UNIQUE | khóa ổn định, không đổi (`plan.biz`, `feature.lang`, `ai.words.wm`, `service.move`); dùng trong URL `/dang-ky?goi=` và dòng hóa đơn, không lộ id |
 | `kind` | varchar(12) CHECK IN (`plan`,`feature`,`ai_pack`,`service`) | |
 | `plan_id` | bigint NULL UNIQUE FK `plans` RESTRICT | bắt buộc khi `kind='plan'` |
-| `feature_key` | varchar(64) NULL | khóa FeatureRegistry khi `kind='feature'` (vd `locales.extra`, `custom_domains.extra`, `media.storage_mb.extra`) |
-| `units` | int NULL CHECK > 0 | số đơn vị mỗi lần mua: 30.000 từ, 50 ảnh, 1 ngôn ngữ, 5.000 MB |
+| `parent_item_id` | bigint NULL FK `billing_items` RESTRICT | mức giá của một dịch vụ (§13.10): mỗi mức là một mặt hàng con, một tầng; dòng cha giữ chữ, không có giá («Từ» = mức rẻ nhất) |
+| `units` | int NULL CHECK > 0 | chỉ gói AI: số từ hoặc số ảnh mỗi lần mua (30.000 từ, 50 ảnh). Tính năng cấp gì thì ghi ở `billing_item_grants` (a2) |
 | `book` | varchar(6) NULL CHECK IN (`words`,`images`) | bắt buộc khi `kind='ai_pack'` |
 | `recurrence` | varchar(8) CHECK IN (`monthly`,`once`) | gói và đăng ký AI là `monthly` (gói có thêm lựa chọn trả năm); lô AI và dịch vụ là `once` |
 | `valid_months` | smallint NULL CHECK 1..36 | lô AI mua một lần: 12 |
@@ -99,17 +99,35 @@ Quy ước chung cho mọi bảng dưới đây:
 | `is_coming_soon` | bool | «Sắp có» / «Sắp mở bán» |
 | `is_quote_only` | bool | dịch vụ báo giá riêng (chuyển nhà, biên dịch viên duyệt, bản chạy độc lập), gói Đại lý |
 | `is_recommended` | bool | «Gợi ý chọn» trong từng nhóm loại × sổ (Action giữ đúng một) |
+| `is_included_everywhere` | bool | tính năng miễn phí ở mọi gói (§12.1) |
+| `discount_group` | citext NULL FK `billing_discount_groups` RESTRICT | §13.4 |
+| `ai_words_monthly`, `ai_images_monthly` | int NULL CHECK ≥ 0 | chỉ dòng gói (§13.4 mục 3) |
 | `sort_order` | int | |
+| `created_at`, `updated_at` | timestamptz | |
 
 - CHECK nhất quán theo `kind`:
   - `(kind='plan') = (plan_id IS NOT NULL)`;
   - `(kind='ai_pack') = (book IS NOT NULL AND units IS NOT NULL)`;
-  - `(kind='feature') = (feature_key IS NOT NULL AND units IS NOT NULL)`;
+  - `kind='ai_pack' OR units IS NULL`;
+  - `kind='plan' OR (ai_words_monthly IS NULL AND ai_images_monthly IS NULL)`;
+  - `parent_item_id IS NULL OR (kind='service' AND parent_item_id <> id)` (một tầng: Action giữ);
   - `(recurrence='once' AND kind='ai_pack') = (valid_months IS NOT NULL)`;
   - `kind<>'plan' OR (recurrence='monthly' AND scope='site')`; `kind<>'ai_pack' OR scope='account'`. (Dịch vụ được phép `monthly`: «Đăng bài và sản phẩm mới» có hợp đồng tháng — §13.4.)
 - Luật chéo bảng mà CHECK không làm được do Action giữ, có test riêng: `yearly_months` chỉ có trên giá của mặt hàng `plan` (`SchedulePrice`); `subscriptions.kind` và `cycle='yearly'` phải khớp mặt hàng (`OpenCheckout`, `ApplyPaidCheckout`).
 - Với gói, «Đang bán» chỉ có một nguồn là `plans.is_active` (đã có, `SavePlan`). Cột `billing_items.is_sold` của dòng gói được Action ghi theo, không sửa riêng.
-- Index: UNIQUE `code`; UNIQUE `plan_id`; `(kind, sort_order, id)`. Bảng nhỏ, chừng vài chục dòng.
+- Index: UNIQUE `code`; UNIQUE `plan_id`; `(kind, sort_order, id)`; `(parent_item_id) WHERE parent_item_id IS NOT NULL`; `(discount_group) WHERE discount_group IS NOT NULL`. Bảng nhỏ, chừng vài chục dòng.
+
+**a2) `billing_item_grants`: một đơn vị mặt hàng cấp gì** (§13.10)
+
+| Cột | Kiểu | Ghi chú |
+|---|---|---|
+| `item_id` | FK `billing_items` CASCADE | |
+| `feature_key` | varchar(64) | khóa FeatureRegistry |
+| `value` | jsonb CHECK boolean hoặc số nguyên ≥ 0 | cùng dạng `plan_features.value` |
+
+- PK `(item_id, feature_key)`. Một tính năng có thể cấp nhiều khóa hoặc không khóa nào («SEO» bán như một dòng, không phải công tắc).
+- `plan_features` của gói = giới hạn cộng `value × qty` của thành phần, công tắc lấy OR; **grant ghi trên chính dòng gói là giá trị cố định của gói và thắng tổng thành phần** (gói Miễn phí: 300 MB, 2 tài khoản). `SavePlanComposition` (PR 2) giữ luật này.
+- Tính năng mua thêm giữ khóa gốc; PR 3 đổi sang `*.extra` khi khách mua lẻ. `locales.extra` không dùng được trong gói (`plans => false`): trong thành phần gói nó thành `locales.max` (PR 2/3).
 
 **b) `billing_item_prices`: giá theo ngày hiệu lực (chỉ thêm)**
 
@@ -154,8 +172,8 @@ Mẫu `*_translations` của repo.
 | `id` | bigint identity | |
 | `item_id` | FK CASCADE | |
 | `locale` | varchar(12) | |
-| `name` | varchar(40) | (G:476) |
-| `fit` | varchar(90) NULL | «Phù hợp với» |
+| `name` | varchar(80) | Action giữ 40 với gói và tính năng (G:476); tên mức dịch vụ tiếng Anh trên canvas dài tới 62 |
+| `fit` | varchar(160) NULL | «Phù hợp với»; Action giữ 90 với gói và tính năng |
 | `benefits` | text[] | 3..12 dòng với gói (Action kiểm); CHECK `cardinality(benefits) BETWEEN 0 AND 12` vì gói mua thêm và dịch vụ có thể không có lợi ích |
 | `status` | varchar(10) CHECK IN (`source`,`ai_draft`,`approved`) | «Bản gốc» / «AI dịch · chờ duyệt» / «Đã duyệt»; «Chưa dịch» = không có dòng |
 | `approved_by` | FK users SET NULL | |
@@ -686,9 +704,9 @@ Ký hiệu bảng canvas dùng trong văn bản này:
 | `qty` | smallint CHECK 1..20 | ví dụ +3 ngôn ngữ |
 | UNIQUE `(plan_item_id, feature_item_id)` | | index đầu bằng `feature_item_id` cho đường xóa (§3.1) |
 
-- `plan_features` của gói **được sinh** từ thành phần (cộng `units × qty` cho khóa giới hạn, `true` cho khóa bật/tắt) bởi Action `SavePlanComposition`, trong cùng giao dịch. Không sửa `plan_features` của gói tay.
+- `plan_features` của gói **được sinh** từ thành phần (cộng `value × qty` của `billing_item_grants` cho khóa giới hạn, OR cho khóa bật/tắt, grant trên dòng gói thắng — §2.2 a2) bởi Action `SavePlanComposition`, trong cùng giao dịch. Không sửa `plan_features` của gói tay.
 - AI kèm gói: thêm cột `ai_words_monthly`, `ai_images_monthly` (int CHECK ≥ 0) trên dòng `billing_items` kind=`plan`; cộng dồn vào `ai.words_monthly` ở cấp tài khoản như §3.
-- Tính năng bật/tắt (Tin tức, Duyệt nhiều cấp…) cũng là `kind='feature'` với `units = 1`. Mục nội dung dùng `content_sections`/chuyên mục + mẫu của `post` — **không** thêm `entries.type`.
+- Tính năng bật/tắt (Tin tức, Duyệt nhiều cấp…) cũng là `kind='feature'`; khóa nó cấp nằm ở `billing_item_grants` (§13.10). Mục nội dung dùng `content_sections`/chuyên mục + mẫu của `post` — **không** thêm `entries.type`.
 
 **12.2 Luật giá gói (thay §4 phần «Gói»).**
 - `SchedulePrice` cho gói chặn khi `price_vnd ≥ Σ giá lẻ hiện hành của thành phần` (gói phải rẻ hơn mua lẻ) và cảnh báo khi ưu đãi ngoài 10–35%.
@@ -878,7 +896,7 @@ Hội đồng: DBA · Laravel · Thanh toán/kế toán · Bảo mật. Mỗi m�
 
 | PR | Nội dung | Tầng | Review |
 |---|---|---|---|
-| 1 | Danh mục: `billing_items` (+ `discount_group`, `is_included_everywhere`, cột AI), `billing_discount_groups`, `billing_item_prices`, `billing_item_translations`, `billing_item_costs`, `billing_item_counters`, `billing_plan_items`, `billing_discount_rules`; mặt hàng ban đầu cho các gói đang có | owner | Opus |
+| 1 | Danh mục: `billing_items` (+ `discount_group`, `is_included_everywhere`, cột AI, `parent_item_id`), `billing_item_grants`, `billing_discount_groups`, `billing_item_prices`, `billing_item_translations`, `billing_item_costs`, `billing_item_counters`, `billing_plan_items`, `billing_discount_rules`, `plans.is_free`; mặt hàng ban đầu cho các gói đang có (không chép giá, §13.10); seeder theo canvas | owner | Opus |
 | 2 | Action danh mục, giá, bản dịch, thành phần gói (`SavePlanComposition`), `PriceFloor`, luật giảm giá; port màn «Giá & bán hàng» 1:1 | owner (tiền) | Opus + Fable |
 | 3 | `sites.plan_id` (expand, ghi kép); Entitlement đọc theo website; AI cộng dồn; khóa mới (`ai.images_monthly`, `site.pages_max`, `sections.*`, `forms.attachments` giữ quyền cho khách đang dùng, khóa `trial.*` của §12.9 và §12.12); cột «Lý do» của #1274 | owner | Opus + Fable |
 | 4 | `billing_accounts`, `subscriptions` (+ `commitment_months`), `subscription_items`, `billing_checkouts` (+ `received_vnd`, `pricing_version`), `billing_checkout_lines`, `einvoices`; hợp đồng `BillingGateway` + `EInvoiceIssuer`; danh sách loại trừ của `RlsCoverageTest` (ngoại lệ đã ký) + arch test chỉ module Billing chạm các bảng này | owner | Opus + Fable |
@@ -924,3 +942,11 @@ Kèm theo:
 - khóa `forms.cv`;
 - chỗ lưu số điện thoại đã xác minh cho luật «1 dùng thử / số điện thoại» (§12.12): một bảng nền tảng mới, có dữ liệu cá nhân, nên cần COUNCIL riêng. Các khóa `trial.*` và giới hạn 30 bài / 30 sản phẩm / 50 lượt biểu mẫu thì đã nằm trong §12.12 và đi cùng #1312 (PR3).
 Đề xuất này không thiết kế các việc trên, chỉ để chừa chỗ: chúng là khóa Entitlement và bảng riêng, không đụng bảng tiền.
+
+**13.10 Chốt schema PR 1 (09/12/2026, #1312 comment 7525578988; owner ký khi duyệt PR).** Ba chỗ spec thiếu khi viết migration:
+1. **Tính năng cấp gì → bảng `billing_item_grants`** (§2.2 a2), bỏ `billing_items.feature_key`. Lý do: canvas có tính năng cấp nhiều khóa (`reg`), tính năng không khóa (SEO), và gói Miễn phí có giới hạn riêng nhỏ hơn tổng thành phần. Loại: một cột `feature_key` (không chứa được nhiều khóa); `meta` JSONB (khóa được lọc và cộng → luật «graduation»).
+2. **Mức giá dịch vụ → `parent_item_id`** (§2.2 a). Lý do: «Làm website» có 3 mức, «Chuyển nhà» và «Duyệt bản dịch» có mức báo giá riêng, «Cập nhật nội dung» có 5 đơn giá; mỗi mức cần giá theo ngày hiệu lực và dòng hóa đơn riêng. Loại: một mảng giá trên dòng cha (mất lịch giá theo mức).
+3. **Độ dài chữ:** `name` varchar(80), `fit` varchar(160) (§2.2 c); Action giữ 40/90 của bảng với gói và tính năng. Chữ canvas được chép nguyên. Gói Miễn phí trên canvas có «Phù hợp» 98 ký tự (> 90): việc của owner trên canvas.
+4. **Bổ sung theo quy ước:** `billing_item_costs` có `id`, `created_at`, chỉ thêm (không UPDATE/DELETE cho `app_user`); `billing_discount_rules` có `cancelled_by`; trigger chung từ chối hủy dòng đã có hiệu lực và mọi sửa trên dòng đã hủy.
+5. **Không chép giá từ `ai_plan_economics.price_vnd`** (khác hàng PR 1 của §8): số đó được nhập là giá ĐÃ gồm thuế (06/12), còn giá niêm yết nay chưa gồm thuế (§12.11). Mặt hàng gói tạo cho gói đang có thì chưa có giá, nên chưa bán được cho tới khi nhân viên đặt giá; gói lấy từ canvas có giá do seeder ghi.
+6. **Seeder `BillingCatalogSeeder`** chép canvas `project/ai-quota.js` (bản 1796749679-852e, sha256 ghi trong `database/seeders/data/billing-catalog.json`): gói, tính năng, gói AI, dịch vụ, luật giảm giá, chữ vi (`source`) và en (`approved`, chữ của owner). Chỉ thêm cái còn thiếu; chạy lại không đổi gì nhân viên đã sửa. Gói giữ một tính năng chưa làm («Đặt hàng», «Mã giảm giá») thì «Sắp mở bán». Gói AI mua một lần không có tên trên canvas: tên tạm «20.000 từ AI», «50 lượt tạo ảnh».

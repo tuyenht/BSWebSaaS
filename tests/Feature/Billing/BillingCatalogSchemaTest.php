@@ -1,0 +1,204 @@
+<?php
+
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+
+/*
+ * The sales catalog tables (billing-pricing-spec §2.2, issue #1312). Platform-wide (D6). The database
+ * itself keeps each kind of item to its shape, grants to a boolean or a whole number, one source text
+ * per item, and the dated tables (prices, costs, discount rules) append-only for the app: a row is
+ * added, and a price or rule not yet in force may be cancelled once; nothing is changed or deleted.
+ */
+
+beforeEach(function (): void {
+    DB::connection('pgsql_admin')->statement('truncate billing_discount_groups, billing_items restart identity cascade');
+});
+
+afterEach(function (): void {
+    DB::connection('pgsql_admin')->statement('truncate billing_discount_groups, billing_items restart identity cascade');
+});
+
+/** The SQLSTATE $run fails with, or null when it does not fail. */
+function bcFailure(Closure $run): ?string
+{
+    try {
+        $run();
+    } catch (QueryException $e) {
+        return is_string($e->errorInfo[0] ?? null) ? $e->errorInfo[0] : 'unknown';
+    }
+
+    return null;
+}
+
+/**
+ * Adds an item as the app; a feature unless $with says otherwise.
+ *
+ * @param  array<string, mixed>  $with
+ */
+function bcItem(array $with = []): int
+{
+    return (int) DB::table('billing_items')->insertGetId([
+        'code' => 'feature.'.Str::lower(Str::random(10)), 'kind' => 'feature', 'recurrence' => 'monthly', 'scope' => 'site', ...$with,
+    ]);
+}
+
+function bcPlan(): int
+{
+    return (int) DB::connection('pgsql_admin')->table('plans')->insertGetId([
+        'key' => 'bc-'.Str::lower(Str::random(8)), 'name' => 'Gói thử', 'created_at' => now(), 'updated_at' => now(),
+    ]);
+}
+
+it('keeps each kind of item to its own shape', function (): void {
+    $planId = bcPlan();
+    $pack = ['kind' => 'ai_pack', 'book' => 'words', 'units' => 20_000, 'scope' => 'account'];
+
+    expect(bcFailure(fn () => bcItem()))->toBeNull()
+        ->and(bcFailure(fn () => bcItem(['code' => 'plan.x', 'kind' => 'plan', 'plan_id' => $planId, 'ai_words_monthly' => 5000])))->toBeNull()
+        ->and(bcFailure(fn () => bcItem(['kind' => 'plan'])))->toBe('23514')                                  // a plan item names its plan
+        ->and(bcFailure(fn () => bcItem(['plan_id' => bcPlan()])))->toBe('23514')                              // only a plan item does
+        ->and(bcFailure(fn () => bcItem(['code' => 'plan.y', 'kind' => 'plan', 'plan_id' => $planId])))->toBe('23505') // one item per plan
+        ->and(bcFailure(fn () => bcItem(['kind' => 'plan', 'plan_id' => bcPlan(), 'recurrence' => 'once'])))->toBe('23514')
+        ->and(bcFailure(fn () => bcItem(['kind' => 'plan', 'plan_id' => bcPlan(), 'scope' => 'account'])))->toBe('23514')
+        ->and(bcFailure(fn () => bcItem(['ai_words_monthly' => 100])))->toBe('23514')                         // included AI is a plan's
+        ->and(bcFailure(fn () => bcItem($pack)))->toBeNull()
+        ->and(bcFailure(fn () => bcItem([...$pack, 'units' => null])))->toBe('23514')                         // a pack counts its units
+        ->and(bcFailure(fn () => bcItem([...$pack, 'scope' => 'site'])))->toBe('23514')                      // AI packs are the account's
+        ->and(bcFailure(fn () => bcItem([...$pack, 'recurrence' => 'once'])))->toBe('23514')                  // a top-up has a validity
+        ->and(bcFailure(fn () => bcItem([...$pack, 'recurrence' => 'once', 'valid_months' => 12])))->toBeNull()
+        ->and(bcFailure(fn () => bcItem([...$pack, 'valid_months' => 12])))->toBe('23514')                    // a monthly pack has none
+        ->and(bcFailure(fn () => bcItem([...$pack, 'book' => 'videos'])))->toBe('23514')
+        ->and(bcFailure(fn () => bcItem(['units' => 3])))->toBe('23514')                                      // units are a pack's
+        ->and(bcFailure(fn () => bcItem(['kind' => 'bundle'])))->toBe('23514')
+        ->and(bcFailure(fn () => bcItem(['code' => 'FEATURE.SAME'])))->toBeNull()
+        ->and(bcFailure(fn () => bcItem(['code' => 'feature.same'])))->toBe('23505');                         // codes ignore case
+});
+
+it('puts a service level under a service only, one level, never under itself', function (): void {
+    $service = bcItem(['code' => 'service.build', 'kind' => 'service', 'recurrence' => 'once']);
+    $feature = bcItem();
+
+    expect(bcFailure(fn () => bcItem(['code' => 'service.build.1', 'kind' => 'service', 'recurrence' => 'once', 'parent_item_id' => $service])))->toBeNull()
+        ->and(bcFailure(fn () => bcItem(['parent_item_id' => $service])))->toBe('23514')                     // a feature has no parent
+        ->and(bcFailure(fn () => DB::table('billing_items')->where('id', $service)->update(['parent_item_id' => $service])))->toBe('23514')
+        ->and(bcFailure(fn () => DB::table('billing_items')->where('id', $service)->delete()))->toBe('23503')  // its levels hold it
+        ->and(bcFailure(fn () => DB::table('billing_items')->where('id', $feature)->delete()))->toBeNull();
+});
+
+it('grants a boolean or a whole number that is not negative', function (): void {
+    $item = bcItem();
+    $grant = fn (string $key, string $json): Closure => fn () => DB::table('billing_item_grants')->insert(['item_id' => $item, 'feature_key' => $key, 'value' => $json]);
+
+    expect(bcFailure($grant('module.news', 'true')))->toBeNull()
+        ->and(bcFailure($grant('users.max', '5')))->toBeNull()
+        ->and(bcFailure($grant('media.storage_mb', '0')))->toBeNull()
+        ->and(bcFailure($grant('users.max', '7')))->toBe('23505')                  // one value per key
+        ->and(bcFailure($grant('a.text', '"yes"')))->toBe('23514')
+        ->and(bcFailure($grant('a.negative', '-1')))->toBe('23514')
+        ->and(bcFailure($grant('a.fraction', '1.5')))->toBe('23514')
+        ->and(bcFailure($grant('a.null', 'null')))->toBe('23514')
+        ->and(bcFailure($grant('a.list', '[1]')))->toBe('23514');
+});
+
+it('keeps prices, costs and discount rules append-only for the app, cancelling only what is not in force yet', function (): void {
+    $item = bcItem();
+    $price = fn (string $from, int $vnd = 39_000): int => (int) DB::table('billing_item_prices')->insertGetId(['item_id' => $item, 'effective_from' => $from, 'price_vnd' => $vnd]);
+    $inForce = $price(now()->subDay()->toIso8601String());
+    $next = $price(now()->addMonth()->toIso8601String(), 49_000);
+    DB::table('billing_item_costs')->insert(['item_id' => $item, 'effective_from' => now(), 'cost_vnd' => 5_000]);
+    DB::table('billing_discount_groups')->insert(['key' => 'content_updates', 'min_order_qty' => 3]);
+    $rule = fn (string $from): int => (int) DB::table('billing_discount_rules')->insertGetId(['group_key' => 'content_updates', 'basis' => 'quantity', 'min_value' => 10, 'discount_bp' => 500, 'effective_from' => $from]);
+    $ruleInForce = $rule(now()->subDay()->toIso8601String());
+    $ruleNext = $rule(now()->addWeek()->toIso8601String());
+    $cancel = fn (string $table, int $id): Closure => fn () => DB::table($table)->where('id', $id)->update(['cancelled_at' => now()]);
+
+    expect(bcFailure(fn () => DB::update('update billing_item_prices set price_vnd = 1')))->toBe('42501')
+        ->and(bcFailure(fn () => DB::delete('delete from billing_item_prices')))->toBe('42501')
+        ->and(bcFailure(fn () => DB::update('update billing_item_costs set cost_vnd = 1')))->toBe('42501')
+        ->and(bcFailure(fn () => DB::delete('delete from billing_item_costs')))->toBe('42501')
+        ->and(bcFailure(fn () => DB::update('update billing_discount_rules set discount_bp = 0')))->toBe('42501')
+        ->and(bcFailure(fn () => DB::delete('delete from billing_discount_rules')))->toBe('42501')
+        // a price or rule in force stays; one not in force yet is cancelled once, with its time
+        ->and(bcFailure($cancel('billing_item_prices', $inForce)))->toBe('23514')
+        ->and(bcFailure($cancel('billing_item_prices', $next)))->toBeNull()
+        ->and(bcFailure($cancel('billing_item_prices', $next)))->toBe('23514')
+        ->and(bcFailure($cancel('billing_discount_rules', $ruleInForce)))->toBe('23514')
+        ->and(bcFailure($cancel('billing_discount_rules', $ruleNext)))->toBeNull()
+        // one live price per item and time: a cancelled one makes room again
+        ->and(bcFailure(fn () => DB::table('billing_item_prices')->insert(['item_id' => $item, 'effective_from' => DB::table('billing_item_prices')->where('id', $next)->value('effective_from'), 'price_vnd' => 45_000])))->toBeNull()
+        ->and(bcFailure(fn () => DB::table('billing_item_prices')->insert(['item_id' => $item, 'effective_from' => DB::table('billing_item_prices')->where('id', $inForce)->value('effective_from'), 'price_vnd' => 1])))->toBe('23505')
+        // an item with a price is never deleted
+        ->and(bcFailure(fn () => DB::table('billing_items')->where('id', $item)->delete()))->toBe('23503');
+});
+
+it('checks the values of a price and a discount rule', function (): void {
+    $item = bcItem();
+    $day = 0;
+    $price = function (array $with) use ($item, &$day): Closure {
+        $from = now()->addDays(++$day);
+
+        return fn () => DB::table('billing_item_prices')->insert(['item_id' => $item, 'effective_from' => $from, 'price_vnd' => 1, ...$with]);
+    };
+    DB::table('billing_discount_groups')->insert(['key' => 'custom_pack']);
+    $rule = fn (array $with): Closure => fn () => DB::table('billing_discount_rules')->insert(['group_key' => 'custom_pack', 'basis' => 'task_count', 'min_value' => 2, 'discount_bp' => 500, 'effective_from' => now(), ...$with]);
+
+    expect(bcFailure($price(['yearly_months' => 10])))->toBeNull()
+        ->and(bcFailure($price(['price_vnd' => -1])))->toBe('23514')
+        ->and(bcFailure($price(['yearly_months' => 6])))->toBe('23514')
+        ->and(bcFailure($price(['tax_code' => 'exempt'])))->toBe('23514')           // no tax, no rate
+        ->and(bcFailure($price(['tax_code' => 'exempt', 'vat_rate_bp' => 0])))->toBeNull()
+        ->and(bcFailure($price(['vat_rate_bp' => 2500])))->toBe('23514')
+        ->and(bcFailure($price(['apply_to' => 'everyone'])))->toBe('23514')
+        ->and(bcFailure($price(['reason' => 'whim'])))->toBe('23514')
+        ->and(bcFailure($rule([])))->toBeNull()
+        ->and(bcFailure($rule(['discount_bp' => 6000])))->toBe('23514')             // at most 50% off
+        ->and(bcFailure($rule(['basis' => 'mood'])))->toBe('23514')
+        ->and(bcFailure($rule(['group_key' => 'unknown'])))->toBe('23503')
+        ->and(bcFailure(fn () => DB::table('billing_discount_groups')->insert(['key' => 'x', 'min_order_qty' => 0])))->toBe('23514');
+});
+
+it('keeps one source text per item, short names and at most twelve benefits', function (): void {
+    $item = bcItem();
+    $text = fn (string $locale, string $status, array $with = []): Closure => fn () => DB::table('billing_item_translations')->insert(['item_id' => $item, 'locale' => $locale, 'name' => 'Tin tức', 'status' => $status, ...$with]);
+
+    expect(bcFailure($text('vi', 'source', ['benefits' => '{"Đăng bài","Danh mục"}'])))->toBeNull()
+        ->and(bcFailure($text('en', 'source')))->toBe('23505')
+        ->and(bcFailure($text('en', 'approved')))->toBeNull()
+        ->and(bcFailure($text('en', 'ai_draft')))->toBe('23505')                     // one text per locale
+        ->and(bcFailure($text('ja', 'machine')))->toBe('23514')
+        ->and(bcFailure($text('ko', 'ai_draft', ['name' => str_repeat('a', 81)])))->toBe('22001')
+        ->and(bcFailure($text('zh', 'ai_draft', ['benefits' => '{'.implode(',', array_fill(0, 13, 'x')).'}'])))->toBe('23514')
+        ->and(DB::table('billing_item_translations')->where('item_id', $item)->where('locale', 'vi')->value('benefits'))->toBe('{"Đăng bài","Danh mục"}');
+});
+
+it('marks no plan free unless told', function (): void {
+    expect(DB::table('plans')->where('id', bcPlan())->value('is_free'))->toBeFalse();
+});
+
+it('rolls back and builds again', function (): void {
+    $run = function (string $file, string $method): void {
+        $migration = require database_path("migrations/{$file}.php");
+        $default = DB::getDefaultConnection();
+        DB::setDefaultConnection('pgsql_admin');
+        try {
+            DB::transaction(fn () => $migration->{$method}());
+        } finally {
+            DB::setDefaultConnection($default);
+        }
+    };
+    $tables = fn (): int => (int) DB::connection('pgsql_admin')->scalar("select count(*) from pg_tables where schemaname = 'public' and tablename like 'billing\\_%'");
+
+    try {
+        $run('2110_01_01_000100_add_billing_items_for_existing_plans', 'down');
+        $run('2110_01_01_000000_create_billing_catalog_tables', 'down');
+        expect($tables())->toBe(0)
+            ->and(DB::connection('pgsql_admin')->scalar("select count(*) from information_schema.columns where table_name = 'plans' and column_name = 'is_free'"))->toBe(0);
+    } finally {
+        $run('2110_01_01_000000_create_billing_catalog_tables', 'up');
+        $run('2110_01_01_000100_add_billing_items_for_existing_plans', 'up');
+    }
+
+    expect($tables())->toBe(9)
+        ->and(bcFailure(fn () => DB::update('update billing_item_prices set price_vnd = 1')))->toBe('42501');
+});
