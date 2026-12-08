@@ -2,7 +2,8 @@
     "Thông báo" — design c-thong-bao, ported onto the admin tokens (Notifications.php; the platform
     console's empty copy: Platform/Notifications.php). The header with "Tùy chọn thông báo" (the
     member's own notification choices on «Tài khoản của tôi» › «Tùy chọn»; the console has no account
-    page, so its copy leaves it out) and "Đánh dấu đã đọc tất cả" (first on a narrow card), a
+    page, so its copy leaves it out) and "Đánh dấu đã đọc tất cả" (their own row under the title, at the
+    right; stacked full width, this one first, on a narrow card), a
     card with the tabs (one per group, each with its count), the search box (the site's page only:
     the platform console has no notices to search; Escape or "Bỏ tìm" empties it), the 90-day line, and the tab's list
     grouped by the site's day, eight more on "Tải thêm". A row opens where it leads (marked read);
@@ -24,20 +25,18 @@
     $totalLabel = $total >= $cap ? ($cap - 1).'+' : (string) $total;
 @endphp
 <div class="@container/tb flex flex-col gap-4">
-    <div class="flex flex-wrap items-start gap-x-4 gap-y-3">
-        <header class="min-w-0 flex-[1_1_20rem]">
-            <h1 class="text-title font-semibold leading-[1.4] text-text-strong">{{ __('admin.notifications') }}</h1>
-            <p class="mt-1 text-body text-text-muted [text-wrap:pretty]">{{ __('admin.ntf.desc') }}</p>
-        </header>
-        <div class="ml-auto flex max-w-full flex-wrap gap-2 @max-[32.4375rem]/tb:flex-[1_1_100%]">
-            <x-bs-admin::button variant="outline" color="neutral" :href="\App\Modules\Admin\Support\AdminPlane::route('account', ['tab' => 'prefs']).'#ac-h-ntf'" class="max-w-full @max-[32.4375rem]/tb:w-full">
-                <x-bs-admin::icon name="ri-settings-3" class="size-ic" /><span>{{ __('admin.ntf.prefs') }}</span>
-            </x-bs-admin::button>
-            <x-bs-admin::button :wire:click="$platform ? null : 'readAll'" class="max-w-full @max-[32.4375rem]/tb:order-first @max-[32.4375rem]/tb:w-full"
-                                :aria-disabled="$allOff ? 'true' : null" :aria-describedby="$allOff ? 'tb-allwhy' : null">
-                <x-bs-admin::icon name="ri-check-double" class="size-ic" /><span>{{ __('admin.bell.read_all') }}</span>
-            </x-bs-admin::button>
-        </div>
+    <header class="min-w-0">
+        <h1 class="text-title font-semibold leading-[1.4] text-text-strong">{{ __('admin.notifications') }}</h1>
+        <p class="mt-1 text-body text-text-muted [text-wrap:pretty]">{{ __('admin.ntf.desc') }}</p>
+    </header>
+    <div class="flex max-w-full flex-wrap justify-end gap-2">
+        <x-bs-admin::button variant="outline" color="neutral" :href="\App\Modules\Admin\Support\AdminPlane::route('account', ['tab' => 'prefs']).'#ac-h-ntf'" class="max-w-full @max-[32.4375rem]/tb:w-full">
+            <x-bs-admin::icon name="ri-settings-3" class="size-ic" /><span>{{ __('admin.ntf.prefs') }}</span>
+        </x-bs-admin::button>
+        <x-bs-admin::button :wire:click="$platform ? null : 'readAll'" class="max-w-full @max-[32.4375rem]/tb:order-first @max-[32.4375rem]/tb:w-full"
+                            :aria-disabled="$allOff ? 'true' : null" :aria-describedby="$allOff ? 'tb-allwhy' : null">
+            <x-bs-admin::icon name="ri-check-double" class="size-ic" /><span>{{ __('admin.bell.read_all') }}</span>
+        </x-bs-admin::button>
     </div>
 
     @if ($supporting)
