@@ -135,7 +135,7 @@ docker compose restart horizon                                  # after Job/List
 
 0. **Look for parallel work first:** fetch `origin`, list the open PRs and remote branches that touch the files you will change (`gh pr list --search`, `git log origin/main..origin/<branch> -- <path>`), and build on the newest `main`. A brief from the owner names such PRs when it knows them. Several sessions often run at once; skipping this produced duplicate PRs on the same file.
 1. Read the relevant `docs/design.md` section (referenced by the issue).
-2. **Classify (§10.1)** → ACT or COUNCIL. COUNCIL-class or non-trivial: restate the problem + edge cases + implicit assumptions, then wait for approval.
+2. **Classify (§10.1)** → ACT or COUNCIL. COUNCIL-class or non-trivial: restate the problem + edge cases + implicit assumptions, post them on the task's issue, then continue (§10.1).
 3. **Tests first** (or alongside) — correct behavior + security invariants.
 4. Minimal implementation until green.
 5. Guardrails (§6) green.
@@ -175,14 +175,14 @@ Never go below `opus` for §2, money or migrations. Verify delegated output your
 ### 10.1 🚦 Autonomy gate — classify every request first
 
 - **ACT** (do it, report after): anything that doesn't touch schema/contracts/architecture — behavior-preserving refactors · tests · app-level bug fixes · Larastan/Pint/Rector fixes · code against an agreed contract · docs · tasks inside an approved plan/issue.
-- **COUNCIL** (propose first — STOP until the owner approves): DB schema/migration/index/relations · D1–D15 (§3) · ADRs (design Appendix A) · §2 security · module boundaries/contracts (§5) · anything affecting many tenants/modules/the future. Run §10.2, then wait.
+- **COUNCIL** (propose first, then proceed without waiting): DB schema/migration/index/relations · D1–D15 (§3) · ADRs (design Appendix A) · §2 security · module boundaries/contracts (§5) · anything affecting many tenants/modules/the future. Run §10.2, post the proposal and its one recommendation on the task's issue, then carry out the recommendation at once; the owner redirects in the issue if he disagrees. <!-- owner 09/12/2026: «Sau toàn bộ các lệnh thế này cho phép tự động chạy mà không cần chờ nhé, áp dụng toàn bộ project nhé.» --> Unchanged: merge tiers (§8), secrets, prod deploy lines, the classifier and owner-only git actions.
 - In doubt → COUNCIL.
 
 ### 10.2 ⚖ Council (COUNCIL-class work, `/bs:audit`, `/bs:next`)
 
 - Convene 2–4 **relevant** experts (only those needed: Laravel · DBA/Postgres · DevOps/SRE · Security · Frontend…); each gives **one option + its main trade-off**, concisely — no theater.
 - Debate the conflicts → converge on **exactly one recommendation**; list rejected options with a one-line reason each.
-- Tables/bullets, visible reasoning, one gated commit at a time; no execution until the owner approves.
+- Tables/bullets, visible reasoning, one gated commit at a time; execution follows the recommendation (§10.1).
 
 ### 10.3 💎 Diamond++ — every item, not a slogan
 

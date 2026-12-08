@@ -9,7 +9,7 @@ Không thiết kế màn hình (CLAUDE.md §8 «No session designs screens»): c
 Giá niêm yết CHƯA gồm VAT; thuê bao cloud VAT 10% (docs/notes/billing-pricing-spec.md §12.11, §12.13).
 Bảng đối chiếu tính năng: docs/notes/feature-status.md — khi một tính năng đổi trạng thái, cập nhật dòng tương ứng trong cùng PR; bảng giá chỉ được hứa điều đã ✅.
 Mô hình (CLAUDE.md §10): opus cho schema/migration/§2/tiền/hiệu năng storefront; sonnet cho test, tài liệu theo spec rõ; haiku cho tìm kiếm, đo đạc. Mỗi PR một việc, ghi «Merge tier: …» trong thân PR.
-Báo cáo: tiến độ và kết quả ghi bằng comment vào CHÍNH issue của việc (để các phòng khác và phiên điều phối đọc được, owner không phải chuyển lời). Cần owner duyệt thì comment câu hỏi rõ ràng rồi dừng; owner trả lời trong issue hoặc trong phòng. Báo cáo cuối: danh sách đánh số; mỗi mục ghi việc đã làm, bằng chứng thật (lệnh + output pest/phpstan/pint, CI của PR), còn vướng gì. Tự rà lại theo vòng (đọc lại diff → chạy guardrails → sửa → chạy lại) cho tới khi xanh rồi mới báo.
+Báo cáo: tiến độ và kết quả ghi bằng comment vào CHÍNH issue của việc (để các phòng khác và phiên điều phối đọc được, owner không phải chuyển lời). Không chờ owner duyệt (owner 09/12/2026: «Sau toàn bộ các lệnh thế này cho phép tự động chạy mà không cần chờ nhé, áp dụng toàn bộ project nhé.»): việc COUNCIL hay câu hỏi cho owner thì comment đề xuất + 1 khuyến nghị vào issue rồi làm luôn theo khuyến nghị; owner không đồng ý thì trả lời trong issue. Vẫn giữ: tầng merge (PR tầng owner do owner merge), bí mật, lệnh deploy prod, lệnh git chỉ owner làm. Báo cáo cuối: danh sách đánh số; mỗi mục ghi việc đã làm, bằng chứng thật (lệnh + output pest/phpstan/pint, CI của PR), còn vướng gì. Tự rà lại theo vòng (đọc lại diff → chạy guardrails → sửa → chạy lại) cho tới khi xanh rồi mới báo.
 ```
 
-Cập nhật: 09/12/2026.
+Cập nhật: 09/12/2026 (lần 2: bỏ chờ owner duyệt).
