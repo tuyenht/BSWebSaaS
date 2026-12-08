@@ -1,8 +1,28 @@
-# Roadmap — BSWebSaaS (cập nhật 01/10/2026)
+# Roadmap — BSWebSaaS (cập nhật 07/12/2026; mục 1–4 giữ nguyên từ 01/10, đọc như lịch sử)
 
 > Nguồn "đang ở đâu / làm gì tiếp" DUY NHẤT được theo dõi trong git (thay master backlog 24/06 trong `plans/`,
 > vốn bị `.gitignore` và đã lỗi thời). Chi tiết thiết kế ở `design.md`; tiến độ từng commit ở `git log`.
 > Không ghi SHA của prod ở đây (lỗi thời nhanh) — xem nhật ký deploy.
+
+## 0. Hiện trạng 07/12/2026 (hàng đợi PR — kiểm qua GitHub 07/12 23:35)
+
+Chỗ tắc hiện nay là **PR chờ merge**, không phải thiếu việc. Không mở mạch mới cho tới khi hàng đợi dưới đây vơi.
+
+| Thứ tự | PR | Việc | Trạng thái 07/12 | Bước tiếp |
+|---|---|---|---|---|
+| 1 | #1272 | Bảng giá AI theo nhà cung cấp (`AiCatalogSeeder`) | CI xanh, không xung đột | Owner merge |
+| 2 | #1266 | Sổ hạn mức AI dùng chung theo gói (giữ chỗ có hạn) | CI xanh, không xung đột; trùng `FeatureRegistry.php` với #1274 | Owner merge sau #1272 → tệp release + issue `server-task` (migration 2108, nạp seeder một lần, `plan_features` `ai.words_monthly`) |
+| 3 | #1292 | Khóa truy cập (passkey) ở bước 2 đăng nhập | CI xanh; chờ phòng code port 2 màn mới (board 23 + `c-buoc-2-dang-nhap`) và cách C | Owner merge khi port xong → release |
+| 4 | #1274 | Tab «Tính năng» trong chi tiết website | CI xanh; trùng `FeatureRegistry.php` (#1266), `modal.blade.php` + `asset-budget.json` (#1298) | Cập nhật theo `main` sau #1266, chạy lại CI rồi merge |
+| 5 | #1298 | Admin đóng hộp thoại phía trình duyệt trước | CI đang chạy | Merge khi xanh |
+| 6 | #1207, #1199 | Sửa builder (lịch sử khung xem trước) · 55 mẫu trang theme default | **Giữ** theo lệnh owner 03/12: tạm dừng mọi việc Trình dựng tới khi owner thiết kế lại (cùng #1176, #1194, #1197) | Không merge. #1207 chỉ sửa lỗi «gửi lại dữ liệu», không đổi giao diện: mở khi owner nhắn «mở #1207» |
+| 7 | #1182 | «Thay tệp» trong thư viện media | **Xung đột** với `main` + CI đỏ (Pest shard 3) | Giao một phiên gỡ xung đột (opus: đường upload là §2.5) |
+| 8 | #1194 → #1197 | Kéo thả/sao chép khối · hỏi trước khi áp mẫu | Xếp chồng trên nhánh của #1176; CI đỏ | Chờ #1176 (owner) — không tự xử lý |
+| 9 | #906, #1269 | Valkey 8.1.12 (bản vá) · FrankenPHP 1.14.1 | CI xanh | #906 merge được; #1269 sau đợt release AI, chạy thử worker pool + D14 trên máy thật trước (§6 tier 2) |
+
+**Mạch đang chạy:** điều phối AI nhiều nhà cung cấp (P0+P1 trên prod; còn #1266/#1272 + tính giá vốn thật từ `ai_model_prices`) · khóa truy cập bước 2 (#1292) · giai đoạn 2 đăng nhập không mật khẩu (#1296, COUNCIL — chỉ bắt đầu sau khi #1292 lên prod 2–4 tuần).
+
+**Còn chờ owner chọn:** hạn mức gói Cơ bản · chuyển phần dịch sang Haiku 5.5 sau `ai:eval` · 3 quyết định của #1296.
 
 **Website khách An Vinh (02/11):** ✅ lát A — đầu trang, chân trang, dải tiêu đề (#344) → 🔶 lát B — slider, thẻ dịch vụ/sản phẩm/dự án/tin, danh sách dạng thẻ có lọc chuyên mục, phân trang không COUNT, trang đo `/do-kiem` trong CI (PR mở) → ⬜ các trang còn lại theo demo.
 
