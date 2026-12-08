@@ -52,7 +52,7 @@ Việc nào chạm schema, hợp đồng hay §2 vẫn phải qua COUNCIL (CLAUD
 
 ## 4. Giá — tính trên đầu tính năng (owner chốt 08/12/2026)
 
-Nguồn số liệu trên canvas: `ai-quota.js › BSAI.PRICING` (bản 1796720885-bb79). Schema đi COUNCIL #1312. Mọi con số là **giả định**: chi phí biên chờ đo, giá lẻ chờ phỏng vấn khách.
+Nguồn số liệu trên canvas: `ai-quota.js › BSAI.PRICING` (bản 1796721313-94c7). Schema đi COUNCIL #1312. Mọi con số là **giả định**: chi phí biên chờ đo, giá lẻ chờ phỏng vấn khách.
 
 **Nguyên tắc**
 - Bán ra ngoài là **gói theo ngành**. Mỗi gói = 1 website = 1 nền website + các tính năng chọn sẵn.
@@ -88,6 +88,7 @@ Vì sao +1 ngôn ngữ là 149k: Weglot Starter €15/tháng (~460k) cho 1 ngôn
 |---|---|---|---|---|---|
 | Dùng thử miễn phí | 0 | — | — | 2.000 từ · 2 ảnh | chi phí thu hút ~22k/website |
 | Landing bán hàng | 129k | 129k | giá nền, không ưu đãi | 5.000 · 5 | 72% |
+| Tự ghép theo nhu cầu (nền Website doanh nghiệp, tự thêm tính năng theo giá lẻ) | 229k | 229k | giá nền, không ưu đãi | 5.000 · 5 | 74% |
 | Website doanh nghiệp (Tin tức, Dịch vụ, Dự án) | 299k | 376k | 20% | 10.000 · 10 | 76% |
 | **Nhà cung cấp công nghiệp** (gợi ý) | 549k | 693k | 21% | 20.000 · 15 | 78% |
 | Xuất khẩu đa ngôn ngữ (3 ngôn ngữ) | 749k | 991k | 24% | 30.000 · 15 | 80% |
