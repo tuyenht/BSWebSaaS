@@ -131,7 +131,9 @@ it('plans the whole run — the empty languages, the words of one part, how many
         $page->translations()->create(['locale' => 'ja', 'title' => '会社概要', 'slug' => 'kaisha-'.Str::lower(Str::random(6)), 'status' => 'draft', 'body' => ['blocks' => []]]);
 
         $c = aipOpen($member, $page)->call('aiTranslatePlan', ['en', 'ja', 'zh']);
-        expect(aipReturned($c))->toBe(['ok' => true, 'tone' => 'ok', 'message' => '', 'codes' => ['en', 'zh'], 'words' => aipWords(), 'parts' => 2])
+        // adapted: a website gets one slot fewer than the platform has, so another website is never
+        // shut out — 3 a website, 2 on the platform: 1 at a time
+        expect(aipReturned($c))->toBe(['ok' => true, 'tone' => 'ok', 'message' => '', 'codes' => ['en', 'zh'], 'words' => aipWords(), 'parts' => 1])
             ->and(aipUsed())->toBe(0);
         TextTranslationAgent::assertNeverPrompted();
     });
@@ -162,7 +164,8 @@ it('refuses a run whose parts together need more words than the month has left, 
 it('runs the parts of a run side by side: a failed part leaves the finished ones, and only they are charged', function (): void {
     // the second call and its retry fail: that is the Japanese part
     aipFake([2, 3]);
-    config(['bs-ai.translate.timeout' => 1, 'bs-ai.translate.budget' => 5]);
+    // adapted: a website gets one slot fewer than the platform, so two side by side need 3 on the platform
+    config(['bs-ai.translate.timeout' => 1, 'bs-ai.translate.budget' => 5, 'bs-ai.translate.platform' => 3]);
     $member = aipMember();
 
     app(Tenancy::class)->enter(1, function () use ($member): void {

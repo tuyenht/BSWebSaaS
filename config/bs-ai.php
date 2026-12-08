@@ -10,6 +10,15 @@
  * (Admin\Support\Ai\AiKeyVault / AiKeyCipher); the app cannot read the ciphertext column, and no
  * key is ever shown again, logged or put in an issue.
  */
+
+// Each model's list price in micro-USD per million tokens (input, output): the cost the ledger records
+// for every provider call of a website's job (Shared\Ai\AiGateway::costMicroUsd) and the estimate
+// `ai:eval` prints. P1 reads them from the console's dated price table instead.
+$prices = [
+    'claude-haiku-4-5' => ['input' => 1_000_000, 'output' => 5_000_000],
+    'claude-sonnet-4-6' => ['input' => 3_000_000, 'output' => 15_000_000],
+];
+
 return [
 
     'translate' => [
@@ -35,7 +44,8 @@ return [
         'max_words' => (int) env('AI_TRANSLATE_MAX_WORDS', 4000),
 
         // A run of «Dịch sang N ngôn ngữ» sends one part per language (Shared\Ai\AiGateway): how many
-        // parts of ONE website may call the AI at once (1–8), and how many across the platform. Each
+        // parts of ONE website may call the AI at once (1–8, and one fewer than the platform's number
+        // while that is above 1, so one website never takes every slot), and how many across the platform. Each
         // part holds an Octane worker (prod runs 4) and its request's transaction for up to `budget`
         // seconds, so the platform's number stays below the workers; a busy moment is refused in plain
         // words, nothing charged. A running part holds its words in the database ledger
@@ -50,16 +60,14 @@ return [
     // Source words sent are counted, pooled per customer (ai_usage_monthly).
     'words_monthly' => (int) env('AI_WORDS_MONTHLY', 20000),
 
+    // Each model's list price (see $prices above).
+    'prices' => $prices,
+
     // `php artisan ai:eval <task>`: the models compared when no --model is named (comma-separated;
-    // the job's own model is always one), and each model's price in micro-USD per million tokens
-    // (input, output) to print a cost beside the score. Prices only estimate: P1 reads them from the
-    // console's dated price table.
+    // the job's own model is always one), and the prices it prints a cost with ($prices above).
     'eval' => [
         'models' => env('AI_EVAL_MODELS', ''),
-        'prices' => [
-            'claude-haiku-4-5' => ['input' => 1_000_000, 'output' => 5_000_000],
-            'claude-sonnet-4-6' => ['input' => 3_000_000, 'output' => 15_000_000],
-        ],
+        'prices' => $prices,
     ],
 
 ];

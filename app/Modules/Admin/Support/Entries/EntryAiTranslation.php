@@ -56,7 +56,15 @@ use Throwable;
  *    together, and the hold is let go. The month is the hold's, so a call crossing the month's
  *    midnight charges the month it was held in.
  *  - A website whose calls reach the AI and write nothing 5 times in an hour is paused, with the
- *    minutes left (AiGateway::pausedFor); a call that writes its version never clears the count.
+ *    minutes left (AiGateway::pausedFor); a call that writes its version never clears the count. A
+ *    part whose answer holds fewer than half the words it held (PARTIAL_MIN_PERCENT; the words of the
+ *    texts that came back translated against the words sent) still writes its version and is charged
+ *    only those words, but counts toward the pause too, once its request commits (decision of 07/12:
+ *    the customer never pays for what did not come back, and a call that returns almost nothing is
+ *    not free of the pause).
+ *  - The cost: every provider call of the part (the first, a retry, a repair call) is recorded with
+ *    its tokens and cost on the part's attempt (AiGateway::settle, the slot's AiUsageMeter), whether
+ *    it charged words, failed or was skipped. A repair call never changes the words charged.
  *  - At most `bs-ai.translate.concurrent` parts of one website and `bs-ai.translate.platform` across the
  *    platform run at once (AiGateway::acquire, cache locks): each holds an Octane worker and its
  *    request's transaction for up to `budget` seconds, so a busy moment is refused in plain words
@@ -94,6 +102,12 @@ final readonly class EntryAiTranslation
 
     /** A cut at a word boundary must keep at least this many characters, else the cut is exact. */
     private const int FIELD_KEEP = 200;
+
+    /**
+     * A part whose translated texts hold fewer than this share of the words it held counts toward the
+     * pause (it is still written and charged only for what came back).
+     */
+    public const int PARTIAL_MIN_PERCENT = 50;
 
     /** How long the «AI vừa dịch» mark lasts when the version is never saved again. */
     private const int MARK_TTL = 2_592_000;
@@ -204,6 +218,7 @@ final readonly class EntryAiTranslation
         }
 
         $reached = false;
+        $partial = false;
         $written = false;
         try {
             // read again under the job's lock: a part that wrote this language lets the lock go only after
@@ -212,8 +227,8 @@ final readonly class EntryAiTranslation
             if ($this->filled($entry, $to)) {
                 return self::refuse(__('entries.ai.err_filled', ['lang' => LangBar::name($to)]));
             }
-            $result = DB::transaction(function () use ($entry, $from, $to, $source, $slot, &$reached): array {
-                return $this->translate($entry, $from, $to, $source, $slot, $reached);
+            $result = DB::transaction(function () use ($entry, $from, $to, $source, $slot, &$reached, &$partial): array {
+                return $this->translate($entry, $from, $to, $source, $slot, $reached, $partial);
             });
             $written = $result['ok'];
         } catch (Throwable $e) {
@@ -234,9 +249,13 @@ final readonly class EntryAiTranslation
             // tab sees the written version), and the hold row it settled stays visible to every other
             // worker until the commit (its settle needed 60 s of it left). Should the request roll back,
             // the charge and the version go with it, the hold row is back: the paid answer counts toward
-            // the pause and the hold and the slot go at once.
+            // the pause and the hold and the slot go at once. A part that came back with under half its
+            // words counts toward the pause once it commits (only once: a rollback counts it above).
             $ai = $this->ai;
             DB::afterCommit(static fn () => $slot->release());
+            if ($partial) {
+                DB::afterCommit(static fn () => $ai->failed(AiTask::Translate, $slot->siteId));
+            }
             DB::afterRollBack(static function () use ($ai, $slot): void {
                 $ai->failed(AiTask::Translate, $slot->siteId);
                 $slot->unsettled();
@@ -252,9 +271,10 @@ final readonly class EntryAiTranslation
      *
      * @param  Source  $source
      * @param  bool  $reached  set once the AI is called
+     * @param  bool  $partial  set when the version is written from fewer than PARTIAL_MIN_PERCENT of the words held
      * @return Result
      */
-    private function translate(Entry $entry, string $from, string $to, array $source, AiSlot $slot, bool &$reached): array
+    private function translate(Entry $entry, string $from, string $to, array $source, AiSlot $slot, bool &$reached, bool &$partial): array
     {
         $toName = LangBar::name($to);
         $fromName = LangBar::name($from);
@@ -283,7 +303,7 @@ final readonly class EntryAiTranslation
         $reached = true;
         $slot->begin();
         try {
-            $answers = $this->ai->translate($texts, $from, $to, $context);
+            $answers = $this->ai->translate($texts, $from, $to, $context, $slot);
         } catch (Throwable $e) {
             report($e);
             $answers = [];
@@ -315,7 +335,9 @@ final readonly class EntryAiTranslation
         }
         // only what came back translated is paid for (the count is not additive: its length floor is
         // over the whole list, so the translated texts are counted, never the missed ones subtracted)
-        $words = min($words, AiWordQuota::words($answered));
+        $held = $words;
+        $returned = AiWordQuota::words($answered);
+        $words = min($held, $returned);
         $charged = $this->ai->settle($slot, 'ok', $words);
         if ($charged === null) {
             // the part's hold ran out while the AI worked (its words may have gone elsewhere): nothing
@@ -328,6 +350,10 @@ final readonly class EntryAiTranslation
 
             return self::refuse(__('entries.ai.err_quota', ['words' => self::number($words), 'left' => self::number($left)]));
         }
+
+        // under half the words held came back: written and charged for what came back, and counted
+        // toward the pause by run() once the request commits
+        $partial = $returned * 100 < $held * self::PARTIAL_MIN_PERCENT;
 
         $byId = [];
         foreach ($segments as $segment) {

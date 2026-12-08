@@ -17,7 +17,8 @@ use Throwable;
  * (so the job's lock covers the charge until other requests can see it). The hold is let go unless
  * the part settled it, and a release that fails (the cache store or the database down) is reported
  * and left to the locks' and the hold's own expiry, so it never turns a finished part into an error
- * that rolls it back.
+ * that rolls it back. `usage` adds up the provider calls the part made and their tokens (every call:
+ * the first, a retry, a repair), which AiGateway::settle() records with the attempt.
  *
  * One request's object (never shared between requests).
  */
@@ -33,6 +34,9 @@ final class AiSlot
 
     private ?int $started = null;
 
+    /** The provider calls the part made and their tokens. */
+    public readonly AiUsageMeter $usage;
+
     /** @param  list<Lock>  $locks */
     public function __construct(
         public readonly AiTask $task,
@@ -40,7 +44,9 @@ final class AiSlot
         public readonly int $index,
         private readonly array $locks,
         private readonly ?AiUsageBook $book = null,
-    ) {}
+    ) {
+        $this->usage = new AiUsageMeter;
+    }
 
     /** The part's hold on the book, once AiGateway::reserve() took it. */
     public function hold(): ?AiHold

@@ -44,9 +44,21 @@ interface AiUsageBook
      * Records one attempt of the part that holds $hold — $status `ok`, `failed` or `skipped` — and
      * charges $units of its book (at most the held units), letting the hold go: the subscription's
      * used units after, or null when the charge was refused because the hold ran out (nothing
-     * written). Inside the caller's transaction; a replay of $attemptUlid changes nothing.
+     * written). Inside the caller's transaction; a replay of $attemptUlid changes nothing. The tokens
+     * of every provider call of the attempt and their cost (micro-USD) are recorded with it, whatever
+     * $status is: the provider billed them even when nothing was charged.
      */
-    public function settle(AiHold $hold, string $attemptUlid, string $status, int $units, ?string $errorCode = null, ?int $latencyMs = null): ?int;
+    public function settle(
+        AiHold $hold,
+        string $attemptUlid,
+        string $status,
+        int $units,
+        ?string $errorCode = null,
+        ?int $latencyMs = null,
+        int $inputTokens = 0,
+        int $outputTokens = 0,
+        int $costMicroUsd = 0,
+    ): ?int;
 
     /** Lets $hold go at once (never throws: a failure is reported and left to the hold's expiry). */
     public function release(AiHold $hold): void;

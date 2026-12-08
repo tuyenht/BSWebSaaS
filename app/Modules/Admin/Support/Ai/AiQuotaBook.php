@@ -18,9 +18,10 @@ use Throwable;
  * time column in UTC).
  *
  * P0's provider and model still come from `.env` (config/bs-ai.php): no catalog channel or key row
- * stands behind the call yet, so its attempts are recorded on channel ENV_CHANNEL with no key and no
- * cost (the translator reports no tokens). The console's channels replace it when routing moves to
- * the tables. Holds no state.
+ * stands behind the call yet, so its attempts are recorded on channel ENV_CHANNEL with no key, with
+ * the tokens of every provider call and their cost at the model's list price (config bs-ai.prices,
+ * Shared\Ai\AiGateway::costMicroUsd). The console's channels replace it when routing moves to the
+ * tables. Holds no state.
  */
 final readonly class AiQuotaBook implements AiUsageBook
 {
@@ -47,8 +48,17 @@ final readonly class AiQuotaBook implements AiUsageBook
         return $this->ledger->hold($hold->ulid, $hold->period, $hold->book(), $hold->units, $hold->limit, $hold->seconds);
     }
 
-    public function settle(AiHold $hold, string $attemptUlid, string $status, int $units, ?string $errorCode = null, ?int $latencyMs = null): ?int
-    {
+    public function settle(
+        AiHold $hold,
+        string $attemptUlid,
+        string $status,
+        int $units,
+        ?string $errorCode = null,
+        ?int $latencyMs = null,
+        int $inputTokens = 0,
+        int $outputTokens = 0,
+        int $costMicroUsd = 0,
+    ): ?int {
         $user = Auth::id();
         try {
             return $this->ledger->settle(new AiAttempt(
@@ -60,11 +70,14 @@ final readonly class AiQuotaBook implements AiUsageBook
                 keyId: null,
                 status: $status,
                 period: $hold->period,
+                costMicroUsd: $costMicroUsd,
                 book: $hold->book(),
                 units: $units,
                 holdUlid: $hold->ulid,
                 limit: $hold->limit,
                 errorCode: $errorCode,
+                inputTokens: $inputTokens,
+                outputTokens: $outputTokens,
                 latencyMs: $latencyMs,
                 userId: is_int($user) ? $user : null,
             ))->used;

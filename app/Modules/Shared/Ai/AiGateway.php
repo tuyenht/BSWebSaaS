@@ -30,7 +30,8 @@ use Throwable;
  *
  *  - Parts at once (acquire()): one job split in parts (one per target language) runs its parts in
  *    separate requests, at most `bs-ai.<job>.concurrent` per website and `bs-ai.<job>.platform`
- *    across the platform (cache locks, held at most budget + 15 s). Each part holds an Octane worker
+ *    across the platform (cache locks, held at most budget + 15 s). One website never takes every
+ *    slot of the platform: while the platform has more than one, a website gets one fewer at most. Each part holds an Octane worker
  *    for up to `budget` seconds, so a busy moment is refused in plain words by the caller, as is a
  *    moment the cache store is down; a store whose locks are not shared by every worker (database,
  *    file, a failover chain…) refuses every call and is reported.
@@ -44,7 +45,13 @@ use Throwable;
  *  - The pause (pausedFor()/failed()): a website whose calls reach the AI and write nothing FAILURES
  *    times in FAILURE_WINDOW seconds is refused until the window passes. No call that writes clears
  *    the count: whether a provider answered cannot always be told apart from no answer, so a cheap
- *    success between costly ones must never reset it.
+ *    success between costly ones must never reset it. Only an operator lifts a pause early
+ *    (clearPause(), `ai:unpause`).
+ *  - The cost (settle()): every provider call of the part (the first, a retry, a repair) is added to
+ *    the slot's AiUsageMeter by the translator; settle() records their tokens and their cost at the
+ *    model's list price (`bs-ai.prices`, micro-USD per million tokens, rounded up), on every attempt
+ *    it records — charged, failed or skipped. The customer's units never depend on how many calls it
+ *    took.
  *
  * Holds no state (a slot carries the locks and the hold of one part). The cache keeps only the slots'
  * locks and the failure pause, never a unit of the book.
@@ -79,10 +86,16 @@ final readonly class AiGateway
         return $task === AiTask::Translate && AnthropicTextTranslator::configured();
     }
 
-    /** How many parts of one website may call at once (`bs-ai.<job>.concurrent`, 1–MAX_PARALLEL). */
+    /**
+     * How many parts of one website may call at once (`bs-ai.<job>.concurrent`, 1–MAX_PARALLEL), and
+     * fewer than the platform's slots whenever it has more than one, so one website never holds them all.
+     */
     public static function perSite(AiTask $task): int
     {
-        return min(self::MAX_PARALLEL, max(1, Cast::int(config("bs-ai.{$task->value}.concurrent"), 2)));
+        $platform = self::platform($task);
+        $cap = $platform > 1 ? $platform - 1 : 1;
+
+        return min(self::MAX_PARALLEL, $cap, max(1, Cast::int(config("bs-ai.{$task->value}.concurrent"), 2)));
     }
 
     /** How many parts may call at once across the platform (`bs-ai.<job>.platform`, at least 1). */
@@ -211,8 +224,9 @@ final readonly class AiGateway
     /**
      * Record the part's attempt and charge $units of its hold ($status ok), or record a call that
      * charged nothing ($status failed / skipped, $units 0): inside the caller's transaction, the hold
-     * let go with it. The subscription's used units after, or null when the charge was refused (the
-     * hold ran out: nothing written, the hold left to AiSlot::release()).
+     * let go with it, with the tokens of every provider call the part made and their cost. The
+     * subscription's used units after, or null when the charge was refused (the hold ran out: nothing
+     * written, the hold left to AiSlot::release(); the caller then records the call as skipped).
      */
     public function settle(AiSlot $slot, string $status, int $units, ?string $errorCode = null): ?int
     {
@@ -220,7 +234,12 @@ final readonly class AiGateway
         if ($hold === null) {
             throw new LogicException('An AI part is settled only after its units were held.');
         }
-        $used = $this->book->settle($hold, $slot->attempt(), $status, $units, $errorCode, $slot->latencyMs());
+        $input = $slot->usage->inputTokens();
+        $output = $slot->usage->outputTokens();
+        $used = $this->book->settle(
+            $hold, $slot->attempt(), $status, $units, $errorCode, $slot->latencyMs(),
+            $input, $output, self::costMicroUsd($slot->task, $input, $output),
+        );
         if ($used !== null) {
             $slot->settled();
         }
@@ -234,11 +253,34 @@ final readonly class AiGateway
      *
      * @param  list<string>  $texts
      * @param  TranslationContext|null  $context  what the texts are (a title, a navigation page…), when known
+     * @param  AiSlot|null  $slot  the running part: every provider call is added to its usage
      * @return list<string|null>
      */
-    public function translate(array $texts, string $from, string $to, ?TranslationContext $context = null): array
+    public function translate(array $texts, string $from, string $to, ?TranslationContext $context = null, ?AiSlot $slot = null): array
     {
-        return $this->translator->translate($texts, $from, $to, $context);
+        return $this->translator->translate($texts, $from, $to, $context, $slot?->usage);
+    }
+
+    /**
+     * The cost in micro-USD of $input and $output tokens at the job's model's list price (config
+     * `bs-ai.prices.<model>`, micro-USD per million tokens), rounded up so a cost is never understated;
+     * 0 when the model has no price (reported, so the gap is seen).
+     */
+    public static function costMicroUsd(AiTask $task, int $input, int $output): int
+    {
+        if ($input <= 0 && $output <= 0) {
+            return 0;
+        }
+        $model = Cast::string(config("bs-ai.{$task->value}.model"));
+        $price = config('bs-ai.prices.'.$model);
+        if (! is_array($price)) {
+            report(new RuntimeException("AI model {$model} has no list price (bs-ai.prices): its cost is recorded as 0."));
+
+            return 0;
+        }
+        $micro = max(0, $input) * max(0, Cast::int($price['input'] ?? null)) + max(0, $output) * max(0, Cast::int($price['output'] ?? null));
+
+        return intdiv($micro + 999_999, 1_000_000);
     }
 
     /**
@@ -287,6 +329,15 @@ final readonly class AiGateway
         } catch (Throwable $e) {
             report($e);
         }
+    }
+
+    /**
+     * An operator lifts the website's pause at once (`ai:unpause`): its count starts again from 0. A
+     * cache error is thrown to the operator, never hidden.
+     */
+    public function clearPause(AiTask $task, int $siteId): void
+    {
+        RateLimiter::clear(self::failureKey($task, $siteId));
     }
 
     private static function failureKey(AiTask $task, int $siteId): string
