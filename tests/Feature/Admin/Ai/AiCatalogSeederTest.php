@@ -148,3 +148,19 @@ it('reuses the console\'s provider and leaves a channel it priced alone', functi
         ->and($channel->provider_id)->toBe($provider->id)
         ->and(AiModelPrice::query()->where('channel_id', $haiku->id)->pluck('input_micro_usd_per_mtok')->map(fn (mixed $v): int => (int) $v)->all())->toBe([123]);
 });
+
+it('gives every Claude model it prices the same list price in config bs-ai.prices, so the gateway and ai:eval cost it', function (): void {
+    $checked = 0;
+    foreach (AiCatalogSeeder::CHANNELS as $channel) {
+        if ($channel['provider'] !== 'anthropic') {
+            continue;
+        }
+        foreach ($channel['prices'] as $price) {
+            expect(config('bs-ai.prices.'.$channel['model']))->toBe(['input' => $price['input'], 'output' => $price['output']], $channel['model'])
+                ->and(config('bs-ai.eval.prices.'.$channel['model']))->toBe(['input' => $price['input'], 'output' => $price['output']], $channel['model']);
+            $checked++;
+        }
+    }
+
+    expect($checked)->toBe(3);
+});
