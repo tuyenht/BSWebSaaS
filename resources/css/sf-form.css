@@ -429,6 +429,28 @@
     transition: background-color 0.3s;
 }
 
+/* A send made while the device is offline (sf-lead-form.js): «Gửi lại» under the line, drawn like the alert's link. */
+.lead-form__retry {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.75rem;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    cursor: pointer;
+}
+
+.lead-form__retry:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+}
+
 /* While a send waits for the anti-spam check (sf-turnstile.js). */
 .lead-form__submit[aria-busy="true"] {
     cursor: progress;

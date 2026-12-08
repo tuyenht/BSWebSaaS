@@ -1,0 +1,17 @@
+// The lead form when the device is offline at the send: the browser would leave the page for its own error
+// screen. The send stays here instead, what was typed stays in the boxes, and the form's hidden line says so,
+// with its «Gửi lại». Runs before the anti-spam check's listener (capture), so an offline send never waits on it.
+document.addEventListener('submit', (e) => {
+    const note = e.target.querySelector?.(':scope > .lead-form__alert[id$="--offline"]');
+    if (!note) {
+        return;
+    }
+    if (navigator.onLine === false) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        note.setAttribute('role', 'alert');
+        note.hidden = false;
+        return;
+    }
+    note.hidden = true;
+}, true);
