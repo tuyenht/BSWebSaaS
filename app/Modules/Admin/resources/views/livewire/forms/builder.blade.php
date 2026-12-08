@@ -17,7 +17,7 @@
         ['key' => 'status', 'label' => __('form_builder.filter_status'), 'icon' => 'ri-flag', 'model' => 'tab', 'value' => $tab, 'default' => 'all',
             'sheet' => true, 'class' => 'min-[900px]:hidden',
             'options' => array_map(fn (array $g): array => ['value' => $g['key'], 'label' => $g['label'], 'count' => $g['count']], $groups)],
-        ['key' => 'leads', 'label' => __('form_builder.filter_leads'), 'icon' => 'ri-mail', 'model' => 'has', 'multiple' => true, 'value' => $has,
+        ['key' => 'leads', 'label' => __('form_builder.filter_leads'), 'icon' => 'ri-filter-3', 'model' => 'has', 'multiple' => true, 'value' => $has,
             'options' => [
                 ['value' => 'yes', 'label' => __('form_builder.has_yes'), 'count' => $hasCounts['yes']],
                 ['value' => 'no', 'label' => __('form_builder.has_no'), 'count' => $hasCounts['no']],
@@ -62,11 +62,11 @@
             <x-bs-admin::group-row :groups="$groups" :active="$tab" model="tab" :label="__('form_builder.groups_label')" data-guide="tabs" />
 
             <div class="flex flex-wrap items-center gap-3 pb-3 min-[600px]:px-4 min-[600px]:pt-4 min-[900px]:pt-3">
-                <div class="min-w-0 flex-[1_1_12rem] text-body min-[900px]:max-w-[30em]">
+                <div class="min-w-0 flex-[1_1_12rem] text-body">
                     <x-bs-admin::search id="forms-search" :label="__('form_builder.search_label')" :placeholder="__('form_builder.search_placeholder')"
                         maxlength="100" wire:model.live.debounce.300ms="search" data-guide="search" />
                 </div>
-                <x-bs-admin::filter-panel opens="dropdown" class="shrink-0 flex-nowrap min-[900px]:ms-auto" :sections="$sections" :label="__('admin.list.filter')"
+                <x-bs-admin::filter-panel opens="dropdown" look="outline" class="shrink-0 flex-nowrap min-[900px]:ms-auto" :sections="$sections" :label="__('admin.list.filter')"
                     :active="count($has)" :active-narrow="count($has) + ($tab !== 'all' ? 1 : 0)"
                     :results="__('form_builder.filter_see', ['n' => $num($matched)])" clear="clearFilters" />
             </div>
