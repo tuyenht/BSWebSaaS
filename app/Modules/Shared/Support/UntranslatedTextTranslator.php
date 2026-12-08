@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Shared\Support;
 
+use App\Modules\Shared\Ai\AiUsageMeter;
 use App\Modules\Shared\Ai\TranslationContext;
 use App\Modules\Shared\Contracts\TextTranslator;
 
@@ -13,7 +14,7 @@ use App\Modules\Shared\Contracts\TextTranslator;
  */
 final readonly class UntranslatedTextTranslator implements TextTranslator
 {
-    public function translate(array $texts, string $from, string $to, ?TranslationContext $context = null): array
+    public function translate(array $texts, string $from, string $to, ?TranslationContext $context = null, ?AiUsageMeter $meter = null): array
     {
         return array_map(static fn (string $text): ?string => null, $texts);
     }

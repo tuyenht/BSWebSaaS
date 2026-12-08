@@ -1,17 +1,24 @@
 <?php
 
 use App\Modules\Admin\Models\AiWordUsage;
+use App\Modules\Admin\Support\Ai\AiAttempt;
+use App\Modules\Admin\Support\Ai\AiUsageLedger;
 use App\Modules\Admin\Support\Ai\AiWordQuota;
 use App\Modules\Shared\Ai\AnthropicTextTranslator;
 use App\Modules\Shared\Ai\TextTranslationAgent;
+use App\Modules\Tenancy\Actions\OverrideSiteFeature;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Entitlement\Entitlement;
+use App\Modules\Tenancy\Exceptions\FeatureChangeRejectedException;
 use App\Modules\Tenancy\Models\SiteFeature;
 use App\Modules\Tenancy\Registry\FeatureRegistry;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /*
- * A website's monthly AI words (ai_word_usage + FeatureRegistry `ai.words_monthly`): the table's
+ * A website's monthly AI words (FeatureRegistry `ai.words_monthly`, read against the subscription's
+ * pooled month since 2108_01_01_000200) and the P0 per-website book ai_word_usage: the table's
  * shape (a website's own rows, RLS forced, one site-led unique key that is the upsert's target, the
  * app's three rights), the charge that never passes the limit, the month read in one statement, and
  * the translator behind «Dịch sang N ngôn ngữ» (laravel/ai faked: never a real call).
@@ -19,7 +26,19 @@ use Illuminate\Support\Facades\DB;
 
 beforeEach(function (): void {
     seedTenancy(); // sites 1 / 2; the cascade empties ai_word_usage and site_features
+    resetAiLedger();
 });
+
+/** Charges $words to the current website's subscription through the ledger, as a part's settle does. */
+function awqSettle(int $words, int $limit): int
+{
+    $ulid = (string) Str::ulid();
+
+    return app(AiUsageLedger::class)->settle(new AiAttempt(
+        ulid: $ulid, requestUlid: $ulid, attempt: 1, task: 'translate', channelId: 0, keyId: null, status: 'ok',
+        period: app(AiWordQuota::class)->period(), book: 'words', units: $words, limit: $limit,
+    ))->used;
+}
 
 function awqShape(): array
 {
@@ -94,17 +113,34 @@ it('counts words only while the month stays within its limit, and never passes i
     });
 });
 
-it('reads the limit from a staff override, then the plan, then config', function (): void {
-    expect(FeatureRegistry::all()[AiWordQuota::FEATURE])->toBe(['name' => 'Số từ AI mỗi tháng', 'kind' => 'limit', 'default' => 20000, 'scope' => 'site']);
+it('reads the limit from the customer\'s plan, then config, never from one website\'s override', function (): void {
+    // adapted (owner 07/12/2026: «quota per purchased plan»): the feature is customer-wide, so a
+    // website override is refused and a stray override row is not read
+    expect(FeatureRegistry::all()[AiWordQuota::FEATURE])->toBe(['name' => 'Số từ AI mỗi tháng', 'kind' => 'limit', 'default' => 20000, 'scope' => 'tenant']);
     config(['bs-ai.words_monthly' => 1500]);
     expect(FeatureRegistry::default(AiWordQuota::FEATURE))->toBe(1500);
 
     app(Tenancy::class)->enter(1, function (): void {
-        expect(app(AiWordQuota::class)->state()['limit'])->toBe(1500);
+        expect(app(AiWordQuota::class)->state()['limit'])->toBe(1500)
+            ->and(fn () => app(OverrideSiteFeature::class)->handle(AiWordQuota::FEATURE, 300))
+            ->toThrow(FeatureChangeRejectedException::class);
+        // a row written past the gate (an old override) changes nothing
         SiteFeature::query()->create(['feature_key' => AiWordQuota::FEATURE, 'value' => 300]);
-        app(AiWordQuota::class)->charge(100, 300);
-        expect(app(AiWordQuota::class)->state())->toBe(['used' => 100, 'limit' => 300, 'left' => 200]);
+        expect(app(AiWordQuota::class)->state()['limit'])->toBe(1500)
+            ->and(app(Entitlement::class)->featureValue(AiWordQuota::FEATURE))->toBe(1500);
     });
+
+    aiWordsPlan(400);
+    foreach ([1, 2] as $site) {
+        expect(app(Tenancy::class)->enter($site, fn (): int => app(AiWordQuota::class)->state()['limit']))->toBe(400);
+    }
+
+    app(Tenancy::class)->enter(1, function (): void {
+        // the state reads the pooled ledger, so the words are charged there
+        awqSettle(100, 400);
+        expect(app(AiWordQuota::class)->state())->toBe(['used' => 100, 'limit' => 400, 'left' => 300]);
+    });
+    expect(app(Tenancy::class)->enter(2, fn (): array => app(AiWordQuota::class)->state()))->toBe(['used' => 100, 'limit' => 400, 'left' => 300]);
 });
 
 it('keeps a website\'s AI words to itself (RLS), and shows none without a website', function (): void {
@@ -112,9 +148,10 @@ it('keeps a website\'s AI words to itself (RLS), and shows none without a websit
     app(Tenancy::class)->enter(1, fn () => app(AiWordQuota::class)->charge(7, 100));
 
     app(Tenancy::class)->enter(1, function (): void {
+        // adapted: the legacy book stays the website's own; the quota state is now the customer's pool
+        // (see 'pools the month of every website of one customer' below), so it is not read here
         expect(AiWordUsage::query()->pluck('words_used')->all())->toBe([7])
-            ->and(DB::scalar('select count(*) from ai_word_usage'))->toBe(1) // RLS, not only the model's scope
-            ->and(app(AiWordQuota::class)->state()['used'])->toBe(7);
+            ->and(DB::scalar('select count(*) from ai_word_usage'))->toBe(1); // RLS, not only the model's scope
     });
     // a row for another website cannot be written from this one (WITH CHECK)
     expect(fn () => app(Tenancy::class)->enter(2, fn () => DB::insert(
@@ -125,6 +162,19 @@ it('keeps a website\'s AI words to itself (RLS), and shows none without a websit
     DB::transaction(function (): void {
         expect(DB::table('ai_word_usage')->count())->toBe(0);
     });
+});
+
+it('pools the month of every website of one customer, in the month of Asia/Ho_Chi_Minh', function (): void {
+    expect(app(Tenancy::class)->enter(1, fn (): string => app(AiWordQuota::class)->period()))
+        ->toBe(now('Asia/Ho_Chi_Minh')->startOfMonth()->toDateString());
+
+    app(Tenancy::class)->enter(1, fn () => awqSettle(30, 100));
+    app(Tenancy::class)->enter(2, fn () => awqSettle(25, 100));
+
+    // sites 1 and 2 belong to tenant 1: each sees the customer's 55 words
+    expect(app(Tenancy::class)->enter(1, fn (): array => app(AiWordQuota::class)->state()))->toBe(['used' => 55, 'limit' => 20000, 'left' => 19945])
+        ->and(app(Tenancy::class)->enter(2, fn (): array => app(AiWordQuota::class)->state()))->toBe(['used' => 55, 'limit' => 20000, 'left' => 19945])
+        ->and((int) DB::connection('pgsql_admin')->table('ai_usage_monthly')->where('tenant_id', 1)->value('words_used'))->toBe(55);
 });
 
 it('counts the words of formatted text without its markup', function (): void {
@@ -165,11 +215,12 @@ it('gives words back to the month they were charged in, never below 0', function
     app(Tenancy::class)->enter(1, function (): void {
         $quota = app(AiWordQuota::class);
         $period = $quota->period();
+        // adapted: read back from the legacy book itself (state() reads the pooled ledger now)
         expect($quota->charge(10, 100))->toBe(10);
         $quota->refund(4, $period);
-        expect($quota->state()['used'])->toBe(6);
+        expect(AiWordUsage::query()->sole()->words_used)->toBe(6);
         $quota->refund(50, $period);
-        expect($quota->state()['used'])->toBe(0);
+        expect(AiWordUsage::query()->sole()->words_used)->toBe(0);
         // another month's row is not touched, and a month with no row stays without one
         $quota->refund(3, '2020-01-01');
         expect(AiWordUsage::query()->count())->toBe(1);

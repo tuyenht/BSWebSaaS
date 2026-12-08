@@ -19,7 +19,7 @@ use Illuminate\Support\Str;
 beforeEach(function (): void {
     seedTenancy();
     $admin = DB::connection('pgsql_admin');
-    $admin->statement('truncate ai_usage_events, ai_usage_monthly, ai_usage_daily restart identity');
+    $admin->statement('truncate ai_usage_holds, ai_usage_events, ai_usage_monthly, ai_usage_daily restart identity');
     $admin->statement('truncate ai_providers, ai_models, ai_plan_economics, ai_fx_rates restart identity cascade');
     $admin->statement('select public.ai_usage_months_ensure()');
 });

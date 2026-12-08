@@ -21,7 +21,8 @@ use Throwable;
  * session cannot quietly change how the account signs in without its owner hearing. With $moved
  * it tells that the authenticator app was moved to a new phone (two-step sign-in stays on). All
  * read the one locked kind `security.two_factor_disabled`; switching on reads its `enabled`
- * sentence, a move its `moved` sentence.
+ * sentence, a move its `moved` sentence. A passkey added or removed (one more way through step
+ * two) reads `passkey_added` / `passkey_removed`, naming the host it works on.
  *
  * Queued like the other tenant mails (WithinSite isolation + re-applied tenant mailer); the
  * in-app row is written by the worker inside that same site context.
@@ -39,18 +40,29 @@ final class TwoFactorDisabledNotification extends Notification implements Should
      */
     private bool $moved = false;
 
+    /** A passkey added (true) or removed (false) on $host; null when the notice is not about one. Plain, like $moved. */
+    private ?bool $passkeyAdded = null;
+
+    private string $host = '';
+
     public function __construct(
         private readonly string $disabledAt,
         private readonly bool $turnedOn = false,
         bool $moved = false,
+        ?bool $passkeyAdded = null,
+        string $host = '',
     ) {
         $this->moved = $moved;
+        $this->passkeyAdded = $passkeyAdded;
+        $this->host = $host;
     }
 
-    /** Which of the three events this notice tells: 'disabled', 'enabled' or 'moved'. */
+    /** Which event this notice tells: 'disabled', 'enabled', 'moved', 'passkey_added' or 'passkey_removed'. */
     private function event(): string
     {
         return match (true) {
+            $this->passkeyAdded === true => 'passkey_added',
+            $this->passkeyAdded === false => 'passkey_removed',
             $this->moved => 'moved',
             $this->turnedOn => 'enabled',
             default => 'disabled',
@@ -85,7 +97,9 @@ final class TwoFactorDisabledNotification extends Notification implements Should
     {
         $sentence = $this->event() === 'disabled' ? [] : ['sentence' => $this->event()];
 
-        return ['kind' => 'security.two_factor_disabled', 'data' => [...$sentence, 'at' => $this->disabledAt]];
+        $host = $this->passkeyAdded === null ? [] : ['host' => $this->host];
+
+        return ['kind' => 'security.two_factor_disabled', 'data' => [...$sentence, 'at' => $this->disabledAt, ...$host]];
     }
 
     public function toMail(object $notifiable): MailMessage
@@ -97,7 +111,7 @@ final class TwoFactorDisabledNotification extends Notification implements Should
         return (new MailMessage)
             ->subject(__("notifications.mail.{$mail}_subject"))
             ->greeting(__('rbac.invitation.mail_greeting'))
-            ->line(__("notifications.mail.{$mail}_intro", ['at' => $this->disabledAt]))
+            ->line(__("notifications.mail.{$mail}_intro", ['at' => $this->disabledAt, 'host' => $this->host]))
             ->line(__("notifications.mail.{$mail}_action"));
     }
 }

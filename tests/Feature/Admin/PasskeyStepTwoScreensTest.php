@@ -1,0 +1,614 @@
+<?php
+
+use App\Modules\Admin\Livewire\EmailOtpChallenge;
+use App\Modules\Admin\Livewire\Login;
+use App\Modules\Admin\Livewire\TwoFactorChallenge;
+use App\Modules\Admin\Notifications\EmailOtpNotification;
+use App\Modules\Admin\Support\AccountPasskeys;
+use App\Modules\Admin\Support\EmailChange;
+use App\Modules\Admin\Support\EmailOtp;
+use App\Modules\Admin\Support\SecondFactorGuesses;
+use App\Modules\Identity\Models\Passkey;
+use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Passkeys\PasskeyService;
+use App\Modules\Identity\Support\SupportSession;
+use App\Modules\Identity\TwoFactor\TwoFactorService;
+use App\Modules\Tenancy\Context\Tenancy;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cookie;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Str;
+use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
+use Livewire\Livewire;
+use Tests\Fixtures\SoftPasskey;
+
+/*
+ * The two second-step screens as the owner's board «Bước 2 khi đăng nhập» draws them: the passkey
+ * button (only with a passkey for this host and a browser that can use it), what each answer from
+ * the browser leads to, the emailed code a passkey holder asks for, and the offer to make a passkey
+ * after a code passed. The browser's side is admin-passkey.js; here the screen gets its answers
+ * from a software authenticator (Tests\Fixtures\SoftPasskey) signing with a real key.
+ */
+
+beforeEach(function (): void {
+    seedTenancy();
+    DB::connection('pgsql_admin')->table('user_passkeys')->delete();
+    s2OnHost('site-a.test');
+});
+
+function s2OnHost(string $host): void
+{
+    app()->instance('request', Request::create('https://'.$host.'/admin/two-factor-challenge'));
+}
+
+/** A member waiting at step two: with the authenticator app ($app) or the emailed code. @return array{User, ?string} */
+function s2Member(bool $app): array
+{
+    $user = User::factory()->create(['email' => 'hoa'.Str::lower(Str::random(6)).'@anvinh.vn']);
+    $secret = null;
+    if ($app) {
+        $service = app(TwoFactorService::class);
+        $secret = $service->generateSecret();
+        $service->enable($user, $secret, totpCode($secret, -1));
+    }
+
+    return [$user->fresh(), $secret];
+}
+
+/** A passkey for $user on the current host, added through the account side. */
+function s2Key(User $user): SoftPasskey
+{
+    $key = new SoftPasskey(request()->getHost());
+    $options = app(AccountPasskeys::class)->options($user, 'password');
+    expect(app(AccountPasskeys::class)->add($user, $key->create((string) $options), 'Điện thoại'))->not->toBeNull();
+
+    return $key;
+}
+
+function s2Stage(User $user): void
+{
+    Auth::logout();
+    session()->forget(['passkey.assert', 'passkey.register', AccountPasskeys::FRESH_GRANT]);
+    session(['2fa.user_id' => $user->id]);
+}
+
+/** The screen for $user's way through the step. */
+function s2Screen(bool $app): string
+{
+    return $app ? TwoFactorChallenge::class : EmailOtpChallenge::class;
+}
+
+/** The last code mailed to $user. */
+function s2MailedCode(User $user): string
+{
+    $note = Notification::sent($user, EmailOtpNotification::class)->last();
+    expect($note)->not->toBeNull();
+
+    return (string) (new ReflectionProperty($note, 'code'))->getValue($note);
+}
+
+/** Fills the shared second-step budget, as five wrong codes would. */
+function s2SpendBudget(User $user): void
+{
+    foreach (range(1, SecondFactorGuesses::ATTEMPTS) as $ignored) {
+        RateLimiter::hit(SecondFactorGuesses::key($user), SecondFactorGuesses::DECAY);
+    }
+}
+
+/** Runs $test inside website 1 (site-a.test), where the emailed code is sent from. */
+function s2InSite(Closure $test): mixed
+{
+    return app(Tenancy::class)->enter(1, $test);
+}
+
+// ── the passkey button ────────────────────────────────────────────────────────────────
+
+it('shows the passkey button only to a member with a passkey for this host, in a browser that can use it', function (bool $app): void {
+    Notification::fake();
+    [$holder] = s2Member($app);
+    s2Key($holder);
+    [$plain] = s2Member($app);
+
+    s2InSite(function () use ($app, $holder, $plain): void {
+        s2Stage($holder);
+        Livewire::test(s2Screen($app))
+            ->assertSee(__('auth.step2_title'))
+            ->assertSee(__('auth.step2_pk_use'))
+            ->assertSee(__('auth.step2_pk_hint'))
+            ->assertSee($app ? __('auth.step2_sub_pk_app') : __('auth.step2_sub_pk_email'))
+            ->assertSee($app ? __('auth.step2_or_app') : __('auth.step2_or_email'))
+            ->assertDontSee(__('auth.step2_pk_unsupported'))
+            // the browser said it has no passkeys: the button goes, and the screen says why
+            ->set('pkSupported', false)
+            ->assertDontSee(__('auth.step2_pk_use'))
+            ->assertSee(__('auth.step2_pk_unsupported'))
+            ->assertSeeHtml('id="code"');
+
+        s2Stage($plain);
+        Livewire::test(s2Screen($app))
+            ->assertSet('pkOptions', '')
+            ->assertDontSee(__('auth.step2_pk_use'))
+            ->assertDontSee(__('auth.step2_pk_unsupported'))
+            ->assertSee($app ? __('auth.step2_sub_app') : __('auth.step2_sub_email', ['email' => s2Masked($plain)]))
+            ->assertSeeHtml('id="code"');
+    });
+})->with(['app code' => [true], 'emailed code' => [false]]);
+
+it('never opens the passkey prompt by itself, and takes no answer it did not ask for', function (bool $app): void {
+    [$user] = s2Member($app);
+    $key = s2Key($user);
+    s2Stage($user);
+
+    s2InSite(function () use ($app, $user, $key): void {
+        $page = Livewire::test(s2Screen($app))
+            ->assertNotDispatched('step2-passkey-get')
+            ->assertSet('pkState', '');
+        $page->call('passkeyAnswer', $key->get($page->get('pkOptions')))
+            ->assertNoRedirect()
+            ->assertSet('phase', 'code');
+        expect(RateLimiter::attempts(SecondFactorGuesses::key($user)))->toBe(0);
+        $this->assertGuest();
+
+        expect(fn () => $page->set('pkState', 'wait'))->toThrow(CannotUpdateLockedPropertyException::class)
+            ->and(fn () => $page->set('phase', 'offer'))->toThrow(CannotUpdateLockedPropertyException::class);
+    });
+})->with(['app code' => [true], 'emailed code' => [false]]);
+
+it('signs the member in with their passkey and goes on to the admin', function (bool $app): void {
+    [$user] = s2Member($app);
+    $key = s2Key($user);
+    s2Stage($user);
+
+    s2InSite(function () use ($app, $user, $key): void {
+        $page = Livewire::test(s2Screen($app))->call('passkeyBegin')
+            ->assertSet('pkState', 'wait')
+            ->assertSee(__('auth.step2_waiting'))
+            ->assertSee(__('auth.step2_pk_hint_wait'))
+            ->assertSee(__('auth.step2_pk_cancel'));
+        $page->call('passkeyAnswer', $key->get($page->get('pkOptions')))
+            ->assertRedirect(route('admin.dashboard'));
+
+        $this->assertAuthenticatedAs($user);
+        // a passkey sign-in is offered no passkey
+        expect(session()->has(AccountPasskeys::FRESH_GRANT))->toBeFalse();
+    });
+})->with(['app code' => [true], 'emailed code' => [false]]);
+
+it('fetches fresh options when the button is pressed after the old ones ran out', function (): void {
+    [$user] = s2Member(true);
+    $key = s2Key($user);
+    s2Stage($user);
+
+    $page = Livewire::test(TwoFactorChallenge::class);
+    $first = $page->get('pkOptions');
+    $page->call('passkeyStart')->assertSet('pkState', 'wait');
+    $fresh = $page->get('pkOptions');
+    expect($fresh)->not->toBe($first);
+    $page->assertDispatched('step2-passkey-get', options: $fresh)
+        ->call('passkeyAnswer', $key->get($fresh))
+        ->assertRedirect(route('admin.dashboard'));
+    $this->assertAuthenticatedAs($user);
+});
+
+it('says a passkey that is not this member’s cannot be used here, and keeps the code way open', function (bool $app): void {
+    [$user] = s2Member($app);
+    s2Key($user);
+    [$other] = s2Member($app);
+    $otherKey = s2Key($other);
+    s2Stage($user);
+
+    s2InSite(function () use ($app, $otherKey): void {
+        $page = Livewire::test(s2Screen($app))->call('passkeyBegin');
+        $before = $page->get('pkOptions');
+        $page->call('passkeyAnswer', $otherKey->get($before))
+            ->assertNoRedirect()
+            ->assertSet('pkMsg', 'refused')
+            ->assertSet('pkState', '')
+            ->assertSee(__('auth.step2_pk_refused', ['host' => 'site-a.test']))
+            ->assertNotDispatched('step2-passkey-unknown')
+            ->assertSee(__('auth.step2_pk_use'));
+        // the challenge was used: the next click has new options
+        expect($page->get('pkOptions'))->not->toBe($before)->not->toBe('');
+    });
+    $this->assertGuest();
+})->with(['app code' => [true], 'emailed code' => [false]]);
+
+it('tells the browser which passkey this host no longer knows, so it can forget it', function (bool $app): void {
+    [$user] = s2Member($app);
+    s2Key($user);
+    $stranger = new SoftPasskey('site-a.test');
+    $stranger->create((string) app(PasskeyService::class)->registrationOptions($user, 'site-a.test'));
+    s2Stage($user);
+
+    s2InSite(function () use ($app, $stranger): void {
+        $page = Livewire::test(s2Screen($app))->call('passkeyBegin');
+        $page->call('passkeyAnswer', $stranger->get($page->get('pkOptions')))
+            ->assertSet('pkMsg', 'refused')
+            ->assertSee(__('auth.step2_pk_refused', ['host' => 'site-a.test']))
+            ->assertDispatched('step2-passkey-unknown', rpId: 'site-a.test', credentialId: $stranger->id());
+    });
+    $this->assertGuest();
+})->with(['app code' => [true], 'emailed code' => [false]]);
+
+it('pauses step two once the shared budget is spent, closing the code field too', function (bool $app): void {
+    Notification::fake();
+    [$user] = s2Member($app);
+    $key = s2Key($user);
+    s2Stage($user);
+
+    s2InSite(function () use ($app, $user, $key): void {
+        $page = Livewire::test(s2Screen($app));
+        if (! $app) {
+            $page->call('sendCode');
+        }
+        $page->call('passkeyBegin');
+        $options = $page->get('pkOptions');
+        s2SpendBudget($user);
+
+        $page->call('passkeyAnswer', $key->get($options))
+            ->assertNoRedirect()
+            ->assertSet('pkMsg', 'locked')
+            ->assertSee(__('auth.step2_pk_locked'))
+            ->assertSeeHtml('aria-disabled="true"')
+            ->assertDispatched('step2-passkey-locked');
+        expect($page->html())->toMatch('/<input id="code"[^>]*\sdisabled/');
+
+        // a new click while locked opens no prompt
+        $page->call('passkeyBegin')->assertSet('pkState', '')->assertDispatched('step2-passkey-abort');
+        $page->call('passkeyStart')->assertSet('pkState', '')->assertNotDispatched('step2-passkey-get');
+    });
+    $this->assertGuest();
+})->with(['app code' => [true], 'emailed code' => [false]]);
+
+it('sends back to sign-in when nobody waits at step two any more', function (bool $app): void {
+    [$user] = s2Member($app);
+    $key = s2Key($user);
+    s2Stage($user);
+
+    s2InSite(function () use ($app, $key): void {
+        $page = Livewire::test(s2Screen($app))->call('passkeyBegin');
+        $options = $page->get('pkOptions');
+        session()->forget('2fa.user_id');
+        $page->call('passkeyAnswer', $key->get($options))->assertRedirect(route('admin.login'));
+    });
+    $this->assertGuest();
+})->with(['app code' => [true], 'emailed code' => [false]]);
+
+it('says a closed or timed-out prompt plainly, and «Hủy, nhập mã thay thế» puts the cursor in the code', function (bool $app): void {
+    [$user] = s2Member($app);
+    s2Key($user);
+    s2Stage($user);
+
+    s2InSite(function () use ($app): void {
+        Livewire::test(s2Screen($app))->call('passkeyBegin')
+            ->call('passkeyFailed', 'cancel')
+            ->assertSet('pkMsg', 'cancel')
+            ->assertSet('pkState', '')
+            ->assertSee(__('auth.step2_pk_cancelled'))
+            ->call('passkeyBegin')
+            ->assertSet('pkMsg', '')
+            ->call('passkeyCancel')
+            ->assertSet('pkState', '')
+            ->assertDispatched('step2-passkey-abort')
+            ->assertDispatched('auth-focus', field: 'code');
+    });
+    $this->assertGuest();
+})->with(['app code' => [true], 'emailed code' => [false]]);
+
+it('falls back to the code when the browser turns out to have no passkeys', function (bool $app): void {
+    Notification::fake();
+    [$user] = s2Member($app);
+    s2Key($user);
+    s2Stage($user);
+
+    s2InSite(function () use ($app, $user): void {
+        $page = Livewire::test(s2Screen($app))->call('passkeyBegin')
+            ->call('passkeyFailed', 'unsupported')
+            ->assertSet('pkSupported', false)
+            ->assertSee(__('auth.step2_pk_unsupported'))
+            ->assertDontSee(__('auth.step2_pk_use'))
+            ->assertSeeHtml('id="code"');
+        if (! $app) {
+            // never a dead end: the code goes out at once, without a toast (the line says it)
+            Notification::assertSentToTimes($user, EmailOtpNotification::class, 1);
+            $page->assertSet('codeSent', true)->assertNotDispatched('bs-toast')
+                ->assertSee(__('auth.step2_sub_email', ['email' => s2Masked($user)]));
+        }
+    });
+})->with(['app code' => [true], 'emailed code' => [false]]);
+
+it('hands out no passkey on the console to someone who is not platform staff', function (): void {
+    $console = (string) config('tenancy.platform_host');
+    s2OnHost($console);
+    [$user] = s2Member(true);
+    $key = s2Key($user);
+    s2Stage($user);
+    $options = (string) app(PasskeyService::class)->assertionOptions($user, $console);
+
+    Livewire::test(TwoFactorChallenge::class)
+        ->assertSet('pkOptions', '')
+        ->assertDontSee(__('auth.step2_pk_use'))
+        ->call('passkeyBegin')->assertSet('pkState', '')
+        ->call('passkeyStart')->assertNotDispatched('step2-passkey-get')
+        ->call('passkeyAnswer', $key->get($options))
+        ->assertNoRedirect();
+    $this->assertGuest();
+});
+
+// ── the emailed code for a member with a passkey ──────────────────────────────────────
+
+it('mails a passkey holder no code at sign-in, while a member without one gets it at once', function (): void {
+    Notification::fake();
+    [$holder] = s2Member(false);
+    s2Key($holder);
+    [$plain] = s2Member(false);
+
+    s2InSite(function () use ($holder, $plain): void {
+        foreach ([$holder, $plain] as $user) {
+            Auth::logout();
+            Livewire::test(Login::class)->set('email', $user->email)->set('password', 'password')
+                ->call('login')->assertHasNoErrors()->assertRedirect(route('admin.otp.challenge'));
+        }
+    });
+
+    Notification::assertNotSentTo($holder, EmailOtpNotification::class);
+    Notification::assertSentToTimes($plain, EmailOtpNotification::class, 1);
+});
+
+it('sends a passkey holder the code when they ask, said in a toast, once within the wait', function (): void {
+    Notification::fake();
+    [$user] = s2Member(false);
+    s2Key($user);
+    s2Stage($user);
+    $masked = s2Masked($user);
+
+    s2InSite(function () use ($user, $masked): void {
+        $page = Livewire::test(EmailOtpChallenge::class)
+            ->assertSet('codeSent', false)
+            ->assertSee(__('auth.step2_send', ['email' => $masked]))
+            ->assertSee(__('auth.step2_send_hint'))
+            ->assertDontSeeHtml('id="code"');
+        Notification::assertNotSentTo($user, EmailOtpNotification::class);
+
+        $page->call('sendCode')
+            ->assertSet('codeSent', true)
+            ->assertDispatched('bs-toast', text: __('auth.step2_sent_toast', ['email' => $masked]))
+            ->assertDispatched('auth-focus', field: 'code')
+            ->assertSeeHtml('id="code"')
+            ->assertSee(__('auth.step2_hint_email'))
+            ->assertSee(__('auth.step2_pk_use'));
+        $page->call('sendCode');
+        Notification::assertSentToTimes($user, EmailOtpNotification::class, 1);
+
+        $page->set('pkSupported', false)->set('code', s2MailedCode($user))->call('verify')->assertHasNoErrors()
+            ->assertRedirect(route('admin.dashboard'));
+    });
+    $this->assertAuthenticatedAs($user);
+});
+
+it('does not mail a second code while the last one is still within its wait', function (): void {
+    Notification::fake();
+    [$user] = s2Member(false);
+    s2Key($user);
+    s2Stage($user);
+
+    s2InSite(function () use ($user): void {
+        expect(app(EmailOtp::class)->send($user))->toBeTrue();
+        Livewire::test(EmailOtpChallenge::class)->call('sendCode')
+            ->assertSet('codeSent', true)
+            ->assertNotDispatched('bs-toast')
+            ->assertSeeHtml('id="code"');
+    });
+    Notification::assertSentToTimes($user, EmailOtpNotification::class, 1);
+});
+
+it('says a code that cannot be one, without spending a try', function (bool $app, bool $recovery, string $typed, string $key): void {
+    [$user] = s2Member($app);
+    s2Stage($user);
+
+    s2InSite(function () use ($app, $recovery, $typed, $key, $user): void {
+        $page = Livewire::test(s2Screen($app));
+        if ($recovery) {
+            $page->call('switchMode');
+        }
+        $page->set('code', $typed)->call('verify')->assertHasErrors('code')->assertSee(__($key));
+        expect(RateLimiter::attempts(SecondFactorGuesses::key($user)))->toBe(0)
+            ->and(RateLimiter::attempts('email-otp-verify:'.$user->id))->toBe(0);
+    });
+})->with([
+    'app code' => [true, false, '12345', 'auth.step2_err_format'],
+    'recovery code' => [true, true, 'ABC-12', 'auth.step2_err_recovery_format'],
+    'emailed code' => [false, false, '12a456', 'auth.step2_err_format'],
+]);
+
+// ── the offer after a code ────────────────────────────────────────────────────────────
+
+it('offers a passkey for this host after a right code, signed in already', function (bool $app): void {
+    Notification::fake();
+    [$user, $secret] = s2Member($app);
+    s2Stage($user);
+
+    s2InSite(function () use ($app, $user, $secret): void {
+        if (! $app) {
+            app(EmailOtp::class)->send($user);
+        }
+        $page = Livewire::test(s2Screen($app))
+            ->set('code', $app ? totpCode((string) $secret) : s2MailedCode($user))
+            ->call('verify')
+            ->assertHasNoErrors()
+            ->assertNoRedirect()
+            ->assertSet('phase', 'offer')
+            ->assertSee(__('auth.step2_done'))
+            ->assertSee(__('auth.step2_offer_line', ['host' => 'site-a.test']))
+            ->assertSee(__('auth.step2_offer_create'))
+            ->assertSee(__('auth.step2_offer_later'))
+            ->assertSee(__('auth.step2_offer_no_ask'))
+            ->assertDontSeeHtml('id="code"');
+        expect($page->get('offerOptions'))->not->toBe('');
+    });
+    $this->assertAuthenticatedAs($user);
+})->with(['app code' => [true], 'emailed code' => [false]]);
+
+it('goes straight on after a code when the offer does not fit', function (string $why): void {
+    [$user, $secret] = s2Member(true);
+    if ($why === 'a passkey here') {
+        s2Key($user);
+    }
+    if ($why === 'ten passkeys here') {
+        foreach (range(1, PasskeyService::MAX_PER_HOST) as $n) {
+            Passkey::query()->create(['user_id' => $user->id, 'rp_id' => 'site-a.test', 'credential_id' => Str::random(22), 'credential' => [], 'name' => 'Khóa '.$n]);
+        }
+    }
+    s2Stage($user);
+    if ($why === 'a support session') {
+        // staff signed in as the member («đăng nhập thay»): what StartSession gives each request
+        $session = app('session')->driver();
+        request()->setLaravelSession($session);
+        app(SupportSession::class)->start(User::factory()->create(), $user, 1, 'Kiểm tra', now()->addMinutes(30));
+        app()->rebinding('request', function ($app, Request $request) use ($session): void {
+            if (! $request->hasSession()) {
+                $request->setLaravelSession($session);
+            }
+        });
+    }
+
+    $page = $why === 'this device said no'
+        ? Livewire::withCookie(TwoFactorChallenge::NO_OFFER_COOKIE, '1')->test(TwoFactorChallenge::class)
+        : Livewire::test(TwoFactorChallenge::class);
+    if ($why === 'a browser without passkeys') {
+        $page->set('pkSupported', false);
+    }
+    $page->set('code', totpCode((string) $secret))->call('verify')
+        ->assertHasNoErrors()
+        ->assertSet('phase', 'done')
+        ->assertRedirect(route('admin.dashboard'));
+    $this->assertAuthenticatedAs($user);
+    expect(session()->has(AccountPasskeys::FRESH_GRANT))->toBeFalse()
+        ->and(session()->has(PasskeyService::REGISTER))->toBeFalse();
+})->with(['a passkey here', 'ten passkeys here', 'a browser without passkeys', 'a support session', 'this device said no']);
+
+it('makes the offered passkey without the password, says so, and goes on', function (): void {
+    [$user, $secret] = s2Member(true);
+    s2Stage($user);
+
+    $page = Livewire::test(TwoFactorChallenge::class)->set('code', totpCode((string) $secret))->call('verify')->assertSet('phase', 'offer');
+    $response = (new SoftPasskey('site-a.test'))->create($page->get('offerOptions'));
+
+    // an answer the screen did not wait for is not taken
+    $page->call('offerCreated', $response)->assertSet('phase', 'offer')->assertNoRedirect();
+    expect(Passkey::query()->where('user_id', $user->id)->count())->toBe(0);
+
+    $page->call('offerBegin')->assertSet('offerBusy', true)->assertSee(__('auth.step2_waiting'))
+        ->call('offerCreated', $response)
+        ->assertRedirect(route('admin.dashboard'));
+
+    $passkey = Passkey::query()->where('user_id', $user->id)->sole();
+    expect($passkey->rp_id)->toBe('site-a.test')
+        ->and(pkStepAudit('auth.passkey.added', $user, 'context', 'after_sign_in'))->toBe(1)
+        ->and(session('admin.notice'))->toBe(__('auth.step2_offer_created', ['name' => $passkey->name]))
+        ->and(session()->has(AccountPasskeys::FRESH_GRANT))->toBeFalse()
+        ->and(session()->has(PasskeyService::REGISTER))->toBeFalse();
+});
+
+it('says the offer’s prompt ended without a passkey, and lets the member try again', function (): void {
+    [$user, $secret] = s2Member(true);
+    s2Stage($user);
+
+    $page = Livewire::test(TwoFactorChallenge::class)->set('code', totpCode((string) $secret))->call('verify');
+    $options = $page->get('offerOptions');
+    $page->call('offerBegin')->call('offerFailed', 'cancel')
+        ->assertSet('offerBusy', false)
+        ->assertSet('offerError', true)
+        ->assertSee(__('auth.step2_offer_error'))
+        ->assertNoRedirect();
+
+    $page->call('offerBegin')->assertSet('offerError', false)
+        ->call('offerCreated', (new SoftPasskey('site-a.test'))->create($options))
+        ->assertRedirect(route('admin.dashboard'));
+    expect(Passkey::query()->where('user_id', $user->id)->count())->toBe(1);
+});
+
+it('goes on when the offer’s options are spent', function (): void {
+    [$user, $secret] = s2Member(true);
+    s2Stage($user);
+
+    Livewire::test(TwoFactorChallenge::class)->set('code', totpCode((string) $secret))->call('verify')
+        ->call('offerCreate')
+        ->assertRedirect(route('admin.dashboard'));
+    expect(Passkey::query()->where('user_id', $user->id)->count())->toBe(0)
+        ->and(session()->has(AccountPasskeys::FRESH_GRANT))->toBeFalse()
+        ->and(session()->has(PasskeyService::REGISTER))->toBeFalse();
+});
+
+it('goes on with «Để sau», and remembers «Không hỏi lại» on this device with nothing personal in it', function (bool $noAsk): void {
+    $this->freezeSecond();
+    [$user, $secret] = s2Member(true);
+    s2Stage($user);
+
+    Livewire::test(TwoFactorChallenge::class)->set('code', totpCode((string) $secret))->call('verify')
+        ->set('offerNoAsk', $noAsk)
+        ->call('offerLater')
+        ->assertRedirect(route('admin.dashboard'));
+
+    $cookie = Cookie::queued(TwoFactorChallenge::NO_OFFER_COOKIE);
+    if (! $noAsk) {
+        expect($cookie)->toBeNull()->and(session('admin.notice'))->toBeNull();
+
+        return;
+    }
+    expect($cookie)->not->toBeNull()
+        ->and($cookie->getValue())->toBe('1')
+        ->and($cookie->isSecure())->toBeTrue()
+        ->and($cookie->isHttpOnly())->toBeTrue()
+        ->and($cookie->getSameSite())->toBe('lax')
+        ->and($cookie->getDomain())->toBeNull()
+        ->and($cookie->getPath())->toBe('/')
+        ->and($cookie->getExpiresTime())->toBe(now()->addDays(400)->getTimestamp())
+        ->and(session('admin.notice'))->toBe(__('auth.step2_offer_no_ask_toast'));
+})->with(['ticked' => [true], 'not ticked' => [false]]);
+
+/** The masked address the board shows (h•••@anvinh.vn). */
+function s2Masked(User $user): string
+{
+    return EmailChange::mask($user->email, '•••');
+}
+
+function pkStepAudit(string $action, User $user, string $key, string $value): int
+{
+    return DB::connection('pgsql_admin')->table('audit_logs')
+        ->where('action', $action)->where('actor_id', $user->id)
+        ->whereRaw('meta->>? = ?', [$key, $value])
+        ->count();
+}
+
+it('ends the offer challenge with «Để sau», so a replayed offer cannot add a passkey afterwards', function (): void {
+    [$user, $secret] = s2Member(true);
+    s2Stage($user);
+
+    $page = Livewire::test(TwoFactorChallenge::class)->set('code', totpCode((string) $secret))->call('verify')->assertSet('phase', 'offer');
+    $response = (new SoftPasskey('site-a.test'))->create($page->get('offerOptions'));
+    $page->call('offerLater');
+
+    expect(session()->has(PasskeyService::REGISTER))->toBeFalse()
+        ->and(app(AccountPasskeys::class)->add($user, $response, afterSignIn: true))->toBeNull()
+        ->and(Passkey::query()->where('user_id', $user->id)->count())->toBe(0);
+});
+
+it('keeps the offer challenge and the account screen challenge apart', function (): void {
+    [$user] = s2Member(true);
+    $accounts = app(AccountPasskeys::class);
+
+    // the offer's challenge finished from the account screen: refused, and spent
+    AccountPasskeys::grantAfterSignIn($user);
+    $offered = (new SoftPasskey('site-a.test'))->create((string) $accounts->optionsAfterSignIn($user));
+    expect($accounts->add($user, $offered))->toBeNull()
+        ->and(session()->has(PasskeyService::REGISTER))->toBeFalse();
+
+    // the account screen's challenge (after the password) finished as the offer: refused too
+    $asked = (new SoftPasskey('site-a.test'))->create((string) $accounts->options($user, 'password'));
+    expect($accounts->add($user, $asked, afterSignIn: true))->toBeNull()
+        ->and(Passkey::query()->where('user_id', $user->id)->count())->toBe(0);
+});

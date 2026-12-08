@@ -13,7 +13,6 @@ use App\Modules\Shared\Contracts\TextTranslator;
 use App\Modules\Shared\Support\UntranslatedTextTranslator;
 use App\Modules\Tenancy\Context\SiteLocale as SiteLanguages;
 use App\Modules\Tenancy\Context\Tenancy;
-use App\Modules\Tenancy\Models\SiteFeature;
 use App\Modules\Tenancy\Models\SiteLocale;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -32,7 +31,8 @@ use Livewire\Livewire;
 
 beforeEach(function (): void {
     truncateRbac();
-    seedTenancy(); // sites 1 / 2; the cascade empties ai_word_usage and site_features
+    seedTenancy(); // sites 1 / 2; the cascade empties site_features
+    resetAiLedger();
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
     app()->setLocale('vi');
@@ -109,10 +109,19 @@ function aitVersion(Entry $entry, string $locale): ?EntryTranslation
     return EntryTranslation::query()->where('entry_id', $entry->id)->where('locale', $locale)->first();
 }
 
-/** The current site's AI words (read in its own transaction: a charge not committed yet counts). */
+/**
+ * The AI words of the current site's customer (tenant 1: sites 1 and 2 share the pool), read in the
+ * test's own transaction: a charge not committed yet counts.
+ */
 function aitUsed(): int
 {
-    return (int) DB::table('ai_word_usage')->sum('words_used');
+    return (int) DB::table('ai_usage_monthly')->where('tenant_id', 1)->sum('words_used');
+}
+
+/** The words the running parts of the current site hold (rows committed on their own connection). */
+function aitHeld(): int
+{
+    return (int) DB::table('ai_usage_holds')->sum('units');
 }
 
 it('translates the saved source into an empty version as a draft, keeping the layout and charging the words sent', function (): void {
@@ -244,7 +253,7 @@ it('refuses past the month\'s AI words in plain words, calling nothing and charg
 
     app(Tenancy::class)->enter(1, function () use ($member): void {
         aitLanguages('en');
-        SiteFeature::query()->create(['feature_key' => AiWordQuota::FEATURE, 'value' => 5]);
+        aiWordsPlan(5); // the customer's plan (ai.words_monthly is customer-wide)
         $page = aitPage($member);
 
         $c = aitOpen($member, $page);
@@ -370,7 +379,7 @@ it('reads the month\'s words in one statement when the editor opens, whatever th
             $usage = 0;
             $all = countQueries(function () use ($member, $page, &$usage): void {
                 DB::listen(function ($query) use (&$usage): void {
-                    $usage += str_contains($query->sql, 'ai_word_usage') ? 1 : 0;
+                    $usage += str_contains($query->sql, 'ai_usage_pool') ? 1 : 0;
                 });
                 aitOpen($member, $page);
             });
@@ -393,10 +402,11 @@ it('holds the words while the AI works without charging the month, then charges 
     $seen = null;
     $held = null;
     // while the call runs, the month's row is untouched (a website's other parts never wait on it) and
-    // the words are held beside the part's slot; it answers every text but the excerpt
+    // the words are held in a row of the ledger (adapted: P0 held them in the cache beside the part's
+    // slot); it answers every text but the excerpt
     TextTranslationAgent::fake(function (string $prompt) use (&$seen, &$held): array {
         $seen = aitUsed();
-        $held = Cache::get('ai-translate:hold:1:0');
+        $held = aitHeld();
 
         return ['translations' => array_map(fn (string $text): string => $text === 'Một đoạn tóm tắt' ? '' : 'EN: '.$text, json_decode($prompt, true))];
     });
@@ -414,11 +424,13 @@ it('holds the words while the AI works without charging the month, then charges 
             ->and($held)->toBe(AiWordQuota::words($sent))
             ->and(aitUsed())->toBe($paid)
             ->and(aitReturned($c)['words'])->toBe($paid)
+            // inside the request the settle took the hold row; others see it until the commit
+            ->and(aitHeld())->toBe(0)
             ->and(aitVersion($page, 'en')->excerpt)->toBe('Một đoạn tóm tắt');
     });
 
-    // the hold goes once the charge has committed
-    expect(Cache::get('ai-translate:hold:1:0'))->toBeNull();
+    // the hold goes once the charge has committed (adapted: a ledger row, no longer a cache value)
+    expect(DB::connection('pgsql_admin')->table('ai_usage_holds')->count())->toBe(0);
 });
 
 it('refuses in plain words while the AI is busy, calling nothing and charging nothing', function (string $key): void {
@@ -705,7 +717,7 @@ it('does not count a call refused before the AI was asked', function (): void {
     $member = aitMember();
 
     app(Tenancy::class)->enter(1, function () use ($member): void {
-        SiteFeature::query()->create(['feature_key' => AiWordQuota::FEATURE, 'value' => 1]);
+        aiWordsPlan(1); // the customer's plan (ai.words_monthly is customer-wide)
         aitLanguages('en');
         $page = aitPage($member);
 

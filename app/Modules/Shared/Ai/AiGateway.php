@@ -4,14 +4,15 @@ declare(strict_types=1);
 
 namespace App\Modules\Shared\Ai;
 
+use App\Modules\Shared\Contracts\AiUsageBook;
 use App\Modules\Shared\Contracts\TextTranslator;
 use App\Modules\Shared\Support\Cast;
-use Closure;
 use Illuminate\Contracts\Cache\Lock;
-use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Str;
+use LogicException;
 use RuntimeException;
 use Throwable;
 
@@ -23,26 +24,37 @@ use Throwable;
  * `.env` (config/bs-ai.php, `Shared\Contracts\TextTranslator`); P1 moves them to the console's tables
  * behind this same class.
  *
- * The caller (a module that owns the book, e.g. Admin's EntryAiTranslation with AiWordQuota) names the
- * website: Shared depends on no module, so the website's id comes in as a number.
+ * The caller (a module, e.g. Admin's EntryAiTranslation) names the website for the slots: Shared
+ * depends on no module, so the website's id comes in as a number. The book behind the holds is
+ * Shared\Contracts\AiUsageBook (Admin's database ledger, pooled per subscription).
  *
  *  - Parts at once (acquire()): one job split in parts (one per target language) runs its parts in
  *    separate requests, at most `bs-ai.<job>.concurrent` per website and `bs-ai.<job>.platform`
- *    across the platform (cache locks, held at most budget + 15 s). Each part holds an Octane worker
+ *    across the platform (cache locks, held at most budget + 15 s). One website never takes every
+ *    slot of the platform: while the platform has more than one, a website gets one fewer at most. Each part holds an Octane worker
  *    for up to `budget` seconds, so a busy moment is refused in plain words by the caller, as is a
  *    moment the cache store is down; a store whose locks are not shared by every worker (database,
  *    file, a failover chain…) refuses every call and is reported.
- *  - Holding (reserve()): a part holds its units against the website's book before it calls, beside
- *    the units the website's other running parts hold, so two parts never both pass on the same last
- *    words. The hold is a cache value that lives and dies with the slot: the book itself is charged
- *    only once the part's result is written (the caller's savepoint), so a part that fails, is
- *    cancelled or never runs charges nothing, and a cache outage can never charge twice.
+ *  - Holding (reserve()): a part holds its units in the subscription's book before it calls, beside
+ *    what every running part of the subscription's websites holds, so two parts never both pass on
+ *    the same last words. The hold is a database row committed at once on its own (AiUsageBook::hold),
+ *    alive for holdSeconds(): a cache outage loses no hold, and a worker that dies mid-call leaves a
+ *    hold that stops counting by itself. The book is charged only by settle(), once the part's result
+ *    is written, in the caller's savepoint; a part that fails, is cancelled or never runs charges
+ *    nothing (its hold is let go by AiSlot::release(), or expires).
  *  - The pause (pausedFor()/failed()): a website whose calls reach the AI and write nothing FAILURES
  *    times in FAILURE_WINDOW seconds is refused until the window passes. No call that writes clears
  *    the count: whether a provider answered cannot always be told apart from no answer, so a cheap
- *    success between costly ones must never reset it.
+ *    success between costly ones must never reset it. Only an operator lifts a pause early
+ *    (clearPause(), `ai:unpause`).
+ *  - The cost (settle()): every provider call of the part (the first, a retry, a repair) is added to
+ *    the slot's AiUsageMeter by the translator; settle() records their tokens and their cost at the
+ *    model's list price (`bs-ai.prices`, micro-USD per million tokens, rounded up), on every attempt
+ *    it records — charged, failed or skipped. The customer's units never depend on how many calls it
+ *    took.
  *
- * Holds no state (a slot carries the locks of one part).
+ * Holds no state (a slot carries the locks and the hold of one part). The cache keeps only the slots'
+ * locks and the failure pause, never a unit of the book.
  */
 final readonly class AiGateway
 {
@@ -57,7 +69,16 @@ final readonly class AiGateway
 
     private const int FAILURE_WINDOW = 3600;
 
-    public function __construct(private TextTranslator $translator) {}
+    /**
+     * Seconds a hold outlives the slot's locks: the settle needs at least 60 s of its hold left (so its
+     * request commits before the hold could stop counting), and the AI call ends within `budget`.
+     */
+    private const int HOLD_MARGIN = 120;
+
+    /** SQLSTATEs of a hold that waited too long for another part's (lock_timeout, statement_timeout). */
+    private const array BUSY_STATES = ['55P03', '57014'];
+
+    public function __construct(private TextTranslator $translator, private AiUsageBook $book) {}
 
     /** Whether the job can run on this system (P0: translation, while its provider has a key). */
     public static function enabled(AiTask $task): bool
@@ -65,10 +86,16 @@ final readonly class AiGateway
         return $task === AiTask::Translate && AnthropicTextTranslator::configured();
     }
 
-    /** How many parts of one website may call at once (`bs-ai.<job>.concurrent`, 1–MAX_PARALLEL). */
+    /**
+     * How many parts of one website may call at once (`bs-ai.<job>.concurrent`, 1–MAX_PARALLEL), and
+     * fewer than the platform's slots whenever it has more than one, so one website never holds them all.
+     */
     public static function perSite(AiTask $task): int
     {
-        return min(self::MAX_PARALLEL, max(1, Cast::int(config("bs-ai.{$task->value}.concurrent"), 2)));
+        $platform = self::platform($task);
+        $cap = $platform > 1 ? $platform - 1 : 1;
+
+        return min(self::MAX_PARALLEL, $cap, max(1, Cast::int(config("bs-ai.{$task->value}.concurrent"), 2)));
     }
 
     /** How many parts may call at once across the platform (`bs-ai.<job>.platform`, at least 1). */
@@ -87,6 +114,12 @@ final readonly class AiGateway
     private static function lockSeconds(AiTask $task): int
     {
         return max(1, Cast::int(config("bs-ai.{$task->value}.budget"), 25)) + 15;
+    }
+
+    /** How long a part's hold on the book lasts when the part never settles nor lets it go (a dead worker). */
+    public static function holdSeconds(AiTask $task): int
+    {
+        return self::lockSeconds($task) + self::HOLD_MARGIN;
     }
 
     /** Whether the cache store's locks are seen at once by every worker (else every call is refused). */
@@ -137,10 +170,8 @@ final readonly class AiGateway
                     $lock = Cache::lock("{$prefix}:slot:{$i}", $seconds);
                     if ($lock->get()) {
                         $held[] = $lock;
-                        // what an earlier holder of this slot left behind is not this part's
-                        Cache::forget(AiSlot::holdKey($task, $siteId, $index));
 
-                        return new AiSlot($task, $siteId, $index, $held);
+                        return new AiSlot($task, $siteId, $index, $held, $this->book);
                     }
                 }
             }
@@ -152,50 +183,68 @@ final readonly class AiGateway
         return null;
     }
 
-    /**
-     * Hold $units for the part in $slot while it runs, when they fit in $left (what the website's book
-     * has left) beside what its other running parts hold: true when held, false when they do not fit
-     * (nothing held), null when the cache store cannot say (refused as busy by the caller). Read and
-     * written under a short lock of the website, so two parts never both pass on the same units; a
-     * closure for $left is read under that lock too, so a part that charged and let its hold go just
-     * before is seen in the book.
-     *
-     * @param  int|Closure(): int  $left
-     */
-    public function reserve(AiSlot $slot, int $units, int|Closure $left): ?bool
+    /** The quota period running now (AiUsageBook::period()), Y-m-d. */
+    public function period(): string
     {
-        $task = $slot->task;
+        return $this->book->period();
+    }
+
+    /**
+     * Hold $units of the job's book for the part in $slot, when what the subscription used and what
+     * its running parts hold leave room for them within $limit: true when held, false when they do
+     * not fit (nothing held), null when the book cannot say (refused as busy by the caller).
+     */
+    public function reserve(AiSlot $slot, int $units, int $limit): ?bool
+    {
         try {
-            $held = Cache::lock('ai-'.$task->value.':hold-guard:'.$slot->siteId, 5)->block(3, static function () use ($slot, $task, $units, $left): bool {
-                $keys = [];
-                for ($i = 0; $i < self::perSite($task); $i++) {
-                    if ($i !== $slot->index) {
-                        $keys[] = AiSlot::holdKey($task, $slot->siteId, $i);
-                    }
-                }
-                $others = 0;
-                foreach ($keys === [] ? [] : Cache::many($keys) as $value) {
-                    $others += max(0, Cast::int($value));
-                }
-                if ($units > ($left instanceof Closure ? $left() : $left) - $others) {
-                    return false;
-                }
-                Cache::put(AiSlot::holdKey($task, $slot->siteId, $slot->index), $units, self::lockSeconds($task));
-
-                return true;
-            });
-
-            return $held === true;
-        } catch (LockTimeoutException) {
-            return null;
+            $hold = new AiHold((string) Str::ulid(), $slot->task, $units, $limit, $this->book->period(), self::holdSeconds($slot->task), $slot->siteId);
+            $left = $this->book->hold($hold);
         } catch (QueryException $e) {
-            // the book could not be read: a database error is the caller's, never an answer of «busy»
-            throw $e;
+            // waiting for another part's hold too long is «busy»; any other database error is the
+            // caller's, never an answer of «busy»
+            if (! in_array(Cast::string($e->errorInfo[0] ?? null), self::BUSY_STATES, true)) {
+                throw $e;
+            }
+            report($e);
+
+            return null;
         } catch (Throwable $e) {
             report($e);
 
             return null;
         }
+        if ($left === null) {
+            return false;
+        }
+        $slot->held($hold);
+
+        return true;
+    }
+
+    /**
+     * Record the part's attempt and charge $units of its hold ($status ok), or record a call that
+     * charged nothing ($status failed / skipped, $units 0): inside the caller's transaction, the hold
+     * let go with it, with the tokens of every provider call the part made and their cost. The
+     * subscription's used units after, or null when the charge was refused (the hold ran out: nothing
+     * written, the hold left to AiSlot::release(); the caller then records the call as skipped).
+     */
+    public function settle(AiSlot $slot, string $status, int $units, ?string $errorCode = null): ?int
+    {
+        $hold = $slot->hold();
+        if ($hold === null) {
+            throw new LogicException('An AI part is settled only after its units were held.');
+        }
+        $input = $slot->usage->inputTokens();
+        $output = $slot->usage->outputTokens();
+        $used = $this->book->settle(
+            $hold, $slot->attempt(), $status, $units, $errorCode, $slot->latencyMs(),
+            $input, $output, self::costMicroUsd($slot->task, $input, $output),
+        );
+        if ($used !== null) {
+            $slot->settled();
+        }
+
+        return $used;
     }
 
     /**
@@ -204,11 +253,34 @@ final readonly class AiGateway
      *
      * @param  list<string>  $texts
      * @param  TranslationContext|null  $context  what the texts are (a title, a navigation page…), when known
+     * @param  AiSlot|null  $slot  the running part: every provider call is added to its usage
      * @return list<string|null>
      */
-    public function translate(array $texts, string $from, string $to, ?TranslationContext $context = null): array
+    public function translate(array $texts, string $from, string $to, ?TranslationContext $context = null, ?AiSlot $slot = null): array
     {
-        return $this->translator->translate($texts, $from, $to, $context);
+        return $this->translator->translate($texts, $from, $to, $context, $slot?->usage);
+    }
+
+    /**
+     * The cost in micro-USD of $input and $output tokens at the job's model's list price (config
+     * `bs-ai.prices.<model>`, micro-USD per million tokens), rounded up so a cost is never understated;
+     * 0 when the model has no price (reported, so the gap is seen).
+     */
+    public static function costMicroUsd(AiTask $task, int $input, int $output): int
+    {
+        if ($input <= 0 && $output <= 0) {
+            return 0;
+        }
+        $model = Cast::string(config("bs-ai.{$task->value}.model"));
+        $price = config('bs-ai.prices.'.$model);
+        if (! is_array($price)) {
+            report(new RuntimeException("AI model {$model} has no list price (bs-ai.prices): its cost is recorded as 0."));
+
+            return 0;
+        }
+        $micro = max(0, $input) * max(0, Cast::int($price['input'] ?? null)) + max(0, $output) * max(0, Cast::int($price['output'] ?? null));
+
+        return intdiv($micro + 999_999, 1_000_000);
     }
 
     /**
@@ -257,6 +329,15 @@ final readonly class AiGateway
         } catch (Throwable $e) {
             report($e);
         }
+    }
+
+    /**
+     * An operator lifts the website's pause at once (`ai:unpause`): its count starts again from 0. A
+     * cache error is thrown to the operator, never hidden.
+     */
+    public function clearPause(AiTask $task, int $siteId): void
+    {
+        RateLimiter::clear(self::failureKey($task, $siteId));
     }
 
     private static function failureKey(AiTask $task, int $siteId): string

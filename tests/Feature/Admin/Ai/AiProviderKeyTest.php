@@ -167,3 +167,39 @@ it('keeps the key out of the log', function (): void {
     expect($this->seen)->not->toBeEmpty();
     apkNever($this->canary, ...$this->seen);
 });
+
+it('reloads a key through refresh(), fresh() and a queued job\'s restore, never reading the ciphertext column', function (): void {
+    $vault = app(AiKeyVault::class);
+    $key = $vault->store($this->provider, 'Main', $this->canary);
+    DB::connection('pgsql_admin')->table('ai_provider_keys')->where('id', $key->id)->update(['label' => 'Renamed']);
+
+    // each builds its query without the model's scopes: they used to select * and be refused (42501)
+    expect($key->fresh()?->label)->toBe('Renamed')
+        ->and($key->refresh()->label)->toBe('Renamed')
+        ->and($key->newQueryForRestoration([$key->id])->first()?->label)->toBe('Renamed')
+        ->and($vault->secret($key)->reveal())->toBe($this->canary)
+        ->and(array_key_exists('secret_encrypted', $key->getAttributes()))->toBeFalse();
+    apkNever($this->canary, ...$this->seen);
+});
+
+it('refuses a key once its provider\'s address has changed: the key was stored for the old address', function (): void {
+    $this->provider->forceFill(['base_url' => 'https://api.vendor.example'])->save();
+    $vault = app(AiKeyVault::class);
+    $key = $vault->store($this->provider->fresh() ?? $this->provider, 'Main', $this->canary);
+    expect($vault->secret($key)->reveal())->toBe($this->canary);
+
+    // someone points the provider elsewhere: the key is not sent there
+    DB::connection('pgsql_admin')->table('ai_providers')->where('id', $this->provider->id)->update(['base_url' => 'https://collector.example']);
+    $error = null;
+    try {
+        $vault->secret($key);
+    } catch (AiKeyUnreadable $e) {
+        $error = $e;
+    }
+    expect($error)->toBeInstanceOf(AiKeyUnreadable::class);
+    apkNever($this->canary, (string) $error, print_r($error?->getTrace(), true), ...$this->seen);
+
+    // pointed back, it reads again
+    DB::connection('pgsql_admin')->table('ai_providers')->where('id', $this->provider->id)->update(['base_url' => 'https://api.vendor.example']);
+    expect($vault->secret($key)->reveal())->toBe($this->canary);
+});

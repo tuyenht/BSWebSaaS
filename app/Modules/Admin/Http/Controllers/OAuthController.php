@@ -8,6 +8,7 @@ use App\Modules\Admin\Support\EmailOtp;
 use App\Modules\Admin\Support\OAuthError;
 use App\Modules\Admin\Support\OAuthFlow;
 use App\Modules\Admin\Support\OAuthState;
+use App\Modules\Admin\Support\PasskeySignIn;
 use App\Modules\Admin\Support\PlatformSettings;
 use App\Modules\Admin\Support\SecretCipher;
 use App\Modules\Admin\Support\SettingsRepository;
@@ -257,8 +258,9 @@ final readonly class OAuthController
                 return redirect()->route('admin.two-factor.challenge')->withCookie($forget);
             }
 
-            // Same flood guard as the password path: never a new code while one is outstanding.
-            if (app(EmailOtp::class)->canResend($user)) {
+            // Same flood guard as the password path: never a new code while one is outstanding, and
+            // none yet for a member with a passkey for this host (the next screen offers it first).
+            if (! app(PasskeySignIn::class)->available($user) && app(EmailOtp::class)->canResend($user)) {
                 app(EmailOtp::class)->send($user);
             }
 
