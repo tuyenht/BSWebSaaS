@@ -1,9 +1,12 @@
 <?php
 
+use App\Modules\Admin\Support\Entries\EntryListFilter;
+use App\Modules\Admin\Support\Entries\EntryListQuery;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\VietnameseFold;
 use App\Modules\Tenancy\Context\Tenancy;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 
 /*
@@ -87,5 +90,40 @@ it('treats a needle full of regex metacharacters as plain text and never raises 
 });
 
 it('builds a bracket of every form of each letter', function (): void {
-    expect(VietnameseFold::pattern('zeolit'))->toBe('[zZ][eEèéẹẻẽêềếệểễÈÉẸẺẼÊỀẾỆỂỄ][oOòóọỏõôồốộổỗơờớợởỡÒÓỌỎÕÔỒỐỘỔỖƠỜỚỢỞỠ][lL][iIìíịỉĩÌÍỊỈĨ][tT]');
+    expect(VietnameseFold::pattern('zeolit'))->toBe('[zZ][eEèéẹẻẽêềếệểễÈÉẸẺẼÊỀẾỆỂỄ][oOòóọỏõôồốộổỗơờớợởỡÒÓỌỎÕÔỒỐỘỔỖƠỜỚỢỞỠ][lL][iIìíịỉĩÌÍỊỈĨİ][tT]');
+});
+
+it('matches the characters whose lower case or fold PostgreSQL treats as the needle letter', function (): void {
+    $author = User::factory()->create();
+    // each pair was a disagreement between the old LIKE and an earlier regex bracket (either way)
+    $chars = ['i', 'İ', 'ı', 'I', 'k', 'K', 'K', 'ω', 'Ω', 'Ω', 'å', 'Å', 'Å', 'ß', 'ẞ', 'ǆ', 'ǅ', 'Ǆ', 'ǉ', 'ǈ', 'Ǉ', 'θ', 'ϴ', 'Θ',
+        'ſ', 's', 'S', 'µ', 'μ', 'Μ', 'ς', 'σ', 'Σ', 'ẛ', 'ṡ', 'Ṡ'];
+
+    app(Tenancy::class)->enter(1, function () use ($author, $chars): void {
+        $titles = [];
+        foreach ($chars as $c) {
+            $titles[] = 'x'.$c.'y';
+        }
+        fxTitles($author, $titles);
+
+        foreach ($chars as $needle) {
+            expect(fxRegex($needle))->toBe(fxFold($needle), 'needle '.json_encode($needle));
+        }
+        expect(fxRegex('i'))->not->toBe([]);
+    });
+});
+
+it('caps the search term at 100 characters', function (): void {
+    $author = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($author): void {
+        $ids = fxTitles($author, [str_repeat('a', 100), str_repeat('a', 99).'b', 'zzz']);
+        $started = microtime(true);
+        $filter = new EntryListFilter('post', 'all', null, str_repeat('a', 100).str_repeat('b', 9900), [], [], [], [], ['vi'], 'vi', null, null);
+        $list = new EntryListQuery($filter, 1, fn (Builder $rows) => $rows->select('entries.id'));
+        $found = $list->base()->pluck('entries.id')->map(fn ($id): int => (int) $id)->all();
+
+        expect(microtime(true) - $started)->toBeLessThan(2.0)
+            ->and($found)->toBe([(int) array_key_first($ids)]);
+    });
 });

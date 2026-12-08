@@ -32,6 +32,9 @@ final class VietnameseFold
     /** @var array<string, string>|null */
     private static ?array $forms = null;
 
+    /** @var array<string, string>|null */
+    private static ?array $sources = null;
+
     public static function text(string $text): string
     {
         $composed = class_exists('Normalizer') ? \Normalizer::normalize($text, \Normalizer::FORM_C) : false;
@@ -97,8 +100,7 @@ final class VietnameseFold
             } elseif (strlen($char) === 1) {
                 $out .= '\\'.$char;
             } elseif (preg_match('/^\p{L}$/u', $char) === 1) {
-                $upper = mb_strtoupper($char);
-                $out .= mb_strlen($upper) === 1 && $upper !== $char ? '['.$char.$upper.']' : $char;
+                $out .= '['.$char.(self::lowerSources()[$char] ?? '').']';
             } else {
                 $out .= $char;
             }
@@ -125,8 +127,44 @@ final class VietnameseFold
         foreach (self::map() as $accented => $plain) {
             $forms[strtolower($plain)] .= $accented;
         }
+        foreach ($forms as $letter => $chars) {
+            $forms[$letter] = $chars.(self::lowerSources()[$letter] ?? '');
+        }
 
         return self::$forms = $forms;
+    }
+
+    /**
+     * Lower-case character => every other single character PostgreSQL lowers to it (the old LIKE
+     * compared lower(title) with the needle, so "K" the Kelvin sign U+212A finds "k", "ǅ" finds "ǆ").
+     * Built once from the non-ASCII BMP letters (the ASCII capitals are already in their brackets)
+     * with mb_strtolower, plus the characters where PostgreSQL's lower() and PHP's disagree: PHP lowers "İ" to "i" + U+0307, PostgreSQL to a plain "i".
+     *
+     * @return array<string, string>
+     */
+    private static function lowerSources(): array
+    {
+        if (self::$sources !== null) {
+            return self::$sources;
+        }
+
+        $sources = [];
+        for ($code = 0x80; $code <= 0xFFFF; $code++) {
+            if ($code >= 0xD800 && $code <= 0xDFFF) {
+                continue;
+            }
+            $char = mb_chr($code, 'UTF-8');
+            if (preg_match('/^\p{L}$/u', $char) !== 1) {
+                continue;
+            }
+            $lower = mb_strtolower($char);
+            if ($lower !== $char && mb_strlen($lower) === 1) {
+                $sources[$lower] = ($sources[$lower] ?? '').$char;
+            }
+        }
+        $sources['i'] = 'İ';
+
+        return self::$sources = $sources;
     }
 
     /**

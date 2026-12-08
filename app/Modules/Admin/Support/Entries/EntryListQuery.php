@@ -140,7 +140,7 @@ final class EntryListQuery
      */
     private function whereSearch(Builder $query): void
     {
-        $term = trim($this->filter->search);
+        $term = trim(mb_substr(trim($this->filter->search), 0, 100));
         if ($term === '') {
             return;
         }
