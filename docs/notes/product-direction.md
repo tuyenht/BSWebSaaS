@@ -86,12 +86,14 @@ Vì sao +1 ngôn ngữ là 149k: Weglot Starter €15/tháng (~460k) cho 1 ngôn
 
 | Gói | Giá/tháng | Mua lẻ | Khách tiết kiệm | AI kèm theo/tháng | Lãi gộp* |
 |---|---|---|---|---|---|
-| Dùng thử miễn phí | 0 | — | — | 2.000 từ · 2 ảnh | chi phí thu hút ~22k/website |
+| Dùng thử miễn phí (đủ tính năng gói Sản phẩm; 300 MB, 2 tài khoản, 1 ngôn ngữ, tên miền con, noindex, quảng cáo nền tảng từ ngày 16) | 0 | — | — | 2.000 từ · 2 ảnh | chi phí tệ nhất ~50k/website (ước tính) |
 | Trang giới thiệu sản phẩm, dịch vụ (một trang chạy quảng cáo) | 129k | 129k | giá nền, không ưu đãi | 5.000 · 5 | 79% |
 | Website doanh nghiệp, tổ chức (tới 15 trang, Tin tức, Dịch vụ/năng lực, Dự án/hoạt động) — mọi doanh nghiệp, hội, quỹ, cơ quan | 299k | 376k | 20% | 10.000 · 10 | 81% |
 | **Website doanh nghiệp + Sản phẩm** (gợi ý; trọn gói trên + Sản phẩm, Tài liệu tải về, Nhận yêu cầu báo giá kèm tệp) | 499k | 643k | 22% | 20.000 · 15 | 81% |
 | Website doanh nghiệp + Đặt hàng (trọn gói Sản phẩm + đặt hàng lưu đơn, mã giảm giá; sắp mở bán) | 649k | 831k | 22% | 20.000 · 15 | 84% |
 | Đại lý | Liên hệ | | | | Từ 10 website, gắn thương hiệu riêng |
+
+Dùng thử (owner 08/12/2026 tối): đủ tính năng của «Website doanh nghiệp + Sản phẩm» vì đã có quảng cáo nền tảng và chưa lên Google; khách trả tiền để gắn tên miền, bỏ quảng cáo, lên Google. Bảng giá: Dùng thử là dải riêng phía trên, 4 gói trả phí một hàng (màn hẹp trượt ngang). Màn tùy chỉnh không còn ô chọn Một trang/Nhiều trang: loại website theo gói đã chọn.
 
 Thang gói (owner 08/12/2026 tối, thay các bản trước): một trục duy nhất, gói sau chứa trọn gói trước — Trang giới thiệu (một trang) → Website doanh nghiệp, tổ chức → + Sản phẩm (tầng 1) → + Đặt hàng (tầng 2) → + Thanh toán trực tuyến (tầng 3, tính giá sau). Không còn gói theo mục đích (tin tức, đa ngôn ngữ, tự chọn): đó là tiện ích chọn thêm trên nền Website doanh nghiệp. Ví dụ An Vinh = Website doanh nghiệp + Sản phẩm + Tuyển dụng + 3 ngôn ngữ = 939k/tháng (chỉ tiếng Việt: 529k).
 
