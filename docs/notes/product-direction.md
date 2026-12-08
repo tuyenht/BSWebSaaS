@@ -52,7 +52,7 @@ Việc nào chạm schema, hợp đồng hay §2 vẫn phải qua COUNCIL (CLAUD
 
 ## 4. Giá — tính trên đầu tính năng (owner chốt 08/12/2026)
 
-Nguồn số liệu trên canvas: `ai-quota.js › BSAI.PRICING` (bản 1796718067-14c9). Schema đi COUNCIL #1312. Mọi con số là **giả định**: chi phí biên chờ đo, giá lẻ chờ phỏng vấn khách.
+Nguồn số liệu trên canvas: `ai-quota.js › BSAI.PRICING` (bản 1796718863-565a). Schema đi COUNCIL #1312. Mọi con số là **giả định**: chi phí biên chờ đo, giá lẻ chờ phỏng vấn khách.
 
 **Nguyên tắc**
 - Bán ra ngoài là **gói theo ngành**. Mỗi gói = 1 website = 1 nền website + các tính năng chọn sẵn.
@@ -66,11 +66,11 @@ Nguồn số liệu trên canvas: `ai-quota.js › BSAI.PRICING` (bản 17967180
 
 | Nhóm | Tính năng · giá |
 |---|---|
-| Nền website (chọn một) | Landing page 1 trang 99k · Website doanh nghiệp tới 15 trang 199k (đã gồm lưu trữ, HTTPS, sao lưu, 1 tên miền, 1 ngôn ngữ) |
+| Nền website (chọn một) | Landing page 1 trang 99k · Website doanh nghiệp tới 15 trang 199k (đã gồm lưu trữ, HTTPS, sao lưu, 1 tên miền chính + www + tên miền chuyển hướng, 1 ngôn ngữ, ô đồng ý BVDLCN ở mọi biểu mẫu) |
 | Trang nội dung | Tin tức 49k · Dịch vụ 49k · Dự án 49k · Sản phẩm 99k · Tuyển dụng 39k · Thư viện tài liệu 39k |
-| Khách hàng & theo dõi | Biểu mẫu + hộp thư khách 29k · Nút liên hệ nổi 19k · Tích hợp & theo dõi 29k · Biểu mẫu hỏi giá kèm bản vẽ 79k (đã có trong ứng dụng từ 23/11) · Chat trực tuyến 49k (sắp có) |
+| Khách hàng & theo dõi | Biểu mẫu + hộp thư khách 29k · Nút liên hệ nổi 19k · Tích hợp & theo dõi 19k · Biểu mẫu hỏi giá kèm bản vẽ 79k (đã có trong ứng dụng từ 23/11) · Chat trực tuyến 49k (sắp có) |
 | Làm việc nhóm | Duyệt bài nhiều cấp 79k · Nhóm quyền tùy chỉnh 49k |
-| Mở rộng | +1 ngôn ngữ **149k** (dịch AI lần đầu tới 20.000 từ + 5.000 từ dịch bài mới/tháng) · +1 tên miền 29k · +5 GB 29k |
+| Mở rộng | +1 ngôn ngữ **149k** (dịch AI lần đầu tới 20.000 từ + 5.000 từ dịch bài mới/tháng) · +10 trang 29k · +1 tên miền 29k · +5 GB 29k |
 
 Vì sao +1 ngôn ngữ là 149k chứ không phải 59k: Weglot Starter €15/tháng (~460k) cho 1 ngôn ngữ và 10.000 từ. Thuê dịch 150–400k mỗi trang A4, nên một website 20.000 từ tốn khoảng 9–24 triệu. Giá 149k vẫn rẻ hơn cả hai, đồng thời đủ trả phần dịch AI mỗi tháng.
 
@@ -79,11 +79,11 @@ Vì sao +1 ngôn ngữ là 149k chứ không phải 59k: Weglot Starter €15/th
 | Gói | Giá/tháng | Mua lẻ | Khách tiết kiệm | AI kèm theo/tháng |
 |---|---|---|---|---|
 | Dùng thử miễn phí | 0 | — | — | 2.000 từ · 2 ảnh |
-| Landing bán hàng | 149k | 176k | 15% | 5.000 · 5 |
-| Website doanh nghiệp | 299k | 374k | 20% | 10.000 · 10 |
-| **Nhà cung cấp công nghiệp** (gợi ý) | 569k | 740k | 23% | 20.000 · 15 |
-| Xuất khẩu đa ngôn ngữ (3 ngôn ngữ) | 749k | 1.038k | 28% | 30.000 · 15 |
-| Hiệp hội · tổ chức | 449k | 531k | 15% | 15.000 · 10 |
+| Landing bán hàng | 139k | 166k | 16% | 5.000 · 5 |
+| Website doanh nghiệp | 299k | 364k | 18% | 10.000 · 10 |
+| **Nhà cung cấp công nghiệp** (gợi ý) | 569k | 730k | 22% | 20.000 · 15 |
+| Xuất khẩu đa ngôn ngữ (3 ngôn ngữ) | 749k | 1.028k | 27% | 30.000 · 15 |
+| Hiệp hội · tổ chức | 449k | 521k | 14% | 15.000 · 10 |
 | Đại lý | Liên hệ | | | Từ 10 website, gắn thương hiệu riêng |
 
 **Gói miễn phí** (giữ như bản trước):
@@ -92,7 +92,9 @@ Vì sao +1 ngôn ngữ là 149k chứ không phải 59k: Weglot Starter €15/th
 - Xác minh số điện thoại. Website ghi «Tạo bởi…».
 - Chi phí thu hút khách khoảng 18k mỗi website mỗi tháng.
 
-**Dịch vụ thu một lần:** chuyển nhà kèm cài đặt; biên dịch viên đối tác duyệt bản dịch; bản chạy độc lập.
+**Dịch vụ thu một lần** (báo giá riêng, có trên `/bang-gia`): chuyển nhà kèm cài đặt; biên dịch viên đối tác duyệt bản dịch; bản chạy độc lập.
+
+**Audit giá 08/12 (chiều):** lãi gộp mỗi gói 76–83% sau VAT (chi phí biên + giá vốn AI tệ nhất, số giả định). Tích hợp & theo dõi hạ 29k → 19k vì đối thủ thường cho miễn phí; thêm +10 trang; Landing bán hàng 149k → 139k để ưu đãi không dưới 10%. Bảo vệ dữ liệu cá nhân cơ bản (ô đồng ý) có ở mọi gói, không bán riêng vì là nghĩa vụ pháp lý. AI kèm gói chỉ đủ khoảng 1–3 bài viết AI mỗi tháng (mỗi từ bài viết trừ 6 từ AI): đúng chủ đích «dùng thử», khách viết nhiều mua gói AI.
 
 **Khóa tính năng:**
 - Dùng lại `FeatureRegistry` / `ModuleCatalog`: `locales.extra` cho ngôn ngữ mua thêm, `ai.words_monthly` cho từ AI, `module.catalog` / `module.contacts` cho Sản phẩm và Biểu mẫu.
