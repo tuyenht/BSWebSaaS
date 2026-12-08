@@ -146,7 +146,8 @@ it('keeps prices, costs and discount rules append-only for the app, cancelling o
     expect($row->stamped)->toBeTrue()
         // a new row is neither cancelled nor notified
         ->and(bcFailure(fn () => DB::table('billing_item_prices')->insert(['item_id' => $item, 'effective_from' => now()->addYear(), 'price_vnd' => 1, 'cancelled_at' => now()])))->toBe('23514')
-        ->and(bcFailure(fn () => DB::table('billing_item_prices')->insert(['item_id' => $item, 'effective_from' => now()->addYear(), 'price_vnd' => 1, 'notified_at' => now()])))->toBe('23514');
+        ->and(bcFailure(fn () => DB::table('billing_item_prices')->insert(['item_id' => $item, 'effective_from' => now()->addYear(), 'price_vnd' => 1, 'notified_at' => now()])))->toBe('23514')
+        ->and(bcFailure(fn () => DB::table('billing_item_prices')->insert(['item_id' => $item, 'effective_from' => now()->addYear(), 'price_vnd' => 1, 'cancelled_by' => User::factory()->create()->id])))->toBe('23514');
 });
 
 it('records once that a price notice went out, and clears an erased staff account from dated rows', function (): void {
@@ -155,10 +156,12 @@ it('records once that a price notice went out, and clears an erased staff accoun
     $price = (int) DB::table('billing_item_prices')->insertGetId(['item_id' => $item, 'effective_from' => now()->addMonth(), 'price_vnd' => 49_000, 'created_by' => $staff->id]);
     $cancelled = (int) DB::table('billing_item_prices')->insertGetId(['item_id' => $item, 'effective_from' => now()->addMonths(2), 'price_vnd' => 59_000, 'created_by' => $staff->id]);
     DB::table('billing_item_prices')->where('id', $cancelled)->update(['cancelled_at' => now(), 'cancelled_by' => $staff->id]);
-    $notify = fn (int $minutes): Closure => fn (): int => DB::table('billing_item_prices')->where('id', $price)->update(['notified_at' => now()->addMinutes($minutes)]);
+    $notify = fn (string $at): Closure => fn (): int => DB::table('billing_item_prices')->where('id', $price)->update(['notified_at' => $at]);
 
-    expect(bcFailure($notify(0)))->toBeNull()
-        ->and(bcFailure($notify(1)))->toBe('23514')                                                   // once
+    expect(bcFailure($notify('2000-01-01 00:00:00+00')))->toBeNull()
+        // stamped by the database, whatever the app sent
+        ->and(DB::connection('pgsql_admin')->selectOne('select notified_at >= created_at as stamped from billing_item_prices where id = ?', [$price])->stamped)->toBeTrue()
+        ->and(bcFailure($notify('2001-01-01 00:00:00+00')))->toBe('23514')                                                   // once
         // the app cannot hide who set or cancelled a row while that account exists
         ->and(bcFailure(fn () => DB::table('billing_item_prices')->where('id', $cancelled)->update(['cancelled_by' => null])))->toBe('23514')
         ->and(bcFailure(fn () => DB::table('billing_item_prices')->where('id', $price)->update(['cancelled_by' => null])))->toBeNull()   // nothing changes

@@ -237,7 +237,7 @@ return new class extends Migration
                         AND NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = current_user AND (rolsuper OR rolbypassrls)) THEN
                         RAISE EXCEPTION 'billing: a % row cannot start in the past', TG_TABLE_NAME USING ERRCODE = 'check_violation';
                     END IF;
-                    IF to_jsonb(NEW) ->> 'cancelled_at' IS NOT NULL OR to_jsonb(NEW) ->> 'notified_at' IS NOT NULL THEN
+                    IF to_jsonb(NEW) ->> 'cancelled_at' IS NOT NULL OR to_jsonb(NEW) ->> 'cancelled_by' IS NOT NULL OR to_jsonb(NEW) ->> 'notified_at' IS NOT NULL THEN
                         RAISE EXCEPTION 'billing: a new % row is neither cancelled nor notified', TG_TABLE_NAME USING ERRCODE = 'check_violation';
                     END IF;
                     RETURN NEW;

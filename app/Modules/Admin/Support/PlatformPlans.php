@@ -153,9 +153,9 @@ final readonly class PlatformPlans
                 throw new PlanChangeRejectedException('plan_changed');
             }
             $name = $locked->name;
-            // the bare sales item the catalog made for the copy goes with it; one with a price is in use
+            // the bare sales item the catalog made for the copy goes with it; one with a price or cost is in use
             $item = DB::table('billing_items')->where('plan_id', $locked->id)->lockForUpdate()->value('id');
-            if ($item !== null && DB::table('billing_item_prices')->where('item_id', $item)->exists()) {
+            if ($item !== null && (DB::table('billing_item_prices')->where('item_id', $item)->exists() || DB::table('billing_item_costs')->where('item_id', $item)->exists())) {
                 throw new PlanChangeRejectedException('plan_in_use');
             }
             DB::table('billing_items')->where('plan_id', $locked->id)->delete();
