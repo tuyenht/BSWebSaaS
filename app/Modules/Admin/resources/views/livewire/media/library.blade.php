@@ -471,15 +471,17 @@
                              dimensions · where used»; from 600 the type, size and «Nơi dùng» columns show and the name carries the
                              dimensions and upload day; from 900 every column shows. With the folder column beside it (screen from
                              48rem) and the files area 600–899, each row is two lines: the name across line 1, the five columns
-                             (type, dimensions, size, where used, upload day) on line 2, the tick, picture and «Chi tiết» beside both --}}
+                             (type, dimensions, size, where used, upload day) on line 2, the tick, picture and «Chi tiết» beside both. The
+                             columns are one grid on the table that the head and every row take up (subgrid), so each column
+                             head stands over its cells. Each tick box sits in a 44px label --}}
                         <div class="@container/tvm overflow-x-auto px-4 pb-3">
-                            <table class="w-full border-collapse text-body text-text @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:block">
+                            <table class="w-full border-collapse text-body text-text @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:grid @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:grid-cols-[2.75rem_2.75rem_repeat(3,minmax(0,1fr))_max-content_minmax(0,1fr)_auto] @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:gap-x-3">
                                 <caption class="sr-only">{{ $placeName }}</caption>
-                                <thead class="@min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:block">
-                                    <tr class="border-b border-border text-start text-small whitespace-nowrap text-text-muted @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:grid @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:grid-cols-[2.75rem_2.75rem_repeat(3,minmax(0,1fr))_max-content_minmax(0,1fr)_auto] @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:items-center @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:gap-x-3 @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:gap-y-1 @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:whitespace-normal">
+                                <thead class="@min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:grid @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:grid-cols-subgrid @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:col-span-full">
+                                    <tr class="border-b border-border text-start text-small whitespace-nowrap text-text-muted @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:grid @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:grid-cols-subgrid @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:col-span-full @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:items-center @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:gap-x-3 @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:gap-y-1 @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:whitespace-normal">
                                         <th scope="col" class="w-11 py-2 @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:[grid-area:1/1/3/2]">
                                             @if ($canPick && $pageUlids !== [])
-                                                <input type="checkbox" class="size-5 rounded border-border-strong accent-primary" @checked($allOn) wire:click="{{ $selectCall }}" aria-label="{{ __('media.lib.sel_all_aria') }}">
+                                                <label class="flex size-hit cursor-pointer items-center justify-center"><input type="checkbox" class="size-5 rounded border-border-strong accent-primary" @checked($allOn) wire:click="{{ $selectCall }}" aria-label="{{ __('media.lib.sel_all_aria') }}"></label>
                                             @endif
                                         </th>
                                         <th scope="col" class="w-14 py-2 @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:[grid-area:1/2/3/3] @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:w-auto"><span class="sr-only">{{ __('media.lib.col_thumb') }}</span></th>
@@ -492,15 +494,15 @@
                                         <th scope="col" class="py-2 @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:[grid-area:1/8/3/9]"><span class="sr-only">{{ __('admin.actions') }}</span></th>
                                     </tr>
                                 </thead>
-                                <tbody class="@min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:block">
+                                <tbody class="@min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:grid @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:grid-cols-subgrid @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:col-span-full">
                                     @foreach ($rows as $m)
                                         @php $on = in_array($m->ulid, $picked, true); @endphp
                                         @php $name = $m->original_filename ?: $m->slug ?: $extOf($m); @endphp
                                         @php $chip = $useChip($m); @endphp
-                                        <tr wire:key="ml-{{ $m->ulid }}" @class(['border-b border-border @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:grid @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:grid-cols-[2.75rem_2.75rem_repeat(3,minmax(0,1fr))_max-content_minmax(0,1fr)_auto] @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:items-center @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:gap-x-3 @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:gap-y-1', 'bg-primary/7' => $on])>
+                                        <tr wire:key="ml-{{ $m->ulid }}" @class(['border-b border-border @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:grid @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:grid-cols-subgrid @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:col-span-full @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:items-center @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:gap-x-3 @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:gap-y-1', 'bg-primary/7' => $on])>
                                             <td class="py-1.5 pe-3 @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:[grid-area:1/1/3/2] @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:pe-0">
                                                 @if ($canPick)
-                                                    <input type="checkbox" class="size-5 rounded border-border-strong accent-primary" @checked($on) wire:click="togglePick({{ Js::from($m->ulid) }})" aria-label="{{ __($on ? 'media.lib.unpick_one' : 'media.lib.pick_one', ['name' => $name]) }}">
+                                                    <label class="flex size-hit cursor-pointer items-center justify-center"><input type="checkbox" class="size-5 rounded border-border-strong accent-primary" @checked($on) wire:click="togglePick({{ Js::from($m->ulid) }})" aria-label="{{ __($on ? 'media.lib.unpick_one' : 'media.lib.pick_one', ['name' => $name]) }}"></label>
                                                 @endif
                                             </td>
                                             <td class="py-1.5 pe-3 @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:[grid-area:1/2/3/3] @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:pe-0">
