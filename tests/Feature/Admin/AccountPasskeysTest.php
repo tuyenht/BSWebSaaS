@@ -268,6 +268,8 @@ it('closes the browser\'s prompt when the dialog closes while it waits', functio
     apkOnSite(fn () => apkPage($user)->call('openPasskeyAdd')->set('confirmPassword', 'old-password-123')->call('passkeyOptions')
         ->call('closeDialog')->assertDispatched('account-passkey-abort')
         ->assertSet('pkStep', '')->assertSet('pkWaiting', false)->assertSet('pkOptions', '')->assertSet('toast', ''));
+
+    expect(session()->has(PasskeyService::REGISTER))->toBeFalse();
 });
 
 it('says when too many passwords were tried', function (): void {

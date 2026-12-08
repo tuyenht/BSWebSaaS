@@ -486,6 +486,8 @@ it('goes straight on after a code when the offer does not fit', function (string
         ->assertSet('phase', 'done')
         ->assertRedirect(route('admin.dashboard'));
     $this->assertAuthenticatedAs($user);
+    expect(session()->has(AccountPasskeys::FRESH_GRANT))->toBeFalse()
+        ->and(session()->has(PasskeyService::REGISTER))->toBeFalse();
 })->with(['a passkey here', 'ten passkeys here', 'a browser without passkeys', 'a support session', 'this device said no']);
 
 it('makes the offered passkey without the password, says so, and goes on', function (): void {
@@ -506,7 +508,9 @@ it('makes the offered passkey without the password, says so, and goes on', funct
     $passkey = Passkey::query()->where('user_id', $user->id)->sole();
     expect($passkey->rp_id)->toBe('site-a.test')
         ->and(pkStepAudit('auth.passkey.added', $user, 'context', 'after_sign_in'))->toBe(1)
-        ->and(session('admin.notice'))->toBe(__('auth.step2_offer_created', ['name' => $passkey->name]));
+        ->and(session('admin.notice'))->toBe(__('auth.step2_offer_created', ['name' => $passkey->name]))
+        ->and(session()->has(AccountPasskeys::FRESH_GRANT))->toBeFalse()
+        ->and(session()->has(PasskeyService::REGISTER))->toBeFalse();
 });
 
 it('says the offer’s prompt ended without a passkey, and lets the member try again', function (): void {
@@ -534,7 +538,9 @@ it('goes on when the offer’s options are spent', function (): void {
     Livewire::test(TwoFactorChallenge::class)->set('code', totpCode((string) $secret))->call('verify')
         ->call('offerCreate')
         ->assertRedirect(route('admin.dashboard'));
-    expect(Passkey::query()->where('user_id', $user->id)->count())->toBe(0);
+    expect(Passkey::query()->where('user_id', $user->id)->count())->toBe(0)
+        ->and(session()->has(AccountPasskeys::FRESH_GRANT))->toBeFalse()
+        ->and(session()->has(PasskeyService::REGISTER))->toBeFalse();
 });
 
 it('goes on with «Để sau», and remembers «Không hỏi lại» on this device with nothing personal in it', function (bool $noAsk): void {

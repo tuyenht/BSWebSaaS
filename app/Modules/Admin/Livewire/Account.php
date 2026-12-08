@@ -1758,7 +1758,7 @@ final class Account extends Component
     /**
      * A passkey dialog closing: a passkey added and not named yet («Bỏ qua, giữ tên gợi ý», or the
      * dialog shut at step 3) keeps its suggested name and is said added; a browser prompt still open
-     * is closed (account-passkey-abort), and its options are let go.
+     * is closed (account-passkey-abort), and its options and challenge are let go.
      */
     private function endPasskeyDialog(): void
     {
@@ -1767,6 +1767,10 @@ final class Account extends Component
         }
         if ($this->dialog === 'pkAdd' && $this->pkWaiting) {
             $this->dispatch('account-passkey-abort');
+        }
+        if ($this->dialog === 'pkAdd') {
+            // the challenge the password opened ends with the dialog, not 5 minutes later
+            session()->forget(PasskeyService::REGISTER);
         }
         $this->reset('pkStep', 'pkTarget', 'pkSuggested', 'pkWaiting', 'pkError', 'pkOptions', 'pkOptionsUntil', 'pkName');
         $this->resetErrorBag('pkName');
