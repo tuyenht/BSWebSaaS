@@ -114,7 +114,7 @@ final class ListMenuKit
         $holds = [];
         $allXv = true;
         preg_match_all('/<(?:a|button)\b(?:[^>"\']|"[^"]*+"|\'[^\']*+\')*+>/', $items, $tags);
-        foreach ($tags[0] as $tag) {
+        foreach ($tags[0] ?? [] as $tag) {
             if (preg_match('/\sclass="(?:[^"]*\s)?list-mi(?:\s[^"]*)?"/', $tag) !== 1) {
                 continue;
             }

@@ -608,22 +608,22 @@ function totpFits(string $secret, string $code): bool
 function listMenusOpen(string $html): string
 {
     $kits = [];
-    $html = (string) preg_replace_callback('/<template data-lm-kit="([^"]*)"[^>]*>((?:<template data-lmp="[^"]*">.*?<\/template>)*)<\/template>/s',
+    $html = preg_replace_callback('/<template data-lm-kit="([^"]*)"[^>]*>((?:<template data-lmp="[^"]*">.*?<\/template>)*)<\/template>/s',
         function (array $m) use (&$kits): string {
             preg_match_all('/<template data-lmp="([^"]*)">(.*?)<\/template>/s', $m[2], $parts, PREG_SET_ORDER);
             $kits[html_entity_decode($m[1])] = array_column($parts, 2, 1);
 
             return '';
-        }, $html);
+        }, $html) ?? throw new RuntimeException('the row menus could not be read: '.preg_last_error_msg());
 
-    return (string) preg_replace_callback('/(<template x-if="[^"]*" wire:key="[^"]*" data-lm=\'([^\']*)\'>)<\/template>/',
+    return preg_replace_callback('/(<template x-if="[^"]*" wire:key="[^"]*" data-lm=\'([^\']*)\'>)<\/template>/',
         function (array $m) use ($kits): string {
             [$name, $panel, $ids, $words] = json_decode($m[2], true, 512, JSON_THROW_ON_ERROR);
             $kit = $kits[$name] ?? throw new RuntimeException("no kit {$name} for a row menu");
             $items = implode('', array_map(fn (string $id): string => $kit[$id], $ids));
 
             return $m[1].ListMenuKit::fill(str_replace(ListMenuKit::MARK, $items, $kit[$panel]), $words).'</template>';
-        }, $html);
+        }, $html) ?? throw new RuntimeException('the row menus could not be filled: '.preg_last_error_msg());
 }
 
 // assertSeeHtml / assertDontSeeHtml on a long list with its row menus opened (listMenusOpen), for a

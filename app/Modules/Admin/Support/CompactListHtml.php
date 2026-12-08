@@ -22,7 +22,8 @@ final class CompactListHtml
     {
         // a Livewire component inside the list is drawn on its own later, its icons pointing at copies
         // this list may no longer hold: such a list is sent as it is
-        if (preg_match_all('/\swire:id="/', $html) > 1) {
+        $components = preg_match_all('/\swire:id="/', $html);
+        if ($components === false || $components > 1) {
             return $html;
         }
         $kitAt = strpos($html, '<template data-lm-kit=');
