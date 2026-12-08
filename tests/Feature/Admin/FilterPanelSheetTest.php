@@ -87,3 +87,37 @@ it('follows each live list\'s board', function (string $view, string $opens): vo
     'Nhật ký (29)' => ['platform/audit/index', 'dropdown'],
     'Chuyển hướng' => ['settings/redirects', 'dropdown'],
 ]);
+
+/** @return array{idle: list<string>, on: list<string>, one: list<string>} the class tokens of an idle and a filtering section button and of «Lọc» */
+function fpsButtons(string $html): array
+{
+    $dom = HTMLDocument::createFromString($html, LIBXML_NOERROR);
+    $tokens = fn (?Element $el): array => preg_split('/\s+/', trim((string) $el?->getAttribute('class'))) ?: [];
+
+    return [
+        'idle' => $tokens($dom->querySelector('button[data-fsec="kind"]')),
+        'on' => $tokens($dom->querySelector('button[data-fsec="size"]')),
+        'one' => $tokens($dom->querySelector('button[data-lf]')),
+    ];
+}
+
+it('draws the section buttons as the tinted pill by default and as the board\'s plain button with look="outline"', function (): void {
+    $sections = [...fpsSections(), ['key' => 'size', 'label' => 'Cỡ', 'model' => 'size', 'value' => 'b', 'options' => [
+        ['value' => 'a', 'label' => 'Nhỏ'],
+        ['value' => 'b', 'label' => 'Lớn'],
+    ]]];
+    $pill = fpsButtons((string) $this->blade('<x-bs-admin::filter-panel :sections="$sections" />', ['sections' => $sections]));
+    $outline = fpsButtons((string) $this->blade('<x-bs-admin::filter-panel look="outline" :sections="$sections" />', ['sections' => $sections]));
+
+    // default: round, tinted while idle
+    expect($pill['idle'])->toContain('rounded-full', 'bg-primary/7', 'border-transparent', 'hover:bg-primary/12')
+        ->not->toContain('rounded')->not->toContain('border-border-input');
+    // outline: slightly rounded corners, the field edge on the card fill, a light grey on hover
+    expect($outline['idle'])->toContain('rounded', 'border-border-input', 'bg-surface', 'hover:bg-surface-hover', 'aria-expanded:border-primary-text')
+        ->not->toContain('rounded-full')->not->toContain('bg-primary/7');
+    // a section that filters is outlined in the accent colour either way; only the corners differ
+    expect($pill['on'])->toContain('rounded-full', 'border-primary-text', 'bg-primary/12')
+        ->and($outline['on'])->toContain('rounded', 'border-primary-text', 'bg-primary/12')->not->toContain('rounded-full')->not->toContain('border-border-input');
+    // the «Lọc» button below 900 is the same pill whatever the look
+    expect($outline['one'])->toBe($pill['one'])->toContain('rounded-full');
+});

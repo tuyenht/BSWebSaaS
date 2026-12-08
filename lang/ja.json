@@ -8491,6 +8491,8 @@
     "media.lib.prev": "前のページ",
     "media.lib.next": "次のページ",
     "media.lib.move_title": ":n 件のファイルを移動…",
+    "media.lib.move_dest": "移動先のフォルダー",
+    "media.lib.move_unfiled_hint": "どのフォルダーにも入っていません — すべての画像には表示されます",
     "media.lib.move_pick": "フォルダを選択",
     "media.lib.move_ok": ":n 件を :folder へ移動",
     "media.lib.moved": ":n 件を :folder へ移動しました。",

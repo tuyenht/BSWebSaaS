@@ -8491,6 +8491,8 @@
     "media.lib.prev": "上一页",
     "media.lib.next": "下一页",
     "media.lib.move_title": "将 :n 个文件移动到…",
+    "media.lib.move_dest": "目标文件夹",
+    "media.lib.move_unfiled_hint": "不属于任何文件夹 — 仍显示在全部图片中",
     "media.lib.move_pick": "选择文件夹",
     "media.lib.move_ok": "将 :n 个文件移到 :folder",
     "media.lib.moved": "已将 :n 个文件移到 :folder。",

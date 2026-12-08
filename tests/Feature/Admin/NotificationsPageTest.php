@@ -531,3 +531,26 @@ it('draws the tabs as the board does: rows that wrap, each with its line, above 
         ->and((string) $bar?->getAttribute('class'))->toContain('border-b')
         ->and($bar?->querySelector('input[type="search"]'))->not->toBeNull();
 });
+
+it('puts the two header buttons on their own row under the title, at the right, as the board does', function (): void {
+    $user = npMember();
+    npNotice($user, 1);
+
+    $dom = HTMLDocument::createFromString(npPage($user)->html(), LIBXML_NOERROR);
+    $title = $dom->querySelector('h1');
+    $header = $title?->parentElement;
+    $prefs = $dom->querySelector('a[href*="tab=prefs#ac-h-ntf"]');
+    $row = $prefs?->parentElement;
+    $readAll = $row?->querySelector('[wire\:click="readAll"]');
+
+    // board c-thong-bao: the title block stands alone; the next row holds only the two buttons, pushed to the right
+    expect($header?->tagName)->toBe('HEADER')
+        ->and($row)->not->toBeNull()
+        ->and($readAll)->not->toBeNull()
+        ->and($row?->querySelector('h1'))->toBeNull()
+        ->and($header?->nextElementSibling)->toBe($row)
+        ->and($header?->parentElement)->toBe($row?->parentElement)
+        ->and((string) $header?->parentElement?->getAttribute('class'))->toContain('@container/tb')->toContain('flex-col')
+        ->and($row?->children->length)->toBe(2)
+        ->and((string) $row?->getAttribute('class'))->toContain('justify-end')->toContain('flex-wrap');
+});
