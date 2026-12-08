@@ -170,6 +170,62 @@ it('keeps the picker\'s busy frame on the page, hidden, for the browser to show 
     expect((string) file_get_contents(resource_path('js/app.js')))->toContain("import './admin-picker-wait.js';");
 });
 
+/** The picker's waiting frame in a page's HTML. */
+function pickerWaitFrame(string $html): string
+{
+    $start = strpos($html, '<div data-picker-wait');
+    expect($start)->not->toBeFalse();
+    // the frame's own closing tag is the first one back at the start of a line
+    preg_match('/^<div data-picker-wait.*?\n<\/div>\n/s', substr($html, (int) $start), $m);
+    expect($m)->not->toBeEmpty();
+
+    return $m[0];
+}
+
+it('draws the waiting frame as board 13 does: the fixed words at once, grey blocks for the library, no counts, and its slow and failed states', function (): void {
+    $editor = User::factory()->create();
+    $reader = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($editor, $reader): void {
+        grantRole($editor, 'editor', ['entries.create', 'entries.edit.any', 'media.view', 'media.upload']);
+        grantRole($reader, 'reviewer', ['entries.create', 'entries.edit.any', 'media.view']);
+
+        $frame = pickerWaitFrame(Livewire::actingAs($editor->fresh())->test(EntryEditor::class)->html());
+        expect($frame)
+            ->toContain('data-state="loading"', 'aria-busy="true"')
+            ->toContain(e(__('media.picker_title')), e(__('media.picker_subtitle')))
+            // both tabs by name, the library chosen (every open lands there), with no count
+            ->toContain(e(__('media.picker_tab_upload')), e(__('media.picker_tab_library')))
+            ->not->toMatch('/rounded-\[10px\][^>]*>\s*\d/')
+            ->toContain('>'.e(__('media.picker_cancel')).'</button>')
+            ->toContain('role="status" class="sr-only group-data-[state=failed]:hidden">'.e(__('media.picker_wait_status')))
+            // grey blocks where the library goes: six folder lines, the filter bar's two, twelve tiles with a name line each
+            ->and(substr_count($frame, 'class="mp-sk'))->toBe(6 + 2 + 12 * 2)
+            ->and($frame)->toContain('max-[599.98px]:hidden')
+            // slow: the line and «Tải lại», shown only in that state
+            ->toMatch('/hidden[^"]*group-data-\[state=slow\]:flex[^>]*>.*?'.preg_quote(e(__('media.picker_wait_slow')), '/').'.*?data-wait-retry[^>]*>'.preg_quote(e(__('media.picker_wait_reload')), '/').'</s')
+            // failed: an alert with «Thử lại» and «Đóng», shown only in that state
+            ->toMatch('/role="alert" class="[^"]*hidden[^"]*group-data-\[state=failed\]:block">.*?'.preg_quote(e(__('media.picker_wait_failed')), '/').'.*?'.preg_quote(e(__('media.picker_wait_failed_hint')), '/').'.*?data-wait-retry[^>]*>'.preg_quote(e(__('media.picker_wait_retry')), '/').'<.*?data-wait-close[^>]*>'.preg_quote(e(__('media.picker_wait_close')), '/').'</s')
+            ->and(substr_count($frame, 'data-wait-close'))->toBe(3);   // ✕, «Đóng», «Hủy»
+
+        // who may not upload sees no tab bar, and the library's own subtitle
+        $readerFrame = pickerWaitFrame(Livewire::actingAs($reader->fresh())->test(EntryEditor::class)->html());
+        expect($readerFrame)
+            ->toContain(e(__('media.picker_subtitle_library')))
+            ->not->toContain(e(__('media.picker_tab_upload')));
+    });
+
+    // the light running over the blocks stops for who asks for less motion
+    expect((string) file_get_contents(resource_path('css/admin-upload.css')))
+        ->toMatch('/@media \(prefers-reduced-motion: reduce\) \{\s*\.mp-sk \{ animation: none; \}/');
+});
+
+it('gives focus back to the opener even when it had moved into the waiting frame', function (): void {
+    $source = (string) file_get_contents(app_path('Modules/Admin/resources/views/partials/media-picker-modal.blade.php'));
+
+    expect($source)->toContain("const w = a && a.closest ? a.closest('[data-picker-wait]') : null; if (w && w.pickerOpener) { a = w.pickerOpener; } this.back = a;");
+});
+
 it('opens the picker from the hosts\' buttons as an island call', function (string $view, int $count): void {
     $source = (string) file_get_contents(app_path('Modules/Admin/resources/views/'.$view));
 
