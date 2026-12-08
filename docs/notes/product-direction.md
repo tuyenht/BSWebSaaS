@@ -96,6 +96,10 @@ Vì sao +1 ngôn ngữ là 149k: Weglot Starter €15/tháng (~460k) cho 1 ngôn
 | Website bán hàng online (sắp mở bán, chờ Giỏ hàng) | 479k | 565k | 15% | 15.000 · 15 | 79% |
 | Đại lý | Liên hệ | | | | Từ 10 website, gắn thương hiệu riêng |
 
+Gói tùy chỉnh (owner 08/12/2026): khách bỏ hoặc thêm từng việc từ gói đã chọn. Bậc giảm theo số việc (không tính trang, tên miền, dung lượng; mỗi ngôn ngữ tính một việc): 2 việc 5%, 3 việc 8%, 5 việc 12%, từ 7 việc 15% — luôn kém gói chọn sẵn (18–24%). Giá = mức thấp nhất giữa «tính từ đầu theo bậc» và «gói chọn sẵn nằm trọn trong lựa chọn + phần thêm theo bậc», rồi làm tròn xuống tận cùng 9.000 ₫; lãi gộp sàn 60% (kiểm 4.000 cấu hình ngẫu nhiên, thấp nhất 79%). Khi gộp thêm một gói cho cùng giá hoặc rẻ hơn mà được thêm việc, màn chọn gói gợi ý «Lấy thêm các việc này».
+
+Gói Dùng thử chạy ngay ở địa chỉ miễn phí của nền tảng (xem và gửi link được, noindex); gắn tên miền riêng thì lên Google.
+
 Cách trình bày cho khách (owner 08/12/2026): khách không chọn theo tên gói mà theo việc website làm được. Tên gói là tên của kết quả (dùng trên hóa đơn và khi hỏi hỗ trợ); thẻ gói mở đầu bằng một câu «website giúp bạn …», rồi danh sách «Website của bạn làm được» viết bằng động từ của khách (sinh từ từng tính năng), cuối cùng mới tới «Hợp với: ngành …». Bảng so sánh dùng cùng câu đó cho mỗi dòng.
 
 \*Sau VAT, chi phí biên + giá vốn AI khi khách dùng hết; số giả định. Đối chiếu: Sapo Web Standard 499k, Haravan Standard 300k.
