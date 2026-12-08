@@ -42,4 +42,4 @@ Các khóa ghi «đề xuất» chưa có trong `FeatureRegistry`/`ModuleCatalog
 
 ## Tài liệu thiết kế kỹ thuật liên quan
 
-- Tích hợp & theo dõi: `docs/adr/ADR-22-first-party-tracking.md` (Draft, chạm schema + hạ tầng → COUNCIL), `docs/tracking_integrations_spec.md`, `docs/tracking_storefront_impl.md`, CSP: `docs/adr/ADR-21-csp-nonce-cookieless.md`. ADR-22 ghi «Deferred cho An Vinh»; owner 08/12/2026 23:54 ưu tiên theo dõi chuyển đổi cho các website như An Vinh → cần COUNCIL chấp nhận ADR-22 và bỏ Deferred.
+- Tích hợp & theo dõi: `docs/adr/ADR-22-first-party-tracking.md` (Accepted 09/12/2026 cho website thu khách liên hệ; kế hoạch PR ở #1387), `docs/tracking_integrations_spec.md`, `docs/tracking_storefront_impl.md`, CSP: `docs/adr/ADR-21-csp-nonce-cookieless.md`. ADR-22 ghi «Deferred cho An Vinh»; owner 08/12/2026 23:54 ưu tiên theo dõi chuyển đổi cho các website như An Vinh → cần COUNCIL chấp nhận ADR-22 và bỏ Deferred.
