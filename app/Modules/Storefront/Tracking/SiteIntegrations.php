@@ -1,0 +1,102 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Storefront\Tracking;
+
+use App\Modules\Shared\Contracts\SecretBox;
+use Illuminate\Support\Facades\Gate;
+use InvalidArgumentException;
+
+/**
+ * Reads and writes the current website's tracking tools (site_integrations, RLS-scoped to the site
+ * in context). Writes require settings.manage, like every site-wide settings tab, and accept only
+ * what the page can send: a known tool, an id that fits it, a strategy/scope/share the tool offers.
+ * A token is stored encrypted and is read back only through secret(), on the server.
+ */
+final readonly class SiteIntegrations
+{
+    public function __construct(private SecretBox $box) {}
+
+    /** @return array<string, SiteIntegration> the website's tools by key (one query) */
+    public function all(): array
+    {
+        /** @var array<string, SiteIntegration> */
+        return SiteIntegration::query()
+            ->select(['id', 'site_id', 'provider', 'enabled', 'public_id', 'secret_enc', 'secret_last4', 'load_strategy', 'tag_scope', 'sample_rate'])
+            ->orderBy('provider')
+            ->get()
+            ->keyBy('provider')
+            ->all();
+    }
+
+    /**
+     * Saves one tool. $publicId null keeps no id; $secret null keeps the stored token, '' removes it.
+     * Switching a tool on with no strategy/scope/share given starts it at the recommended ones.
+     */
+    public function save(
+        string $provider,
+        bool $enabled,
+        ?string $publicId,
+        ?string $secret = null,
+        ?string $loadStrategy = null,
+        ?string $tagScope = null,
+        ?int $sampleRate = null,
+    ): SiteIntegration {
+        abort_unless(Gate::allows('settings.manage'), 403);
+
+        $tool = TrackingProviders::get($provider) ?? throw new InvalidArgumentException("Unknown tracking tool [{$provider}].");
+        $publicId = $publicId === null ? null : trim($publicId);
+        if ($publicId === '') {
+            $publicId = null;
+        }
+        if ($publicId !== null && ! TrackingProviders::accepts($provider, $publicId)) {
+            throw new InvalidArgumentException("The id does not fit [{$provider}].");
+        }
+        if ($enabled && $publicId === null) {
+            throw new InvalidArgumentException("[{$provider}] cannot be switched on without its id.");
+        }
+        if ($secret !== null && ! $tool['secret']) {
+            throw new InvalidArgumentException("[{$provider}] takes no token.");
+        }
+        if ($loadStrategy !== null && ! in_array($loadStrategy, TrackingProviders::strategies($provider), true)) {
+            throw new InvalidArgumentException("[{$provider}] does not offer the [{$loadStrategy}] strategy.");
+        }
+        if ($tagScope !== null && (! TrackingProviders::scopable($provider) || ! in_array($tagScope, ['all', 'campaign'], true))) {
+            throw new InvalidArgumentException("[{$provider}] does not offer the [{$tagScope}] scope.");
+        }
+        if ($sampleRate !== null && (! $tool['replay'] || ! in_array($sampleRate, TrackingProviders::SAMPLE_RATES, true))) {
+            throw new InvalidArgumentException("[{$provider}] does not offer a {$sampleRate}% share.");
+        }
+
+        $row = SiteIntegration::query()->firstOrNew(['provider' => $provider]);
+        $row->enabled = $enabled;
+        $row->public_id = $publicId;
+        if ($secret !== null) {
+            $secret = trim($secret);
+            $row->secret_enc = $secret === '' ? null : $this->box->encrypt($secret);
+            $row->secret_last4 = $secret === '' ? null : mb_substr($secret, -4);
+        }
+        if ($enabled) {
+            $row->load_strategy = $loadStrategy ?? $row->load_strategy ?? TrackingProviders::recommendedStrategy($provider);
+            $row->tag_scope = $tagScope ?? $row->tag_scope ?? TrackingProviders::recommendedScope($provider);
+            $row->sample_rate = $sampleRate ?? $row->sample_rate ?? ($tool['replay'] ? TrackingProviders::SAMPLE_RATE_RECOMMENDED : null);
+        } else {
+            // switched off: the page forgets the overrides, so switching on again starts from the recommended ones
+            $row->load_strategy = $row->tag_scope = null;
+            $row->sample_rate = null;
+        }
+        $row->save();
+
+        return $row;
+    }
+
+    /** The tool's plain token, or null when none is stored (or it can no longer be decrypted). */
+    public function secret(string $provider): ?string
+    {
+        $stored = SiteIntegration::query()->where('provider', $provider)->value('secret_enc');
+        $plain = is_string($stored) ? $this->box->decrypt($stored) : '';
+
+        return $plain === '' ? null : $plain;
+    }
+}
