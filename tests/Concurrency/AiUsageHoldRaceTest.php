@@ -85,7 +85,9 @@ it('keeps counting the hold of a part while its settle is uncommitted, so anothe
         );
 
         // a settle does not take the pool lock (it runs in the request's transaction, which may hold
-        // the next part's turn): site 2 does not wait, and still counts the 60 as held
+        // the next part's turn): site 2 does not wait, and still counts the 60 as held. This does not
+        // stage a commit BETWEEN a hold's two reads (PHP cannot pause inside the function): that order
+        // (live holds first, used second, migration 2108_01_01_000200) is checked by review, not here.
         expect(ahrHold(2, 41))->toBeNull();
     } finally {
         $admin->commit();
