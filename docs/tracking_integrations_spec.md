@@ -28,7 +28,7 @@ Thêm provider mới = thêm **một entry** (+ [COUNCIL] vì đụng CSP). UI t
 - **Danh mục curate (phủ 90%+ nhu cầu VN):** GA4 · Google Ads · Meta Pixel+CAPI · TikTok Pixel+Events API · Zalo · Microsoft Clarity · Google Search Console (meta) · Bing (meta) · GTM client (nâng cao) · Server container sGTM (khuyến nghị).
 
 ## 3. Consent & pháp lý (bắt buộc)
-- Nghị định 13/2023 (VN) + GDPR: tag **marketing** chỉ fire **sau đồng ý**. Registry gắn `consent_category`; 1 banner điều phối (Google **Consent Mode v2**: trước đồng ý ở trạng thái `denied`).
+- Luật Bảo vệ dữ liệu cá nhân 91/2025/QH15 + Nghị định 356/2025/NĐ-CP (VN, hiệu lực 01/01/2026, thay Nghị định 13/2023; đồng ý phải lưu được để kiểm chứng thời điểm và nội dung) + GDPR: tag **marketing** chỉ fire **sau đồng ý**. Registry gắn `consent_category`; 1 banner điều phối (Google **Consent Mode v2**: trước đồng ý ở trạng thái `denied`).
 - Meta‑verify không cần consent (chỉ thẻ meta, không script).
 
 ## 4. Hiệu năng & chi phí @scale (đòn bẩy lớn nhất)

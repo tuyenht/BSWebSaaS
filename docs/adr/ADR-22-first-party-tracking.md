@@ -5,7 +5,7 @@
 - **Liên quan:** ADR‑04 · ADR‑21 (CSP/nonce) · Forms/Turnstile · RLS đa tenant. **Nguồn spec:** `docs/tracking_integrations_spec.md`, `docs/tracking_storefront_impl.md`.
 
 ## Bối cảnh
-- Re‑marketing đa nền tảng (Meta/Google/TikTok) cần né adblock/ITP + sống khi 3p‑cookie chết. Đa tenant **cách ly tuyệt đối** (pixel/audience/consent per `site_id` + RLS). VN Nghị định 13/2023 + GDPR: tag marketing chỉ fire **sau đồng ý**.
+- Re‑marketing đa nền tảng (Meta/Google/TikTok) cần né adblock/ITP + sống khi 3p‑cookie chết. Đa tenant **cách ly tuyệt đối** (pixel/audience/consent per `site_id` + RLS). VN Luật Bảo vệ dữ liệu cá nhân 91/2025/QH15 + Nghị định 356/2025/NĐ-CP (hiệu lực 01/01/2026, thay Nghị định 13/2023) + GDPR: tag marketing chỉ fire **sau đồng ý**.
 - `CatalogMode` = **brochure** (An Vinh, lead‑gen — ẩn giá/đặt hàng) / **commerce** (P2). Tracking hỗ trợ cả hai.
 
 ## Quyết định
