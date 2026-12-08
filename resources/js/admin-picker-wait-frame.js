@@ -29,8 +29,8 @@ export function build(frame) {
     const w = (key) => esc(t[key]);
     const tabs = frame.dataset.upload === '1'
         ? `<div class="flex shrink-0 gap-6 overflow-x-auto border-b border-border-strong bg-surface px-5">`
-            + `<span class="inline-flex shrink-0 items-center gap-2 whitespace-nowrap px-1 py-3 text-[13.5px] font-medium text-body-muted">${svg('upload', 'size-4 text-body-muted')}${w('upload')}</span>`
-            + `<span class="inline-flex shrink-0 items-center gap-2 whitespace-nowrap px-1 py-3 text-[13.5px] font-semibold text-accent shadow-[inset_0_-2.5px_0_var(--color-admin-primary)]">${svg('image', 'size-4 text-accent')}${w('library')}</span>`
+            + `<span class="inline-flex shrink-0 items-center gap-2 whitespace-nowrap px-1 py-3 text-[13.5px] font-medium text-text-muted">${svg('upload', 'size-4 text-text-muted')}${w('upload')}</span>`
+            + `<span class="inline-flex shrink-0 items-center gap-2 whitespace-nowrap px-1 py-3 text-[13.5px] font-semibold text-primary-text shadow-[inset_0_-2.5px_0_var(--color-primary)]">${svg('image', 'size-4 text-primary-text')}${w('library')}</span>`
             + `</div>`
         : '';
     const folders = FOLDERS.map((n) => `<div class="mp-sk h-[13px] rounded-md" style="width:${n}%"></div>`).join('');
@@ -38,8 +38,8 @@ export function build(frame) {
     const ghost = 'min-h-control rounded-[7px] border border-border-strong bg-surface text-[13px] text-text';
     frame.innerHTML = `<div class="flex h-[min(660px,calc(100dvh-2rem))] w-[min(1040px,calc(100vw-2rem))] flex-col overflow-hidden rounded-[14px] border border-border-strong bg-surface text-sm text-text shadow-[0_24px_60px_-22px_rgba(56,65,74,0.4)] max-[599.98px]:h-dvh max-[599.98px]:w-full max-[599.98px]:rounded-none max-[599.98px]:border-0">`
         + `<div class="flex shrink-0 items-center justify-between gap-4 px-5 pb-[9px] pt-[15px]"><div class="flex items-center gap-3">`
-        + `<div class="flex size-[34px] items-center justify-center rounded-[9px] bg-admin-primary/8">${svg('add', 'size-[19px] text-accent')}</div>`
-        + `<div class="flex flex-col gap-px"><span class="text-[15.5px] font-semibold leading-tight text-heading">${w('title')}</span><span class="text-xs text-text-muted">${w('subtitle')}</span></div></div>`
+        + `<div class="flex size-[34px] items-center justify-center rounded-[9px] bg-primary/8">${svg('add', 'size-[19px] text-primary-text')}</div>`
+        + `<div class="flex flex-col gap-px"><span class="text-[15.5px] font-semibold leading-tight text-text-strong">${w('title')}</span><span class="text-xs text-text-muted">${w('subtitle')}</span></div></div>`
         + `<button type="button" data-wait-close title="${w('dismiss')}" class="hit-area flex size-control items-center justify-center rounded-lg bg-surface-hover text-text-muted transition-colors hover:text-text">${svg('close', 'size-[17px]')}</button></div>`
         + tabs
         // while loading it holds grey blocks only, so it does not scroll (nothing in it to reach); the
@@ -54,7 +54,7 @@ export function build(frame) {
         + `<div class="flex min-w-0 flex-1 flex-col"><div class="flex gap-2.5 border-b border-border px-4 py-3"><div class="mp-sk h-10 max-w-64 flex-[1_1_10rem] rounded-lg"></div><div class="mp-sk h-10 w-32 rounded-lg"></div></div>`
         + `<div class="grid grid-cols-[repeat(auto-fill,minmax(118px,1fr))] gap-3 p-4">${tiles}</div></div></div>`
         + `<div role="alert" class="m-auto hidden px-5 py-11 text-center group-data-[state=failed]:block">${svg('offline', 'mx-auto size-9 text-text-muted')}`
-        + `<p class="mt-2.5 text-[15px] font-semibold text-heading">${w('failed')}</p><p class="mx-auto mt-1.5 max-w-[26rem] text-[13px] text-text-muted">${w('hint')}</p>`
+        + `<p class="mt-2.5 text-[15px] font-semibold text-text-strong">${w('failed')}</p><p class="mx-auto mt-1.5 max-w-[26rem] text-[13px] text-text-muted">${w('hint')}</p>`
         + `<div class="mt-4 flex flex-wrap justify-center gap-2"><button type="button" data-wait-retry class="min-h-control rounded-[7px] border-0 bg-primary px-3.5 py-[7px] text-[13px] font-semibold text-white">${w('retry')}</button>`
         + `<button type="button" data-wait-close class="${ghost} px-3.5 py-[7px]">${w('close')}</button></div></div></div>`
         + `<div class="flex shrink-0 items-center justify-end gap-3.5 border-t border-border bg-surface px-[18px] py-3 max-[599.98px]:pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))]">`
