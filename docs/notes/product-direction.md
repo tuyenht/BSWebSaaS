@@ -87,14 +87,16 @@ Vì sao +1 ngôn ngữ là 149k: Weglot Starter €15/tháng (~460k) cho 1 ngôn
 | Gói | Giá/tháng | Mua lẻ | Khách tiết kiệm | AI kèm theo/tháng | Lãi gộp* |
 |---|---|---|---|---|---|
 | Dùng thử miễn phí | 0 | — | — | 2.000 từ · 2 ảnh | chi phí thu hút ~22k/website |
-| Trang bán một sản phẩm | 129k | 129k | giá nền, không ưu đãi | 5.000 · 5 | 72% |
+| Trang giới thiệu sản phẩm, dịch vụ (một trang chạy quảng cáo) | 129k | 129k | giá nền, không ưu đãi | 5.000 · 5 | 79% |
 | Website tự chọn tính năng (nền website nhiều trang, tự thêm tính năng theo giá lẻ) | 229k | 229k | giá nền, không ưu đãi | 5.000 · 5 | 82% |
-| Website giới thiệu công ty (Tin tức, Dịch vụ, Dự án) | 299k | 376k | 20% | 10.000 · 10 | 76% |
-| **Website nhận hỏi giá** (gợi ý) | 549k | 743k | 26% | 20.000 · 15 | 82% |
-| Website bán ra nước ngoài (3 ngôn ngữ) | 749k | 1.041k | 28% | 30.000 · 15 | 83% |
-| Website cho hội, tổ chức (Tin tức, Dự án, Tài liệu, +1 ngôn ngữ; duyệt một cấp có sẵn) | 399k | 515k | 22% | 15.000 · 10 | 82% |
-| Website bán hàng online (sắp mở bán, chờ Giỏ hàng) | 479k | 565k | 15% | 15.000 · 15 | 79% |
+| Website giới thiệu công ty (Tin tức, Dịch vụ, Dự án) | 299k | 376k | 20% | 10.000 · 10 | 81% |
+| Website tin tức, văn bản (Tin tức, Dự án/hoạt động, Thư viện tài liệu; duyệt một cấp có sẵn) — hội, quỹ, cơ quan, tổ chức | 299k | 366k | 18% | 15.000 · 10 | 78% |
+| Website sản phẩm — tầng 1 (Sản phẩm, Nhận yêu cầu báo giá kèm tệp, Tài liệu, Tin tức, Dự án) | 469k | 594k | 21% | 20.000 · 15 | 80% |
+| **Website sản phẩm đa ngôn ngữ** (gợi ý; tầng 1 + 2 ngôn ngữ) — nhà cung cấp cho FDI, xuất khẩu | 699k | 892k | 22% | 30.000 · 15 | 83% |
+| Website nhận đặt hàng — tầng 2 (đặt hàng lưu đơn, COD/chuyển khoản VietQR; sắp mở bán) | 479k | 565k | 15% | 15.000 · 15 | 82% |
 | Đại lý | Liên hệ | | | | Từ 10 website, gắn thương hiệu riêng |
+
+Tầng sản phẩm (owner 08/12/2026 tối): tầng 1 Website sản phẩm (trưng bày + báo giá) → tầng 2 Website nhận đặt hàng (lưu đơn) → tầng 3 thanh toán trực tuyến (thẻ, ví; tùy chọn đưa vào sau, tính giá sau). Ngôn ngữ là tùy chọn riêng; gói tin tức, văn bản không kèm ngôn ngữ khác.
 
 Gói tùy chỉnh (owner 08/12/2026): khách bỏ hoặc thêm từng việc từ gói đã chọn. Bậc giảm theo số việc (không tính trang, tên miền, dung lượng; mỗi ngôn ngữ tính một việc): 2 việc 5%, 3 việc 8%, 5 việc 12%, từ 7 việc 15% — luôn kém gói chọn sẵn (18–24%). Giá = mức thấp nhất giữa «tính từ đầu theo bậc» và «gói chọn sẵn nằm trọn trong lựa chọn + phần thêm theo bậc», rồi làm tròn xuống tận cùng 9.000 ₫; lãi gộp sàn 60% (kiểm 4.000 cấu hình ngẫu nhiên, thấp nhất 79%). Khi gộp thêm một gói cho cùng giá hoặc rẻ hơn mà được thêm việc, màn chọn gói gợi ý «Lấy thêm các việc này».
 
