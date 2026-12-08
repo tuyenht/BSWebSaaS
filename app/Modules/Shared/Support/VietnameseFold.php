@@ -29,6 +29,9 @@ final class VietnameseFold
     /** @var array<string, string>|null */
     private static ?array $map = null;
 
+    /** @var array<string, string>|null */
+    private static ?array $forms = null;
+
     public static function text(string $text): string
     {
         $composed = class_exists('Normalizer') ? \Normalizer::normalize($text, \Normalizer::FORM_C) : false;
@@ -70,6 +73,60 @@ final class VietnameseFold
     public static function like(string $folded): string
     {
         return '%'.addcslashes($folded, '\\%_').'%';
+    }
+
+    /**
+     * A PostgreSQL regular expression (use with `~`, case-sensitive) that matches the same titles as
+     * `sql($column) like like(text($needle))`: anywhere in the text, ignoring case and Vietnamese
+     * accents. Each letter becomes a bracket of its lower and upper case and every accented form the
+     * letter table folds to it; every other ASCII character is a backslash-escaped literal. No
+     * quantifiers or alternation, so matching is linear-time, and it works on the raw column (no
+     * per-row translate()), which is what makes it cheaper than the LIKE form.
+     */
+    public static function pattern(string $needle): string
+    {
+        $folded = self::text($needle);
+        $forms = self::forms();
+        $out = '';
+
+        foreach (mb_str_split($folded) as $char) {
+            if (isset($forms[$char])) {
+                $out .= '['.$forms[$char].']';
+            } elseif (preg_match('/^[A-Za-z0-9]$/', $char) === 1) {
+                $out .= $char;
+            } elseif (strlen($char) === 1) {
+                $out .= '\\'.$char;
+            } elseif (preg_match('/^\p{L}$/u', $char) === 1) {
+                $upper = mb_strtoupper($char);
+                $out .= mb_strlen($upper) === 1 && $upper !== $char ? '['.$char.$upper.']' : $char;
+            } else {
+                $out .= $char;
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * Lower-case Latin letter => the characters of its bracket: both cases and every accented form.
+     *
+     * @return array<string, string>
+     */
+    private static function forms(): array
+    {
+        if (self::$forms !== null) {
+            return self::$forms;
+        }
+
+        $forms = [];
+        foreach (range('a', 'z') as $letter) {
+            $forms[$letter] = $letter.strtoupper($letter);
+        }
+        foreach (self::map() as $accented => $plain) {
+            $forms[strtolower($plain)] .= $accented;
+        }
+
+        return self::$forms = $forms;
     }
 
     /**

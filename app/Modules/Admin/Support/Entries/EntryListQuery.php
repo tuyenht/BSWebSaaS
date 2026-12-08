@@ -145,15 +145,16 @@ final class EntryListQuery
             return;
         }
 
-        // accents and case are ignored in titles (needle folded here, column by the same letter table in SQL);
-        // a slug is ASCII, so it is matched as typed, case-insensitively; `%` and `_` match only themselves
-        $folded = VietnameseFold::like(VietnameseFold::text($term));
+        // accents and case are ignored in titles (a regular expression of letter brackets built here, matched
+        // on the raw title: no per-row translate()); a slug is ASCII, so it is matched as typed,
+        // case-insensitively; `%` and `_` match only themselves
+        $folded = VietnameseFold::pattern($term);
         $literal = '%'.addcslashes($term, '\\%_').'%';
 
         $query->whereExists(fn (QueryBuilder $text) => $text->selectRaw('1')->from('entry_translations as st')
             ->where('st.site_id', $this->siteId)
             ->whereColumn('st.entry_id', 'entries.id')
-            ->where(fn (QueryBuilder $either) => $either->whereRaw(VietnameseFold::sql('st.title').' like ?', [$folded])->orWhere('st.slug', 'ilike', $literal))
+            ->where(fn (QueryBuilder $either) => $either->whereRaw('st.title ~ ?', [$folded])->orWhere('st.slug', 'ilike', $literal))
             ->offset(0));
     }
 
