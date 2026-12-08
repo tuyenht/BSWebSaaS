@@ -2522,6 +2522,7 @@
     "admin.audit.act.provisioning.plan.upgrade_invitation_changed": "Đổi lời mời nâng gói",
     "admin.audit.act.tenancy.site.feature_overridden": "Ghi đè tính năng của website",
     "admin.audit.act.provisioning.site.feature_overridden": "Ghi đè tính năng của website",
+    "admin.audit.act.provisioning.site.ai_unpaused": "Gỡ tạm dừng AI của website",
     "admin.audit.act.tenancy.site.feature_override_cleared": "Bỏ ghi đè tính năng của website",
     "admin.audit.act.provisioning.site.feature_override_cleared": "Bỏ ghi đè tính năng của website",
     "admin.audit.act.provisioning.site.locale_changed": "Đổi số ngôn ngữ của website",

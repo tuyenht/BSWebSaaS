@@ -2522,6 +2522,7 @@
     "admin.audit.act.provisioning.plan.upgrade_invitation_changed": "更改升级邀请",
     "admin.audit.act.tenancy.site.feature_overridden": "单独设置网站功能",
     "admin.audit.act.provisioning.site.feature_overridden": "单独设置网站功能",
+    "admin.audit.act.provisioning.site.ai_unpaused": "解除网站的AI暂停",
     "admin.audit.act.tenancy.site.feature_override_cleared": "取消网站功能的单独设置",
     "admin.audit.act.provisioning.site.feature_override_cleared": "取消网站功能的单独设置",
     "admin.audit.act.provisioning.site.locale_changed": "更改网站语言数量",

@@ -8,7 +8,8 @@ use RuntimeException;
 
 /**
  * The AI ledger refused a write and wrote nothing: `quota` (the units would pass the subscription's
- * limit), `held` (more released than held), `context` (no website context) or `input` (bad values).
+ * limit), `held` (more released than held), `expired` (a charge through a hold that ran out or is gone),
+ * `context` (no website context) or `input` (bad values).
  */
 final class AiUsageRefused extends RuntimeException
 {

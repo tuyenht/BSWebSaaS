@@ -70,6 +70,7 @@ use App\Modules\Admin\Navigation\AdminNav;
 use App\Modules\Admin\Navigation\PlatformNav;
 use App\Modules\Admin\Support\AdminAddressLimit;
 use App\Modules\Admin\Support\AdminPlane;
+use App\Modules\Admin\Support\Ai\AiQuotaBook;
 use App\Modules\Admin\Support\Builder\CategoryPicker;
 use App\Modules\Admin\Support\Mail\MailLogWriter;
 use App\Modules\Admin\Support\Mail\MailSendContext;
@@ -84,6 +85,7 @@ use App\Modules\Admin\Theme\AdminChromeResolver;
 use App\Modules\Cms\Support\BlockMediaUsage;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Support\RoleLabel;
+use App\Modules\Shared\Contracts\AiUsageBook;
 use App\Modules\Shared\Contracts\MailFailureRecorder;
 use App\Modules\Shared\Contracts\TenantMailConfigurator;
 use App\Modules\Shared\Support\Cast;
@@ -145,6 +147,9 @@ final class AdminServiceProvider extends ServiceProvider
         $this->app->scoped(CategoryPicker::class);
         // Feature modules record a mail that failed in the website's mail log through Shared.
         $this->app->bind(MailFailureRecorder::class, MailLogWriter::class);
+        // Shared\Ai\AiGateway holds, settles and releases AI units through Shared; the pooled
+        // ledger behind it (ai_usage_monthly / ai_usage_holds) stays here.
+        $this->app->bind(AiUsageBook::class, AiQuotaBook::class);
     }
 
     public function boot(): void

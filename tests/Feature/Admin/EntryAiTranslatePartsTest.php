@@ -12,7 +12,6 @@ use App\Modules\Shared\Ai\AiTask;
 use App\Modules\Shared\Ai\TextTranslationAgent;
 use App\Modules\Tenancy\Context\SiteLocale as SiteLanguages;
 use App\Modules\Tenancy\Context\Tenancy;
-use App\Modules\Tenancy\Models\SiteFeature;
 use App\Modules\Tenancy\Models\SiteLocale;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\Blade;
@@ -33,7 +32,8 @@ use Livewire\Livewire;
 
 beforeEach(function (): void {
     truncateRbac();
-    seedTenancy(); // sites 1 / 2; the cascade empties ai_word_usage and site_features
+    seedTenancy(); // sites 1 / 2; the cascade empties site_features
+    resetAiLedger();
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
     app()->setLocale('vi');
@@ -102,9 +102,22 @@ function aipVersion(Entry $entry, string $locale): ?EntryTranslation
     return EntryTranslation::query()->where('entry_id', $entry->id)->where('locale', $locale)->first();
 }
 
+/** The AI words of the customer of sites 1 and 2 (tenant 1), read in the test's own transaction. */
 function aipUsed(): int
 {
-    return (int) DB::table('ai_word_usage')->sum('words_used');
+    return (int) DB::table('ai_usage_monthly')->where('tenant_id', 1)->sum('words_used');
+}
+
+/** A running part of $site holding $units, as another worker would have committed it. */
+function aipHoldOf(int $site, int $units, int $seconds = 300): string
+{
+    $ulid = (string) Str::ulid();
+    DB::connection('pgsql_admin')->table('ai_usage_holds')->insert([
+        'ulid' => $ulid, 'site_id' => $site, 'period' => now('Asia/Ho_Chi_Minh')->startOfMonth()->toDateString(),
+        'book' => 'words', 'units' => $units, 'expires_at' => now()->addSeconds($seconds),
+    ]);
+
+    return $ulid;
 }
 
 it('plans the whole run — the empty languages, the words of one part, how many at once — charging nothing', function (): void {
@@ -118,7 +131,9 @@ it('plans the whole run — the empty languages, the words of one part, how many
         $page->translations()->create(['locale' => 'ja', 'title' => '会社概要', 'slug' => 'kaisha-'.Str::lower(Str::random(6)), 'status' => 'draft', 'body' => ['blocks' => []]]);
 
         $c = aipOpen($member, $page)->call('aiTranslatePlan', ['en', 'ja', 'zh']);
-        expect(aipReturned($c))->toBe(['ok' => true, 'tone' => 'ok', 'message' => '', 'codes' => ['en', 'zh'], 'words' => aipWords(), 'parts' => 2])
+        // adapted: a website gets one slot fewer than the platform has, so another website is never
+        // shut out — 3 a website, 2 on the platform: 1 at a time
+        expect(aipReturned($c))->toBe(['ok' => true, 'tone' => 'ok', 'message' => '', 'codes' => ['en', 'zh'], 'words' => aipWords(), 'parts' => 1])
             ->and(aipUsed())->toBe(0);
         TextTranslationAgent::assertNeverPrompted();
     });
@@ -130,7 +145,7 @@ it('refuses a run whose parts together need more words than the month has left, 
 
     app(Tenancy::class)->enter(1, function () use ($member): void {
         aipLanguages('en', 'ja', 'zh');
-        SiteFeature::query()->create(['feature_key' => AiWordQuota::FEATURE, 'value' => aipWords() * 3 - 1]);
+        aiWordsPlan(aipWords() * 3 - 1); // the customer's plan (ai.words_monthly is customer-wide)
         $page = aipPage($member);
 
         $c = aipOpen($member, $page)->call('aiTranslatePlan', ['en', 'ja', 'zh']);
@@ -149,7 +164,8 @@ it('refuses a run whose parts together need more words than the month has left, 
 it('runs the parts of a run side by side: a failed part leaves the finished ones, and only they are charged', function (): void {
     // the second call and its retry fail: that is the Japanese part
     aipFake([2, 3]);
-    config(['bs-ai.translate.timeout' => 1, 'bs-ai.translate.budget' => 5]);
+    // adapted: a website gets one slot fewer than the platform, so two side by side need 3 on the platform
+    config(['bs-ai.translate.timeout' => 1, 'bs-ai.translate.budget' => 5, 'bs-ai.translate.platform' => 3]);
     $member = aipMember();
 
     app(Tenancy::class)->enter(1, function () use ($member): void {
@@ -194,13 +210,14 @@ it('charges only the finished parts of a cancelled run: the parts never sent cos
         expect(aipVersion($page, 'en'))->not->toBeNull()
             ->and(aipVersion($page, 'ja'))->toBeNull()
             ->and(aipVersion($page, 'zh'))->toBeNull()
-            ->and(aipUsed())->toBe(aipWords());
+            ->and(aipUsed())->toBe(aipWords())
+            // adapted: no hold left behind (P0 checked the cache's hold keys)
+            ->and((int) DB::table('ai_usage_holds')->count())->toBe(0);
         TextTranslationAgent::assertPromptedTimes(1);
     });
 
-    // once the request commits, no word stays held
-    expect(Cache::get('ai-translate:hold:1:0'))->toBeNull()
-        ->and(Cache::get('ai-translate:hold:1:1'))->toBeNull();
+    // once the request commits, no word stays held (adapted: ledger rows, no longer cache values)
+    expect(DB::connection('pgsql_admin')->table('ai_usage_holds')->count())->toBe(0);
 });
 
 it('lets as many parts of one website run at once as it may, never more, and never on another website\'s slots', function (): void {
@@ -243,10 +260,11 @@ it('holds a part\'s words beside the website\'s other running parts, so two neve
 
     app(Tenancy::class)->enter(1, function () use ($member): void {
         aipLanguages('en', 'ja');
-        SiteFeature::query()->create(['feature_key' => AiWordQuota::FEATURE, 'value' => aipWords() * 2]);
+        aiWordsPlan(aipWords() * 2); // the customer's plan (ai.words_monthly is customer-wide)
         $page = aipPage($member);
-        // the website's other running part holds all but one word less than a part needs
-        Cache::put('ai-translate:hold:1:1', aipWords() + 1, 60);
+        // the website's other running part holds one word more than half the month (adapted: a row of
+        // the ledger instead of the cache's hold key)
+        $other = aipHoldOf(1, aipWords() + 1);
 
         $c = aipOpen($member, $page)->call('aiTranslatePart', 'en');
         expect(aipReturned($c)['ok'])->toBeFalse()
@@ -255,7 +273,7 @@ it('holds a part\'s words beside the website\'s other running parts, so two neve
         TextTranslationAgent::assertNeverPrompted();
 
         // once it has finished (its hold gone), the part fits
-        Cache::forget('ai-translate:hold:1:1');
+        DB::connection('pgsql_admin')->table('ai_usage_holds')->where('ulid', $other)->delete();
         expect(aipReturned(aipOpen($member, $page)->call('aiTranslatePart', 'en'))['ok'])->toBeTrue()
             ->and(aipUsed())->toBe(aipWords());
     });
@@ -342,8 +360,16 @@ it('counts a paid call that writes nothing toward the pause: the language was fi
 
 it('counts a paid call that writes nothing toward the pause: the month\'s words went elsewhere while the AI worked', function (): void {
     // another part takes the month's last words while the AI works on this one
+    // adapted to the ledger (PR #1266): a live hold keeps its words, so they can go elsewhere only once
+    // the part's hold has run out (a stalled worker); another part then charges them
     TextTranslationAgent::fake(function (string $prompt): array {
-        app(AiWordQuota::class)->charge(aipWords(), aipWords());
+        $admin = DB::connection('pgsql_admin');
+        $admin->table('ai_usage_holds')->where('site_id', 1)->update(['expires_at' => now()->subSecond()]);
+        $admin->statement(
+            'insert into ai_usage_monthly (tenant_id, period, words_used) values (1, ?::date, ?) '
+            .'on conflict (tenant_id, period) do update set words_used = ai_usage_monthly.words_used + excluded.words_used',
+            [now('Asia/Ho_Chi_Minh')->startOfMonth()->toDateString(), aipWords()],
+        );
 
         return ['translations' => array_map(fn (string $text): string => 'EN: '.$text, json_decode($prompt, true))];
     });
@@ -351,7 +377,7 @@ it('counts a paid call that writes nothing toward the pause: the month\'s words 
 
     app(Tenancy::class)->enter(1, function () use ($member): void {
         aipLanguages('en');
-        SiteFeature::query()->create(['feature_key' => AiWordQuota::FEATURE, 'value' => aipWords()]);
+        aiWordsPlan(aipWords()); // the customer's plan (ai.words_monthly is customer-wide)
         $page = aipPage($member);
 
         $answer = aipReturned(aipOpen($member, $page)->call('aiTranslatePart', 'en'));
@@ -374,13 +400,14 @@ it('keeps a finished part\'s slot and words held until its charge commits, then 
         $page = aipPage($member);
 
         expect(aipReturned(aipOpen($member, $page)->call('aiTranslatePart', 'en'))['ok'])->toBeTrue()
-            // the request's transaction is still open: the charge is not visible to other requests yet
-            ->and(Cache::get('ai-translate:hold:1:0'))->toBe(aipWords())
+            // the request's transaction is still open: the charge is not visible to other requests yet,
+            // and they still see the part's hold row (adapted: a ledger row, no longer a cache value)
+            ->and((int) DB::connection('pgsql_admin')->table('ai_usage_holds')->where('site_id', 1)->sum('units'))->toBe(aipWords())
             ->and(Cache::lock('ai-translate:site:1:0', 5)->get())->toBeFalse();
     });
 
     // committed: the hold and the locks are gone
-    expect(Cache::get('ai-translate:hold:1:0'))->toBeNull()
+    expect(DB::connection('pgsql_admin')->table('ai_usage_holds')->count())->toBe(0)
         ->and(Cache::lock('ai-translate:site:1:0', 5)->get())->toBeTrue()
         ->and(Cache::lock('ai-translate:slot:0', 5)->get())->toBeTrue();
 });
@@ -500,7 +527,8 @@ it('counts a finished part whose request rolls back toward the pause, and lets i
 
     expect(aipUsed())->toBe(0)
         ->and(RateLimiter::attempts('ai-translate-fail:1'))->toBe(1)
-        ->and(Cache::get('ai-translate:hold:1:0'))->toBeNull()
+        // the rolled-back settle put the hold row back: let go at once (adapted: a ledger row)
+        ->and(DB::connection('pgsql_admin')->table('ai_usage_holds')->count())->toBe(0)
         ->and(Cache::lock('ai-translate:site:1:0', 5)->get())->toBeTrue()
         ->and(Cache::lock('ai-translate:slot:0', 5)->get())->toBeTrue();
 });

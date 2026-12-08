@@ -90,4 +90,6 @@ it('refuses impossible inputs', function (Closure $run): void {
     'negative VAT' => [fn () => AiSpendCeiling::budgetVnd(1, 0, 3000, -1)],
     'surcharge above 50%' => [fn () => AiSpendCeiling::budgetVnd(1, 0, 3000, 0, 5001)],
     'negative surcharge' => [fn () => AiSpendCeiling::loadedCostVnd(1, -1)],
+    // a negative other cost would make any margin look safe
+    'negative non-AI cost in the margin check' => [fn () => AiSpendCeiling::marginHolds(490_000, -1, 0, 3000)],
 ]);

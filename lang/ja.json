@@ -2522,6 +2522,7 @@
     "admin.audit.act.provisioning.plan.upgrade_invitation_changed": "アップグレードの案内を変更",
     "admin.audit.act.tenancy.site.feature_overridden": "ウェブサイトの機能を個別設定",
     "admin.audit.act.provisioning.site.feature_overridden": "ウェブサイトの機能を個別設定",
+    "admin.audit.act.provisioning.site.ai_unpaused": "ウェブサイトのAI一時停止を解除",
     "admin.audit.act.tenancy.site.feature_override_cleared": "ウェブサイトの機能の個別設定を解除",
     "admin.audit.act.provisioning.site.feature_override_cleared": "ウェブサイトの機能の個別設定を解除",
     "admin.audit.act.provisioning.site.locale_changed": "ウェブサイトの言語数を変更",

@@ -16,8 +16,9 @@ use Illuminate\Support\Str;
  * The database never sees the key: it stores the row-bound ciphertext (AiKeyCipher), the last four
  * characters and a fingerprint, HMAC-SHA256 under the password pepper, which refuses the same key
  * twice without storing it. app_user cannot read the ciphertext column; secret() reads it through
- * ai_key_secret(ulid). A refused write is rethrown without its query (whose bindings hold the
- * ciphertext). Holds no state.
+ * ai_key_secret(ulid). The ciphertext is bound to the provider's endpoint at the time (AiKeyCipher):
+ * a key is only ever read back for the endpoint it was stored for. A refused write is rethrown without
+ * its query (whose bindings hold the ciphertext). Holds no state.
  */
 final readonly class AiKeyVault
 {
@@ -39,7 +40,7 @@ final readonly class AiKeyVault
             'label' => $label,
             'scope' => $scope,
             'purpose' => $purpose,
-            ...$this->material($ulid, $provider->ulid, $secret),
+            ...$this->material($ulid, $provider->ulid, $provider->base_url, $secret),
         ];
 
         $this->write(fn () => DB::table('ai_provider_keys')->insert($row));
@@ -50,7 +51,8 @@ final readonly class AiKeyVault
     /** Replaces the key of $key (rotation): the row keeps its ulid, label and purpose. */
     public function replace(AiProviderKey $key, #[\SensitiveParameter] string $secret): void
     {
-        $material = $this->material($key->ulid, $this->providerUlid($key), $secret);
+        $provider = $this->provider($key);
+        $material = $this->material($key->ulid, $provider['ulid'], $provider['base_url'], $secret);
 
         $this->write(fn () => DB::table('ai_provider_keys')->where('ulid', $key->ulid)->update([
             ...$material,
@@ -68,7 +70,9 @@ final readonly class AiKeyVault
         }
         $row = (array) $row;
 
-        return $this->cipher->decrypt($key->ulid, $this->providerUlid($key), Cast::string($row['secret_encrypted'] ?? null), Cast::int($row['cipher_version'] ?? null));
+        $provider = $this->provider($key);
+
+        return $this->cipher->decrypt($key->ulid, $provider['ulid'], $provider['base_url'], Cast::string($row['secret_encrypted'] ?? null), Cast::int($row['cipher_version'] ?? null));
     }
 
     /** HMAC-SHA256 of the key under the password pepper (never stored with the key). */
@@ -85,7 +89,7 @@ final readonly class AiKeyVault
     /**
      * @return array{secret_encrypted: string, cipher_version: int, fingerprint: string, last4: string}
      */
-    private function material(string $keyUlid, string $providerUlid, #[\SensitiveParameter] string $secret): array
+    private function material(string $keyUlid, string $providerUlid, ?string $baseUrl, #[\SensitiveParameter] string $secret): array
     {
         $secret = trim($secret);
         if (mb_strlen($secret) < 8) {
@@ -93,16 +97,24 @@ final readonly class AiKeyVault
         }
 
         return [
-            'secret_encrypted' => $this->cipher->encrypt($keyUlid, $providerUlid, $secret),
+            'secret_encrypted' => $this->cipher->encrypt($keyUlid, $providerUlid, $baseUrl, $secret),
             'cipher_version' => AiKeyCipher::CURRENT_VERSION,
             'fingerprint' => self::fingerprint($secret),
             'last4' => mb_substr($secret, -4),
         ];
     }
 
-    private function providerUlid(AiProviderKey $key): string
+    /**
+     * The key's provider as the ciphertext binds it: its ulid and its endpoint now.
+     *
+     * @return array{ulid: string, base_url: string|null}
+     */
+    private function provider(AiProviderKey $key): array
     {
-        return Cast::string(AiProvider::query()->whereKey($key->provider_id)->value('ulid'));
+        $row = (array) AiProvider::query()->whereKey($key->provider_id)->toBase()->first(['ulid', 'base_url']);
+        $url = $row['base_url'] ?? null;
+
+        return ['ulid' => Cast::string($row['ulid'] ?? null), 'base_url' => is_string($url) ? $url : null];
     }
 
     private function write(callable $write): void
