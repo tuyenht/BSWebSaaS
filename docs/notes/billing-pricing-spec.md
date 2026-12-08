@@ -674,3 +674,46 @@ Ký hiệu bảng canvas dùng trong văn bản này:
 - S = `30-goi-tinh-nang`
 - A = `c-dieu-phoi-ai`
 - H = `c-han-ngach-ai-va-mua-them`
+
+---
+
+## 12. Bổ sung sau audit 08/12/2026 (giá tính trên đầu tính năng — owner chốt cùng ngày)
+
+Đề xuất ở trên viết trước quyết định «giá tính trên đầu tính năng» (product-direction §4, PR #1334, canvas 1796718731-c683). Các mục dưới đây **thay** chỗ tương ứng; phần còn lại giữ nguyên.
+
+**12.1 Thành phần gói (bổ sung §2.2).** Gói theo ngành = 1 nền website + tính năng × số lượng. Thêm bảng D6:
+
+| Cột | Kiểu | Ghi chú |
+|---|---|---|
+| `id` | bigint identity | |
+| `plan_item_id` | FK `billing_items` (kind=`plan`) CASCADE | |
+| `feature_item_id` | FK `billing_items` (kind=`feature`) RESTRICT | |
+| `qty` | smallint CHECK 1..20 | ví dụ +3 ngôn ngữ |
+| UNIQUE `(plan_item_id, feature_item_id)` | | index đầu bằng `feature_item_id` cho đường xóa (§3.1) |
+
+- `plan_features` của gói **được sinh** từ thành phần (cộng `units × qty` cho khóa giới hạn, `true` cho khóa bật/tắt) bởi Action `SavePlanComposition`, trong cùng giao dịch. Không sửa `plan_features` của gói tay.
+- AI kèm gói: thêm cột `ai_words_monthly`, `ai_images_monthly` (int CHECK ≥ 0) trên dòng `billing_items` kind=`plan`; cộng dồn vào `ai.words_monthly` ở cấp tài khoản như §3.
+- Tính năng bật/tắt (Tin tức, Duyệt nhiều cấp…) cũng là `kind='feature'` với `units = 1`. Mục nội dung dùng `content_sections`/chuyên mục + mẫu của `post` — **không** thêm `entries.type`.
+
+**12.2 Luật giá gói (thay §4 phần «Gói»).**
+- `SchedulePrice` cho gói chặn khi `price_vnd ≥ Σ giá lẻ hiện hành của thành phần` (gói phải rẻ hơn mua lẻ) và cảnh báo khi ưu đãi ngoài 10–35%.
+- **Giá sàn gói = (Σ chi phí biên các tính năng × qty + giá vốn AI kèm gói × 1,5) × (1 + VAT)**. Không còn «÷ (1 − lãi tối thiểu)» cho cả gói: owner 08/12 bỏ tỷ lệ lãi cố định cho phần nhà tự làm.
+- **Gói AI:** sàn = giá vốn tệ nhất × 1,5 × (1 + VAT) (lãi ≥ 50% trên vốn), mục tiêu × 1,7–2. Bỏ «÷ (1 − 70%/60%)»: công thức đó là sàn cao hơn quyết định của owner, sẽ chặn việc hạ giá hợp lệ.
+- **Tính năng lẻ:** giữ «chi phí biên × (1 + VAT)».
+- Chi phí biên theo tính năng lưu ở `billing_item_costs` như §4 đã đề xuất.
+
+**12.3 Khóa FeatureRegistry.** Dùng lại `locales.extra` (mua thêm ngôn ngữ), `ai.words_monthly`, `module.catalog`, `module.contacts`. Khóa mới đề xuất: `site.pages_max`, `sections.{news,services,projects,jobs,documents}`, `forms.attachments`, `contact.floating`, `contact.chat`, `tracking.integrations`. **`forms.attachments` khóa một tính năng đã chạy** (ô tệp trong biểu mẫu, 23/11): migration phải đặt `site_features` = true cho mọi website đang có biểu mẫu chứa ô tệp trước khi khóa có hiệu lực (giữ quyền cho khách cũ).
+
+**12.4 Mục §10 đã xử lý trên canvas (1796716836 → 1796718731).**
+- Mỗi gói một website: `sites.max = 1` cho 6 gói ngành; bảng 30 và «Hạn ngạch AI» đổi chữ «gói thuộc khách hàng» thành «mỗi website một gói»; nút «Tạo website mới» báo cần chọn gói riêng.
+- Gói Miễn phí: công khai khi gắn tên miền riêng, tên miền phụ chỉ xem thử (noindex), xác minh số điện thoại.
+- Tên miền chuyển hướng ghi trong nền website; ba dịch vụ thu một lần và gói Đại lý có trên «Giá tính năng» và `/bang-gia` (báo giá riêng). Gói Tổ chức = gói «Hiệp hội · tổ chức».
+- Tên gói: sáu gói ngành, product-direction §4 đã cập nhật (#1334).
+- Toast «đã gửi sang cổng thanh toán» đã bỏ; ghi chú nói rõ cổng chỉ thu tiền và xuất hóa đơn.
+- «Cho khách tự xuất dữ liệu» trên bảng 30: thành «Mọi gói», không còn công tắc.
+- «3–6 dòng» → «3–12 dòng»; chú thích «lãi ≥ 30%» trong ai-quota.js đổi theo quy tắc mới.
+- Còn lại cho owner: luồng «Tạo website mới» khi website thứ hai cần gói riêng (màn chọn gói lúc tạo) chưa có bảng.
+
+**12.5 Kiểm chứng dữ kiện pháp lý (08/12).**
+- Nghị định 254/2026/NĐ-CP ngày 30/6/2026, hiệu lực 01/7/2026, thay NĐ 123/2020 và NĐ 70/2025: khớp EY, Crowe, MISA và công văn 4831/CT-CS của Cục Thuế (qua thuvienphapluat). Vẫn nên đọc văn bản gốc trước khi viết `EInvoiceIssuer`.
+- Luật Thuế GTGT 48/2024, Điều 5 khoản 21 (không chịu thuế) có nhắc sản phẩm và dịch vụ phần mềm theo nhiều nguồn; việc **thuê bao website SaaS có thuộc «dịch vụ phần mềm» hay là dịch vụ lưu trữ chịu 10%** vẫn phải kế toán/cơ quan thuế xác nhận. Canvas đang ghi 10% (owner 06/12: tính như hosting); `tax_code` theo từng giá giữ được cả hai khả năng.
