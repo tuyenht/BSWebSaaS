@@ -242,6 +242,10 @@
       "js": 735,
       "css": 0
     },
+    "resources/js/admin-passkey.js": {
+      "js": 1845,
+      "css": 0
+    },
     "resources/js/admin-notifications.js": {
       "js": 867,
       "css": 0

@@ -15,8 +15,10 @@ use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Cms\Taxonomy\TaxonomyPaths;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
+use App\Modules\Identity\Models\Passkey;
 use App\Modules\Identity\Models\SocialIdentity;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Passkeys\PasskeyService;
 use App\Modules\Identity\TwoFactor\TwoFactorService;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Services\MediaUrlResolver;
@@ -29,6 +31,7 @@ use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Workflow\Actions\InstantiateWorkflow;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\View;
 use Tests\Fixtures\StorefrontCards;
 
@@ -669,11 +672,35 @@ it('renders the member\'s own account page within its query budget', function ()
 
     $this->actingAs($user)->get('http://a.test/admin/account')->assertOk(); // warm the caches a signed-in member has
     $count = countQueries(fn () => $this->actingAs($user)->get('http://a.test/admin/account?tab=prefs')->assertOk());
-    // «Bảo mật» asks once whether the member is platform staff, who may not turn the app off
-    // (measured 17, the prefs tab 16).
+    // «Bảo mật» asks once whether the member is platform staff, who may not turn the app off, and
+    // reads the member's passkeys on this host in one query (measured 18, the prefs tab 16).
     $security = countQueries(fn () => $this->actingAs($user)->get('http://a.test/admin/account?tab=security')->assertOk());
 
-    expect($count)->toBeLessThanOrEqual($budget)->and($security)->toBeLessThanOrEqual($budget);
+    expect($count)->toBeLessThanOrEqual($budget)->and($security)->toBeLessThanOrEqual($budget + 1);
+});
+
+it('reads the account page\'s passkeys in one query, however many there are', function (): void {
+    truncateRbac();
+    $this->artisan('rbac:sync')->assertSuccessful();
+    app(TeamContext::class)->forget();
+    DB::connection('pgsql_admin')->table('user_passkeys')->delete();
+    $user = User::factory()->create();
+    app(Tenancy::class)->enter(1, fn () => grantRole($user, 'editor', ['entries.view']));
+    $add = fn (int $n) => Passkey::query()->create([
+        'user_id' => $user->id, 'rp_id' => 'a.test', 'credential_id' => 'qb-'.$user->id.'-'.$n,
+        'credential' => ['aaguid' => 'ea9b8d66-4d01-1d21-3ce4-b6b48cb575d4', 'backupEligible' => $n % 2 === 0],
+        'name' => 'Máy '.$n, 'last_used_at' => now()->subDays($n),
+    ]);
+    $add(1);
+
+    $this->actingAs($user)->get('http://a.test/admin/account?tab=security')->assertOk(); // warm the caches a signed-in member has
+    $one = countQueries(fn () => $this->actingAs($user)->get('http://a.test/admin/account?tab=security')->assertOk()->assertSee('Máy 1'));
+    foreach (range(2, PasskeyService::MAX_PER_HOST) as $n) {
+        $add($n);
+    }
+    $ten = countQueries(fn () => $this->actingAs($user)->get('http://a.test/admin/account?tab=security')->assertOk()->assertSee('Máy 10'));
+
+    expect($ten)->toBe($one);
 });
 
 /*
