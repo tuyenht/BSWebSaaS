@@ -4,6 +4,14 @@
 > vốn bị `.gitignore` và đã lỗi thời). Chi tiết thiết kế ở `design.md`; tiến độ từng commit ở `git log`.
 > Không ghi SHA của prod ở đây (lỗi thời nhanh) — xem nhật ký deploy.
 
+## 0a. Định hướng sản phẩm (owner chốt 08/12/2026) → `docs/notes/product-direction.md`
+
+Ưu tiên theo thứ tự (chi tiết ở §5 của tệp trên):
+1. **P0 · Hệ thống chạy được cho website thật** — mở lại hàng chờ sau bản 28; **soát độ khớp màn hình thật ↔ thiết kế (Admin Shell + Canvas)** rồi sửa theo danh sách ưu tiên; An Vinh hoàn tất lát B + chạy trên tên miền riêng; storefront đủ SEO/form/Zalo.
+2. **P1 · Bán được** — 1 gói = 1 website + bảng giá mới (COUNCIL #1312), cổng thanh toán, /bang-gia, luật gói Miễn phí, bộ tuân thủ BVDLCN, xuất Excel + ZIP, cổng CI Hiệu suất ≥ 90 (COUNCIL), công cụ «Kiểm tra website».
+3. **P2 · Khác biệt** — bảng thuật ngữ ngành, form hỏi giá B2B, mẫu theo ngách (A1/A2/B1), Content Import API + MCP server, AI hỗ trợ khách.
+4. **P3 · Mở rộng** — đại lý, trình chuyển nhà trong ứng dụng, giỏ hàng/COD/VietQR đầy đủ, Meilisearch, bản chạy độc lập.
+
 ## 0. Hiện trạng 08/12/2026 (kiểm qua GitHub 08/12 10:20)
 
 - ✅ **Bản 27** (#1272 + #1266, sổ hạn mức AI + bảng giá AI theo nhà cung cấp) đã lên prod 08/12 09:50 (#1310, #1311; phòng TT3 kiểm độc lập: 146 OK, 0 lỗi). Hạn mức `ai.words_monthly` theo gói đã đúng số owner chốt; không website nào ghi đè.
