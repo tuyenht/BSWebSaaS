@@ -52,7 +52,7 @@ Việc nào chạm schema, hợp đồng hay §2 vẫn phải qua COUNCIL (CLAUD
 
 ## 4. Giá — tính trên đầu tính năng (owner chốt 08/12/2026)
 
-Nguồn số liệu trên canvas: `ai-quota.js › BSAI.PRICING` (bản 1796719352-2fd0). Schema đi COUNCIL #1312. Mọi con số là **giả định**: chi phí biên chờ đo, giá lẻ chờ phỏng vấn khách.
+Nguồn số liệu trên canvas: `ai-quota.js › BSAI.PRICING` (bản 1796721313-94c7). Schema đi COUNCIL #1312. Mọi con số là **giả định**: chi phí biên chờ đo, giá lẻ chờ phỏng vấn khách.
 
 **Nguyên tắc**
 - Bán ra ngoài là **gói theo ngành**. Mỗi gói = 1 website = 1 nền website + các tính năng chọn sẵn.
@@ -60,12 +60,14 @@ Nguồn số liệu trên canvas: `ai-quota.js › BSAI.PRICING` (bản 17967193
 - **Tính năng nhà tự làm:** định giá theo giá trị và giá thị trường. Sàn = chi phí biên (hạ tầng + hỗ trợ). Không áp tỷ lệ lãi cố định.
 - **AI** (tốn tiền theo lượng dùng): giá ≥ giá vốn × 1,5 (lãi ≥ 50% trên vốn), mục tiêu × 1,7–2.
 - Mỗi gói kèm một ít AI để dùng thử. Dùng nhiều thì mua gói AI riêng (đăng ký hằng tháng hoặc mua một lần).
-- Giá đã gồm VAT. Trả năm tính 10 tháng. Tăng giá cho khách đang dùng: báo trước ≥ 30 ngày.
+- Giá đã gồm VAT 10% (owner 08/12). Trả năm tính 10 tháng. Tăng giá cho khách đang dùng: báo trước ≥ 15 ngày (owner 08/12).
+- Thanh toán giai đoạn đầu: chuyển khoản / VietQR trong ứng dụng, nhân viên xác nhận; WHMCS quản lý độc lập, không đồng bộ (sau thay bằng công cụ riêng). Hóa đơn VAT xuất qua Bkav eHoadon, giai đoạn đầu làm tay.
 
 **Có sẵn ở mọi gói, miễn phí** (owner 08/12: điểm mạnh để bán, kể cả gói Dùng thử)
 - **Tích hợp & theo dõi: hơn 15 công cụ nối sẵn** — GA4, Tag Manager, Google Ads, Search Console, Bing, Clarity; Pixel của Meta, TikTok, Zalo, LinkedIn, Pinterest, X; chat Zalo OA, Messenger, Tawk.to; webhook (theo bảng «Tích hợp» trên canvas).
-- Biểu mẫu + hộp thư khách (có ô đồng ý bảo vệ dữ liệu cá nhân) · Nút liên hệ nổi · SEO chuẩn và tốc độ cao · Tự xuất dữ liệu (Excel + ZIP).
-- Chi phí các tiện ích này (~4k/website/tháng) tính vào giá nền.
+- **Nút liên hệ nổi & thanh hỗ trợ: hơn 12 kênh** — Zalo, gọi, SMS, Messenger, WhatsApp, Telegram, Viber, Email, Google Maps, TikTok, YouTube, Instagram; thanh liên hệ dưới màn hình điện thoại; đếm lượt bấm 30 ngày không cần GA (theo bảng Floating Contact).
+- Biểu mẫu + hộp thư khách (có ô đồng ý bảo vệ dữ liệu cá nhân) · SEO chuẩn và tốc độ cao (sitemap, dữ liệu có cấu trúc, kiểu đường dẫn, chuyển hướng 301) · Tìm kiếm trong website · Email thông báo (30 thư/ngày qua hộp thư chung, không giới hạn với SMTP riêng) · Bảo mật & sao lưu (HTTPS, passkey/2 lớp, phân quyền, nhật ký, sao lưu hằng ngày) · Tự xuất dữ liệu (Excel + ZIP).
+- Chi phí các tiện ích này (~6k/website/tháng) tính vào giá nền.
 
 **Giá lẻ (mỗi tháng)**
 
@@ -84,12 +86,13 @@ Vì sao +1 ngôn ngữ là 149k: Weglot Starter €15/tháng (~460k) cho 1 ngôn
 
 | Gói | Giá/tháng | Mua lẻ | Khách tiết kiệm | AI kèm theo/tháng | Lãi gộp* |
 |---|---|---|---|---|---|
-| Dùng thử miễn phí | 0 | — | — | 2.000 từ · 2 ảnh | chi phí thu hút ~24k/website |
-| Landing bán hàng | 129k | 129k | giá nền, không ưu đãi | 5.000 · 5 | 71% |
+| Dùng thử miễn phí | 0 | — | — | 2.000 từ · 2 ảnh | chi phí thu hút ~22k/website |
+| Landing bán hàng | 129k | 129k | giá nền, không ưu đãi | 5.000 · 5 | 72% |
+| Tự ghép theo nhu cầu (nền Website doanh nghiệp, tự thêm tính năng theo giá lẻ) | 229k | 229k | giá nền, không ưu đãi | 5.000 · 5 | 74% |
 | Website doanh nghiệp (Tin tức, Dịch vụ, Dự án) | 299k | 376k | 20% | 10.000 · 10 | 76% |
 | **Nhà cung cấp công nghiệp** (gợi ý) | 549k | 693k | 21% | 20.000 · 15 | 78% |
 | Xuất khẩu đa ngôn ngữ (3 ngôn ngữ) | 749k | 991k | 24% | 30.000 · 15 | 80% |
-| Hiệp hội · tổ chức | 399k | 484k | 18% | 15.000 · 10 | 79% |
+| Hiệp hội · tổ chức | 399k | 484k | 18% | 15.000 · 10 | 80% |
 | Cửa hàng trực tuyến (sắp mở bán, chờ Giỏ hàng) | 479k | 565k | 15% | 15.000 · 15 | 79% |
 | Đại lý | Liên hệ | | | | Từ 10 website, gắn thương hiệu riêng |
 
@@ -107,6 +110,8 @@ Vì sao +1 ngôn ngữ là 149k: Weglot Starter €15/tháng (~460k) cho 1 ngôn
 **Khóa tính năng:**
 - Dùng lại `FeatureRegistry` / `ModuleCatalog`: `locales.extra` cho ngôn ngữ mua thêm, `ai.words_monthly` cho từ AI, `module.catalog` / `module.contacts` cho Sản phẩm và Biểu mẫu.
 - Đề xuất thêm: `site.pages_max`, `sections.*` (content_sections, **không** thêm `entries.type`), `forms.attachments` (website đang dùng ô tệp phải được giữ quyền), `contact.floating`, `contact.chat`, `tracking.integrations`.
+
+**Tạo website thứ hai:** màn «Tạo website mới · chọn gói» trên canvas — 3 bước, gợi ý gói theo lĩnh vực, tự gợi ý gói rẻ hơn khi mua lẻ vượt giá gói.
 
 **Vẫn mở:**
 - Gói đang gắn theo khách hàng, chưa theo từng website (ví dụ An Vinh có 3 website). Cần COUNCIL #1312.
