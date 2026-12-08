@@ -93,7 +93,7 @@
       "css": 1073
     },
     "resources/js/app.js": {
-      "js": 24426,
+      "js": 25173,
       "css": 0
     },
     "resources/js/sections.js": {
@@ -178,6 +178,10 @@
       "js": 32622,
       "css": 0
     },
+    "resources/js/admin-picker-wait-frame.js": {
+      "js": 2848,
+      "css": 0
+    },
     "resources/js/admin-rich-editor.js": {
       "js": 215618,
       "css": 36159
@@ -199,7 +203,7 @@
       "css": 0
     },
     "resources/js/media-picker-uploader.js": {
-      "js": 56561,
+      "js": 58606,
       "css": 920
     },
     "resources/js/media-uppy.js": {
