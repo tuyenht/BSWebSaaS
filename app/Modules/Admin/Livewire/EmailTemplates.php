@@ -31,6 +31,7 @@ use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\HtmlString;
 use Illuminate\View\View;
 use Livewire\Attributes\Locked;
+use Livewire\Attributes\Renderless;
 use Livewire\Component;
 use Throwable;
 
@@ -301,6 +302,7 @@ final class EmailTemplates extends Component
         $this->resetAsk = $key === '*' || (MailTemplateCatalog::editable($key) && in_array($key, $this->visibleKeys(), true)) ? $key : null;
     }
 
+    #[Renderless]
     public function cancelReset(): void
     {
         $this->resetAsk = null;

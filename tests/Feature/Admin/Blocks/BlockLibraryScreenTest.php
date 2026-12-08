@@ -441,7 +441,7 @@ it('takes the focus into each «Khối dùng chung» dialog, keeps it there and 
 
         // «Xóa»: «Ở lại» takes it, so Enter never deletes by accident
         $ask = libraryDialogBox($page->call('closeUsage')->call('askDelete', $block->ulid)->assertSet('confirmOpen', true)->html(), __('blocks.del_title'));
-        expect($ask)->toContain('x-trap="open"', 'role="alertdialog"')
+        expect($ask)->toContain('x-trap="up"', 'role="alertdialog"')
             ->and($ask)->toMatch('/<button[^>]*autofocus[^>]*>\s*'.preg_quote(__('blocks.del_stay'), '/').'/');
     });
 

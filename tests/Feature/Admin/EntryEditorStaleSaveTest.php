@@ -472,6 +472,32 @@ it('closes the question without saving, and the next save asks again', function 
     });
 });
 
+it('hides the question in the browser on close, draws nothing for it, and shows the same question again under a new key', function (): void {
+    [$a, $b] = staleSaveMembers();
+
+    app(Tenancy::class)->enter(1, function () use ($a, $b): void {
+        $page = staleSavePage();
+        $mine = Livewire::actingAs($b)->test(Editor::class, ['ulid' => $page->ulid]);
+        Livewire::actingAs($a)->test(Editor::class, ['ulid' => $page->ulid])->set('title', 'Giới thiệu công ty')->call('save');
+
+        $this->actingAs($b);
+        $mine->set('title', 'Về An Vinh')->call('save')
+            ->assertSeeHtml('get open() { return !!(! shut); }')
+            ->assertSeeHtml('hide() { shut = true; back(); $wire.closeStale(); }');
+        $key = fn (): string => preg_match('/wire:key="(entry-stale-[^"]+)"/', $mine->html(), $m) === 1 ? $m[1] : '';
+        $first = $key();
+
+        $mine->call('closeStale')->assertSet('stale', null);
+        expect($mine->effects)->not->toHaveKey('html');
+
+        // asked again before any redraw dropped the hidden one: a new element, so it shows
+        $mine->call('save');
+        expect($mine->get('stale'))->not->toBeNull()
+            ->and($key())->not->toBe('')->not->toBe($first);
+        expect($page->fresh()->translationFor('vi')->title)->toBe('Giới thiệu công ty');
+    });
+});
+
 it('raises no alarm when another member saves a different language only', function (): void {
     [$a, $b] = staleSaveMembers();
 

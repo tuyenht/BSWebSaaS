@@ -36,6 +36,13 @@ import './admin-list-state.js';
 // Where the focus goes back to after a row's ⋮ pick or status change (window.bsListFocus).
 import './admin-list-focus.js';
 
+// A wire:click is sent once: a second click on the same element while the first is on its way is dropped,
+// and the element is aria-busy meanwhile ([data-repeat] buttons may be pressed again). Before the picker's.
+import './admin-click-guard.js';
+
+// The «Chọn ảnh» picker: its frame shows the moment an opener is clicked, and no picker click is sent twice.
+import './admin-picker-wait.js';
+
 // Where a toast stands while a dialog is open, so it never covers the dialog's buttons (window.bsToastSpot).
 import './admin-toast-spot.js';
 

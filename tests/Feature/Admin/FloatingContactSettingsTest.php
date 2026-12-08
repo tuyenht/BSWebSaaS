@@ -1153,6 +1153,42 @@ it('does not offer directions among the ready-made channels', function (): void 
     });
 });
 
+it('opens the ready-made channels on the server and closes them in the browser, telling the server with the next request', function (): void {
+    $admin = fcsAdmin();
+
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        $lw = Livewire::actingAs($admin)->test(FloatingContactSettings::class);
+        $html = fn (): string => html_entity_decode(fcsBare($lw), ENT_QUOTES | ENT_HTML5);
+        expect($html())->toContain("x-on:click=\"\$wire.presetMenu ? \$wire.\$set('presetMenu', false, false) : \$wire.togglePresetMenu()\"")
+            ->toContain("x-bind:aria-expanded=\"\$wire.presetMenu ? 'true' : 'false'\"")
+            ->not->toContain('wire:click="togglePresetMenu"')
+            ->not->toMatch('~addPreset\(~');
+
+        $lw->call('togglePresetMenu')->assertSet('presetMenu', true);
+        expect($html())->toMatch('~x-show="\$wire\.presetMenu">\s*<button type="button" wire:click="addPreset\(~');
+
+        // the browser hid the list and set the flag back without a request; the next request draws it away
+        $lw->set('presetMenu', false);
+        expect($html())->not->toMatch('~addPreset\(~');
+    });
+});
+
+it('marks the move buttons as repeatable and sends a picked colour only once it is chosen', function (): void {
+    $admin = fcsAdmin();
+
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        $html = html_entity_decode(fcsBare(Livewire::actingAs($admin)->test(FloatingContactSettings::class)->call('setLayout', 'combo')->set('buyOn', true)), ENT_QUOTES | ENT_HTML5);
+        preg_match_all('~<button type="button" wire:click="move\([^>]*>~', $html, $moves);
+
+        expect($moves[0])->not->toBeEmpty();
+        foreach ($moves[0] as $move) {
+            expect($move)->toContain(' data-repeat');
+        }
+        expect($html)->toContain('x-on:change="$wire.setBuyColor($event.target.value)"')
+            ->not->toMatch('~x-on:input="\$wire\.setBuyColor~');
+    });
+});
+
 it('keeps a maps row a site added from the old list as the one maps row, with its value and switch', function (): void {
     $admin = fcsAdmin();
     fcsSave(['enabled' => true, 'layout' => 'combo', 'channels' => [

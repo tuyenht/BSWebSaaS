@@ -31,6 +31,7 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\View\View;
 use Livewire\Attributes\Locked;
+use Livewire\Attributes\Renderless;
 use Livewire\Component;
 use Throwable;
 
@@ -264,6 +265,7 @@ final class Domains extends Component
         $this->announceChange();
     }
 
+    #[Renderless]
     public function closeAdd(): void
     {
         $this->authorizeView();
@@ -422,6 +424,7 @@ final class Domains extends Component
         });
     }
 
+    #[Renderless]
     public function cancelConfirm(): void
     {
         $this->authorizeView();

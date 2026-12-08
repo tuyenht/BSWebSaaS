@@ -7,7 +7,7 @@
     $lab = 'mb-1.5 flex flex-wrap items-center gap-1 text-small font-semibold text-text-strong';
     $hint = 'm-0 text-small text-text-muted [overflow-wrap:anywhere] [text-wrap:pretty]';
 @endphp
-<x-bs-admin::modal model="exportOpen" :title="__('leads.export')" :close-label="__('admin.close')" size="md"
+<x-bs-admin::modal model="exportOpen" dismiss="cancelExport" :title="__('leads.export')" :close-label="__('admin.close')" size="md"
     wire:loading.attr="aria-busy" wire:target="confirmExport">
     <div class="flex flex-col gap-3.5"
          x-data="{
@@ -69,7 +69,7 @@
     </div>
 
     <x-slot:footer>
-        <x-bs-admin::button variant="outline" color="secondary" wire:click="cancelExport">{{ __('admin.cancel') }}</x-bs-admin::button>
+        <x-bs-admin::button variant="outline" color="secondary" @click="hide()">{{ __('admin.cancel') }}</x-bs-admin::button>
         <x-bs-admin::button color="primary" x-on:click="$dispatch('lx-submit')" wire:loading.attr="aria-disabled" wire:target="confirmExport">
             <span wire:loading.remove wire:target="confirmExport" class="inline-flex items-center gap-1.5"><x-bs-admin::icon name="ri-download-2" class="size-4" /> {{ __('leads.export_ok', ['count' => $exportN]) }}</span>
             <span wire:loading wire:target="confirmExport" class="inline-flex items-center gap-1.5"><x-bs-admin::icon name="ri-loader-4" class="size-4 motion-safe:animate-spin" /> {{ __('leads.export_busy') }}</span>

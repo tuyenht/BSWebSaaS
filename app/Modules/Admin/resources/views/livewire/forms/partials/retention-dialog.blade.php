@@ -7,7 +7,7 @@
     $choices = array_map(\App\Modules\Forms\Support\LeadRetention::key(...), \App\Modules\Forms\Support\LeadRetention::CHOICES);
     $hint = 'm-0 text-small text-text-muted [overflow-wrap:anywhere] [text-wrap:pretty]';
 @endphp
-<x-bs-admin::modal model="retentionOpen" :title="__('leads.ret_title')" :close-label="__('admin.close')" size="md"
+<x-bs-admin::modal model="retentionOpen" dismiss="cancelRetention" :title="__('leads.ret_title')" :close-label="__('admin.close')" size="md"
     wire:loading.attr="aria-busy" wire:target="saveRetention">
     <div class="flex flex-col gap-3.5"
          x-init="$wire.$watch('retentionOpen', (open) => { if (open) { $nextTick(() => requestAnimationFrame(() => (document.querySelector('input[name=lr-months]:checked') ?? document.getElementById('lr-opt-12'))?.focus())) } })">
@@ -40,7 +40,7 @@
     </div>
 
     <x-slot:footer>
-        <x-bs-admin::button variant="outline" color="secondary" wire:click="cancelRetention">{{ __('admin.cancel') }}</x-bs-admin::button>
+        <x-bs-admin::button variant="outline" color="secondary" @click="hide()">{{ __('admin.cancel') }}</x-bs-admin::button>
         <x-bs-admin::button color="primary" wire:click="saveRetention" wire:loading.attr="aria-disabled" wire:target="saveRetention">
             <x-bs-admin::icon name="ri-save-3" class="size-4" /> {{ __('leads.ret_save') }}
         </x-bs-admin::button>
