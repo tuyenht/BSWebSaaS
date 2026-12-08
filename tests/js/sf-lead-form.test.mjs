@@ -79,6 +79,12 @@ test('«Gửi lại» still goes out while the browser keeps saying offline, so 
     submit('send');
     assert.deepEqual(sent, [], 'the first offline send is held');
     submit('again');
-    assert.equal(doc.getElementById('lf-contact--offline').hidden, true);
+    assert.equal(doc.getElementById('lf-contact--offline').hidden, false, 'still offline, the line stays');
     assert.deepEqual(sent, ['lead-form__form'], 'the retry is not held a second time');
+    // The anti-spam check resends the form later, the browser still saying offline: it goes out too.
+    submit('send');
+    assert.deepEqual(sent, ['lead-form__form', 'lead-form__form']);
+    online.value = true;
+    submit('send');
+    assert.equal(doc.getElementById('lf-contact--offline').hidden, true, 'back online, the line hides');
 });

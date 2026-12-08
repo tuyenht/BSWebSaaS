@@ -15,5 +15,9 @@ document.addEventListener('submit', (e) => {
         note.hidden = false;
         return;
     }
-    note.hidden = true;
+    // Hidden again only once the browser says online: a resend made later by the anti-spam check, still
+    // offline, then finds the line shown and goes out instead of being held a second time.
+    if (navigator.onLine !== false) {
+        note.hidden = true;
+    }
 }, true);
