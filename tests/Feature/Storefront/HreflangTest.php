@@ -172,3 +172,13 @@ it('self-references hreflang on a single-language product page', function (): vo
         ->toContain('<link rel="alternate" hreflang="vi" href="http://anvinh.platform.test/do-ga-kiem">')
         ->toContain('<link rel="alternate" hreflang="x-default" href="http://anvinh.platform.test/do-ga-kiem">');
 });
+
+it('leaves out a product translation in a language visitors cannot open yet', function (): void {
+    $site = provisionBilingual();
+    seedJigProduct($site->id, withEnglish: true);
+    app(Tenancy::class)->enter($site->id, fn () => SiteLocale::query()->where('locale', 'en')->update(['is_public' => false]));
+
+    expect($this->get('http://anvinh.platform.test/do-ga-kiem')->assertOk()->getContent())
+        ->toContain('hreflang="vi" href="http://anvinh.platform.test/do-ga-kiem"')
+        ->not->toContain('hreflang="en"');
+});
