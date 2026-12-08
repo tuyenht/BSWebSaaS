@@ -15,7 +15,7 @@ Chỗ tắc hiện nay là **PR chờ merge**, không phải thiếu việc. Kh�
 | 3 | #1292 | Khóa truy cập (passkey) ở bước 2 đăng nhập | CI xanh; chờ phòng code port 2 màn mới (board 23 + `c-buoc-2-dang-nhap`) và cách C | Owner merge khi port xong → release |
 | 4 | #1274 | Tab «Tính năng» trong chi tiết website | CI xanh; trùng `FeatureRegistry.php` (#1266), `modal.blade.php` + `asset-budget.json` (#1298) | Cập nhật theo `main` sau #1266, chạy lại CI rồi merge |
 | 5 | #1298 | Admin đóng hộp thoại phía trình duyệt trước | CI đang chạy | Merge khi xanh |
-| 6 | #1207, #1199 | Sửa builder (lịch sử khung xem trước) · 55 mẫu trang theme default | CI xanh nhưng chạy trên `main` cũ (chậm 52/95 commit) | Cập nhật theo `main`, CI xanh lại rồi merge |
+| 6 | #1207, #1199 | Sửa builder (lịch sử khung xem trước) · 55 mẫu trang theme default | **Giữ** theo lệnh owner 03/12: tạm dừng mọi việc Trình dựng tới khi owner thiết kế lại (cùng #1176, #1194, #1197) | Không merge. #1207 chỉ sửa lỗi «gửi lại dữ liệu», không đổi giao diện: mở khi owner nhắn «mở #1207» |
 | 7 | #1182 | «Thay tệp» trong thư viện media | **Xung đột** với `main` + CI đỏ (Pest shard 3) | Giao một phiên gỡ xung đột (opus: đường upload là §2.5) |
 | 8 | #1194 → #1197 | Kéo thả/sao chép khối · hỏi trước khi áp mẫu | Xếp chồng trên nhánh của #1176; CI đỏ | Chờ #1176 (owner) — không tự xử lý |
 | 9 | #906, #1269 | Valkey 8.1.12 (bản vá) · FrankenPHP 1.14.1 | CI xanh | #906 merge được; #1269 sau đợt release AI, chạy thử worker pool + D14 trên máy thật trước (§6 tier 2) |
