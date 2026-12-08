@@ -147,11 +147,13 @@ trait WithMediaLibraryPicker
     {
         abort_unless(Gate::allows('media.view'), 403);
         $this->reset('videoUrl', 'videoAutoplay');
+        $this->resetErrorBag('videoUrl');
         $this->showVideoDialog = true;
     }
 
     public function closeVideoDialog(): void
     {
+        $this->resetErrorBag('videoUrl');
         $this->showVideoDialog = false;
     }
 
@@ -169,6 +171,7 @@ trait WithMediaLibraryPicker
 
         $this->dispatch('admin-editor-insert-html', html: $html);
         $this->reset('videoUrl', 'videoAutoplay');
+        $this->resetErrorBag('videoUrl');
         $this->showVideoDialog = false;
     }
 

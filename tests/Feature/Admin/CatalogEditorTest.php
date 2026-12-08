@@ -355,8 +355,38 @@ it('the video dialog says under the field, in the warning tone, that a link was 
             // the field says it is wrong and where the reason is
             ->and($input->getAttribute('aria-invalid'))->toBe('true')
             ->and($input->getAttribute('aria-describedby'))->toBe('video-embed-url-error')
+            // a screen reader is told when the line appears
+            ->and($line->getAttribute('role'))->toBe('alert')
             // the line sits right under the field, in the same block
             ->and($input->parentNode?->getNodePath())->toBe($line->parentNode?->getNodePath());
+    });
+});
+
+it('the video dialog shows no leftover warning after close and reopen, or after a later valid insert', function (): void {
+    $editor = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($editor): void {
+        grantRole($editor, 'cat-manager', ['catalog.view', 'catalog.manage', 'media.view']);
+
+        $dialog = Livewire::actingAs($editor->fresh())->test(Editor::class)
+            ->call('openVideoDialog')
+            ->set('videoUrl', 'not a link')
+            ->call('insertVideo')
+            ->assertHasErrors('videoUrl')
+            ->call('closeVideoDialog')
+            ->assertHasNoErrors('videoUrl')
+            ->call('openVideoDialog')
+            ->assertHasNoErrors('videoUrl');
+        $xp = new DOMXPath(videoDialogDom($dialog->html()));
+        expect($xp->query('//input[@id="video-embed-url"][@aria-invalid]')?->length)->toBe(0)
+            ->and($xp->query('//*[@id="video-embed-url-error"]')?->length)->toBe(0);
+
+        $dialog->set('videoUrl', 'not a link')->call('insertVideo')->assertHasErrors('videoUrl')
+            ->set('videoUrl', 'https://www.youtube.com/watch?v=SxwkhMy4Ywo')
+            ->call('insertVideo')
+            ->assertHasNoErrors('videoUrl')
+            ->call('openVideoDialog')
+            ->assertHasNoErrors('videoUrl');
     });
 });
 

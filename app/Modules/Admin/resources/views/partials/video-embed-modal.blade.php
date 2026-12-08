@@ -14,7 +14,7 @@
                    class="field block w-full rounded border border-border-strong bg-surface px-3 text-text placeholder:text-placeholder transition-colors focus:border-primary-text">
             {{-- A link the server cannot turn into a player: the editor board's warning line under the field. --}}
             @error('videoUrl')
-                <p id="video-embed-url-error" class="mt-1.5 mb-0 flex items-center gap-1.5 text-caption text-warning-text">
+                <p id="video-embed-url-error" role="alert" class="mt-1.5 mb-0 flex items-center gap-1.5 text-caption text-warning-text">
                     <x-bs-admin::icon name="ri-error-warning" class="size-[1em] shrink-0" />{{ $message }}
                 </p>
             @enderror
