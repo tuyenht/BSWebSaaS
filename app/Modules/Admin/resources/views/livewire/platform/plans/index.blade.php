@@ -52,13 +52,14 @@
 
     @if ($canPlans)
         {{-- Lời mời nâng gói: one switch for every website on the platform, and what a website sees either way --}}
-        <section class="{{ $card }} flex flex-col gap-4 p-4" aria-labelledby="plans-inv-h">
-            <div class="flex flex-wrap items-start justify-between gap-3">
-                <div class="flex min-w-0 flex-[1_1_16rem] flex-col gap-1">
-                    <h2 id="plans-inv-h" class="{{ $h2 }}">{{ __('admin.plans_inv_title') }}</h2>
-                    <p class="{{ $sub }}">{{ __('admin.plans_inv_sub') }}</p>
+        {{-- under the board's 480px page width (card inner 445px or less) the title and the switch share the first line and the explanation takes the next --}}
+        <section class="{{ $card }} @container/inv flex flex-col gap-4 p-4" aria-labelledby="plans-inv-h">
+            <div class="flex items-start gap-x-4 gap-y-3 @max-[27.875rem]/inv:flex-wrap @max-[27.875rem]/inv:items-center @max-[27.875rem]/inv:gap-x-3 @max-[27.875rem]/inv:gap-y-1">
+                <div class="flex min-w-0 flex-auto flex-col gap-1 @max-[27.875rem]/inv:contents">
+                    <h2 id="plans-inv-h" class="{{ $h2 }} @max-[27.875rem]/inv:min-w-0 @max-[27.875rem]/inv:flex-[1_1_9em]">{{ __('admin.plans_inv_title') }}</h2>
+                    <p class="{{ $sub }} @max-[27.875rem]/inv:order-2 @max-[27.875rem]/inv:basis-full">{{ __('admin.plans_inv_sub') }}</p>
                 </div>
-                <div class="flex items-center gap-2.5">
+                <div class="flex shrink-0 items-center gap-2.5 @max-[27.875rem]/inv:order-1">
                     <span class="text-body text-text">{{ $invitation ? __('admin.plans_on') : __('admin.plans_off') }}</span>
                     <button type="button" class="switch hit-area" role="switch" aria-checked="{{ $invitation ? 'true' : 'false' }}"
                             aria-label="{{ __('admin.plans_inv_title') }}" wire:click="toggleInvitation" wire:loading.attr="disabled" wire:target="toggleInvitation"></button>
@@ -125,12 +126,14 @@
                     :chips="$searchChips" clear="clearFilters" />
             @endif
 
-            <div class="mt-3">
-                <div class="hidden grid-cols-[minmax(10rem,1.3fr)_minmax(9rem,0.9fr)_minmax(8rem,0.9fr)_minmax(10rem,2fr)_auto] gap-3 border-y border-border bg-surface-muted px-4 py-2 text-caption font-semibold text-text-muted @min-[52rem]/pl:grid" aria-hidden="true">
+            {{-- one grid on a wide card: the header and every row take its columns (subgrid), so each heading stands over its cells
+                 even though a row's actions (Sửa + ⋯) are wider than the word «Thao tác» --}}
+            <div class="mt-3 @min-[52rem]/pl:grid @min-[52rem]/pl:grid-cols-[minmax(10rem,1.3fr)_minmax(9rem,0.9fr)_minmax(8rem,0.9fr)_minmax(10rem,2fr)_auto] @min-[52rem]/pl:gap-x-3">
+                <div class="hidden gap-3 border-y border-border bg-surface-muted px-4 py-2 text-caption font-semibold text-text-muted @min-[52rem]/pl:col-span-full @min-[52rem]/pl:grid @min-[52rem]/pl:grid-cols-subgrid" aria-hidden="true">
                     <span>{{ __('admin.plans_col_plan') }}</span><span>{{ __('admin.plans_col_sold') }}</span><span>{{ __('admin.plans_col_customers') }}</span><span>{{ __('admin.plans_col_features') }}</span><span class="text-end">{{ __('admin.plans_col_actions') }}</span>
                 </div>
 
-                <div wire:loading.delay wire:target="search,filter,per,page,previousPage,nextPage,clearFilters" class="w-full">
+                <div wire:loading.delay wire:target="search,filter,per,page,previousPage,nextPage,clearFilters" class="w-full @min-[52rem]/pl:col-span-full">
                     @foreach (range(1, 4) as $i)
                         <div class="flex flex-col gap-2 border-b border-border px-4 py-4" aria-hidden="true">
                             <div class="h-3.5 w-1/2 animate-pulse rounded bg-surface-muted"></div>
@@ -140,7 +143,7 @@
                     <p class="sr-only">{{ __('admin.plans_loading') }}</p>
                 </div>
 
-                <div wire:loading.remove.delay wire:target="search,filter,per,page,previousPage,nextPage,clearFilters">
+                <div wire:loading.remove.delay wire:target="search,filter,per,page,previousPage,nextPage,clearFilters" class="@min-[52rem]/pl:col-span-full @min-[52rem]/pl:grid @min-[52rem]/pl:grid-cols-subgrid @min-[52rem]/pl:*:col-span-full">
                     @if ($failed)
                         <div class="{{ $empty }}" role="alert">
                             <h3 class="{{ $h3 }}">{{ __('admin.plans_failed_title') }}</h3>
@@ -167,12 +170,12 @@
                             $first = $at === 0;
                             $last = $at === count($order) - 1;
                         @endphp
-                        <div wire:key="plan-{{ $row['key'] }}" class="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-2 border-b border-border px-4 py-3 @min-[52rem]/pl:grid-cols-[minmax(10rem,1.3fr)_minmax(9rem,0.9fr)_minmax(8rem,0.9fr)_minmax(10rem,2fr)_auto]">
+                        <div wire:key="plan-{{ $row['key'] }}" class="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-2 border-b border-border px-4 py-3 @min-[52rem]/pl:grid-cols-subgrid">
                             <div class="min-w-0">
                                 <div class="font-semibold text-text-strong [overflow-wrap:anywhere]">{{ $row['name'] }}</div>
                                 <div class="{{ $sub }}">{{ __('admin.plans_position', ['n' => $row['pos']]) }}</div>
                             </div>
-                            <div class="col-start-2 row-start-1 flex items-center gap-2.5 justify-self-end @min-[52rem]/pl:col-start-auto @min-[52rem]/pl:justify-self-start">
+                            <div class="col-start-2 row-start-1 flex items-center gap-2.5 justify-self-end @min-[52rem]/pl:col-start-auto @min-[52rem]/pl:row-start-auto @min-[52rem]/pl:justify-self-start">
                                 <button type="button" class="switch hit-area" data-guide="row-switch" role="switch" aria-checked="{{ $row['sold'] ? 'true' : 'false' }}"
                                         aria-label="{{ __('admin.plans_sold_aria', ['name' => $row['name']]) }}"
                                         wire:click="toggleSold({{ Js::from($row['key']) }})" wire:loading.attr="disabled" wire:target="toggleSold"></button>
