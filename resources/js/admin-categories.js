@@ -1062,7 +1062,8 @@ window.Alpine.data('bsCategories', (cfg) => {
             go(P.key);
         },
         pickCover() {
-            this.$wire.openImagePicker('single');
+            // the picker is its own island: opening it redraws the picker only, not the tree
+            this.$wire.$island('mediaPicker').openImagePicker('single');
         },
         coverPicked(detail) {
             if (this.pan && detail && detail.key) {

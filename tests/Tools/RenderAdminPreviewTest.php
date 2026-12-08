@@ -82,6 +82,7 @@ use App\Modules\Forms\Models\FormSubmission;
 use App\Modules\Forms\Support\LeadRetention;
 use App\Modules\Forms\Support\LeadTrash;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Passkeys\PasskeyService;
 use App\Modules\Identity\Support\UserPreferences;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Models\Mediable;
@@ -122,6 +123,7 @@ use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
+use Tests\Fixtures\SoftPasskey;
 use Tests\TestCase;
 
 uses(TestCase::class);
@@ -248,6 +250,20 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     file_put_contents($dir.'/account-prefs-hc.html', $html);
     UserPreferences::forget($owner, ['theme', 'contrast']);
     UserPreferences::reload($owner);
+
+    // Sign-in step two for a member who holds a passkey on this host, signed out and waiting there
+    // as Login leaves them: the passkey button first, the code below; with an emailed code, the
+    // code waits for «Gửi mã 6 số tới …».
+    foreach (['two-factor-passkey' => ['/admin/two-factor/challenge', now()], 'otp-passkey' => ['/admin/otp/challenge', null]] as $name => [$path, $app]) {
+        $member = User::factory()->create(['email' => $name.'@'.ADMIN_PREVIEW_HOST, 'two_factor_confirmed_at' => $app]);
+        $service = app(PasskeyService::class);
+        $service->register($member, ADMIN_PREVIEW_HOST, (new SoftPasskey(ADMIN_PREVIEW_HOST))->create($service->registrationOptions($member, ADMIN_PREVIEW_HOST)), 'Điện thoại');
+        app('auth')->forgetGuards();
+        app('livewire')->flushState();
+        $html = (string) $this->withSession(['2fa.user_id' => $member->id])->get('http://'.ADMIN_PREVIEW_HOST.$path)->assertOk()->getContent();
+        expect($html)->toContain(__('auth.step2_pk_use'));
+        file_put_contents($dir.'/'.$name.'.html', $html);
+    }
 
     // The Trang list as a page tree three levels deep (each row with its grip and the move items), and
     // the same list searched, where a drag and «Chuyển lên / xuống» are locked with their reason.

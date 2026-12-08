@@ -10,6 +10,7 @@ use App\Modules\Admin\Support\SecretCipher;
 use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Admin\Support\SocialAuth;
 use App\Modules\Audit\Models\AuditLog;
+use App\Modules\Identity\Models\Passkey;
 use App\Modules\Identity\Models\SocialIdentity;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\TwoFactor\TwoFactorService;
@@ -20,6 +21,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Str;
 use Livewire\Livewire;
 
 /*
@@ -455,6 +457,23 @@ it('asks for the emailed code when a linked Google account has another email tha
     $this->assertGuest();
     Notification::assertSentTo($member, EmailOtpNotification::class);
 });
+
+it('mails no code after Google or Facebook to a member holding a passkey for this host', function (string $provider): void {
+    seedSocialRows(null, SOCIAL_SHARED_READY, $provider);
+    Notification::fake();
+    $member = quickLoginMember();
+    SocialIdentity::query()->create(['user_id' => $member->getKey(), 'provider' => $provider, 'sub' => 'p-1']);
+    Passkey::query()->create(['user_id' => $member->getKey(), 'rp_id' => 'a.test', 'credential_id' => Str::random(22), 'credential' => [], 'name' => 'Điện thoại']);
+    $provider === 'google' ? fakeGoogle('p-1', 'personal-'.$member->email) : fakeFacebook('p-1', null);
+
+    [$back, $nonce] = $provider === 'google' ? googleSignIn($this) : facebookSignIn($this);
+    $this->withCookie('oauth_login_nonce', $nonce)->get($back)->assertRedirect(route('admin.otp.challenge'));
+
+    // the next screen offers the passkey first; the code goes out when asked for
+    $this->assertGuest();
+    expect(session('2fa.user_id'))->toBe($member->getKey());
+    Notification::assertNotSentTo($member, EmailOtpNotification::class);
+})->with(['google', 'facebook']);
 
 it('records which Facebook account a member linked', function (): void {
     seedSocialRows(null, SOCIAL_SHARED_READY, 'facebook');

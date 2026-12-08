@@ -110,6 +110,9 @@ it('moves a folder up and down, and the ends say why they cannot move further', 
         $order = fn (): array => MediaFolder::query()->orderBy('position')->orderBy('name')->pluck('slug')->map(fn ($s): string => (string) $s)->all();
         $page = Livewire::actingAs($user)->test(Library::class)->call('setFolder', 'a');
         $page->assertSee('Đang ở đầu danh sách.')->assertDontSee('Đang ở cuối danh sách.');
+        // up/down are meant to be pressed again and again: the shared double-click guard leaves them alone
+        expect(substr_count($page->html(), 'wire:click="moveFolder('))->toBeGreaterThan(0)
+            ->toBe(preg_match_all('/wire:click="moveFolder\([^"]*\)" data-repeat/', $page->html()));
 
         $page->call('moveFolder', 'c', -1)->assertSet('toast', 'Đã chuyển thư mục lên.');
         expect($order())->toBe(['a', 'c', 'b']);

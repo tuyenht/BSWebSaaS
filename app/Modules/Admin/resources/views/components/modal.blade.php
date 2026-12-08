@@ -9,6 +9,7 @@
     'compact' => false,
     'alert' => false,
     'describedby' => null,
+    'dismiss' => null,
 ])
 @php
     // Self-contained per-instance modal. $trigger opens it; Escape / backdrop / close button
@@ -16,8 +17,12 @@
     // the dialog (or the one marked [autofocus]) is focused on open; Tab stays inside while open.
     // Scroll-lock is bound to `open` (released automatically on close or a wire:navigate reset).
     //
-    // `model` hands the open state to a Livewire property instead (entangled live): the server
-    // opens it, and every way of closing it sets the property back. A model dialog is the shared
+    // `model` hands the open state to a Livewire property instead (entangled, not live): the server
+    // opens it; ✕, the backdrop, Escape and a footer hide() close it in the browser at once and set
+    // the property back without a request of their own, so the server reads the close with the next
+    // request (an updated<Prop> hook runs then, before that request's action). A close the server
+    // must act on at once (a staged file to delete) names the host's `dismiss` method, called once
+    // the dialog is hidden; it should be #[Renderless]. A model dialog is the shared
     // form dialog (design .kh-dlg): centred, at most the screen's height less 32px with its body
     // scrolling between a fixed header and footer; below 600px a sheet from the bottom, full width,
     // its footer buttons stacked full width with the main (last) button on top, like confirm-dialog; the markup
@@ -42,7 +47,7 @@
         // the server may open it too, so the opener is taken whenever `open` turns true, and focus goes
         // back to it on close while it is still on the page (a row menu's item is gone by then, but the
         // menu puts focus on its ⋮ before the dialog opens, so the ⋮ is what is kept)
-        ? "{ open: \$wire.entangle('".$model."').live, opener: null, show() { this.open = true; }, hide() { if (this.\$root.getAttribute('aria-busy') !== 'true') { this.open = false; } },"
+        ? "{ open: \$wire.entangle('".$model."'), opener: null, show() { this.open = true; }, hide() { if (this.\$root.getAttribute('aria-busy') !== 'true') { this.open = false;".($dismiss !== null ? ' this.$wire.'.$dismiss.'();' : '').' } },'
             ." init() { this.\$watch('open', (v) => { if (v) { this.opener = document.activeElement; return; }"
             ." const back = this.opener; this.opener = null; this.\$nextTick(() => { if (back && back.isConnected) back.focus(); }); }); } }"
         : '{ open: false, opener: null, show() { this.opener = document.activeElement; this.open = true; }, hide() { this.open = false; this.opener?.focus(); } }');

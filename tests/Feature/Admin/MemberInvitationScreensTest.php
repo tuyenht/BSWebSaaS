@@ -198,7 +198,9 @@ it('returns to the page that sent the visitor to sign in, after the second facto
     $service->enable($user, $secret, totpCode($secret, -1));
     session(['2fa.user_id' => $user->getAuthIdentifier(), 'url.intended' => 'http://a.test/admin/invitations/'.str_repeat('a', 64)]);
 
+    // a browser without passkeys: no offer to make one after the code, straight on
     Livewire::test(TwoFactorChallenge::class)
+        ->set('pkSupported', false)
         ->set('code', (new Google2FA)->getCurrentOtp($secret))
         ->call('verify')
         ->assertHasNoErrors()

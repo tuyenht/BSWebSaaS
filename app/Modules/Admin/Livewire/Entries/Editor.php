@@ -118,6 +118,7 @@ use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
+use Livewire\Attributes\Renderless;
 use Livewire\Component;
 use Throwable;
 
@@ -2740,7 +2741,11 @@ final class Editor extends Component
             : __('entries.ed.stale_taken_anon'));
     }
 
-    /** The question closed without a choice (Escape, the backdrop): nothing saved, the next save asks again. */
+    /**
+     * The question closed without a choice (Escape, the backdrop): nothing saved, the next save asks again.
+     * The browser has hidden it already and nothing else draws `stale`, so nothing is drawn again.
+     */
+    #[Renderless]
     public function closeStale(): void
     {
         $this->authorizeEditing();
@@ -2910,6 +2915,7 @@ final class Editor extends Component
             : '';
         $what = __($this->type === 'page' ? 'entries.ed.stale_what_page' : 'entries.ed.stale_what_post');
 
+        $this->asked++;
         $this->stale = [
             'title' => $name !== null
                 ? __('entries.ed.stale_title', ['what' => $what, 'name' => $name, 'time' => $time])

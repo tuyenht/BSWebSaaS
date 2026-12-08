@@ -4,6 +4,7 @@ use App\Http\Middleware\AddSecurityHeaders;
 use App\Http\Middleware\ValidatePostSize;
 use App\Modules\Admin\Errors\AdminErrorPages;
 use App\Modules\Admin\Errors\ErrorReference;
+use App\Modules\Admin\Livewire\TwoFactorChallenge;
 use App\Modules\Monitoring\ErrorReporter;
 use App\Modules\Rbac\Http\Middleware\EnsurePlatformAccess;
 use App\Modules\Rbac\Http\Middleware\EnsureTenantMember;
@@ -59,6 +60,10 @@ return Application::configure(basePath: dirname(__DIR__))
         // submits cleanly; every authenticated admin/platform POST keeps CSRF protection.
         // Meta's data-deletion callback is posted by Meta's servers and proven by its signed_request.
         $middleware->validateCsrfTokens(except: ['forms/*', 'oauth/facebook/data-deletion']);
+
+        // «Không hỏi lại trên máy này» after the second step keeps a plain "1" on the device: nothing
+        // about anyone, and changing it can only bring the passkey offer back or keep it away.
+        $middleware->encryptCookies(except: [TwoFactorChallenge::NO_OFFER_COOKIE]);
 
         // A lead whose attached files add up past post_max_size comes back to its form with a plain
         // message (StoreLeadRequest) rather than Laravel's 413 page; every other POST keeps it.

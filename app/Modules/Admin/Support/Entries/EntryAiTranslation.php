@@ -39,23 +39,39 @@ use Throwable;
  *    named in the target language); a written body is its one formatted-text block, sanitized.
  *  - The words of a part: the source words sent (AiWordQuota::words). Refused before the call, nothing
  *    charged, when they pass `bs-ai.translate.max_words`. plan() refuses a run whose parts together do
- *    not fit in what is left of the month. Each part then HOLDS its words while it runs
- *    (AiGateway::reserve: beside what the website's other running parts hold, so two parts never both
- *    pass on the same last words; past what is left the call never runs) and is CHARGED only once its
- *    version is written, for the texts that came back translated (AiWordQuota::charge, atomic with the
- *    limit, in the same savepoint as the write). So a part that fails, finds its version filled, or is
- *    never run (the member cancelled) charges nothing, a finished part keeps its version and its
- *    charge whatever happens to the others, and a cache outage can never charge twice (the book is in
- *    the database, charged once per written version). No row of the month is locked while the AI
- *    works, so the parts of one website really run side by side. Any error that escapes after the call
- *    takes the charge and the version back together. The month is read once per part, so a call
- *    crossing the month's midnight charges the month it was held in.
+ *    not fit in what is left of the month. The quota is the SUBSCRIPTION's (every website of the
+ *    customer shares it) for the calendar month in Asia/Ho_Chi_Minh. Each part then HOLDS its words
+ *    while it runs (AiGateway::reserve → Shared\Contracts\AiUsageBook: a database row committed at
+ *    once and expiring by itself, beside what every running part of the subscription holds, so two
+ *    parts never both pass on the same last words; past what is left the call never runs) and is
+ *    CHARGED only once its version is written, for the texts that came back translated
+ *    (AiGateway::settle → ai_usage_settle(), the only money write, in the same savepoint as the write,
+ *    from the part's hold). So a part that fails, finds its version filled, or is never run (the
+ *    member cancelled) charges nothing (its call is recorded, its hold let go), a finished part
+ *    keeps its version and its charge whatever happens to the others, a cache outage neither loses
+ *    a hold nor charges twice (the holds and the book are in the database, charged once per written
+ *    version), and a worker that dies mid-call leaves a hold that stops counting by itself
+ *    (AiGateway::holdSeconds). No row of the month is locked while the AI works, so the parts really
+ *    run side by side. Any error that escapes after the call takes the charge and the version back
+ *    together, and the hold is let go. The month is the hold's, so a call crossing the month's
+ *    midnight charges the month it was held in.
  *  - A website whose calls reach the AI and write nothing 5 times in an hour is paused, with the
- *    minutes left (AiGateway::pausedFor); a call that writes its version never clears the count.
+ *    minutes left (AiGateway::pausedFor); a call that writes its version never clears the count. A
+ *    part whose answer holds fewer than half the words it held (PARTIAL_MIN_PERCENT; the words of the
+ *    texts that came back translated against the words sent) still writes its version and is charged
+ *    only those words, but counts toward the pause too, once its request commits (decision of 07/12:
+ *    the customer never pays for what did not come back, and a call that returns almost nothing is
+ *    not free of the pause).
+ *  - The cost: every provider call of the part (the first, a retry, a repair call) is recorded with
+ *    its tokens and cost on the part's attempt (AiGateway::settle, the slot's AiUsageMeter), whether
+ *    it charged words, failed or was skipped. A repair call never changes the words charged.
  *  - At most `bs-ai.translate.concurrent` parts of one website and `bs-ai.translate.platform` across the
  *    platform run at once (AiGateway::acquire, cache locks): each holds an Octane worker and its
  *    request's transaction for up to `budget` seconds, so a busy moment is refused in plain words
  *    («thử lại sau ít phút»), as is a moment the cache store is down or its locks are not shared.
+ *    One part per entry and language at a time (the job's lock). A part that wrote keeps its slot
+ *    until the request commits (DB::afterCommit) and lets it go at once otherwise; a request that
+ *    rolls back after a part wrote counts the paid call toward the pause and lets its hold go.
  *  - The version: title, link (BlankEntrySlug, from the translated title), short description, Google
  *    title and description, body; a new version is a draft (status `draft`), an existing empty one
  *    keeps its status. Nothing is published, no revision is recorded (nothing reached visitors), and
@@ -87,6 +103,12 @@ final readonly class EntryAiTranslation
     /** A cut at a word boundary must keep at least this many characters, else the cut is exact. */
     private const int FIELD_KEEP = 200;
 
+    /**
+     * A part whose translated texts hold fewer than this share of the words it held counts toward the
+     * pause (it is still written and charged only for what came back).
+     */
+    public const int PARTIAL_MIN_PERCENT = 50;
+
     /** How long the «AI vừa dịch» mark lasts when the version is never saved again. */
     private const int MARK_TTL = 2_592_000;
 
@@ -96,6 +118,7 @@ final readonly class EntryAiTranslation
         private AiWordQuota $quota,
         private BlankEntrySlug $slugs,
         private EntryBlockMediaReconciler $media,
+        private EntryTranslationContext $context,
     ) {}
 
     /**
@@ -195,6 +218,7 @@ final readonly class EntryAiTranslation
         }
 
         $reached = false;
+        $partial = false;
         $written = false;
         try {
             // read again under the job's lock: a part that wrote this language lets the lock go only after
@@ -203,11 +227,13 @@ final readonly class EntryAiTranslation
             if ($this->filled($entry, $to)) {
                 return self::refuse(__('entries.ai.err_filled', ['lang' => LangBar::name($to)]));
             }
-            $result = DB::transaction(function () use ($entry, $from, $to, $source, $slot, &$reached): array {
-                return $this->translate($entry, $from, $to, $source, $slot, $reached);
+            $result = DB::transaction(function () use ($entry, $from, $to, $source, $slot, &$reached, &$partial): array {
+                return $this->translate($entry, $from, $to, $source, $slot, $reached, $partial);
             });
             $written = $result['ok'];
         } catch (Throwable $e) {
+            // the savepoint that settled the hold was rolled back: the hold is back, and is let go
+            $slot->unsettled();
             if ($reached) {
                 $this->ai->failed(AiTask::Translate, $siteId);
             }
@@ -219,13 +245,20 @@ final readonly class EntryAiTranslation
             }
         }
         if ($written) {
-            // the charge commits with the request: until then the slot and its hold stay, so another
-            // part cannot pass on words this one is about to take. Should the request roll back, the
-            // paid answer is lost: counted toward the pause, and the slot goes at once.
+            // the charge commits with the request: until then the slot stays (the job's lock, so a second
+            // tab sees the written version), and the hold row it settled stays visible to every other
+            // worker until the commit (its settle needed 60 s of it left). Should the request roll back,
+            // the charge and the version go with it, the hold row is back: the paid answer counts toward
+            // the pause and the hold and the slot go at once. A part that came back with under half its
+            // words counts toward the pause once it commits (only once: a rollback counts it above).
             $ai = $this->ai;
             DB::afterCommit(static fn () => $slot->release());
+            if ($partial) {
+                DB::afterCommit(static fn () => $ai->failed(AiTask::Translate, $slot->siteId));
+            }
             DB::afterRollBack(static function () use ($ai, $slot): void {
                 $ai->failed(AiTask::Translate, $slot->siteId);
+                $slot->unsettled();
                 $slot->release();
             });
         }
@@ -238,9 +271,10 @@ final readonly class EntryAiTranslation
      *
      * @param  Source  $source
      * @param  bool  $reached  set once the AI is called
+     * @param  bool  $partial  set when the version is written from fewer than PARTIAL_MIN_PERCENT of the words held
      * @return Result
      */
-    private function translate(Entry $entry, string $from, string $to, array $source, AiSlot $slot, bool &$reached): array
+    private function translate(Entry $entry, string $from, string $to, array $source, AiSlot $slot, bool &$reached, bool &$partial): array
     {
         $toName = LangBar::name($to);
         $fromName = LangBar::name($from);
@@ -250,16 +284,13 @@ final readonly class EntryAiTranslation
         $body = $source['body'];
         $segments = $source['segments'];
 
-        // held before the call, beside the website's other running parts: past the month's words
-        // nothing is sent
-        $period = $this->quota->period();
-        $state = $this->quota->state($period);
+        // held before the call, beside every running part of the subscription's websites: past the
+        // month's words nothing is sent
+        $state = $this->quota->state($this->ai->period());
         if ($words > $state['left']) {
             return self::refuse(__('entries.ai.err_quota', ['words' => self::number($words), 'left' => self::number($state['left'])]));
         }
-        // the book is read again under the website's hold lock: a part that charged and let its hold go
-        // since the read above is seen there
-        $held = $this->ai->reserve($slot, $words, fn (): int => $this->quota->state($period)['left']);
+        $held = $this->ai->reserve($slot, $words, $state['limit']);
         if ($held === null) {
             return self::refuse(__('entries.ai.err_busy'));
         }
@@ -267,9 +298,12 @@ final readonly class EntryAiTranslation
             return self::refuse(__('entries.ai.err_held'));
         }
 
+        // built before the call: a fault reading the website's own data is not the AI's failure
+        $context = $this->context->for($entry, $from, $to, $fields, $texts);
         $reached = true;
+        $slot->begin();
         try {
-            $answers = $this->ai->translate($texts, $from, $to);
+            $answers = $this->ai->translate($texts, $from, $to, $context, $slot);
         } catch (Throwable $e) {
             report($e);
             $answers = [];
@@ -285,6 +319,7 @@ final readonly class EntryAiTranslation
         }
         if ($byText === []) {
             $this->ai->failed(AiTask::Translate, $slot->siteId);
+            $this->record($slot, 'failed', 'no_answer');
 
             return self::refuse(__('entries.ai.err_failed'));
         }
@@ -292,23 +327,33 @@ final readonly class EntryAiTranslation
         // the entry's row first, as every entry writer takes it; then the target must still be empty
         Entry::query()->whereKey($entry->id)->lockForUpdate()->value('id');
         if ($this->filled($entry, $to)) {
-            // the AI was paid for and nothing is written: counted toward the pause
+            // the AI was paid for and nothing is written: counted toward the pause, and recorded
             $this->ai->failed(AiTask::Translate, $slot->siteId);
+            $this->record($slot, 'skipped', 'filled');
 
             return self::refuse(__('entries.ai.err_filled', ['lang' => $toName]));
         }
         // only what came back translated is paid for (the count is not additive: its length floor is
         // over the whole list, so the translated texts are counted, never the missed ones subtracted)
-        $words = min($words, AiWordQuota::words($answered));
-        $charged = $this->quota->charge($words, $state['limit'], $period);
+        $held = $words;
+        $returned = AiWordQuota::words($answered);
+        $words = min($held, $returned);
+        $charged = $this->ai->settle($slot, 'ok', $words);
         if ($charged === null) {
-            // the month's words went elsewhere while the AI worked: nothing written, nothing charged,
-            // and the paid call counts toward the pause (after the read, so an error there counts it once)
-            $left = $this->quota->state($period)['left'];
+            // the part's hold ran out while the AI worked (its words may have gone elsewhere): nothing
+            // written, nothing charged
+            $left = $this->quota->state($slot->hold()?->period)['left'];
+            // the paid call counts toward the pause (after the read, so an error there counts it once)
+            // and is recorded with nothing charged
             $this->ai->failed(AiTask::Translate, $slot->siteId);
+            $this->record($slot, 'skipped', 'expired');
 
             return self::refuse(__('entries.ai.err_quota', ['words' => self::number($words), 'left' => self::number($left)]));
         }
+
+        // under half the words held came back: written and charged for what came back, and counted
+        // toward the pause by run() once the request commits
+        $partial = $returned * 100 < $held * self::PARTIAL_MIN_PERCENT;
 
         $byId = [];
         foreach ($segments as $segment) {
@@ -381,6 +426,20 @@ final readonly class EntryAiTranslation
             'words' => $words,
             'left' => $remaining,
         ];
+    }
+
+    /**
+     * Records a call that wrote nothing (`failed` / `skipped`), letting its hold go with it, in the
+     * part's savepoint. Best effort: a record that fails is reported, and the hold is then let go by
+     * AiSlot::release() or expires.
+     */
+    private function record(AiSlot $slot, string $status, string $code): void
+    {
+        try {
+            $this->ai->settle($slot, $status, 0, $code);
+        } catch (Throwable $e) {
+            report($e);
+        }
     }
 
     /**

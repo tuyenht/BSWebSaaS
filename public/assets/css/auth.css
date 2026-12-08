@@ -1011,3 +1011,218 @@ label.text-base {
   font-size: 14px !important;
   line-height: 21px !important;
 }
+/* ============================================================================
+   SECOND STEP — the owner's board «Bước 2 khi đăng nhập» (partials/step-two):
+   the passkey button and its lines, the code form, the offer of a passkey.
+   ============================================================================ */
+.auth-step {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.auth-step-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #475569;
+  font-size: 13px;
+}
+
+.auth-step-ic {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: rgba(37, 99, 235, 0.1);
+  color: #2563eb;
+  flex: none;
+}
+
+.auth-step-ic svg {
+  width: 22px;
+  height: 22px;
+}
+
+.auth-step-title {
+  margin: 0;
+}
+
+.auth-step-sub {
+  margin: 4px 0 0;
+  color: #475569;
+}
+
+.auth-step-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.auth-step-hint {
+  margin: 0;
+  color: #475569;
+  font-size: 13px;
+}
+
+.auth-step-hint--center {
+  text-align: center;
+}
+
+.auth-step-err {
+  margin: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  color: #b91c1c;
+  font-size: 13px;
+}
+
+.auth-step-err svg,
+.auth-alert--icon svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  margin-top: 1px;
+}
+
+.auth-step-center {
+  display: flex;
+  justify-content: center;
+}
+
+.auth-step-links {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.auth-step-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  padding: 8px 4px;
+  background: none;
+  border: 0;
+  font: inherit;
+  color: #2563eb;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.auth-step-link:hover {
+  text-decoration: underline;
+}
+
+.auth-step-link svg {
+  width: 16px;
+  height: 16px;
+}
+
+.auth-step-or {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #64748b;
+  font-size: 13px;
+}
+
+.auth-step-or::before,
+.auth-step-or::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: #e2e8f0;
+}
+
+.auth-step-ok {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  text-align: center;
+}
+
+.auth-step-ok--tight {
+  padding: 0;
+}
+
+.auth-step-ok svg {
+  width: 40px;
+  height: 40px;
+  color: #047767;
+}
+
+.auth-step-ok strong {
+  color: #1e293b;
+}
+
+.auth-step-check {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  color: #334155;
+  cursor: pointer;
+}
+
+.auth-step-check input {
+  width: 18px;
+  height: 18px;
+  accent-color: #2563eb;
+}
+
+.auth-submit--big {
+  min-height: 48px;
+}
+
+.auth-submit svg.auth-spinner {
+  width: 18px;
+  height: 18px;
+}
+
+.auth-submit--secondary {
+  background: #ffffff;
+  color: #1e293b;
+  border: 1px solid #cbd5e1;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+}
+
+.auth-submit--secondary:hover:not(:disabled),
+.auth-submit--secondary:disabled {
+  background: #f8fafc;
+  color: #1e293b;
+}
+
+.auth-submit[aria-disabled='true'] {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.auth-alert--info {
+  background: #eff6ff;
+  /* blue-50 */
+  color: #1e3a8a;
+  /* blue-900 */
+}
+
+.auth-alert--icon {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.auth-input--code {
+  padding-left: 14px;
+  padding-right: 14px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 0.08em;
+}

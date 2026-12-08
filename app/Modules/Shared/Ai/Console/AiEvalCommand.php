@@ -6,10 +6,15 @@ namespace App\Modules\Shared\Ai\Console;
 
 use App\Modules\Shared\Ai\AiGateway;
 use App\Modules\Shared\Ai\AiTask;
+use App\Modules\Shared\Ai\AnthropicTextTranslator;
+use App\Modules\Shared\Ai\Content\TranslationRules;
+use App\Modules\Shared\Ai\TranslationContext;
+use App\Modules\Shared\Ai\TranslationRole;
 use App\Modules\Shared\Ai\TranslationScore;
 use App\Modules\Shared\Support\Cast;
 use Illuminate\Console\Command;
 use JsonException;
+use Throwable;
 
 /**
  * `php artisan ai:eval translate [--model=…]* [--fixtures=dir]`: runs a job's fixed samples
@@ -20,14 +25,21 @@ use JsonException;
  *
  * Calls the provider for real (one call per model and language, through AiGateway::probe: no website,
  * no quota); run it on the server through a `server-task` issue. Tests fake the agent. Prints no
- * key and no sample text. P0 knows the translation job only; the results are printed, not stored
- * (P1 keeps them in `ai_eval_runs`).
+ * key and no sample text. A sample file may say what its texts are (`context`: the kind of page, a
+ * navigation page, the brand and the places of the page titles in `texts`, from 0), sent as the
+ * website's editor sends it (TranslationContext). Each answer is checked by TranslationLint (rules
+ * version printed) and a blocked one gets the same single repair call as the website's translator:
+ * the table shows the Block issues of the first answers and after repair, and, with `--repeat=N`,
+ * how many of the N runs gave the sample's expected label for its navigation page title. P0 knows the translation job only; the results are
+ * printed, not stored (P1 keeps them in `ai_eval_runs`).
  */
 final class AiEvalCommand extends Command
 {
     /** @var string */
     protected $signature = 'ai:eval {task : the job to evaluate (translate)}
         {--model=* : a model to compare (repeatable); default: the job\'s model and bs-ai.eval.models}
+        {--repeat=1 : runs of each sample and language (reports how often the navigation page title is the expected label)}
+        {--no-repair : skip the repair call, to see the first answers only}
         {--fixtures= : the folder of sample files; default tests/Fixtures/ai-eval/<task>}';
 
     /** @var string */
@@ -55,29 +67,81 @@ final class AiEvalCommand extends Command
             return self::FAILURE;
         }
 
+        $repeat = max(1, Cast::int($this->option('repeat'), 1));
+        $repair = $this->option('no-repair') !== true;
+        $timeout = max(1, Cast::int(config('bs-ai.translate.timeout'), 20));
         $rows = [];
+        $misses = [];
         foreach ($this->models() as $model) {
-            $all = ['score' => 0.0, 'texts' => 0, 'cost' => 0.0, 'ms' => 0, 'errors' => 0];
+            $all = ['score' => 0.0, 'texts' => 0, 'cost' => 0.0, 'ms' => 0, 'errors' => 0, 'first' => 0, 'after' => 0];
             foreach ($sets as $set) {
+                $titles = $set['context']?->titles() ?? [];
                 foreach ($set['references'] as $to => $references) {
-                    $run = $ai->probe($set['texts'], $set['from'], $to, $model);
                     $score = 0.0;
-                    foreach ($set['texts'] as $i => $source) {
-                        $score += TranslationScore::of($source, $run['answers'][$i] ?? null, $references[$i] ?? '');
+                    $cost = 0.0;
+                    $ms = 0;
+                    $first = 0;
+                    $after = 0;
+                    $hits = 0;
+                    $errors = [];
+                    for ($run = 0; $run < $repeat; $run++) {
+                        $result = $ai->probe($set['texts'], $set['from'], $to, $model, $set['context']);
+                        $cost += self::cost($model, $result['input'], $result['output']);
+                        $ms += $result['ms'];
+                        // what the user gets: the first answers, or the repaired ones when the repair succeeds
+                        $final = $result['answers'];
+                        if ($result['error'] !== null) {
+                            $errors[$result['error']] = $result['error'];
+                        } else {
+                            try {
+                                $lint = AnthropicTextTranslator::repair($set['texts'], $result['answers'], $set['from'], $to, $model, $timeout, $set['context'], $repair);
+                                $first += $lint['blocks_first'];
+                                $after += $lint['blocks_after'];
+                                $cost += self::cost($model, $lint['input'], $lint['output']);
+                                $final = $lint['answers'];
+                            } catch (Throwable $e) {
+                                $errors[$e::class] = $e::class;
+                            }
+                        }
+                        foreach ($set['texts'] as $i => $source) {
+                            $score += TranslationScore::of($source, $final[$i] ?? null, $references[$i] ?? '');
+                        }
+                        if ($titles !== []) {
+                            $answer = trim($final[$titles[0]] ?? '');
+                            if ($answer === trim($references[$titles[0]] ?? "\0")) {
+                                $hits++;
+                            } else {
+                                $key = $model.' · '.$set['from'].' → '.$to;
+                                $misses[$key][$answer] = ($misses[$key][$answer] ?? 0) + 1;
+                            }
+                        }
                     }
-                    $cost = self::cost($model, $run['input'], $run['output']);
-                    $count = count($set['texts']);
-                    $rows[] = [$model, $set['name'], $set['from'].' → '.$to, number_format($score / max(1, $count), 1), number_format($cost, 4), $run['ms'], $run['error'] ?? ''];
+                    $count = count($set['texts']) * $repeat;
+                    $rows[] = [$model, $set['name'], $set['from'].' → '.$to, number_format($score / max(1, $count), 1), number_format($cost, 4), $ms, implode(', ', $errors), $first.' → '.$after, $titles === [] ? '-' : $hits.'/'.$repeat];
                     $all['score'] += $score;
                     $all['texts'] += $count;
                     $all['cost'] += $cost;
-                    $all['ms'] += $run['ms'];
-                    $all['errors'] += $run['error'] !== null ? 1 : 0;
+                    $all['ms'] += $ms;
+                    $all['errors'] += $errors !== [] ? 1 : 0;
+                    $all['first'] += $first;
+                    $all['after'] += $after;
                 }
             }
-            $rows[] = [$model, 'all', '', number_format($all['score'] / max(1, $all['texts']), 1), number_format($all['cost'], 4), $all['ms'], $all['errors'] > 0 ? $all['errors'].' failed' : ''];
+            $rows[] = [$model, 'all', '', number_format($all['score'] / max(1, $all['texts']), 1), number_format($all['cost'], 4), $all['ms'], $all['errors'] > 0 ? $all['errors'].' failed' : '', $all['first'].' → '.$all['after'], ''];
         }
-        $this->table(['Model', 'Samples', 'Languages', 'Score', 'Cost (USD)', 'Latency (ms)', 'Error'], $rows);
+        $this->line('Translation rules version '.TranslationRules::VERSION.($repair ? '' : ' (no repair)').', '.$repeat.' run(s) per sample and language.');
+        $this->table(['Model', 'Samples', 'Languages', 'Score (final)', 'Cost incl. repair (USD)', 'Latency (ms)', 'Error', 'Blocks (first → final)', 'Nav title (final)'], $rows);
+        // the navigation titles that differ from the sample's label, so a reader can tell a wrong label from
+        // another usual one (the sample holds one label per language)
+        foreach ($misses as $key => $answers) {
+            arsort($answers);
+            $this->line('Nav title not the sample label, '.$key.': '.implode(', ', array_map(
+                // a numeric answer («2024») comes back as an int key
+                static fn (int|string $answer, int $times): string => '«'.((string) $answer === '' ? '(empty)' : $answer).'» ×'.$times,
+                array_keys($answers),
+                $answers,
+            )));
+        }
 
         return self::SUCCESS;
     }
@@ -112,7 +176,7 @@ final class AiEvalCommand extends Command
      * The sample files of a folder, each read and checked: a source language, the texts, and per target
      * language one reference per text. A file that does not hold that is skipped.
      *
-     * @return list<array{name: string, from: string, texts: list<string>, references: array<string, list<string>>}>
+     * @return list<array{name: string, from: string, texts: list<string>, references: array<string, list<string>>, context: TranslationContext|null}>
      */
     private static function sets(string $dir): array
     {
@@ -138,9 +202,31 @@ final class AiEvalCommand extends Command
             if ($texts === [] || $references === [] || $from === '') {
                 continue;
             }
-            $sets[] = ['name' => Cast::string($data['name'] ?? null, basename($file, '.json')), 'from' => $from, 'texts' => $texts, 'references' => $references];
+            $sets[] = ['name' => Cast::string($data['name'] ?? null, basename($file, '.json')), 'from' => $from, 'texts' => $texts, 'references' => $references, 'context' => self::sampleContext($data['context'] ?? null, count($texts))];
         }
 
         return $sets;
+    }
+
+    /** A sample file's `context`, or null when it has none. */
+    private static function sampleContext(mixed $data, int $count): ?TranslationContext
+    {
+        if (! is_array($data)) {
+            return null;
+        }
+        $roles = [];
+        foreach (Cast::arr($data['titles'] ?? null) as $position) {
+            if (is_int($position) && $position >= 0 && $position < $count) {
+                $roles[$position] = [TranslationRole::Title];
+            }
+        }
+        $brand = trim(Cast::string($data['brand'] ?? null));
+
+        return new TranslationContext(
+            kind: Cast::string($data['kind'] ?? null) === 'post' ? 'post' : 'page',
+            navigation: ($data['navigation'] ?? false) === true,
+            brand: $brand !== '' ? $brand : null,
+            roles: $roles,
+        );
     }
 }

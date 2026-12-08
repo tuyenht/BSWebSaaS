@@ -42,7 +42,7 @@
     },
     "resources/css/sf-lists.css": {
       "js": 0,
-      "css": 3235
+      "css": 3489
     },
     "resources/css/sf-blocks.css": {
       "js": 0,
@@ -93,7 +93,7 @@
       "css": 1073
     },
     "resources/js/app.js": {
-      "js": 22945,
+      "js": 24426,
       "css": 0
     },
     "resources/js/sections.js": {
@@ -171,11 +171,11 @@
   },
   "lazy": {
     "npm:sweetalert2/dist/sweetalert2.all.js": {
-      "js": 43315,
+      "js": 45063,
       "css": 0
     },
     "resources/js/admin-categories.js": {
-      "js": 31417,
+      "js": 32622,
       "css": 0
     },
     "resources/js/admin-rich-editor.js": {
@@ -227,7 +227,7 @@
       "css": 0
     },
     "resources/js/admin-menus.js": {
-      "js": 32849,
+      "js": 34361,
       "css": 0
     },
     "resources/js/admin-bell.js": {
@@ -236,6 +236,10 @@
     },
     "resources/js/admin-floating-contact-icon.js": {
       "js": 735,
+      "css": 0
+    },
+    "resources/js/admin-passkey.js": {
+      "js": 1845,
       "css": 0
     },
     "resources/js/admin-notifications.js": {
