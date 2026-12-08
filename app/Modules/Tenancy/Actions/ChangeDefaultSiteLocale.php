@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Tenancy\Actions;
 
 use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Context\PermalinkConfig;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Exceptions\SiteLocaleChangeRejectedException;
@@ -27,8 +28,8 @@ use Illuminate\Support\Facades\DB;
  * The caller may also say what becomes of the language stepping down (`$oldOn`, `$oldPublic`): it is
  * switched off or hidden in the same locked step, before the plan is counted, so a draft that swaps
  * a language for another at the plan's limit is not refused for a place it frees itself.
- * Switching on a language that was off counts against the plan's `locales.max`, as
- * ConfigureSiteLocale does. Who may change site settings is the caller's check. Runs inside the
+ * Switching on a language that was off counts against the site's language limit
+ * (Entitlement::localeLimit), as ConfigureSiteLocale does. Who may change site settings is the caller's check. Runs inside the
  * tenant context; the site row lock serializes it with every other language change of the site.
  */
 final readonly class ChangeDefaultSiteLocale
@@ -39,6 +40,7 @@ final readonly class ChangeDefaultSiteLocale
         private CurrentSite $current,
         private Entitlement $entitlement,
         private SiteLocale $locales,
+        private PermalinkConfig $permalinks,
     ) {}
 
     /**
@@ -50,6 +52,11 @@ final readonly class ChangeDefaultSiteLocale
         $oldPublic = $oldOn && $oldPublic;
         if (preg_match('/^[a-z]{2}(-[a-z0-9]{2,8})?$/', $locale) !== 1) {
             throw new SiteLocaleChangeRejectedException('locale_invalid');
+        }
+
+        // `/{default}/…` redirects to the clean path, so a section under that segment would break.
+        if (($section = $this->permalinks->sectionUsingBase($locale)) !== null) {
+            throw new SiteLocaleChangeRejectedException('prefix_in_use', $section);
         }
 
         $siteId = $this->current->id();
@@ -70,7 +77,7 @@ final readonly class ChangeDefaultSiteLocale
                 ->update(['is_default' => false, 'enabled' => $oldOn, 'is_public' => $oldPublic]);
 
             if ($row === null || ! $row->enabled) {
-                $limit = (int) $this->entitlement->featureValue('locales.max');
+                $limit = $this->entitlement->localeLimit();
                 if (SiteLocaleModel::query()->where('enabled', true)->count() >= $limit) {
                     throw new SiteLocaleChangeRejectedException('limit_reached');
                 }

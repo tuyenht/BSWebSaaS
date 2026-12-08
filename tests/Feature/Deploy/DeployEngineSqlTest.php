@@ -67,10 +67,12 @@ it('takes the schema snapshot on a real PostgreSQL, every line matching the engi
 });
 
 it('runs every other query the engine sends', function () use ($engine, $rows): void {
-    preg_match_all('/\bq "(SELECT [^"$]+)"/', $engine(), $m);
+    // a query may hold an escaped quote (COLLATE \"C\"); read it as the shell hands it to psql
+    preg_match_all('/\bq "(SELECT (?:[^"$\\\\]|\\\\")+)"/', $engine(), $m);
     // the one query built from the release's migration list, with a sample list
     expect($engine())->toContain('q "SELECT count(*) FROM migrations WHERE migration IN ($(printf');
-    $queries = [...array_unique($m[1]), "SELECT count(*) FROM migrations WHERE migration IN ('x','y')"];
+    $queries = [...array_unique(str_replace('\\"', '"', $m[1])), "SELECT count(*) FROM migrations WHERE migration IN ('x','y')"];
+    expect($queries)->toContain('SELECT max(migration COLLATE "C") FROM migrations');
 
     expect(count($queries))->toBeGreaterThanOrEqual(6);
     foreach ($queries as $sql) {

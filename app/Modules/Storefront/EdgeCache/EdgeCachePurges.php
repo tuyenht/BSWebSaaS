@@ -28,7 +28,7 @@ final class EdgeCachePurges
      */
     public const array TABLES = [
         'content_block_translations', 'content_blocks',
-        'content_sections', 'entries', 'entry_search_words', 'entry_taxonomies', 'entry_translations', 'form_fields', 'forms',
+        'content_section_categories', 'content_sections', 'entries', 'entry_search_words', 'entry_taxonomies', 'entry_translations', 'form_fields', 'forms',
         'media', 'mediables', 'menu_assignments', 'menu_item_translations', 'menu_items', 'menus',
         'product_images', 'product_site_words', 'product_taxonomies', 'product_translations', 'products', 'redirects', 'routes',
         'site_features', 'site_locales', 'site_modules', 'site_profile_translations', 'site_profiles',
@@ -37,6 +37,9 @@ final class EdgeCachePurges
 
     /** Tenant tables no public page reads: a write to them purges nothing. */
     public const array NOT_SHOWN = [
+        // the website's AI words per month (the admin's «Còn N từ AI»), its AI attempts log and the
+        // words its running AI parts hold
+        'ai_usage_events', 'ai_usage_holds', 'ai_word_usage',
         // where a library block is placed: written with the page that places it, read by the admin
         'block_usages',
         // the contact-button click tally: written by visitors, read by the admin's statistics
@@ -45,14 +48,19 @@ final class EdgeCachePurges
         'form_placements',
         // unpublished drafts and past versions: publishing one writes entries / entry_translations
         'entry_drafts', 'entry_revisions',
-        // what visitors sent through a form, and its words for the inbox search: the admin's inbox
-        'form_submissions', 'lead_search_terms',
+        // what visitors sent through a form, its words for the inbox search and the files sent with
+        // it: the admin's inbox
+        'form_submission_files', 'form_submissions', 'lead_search_terms',
         // admin members: invitations, their roles, the categories a member may edit
         'invitation_category_scopes', 'invitation_roles', 'invitations', 'member_category_scopes',
+        // the website's mail log, its day counts and its mail templates: the admin's email settings
+        'mail_daily', 'mail_logs', 'mail_templates',
         // the admin library's folders: no media address names its folder
         'media_folders',
         // the admin product search's word table (the storefront search reads its own columns)
         'product_search_words',
+        // the website's running totals (stored bytes of its library): the admin's storage meter
+        'site_counters',
         // notices to the website's managers
         'site_notifications',
         // the isolation self-check's rows

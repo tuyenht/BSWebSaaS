@@ -18,8 +18,11 @@ use Throwable;
  * Security notice: two-step sign-in was just switched off on the account — or, with $turnedOn,
  * just switched on (a new sign-in factor). It goes to the account itself — in the bell AND by
  * mail, and cannot be switched off (NotificationKinds: locked) — so someone who took over a
- * session cannot quietly change how the account signs in without its owner hearing. Both read
- * the one locked kind `security.two_factor_disabled`; switching on reads its `enabled` sentence.
+ * session cannot quietly change how the account signs in without its owner hearing. With $moved
+ * it tells that the authenticator app was moved to a new phone (two-step sign-in stays on). All
+ * read the one locked kind `security.two_factor_disabled`; switching on reads its `enabled`
+ * sentence, a move its `moved` sentence. A passkey added or removed (one more way through step
+ * two) reads `passkey_added` / `passkey_removed`, naming the host it works on.
  *
  * Queued like the other tenant mails (WithinSite isolation + re-applied tenant mailer); the
  * in-app row is written by the worker inside that same site context.
@@ -31,10 +34,40 @@ final class TwoFactorDisabledNotification extends Notification implements Should
 
     public int $tries = 3;
 
+    /**
+     * The move to a new phone. A plain property with its own default, not a promoted one: a notice
+     * queued before this field existed unserializes with false instead of an unset property.
+     */
+    private bool $moved = false;
+
+    /** A passkey added (true) or removed (false) on $host; null when the notice is not about one. Plain, like $moved. */
+    private ?bool $passkeyAdded = null;
+
+    private string $host = '';
+
     public function __construct(
         private readonly string $disabledAt,
         private readonly bool $turnedOn = false,
-    ) {}
+        bool $moved = false,
+        ?bool $passkeyAdded = null,
+        string $host = '',
+    ) {
+        $this->moved = $moved;
+        $this->passkeyAdded = $passkeyAdded;
+        $this->host = $host;
+    }
+
+    /** Which event this notice tells: 'disabled', 'enabled', 'moved', 'passkey_added' or 'passkey_removed'. */
+    private function event(): string
+    {
+        return match (true) {
+            $this->passkeyAdded === true => 'passkey_added',
+            $this->passkeyAdded === false => 'passkey_removed',
+            $this->moved => 'moved',
+            $this->turnedOn => 'enabled',
+            default => 'disabled',
+        };
+    }
 
     /**
      * @return list<int>
@@ -46,9 +79,10 @@ final class TwoFactorDisabledNotification extends Notification implements Should
 
     public function failed(Throwable $e): void
     {
-        Audit::record($this->turnedOn ? 'auth.2fa.enabled_notice_failed' : 'auth.2fa.disabled_notice_failed', [
+        Audit::record('auth.2fa.'.$this->event().'_notice_failed', [
             'meta' => ['site_id' => $this->tenantSiteId, 'error' => $e::class],
         ]);
+        $this->recordMailFailure($e);
     }
 
     /**
@@ -61,21 +95,23 @@ final class TwoFactorDisabledNotification extends Notification implements Should
 
     public function toSiteDatabase(object $notifiable): array
     {
-        $sentence = $this->turnedOn ? ['sentence' => 'enabled'] : [];
+        $sentence = $this->event() === 'disabled' ? [] : ['sentence' => $this->event()];
 
-        return ['kind' => 'security.two_factor_disabled', 'data' => [...$sentence, 'at' => $this->disabledAt]];
+        $host = $this->passkeyAdded === null ? [] : ['host' => $this->host];
+
+        return ['kind' => 'security.two_factor_disabled', 'data' => [...$sentence, 'at' => $this->disabledAt, ...$host]];
     }
 
     public function toMail(object $notifiable): MailMessage
     {
         $this->applyTenantMailer();
 
-        $mail = $this->turnedOn ? 'two_factor_enabled' : 'two_factor_disabled';
+        $mail = 'two_factor_'.$this->event();
 
         return (new MailMessage)
             ->subject(__("notifications.mail.{$mail}_subject"))
             ->greeting(__('rbac.invitation.mail_greeting'))
-            ->line(__("notifications.mail.{$mail}_intro", ['at' => $this->disabledAt]))
+            ->line(__("notifications.mail.{$mail}_intro", ['at' => $this->disabledAt, 'host' => $this->host]))
             ->line(__("notifications.mail.{$mail}_action"));
     }
 }

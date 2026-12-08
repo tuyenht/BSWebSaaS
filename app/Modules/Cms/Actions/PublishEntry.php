@@ -3,6 +3,7 @@
 namespace App\Modules\Cms\Actions;
 
 use App\Modules\Cms\Enums\RevisionKind;
+use App\Modules\Cms\Exceptions\ExpiredContentException;
 use App\Modules\Cms\Exceptions\WorkflowGovernedException;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Routing\RouteSync;
@@ -100,6 +101,8 @@ final readonly class PublishEntry
         $from = $entry->status;
 
         if ($gate->allows('publish', $entry)) {
+            // past its end time it would be taken down again at once: the end time is moved or cleared first
+            ExpiredContentException::guard($entry->expires_at);
             $moved = $from !== 'published' || $translation->status !== 'published';
 
             // Atomic: a RouteConflictException from sync must roll back the status flip, or the
@@ -111,7 +114,11 @@ final readonly class PublishEntry
                 $languageWasLive = $translation->status === 'published';
                 $entry->update([
                     'status' => 'published',
-                    'published_at' => $entry->published_at ?? now(),
+                    // «Đăng» means live now: a past date is kept (a post taken down and put back up keeps
+                    // its date), but a schedule still to come becomes now — a post put up early must not
+                    // show a date to come, stay out of search until then, or sit on top of the lists.
+                    // The scheduler (PublishScheduledEntry) keeps the slot: it runs only once it is due.
+                    'published_at' => $entry->published_at !== null && $entry->published_at <= now() ? $entry->published_at : now(),
                     // a post approved for later under a flow since switched off: it is live now, and the
                     // stage it was approved at goes too, so a flow switched back on reads it at its
                     // published stage, not as waiting for review

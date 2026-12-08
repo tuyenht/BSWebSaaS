@@ -59,6 +59,10 @@ it('offers each state the other two moves with their hints, and a static pill to
             ->assertSee(__('catalog.move_archived'))->assertSee(__('catalog.move_archived_hint'))
             ->assertDontSee(__('catalog.move_draft_hint'));
         expect($draft->html())->toContain('aria-haspopup="menu"')->toContain('role="menu"')->toContain(__('catalog.status_pill_name', ['status' => __('catalog.tab_draft')]));
+        expect(substr_count($draft->html(), 'class="list-lmh"'))->toBeGreaterThanOrEqual(1)
+            ->and($draft->html())->toContain('>'.__('catalog.status_menu_label').'</div>');
+        // one colour dot per offered move (draft offers published + archived)
+        expect(preg_match_all('/<span[^>]*data-s="(published|archived)"[^>]*>/', $draft->html()))->toBeGreaterThanOrEqual(2);
 
         Livewire::actingAs($viewer->fresh())->test(Index::class)
             ->assertDontSee(__('catalog.move_published_hint'))
@@ -354,6 +358,21 @@ it('draws the Xem button as the website link on a published row and as the previ
             ->and($html)->toContain('dang-ban</span>')
             // the copy item sits in the menu of every product that has an address, for the narrow card
             ->and(substr_count($html, __('catalog.copy_path')))->toBe(2);
+    });
+});
+
+it('prints the menu divider before the website items as one whole attribute, so the menu script can read it', function (): void {
+    $manager = rowManager();
+
+    app(Tenancy::class)->enter(1, function () use ($manager): void {
+        $live = rowProduct('Đang bán', 'dang-ban', 'published');
+        $live->forceFill(['status' => 'published'])->save();
+
+        $html = Livewire::actingAs($manager)->test(Index::class)->html();
+
+        // a published row has an address, so the divider shows on the narrow card and whenever the Xem button is hidden
+        expect($html)->toContain('x-show="mode === &#039;card&#039; || ! xvVis"')
+            ->and($html)->not->toMatch('/x-show="mode === &#039;card&#039;"[^>]*\|\|/');
     });
 });
 

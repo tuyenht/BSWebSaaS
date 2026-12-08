@@ -17,6 +17,7 @@ use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\SiteSetting;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
@@ -241,8 +242,9 @@ it('marks only the gallery products of the media file\'s own site', function ():
     $picture = app(Tenancy::class)->enter(1, fn (): Media => markProductMedia('a'));
     $otherText = app(Tenancy::class)->enter(2, function () use ($picture): ProductTranslation {
         [$product, $translation] = markProduct('do-ga-site-khac');
-        // A row of the other site pointing at this file (no write path makes one; the mark must not follow it).
-        ProductImage::query()->create(['product_id' => $product->id, 'media_id' => $picture->id, 'position' => 0]);
+        // The other site cannot point a gallery row at this file: the same-site key refuses it.
+        expect(fn () => DB::transaction(fn () => ProductImage::query()->create(['product_id' => $product->id, 'media_id' => $picture->id, 'position' => 0])))
+            ->toThrow(QueryException::class, 'product_images_media_id_same_site_foreign');
         pinProductMarks();
 
         return $translation;
@@ -340,7 +342,8 @@ it('moves the mark when the An Vinh promotion gives an existing product its cove
         $jigs = Taxonomy::query()->create(['vocabulary' => 'product_cat', 'parent_id' => $sanPham->id, 'position' => 0]);
         $jigs->translations()->create(['locale' => 'vi', 'name' => 'Đồ gá', 'slug' => 'do-ga']);
 
-        $post = Entry::query()->create(['type' => 'post', 'status' => 'published', 'published_at' => now(), 'meta' => ['image_url' => 'an-vinh/san-pham/sp-jig-1-abc123def456.jpg']]);
+        // its cover by its row: a storage key in meta is no cover, so no gallery picture comes from it
+        $post = Entry::query()->create(['type' => 'post', 'status' => 'published', 'published_at' => now(), 'cover_media_id' => StorefrontCards::media('sp-jig-1')->id, 'meta' => []]);
         $post->translations()->create([
             'locale' => 'vi', 'title' => 'Ấn bản đồ gá kiểm về phố', 'slug' => 'jig-kiem-1', 'status' => 'published',
             'body' => ['blocks' => [['type' => 'richtext', 'props' => ['heading' => 'Đồ gá kiểm', 'paragraphs' => ['Độ chính xác cao ở']]]]],

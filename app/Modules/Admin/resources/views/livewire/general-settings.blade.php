@@ -1,5 +1,7 @@
 @php
     use App\Modules\Admin\Livewire\GeneralSettings;
+    use App\Modules\Admin\Support\LangBar;
+    use App\Modules\Tenancy\Context\SiteLocale;
     use App\Modules\Tenancy\Support\BusinessHours;
     use Illuminate\Support\Facades\Lang;
     use Illuminate\Support\Js;
@@ -42,31 +44,27 @@
     }
 
     $readOnly = 'bg-surface-muted text-text-muted';
+
+    // The language bar: each language's state from how many of its own fields hold words.
+    $langRows = [];
+    foreach ($i18nDraft as $lc => $row) {
+        $langRows[$lc] = ['done' => count(array_filter($row, static fn (string $v): bool => $v !== '')), 'mark' => null, 'live' => false];
+    }
+    $langBar = LangBar::items($langRows, $locales, $defaultLocale, app(SiteLocale::class)->public(), $lang,
+        count(reset($i18nDraft) ?: []), static fn (): string => '#');
 @endphp
 <x-bs-admin::settings-shell active="general" :unsaved="$changes" :invalid="$errorCount" live-errors first-error="gs-first-error" :first-error-detail="['group' => $firstErrorGroup]">
+    <x-slot:more><x-bs-admin::settings-restore-more :name="__('admin.gs.title')" /></x-slot:more>
     <div class="@container/gs flex flex-col gap-4" data-set-form
          x-data="{ open: {{ Js::from($groupKeys[0]) }}, info: null }"
          x-on:gs-first-error.window="open = $event.detail.group; $nextTick(() => $el.querySelector('[aria-invalid=true]:not([disabled])')?.focus())"
          x-on:keydown.escape="if (info) { const b = $el.querySelector('[aria-controls=\'' + info + '\']'); info = null; b?.focus() }">
 
-        {{-- The language being edited (only on a site with more than one) --}}
+        <x-bs-admin::settings-stamp :stamp="$stamp" />
+
+        {{-- The language being edited (only on a site with more than one): the shared language bar, switching in place --}}
         @if ($multi)
-            <div class="flex flex-wrap items-center gap-2.5 rounded-md border border-border-strong bg-surface-muted px-2.5 py-1.5 max-md:py-1">
-                <x-bs-admin::icon name="ri-translate-2" class="{{ $glyph }} text-text-muted" title="{{ __('admin.gs.lang_title') }}" />
-                <div role="group" aria-label="{{ __('admin.gs.lang_title') }}" class="flex min-w-0 flex-wrap items-center gap-1.5 p-px">
-                    @foreach ($locales as $lc)
-                        <button type="button" wire:click="setLang({{ Js::from($lc) }})" aria-pressed="{{ $lc === $lang ? 'true' : 'false' }}" lang="{{ $lc }}"
-                                @class(['hit-area-row inline-flex min-h-control-row items-center gap-1.5 rounded-md border px-2.5 text-small font-medium',
-                                    'border-primary-text bg-surface text-primary-text shadow-[inset_0_0_0_1px_var(--color-primary-text)]' => $lc === $lang,
-                                    'border-border-input bg-surface text-text hover:bg-surface-hover' => $lc !== $lang])>
-                            {{ $nameOf($lc) }}
-                            @if ($lc === $defaultLocale)
-                                <x-bs-admin::icon name="ri-star-fill" class="size-[min(1.5rem,calc(0.75rem+var(--user-text-boost)))] shrink-0 text-warning-base" title="{{ __('admin.gs.lang_src') }}" />
-                            @endif
-                        </button>
-                    @endforeach
-                </div>
-            </div>
+            <x-bs-admin::lang-bar :langs="$langBar" :manage="route('admin.settings.languages')" pick="setLang" />
         @endif
 
         @if ($errorCount > 0)
@@ -79,24 +77,8 @@
                     $visible = array_values(array_filter($fields, fn (array $f): bool => $f[1] !== 'note' && ($f[0] !== 'moitUrl' || $form['moitOn'] === true)));
                     $bodyId = 'gs-g-'.$group;
                 @endphp
-                <div class="overflow-hidden rounded-[9px] border bg-surface"
-                     x-bind:class="open === {{ Js::from($group) }} ? 'border-primary-text/25 shadow-card' : 'border-border'">
-                    <h2>
-                        <button type="button" class="flex min-h-control-row w-full items-center gap-2.5 px-4 py-3 text-start hover:bg-surface-hover"
-                                x-bind:class="open === {{ Js::from($group) }} && 'bg-primary-soft/60'"
-                                x-on:click="open = open === {{ Js::from($group) }} ? null : {{ Js::from($group) }}"
-                                x-bind:aria-expanded="open === {{ Js::from($group) }} ? 'true' : 'false'" aria-controls="{{ $bodyId }}">
-                            <span class="inline-flex shrink-0 text-text-muted" x-show="open !== {{ Js::from($group) }}"><x-bs-admin::icon name="ri-add" :class="$glyph" /></span>
-                            <span class="inline-flex shrink-0 text-primary-text" x-show="open === {{ Js::from($group) }}" x-cloak><x-bs-admin::icon name="ri-subtract" :class="$glyph" /></span>
-                            <span class="min-w-0 flex-1 text-[calc(0.875rem+var(--user-text-boost))] font-semibold text-text-strong">{{ __('admin.gs.g.'.$group) }}</span>
-                            @if (($groupErrors[$group] ?? 0) > 0)
-                                <span class="shrink-0 rounded-full bg-danger-soft px-2 py-0.5 text-caption font-bold whitespace-nowrap text-danger-text">{{ __('admin.gs.errs', ['count' => $groupErrors[$group]]) }}</span>
-                            @endif
-                            <span class="shrink-0 text-caption whitespace-nowrap text-text-muted">{{ __('admin.gs.items', ['count' => count($visible)]) }}</span>
-                        </button>
-                    </h2>
-                    <div id="{{ $bodyId }}" x-show="open === {{ Js::from($group) }}" @if ($group !== $groupKeys[0]) x-cloak @endif
-                         class="grid items-start gap-x-5 gap-y-4 border-t border-border px-4 pt-4 pb-[18px] @min-[45rem]/gs:grid-cols-2">
+                <x-bs-admin::settings-group :key="$group" :id="$bodyId" :title="__('admin.gs.g.'.$group)" :count="count($visible)" :bad="$groupErrors[$group] ?? 0"
+                                            :first="$group === $groupKeys[0]" class="grid items-start gap-x-5 gap-y-4 @min-[45rem]/gs:grid-cols-2">
                         @foreach ($fields as [$key, $kind, $perLang, $required])
                             @continue($key === 'moitUrl' && $form['moitOn'] !== true)
                             @php
@@ -116,7 +98,7 @@
 
                             @if ($kind === 'note')
                                 <p class="col-span-full flex items-start gap-2 rounded-md border border-info-text/30 bg-info-soft px-3 py-2.5 text-caption leading-relaxed text-info-text" role="note">
-                                    <x-bs-admin::icon name="ri-information" class="mt-px size-[min(1.5rem,calc(0.875rem+var(--user-text-boost)))] shrink-0" />
+                                    <x-bs-admin::icon name="ri-information" class="mt-px size-ic-sm shrink-0" />
                                     <span class="min-w-0">{{ $key === 'region_note' ? __('admin.gs.region_note', ['name' => $nameOf($defaultLocale)]) : __('admin.gs.'.$key) }}</span>
                                 </p>
                                 @continue
@@ -130,7 +112,7 @@
                                             <button type="button" class="hit-area-row inline-flex items-center gap-1 self-start text-caption text-text-muted hover:text-primary-text"
                                                     x-on:click="info = info === '{{ $infoId }}' ? null : '{{ $infoId }}'" x-bind:aria-expanded="info === '{{ $infoId }}' ? 'true' : 'false'"
                                                     aria-controls="{{ $infoId }}" aria-label="{{ __('admin.gs.detail_aria', ['label' => __('admin.gs.f.'.$key)]) }}">
-                                                <x-bs-admin::icon name="ri-information" class="size-[min(1.5rem,calc(0.875rem+var(--user-text-boost)))]" />{{ __('admin.gs.detail') }}
+                                                <x-bs-admin::icon name="ri-information" class="size-ic-sm" />{{ __('admin.gs.detail') }}
                                             </button>
                                             <div id="{{ $infoId }}" role="note" x-show="info === '{{ $infoId }}'" x-cloak
                                                  class="rounded-lg border border-border bg-surface px-3 py-2.5 text-caption leading-relaxed text-text [overflow-wrap:break-word]">{{ $hint }}</div>
@@ -157,7 +139,7 @@
                                         <button type="button" class="hit-area inline-flex size-control shrink-0 items-center justify-center rounded-md text-text-muted hover:text-primary-text aria-expanded:text-primary-text max-md:size-7"
                                                 x-on:click="info = info === '{{ $infoId }}' ? null : '{{ $infoId }}'" x-bind:aria-expanded="info === '{{ $infoId }}' ? 'true' : 'false'"
                                                 aria-controls="{{ $infoId }}" aria-label="{{ __('admin.gs.info_aria') }}">
-                                            <x-bs-admin::icon name="ri-information" class="size-[min(1.5rem,calc(0.875rem+var(--user-text-boost)))]" />
+                                            <x-bs-admin::icon name="ri-information" class="size-ic-sm" />
                                         </button>
                                     @endif
                                 </span>
@@ -232,12 +214,11 @@
                                 @enderror
                             </div>
                         @endforeach
-                    </div>
-                </div>
+                </x-bs-admin::settings-group>
             @endforeach
         </div>
 
     </div>
 
-    <x-bs-admin::toast :message="$toast" :tone="$toastTone" dismiss="dismissToast" :seq="$toastSeq" />
+    <x-bs-admin::toast :message="$toast" :tone="$toastTone" dismiss="dismissToast" :seq="$toastSeq" :undo="$undo !== null ? 'undoRestore' : null" />
 </x-bs-admin::settings-shell>

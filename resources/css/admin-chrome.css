@@ -134,6 +134,8 @@
     --color-topbar-user: #24304d;
     --color-topbar-user-fg: #eef2fa;
     --color-topbar-user-block: rgb(255 255 255 / 0.08); /* user slab */
+    --color-topbar-button-hover: rgb(255 255 255 / 0.08);
+    --color-topbar-press: rgb(255 255 255 / 0.08);    /* a pressed icon button keeps the hover fill (board 01) */
 
     /* sidebar (dark preset under a dark scheme) — a fixed night navy, not the brand */
     --color-sidebar-bg: #111a30;
@@ -179,9 +181,11 @@
 :root[data-topbar='dark'] {
     --color-topbar-bg: var(--color-primary);
     --color-topbar-border: var(--color-primary);
-    --color-topbar-fg-strong: rgb(255 255 255 / 0.85);
+    --color-topbar-fg-strong: #ffffff;                 /* the icon buttons' ink and the user name (board 01 --tb-tx) */
     --color-topbar-fg: rgb(255 255 255 / 0.85);        /* icons + role line + platform links */
-    --color-topbar-hover: rgb(255 255 255 / 0.14);
+    --color-topbar-hover: rgb(255 255 255 / 0.14);     /* the menu tile and the logo under the pointer */
+    --color-topbar-button-hover: rgb(0 0 0 / 0.12);    /* an icon button under the pointer (board 01 --tb-hv) */
+    --color-topbar-press: rgb(0 0 0 / 0.2);       /* pressed icon button on the brand bar (board 01) */
     --color-topbar-search: rgb(255 255 255 / 0.05);
     --color-topbar-search-fg: #ffffff;
     --color-topbar-search-border: rgb(255 255 255 / 0.08); /* vz-ref: borderless field */
@@ -200,9 +204,11 @@
     :root[data-topbar='auto']:not([data-bs-theme='dark'], [data-theme='dark']) { /* legacy-token-ok: AdminChromeResolver still writes this attribute */
         --color-topbar-bg: var(--color-primary);
         --color-topbar-border: var(--color-primary);
-        --color-topbar-fg-strong: rgb(255 255 255 / 0.85);
+        --color-topbar-fg-strong: #ffffff;                 /* the icon buttons' ink and the user name (board 01 --tb-tx) */
         --color-topbar-fg: rgb(255 255 255 / 0.85);        /* icons + role line + platform links */
-        --color-topbar-hover: rgb(255 255 255 / 0.14);
+        --color-topbar-hover: rgb(255 255 255 / 0.14);     /* the menu tile and the logo under the pointer */
+        --color-topbar-button-hover: rgb(0 0 0 / 0.12);    /* an icon button under the pointer (board 01 --tb-hv) */
+        --color-topbar-press: rgb(0 0 0 / 0.2);       /* pressed icon button on the brand bar (board 01) */
         /* The search field and the avatar stay light on the brand bar, as the board draws them. */
         --color-topbar-search: #f3f3f9;
         --color-topbar-search-fg: var(--color-text);
@@ -360,6 +366,13 @@
     :root:is([data-sidebar-size='sm'], [data-sidebar-fold]) :where(.admin-shell-wrapper) .admin-sidebar nav > ul > li > div > button,
     :root:is([data-sidebar-size='sm'], [data-sidebar-fold]) :where(.admin-shell-wrapper) .admin-sidebar .sidebar-brand-link {
         justify-content: center;
+    }
+
+    /* …and the current page's group row (open or not) carries the current-row bar and fill, since
+       its child link is hidden: the rail still shows where the reader is. */
+    :root:is([data-sidebar-size='sm'], [data-sidebar-fold]) :where(.admin-shell-wrapper) .admin-sidebar .is-trail {
+        background-color: var(--color-sidebar-active);
+        box-shadow: inset 3px 0 0 var(--color-sidebar-fg-active);
     }
 
     /* Collapsed rail = icons only → nested submenus stay hidden inline… */
@@ -697,4 +710,19 @@
 
 .admin-content:has(> [data-support-bar='1']) > .admin-topbar {
     top: var(--support-bar-h);
+}
+
+/* A top-level screen (the layout marks its <main> data-top-level: the shell board's `lvl1` screens and
+   those whose head carries a short main button for this reader) on a phone or a short landscape screen:
+   the shared screen head's trail steps aside, the menu is the way back, and the head sits 12px above
+   what follows (board shell-header.css, .hdr-row[data-ls="1"]). The layout decides, so a Livewire
+   redraw of the screen keeps it. */
+@media (max-width: 599.98px), (max-height: 500px) {
+    main[data-top-level] [data-screen-head] > nav {
+        display: none;
+    }
+
+    main[data-top-level] [data-screen-head] {
+        margin-bottom: calc(12px - var(--screen-head-gap, 0px));
+    }
 }

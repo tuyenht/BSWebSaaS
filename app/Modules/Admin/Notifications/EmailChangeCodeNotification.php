@@ -6,7 +6,6 @@ namespace App\Modules\Admin\Notifications;
 
 use App\Modules\Admin\Notifications\Concerns\QueuesTenantMail;
 use App\Modules\Audit\Facades\Audit;
-use App\Modules\Shared\Support\Cast;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
@@ -18,7 +17,8 @@ use Throwable;
  * second step (no authenticator app), or to the new address to prove the member reads it. Sent
  * on demand to the address captured when the code was made, never through the account, so a
  * queued mail cannot follow the account to another address. Queued and retried like the sign-in
- * code (EmailOtpNotification); a final failure goes on record.
+ * code (EmailOtpNotification); a final failure goes on record. Through the platform's outbox only:
+ * the code changes the sign-in email of the account every website shares.
  */
 final class EmailChangeCodeNotification extends Notification implements ShouldQueue
 {
@@ -50,6 +50,7 @@ final class EmailChangeCodeNotification extends Notification implements ShouldQu
             'actor_id' => $this->actorId,
             'meta' => ['site_id' => $this->tenantSiteId, 'error' => $e::class, 'to' => $this->toNewAddress ? 'new' : 'current'],
         ]);
+        $this->recordMailFailure($e);
     }
 
     /**
@@ -60,14 +61,19 @@ final class EmailChangeCodeNotification extends Notification implements ShouldQu
         return ['mail'];
     }
 
+    protected function platformOutboxOnly(): bool
+    {
+        return true;
+    }
+
     public function toMail(object $notifiable): MailMessage
     {
-        $this->applyTenantMailer();
+        $this->applyPlatformMailer();
         $which = $this->toNewAddress ? 'new' : 'current';
 
         return (new MailMessage)
             ->subject(__("notifications.mail.email_change_{$which}_subject"))
-            ->greeting(Cast::string(config('admin.brand.name')))
+            ->greeting(__('rbac.invitation.mail_greeting'))
             ->line(__("notifications.mail.email_change_{$which}_intro"))
             ->line('# '.$this->code)
             ->line(__("notifications.mail.email_change_{$which}_outro", ['minutes' => $this->minutes]));

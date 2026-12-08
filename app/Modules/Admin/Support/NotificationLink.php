@@ -35,10 +35,13 @@ final class NotificationLink
             'lead.new' => ($lead = self::ulid($data['submission'] ?? null)) !== null
                 ? self::to(route('admin.forms.show', ['ulid' => $lead], false), 'lead') : null,
             'system.domain_problem', 'security.domain_taken_over' => self::to(route('admin.settings.domains', absolute: false), 'domains'),
-            // The one kind also tells of two-step sign-in turned ON ('enabled'): nothing to turn back on there.
-            'security.two_factor_disabled' => ($data['sentence'] ?? null) === 'enabled'
-                ? self::to(route('admin.account', ['tab' => 'security'], false), 'security')
-                : self::to(route('admin.settings.security', absolute: false), 'two_factor'),
+            // The one kind also tells of two-step sign-in turned ON ('enabled') and of the app moved to a
+            // new phone ('moved', it stays on), and of a passkey added or removed: nothing to turn back
+            // on there, so they lead to the reader's own account security, on the plane they read it on.
+            'security.two_factor_disabled' => match ($data['sentence'] ?? null) {
+                'enabled', 'moved', 'passkey_added', 'passkey_removed' => self::to(route(AdminPlane::prefix().'.account', ['tab' => 'security'], false), 'security'),
+                default => self::to(route('admin.settings.security', absolute: false), 'two_factor'),
+            },
             'security.new_device_login' => self::to(route('admin.settings.security', absolute: false), 'devices'),
             'system.storage_near_limit' => self::to(route('admin.media.index', absolute: false), 'media'),
             // the member who asked, their roles panel open (Thành viên checks the reader may change them)

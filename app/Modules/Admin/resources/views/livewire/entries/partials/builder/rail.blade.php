@@ -1,0 +1,138 @@
+{{-- The builder's left panel (board 27:470-537): «Thêm Khối» — the hint, «Mẫu trang dựng sẵn» (opens the
+     template dialog, builder/templates), «Khối dùng chung» (opens «Chèn khối dùng chung», for a host that offers it), then every kind by group with a search that ignores
+     Vietnamese marks; a click adds the block at the end of the page and selects it — and «Bố cục»: one
+     row per block, a click selects it (its form opens on the right), with «Lên» / «Xuống» / «Xóa»
+     («Xóa khối?» asks first). Written text (a post's document) is one row that is not selected: it is
+     written in the editor's «Soạn thảo». A drawer at 1023px and below. Takes $blocks, $kinds,
+     $availableTypes, $sharedPicker, $refs, $prose, $proseBlank, $askDelete, $localeLabel and $unit. --}}
+@php
+    $groups = \App\Modules\Admin\Support\BlockKinds::groups($availableTypes);
+    $libIcon = 'size-[calc(1.0625rem+var(--user-text-boost)*0.5)]';
+    $miniGlyph = 'size-[calc(0.9375rem+var(--user-text-boost)*0.5)]';
+    $last = count($blocks) - 1;
+@endphp
+<div class="pb-left" id="pb-left" role="complementary" aria-label="{{ __('entries.pb.rail') }}">
+    <div class="pb-tabs">
+        <span class="pb-dclose">
+            <button type="button" class="pb-ib pb-ib--sq border-0" x-ref="leftClose" x-on:click="closeDrawer()" title="{{ __('entries.pb.close_panel') }}" aria-label="{{ __('entries.pb.close_panel') }}">
+                <x-bs-admin::icon name="ri-close" class="size-5" />
+            </button>
+        </span>
+        <div role="tablist" class="contents" aria-label="{{ __('entries.pb.rail') }}">
+            <button type="button" role="tab" class="pb-tab" id="pb-tab-lib" x-ref="tabLib" aria-controls="pb-pane-lib"
+                    x-on:click="tab = 'lib'" x-bind:aria-selected="tab === 'lib' ? 'true' : 'false'" aria-selected="true" x-bind:tabindex="tab === 'lib' ? 0 : -1"
+                    x-on:keydown.right.prevent="tab = 'outline'; $nextTick(() => $refs.tabOutline.focus())" x-on:keydown.left.prevent="tab = 'outline'; $nextTick(() => $refs.tabOutline.focus())">
+                <x-bs-admin::icon name="ri-add-box" :class="$miniGlyph" />{{ __('entries.pb.tab_lib') }}
+            </button>
+            <button type="button" role="tab" class="pb-tab" id="pb-tab-outline" x-ref="tabOutline" aria-controls="pb-pane-outline"
+                    x-on:click="tab = 'outline'" x-bind:aria-selected="tab === 'outline' ? 'true' : 'false'" aria-selected="false" x-bind:tabindex="tab === 'outline' ? 0 : -1" tabindex="-1"
+                    x-on:keydown.right.prevent="tab = 'lib'; $nextTick(() => $refs.tabLib.focus())" x-on:keydown.left.prevent="tab = 'lib'; $nextTick(() => $refs.tabLib.focus())">
+                <x-bs-admin::icon name="ri-node-tree" :class="$miniGlyph" />{{ __('entries.pb.tab_outline') }}
+            </button>
+        </div>
+    </div>
+
+    <div class="pb-sc px-3 pt-2.5 pb-4" id="pb-pane-lib" role="tabpanel" aria-labelledby="pb-tab-lib" x-show="tab === 'lib'">
+        <p class="pb-hint">{{ __('entries.pb.lib_hint') }}</p>
+        <button type="button" class="pb-lib pb-lib--tpl" x-on:click="$dispatch('bs-tpl-pick')" data-tpl-open>
+            <span class="pb-lib__ic" aria-hidden="true"><x-bs-admin::icon name="ri-layout-grid" :class="$libIcon" /></span>
+            <span class="pb-lib__tx"><span class="pb-lib__n">{{ __('entries.pb.tpl_card') }}</span><span class="pb-lib__d">{{ __('entries.pb.tpl_card_d') }}</span></span>
+        </button>
+        @if ($sharedPicker ?? null)
+            <button type="button" class="pb-lib pb-lib--ref mb-2.5" x-on:click="$dispatch('bs-ref-pick')" data-ref-open="rail">
+                <span class="pb-lib__ic bg-[color-mix(in_srgb,var(--color-primary-text)_12%,var(--color-surface))] text-primary-text" aria-hidden="true"><x-bs-admin::icon name="ri-stack" :class="$libIcon" /></span>
+                <span class="pb-lib__tx"><span class="pb-lib__n text-primary-text">{{ __('entries.block.reusable_ref') }}</span><span class="pb-lib__d">{{ __('entries.ref.add_hint') }}</span></span>
+            </button>
+        @endif
+        <p class="pb-div" aria-hidden="true">{{ __('entries.pb.each') }}</p>
+        <label class="pb-search">
+            <x-bs-admin::icon name="ri-search" class="size-4 shrink-0 text-text-muted" />
+            <span class="sr-only">{{ __('entries.pb.search_label') }}</span>
+            <input type="search" class="field border-0 bg-transparent" x-model="q" placeholder="{{ __('entries.pb.search') }}" autocomplete="off" x-on:keydown.escape.stop="q = ''">
+        </label>
+        <div class="flex flex-col gap-2">
+            @foreach ($groups as $group)
+                <div x-data="{ fold: false }" x-show="hits(@js($group['types'])) > 0">
+                    <button type="button" class="pb-grp" x-on:click="fold = ! fold" x-bind:aria-expanded="fold ? 'false' : 'true'" aria-expanded="true" aria-controls="pb-grp-{{ $group['key'] }}">
+                        <x-bs-admin::icon name="ri-arrow-down-s" class="size-4 shrink-0 transition-transform" x-bind:class="fold && '-rotate-90'" />
+                        <span>{{ $group['label'] }}</span>
+                        <span class="pb-grp__n" x-text="hits(@js($group['types']))">{{ count($group['types']) }}</span>
+                    </button>
+                    <ul class="pb-items" id="pb-grp-{{ $group['key'] }}" x-show="! fold">
+                        @foreach ($group['types'] as $type)
+                            @php $kind = $kinds[$type] ?? \App\Modules\Admin\Support\BlockKinds::of($type); @endphp
+                            <li x-show="hit('{{ $type }}')">
+                                <button type="button" class="pb-lib" x-on:click="add('{{ $type }}')" x-bind:disabled="busy">
+                                    <span class="pb-lib__ic {{ $kind['tint'] }}" aria-hidden="true"><x-bs-admin::icon :name="$kind['icon']" :class="$libIcon" /></span>
+                                    <span class="pb-lib__tx"><span class="pb-lib__n">{{ $kind['label'] }}</span><span class="pb-lib__d">{{ \App\Modules\Admin\Support\BlockKinds::hint($type) }}</span></span>
+                                </button>
+                            </li>
+                        @endforeach
+                    </ul>
+                </div>
+            @endforeach
+            <p class="pb-hint text-center" role="status" x-show="q.trim() !== '' && hits(@js($availableTypes)) === 0" style="display: none"
+               x-text="say('search_none', { q: q.trim() })"></p>
+        </div>
+    </div>
+
+    <div class="pb-sc px-2.5 pt-2.5 pb-4" id="pb-pane-outline" role="tabpanel" aria-labelledby="pb-tab-outline" x-show="tab === 'outline'" style="display: none">
+        @if ($prose)
+            @if ($proseBlank)
+                <p class="pb-hint p-4 text-center">{{ __('entries.pb.outline_empty') }}</p>
+            @else
+                <ol class="pb-rows">
+                    <li class="pb-row">
+                        <span class="pb-row__b cursor-default">
+                            <x-bs-admin::icon name="ri-text-block" class="size-4 shrink-0 text-warning-text" />
+                            <span>{{ __('entries.ed.builder_prose_label') }}</span>
+                        </span>
+                        <span class="pb-act">
+                            <button type="button" class="pb-mini pb-mini--del" x-bind:disabled="busy" title="{{ __('entries.pb.remove') }}" aria-label="{{ __('entries.pb.remove') }}: {{ __('entries.ed.builder_prose_label') }}"
+                                    x-on:click="{{ $askDelete(__('entries.ed.del_prose_text', ['lang' => $localeLabel])) }}.then(ok => ok && $wire.clearProse())">
+                                <x-bs-admin::icon name="ri-delete-bin" :class="$miniGlyph" />
+                            </button>
+                        </span>
+                    </li>
+                </ol>
+            @endif
+        @elseif ($blocks === [])
+            <p class="pb-hint p-4 text-center">{{ __('entries.pb.outline_empty') }}</p>
+        @else
+            <ol class="pb-rows">
+                @foreach ($blocks as $i => $block)
+                    @php
+                        $i = (int) $i;
+                        $kind = $kinds[$block['type']] ?? \App\Modules\Admin\Support\BlockKinds::of($block['type']);
+                        $rowName = $pbNames[$i] ?? $kind['label'];
+                    @endphp
+                    <li class="pb-row" wire:key="pb-row-{{ $i }}" x-bind:data-on="sel === {{ $i }}">
+                        <button type="button" class="pb-row__b" data-pb-pick="{{ $i }}" x-on:click="pick({{ $i }})" x-bind:aria-pressed="sel === {{ $i }} ? 'true' : 'false'" aria-pressed="false"
+                                aria-label="{{ __('entries.pb.pick', ['name' => $rowName]) }}">
+                            <x-bs-admin::icon :name="$kind['icon']" class="size-[calc(0.9375rem+var(--user-text-boost)*0.5)] shrink-0 {{ \Illuminate\Support\Str::after($kind['tint'], ' ') }}" />
+                            <span>{{ $rowName }}</span>
+                        </button>
+                        <span class="pb-act">
+                            <button type="button" class="pb-mini" data-pb-dup="{{ $i }}" x-on:click="dup({{ $i }})" x-bind:disabled="busy"
+                                    title="{{ __('entries.pb.dup') }}" aria-label="{{ __('entries.pb.dup') }}: {{ $rowName }}">
+                                <x-bs-admin::icon name="ri-file-copy" :class="$miniGlyph" />
+                            </button>
+                            <button type="button" class="pb-mini" data-pb-move="{{ $i }}:-1" x-on:click="move({{ $i }}, -1)" @disabled($i === 0) x-bind:disabled="busy || {{ $i === 0 ? 'true' : 'false' }}"
+                                    title="{{ __('entries.pb.up') }}" aria-label="{{ __('entries.pb.up') }}: {{ $rowName }}">
+                                <x-bs-admin::icon name="ri-arrow-up" :class="$miniGlyph" />
+                            </button>
+                            <button type="button" class="pb-mini" data-pb-move="{{ $i }}:1" x-on:click="move({{ $i }}, 1)" @disabled($i === $last) x-bind:disabled="busy || {{ $i === $last ? 'true' : 'false' }}"
+                                    title="{{ __('entries.pb.down') }}" aria-label="{{ __('entries.pb.down') }}: {{ $rowName }}">
+                                <x-bs-admin::icon name="ri-arrow-down" :class="$miniGlyph" />
+                            </button>
+                            <button type="button" class="pb-mini pb-mini--del" data-pb-del="{{ $i }}" x-bind:disabled="busy" title="{{ __('entries.pb.remove') }}" aria-label="{{ __('entries.pb.remove') }}: {{ $rowName }}"
+                                    x-on:click="remove({{ $i }})">
+                                <x-bs-admin::icon name="ri-delete-bin" :class="$miniGlyph" />
+                            </button>
+                        </span>
+                    </li>
+                @endforeach
+            </ol>
+        @endif
+    </div>
+</div>

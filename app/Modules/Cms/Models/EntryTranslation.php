@@ -21,6 +21,8 @@ use Illuminate\Support\Carbon;
  * it (a team or department, free text linked to no staff account; empty = the site's business). It
  * is not main content, so changing it alone never moves the content mark. cover_alt is this
  * language's words for the entry's featured image (null: the picture's own words, then the title).
+ * focus_keyword is the words an editor wants this language found by («Từ khóa muốn lên top»): the
+ * editor's own note, never shown on the website, and not main content either.
  *
  * @property int $site_id
  * @property int $entry_id
@@ -35,6 +37,7 @@ use Illuminate\Support\Carbon;
  * @property string $status
  * @property string|null $author_name
  * @property string|null $cover_alt
+ * @property string|null $focus_keyword
  * @property Carbon|null $content_changed_at when the page's main content last changed (TracksContentChange)
  */
 class EntryTranslation extends Model
@@ -76,10 +79,25 @@ class EntryTranslation extends Model
      * The same way, a body saved, a language added with form blocks or removed, or a moved row brings
      * this language's rows of `form_placements` in line with its «Biểu mẫu» blocks (EntryFormPlacements,
      * which writes only what differs), so «Xem trang có biểu mẫu» never scans page bodies.
+     *
+     * A body set equal to the stored one (SanitizedPageBody::compare: in any key order, a number
+     * spelled as text, or with only the block ids an older body gains on opening) keeps the stored
+     * value on the model too, so what reads the row after the save (a revision's snapshot) sees the
+     * body as stored, and a save that leaves the body alone (status, title) never rewrites it.
      */
     #[\Override]
     protected static function booted(): void
     {
+        static::saving(static function (self $row): void {
+            $attributes = $row->getAttributes();
+            // Only a body that was set equal to the stored one: setting the stored body again goes through
+            // the cast, which cleans it, so a body left untouched (status or title saves) is never set, or
+            // one stored under an older rule set would be rewritten by a save that never touched it.
+            if ($row->exists && array_key_exists('body', $attributes) && ! $row->isDirty('body')
+                && $attributes['body'] !== $row->getRawOriginal('body')) {
+                $row->setAttribute('body', $row->getOriginal('body'));
+            }
+        });
         $sync = static function (self $row): void {
             $attributes = $row->getAttributes();
             if (array_key_exists('title', $attributes) && array_key_exists('excerpt', $attributes)) {

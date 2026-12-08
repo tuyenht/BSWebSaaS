@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Livewire\Settings;
 
+use App\Modules\Admin\Livewire\Concerns\ConsoleOnly;
 use App\Modules\Admin\Support\SiteDomains;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
@@ -30,6 +31,7 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\View\View;
 use Livewire\Attributes\Locked;
+use Livewire\Attributes\Renderless;
 use Livewire\Component;
 use Throwable;
 
@@ -52,9 +54,18 @@ use Throwable;
  */
 final class Domains extends Component
 {
+    use ConsoleOnly;
+
+    /** Dispatched (embedded only) after a change, so the website page re-reads its address. */
+    public const string CHANGED = 'site-domains-changed';
+
     /** The site, when the platform console opened the page; null on the site's own admin. */
     #[Locked]
     public ?string $siteUlid = null;
+
+    /** Drawn inside the console's website page (its «Tên miền» tab), which already has the title. */
+    #[Locked]
+    public bool $embedded = false;
 
     public bool $addOpen = false;
 
@@ -122,13 +133,23 @@ final class Domains extends Component
 
     private ?Site $consoleSite = null;
 
-    /** This request's read of the site's names; every change goes through domains(), which drops it. */
+    /** This request's read of the site's names; every change goes through change(), which drops it. */
     private ?DomainOverview $overviewMemo = null;
 
-    public function mount(?string $ulid = null): void
+    /** A change was handed to SiteDomains in this request and the website page has not been told yet. */
+    private bool $touched = false;
+
+    /** The page the console opened for one site is the console's face (ConsoleOnly); a site's own admin is not. */
+    protected function isConsoleFace(): bool
+    {
+        return $this->siteUlid !== null;
+    }
+
+    public function mount(?string $ulid = null, bool $embedded = false): void
     {
         if ($ulid !== null) {
             $this->siteUlid = $ulid;
+            $this->embedded = $embedded;
             $this->authorizeView();
             $this->site();
         } else {
@@ -230,7 +251,7 @@ final class Domains extends Component
         }
 
         try {
-            $created = $this->domains()->attach($this->user(), $this->addName, null, $this->addWww, $this->site());
+            $created = $this->change(fn (SiteDomains $d) => $d->attach($this->user(), $this->addName, null, $this->addWww, $this->site()));
         } catch (DomainChangeRejectedException $e) {
             $this->addError('addName', $this->attachMessage($e->getMessage(), $this->addName));
 
@@ -241,8 +262,10 @@ final class Domains extends Component
         $this->addedName = $name;
         $this->addStep = 2;
         $this->seen[$name] = 'wait';
+        $this->announceChange();
     }
 
+    #[Renderless]
     public function closeAdd(): void
     {
         $this->authorizeView();
@@ -273,7 +296,7 @@ final class Domains extends Component
                 return;
             }
 
-            $result = $this->domains()->check($this->user(), $group->runs, $this->site());
+            $result = $this->change(fn (SiteDomains $d) => $d->check($this->user(), $group->runs, $this->site()));
             $this->checked($group, $result);
         });
     }
@@ -282,7 +305,7 @@ final class Domains extends Component
     {
         $this->withGroup($name, function (DomainGroup $group): void {
             try {
-                $this->domains()->enableHttps($this->user(), $group->runs, $this->site());
+                $this->change(fn (SiteDomains $d) => $d->enableHttps($this->user(), $group->runs, $this->site()));
             } catch (DomainChangeRejectedException $e) {
                 if ($e->getMessage() !== 'too_many_attempts') {
                     throw $e;
@@ -331,7 +354,7 @@ final class Domains extends Component
             }
 
             try {
-                $this->domains()->chooseRunningSpelling($this->user(), $group->alt, $this->site());
+                $this->change(fn (SiteDomains $d) => $d->chooseRunningSpelling($this->user(), $group->alt, $this->site()));
             } catch (DomainChangeRejectedException $e) {
                 $this->flash($this->spellingRejection($e->getMessage(), $group->alt), 'error');
 
@@ -354,7 +377,7 @@ final class Domains extends Component
         }
 
         $this->withGroup(DomainName::pairKey($host), function () use ($host): void {
-            $this->domains()->chooseRunningSpelling($this->user(), $host, $this->site());
+            $this->change(fn (SiteDomains $d) => $d->chooseRunningSpelling($this->user(), $host, $this->site()));
             $this->clearToast();
         });
     }
@@ -376,11 +399,11 @@ final class Domains extends Component
             $site = $this->site();
 
             if ($kind === 'primary') {
-                $this->domains()->makePrimary($actor, $group->runs, $site);
+                $this->change(fn (SiteDomains $d) => $d->makePrimary($actor, $group->runs, $site));
                 $this->flash(__('admin.domains_toast_primary_set', ['host' => DomainName::display($group->runs)]));
             } elseif ($kind === 'spelling' && $group->alt !== null) {
                 try {
-                    $this->domains()->chooseRunningSpelling($actor, $group->alt, $site);
+                    $this->change(fn (SiteDomains $d) => $d->chooseRunningSpelling($actor, $group->alt, $site));
                 } catch (DomainChangeRejectedException $e) {
                     $this->flash($this->spellingRejection($e->getMessage(), $group->alt), 'error');
 
@@ -388,7 +411,7 @@ final class Domains extends Component
                 }
                 $this->flash(__('admin.domains_toast_spelling_set', ['host' => DomainName::display($group->alt)]));
             } elseif ($kind === 'remove') {
-                $this->domains()->remove($actor, $group->runs, $site);
+                $this->change(fn (SiteDomains $d) => $d->remove($actor, $group->runs, $site));
                 unset($this->seen[$group->name], $this->panels[$group->name], $this->apex[$group->name]);
                 $message = __('admin.domains_toast_removed', ['name' => DomainName::display($group->name)]);
 
@@ -401,6 +424,7 @@ final class Domains extends Component
         });
     }
 
+    #[Renderless]
     public function cancelConfirm(): void
     {
         $this->authorizeView();
@@ -411,7 +435,7 @@ final class Domains extends Component
     {
         $this->withGroup($name, function (DomainGroup $group): void {
             try {
-                $this->domains()->requestHelp($this->user(), $group->runs, $this->site());
+                $this->change(fn (SiteDomains $d) => $d->requestHelp($this->user(), $group->runs, $this->site()));
             } catch (DomainChangeRejectedException $e) {
                 if ($e->getMessage() !== 'too_many_attempts') {
                     throw $e;
@@ -466,12 +490,13 @@ final class Domains extends Component
 
         if ($this->mayManage() && ! $this->supportActive()) {
             try {
-                $this->domains()->choosePointing($this->user(), $group->runs, $option === 'ip' ? PointingMethod::ARecord : PointingMethod::Alias, $this->site());
+                $this->change(fn (SiteDomains $d) => $d->choosePointing($this->user(), $group->runs, $option === 'ip' ? PointingMethod::ARecord : PointingMethod::Alias, $this->site()));
             } catch (DomainChangeRejectedException $e) {
                 $this->flash($this->rejectionMessage($e->getMessage()), 'error');
 
                 return;
             }
+            $this->announceChange();
         }
 
         $this->apex[$group->name] = $option;
@@ -788,6 +813,19 @@ final class Domains extends Component
             $change($group);
         } catch (DomainChangeRejectedException $e) {
             $this->flash($this->rejectionMessage($e->getMessage()), 'error');
+
+            return;
+        }
+
+        $this->announceChange();
+    }
+
+    /** Inside the website page the address in its header must follow a change made in this tab. */
+    private function announceChange(): void
+    {
+        if ($this->embedded && $this->touched) {
+            $this->touched = false;
+            $this->dispatch(self::CHANGED);
         }
     }
 
@@ -895,11 +933,22 @@ final class Domains extends Component
         return $user;
     }
 
-    private function domains(): SiteDomains
+    /**
+     * Every change goes through here: it drops this request's read of the names, and only a change
+     * that went through (no rejection thrown) is marked for the website page's header.
+     *
+     * @template T
+     *
+     * @param  Closure(SiteDomains): T  $call
+     * @return T
+     */
+    private function change(Closure $call): mixed
     {
         $this->overviewMemo = null;
+        $result = $call(app(SiteDomains::class));
+        $this->touched = true;
 
-        return app(SiteDomains::class);
+        return $result;
     }
 
     private function serverIp(): ?string

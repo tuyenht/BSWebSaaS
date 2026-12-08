@@ -171,7 +171,7 @@ jobs:
           extensions: pdo_pgsql, pgsql, redis, intl, zip, bcmath, gd, pcntl, sodium, pdo_sqlite, sqlite3
           # Mirror docker/frankenphp/conf.d/app.ini so the runtime matches dev/prod: the browser-upload
           # ceiling stays at/above the 10MB media cap (UploadMediaTest guards this — stock 2M/8M fall below).
-          ini-values: upload_max_filesize=12M, post_max_size=16M, memory_limit=256M
+          ini-values: upload_max_filesize=21M, post_max_size=64M, memory_limit=256M
           coverage: none
           tools: composer:v2
 
@@ -270,7 +270,7 @@ jobs:
           extensions: pdo_pgsql, pgsql, redis, intl, zip, bcmath, gd, pcntl, sodium, pdo_sqlite, sqlite3
           # Mirror docker/frankenphp/conf.d/app.ini so the runtime matches dev/prod: the browser-upload
           # ceiling stays at/above the 10MB media cap (UploadMediaTest guards this — stock 2M/8M fall below).
-          ini-values: upload_max_filesize=12M, post_max_size=16M, memory_limit=256M
+          ini-values: upload_max_filesize=21M, post_max_size=64M, memory_limit=256M
           coverage: none
           tools: composer:v2
 
@@ -303,6 +303,21 @@ jobs:
       # tests alone, ModuleBoundariesTest about 450M of it, ArchTest about 250M), and it always
       # landed in the last shard, which then ran out of 1G however many shards there were. On its
       # own it gets 2G; the shards keep 1G.
+      # qpdf counts the pages of uploaded PDFs (App\Modules\Media\Services\PdfPages); its real-binary
+      # test skips without it. Every Pest shard installs it: which shard a test class lands in follows
+      # tests/.pest/shards.json and moves whenever that file is rebuilt. The runner's extra package
+      # sources (packages.microsoft.com answered 403 once) must not fail the step: the update may
+      # fail in part, and only the install, retried, decides.
+      - name: Install qpdf (PDF page counts)
+        if: matrix.shard != 'arch'
+        run: |
+          for try in 1 2 3; do
+            sudo apt-get update -qq || echo "apt-get update did not reach every source (try $try)"
+            if sudo apt-get install -y --no-install-recommends qpdf; then exit 0; fi
+            sleep 10
+          done
+          echo "qpdf could not be installed after 3 tries"; exit 1
+
       - name: Pest (unit · feature · arch · query-budget) shard ${{ matrix.shard }}
         env:
           SHARD: ${{ matrix.shard }}
@@ -310,6 +325,14 @@ jobs:
           if [ "$SHARD" = arch ]; then
             php -d memory_limit=2G vendor/bin/pest --testsuite=Arch
           else
+            # --shard first lists the suite in a child `php` that does not get this command's
+            # -d flag: it read php.ini's 256M and ran out while loading the test files (measured
+            # 02/12/2026: about 263M to list 12,600 tests outside Arch, so any branch adding tests
+            # tipped it). An extra ini file, scanned after php.ini, gives the child the same 1G.
+            mkdir -p "$RUNNER_TEMP/pest-ini"
+            printf 'memory_limit=1G\n' > "$RUNNER_TEMP/pest-ini/memory.ini"
+            export PHP_INI_SCAN_DIR="${PHP_INI_SCAN_DIR:-$(php -r 'echo PHP_CONFIG_FILE_SCAN_DIR;')}:$RUNNER_TEMP/pest-ini"
+            php -r 'echo "memory_limit for the listing: ", ini_get("memory_limit"), PHP_EOL;'
             php -d memory_limit=1G vendor/bin/pest --exclude-testsuite=Arch --shard="$SHARD"
           fi
 
@@ -379,6 +402,11 @@ jobs:
 
       - name: JS unit tests (tree drag rule)
         run: node --test 'tests/js/*.test.mjs'
+
+      # The media Worker (deploy/media-worker/, deployed apart with wrangler): what the file host serves,
+      # its safety headers and the legacy-folder 301s. Pure Node, no deps.
+      - name: Media Worker unit tests
+        run: node --test deploy/media-worker/test/worker.test.js
 
       # The storefront slider's behaviour (rotation, pause, keys, reduced motion) in jsdom.
       - name: Storefront slider behaviour
@@ -512,12 +540,15 @@ jobs:
       # scripts/cwv-serve.php with the 320 px copies in w320/, as the media Worker resizes. The
       # serving step below sets MEDIA_DRIVER/MEDIA_CF_BASE; a media host equal to the site's host
       # would make provisioning refuse the name, so it is not set job-wide.
+      # The photos' keys sit under the site's own random code, so the folder is asked for.
       - name: Seed the measurement pages
         run: |
           php artisan site:seed-measurement --host="${CWV_HOST}"
-          mkdir -p public/cwv-media/cwv/library/w320
-          cp tests/Fixtures/cwv/*.webp public/cwv-media/cwv/library/
-          cp tests/Fixtures/cwv/w320/*.webp public/cwv-media/cwv/library/w320/
+          folder=$(php artisan site:seed-measurement --host="${CWV_HOST}" --photo-folder)
+          [[ "$folder" =~ ^[0-9a-hjkmnp-tv-z]{6}/$ ]] || { echo "unexpected photo folder: '${folder}'"; exit 1; }
+          mkdir -p "public/cwv-media/${folder}w320"
+          cp tests/Fixtures/cwv/*.webp "public/cwv-media/${folder}"
+          cp tests/Fixtures/cwv/w320/*.webp "public/cwv-media/${folder}w320/"
 
       # Chrome (via Lighthouse/axe) resolves this by real hostname, same as production —
       # no Host-header spoofing needed, and the multi-tenant domain resolver sees a real domain.

@@ -241,10 +241,12 @@ it('draws every on/off switch of the admin with the one shared switch', function
     // integrations page 1 (one per provider, in a loop), a block button's "open in a new tab" 1, the
     // plans list 2 (the upgrade invitation, one per plan row in a loop), the plan editor 1 (on sale),
     // my account 2 (one per notification kind and channel, in a loop; high contrast), the website look 1 (Có tìm kiếm),
-    // the product editor 1 (one per label, in a loop: Nổi bật, Bán chạy), the forms list 1 (one per
-    // form, in a loop), the form editor 1 (Đang bật), the site languages page 2 (Bật and Khách thấy,
-    // one per language row in a loop), Bảo mật & Nâng cao 3 (maintenance, the admin address limit, extra embed code)
-    expect($found)->toBe(31);
+    // the product editor 1 (one per label, in a loop: Nổi bật, Bán chạy), the forms list 2 (one per
+    // form in a loop, and its twin on the phone card's button row, board «Biểu mẫu»), the form editor 1 (Đang bật), the site languages page 2 (Bật and Khách thấy,
+    // one per language row in a loop), Bảo mật & Nâng cao 4 (maintenance, the admin address limit, extra embed code, support sign-in),
+    // quick sign-in 1 (one per provider, in a loop), «Mẫu thư» 3 (one per template row in a loop;
+    // the editor's switch, and its locked one for a «Bắt buộc» mail)
+    expect($found)->toBe(37);
 });
 
 it('sizes the image picker and theme panel buttons by the shared control tokens', function (string $view, string $marker, string $size): void {
@@ -260,7 +262,7 @@ it('sizes the image picker and theme panel buttons by the shared control tokens'
             ->not->toContain('size-7', 'size-8');
     }
 })->with([
-    'picker close' => ['partials/media-picker-modal.blade.php', 'wire:click="closeImagePicker" title=', 'hit-area size-control'],
+    'picker close' => ['partials/media-picker-modal.blade.php', 'x-on:click="close()" title=', 'hit-area size-control'],
     'picker file details (list row)' => ['partials/media-picker-library-pane.blade.php', 'shrink-0 items-center justify-center', 'hit-area size-control-row'],
     'picker previous page' => ['partials/media-picker-library-pane.blade.php', 'wire:click="pickerPrev"', 'pager-link'],
     'picker next page' => ['partials/media-picker-library-pane.blade.php', 'wire:click="pickerNext"', 'pager-link'],
@@ -277,18 +279,18 @@ it('leaves the workflow status buttons to the shared button size', function (): 
     expect($source)->not->toContain('min-h-11');
 });
 
-it('gives the workflow list text links the main-control height, the touch size on touch', function (): void {
-    // "Xem sơ đồ các bước" and "… bài chờ duyệt" sit in a list row, not a table name cell: they
-    // take the normal hit size (40 with a mouse at the default text size, 44 from Lớn and on touch)
+it('gives the workflow list text button the main-control height, the touch size on touch', function (): void {
+    // "Xem sơ đồ các bước" sits in a list row, not a table name cell: it takes the normal hit size
+    // (40 with a mouse at the default text size, 44 from Lớn and on touch). "… bài chờ duyệt" beside
+    // it is plain text on the platform console (no control to size): the review inbox it counts is
+    // on the website's own admin, where the operator has no session.
     $source = (string) file_get_contents(app_path('Modules/Admin/resources/views/livewire/workflow-settings.blade.php'));
-    preg_match('/<a href="\{\{ route\(\'admin\.entries\.review\'.*?class="([^"]*)"/s', $source, $pending);
     preg_match('/<button\b[^>]*?class="([^"]*)"[^>]*>\{\{ __\(\'admin\.wf\.view_steps\'\) \}\}/s', $source, $steps);
 
-    foreach ([$pending[1] ?? '', $steps[1] ?? ''] as $class) {
-        expect($class)->toMatch('/\bmin-h-control\b(?!-)/')
-            ->toContain('any-pointer-coarse:min-h-hit')
-            ->not->toContain('min-h-tap-cell');
-    }
+    expect($steps[1] ?? '')->toMatch('/\bmin-h-control\b(?!-)/')
+        ->toContain('any-pointer-coarse:min-h-hit')
+        ->not->toContain('min-h-tap-cell')
+        ->and($source)->not->toContain("route('admin.entries.review'");
 });
 
 it('sizes touch targets for any touch screen, touch laptops included', function (): void {

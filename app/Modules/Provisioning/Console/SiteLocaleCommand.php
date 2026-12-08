@@ -18,7 +18,8 @@ use Illuminate\Console\Command;
  * Operator tool for a site's content languages until the platform console has a screen for it. A
  * website starts with ONE language; more are a separate grant at the SaaS tier:
  *
- *   site:locale av1.baoson.net --limit=3        grant up to 3 languages (per-site override of the plan)
+ *   site:locale av1.baoson.net --limit=3        set the website's own locales.max (plan override); bought locales.extra adds on top
+ *   site:feature av1.baoson.net locales.extra 1 languages bought on top of the plan (added to it)
  *   site:locale av1.baoson.net en               switch English on for editors, visitors unchanged
  *   site:locale av1.baoson.net en --public      …and open it to visitors
  *   site:locale av1.baoson.net en --hide        keep it for editors, hide it from visitors
@@ -116,6 +117,7 @@ final class SiteLocaleCommand extends Command
             $this->error(match ($e->reason) {
                 'limit_reached' => 'limit_reached — the site already uses every language it was granted; add --limit to grant more.',
                 'default_locked' => 'default_locked — the default language always stays on and public.',
+                'prefix_in_use' => "prefix_in_use — the section '{$e->section}' already uses /{$locale}/ as its address prefix; change that section's base in Settings > Permalinks first.",
                 default => "{$e->reason} — use a lower-case language code such as en, ja or pt-br.",
             });
 
@@ -133,7 +135,7 @@ final class SiteLocaleCommand extends Command
 
     private function report(): void
     {
-        $this->line('Language limit: '.app(Entitlement::class)->featureValue('locales.max'));
+        $this->line('Language limit: '.app(Entitlement::class)->localeLimit());
         $this->table(
             ['Language', 'Default', 'Editors', 'Visitors'],
             SiteLocale::query()->orderByDesc('is_default')->orderBy('locale')->get()

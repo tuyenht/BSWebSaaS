@@ -1,0 +1,98 @@
+<?php
+
+use App\Modules\Admin\Livewire\Blocks\Library as BlockLibrary;
+use App\Modules\Admin\Livewire\Concerns\EditsButtonActions;
+use App\Modules\Admin\Livewire\Concerns\EditsPendingChange;
+use App\Modules\Admin\Livewire\Concerns\WithMediaLibraryPicker;
+use App\Modules\Admin\Livewire\EmailTemplates;
+use App\Modules\Admin\Livewire\Entries\Editor as EntryEditor;
+use App\Modules\Admin\Livewire\Entries\ReviewChanges;
+use App\Modules\Admin\Livewire\Forms\FormList;
+use App\Modules\Admin\Livewire\Forms\Inbox;
+use App\Modules\Admin\Livewire\LanguageSettings;
+use App\Modules\Admin\Livewire\Media\Library as MediaLibrary;
+use App\Modules\Admin\Livewire\Platform\Support\Index as SupportIndex;
+use App\Modules\Admin\Livewire\Roles\Index as RolesIndex;
+use App\Modules\Admin\Livewire\SeoSettings;
+use App\Modules\Admin\Livewire\Settings\Domains;
+use App\Modules\Admin\Livewire\Settings\Permalinks;
+use App\Modules\Admin\Livewire\Settings\Redirects;
+use App\Modules\Admin\Livewire\SocialSettings;
+use App\Modules\Admin\Livewire\Users\Concerns\ManagesInvitations;
+use App\Modules\Admin\Livewire\Users\Index as UsersIndex;
+use Illuminate\Support\Facades\Blade;
+use Livewire\Attributes\Renderless;
+
+/*
+ * Closing a dialog never waits for the server. A form dialog (<x-bs-admin::modal model=…>) hides at
+ * once and sets its flag back without a request of its own (the server reads it with the next one);
+ * a host that must act on the close at once names a `dismiss` method, called after the dialog is
+ * hidden. A question (<x-bs-admin::confirm-dialog model=…>) hides at once on «Hủy», Escape or the
+ * backdrop, then calls the host's cancel, which draws nothing because it only resets the question.
+ */
+
+it('hides a form dialog in the browser and hands the closed flag to the next request', function (): void {
+    $html = html_entity_decode(Blade::render('<x-bs-admin::modal model="editOpen" title="Sửa"><p>Nội dung</p></x-bs-admin::modal>'), ENT_QUOTES | ENT_HTML5);
+
+    expect($html)->toContain("\$wire.entangle('editOpen')")
+        ->not->toContain("\$wire.entangle('editOpen').live")
+        ->toContain("hide() { if (this.\$root.getAttribute('aria-busy') !== 'true') { this.open = false; } }");
+});
+
+it('calls the host\'s dismiss method once the form dialog is hidden', function (): void {
+    $html = html_entity_decode(Blade::render('<x-bs-admin::modal model="csvOpen" dismiss="closeCsv" title="Nhập"><p>Tệp</p></x-bs-admin::modal>'), ENT_QUOTES | ENT_HTML5);
+
+    expect($html)->toContain('this.open = false; this.$wire.closeCsv(); }');
+
+    $redirects = (string) file_get_contents(app_path('Modules/Admin/resources/views/livewire/settings/redirects.blade.php'));
+    expect($redirects)->toContain('<x-bs-admin::modal model="csvOpen" dismiss="closeCsv"');
+});
+
+it('hides a question in the browser before its cancel reaches the server, and shows it again when the server asks again', function (): void {
+    $html = html_entity_decode(Blade::render('<x-bs-admin::confirm-dialog model="asking" title="Xóa?" ok="Xóa" confirm="confirmAsk" cancel="cancelAsk"><p>Một dòng</p></x-bs-admin::confirm-dialog>'), ENT_QUOTES | ENT_HTML5);
+
+    expect($html)->toContain("open: \$wire.entangle('asking').live, shut: false, get up() { return !! this.open && ! this.shut; }")
+        ->toContain("this.\$watch('open', (v) => { if (v) { this.shut = false; } })")
+        ->toContain('dismiss() { this.shut = true; this.$wire.cancelAsk().catch(() => { this.shut = false; }); }')
+        ->toContain('x-show="up"', 'x-trap="up"', '@keydown.escape.window="up && dismiss()"', '@click="dismiss()"', 'x-on:click="dismiss()"')
+        ->not->toContain('wire:click="cancelAsk"');
+});
+
+it('keeps a browser-state question as it was', function (): void {
+    $html = html_entity_decode(Blade::render('<x-bs-admin::confirm-dialog state="ask" confirm="askOk()" cancel="askNo()"><p>Một dòng</p></x-bs-admin::confirm-dialog>'), ENT_QUOTES | ENT_HTML5);
+
+    expect($html)->toContain('@keydown.escape.window="up && askNo()"', '@click="askNo()"')
+        ->not->toContain('dismiss()');
+});
+
+it('draws nothing again when a question is cancelled or the picker is closed', function (string $class, string $method): void {
+    $attributes = (new ReflectionMethod($class, $method))->getAttributes(Renderless::class);
+
+    expect($attributes)->toHaveCount(1);
+})->with([
+    'languages' => [LanguageSettings::class, 'cancelAsk'],
+    'email templates' => [EmailTemplates::class, 'cancelReset'],
+    'search engines' => [SeoSettings::class, 'cancelHide'],
+    'social sign-in' => [SocialSettings::class, 'cancelAsk'],
+    'pending change: apply / discard' => [EditsPendingChange::class, 'cancelChangeAsk'],
+    'pending change: reload' => [EditsPendingChange::class, 'keepTypedText'],
+    'redirects: purge' => [Redirects::class, 'cancelPurge'],
+    'redirects: import' => [Redirects::class, 'closeCsv'],
+    'permalinks' => [Permalinks::class, 'cancelConfirm'],
+    'domains' => [Domains::class, 'cancelConfirm'],
+    'roles' => [RolesIndex::class, 'cancelAsk'],
+    'support sessions' => [SupportIndex::class, 'cancelEnd'],
+    'members: remove' => [UsersIndex::class, 'cancelRemove'],
+    'members: revoke' => [ManagesInvitations::class, 'cancelRevoke'],
+    'media: folder' => [MediaLibrary::class, 'cancelDeleteFolder'],
+    'media: trash' => [MediaLibrary::class, 'cancelTrash'],
+    'media: purge' => [MediaLibrary::class, 'cancelPurge'],
+    'forms' => [FormList::class, 'cancelDelete'],
+    'shared blocks' => [BlockLibrary::class, 'cancelDelete'],
+    'inbox' => [Inbox::class, 'cancelErase'],
+    'review changes' => [ReviewChanges::class, 'closeChange'],
+    'media picker' => [WithMediaLibraryPicker::class, 'closeImagePicker'],
+    'entry editor: stale question' => [EntryEditor::class, 'closeStale'],
+    'entry editor: refused change' => [EditsPendingChange::class, 'closeRefusal'],
+    'block button: file dialog' => [EditsButtonActions::class, 'closeButtonFilePicker'],
+]);

@@ -1,0 +1,382 @@
+// The page builder's preview frame (admin.entries.builder-preview): runs only in a page that names the
+// frame's nonce (<meta name="bs-pb">) inside a frame of the same origin, and speaks only to that parent,
+// with the nonce in every message (the editor drops anything else). The editor cannot read the status
+// of a form it sent into a frame, so a refused preview is a small page naming its code
+// (<meta name="bs-pb-error">, with the seconds to wait for a 429): this passes it on as `error`.
+//
+// A drawn page first goes back to where the previous one was (`#pb=<block>.<pixels>` on the address
+// the editor posted to: that many pixels below the top of that block, data-pb-i), then says `ready`
+// with how many of the editor's blocks it drew (distinct data-pb-i: every block a shared block brings
+// carries its reference's place, so one reference of three blocks is one) and its height; after that
+// it reports where it is scrolled to (`scroll`, at most once a frame) so the next version opens at the
+// same place, and passes Escape on (the builder's own Escape steps back while the focus is in the
+// page) unless the page used it: a widget that took it (defaultPrevented, seen on window after the
+// page's own listeners) or the focus inside an open dialog of the page (the photo viewer, the menu).
+//
+// The page itself is never used here: everything in the body is inert, and a click on a link or a
+// form sent is stopped before the page sees it. Over it, one layer outside the page's flow (so the
+// page lies exactly as a visitor's) holds the builder's buttons, in the order of the blocks: above each
+// block «Chèn khối vào đây» (`insert` at that place), then the block's own button covering it (`select`,
+// its name in the top corner), and after the last «Thêm khối vào cuối trang» (`insert` at the end).
+// The layer holds no words of its own: the editor sends them with the blocks' names (`init`), then
+// which block is chosen (`select`), where the focus goes back to (`focus`) and how small the frame
+// is drawn (`scale`: the buttons are drawn back at their real size). The buttons follow their blocks
+// whenever the page may have moved them (its size, a picture loaded). Where the chosen block is seen
+// goes back as `rects`: one box, the part of it in view, in the frame's own pixels (none when it is
+// out of view or nothing is chosen), so the editor puts its toolbar at the block's top right.
+const nonce = document.querySelector('meta[name="bs-pb"]')?.content;
+const error = document.querySelector('meta[name="bs-pb-error"]');
+
+function send(message) {
+    window.parent.postMessage({ ...message, nonce }, window.location.origin);
+}
+
+if (nonce && window.parent !== window && error) {
+    const retry = Number.parseInt(error.dataset.retry ?? '', 10);
+    send({ type: 'error', code: Number.parseInt(error.content, 10), retry: Number.isNaN(retry) ? 0 : retry });
+} else if (nonce && window.parent !== window) {
+    const blocks = () => Array.from(document.querySelectorAll('[data-pb-i]'));
+    const top = (el) => el.getBoundingClientRect().top + window.scrollY;
+    const round = (v) => Math.max(0, Math.round(v));
+
+    const restore = () => {
+        const at = /^#pb=(\d{1,4})\.(\d{1,8})$/.exec(window.location.hash);
+        const el = at ? document.querySelector(`[data-pb-i="${at[1]}"]`) : null;
+        if (el) {
+            window.scrollTo({ top: Math.max(0, Math.round(top(el) + Number(at[2]))), behavior: 'instant' });
+        }
+    };
+
+    const layer = document.createElement('div');
+    layer.className = 'pbx';
+    let count = 0;
+    let names = [];
+    let words = { pick: '', ins: '', insAt: '', pill: '', end: '' };
+    let chosen = null;
+    let boxes = [];
+    // a new page has said nothing yet: until the editor tells it which block is chosen, the editor keeps
+    // the toolbar where it was (no blink, no lost focus while the page reloads); its answer to the
+    // editor's `select` is always said
+    let told = '[]';
+
+    // the part of the chosen block in view, said only when it changed; a block that shows nothing here
+    // is its 44px line (drawn 22px either side of where it is)
+    const tell = () => {
+        const box = chosen === null ? null : boxes[chosen] ?? null;
+        let rects = [];
+        if (box) {
+            const top = box.y - window.scrollY - (box.empty ? 22 : 0);
+            const left = box.x - window.scrollX;
+            const from = Math.max(0, top);
+            const to = Math.min(window.innerHeight, top + Math.max(box.h, box.empty ? 44 : 0));
+            const fromX = Math.max(0, left);
+            const toX = Math.min(window.innerWidth, left + box.w);
+            if (to > from && toX > fromX) {
+                rects = [[round(fromX), round(from), round(toX - fromX), round(to - from)]];
+            }
+        }
+        const now = JSON.stringify(rects);
+        if (now !== told) {
+            told = now;
+            send({ type: 'rects', rects });
+        }
+    };
+
+    // each block's box on the page: every element of its place together (a shared block of three
+    // blocks is one place); a place drawn nowhere (hidden at this width) has no box
+    const measure = () => {
+        const found = new Map();
+        for (const el of blocks()) {
+            const i = Number.parseInt(el.dataset.pbI, 10);
+            const r = el.getBoundingClientRect();
+            const empty = el.hasAttribute('data-pb-empty');
+            if (!Number.isInteger(i) || i < 0 || i >= count || (!empty && r.width === 0 && r.height === 0)) {
+                continue;
+            }
+            const b = { x: r.left + window.scrollX, y: r.top + window.scrollY, r: r.right + window.scrollX, b: r.bottom + window.scrollY, empty };
+            const was = found.get(i);
+            found.set(i, was ? { x: Math.min(was.x, b.x), y: Math.min(was.y, b.y), r: Math.max(was.r, b.r), b: Math.max(was.b, b.b), empty: was.empty && empty } : b);
+        }
+        const width = document.documentElement.clientWidth;
+
+        return Array.from({ length: count }, (_, i) => {
+            const b = found.get(i);
+
+            return b ? { x: round(b.x), y: round(b.y), w: round((b.empty ? width : b.r) - (b.empty ? 0 : b.x)), h: round(b.b - b.y), empty: b.empty } : null;
+        });
+    };
+
+    const button = (kind, i) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'pbx-' + kind;
+        b.dataset.i = String(i);
+        if (kind === 'pick') {
+            const tag = document.createElement('span');
+            tag.className = 'pbx-tag';
+            tag.setAttribute('aria-hidden', 'true');
+            b.append(tag);
+            b.setAttribute('aria-pressed', 'false');
+        } else {
+            const pill = document.createElement('span');
+            pill.className = 'pbx-pill';
+            b.append(pill);
+        }
+
+        return b;
+    };
+
+    // the buttons for the names the editor sent: «Chèn khối vào đây» and the block's own button for
+    // each block it can be chosen in (written text, a null name, has none), then the end
+    const build = () => {
+        layer.replaceChildren();
+        for (let i = 0; i < count; i++) {
+            const ins = button('ins', i);
+            // the pill says «Chèn khối»; its tip and its name say where (board 27:570)
+            ins.lastChild.textContent = words.pill || words.ins;
+            ins.title = words.ins;
+            // read aloud with the block it goes before, so each place has a name of its own
+            // (a function as the replacement: a `$` in a name stays as typed)
+            ins.setAttribute('aria-label', typeof names[i] === 'string' && words.insAt ? words.insAt.replace(':name', () => names[i]) : words.ins);
+            layer.append(ins);
+            if (typeof names[i] === 'string') {
+                const pick = button('pick', i);
+                pick.firstChild.textContent = names[i];
+                pick.setAttribute('aria-label', words.pick.replace(':name', () => names[i]));
+                layer.append(pick);
+            }
+        }
+        const end = button('ins', count);
+        end.classList.add('pbx-end');
+        end.lastChild.textContent = words.end;
+        layer.append(end);
+        place();
+    };
+
+    let queued = false;
+    const place = () => {
+        queued = false;
+        boxes = measure();
+        let last = 0;
+        for (const el of layer.children) {
+            const i = Number(el.dataset.i);
+            const box = boxes[i] ?? null;
+            if (el.classList.contains('pbx-end')) {
+                el.style.top = last + 'px';
+                el.style.left = '0px';
+                el.style.width = document.documentElement.clientWidth + 'px';
+                continue;
+            }
+            el.hidden = box === null;
+            if (box === null) {
+                continue;
+            }
+            last = Math.max(last, box.y + box.h);
+            el.style.left = box.x + 'px';
+            el.style.width = box.w + 'px';
+            el.style.top = box.y + 'px';
+            if (el.classList.contains('pbx-pick')) {
+                el.style.height = (box.empty ? 0 : box.h) + 'px';
+                el.classList.toggle('pbx-pick--empty', box.empty);
+            }
+        }
+        tell();
+    };
+
+    const later = () => {
+        if (!queued) {
+            queued = true;
+            requestAnimationFrame(place);
+        }
+    };
+
+    const choose = (i, show) => {
+        chosen = i;
+        for (const el of layer.children) {
+            if (el.classList.contains('pbx-pick')) {
+                el.setAttribute('aria-pressed', Number(el.dataset.i) === i ? 'true' : 'false');
+            }
+        }
+        const box = i === null ? null : boxes[i];
+        if (show && box) {
+            const view = window.innerHeight;
+            if (box.y + Math.min(box.h, 80) < window.scrollY || box.y > window.scrollY + view - 40) {
+                window.scrollTo({ top: Math.max(0, box.y - 24), behavior: 'instant' });
+            }
+        }
+        tell();
+    };
+
+    const ready = () => {
+        restore();
+        count = new Set(blocks().map((el) => el.dataset.pbI)).size;
+        for (const el of document.body.children) {
+            el.inert = true;
+        }
+        document.body.append(layer);
+        send({ type: 'ready', n: count, height: Math.round(document.documentElement.scrollHeight) });
+        let where = false;
+        window.addEventListener('scroll', () => {
+            if (!where) {
+                where = true;
+                requestAnimationFrame(() => {
+                    where = false;
+                    scrolled();
+                    tell();
+                });
+            }
+        }, { passive: true });
+        if (typeof ResizeObserver === 'function') {
+            const ro = new ResizeObserver(later);
+            ro.observe(document.body);
+            blocks().forEach((el) => ro.observe(el));
+        }
+        window.addEventListener('resize', later);
+        // what the page adds to the body later (a widget's popup) is inert as well
+        new MutationObserver((list) => {
+            for (const m of list) {
+                m.addedNodes.forEach((n) => {
+                    if (n !== layer && n instanceof HTMLElement) {
+                        n.inert = true;
+                    }
+                });
+            }
+        }).observe(document.body, { childList: true });
+    };
+
+    const scrolled = () => {
+        const y = window.scrollY;
+        let i = -1;
+        let off = 0;
+        for (const el of blocks()) {
+            const t = top(el);
+            if (t > y + 1) {
+                break;
+            }
+            i = Number.parseInt(el.dataset.pbI, 10);
+            off = Math.max(0, Math.round(y - t));
+        }
+        if (Number.isInteger(i) && i >= 0) {
+            send({ type: 'scroll', i, off });
+        }
+    };
+
+    // what lies under the pointer in block i, for the editor to find the field that holds it (board
+    // 27): the smallest element of the block there with words or a picture, read from its box (the
+    // page is inert under the layer, so nothing is hit-tested): its words (at most 300 characters)
+    // or the picture's file name
+    const under = (i, x, y) => {
+        let best = null;
+        let area = Infinity;
+        for (const root of document.querySelectorAll(`[data-pb-i="${i}"]`)) {
+            for (const el of [root, ...root.querySelectorAll('*')]) {
+                const r = el.getBoundingClientRect();
+                const a = r.width * r.height;
+                if (a > 0 && a < area && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
+                    && (el.tagName === 'IMG' || el.textContent.trim() !== '')) {
+                    best = el;
+                    area = a;
+                }
+            }
+        }
+        if (!best) {
+            return null;
+        }
+        if (best.tagName === 'IMG') {
+            return { text: '', img: (best.currentSrc || best.src || '').split(/[?#]/)[0].split('/').pop().slice(0, 200) };
+        }
+
+        return { text: best.textContent.replace(/\s+/g, ' ').trim().slice(0, 300), img: '' };
+    };
+
+    layer.addEventListener('click', (e) => {
+        const b = e.target.closest('button');
+        if (!b || !layer.contains(b)) {
+            return;
+        }
+        const i = Number(b.dataset.i);
+        if (b.classList.contains('pbx-pick')) {
+            // a click from the keyboard (Enter, Space) has no pointer detail: the editor moves the focus on;
+            // a pointer's click says what was under it as well
+            const hint = e.detail > 0 ? under(i, e.clientX, e.clientY) : null;
+            send({ type: 'select', i, kb: e.detail === 0, ...(hint ? { hint } : {}) });
+        } else {
+            send({ type: 'insert', at: i });
+        }
+    });
+
+    window.addEventListener('message', (e) => {
+        const d = e.data;
+        if (e.source !== window.parent || e.origin !== window.location.origin || !d || typeof d !== 'object' || d.nonce !== nonce) {
+            return;
+        }
+        const whole = (v) => Number.isInteger(v) && v >= 0 && v < count;
+        if (d.type === 'init' && Array.isArray(d.names) && d.names.length <= 100 && d.say && typeof d.say === 'object') {
+            // the editor's list is the one that counts: a block that draws nothing here has no box
+            count = d.names.length;
+            names = d.names.map((n) => (typeof n === 'string' ? n.slice(0, 200) : null));
+            words = { pick: String(d.say.pick ?? ''), ins: String(d.say.ins ?? ''), insAt: String(d.say.insAt ?? ''), pill: String(d.say.pill ?? ''), end: String(d.say.end ?? '') };
+            layer.style.setProperty('--pbx-b', (Number.isInteger(d.boost) && d.boost >= 0 && d.boost <= 16 ? d.boost : 0) + 'px');
+            build();
+            choose(chosen, false);
+        } else if (d.type === 'select' && (d.i === null || whole(d.i))) {
+            // the editor asked: it always hears where the block is seen, nothing included (a new page)
+            told = '';
+            choose(d.i, d.show === true);
+        } else if (d.type === 'focus' && Number.isInteger(d.i) && d.i >= 0 && d.i <= count) {
+            // back to a block's own button, or to «Chèn khối vào đây» at that place (`ins`)
+            const to = layer.querySelector(`.${d.ins === true ? 'pbx-ins' : 'pbx-pick'}[data-i="${d.i}"]`);
+            if (to && !to.hidden) {
+                to.focus();
+            }
+        } else if (d.type === 'scale' && typeof d.s === 'number' && d.s > 0 && d.s <= 1) {
+            layer.style.setProperty('--pbx-i', String(1 / d.s));
+        }
+    });
+
+    // the page is never used: no link followed, no form sent (inert already keeps the pointer off it)
+    document.addEventListener('click', (e) => {
+        if (!layer.contains(e.target) && e.target instanceof Element && e.target.closest('a[href], area[href]')) {
+            e.preventDefault();
+        }
+    }, true);
+    document.addEventListener('submit', (e) => e.preventDefault(), true);
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', ready, { once: true });
+    } else {
+        ready();
+    }
+
+    // the builder's keys work with the focus on the page too: Ctrl/⌘ + Z, Y and D go up as they are;
+    // Delete or Backspace only on a block's own button, naming it (the page itself takes no typing)
+    window.addEventListener('keydown', (e) => {
+        if (e.defaultPrevented) {
+            return;
+        }
+        if (e.key === 'Escape' && !e.target?.closest?.('dialog[open],[role="dialog"]:not([hidden])')) {
+            send({ type: 'key', key: 'Escape' });
+
+            return;
+        }
+        const k = typeof e.key === 'string' && e.key.length === 1 ? e.key.toLowerCase() : e.key;
+        // a field of the page keeps its own Ctrl+Z
+        const typing = e.target instanceof Element && (e.target.closest('input,textarea,select') || e.target.isContentEditable);
+        // a key held down repeats: a copy or a delete goes once, not onto every block that takes the place
+        if (!typing && (e.ctrlKey || e.metaKey) && !e.altKey && ['z', 'y', 'd'].includes(k)) {
+            e.preventDefault();
+            if (!(k === 'd' && e.repeat)) {
+                send({ type: 'key', key: k, shift: e.shiftKey, repeat: e.repeat === true });
+            }
+        } else if ((k === 'Delete' || k === 'Backspace') && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey
+            && e.target instanceof Element && e.target.classList.contains('pbx-pick')) {
+            const i = Number(e.target.dataset.i);
+            if (Number.isInteger(i)) {
+                e.preventDefault();
+                if (!e.repeat) {
+                    send({ type: 'key', key: k, i });
+                }
+            }
+        }
+    });
+}

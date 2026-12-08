@@ -70,7 +70,7 @@
         @php $tailLabel = __('entries.lc_missing', ['lang' => $list(array_map($langLow, $missing))]); @endphp
         <span class="list-m" data-for="lmiss">
             <span class="list-lmiss" role="note" title="{{ $tailLabel }}" aria-label="{{ $tailLabel }}">
-                <x-bs-admin::icon name="ri-translate-2" class="size-[calc(0.875rem+var(--user-text-boost))] shrink-0 list-lmiss-i" />
+                <x-bs-admin::icon name="ri-translate-2" class="size-ic-sm shrink-0 list-lmiss-i" />
                 <span>{{ __('entries.lc_missing_note', ['names' => implode(', ', array_map($short, $missing))]) }}</span>
             </span>
         </span>
@@ -81,7 +81,7 @@
             @if ($missing !== [] && $note)
                 @php $missLabel = __('entries.lc_missing', ['lang' => $list(array_map($langLow, $missing))]); @endphp
                 <span class="list-lmiss" role="note" title="{{ $missLabel }}" aria-label="{{ $missLabel }}">
-                    <x-bs-admin::icon name="ri-translate-2" class="size-[calc(0.875rem+var(--user-text-boost))] shrink-0 list-lmiss-i" />
+                    <x-bs-admin::icon name="ri-translate-2" class="size-ic-sm shrink-0 list-lmiss-i" />
                     <span>{{ __('entries.lc_missing_note', ['names' => implode(', ', array_map($short, $missing))]) }}</span>
                 </span>
             @endif
@@ -103,7 +103,7 @@
                         title="{{ $sumTip }}" aria-label="{{ __('entries.lc_sum_aria', ['title' => $name, 'sum' => $sum]) }}"
                         aria-haspopup="menu" aria-expanded="false" x-bind:aria-expanded="open.toString()"
                         x-on:click="open = ! open; open && $nextTick(() => $focus.within($refs.menu).first())">
-                        <x-bs-admin::icon :name="$missing === [] ? 'ri-checkbox-circle' : 'ri-error-warning'" class="size-[calc(1rem+var(--user-text-boost))] shrink-0 list-lsum-i" />
+                        <x-bs-admin::icon :name="$missing === [] ? 'ri-checkbox-circle' : 'ri-error-warning'" class="size-ic shrink-0 list-lsum-i" />
                         <span>{{ $sum }}</span>
                     </button>
                     <div class="list-menu list-lmenu" x-show="open" x-cloak>
@@ -132,7 +132,7 @@
                             @endforeach
                         </div>
                         @foreach (collect($locales)->reject($canEdit)->map($whyFor)->filter()->unique() as $lockedWhy)
-                            <p class="list-lmw"><x-bs-admin::icon name="ri-lock" class="size-[calc(0.875rem+var(--user-text-boost))] shrink-0 list-lmw-i" /> {{ $lockedWhy }}</p>
+                            <p class="list-lmw"><x-bs-admin::icon name="ri-lock" class="size-ic-sm shrink-0 list-lmw-i" /> {{ $lockedWhy }}</p>
                         @endforeach
                     </div>
                 </span>
@@ -182,7 +182,7 @@
                                 <span class="list-pop-h">{{ $head }}</span>
                                 <span class="list-pop-t">{{ __('entries.lc_state_'.$stKey($lc)) }}</span>
                                 @if ($whyFor($lc))
-                                    <span class="list-pop-w"><x-bs-admin::icon name="ri-lock" class="size-[calc(0.875rem+var(--user-text-boost))] shrink-0 list-lmw-i" /> {{ $whyFor($lc) }}</span>
+                                    <span class="list-pop-w"><x-bs-admin::icon name="ri-lock" class="size-ic-sm shrink-0 list-lmw-i" /> {{ $whyFor($lc) }}</span>
                                 @endif
                             </span>
                         @endforeach

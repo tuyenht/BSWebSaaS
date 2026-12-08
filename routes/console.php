@@ -29,6 +29,29 @@ Schedule::command('entries:purge-trash')->daily()->withoutOverlapping();
 // Empty each site's redirect Trash of redirects removed more than 30 days ago (Redirect::TRASH_DAYS).
 Schedule::command('redirects:purge-trash')->daily()->withoutOverlapping();
 
+// Delete Livewire's temporary uploads stored over a day ago (the redirect import's CSV files, on their
+// own local disk: config/livewire.php), so a file sent and never read does not stay on the server.
+Schedule::command('uploads:purge-temporary')->hourly()->withoutOverlapping();
+
+// Empty each site's «Khách liên hệ» Trash of leads moved there more than 30 days ago (LeadTrash::DAYS),
+// with their search words and the bell's notices of them.
+Schedule::command('leads:purge-trash')->daily()->withoutOverlapping();
+
+// Delete each site's leads older than its «Thời hạn lưu giữ liên hệ» (LeadRetention: 12/24/36 months,
+// 24 when never set, none for «Không tự xóa»; a shortened period waits 7 days) and its spam sent and
+// last changed over 30 days ago, with their search words and the bell's notices of them.
+Schedule::command('leads:purge-old')->daily()->withoutOverlapping();
+
+// Delete the files of leads that are gone (every way a lead is deleted leaves its file rows with no
+// lead): the object first, then the row (SweepLeadFiles). Hourly, so an erased visitor's CV does not
+// outlive the erase by more than an hour.
+Schedule::command('forms:sweep-files')->hourly()->withoutOverlapping();
+
+// Delete the lead-file objects no row names (a request killed after writing a file and before
+// committing leaves one, which neither the sweeper nor an erase can reach), once over an hour old
+// (ReconcileLeadFiles). Daily, off the hour so it never runs beside the hourly sweeper.
+Schedule::command('forms:reconcile-files')->dailyAt('03:30')->withoutOverlapping();
+
 // Empty each site's role trash of custom roles removed more than 30 days ago (Role::TRASH_DAYS).
 // --days=0 empties it now (before rolling back the migration that added the trash).
 Artisan::command('roles:purge-trash {--days='.Role::TRASH_DAYS.' : how many days a role stays in the trash}', function (PurgeTrashedRoles $purge): int {
@@ -59,6 +82,11 @@ Schedule::command('cms:reconcile-category-counts')->dailyAt('20:15')->timezone('
 // the admin totals' re-count, before the product search words (20:45).
 Schedule::command('cms:reconcile-category-public-counts')->dailyAt('20:30')->timezone('UTC')->withoutOverlapping();
 
+// Recount every website's running totals (site_counters: the media library's stored and Trash
+// bytes) and correct a drifted one (logged per drift). 20:20 UTC is 03:20 in Vietnam: after the
+// purges (00:00 UTC), between the category re-counts.
+Schedule::command('counters:reconcile')->dailyAt('20:20')->timezone('UTC')->withoutOverlapping();
+
 // Check the search words of the 500 products each site edited last, and of the next 10,000 by id after
 // where the last night stopped (so every product is checked in turn), against their names and SKU, and
 // write again the ones that differ (one warning per site that had any: a write path missed them).
@@ -84,6 +112,12 @@ Schedule::command('forms:resume-deletes')->hourly()->withoutOverlapping();
 // Runs on the `scheduler` container (docker compose schedule:work).
 Schedule::command('entries:publish-due')->everyMinute()->withoutOverlapping();
 
+// Take off the website the posts, pages and products whose end time has come (status=published,
+// expires_at<=now → archived, «Gỡ khỏi website»). Their detail pages already answer 404 from that
+// moment; the sweep is what takes them out of the lists, the sitemap and search, and purges the edge.
+Schedule::command('entries:unpublish-due')->everyMinute()->withoutOverlapping();
+Schedule::command('products:unpublish-due')->everyMinute()->withoutOverlapping();
+
 // Drain each site's Valkey-buffered storefront views into entries.view_count.
 Schedule::command('entries:flush-views')->everyFiveMinutes()->withoutOverlapping();
 
@@ -99,6 +133,11 @@ Schedule::command('notifications:prune')->daily()->withoutOverlapping();
 // Retention: revision history keeps the newest cms.revisions.keep per entry and language, and
 // removes older ones past cms.revisions.days (entry_revisions).
 Schedule::command('cms:prune-revisions')->daily()->withoutOverlapping();
+
+// Check the platform's shared Google/Facebook sign-in apps with their providers: refused keys hide
+// that sign-in button on every website using the shared app (the password still works); a network
+// fault keeps the last status (CheckSocialApps).
+Schedule::command('social:check-apps')->everySixHours()->withoutOverlapping();
 
 // Customers' own domains expire and get pointed elsewhere: mark the failing ones, stop serving a
 // domain that has been failing for 30 days, drop the ones never pointed here (design.md §28).
@@ -117,6 +156,15 @@ Schedule::command('audit:months')->dailyAt('03:00')->timezone('UTC')->withoutOve
 // Retention of the audit log: on the 1st of each month, remove the months older than the running
 // month and the 24 full months before it, with an audit row saying so.
 Schedule::command('audit:prune')->monthlyOn(1, '03:30')->timezone('UTC')->withoutOverlapping();
+
+// The mail log is one table per month (UTC), kept 90 days: make sure the coming months exist (the
+// command fails when fewer than two lie ahead), then drop the months and day counts past 90 days.
+Schedule::command('mail:months')->dailyAt('03:05')->timezone('UTC')->withoutOverlapping();
+Schedule::command('mail:prune')->dailyAt('03:35')->timezone('UTC')->withoutOverlapping();
+
+// The AI usage log is one table per month (UTC), kept 13 months: same pair as the mail log.
+Schedule::command('ai:usage-months')->dailyAt('03:10')->timezone('UTC')->withoutOverlapping();
+Schedule::command('ai:usage-prune')->dailyAt('03:40')->timezone('UTC')->withoutOverlapping();
 
 // Error notices: the morning summary of the counting day that just closed, at a local time set
 // explicitly (the app clock stays UTC). Mails only when there is something to say.

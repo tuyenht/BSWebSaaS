@@ -25,22 +25,30 @@ use App\Modules\Admin\Livewire\AdvancedSettings;
 use App\Modules\Admin\Livewire\Blocks\Library as BlockLibrary;
 use App\Modules\Admin\Livewire\Catalog\Editor;
 use App\Modules\Admin\Livewire\Catalog\Index;
+use App\Modules\Admin\Livewire\EmailTemplates;
 use App\Modules\Admin\Livewire\Entries\ReviewChanges;
 use App\Modules\Admin\Livewire\Entries\ReviewInbox;
+use App\Modules\Admin\Livewire\Forms\FormEditor;
 use App\Modules\Admin\Livewire\Forms\FormList;
 use App\Modules\Admin\Livewire\Forms\Inbox;
 use App\Modules\Admin\Livewire\LanguageSettings;
 use App\Modules\Admin\Livewire\Media\Library;
 use App\Modules\Admin\Livewire\NotificationBell;
 use App\Modules\Admin\Livewire\Platform\Audit\CleanupDialog;
+use App\Modules\Admin\Livewire\Platform\Support\StartDialog;
 use App\Modules\Admin\Livewire\Roles\Index as RolesIndex;
 use App\Modules\Admin\Livewire\SeoSettings;
 use App\Modules\Admin\Livewire\Settings\Domains as DomainSettings;
+use App\Modules\Admin\Livewire\Settings\Permalinks as PermalinkSettings;
 use App\Modules\Admin\Livewire\Settings\Redirects as RedirectSettings;
 use App\Modules\Admin\Livewire\Users\Index as MembersIndex;
 use App\Modules\Admin\Livewire\WorkflowSettings;
+use App\Modules\Admin\Support\Mail\MailTemplateStore;
 use App\Modules\Admin\Support\PlatformPlans;
+use App\Modules\Admin\Support\PlatformSettings;
+use App\Modules\Admin\Support\SecretCipher;
 use App\Modules\Admin\Support\Settings\SetBrandImages;
+use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Support\ProductIndexLink;
@@ -54,6 +62,7 @@ use App\Modules\Cms\Actions\Taxonomies\CreateTaxonomy;
 use App\Modules\Cms\Data\TaxonomyData;
 use App\Modules\Cms\Enums\RevisionKind;
 use App\Modules\Cms\Models\ContentBlock;
+use App\Modules\Cms\Models\ContentBlockTranslation;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
 use App\Modules\Cms\Models\EntryRevision;
@@ -61,14 +70,23 @@ use App\Modules\Cms\Models\Menu;
 use App\Modules\Cms\Models\MenuAssignment;
 use App\Modules\Cms\Models\MenuItem;
 use App\Modules\Cms\Models\Redirect;
+use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Support\BlockMediaUsage;
 use App\Modules\Cms\Support\CategoryScopes;
+use App\Modules\Cms\Support\EntryTags;
+use App\Modules\Forms\Actions\StoreLeadFile;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
+use App\Modules\Forms\Support\LeadRetention;
+use App\Modules\Forms\Support\LeadTrash;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Passkeys\PasskeyService;
 use App\Modules\Identity\Support\UserPreferences;
 use App\Modules\Media\Models\Media;
+use App\Modules\Media\Models\Mediable;
 use App\Modules\Media\Models\MediaFolder;
+use App\Modules\Media\Support\MediaStorage;
 use App\Modules\Provisioning\Actions\ProvisionSite;
 use App\Modules\Provisioning\Data\ProvisionSiteData;
 use App\Modules\Rbac\Actions\InviteMember;
@@ -78,6 +96,7 @@ use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Http\SafeHttp;
 use App\Modules\Storefront\Models\ContactClickDaily;
+use App\Modules\Tenancy\Context\PermalinkConfig;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Http\Middleware\SetCurrentSite;
@@ -87,17 +106,23 @@ use App\Modules\Tenancy\Models\SiteFeature;
 use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteModule;
 use App\Modules\Tenancy\Models\SiteSetting;
+use App\Modules\Tenancy\Services\SiteCounters;
+use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Theming\AiCrawlerCheck;
+use Dom\HTMLDocument;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Http\Exceptions\ThrottleRequestsException;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Storage;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
+use Tests\Fixtures\SoftPasskey;
 use Tests\TestCase;
 
 uses(TestCase::class);
@@ -107,6 +132,7 @@ const ADMIN_PREVIEW_SCREENS = [
     'dashboard' => '/admin',
     'list' => '/admin/content',
     'form' => '/admin/settings/email',
+    'email-sign' => '/admin/settings/email?tab=sign',
     'gallery' => '/admin/_gallery',
     'menus' => '/admin/menus',
     'account' => '/admin/account',
@@ -145,6 +171,17 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $this->withVite(); // render with the real built assets, not the test stub
 
     $owner = User::query()->where('email', 'owner@'.ADMIN_PREVIEW_HOST)->firstOrFail();
+
+    // «Thư gần đây» with a sent and a failed mail of today and yesterday, and today's count of the
+    // shared outbox («Còn N thư hôm nay»). mail_logs has no foreign key to sites: cleared here.
+    $mailDb = DB::connection('pgsql_admin');
+    $mailDb->statement('truncate mail_logs, mail_daily restart identity cascade');
+    foreach ([[0, 'lead', 'nguyenvanb@congty.vn', 'sent', null], [1, 'password_reset', 'thuha@vidu.vn', 'sent', null], [2, 'invitation', 'sai@dia-chi', 'failed', 'rejected']] as [$days, $kind, $to, $state, $why]) {
+        $at = now('UTC')->subDays(min(1, $days))->subMinutes(5 + $days * 20);
+        $mailDb->statement('select public.mail_log_month_create(?::date)', [$at->copy()->startOfMonth()->toDateString()]);
+        $mailDb->table('mail_logs')->insert(['site_id' => 1, 'kind' => $kind, 'via' => 'platform', 'recipient_count' => 1, 'to_first' => $to, 'status' => $state, 'reason_code' => $why, 'created_at' => $at]);
+    }
+    $mailDb->table('mail_daily')->insert(['site_id' => 1, 'day' => now('Asia/Ho_Chi_Minh')->toDateString(), 'via' => 'platform', 'sent' => 7, 'failed' => 1, 'held' => 0]);
 
     // A few entries in mixed states so the list screen shows real rows, not an empty state; the site
     // has two languages and one page is translated, so the rows show both language-chip states.
@@ -213,6 +250,20 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     UserPreferences::forget($owner, ['theme', 'contrast']);
     UserPreferences::reload($owner);
 
+    // Sign-in step two for a member who holds a passkey on this host, signed out and waiting there
+    // as Login leaves them: the passkey button first, the code below; with an emailed code, the
+    // code waits for «Gửi mã 6 số tới …».
+    foreach (['two-factor-passkey' => ['/admin/two-factor/challenge', now()], 'otp-passkey' => ['/admin/otp/challenge', null]] as $name => [$path, $app]) {
+        $member = User::factory()->create(['email' => $name.'@'.ADMIN_PREVIEW_HOST, 'two_factor_confirmed_at' => $app]);
+        $service = app(PasskeyService::class);
+        $service->register($member, ADMIN_PREVIEW_HOST, (new SoftPasskey(ADMIN_PREVIEW_HOST))->create($service->registrationOptions($member, ADMIN_PREVIEW_HOST)), 'Điện thoại');
+        app('auth')->forgetGuards();
+        app('livewire')->flushState();
+        $html = (string) $this->withSession(['2fa.user_id' => $member->id])->get('http://'.ADMIN_PREVIEW_HOST.$path)->assertOk()->getContent();
+        expect($html)->toContain(__('auth.step2_pk_use'));
+        file_put_contents($dir.'/'.$name.'.html', $html);
+    }
+
     // The Trang list as a page tree three levels deep (each row with its grip and the move items), and
     // the same list searched, where a drag and «Chuyển lên / xuống» are locked with their reason.
     app(Tenancy::class)->enter(1, function () use ($owner): void {
@@ -252,6 +303,53 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     });
     $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$page->ulid.'/edit')->assertOk()->getContent();
     file_put_contents($dir.'/editor.html', $html);
+    // «Trình dựng» over the same page (board 27): its layer is drawn with the editor and opened by its own
+    // script, so axe reads it in the editor's screen; beside it the frame's page for those blocks, which
+    // scripts/admin/builder-check.mjs answers the frame's form with (the static copy has no back end).
+    expect($html)->toContain('data-pb-host', 'aria-labelledby="pb-h1"', 'data-pb-open', 'data-ref-open="rail"');
+    // (the unsafe link the editor shows a problem for would be refused, as a save refuses it: a safe one here)
+    $pageBlocks = app(Tenancy::class)->enter(1, fn (): array => $page->translations()->where('locale', 'vi')->firstOrFail()->body['blocks']);
+    $pageBlocks[1]['props']['button_url_do'] = ['k' => 'url', 'url' => 'https://example.com/lien-he', 'blank' => true];
+    $frame = $this->actingAs($owner)->post('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$page->ulid.'/builder-preview', [
+        'locale' => 'vi', 'title' => 'Dịch vụ', 'blocks' => json_encode($pageBlocks, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 'nonce' => str_repeat('0', 32),
+    ])->assertOk()->getContent();
+    expect($frame)->toContain('data-pb-i="4"', 'name="bs-pb"');
+    file_put_contents($dir.'/editor-builder-frame.html', $frame);
+    // pages of 20 and 100 blocks (the most a page takes), each with its frame's page: builder-check
+    // measures each press's first answer on screen with them
+    foreach ([20, 100] as $many) {
+        $long = app(Tenancy::class)->enter(1, function () use ($owner, $many): Entry {
+            $entry = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'author_id' => $owner->id]);
+            $blocks = array_map(fn (int $k): array => ['type' => $k % 2 === 0 ? 'richtext' : 'cta', 'props' => ['heading' => 'Khối số '.($k + 1)]], range(0, $many - 1));
+            $entry->translations()->create(['locale' => 'vi', 'title' => 'Trang '.$many.' khối', 'slug' => 'trang-'.$many.'-khoi', 'status' => 'draft', 'body' => ['blocks' => $blocks]]);
+
+            return $entry;
+        });
+        app('livewire')->flushState();
+        $longHtml = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$long->ulid.'/edit')->assertOk()->getContent();
+        expect($longHtml)->toContain('data-pb-pick="'.($many - 1).'"');
+        file_put_contents($dir.'/editor-'.$many.'.html', $longHtml);
+        $longBlocks = app(Tenancy::class)->enter(1, fn (): array => $long->translations()->where('locale', 'vi')->firstOrFail()->body['blocks']);
+        $longFrame = $this->actingAs($owner)->post('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$long->ulid.'/builder-preview', [
+            'locale' => 'vi', 'title' => 'Trang '.$many.' khối', 'blocks' => json_encode($longBlocks, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 'nonce' => str_repeat('0', 32),
+        ])->assertOk()->getContent();
+        expect($longFrame)->toContain('data-pb-i="'.($many - 1).'"');
+        file_put_contents($dir.'/editor-builder-frame-'.$long->ulid.'.html', $longFrame);
+    }
+    // «Mẫu trang dựng sẵn» (board 27): the template dialog is drawn while the builder is open; its markup,
+    // taken from the open builder, goes into the editor screen so axe reads the dialog on its own.
+    app('livewire')->flushState();
+    $open = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$page->ulid.'/edit?builder=1')->assertOk()->getContent();
+    $openDoc = HTMLDocument::createFromString($open, LIBXML_NOERROR);
+    $picker = $openDoc->querySelector('[data-tpl-picker]');
+    expect($picker)->not->toBeNull()
+        ->and($html)->toContain('data-tpl-open');
+    file_put_contents($dir.'/editor-templates.html', str_replace('</body>', $openDoc->saveHtml($picker).'</body>', $html));
+    // «Chọn khối để chèn» (board 27), opened from the frame's «Chèn khối vào đây»: the same way.
+    $insert = $openDoc->querySelector('[data-ins-picker]');
+    expect($insert)->not->toBeNull()
+        ->and($openDoc->saveHtml($insert))->toContain('data-ins-type="hero"', 'data-ins-preset=', e(__('entries.ins.ready')));
+    file_put_contents($dir.'/editor-insert.html', str_replace('</body>', $openDoc->saveHtml($insert).'</body>', $html));
 
     // Khách liên hệ: the inbox and one quote lead, whose answers sit under the form's labels and
     // whose ticked consent box shows the sentence stored with the lead.
@@ -264,15 +362,25 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
             ['key' => 'service', 'type' => 'select', 'label' => ['vi' => 'Nhu cầu'], 'sort_order' => 4,
                 'options' => ['choices' => [['value' => 'cnc', 'label' => ['vi' => 'Gia công CNC']]]]],
             ['key' => 'details', 'type' => 'textarea', 'label' => ['vi' => 'Nội dung cần báo giá'], 'sort_order' => 5],
-            ['key' => 'consent', 'type' => 'checkbox', 'label' => ['vi' => 'Tôi đồng ý cho website lưu thông tin liên hệ.'], 'is_required' => true, 'sort_order' => 6],
+            ['key' => 'drawing', 'type' => 'file', 'label' => ['vi' => 'Bản vẽ kèm theo'], 'sort_order' => 6,
+                'options' => ['accept' => 'cad'], 'validation' => ['max_files' => 3]],
+            ['key' => 'consent', 'type' => 'checkbox', 'label' => ['vi' => 'Tôi đồng ý cho website lưu thông tin liên hệ.'], 'is_required' => true, 'sort_order' => 7],
         ]);
         $form->submissions()->create(['data' => ['name' => 'Trần Minh Khoa', 'phone' => '0903 112 233'], 'name' => 'Trần Minh Khoa', 'phone' => '0903 112 233', 'status' => 'new']);
         $form->submissions()->create(['data' => ['name' => 'Nhận vay nhanh', 'details' => 'Vay tiền trực tuyến duyệt trong 5 phút.'], 'name' => 'Nhận vay nhanh', 'email' => 'vaynhanh247@mail.ru', 'status' => 'spam', 'is_spam' => true]);
 
-        return $form->submissions()->create(['status' => 'read', 'name' => 'Phạm Thị Lan', 'phone' => '0915 668 383', 'source_url' => 'https://'.ADMIN_PREVIEW_HOST.'/lien-he', 'data' => [
+        $lead = $form->submissions()->create(['status' => 'read', 'name' => 'Phạm Thị Lan', 'phone' => '0915 668 383', 'source_url' => 'https://'.ADMIN_PREVIEW_HOST.'/lien-he', 'data' => [
             'name' => 'Phạm Thị Lan', 'phone' => '0915 668 383', 'company' => 'Công ty TNHH Cơ khí Bình Minh', 'service' => 'cnc',
             'details' => "Trục inox 304, 40 cái.\nCần giao trong tháng 12.", 'consent' => 'Tôi đồng ý cho website lưu thông tin liên hệ.',
         ]]);
+        // «Tệp đính kèm»: two drawings kept and a file whose bytes are not what its name says
+        Storage::fake('leads');
+        $store = app(StoreLeadFile::class);
+        $store->handle($lead, 'drawing', 'cad', UploadedFile::fake()->createWithContent('truc-inox-304.step', "ISO-10303-21;\n".str_repeat('x', 2_500_000)));
+        $store->handle($lead, 'drawing', 'cad', UploadedFile::fake()->createWithContent('ban-ve-lap-rap.pdf', "%PDF-1.4\n".str_repeat('x', 880_000)));
+        $store->handle($lead, 'drawing', 'cad', UploadedFile::fake()->createWithContent('bang-gia.dwg', 'MZ'));
+
+        return $lead;
     });
     foreach (['leads' => '/admin/forms', 'lead-detail' => '/admin/forms/'.$lead->ulid, 'leads-spam' => '/admin/forms?status=spam'] as $name => $path) {
         $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.$path)->assertOk()->getContent();
@@ -283,7 +391,23 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $erase = app(Tenancy::class)->enter(1, fn (): string => Livewire::actingAs($owner)->test(Inbox::class, ['ulid' => $lead->ulid])
         ->call('askErase', $lead->ulid)->assertSet('eraseOpen', true)->html());
     expect($erase)->toContain('role="alertdialog"', e(__('leads.erase_title', ['name' => 'Phạm Thị Lan'])));
+    expect($leadPage)->toContain(e(__('leads.files_title', ['n' => 3])), 'truc-inox-304.step', e(__('leads.file_bad')), e(__('leads.file_download')));
     file_put_contents($dir.'/lead-erase.html', str_replace('</body>', $erase.'</body>', $leadPage));
+    // «Chuyển vào Thùng rác» on the lead being read: the message with «Hoàn tác»; then the Trash tab
+    // (each row with its days left) and a lead in it, with its band and «Khôi phục».
+    $moved = app(Tenancy::class)->enter(1, fn (): string => Livewire::actingAs($owner)->test(Inbox::class, ['ulid' => $lead->ulid])
+        ->call('moveToTrash', $lead->ulid)->assertSet('toastMsg', __('leads.toast_trashed'))->html());
+    file_put_contents($dir.'/lead-trashed-toast.html', str_replace('</body>', $moved.'</body>', (string) file_get_contents($dir.'/leads.html')));
+    app(Tenancy::class)->enter(1, function () use ($lead): void {
+        $lead->form->submissions()->create(['status' => 'archived', 'name' => 'Lê Văn Tùng', 'email' => 'tung.le@example.test', 'data' => ['name' => 'Lê Văn Tùng', 'details' => 'Hỏi giá bánh răng côn.']])
+            ->forceFill(['deleted_at' => now()->subDays(12)])->save();
+    });
+    foreach (['leads-trash' => '/admin/forms?status=trash', 'lead-trash-detail' => '/admin/forms?status=trash&lead='.$lead->ulid] as $name => $path) {
+        $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.$path)->assertOk()->getContent();
+        expect($html)->toContain(e(__('leads.st_trash')));
+        file_put_contents($dir.'/'.$name.'.html', $html);
+    }
+    app(Tenancy::class)->enter(1, fn () => FormSubmission::query()->whereKey($lead->id)->update(['deleted_at' => null]));
 
     // Biểu mẫu: the list (the quote form above, with its leads and one recipient), its editor and a
     // new form from the «Đăng ký tư vấn» starting point.
@@ -297,6 +421,11 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.$path)->assertOk()->getContent();
         file_put_contents($dir.'/'.$name.'.html', $html);
     }
+    // A file field open in the editor: its kinds, its number of files and the size note.
+    $fileField = app(Tenancy::class)->enter(1, fn (): string => Livewire::actingAs($owner)->test(FormEditor::class, ['ulid' => $quote->ulid])
+        ->call('addField', 'file')->html());
+    expect($fileField)->toContain(e(__('form_builder.file_accept')), e(__('form_builder.file_bigger')));
+    file_put_contents($dir.'/form-builder-file.html', str_replace('</body>', $fileField.'</body>', (string) file_get_contents($dir.'/form-builder-edit.html')));
     // «Xóa» on the quote form: the question with its leads and «Tắt biểu mẫu» instead.
     $formsPage = (string) file_get_contents($dir.'/form-builder.html');
     $ask = app(Tenancy::class)->enter(1, fn (): string => Livewire::actingAs($owner)->test(FormList::class)
@@ -311,7 +440,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     file_put_contents($dir.'/leads-form-off.html', $html);
     app(Tenancy::class)->enter(1, fn () => $contact->update(['status' => 'active']));
 
-    // Thư viện khối tái dùng: three blocks in three regions, the block editor of the footer, and «Xóa» asked on it.
+    // Khối dùng chung: three blocks in three regions, the block editor of the footer, and «Xóa» asked on it.
     $footerBlock = app(Tenancy::class)->enter(1, function (): ContentBlock {
         ContentBlock::query()->create(['key' => 'cta-khuyen-mai', 'name' => 'CTA khuyến mãi tháng 12', 'region' => 'inline']);
         ContentBlock::query()->create(['key' => 'bang-lon-san-pham', 'name' => 'Bảng lớn sản phẩm', 'region' => 'menu']);
@@ -327,11 +456,56 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         ->call('askDelete', $footerBlock->ulid)->assertSet('confirmOpen', true)->html());
     expect($askBlock)->toContain('role="alertdialog"', __('blocks.del_title'));
     file_put_contents($dir.'/blocks-delete.html', str_replace('</body>', $askBlock.'</body>', $blocksPage));
+    // Trình đơn with a large panel built from a shared block still in draft: the row's «Khối tự dựng»
+    // chip, the editor's two ways and block list, the preview box and the self-check line.
+    app(Tenancy::class)->enter(1, function (): void {
+        $panel = ContentBlock::query()->where('key', 'bang-lon-san-pham')->firstOrFail();
+        MenuItem::query()->whereHas('translations', fn ($q) => $q->where('label', 'Về chúng tôi'))
+            ->update(['meta' => json_encode(['mega' => ['type' => 'block', 'block' => $panel->ulid]])]);
+    });
+    $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/menus')->assertOk()->getContent();
+    expect($html)->toContain(e(__('menus.ui_mega_kind_block')), e(__('menus.ui_blocks_open')));
+    file_put_contents($dir.'/menus-block.html', $html);
+
+    // «Khối dùng chung» in «Trình dựng» of a page (board 27): a page placing a published block, a draft
+    // and a block since deleted from the library (each its own card), and what «Chèn khối dùng chung»
+    // reads when it opens (the browser draws the list from it; saved next to the screens for the checks).
+    $refPage = app(Tenancy::class)->enter(1, function () use ($owner): Entry {
+        $contactBlock = ContentBlock::query()->create(['key' => 'thong-tin-lien-he', 'name' => 'Thông tin liên hệ', 'region' => 'inline', 'status' => 'published']);
+        ContentBlockTranslation::query()->create(['content_block_id' => $contactBlock->id, 'locale' => 'vi', 'body' => ['blocks' => []]]);
+        $gone = ContentBlock::query()->create(['key' => 'khoi-da-xoa', 'name' => 'Khối đã xóa', 'region' => 'inline', 'status' => 'published']);
+        $gone->delete();
+        $draft = ContentBlock::query()->where('key', 'cta-khuyen-mai')->firstOrFail();
+        $ref = fn (string $ulid): array => ['type' => BlockReference::TYPE, 'props' => [BlockReference::PROP => strtoupper($ulid)]];
+        $entry = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'author_id' => $owner->id, 'meta' => []]);
+        $entry->translations()->create(['locale' => 'vi', 'title' => 'Bảng giá dịch vụ', 'slug' => 'bang-gia-dich-vu', 'status' => 'draft', 'body' => ['blocks' => [
+            ['type' => 'cta', 'props' => ['heading' => 'Nhận báo giá trong 24 giờ']],
+            $ref($contactBlock->ulid), $ref($draft->ulid), $ref($gone->ulid),
+        ]]]);
+
+        return $entry;
+    });
+    app('livewire')->flushState();
+    $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$refPage->ulid.'/edit')->assertOk()->getContent();
+    expect($html)->toContain('data-ref-card="ok"', 'data-ref-card="draft"', 'data-ref-card="gone"', 'data-ref-picker');
+    file_put_contents($dir.'/editor-shared-blocks.html', $html);
+    $choices = app(Tenancy::class)->enter(1, function () use ($owner, $refPage): mixed {
+        $out = null;
+        Livewire::actingAs($owner)->test(App\Modules\Admin\Livewire\Entries\Editor::class, ['ulid' => $refPage->ulid])
+            ->call('sharedBlockChoices')->assertReturned(function ($value) use (&$out): bool {
+                $out = $value;
+
+                return is_array($value);
+            });
+
+        return $out;
+    });
+    file_put_contents($dir.'/editor-shared-blocks-choices.json', (string) json_encode($choices, JSON_UNESCAPED_UNICODE));
 
     // The platform Audit log, as a support operator, with a member's row and a support sign-in row.
     DB::connection('pgsql_admin')->statement('truncate audit_logs restart identity cascade');
     $this->artisan('rbac:sync')->assertSuccessful(); // the platform roles
-    $operator = User::factory()->create(['name' => 'Lê Hoàng Phúc']);
+    $operator = User::factory()->withAuthenticatorApp()->create(['name' => 'Lê Hoàng Phúc']);
     app(PlatformAccess::class)->onPlatform(fn () => $operator->assignRole('support'));
     app(PlatformAccess::class)->forgetMemo();
     $agent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130.0 Safari/537.36';
@@ -349,12 +523,139 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     }
 
     // The same log as the platform super-admin, who also gets "Dọn nhật ký" in the tool row.
-    $top = User::factory()->create(['name' => 'Trần Thu Hà']);
+    $top = User::factory()->withAuthenticatorApp()->create(['name' => 'Trần Thu Hà']);
     app(PlatformAccess::class)->onPlatform(fn () => $top->assignRole('super_admin'));
     app(PlatformAccess::class)->forgetMemo();
     $this->flushSession();
-    $html = $this->actingAs($top)->get($platform.'/audit')->assertOk()->getContent();
-    file_put_contents($dir.'/audit-cleanup.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
+    $auditHtml = $this->actingAs($top)->get($platform.'/audit')->assertOk()->getContent();
+    file_put_contents($dir.'/audit-cleanup.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $auditHtml));
+
+    // «Website nền tảng»: the list, one website's overview and its «Tên miền» tab (the console's domain screen inside it)
+    $siteUlid = trim((string) DB::connection('pgsql_admin')->table('sites')->where('id', 1)->value('ulid'));
+    foreach (['sites' => '/sites', 'site-detail' => '/sites/'.$siteUlid, 'site-domains' => '/sites/'.$siteUlid.'?tab=ten-mien'] as $name => $path) {
+        $this->flushSession();
+        $html = $this->actingAs($top)->get($platform.$path)->assertOk()->getContent();
+        file_put_contents($dir.'/'.$name.'.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
+    }
+    // «Đăng nhập dưới tên khách hàng» open on the list (it opens from the browser, never from a URL): ready,
+    // back from the website with what went wrong, and locked while the website is paused
+    $sitesHtml = (string) file_get_contents($dir.'/sites.html');
+    $this->flushSession();
+    $ready = Livewire::actingAs($top)->test(StartDialog::class)->call('open', $siteUlid)->assertSet('lock', '');
+    expect($ready->get('members'))->not->toBeEmpty();
+    $firstMember = (string) $ready->get('member');
+    session()->put(StartDialog::PENDING, ['site' => $siteUlid, 'member' => $firstMember, 'reason' => 'Khách nhờ sửa menu chính', 'minutes' => 30, 'until' => now()->addMinutes(5)->getTimestamp()]);
+    session()->flash(StartDialog::BACK, 'link_invalid');
+    $back = Livewire::actingAs($top)->test(StartDialog::class)->assertSet('failure', 'link_invalid');
+    $this->flushSession();
+    DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['status' => 'suspended']);
+    $locked = Livewire::actingAs($top)->test(StartDialog::class)->call('open', $siteUlid)->assertSet('lock', 'site_inactive');
+    DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['status' => 'active']);
+    foreach (['support-start' => $ready->html(), 'support-start-back' => $back->html(), 'support-start-locked' => $locked->html()] as $name => $open) {
+        file_put_contents($dir.'/'.$name.'.html', str_replace('</body>', $open.'</body>', $sitesHtml));
+    }
+
+    // «Đăng nhập nhanh»: the platform's face with Google connected and Facebook not yet (its policy
+    // addresses configured), then a website's face on the same shared apps.
+    config(['admin.encryption_key' => 'base64:'.base64_encode('0123456789abcdef0123456789abcdef'),
+        'oauth.legal.privacy_url' => 'https://baoson.net/chinh-sach-bao-mat', 'oauth.legal.terms_url' => 'https://baoson.net/dieu-khoan']);
+    app(PlatformSettings::class)->put('oauth_social', 'google', ['client_id' => '812734-abcxyz.apps.googleusercontent.com',
+        'client_secret' => SecretCipher::encrypt('GOCSPX-preview-only'), 'enabled' => true, 'status' => 'ok', 'checked_at' => now()->toIso8601String()]);
+    $this->flushSession();
+    $html = $this->actingAs($top)->get($platform.'/settings/social')->assertOk()->getContent();
+    expect($html)->toContain(e(__('admin.sl.providers_platform')))->not->toContain('GOCSPX-preview-only');
+    file_put_contents($dir.'/system-social.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
+    // the console's «Email hệ thống»: the console frame, its own wording
+    $this->flushSession();
+    $html = $this->actingAs($top)->get($platform.'/settings/email')->assertOk()->getContent();
+    expect($html)->toContain('id="platform-sidebar"')->not->toContain('id="admin-sidebar"');
+    file_put_contents($dir.'/system-email.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
+    $this->flushSession();
+    $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/social')->assertOk()->getContent();
+    expect($html)->toContain(e(__('admin.sl.providers_site')));
+    file_put_contents($dir.'/social.html', $html);
+    // «Email» → «Nhà cung cấp khác»: «Chọn dịch vụ» on SendGrid not set up yet, then Amazon SES with
+    // its key saved and checked (with two notice addresses); then a signed-in Google mailbox, whose
+    // sending address is locked
+    foreach ([
+        'email-other' => ['provider' => 'other', 'method' => 'smtp_password', 'relay' => 'sendgrid'],
+        'email-other-saved' => ['provider' => 'other', 'method' => 'smtp_password', 'relay' => 'ses', 'relay_region' => 'eu-west-1',
+            'send_domain' => 'congtydemo.vn', 'checked_at' => now()->toIso8601String(), 'from_address' => 'lienhe@congtydemo.vn',
+            'smtp' => ['host' => 'email-smtp.eu-west-1.amazonaws.com', 'port' => 587, 'encryption' => 'tls', 'username' => 'AKIAPREVIEWONLY00000', 'password' => SecretCipher::encrypt('preview-only')]],
+        'email-google' => ['provider' => 'google', 'method' => 'oauth2', 'from_name' => 'Công ty Demo',
+            'oauth' => ['provider' => 'google', 'client_id' => 'preview-client', 'client_secret' => SecretCipher::encrypt('preview-only'), 'refresh_token' => SecretCipher::encrypt('preview-only'), 'email' => 'hop@congtydemo.vn']],
+    ] as $shot => $cfg) {
+        app(Tenancy::class)->enter(1, function () use ($cfg, $shot): void {
+            app(SettingsRepository::class)->put('email', 'config', $cfg);
+            app(SettingsRepository::class)->put('email', 'notify_to', ['emails' => $shot === 'email-other' ? [] : ['kinhdoanh@congtydemo.vn', 'giamdoc@congtydemo.vn']]);
+        });
+        $this->flushSession();
+        $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/email')->assertOk()->getContent();
+        expect($html)->toContain($shot === 'email-google' ? 'data-from-locked' : e(__('admin.em_prov_title')))->not->toContain('preview-only');
+        file_put_contents($dir.'/'.$shot.'.html', $html);
+    }
+    // «Nâng cao — các dòng xác thực tên miền» as a check left it: all verified (SendGrid); waiting
+    // for the domain, re-checking (Mailgun: SPF without its include, DKIM not checkable, no DMARC);
+    // stopped after the day with records still missing (Resend)
+    $key = ['host' => '', 'port' => 587, 'encryption' => 'tls', 'password' => SecretCipher::encrypt('preview-only')];
+    $now = now()->utc();
+    foreach ([
+        'email-dns-ok' => [['relay' => 'sendgrid', 'smtp' => ['host' => 'smtp.sendgrid.net', 'username' => 'apikey'] + $key],
+            ['spf' => ['code' => 'ok', 'host' => 'congtydemo.vn'], 'dkim' => ['code' => 'ok', 'host' => 's1._domainkey.congtydemo.vn'], 'dmarc' => ['code' => 'ok', 'host' => '_dmarc.congtydemo.vn']], null],
+        'email-dns-pending' => [['relay' => 'mailgun', 'relay_region' => 'us', 'smtp' => ['host' => 'smtp.mailgun.org', 'username' => 'postmaster@congtydemo.vn'] + $key],
+            ['spf' => ['code' => 'not_allowed', 'host' => 'congtydemo.vn'], 'dkim' => ['code' => 'unchecked', 'why' => 'unknown_selector'], 'dmarc' => ['code' => 'missing', 'host' => '_dmarc.congtydemo.vn']], $now->addMinutes(4)],
+        'email-dns-failed' => [['relay' => 'resend', 'smtp' => ['host' => 'smtp.resend.com', 'username' => 'resend'] + $key],
+            ['spf' => ['code' => 'missing', 'host' => 'send.congtydemo.vn'], 'dkim' => ['code' => 'ok', 'host' => 'resend._domainkey.congtydemo.vn'], 'dmarc' => ['code' => 'missing', 'host' => '_dmarc.congtydemo.vn']], null],
+    ] as $shot => [$relay, $rows, $next]) {
+        app(Tenancy::class)->enter(1, function () use ($relay, $rows, $next, $now): void {
+            app(SettingsRepository::class)->put('email', 'config', ['provider' => 'other', 'method' => 'smtp_password', 'send_domain' => 'congtydemo.vn',
+                'checked_at' => $now->toIso8601String(), 'from_address' => 'lienhe@congtydemo.vn', ...$relay]);
+            app(SettingsRepository::class)->put('email', 'dns', ['token' => 'PREVIEW', 'domain' => 'congtydemo.vn', 'provider' => $relay['relay'],
+                'started_at' => $now->subHours(2)->toIso8601String(), 'until' => $now->addHours(22)->toIso8601String(), 'running' => false,
+                'checked_at' => $now->subMinute()->toIso8601String(), 'next_at' => $next?->toIso8601String(), 'rows' => $rows]);
+        });
+        $this->flushSession();
+        $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/email')->assertOk()->getContent();
+        expect($html)->toContain('data-dns-box')->toContain(e(__('admin.em_dns_state_'.['email-dns-ok' => 'ok', 'email-dns-pending' => 'pending', 'email-dns-failed' => 'failed'][$shot])))->not->toContain('preview-only');
+        file_put_contents($dir.'/'.$shot.'.html', $html);
+    }
+    // «Email» → «Mẫu thư»: the list with one template edited and one turned off; the editor open on the
+    // password-changed notice the website reworded; a «Hệ thống» template, which the website only reads
+    app(Tenancy::class)->enter(1, function (): void {
+        app(MailTemplateStore::class)->put('pwchanged', 'vi', 'Mật khẩu tại {site_name} vừa được đổi', '<p>Chào {customer_name},</p><p>Mật khẩu của bạn vừa được đổi lúc {change_time}, từ địa chỉ {change_ip}.</p><p>Nếu không phải bạn, hãy gọi {hotline} hoặc viết tới {contact_email} ngay.</p>');
+        app(MailTemplateStore::class)->put('welcome', 'vi', 'Chào mừng đến {site_name}', '<p>Chào {customer_name}</p>');
+        app(MailTemplateStore::class)->setOff('welcome', true);
+    });
+    // the board's catalog has 21 templates, so its search box shows; the built one has fewer
+    config(['admin.mail_template_search_from' => 3]);
+    $tplPage = (string) $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/email?tab=tpl')->assertOk()->getContent();
+    expect($tplPage)->toContain(e(__('admin.mt_n_pwchanged')))->toContain(e(__('admin.mt_b_edited')));
+    file_put_contents($dir.'/email-tpl.html', $tplPage);
+    foreach (['email-tpl-edit' => 'pwchanged', 'email-tpl-system' => 'ntf_contact'] as $shot => $key) {
+        $lw = app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($owner)->test(EmailTemplates::class, ['fromName' => 'Công ty Demo', 'fromAddress' => 'hop@congtydemo.vn'])
+            ->call('open', $key)->assertSet('editing', $key));
+        $snapshot = (fn () => $this->lastState->getSnapshot())->call($lw);
+        $root = (string) preg_replace('/^<div wire:id="([^"]+)"/', '<div wire:snapshot="'.e(is_string($snapshot) ? $snapshot : (string) json_encode($snapshot)).'" wire:effects="[]" wire:id="$1"', $lw->html(), 1);
+        expect($root)->toContain('wire:snapshot=')->toContain('data-bs-lazy="bsEmailTpl"');
+        expect(preg_match('/<div (?:wire:key="[^"]*" )?wire:snapshot="[^"]*admin\.email-templates/', $tplPage, $found, PREG_OFFSET_CAPTURE))->toBe(1);
+        $from = $found[0][1];
+        preg_match_all('~<div\b|</div>~', $tplPage, $tags, PREG_OFFSET_CAPTURE, $from);
+        $depth = 0;
+        $to = null;
+        foreach ($tags[0] as [$tag, $at]) {
+            $depth += $tag === '</div>' ? -1 : 1;
+            if ($depth === 0) {
+                $to = $at + 6;
+                break;
+            }
+        }
+        expect($to)->not->toBeNull();
+        file_put_contents($dir.'/'.$shot.'.html', substr($tplPage, 0, $from).$root.substr($tplPage, (int) $to));
+    }
+    DB::connection('pgsql_admin')->table('mail_templates')->delete();
+    DB::connection('pgsql_admin')->table('site_settings')->where('group_name', 'email')->delete();
+    DB::connection('pgsql_admin')->table('platform_settings')->where('group_name', 'oauth_social')->delete();
+    $this->flushSession();
 
     // Its dialog open on each step, put into that page (it opens from the browser, never from a URL).
     $old = now()->utc()->startOfMonth()->subMonths(13)->format('Y-m');
@@ -365,7 +666,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect($dialog->get('exact'))->not->toBeNull();
     $steps = ['audit-cleanup-pick' => $pick, 'audit-cleanup-confirm' => $dialog->html()];
     foreach ($steps as $name => $open) {
-        file_put_contents($dir.'/'.$name.'.html', str_replace([$platform, '</body>'], ['http://'.ADMIN_PREVIEW_HOST, $open.'</body>'], $html));
+        file_put_contents($dir.'/'.$name.'.html', str_replace([$platform, '</body>'], ['http://'.ADMIN_PREVIEW_HOST, $open.'</body>'], $auditHtml));
     }
 
     // "Gói & tính năng": three plans (one with a customer on it) as the platform super-admin, who
@@ -374,7 +675,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $admin->statement('truncate tenant_history restart identity cascade');
     $admin->table('tenants')->update(['plan_id' => null]);
     $admin->statement('delete from plans');
-    $billing = User::factory()->create(['name' => 'Phạm Minh Châu']);
+    $billing = User::factory()->withAuthenticatorApp()->create(['name' => 'Phạm Minh Châu']);
     app(PlatformAccess::class)->onPlatform(fn () => $billing->assignRole('billing'));
     app(PlatformAccess::class)->forgetMemo();
     $plans = app(PlatformPlans::class);
@@ -400,24 +701,30 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     file_put_contents($dir.'/plans-billing.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
     $admin->table('tenants')->update(['plan_id' => null]); // the screens below show the site's own limits, not the plan's
 
-    // The approval workflow settings, one collection on and one off, as the platform super-admin.
-    app(Tenancy::class)->enter(1, function () use ($top): void {
-        foreach ([['pv-news', 'Dự án', 'du-an-pv', true], ['pv-jobs', 'Tuyển dụng', 'tuyen-dung-pv', false]] as [$key, $label, $slug, $on]) {
+    // The approval workflow settings of one website, one collection on and one off, as the platform
+    // super-admin on the console: the stand-alone screen and the website page's «Quy trình duyệt» tab.
+    // The console enters the website's context itself, so the page is driven outside any context.
+    foreach ([['pv-news', 'Dự án', 'du-an-pv', true], ['pv-jobs', 'Tuyển dụng', 'tuyen-dung-pv', false]] as [$key, $label, $slug, $on]) {
+        app(Tenancy::class)->enter(1, function () use ($key, $label, $slug): void {
             $category = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 0]);
             $category->translations()->create(['locale' => 'vi', 'name' => $label, 'slug' => $slug]);
             ContentSection::query()->create(['key' => $key, 'label' => $label, 'entry_type' => 'post', 'taxonomy_id' => $category->id,
                 'permission_prefix' => 'entries', 'sort_order' => 1]);
-            Livewire::actingAs($top)->test(WorkflowSettings::class)
-                ->call('save', [['key' => $key, 'template' => 'admin_approval', 'active' => $on, 'from' => ['template' => null, 'active' => false]]])->assertReturned(true);
-        }
-    });
-    $this->flushSession();
-    $html = $this->actingAs($top)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/workflows')->assertOk()->getContent();
-    // every collection's row carries its switch (shown once it has a flow); only "Dự án" is on
-    expect(substr_count($html, 'role="switch"'))->toBeGreaterThanOrEqual(2)
-        ->and(substr_count($html, 'aria-checked="true"'))->toBe(1)
-        ->and($html)->toContain('Dự án', 'Tuyển dụng');
-    file_put_contents($dir.'/workflows.html', $html);
+        });
+        Livewire::actingAs($top)->test(WorkflowSettings::class, ['ulid' => $siteUlid])
+            ->call('save', [['key' => $key, 'template' => 'admin_approval', 'active' => $on, 'from' => ['template' => null, 'active' => false]]])->assertReturned(true);
+    }
+    foreach (['workflows' => '/sites/'.$siteUlid.'/workflows', 'site-workflow' => '/sites/'.$siteUlid.'?tab=quy-trinh'] as $name => $path) {
+        $this->flushSession();
+        app(PlatformAccess::class)->forgetMemo();
+        $html = $this->actingAs($top)->get($platform.$path)->assertOk()->getContent();
+        // every collection's row carries its switch (shown once it has a flow); only "Dự án" is on
+        expect(substr_count($html, 'role="switch"'))->toBeGreaterThanOrEqual(2)
+            ->and(substr_count($html, 'aria-checked="true"'))->toBe(1)
+            ->and($html)->toContain('Dự án', 'Tuyển dụng');
+        file_put_contents($dir.'/'.$name.'.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
+    }
+    expect(file_get_contents($dir.'/site-workflow.html'))->toContain(e(__('admin.psites.wf_save_region')), e(__('admin.psites.wf_lang_note', ['lang' => 'Tiếng Việt'])));
 
     // The domain screen with its "add a name" dialog open on the first step (the www switch).
     $this->flushSession();
@@ -480,6 +787,18 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $this->flushSession();
     $html = $this->actingAs($top)->get($platform.'/notifications')->assertOk()->getContent();
     file_put_contents($dir.'/notifications-platform.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
+
+    // «Tài khoản của tôi» on the console (board 23, plane «Nền tảng»): the profile, and Tùy chọn with
+    // the console's note in place of the notification table. Drawn for staff who have not turned the
+    // authenticator app on yet: the page they land on, under the board's warning.
+    $newcomer = User::factory()->create(['name' => 'Trần Thu Hà']);
+    app(PlatformAccess::class)->onPlatform(fn () => $newcomer->assignRole('super_admin'));
+    app(PlatformAccess::class)->forgetMemo();
+    foreach (['account-platform' => '/account', 'account-platform-prefs' => '/account?tab=prefs'] as $name => $path) {
+        $this->flushSession();
+        $html = $this->actingAs($newcomer)->get($platform.$path)->assertOk()->getContent();
+        file_put_contents($dir.'/'.$name.'.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
+    }
 
     // The floating contact buttons: round buttons with a channel of the site's own, then the phone
     // bottom bar with the "Mua hàng" button (the site has two languages, so the language bar shows).
@@ -649,6 +968,34 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect($trash)->toContain('/trang-cu-da-xoa');
     file_put_contents($dir.'/redirects-trash.html', $trash);
 
+    // "Đường dẫn": the cards as stored; a drafted change with its preview of the addresses that move;
+    // a change still being applied (read-only cards, the notice that refreshes itself); and the
+    // addresses a finished run could not move, each with what to do, «Thử lại» and «Đã hiểu».
+    $this->flushSession();
+    $page = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/permalinks')->assertOk()->getContent();
+    expect($page)->toContain('Khuyên dùng', 'Phẳng');
+    file_put_contents($dir.'/permalinks.html', $page);
+    $draft = app(Tenancy::class)->enter(1, fn (): string => Livewire::actingAs($owner)->test(PermalinkSettings::class)
+        ->set('draft.pages.pattern', 'base')->set('draft.pages.base', 'trang-moi')->html());
+    expect($draft)->toContain('/trang-moi/lien-he');
+    file_put_contents($dir.'/permalinks-change.html', str_replace('</body>', $draft.'</body>', $page));
+    app(Tenancy::class)->enter(1, fn () => app(PermalinkConfig::class)->stage(['pages' => ['pattern' => 'base', 'base' => 'trang']], now()->utc()->toIso8601String()));
+    $this->flushSession();
+    $pending = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/permalinks')->assertOk()->getContent();
+    expect($pending)->toContain('Đang đổi đường dẫn');
+    file_put_contents($dir.'/permalinks-pending.html', $pending);
+    app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->where('group_name', 'permalinks')->delete());
+    app(Tenancy::class)->enter(1, fn () => app(PermalinkConfig::class)->saveRun([
+        'phase' => PermalinkConfig::RUN_DONE, 'sections' => ['pages'], 'kind' => 1, 'after' => 0, 'beat' => now()->utc()->toIso8601String(), 'failed' => 1,
+        'failures' => [['section' => 'pages', 'type' => 'page', 'title' => 'Chính sách bảo hành và đổi trả sản phẩm', 'locale' => 'vi', 'old' => '/chinh-sach-bao-hanh-va-doi-tra-san-pham', 'new' => '/trang/chinh-sach-bao-hanh-va-doi-tra-san-pham', 'reason' => 'too_long']],
+    ]));
+    $this->flushSession();
+    $failedRun = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/permalinks')->assertOk()->getContent();
+    expect($failedRun)->toContain('1 địa chỉ chưa đổi được', 'Đã hiểu');
+    file_put_contents($dir.'/permalinks-failed.html', $failedRun);
+    app(Tenancy::class)->enter(1, fn () => app(PermalinkConfig::class)->saveRun(null));
+    app(PermalinkConfig::class)->flush();
+
     // "Thông tin chung" filled from the older brand setting, as a site has it before its first save
     // (long names, so a clipped label or a sideways scroll shows up).
     app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->updateOrCreate(['group_name' => 'general', 'key' => 'brand'], ['value' => [
@@ -734,7 +1081,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->updateOrCreate(['group_name' => 'storefront', 'key' => 'header'], ['value' => ['drawer_tone' => 'dark', 'drawer_accent' => 'brand']]));
     $this->flushSession();
     $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/appearance')->assertOk()->getContent();
-    expect($html)->toContain('data-look-slot="logo"', 'data-look-stamp', 'data-look-share', 'Cập nhật lần cuối', 'Màu nhấn của menu', 'data-look-search', 'Có tìm kiếm');
+    expect($html)->toContain('data-look-slot="logo"', 'data-set-stamp', 'data-look-share', 'Cập nhật lần cuối', 'Màu nhấn của menu', 'data-look-search', 'Có tìm kiếm');
     file_put_contents($dir.'/appearance.html', $html);
 
     // "Ngôn ngữ website": Vietnamese the default, English public, Japanese written but hidden (its
@@ -753,18 +1100,20 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     // enough that the meters show their bands and the Google preview shows where it cuts the text; a
     // featured image with its «Mô tả ảnh» under it.
     $post = app(Tenancy::class)->enter(1, function () use ($owner, $logo): Entry {
-        $entry = Entry::query()->create(['type' => 'post', 'status' => 'draft', 'author_id' => $owner->id, 'meta' => ['image_url' => $logo->storage_key]]);
+        $entry = Entry::query()->create(['type' => 'post', 'status' => 'draft', 'author_id' => $owner->id, 'cover_media_id' => $logo->id, 'meta' => []]);
         $entry->translations()->create(['locale' => 'vi', 'title' => 'Khánh thành nhà xưởng gia công cơ khí chính xác mới tại Khu công nghiệp Phú Nghĩa', 'slug' => 'khanh-thanh-nha-xuong', 'status' => 'draft',
             'excerpt' => 'Nhà xưởng mới rộng 5.000 m² với dây chuyền CNC 5 trục giúp rút ngắn thời gian giao hàng còn một nửa cho khách hàng trong nước và xuất khẩu.',
             'seo_title' => 'Khánh thành nhà xưởng cơ khí chính xác mới tại Phú Nghĩa, Hà Nội năm 2026',
             'seo_description' => 'Nhà xưởng mới rộng 5.000 m² với dây chuyền CNC 5 trục, rút ngắn thời gian giao hàng còn một nửa cho khách hàng trong nước và xuất khẩu sang Nhật Bản, Hàn Quốc.',
             'cover_alt' => 'Thợ đứng máy phay CNC 5 trục trong nhà xưởng mới',
             'body' => ['blocks' => []]]);
+        // «Thẻ» (board 07): two tags, so «Thêm tùy chọn» opens on its cards
+        app(EntryTags::class)->assign($entry, 'vi', ['Máy phay 5 trục', 'CNC']);
 
         return $entry;
     });
     $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$post->ulid.'/edit')->assertOk()->getContent();
-    expect($html)->toContain('data-seo-fields', 'wire:model="excerpt"', 'id="entry-cover-alt"');
+    expect($html)->toContain('data-seo-fields', 'wire:model="excerpt"', 'id="entry-cover-alt"', 'data-post-tags', 'Bỏ thẻ CNC');
     file_put_contents($dir.'/post-editor.html', $html);
     // The language bar (board 07) on the English version: written in part (title, link and short
     // description), Japanese not written yet (switched on above: the test's app keeps the site's
@@ -793,8 +1142,9 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     file_put_contents($dir.'/post-new.html', $html);
 
     // "Chuyên mục" of the news section: a small tree as deep as it may go (three levels), one category translated,
-    // long enough names that a clipped name or a sideways scroll shows up.
-    app(Tenancy::class)->enter(1, function (): void {
+    // long enough names that a clipped name or a sideways scroll shows up. «Tin công ty» keeps blocks of its own
+    // above its list and the website has a default below every list (the drawer's «Khối trên / dưới danh sách»).
+    $company = app(Tenancy::class)->enter(1, function (): Taxonomy {
         $root = Taxonomy::query()->whereKey(ContentSection::query()->where('key', 'posts')->value('taxonomy_id'))->firstOrFail();
         $make = fn (string $name, ?Taxonomy $parent, array $names = []): Taxonomy => app(CreateTaxonomy::class)
             ->handle('post_cat', $parent, new TaxonomyData(names: ['vi' => $name] + $names));
@@ -804,13 +1154,26 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         $know = $make('Kiến thức', $root);
         $make('Gia công CNC', $know);
         $make('Khuyến mãi', $root);
+        Taxonomy::query()->whereKey($company->id)->update(['meta' => ['layout_blocks' => ['before_list' => ['vi' => ['blocks' => [
+            ['type' => 'features', 'props' => ['heading' => 'Vì sao khách hàng chọn chúng tôi?']],
+            ['type' => 'cta', 'props' => ['heading' => 'Đăng ký nhận bản tin hằng tháng']],
+        ]]]]]]);
+        SiteSetting::query()->updateOrCreate(['group_name' => 'storefront', 'key' => 'layout_blocks'], ['value' => [
+            'after_list' => ['vi' => ['blocks' => [['type' => 'cta', 'props' => ['heading' => 'Cần tư vấn thêm? Gọi cho chúng tôi']]]]],
+        ]]);
+
+        return $company;
     });
     $this->flushSession();
     $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/taxonomies?section=posts')->assertOk()->getContent();
     expect($html)->toContain('data-bs-lazy="bsCategories"', 'Gia công CNC', 'data-cover-filled', e(__('categories.ui_drop_cover_title')));
     file_put_contents($dir.'/categories.html', $html);
+    // «Sửa trong Trình dựng trang» on its band above the list: the category's own blocks in the builder.
+    $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/taxonomies/'.$company->ulid.'/bands/before_list')->assertOk()->getContent();
+    expect($html)->toContain('Vì sao khách hàng chọn chúng tôi?', e(__('blocks.editor_save_back')));
+    file_put_contents($dir.'/categories-band.html', $html);
     // The same tree while support staff are signed in for the owner: it only looks.
-    $staff = User::factory()->create(['name' => 'Lê Hoàng Phúc']);
+    $staff = User::factory()->withAuthenticatorApp()->create(['name' => 'Lê Hoàng Phúc']);
     app(PlatformAccess::class)->onPlatform(fn () => $staff->assignRole('support'));
     app(PlatformAccess::class)->forgetMemo();
     $html = $this->withSession(['support_session' => [
@@ -848,16 +1211,49 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         $tech?->delete();
     });
 
+    // «Thông tin tuyển dụng» (board 07): a post filed under a category that lists jobs, with three boxes (one
+    // «Nổi bật»), «Hạn nộp» and «Nhãn trên thẻ», so the four boxes are used: the suggestions wait and say why.
+    // Taken away again, as above.
+    [$jobPost, $jobList] = app(Tenancy::class)->enter(1, function () use ($owner): array {
+        $list = app(CreateTaxonomy::class)->handle('post_cat', null, new TaxonomyData(names: ['vi' => 'Việc làm kỹ thuật']));
+        Taxonomy::query()->whereKey($list->id)->update(['list_template' => 'grid-job']);
+        $entry = Entry::query()->create(['type' => 'post', 'status' => 'draft', 'author_id' => $owner->id, 'meta' => [
+            'facts' => [
+                ['text' => ['vi' => 'Nhà máy 2 – Thạch Thất'], 'tone' => 'plain'],
+                ['text' => ['vi' => 'Toàn thời gian · SL: 3'], 'tone' => 'plain'],
+                ['text' => ['vi' => 'Lương: 9 – 14 triệu/tháng'], 'tone' => 'accent'],
+                ['text' => ['vi' => 'Hạn nộp: 15/12/2026', 'en' => 'Apply by: 15/12/2026'], 'tone' => 'plain'],
+            ],
+            'badge' => ['vi' => 'Tuyển gấp'],
+        ]]);
+        $entry->translations()->create(['locale' => 'vi', 'title' => 'Kỹ thuật viên vận hành máy CNC', 'slug' => 'ky-thuat-vien-van-hanh-cnc',
+            'status' => 'draft', 'body' => ['blocks' => []]]);
+        $entry->assignCategories([$list->id]);
+
+        return [$entry, $list];
+    });
+    $this->flushSession();
+    $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$jobPost->ulid.'/edit')->assertOk()->getContent();
+    expect($html)->toContain('data-entry-job', 'data-more-open', e(__('entries.ed.job_full', ['max' => 4])), 'Hạn nộp: 15/12/2026', 'Tuyển gấp');
+    file_put_contents($dir.'/post-editor-job.html', $html);
+    app(Tenancy::class)->enter(1, function () use ($jobPost, $jobList): void {
+        $jobPost->forceDelete();
+        $jobList->translations()->delete();
+        $jobList->delete();
+    });
+
     // The news list (Tin tức): posts in the categories above, with cover pictures, several statuses
     // and two authors, as the posts variant of the list board shows them. A cover is the picture's
-    // key in the post's meta; here it names an image the preview server has, and one post in three
-    // has none (the placeholder).
+    // row (cover_media_id: a key in meta is no cover); here two rows whose address is swapped below for
+    // an image the preview server has, and one post in three has none (the placeholder).
     $mediaConfig = config('media');
     config(['media.driver' => 'cloudflare', 'media.cloudflare.base' => 'http://'.ADMIN_PREVIEW_HOST]);
     app(Tenancy::class)->enter(1, function () use ($owner): void {
         $writer = User::query()->create(['name' => 'Trần Thị Lan', 'email' => 'lan@'.ADMIN_PREVIEW_HOST, 'password' => 'a-strong-password']);
         $cat = fn (string $name): int => (int) Taxonomy::query()->where('vocabulary', 'post_cat')
             ->whereHas('translations', fn ($q) => $q->where('name', $name))->value('id');
+        $covers = array_map(fn (string $file): int => Media::query()->create(['collection' => 'library', 'slug' => $file, 'hash' => hash('sha256', $file),
+            'original_filename' => $file.'.png', 'storage_key' => 's/library/'.$file.'-'.substr(hash('sha256', $file), 0, 12).'.png', 'mime' => 'image/png', 'size' => 4_000])->id, ['logo-sm', 'logo-light']);
         $rows = [
             ['Khánh thành nhà xưởng gia công cơ khí chính xác mới tại Phú Nghĩa', 'khanh-thanh-nha-xuong-moi', 'published', 'Tin công ty', 0],
             ['Những điều nên biết trước khi đặt gia công CNC', 'dieu-nen-biet-truoc-khi-dat-gia-cong', 'published', 'Gia công CNC', 1],
@@ -868,12 +1264,12 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         ];
         foreach ($rows as $i => [$title, $slug, $status, $category, $byWriter]) {
             $hash = hash('sha256', $slug);
-            $media = Media::query()->create(['collection' => 'library', 'slug' => 'anh-'.$slug, 'hash' => $hash,
+            Media::query()->create(['collection' => 'library', 'slug' => 'anh-'.$slug, 'hash' => $hash,
                 'original_filename' => 'anh-'.$slug.'.jpg', 'storage_key' => 's/library/anh-'.$slug.'-'.substr($hash, 0, 12).'.jpg',
                 'mime' => 'image/jpeg', 'size' => 120_000, 'width' => 1200, 'height' => 800]);
             $entry = Entry::query()->create(['type' => 'post', 'status' => $status, 'author_id' => $byWriter ? $writer->id : $owner->id,
-                'cover_media_id' => $media->id, 'view_count' => [1240, 860, 0, 0, 35, 410][$i],
-                'meta' => $i % 3 === 2 ? [] : ['image_url' => $i % 2 === 0 ? 'images/admin/logo-sm.png' : 'images/admin/logo-light.png'],
+                'view_count' => [1240, 860, 0, 0, 35, 410][$i],
+                'cover_media_id' => $i % 3 === 2 ? null : $covers[$i % 2], 'meta' => [],
                 'published_at' => $status === 'scheduled' ? now()->addDays(20) : ($status === 'draft' ? null : now()->subDays($i + 1))]);
             $entry->translations()->create(['locale' => 'vi', 'title' => $title, 'slug' => $slug, 'status' => 'draft', 'body' => ['blocks' => []]]);
             if ($i === 0) {
@@ -887,18 +1283,27 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $this->flushSession();
     $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content?section=posts')->assertOk()->getContent();
     expect($html)->toContain('Khánh thành nhà xưởng gia công', 'data-role-note', 'Kiến thức › Gia công CNC', 'loading="lazy"', 'data-img="0"');
+    // No file stands behind the two cover rows: the page names the preview server's pictures instead.
+    $swap = static fn (string $page): string => (string) preg_replace('~s/library/(logo-sm|logo-light)-[0-9a-f]{12}\.png~', 'images/admin/$1.png', $page);
+    // Both cover rows are drawn, each by its own stored address (the sidebar logo holds the swapped path
+    // without a width, so that path alone would prove nothing).
+    expect($html)->toContain('s/library/logo-sm-', 's/library/logo-light-');
+    $html = $swap($html);
+    expect($html)->toContain('/images/admin/logo-sm.png?w=', '/images/admin/logo-light.png?w=')
+        ->not->toContain('s/library/logo-sm-')
+        ->not->toContain('s/library/logo-light-');
     file_put_contents($dir.'/post-list.html', $html);
 
     // The same list's other states for axe: a search that matches nothing («Bỏ lọc»), and the
     // Trash with one post in it (each row tells the days it has left).
     $this->flushSession();
     $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content?section=posts&q=khong-co-bai-nao-khop')->assertOk()->getContent();
-    file_put_contents($dir.'/post-list-nomatch.html', $html);
+    file_put_contents($dir.'/post-list-nomatch.html', $swap($html));
     app(Tenancy::class)->enter(1, fn () => Entry::query()->where('type', 'post')->where('status', 'archived')->firstOrFail()->delete());
     $this->flushSession();
     $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content?section=posts&tab=trash')->assertOk()->getContent();
     expect($html)->toContain('Tham gia Hội chợ Mechanical Expo 2026');
-    file_put_contents($dir.'/post-list-trash.html', $html);
+    file_put_contents($dir.'/post-list-trash.html', $swap($html));
     config(['media' => $mediaConfig]);
 
     // The product editor with the same shared Google part (no short description: a product has
@@ -915,6 +1320,25 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/catalog/'.$product->ulid.'/edit')->assertOk()->getContent();
     expect($html)->toContain('data-seo-fields')->not->toContain('wire:model="excerpt"');
     file_put_contents($dir.'/product-editor.html', $html);
+    // The picture strip with two pictures and videos (one with a long title), for the strip's screenshots.
+    $withVideos = app(Tenancy::class)->enter(1, function (): Product {
+        $item = Product::query()->create(['status' => 'draft', 'price' => 9000, 'meta' => ['videos' => [
+            ['yt' => 'dQw4w9WgXcQ', 'title' => 'Cắt thử thép'], ['yt' => 'aaaaaaaaaaa', 'title' => ''],
+            ['yt' => 'bbbbbbbbbbb', 'title' => 'Một tiêu đề video rất dài để thử việc cắt chữ và xuống dòng trong ô nhỏ'],
+        ]]]);
+        $item->translations()->create(['locale' => 'vi', 'name' => 'Mũi khoan có video', 'slug' => 'mui-khoan-co-video']);
+        foreach ([0, 1] as $position) {
+            $media = Media::query()->create(['collection' => 'library', 'slug' => "strip-{$position}", 'hash' => hash('sha256', "strip{$position}"), 'storage_key' => "s/library/strip-{$position}.png",
+                'disk' => 'r2', 'mime' => 'image/png', 'size' => 1024, 'original_filename' => "anh-{$position}.png"]);
+            $item->images()->create(['media_id' => $media->id, 'position' => $position]);
+        }
+
+        return $item;
+    });
+    $this->flushSession();
+    $strip = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/catalog/'.$withVideos->ulid.'/edit')->assertOk()->getContent();
+    expect($strip)->toContain('data-vid-i="2"', 'ped-yt');
+    file_put_contents($dir.'/product-editor-videos.html', $strip);
     // The language bar (board 09) on the English version: the name and link written, Japanese not yet,
     // Vietnamese the source; the product's own cards locked with «Chung».
     app(Tenancy::class)->enter(1, fn () => $product->translations()->create(['locale' => 'en', 'name' => '5-axis CNC workholding fixture', 'slug' => 'cnc-5-axis-fixture']));
@@ -942,6 +1366,17 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/menus')->assertOk()->getContent();
     expect($html)->toContain('\u0022productsTab\u0022:{\u0022note\u0022:true');
     file_put_contents($dir.'/menus-shop.html', $html);
+
+    // The same screen while support staff are signed in for the owner: it only looks (banner, locked notes,
+    // greyed changes), signed in by the same support staff member as the categories render above.
+    $this->flushSession();
+    $html = $this->withSession(['support_session' => [
+        'staff_id' => $staff->id, 'staff_label' => 'Lê Hoàng Phúc', 'member_id' => $owner->id, 'reason' => 'Khách nhờ sửa trình đơn',
+        'site_id' => 1, 'expires_at' => now()->addMinutes(30)->getTimestamp(), 'session_ulid' => null,
+    ]])->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/menus')->assertOk()->getContent();
+    expect($html)->toContain(__('menus.ui_support_banner'));
+    file_put_contents($dir.'/menus-support.html', $html);
+    $this->flushSession();
 
     // The products list on a selling site, with a realistic set: two languages, short and very long names, every
     // price shape (none, plain, one thousand million, on sale with an end date), every stock kind, labels, a
@@ -1101,6 +1536,11 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$planned[1]->ulid.'/edit')->assertOk()->getContent();
     expect($html)->toContain(e(__('entries.ed.slug_home_hint')));
     file_put_contents($dir.'/editor-home.html', $html);
+    // A new page: «Bắt đầu từ mẫu» over its empty body, and «Thứ tự» (the last place) in «Thuộc tính trang».
+    $this->flushSession();
+    $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content/create')->assertOk()->getContent();
+    expect($html)->toContain('data-page-start', e(__('entries.ed.start_title')), 'id="entry-ord"');
+    file_put_contents($dir.'/editor-new-page.html', $html);
 
     // «Lịch sử phiên bản» on a live page with a few versions (published, edited, restored, one older than
     // history): the card's region, the full list, one version beside the form, the question before a
@@ -1279,7 +1719,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $viewer = User::factory()->create(['name' => 'Lê Văn Xem']);
     app(Tenancy::class)->enter(1, fn () => grantRole($viewer, 'media-viewer', ['media.view']));
     $errors = [
-        'error-noperm' => [$viewer, '/admin/content', 403],
+        'error-noperm' => [$viewer, '/admin/menus', 403],
         'error-notfound' => [$owner, '/admin/content/01JZZZZZZZZZZZZZZZZZZZZZZZ/edit', 404],
         'error-e500' => [$owner, '/admin/_preview-fault/boom', 500],
         'error-rate' => [$owner, '/admin/_preview-fault/busy', 429],
@@ -1296,6 +1736,20 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $html = $this->actingAs($viewer)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/general')->assertForbidden()->getContent();
     expect($html)->toContain('class="te-ok"');
     file_put_contents($dir.'/error-noperm-sent.html', $html);
+    // The content list for a member whose role may not see it: the screen's own no-permission card, not a 403
+    $this->flushSession();
+    $html = $this->actingAs($viewer)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content')->assertOk()->getContent();
+    expect($html)->toContain('data-state="noperm"');
+    file_put_contents($dir.'/list-noperm.html', $html);
+    // The platform's websites list for the billing group, which may not see websites: the console card
+    $billing = User::factory()->withAuthenticatorApp()->create(['name' => 'Phạm Thu Ngân']);
+    app(PlatformAccess::class)->onPlatform(fn () => $billing->assignRole('billing'));
+    app(PlatformAccess::class)->forgetMemo();
+    $this->flushSession();
+    $platform = 'http://'.config('tenancy.platform_host');
+    $html = $this->actingAs($billing)->get($platform.'/sites')->assertOk()->getContent();
+    expect($html)->toContain('data-state="noperm"');
+    file_put_contents($dir.'/sites-noperm.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
     // The product editor read only, for a member who may only see products (no new member: the plan's limit).
     app(Tenancy::class)->enter(1, fn () => grantRole($viewer, 'cat-viewer', ['catalog.view']));
     $this->flushSession();
@@ -1325,15 +1779,22 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     // folder that holds files and one that holds a sub-folder, «Thư mục con mới» and «Chuyển thư mục…». The component is put in place of the page's own root, as for the product list.
     $mediaConfig = config('media');
     config(['media.driver' => 'cloudflare', 'media.cloudflare.base' => 'http://'.ADMIN_PREVIEW_HOST]);
-    app(Tenancy::class)->enter(1, function (): void {
+    // two people uploaded them (so «Người tạo» shows) and the first product picture is used in the site's layout slots («Dùng ở 1 nơi»)
+    $colleague = User::factory()->create(['name' => 'Minh Châu']);
+    app(Tenancy::class)->enter(1, function () use ($owner, $colleague): void {
         DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['status' => 'active']);
         foreach ([['Ảnh xưởng', 'anh-xuong', 4], ['Sản phẩm', 'san-pham', 2], ['Hồ sơ công ty', 'ho-so-cong-ty', 0]] as $i => [$name, $slug, $files]) {
             $folder = MediaFolder::query()->create(['name' => $name, 'slug' => $slug, 'position' => $i + 1]);
             for ($n = 1; $n <= $files; $n++) {
                 $hash = hash('sha256', $slug.$n);
-                Media::query()->create(['collection' => 'library', 'slug' => $slug.'-'.$n, 'hash' => $hash, 'folder_id' => $folder->id,
+                $file = Media::query()->create(['collection' => 'library', 'slug' => $slug.'-'.$n, 'hash' => $hash, 'folder_id' => $folder->id,
                     'original_filename' => $slug.'-'.$n.'.jpg', 'storage_key' => 's/library/'.$slug.'-'.$n.'-'.substr($hash, 0, 12).'.jpg',
-                    'mime' => 'image/jpeg', 'size' => 98_000, 'width' => 1200, 'height' => 800]);
+                    'mime' => 'image/jpeg', 'size' => 98_000, 'width' => 1200, 'height' => 800, 'created_by' => $n % 2 === 1 ? $owner->id : $colleague->id]);
+                $setting = SiteSetting::query()->value('id');
+                if ($i === 1 && $n === 1 && $setting !== null) {
+                    Mediable::query()->create(['media_id' => $file->id, 'mediable_type' => 'site_setting', 'mediable_id' => $setting,
+                        'collection' => BlockMediaUsage::COLLECTION]);
+                }
             }
         }
         $kid = MediaFolder::query()->create(['name' => 'Bao bì', 'slug' => 'bao-bi', 'position' => 1,
@@ -1348,8 +1809,30 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/media')->assertOk()->getContent();
     expect($html)->toContain('Ảnh xưởng', 'Hồ sơ công ty');
     file_put_contents($dir.'/media-folders.html', $html);
+    // «Dung lượng đã dùng»: «Sắp đầy» at 450 of 500 MB with «Mở Thùng rác», then, with the storage switch on,
+    // «Đã hết dung lượng» (the card's alert, the greyed upload button) and the upload panel's box
+    $addBytes = fn (int $mb) => app(Tenancy::class)->enter(1, fn () => app(SiteCounters::class)
+        ->addMany([MediaStorage::BYTES => $mb * 1048576, MediaStorage::TRASH => intdiv($mb, 10) * 1048576]));
+    $addBytes(450);
+    $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/media')->assertOk()->getContent();
+    expect($html)->toContain('data-lv="warn"', e(__('media.lib.st_open_trash')));
+    file_put_contents($dir.'/media-storage-warn.html', $html);
+    config(['media.storage_enforce' => true]);
+    $addBytes(50);
+    $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/media')->assertOk()->getContent();
+    expect($html)->toContain('data-lv="full"', 'id="tv-full"');
+    file_put_contents($dir.'/media-storage-full.html', $html);
+    $fullBox = app(Tenancy::class)->enter(1, fn (): string => $withSnapshot(Livewire::actingAs($owner)->test(Library::class)->call('openUpload')));
+    expect($fullBox)->toContain(e(__('media.lib.st_full_title')));
+    file_put_contents($dir.'/media-storage-full-upload.html', $swap($html, $fullBox, 'app\\.modules\\.admin\\.livewire\\.media\\.library'));
+    config(['media.storage_enforce' => false]);
+    $addBytes(-500);
     $library = fn () => Livewire::actingAs($owner)->test(Library::class)->call('setFolder', 'anh-xuong');
     $media = 'app\\.modules\\.admin\\.livewire\\.media\\.library';
+    // the same page as a list, with its «Nơi dùng» column
+    $asList = app(Tenancy::class)->enter(1, fn (): string => $withSnapshot(Livewire::actingAs($owner)->test(Library::class)->call('setView', 'list')));
+    expect($asList)->toContain(e(__('media.lib.col_use')));
+    file_put_contents($dir.'/media-list.html', $swap($html, $asList, $media));
     $open = app(Tenancy::class)->enter(1, fn (): string => $withSnapshot($library()));
     expect($open)->toContain("openRename('anh-xuong')");
     file_put_contents($dir.'/media-folder-open.html', $swap($html, $open, $media));
@@ -1368,6 +1851,13 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $reparent = app(Tenancy::class)->enter(1, fn (): string => $withSnapshot($library()->call('openReparent', 'anh-xuong')));
     expect($reparent)->toContain('wire:model.live="reparentTo"');
     file_put_contents($dir.'/media-folder-reparent.html', $swap($html, $reparent, $media));
+    // «Tải ảnh lên vào đây» of a folder's menu: the upload panel on that folder, and the filters open with each choice counted
+    $upInto = app(Tenancy::class)->enter(1, fn (): string => $withSnapshot($library()->call('uploadInto', 'anh-xuong')));
+    expect($upInto)->toContain('data-upload-folder="anh-xuong"', e(__('media.lib.up_to_folder', ['name' => 'Ảnh xưởng'])));
+    file_put_contents($dir.'/media-upload-into.html', $swap($html, $upInto, $media));
+    $counted = app(Tenancy::class)->enter(1, fn (): string => $withSnapshot(Livewire::actingAs($owner)->test(Library::class)->set('tally', true)));
+    expect($counted)->toContain('wire:model.live="formats"');
+    file_put_contents($dir.'/media-filter-counts.html', $swap($html, $counted, $media));
     // someone who may delete only the files they uploaded, with one of theirs and someone else's
     // chosen: the Trash button names theirs, a line says why the other stays, and the question
     $author = User::factory()->create(['name' => 'Ngọc Anh']);
@@ -1386,6 +1876,28 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $ownAsk = app(Tenancy::class)->enter(1, fn (): string => $withSnapshot($own()->call('trashPicked')));
     expect($ownAsk)->toContain('giữ nguyên');
     file_put_contents($dir.'/media-trash-own-ask.html', $swap($html, $ownAsk, $media));
+    // the file detail drawer: a picture with its Vietnamese description and an English one still
+    // missing, used as the cover of a post with a long title («Đang dùng ở» with a row that wraps),
+    // and a file in the Trash with «Khôi phục» and its days left
+    [$liveUlid, $trashUlid] = app(Tenancy::class)->enter(1, function () use ($owner): array {
+        Media::query()->where('slug', 'anh-xuong-3')->update(['alt' => json_encode(['vi' => 'Máy phay CNC 5 trục đang gia công khuôn nhôm']),
+            'title' => json_encode(['vi' => 'Máy phay CNC 5 trục'])]);
+        $covered = Entry::query()->create(['type' => 'post', 'status' => 'draft', 'author_id' => $owner->id,
+            'cover_media_id' => Media::query()->where('slug', 'anh-xuong-3')->value('id'), 'meta' => []]);
+        $covered->translations()->create(['locale' => 'vi', 'title' => 'Lắp đặt dây chuyền gia công CNC cho nhà máy số 3 tại Khu công nghiệp Quang Minh, Mê Linh',
+            'slug' => 'lap-dat-day-chuyen-cnc-nha-may-so-3', 'status' => 'draft', 'body' => ['blocks' => []]]);
+        $gone = Media::query()->where('slug', 'anh-xuong-4')->firstOrFail();
+        $gone->delete();
+
+        return [(string) Media::query()->where('slug', 'anh-xuong-3')->value('ulid'), $gone->ulid];
+    });
+    $detail = app(Tenancy::class)->enter(1, fn (): string => $withSnapshot($library()->call('openDetail', $liveUlid)));
+    expect($detail)->toContain('data-bs-lazy="bsMediaDrawer"', 'wire:model="detailAlt.en"', 'Lắp đặt dây chuyền gia công CNC');
+    file_put_contents($dir.'/media-detail.html', $swap($html, $detail, $media));
+    $trashed = app(Tenancy::class)->enter(1, fn (): string => $withSnapshot(Livewire::actingAs($owner)->test(Library::class)
+        ->call('setFolder', '~trash')->call('openDetail', $trashUlid)));
+    expect($trashed)->toContain('wire:click="restoreDetail"');
+    file_put_contents($dir.'/media-detail-trash.html', $swap($html, $trashed, $media));
     config(['media' => $mediaConfig]);
 
     // Hộp duyệt (design board 17): three posts of «Dự án» waiting, two of them ticked with the bar
@@ -1441,9 +1953,12 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     // change: the writer's band before sending (with «Gửi duyệt thay đổi»), the question before
     // «Bỏ thay đổi»; then, once sent, the reviewer's band (approve / return, discard locked with its
     // reason), «So sánh», the question before «Duyệt đăng thay đổi» and the note of «Trả lại».
-    $livePost = app(Tenancy::class)->enter(1, function () use ($owner, $writer, $waiting): Entry {
+    $staleTab = null;
+    $livePost = app(Tenancy::class)->enter(1, function () use ($owner, $writer, $waiting, &$staleTab): Entry {
         $entry = Entry::query()->where('ulid', $waiting[2])->firstOrFail();
         app(ApplyEntryWorkflowTransition::class)->handle($entry, 'vi', $owner, 'approve');
+        // a tab opened before the change below was saved: its next save is refused as stale («Chưa làm được» with «Tải lại»)
+        $staleTab = Livewire::actingAs($writer->fresh())->test(App\Modules\Admin\Livewire\Entries\Editor::class, ['ulid' => $entry->ulid]);
         app(SaveEntryDraft::class)->handle($entry->fresh(), $writer->fresh(), 'vi', [
             'title' => 'Gia công khuôn ép nhựa cho ngành ô tô',
             'excerpt' => 'Khuôn 2 tầng, bàn giao tháng 11.',
@@ -1477,6 +1992,60 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         $part = app(Tenancy::class)->enter(1, fn (): string => $withSnapshot($state()));
         file_put_contents($dir.'/'.$name.'.html', $swap($html, $part, 'admin\\.entries\\.editor'));
     }
+    // «Chưa làm được»: the writer's save of the sent change (no «Tải lại»), and the stale tab's (with it)
+    $locked = app(Tenancy::class)->enter(1, fn (): string => $withSnapshot(Livewire::actingAs($writer->fresh())
+        ->test(App\Modules\Admin\Livewire\Entries\Editor::class, ['ulid' => $livePost->ulid])->set('excerpt', 'Gõ thêm sau khi gửi')->call('save')));
+    expect($locked)->toContain('data-entry-refusal', e(__('entries.refuse.t_locked')), e(__('entries.change_err_change_locked')))->not->toContain('data-refusal-reload');
+    file_put_contents($dir.'/editor-change-refused.html', $swap($html, $locked, 'admin\\.entries\\.editor'));
+    $stale = app(Tenancy::class)->enter(1, fn (): string => $withSnapshot($staleTab->set('excerpt', 'Gõ ở tab cũ')->call('save')));
+    expect($stale)->toContain('data-entry-refusal', e(__('entries.refuse.t_save')), e(__('entries.change_err_change_stale')), 'data-refusal-reload');
+    file_put_contents($dir.'/editor-change-refused-stale.html', $swap($html, $stale, 'admin\\.entries\\.editor'));
+    // «Tải lại» there, with the typed text: «Tải bản mới nhất?» names the field it would replace
+    $ask = app(Tenancy::class)->enter(1, fn (): string => $withSnapshot($staleTab->call('reloadChange')));
+    expect($ask)->toContain('data-entry-reload-ask', e(__('entries.refuse.reload_title')), e(__('entries.refuse.reload_ok')), e(__('entries.refuse.reload_stay')));
+    file_put_contents($dir.'/editor-change-reload-ask.html', $swap($html, $ask, 'admin\\.entries\\.editor'));
+    // «Chưa cập nhật được website» on a live page whose change would move its live sub-page to an address
+    // other content holds (the page's own new link is free): the dialog names that address
+    // pages nested under their parent's address, so the change's new link moves the sub-page (the request's memo forgotten)
+    $permalinks = app(Tenancy::class)->enter(1, function (): mixed {
+        $was = SiteSetting::query()->where('group_name', 'permalinks')->where('key', 'pages')->value('value');
+        SiteSetting::query()->updateOrCreate(['group_name' => 'permalinks', 'key' => 'pages'], ['value' => ['pattern' => 'nested']]);
+
+        return $was;
+    });
+    app()->forgetScopedInstances();
+    [$subPage, $subPageTeam, $subPageOther] = app(Tenancy::class)->enter(1, function () use ($owner): array {
+        $live = function (string $title, string $slug, ?Entry $parent) use ($owner): Entry {
+            $entry = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'author_id' => $owner->id, 'parent_id' => $parent?->id]);
+            $entry->translations()->create(['locale' => 'vi', 'title' => $title, 'slug' => $slug, 'status' => 'draft', 'body' => ['blocks' => []]]);
+            app(PublishEntry::class)->handle($entry->fresh(), 'vi', $owner);
+
+            return $entry->fresh();
+        };
+        $plant = $live('Nhà máy', 'nha-may', null);
+        $team = $live('Xưởng gia công CNC', 'xuong-gia-cong-cnc', $plant);
+        app(SaveEntryDraft::class)->handle($plant, $owner, 'vi', ['slug' => 'gioi-thieu-nha-may']);
+        $other = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'author_id' => $owner->id]);
+        SiteRoute::query()->create(['locale' => 'vi', 'path' => '/gioi-thieu-nha-may/xuong-gia-cong-cnc', 'entry_id' => $other->id]);
+
+        return [$plant, $team, $other];
+    });
+    $this->flushSession();
+    $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/content/'.$subPage->ulid.'/edit')->assertOk()->getContent();
+    $refusedSub = app(Tenancy::class)->enter(1, fn (): string => $withSnapshot(Livewire::actingAs($owner)
+        ->test(App\Modules\Admin\Livewire\Entries\Editor::class, ['ulid' => $subPage->ulid])->call('askApplyChange')->call('applyChange')));
+    expect($refusedSub)->toContain('data-entry-refusal', e(__('entries.refuse.t_apply')), e(__('entries.change_err_subpage_path_taken', ['path' => '/gioi-thieu-nha-may/xuong-gia-cong-cnc'])))
+        ->not->toContain('data-refusal-reload');
+    file_put_contents($dir.'/editor-change-refused-subpage.html', $swap($html, $refusedSub, 'admin\\.entries\\.editor'));
+    // gone again, so the screens below (the review inbox's changes among them) stay as they were
+    app(Tenancy::class)->enter(1, function () use ($permalinks, $subPage, $subPageTeam, $subPageOther): void {
+        foreach ([$subPageOther, $subPageTeam, $subPage] as $page) {
+            $page->forceDelete();
+        }
+        $setting = SiteSetting::query()->where('group_name', 'permalinks')->where('key', 'pages')->sole();
+        $permalinks === null ? $setting->delete() : $setting->update(['value' => $permalinks]);
+    });
+    app()->forgetScopedInstances();
     expect(file_get_contents($dir.'/editor-change-diff.html'))->toContain('data-change-diff')
         ->and(file_get_contents($dir.'/editor-change-return.html'))->toContain(e(__('entries.chg.return_err')));
 
@@ -1513,8 +2082,26 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         $part = app(Tenancy::class)->enter(1, fn (): string => $withSnapshot($state()));
         file_put_contents($dir.'/'.$name.'.html', $swap($leadsPage, $part, 'app\\.modules\\.admin\\.livewire\\.forms\\.inbox'));
     }
+    // «Thời hạn lưu giữ liên hệ» from the same ⋮: the dialog on the 24 months of a website that never
+    // chose, the same with «Không tự xóa» picked (the law warning), and the message once saved.
+    $retention = fn () => Livewire::actingAs($owner)->test(Inbox::class)->call('openRetention')->assertSet('retentionOpen', true);
+    foreach ([
+        'leads-retention' => fn () => $retention()->assertSet('retentionPick', '24'),
+        'leads-retention-none' => fn () => $retention()->set('retentionPick', 'none'),
+        'leads-retention-saved' => fn () => $retention()->set('retentionPick', '36')->call('saveRetention')->assertSet('retentionOpen', false),
+    ] as $name => $state) {
+        $part = app(Tenancy::class)->enter(1, fn (): string => $withSnapshot($state()));
+        file_put_contents($dir.'/'.$name.'.html', $swap($leadsPage, $part, 'app\\.modules\\.admin\\.livewire\\.forms\\.inbox'));
+    }
+    app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->where('group_name', LeadRetention::GROUP)->where('key', LeadRetention::KEY)->delete());
+    expect(file_get_contents($dir.'/leads-retention.html'))->toContain('id="lr-opt-24"', e(__('leads.ret_spam')))
+        ->and(file_get_contents($dir.'/leads-retention-none.html'))->toContain(e(__('leads.ret_none_warn_1')))
+        ->and(file_get_contents($dir.'/leads-retention-saved.html'))->toContain(e(__('leads.ret_saved', ['months' => 36])));
     expect(file_get_contents($dir.'/leads-export.html'))->toContain('id="lx-pw"', e(__('leads.export_pw_hint')))
         ->and(file_get_contents($dir.'/leads-export-error.html'))->toContain('aria-invalid="true"', e(__('leads.export_pw_wrong')))
         ->and(file_get_contents($dir.'/leads-export-done.html'))->toContain('data-tone="success"');
-    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 136);
+    expect(file_get_contents($dir.'/lead-trashed-toast.html'))->toContain(e(__('leads.toast_trashed')), 'undoLast')
+        ->and(file_get_contents($dir.'/leads-trash.html'))->toContain('Lê Văn Tùng', e(__('leads.trash_days_left', ['n' => LeadTrash::daysLeft(now()->subDays(12), now())])))
+        ->and(file_get_contents($dir.'/lead-trash-detail.html'))->toContain('data-state="in-trash"', 'restoreLead(');
+    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 198);
 });

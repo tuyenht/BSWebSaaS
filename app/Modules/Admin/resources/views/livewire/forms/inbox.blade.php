@@ -2,6 +2,7 @@
     use App\Modules\Admin\Support\DeviceLabel;
     use App\Modules\Admin\Support\Leads\LeadListQuery;
     use App\Modules\Forms\Support\LeadAnswers;
+    use App\Modules\Forms\Support\LeadTrash;
     use App\Modules\Shared\Support\Cast;
     use Illuminate\Support\Js;
     use Illuminate\Support\Number;
@@ -13,26 +14,38 @@
     $fmt = fn (int|string $n): string => is_string($n) ? $n : $num($n);
 
     // The status of a lead: its words, icon and colours (the pill of a row and of the lead being read).
-    $stIcons = ['new' => 'ri-mail-unread', 'read' => 'ri-mail-open', 'archived' => 'ri-check-double', 'spam' => 'ri-spam-2'];
+    // A lead in the Trash shows «Trong Thùng rác» in place of its status (which it keeps for «Khôi phục»).
+    $stIcons = ['new' => 'ri-mail-unread', 'read' => 'ri-mail-open', 'archived' => 'ri-check-double', 'spam' => 'ri-spam-2', 'trash' => 'ri-delete-bin'];
     $stTone = [
         'new' => 'bg-info-soft text-info-text',
         'read' => 'bg-surface-hover text-text',
         'archived' => 'bg-success-soft text-success-text',
         'spam' => 'bg-danger-soft text-danger-text',
+        'trash' => 'border border-dashed border-border-input bg-transparent text-text-muted',
     ];
+    $stOf = fn ($lead): string => $lead->deleted_at !== null ? 'trash' : $lead->status;
     $pill = 'inline-flex min-h-[1.375rem] items-center gap-1 whitespace-nowrap rounded-full px-2 text-caption font-semibold leading-snug';
 
-    // Status groups: every lead but spam, then each status (spam last).
+    // Status groups: every lead but spam, then each status (spam last), and the Trash at the far end,
+    // never in "Khác". As board 16 draws the row: «Tất cả» without a number, «Mới» always in the row
+    // with its number filled in the accent while new leads wait (none while there are none). The Filter
+    // sheet's «Trạng thái» names every group with its number.
     $groups = [];
+    $sheetGroups = [];
     foreach (LeadListQuery::TABS as $key) {
-        $groups[] = ['key' => $key, 'label' => __('leads.tab_'.$key), 'count' => $countOf($counts[$key] ?? 0)];
+        $n = $counts[$key] ?? 0;
+        $sheetGroups[] = ['value' => $key, 'label' => __('leads.tab_'.$key), 'count' => $countOf($n)];
+        $groups[] = ['key' => $key, 'label' => __('leads.tab_'.$key),
+            'count' => match (true) { $key === 'all', $key === 'new' && $n === 0 => null, default => $countOf($n) },
+            'pin' => $key === 'new', 'hot' => $key === 'new' && $n > 0];
     }
+    $groups[] = ['key' => LeadListQuery::TRASH, 'label' => __('leads.tab_trash'), 'count' => $countOf($counts[LeadListQuery::TRASH] ?? 0), 'trash' => true];
+    $sheetGroups[] = ['value' => LeadListQuery::TRASH, 'label' => __('leads.tab_trash'), 'count' => $countOf($counts[LeadListQuery::TRASH] ?? 0)];
     $groupLabel = $tab === 'all' ? null : __('leads.tab_'.$tab);
 
     // A form's name in the member's language (its first name otherwise).
     $formName = function ($form) use ($locale): string {
-        $names = Cast::arr($form?->name);
-        $name = Cast::string($names[$locale] ?? $names['vi'] ?? (array_values($names)[0] ?? ''));
+        $name = \App\Modules\Forms\Support\FormDraft::text($form?->name, $locale);
 
         return $name !== '' ? $name : __('leads.form_untitled');
     };
@@ -49,7 +62,7 @@
     $sections = [
         ['key' => 'status', 'label' => __('leads.f_status'), 'icon' => 'ri-flag', 'model' => 'tab', 'value' => $tab, 'default' => 'all',
             'sheet' => true, 'class' => 'min-[900px]:hidden',
-            'options' => array_map(fn (array $g): array => ['value' => $g['key'], 'label' => $g['label'], 'count' => $g['count']], $groups)],
+            'options' => $sheetGroups],
     ];
     if ($formOptions !== []) {
         $sections[] = ['key' => 'form', 'label' => __('leads.f_form'), 'icon' => 'ri-survey', 'model' => 'formF', 'multiple' => true, 'value' => $formF,
@@ -156,6 +169,7 @@
         $d = [
             'name' => Cast::string($open->name) !== '' ? Cast::string($open->name) : ($phone !== '' ? $phone : ($email !== '' ? $email : __('leads.no_name'))),
             'status' => $open->status,
+            'trashed' => $open->deleted_at !== null,
             'form' => $formName($openForm),
             'ago' => $ago($open->created_at),
             'when' => $at($open->created_at),
@@ -176,29 +190,34 @@
     $card = 'min-w-0 rounded-md border border-border bg-surface shadow-card';
     $h2 = 'm-0 text-[calc(1.125rem+var(--user-text-boost))] font-semibold leading-snug text-text-strong [overflow-wrap:anywhere]';
 @endphp
-<div class="leads group/kl @container/kl flex flex-col gap-4 max-[599.98px]:gap-2" data-open="{{ $opened ? '1' : '0' }}"
+<div class="leads group/kl @container/kl flex flex-col gap-4 max-[599.98px]:gap-2 [@media(max-height:500px)]:gap-2" data-open="{{ $opened ? '1' : '0' }}"
      x-on:leads-export-ready.window="window.location.assign($event.detail.url)">
 
-    <header class="flex flex-col gap-1">
-        <div class="flex items-start gap-3">
-            <h1 class="m-0 min-w-0 flex-auto self-center text-[calc(1.25rem+var(--user-text-boost))] font-semibold leading-snug text-text-strong [overflow-wrap:anywhere]">{{ __('leads.title') }}</h1>
-            {{-- ⋮ «Việc khác» of the whole list, beside the title on every width: «Tải danh sách về máy»,
-                 for whoever manages leads. Support staff signed in for a member never take that file:
-                 the item stays, with why. --}}
-            @if ($canManage && ! $failed)
+    <x-bs-admin::screen-head :title="__('leads.title')" gap="0.5rem" :crumb="[['label' => __('leads.title')]]"
+        :desc="__('leads.desc')" :mdesc="__('leads.mdesc')"
+        :desc-link="auth()->user()?->can('forms.manage') ? ['label' => __('form_builder.title'), 'url' => route('admin.form-builder.index'), 'icon' => 'ri-survey'] : null"
+        :guide="\App\Modules\Admin\Support\Guide\ScreenGuide::print('leads', __('leads.title'))">
+        @if ($canManage && ! $failed)
+            <x-slot:more>
+                {{-- ⋮ «Việc khác» of the whole list, beside the title on every width, for whoever manages
+                     leads: «Tải danh sách về máy», never of the Trash (the file holds no lead in it), and
+                     «Thời hạn lưu giữ liên hệ». Support staff signed in for a member never take that file:
+                     the item stays, with why; they may open the period but not shorten it. --}}
                 <x-bs-admin::list.actions head name="" :label="__('leads.more')" :title="__('leads.more_title')">
                     <x-slot:menu>
-                        @if ($support)
+                        @if ($inTrash)
+                            {{-- no download of the Trash --}}
+                        @elseif ($support)
                             <x-bs-admin::list.menu-item icon="ri-download-2" :why="__('admin.support.locked')">{{ __('leads.export') }}</x-bs-admin::list.menu-item>
                         @else
                             <x-bs-admin::list.menu-item icon="ri-download-2" wire:click="openExport">{{ __('leads.export') }}</x-bs-admin::list.menu-item>
                         @endif
+                        <x-bs-admin::list.menu-item icon="ri-time" wire:click="openRetention">{{ __('leads.ret_title') }}</x-bs-admin::list.menu-item>
                     </x-slot:menu>
                 </x-bs-admin::list.actions>
-            @endif
-        </div>
-        <p class="m-0 text-body text-text-muted [overflow-wrap:anywhere] [text-wrap:pretty]">{{ __('leads.desc') }}</p>
-    </header>
+            </x-slot:more>
+        @endif
+    </x-bs-admin::screen-head>
 
     {{-- A switched-off form: visitors cannot send it; its leads stay. «Bật lại» for whoever may change forms. --}}
     @foreach ($failed ? [] : $offForms as $off)
@@ -220,7 +239,7 @@
     @if ($failed)
         <x-bs-admin::card flush role="alert" data-state="error" class="min-w-0">
             <div class="flex max-w-160 flex-col items-start gap-3 px-6 py-8">
-                <x-bs-admin::icon name="ri-wifi-off" class="size-[calc(2rem+var(--user-text-boost))] text-primary-text" />
+                <x-bs-admin::icon name="ri-wifi-off" class="size-ic-xl text-primary-text" />
                 <h2 class="{{ $h2 }}">{{ __('leads.error_title') }}</h2>
                 <p class="m-0 text-body text-text [text-wrap:pretty]">{{ __('leads.error_text') }}</p>
                 <x-bs-admin::button color="primary" wire:click="$refresh">
@@ -231,7 +250,7 @@
     @elseif ($empty)
         <x-bs-admin::card flush role="status" data-state="empty" class="min-w-0">
             <div class="flex max-w-160 flex-col items-start gap-3 px-6 py-8">
-                <x-bs-admin::icon name="ri-mail-open" class="size-[calc(2rem+var(--user-text-boost))] text-primary-text" />
+                <x-bs-admin::icon name="ri-mail-open" class="size-ic-xl text-primary-text" />
                 <h2 class="{{ $h2 }}">{{ __('leads.empty_title') }}</h2>
                 <p class="m-0 text-body text-text [text-wrap:pretty]">{{ __('leads.empty_text') }}</p>
                 <ol class="m-0 flex list-decimal flex-col gap-1.5 ps-5 text-body text-text">
@@ -245,19 +264,24 @@
 
         {{-- The list. Below 940px (the screen's own width) it gives way to the lead once one is opened. --}}
         <section aria-label="{{ __('leads.list_label') }}" class="{{ $card }} @container/lt flex flex-col @max-[58.74rem]/kl:group-data-[open=1]/kl:hidden">
-            <x-bs-admin::group-row class="px-2" :groups="$groups" :active="$tab" model="tab" :label="__('leads.groups_label')" />
+            <x-bs-admin::group-row class="px-2" :groups="$groups" :active="$tab" model="tab" :label="__('leads.groups_label')" data-guide="tabs" />
 
             <div class="flex flex-wrap items-center gap-x-3 gap-y-2 p-3">
                 <div class="min-w-0 flex-[1_1_13.75rem]">
                     <x-bs-admin::search id="leads-search" :label="__('leads.search_label')" :placeholder="__('leads.search_hint')"
-                        :clear-label="__('leads.search_clear')" clear-action="$set('search', '')" :clear-on="trim($search) !== ''" wire:model.live.debounce.300ms="search" />
+                        :clear-label="__('leads.search_clear')" clear-action="$set('search', '')" :clear-on="trim($search) !== ''" kbd wire:model.live.debounce.300ms="search" data-guide="search" />
                 </div>
-                @if ($canManage && $rowUlids !== [])
-                    <div class="min-w-0">
+                {{-- In the narrow column beside the lead (from 940 of the screen) search and «Lọc» share the row and
+                     «Chọn tất cả» drops under them (board 16 .kl-tools then .kl-selall) --}}
+                @if ($canManage && $rowUlids !== [] && ! $inTrash)
+                    <div class="min-w-0 @min-[58.75rem]/kl:order-last @min-[58.75rem]/kl:basis-full" data-lead-pick-all>
                         <x-bs-admin::list.check :checked="$allState" :label="__('leads.select_all')" :aria-label="__('leads.select_all_aria', ['n' => $num(count($rowUlids))])" visible wire:click="{{ $selectCall }}" />
                     </div>
                 @endif
-                <x-bs-admin::filter-panel class="ms-auto" :sections="$sections" :active="$filterCount" :active-narrow="$filterCount + ($tab !== 'all' ? 1 : 0)"
+                {{-- From 940 (the screen's own width) the list is the narrow column beside the lead: its filters
+                     fold into the one «Lọc» button there too, opening as a panel under it (board 16) --}}
+                <x-bs-admin::filter-panel opens="dropdown" class="ms-auto" :sections="$sections" :active="$filterCount" :active-narrow="$filterCount + ($tab !== 'all' ? 1 : 0)"
+                    :split-at="['one' => '@min-[58.75rem]/kl:block', 'sections' => '@min-[58.75rem]/kl:hidden']"
                     clear="clearAllFilters" :clear-closes="true" :results="__('leads.show_n', ['n' => $fmt($countOf($matchN))])" :label="__('admin.list.filter')" />
             </div>
 
@@ -269,7 +293,7 @@
                 <x-bs-admin::list.bulk :label="__('leads.bulk_region')" :status="__('leads.bulk_selected', ['count' => $num($pickedN)])" :clear-label="__('leads.bulk_clear')" :skip="$bulkSkip">
                     @foreach ($bulk as $action)
                         <x-bs-admin::button size="sm" variant="soft" color="primary" :title="$action['title']" aria-disabled="{{ $action['ok'] > 0 ? 'false' : 'true' }}"
-                            class="aria-disabled:opacity-60" x-on:click="{{ $action['ok'] > 0 ? '$wire.'.$action['call'].'()' : '' }}">
+                            x-on:click="{{ $action['ok'] > 0 ? '$wire.'.$action['call'].'()' : '' }}">
                             <x-bs-admin::icon :name="$action['icon']" class="size-4" /> {{ $action['label'] }}
                         </x-bs-admin::button>
                     @endforeach
@@ -284,28 +308,37 @@
                         $contact = array_values(array_filter([Cast::string($lead->phone), Cast::string($lead->email)]));
                         $rowPage = $page($lead->source_url)['path'];
                         $ticked = isset($picked[$lead->ulid]);
+                        $rowSt = $stOf($lead);
+                        $left = $lead->deleted_at !== null ? LeadTrash::daysLeft($lead->deleted_at, $nowAt) : null;
+                        $pickable = $canManage && ! $inTrash;
                     @endphp
                     <div wire:key="lead-{{ $lead->ulid }}" data-lead="{{ $lead->ulid }}" @class([
                         'relative flex items-stretch border-t border-border',
                         'bg-primary-soft before:absolute before:inset-y-0 before:start-0 before:w-[3px] before:bg-primary-text' => $isOn,
                     ])>
-                        @if ($canManage)
+                        @if ($pickable)
                             <div class="flex shrink-0 items-start justify-center ps-1 pt-1">
                                 <x-bs-admin::list.check :checked="$ticked" :label="__('leads.select_named', ['name' => $name])" wire:click="toggleSelect({{ Js::from([$lead->ulid]) }})" />
                             </div>
                         @endif
                         <button type="button" wire:click="openLead({{ Js::from($lead->ulid) }})" @if ($isOn) aria-current="true" @endif
-                            @class(['focus-ring flex min-w-0 flex-1 flex-col gap-[3px] border-0 bg-transparent py-2.5 pe-3 text-start text-body text-text hover:bg-surface-hover', 'ps-1' => $canManage, 'ps-4' => ! $canManage])>
+                            @class(['focus-ring flex min-w-0 flex-1 flex-col gap-[3px] border-0 bg-transparent py-2.5 pe-3 text-start text-body text-text hover:bg-surface-hover', 'ps-1' => $pickable, 'ps-4' => ! $pickable])>
                             <span class="flex min-w-0 flex-wrap items-baseline gap-x-2">
                                 <span @class(['min-w-0 flex-[1_1_9em] text-text-strong [overflow-wrap:break-word]', 'font-bold' => $lead->status === 'new', 'font-semibold' => $lead->status !== 'new'])>{{ $name }}</span>
                                 <span class="shrink-0 whitespace-nowrap text-caption text-text-muted">{{ $ago($lead->created_at) }}</span>
                             </span>
                             <span class="text-small text-text [overflow-wrap:anywhere]">{{ $contact !== [] ? implode(' · ', $contact) : __('leads.no_contact') }}</span>
                             <span class="flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-text-muted">
-                                <span class="{{ $pill }} {{ $stTone[$lead->status] ?? $stTone['read'] }}"><x-bs-admin::icon :name="$stIcons[$lead->status] ?? 'ri-mail-open'" class="size-[calc(0.8125rem+var(--user-text-boost))]" />{{ __('leads.st_'.$lead->status) }}</span>
+                                <span class="{{ $pill }} {{ $stTone[$rowSt] ?? $stTone['read'] }}"><x-bs-admin::icon :name="$stIcons[$rowSt] ?? 'ri-mail-open'" class="size-[calc(0.8125rem+var(--user-text-boost))]" />{{ __('leads.st_'.$rowSt) }}</span>
+                                @if ($left !== null)
+                                    <span class="whitespace-nowrap">{{ $left > 0 ? __('leads.trash_days_left', ['n' => $num($left)]) : __('leads.trash_goes_today') }}</span>
+                                @endif
                                 <span class="[overflow-wrap:anywhere]">{{ $formName($formsById->get($lead->form_id)) }}</span>
                                 @if ($rowPage !== '')
                                     <span aria-hidden="true">·</span><span class="[overflow-wrap:anywhere]">{{ $rowPage }}</span>
+                                @endif
+                                @if (($nFiles = Cast::int($lead->files_count ?? 0)) > 0)
+                                    <span aria-hidden="true">·</span><span class="inline-flex items-center gap-1 whitespace-nowrap"><x-bs-admin::icon name="ri-attachment-2" class="size-[calc(0.8125rem+var(--user-text-boost))]" />{{ trans_choice('leads.files_n', $nFiles, ['count' => $num($nFiles)]) }}</span>
                                 @endif
                                 @if ($lead->is_spam && $lead->status !== 'spam')
                                     <span class="inline-flex items-center gap-1 text-danger-text"><x-bs-admin::icon name="ri-shield-flash" class="size-[calc(0.8125rem+var(--user-text-boost))]" />{{ __('leads.flagged') }}</span>
@@ -318,8 +351,8 @@
                     </div>
                 @empty
                     <div class="flex flex-col items-center justify-center gap-2 border-t border-border px-4 py-12 text-center text-body text-text-muted">
-                        <x-bs-admin::icon name="ri-search-eye" class="size-[calc(2rem+var(--user-text-boost))] text-text-faint" />
-                        <span>{{ $narrowed ? __('leads.no_match') : __('leads.none_here') }}</span>
+                        <x-bs-admin::icon name="ri-search-eye" class="size-ic-xl text-text-faint" />
+                        <span>{{ $narrowed ? __('leads.no_match') : ($inTrash ? __('leads.trash_empty') : __('leads.none_here')) }}</span>
                         @if ($narrowed)
                             <x-bs-admin::button variant="outline" color="secondary" wire:click="clearAllFilters">{{ __('admin.list.clear_filters') }}</x-bs-admin::button>
                         @endif
@@ -329,7 +362,7 @@
                 @if ($rows->count() < $matchN && $rows->count() < \App\Modules\Admin\Livewire\Forms\Inbox::MAX_ROWS)
                     <div class="flex flex-wrap items-center justify-center gap-2 border-t border-border p-3 text-small text-text-muted">
                         <span>{{ __('leads.shown_of', ['n' => $num($rows->count()), 'm' => $fmt($countOf($matchN))]) }}</span>
-                        <x-bs-admin::button variant="outline" color="secondary" wire:click="loadMore">
+                        <x-bs-admin::button variant="outline" color="secondary" wire:click="loadMore" data-guide="older">
                             <x-bs-admin::icon name="ri-arrow-down" class="size-4" /> {{ __('leads.load_more') }}
                         </x-bs-admin::button>
                     </div>
@@ -338,7 +371,7 @@
         </section>
 
         {{-- The lead being read: a column of its own from 940px (it scrolls inside), the whole screen below once opened. --}}
-        <section aria-label="{{ __('leads.detail_label') }}" class="{{ $card }} flex flex-col @max-[58.74rem]/kl:group-data-[open=0]/kl:hidden @min-[58.75rem]/kl:sticky @min-[58.75rem]/kl:top-[calc(var(--topbar-height)+1rem)] @min-[58.75rem]/kl:max-h-[calc(100dvh-var(--topbar-height)-2rem)]">
+        <section aria-label="{{ __('leads.detail_label') }}" class="{{ $card }} flex flex-col @max-[58.74rem]/kl:group-data-[open=0]/kl:hidden @min-[58.75rem]/kl:sticky @min-[58.75rem]/kl:top-[calc(var(--topbar-height)+var(--support-bar-h,0px)+1rem)] @min-[58.75rem]/kl:max-h-[calc(100dvh-var(--topbar-height)-var(--support-bar-h,0px)-2rem)]">
             @if ($d !== null)
                 <div class="px-2 pt-2 @min-[58.75rem]/kl:hidden">
                     <x-bs-admin::button variant="ghost" color="secondary" wire:click="closeLead" x-init="$el.focus({ preventScroll: true })">
@@ -348,7 +381,8 @@
                 <div class="flex flex-col gap-2 border-b border-border p-4">
                     <h2 class="{{ $h2 }} scroll-mt-2">{{ $d['name'] }}</h2>
                     <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-small text-text-muted">
-                        <span class="{{ $pill }} {{ $stTone[$d['status']] ?? $stTone['read'] }}"><x-bs-admin::icon :name="$stIcons[$d['status']] ?? 'ri-mail-open'" class="size-[calc(0.8125rem+var(--user-text-boost))]" />{{ __('leads.st_'.$d['status']) }}</span>
+                        @php $dSt = $d['trashed'] ? 'trash' : $d['status']; @endphp
+                        <span class="{{ $pill }} {{ $stTone[$dSt] ?? $stTone['read'] }}"><x-bs-admin::icon :name="$stIcons[$dSt] ?? 'ri-mail-open'" class="size-[calc(0.8125rem+var(--user-text-boost))]" />{{ __('leads.st_'.$dSt) }}</span>
                         <span>{{ __('leads.sent_via', ['form' => $d['form']]) }}</span>
                         <span>{{ $d['ago'] }}</span>
                     </div>
@@ -360,7 +394,7 @@
                     <div class="flex items-start gap-2 @max-[58.74rem]/kl:hidden">
                         <div class="flex min-w-0 flex-1 flex-wrap items-center gap-2">
                             @if ($d['tel'])
-                                <x-bs-admin::button color="primary" :href="$d['tel']" :navigate="false"><x-bs-admin::icon name="ri-phone" class="size-4" /> {{ __('leads.call', ['phone' => $d['phone']]) }}</x-bs-admin::button>
+                                <x-bs-admin::button color="primary" :href="$d['tel']" :navigate="false" data-guide="call"><x-bs-admin::icon name="ri-phone" class="size-4" /> {{ __('leads.call', ['phone' => $d['phone']]) }}</x-bs-admin::button>
                                 <x-bs-admin::button variant="outline" color="secondary" :href="$d['zalo']" :navigate="false" target="_blank" rel="noopener"><x-bs-admin::icon name="ri-chat-3" class="size-4" /> {{ __('leads.zalo') }}</x-bs-admin::button>
                             @endif
                             @if ($d['mailto'])
@@ -368,7 +402,7 @@
                             @endif
                         </div>
                         @if ($canManage)
-                            @include('admin::livewire.forms.partials.lead-menu', ['status' => $d['status'], 'ulid' => $open->ulid, 'name' => $d['name']])
+                            @include('admin::livewire.forms.partials.lead-menu', ['status' => $d['status'], 'trashed' => $d['trashed'], 'ulid' => $open->ulid, 'name' => $d['name']])
                         @endif
                     </div>
                     @if (! $d['tel'] && ! $d['mailto'])
@@ -377,7 +411,20 @@
                 </div>
 
                 <div class="flex min-h-0 min-w-0 flex-col gap-4 p-4 @min-[58.75rem]/kl:flex-1 @min-[58.75rem]/kl:overflow-auto">
-                    @if ($d['status'] === 'spam')
+                    @if ($d['trashed'])
+                        {{-- In the Trash: no status to change; «Khôi phục» for whoever manages leads. --}}
+                        {{-- the words and «Khôi phục» on one line when there is room (the alert wraps its slot in a block) --}}
+                        <x-bs-admin::alert color="warning" data-state="in-trash">
+                            <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+                                <span class="min-w-0 flex-[1_1_15rem] text-body">{{ __('leads.trash_band', ['days' => $num(LeadTrash::DAYS)]) }}</span>
+                                @if ($canManage)
+                                    <x-bs-admin::button size="sm" variant="outline" color="secondary" wire:click="restoreLead({{ Js::from($open->ulid) }})" wire:loading.attr="disabled" wire:target="restoreLead">
+                                        <x-bs-admin::icon name="ri-arrow-go-back" class="size-4" /> {{ __('leads.restore') }}
+                                    </x-bs-admin::button>
+                                @endif
+                            </div>
+                        </x-bs-admin::alert>
+                    @elseif ($d['status'] === 'spam')
                         <x-bs-admin::alert color="danger" class="flex flex-wrap items-center gap-x-3 gap-y-2">
                             <span class="min-w-0 flex-[1_1_15rem] text-body">{{ __('leads.spam_note') }}</span>
                             @if ($canManage)
@@ -389,13 +436,18 @@
                     @elseif ($canManage)
                         <div class="flex flex-col gap-1.5">
                             <span class="text-small font-medium text-text-strong" id="leads-st-label">{{ __('leads.status_label') }}</span>
-                            <div role="radiogroup" aria-labelledby="leads-st-label" class="flex min-w-0 flex-wrap gap-2 self-start">
+                            {{-- The shared segmented choice (board 16 .kl-stbox .sx-seg): one frame, the three steps side by
+                                 side, each drawn at the row-control height with a 40 / 44 hit area (the shared `seg`, which also draws the chosen one from aria-checked); they wrap when the frame is too narrow. A radio group: one Tab stop on the
+                                 chosen step, ← → (↑ ↓) choose the next one, as a radio group does. --}}
+                            <div role="radiogroup" aria-labelledby="leads-st-label" class="seg self-start" data-lead-status
+                                 x-on:keydown="const d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[$event.key]; if (! d) return; $event.preventDefault(); const b = [...$el.querySelectorAll('[role=radio]')], n = b[(Math.max(0, b.indexOf(document.activeElement)) + d + b.length) % b.length]; n.focus(); n.click()">
                                 @foreach ($segs as [$key, $icon])
-                                    <x-bs-admin::button variant="outline" color="secondary" role="radio" aria-checked="{{ $d['status'] === $key ? 'true' : 'false' }}"
-                                        class="min-h-hit aria-checked:border-primary-text aria-checked:bg-primary-soft aria-checked:font-semibold aria-checked:text-primary-text"
+                                    @php $isSt = $d['status'] === $key; @endphp
+                                    <button type="button" role="radio" aria-checked="{{ $isSt ? 'true' : 'false' }}" tabindex="{{ $isSt ? '0' : '-1' }}"
+                                        class="inline-flex items-center justify-center gap-1.5"
                                         wire:click="setStatus({{ Js::from($open->ulid) }}, {{ Js::from($key) }})">
-                                        <x-bs-admin::icon :name="$icon" class="size-4" /> {{ __('leads.st_'.$key) }}
-                                    </x-bs-admin::button>
+                                        <x-bs-admin::icon :name="$icon" class="size-4 shrink-0" />{{ __('leads.st_'.$key) }}
+                                    </button>
                                 @endforeach
                             </div>
                         </div>
@@ -430,6 +482,37 @@
                         </div>
                     </dl>
 
+                    @if ($files !== [])
+                        {{-- «Tệp đính kèm»: each file the visitor sent, kept or not. «Tải về» for a member
+                             given the files permission; a support session never opens one. --}}
+                        <section class="flex min-w-0 flex-col gap-2" aria-labelledby="kl-att-h">
+                            <h3 id="kl-att-h" class="m-0 text-[calc(0.875rem+var(--user-text-boost))] font-semibold leading-[1.45] text-text-strong">{{ __('leads.files_title', ['n' => $num(count($files))]) }}</h3>
+                            <ul class="m-0 flex list-none flex-col gap-2 p-0">
+                                @foreach ($files as $file)
+                                    <li class="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-border-strong bg-surface-muted px-3 py-2" wire:key="kl-f-{{ $file['ulid'] }}">
+                                        <x-bs-admin::icon :name="$file['icon']" @class(['size-[calc(1.25rem+var(--user-text-boost))] shrink-0', 'text-danger-text' => $file['bad'], 'text-text-muted' => ! $file['bad']]) />
+                                        <span class="flex min-w-0 flex-[1_1_12em] flex-col gap-1">
+                                            <b class="font-semibold text-text-strong [overflow-wrap:anywhere]">{{ $file['name'] }}</b>
+                                            <small class="text-caption text-text-muted">{{ $file['meta'] }}</small>
+                                            @if ($file['bad'])
+                                                <span class="flex items-start gap-1 text-[calc(0.8125rem+var(--user-text-boost))] leading-[1.45] text-danger-text"><x-bs-admin::icon name="ri-error-warning" class="mt-px size-4 shrink-0" />{{ $file['reason'] }}</span>
+                                            @elseif ($support)
+                                                <span class="flex items-start gap-1 text-[calc(0.8125rem+var(--user-text-boost))] leading-[1.45] text-text-muted"><x-bs-admin::icon name="ri-lock" class="mt-px size-4 shrink-0" />{{ __('admin.support.locked') }}</span>
+                                            @elseif (! $canFiles)
+                                                <span class="flex items-start gap-1 text-[calc(0.8125rem+var(--user-text-boost))] leading-[1.45] text-text-muted"><x-bs-admin::icon name="ri-lock" class="mt-px size-4 shrink-0" />{{ __('leads.file_no_perm') }}</span>
+                                            @endif
+                                        </span>
+                                        @if (! $file['bad'] && ! $support && $canFiles)
+                                            <x-bs-admin::button variant="outline" class="ms-auto shrink-0" :href="route('admin.forms.file', $file['ulid'])" :navigate="false" aria-label="{{ __('leads.file_download_aria', ['name' => $file['name']]) }}" title="{{ __('leads.file_download_aria', ['name' => $file['name']]) }}">
+                                                <x-bs-admin::icon name="ri-download-2" class="size-4" /> {{ __('leads.file_download') }}
+                                            </x-bs-admin::button>
+                                        @endif
+                                    </li>
+                                @endforeach
+                            </ul>
+                        </section>
+                    @endif
+
                     @foreach ($d['consents'] as $consent)
                         <div role="note" aria-label="{{ __('leads.consent_label') }}" class="flex items-start gap-2.5 rounded-md border border-border-strong bg-surface-muted p-3">
                             <x-bs-admin::icon name="ri-shield-check" class="mt-0.5 size-[calc(1.125rem+var(--user-text-boost))] shrink-0 text-success-text" />
@@ -456,7 +539,7 @@
                 </div>
             @else
                 <div class="flex flex-col items-center justify-center gap-2 px-4 py-12 text-center text-body text-text-muted">
-                    <x-bs-admin::icon name="ri-mail" class="size-[calc(2rem+var(--user-text-boost))] text-text-faint" />
+                    <x-bs-admin::icon name="ri-mail" class="size-ic-xl text-text-faint" />
                     <span>{{ __('leads.pick_one') }}</span>
                 </div>
             @endif
@@ -467,7 +550,7 @@
     @if ($d !== null && $opened)
         <div data-sticky-savebar class="sticky bottom-0 z-5 flex flex-wrap gap-2 rounded-b-md border-t border-border bg-surface px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] @min-[58.75rem]/kl:hidden">
             @if ($d['tel'])
-                <x-bs-admin::button color="primary" class="min-h-12 min-w-[min(100%,max-content)] flex-1" :href="$d['tel']" :navigate="false"><x-bs-admin::icon name="ri-phone" class="size-4" /> {{ __('leads.call', ['phone' => $d['phone']]) }}</x-bs-admin::button>
+                <x-bs-admin::button color="primary" class="min-h-12 min-w-[min(100%,max-content)] flex-1" :href="$d['tel']" :navigate="false" data-guide="call"><x-bs-admin::icon name="ri-phone" class="size-4" /> {{ __('leads.call', ['phone' => $d['phone']]) }}</x-bs-admin::button>
                 <x-bs-admin::button variant="outline" color="secondary" class="min-h-12" :href="$d['zalo']" :navigate="false" target="_blank" rel="noopener" :aria-label="__('leads.zalo_aria')"><x-bs-admin::icon name="ri-chat-3" class="size-4" /> {{ __('leads.zalo_short') }}</x-bs-admin::button>
                 @if ($d['mailto'])
                     <x-bs-admin::button variant="outline" color="secondary" class="min-h-12" :href="$d['mailto']" :navigate="false" :aria-label="__('leads.email_aria')"><x-bs-admin::icon name="ri-mail-send" class="size-4" /> {{ __('leads.email_short') }}</x-bs-admin::button>
@@ -476,7 +559,7 @@
                 <x-bs-admin::button color="primary" class="min-h-12 min-w-[min(100%,max-content)] flex-1" :href="$d['mailto']" :navigate="false"><x-bs-admin::icon name="ri-mail-send" class="size-4" /> {{ __('leads.email_big') }}</x-bs-admin::button>
             @endif
             @if ($canManage)
-                @include('admin::livewire.forms.partials.lead-menu', ['status' => $d['status'], 'ulid' => $open->ulid, 'name' => $d['name']])
+                @include('admin::livewire.forms.partials.lead-menu', ['status' => $d['status'], 'trashed' => $d['trashed'], 'ulid' => $open->ulid, 'name' => $d['name']])
             @endif
         </div>
     @endif
@@ -484,6 +567,10 @@
 
     @if ($canManage && ! $failed && ! $support)
         @include('admin::livewire.forms.partials.export-dialog', ['exportN' => $fmt($countOf($counts[$tab] ?? 0))])
+    @endif
+
+    @if ($canManage && ! $failed)
+        @include('admin::livewire.forms.partials.retention-dialog')
     @endif
 
     {{-- «Xóa theo yêu cầu của khách»: the lead goes at once, never to a Trash, and cannot be undone. --}}

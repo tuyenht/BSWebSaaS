@@ -8,7 +8,8 @@ use Illuminate\Support\Facades\File;
  * those carry the focus trap and the way back, the timing and the "Hoàn tác" offer, the sizes and
  * every state, and change in one place. A Livewire view that builds its own copy keeps the old
  * look and behaviour when the shared part moves on. This test counts, per view under
- * app/Modules/Admin/resources/views/livewire/, the hand-built ones:
+ * app/Modules/Admin/resources/views/livewire/ (plus the few components and partials listed in
+ * ADMIN_SCANNED_COMPONENTS, which hold a part that moved out of a Livewire view), the hand-built ones:
  *  - dialogs: an element with role="dialog" / role="alertdialog" or aria-modal;
  *  - message boxes: an element with role="status", role="alert" or aria-live (a plain live line
  *    and an error line count too: <x-bs-admin::alert> draws the box, the shared toast the message);
@@ -27,10 +28,32 @@ const ADMIN_HAND_BUILT_PARTS = [
     'accept-invitation.blade.php' => [0, 3, 0],
     // error lines under the inline name and slug fields
     'catalog/index.blade.php' => [0, 2, 0],
-    // error lines under the panel's fields, the tree's error state, and lines read out inside a shared alert
+    // error lines under the panel's fields, the tree's error state and lines read out inside a shared alert
+    // (its «+N» language panel moved into components/lang-panel.blade.php, counted on its own line below)
     'categories/index.blade.php' => [0, 5, 0],
     // a dashboard card's error line above its "Thử lại"
     'dashboard/card-error.blade.php' => [0, 1, 0],
+    // the error line under the signature's link address field (inside its small link box)
+    'email-settings-sign.blade.php' => [0, 1, 0],
+    // the template editor's question before another language or the list (the shared unsaved dialog's
+    // look, .sx-ud): the draft lives in the browser, which the shared dialog (it counts wire:model
+    // fields and calls the page's own save) does not read
+    'email-templates.blade.php' => [1, 0, 0],
+    // the page builder (board 27): the frame's scale line «Đang xem khung … ở tỷ lệ …%», its loading veil
+    // and the frame's error read out, all drawn on the frame as the board draws them
+    'entries/partials/builder/frame.blade.php' => [0, 3, 0],
+    // «Mã trang» (board 27): a drawer over the full-screen builder, which the shared drawer (a layer under the
+    // builder) cannot draw; its loading line, its error line and the paste report tinted as the board draws it
+    'entries/partials/builder/code.blade.php' => [1, 3, 0],
+    // «Trang này»: the red line under the counts when the page is past what a save accepts (board 27:819)
+    'entries/partials/builder/page-card.blade.php' => [0, 1, 0],
+    // the block library's «no block matches» line under the search, read out as the list empties
+    'entries/partials/builder/rail.blade.php' => [0, 1, 0],
+    // the builder itself: a full-screen layer over the editor with its own top bar and three columns,
+    // which neither the modal (a dimmed, centred dialog) nor the drawer (a side panel) draws
+    'entries/partials/builder/shell.blade.php' => [1, 0, 0],
+    // the top bar's save state read out («Đã lưu …»), a live line beside the save button as the board draws it
+    'entries/partials/builder/toolbar.blade.php' => [0, 1, 0],
     // error lines under the button editor's fields
     'entries/partials/button-action.blade.php' => [0, 9, 0],
     'entries/partials/workflow-status.blade.php' => [1, 0, 0],
@@ -47,11 +70,6 @@ const ADMIN_HAND_BUILT_PARTS = [
     'media/library-new-folder.blade.php' => [0, 1, 0],
     // + the screen's error state (heading, words, "Thử lại", as its board draws it, not a tinted alert)
     'menus/index.blade.php' => [0, 5, 0],
-    // the top bar bell's panel: a popover under the bell (design 01 .ntf-pop) that turns modal only
-    // as a full screen below 600px, which neither the modal (a dimmed, centred dialog) nor the
-    // drawer (a side panel) draws; and its polite line saying the list has arrived (the admin has
-    // no page-wide polite region, and a toast on every first opening would be noise)
-    'notification-bell.blade.php' => [1, 1, 0],
     'platform/audit/cleanup-dialog.blade.php' => [0, 2, 0],
     // + the list's error state
     'platform/audit/index.blade.php' => [0, 2, 0],
@@ -59,20 +77,39 @@ const ADMIN_HAND_BUILT_PARTS = [
     'platform/plans/index.blade.php' => [0, 2, 0],
     // the list's loading line, read out while it loads, as board 20 draws it
     'platform/support/index.blade.php' => [0, 1, 0],
+    // the list's loading line and its error state, as board 04 draws them
+    'platform/sites/index.blade.php' => [0, 2, 0],
+    // the sign-in box's «Đang mở…» line, read out while the link is made, as board 20 draws it
+    'platform/support/start-dialog.blade.php' => [0, 1, 0],
     // + the list's error state
     'platform/tenants/index.blade.php' => [0, 3, 0],
     // the role editor's three live lines its board draws inline: the note under a permission row, the
     // «Xem trước khi lưu» summary and the save bar's change count (each re-read as the draft changes)
     'roles/index.blade.php' => [0, 3, 0],
     // + the screen's error state
-    'settings/domains.blade.php' => [0, 3, 0],
+    'settings/domains-body.blade.php' => [0, 3, 0],
     // the list's error state (its error lines are the shared field-error)
     'users/index.blade.php' => [0, 1, 0],
     // the invitations list's error state (heading, words, "Thử lại", as its board draws it)
     'users/invitations.blade.php' => [0, 1, 0],
     // + the screen's error state
     'workflow-settings.blade.php' => [4, 2, 0],
+    // the top bar bell's panel (moved out of notification-bell.blade.php into the frame both planes
+    // share): a popover under the bell (design 01 .ntf-pop) that turns modal only as a full screen
+    // below 600px, which neither the modal (a dimmed, centred dialog) nor the drawer (a side panel)
+    // draws; and its polite line saying the list has arrived (the admin has no page-wide polite
+    // region, and a toast on every first opening would be noise)
+    'partials/bell-frame.blade.php' => [1, 1, 0],
+    // the «+N» language panel of the shared language bar and of the categories drawer: a popover on
+    // each caller's own Alpine state (neither the modal nor the drawer), with its «no result» line
+    'components/lang-panel.blade.php' => [1, 1, 0],
 ];
+
+/**
+ * Components and partials (relative to the admin views folder) scanned with the Livewire views: each
+ * holds a part a Livewire view used to draw itself, so moving it there must not drop it from the count.
+ */
+const ADMIN_SCANNED_COMPONENTS = ['components/lang-panel.blade.php', 'partials/bell-frame.blade.php'];
 
 /** The fill colours of components/button.blade.php (its solid tones; the soft and outline tones fill with them on hover). */
 const ADMIN_BUTTON_FILLS = '/(?<![\w-])bg-admin-(?:primary|secondary-solid|success-solid|info-solid|warning|danger-solid|dark|light)(?![\w\/-])/';
@@ -132,6 +169,12 @@ it('builds no more dialogs, message boxes or buttons by hand than the views alre
             if ($counts !== [0, 0, 0]) {
                 $found[str_replace('\\', '/', $file->getRelativePathname())] = $counts;
             }
+        }
+    }
+    foreach (ADMIN_SCANNED_COMPONENTS as $component) {
+        $counts = adminHandBuiltParts(File::get(base_path('app/Modules/Admin/resources/views/'.$component)));
+        if ($counts !== [0, 0, 0]) {
+            $found[$component] = $counts;
         }
     }
     $problems = [];

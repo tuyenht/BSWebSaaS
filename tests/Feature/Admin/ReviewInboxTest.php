@@ -2,6 +2,7 @@
 
 use App\Modules\Admin\Livewire\Entries\Editor;
 use App\Modules\Admin\Livewire\Entries\ReviewInbox;
+use App\Modules\Admin\Support\Entries\ReviewWaiting;
 use App\Modules\Cms\Actions\ApplyEntryWorkflowTransition;
 use App\Modules\Cms\Actions\SaveEntrySeo;
 use App\Modules\Cms\Models\Entry;
@@ -9,9 +10,11 @@ use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Identity\Models\User;
+use App\Modules\Media\Models\Media;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\ContentSection;
+use App\Modules\Tenancy\Models\ContentSectionCategory;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Workflow\Actions\InstantiateWorkflow;
 use App\Modules\Workflow\Models\Workflow;
@@ -133,6 +136,34 @@ it('shows only what is waiting for me — not drafts, not live posts, not anothe
             ->assertDontSee('Bài site khác');
 
         expect($waiting->fresh()->workflow_state)->toBe('pending');
+    });
+});
+
+it('queues the posts under a second category the section covers, at that section\'s stage', function (): void {
+    $author = User::factory()->create();
+    $reviewer = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($author, $reviewer): void {
+        grantRole($author, 'author', ['entries.edit.own', 'entries.submit']);
+        grantRole($reviewer, 'reviewer', ['entries.review', 'entries.approve']);
+        inboxCollection();
+        // «Tuyển dụng» sits at the top of the tree beside «Tin tức», and the «Tin tức» section covers it too
+        $jobs = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 1]);
+        $jobs->translations()->create(['locale' => 'vi', 'name' => 'Tuyển dụng', 'slug' => 'tuyen-dung']);
+        $section = ContentSection::query()->where('key', 'posts')->firstOrFail();
+        ContentSectionCategory::query()->create(['site_id' => 1, 'content_section_id' => $section->id, 'taxonomy_id' => $jobs->id]);
+        $hanoi = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'parent_id' => $jobs->id, 'position' => 1]);
+        $hanoi->translations()->create(['locale' => 'vi', 'name' => 'Hà Nội', 'slug' => 'ha-noi']);
+
+        $offer = submittedPost($jobs->id, $author, 'Kỹ sư cơ khí', 'ky-su-co-khi');
+        $below = submittedPost($hanoi->id, $author, 'Kế toán kho', 'ke-toan-kho');
+        expect($offer->workflow_state)->toBe('pending')->and($below->workflow_state)->toBe('pending');
+
+        $read = app(ReviewWaiting::class)->read($reviewer->fresh(), 10);
+        expect($read['entries']->pluck('id')->sort()->values()->all())->toBe(collect([$offer->id, $below->id])->sort()->values()->all());
+
+        Livewire::actingAs($reviewer->fresh())->test(ReviewInbox::class)->set('tab', 'queue')
+            ->assertSee('Kỹ sư cơ khí')->assertSee('Kế toán kho');
     });
 });
 
@@ -1073,7 +1104,11 @@ it('colours each row dot and each step node from the workflow, and warns of what
             ->assertSee(__('admin.inbox.seo_no_title'))
             ->assertSee(__('admin.inbox.seo_no_description'));
 
-        $post->update(['meta' => ['image_url' => 'site-1/anh-a1b2c3d4e5f6.jpg']]);
+        // a cover by its row (a storage key in meta is no cover)
+        $post->update(['cover_media_id' => Media::query()->create([
+            'collection' => 'library', 'slug' => 'anh', 'hash' => str_repeat('a', 64),
+            'storage_key' => siteCode(1).'/anh-a1b2c3d4e5f6.jpg', 'disk' => 'r2', 'mime' => 'image/jpeg', 'size' => 1024,
+        ])->id]);
         $post->translationFor('vi')?->update(['excerpt' => 'Một mô tả ngắn', 'seo_title' => 'Tiêu đề Google', 'seo_description' => 'Mô tả Google']);
 
         Livewire::actingAs($reviewer->fresh())->test(ReviewInbox::class)->set('tab', 'queue')
@@ -1081,6 +1116,35 @@ it('colours each row dot and each step node from the workflow, and warns of what
             ->assertDontSee(__('admin.inbox.seo_no_title'))
             ->assertDontSee(__('admin.inbox.seo_no_description'))
             ->assertSee('Tiêu đề Google');
+    });
+});
+
+it('shows the cover a post names by id with no old key, and none when that file is in the Trash', function (): void {
+    $author = User::factory()->create();
+    $reviewer = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($author, $reviewer): void {
+        grantRole($author, 'author', ['entries.edit.own', 'entries.submit']);
+        grantRole($reviewer, 'reviewer', ['entries.review', 'entries.approve']);
+        $post = submittedPost(inboxCollection(), $author, 'Bìa theo mã', 'bia-theo-ma');
+        $cover = Media::query()->create([
+            'collection' => 'library', 'slug' => 'bia-hop-duyet', 'hash' => str_repeat('6', 64),
+            'storage_key' => 'a/library/bia-hop-duyet-a1b2c3d4e5f6.jpg', 'disk' => 'r2', 'mime' => 'image/jpeg', 'size' => 1024,
+        ]);
+        DB::table('entries')->where('id', $post->id)->update(['cover_media_id' => $cover->id]);
+
+        Livewire::actingAs($reviewer->fresh())->test(ReviewInbox::class)->set('tab', 'queue')
+            ->assertSet('current', $post->ulid)
+            ->assertSeeHtml('bia-hop-duyet-a1b2c3d4e5f6')
+            ->assertDontSee(__('admin.inbox.missing_cover'));
+
+        // a file in the Trash is no cover, even beside an old key
+        $cover->delete();
+        DB::table('entries')->where('id', $post->id)->update(['meta' => json_encode(['image_url' => 'site-1/anh-cu-a1b2c3d4e5f6.jpg'])]);
+        Livewire::actingAs($reviewer->fresh())->test(ReviewInbox::class)->set('tab', 'queue')
+            ->assertDontSeeHtml('bia-hop-duyet-a1b2c3d4e5f6')
+            ->assertDontSeeHtml('anh-cu-a1b2c3d4e5f6')
+            ->assertSee(__('admin.inbox.missing_cover'));
     });
 });
 

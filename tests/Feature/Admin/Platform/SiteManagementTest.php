@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Admin\Support\Sites\SiteDirectory;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
@@ -7,7 +8,7 @@ use App\Modules\Tenancy\Models\Site;
 use Illuminate\Support\Facades\DB;
 
 /*
- * S2 — operator Site list + detail (read-only). `sites`/`domains` are GLOBAL (no RLS) → queried
+ * Operator Site list + detail (read-only). `sites`/`domains` are GLOBAL (no RLS) → queried
  * directly on the platform plane. Gated by platform.sites.view (super_admin/support, NOT billing);
  * addressed by ulid. The list eager-loads domain/tenant/site_type (no N+1).
  */
@@ -22,7 +23,7 @@ beforeEach(function (): void {
 
 function siteOperator(string $role): User
 {
-    $user = User::factory()->create();
+    $user = User::factory()->withAuthenticatorApp()->create();
     app(PlatformAccess::class)->onPlatform(fn () => $user->assignRole($role));
     app(PlatformAccess::class)->forgetMemo();
 
@@ -61,16 +62,17 @@ it('shows a site detail by ulid with its domains', function (): void {
         ->assertDontSee(__('admin.default_locale'));
 });
 
-it('forbids billing (no sites.view) from the sites page', function (): void {
+it('shows billing (no sites.view) the sites page\'s no-permission card, and no website', function (): void {
     $host = (string) config('tenancy.platform_host');
 
-    $this->actingAs(siteOperator('billing'))->get("http://{$host}/sites")->assertForbidden();
+    $this->actingAs(siteOperator('billing'))->get("http://{$host}/sites")->assertOk()
+        ->assertSee('data-state="noperm"', false)->assertDontSee('a.test');
 });
 
 it('lists sites without an N+1 on domain/tenant/site_type', function (): void {
-    // Mirrors the Index query: eager loads fold to one query per relation, constant in row count.
+    // The list's own read: eager loads fold to one query per relation, constant in row count.
     $queries = countQueries(function (): void {
-        Site::query()->with(['domains', 'tenant', 'siteType'])->orderBy('id')->paginate(20);
+        app(SiteDirectory::class)->page('', '', [], [], 20, '', '');
     });
 
     expect($queries)->toBeLessThanOrEqual(6);

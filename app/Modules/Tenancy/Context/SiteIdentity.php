@@ -28,9 +28,8 @@ use Illuminate\Support\Facades\DB;
  * Brand images (logo, logo on a dark background, favicon, share image) are media ids on the
  * profile, returned as `media_ids` (slot → id, only the slots that are set). Tenancy cannot turn an
  * id into an address (that is Media's job), so the storefront's BrandImages reader does it, in one
- * query for the four. The older URL strings general.brand still holds for logo, favicon and share
- * image come back apart, as `legacy_images` (slot → URL), never as top-level keys: the reader
- * shows them until that image is first saved on the settings screen, which removes them.
+ * query for the four. An address general.brand may still hold for any of the four is left out: the
+ * profile's id is the one source of a brand image.
  *
  * `license` is the business licence number, `license_text` the authority that issued it (per
  * language); `business_hours` is the checked BusinessHours shape; `date_format` is how the site
@@ -110,8 +109,6 @@ final readonly class SiteIdentity
         // Each source is filtered BEFORE merging: a blank translation column must never erase a
         // value the profile holds.
         $brand = $this->decode($first['brand_setting'] ?? null);
-        $legacyImages = $this->filled(array_intersect_key($brand, SiteProfile::IMAGE_COLUMNS));
-        $legacyImages = array_filter($legacyImages, is_string(...));
         $brand = array_diff_key($brand, SiteProfile::IMAGE_COLUMNS);
         $mediaIds = [];
         foreach (SiteProfile::IMAGE_COLUMNS as $slot => $column) {
@@ -134,7 +131,6 @@ final readonly class SiteIdentity
 
         $identity['address'] ??= $this->address($identity);
         $identity['media_ids'] = $mediaIds === [] ? null : $mediaIds;
-        $identity['legacy_images'] = $legacyImages === [] ? null : $legacyImages;
         $identity = array_filter($identity, fn (mixed $value): bool => $value !== null);
         if ($identity === []) {
             return null;

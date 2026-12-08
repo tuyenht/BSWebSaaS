@@ -1,0 +1,911 @@
+{
+ "items": [
+  {
+   "key": "preset:hero-sales",
+   "group": "Mở đầu trang",
+   "label": "Hero bán hàng 2 nút",
+   "hint": "Tiêu đề lớn, ảnh nền, nút báo giá + gọi ngay",
+   "icon": "ri-layout-top-line",
+   "body": {
+    "vi": [
+     {
+      "type": "hero",
+      "props": {
+       "heading": "Giải pháp trọn gói, uy tín cho doanh nghiệp",
+       "subheading": "Hơn 10 năm kinh nghiệm, phục vụ hơn 1.000 khách hàng trên toàn quốc. Tư vấn miễn phí, báo giá nhanh.",
+       "image_url": {
+        "media": "hero"
+       },
+       "cta_label": "Nhận báo giá",
+       "cta_url": "/lien-he",
+       "cta2_label": "Gọi 0900 000 000",
+       "cta2_url": "tel:0900000000"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "key": "preset:hero-slider",
+   "group": "Mở đầu trang",
+   "label": "Băng chuyển ảnh 3 ảnh",
+   "hint": "Trang chủ: 3 ảnh lớn, mỗi ảnh một thông điệp",
+   "icon": "ri-slideshow-3-line",
+   "body": {
+    "vi": [
+     {
+      "type": "hero_slider",
+      "props": {
+       "slides": [
+        {
+         "image_url": {
+          "media": "sl-s1"
+         },
+         "heading": "GIẢI PHÁP TRỌN GÓI CHO DOANH NGHIỆP",
+         "subheading": "Tư vấn tận tâm, triển khai đúng hẹn, bảo hành rõ ràng."
+        },
+        {
+         "image_url": {
+          "media": "sl-s2"
+         },
+         "heading": "SẢN PHẨM & DỊCH VỤ CHẤT LƯỢNG",
+         "subheading": "Đáp ứng đúng nhu cầu, tối ưu chi phí cho từng khách hàng."
+        },
+        {
+         "image_url": {
+          "media": "sl-s3"
+         },
+         "heading": "CAM KẾT CHẤT LƯỢNG",
+         "subheading": "Quy trình minh bạch, bảo hành rõ ràng, hỗ trợ tận nơi."
+        }
+       ],
+       "cta_label": "Liên hệ tư vấn",
+       "cta_url": "/lien-he",
+       "cta2_label": "Xem dịch vụ",
+       "cta2_url": "/dich-vu",
+       "autoplay": 6,
+       "overlay": 60
+      }
+     }
+    ]
+   }
+  },
+  {
+   "key": "preset:ph-photo",
+   "group": "Mở đầu trang",
+   "label": "Băng tiêu đề trang có ảnh",
+   "hint": "Đầu trang con: tiêu đề + dòng mô tả trên ảnh",
+   "icon": "ri-image-line",
+   "body": {
+    "vi": [
+     {
+      "type": "page_header",
+      "props": {
+       "title": "Tiêu đề trang",
+       "subtitle": "Một dòng mô tả ngắn cho trang này.",
+       "image_url": {
+        "media": "header"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "key": "preset:ph-dark",
+   "group": "Mở đầu trang",
+   "label": "Băng tiêu đề nền tối hoa văn",
+   "hint": "Đầu trang con không cần ảnh",
+   "icon": "ri-layout-top-2-line",
+   "body": {
+    "vi": [
+     {
+      "type": "page_header",
+      "props": {
+       "title": "Tiêu đề trang",
+       "subtitle": "Một dòng mô tả ngắn cho trang này.",
+       "pattern": "on"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "key": "preset:about-split",
+   "group": "Giới thiệu & uy tín",
+   "label": "Giới thiệu công ty",
+   "hint": "Ảnh cạnh đoạn văn + nút xem thêm",
+   "icon": "ri-layout-left-line",
+   "body": {
+    "vi": [
+     {
+      "type": "about",
+      "props": {
+       "heading": "Về chúng tôi",
+       "paragraphs": [
+        "Thành lập từ năm 2010, chúng tôi cung cấp giải pháp trọn gói cho doanh nghiệp — từ tư vấn, triển khai đến bảo hành tận nơi.",
+        "Đội ngũ hơn 50 nhân sự, văn phòng tại Hà Nội và TP. Hồ Chí Minh."
+       ],
+       "image_url": {
+        "media": "about"
+       },
+       "cta_label": "Tìm hiểu thêm",
+       "cta_url": "/gioi-thieu"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "key": "preset:about-letter",
+   "group": "Giới thiệu & uy tín",
+   "label": "Thư ngỏ của lãnh đạo",
+   "hint": "Lời chào của giám đốc, kiểu thư",
+   "icon": "ri-quill-pen-line",
+   "body": {
+    "vi": [
+     {
+      "type": "about",
+      "props": {
+       "variant": "letter",
+       "heading": "Thư ngỏ",
+       "paragraphs": [
+        "Kính gửi Quý khách hàng và đối tác,",
+        "Cảm ơn quý khách đã quan tâm. Chúng tôi lấy chất lượng và sự minh bạch làm nền tảng cho mọi công việc, luôn lắng nghe để phục vụ tốt hơn mỗi ngày.",
+        "Trân trọng,\nHọ và tên — Giám đốc"
+       ],
+       "image_url": {
+        "media": "ceo"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "key": "preset:stats-4",
+   "group": "Giới thiệu & uy tín",
+   "label": "Số liệu nổi bật",
+   "hint": "4 con số: năm kinh nghiệm, khách hàng, dự án…",
+   "icon": "ri-bar-chart-box-line",
+   "body": {
+    "vi": [
+     {
+      "type": "stats",
+      "props": {
+       "items": [
+        {
+         "kind": "years",
+         "value": 2010,
+         "suffix": "",
+         "label": "Năm kinh nghiệm"
+        },
+        {
+         "kind": "number",
+         "value": 500,
+         "suffix": "+",
+         "label": "Khách hàng"
+        },
+        {
+         "kind": "number",
+         "value": 1200,
+         "suffix": "+",
+         "label": "Dự án hoàn thành"
+        },
+        {
+         "kind": "number",
+         "value": 98,
+         "suffix": "%",
+         "label": "Khách hàng hài lòng"
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "key": "preset:why-us",
+   "group": "Giới thiệu & uy tín",
+   "label": "Vì sao chọn chúng tôi",
+   "hint": "4 thẻ có biểu tượng: lý do tin chọn",
+   "icon": "ri-thumb-up-line",
+   "body": {
+    "vi": [
+     {
+      "type": "features",
+      "props": {
+       "variant": "icon-cards",
+       "heading": "Vì sao chọn chúng tôi",
+       "description": "Những điều khách hàng đánh giá cao nhất khi làm việc với chúng tôi.",
+       "items": [
+        {
+         "icon": "shield",
+         "title": "Chất lượng cam kết",
+         "text": "Quy trình kiểm soát rõ ràng, bảo hành minh bạch."
+        },
+        {
+         "icon": "check",
+         "title": "Đúng tiến độ",
+         "text": "Lịch làm việc rõ ràng, báo cáo thường xuyên."
+        },
+        {
+         "icon": "users",
+         "title": "Đội ngũ chuyên môn",
+         "text": "Nhân sự giàu kinh nghiệm, tư vấn tận tâm."
+        },
+        {
+         "icon": "cog",
+         "title": "Giá hợp lý",
+         "text": "Báo giá chi tiết theo hạng mục, không phát sinh."
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "key": "preset:commit",
+   "group": "Giới thiệu & uy tín",
+   "label": "Cam kết dịch vụ",
+   "hint": "3 cam kết, biểu tượng ở đầu thẻ",
+   "icon": "ri-shield-check-line",
+   "body": {
+    "vi": [
+     {
+      "type": "features",
+      "props": {
+       "variant": "icon-head",
+       "heading": "Cam kết của chúng tôi",
+       "items": [
+        {
+         "icon": "shield",
+         "title": "Bảo hành 12 tháng",
+         "text": "Hỗ trợ kỹ thuật trong suốt thời gian bảo hành."
+        },
+        {
+         "icon": "check",
+         "title": "Hoàn tiền nếu không đạt",
+         "text": "Nêu rõ điều kiện áp dụng."
+        },
+        {
+         "icon": "users",
+         "title": "Hỗ trợ 24/7",
+         "text": "Hotline và Zalo luôn có người trực."
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "key": "preset:awards",
+   "group": "Giới thiệu & uy tín",
+   "label": "Chứng nhận & giải thưởng",
+   "hint": "Danh sách chứng chỉ, kẻ vạch trên",
+   "icon": "ri-award-line",
+   "body": {
+    "vi": [
+     {
+      "type": "features",
+      "props": {
+       "variant": "top-rule",
+       "heading": "Chứng nhận & giải thưởng",
+       "items": [
+        {
+         "title": "ISO 9001:2015",
+         "text": "Hệ thống quản lý chất lượng."
+        },
+        {
+         "title": "Doanh nghiệp tiêu biểu",
+         "text": "2024 — Tên đơn vị trao giải."
+        },
+        {
+         "title": "Chứng nhận hệ thống quản lý chất lượng",
+         "text": "Quy trình được đánh giá và duy trì định kỳ hằng năm."
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "key": "preset:partners",
+   "group": "Giới thiệu & uy tín",
+   "label": "Logo đối tác / khách hàng",
+   "hint": "Lưới logo các đơn vị đã hợp tác",
+   "icon": "ri-building-line",
+   "body": {
+    "vi": [
+     {
+      "type": "partners",
+      "props": {
+       "heading": "Đối tác & khách hàng tiêu biểu",
+       "logos": [
+        {
+         "image_url": {
+          "media": "l1"
+         },
+         "name": "Đối tác 1"
+        },
+        {
+         "image_url": {
+          "media": "l2"
+         },
+         "name": "Đối tác 2"
+        },
+        {
+         "image_url": {
+          "media": "l3"
+         },
+         "name": "Đối tác 3"
+        },
+        {
+         "image_url": {
+          "media": "l4"
+         },
+         "name": "Đối tác 4"
+        },
+        {
+         "image_url": {
+          "media": "l5"
+         },
+         "name": "Đối tác 5"
+        },
+        {
+         "image_url": {
+          "media": "l6"
+         },
+         "name": "Đối tác 6"
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "key": "preset:team",
+   "group": "Giới thiệu & uy tín",
+   "label": "Đội ngũ",
+   "hint": "Ảnh, họ tên, chức vụ",
+   "icon": "ri-team-line",
+   "body": {
+    "vi": [
+     {
+      "type": "team",
+      "props": {
+       "variant": "grid-4",
+       "heading": "Đội ngũ của chúng tôi",
+       "members": [
+        {
+         "name": "Họ và tên",
+         "role": "Giám đốc",
+         "photo": null
+        },
+        {
+         "name": "Họ và tên",
+         "role": "Trưởng phòng kỹ thuật",
+         "photo": null
+        },
+        {
+         "name": "Họ và tên",
+         "role": "Trưởng phòng kinh doanh",
+         "photo": null
+        },
+        {
+         "name": "Họ và tên",
+         "role": "Chuyên viên tư vấn",
+         "photo": null
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "key": "preset:services",
+   "group": "Dịch vụ & sản phẩm",
+   "label": "Lưới dịch vụ",
+   "hint": "6 dịch vụ, mỗi dịch vụ một liên kết",
+   "icon": "ri-apps-2-line",
+   "body": {
+    "vi": [
+     {
+      "type": "features",
+      "props": {
+       "variant": "icon-cards",
+       "heading": "Dịch vụ của chúng tôi",
+       "items": [
+        {
+         "icon": "wrench",
+         "title": "Tư vấn & khảo sát",
+         "text": "Lắng nghe nhu cầu, khảo sát thực tế và đề xuất phương án phù hợp ngân sách.",
+         "url": "/dich-vu"
+        },
+        {
+         "icon": "cog",
+         "title": "Thiết kế giải pháp",
+         "text": "Thiết kế chi tiết, dự toán rõ ràng trước khi triển khai.",
+         "url": "/dich-vu"
+        },
+        {
+         "icon": "box",
+         "title": "Triển khai trọn gói",
+         "text": "Một đầu mối lo trọn từ thi công, lắp đặt đến bàn giao.",
+         "url": "/dich-vu"
+        },
+        {
+         "icon": "shield",
+         "title": "Bảo hành & bảo trì",
+         "text": "Theo dõi định kỳ, xử lý sự cố nhanh, có biên bản rõ ràng.",
+         "url": "/dich-vu"
+        },
+        {
+         "icon": "eye",
+         "title": "Đào tạo & chuyển giao",
+         "text": "Hướng dẫn vận hành để đội ngũ của bạn chủ động sử dụng.",
+         "url": "/dich-vu"
+        },
+        {
+         "icon": "users",
+         "title": "Hỗ trợ sau bán hàng",
+         "text": "Luôn có người phụ trách giải đáp và hỗ trợ khi bạn cần.",
+         "url": "/dich-vu"
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "key": "preset:products",
+   "group": "Dịch vụ & sản phẩm",
+   "label": "Sản phẩm nổi bật",
+   "hint": "Lấy tự động từ mục Sản phẩm",
+   "icon": "ri-shopping-bag-line",
+   "body": {
+    "vi": [
+     {
+      "type": "product_grid",
+      "props": {
+       "heading": "Sản phẩm nổi bật",
+       "limit": 8,
+       "view_all_label": "Xem tất cả sản phẩm",
+       "view_all_url": "/san-pham"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "key": "preset:projects",
+   "group": "Dịch vụ & sản phẩm",
+   "label": "Dự án tiêu biểu",
+   "hint": "Lấy tự động từ chuyên mục Dự án",
+   "icon": "ri-building-3-line",
+   "body": {
+    "vi": [
+     {
+      "type": "entry_grid",
+      "props": {
+       "variant": "project-cards",
+       "heading": "Dự án tiêu biểu",
+       "taxonomy_slug": "du-an",
+       "limit": 6,
+       "view_all_label": "Xem tất cả dự án",
+       "view_all_url": "/du-an"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "key": "preset:process",
+   "group": "Dịch vụ & sản phẩm",
+   "label": "Quy trình 4 bước",
+   "hint": "Các bước làm việc với khách hàng",
+   "icon": "ri-route-line",
+   "body": {
+    "vi": [
+     {
+      "type": "process",
+      "props": {
+       "variant": "numeral",
+       "heading": "Quy trình làm việc",
+       "steps": [
+        {
+         "title": "Tiếp nhận yêu cầu",
+         "text": "Lắng nghe nhu cầu, khảo sát thực tế."
+        },
+        {
+         "title": "Tư vấn & báo giá",
+         "text": "Phương án và chi phí rõ ràng."
+        },
+        {
+         "title": "Triển khai",
+         "text": "Thực hiện đúng tiến độ đã thống nhất."
+        },
+        {
+         "title": "Bàn giao & bảo hành",
+         "text": "Nghiệm thu, hướng dẫn, hỗ trợ sau bán."
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "key": "preset:pricing",
+   "group": "Dịch vụ & sản phẩm",
+   "label": "Bảng giá 3 gói",
+   "hint": "Cơ bản · Tiêu chuẩn · Cao cấp",
+   "icon": "ri-price-tag-3-line",
+   "body": {
+    "vi": [
+     {
+      "type": "pricing",
+      "props": {
+       "heading": "Bảng giá",
+       "plans": [
+        {
+         "name": "Cơ bản",
+         "price": 1990000,
+         "unit": "/tháng",
+         "features": "Tư vấn & khảo sát miễn phí\nTriển khai trong 7 ngày\nBảo hành 6 tháng",
+         "cta_label": "Chọn gói",
+         "cta_url": "/lien-he"
+        },
+        {
+         "name": "Tiêu chuẩn",
+         "price": 3990000,
+         "unit": "/tháng",
+         "features": "Mọi quyền lợi gói Cơ bản\nHỗ trợ ưu tiên\nBảo hành 12 tháng",
+         "cta_label": "Chọn gói",
+         "cta_url": "/lien-he"
+        },
+        {
+         "name": "Cao cấp",
+         "price": 0,
+         "unit": "",
+         "features": "Thiết kế theo yêu cầu\nHỗ trợ riêng",
+         "cta_label": "Liên hệ",
+         "cta_url": "/lien-he"
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "key": "preset:reviews",
+   "group": "Khách hàng & hỏi đáp",
+   "label": "Cảm nhận khách hàng",
+   "hint": "3 ô trích lời khách (thay bằng lời thật)",
+   "icon": "ri-chat-quote-line",
+   "body": {
+    "vi": [
+     {
+      "type": "testimonial",
+      "props": {
+       "variant": "grid-3",
+       "heading": "Khách hàng nói về chúng tôi",
+       "items": [
+        {
+         "quote": "Đội ngũ làm việc chuyên nghiệp, phản hồi nhanh và luôn đúng hẹn. Chúng tôi yên tâm hợp tác lâu dài.",
+         "name": "Tên khách hàng",
+         "role": "Chức vụ · Tên công ty",
+         "avatar": null
+        },
+        {
+         "quote": "Đội ngũ làm việc chuyên nghiệp, phản hồi nhanh và luôn đúng hẹn. Chúng tôi yên tâm hợp tác lâu dài.",
+         "name": "Tên khách hàng",
+         "role": "Chức vụ · Tên công ty",
+         "avatar": null
+        },
+        {
+         "quote": "Đội ngũ làm việc chuyên nghiệp, phản hồi nhanh và luôn đúng hẹn. Chúng tôi yên tâm hợp tác lâu dài.",
+         "name": "Tên khách hàng",
+         "role": "Chức vụ · Tên công ty",
+         "avatar": null
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "key": "preset:faq",
+   "group": "Khách hàng & hỏi đáp",
+   "label": "Câu hỏi thường gặp",
+   "hint": "5 câu hỏi, đóng/mở từng câu",
+   "icon": "ri-question-answer-line",
+   "body": {
+    "vi": [
+     {
+      "type": "faq",
+      "props": {
+       "heading": "Câu hỏi thường gặp",
+       "items": [
+        {
+         "q": "Thời gian thực hiện mất bao lâu?",
+         "a": "Thường từ 3–7 ngày làm việc tuỳ quy mô; lịch cụ thể được gửi ngay khi chốt phương án."
+        },
+        {
+         "q": "Chi phí được tính như thế nào?",
+         "a": "Theo khối lượng công việc thực tế; báo giá chi tiết từng hạng mục, không phát sinh ngoài thoả thuận."
+        },
+        {
+         "q": "Có bảo hành không?",
+         "a": "Có. Thời hạn bảo hành ghi rõ trong hợp đồng, hỗ trợ tận nơi khi cần."
+        },
+        {
+         "q": "Thanh toán bằng hình thức nào?",
+         "a": "Chuyển khoản hoặc tiền mặt, chia theo từng giai đoạn ghi trong hợp đồng."
+        },
+        {
+         "q": "Làm việc ở những khu vực nào?",
+         "a": "Trên toàn quốc; khu vực xa được báo trước chi phí đi lại."
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "key": "preset:news",
+   "group": "Tin tức & nội dung",
+   "label": "Tin tức mới",
+   "hint": "Thẻ tin, lấy từ chuyên mục Tin tức",
+   "icon": "ri-newspaper-line",
+   "body": {
+    "vi": [
+     {
+      "type": "entry_grid",
+      "props": {
+       "variant": "news-cards",
+       "heading": "Tin tức & sự kiện",
+       "taxonomy_slug": "tin-tuc",
+       "limit": 3,
+       "view_all_label": "Xem tất cả tin",
+       "view_all_url": "/tin-tuc"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "key": "preset:video",
+   "group": "Tin tức & nội dung",
+   "label": "Video giới thiệu",
+   "hint": "Video YouTube, chỉ tải khi khách bấm phát",
+   "icon": "ri-play-circle-line",
+   "body": {
+    "vi": [
+     {
+      "type": "video",
+      "props": {
+       "heading": "Video giới thiệu",
+       "url": "",
+       "poster": {
+        "media": "poster"
+       },
+       "player_width": "wide",
+       "caption": ""
+      }
+     }
+    ]
+   }
+  },
+  {
+   "key": "preset:gallery",
+   "group": "Tin tức & nội dung",
+   "label": "Thư viện ảnh",
+   "hint": "6 ảnh, 3 cột, chú thích dưới ảnh",
+   "icon": "ri-image-2-line",
+   "body": {
+    "vi": [
+     {
+      "type": "gallery",
+      "props": {
+       "heading": "Hình ảnh hoạt động",
+       "columns": "3",
+       "images": [
+        {
+         "image": {
+          "media": "g1"
+         },
+         "caption": ""
+        },
+        {
+         "image": {
+          "media": "g2"
+         },
+         "caption": ""
+        },
+        {
+         "image": {
+          "media": "g3"
+         },
+         "caption": ""
+        },
+        {
+         "image": {
+          "media": "g4"
+         },
+         "caption": ""
+        },
+        {
+         "image": {
+          "media": "g5"
+         },
+         "caption": ""
+        },
+        {
+         "image": {
+          "media": "g6"
+         },
+         "caption": ""
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "key": "preset:quick",
+   "group": "Tin tức & nội dung",
+   "label": "Nút điều hướng nhanh",
+   "hint": "Hồ sơ năng lực, liên hệ, chỉ đường…",
+   "icon": "ri-apps-line",
+   "body": {
+    "vi": [
+     {
+      "type": "quick_links",
+      "props": {
+       "variant": "pill",
+       "items": [
+        {
+         "icon": "document",
+         "label": "Hồ sơ năng lực",
+         "url": "/ho-so-nang-luc"
+        },
+        {
+         "icon": "phone",
+         "label": "Gọi ngay",
+         "url": "tel:0900000000"
+        },
+        {
+         "icon": "map",
+         "label": "Chỉ đường",
+         "url": "/lien-he"
+        },
+        {
+         "icon": "email",
+         "label": "Gửi email",
+         "url": "mailto:info@example.com"
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "key": "preset:cta-quote",
+   "group": "Kêu gọi & liên hệ",
+   "label": "Băng nhận báo giá",
+   "hint": "Một câu kêu gọi + nút",
+   "icon": "ri-megaphone-line",
+   "body": {
+    "vi": [
+     {
+      "type": "cta",
+      "props": {
+       "variant": "rounded",
+       "heading": "Bạn cần tư vấn cho dự án?",
+       "text": "Để lại thông tin, chúng tôi sẽ liên hệ lại sớm nhất.",
+       "button_label": "Nhận báo giá",
+       "button_url": "/lien-he"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "key": "preset:cta-zalo",
+   "group": "Kêu gọi & liên hệ",
+   "label": "Gọi điện + nhắn Zalo",
+   "hint": "Hai nút: gọi hotline và chat Zalo",
+   "icon": "ri-chat-3-line",
+   "body": {
+    "vi": [
+     {
+      "type": "cta",
+      "props": {
+       "variant": "split",
+       "heading": "Liên hệ ngay để được hỗ trợ",
+       "text": "Hotline và Zalo luôn có người trực.",
+       "button_label": "Gọi 0900 000 000",
+       "button_url": "tel:0900000000",
+       "button2_label": "Chat Zalo",
+       "button2_url": "https://zalo.me/0900000000",
+       "button2_tone": "zalo"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "key": "preset:consult-form",
+   "group": "Kêu gọi & liên hệ",
+   "label": "Đăng ký nhận tư vấn",
+   "hint": "Biểu mẫu liên hệ của website",
+   "icon": "ri-survey-line",
+   "body": {
+    "vi": [
+     {
+      "type": "form",
+      "props": {
+       "form_key": "contact",
+       "heading": "Đăng ký nhận tư vấn",
+       "description": "Điền thông tin, chúng tôi sẽ gọi lại cho bạn."
+      }
+     }
+    ]
+   }
+  },
+  {
+   "key": "preset:contact-cards",
+   "group": "Kêu gọi & liên hệ",
+   "label": "Thông tin liên hệ dạng thẻ",
+   "hint": "Địa chỉ · điện thoại · email · Zalo",
+   "icon": "ri-map-pin-line",
+   "body": {
+    "vi": [
+     {
+      "type": "contact",
+      "props": {
+       "variant": "cards",
+       "heading": "Thông tin liên hệ",
+       "address": "Số nhà, đường, phường/xã, tỉnh/thành phố",
+       "phone": "tel:0900000000",
+       "email": "mailto:info@example.com",
+       "zalo": "https://zalo.me/0900000000",
+       "hours": "8:00 – 17:30, thứ 2 – thứ 7"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "key": "preset:contact-map",
+   "group": "Kêu gọi & liên hệ",
+   "label": "Liên hệ + bản đồ",
+   "hint": "Biểu mẫu cạnh bản đồ chi nhánh",
+   "icon": "ri-map-2-line",
+   "body": {
+    "vi": [
+     {
+      "type": "form",
+      "props": {
+       "form_key": "contact",
+       "heading": "Gửi yêu cầu cho chúng tôi",
+       "map_source": "branches"
+      }
+     }
+    ]
+   }
+  }
+ ]
+}

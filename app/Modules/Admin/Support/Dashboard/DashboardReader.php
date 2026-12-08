@@ -9,10 +9,12 @@ use App\Modules\Admin\Support\Entries\SectionBranch;
 use App\Modules\Admin\Support\Leads\LeadListQuery;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryTranslation;
+use App\Modules\Cms\Models\MenuAssignment;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Routing\SectionResolver;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
+use App\Modules\Forms\Support\FormDraft;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
@@ -20,6 +22,7 @@ use App\Modules\Tenancy\Context\SiteIdentity;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Domains\DomainGroup;
 use App\Modules\Tenancy\Domains\DomainGroups;
+use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Workflow\Models\Workflow;
 use App\Modules\Workflow\Services\ReviewQueue;
@@ -108,9 +111,7 @@ final class DashboardReader
             return ['count' => 0, 'latest' => null];
         }
 
-        $names = Cast::arr(Form::query()->whereKey($first->form_id)->value('name'));
-        $locale = app()->getLocale();
-        $form = Cast::string($names[$locale] ?? $names['vi'] ?? (array_values($names)[0] ?? ''));
+        $form = FormDraft::text(Form::query()->whereKey($first->form_id)->value('name'), app()->getLocale());
         $at = $first->getAttribute('created_at');
 
         return ['count' => $rows->count(), 'latest' => [
@@ -141,8 +142,9 @@ final class DashboardReader
 
     /**
      * "Bắt đầu với website của bạn": each first task the member may do, and whether the site
-     * already shows it done. Read from what the site holds — the business identity (phone and
-     * address, logo), the home page's saved versions, a domain of its own that points here.
+     * already shows it done, in the board's order. Read from what the site holds — the business
+     * identity (phone and address, logo), a language chosen beside the first one, the home page's
+     * saved versions, a menu put in a place of the website, a domain of its own that points here.
      *
      * @param  list<DomainGroup>|null  $groups  the site's names, when the member may manage them
      * @return list<array{key: string, done: bool, url: string}>
@@ -154,14 +156,25 @@ final class DashboardReader
             $identity = app(SiteIdentity::class)->for(app(SiteLocale::class)->default()) ?? [];
             $phone = trim(Cast::string($identity['phone'] ?? null)) !== '' || trim(Cast::string($identity['hotline'] ?? null)) !== '';
             $address = trim(Cast::string($identity['address'] ?? null)) !== '';
-            $logo = isset(Cast::arr($identity['media_ids'] ?? null)['logo']) || isset(Cast::arr($identity['legacy_images'] ?? null)['logo']);
+            $logo = isset(Cast::arr($identity['media_ids'] ?? null)['logo']);
             $steps[] = ['key' => 'general', 'done' => $phone && $address, 'url' => route('admin.settings.general')];
             $steps[] = ['key' => 'logo', 'done' => $logo, 'url' => route('admin.settings.seo')];
+            // «Chọn ngôn ngữ», where the website may have a language beside the first one (its limit counts the
+            // default and adds the languages bought for it, as the languages screen does): done once the website writes in a second language. On a
+            // one-language plan there is nothing to choose, so the step is not offered and the list can finish.
+            if (app(Entitlement::class)->localeLimit() > 1) {
+                $steps[] = ['key' => 'langs', 'done' => count(app(SiteLocale::class)->enabled()) > 1, 'url' => route('admin.settings.languages')];
+            }
         }
 
         $home = $this->homePage();
         if ($home instanceof Entry && Gate::forUser($user)->allows('update', $home)) {
             $steps[] = ['key' => 'home', 'done' => (bool) $home->getAttribute('revisions_exists'), 'url' => route('admin.entries.edit', ['ulid' => $home->ulid])];
+        }
+
+        // «Sắp xếp trình đơn», where the website has menus: done once a menu is put in a place of the website
+        if ($user->can('menus.manage') && in_array('menus', app(Entitlement::class)->entitledModuleKeys(), true)) {
+            $steps[] = ['key' => 'menus', 'done' => MenuAssignment::query()->whereNotNull('menu_id')->exists(), 'url' => route('admin.menus.index')];
         }
 
         if ($groups !== null) {
@@ -232,8 +245,9 @@ final class DashboardReader
     public function mine(User $user, bool $workflowOn): array
     {
         $statuses = $workflowOn ? ['draft', 'pending', 'scheduled', 'published'] : ['draft', 'scheduled', 'published'];
-        $listed = $this->postsSectionRow()?->taxonomy_id;
-        $listed = $listed === null ? null : Cast::int($listed);
+        // the linked list's section, when it covers categories (one that covers none lists every post)
+        $row = $this->postsSectionRow();
+        $listed = $row instanceof ContentSection && $row->taxonomy_id !== null ? (int) $row->id : null;
         $parts = [];
         foreach ($statuses as $status) {
             $parts[$status] = $this->inList($this->ownPosts($user)->where('status', $status), $listed);
@@ -295,6 +309,22 @@ final class DashboardReader
     }
 
     /**
+     * The names of the website's active approval flows, each once, for the guide's role box («Website
+     * đang bật quy trình duyệt …»; none = it publishes straight away): the flows the review card read
+     * when it did, else one read of the names alone.
+     *
+     * @return list<string>
+     */
+    public function workflowNames(): array
+    {
+        $names = $this->workflows !== null
+            ? $this->workflows->pluck('name')
+            : Workflow::query()->where('is_active', true)->orderBy('applies_to_type')->pluck('name');
+
+        return array_values(array_unique(array_map(Cast::string(...), $names->all())));
+    }
+
+    /**
      * The active approval flows (ReviewQueue's own read, kept for the review card and the stage
      * names: one read for the three).
      *
@@ -347,7 +377,7 @@ final class DashboardReader
      * last move — a return when it brought the post back to the stage it is on, with a reason, by
      * someone else. A pending change to a published post that was turned down is not one: the
      * post stays published, and the board lists drafts only. `listed` counts the returned posts
-     * whose primary category is $listed or one below it (the set the draft tile counts; null: every post).
+     * whose primary category the section $listed (its id) covers or lies below one it covers (the set the draft tile counts; null: every post).
      *
      * @return array{rows: list<array<string, mixed>>, listed: int}
      */
@@ -380,7 +410,7 @@ final class DashboardReader
         // the categories the draft tile counts (inList(): the section's own and those below it)
         $branch = null;
         if ($listed !== null) {
-            [$sql, $values] = SectionBranch::ids(app(CurrentSite::class)->id(), $listed);
+            [$sql, $values] = SectionBranch::idsOfSection(app(CurrentSite::class)->id(), $listed);
             $branch = array_flip(array_map(fn (mixed $row): int => Cast::int(((array) $row)['id'] ?? 0), DB::select($sql, $values)));
         }
 
@@ -415,21 +445,21 @@ final class DashboardReader
     }
 
     /**
-     * Posts of the member that the posts list of the linked section shows: primary category
-     * $taxonomyId or one below it (the list's own test, EntryListQuery::scoped()), or every post
-     * when null.
+     * Posts of the member that the posts list of the linked section shows: primary category one
+     * the section $sectionId covers or one below it (the list's own test, EntryListQuery::scoped()),
+     * or every post when null.
      *
      * @param  Builder<Entry>  $query
      * @return Builder<Entry>
      */
-    private function inList(Builder $query, ?int $taxonomyId): Builder
+    private function inList(Builder $query, ?int $sectionId): Builder
     {
-        if ($taxonomyId === null) {
+        if ($sectionId === null) {
             return $query;
         }
         $site = app(CurrentSite::class)->id();
 
-        [$branch, $values] = SectionBranch::ids($site, $taxonomyId);
+        [$branch, $values] = SectionBranch::idsOfSection($site, $sectionId);
 
         return $query->whereExists(fn (QueryBuilder $primary) => $primary->selectRaw('1')->from('entry_taxonomies')
             ->where('entry_taxonomies.site_id', $site)

@@ -568,6 +568,29 @@ it('opens the detail panel for a library image and loads its alt in the site loc
     });
 });
 
+it('writes sizes in the list and the detail panel in the page language\'s format: «1,5 MB», «860 KB»', function (): void {
+    $user = pickerManager();
+
+    app(Tenancy::class)->enter(1, function () use ($user): void {
+        app()->setLocale('vi');
+        $big = seedPickerMedia('lon', ['size' => 1_572_864]);
+        seedPickerMedia('nho', ['size' => 880_640]);
+
+        $component = Livewire::actingAs($user)->test(Editor::class)
+            ->call('openImagePicker', 'gallery')
+            ->call('setPickerView', 'list');
+        $list = $component->html();
+
+        expect($list)->toContain('1,5 MB')->toContain('860 KB')
+            ->not->toContain('1.5 MB')
+            ->not->toContain('0.8 MB');
+
+        $detail = $component->call('openPickerDetail', $big->ulid)->html();
+        expect($detail)->toContain(e(__('media.picker_detail_size')))
+            ->and(substr_count($detail, '1,5 MB'))->toBeGreaterThanOrEqual(2); // the list row and the panel
+    });
+});
+
 it('saves alt for the site locale without touching other locales (media.upload)', function (): void {
     $user = pickerManager(['media.upload']);
 
@@ -582,6 +605,27 @@ it('saves alt for the site locale without touching other locales (media.upload)'
 
         $fresh = $media->fresh();
         expect($fresh?->alt)->toBe(['en' => 'keep me', 'vi' => 'Bàn gá khoan']); // trimmed, en preserved
+    });
+});
+
+it('keeps another language changed between opening the detail and saving its alt', function (): void {
+    $user = pickerManager(['media.upload']);
+
+    app(Tenancy::class)->enter(1, function () use ($user): void {
+        $media = seedPickerMedia('altrace', ['alt' => ['vi' => 'cũ', 'en' => 'old']]);
+
+        $component = Livewire::actingAs($user)->test(Editor::class)
+            ->call('openImagePicker', 'gallery')
+            ->call('openPickerDetail', $media->ulid)
+            ->set('pickerDetailAlt', 'Bàn gá khoan');
+
+        // Meanwhile another editor saves the English words in the library drawer.
+        $other = $media->fresh();
+        $other?->update(['alt' => ['vi' => 'cũ', 'en' => 'Drilling jig']]);
+
+        $component->call('savePickerDetailAlt')->assertHasNoErrors();
+
+        expect($media->fresh()?->alt)->toEqual(['vi' => 'Bàn gá khoan', 'en' => 'Drilling jig']); // jsonb keeps its own key order
     });
 });
 
@@ -698,8 +742,8 @@ it('permanently deletes a trashed image + its R2 object (purge fires the observe
             ->call('purgePickerSelection');
 
         expect(Media::withTrashed()->whereKey($media->id)->exists())->toBeFalse(); // row gone
-        Storage::disk('r2')->assertMissing('s/library/purge-me.jpg');              // object gone
     });
+    Storage::disk('r2')->assertMissing('s/library/purge-me.jpg'); // object gone once the purge committed
 });
 
 it('empties the whole trash but never touches live media', function (): void {
@@ -1098,7 +1142,7 @@ it('shows the uploader and every product/post using the image in the detail pane
         $product->translations()->create(['locale' => 'vi', 'name' => 'Đồ gá phay CNC', 'slug' => 'do-ga-phay']);
         ProductImage::query()->create(['product_id' => $product->id, 'media_id' => $media->id, 'position' => 0]);
 
-        $entry = Entry::query()->create(['type' => 'post', 'status' => 'published', 'meta' => ['image_url' => $media->storage_key]]);
+        $entry = Entry::query()->create(['type' => 'post', 'status' => 'published', 'cover_media_id' => $media->id, 'meta' => []]);
         $entry->translations()->create(['locale' => 'vi', 'title' => 'Bài giới thiệu', 'slug' => 'bai-gt', 'status' => 'published']);
 
         $component = Livewire::actingAs($user)->test(Editor::class)
@@ -1122,7 +1166,7 @@ it('filters used vs unused across product galleries and entry covers', function 
 
         $product = Product::query()->create(['status' => 'published']);
         ProductImage::query()->create(['product_id' => $product->id, 'media_id' => $inGallery->id, 'position' => 0]);
-        Entry::query()->create(['type' => 'post', 'status' => 'published', 'meta' => ['image_url' => $asCover->storage_key]]);
+        Entry::query()->create(['type' => 'post', 'status' => 'published', 'cover_media_id' => $asCover->id, 'meta' => []]);
 
         $component = Livewire::actingAs($user)->test(Editor::class)->call('openImagePicker', 'gallery');
 
@@ -1193,7 +1237,7 @@ it('names a use with no name in the asked language in plain words, never by its 
         $picture = seedPickerMedia('cat', ['storage_key' => 's/library/cat.jpg']);
         Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 0, 'cover_media_id' => $picture->id])
             ->translations()->create(['locale' => 'vi', 'name' => 'Tin tức', 'slug' => 'tin-tuc']);
-        Entry::query()->create(['type' => 'post', 'status' => 'draft', 'meta' => ['image_url' => 's/library/cat.jpg']]);
+        Entry::query()->create(['type' => 'post', 'status' => 'draft', 'cover_media_id' => $picture->id, 'meta' => []]);
 
         $labels = array_column(app(MediaUsageLocator::class)->usagesFor($picture, 'en'), 'label', 'kind');
 

@@ -15,7 +15,9 @@
     names where its view is counted and loads sf-view.js, which sends that one view from the browser (so a copy served by
     the edge cache counts too). These lines sit in column 0 so a site without them renders the same bytes as before.
     The admin's preview of a page ($preview) prints no share tags and no JSON-LD (its caller sets no canonical
-    or alternates either), and opens every link outside the preview frame (<base target="_blank">).
+    or alternates either), and opens every link outside the preview frame (<base target="_blank">). The page
+    builder's preview frame (BuilderPreview) also names its nonce (<meta name="bs-pb">), which the frame's
+    script repeats in every message to the editor; nothing else prints it.
 --}}
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -30,6 +32,11 @@
 @endif
 @if (! empty($preview))
 <base target="_blank">
+@endif
+@if (\App\Modules\Shared\Support\BuilderPreview::on())
+<meta name="bs-pb" content="{{ \App\Modules\Shared\Support\BuilderPreview::nonce() }}">
+{{-- the builder's frame only: its own entries (the script and its layer's look), never on a visitor's page --}}
+@vite(['resources/css/sf-builder-bridge.css', 'resources/js/sf-builder-bridge.js'])
 @endif
 @foreach (($verification ?? []) as $verify)
 <meta name="{{ $verify['name'] }}" content="{{ $verify['content'] }}">
@@ -53,11 +60,11 @@
 
     // The share image's size is known only for the site's own library share image (BrandImages); the
     // page's featured image and the logo carry none, so no size is printed for them. The alt text is the
-    // page's title for its own image, else the business name.
+    // page's title for its own image (the heading, not the Google title with the brand after it), else the business name.
     $ogSharesBrand = empty($passedOgImage) && ! empty(data_get($brand ?? null, 'og_image'));
     $ogWidth = $ogSharesBrand ? (int) data_get($brand ?? null, 'og_image_width', 0) : 0;
     $ogHeight = $ogSharesBrand ? (int) data_get($brand ?? null, 'og_image_height', 0) : 0;
-    $ogAlt = ! empty($passedOgImage) ? (string) $seoTitle : (string) data_get($brand ?? null, 'name', '');
+    $ogAlt = ! empty($passedOgImage) ? (is_string($title ?? null) && trim($title) !== '' ? $title : (string) $seoTitle) : (string) data_get($brand ?? null, 'name', '');
 
     // The other languages this page is published in (the chrome's language list, empty on a one-language
     // site; an entry that only leads to another language's home page is not this page).

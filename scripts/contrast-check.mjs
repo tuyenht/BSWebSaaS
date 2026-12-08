@@ -325,6 +325,7 @@ const ROWS = [
 
     // The brand fill and the brand ink where the approved brand table measures them.
     { item: 'Primary', role: 'Nút chính / badge — chữ trên nền --color-primary', fg: '--color-on-primary', bg: ['--color-primary'], min: 4.5 },
+    { item: 'Primary làm chữ/viền', role: 'Viền lựa chọn phân đoạn (seg) đang chọn — trên thẻ', fg: '--color-primary-text', bg: ['--color-surface'], min: 3 },
     { item: 'Primary làm chữ/viền', role: 'Link — trên thẻ và nền trang', fg: '--color-primary-text', bgs: [['--color-surface'], ['--color-bg']], min: 4.5 },
     { item: 'Primary làm chữ/viền', role: 'Mục đang chọn (nền brand 10%) — trên thẻ và nền trang', fg: '--color-primary-text', bgs: [['--color-surface', '--color-primary-soft'], ['--color-bg', '--color-primary-soft']], min: 4.5 },
 
@@ -332,7 +333,7 @@ const ROWS = [
     { item: 'Chữ phụ', role: 'Chữ phụ (muted) trên thẻ', fg: '--color-text-muted', bg: ['--color-surface'], min: 4.5 },
     { item: 'Chữ phụ', role: 'Chữ phụ (muted) trên nền trang', fg: '--color-text-muted', bg: ['--color-bg'], min: 4.5 },
     { item: 'Chữ phụ', role: 'Footer', fg: '--color-footer-fg', bg: ['--color-bg'], min: 4.5 },
-    { item: 'Chữ phụ', role: 'Breadcrumb + phụ đề (page-header, trang Nội dung)', fg: '--color-text-muted', bg: ['--color-bg'], min: 4.5 },
+    { item: 'Chữ phụ', role: 'Breadcrumb + phụ đề (screen-head)', fg: '--color-text-muted', bg: ['--color-bg'], min: 4.5 },
     { item: 'Chữ phụ', role: 'Tab chưa chọn (x-bs-admin::tabs, trang Nội dung)', fg: '--color-text-muted', bg: ['--color-surface'], min: 4.5 },
     { item: 'Chữ phụ', role: 'Đầu cột bảng — x-bs-admin::table', fg: '--color-text-muted', bg: ['--color-surface'], min: 4.5 },
     { item: 'Chữ phụ', role: 'Đầu cột bảng — thead nền surface-muted (7 trang danh sách) · bộ đếm Jodit', fg: '--color-text-muted', bg: ['--color-surface-muted'], min: 4.5 },
@@ -348,6 +349,8 @@ const ROWS = [
         { item: 'Màu ngữ nghĩa', role: `${hue} solid — chữ trắng (nút, badge${hue === 'danger' ? ', số đếm sidebar' : ''})`, fg: WHITE, bg: [`--color-${hue}`], min: 4.5 }
     )),
     { item: 'Màu ngữ nghĩa', role: 'warning solid — chữ (nút, badge)', fg: '--color-on-warning', bg: ['--color-warning'], min: 4.5 },
+    // The editor's «Trạng thái duyệt» panel (on the editor's card): its warning notes sit on a 15% tint, not the 10% soft one.
+    { item: 'Màu ngữ nghĩa', role: 'warning — ghi chú nền 15% trên thẻ (khung Trạng thái duyệt)', fg: '--color-warning-text', bg: ['--color-surface', ['--color-warning-base', 0.15]], min: 4.5 },
 
     // The input's own boundary, against its fill and against the page around it.
     { item: 'Viền ô nhập', role: 'Viền ô nhập (input / select / textarea)', fg: '--color-border-input', bgs: [['--color-surface'], ['--color-bg']], min: 3 },
@@ -392,6 +395,9 @@ const ROWS = [
     { item: 'Topbar', role: 'Topbar tối — chữ cái avatar', state: { topbar: 'dark' }, fg: '--color-topbar-user-fg', bg: ['--color-topbar-bg', '--color-topbar-user-block', '--color-topbar-user'], min: 4.5 },
     { item: 'Topbar', role: 'Topbar tối — chữ ô tìm (cả khi focus)', state: { topbar: 'dark' }, fg: '--color-topbar-search-fg', bgs: [['--color-topbar-bg', '--color-topbar-search'], ['--color-topbar-bg', '--color-topbar-search-focus']], min: 4.5 },
     { item: 'Topbar', role: 'Topbar tối — viền ô tìm khi focus', state: { topbar: 'dark' }, fg: '--color-topbar-search-accent', bg: ['--color-topbar-bg', '--color-topbar-search-focus'], min: 3 },
+    // The icon buttons (x-bs-admin::topbar-button, board 01 .tb-ib): the icon at rest, on hover and pressed.
+    { item: 'Topbar', role: 'Nút biểu tượng thanh trên — topbar sáng (thường, rê, nhấn)', fg: '--color-topbar-fg-strong', bgs: [['--color-topbar-bg'], ['--color-topbar-bg', '--color-topbar-button-hover'], ['--color-topbar-bg', '--color-topbar-press']], min: 3 },
+    { item: 'Topbar', role: 'Nút biểu tượng thanh trên — topbar tối (thường, rê, nhấn)', state: { topbar: 'dark' }, fg: '--color-topbar-fg-strong', bgs: [['--color-topbar-bg'], ['--color-topbar-bg', '--color-topbar-button-hover'], ['--color-topbar-bg', '--color-topbar-press']], min: 3 },
     { item: 'Topbar', role: 'Topbar sáng — chữ ô tìm', fg: '--color-topbar-search-fg', bg: ['--color-topbar-bg', '--color-topbar-search'], min: 4.5 },
     { item: 'Topbar', role: 'Topbar sáng — chữ gợi ý ô tìm', fg: '--color-topbar-search-placeholder', bg: ['--color-topbar-bg', '--color-topbar-search'], min: 4.5 },
 

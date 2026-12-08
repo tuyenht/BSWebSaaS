@@ -27,7 +27,6 @@ use App\Modules\Theme\Components\ComponentRegistry;
 use App\Modules\Theme\Components\SchemaHtml;
 use App\Modules\Theme\Components\SchemaImages;
 use App\Modules\Theme\Rendering\LayoutSlots;
-use App\Modules\Theme\Rendering\RichHtml;
 use App\Modules\Theme\Rendering\TemplateCatalog;
 use App\Modules\Theme\Theming\ThemeResolver;
 use Illuminate\Support\Facades\Validator;
@@ -37,7 +36,7 @@ use Illuminate\Support\Facades\Validator;
  * key shapes and uniqueness, locale maps, the "unverified ⇒ draft" rule, every page and post body
  * through the editor's own ValidPageJson, header/footer/theme settings through the storefront's
  * own readers (a value the reader would drop is an error here, never a silent drop), category
- * order and references, forms (FormFieldTypes), menus, redirects and image slots (a named file must exist and be an image
+ * order and references, content sections, forms (FormFieldTypes), menus, redirects and image slots (a named file must exist and be an image
  * by its magic bytes). Returns every problem at once.
  */
 final readonly class PackValidator
@@ -82,6 +81,9 @@ final readonly class PackValidator
 
     private const int MENU_DEPTH = 3;
 
+    /** Section keys the platform itself owns (the pages section; the products surface, now the catalog's): never a pack's. */
+    private const array PLATFORM_SECTIONS = ['pages', 'products'];
+
     /** Image magic bytes → MIME (the upload whitelist's raster types). */
     private const array MAGIC = [
         "\xFF\xD8\xFF" => 'image/jpeg',
@@ -120,6 +122,7 @@ final readonly class PackValidator
         $seen = [];
         $taxonomies = [];
         $pages = [];
+        $sectionCategories = [];
         foreach ($pack->items as $item) {
             if (isset($seen[$item->key])) {
                 $errors[] = "{$item->key}: the key is used twice.";
@@ -131,6 +134,7 @@ final readonly class PackValidator
                 'setting' => $this->setting($pack, $item, $errors),
                 'profile' => $this->profile($pack, $item, $errors),
                 'taxonomy' => $this->taxonomy($pack, $item, $taxonomies, $errors),
+                'section' => $this->section($item, $taxonomies, $sectionCategories, $errors),
                 'product' => $this->product($pack, $item, $taxonomies, $errors),
                 'post' => $this->post($pack, $item, $taxonomies, $errors),
                 'page' => $this->page($pack, $item, $pages, $errors),
@@ -485,10 +489,12 @@ final readonly class PackValidator
 
             return;
         }
-        if (($value['mask_media'] ?? '') !== '') {
-            $errors[] = "{$at}: mask_media is a picture of the site's own library; a pack cannot set it.";
+        foreach (['mask_media', 'mask_ulid'] as $field) {
+            if (($value[$field] ?? '') !== '') {
+                $errors[] = "{$at}: {$field} is a picture of the site's own library; a pack cannot set it.";
 
-            return;
+                return;
+            }
         }
         $probe = array_combine(array_map('strval', array_keys($value)), $value);
         if ($managed !== null) {
@@ -582,12 +588,15 @@ final readonly class PackValidator
                         if (is_string($type) && $this->components->has($type) && is_array($block['props'] ?? null)) {
                             $this->blockLinks("{$where}: block ".($index + 1)." ({$type})", $block['props'], $this->components->schemaFor($type), '', $errors);
                             $schema = $this->components->schemaFor($type);
-                            $files = ButtonLink::refs($block['props'], $schema)['files'];
-                            $htmlImages = [];
-                            foreach (SchemaHtml::values($block['props'], $schema) as $html) {
-                                array_push($htmlImages, ...RichHtml::imageIds($html));
-                            }
-                            if (SchemaImages::ids($block['props'], $schema) !== [] || $files !== [] || $htmlImages !== []) {
+                            $files = ButtonLink::refs($block['props'], $schema)['media'];
+                            ButtonLink::walk($block['props'], $schema, static function (array $do) use (&$files): array {
+                                if (($do['k'] ?? null) === 'file' && is_string($do['file'] ?? null) && trim($do['file']) !== '') {
+                                    $files[] = $do['file'];
+                                }
+
+                                return $do;
+                            });
+                            if ($files !== [] || $this->namesPictureById($block['props'], $schema)) {
                                 $errors[] = "{$where}: block ".($index + 1)." ({$type}) names a library picture or file by id or key; a block slot of a pack cannot reference media.";
                             }
                         }
@@ -707,6 +716,17 @@ final readonly class PackValidator
                 }
             }
         }
+        // The Google title and description (one line each): the same check the category screen makes.
+        foreach (['seo_title', 'seo_description'] as $field) {
+            if (array_key_exists($field, $item->data)) {
+                $this->localeMap($pack, $item->key, $item->data, $field, false, TaxonomyRules::SEO_MAX, $errors, true);
+                foreach (Cast::arr($item->data[$field]) as $locale => $text) {
+                    if (is_string($text) && TaxonomyRules::seoText($text) !== $text) {
+                        $errors[] = "{$item->key}: {$field} ({$locale}) must be one line, without control characters or spaces at the ends.";
+                    }
+                }
+            }
+        }
         if (array_key_exists('cover', $item->data) && ! self::isMediaRef($item->data['cover'])) {
             $errors[] = "{$item->key}: cover must be an image reference ({\"media\": slot}).";
         }
@@ -730,6 +750,75 @@ final readonly class PackValidator
                 // is read nowhere today, so it keeps any theme layout (same as CreateTaxonomy/UpdateTaxonomy).
                 $errors[] = "{$item->key}: detail_template must be a post layout, or @parent.";
             }
+        }
+    }
+
+    /**
+     * A content section (sections.json): a post section over one or several of the pack's post
+     * categories (`category`, or `categories` side by side), a category in one section at most; or a section the pack removes (its `remove` list: the key alone). Its key is the section's own key (stable, in the admin's links and
+     * the permalink settings), its label one line of text as the section stores it.
+     *
+     * @param  array<string, true>  $taxonomies  category keys seen so far (taxonomies come first)
+     * @param  array<string, true>  $categories  categories a section of the pack is already built on
+     * @param  list<string>  $errors
+     */
+    private function section(PackItem $item, array $taxonomies, array &$categories, array &$errors): void
+    {
+        if (preg_match('/\Asection:([a-z][a-z0-9_]{0,49})\z/', $item->key, $m) !== 1) {
+            $errors[] = "{$item->key}: a section key is section:<key> (lowercase letters, digits and underscores).";
+
+            return;
+        }
+        if (in_array($m[1], self::PLATFORM_SECTIONS, true)) {
+            $errors[] = "{$item->key}: «{$m[1]}» is the platform's own section; a pack does not write it.";
+        }
+        if ($item->removes()) {
+            return;   // a removal names the section only; what may go is decided against the site (Planner)
+        }
+        $label = $item->data['label'] ?? null;
+        if (! is_string($label) || $label === '' || trim($label) !== $label || mb_strlen($label) > self::TEXT_MAX || preg_match('/[\x00-\x1F\x7F<>]/u', $label) === 1) {
+            $errors[] = "{$item->key}: label must be one line of text (at most ".self::TEXT_MAX.' characters, no tags, no spaces at the ends).';
+        }
+        if (($item->data['entry_type'] ?? null) !== 'post') {
+            $errors[] = "{$item->key}: entry_type must be post (a pack creates post sections only).";
+        }
+        // One category (`category`), or several side by side (`categories`, the first one first).
+        $named = array_key_exists('categories', $item->data) ? $item->data['categories'] : [$item->data['category'] ?? null];
+        if (array_key_exists('categories', $item->data) && array_key_exists('category', $item->data)) {
+            $errors[] = "{$item->key}: name either category or categories, not both.";
+        } elseif (! is_array($named) || ! array_is_list($named) || $named === [] || count($named) > 20) {
+            $errors[] = "{$item->key}: categories must list from 1 to 20 post category keys.";
+        } else {
+            $chains = [];
+            foreach ($named as $category) {
+                $chain = is_string($category) ? self::taxonomyChain($category) : null;
+                if (! is_string($category) || $chain === null || $chain['vocabulary'] !== 'post_cat') {
+                    $errors[] = "{$item->key}: category must be a post category key (tax:post_cat/…).";
+                } elseif (! isset($taxonomies[$category])) {
+                    $errors[] = "{$item->key}: category {$category} is not in taxonomies.json.";
+                } elseif (isset($categories[$category])) {
+                    $errors[] = "{$item->key}: another section of the pack is built on {$category}.";
+                } else {
+                    $categories[$category] = true;
+                    $chains[$category] = $chain['slugs'];
+                }
+            }
+            // A category below another one of the list is already covered through it.
+            foreach ($chains as $category => $slugs) {
+                foreach ($chains as $other => $above) {
+                    if ($other !== $category && count($above) < count($slugs) && array_slice($slugs, 0, count($above)) === $above) {
+                        $errors[] = "{$item->key}: {$category} sits under {$other}, which the section already covers.";
+                    }
+                }
+            }
+        }
+        $icon = $item->data['icon'] ?? null;
+        if ($icon !== null && (! is_string($icon) || strlen($icon) > 64 || preg_match('/\Ari-[a-z0-9]+(?:-[a-z0-9]+)*\z/', $icon) !== 1)) {
+            $errors[] = "{$item->key}: icon must be a glyph name (ri-…).";
+        }
+        $order = $item->data['sort_order'] ?? null;
+        if (! is_int($order) || $order < 0 || $order > 1_000_000) {
+            $errors[] = "{$item->key}: sort_order must be a whole number from 0.";
         }
     }
 
@@ -866,6 +955,13 @@ final readonly class PackValidator
         foreach (['excerpt', 'seo_title', 'seo_description'] as $field) {
             $this->localeMap($pack, $item->key, $item->data, $field, false, self::TEXT_MAX, $errors);
         }
+        // The words the page should be found by («Từ khóa muốn lên top»): one line of plain text, never shown on the website.
+        $this->localeMap($pack, $item->key, $item->data, 'focus_keyword', false, EntryContentRules::FOCUS_KEYWORD_MAX, $errors);
+        foreach (Cast::arr($item->data['focus_keyword'] ?? null) as $locale => $keyword) {
+            if (is_string($keyword) && mb_strlen($keyword) <= EntryContentRules::FOCUS_KEYWORD_MAX && (PlainText::label($keyword) !== $keyword || PlainText::hasMarkup($keyword))) {
+                $errors[] = "{$item->key}: focus_keyword ({$locale}) must be one line of plain text, without tags or extra spaces.";
+            }
+        }
         if ($item->kind === 'post') {
             $this->slugMap($pack, $item, $errors);
         }
@@ -889,10 +985,39 @@ final readonly class PackValidator
             foreach (is_array($blocks) ? array_values($blocks) : [] as $index => $block) {
                 $type = is_array($block) ? ($block['type'] ?? null) : null;
                 if (is_string($type) && $this->components->has($type) && is_array($block['props'] ?? null)) {
-                    $this->blockLinks("{$item->key}: body ({$locale}): block ".($index + 1)." ({$type})", $block['props'], $this->components->schemaFor($type), '', $errors);
+                    $at = "{$item->key}: body ({$locale}): block ".($index + 1)." ({$type})";
+                    $schema = $this->components->schemaFor($type);
+                    $this->blockLinks($at, $block['props'], $schema, '', $errors);
+                    // read before the placeholders: there every {"media": slot} stands in as an id
+                    if ($this->namesPictureById($block['props'], $schema)) {
+                        $errors[] = "{$at} names a library picture by id; a pack names its pictures as {\"media\": slot}.";
+                    }
                 }
             }
         }
+    }
+
+    /**
+     * Whether a block names a library picture by id: an image prop holding a number, or a formatted
+     * text with any picture left once sanitized the way it is stored (the sanitizer keeps a picture
+     * only with an id, and first strips characters that could hide one from a look at the raw text).
+     * Any id at all: a pack has no site yet, so a number in it is a row of some other database.
+     *
+     * @param  array<array-key, mixed>  $props
+     * @param  array<array-key, mixed>  $schema
+     */
+    private function namesPictureById(array $props, array $schema): bool
+    {
+        if (SchemaImages::ids($props, $schema) !== []) {
+            return true;
+        }
+        foreach (SchemaHtml::values($props, $schema) as $html) {
+            if (stripos($this->sanitizer->cms($html), '<img') !== false) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -1155,8 +1280,11 @@ final readonly class PackValidator
             $errors[] = "{$where}: '{$name}' is not a field setting the loader writes (type, label, is_required, placeholder, choices).";
         }
         $type = $field['type'] ?? null;
-        if (! is_string($type) || ! in_array($type, FormFieldTypes::STORED_TYPES, true)) {
-            $errors[] = "{$where}: type must be one of ".implode(', ', FormFieldTypes::STORED_TYPES).'.';
+        // A pack never brings a file field: its kind and count are set in «Biểu mẫu», which the loader
+        // does not write (options/validation).
+        $types = array_values(array_diff(FormFieldTypes::STORED_TYPES, [FormFieldTypes::FILE]));
+        if (! is_string($type) || ! in_array($type, $types, true)) {
+            $errors[] = "{$where}: type must be one of ".implode(', ', $types).'.';
 
             return;
         }

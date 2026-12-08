@@ -27,10 +27,11 @@
     $keptWhen = ['zone' => $siteZone, 'format' => $siteDateFormat, 'lang' => app()->getLocale()];
     // A new entry or a draft saves itself 2 seconds after the last change (Editor::autosave, board 07); content
     // on the website never does: its unsaved text is kept on this device until «Cập nhật».
-    $saveConfig = ['fields' => Editor::TRACKED, 'delay' => 2000, 'autosaveNew' => true, 'needs' => ['title'], 'noAuto' => ['statusTo', 'scheduleAt'], 'extra' => 'blocksChanged', 'keep' => $keptKey !== null ? ['key' => $keptKey] : null, 'words' => [
+    $saveConfig = ['fields' => Editor::TRACKED, 'delay' => 2000, 'autosaveNew' => true, 'needs' => ['title'], 'noAuto' => ['statusTo', 'scheduleAt', 'expiresAt'], 'extra' => 'blocksChanged', 'keep' => $keptKey !== null ? ['key' => $keptKey] : null, 'words' => [
         'dirty' => $dirty,
         'dirtyDraft' => __('entries.ed.sv_dirty_draft'),
         'dirtyLive' => __('entries.ed.sv_dirty_live'),
+        'dirtyShort' => __('catalog.ed.sv_dirty_short'),
         'saving' => __('catalog.ed.sv_saving'),
         'autosaving' => __('entries.ed.sv_autosaving'),
         'offline' => __('catalog.ed.sv_offline'),
@@ -45,6 +46,8 @@
     $cardTitle = 'm-0 text-[calc(1rem+var(--user-text-boost))] font-semibold leading-tight text-text';
     $chip = $multiLocale ? strtoupper($locale) : null;
     $glyph = 'size-[1.15em] shrink-0';
+    // why «Dịch sang N ngôn ngữ» is off (Concerns\TranslatesWithAi), or null while it may run
+    $aiWhy = $aiBar['why'] ?? null;
 @endphp
 <div class="entry-editor @container" data-entry-editor data-kind="{{ $type }}">
     <x-bs-admin::editor-frame :title="$frame['title']" :crumbs="$frame['crumbs']" :description="$frame['description']" :guide="$frame['guide']"
@@ -94,7 +97,7 @@
                                     $call = match ($act['do']) { 'diff' => 'openChangeDiff', 'apply' => 'askApplyChange', 'discard' => 'askDiscardChange', 'return' => 'openChangeReturn', default => 'moveChange' };
                                 @endphp
                                 @if ($act['why'] !== null)
-                                    <x-bs-admin::button variant="outline" color="secondary" size="sm" class="aria-disabled:cursor-not-allowed aria-disabled:opacity-60" aria-disabled="true" title="{{ $act['why'] }}"
+                                    <x-bs-admin::button variant="outline" color="secondary" size="sm" aria-disabled="true" title="{{ $act['why'] }}"
                                                         data-change-act="{{ $act['do'] }}" x-data x-on:click="$bsToast({{ Js::from(['text' => $act['why'], 'stay' => true, 'close' => __('admin.close')]) }})">
                                         <x-bs-admin::icon :name="$act['icon']" :class="$glyph" /> {{ $act['label'] }}
                                     </x-bs-admin::button>
@@ -144,9 +147,116 @@
             </div>
         @endif
         @if (count($langBar) > 1)
+            {{-- A run of «Dịch sang N ngôn ngữ» / «Dịch bản X» (board 07, Concerns\TranslatesWithAi): the plan of the whole
+                 run first, then one part per language, `parts` at once, each version filled in as soon as it is written;
+                 the job card above the bar says how far it is, and «Hủy» sends no further part (what finished stays and
+                 is the only thing charged). The wrapper only shares the run's state between the card and the button. --}}
+            <div class="contents" @if ($aiBar !== []) x-data="{
+                     aiBusy: false, aiPending: [], aiStop: false, aiMany: false, aiTitle: '', aiWords: 0, aiTotal: 0, aiDone: 0, aiCharged: 0, aiLeft: null,
+                     aiBar: {{ Js::from(['targets' => $aiBar['targets'] ?? [], 'names' => $aiBar['names'] ?? [], 'label' => $aiBar['label'] ?? '', 'many' => $aiBar['many'] ?? false, 'job' => $aiBar['job'] ?? []]) }},
+                     aiNum(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.') },
+                     aiFill(text, values) { return Object.entries(values).reduce((s, [k, v]) => s.replaceAll(':' + k, v), String(text ?? '')) },
+                     aiDrop(codes) { this.aiPending = this.aiPending.filter((c) => ! codes.includes(c)) },
+                     aiToast(text, error) { $dispatch('bs-toast', error ? { text, icon: 'error', stay: true } : { text }) },
+                     aiUnit() {
+                         return this.aiMany
+                             ? this.aiFill(this.aiBar.job.unitMany, { done: this.aiDone, total: this.aiTotal, words: this.aiNum(this.aiWords * this.aiTotal) })
+                             : this.aiFill(this.aiBar.job.unitOne, { words: this.aiNum(this.aiWords) });
+                     },
+                     async aiStart() {
+                         if (this.aiBusy) return;
+                         Object.assign(this, { aiBusy: true, aiStop: false, aiMany: this.aiBar.many, aiTitle: this.aiBar.label, aiDone: 0, aiCharged: 0, aiLeft: null });
+                         let plan = null;
+                         try { plan = await $wire.aiTranslatePlan(this.aiBar.targets) } catch (e) {}
+                         if (! plan || ! plan.ok) { this.aiToast(plan ? plan.message : this.aiBar.job.failed, true); this.aiBusy = false; return }
+                         this.aiWords = plan.words; this.aiTotal = plan.codes.length; this.aiPending = [...plan.codes];
+                         if (! this.aiMany) {
+                             const code = plan.codes[0];
+                             this.aiToast(this.aiFill(this.aiBar.job.startOne, { lang: this.aiBar.names[code] ?? code }));
+                             try { await $wire.aiTranslate(code) } catch (e) {}
+                             this.aiBusy = false; this.aiPending = [];
+                             return;
+                         }
+                         this.aiToast(this.aiFill(this.aiBar.job.startMany, { count: this.aiTotal }));
+                         const queue = [...plan.codes];
+                         let failed = false;
+                         const part = async () => {
+                             while (queue.length && ! this.aiStop && ! failed) {
+                                 const code = queue.shift();
+                                 let answer = null;
+                                 try { answer = await $wire.aiTranslatePart(code) } catch (e) {}
+                                 if (answer && answer.ok) {
+                                     this.aiDone++; this.aiCharged += answer.words;
+                                     this.aiLeft = this.aiLeft === null ? answer.left : Math.min(this.aiLeft, answer.left);
+                                     Promise.resolve($wire.aiTranslateShow(code)).catch(() => {}).finally(() => this.aiDrop([code]));
+                                 } else {
+                                     failed = true;
+                                     this.aiToast(answer ? answer.message : this.aiBar.job.failed, true);
+                                     this.aiDrop([code]);
+                                 }
+                                 if (failed || this.aiStop) this.aiDrop(queue);
+                             }
+                         };
+                         await Promise.all(Array.from({ length: Math.max(1, Math.min(plan.parts, plan.codes.length)) }, part));
+                         const stopped = this.aiStop, charged = this.aiNum(this.aiCharged);
+                         this.aiBusy = false;
+                         if (stopped) {
+                             this.aiToast(this.aiDone ? this.aiFill(this.aiBar.job.cancelSome, { done: this.aiDone, words: charged }) : this.aiBar.job.cancelNone);
+                         } else if (! failed) {
+                             this.aiToast(this.aiFill(this.aiBar.job.doneMany, { count: this.aiDone, words: charged, left: this.aiNum(this.aiLeft ?? 0) }));
+                         }
+                         await $wire.aiTranslateShow(null);
+                         this.aiPending = [];
+                     },
+                 }" @endif>
+                @if ($aiBar !== [])
+                    {{-- the run's job card (board 07 «.jb»): what runs, how far, «Hủy»; gone once the run ends or is cancelled --}}
+                    <x-bs-admin::job-card tone="wait" icon="ri-loader-4" :spin="true" x-show="aiBusy && ! aiStop" x-cloak data-ai-job>
+                        <div class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-body leading-[1.45] font-semibold text-text-strong">
+                            <span x-text="aiTitle"></span>
+                            <span class="text-small font-medium text-text-muted" x-text="aiUnit()"></span>
+                        </div>
+                        <p class="mt-0.5 text-small leading-normal text-pretty text-text-muted">{{ $aiBar['job']['note'] ?? '' }}</p>
+                        <x-slot:actions>
+                            <x-bs-admin::button variant="outline" color="neutral" size="sm" data-ai-cancel x-on:click="aiStop = true">
+                                <x-bs-admin::icon name="ri-close" :class="$glyph" />{{ $aiBar['job']['cancel'] ?? __('admin.cancel') }}
+                            </x-bs-admin::button>
+                        </x-slot:actions>
+                    </x-bs-admin::job-card>
+                @endif
             {{-- The language bar (board 07): the version open and the state of every other; another version opens
                  in this editor with its own link, through the unsaved-changes question, its title field focused. --}}
-            <x-bs-admin::lang-bar :langs="$langBar" :manage="$langManage" focus="entry-title" />
+            <x-bs-admin::lang-bar :langs="$langBar" :manage="$langManage" focus="entry-title" :ai-lines="$aiMarks[$locale]['lines'] ?? []" :busy="$aiBar !== []">
+                @if ($aiBar !== [])
+                    {{-- «Dịch sang N ngôn ngữ» / «Dịch bản X»: «Đang dịch…» while the run lasts; off (aria-disabled, still
+                         focusable) says why. --}}
+                    <x-slot:actions>
+                        @if (($aiBar['quota'] ?? null) !== null)
+                            <span class="lb-ai-q" title="{{ $aiBar['quotaTip'] }}" @if ($aiBar['low'] ?? false) data-low @endif>
+                                <x-bs-admin::icon name="ri-sparkling-2" :class="$glyph" />{{ $aiBar['quota'] }}
+                            </span>
+                        @endif
+                        <div class="inline-flex">
+                            <x-bs-admin::button variant="soft" color="primary" size="sm" data-ai-translate
+                                                aria-label="{{ $aiBar['label'] }}" title="{{ $aiWhy ?? $aiBar['tip'] }}" aria-describedby="lb-ai-why lb-ai-pv"
+                                                :aria-disabled="$aiWhy !== null ? 'true' : null" x-bind:aria-busy="aiBusy ? 'true' : null"
+                                                x-on:click="if ($el.getAttribute('aria-disabled') === 'true') { $dispatch('bs-toast', { text: $el.title }); return } aiStart()">
+                                <x-bs-admin::icon name="ri-sparkling-2" :class="$glyph" x-show="! aiBusy" />
+                                <x-bs-admin::icon name="ri-loader-4" :class="$glyph.' animate-spin motion-reduce:animate-none'" x-show="aiBusy" x-cloak />
+                                <span class="lb-ai-tx" x-show="! aiBusy">{{ $aiBar['label'] }}</span>
+                                <span class="lb-ai-tx" x-show="aiBusy" x-cloak>{{ $aiBar['busy'] }}</span>
+                            </x-bs-admin::button>
+                            <span id="lb-ai-why" class="sr-only">{{ $aiWhy ?? $aiBar['tip'] }}</span>
+                            <span id="lb-ai-pv" class="sr-only">{{ $aiBar['privacy'] }}</span>
+                        </div>
+                    </x-slot:actions>
+                @endif
+            </x-bs-admin::lang-bar>
+            @if (($aiBar['quota'] ?? null) !== null)
+                {{-- AI is on: what the button sends, and where (the owner's privacy wording goes here) --}}
+                <p class="m-0 text-caption text-text-muted">{{ $aiBar['privacy'] }}</p>
+            @endif
+            </div>
         @endif
 
         <div class="flex min-w-0 flex-wrap items-start gap-5">
@@ -183,27 +293,11 @@
                     </p>
                     @error('title') <p id="entry-title-e" class="{{ $error }}">{{ $message }}</p> @enderror
 
-                    <div class="mt-3.5">
-                        @if ($pageHome)
-                            {{-- The Home page is the website's root: its link is shown, locked, never changed (Editor::updatedSlug) --}}
-                            <span id="entry-slug-l" class="{{ $label }} mb-1.5">{{ __('entries.ed.slug') }}</span>
-                            <p class="m-0 flex min-h-(--spacing-control) items-center gap-1.5 rounded-md border border-dashed border-border-input bg-surface-muted px-3 font-mono text-body text-text-muted">
-                                <span dir="ltr">{{ $homePath }}</span><x-bs-admin::icon name="ri-lock" class="size-4 shrink-0" />
-                            </p>
-                            <p id="entry-slug-h" class="mt-1.5 mb-0 flex items-start gap-1.5 text-caption text-text-muted">
-                                <x-bs-admin::icon name="ri-lock" class="mt-0.5 size-3.5 shrink-0" />{{ __('entries.ed.slug_home_hint') }}
-                            </p>
-                        @else
-                            {{-- Left empty, the link is made from the title as the field is left (Editor::updatedSlug) --}}
-                            <label for="entry-slug" class="{{ $label }} mb-1.5">{{ __('entries.ed.slug') }}</label>
-                            <input type="text" id="entry-slug" wire:model.live.blur="slug" dir="ltr" autocomplete="off" spellcheck="false"
-                                   aria-describedby="entry-slug-h @error('slug') entry-slug-e @enderror" @error('slug') aria-invalid="true" @enderror class="field {{ $fieldLook }}">
-                            @error('slug') <p id="entry-slug-e" class="{{ $error }}">{{ $message }}</p> @enderror
-                            <p id="entry-slug-h" class="mt-1.5 mb-0 flex items-start gap-1.5 text-caption text-text-muted">
-                                <x-bs-admin::icon name="ri-magic" class="mt-0.5 size-3.5 shrink-0" />{{ __('entries.ed.slug_hint') }}
-                            </p>
-                        @endif
-                    </div>
+                    {{-- Left empty, the link is made from the title as the field is left; the Home page's is locked (Editor::updatedSlug) --}}
+                    <x-bs-admin::slug-field id="entry-slug" class="mt-3.5" :label="__('entries.ed.slug')" :base="$address['base']" :live="$liveUrl"
+                        :saved="$saved['slug'] ?? ''" :value="$slug" :locale="$locale" :chip="$multiLocale ? strtoupper($locale) : null"
+                        :home="$pageHome ? $homePath : null" :home-hint="__('entries.ed.slug_home_hint')"
+                        :hint="__('entries.ed.slug_hint')" :placeholder="__('entries.ed.slug_ph')" :held="$tagsHeld" />
                 </section>
 
                 <x-bs-admin::seo-fields excerpt="excerpt" part="excerpt" :kind="$type" :address="$address" :locale="$locale" :multi-locale="$multiLocale" id="entry-seo" />
@@ -263,6 +357,27 @@
                             </div>
                         @else
                             <div class="px-5 py-4">
+                                @if ($isPage && $ulid === null && $proseBlank && ! $startDone && ! $sharedLock)
+                                    {{-- «Bắt đầu từ mẫu» (design 07): a new page's empty body, in the website's default language --}}
+                                    <div class="mb-3.5 flex flex-col gap-2.5 rounded-md border border-dashed border-border-input px-4 py-3.5" data-page-start>
+                                        <div class="flex flex-col gap-0.5">
+                                            <span class="text-body font-semibold text-text-strong">{{ __('entries.ed.start_title') }}</span>
+                                            <span class="text-caption text-text-muted">{{ __('entries.ed.start_hint') }}</span>
+                                        </div>
+                                        <div class="grid grid-cols-[repeat(auto-fit,minmax(min(200px,100%),1fr))] gap-2.5" role="group" aria-label="{{ __('entries.ed.start_group') }}">
+                                            @foreach (\App\Modules\Admin\Support\Entries\PageStartTemplates::options() as $start)
+                                                <button type="button" wire:click="pickStartTemplate(@js($start['key']))" wire:loading.attr="aria-busy" wire:target="pickStartTemplate"
+                                                        class="flex min-h-16 min-w-0 items-start gap-2.5 rounded-md border border-border-strong bg-surface p-3 text-left transition-colors hover:border-primary-text hover:bg-[color-mix(in_srgb,var(--color-primary-text)_5%,var(--color-surface))]">
+                                                    <x-bs-admin::icon :name="$start['icon']" class="size-5 shrink-0 text-primary-text" />
+                                                    <span class="min-w-0">
+                                                        <b class="block text-body text-text-strong">{{ $start['label'] }}</b>
+                                                        <small class="block text-small leading-[1.45] text-text-muted">{{ $start['desc'] }}</small>
+                                                    </span>
+                                                </button>
+                                            @endforeach
+                                        </div>
+                                    </div>
+                                @endif
                                 <x-bs-admin::rich-editor target="bodyHtml" :value="$bodyHtml" rows="14" :placeholder="$bodyPlaceholder"
                                                          aria-label="{{ __('entries.ed.body_label') }}" />
                                 @error('bodyHtml') <p class="{{ $error }}">{{ $message }}</p> @enderror
@@ -276,9 +391,15 @@
 
                     @if ($showBuilder)
                         <div x-show="tab === 'builder'" x-cloak class="flex flex-col gap-3 px-5 pt-4 pb-5">
-                            <div>
-                                <p class="m-0 text-body font-semibold text-text-strong">{{ __($isPage ? 'entries.ed.builder_head' : 'entries.ed.builder_head_post', ['n' => $prose ? ($proseBlank ? 0 : 1) : count($blocks)]) }}</p>
-                                <p class="m-0 mt-0.5 text-small text-text-muted">{{ __('entries.ed.builder_sub', ['lang' => $localeLabel]) }}</p>
+                            <div class="flex flex-wrap items-start justify-between gap-3">
+                                <div class="min-w-0">
+                                    <p class="m-0 text-body font-semibold text-text-strong">{{ __($isPage ? 'entries.ed.builder_head' : 'entries.ed.builder_head_post', ['n' => $prose ? ($proseBlank ? 0 : 1) : count($blocks)]) }}</p>
+                                    <p class="m-0 mt-0.5 text-small text-text-muted">{{ __('entries.ed.builder_sub', ['lang' => $localeLabel]) }}</p>
+                                </div>
+                                {{-- the full-screen builder (builder/shell): a new page is saved first, so its frame has an address --}}
+                                <x-bs-admin::button size="sm" class="shrink-0" data-pb-open x-on:click="$dispatch('bs-builder-open', { opener: $el })">
+                                    <x-bs-admin::icon name="ri-fullscreen" :class="$glyph" /> {{ __('entries.pb.open') }}
+                                </x-bs-admin::button>
                             </div>
                             @if ($prose)
                                 @if (! $proseBlank)
@@ -303,27 +424,29 @@
                                     <p class="m-0 rounded-md border border-border bg-surface-muted p-4 text-center text-small text-text-muted">{{ __('entries.ed.builder_none') }}</p>
                                 @endif
                             @else
-                                @include('admin::livewire.entries.partials.block-rows')
+                                @include('admin::livewire.entries.partials.block-rows', ['opensBuilder' => true])
                             @endif
-                            @include('admin::livewire.entries.partials.block-add')
+                            @include('admin::livewire.entries.partials.block-add', ['opensBuilder' => true])
                         </div>
                     @endif
                 </section>
 
-                <x-bs-admin::seo-fields excerpt="excerpt" part="card" :kind="$type" :address="$address" :locale="$locale" :multi-locale="$multiLocale" id="entry-seo" />
+                <x-bs-admin::seo-fields excerpt="excerpt" part="card" :kind="$type" :address="$address" :locale="$locale" :multi-locale="$multiLocale" id="entry-seo"
+                                       keyword-model="focusKeyword" :keyword-note="__('entries.ed.keyword_note')" />
             </div>
 
-            {{-- A page's «Thuộc tính trang» waits behind «Thêm tùy chọn» (design 07), open or closed per browser as in the
-                 product editor (localStorage 'bs-editor'); a refused «Trang cha» opens it, and so does a page that has a
-                 parent (an existing one, or preset by «Thêm trang con»), so the chosen parent shows. --}}
+            {{-- A page's «Thuộc tính trang» and a post's «Thuộc tính bài» wait behind «Thêm tùy chọn» (design 07), open or
+                 closed per browser as in the product editor (localStorage 'bs-editor'); a refused value opens it, and so does
+                 a value already set (a page's parent, preset by «Thêm trang con» too; a post's own look or shown day, its job
+                 details), so it shows. --}}
             <div class="flex min-w-0 flex-[1_1_300px] flex-col gap-4"
-                 @if ($isPage) @if ($parentUlid !== null) data-more-open @endif x-data="{ more: false, init() { if ('moreOpen' in this.$el.dataset) { this.more = true; return } try { this.more = JSON.parse(localStorage.getItem('bs-editor') || '{}').more === true } catch (e) {} }, setMore(on) { this.more = on; try { const o = JSON.parse(localStorage.getItem('bs-editor') || '{}') || {}; o.more = on; localStorage.setItem('bs-editor', JSON.stringify(o)) } catch (e) {} } }" @endif>
+                 @if ($isPage || $type === 'post') @if (($isPage && $parentUlid !== null) || (! $isPage && ($templateKey !== '' || $tags !== [] || ($jobCard['set'] ?? false)))) data-more-open @endif x-data="{ more: false, init() { if ('moreOpen' in this.$el.dataset) { this.more = true; return } try { this.more = JSON.parse(localStorage.getItem('bs-editor') || '{}').more === true } catch (e) {} }, setMore(on) { this.more = on; try { const o = JSON.parse(localStorage.getItem('bs-editor') || '{}') || {}; o.more = on; localStorage.setItem('bs-editor', JSON.stringify(o)) } catch (e) {} } }" @endif>
                 <section class="{{ $card }}" aria-labelledby="entry-pub-h">
                     <div class="flex items-center justify-between gap-2.5 border-b border-border px-4 py-3">
                         <h2 id="entry-pub-h" class="{{ $cardTitle }}">{{ __('entries.ed.card_publish') }}</h2>
                         <x-bs-admin::status-pill :status="$pill['status']">{{ $pill['label'] }}</x-bs-admin::status-pill>
                     </div>
-                    @if ($statusPanel !== null || $schedule !== null || $workflow !== null || $revisions !== null)
+                    @if ($statusPanel !== null || $schedule !== null || $workflow !== null || $expiry !== null || $pdLine !== null || $revisions !== null)
                         <div class="flex flex-col gap-3.5 p-4">
                             @if ($statusPanel !== null)
                                 @include('admin::livewire.entries.partials.status-choice', ['panel' => $statusPanel])
@@ -351,8 +474,9 @@
                                 {{-- An active workflow governs this post: its steps and moves replace "Đăng". --}}
                                 <div>@include('admin::livewire.entries.partials.workflow-status')</div>
                             @endif
+                            @include('admin::livewire.entries.partials.publish-dates')
                             @if ($revisions !== null)
-                                @if ($statusPanel !== null || $schedule !== null || $workflow !== null)
+                                @if ($statusPanel !== null || $schedule !== null || $workflow !== null || $expiry !== null || $pdLine !== null)
                                     <div class="h-px bg-border" aria-hidden="true"></div>
                                 @endif
                                 @include('admin::livewire.entries.partials.revisions')
@@ -522,9 +646,15 @@
                                 <x-bs-admin::cover-remove wire:click="clearCover" :title="__('entries.ed.cover_remove_title', ['unit' => $unit])">{{ __('entries.cover_remove') }}</x-bs-admin::cover-remove>
                             @endif
                         @elseif ($mayPick)
-                            <button type="button" data-cover-pick wire:click="openCoverPicker" class="absolute inset-0 flex flex-col items-center justify-center gap-1.5 px-3 text-center text-[calc(0.8125rem+var(--user-text-boost))] leading-normal text-text transition-colors hover:bg-surface-hover">
+                            {{-- A member who may add files can also drop pictures here (Editor::dropCover): the browser
+                                 keeps the files for the picker's device upload, which opens with them. Not in another
+                                 language (the cover is changed in the source), and the kept files are let go when the
+                                 server says no, so no later device upload picks them up. --}}
+                            @php($mayDrop = ! $sharedLock && (auth()->user()?->can('media.upload') ?? false))
+                            <button type="button" data-cover-pick wire:island="mediaPicker" wire:click="openCoverPicker" class="absolute inset-0 flex flex-col items-center justify-center gap-1.5 px-3 text-center text-[calc(0.8125rem+var(--user-text-boost))] leading-normal text-text transition-colors hover:bg-surface-hover"
+                                    @if ($mayDrop) x-data x-on:dragover.prevent x-on:drop.prevent="if (window.bsStagePickerFiles($event.dataTransfer?.files, 'image/')) { $wire.dropCover().then((ok) => ok || (window.__pendingPickerFiles = null), () => (window.__pendingPickerFiles = null)); }" @endif>
                                 <x-bs-admin::icon name="ri-image-add" class="size-6 text-primary-text" />
-                                <span class="font-semibold text-primary-text">{{ __('entries.ed.cover_choose') }}</span>
+                                <span><span class="font-semibold text-primary-text">{{ __('entries.ed.cover_choose') }}</span>@if ($mayDrop)<br>{{ __('entries.ed.cover_drop') }}@endif</span>
                             </button>
                         @else
                             <span class="flex size-full flex-col items-center justify-center gap-1.5 px-3 text-center text-[calc(0.8125rem+var(--user-text-boost))] leading-normal text-text-muted">
@@ -534,7 +664,7 @@
                     </div>
                     @if ($cover)
                         @if ($mayPick)
-                            <x-bs-admin::button variant="outline" color="neutral" size="sm" class="w-full" wire:click="openCoverPicker" data-picker-focus>
+                            <x-bs-admin::button variant="outline" color="neutral" size="sm" class="w-full" wire:island="mediaPicker" wire:click="openCoverPicker" data-picker-focus>
                                 <x-bs-admin::icon name="ri-image-add" :class="$glyph" /> {{ __('entries.ed.cover_change') }}
                             </x-bs-admin::button>
                         @endif
@@ -607,7 +737,7 @@
                     @endif
                 </section>
 
-                @if ($isPage && ! $pageHome)
+                @if ($isPage)
                     <button type="button" x-on:click="setMore(! more)" x-bind:aria-expanded="more ? 'true' : 'false'" aria-expanded="false" aria-controls="entry-props"
                             aria-label="{{ __('catalog.ed.more') }} — {{ __('entries.ed.more_sub_page') }}"
                             x-bind:aria-label="more ? @js(__('catalog.ed.less').' — '.__('catalog.ed.less_sub')) : @js(__('catalog.ed.more').' — '.__('entries.ed.more_sub_page'))"
@@ -621,8 +751,9 @@
                             <span class="ped-ms-s" x-text="more ? @js(__('catalog.ed.less_sub_s')) : @js(__('entries.ed.more_sub_page'))">{{ __('entries.ed.more_sub_page') }}</span>
                         </span>
                     </button>
-                    @error('parentUlid') <span hidden x-init="more = true"></span> @enderror
-                    {{-- «Thuộc tính trang» (design 07): where the page sits in the website's page tree, shared by every language --}}
+                    @if ($errors->has('parentUlid') || $errors->has('pageOrder')) <span hidden x-init="more = true"></span> @endif
+                    {{-- «Thuộc tính trang» (design 07): where the page sits in the website's page tree, shared by every language:
+                         «Trang cha» (never on the Home page) and «Thứ tự» among the pages beside it (EditsPageOrder) --}}
                     <section id="entry-props" class="{{ $card }}" aria-labelledby="entry-props-h" data-page-props x-show="more" x-cloak>
                         <div class="{{ $cardHead }}">
                             <h2 id="entry-props-h" class="{{ $cardTitle }}">{{ __('entries.ed.card_page_props') }}</h2>
@@ -630,10 +761,104 @@
                                 <x-bs-admin::shared-chip />
                             @endif
                         </div>
-                        <div class="p-4">
-                            @include('admin::livewire.entries.partials.parent-picker')
+                        <div class="flex flex-col gap-3 p-4">
+                            @unless ($pageHome)
+                                @include('admin::livewire.entries.partials.parent-picker')
+                            @endunless
+                            <div class="flex flex-col gap-1.5">
+                                <label for="entry-ord" class="{{ $label }}">{{ __('entries.ed.ord_label') }}</label>
+                                <input type="number" id="entry-ord" min="1" step="1" inputmode="numeric" wire:model.live.blur="pageOrder"
+                                       @readonly($sharedLock) @if ($sharedLock) aria-readonly="true" title="{{ $sharedWhy }}" @endif
+                                       @error('pageOrder') aria-describedby="entry-ord-e" aria-invalid="true" @enderror
+                                       class="field {{ $fieldLook }} max-w-[100px]">
+                                @error('pageOrder') <x-bs-admin::field-error id="entry-ord-e">{{ $message }}</x-bs-admin::field-error> @enderror
+                            </div>
                         </div>
                     </section>
+                @endif
+
+                @if ($type === 'post')
+                    <button type="button" x-on:click="setMore(! more)" x-bind:aria-expanded="more ? 'true' : 'false'" aria-expanded="false" aria-controls="entry-post-props"
+                            aria-label="{{ __('catalog.ed.more') }} — {{ __('entries.ed.more_sub_post') }}"
+                            x-bind:aria-label="more ? @js(__('catalog.ed.less').' — '.__('catalog.ed.less_sub')) : @js(__('catalog.ed.more').' — '.__('entries.ed.more_sub_post'))"
+                            class="grid w-full grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2.5 gap-y-1 rounded-md border border-dashed border-border-input px-4 py-2.5 text-left text-body font-semibold text-primary-text transition-colors min-h-12 hover:bg-[color-mix(in_srgb,var(--color-primary-text)_6%,var(--color-surface))]">
+                        <x-bs-admin::icon name="ri-add" :class="$glyph" x-show="! more" />
+                        <x-bs-admin::icon name="ri-subtract" :class="$glyph" x-show="more" x-cloak />
+                        <span x-text="more ? @js(__('catalog.ed.less')) : @js(__('catalog.ed.more'))">{{ __('catalog.ed.more') }}</span>
+                        <span class="col-start-2 text-small font-normal text-text-muted" aria-hidden="true">
+                            <span class="ped-ms-l" x-text="more ? @js(__('catalog.ed.less_sub')) : @js(__('entries.ed.more_sub_post'))">{{ __('entries.ed.more_sub_post') }}</span>
+                            {{-- the short line of the phone's child screen --}}
+                            <span class="ped-ms-s" x-text="more ? @js(__('catalog.ed.less_sub_s')) : @js(__('entries.ed.more_sub_post_s'))">{{ __('entries.ed.more_sub_post_s') }}</span>
+                        </span>
+                    </button>
+                    @if ($errors->has('templateKey') || $errors->has('tagDraft') || $errors->has('tags') || $errors->has('tags.*') || $errors->has('job*')) <span hidden x-init="more = true"></span> @endif
+                    {{-- «Thẻ» (design 07): the post's tags in this language, each with «Bỏ thẻ»; a name typed and added
+                         with Enter (or «Thêm», several split at commas) joins them, and makes a tag on save when none has
+                         it. Written to the website at once, so it stays as it is while this member's saves wait for
+                         approval (Editor::addTag, EntryTags). --}}
+                    @php($tagError = $errors->first('tagDraft') ?: ($errors->first('tags') ?: $errors->first('tags.*')))
+                    @php($tagDesc = 'entry-tag-h'.($tagsHeld ? ' entry-tag-ro' : '').($tagError !== '' ? ' entry-tag-e' : ''))
+                    <section id="entry-tags" class="{{ $card }}" aria-labelledby="entry-tags-h" data-post-tags x-show="more" x-cloak>
+                        <div class="{{ $cardHead }}">
+                            <h2 id="entry-tags-h" class="{{ $cardTitle }}">{{ __('entries.ed.card_tags') }}</h2>
+                        </div>
+                        <div class="flex flex-col gap-2.5 p-4">
+                            @if ($tags !== [])
+                                <ul class="m-0 flex list-none flex-wrap gap-1.5 p-0" aria-label="{{ __('entries.ed.card_tags') }}">
+                                    @foreach ($tags as $i => $tagName)
+                                        <li wire:key="tag-{{ $i }}-{{ md5($tagName) }}" class="inline-flex max-w-full items-center gap-1 rounded-full bg-surface-hover py-0.5 ps-2 pe-1 text-caption font-semibold text-text">
+                                            <span class="min-w-0 [overflow-wrap:anywhere]">{{ $tagName }}</span>
+                                            @unless ($tagsHeld)
+                                                <button type="button" wire:click="removeTag({{ $i }})" aria-label="{{ __('entries.ed.tag_remove', ['name' => $tagName]) }}" title="{{ __('entries.ed.tag_remove', ['name' => $tagName]) }}"
+                                                        class="inline-flex min-h-6 min-w-6 shrink-0 items-center justify-center rounded-full text-text-muted transition-colors hover:bg-surface hover:text-text any-pointer-coarse:min-h-hit any-pointer-coarse:min-w-hit">
+                                                    <x-bs-admin::icon name="ri-close" :class="$glyph" />
+                                                </button>
+                                            @endunless
+                                        </li>
+                                    @endforeach
+                                </ul>
+                            @endif
+                            <div class="flex gap-2">
+                                <input type="text" id="entry-tag-in" wire:model="tagDraft" wire:keydown.enter.prevent="addTag" x-on:keydown="if ($event.key === ',') { $event.preventDefault(); $wire.addTag() }"
+                                       maxlength="{{ \App\Modules\Cms\Support\EntryTags::NAME_MAX * 4 }}" autocomplete="off" placeholder="{{ __('entries.ed.tag_ph') }}"
+                                       aria-label="{{ __('entries.ed.tag_label') }}" aria-describedby="{{ $tagDesc }}" @readonly($tagsHeld) @if ($tagsHeld) aria-readonly="true" @endif
+                                       @if ($tagError !== '') aria-invalid="true" @endif
+                                       class="field min-w-0 flex-[1_1_auto] {{ $fieldLook }}">
+                                <x-bs-admin::button variant="outline" color="neutral" size="sm" wire:click="addTag" wire:loading.attr="disabled" wire:target="addTag" :disabled="$tagsHeld">
+                                    <x-bs-admin::icon name="ri-add" :class="$glyph" /> {{ __('entries.ed.tag_add') }}
+                                </x-bs-admin::button>
+                            </div>
+                            @if ($tagError !== '') <x-bs-admin::field-error id="entry-tag-e">{{ $tagError }}</x-bs-admin::field-error> @endif
+                            @if ($tagsHeld) <p id="entry-tag-ro" class="m-0 text-caption text-text-muted [overflow-wrap:anywhere]">{{ __('entries.ed.tag_held') }}</p> @endif
+                            <p id="entry-tag-h" class="m-0 text-caption text-text-muted [overflow-wrap:anywhere]">{{ __('entries.ed.tag_hint') }}</p>
+                        </div>
+                    </section>
+                    {{-- «Thuộc tính bài» (design 07): the post's own look over its category's layout, and the day it shows as
+                         published (empty = the real day). Both are every language's (Editor::$templateKey, $displayDate). --}}
+                    <section id="entry-post-props" class="{{ $card }}" aria-labelledby="entry-post-props-h" data-post-props x-show="more" x-cloak>
+                        <div class="{{ $cardHead }}">
+                            <h2 id="entry-post-props-h" class="{{ $cardTitle }}">{{ __('entries.ed.card_post_props', ['unit' => mb_strtolower($unit)]) }}</h2>
+                            @if ($sharedLock)
+                                <x-bs-admin::shared-chip />
+                            @endif
+                        </div>
+                        <div class="flex flex-col gap-3 p-4">
+                            <div class="flex flex-col gap-1.5">
+                                <label for="entry-tpl" class="{{ $label }}">{{ __('entries.rev.f_tpl') }}</label>
+                                <select id="entry-tpl" wire:model="templateKey" @disabled($sharedLock) @if ($sharedLock) title="{{ $sharedWhy }}" @endif
+                                        @error('templateKey') aria-describedby="entry-tpl-e" aria-invalid="true" @enderror
+                                        class="field {{ $fieldLook }}">
+                                    <option value="">{{ __('entries.rev.tpl_default') }}</option>
+                                    <option value="{{ \App\Modules\Theme\Rendering\TemplateCatalog::VARIANT_HERO }}">{{ __('entries.ed.tpl_hero', ['doc' => __('entries.ed.doc_post')]) }}</option>
+                                    <option value="{{ \App\Modules\Theme\Rendering\TemplateCatalog::VARIANT_WIDE }}">{{ __('entries.ed.tpl_wide') }}</option>
+                                </select>
+                                @error('templateKey') <x-bs-admin::field-error id="entry-tpl-e">{{ $message }}</x-bs-admin::field-error> @enderror
+                            </div>
+                        </div>
+                    </section>
+                    @if ($jobCard !== null)
+                        @include('admin::livewire.entries.partials.job-card')
+                    @endif
                 @endif
             </div>
         </div>
@@ -706,6 +931,20 @@
         @include('admin::livewire.entries.partials.revision-dialogs')
     @endif
 
+    @if ($frame['preview']['url'] ?? null)
+        <x-bs-admin::preview-dialog :url="$frame['preview']['url']" :unit="$unit" />
+    @endif
+
+    @if ($showBuilder)
+        @assets
+            @vite('resources/css/admin-builder.css')
+        @endassets
+        @include('admin::livewire.entries.partials.builder.shell')
+        @if ($builderOpen)
+            @include('admin::livewire.entries.partials.builder.templates')
+            @include('admin::livewire.entries.partials.builder.insert')
+        @endif
+    @endif
     <x-bs-admin::unsaved-dialog :count="$changes" :label="$frame['title']" :save="$leave['method']" discard="discardChanges" :body="$leave['body']" :save-label="$leave['save']" :discard-label="$leave['discard']" />
 
     @if ($stale !== null)
@@ -713,14 +952,21 @@
              stale question). «Xem khác biệt» shows each field that differs; «Lấy bản mới» keeps this
              form's text on this device first (the «Khôi phục» band), then takes the saved version;
              «Giữ bản của tôi» saves over it. Escape or the backdrop close it without saving. Below
-             600px it is a sheet from the bottom. --}}
-        <div wire:key="entry-stale-{{ md5(json_encode($stale['print'])) }}" data-entry-stale
+             600px it is a sheet from the bottom. Escape or the backdrop hide it at once (`shut`) and focus
+             goes back; the server then drops it without drawing the page again (it leaves with the next
+             redraw). `asked` gives the same question asked again a new key, so it shows instead of the
+             hidden one. --}}
+        <div wire:key="entry-stale-{{ $asked }}-{{ md5(json_encode($stale['print'])) }}" data-entry-stale
              x-data="{
                 diff: false,
                 keepFailed: false,
+                shut: false,
                 opener: null,
+                left: false,
                 init() { this.opener = document.activeElement; },
-                destroy() { const o = this.opener; if (o && o.isConnected) { o.focus(); } },
+                // once: on the close (the question is only hidden then) or when it leaves the page
+                back() { if (this.left) { return; } this.left = true; const o = this.opener; if (o && o.isConnected) { o.focus(); } },
+                destroy() { this.back(); },
                 // True when the text is on this device now; false (a full or blocked store) keeps the
                 // question open, because taking the new version would lose it.
                 keep() {
@@ -732,7 +978,7 @@
                     return !!rec;
                 },
              }">
-            <x-bs-admin::modal state="true" close="$wire.closeStale()" size="narrow" compact alert :close-label="__('admin.dismiss')">
+            <x-bs-admin::modal state="! shut" close="shut = true; back(); $wire.closeStale()" size="narrow" compact alert :close-label="__('admin.dismiss')">
                 <x-slot:heading>
                     <span class="flex items-center gap-2.5">
                         <span class="inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--color-warning-text)_12%,var(--color-surface))] text-warning-text" aria-hidden="true">
@@ -769,14 +1015,70 @@
         </div>
     @endif
 
+    @if ($refusal !== null)
+        {{-- «Chưa làm được» (design 07, the refused change): a save, a send, «Cập nhật website» /
+             «Duyệt đăng» or «Bỏ thay đổi» of the pending change refused (EditsPendingChange::changeRefused).
+             The move as its title, the reason in plain words; «Đóng» takes the focus and closes it, like
+             Escape and the backdrop, keeping what was typed. When the change moved on elsewhere,
+             «Tải lại» loads it into the form (asking first when edits would be replaced). --}}
+        <div wire:key="entry-refusal-{{ $asked }}-{{ md5(json_encode($refusal)) }}" data-entry-refusal
+             x-data="{ shut: false, {{ \App\Modules\Admin\Livewire\Entries\Editor::REFUSAL_REFOCUS }} }">
+            {{-- `shut` hides it at once on «Đóng», Escape or the backdrop and focus goes back; the server then
+                 drops it without drawing the page again (it leaves with the next redraw). `asked` gives the
+                 same refusal again a new key, so it shows instead of the hidden one. --}}
+            <x-bs-admin::modal state="! shut" close="shut = true; back(); $wire.closeRefusal()" size="narrow" compact alert describedby="entry-refusal-d" :close-label="__('admin.dismiss')">
+                <x-slot:heading>
+                    <span class="flex items-center gap-2.5">
+                        <span class="inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--color-danger-text)_10%,var(--color-surface))] text-danger-text" aria-hidden="true">
+                            <x-bs-admin::icon name="ri-close-circle" class="size-[min(1.5rem,calc(1.125rem+var(--user-text-boost)))]" />
+                        </span>
+                        <span>{{ $refusal['title'] }}</span>
+                    </span>
+                </x-slot:heading>
+                <x-bs-admin::alert color="danger" icon="ri-close-circle" id="entry-refusal-d">{{ $refusal['text'] }}</x-bs-admin::alert>
+                <x-slot:footer>
+                    @if ($refusal['reload'])
+                        <x-bs-admin::button variant="outline" color="secondary" size="sm" autofocus x-on:click="hide()" data-refusal-close>
+                            <x-bs-admin::icon name="ri-close" :class="$glyph" /> {{ __('admin.close') }}
+                        </x-bs-admin::button>
+                        <x-bs-admin::button color="primary" size="sm" wire:click="reloadChange" wire:loading.attr="disabled" wire:target="reloadChange" data-refusal-reload>
+                            <x-bs-admin::icon name="ri-refresh" :class="$glyph" /> {{ __('entries.refuse.reload') }}
+                        </x-bs-admin::button>
+                    @else
+                        <x-bs-admin::button color="primary" size="sm" autofocus x-on:click="hide()" data-refusal-close>
+                            <x-bs-admin::icon name="ri-close" :class="$glyph" /> {{ __('admin.close') }}
+                        </x-bs-admin::button>
+                    @endif
+                </x-slot:footer>
+            </x-bs-admin::modal>
+        </div>
+    @endif
+    @if ($reloadReplaces !== null)
+        {{-- «Tải bản mới nhất?»: «Tải lại» with edits still in the form. Keeping them over the newer change would
+             save over another member's edits, so the question names the fields replaced; «Ở lại» (the focus first,
+             Escape, the backdrop) keeps the typed text and loads nothing. --}}
+        <div wire:key="entry-reload-ask" data-entry-reload-ask x-data="{ {{ \App\Modules\Admin\Livewire\Entries\Editor::REFUSAL_REFOCUS }} }">
+            <x-bs-admin::confirm-dialog model="changeReloadAsk" :title="__('entries.refuse.reload_title')" icon="ri-refresh" danger
+                                        :ok="__('entries.refuse.reload_ok')" ok-icon="ri-refresh" :cancel-label="__('entries.refuse.reload_stay')"
+                                        confirm="confirmReloadChange" cancel="keepTypedText">
+                <x-bs-admin::confirm-line>{{ __('entries.refuse.reload_line', ['fields' => $reloadReplaces]) }}</x-bs-admin::confirm-line>
+            </x-bs-admin::confirm-dialog>
+        </div>
+    @endif
+
+    @if ($sharedPicker)
+        @include('admin::livewire.entries.partials.shared-block-picker')
+    @endif
+
     @can('media.view')
         @include('admin::livewire.entries.partials.block-pickers')
         {{-- The shared «Chọn ảnh» (WithMediaLibraryPicker): the body's «Chèn ảnh», the cover and a block's
              picture (one each). Library pictures only: a picture taken from a link is always saved into
              the library, so the body never points elsewhere. --}}
-        @include('admin::partials.media-picker-modal', ['pickedIds' => [], 'editorLibraryOnly' => true])
+        @include('admin::partials.media-picker-modal')
     @endcan
     {{-- After a cover pick or «Bỏ ảnh» (design 07 notify): «Đã gỡ ảnh đại diện» carries «Hoàn tác». --}}
+     <x-bs-admin::toast :message="$formToast" :seq="$formToastSeq" dismiss="closeFormToast" :undo="$formUndo !== null ? 'undoFormClear' : null" :raised="true" />
     <x-bs-admin::toast :message="$coverToast" :seq="$coverToastSeq" dismiss="closeCoverToast" :undo="$coverUndo !== null ? 'undoCoverRemoval' : null" :raised="true" />
     @include('admin::partials.video-embed-modal')
 </div>

@@ -8,6 +8,7 @@ use App\Modules\Admin\Support\CategoryTree;
 use App\Modules\Admin\Support\Guide\EditorGuide;
 use App\Modules\Admin\Support\LangBar;
 use App\Modules\Admin\Support\SeoFields;
+use App\Modules\Catalog\Actions\ChangeProductExpiry;
 use App\Modules\Catalog\Actions\ChangeProductSlug;
 use App\Modules\Catalog\Actions\ChangeProductStatus;
 use App\Modules\Catalog\Actions\FlagProduct;
@@ -19,13 +20,16 @@ use App\Modules\Catalog\Support\CatalogMode;
 use App\Modules\Catalog\Support\ProductGallery;
 use App\Modules\Catalog\Support\ProductPrice;
 use App\Modules\Catalog\Support\ProductSearchWords;
+use App\Modules\Catalog\Support\ProductVideos;
 use App\Modules\Catalog\Support\SkuCode;
 use App\Modules\Catalog\Support\UniqueViolation;
+use App\Modules\Cms\Exceptions\ExpiredContentException;
 use App\Modules\Cms\Exceptions\RouteConflictException;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Cms\Support\CategoryScopes;
+use App\Modules\Cms\Validation\ExpiryTime;
 use App\Modules\Identity\Models\User;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Services\MediaUrlResolver;
@@ -109,7 +113,7 @@ final class Editor extends Component
     private const array AS_TYPED = ['name', 'slug', 'summary', 'price', 'salePrice', 'stock', 'seoTitle', 'seoDescription', 'sku'];
 
     /** The fields counted as changes, in the order the form shows them. */
-    public const array TRACKED = ['name', 'slug', 'summary', 'imageMediaIds', 'price', 'stock', 'salePrice', 'saleStartsAt', 'saleEndsAt', 'description', 'seoTitle', 'seoDescription', 'categoryIds', 'sku', 'featured', 'bestseller'];
+    public const array TRACKED = ['name', 'slug', 'summary', 'imageMediaIds', 'price', 'stock', 'salePrice', 'saleStartsAt', 'saleEndsAt', 'description', 'seoTitle', 'seoDescription', 'categoryIds', 'sku', 'featured', 'bestseller', 'expiresAt', 'videos'];
 
     /** A sale's start or end as the site's wall clock, the way a datetime-local field gives it. */
     private const string MOMENT = 'Y-m-d\\TH:i';
@@ -167,6 +171,14 @@ final class Editor extends Component
      */
     #[Locked]
     public ?array $undoImage = null;
+
+    /**
+     * The video «Hoàn tác» puts back, and where it stood.
+     *
+     * @var array{yt: string, title: string, at: int}|null
+     */
+    #[Locked]
+    public ?array $undoVideo = null;
 
     /** The guide is printed with the first draw only (the browser keeps it; later round trips skip it). */
     private bool $guideDue = false;
@@ -239,6 +251,13 @@ final class Editor extends Component
 
     public ?string $saleEndsAt = '';
 
+    /** «Gỡ khỏi website lúc» (board 09, the «Đăng» card): the end time in the site's wall clock (MOMENT); '' = it stays. */
+    public ?string $expiresAt = '';
+
+    /** The end time «Bỏ giờ gỡ» emptied, which «Hoàn tác» puts back. */
+    #[Locked]
+    public string $undoExpiry = '';
+
     /** Blank = the stock is not tracked; 0 = sold out. */
     public ?string $stock = null;
 
@@ -270,6 +289,19 @@ final class Editor extends Component
      * @var list<int>
      */
     public array $imageMediaIds = [];
+
+    /**
+     * The product's YouTube videos (the 11-character id and a title each), in the order they were added;
+     * changed only by addVideo / removeVideo, saved in the product's `meta`.
+     *
+     * @var list<array{yt: string, title: string}>
+     */
+    #[Locked]
+    public array $videos = [];
+
+    /** What is wrong with the link last pasted, shown under its field; empty when nothing is. */
+    #[Locked]
+    public string $videoError = '';
 
     /**
      * The tracked fields as last saved (or loaded), as text: what the change count compares with.
@@ -457,9 +489,16 @@ final class Editor extends Component
         abort_unless($this->canEdit, 403);
         $undo = $this->undo;
         $image = $this->undoImage;
+        $video = $this->undoVideo;
+        $expiry = $this->undoExpiry;
         $this->clearToast();
         if ($undo === 'trash' && $this->screen === 'trash') {
             $this->bringBack(asDraft: false);
+        } elseif ($undo === 'expiry' && $this->screen === 'form') {
+            $this->authorizeEdit();
+            if (! $this->sharedRefused()) {
+                $this->expiresAt = $expiry;
+            }
         } elseif ($undo === 'image' && $image !== null && $this->screen === 'form') {
             $this->authorizeEdit();
             if ($this->sharedRefused()) {
@@ -468,6 +507,29 @@ final class Editor extends Component
             $ids = array_values(array_filter($this->imageMediaIds, static fn (int $id): bool => $id !== $image['id']));
             array_splice($ids, max(0, min($image['at'], count($ids))), 0, [$image['id']]);
             $this->imageMediaIds = $ids;
+            $this->resetErrorBag('imageMediaIds');
+        } elseif ($undo === 'video' && $video !== null && $this->screen === 'form') {
+            $this->authorizeEdit();
+            if ($this->sharedRefused()) {
+                return;
+            }
+            if ($this->imageMediaIds === []) {
+                // the pictures went since (another tab, «Bỏ thay đổi»): a video never comes back without one
+                $this->say(Cast::string(__('catalog.ed.video_need_image')), null);
+
+                return;
+            }
+            $videos = array_values(array_filter($this->videos, static fn (array $v): bool => $v['yt'] !== $video['yt']));
+            if (count($videos) >= ProductVideos::MAX) {
+                // another video took its place since: putting it back would push the newest one off the end
+                $this->videoError = Cast::string(__('catalog.ed.video_max', ['max' => ProductVideos::MAX]));
+
+                return;
+            }
+            $at = max(0, min($video['at'], count($videos)));
+            array_splice($videos, $at, 0, [['yt' => $video['yt'], 'title' => $video['title']]]);
+            $this->videos = ProductVideos::clean($videos);
+            $this->dispatch('ped-vfocus', i: $at);
         }
     }
 
@@ -523,17 +585,21 @@ final class Editor extends Component
         $this->toastMsg = '';
         $this->undo = null;
         $this->undoImage = null;
+        $this->undoVideo = null;
+        $this->undoExpiry = '';
     }
 
     /**
      * @param  array{id: int, at: int}|null  $image
+     * @param  array{yt: string, title: string, at: int}|null  $video
      */
-    private function say(string $message, ?string $undo, ?array $image = null): void
+    private function say(string $message, ?string $undo, ?array $image = null, ?array $video = null): void
     {
         $this->toastMsg = $message;
         $this->toastSeq++;
         $this->undo = $undo;
         $this->undoImage = $image;
+        $this->undoVideo = $video;
     }
 
     /**
@@ -665,7 +731,7 @@ final class Editor extends Component
         $saved = $this->saved[$field] ?? '';
         $this->{$field} = match ($field) {
             'featured', 'bestseller' => $saved === '1',
-            'saleStartsAt', 'saleEndsAt' => $saved,
+            'saleStartsAt', 'saleEndsAt', 'expiresAt' => $saved,
             'imageMediaIds' => $this->normalizeIds((array) json_decode($saved !== '' ? $saved : '[]', true)),
             default => $saved !== '' ? $saved : null,
         };
@@ -839,6 +905,31 @@ final class Editor extends Component
         }
         $this->saleStartsAt ??= '';
         $this->recheck('saleStartsAt', ...($this->saleEndsAt !== '' ? ['saleEndsAt'] : []));
+    }
+
+    /** «Gỡ khỏi website lúc», as the field is left: a changed time must still be to come (the reason stays under it). */
+    public function updatedExpiresAt(): void
+    {
+        $this->authorizeEdit();
+        if ($this->keepShared('expiresAt')) {
+            return;
+        }
+        $this->expiresAt ??= '';
+        $this->recheck('expiresAt');
+    }
+
+    /** «Bỏ giờ gỡ»: the field empties (saved with the next save) and the message offers «Hoàn tác». */
+    public function clearExpiry(): void
+    {
+        $this->authorizeEdit();
+        if ($this->keepShared('expiresAt') || ($this->expiresAt ?? '') === '') {
+            return;
+        }
+        $old = (string) $this->expiresAt;
+        $this->expiresAt = '';
+        $this->resetErrorBag('expiresAt');
+        $this->say(Cast::string(__('catalog.ed.exp_cleared')), 'expiry');
+        $this->undoExpiry = $old;
     }
 
     public function updatedSaleEndsAt(): void
@@ -1071,7 +1162,7 @@ final class Editor extends Component
         $this->saveFailed = false;
 
         if ($this->ulid === null) {
-            $this->reset('name', 'slug', 'description', 'summary', 'seoTitle', 'seoDescription', 'categoryId', 'categoryIds', 'price', 'salePrice', 'saleStartsAt', 'saleEndsAt', 'stock', 'featured', 'bestseller', 'sku', 'imageMediaIds', 'summaryStored', 'summaryShown');
+            $this->reset('name', 'slug', 'description', 'summary', 'seoTitle', 'seoDescription', 'categoryId', 'categoryIds', 'price', 'salePrice', 'saleStartsAt', 'saleEndsAt', 'expiresAt', 'stock', 'featured', 'bestseller', 'sku', 'imageMediaIds', 'videos', 'videoError', 'summaryStored', 'summaryShown');
             $this->address = $this->previewAddress(null);
             $this->saved = $this->tracked();
 
@@ -1122,6 +1213,16 @@ final class Editor extends Component
     }
 
     /**
+     * The product's pictures are marked as already in the strip while the picker adds to it.
+     *
+     * @return list<int>
+     */
+    protected function pickerPickedIds(): array
+    {
+        return $this->imagePickerMode === 'gallery' ? $this->imageMediaIds : [];
+    }
+
+    /**
      * Gallery hook for the shared picker (gallery mode): append once — duplicates are the
      * UNIQUE(product_id, media_id) guard, app-side. The picker stays open for multi-pick.
      */
@@ -1133,6 +1234,8 @@ final class Editor extends Component
         }
         if (! in_array($mediaId, $this->imageMediaIds, true)) {
             $this->imageMediaIds[] = $mediaId;
+            // a picture is there now: the save's «needs a picture» message no longer applies
+            $this->resetErrorBag('imageMediaIds');
         }
     }
 
@@ -1149,6 +1252,12 @@ final class Editor extends Component
         if (! array_key_exists($index, $this->imageMediaIds)) {
             return;
         }
+        // the first item of the strip is always a picture: the last one stays while a video follows it
+        if (count($this->imageMediaIds) === 1 && $this->videos !== []) {
+            $this->say(Cast::string(__('catalog.ed.video_keep_image')), null);
+
+            return;
+        }
 
         $ids = $this->imageMediaIds;
         $id = $ids[$index];
@@ -1161,6 +1270,119 @@ final class Editor extends Component
         $this->say(Cast::string($next !== null
             ? __('catalog.ed.toast_img_cover_removed', ['name' => $name, 'next' => $next])
             : __('catalog.ed.toast_img_removed', ['name' => $name])), 'image', ['id' => $id, 'at' => $index]);
+    }
+
+    /**
+     * «Thêm video» under the strip: a YouTube link becomes a video of the product, right after the main
+     * picture. Returns whether it was added (the form then clears its fields). A link that is not one
+     * video of YouTube, one already on the product and one past the limit say why under the field.
+     */
+    public function addVideo(string $url, string $title = ''): bool
+    {
+        $this->authorizeEdit();
+        if ($this->sharedRefused()) {
+            return false;
+        }
+        $this->videoError = '';
+        if ($this->imageMediaIds === []) {
+            $this->say(Cast::string(__('catalog.ed.video_need_image')), null);
+
+            return false;
+        }
+        $id = ProductVideos::id($url);
+        if ($id === null) {
+            $this->videoError = Cast::string(__('catalog.ed.video_bad_link'));
+        } elseif (in_array($id, array_column($this->videos, 'yt'), true)) {
+            $this->videoError = Cast::string(__('catalog.ed.video_dup'));
+        } elseif (count($this->videos) >= ProductVideos::MAX) {
+            $this->videoError = Cast::string(__('catalog.ed.video_max', ['max' => ProductVideos::MAX]));
+        }
+        if ($this->videoError !== '') {
+            return false;
+        }
+
+        $title = ProductVideos::title($title);
+        $this->videos[] = ['yt' => (string) $id, 'title' => $title];
+        $this->say(Cast::string(__($title !== '' ? 'catalog.ed.toast_video_added_t' : 'catalog.ed.toast_video_added', ['title' => $title])), null);
+        $this->dispatch('ped-vfocus', i: count($this->videos) - 1);
+
+        return true;
+    }
+
+    /** «Bỏ khỏi sản phẩm» on a video: it leaves the product, with «Hoàn tác» that puts it back where it stood. */
+    public function removeVideo(int $index): void
+    {
+        $this->authorizeEdit();
+        if ($this->sharedRefused()) {
+            return;
+        }
+        if (! array_key_exists($index, $this->videos)) {
+            return;
+        }
+
+        $video = $this->videos[$index];
+        array_splice($this->videos, $index, 1);
+        $this->videoError = '';
+        if ($this->videos === []) {
+            // no video is left: the save's «needs a picture» message no longer applies
+            $this->resetErrorBag('imageMediaIds');
+        }
+        $name = $video['title'] !== '' ? $video['title'] : Cast::string(__('catalog.ed.video_unnamed'));
+        $this->say(Cast::string(__('catalog.ed.toast_video_removed', ['name' => $name])), 'video', null, $video + ['at' => $index]);
+        // focus goes to the item now at that place; with no video left, to the main picture or, with none,
+        // to what the card shows instead (-1)
+        $this->dispatch('ped-vfocus', i: $this->videos === [] ? -1 : min($index, count($this->videos) - 1));
+    }
+
+    /**
+     * The link field after the user leaves it (board 09): a link that is not one video of YouTube says so
+     * at once, a good or empty one clears the message. Changes nothing but the message.
+     */
+    public function checkVideoLink(string $url): void
+    {
+        $this->authorizeEdit();
+        $url = trim($url);
+        $this->videoError = $url !== '' && ProductVideos::id($url) === null ? Cast::string(__('catalog.ed.video_bad_link')) : '';
+    }
+
+    /**
+     * The videos into the product's `meta` (its other keys kept), once the row is locked and saved; the
+     * list is cleaned again here, so whatever reached the wire is an id or is dropped. Writes nothing
+     * when the stored list is the same; another language than the default never writes it.
+     */
+    private function writeVideos(Product $product): void
+    {
+        if ($this->translating()) {
+            return;
+        }
+        $this->videos = ProductVideos::clean($this->videos);
+        $meta = $product->meta;
+        $stored = ProductVideos::clean($meta['videos'] ?? []);
+        if ($stored === $this->videos) {
+            return;
+        }
+        if ($this->videos === []) {
+            unset($meta['videos']);
+        } else {
+            $meta['videos'] = $this->videos;
+        }
+        $product->forceFill(['meta' => $meta])->save();
+    }
+
+    /**
+     * Whether a save with no picture would leave videos without one through this editor's own changes:
+     * a product never saved, the video list changed since it was last saved or loaded, or the pictures
+     * it had taken away. A product stored that way already (its last picture deleted from the Library)
+     * saves an unrelated change: the gallery card asks for a picture or the videos gone instead.
+     */
+    private function videosLoseTheirPicture(): bool
+    {
+        if (ProductVideos::clean($this->videos) === []) {
+            return false;
+        }
+
+        return $this->tracked()['videos'] !== ($this->saved['videos'] ?? '')
+            || ($this->saved['imageMediaIds'] ?? '[]') !== '[]';
     }
 
     /** A picture dragged to another place in the strip (or moved by its buttons): it moves there, the others close up. */
@@ -1242,11 +1464,13 @@ final class Editor extends Component
             'mayOpenSettings' => $user instanceof User && $user->can('settings.manage'),
             'mayManageCategories' => $user instanceof User && $user->can('taxonomies.manage'),
             'galleryImages' => $this->galleryImages($urls),
+            'galleryVideos' => $this->videos,
             'urls' => $urls,
             'actions' => $actions,
             'note' => $this->saveNote(),
             'leave' => $this->leaveWords(),
             'publishCard' => $this->publishCard($selling),
+            'zoneName' => app(SiteTime::class)->offsetLabel(),
             'summaryWarning' => $this->summaryWarning(),
             'changes' => $this->changeCount(),
             'roRole' => ! $this->canEdit && $user instanceof User ? RoleLabel::topOf($user) : null,
@@ -1314,12 +1538,22 @@ final class Editor extends Component
             'salePrice' => ['nullable', 'string', $this->amountReads(...), $this->saleIsBelowPrice(...)],
             'saleStartsAt' => ['string', $this->momentReads(...)],
             'saleEndsAt' => ['string', $this->momentReads(...), $this->saleEndsAfterStart(...)],
+            // judged only when changed here: a product taken down at its end time keeps a past one
+            'expiresAt' => ($this->expiresAt ?? '') !== ($this->saved['expiresAt'] ?? '')
+                ? ['string', new ExpiryTime(app(SiteTime::class)->zone())]
+                : ['string'],
             'stock' => ['nullable', 'string', $this->stockReads(...)],
             'featured' => ['boolean'],
             'bestseller' => ['boolean'],
             'sku' => ['nullable', 'string', 'max:'.SkuCode::MAX, $this->skuIsFree(...)],
             'status' => ['required', Rule::in(['draft', 'published', 'archived'])],
-            'imageMediaIds' => ['array'],
+            // the strip always starts with a picture: this save never leaves videos with no picture through
+            // what was changed here (see videosLoseTheirPicture)
+            'imageMediaIds' => ['array', function (string $attribute, mixed $value, \Closure $fail): void {
+                if ($value === [] && $this->videosLoseTheirPicture()) {
+                    $fail(Cast::string(__('catalog.ed.video_no_image')));
+                }
+            }],
             // RLS scopes the exists to this site. Deliberately NOT whereNull(deleted_at): an
             // already attached image whose media went to Trash must not block saving (it renders
             // as "missing"; restoring the media heals it) — the ADD path (pickImage) already
@@ -1451,6 +1685,7 @@ final class Editor extends Component
         $time = app(SiteTime::class);
         $this->saleStartsAt = $time->forDisplay($product->sale_starts_at)?->format(self::MOMENT) ?? '';
         $this->saleEndsAt = $time->forDisplay($product->sale_ends_at)?->format(self::MOMENT) ?? '';
+        $this->expiresAt = $time->forDisplay($product->expires_at)?->format(self::MOMENT) ?? '';
         $this->stock = $product->stock !== null ? (string) $product->stock : null;
         $this->featured = $product->is_featured;
         $this->bestseller = $product->is_bestseller;
@@ -1484,6 +1719,8 @@ final class Editor extends Component
         $this->categoryId = $category?->id;
         $this->address = $this->previewAddress($category);
         $this->imageMediaIds = $this->normalizeIds($product->images()->pluck('media_id')->all());
+        $this->videos = ProductVideos::clean($product->meta['videos'] ?? []);
+        $this->videoError = '';
         $this->saved = $this->tracked();
         // a language with no version yet has no page on the website
         $this->liveUrl = $this->status === 'published' && $translation instanceof ProductTranslation ? $this->address['base'].$this->slug : null;
@@ -1529,6 +1766,8 @@ final class Editor extends Component
         foreach (self::TRACKED as $field) {
             $value = $this->{$field};
             $values[$field] = match (true) {
+                // a list of rows, written the way the browser writes it (JSON.stringify)
+                $field === 'videos' => (string) json_encode($this->videos, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
                 is_array($value) => (string) json_encode($this->normalizeIds($value)),
                 is_scalar($value) => (string) $value,
                 default => '',
@@ -1558,7 +1797,7 @@ final class Editor extends Component
 
         try {
             $product = DB::transaction(fn (): ?Product => $this->persist($quiet));
-        } catch (RouteConflictException|UniqueConstraintViolationException|ValidationException $e) {
+        } catch (ExpiredContentException|RouteConflictException|UniqueConstraintViolationException|ValidationException $e) {
             if ($wasNew) {
                 // Rolled back: the form is still a create form.
                 $this->ulid = null;
@@ -1576,6 +1815,12 @@ final class Editor extends Component
             $this->saveFailed = true;
             if ($e instanceof ValidationException) {
                 throw $e;
+            }
+            if ($e instanceof ExpiredContentException) {
+                // going live past its end time: nothing kept, the end time is moved or cleared first
+                $this->dispatch('bs-toast', text: Cast::string(__('catalog.expired_publish_why')), stay: true, close: Cast::string(__('admin.close')));
+
+                return false;
             }
             $refusal = $e instanceof UniqueConstraintViolationException
                 ? UniqueViolation::refusal($e)
@@ -1681,24 +1926,25 @@ final class Editor extends Component
     /**
      * The save state beside the title while nothing is being typed: never saved, saved (by a
      * button or by itself) with its time, or a field to fix. The browser shows the typing states
-     * (changes waiting, saving, no connection) over it. `text` is shown, `full` read out and in the
-     * tooltip, times in the website's zone.
+     * (changes waiting, saving, no connection) over it. `text` is shown, `short` on the phone's one
+     * bar (board 09: «Đã lưu 09:40» · «Chưa lưu»), `full` read out and in the tooltip, times in the
+     * website's zone.
      *
-     * @return array{key: string, icon: string, text: string, full: string, tip: string}
+     * @return array{key: string, icon: string, text: string, short: string, full: string, tip: string}
      */
     private function saveNote(): array
     {
         if ($this->saveFailed) {
             $text = __('catalog.ed.sv_error');
 
-            return ['key' => 'error', 'icon' => 'ri-error-warning', 'text' => $text, 'full' => $text, 'tip' => $text];
+            return ['key' => 'error', 'icon' => 'ri-error-warning', 'text' => $text, 'short' => __('catalog.ed.sv_dirty_short'), 'full' => $text, 'tip' => $text];
         }
 
         $at = $this->savedAt !== null ? app(SiteTime::class)->forDisplay(CarbonImmutable::parse($this->savedAt)) : null;
         if (! $at instanceof CarbonImmutable) {
             $text = __('catalog.ed.sv_never');
 
-            return ['key' => 'auto', 'icon' => 'ri-checkbox-circle', 'text' => $text, 'full' => $text, 'tip' => $text];
+            return ['key' => 'auto', 'icon' => 'ri-checkbox-circle', 'text' => $text, 'short' => __('catalog.ed.sv_dirty_short'), 'full' => $text, 'tip' => $text];
         }
 
         $today = $at->isSameDay(app(SiteTime::class)->now());
@@ -1709,7 +1955,9 @@ final class Editor extends Component
             default => $today ? __('catalog.ed.sv_short_at', ['time' => $time]) : __('catalog.ed.sv_short', ['when' => $at->format('d/m')]),
         };
 
-        return ['key' => $this->savedKind === null ? 'auto' : 'saved', 'icon' => 'ri-checkbox-circle', 'text' => $text, 'full' => $full, 'tip' => __('catalog.ed.sv_tip', ['text' => $full])];
+        $short = __('catalog.ed.sv_short', ['when' => $today ? $time : $at->format('d/m')]);
+
+        return ['key' => $this->savedKind === null ? 'auto' : 'saved', 'icon' => 'ri-checkbox-circle', 'text' => $text, 'short' => $short, 'full' => $full, 'tip' => __('catalog.ed.sv_tip', ['text' => $full])];
     }
 
     /**
@@ -1742,6 +1990,9 @@ final class Editor extends Component
         $updated = $when($this->savedAt);
 
         $seen = __('catalog.ed.seen_no');
+        $end = ExpiryTime::parse($this->saved['expiresAt'] ?? '', $time->zone());
+        $endShown = $end?->format('d/m/Y H:i') ?? '';
+        $endPast = $end !== null && $end <= CarbonImmutable::now();
         if ($this->status === 'published') {
             $price = ProductPrice::parse($this->saved['price'] ?? null);
             $sale = ProductPrice::parse($this->saved['salePrice'] ?? null);
@@ -1758,7 +2009,16 @@ final class Editor extends Component
             'chip' => __('catalog.ed.chip_'.$this->status),
             'published' => $published !== null ? __('catalog.ed.pub_first', ['date' => $published]) : __('catalog.ed.pub_never'),
             'updated' => $updated ?? __('catalog.ed.sv_never'),
-            'seen' => $seen,
+            'seen' => match (true) {
+                $this->status === 'published' && $end !== null && ! $endPast => __('catalog.ed.seen_until', ['seen' => $seen, 'time' => $endShown]),
+                $this->status === 'archived' && $endPast => __('catalog.ed.seen_expired', ['time' => $endShown]),
+                default => $seen,
+            },
+            'expHint' => match (true) {
+                $end === null || ($endPast && $this->status !== 'archived') => __('catalog.ed.exp_hint'),
+                $endPast => __('catalog.ed.exp_hint_done'),
+                default => __('catalog.ed.exp_hint_at', ['time' => $endShown]),
+            },
         ];
     }
 
@@ -2024,6 +2284,12 @@ final class Editor extends Component
             }
             $product->update($this->publishing ? $attributes + ['status' => $this->status] : $attributes);
         }
+        // «Gỡ khỏi website lúc» through its own action (the policy, the time still to come, the audit row), before
+        // the going-live effects below, which refuse an end time already past
+        if (($this->expiresAt ?? '') !== ($this->saved['expiresAt'] ?? '') && ! $this->sharedRefused()) {
+            app(ChangeProductExpiry::class)->handle($product, ExpiryTime::parse($this->expiresAt, app(SiteTime::class)->zone()));
+        }
+        $this->expiresAt = app(SiteTime::class)->forDisplay($product->expires_at)?->format(self::MOMENT) ?? '';
 
         $summary = $keepSummary ? $this->summaryStored : $this->summary;
         $product->translations()->updateOrCreate(
@@ -2045,6 +2311,7 @@ final class Editor extends Component
             app(FlagProduct::class)->handle($product, $flags);
         }
         app(ProductGallery::class)->sync($product, $this->imageMediaIds);
+        $this->writeVideos($product);
         // once every write went through: what this tab did not write shows as stored, so the form never
         // shows a value the save did not keep
         $this->featured = (bool) $product->is_featured;
@@ -2061,7 +2328,7 @@ final class Editor extends Component
             // going live, or moving to another main category, gives every language it is written in its
             // address (the other versions' paths carry the category too); otherwise this language's.
             // This language first, so a link taken in it is said on its own field.
-            app(ChangeProductStatus::class)->publishEffects($product, $this->locale, $this->slug);
+            app(ChangeProductStatus::class)->publishEffects($product, $this->locale, $this->slug, goingLive: ! $wasPublished);
             if (! $wasPublished || $mainBefore !== ($filing[0] ?? null)) {
                 $this->syncOtherLanguages($product);
             }

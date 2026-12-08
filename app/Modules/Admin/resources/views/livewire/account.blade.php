@@ -4,6 +4,17 @@
     (language, light/dark, text size, motion, high contrast, notifications). Layout and type: resources/css/admin-account.css,
     its own Vite entry linked below (@assets puts it in the head once, on a full load and after wire:navigate).
     During a support session every control is disabled and the server refuses each change.
+    On the platform console ($platform) the header names the console instead of a website, «Liên kết» starts the
+    console's own link flow (platform.oauth.start), and the notification choices give way to the board's note
+    (the console has no notification store).
+    Platform staff ($keepsAuthenticator: the console, or an operator on a website) see the «required» chip and the
+    rule line in place of «Tắt xác thực 2 lớp»; every other member keeps the off button.
+    «Chuyển sang điện thoại mới» ($mvStep 1–4) moves the authenticator app while two-step sign-in stays on; its
+    steps replace the «Đang bật» block. The server moves focus between its steps (account-focus, board 23's order).
+    «Khóa truy cập (passkey)» lists this host's passkeys; its add / rename / remove dialogs share the modal below.
+    The server cannot tell whether the browser makes passkeys: admin-passkey.js (lazy part bsPasskey) sets
+    $pkUnsupported, runs the browser's prompt when the server asks (account-passkey-create) and hands the
+    answer back; it never opens a prompt by itself.
     The signed-in devices list leaves a support session out: its "Nhân viên hỗ trợ" row and end
     button wait for their design (the server already ends it with "Đăng xuất mọi thiết bị khác").
 --}}
@@ -23,7 +34,8 @@
     $providerIcons = ['google' => 'ri-google', 'microsoft' => 'ri-microsoft', 'facebook' => 'ri-facebook-circle', 'yahoo' => 'mail'];
     $groupIcons = ['workflow' => 'ri-git-pull-request', 'lead' => 'ri-mail', 'security' => 'ri-shield-keyhole', 'system' => 'ri-settings-3'];
 @endphp
-<div class="ac-c" data-screen="account">
+<div class="ac-c" data-screen="account" x-data
+     x-on:account-focus.window="$nextTick(() => requestAnimationFrame(() => document.getElementById($event.detail.id)?.focus()))">
     @assets
         @vite('resources/css/admin-account.css')
     @endassets
@@ -43,7 +55,9 @@
                 @if ($roleLabel)
                     <span class="ac-chip" data-t="brand"><x-bs-admin::icon name="ri-shield-user" class="{{ $small }}" />{{ $roleLabel }}</span>
                 @endif
-                @if ($siteName !== '')
+                @if ($platform)
+                    <span class="ac-chip"><x-bs-admin::icon name="ri-server" class="{{ $small }}" />{{ $t('plane_platform', ['name' => $platformName]) }}</span>
+                @elseif ($siteName !== '')
                     <span class="ac-chip"><x-bs-admin::icon name="ri-store-2" class="{{ $small }}" />{{ $t('plane_site', ['site' => $siteName]) }}</span>
                 @endif
             </div>
@@ -53,6 +67,12 @@
             <div class="ac-al" data-k="warning" role="note" id="ac-lockwhy">
                 <x-bs-admin::icon name="ri-lock" class="mt-0.5 {{ $glyph }}" />
                 <span><strong>{{ $t('ro_title') }}</strong> {{ $t('ro_body') }}</span>
+            </div>
+        @endif
+        @if ($needTwoFactor)
+            <div class="ac-al" data-k="warning" role="note">
+                <x-bs-admin::icon name="ri-shield-keyhole" class="mt-0.5 {{ $glyph }}" />
+                <span><strong>{{ $t('tfa_plat_need_title') }}</strong> {{ $t('tfa_plat_need_body') }}</span>
             </div>
         @endif
 
@@ -262,6 +282,9 @@
                                 @else
                                     <span class="ac-chip" data-t="warn"><x-bs-admin::icon name="ri-shield" class="{{ $small }}" />{{ $t('tfa_off') }}</span>
                                 @endif
+                                @if ($keepsAuthenticator)
+                                    <span class="ac-chip" data-t="brand"><x-bs-admin::icon name="ri-lock-2" class="{{ $small }}" />{{ $t('tfa_plat_chip') }}</span>
+                                @endif
                             </div>
                             <div class="ac-cb">
                                 <p class="ac-rule text-text">{{ $t('tfa_intro') }}</p>
@@ -333,13 +356,117 @@
                                             <span class="ac-hint m-0" id="ac-done-h" x-show="! kept">{{ $t('codes_done_hint') }}</span>
                                         </div>
                                     </div>
+                                @elseif ($twoFactorOn && $mvStep === 1)
+                                    <div class="flex flex-col gap-3">
+                                        <span class="ac-chip self-start" data-t="brand">{{ $t('mv_step1') }}</span>
+                                        <p class="ac-rule">{{ $t('mv_step1_body') }}</p>
+                                        <div class="flex max-w-96 flex-col gap-3">
+                                            <div>
+                                                <label class="ac-lab" for="ac-mv-pw">{{ $t('pw_current') }}</label>
+                                                <input id="ac-mv-pw" class="field ac-in" type="password" autocomplete="current-password"
+                                                       wire:model="mvPassword" wire:keydown.enter="checkMove"
+                                                       @error('mvPassword') aria-invalid="true" aria-describedby="ac-mv-pw-h" @enderror>
+                                                @error('mvPassword')
+                                                    <p class="ac-err" id="ac-mv-pw-h"><x-bs-admin::icon name="ri-error-warning" class="mt-0.5 {{ $small }}" />{{ $message }}</p>
+                                                @enderror
+                                            </div>
+                                            <div>
+                                                <label class="ac-lab" for="ac-mv-old">{{ $t('mv_old_label') }}</label>
+                                                <input id="ac-mv-old" class="field ac-in ac-mono" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" maxlength="12" placeholder="123 456"
+                                                       wire:model="mvOld" wire:keydown.enter="checkMove"
+                                                       @error('mvOld') aria-invalid="true" @enderror aria-describedby="ac-mv-old-h">
+                                                @error('mvOld')
+                                                    <p class="ac-err" id="ac-mv-old-h"><x-bs-admin::icon name="ri-error-warning" class="mt-0.5 {{ $small }}" />{{ $message }}</p>
+                                                @else
+                                                    <p class="ac-hint" id="ac-mv-old-h">{{ $t('mv_old_hint') }}</p>
+                                                @enderror
+                                            </div>
+                                        </div>
+                                        <div class="flex flex-wrap items-center gap-2">
+                                            <x-bs-admin::button wire:click="checkMove" wire:loading.attr="disabled" wire:target="checkMove">
+                                                <span wire:loading.remove wire:target="checkMove">{{ $t('next') }}</span>
+                                                <span wire:loading wire:target="checkMove">{{ $t('checking') }}</span>
+                                                <x-bs-admin::icon name="ri-arrow-right" class="{{ $small }}" />
+                                            </x-bs-admin::button>
+                                            <x-bs-admin::button variant="ghost" wire:click="cancelMove">{{ __('admin.cancel') }}</x-bs-admin::button>
+                                        </div>
+                                    </div>
+                                @elseif ($twoFactorOn && $mvStep === 2 && $mvQr)
+                                    <div class="flex flex-col gap-3" x-data="{ copied: false }">
+                                        <span class="ac-chip self-start" data-t="brand" id="ac-mv-s2" tabindex="-1">{{ $t('mv_step2') }}</span>
+                                        <div class="flex flex-wrap items-start gap-4">
+                                            <div class="ac-qr" role="img" aria-label="{{ $t('mv_qr_label') }}">{!! $mvQr !!}</div>
+                                            <div class="flex min-w-0 flex-[1_1_240px] flex-col gap-2">
+                                                <ol class="m-0 flex list-decimal flex-col gap-1 pl-5">
+                                                    <li>{{ $t('mv_scan_1') }}</li>
+                                                    <li>{{ $t('tfa_scan_2') }}</li>
+                                                    <li>{{ $t('tfa_scan_3') }}</li>
+                                                </ol>
+                                                <div class="ac-sub">{{ $t('tfa_key_label') }}</div>
+                                                <div class="flex flex-wrap items-center gap-2">
+                                                    <span class="ac-mono">{{ $mvKey }}</span>
+                                                    <x-bs-admin::button variant="outline" color="secondary" size="sm"
+                                                                        @click="navigator.clipboard?.writeText({{ \Illuminate\Support\Js::from($mvRawKey) }}).then(() => copied = true)">
+                                                        <x-bs-admin::icon name="ri-file-copy" class="{{ $small }}" />
+                                                        <span x-text="copied ? @js($t('copied')) : @js($t('tfa_copy_key'))">{{ $t('tfa_copy_key') }}</span>
+                                                    </x-bs-admin::button>
+                                                </div>
+                                            </div>
+                                        </div>
+                                        <div class="flex flex-wrap items-center gap-2">
+                                            <x-bs-admin::button wire:click="moveNext">{{ $t('next') }}<x-bs-admin::icon name="ri-arrow-right" class="{{ $small }}" /></x-bs-admin::button>
+                                            <x-bs-admin::button variant="ghost" wire:click="cancelMove">{{ __('admin.cancel') }}</x-bs-admin::button>
+                                        </div>
+                                    </div>
+                                @elseif ($twoFactorOn && $mvStep === 3)
+                                    <div class="flex flex-col gap-3">
+                                        <span class="ac-chip self-start" data-t="brand">{{ $t('mv_step3') }}</span>
+                                        <div class="max-w-80">
+                                            <label class="ac-lab" for="ac-mv-new">{{ $t('mv_new_label') }}</label>
+                                            <input id="ac-mv-new" class="field ac-in ac-mono" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="123 456"
+                                                   wire:model="mvNew" wire:keydown.enter="confirmMove"
+                                                   @error('mvNew') aria-invalid="true" @enderror aria-describedby="ac-mv-new-h">
+                                            @error('mvNew')
+                                                <p class="ac-err" id="ac-mv-new-h"><x-bs-admin::icon name="ri-error-warning" class="mt-0.5 {{ $small }}" />{{ $message }}</p>
+                                            @else
+                                                <p class="ac-hint" id="ac-mv-new-h">{{ $t('mv_new_hint') }}</p>
+                                            @enderror
+                                        </div>
+                                        <div class="flex flex-wrap items-center gap-2">
+                                            <x-bs-admin::button wire:click="confirmMove" wire:loading.attr="disabled" wire:target="confirmMove">
+                                                <span wire:loading.remove wire:target="confirmMove">{{ $t('mv_confirm') }}</span>
+                                                <span wire:loading wire:target="confirmMove">{{ $t('checking') }}</span>
+                                            </x-bs-admin::button>
+                                            <x-bs-admin::button variant="ghost" wire:click="moveBack"><x-bs-admin::icon name="ri-arrow-left" class="{{ $small }}" />{{ $t('back') }}</x-bs-admin::button>
+                                            <x-bs-admin::button variant="ghost" wire:click="cancelMove">{{ __('admin.cancel') }}</x-bs-admin::button>
+                                        </div>
+                                    </div>
+                                @elseif ($twoFactorOn && $mvStep === 4)
+                                    <div class="flex flex-col gap-3">
+                                        <div class="ac-al" data-k="success" id="ac-mv-done" tabindex="-1"><x-bs-admin::icon name="ri-checkbox-circle" class="mt-0.5 {{ $glyph }}" /><span>{{ $t('mv_done') }}</span></div>
+                                        <p class="ac-rule">{{ $t($mvUsedRecovery ? 'mv_codes_left_used' : 'mv_codes_left', ['count' => $codesLeft]) }}</p>
+                                        <div class="flex flex-wrap items-center gap-2">
+                                            <x-bs-admin::button wire:click="finishMove">{{ $t('done') }}</x-bs-admin::button>
+                                            <x-bs-admin::button variant="ghost" wire:click="openDialog('regen')" :disabled="$readOnly" :aria-describedby="$lockId">
+                                                <x-bs-admin::icon name="ri-refresh" class="{{ $small }}" />{{ $t('regen') }}
+                                            </x-bs-admin::button>
+                                        </div>
+                                    </div>
                                 @elseif ($twoFactorOn)
                                     <div class="ac-tfa">
                                         <div><div class="ac-sub">{{ $t('tfa_since', ['date' => $twoFactorSince]) }}</div><p class="ac-rule">{{ $t('tfa_codes_left', ['count' => $codesLeft]) }}</p></div>
-                                        <x-bs-admin::button variant="outline" color="secondary" wire:click="openDialog('regen')" :disabled="$readOnly" :aria-describedby="$lockId">
-                                            <x-bs-admin::icon name="ri-refresh" class="{{ $small }}" />{{ $t('regen') }}
-                                        </x-bs-admin::button>
+                                        <div class="ac-tfab flex flex-wrap items-center gap-2">
+                                            <x-bs-admin::button variant="outline" color="secondary" wire:click="openDialog('regen')" :disabled="$readOnly" :aria-describedby="$lockId">
+                                                <x-bs-admin::icon name="ri-refresh" class="{{ $small }}" />{{ $t('regen') }}
+                                            </x-bs-admin::button>
+                                            <x-bs-admin::button variant="outline" color="secondary" id="ac-mv-open" wire:click="openMove" :disabled="$readOnly" :aria-describedby="$lockId">
+                                                <x-bs-admin::icon name="ri-smartphone" class="{{ $small }}" />{{ $t('mv_open') }}
+                                            </x-bs-admin::button>
+                                        </div>
                                     </div>
+                                    @if ($keepsAuthenticator)
+                                        <p class="ac-rule flex items-start gap-1.5"><x-bs-admin::icon name="ri-lock-2" class="mt-0.5 {{ $small }}" /><span>{{ $t('tfa_plat_rule') }}</span></p>
+                                    @else
                                     <div class="m-0 h-px bg-border"></div>
                                     <div class="ac-tfa">
                                         <div><div class="ac-sub">{{ $t('tfa_disable') }}</div><p class="ac-rule">{{ $t('tfa_disable_body') }}</p></div>
@@ -347,6 +474,81 @@
                                             <x-bs-admin::icon name="ri-shield-cross" class="{{ $small }}" />{{ $t('tfa_disable') }}
                                         </x-bs-admin::button>
                                     </div>
+                                    @endif
+                                @endif
+                                @if ($readOnly)
+                                    <span class="ac-why"><x-bs-admin::icon name="ri-lock" class="mt-0.5 {{ $small }}" />{{ $t('ro_body') }}</span>
+                                @endif
+                            </div>
+                        </section>
+
+                        {{-- passkeys on this host --}}
+                        <section class="ac-card" aria-labelledby="ac-h-pk">
+                            {{-- the browser's side (admin-passkey.js, lazy part bsPasskey) on an empty element of its own, so the card's buttons never wait for its download --}}
+                            <div hidden x-ignore wire:ignore.self data-bs-lazy="bsPasskey" x-data="bsPasskey"
+                                 x-on:account-passkey-create.window="create($event.detail.options)"
+                                 x-on:account-passkey-abort.window="abort()"
+                                 x-on:account-passkey-signal.window="signal($event.detail.accepted)"></div>
+                            <div class="ac-ch">
+                                <h2 class="ac-h3" id="ac-h-pk">{{ $t('pk_title') }}</h2>
+                                @if ($passkeys !== [])
+                                    <span class="ac-chip" data-t="ok"><x-bs-admin::icon name="ri-fingerprint" class="{{ $small }}" />{{ $t('pk_count', ['count' => count($passkeys)]) }}</span>
+                                @else
+                                    <span class="ac-chip"><x-bs-admin::icon name="ri-fingerprint" class="{{ $small }}" />{{ $t('pk_none_chip') }}</span>
+                                @endif
+                            </div>
+                            <div class="ac-cb">
+                                <p class="ac-rule text-text">{{ $t('pk_intro') }}</p>
+                                <p class="ac-rule flex items-start gap-1.5"><x-bs-admin::icon name="ri-global" class="mt-0.5 {{ $small }}" /><span>{!! str_replace(':host', '<b>'.e($passkeyHost).'</b>', e($t('pk_host'))) !!}</span></p>
+                                @if ($passkeyNoStep)
+                                    <div class="ac-al" data-k="warning"><x-bs-admin::icon name="ri-information" class="mt-0.5 {{ $glyph }}" /><span>{{ $t('pk_no_step') }}</span></div>
+                                @endif
+                                @if ($pkUnsupported)
+                                    <div class="ac-al" data-k="warning"><x-bs-admin::icon name="ri-alert" class="mt-0.5 {{ $glyph }}" /><span>{{ $t('pk_unsupported') }}</span></div>
+                                @endif
+
+                                @if ($passkeys !== [])
+                                    <div role="list" aria-label="{{ $t('pk_list_label') }}">
+                                        @foreach ($passkeys as $k)
+                                            <div class="ac-ses" role="listitem" wire:key="pk-{{ $k['ulid'] }}">
+                                                <span class="ac-sic" aria-hidden="true"><x-bs-admin::icon :name="$k['icon']" class="size-[calc(1.25rem+var(--user-text-boost))]" /></span>
+                                                <div class="ac-sm">
+                                                    <div class="ac-st">
+                                                        <span class="ac-sn">{{ $k['name'] }}</span>
+                                                        <span class="ac-chip"><x-bs-admin::icon :name="$k['synced'] ? 'ri-refresh' : 'ri-smartphone'" class="{{ $small }}" />{{ $k['synced'] ? $t('pk_sync') : $t('pk_local') }}</span>
+                                                        @if ($k['ulid'] === $pkFresh)
+                                                            <span class="ac-chip" data-t="ok"><x-bs-admin::icon name="ri-checkbox-circle-line" class="{{ $small }}" />{{ $t('pk_fresh') }}</span>
+                                                        @endif
+                                                    </div>
+                                                    <span class="ac-rule">{{ $k['meta'] }}</span>
+                                                </div>
+                                                <div class="flex flex-nowrap gap-1.5">
+                                                    <x-bs-admin::button variant="outline" color="secondary" size="sm" wire:click="openPasskeyRename('{{ $k['ulid'] }}')"
+                                                                        :disabled="$readOnly" :aria-describedby="$lockId" aria-label="{{ $t('pk_rename_label', ['name' => $k['name']]) }}">
+                                                        <x-bs-admin::icon name="ri-edit" class="{{ $small }}" />{{ $t('pk_rename') }}
+                                                    </x-bs-admin::button>
+                                                    <x-bs-admin::button variant="outline" color="danger" size="sm" wire:click="openPasskeyRemove('{{ $k['ulid'] }}')"
+                                                                        :disabled="$readOnly" :aria-describedby="$lockId" aria-label="{{ $t('pk_remove_label', ['name' => $k['name']]) }}">
+                                                        <x-bs-admin::icon name="ri-delete-bin" class="{{ $small }}" />{{ $t('pk_remove') }}
+                                                    </x-bs-admin::button>
+                                                </div>
+                                            </div>
+                                        @endforeach
+                                    </div>
+                                @else
+                                    <div class="ac-tfa">
+                                        <div><div class="ac-sub">{{ $t('tfa_need') }}</div><p class="ac-rule">{{ $t('pk_need_body') }}</p></div>
+                                    </div>
+                                @endif
+
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <x-bs-admin::button id="ac-pk-add" wire:click="openPasskeyAdd" :disabled="$passkeyLock !== null" aria-describedby="ac-pk-h">
+                                        <x-bs-admin::icon name="ri-fingerprint" class="{{ $small }}" />{{ $t('pk_add') }}
+                                    </x-bs-admin::button>
+                                    <span class="ac-hint m-0" id="ac-pk-h">{{ $passkeyLock ?? $t('pk_add_hint', ['max' => \App\Modules\Identity\Passkeys\PasskeyService::MAX_PER_HOST, 'count' => $passkeyLeft]) }}</span>
+                                </div>
+                                @if ($keepsAuthenticator)
+                                    <p class="ac-rule flex items-start gap-1.5"><x-bs-admin::icon name="ri-lock-2" class="mt-0.5 {{ $small }}" /><span>{{ $t('pk_plat_rule') }}</span></p>
                                 @endif
                                 @if ($readOnly)
                                     <span class="ac-why"><x-bs-admin::icon name="ri-lock" class="mt-0.5 {{ $small }}" />{{ $t('ro_body') }}</span>
@@ -438,6 +640,14 @@
                                                             <x-bs-admin::button variant="outline" color="secondary" size="sm" disabled>
                                                                 <x-bs-admin::icon name="ri-link" class="{{ $small }}" />{{ $t('link') }}
                                                             </x-bs-admin::button>
+                                                        @elseif ($platform)
+                                                            {{-- a form post with the CSRF token: only this page can start a console link --}}
+                                                            <form method="POST" action="{{ route('platform.oauth.start', ['provider' => $p['key']]) }}" class="contents">
+                                                                @csrf
+                                                                <x-bs-admin::button type="submit" variant="outline" color="secondary" size="sm">
+                                                                    <x-bs-admin::icon name="ri-link" class="{{ $small }}" />{{ $t('link') }}
+                                                                </x-bs-admin::button>
+                                                            </form>
                                                         @else
                                                             <x-bs-admin::button variant="outline" color="secondary" size="sm" :navigate="false"
                                                                                 :href="route('admin.oauth.start', ['provider' => $p['key'], 'purpose' => 'connect'])">
@@ -554,6 +764,9 @@
                                 @if ($readOnly)
                                     <p class="ac-why"><x-bs-admin::icon name="ri-user-shared" class="mt-0.5 {{ $small }}" /><span>{{ $t('ntf_ro') }}</span></p>
                                 @endif
+                                @if ($platform)
+                                    <div class="ac-al" data-k="info" role="note"><x-bs-admin::icon name="ri-information" class="mt-0.5 {{ $glyph }}" /><span>{{ $t('ntf_platform') }}</span></div>
+                                @else
                                 <div class="ac-nt" role="table" aria-label="{{ $t('ntf_table') }}">
                                     <div class="ac-nt-hd" role="row">
                                         <span role="columnheader">{{ $t('ntf_kind') }}</span>
@@ -595,6 +808,7 @@
                                     @endforeach
                                 </div>
                                 <p class="ac-nt-zm"><x-bs-admin::icon name="ri-chat-3" class="{{ $small }}" />{{ $t('ntf_zalo_later') }}</p>
+                                @endif
                             </div>
                         </section>
                     @endif
@@ -603,7 +817,7 @@
         </div>
     </div>
 
-    {{-- turn two-factor on · regenerate codes · turn it off · unlink a provider --}}
+    {{-- turn two-factor on · regenerate codes · turn it off · unlink a provider · add, rename or remove a passkey --}}
     <x-bs-admin::modal model="dialogOpen" size="md" :close-label="__('admin.close')">
         <x-slot:heading>
             @if ($dialog === 'enable')
@@ -616,6 +830,12 @@
                 {{ $t('dlg_codes_title') }}
             @elseif ($dialog === 'unlink')
                 {{ $t('dlg_unlink_title', ['provider' => collect($providers)->firstWhere('key', $dialogProvider)['label'] ?? $dialogProvider]) }}
+            @elseif ($dialog === 'pkAdd')
+                {{ $t('pk_add') }}
+            @elseif ($dialog === 'pkRen')
+                {{ $t('dlg_pk_ren_title') }}
+            @elseif ($dialog === 'pkDel')
+                {{ $t('dlg_pk_del_title') }}
             @endif
         </x-slot:heading>
 
@@ -651,11 +871,74 @@
                     <p class="ac-hint m-0">{{ $t('dlg_unlink_note') }}</p>
                 </div>
             </div>
+        @elseif ($dialog === 'pkAdd' || $dialog === 'pkRen' || $dialog === 'pkDel')
+            {{-- passkeys: add (1/3 password · 2/3 the browser's prompt · 3/3 name), rename (name), remove (confirm) --}}
+            <div class="flex items-start gap-3">
+                <span class="ac-dic" @if ($dialog === 'pkDel') data-k="danger" @endif>
+                    <x-bs-admin::icon :name="['pkAdd' => 'ri-fingerprint', 'pkRen' => 'ri-edit', 'pkDel' => 'ri-delete-bin'][$dialog]" class="size-5" />
+                </span>
+                <p class="ac-rule">{{ $dialog === 'pkAdd' ? $t(['ask' => 'dlg_pk_add_ask', 'wait' => 'dlg_pk_add_wait'][$pkStep] ?? 'dlg_pk_add_name') : $t($dialog === 'pkRen' ? 'dlg_pk_ren_body' : 'dlg_pk_del_body') }}</p>
+            </div>
+            @if ($pkStep === 'ask')
+                <div>
+                    <label class="ac-lab" for="ac-dlg-pw">{{ $t('dlg_pw') }}</label>
+                    <div class="ac-pw">
+                        <input id="ac-dlg-pw" class="field" type="password" autocomplete="current-password" autofocus
+                               wire:model="confirmPassword" wire:keydown.enter="passkeyOptions"
+                               @error('confirmPassword') aria-invalid="true" aria-describedby="ac-dlg-h" @enderror>
+                    </div>
+                    @error('confirmPassword')
+                        <p class="ac-err" id="ac-dlg-h"><x-bs-admin::icon name="ri-error-warning" class="mt-0.5 {{ $small }}" />{{ $message }}</p>
+                    @enderror
+                </div>
+            @elseif ($pkStep === 'wait')
+                <div class="ac-al" data-k="info" role="note"><x-bs-admin::icon name="ri-fingerprint" class="mt-0.5 {{ $glyph }}" /><span>{{ $pkWaiting ? $t('pk_wait') : $t('pk_wait_closed') }}</span></div>
+                @if ($pkError !== '')
+                    <p class="ac-err" id="ac-pk-err"><x-bs-admin::icon name="ri-error-warning" class="mt-0.5 {{ $small }}" />{{ $t('pk_err_'.$pkError) }}</p>
+                @endif
+            @elseif ($pkStep === 'name')
+                <div>
+                    <label class="ac-lab" for="ac-pk-name">{{ $t('pk_name_label') }}</label>
+                    <input id="ac-pk-name" class="field ac-in" maxlength="{{ \App\Modules\Admin\Livewire\Account::PASSKEY_NAME_MAX }}" autofocus
+                           wire:model="pkName" wire:keydown.enter="savePasskeyName"
+                           @error('pkName') aria-invalid="true" @enderror aria-describedby="ac-pk-name-h">
+                    @error('pkName')
+                        <p class="ac-err" id="ac-pk-name-h"><x-bs-admin::icon name="ri-error-warning" class="mt-0.5 {{ $small }}" />{{ $message }}</p>
+                    @else
+                        <p class="ac-hint" id="ac-pk-name-h">{{ $t('pk_name_hint') }}</p>
+                    @enderror
+                </div>
+            @elseif ($pkStep === 'confirm' && $passkeyTarget !== null)
+                <p class="ac-rule">{{ $t('dlg_pk_del_text', ['name' => $passkeyTarget['name'], 'host' => $passkeyHost, 'provider' => $passkeyTarget['provider'] ?? $t('pk_provider_unknown')]) }}</p>
+            @endif
         @endif
 
         <x-slot:footer>
             @if ($dialog === 'codes')
                 <x-bs-admin::button wire:click="closeDialog">{{ $t('done') }}</x-bs-admin::button>
+            @elseif ($dialog === 'pkAdd' || $dialog === 'pkRen' || $dialog === 'pkDel')
+                <x-bs-admin::button variant="outline" color="secondary" wire:click="closeDialog">{{ $dialog === 'pkAdd' && $pkStep === 'name' ? $t('pk_skip') : __('admin.cancel') }}</x-bs-admin::button>
+                @if ($pkStep === 'ask')
+                    <x-bs-admin::button wire:click="passkeyOptions" wire:loading.attr="disabled" wire:target="passkeyOptions">
+                        <x-bs-admin::icon name="ri-fingerprint" class="{{ $small }}" />
+                        <span wire:loading.remove wire:target="passkeyOptions">{{ $t('next') }}</span>
+                        <span wire:loading wire:target="passkeyOptions">{{ $t('checking') }}</span>
+                    </x-bs-admin::button>
+                @elseif ($pkStep === 'wait')
+                    <x-bs-admin::button wire:click="passkeyRetry" :disabled="$pkWaiting">
+                        <x-bs-admin::icon name="ri-refresh" class="{{ $small }}" />{{ $pkWaiting ? $t('pk_waiting') : $t('pk_retry') }}
+                    </x-bs-admin::button>
+                @elseif ($pkStep === 'name')
+                    <x-bs-admin::button wire:click="savePasskeyName" wire:loading.attr="disabled" wire:target="savePasskeyName">
+                        <x-bs-admin::icon name="ri-save-3" class="{{ $small }}" />{{ $dialog === 'pkAdd' ? $t('pk_save') : $t('pk_save_name') }}
+                    </x-bs-admin::button>
+                @elseif ($pkStep === 'confirm')
+                    <x-bs-admin::button color="danger" wire:click="removePasskey" wire:loading.attr="disabled" wire:target="removePasskey">
+                        <x-bs-admin::icon name="ri-delete-bin" class="{{ $small }}" />
+                        <span wire:loading.remove wire:target="removePasskey">{{ $t('pk_remove_go') }}</span>
+                        <span wire:loading wire:target="removePasskey">{{ $t('pk_removing') }}</span>
+                    </x-bs-admin::button>
+                @endif
             @else
                 <x-bs-admin::button variant="outline" color="secondary" wire:click="closeDialog">{{ __('admin.cancel') }}</x-bs-admin::button>
                 @if ($dialog === 'enable')

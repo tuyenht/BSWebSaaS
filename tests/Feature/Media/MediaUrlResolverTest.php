@@ -113,3 +113,29 @@ it('keyFromUrl: null for a URL this resolver would never mint', function (): voi
     config(['media.driver' => 'imgproxy']);
     expect(mediaKeyFromUrl(mediaUrl('an-vinh/content/logo-abc123.webp', 640)))->toBeNull();
 });
+
+// A stored address with another base (the media host moved, http for https, another port) is an outside
+// address to every reader: it is shown or ignored as one, never turned into a key.
+it('keyFromUrl: null for an address outside the configured base, even with a key of this website in its path', function (string $url): void {
+    config(['media.driver' => 'cloudflare', 'media.cloudflare.base' => 'https://files.test']);
+
+    expect(mediaKeyFromUrl('https://files.test/k3m9xq/bang-gia-ab12.webp'))->toBe('k3m9xq/bang-gia-ab12.webp')
+        ->and(mediaKeyFromUrl($url))->toBeNull();
+})->with([
+    'an older media host' => 'https://old-files.test/k3m9xq/bang-gia-ab12.webp',
+    'http for https' => 'http://files.test/k3m9xq/bang-gia-ab12.webp',
+    'another port' => 'https://files.test:8443/k3m9xq/bang-gia-ab12.webp',
+    'a host that starts the same' => 'https://files.test.evil.example/k3m9xq/bang-gia-ab12.webp',
+    'no scheme' => '//files.test/k3m9xq/bang-gia-ab12.webp',
+]);
+
+it('resolves a key under a website code and an old-layout key the same way, and reads both back', function (string $key): void {
+    config(['media.driver' => 'cloudflare', 'media.widths' => [320, 640, 960, 1280, 1600, 2048]]);
+
+    expect(mediaUrl($key))->toBe("https://files.test/{$key}")
+        ->and(mediaKeyFromUrl(mediaUrl($key, 640)))->toBe($key);
+})->with([
+    'website code' => 'k3m9xq/bang-gia-ab12.webp',
+    'website code with year and month' => 'k3m9xq/2026/04/bang-gia-ab12.webp',
+    'old layout' => 'co-khi-chinh-xac-an-vinh/library/bang-gia-7ca90eafe212.webp',
+]);

@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support;
 
+use App\Modules\Cms\Validation\ValidPageJson;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Services\MediaUrlResolver;
+use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\RichTextSanitizer;
 use App\Modules\Theme\Components\StyleProps;
 use App\Modules\Theme\Rendering\RichHtml;
 
@@ -22,9 +25,11 @@ use App\Modules\Theme\Rendering\RichHtml;
  * Pictures: the stored HTML names a library picture by its id (`img[data-media-id]`,
  * RichTextSanitizer::cms); the editor's HTML carries the picture's address instead, built from the
  * content-hash storage key, so no id reaches the browser. forEditor() turns ids into addresses,
- * forStorage() turns addresses of this site's library back into ids; an address that is not one of
- * this site's library pictures (another site, a pasted link) is counted, never dropped silently.
- * Each direction costs one media query whatever the number of pictures. Holds no state.
+ * forStorage() turns addresses of this site's library back into ids and sanitizes the result: the
+ * ids it judges are those of the very HTML it returns, which is what is stored. A picture that is
+ * not one of this site's library (another site, a pasted link) is counted, never dropped silently.
+ * Each direction costs one media query whatever the number of pictures (forStorage a second one only
+ * when a text names pictures both ways, by address and by id). Holds no state.
  */
 final readonly class EntryProseBody
 {
@@ -37,13 +42,22 @@ final readonly class EntryProseBody
     /** The editor's width for a picture (the CDN resizes on demand). */
     private const int EDITOR_WIDTH = 1200;
 
+    /**
+     * The longest text forStorage() judges (bytes): what a body may hold, plus a margin for the editor's
+     * form (an address is longer than an id). Anything longer is over ValidPageJson::MAX_BYTES as it is.
+     */
+    public const int MAX_SENT_BYTES = ValidPageJson::MAX_BYTES + 65_536;
+
+    /** The longest text forStorage() judges (characters): the same, for a text of many short tags. */
+    private const int MAX_SENT_CHARS = ValidPageJson::MAX_HTML_CHARS + 65_536;
+
     /** The picture attributes the CMS profile keeps besides the id (RichTextSanitizer::cms). */
     private const array KEPT = ['alt', 'data-size', 'data-align'];
 
     /** An img tag; a quoted value may hold a `>` (older serializers leave it unescaped). */
     private const string IMG = '~<img\b((?:[^>"\']++|"[^"]*+"|\'[^\']*+\')*+)>~i';
 
-    public function __construct(private MediaUrlResolver $urls) {}
+    public function __construct(private MediaUrlResolver $urls, private RichTextSanitizer $sanitizer) {}
 
     /**
      * How the editor shows $blocks: the document in the editor's form, the look props of its block
@@ -86,7 +100,7 @@ final readonly class EntryProseBody
     /**
      * The body to store for the editor's document: no block when it holds nothing to show, else the
      * one formatted-text block with its look props. `foreign` counts pictures that are not this
-     * site's library pictures (left in the HTML; the sanitizer would drop them).
+     * site's library pictures (a body holding any must not be saved).
      *
      * @param  array<string, mixed>  $look
      * @return array{blocks: list<array{type: string, props: array<string, mixed>}>, foreign: int}
@@ -94,7 +108,8 @@ final readonly class EntryProseBody
     public function write(string $html, array $look): array
     {
         $stored = $this->forStorage($html);
-        if (self::isBlank($stored['html'])) {
+        // A text too long to judge is never a blank one: ValidPageJson refuses it, and nothing is stored.
+        if ($stored['foreign'] === 0 && ! self::tooLong($html) && self::isBlank($stored['html'])) {
             return ['blocks' => [], 'foreign' => 0];
         }
 
@@ -132,18 +147,47 @@ final readonly class EntryProseBody
     }
 
     /**
-     * The editor's HTML → stored: each picture whose address is one of this site's library pictures
-     * names it by id (address dropped); a tag already naming a picture by id keeps that id (the page
-     * draws only this site's pictures); any other picture is left as it is and counted.
+     * The editor's HTML → stored, sanitized: each picture whose address is one of this site's library
+     * pictures names it by id (address dropped); a tag already naming a picture by id keeps that id only
+     * when it is one of this site's library pictures; any other picture is counted as foreign. The
+     * HTML is for storing only when `foreign` is 0. A text too long for any body is returned as sent,
+     * unjudged: ValidPageJson, which every road runs on what it stores, refuses it.
      *
      * @return array{html: string, foreign: int}
      */
     public function forStorage(string $html): array
     {
-        if (stripos($html, '<img') === false) {
+        if (self::tooLong($html)) {
             return ['html' => $html, 'foreign' => 0];
         }
 
+        [$named, $known, $foreign] = $this->nameById($html);
+        $stored = $this->sanitizer->cms($named);
+        // The body casts sanitize once more: that pass finds these same tags when the HTML has purifier's
+        // own shape or comes out of it unchanged; anything else is not what was judged, so it is refused.
+        if (! RichHtml::looksSanitized($stored) && $this->sanitizer->cms($stored) !== $stored) {
+            $foreign = max(1, $foreign);
+        }
+
+        return ['html' => $stored, 'foreign' => $foreign + self::foreignIn($stored, $known)];
+    }
+
+    /** Whether a text is longer than any body may hold; ValidPageJson refuses it, so it is not read. */
+    private static function tooLong(string $html): bool
+    {
+        return strlen($html) > self::MAX_SENT_BYTES || mb_strlen($html) > self::MAX_SENT_CHARS;
+    }
+
+    /**
+     * Each picture whose address is one of this site's library pictures named by its id, the address
+     * deciding over an id sent with it. A tag naming a picture by id alone is left for foreignIn(); any
+     * other is taken out and counted. Reads the tags as the browser writes them: it converts, it does
+     * not protect (a tag it cannot read is judged, like every other, in the sanitized HTML).
+     *
+     * @return array{0: string, 1: array<int, true>, 2: int} the HTML, the ids put in, the pictures taken out
+     */
+    private function nameById(string $html): array
+    {
         preg_match_all(self::IMG, $html, $matches);
         $keys = [];
         foreach ($matches[1] as $raw) {
@@ -154,27 +198,64 @@ final readonly class EntryProseBody
         }
         $ids = $keys === [] ? [] : Media::withTrashed()->whereIn('storage_key', array_keys($keys))->pluck('id', 'storage_key')->all();
 
+        $known = [];
         $foreign = 0;
-        $out = preg_replace_callback(self::IMG, function (array $match) use ($ids, &$foreign): string {
+        $out = preg_replace_callback(self::IMG, function (array $match) use ($ids, &$known, &$foreign): string {
             $attributes = self::attributes($match[1]);
             $key = $this->keyOf($attributes);
-            $id = $key !== null ? ($ids[$key] ?? null) : null;
-            // A tag already in the stored form keeps its id (only the site's own pictures are drawn).
-            $id ??= filter_var($attributes['data-media-id'] ?? '', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) ?: null;
-            if (! is_numeric($id)) {
-                $foreign++;
-
+            if ($key === null && self::sentId($attributes) !== null) {
                 return $match[0];
             }
+            $id = $key !== null ? Cast::int($ids[$key] ?? null) : 0;
+            if ($id < 1) {
+                $foreign++;
 
-            return self::tag('data-media-id="'.(int) $id.'"', $attributes);
+                return '';
+            }
+            $known[$id] = true;
+
+            return self::tag('data-media-id="'.$id.'"', $attributes);
         }, $html);
 
-        if ($out === null) {
-            return ['html' => $html, 'foreign' => max(1, count($matches[0]))];
+        // A pattern that failed (backtrack limit): nothing was converted, so every picture is refused.
+        return $out === null ? [$html, [], max(1, count($matches[0]))] : [$out, $known, $foreign];
+    }
+
+    /**
+     * How many pictures of $stored (RichTextSanitizer::cms output: every `<` opens a tag, every value is
+     * double-quoted and escaped) name no picture of this site's library, Trash included. The browser
+     * never gets an id (forEditor), so none is trusted: those not in $known, just read from the library,
+     * are looked up — the tenant scope and RLS read only this site's rows, and none without a site.
+     *
+     * @param  array<int, true>  $known
+     */
+    private static function foreignIn(string $stored, array $known): int
+    {
+        $found = preg_match_all('~<img\b([^>]*)>~i', $stored, $matches);
+        if ($found === false) {
+            return 1;
         }
 
-        return ['html' => $out, 'foreign' => $foreign];
+        $named = array_map(static fn (string $raw): ?int => self::sentId(self::attributes($raw)), $matches[1]);
+        $unknown = array_values(array_unique(array_filter($named, static fn (?int $id): bool => $id !== null && ! isset($known[$id]))));
+        $own = $known + ($unknown === [] ? [] : array_fill_keys(
+            array_map(Cast::int(...), Media::withTrashed()->whereIn('id', $unknown)->pluck('id')->all()),
+            true,
+        ));
+
+        return count(array_filter($named, static fn (?int $id): bool => $id === null || ! isset($own[$id])));
+    }
+
+    /**
+     * The library id a tag in the stored form names, or null.
+     *
+     * @param  array<string, string>  $attributes
+     */
+    private static function sentId(array $attributes): ?int
+    {
+        $id = filter_var($attributes['data-media-id'] ?? '', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+
+        return is_int($id) ? $id : null;
     }
 
     /**

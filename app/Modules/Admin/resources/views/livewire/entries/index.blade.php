@@ -159,35 +159,28 @@
          list), the title row (the name, then the (?) guide and the main button as one group at the end of the row),
          then one line on what the list holds. Below 600, or on a short landscape screen, the way back is the menu, so
          the trail gives its room to the list and the line under the name is its short phone wording. --}}
-    <header class="flex flex-col gap-1">
-        <x-bs-admin::breadcrumb data-guide="crumb" class="max-[599.98px]:hidden [@media(max-height:500px)]:hidden" :items="[
+    <x-bs-admin::screen-head :title="$pageTitle" gap="0.75rem" title-id="entries-title"
+        :crumb="[
             ['label' => $sectionLabel, 'url' => route('admin.entries.index', $sectionKey ? ['section' => $sectionKey] : [])],
             ['label' => __('admin.list')],
-        ]" />
-        <x-bs-admin::title-row :title="$pageTitle" title-id="entries-title">
-            <x-slot:help>
-                <x-bs-admin::guide :guide="$guide" />
-            </x-slot:help>
-            {{-- Only with the right to create; a member limited to some categories gets the page list's button locked,
-                 with the reason (a page has no category). --}}
-            @if ($addLock)
-                <x-bs-admin::button color="primary" class="shrink-0 aria-disabled:cursor-not-allowed aria-disabled:opacity-60" data-guide="add" aria-disabled="true" :title="$addLock"
-                    :aria-label="__('entries.add_'.$type).' — '.$addLock" x-on:click="$bsToast({{ $lockToast($addLock) }})"
-                    :label="__('entries.add_'.$type)" :short="__('admin.list.add_short')">
-                    <x-bs-admin::icon name="ri-lock" class="size-4" />
-                </x-bs-admin::button>
-            @elseif ($canCreate)
-                <x-bs-admin::button color="primary" class="shrink-0" data-guide="add" :href="route('admin.entries.create', $sectionKey ? ['section' => $sectionKey] : [])"
-                    :label="__('entries.add_'.$type)" :short="__('admin.list.add_short')">
-                    <x-bs-admin::icon name="ri-add" class="size-4" />
-                </x-bs-admin::button>
-            @endif
-        </x-bs-admin::title-row>
-        <p class="m-0 text-body text-text-muted [overflow-wrap:anywhere]">
-            <span data-desc="full" class="max-[599.98px]:hidden [@media(max-height:500px)]:hidden">{{ __('entries.desc_'.$type, ['label' => mb_strtolower(mb_substr($sectionLabel, 0, 1)).mb_substr($sectionLabel, 1)]) }}</span>
-            <span data-desc="short" class="hidden max-[599.98px]:inline [@media(max-height:500px)]:inline">{{ __('entries.mdesc_'.$type) }}</span>
-        </p>
-    </header>
+        ]"
+        :desc="__('entries.desc_'.$type, ['label' => mb_strtolower(mb_substr($sectionLabel, 0, 1)).mb_substr($sectionLabel, 1)])"
+        :mdesc="__('entries.mdesc_'.$type)" :guide="$guide">
+        {{-- Only with the right to create; a member limited to some categories gets the page list's button locked,
+             with the reason (a page has no category). --}}
+        @if ($addLock)
+            <x-bs-admin::button color="primary" class="shrink-0" data-guide="add" aria-disabled="true" :title="$addLock"
+                :aria-label="__('entries.add_'.$type).' — '.$addLock" x-on:click="$bsToast({{ $lockToast($addLock) }})"
+                :label="__('entries.add_'.$type)" :short="__('admin.list.add_short')">
+                <x-bs-admin::icon name="ri-lock" class="size-4" />
+            </x-bs-admin::button>
+        @elseif ($canCreate)
+            <x-bs-admin::button color="primary" class="shrink-0" data-guide="add" :href="route('admin.entries.create', $sectionKey ? ['section' => $sectionKey] : [])"
+                :label="__('entries.add_'.$type)" :short="__('admin.list.add_short')">
+                <x-bs-admin::icon name="ri-add" class="size-4" />
+            </x-bs-admin::button>
+        @endif
+    </x-bs-admin::screen-head>
 
     {{-- Where the member stands here: their role, how this section publishes (straight, or through its approval
          workflow — then the card takes the accent tint) and what they may do. It stays until they press "Đã hiểu",
@@ -236,7 +229,27 @@
                  xNoFit: false,
                  seen: '',
                  ro: null,
-                 destroy() { this.ro?.disconnect(); },
+                 {{-- A row tick answers on the spot and several quick ticks go to the server as one request: the box,
+                      the row tint and $wire.selected change here; the server then draws the bulk bar for the whole pick. An answer that left
+                      before a later tick must not undo it on screen, so every answer is followed by repick(). --}}
+                 pickT: null,
+                 pick(box, id) {
+                     const on = box.getAttribute('aria-checked') !== 'true';
+                     this.tick(box, on);
+                     this.$wire.selected = [...this.$wire.selected.filter((u) => u !== id), ...(on ? [id] : [])];
+                     clearTimeout(this.pickT);
+                     this.pickT = setTimeout(() => this.$wire.$refresh(), 250);
+                 },
+                 tick(box, on) {
+                     if ((box.getAttribute('aria-checked') === 'true') === on) { return; }
+                     const row = box.closest('.list-r'), mark = box.querySelector('.list-box');
+                     box.setAttribute('aria-checked', on ? 'true' : 'false');
+                     on ? row?.setAttribute('data-sel', '1') : row?.removeAttribute('data-sel');
+                     mark?.querySelector('.list-box-i')?.remove();
+                     if (on && mark && this.$refs.tick) { mark.append(this.$refs.tick.content.cloneNode(true)); }
+                 },
+                 repick() { this.$refs.rows?.querySelectorAll('.list-r[data-rk]').forEach((row) => { const box = row.querySelector('.list-ck'); if (box) { this.tick(box, this.$wire.selected.includes(row.dataset.rk)); } }); },
+                 destroy() { this.ro?.disconnect(); clearTimeout(this.pickT); },
                  size(force = false) { const w = this.$refs.rows?.clientWidth ?? 0, rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16, boost = window.bsListFold.boostPx(), key = w + ':' + boost; if (! force && key === this.seen) { return; } this.seen = key; this.mode = w < 37.5 * rem ? 'card' : (w < 56.25 * rem ? 'line' : 'cols'); this.$nextTick(() => this.foldCols(boost)); },
                  {{-- a side column shows whenever the name text keeps the shared minimum beside it: as the table narrows or the text grows, the category and then the author fold into the line under the name. One pass after the chosen columns are drawn (next tick): clear the fold, read every width, write the fold once. The name text's room is the name cell less what stands beside the text in it (padding, the cover, the indent, the ✎), read on the first row. --}}
                  {{-- the rows stay hidden (visibility, so they can still be measured) from the first paint until this first pass has folded them: no flash of columns that then fold --}}
@@ -295,7 +308,7 @@
                  get vStep() { return this.$wire.cols.includes('step'); },
                  get vViews() { return this.$wire.cols.includes('views'); },
              }"
-             x-init="size(true); ro = new ResizeObserver(() => size()); ro.observe($el); $watch('$wire.cols', () => $nextTick(() => size(true))); $wire.$hook('commit', ({ succeed }) => succeed(() => $nextTick(() => size(true))))">
+             x-init="size(true); ro = new ResizeObserver(() => size()); ro.observe($el); $watch('$wire.cols', () => $nextTick(() => size(true))); $wire.$hook('commit', ({ succeed }) => succeed(() => $nextTick(() => { repick(); size(true); })))">
             <div class="flex flex-col gap-3 pb-3 min-[600px]:px-4 min-[600px]:pt-4 min-[900px]:pt-3 @min-[56.25rem]/lt:flex-row @min-[56.25rem]/lt:flex-wrap @min-[56.25rem]/lt:items-center">
                 {{-- From 900 the search and the tools share a row: the search keeps room for its whole short hint
                      ("Ví dụ: bảng giá", sized in its own text size, so it grows with the member's text size) and takes
@@ -311,7 +324,7 @@
                             <x-bs-admin::list.check :checked="$allState" :label="$selectAllLabel" visible :wire:click="$selectAllCall" />
                         </div>
                     @endif
-                    <x-bs-admin::filter-panel data-guide="filters" class="ms-auto flex-nowrap min-[900px]:min-w-0 min-[900px]:shrink min-[900px]:flex-wrap @min-[56.25rem]/lt:ms-0 @min-[56.25rem]/lt:min-w-0 @min-[56.25rem]/lt:shrink @min-[56.25rem]/lt:flex-wrap" :sections="$sections"
+                    <x-bs-admin::filter-panel opens="sheet" data-guide="filters" class="ms-auto flex-nowrap min-[900px]:min-w-0 min-[900px]:shrink min-[900px]:flex-wrap @min-[56.25rem]/lt:ms-0 @min-[56.25rem]/lt:min-w-0 @min-[56.25rem]/lt:shrink @min-[56.25rem]/lt:flex-wrap" :sections="$sections"
                         :active="$filterCount" :active-narrow="$filterCountNarrow" :results="__('entries.show_n', ['n' => $fmt($matchCount), 'unit' => $noun])" clear="clearAllFilters" />
                     <x-bs-admin::sort-menu data-guide="sort" class="@min-[56.25rem]/lt:ms-auto @min-[56.25rem]/lt:in-data-[below=1]:ms-0" :options="$sortOptions" :active="$sortOn" :lit="! $sortIsDefault" set="setSort" />
                     <x-bs-admin::cols-menu data-guide="cols" class="hidden @min-[56.25rem]/lt:block" id="entries-cols" :options="$colOptions" :selected="$cols"
@@ -353,7 +366,7 @@
                             };
                         @endphp
                         <x-bs-admin::button size="sm" variant="soft" :color="$action['color']" :title="$action['title']" data-bulk="{{ $action['key'] }}"
-                            aria-disabled="{{ $action['ok'] > 0 ? 'false' : 'true' }}" class="aria-disabled:opacity-60" x-on:click="{{ $click }}">
+                            aria-disabled="{{ $action['ok'] > 0 ? 'false' : 'true' }}" x-on:click="{{ $click }}">
                             <x-bs-admin::icon :name="$action['icon']" class="size-4" /> {{ $action['label'] }}
                         </x-bs-admin::button>
                     @endforeach
@@ -384,6 +397,10 @@
                     @endif
                 </div>
             @endif
+            @if ($tab === 'trash')
+                <x-bs-admin::trash-note class="@max-[56.25rem]/lt:order-3" :text="__('entries.trash_note', ['days' => $num(\App\Modules\Cms\Support\EntryTrash::days())])" />
+            @endif
+            <template x-ref="tick"><x-bs-admin::icon name="ri-check" class="list-box-i" /></template>
             <div x-ref="rows" data-fold-wait class="min-w-0 @max-[56.25rem]/lt:order-3 max-[599.98px]:rounded-md max-[599.98px]:border max-[599.98px]:border-border max-[599.98px]:bg-surface max-[599.98px]:[&_.list-g]:border-t-0">
             <x-bs-admin::list :label="__('entries.list_label', ['label' => $sectionLabel])" :kind="$isPost ? 'posts' : null" :data-page-tree="$treeMode ? '1' : null"
                 busy="tab,setTab,search,sortKey,sortDir,sortBy,setSort,resetSort,page,gotoPage,turnPage,perPage,setPerPage,cursor,catF,langF,creatorF,templateF,transF,when,from,to,clearWhen,toggleFilterValue,resetFilterGroup,clearAllFilters,$refresh"
@@ -427,8 +444,8 @@
                         $title = $t?->title ?? __('entries.untitled');
                         $isSelected = in_array($entry->ulid, $selected, true);
                         $creator = $entry->author?->name;
-                        $parts = $creator ? preg_split('/\s+/', trim($creator)) : [];
-                        $initials = $parts ? mb_strtoupper(mb_substr($parts[0], 0, 1).(count($parts) > 1 ? mb_substr(end($parts), 0, 1) : '')) : '—';
+                        // board 05's disc: the first letters of the last two words, one letter for a one-word name
+                        $initials = ($creator ? \App\Modules\Admin\Support\DisplayName::initials($creator, fillOneWord: false) : '') ?: '—';
                         $c = $avatarPalette[$creator ? abs(crc32($creator)) % count($avatarPalette) : 0];
                         // "Sửa hôm nay, 10:20" … "Sửa 7 ngày trước", then the day; a scheduled one "Đăng lúc 23/11/2026 · 08:00"
                         $when = $siteTime->forDisplay($isScheduled ? $entry->published_at : $entry->updated_at);
@@ -438,6 +455,9 @@
                         $whenFull = $when ? \App\Modules\Admin\Support\EditedWhen::full($when) : null;
                         // a trashed row says when it goes for good («Tự xóa vĩnh viễn sau N ngày») instead of its last edit
                         $purgeText = null;
+                        // taken down at its end time (board 05): the date line says «Hết hạn dd/mm/yyyy»; the pill stays «Gỡ khỏi website»
+                        $expiredText = $entry->trashed() || $entry->status !== 'archived' || $entry->expires_at === null || $entry->expires_at->isFuture()
+                            ? null : __('entries.list_expired', ['date' => $siteTime->forDisplay($entry->expires_at)?->format('d/m/Y')]);
                         if ($trashed && $entry->deleted_at !== null) {
                             $daysLeft = \App\Modules\Cms\Support\EntryTrash::daysLeft($entry->deleted_at, $nowAt);
                             $purgeText = $daysLeft > 0 ? __('entries.trash_days_left', ['n' => $num($daysLeft)]) : __('entries.trash_goes_today');
@@ -478,7 +498,7 @@
                             <span class="list-g-tree" aria-hidden="true">@foreach ($rowGuides[$entry->ulid] as $g)<span class="list-gl" data-d="{{ $g['d'] }}" data-k="{{ $g['k'] }}"></span>@endforeach</span>
                         @endif
                         <x-bs-admin::list.cell col="chk">
-                            <x-bs-admin::list.check data-guide="row-check" :checked="$isSelected" :label="__('entries.select_named', ['title' => $title])" wire:click="toggleSelectAll(['{{ $entry->ulid }}'])" />
+                            <x-bs-admin::list.check data-guide="row-check" :checked="$isSelected" :label="__('entries.select_named', ['title' => $title])" x-on:click="pick($el, '{{ $entry->ulid }}')" />
                         </x-bs-admin::list.cell>
 
                         <x-bs-admin::list.cell col="main">
@@ -567,7 +587,9 @@
                                     @if ($purgeText)
                                         <span class="list-m" data-for="when" data-guide="row-purge">{{ $purgeText }}</span>
                                     @endif
-                                    @if ($whenText)
+                                    @if ($expiredText)
+                                        <span class="list-m" data-for="when" data-expired>{{ $expiredText }}</span>
+                                    @elseif ($whenText)
                                         <span class="list-m" data-for="when"><x-bs-admin::list.when :at="$when" :text="$whenText" :full="$whenFull" :exact="$isScheduled" /></span>
                                     @endif
                                 </x-bs-admin::list.meta>
@@ -665,7 +687,7 @@
                                     <div x-data="{ open: false, up: false, close(back) { this.open = false; if (back) { this.$refs.pill.focus() } } }" x-on:click.outside="open = false" x-on:keydown.escape="if (open) { $event.stopPropagation(); close(true) }" class="relative inline-block">
                                         <x-bs-admin::status-pill button x-ref="pill" :status="$status" aria-haspopup="menu" x-bind:aria-expanded="open.toString()" title="{{ __('entries.status_menu_label') }}"
                                             x-on:click="up = window.innerHeight - $el.getBoundingClientRect().bottom < 280; open = ! open; open && $nextTick(() => $focus.within($refs.menu).first())">{{ __('entries.status_'.$status) }}<span class="sr-only"> · {{ __('entries.status_menu_label') }}</span></x-bs-admin::status-pill>
-                                        <x-bs-admin::list.menu class="list-stm absolute left-0 z-30 mt-1 w-64 max-w-[calc(100vw-2rem)] rounded-lg border border-border bg-surface p-1 shadow-lg" x-bind:class="up && 'bottom-full mb-1 mt-0'" :label="__('entries.status_menu_label')">
+                                        <x-bs-admin::list.menu class="list-stm absolute left-0 z-30 mt-1 w-64 max-w-[calc(100vw-2rem)] rounded-lg border border-border bg-surface p-1 shadow-lg" x-bind:class="up && 'bottom-full mb-1 mt-0'" :label="__('entries.status_menu_label')" on-open>
                                             {{-- the menu's own name says the same, so a screen reader hears it once --}}
                                             <div class="list-lmh" aria-hidden="true">{{ __('entries.status_menu_label') }}</div>
                                             @foreach ($stOpts as $opt)
@@ -718,6 +740,10 @@
                                 </div>
                             @elseif ($out !== null)
                                 <div class="list-lk" data-guide="row-lock"><x-bs-admin::icon name="ri-lock" class="size-3 shrink-0" /><span>{{ $out }}</span></div>
+                            @elseif ($expiredText)
+                                <div class="list-st-meta" data-expired>
+                                    <span>{{ $expiredText }}</span>
+                                </div>
                             @elseif ($whenText)
                                 <div class="list-st-meta">
                                     <x-bs-admin::icon :name="$isScheduled ? 'ri-time' : 'ri-history'" class="size-3 shrink-0" />
@@ -757,7 +783,7 @@
                                             <x-bs-admin::icon name="ri-lock" class="size-4" /> {{ __('admin.view') }}
                                         </x-bs-admin::button>
                                     @else
-                                        <x-bs-admin::button size="sm" variant="soft" color="secondary" class="aria-disabled:cursor-not-allowed aria-disabled:opacity-60" aria-disabled="true" data-guide="row-view" :title="$out"
+                                        <x-bs-admin::button size="sm" variant="soft" color="secondary" aria-disabled="true" data-guide="row-view" :title="$out"
                                             :aria-label="__('entries.locked_view_named', ['title' => $title, 'why' => $outWhy])" x-on:click="$bsToast({{ $lockToast($out) }})">
                                             <x-bs-admin::icon name="ri-lock" class="size-4" /> {{ __('admin.view') }}
                                         </x-bs-admin::button>
@@ -815,7 +841,7 @@
                                             {{-- locked (the Home page; a colleague's record for a member who may remove only their own): the reason in a bubble on tap, hover or focus, taking no room --}}
                                             <span class="list-x" data-x="xt">
                                                 <x-bs-admin::list.lock-tip :why="$trashLock">
-                                                    <x-bs-admin::button size="sm" variant="outline" color="danger" aria-disabled="true" data-locked class="aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
+                                                    <x-bs-admin::button size="sm" variant="outline" color="danger" aria-disabled="true" data-locked
                                                         :aria-label="__('entries.row_btn_named', ['action' => __('entries.action_trash'), 'title' => $title]).' — '.$trashLock">
                                                         <x-bs-admin::icon name="ri-delete-bin" class="size-4" /> {{ __('entries.row_trash') }}
                                                     </x-bs-admin::button>
@@ -864,8 +890,8 @@
                                              (the reason under the first of the two otherwise); «Chuyển đến…» in every view, never on the Home page --}}
                                         @if ($may['move'])
                                             @if ($treeMode)
-                                                <x-bs-admin::list.menu-item icon="ri-arrow-up" data-move="up" wire:click="movePageStep('{{ $entry->ulid }}', 'up')">{{ __('entries.row_move_up') }}</x-bs-admin::list.menu-item>
-                                                <x-bs-admin::list.menu-item icon="ri-arrow-down" data-move="down" wire:click="movePageStep('{{ $entry->ulid }}', 'down')">{{ __('entries.row_move_down') }}</x-bs-admin::list.menu-item>
+                                                <x-bs-admin::list.menu-item icon="ri-arrow-up" data-move="up" data-repeat wire:click="movePageStep('{{ $entry->ulid }}', 'up')">{{ __('entries.row_move_up') }}</x-bs-admin::list.menu-item>
+                                                <x-bs-admin::list.menu-item icon="ri-arrow-down" data-move="down" data-repeat wire:click="movePageStep('{{ $entry->ulid }}', 'down')">{{ __('entries.row_move_down') }}</x-bs-admin::list.menu-item>
                                             @else
                                                 <x-bs-admin::list.menu-item icon="ri-arrow-up" data-move="up" :why="__('entries.move_off_why')" x-on:click="$bsToast({{ $lockToast(__('entries.move_off_why')) }})">{{ __('entries.row_move_up') }}</x-bs-admin::list.menu-item>
                                                 <x-bs-admin::list.menu-item icon="ri-arrow-down" data-move="down" off x-on:click="$bsToast({{ $lockToast(__('entries.move_off_why')) }})">{{ __('entries.row_move_down') }}</x-bs-admin::list.menu-item>

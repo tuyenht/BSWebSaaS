@@ -16,6 +16,9 @@
     // The «Giới hạn nơi được vào trang quản trị» card: the chip follows the saved limit, the rows show
     // while the drafted switch is on. A row's fault shows once it was left, the empty list and the
     // lock-out band once a save was tried (the server decides both, against the request's own address).
+    //
+    // The «Cho phép nhân viên hỗ trợ…» card: the chip follows the saved switch. Inside a support
+    // session the switch does not move and the lock line replaces its explanation.
     $glyph = 'size-[min(1.5rem,calc(1rem+var(--user-text-boost)))] shrink-0';
     $small = 'size-[min(1.5rem,calc(0.75rem+var(--user-text-boost)))] shrink-0';
     $chip = 'inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-caption font-semibold';
@@ -23,7 +26,7 @@
     $whenBad = $errors->has('reopen');
     $fieldLook = 'w-full min-w-0 rounded-md border bg-surface px-2.5 text-text placeholder:text-placeholder';
 @endphp
-<x-bs-admin::settings-shell active="advanced" :unsaved="$changes" :invalid="count($errors->keys())" live-errors first-error="adv-first-error">
+<x-bs-admin::settings-shell active="advanced" :guide="false" card="none" :unsaved="$changes" :invalid="count($errors->keys())" live-errors first-error="adv-first-error">
     <x-slot:aside>
         {{-- «Hướng dẫn»: the screen's questions and answers in a dialog (board 31's help). --}}
         <div x-data="{ help: false }">
@@ -302,6 +305,30 @@
                 </div>
             @endif
         </section>
+
+        <section class="@container/adv flex min-w-0 flex-col gap-4 rounded-md border border-border bg-surface p-[1.375rem] shadow-card max-md:rounded-none max-md:border-0 max-md:border-t max-md:border-border max-md:bg-transparent max-md:px-0 max-md:pt-5 max-md:pb-5 max-md:shadow-none"
+                 aria-labelledby="adv-sp-h" id="adv-sp" data-adv-support>
+            <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                <h2 id="adv-sp-h" class="min-w-0 flex-[1_1_12em] text-[min(1.375rem,calc(1rem+var(--user-text-boost)))] leading-[1.4] font-semibold break-words text-text-strong">{{ __('admin.adv.sp.title') }}</h2>
+                @if ($supportSavedOn)
+                    <span class="{{ $chip }} bg-success-soft text-success-text" data-adv-support-chip="on"><x-bs-admin::icon name="ri-checkbox-circle" class="{{ $small }}" />{{ __('admin.adv.sp.chip_on') }}</span>
+                @else
+                    <span class="{{ $chip }} bg-surface-muted text-text-muted" data-adv-support-chip="off"><x-bs-admin::icon name="ri-checkbox-blank-circle" class="{{ $small }}" />{{ __('admin.adv.sp.chip_off') }}</span>
+                @endif
+                <span class="inline-flex min-h-hit shrink-0 items-center">
+                    <button type="button" class="switch hit-area" role="switch" aria-checked="{{ $supportOn ? 'true' : 'false' }}" aria-labelledby="adv-sp-h" aria-describedby="adv-sp-d"
+                            @if ($readOnly || $inSupport) disabled aria-disabled="true" @else wire:click="toggleSupport" @endif></button>
+                </span>
+            </div>
+
+            @if ($inSupport)
+                <p class="m-0 flex max-w-[46rem] items-start gap-1.5 font-medium text-warning-text [text-wrap:pretty]" id="adv-sp-d" data-adv-support-locked>
+                    <x-bs-admin::icon name="ri-lock" class="{{ $glyph }} mt-0.5" /><span>{{ __('admin.support.locked') }}</span>
+                </p>
+            @else
+                <p class="m-0 max-w-[46rem] text-text [text-wrap:pretty]" id="adv-sp-d">{{ __('admin.adv.sp.lead', ['platform' => $platform]) }}</p>
+            @endif
+        </section>
     </div>
 
     {{-- «Bật mã nhúng thêm cho website?»: asked before the first save that turns code on, never after. --}}
@@ -322,7 +349,7 @@
                 <x-bs-admin::button variant="outline" color="secondary" x-on:click="hide()">{{ __('admin.cancel') }}</x-bs-admin::button>
                 <x-bs-admin::button color="primary" data-adv-ask-ok aria-disabled="true" x-bind:aria-disabled="ack ? 'false' : 'true'"
                                     :title="__('admin.adv.cd.ask_ok_need')" x-bind:title="ack ? {{ \Illuminate\Support\Js::from(__('admin.adv.cd.ask_ok_title')) }} : {{ \Illuminate\Support\Js::from(__('admin.adv.cd.ask_ok_need')) }}"
-                                    class="aria-disabled:cursor-not-allowed aria-disabled:opacity-60" x-on:click="if (ack) { $wire.save(true); }"
+                                    x-on:click="if (ack) { $wire.save(true); }"
                                     wire:loading.attr="aria-busy" wire:target="save">
                     <x-bs-admin::icon name="ri-save-3" class="{{ $glyph }}" />{{ __('admin.adv.cd.ask_ok') }}
                 </x-bs-admin::button>

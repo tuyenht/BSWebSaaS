@@ -10,7 +10,7 @@
 @endphp
 <div x-data="{ active: @js($first), keys: @js($keys), move(d) { const i = this.keys.indexOf(this.active); this.active = this.keys[(i + d + this.keys.length) % this.keys.length]; } }"
      {{ $attributes }}>
-    <div role="tablist" class="flex gap-1 border-b border-border">
+    <div role="tablist" class="flex gap-1 border-b border-border-strong">
         @foreach ($tabs as $key => $label)
             <button type="button" role="tab"
                     :aria-selected="active === @js($key) ? 'true' : 'false'"

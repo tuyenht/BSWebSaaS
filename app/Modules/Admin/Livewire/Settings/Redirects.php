@@ -6,6 +6,7 @@ namespace App\Modules\Admin\Livewire\Settings;
 
 use App\Modules\Admin\Support\Redirects\RedirectBook;
 use App\Modules\Admin\Support\Redirects\RedirectDirectory;
+use App\Modules\Admin\Support\Redirects\RedirectImport;
 use App\Modules\Admin\Support\SeoFields;
 use App\Modules\Cms\Models\Redirect;
 use App\Modules\Cms\Routing\PathBuilder;
@@ -16,6 +17,7 @@ use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
+use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -25,8 +27,13 @@ use Illuminate\Support\Str;
 use Illuminate\View\View;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
+use Livewire\Attributes\Renderless;
 use Livewire\Attributes\Url;
 use Livewire\Component;
+use Livewire\Features\SupportEvents\Event;
+use Livewire\Features\SupportFileUploads\FileUploadConfiguration;
+use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
+use Livewire\Features\SupportFileUploads\WithFileUploads;
 
 /**
  * «Chuyển hướng» (design board c-chuyen-huong): the website's redirects — the ones the system adds
@@ -48,10 +55,21 @@ use Livewire\Component;
  * on its own as well (external()): super_admin passes every policy, never the switch. Rows to another
  * website that already exist stay listed while it is off, marked as not running (the storefront
  * ignores them). An old address under a sign-in or /admin path is refused (RedirectRules).
+ *
+ * «Nhập từ tệp» takes a CSV file (RedirectImport): the file is uploaded, checked and shown as a
+ * preview — the rows that will be added and each row that will be skipped, with why — and nothing
+ * is written until «Nhập N dòng». The import reads the file again and writes in one transaction.
  */
 #[Layout('admin::layouts.app')]
 final class Redirects extends Component
 {
+    use WithFileUploads {
+        _startUpload as private uploadStart;
+        _finishUpload as private uploadFinish;
+        _uploadErrored as private uploadErrored;
+        _removeUpload as private uploadRemove;
+    }
+
     public const string PREFS = 'settings.redirects';
 
     /** @var list<int> */
@@ -111,6 +129,35 @@ final class Redirects extends Component
     public string $edTo = '';
 
     public int $edCode = 301;
+
+    // ── «Nhập từ tệp» ───────────────────────────────────────────────────────
+
+    public bool $csvOpen = false;
+
+    /** The file chosen, kept until it is imported or the dialog closes. */
+    public ?TemporaryUploadedFile $csvFile = null;
+
+    /** What is wrong with the file as a whole ('' when nothing). */
+    #[Locked]
+    public string $csvError = '';
+
+    /** Whether the preview of the chosen file is shown. */
+    #[Locked]
+    public bool $csvReady = false;
+
+    /** @var list<array{locale: string, from: string, to: string, code: int}> the first rows that will be added */
+    #[Locked]
+    public array $csvOk = [];
+
+    /** @var list<string> the first rows that will be skipped, each with why */
+    #[Locked]
+    public array $csvErrs = [];
+
+    #[Locked]
+    public int $csvOkN = 0;
+
+    #[Locked]
+    public int $csvErrN = 0;
 
     // ── «Xóa vĩnh viễn» ─────────────────────────────────────────────────────
 
@@ -267,6 +314,7 @@ final class Redirects extends Component
         ]);
     }
 
+    #[Renderless]
     public function closeEditor(): void
     {
         $this->authorized();
@@ -310,6 +358,151 @@ final class Redirects extends Component
         $this->notify($adding
             ? __('admin.rd.toast_added', ['from' => $row->from_path, 'to' => $row->to_path])
             : __('admin.rd.toast_saved', ['from' => $row->from_path]));
+    }
+
+    // ── Import from a file ──────────────────────────────────────────────────
+
+    /** How many rows of each list the preview shows. */
+    public const int CSV_SHOW = 100;
+
+    public function openCsv(): void
+    {
+        $this->authorized();
+        $this->csvReset();
+        $this->csvOpen = true;
+    }
+
+    #[Renderless]
+    public function closeCsv(): void
+    {
+        $this->authorized();
+        $this->csvReset();
+        $this->csvOpen = false;
+    }
+
+    /**
+     * The dialog closed in the browser (Escape, the backdrop, its ×) sets csvOpen through entangle
+     * without calling closeCsv(): the chosen file is deleted and the preview cleared here too.
+     */
+    public function updatedCsvOpen(bool $open): void
+    {
+        $this->authorized();
+        if (! $open) {
+            $this->csvReset();
+        }
+    }
+
+    /**
+     * Only this screen's own file field may start an upload, and only for a member with the right.
+     *
+     * @param  list<array{name: string, size: int, type: string}>  $fileInfo
+     */
+    #[Renderless]
+    public function _startUpload(string $name, array $fileInfo, bool $isMultiple): void
+    {
+        $this->authorized();
+        abort_unless($name === 'csvFile' && ! $isMultiple, 403);
+        $this->uploadStart($name, $fileInfo, $isMultiple);
+    }
+
+    /**
+     * $tmpPath: the signed reference(s) of the stored file, passed on untouched (Livewire checks them).
+     * A file chosen while another one's preview shows replaces it: the earlier file is deleted once
+     * the new one is taken.
+     */
+    public function _finishUpload(string $name, mixed $tmpPath, bool $isMultiple, bool $append = true): void
+    {
+        $this->authorized();
+        abort_unless($name === 'csvFile' && ! $isMultiple, 403);
+        $before = $this->csvFile;
+        $this->uploadFinish($name, $tmpPath, $isMultiple, $append);
+        if ($before instanceof TemporaryUploadedFile && $before->getFilename() !== $this->csvFileName()) {
+            self::deleteUpload($before);
+        }
+    }
+
+    /**
+     * The upload endpoint refused the file. With its reasons (the file is over the 1 MB the endpoint
+     * takes, or arrived broken: config/livewire.php) the screen says what to do in the dialog's own
+     * words, like the size check on a file it reads; without them, Livewire's own message.
+     */
+    public function _uploadErrored(string $name, mixed $errorsInJson, bool $isMultiple): void
+    {
+        $this->authorized();
+        abort_unless($name === 'csvFile' && ! $isMultiple, 403);
+        $this->csvReset();
+        $refused = is_string($errorsInJson) ? json_decode($errorsInJson, true) : null;
+        if (is_array($refused) && is_array($refused['errors'] ?? null) && $refused['errors'] !== []) {
+            $event = $this->dispatch('upload:errored', name: $name);
+            if ($event instanceof Event) {
+                $event->self();
+            }
+            $this->csvError = (string) __('admin.rd.csv_err_size');
+
+            return;
+        }
+        $this->uploadErrored($name, null, $isMultiple);
+    }
+
+    public function _removeUpload(string $name, mixed $tmpFilename): void
+    {
+        $this->authorized();
+        abort_unless($name === 'csvFile', 403);
+        $file = $this->csvFile;
+        $this->uploadRemove($name, $tmpFilename);
+        if ($file instanceof TemporaryUploadedFile && $this->csvFileName() === null) {
+            self::deleteUpload($file);
+        }
+    }
+
+    /** The file arrived: show what an import would do now. */
+    public function updatedCsvFile(): void
+    {
+        $this->authorized();
+        $file = $this->csvFile;
+        $this->csvReset(keepFile: true);
+        if (! $file instanceof TemporaryUploadedFile) {
+            return;
+        }
+        $result = $this->csvRun($file, write: false);
+        if ($result === null) {
+            $this->dropCsvFile();
+
+            return;
+        }
+        $this->csvOkN = count($result['ok']);
+        $this->csvErrN = count($result['errors']);
+        $this->csvOk = array_slice($result['ok'], 0, self::CSV_SHOW);
+        $this->csvErrs = array_slice($result['errors'], 0, self::CSV_SHOW);
+        $this->csvReady = true;
+    }
+
+    /** «Nhập N dòng»: the file is read and checked again, and its good rows written together. */
+    public function importCsv(): void
+    {
+        $this->authorized();
+        $file = $this->csvFile;
+        if (! $this->csvReady || ! $file instanceof TemporaryUploadedFile) {
+            return;
+        }
+        $result = $this->csvRun($file, write: true);
+        if ($result === null) {
+            $this->csvReady = false;
+            $this->dropCsvFile();
+
+            return;
+        }
+        $this->dropCsvFile();
+        $this->csvReset();
+        $this->csvOpen = false;
+        $this->cursor = '';
+        $n = count($result['ok']);
+        $skipped = count($result['errors']);
+        $this->notify(match (true) {
+            $n === 0 => __('admin.rd.csv_none'),
+            $skipped > 0 => __('admin.rd.csv_done_skipped', ['n' => $this->num($n), 'm' => $this->num($skipped)]),
+            default => __('admin.rd.csv_done', ['n' => $this->num($n)]),
+        }, $n > 0 ? 'success' : 'info');
     }
 
     // ── Trash, restore, kind ────────────────────────────────────────────────
@@ -393,6 +586,7 @@ final class Redirects extends Component
         $this->purgeOpen = true;
     }
 
+    #[Renderless]
     public function cancelPurge(): void
     {
         $this->authorized();
@@ -489,6 +683,67 @@ final class Redirects extends Component
     }
 
     // ── Helpers ─────────────────────────────────────────────────────────────
+
+    /**
+     * Read the file and run its rows (RedirectImport::run). Null when the file as a whole is refused
+     * or the database failed: the reason is in csvError.
+     *
+     * @return array{ok: list<array{locale: string, from: string, to: string, code: int}>, errors: list<string>}|null
+     */
+    private function csvRun(TemporaryUploadedFile $file, bool $write): ?array
+    {
+        $import = app(RedirectImport::class);
+        $read = $import->readFile($file);
+        if (isset($read['error'])) {
+            $this->csvError = $read['error'];
+
+            return null;
+        }
+        try {
+            return $import->run($read['rows'], $this->hosts(), $this->external(), $write);
+        } catch (QueryException $e) {
+            report($e);
+            $this->csvError = (string) __('admin.rd.csv_failed');
+
+            return null;
+        }
+    }
+
+    private function csvReset(bool $keepFile = false): void
+    {
+        if (! $keepFile) {
+            $this->dropCsvFile();
+        }
+        $this->resetErrorBag('csvFile');
+        $this->csvError = '';
+        $this->csvReady = false;
+        $this->csvOk = $this->csvErrs = [];
+        $this->csvOkN = $this->csvErrN = 0;
+    }
+
+    private function dropCsvFile(): void
+    {
+        if ($this->csvFile instanceof TemporaryUploadedFile) {
+            self::deleteUpload($this->csvFile);
+        }
+        $this->csvFile = null;
+    }
+
+    /** The chosen file's name on the temporary disk, read afresh (a Livewire call may have replaced it). */
+    private function csvFileName(): ?string
+    {
+        return $this->csvFile?->getFilename();
+    }
+
+    /** A temporary upload and the note of its name and type Livewire keeps beside it ('<file>.json'). */
+    private static function deleteUpload(TemporaryUploadedFile $file): void
+    {
+        $file->delete();
+        $storage = FileUploadConfiguration::storage();
+        if ($storage instanceof Filesystem) {
+            $storage->delete(Cast::string(FileUploadConfiguration::path($file->getFilename().'.json')));
+        }
+    }
 
     /**
      * Check the dialog's fields; the errors land in the error bag under edFrom / edTo.

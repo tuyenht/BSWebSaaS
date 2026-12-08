@@ -4,9 +4,12 @@ namespace App\Modules\Admin\Livewire;
 
 use App\Modules\Admin\Livewire\Concerns\FocusesAuthField;
 use App\Modules\Admin\Livewire\Concerns\SwitchesLocale;
+use App\Modules\Admin\Support\AccountHostMissing;
 use App\Modules\Admin\Support\AdminPlane;
+use App\Modules\Admin\Support\ClientAddress;
 use App\Modules\Admin\Support\EmailOtp;
 use App\Modules\Admin\Support\LoginTurnstile;
+use App\Modules\Admin\Support\PasskeySignIn;
 use App\Modules\Admin\Support\TenantMailer;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
@@ -86,13 +89,24 @@ final class Login extends Component
             return null;
         }
 
-        $key = 'admin-login:'.sha1(Str::lower($this->email).'|'.$ip);
-        $ipKey = 'admin-login-ip:'.sha1($ip);
+        $key = 'admin-login:'.sha1(Str::lower($this->email).'|'.ClientAddress::bucket($ip));
+        $ipKey = 'admin-login-ip:'.sha1(ClientAddress::bucket($ip));
 
         // Two ceilings: MAX_ATTEMPTS per email+IP (targeted) and MAX_IP_ATTEMPTS failed attempts per IP
-        // across every email (spraying). Whichever trips first blocks the attempt.
-        if (RateLimiter::tooManyAttempts($key, self::MAX_ATTEMPTS) || RateLimiter::tooManyAttempts($ipKey, self::MAX_IP_ATTEMPTS)) {
-            $seconds = max(RateLimiter::availableIn($key), RateLimiter::availableIn($ipKey));
+        // across every email (spraying). Whichever trips first blocks the attempt. Each try is counted
+        // before its password is checked (an atomic increment), so tries sent side by side get no more
+        // checks between them than the ceilings allow. Only wrong passwords stay counted: a try refused
+        // here was never checked, so the other ceiling gives it back, and a right password clears the
+        // per-email count and gives its per-IP count back below.
+        $overEmail = RateLimiter::hit($key, self::DECAY_SECONDS) > self::MAX_ATTEMPTS;
+        $overIp = ! $overEmail && RateLimiter::hit($ipKey, self::DECAY_SECONDS) > self::MAX_IP_ATTEMPTS;
+        // the window this try was counted in (its end, to the second), so a give-back below lands only there
+        $ipWindowEnd = now()->getTimestamp() + RateLimiter::availableIn($ipKey);
+        if ($overEmail || $overIp) {
+            if ($overIp) {
+                RateLimiter::decrement($key, self::DECAY_SECONDS);
+            }
+            $seconds = max(1, RateLimiter::availableIn($key), RateLimiter::availableIn($ipKey));
             Audit::record('auth.login.throttled', [
                 'actor_label' => $this->email,
                 'meta' => ['available_in' => $seconds],
@@ -106,8 +120,6 @@ final class Login extends Component
         $credentials = ['email' => $this->email, 'password' => $this->password];
 
         if (! Auth::validate($credentials)) {
-            RateLimiter::hit($key, self::DECAY_SECONDS);
-            RateLimiter::hit($ipKey, self::DECAY_SECONDS);
             Audit::record('auth.login.failed', [
                 'actor_label' => $this->email,
                 'meta' => ['reason' => 'invalid_credentials'],
@@ -136,8 +148,6 @@ final class Login extends Component
         // (no operator-host user enumeration) and counts against the throttle so the operator login
         // cannot be probed. EnsurePlatformAccess stays the authoritative gate on protected routes.
         if (AdminPlane::isPlatform() && ! app(PlatformAccess::class)->isOperator($user)) {
-            RateLimiter::hit($key, self::DECAY_SECONDS);
-            RateLimiter::hit($ipKey, self::DECAY_SECONDS);
             Audit::record('auth.login.platform_denied', [
                 'actor_label' => $this->email,
                 'meta' => ['user_id' => $user->getAuthIdentifier()],
@@ -153,8 +163,14 @@ final class Login extends Component
         // is refused on the platform plane still accumulates the counter and locks out at MAX_ATTEMPTS
         // identically to a wrong password (no throttle-timing oracle distinguishing a valid non-operator
         // from a bad password). The per-IP spray ceiling is never cleared — an attacker holding one
-        // valid credential must not reset it between sprays; it decays on its own.
+        // valid credential must not reset it between sprays; it decays on its own. It counts failures
+        // only, so this try's own count (taken before the check) is given back — and only into the window
+        // it was counted in: one that ran out or started over meanwhile has nothing of this try's to give.
         RateLimiter::clear($key);
+        $sameWindow = now()->getTimestamp() + RateLimiter::availableIn($ipKey) === $ipWindowEnd;
+        if ($sameWindow && Cast::int(RateLimiter::attempts($ipKey)) > 0) {
+            RateLimiter::decrement($ipKey, self::DECAY_SECONDS);
+        }
 
         // Email must be verified before an email+password login completes. Send a fresh verification
         // link, but cap it per hour (same anti email-bomb ceiling as the OTP send) so a valid
@@ -163,8 +179,12 @@ final class Login extends Component
             $verifyKey = 'email-verify-send:'.Cast::int($user->getAuthIdentifier());
             if (! RateLimiter::tooManyAttempts($verifyKey, 6)) {
                 RateLimiter::hit($verifyKey, 3600);
-                app(TenantMailer::class)->apply();
-                $user->sendEmailVerificationNotification();
+                app(TenantMailer::class)->applyPlatform();
+                try {
+                    $user->sendEmailVerificationNotification();
+                } catch (AccountHostMissing) {
+                    // No safe host for the link (logged where it was refused): the usual line below.
+                }
             }
             $this->refreshChallenge();
             $this->addError('email', __('auth.email_unverified'));
@@ -176,6 +196,7 @@ final class Login extends Component
         // one-time code emailed to the (verified) address. The user is NOT authenticated
         // here — Auth::login happens only after the challenge passes.
         session()->put('2fa.user_id', $user->getAuthIdentifier());
+        session()->forget('2fa.via');
 
         if ($user->two_factor_confirmed_at !== null) {
             return $this->redirectRoute(AdminPlane::prefix().'.two-factor.challenge', navigate: false);
@@ -184,7 +205,9 @@ final class Login extends Component
         // Only (re)send a code when one isn't already outstanding — a valid credential check
         // must not flood the address with OTP emails (cost / nuisance vector). The existing
         // code stays usable; the cooldown bounds sends per identity regardless of source IP.
-        if (app(EmailOtp::class)->canResend($user)) {
+        // A member with a passkey for this host gets no mail yet: the next screen offers the
+        // passkey first and sends the code when they ask for it (or their browser has no passkeys).
+        if (! app(PasskeySignIn::class)->available($user) && app(EmailOtp::class)->canResend($user)) {
             app(EmailOtp::class)->send($user);
         }
 

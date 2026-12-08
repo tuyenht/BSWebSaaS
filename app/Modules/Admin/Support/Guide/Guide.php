@@ -27,6 +27,9 @@ final class Guide
     /** @var list<array{id: string, title: string, steps: list<array<string, mixed>>}> */
     private array $parts = [];
 
+    /** @var list<array{q: string, a: string}> */
+    private array $faq = [];
+
     /**
      * @param  array{name: string, may: string, note: string}|null  $role  the member's role box
      */
@@ -55,14 +58,17 @@ final class Guide
     }
 
     /**
-     * A step: one or more ways to read it, each on its own element; the first one shown wins.
+     * A step: one or more ways to read it, each on its own element; the first one shown wins. A
+     * listed-only step (`tour` false: the design's steps without «Chỉ cho tôi») is read in the drawer
+     * alone, without its button, and a tour of the part passes it by; it is still listed only while its
+     * element shows.
      *
      * @param  list<array{target: string, title: string, text: string}>  $variants
      * @return array<string, mixed>
      */
-    public static function step(string $id, array $variants, bool $intro = false): array
+    public static function step(string $id, array $variants, bool $intro = false, bool $tour = true): array
     {
-        return ['id' => $id, 'intro' => $intro, 'v' => array_map(
+        return ['id' => $id, 'intro' => $intro, 'tour' => $tour, 'v' => array_map(
             fn (array $v): array => ['t' => $v['target'], 'title' => $v['title'], 'text' => $v['text']],
             $variants,
         )];
@@ -74,6 +80,29 @@ final class Guide
     public static function on(string $target, string $title, string $text): array
     {
         return ['target' => $target, 'title' => $title, 'text' => $text];
+    }
+
+    /**
+     * The screen's common questions, each with its answer (the design's «Hay hỏi ở màn này»), shown
+     * in the drawer after the parts; a pair with an empty side is left out.
+     *
+     * @param  list<array{0: string, 1: string}>  $pairs
+     */
+    public function faq(array $pairs): self
+    {
+        foreach ($pairs as [$q, $a]) {
+            if ($q !== '' && $a !== '') {
+                $this->faq[] = ['q' => $q, 'a' => $a];
+            }
+        }
+
+        return $this;
+    }
+
+    /** @return list<array{q: string, a: string}> */
+    public function questions(): array
+    {
+        return $this->faq;
     }
 
     /** @return list<array{id: string, title: string, steps: list<array<string, mixed>>}> */
@@ -101,6 +130,7 @@ final class Guide
             'role' => $this->role,
             'purpose' => $this->purpose,
             'parts' => $this->parts,
+            'faq' => $this->faq,
             'ui' => self::ui(),
         ];
     }
@@ -115,7 +145,7 @@ final class Guide
         $ui = [];
         foreach (['heading', 'close', 'close_tip', 'role', 'part', 'steps', 'steps_one', 'seen', 'show', 'show_named', 'run', 'run_one',
             'exit', 'exit_tip', 'back', 'prev', 'prev_aria', 'next', 'next_aria', 'done', 'next_part', 'count', 'count_intro', 'title_sep', 'quote',
-            'offer_title', 'offer_title_changed', 'offer_changed', 'offer_text', 'offer_later', 'offer_now', 'list_sep'] as $k) {
+            'offer_title', 'offer_title_changed', 'offer_changed', 'offer_text', 'offer_later', 'offer_now', 'faq', 'list_sep'] as $k) {
             $ui[$k] = Cast::string(__($k === 'list_sep' ? 'guide.list.sep' : 'guide.ui.'.$k));
         }
 

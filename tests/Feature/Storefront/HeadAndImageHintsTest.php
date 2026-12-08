@@ -64,7 +64,7 @@ it('prints the size and alt text of the site share image, and no size for a page
         $share = StorefrontCards::media('share', 2400, 1260);
         SiteProfile::query()->firstOrFail()->update(['og_image_media_id' => $share->id]);
         SiteSetting::query()->updateOrCreate(['group_name' => 'general', 'key' => 'brand'], ['value' => ['name' => 'Xưởng Mẫu']]);
-        StorefrontCards::post(StorefrontCards::news(), 'Bài có ảnh', 'bai-co-anh', null, ['image_url' => StorefrontCards::media('cover')->storage_key]);
+        StorefrontCards::post(StorefrontCards::news(), 'Bài có ảnh', 'bai-co-anh', null, cover: StorefrontCards::media('cover'));
     });
 
     $home = test()->get('http://mau.platform.test/')->assertOk()->getContent();
@@ -131,7 +131,7 @@ it('prints a post\'s publish and change times, and no article times on a page', 
 it('preconnects to the media host and asks for one high-priority image on a post with a cover', function (): void {
     $siteId = StorefrontCards::site();
     app(Tenancy::class)->enter($siteId, function (): void {
-        StorefrontCards::post(StorefrontCards::news(), 'Bài có ảnh', 'bai-co-anh', null, ['image_url' => StorefrontCards::media('cover')->storage_key]);
+        StorefrontCards::post(StorefrontCards::news(), 'Bài có ảnh', 'bai-co-anh', null, cover: StorefrontCards::media('cover'));
         StorefrontCards::post(StorefrontCards::news(), 'Bài không ảnh', 'bai-khong-anh');
     });
 

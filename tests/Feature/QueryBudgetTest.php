@@ -2,7 +2,10 @@
 
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Cms\Actions\ApplyEntryWorkflowTransition;
+use App\Modules\Cms\Models\ContentBlock;
+use App\Modules\Cms\Models\ContentBlockTranslation;
 use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\Menu;
 use App\Modules\Cms\Models\MenuAssignment;
 use App\Modules\Cms\Models\MenuItem;
@@ -12,8 +15,10 @@ use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Cms\Taxonomy\TaxonomyPaths;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
+use App\Modules\Identity\Models\Passkey;
 use App\Modules\Identity\Models\SocialIdentity;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Passkeys\PasskeyService;
 use App\Modules\Identity\TwoFactor\TwoFactorService;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Services\MediaUrlResolver;
@@ -23,9 +28,12 @@ use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\SiteModule;
 use App\Modules\Tenancy\Models\SiteProfile;
 use App\Modules\Tenancy\Models\SiteSetting;
+use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Workflow\Actions\InstantiateWorkflow;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\View;
-use PragmaRX\Google2FA\Google2FA;
+use Tests\Fixtures\StorefrontCards;
 
 /*
  * Query Budget guardrail (CLAUDE.md §6): assert a hard ceiling of DB queries per
@@ -42,6 +50,26 @@ it('renders the storefront home within its query budget', function (): void {
     $budget = 11; // + nav: one assignment lookup (miss → empty menu) on top of the page resolve
 
     $count = countQueries(fn () => $this->get('http://a.test/')->assertOk());
+
+    expect($count)->toBeLessThanOrEqual($budget);
+});
+
+it('renders the storefront home placing three shared blocks within the budget plus one', function (): void {
+    // One query reads every shared block a page places (body and slots together), however many.
+    $budget = 12;
+    app(Tenancy::class)->enter(1, function (): void {
+        $refs = [];
+        foreach (['mot', 'hai', 'ba'] as $key) {
+            $block = ContentBlock::query()->create(['key' => $key, 'name' => 'Khối '.$key, 'region' => 'inline', 'status' => 'published']);
+            ContentBlockTranslation::query()->create(['content_block_id' => $block->id, 'locale' => 'vi', 'body' => ['blocks' => [
+                ['type' => 'cta', 'props' => ['heading' => 'Khối dùng chung '.$key]],
+            ]]]);
+            $refs[] = ['type' => BlockReference::TYPE, 'props' => [BlockReference::PROP => $block->ulid]];
+        }
+        EntryTranslation::query()->update(['body' => json_encode(['blocks' => $refs])]);
+    });
+
+    $count = countQueries(fn () => $this->get('http://a.test/')->assertOk()->assertSee('Khối dùng chung ba'));
 
     expect($count)->toBeLessThanOrEqual($budget);
 });
@@ -96,13 +124,14 @@ it('renders the storefront home with its brand images set within the budget plus
         ->and($count)->toBeLessThanOrEqual($budget);
 });
 
-it('renders the storefront home with only the older brand URLs within the home budget', function (): void {
+// The older addresses used to be drawn; they are not read now, so they still cost no query and draw nothing.
+it('renders the storefront home with only older brand addresses within the home budget, drawing none', function (): void {
     $budget = 11; // no media id set: the brand images cost no query
     app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->create(['group_name' => 'general', 'key' => 'brand', 'value' => [
         'name' => 'An Vinh', 'logo' => 'https://files.baoson.net/s/brand/logo.png', 'favicon' => 'https://files.baoson.net/s/brand/logo.png?w=64',
     ]]));
 
-    $count = countQueries(fn () => $this->get('http://a.test/')->assertOk()->assertSee('s/brand/logo.png?w=64', false));
+    $count = countQueries(fn () => $this->get('http://a.test/')->assertOk()->assertDontSee('s/brand/logo.png', false));
 
     expect($count)->toBeLessThanOrEqual($budget);
 });
@@ -168,6 +197,35 @@ it('renders the storefront home with contact buttons drawn by their own pictures
 
     expect($html)->toContain('sf-fc__img')->toContain($keys['goi'])->toContain($keys['zalo'])
         ->and($count)->toBeLessThanOrEqual($budget);
+});
+
+it('renders the storefront home with a heading mask picture within the budget plus one', function (): void {
+    // The mask picture resolves in ONE media query, by its row ulid or by an older storage key alike;
+    // with none set the heading decoration adds no query, so this is the home budget + 1.
+    $budget = 12;
+    StorefrontCards::pinMediaConfig();   // an absolute file address, the only shape printed in url()
+    $mask = app(Tenancy::class)->enter(1, function (): Media {
+        $hash = hash('sha256', 'heading-mask');
+
+        return Media::query()->create([
+            'collection' => 'library', 'slug' => 'hoa-van', 'hash' => $hash, 'storage_key' => 's/library/hoa-van-'.substr($hash, 0, 12).'.png',
+            'mime' => 'image/png', 'size' => 2_000, 'width' => 320, 'height' => 32,
+        ]);
+    });
+    $url = e(app(MediaUrlResolver::class)->fileUrl($mask->storage_key));
+
+    // a key left from before the picture was named by its row draws nothing, and costs nothing (it used to draw it)
+    foreach ([['mask_ulid' => $mask->ulid], ['mask_media' => $mask->storage_key]] as $i => $setting) {
+        app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->updateOrCreate(['group_name' => 'theme', 'key' => 'heading_decor'], ['value' => $setting]));
+
+        $html = '';
+        $count = countQueries(function () use (&$html): void {
+            $html = $this->get('http://a.test/')->assertOk()->getContent();
+        });
+
+        expect(str_contains($html, '--sf-decor-mask:url('.$url.')'))->toBe($i === 0)
+            ->and($count)->toBeLessThanOrEqual($budget);
+    }
 });
 
 it('renders the storefront home with the full chrome within its query budget', function (): void {
@@ -272,6 +330,41 @@ it('renders the storefront home with a phone menu and no products within its que
         ->and($count)->toBeLessThanOrEqual($budget);
 });
 
+/** The main menu of site 1 with one top-level item whose large panel shows a published shared block. */
+function qbBlockPanelMenu(): void
+{
+    app(Tenancy::class)->enter(1, function (): void {
+        SiteSetting::query()->create(['group_name' => 'storefront', 'key' => 'header', 'value' => ['sticky' => false]]);
+        $block = ContentBlock::query()->create(['key' => 'bang-lon', 'name' => 'Bảng lớn', 'region' => 'menu', 'status' => 'published']);
+        ContentBlockTranslation::query()->create(['content_block_id' => $block->id, 'locale' => 'vi', 'body' => ['blocks' => [
+            ['type' => 'cta', 'props' => ['heading' => 'Bảng lớn dùng chung']],
+        ]]]);
+        $home = Entry::query()->firstOrFail();
+        $menu = Menu::query()->create(['name' => 'Chính', 'handle' => 'primary']);
+        foreach (range(1, 3) as $position) {
+            $item = MenuItem::query()->create(['menu_id' => $menu->id, 'link_type' => 'entry', 'routable_type' => 'entry', 'routable_id' => $home->id,
+                'position' => $position, 'meta' => $position === 1 ? ['mega' => ['type' => 'block', 'block' => $block->ulid]] : []]);
+            $item->translations()->create(['locale' => 'vi', 'label' => "Mục {$position}"]);
+        }
+        MenuAssignment::query()->create(['region_key' => 'primary', 'locale' => 'vi', 'menu_id' => $menu->id]);
+    });
+}
+
+it('renders the storefront home with a large panel showing a shared block within the menu budget plus one', function (): void {
+    // The home budget, the menu's three reads and the phone menu's products-section read, plus ONE read
+    // for every shared block the large panels show (with the page's own references when it has any).
+    $budget = 16;
+    qbBlockPanelMenu();
+
+    $html = '';
+    $count = countQueries(function () use (&$html): void {
+        $html = $this->get('http://a.test/')->assertOk()->getContent();
+    });
+
+    expect($html)->toContain('sf-nav__panel--block')->toContain('Bảng lớn dùng chung')
+        ->and($count)->toBeLessThanOrEqual($budget);
+});
+
 it('renders the site’s 404 page with the full chrome within its query budget', function (): void {
     // The page resolve misses (the route, then the redirect check), then the same chrome as the
     // home: one settings read, the brand, the menus' three reads. The contact page costs nothing
@@ -305,6 +398,21 @@ it('renders the site’s 404 page with the full chrome within its query budget',
     });
 
     expect($html)->toContain('sf-404')->toContain('sf-header')->toContain('sf-footer')->toContain('Mục 3')
+        ->and($count)->toBeLessThanOrEqual($budget);
+});
+
+it('renders the site’s 404 page with a large panel showing a shared block within its budget plus one', function (): void {
+    // The 404 page's own budget (no footer menu here, so one read less than with the full chrome)
+    // plus the one read of the panels' blocks.
+    $budget = 15;
+    qbBlockPanelMenu();
+
+    $html = '';
+    $count = countQueries(function () use (&$html): void {
+        $html = $this->get('http://a.test/khong-co-trang-nay')->assertNotFound()->getContent();
+    });
+
+    expect($html)->toContain('sf-404')->toContain('sf-nav__panel--block')->toContain('Bảng lớn dùng chung')
         ->and($count)->toBeLessThanOrEqual($budget);
 });
 
@@ -451,6 +559,7 @@ it('renders the admin "Tổng quan" with every card on a flat query budget', fun
         grantRole($member, 'everything', ['entries.view', 'entries.create', 'entries.edit.own', 'entries.submit', 'entries.review', 'entries.approve',
             'settings.manage', 'forms.view', 'domains.manage', 'media.upload', 'menus.manage']);
         SiteModule::query()->create(['module_key' => 'contacts', 'enabled' => true]);
+        SiteModule::query()->create(['module_key' => 'media', 'enabled' => true]);
 
         $category = Taxonomy::query()->create(['vocabulary' => 'post_cat', 'position' => 0]);
         $category->translations()->create(['locale' => 'vi', 'name' => 'Tin tức', 'slug' => 'tin-tuc']);
@@ -486,10 +595,11 @@ it('renders the admin "Tổng quan" with every card on a flat query budget', fun
     });
 
     expect($html)->toContain(__('dash.rev_title'))->toContain(__('dash.wr_title'))->toContain(__('dash.wr_returned_title'))
-        ->toContain(__('dash.start_title'))->toContain(__('dash.todo_leads', ['n' => 12]))
+        ->toContain(__('dash.start_title'))->toContain(__('dash.todo_leads', ['n' => 12]))->toContain(__('dash.st_label'))->toContain('id="tq-m-storage"')
         // The shell (tenancy, nav, entitlement) and one bounded read per card: the newest unread
         // leads, the domains, the first steps, the review queue (with its rows' relations), the
-        // member's own posts counted up to 99+ in one statement, and five recent pages and posts.
+        // member's own posts counted up to 99+ in one statement, five recent pages and posts, and
+        // the library's storage against the plan in one statement (measured 38 → 39 with it).
         // Every list is capped, so the count does not grow with the website's size.
         ->and($count)->toBeLessThanOrEqual(41);
 });
@@ -556,12 +666,213 @@ it('renders the member\'s own account page within its query budget', function ()
     app(Tenancy::class)->enter(1, fn () => grantRole($user, 'editor', ['entries.view', 'entries.review', 'forms.view', 'domains.manage']));
     $service = app(TwoFactorService::class);
     $secret = $service->generateSecret();
-    $service->enable($user, $secret, (new Google2FA)->getCurrentOtp($secret));
+    $service->enable($user, $secret, totpCode($secret, -1));
     SocialIdentity::query()->create(['user_id' => $user->id, 'provider' => 'google', 'sub' => 'g-'.$user->ulid, 'email' => $user->email]);
     $user = $user->fresh();
 
     $this->actingAs($user)->get('http://a.test/admin/account')->assertOk(); // warm the caches a signed-in member has
     $count = countQueries(fn () => $this->actingAs($user)->get('http://a.test/admin/account?tab=prefs')->assertOk());
+    // «Bảo mật» asks once whether the member is platform staff, who may not turn the app off, and
+    // reads the member's passkeys on this host in one query (measured 18, the prefs tab 16).
+    $security = countQueries(fn () => $this->actingAs($user)->get('http://a.test/admin/account?tab=security')->assertOk());
 
-    expect($count)->toBeLessThanOrEqual($budget);
+    expect($count)->toBeLessThanOrEqual($budget)->and($security)->toBeLessThanOrEqual($budget + 1);
+});
+
+it('reads the account page\'s passkeys in one query, however many there are', function (): void {
+    truncateRbac();
+    $this->artisan('rbac:sync')->assertSuccessful();
+    app(TeamContext::class)->forget();
+    DB::connection('pgsql_admin')->table('user_passkeys')->delete();
+    $user = User::factory()->create();
+    app(Tenancy::class)->enter(1, fn () => grantRole($user, 'editor', ['entries.view']));
+    $add = fn (int $n) => Passkey::query()->create([
+        'user_id' => $user->id, 'rp_id' => 'a.test', 'credential_id' => 'qb-'.$user->id.'-'.$n,
+        'credential' => ['aaguid' => 'ea9b8d66-4d01-1d21-3ce4-b6b48cb575d4', 'backupEligible' => $n % 2 === 0],
+        'name' => 'Máy '.$n, 'last_used_at' => now()->subDays($n),
+    ]);
+    $add(1);
+
+    $this->actingAs($user)->get('http://a.test/admin/account?tab=security')->assertOk(); // warm the caches a signed-in member has
+    $one = countQueries(fn () => $this->actingAs($user)->get('http://a.test/admin/account?tab=security')->assertOk()->assertSee('Máy 1'));
+    foreach (range(2, PasskeyService::MAX_PER_HOST) as $n) {
+        $add($n);
+    }
+    $ten = countQueries(fn () => $this->actingAs($user)->get('http://a.test/admin/account?tab=security')->assertOk()->assertSee('Máy 10'));
+
+    expect($ten)->toBe($one);
+});
+
+/*
+ * The page builder's preview frame (admin.entries.builder-preview) draws the editor's unsaved
+ * blocks on every pause of an edit, so its cost must stay flat in the number of blocks: static
+ * blocks cost nothing each, pictures are read once for the page, shared blocks in one query, and
+ * blocks that read data share one lookup per kind.
+ */
+
+/** A member of site 1 who may edit every page, with the caches a signed-in member has warmed. */
+function qbBuilderEditor(): User
+{
+    truncateRbac();
+    test()->artisan('rbac:sync')->assertSuccessful();
+    app(TeamContext::class)->forget();
+    $user = User::factory()->create();
+    app(Tenancy::class)->enter(1, fn () => grantRole($user, 'editor', ['entries.view', 'entries.edit.any']));
+
+    return $user->fresh() ?? $user;
+}
+
+/** The ulid of site 1's home page (seedHomepage). */
+function qbBuilderHome(): string
+{
+    return app(Tenancy::class)->enter(1, fn (): string => (string) Entry::query()->orderBy('id')->value('ulid'));
+}
+
+/** Start the next request from a clean container, as every request does in production. */
+function qbBuilderFresh(): void
+{
+    app()->forgetScopedInstances();
+    foreach (app('router')->getRoutes() as $route) {
+        $route->flushController();
+    }
+    app(TeamContext::class)->forget();
+}
+
+/**
+ * The queries one builder preview of $home drawn from $blocks costs (after a first preview
+ * that warms what a signed-in member has), the page asserted to show $see.
+ *
+ * @param  list<array<string, mixed>>  $blocks
+ */
+function qbBuilderCount(User $editor, string $home, array $blocks, string $see): int
+{
+    $post = fn () => test()->actingAs($editor)->post("http://a.test/admin/content/{$home}/builder-preview", [
+        'locale' => 'vi', 'title' => 'Trang chủ', 'nonce' => '0123456789abcdef0123456789abcdef',
+        'blocks' => json_encode($blocks, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+    ])->assertOk()->assertSee($see, false);
+    $post();
+    qbBuilderFresh();
+    $count = countQueries($post);
+    qbBuilderFresh();
+
+    return $count;
+}
+
+it('draws the builder preview of one static block within the plain preview’s budget, and 60 for the same cost', function (): void {
+    $editor = qbBuilderEditor();
+    $home = qbBuilderHome();
+    $this->actingAs($editor)->get("http://a.test/admin/content/{$home}/preview")->assertOk();
+    qbBuilderFresh();
+    $preview = countQueries(fn () => $this->actingAs($editor)->get("http://a.test/admin/content/{$home}/preview")->assertOk());
+    qbBuilderFresh();
+
+    $one = qbBuilderCount($editor, $home, [['type' => 'cta', 'props' => ['heading' => 'Khối số 1']]], 'Khối số 1');
+    $sixty = qbBuilderCount($editor, $home, array_map(static fn (int $i): array => ['type' => 'cta', 'props' => ['heading' => 'Khối số '.$i]], range(1, 60)), 'Khối số 60');
+
+    // measured 29/11: 11 for both (the plain preview of the saved page and the frame of one block)
+    expect($one)->toBeLessThanOrEqual($preview)->toBeLessThanOrEqual(11)->and($sixty)->toBe($one);
+});
+
+it('reads the pictures of ten galleries of six once for the builder preview, as for one gallery', function (): void {
+    $editor = qbBuilderEditor();
+    $home = qbBuilderHome();
+    $ids = app(Tenancy::class)->enter(1, fn (): array => array_map(static fn (int $i): int => StorefrontCards::media('qb-anh-'.$i)->id, range(1, 60)));
+    $gallery = static fn (array $ids): array => ['type' => 'gallery', 'props' => ['images' => array_map(static fn (int $id): array => ['image' => $id], $ids)]];
+
+    $one = qbBuilderCount($editor, $home, [$gallery(array_slice($ids, 0, 6))], 'qb-anh-6-');
+    $ten = qbBuilderCount($editor, $home, array_map(static fn (array $six): array => $gallery($six), array_chunk($ids, 6)), 'qb-anh-60-');
+
+    // measured 29/11: 12, one static block's 11 plus the one read of every picture on the page
+    expect($one)->toBeLessThanOrEqual(12)->and($ten)->toBe($one);
+});
+
+it('places three shared blocks in the builder preview for the one read a visitor’s page makes plus the save’s one check, as for one', function (): void {
+    $editor = qbBuilderEditor();
+    $home = qbBuilderHome();
+    $refs = app(Tenancy::class)->enter(1, function (): array {
+        $refs = [];
+        foreach (['mot', 'hai', 'ba'] as $key) {
+            $block = ContentBlock::query()->create(['key' => $key, 'name' => 'Khối '.$key, 'region' => 'inline', 'status' => 'published']);
+            ContentBlockTranslation::query()->create(['content_block_id' => $block->id, 'locale' => 'vi', 'body' => ['blocks' => [
+                ['type' => 'cta', 'props' => ['heading' => 'Khối dùng chung '.$key]],
+            ]]]);
+            $refs[] = ['type' => BlockReference::TYPE, 'props' => [BlockReference::PROP => $block->ulid]];
+        }
+
+        return $refs;
+    });
+
+    $static = qbBuilderCount($editor, $home, [['type' => 'cta', 'props' => ['heading' => 'Tĩnh']]], 'Tĩnh');
+    $single = qbBuilderCount($editor, $home, [$refs[0]], 'Khối dùng chung mot');
+    $shared = qbBuilderCount($editor, $home, $refs, 'Khối dùng chung ba');
+
+    // the one read a visitor's page makes for every shared block it places, and before it the one a
+    // save makes too (the blocks named are this site's): one query each, however many are placed
+    expect($shared)->toBe($static + 2)->and($shared)->toBe($single);
+});
+
+it('keeps the builder preview of blocks that read data on one budget, however many of a kind it shows', function (): void {
+    $editor = qbBuilderEditor();
+    $home = qbBuilderHome();
+    [$a, $b] = app(Tenancy::class)->enter(1, fn (): array => [
+        StorefrontCards::page('/gioi-thieu', 'Giới thiệu', [])->ulid,
+        StorefrontCards::page('/lien-he', 'Liên hệ', [])->ulid,
+    ]);
+    $button = static fn (string $page, string $label): array => ['type' => 'cta', 'props' => ['heading' => $label, 'button_label' => $label, 'button_url_do' => ['k' => 'page', 'page' => $page]]];
+    $years = ['type' => 'stats', 'props' => ['items' => [['kind' => 'years', 'value' => 2014, 'label' => 'Năm kinh nghiệm']]]];
+
+    $few = qbBuilderCount($editor, $home, [$button($a, 'Nút một'), $years], 'href="/gioi-thieu"');
+    $many = qbBuilderCount($editor, $home, [$button($a, 'Nút một'), $button($b, 'Nút hai'), $button($a, 'Nút ba'), $years, $years, $years], 'href="/lien-he"');
+
+    // measured 29/11: 14 for one of each kind (a static block alone costs 11), the same for three
+    expect($few)->toBeLessThanOrEqual(14)->and($many)->toBe($few);
+});
+
+it('keeps the builder preview of the blocks that list the website’s posts and products on one budget, however many rows they show, at a visitor’s cost per block', function (): void {
+    $editor = qbBuilderEditor();
+    $home = qbBuilderHome();
+    app(Tenancy::class)->enter(1, function (): void {
+        $news = StorefrontCards::category('Tin tức', 'tin-tuc');
+        $catalog = StorefrontCards::category('Sản phẩm', 'san-pham');
+        StorefrontCards::catalog($catalog);
+        $photo = StorefrontCards::media('qb-sp');
+        foreach (range(1, 12) as $n) {
+            StorefrontCards::post($news, 'Bài số '.$n, 'bai-so-'.$n, CarbonImmutable::parse('2026-10-01 08:00', 'UTC')->addHours($n), [], 'Tóm tắt.');
+            StorefrontCards::product('Sản phẩm số '.$n, 'san-pham-so-'.$n, $catalog, $photo, CarbonImmutable::parse('2026-10-01 08:00', 'UTC')->addHours($n));
+        }
+    });
+    // «Bài viết mới nhất», a category's list of posts and a product grid
+    $data = static fn (int $rows): array => [
+        ['type' => 'latest_posts', 'props' => ['heading' => 'Mới nhất', 'limit' => $rows]],
+        ['type' => 'entry_grid', 'props' => ['heading' => 'Tin tức', 'taxonomy_slug' => 'tin-tuc', 'limit' => $rows]],
+        ['type' => 'product_grid', 'props' => ['heading' => 'Sản phẩm', 'limit' => $rows]],
+    ];
+
+    $static = qbBuilderCount($editor, $home, [['type' => 'cta', 'props' => ['heading' => 'Tĩnh']]], 'Tĩnh');
+    $few = qbBuilderCount($editor, $home, $data(3), 'san-pham-so-10"');
+    $many = qbBuilderCount($editor, $home, $data(12), 'san-pham-so-1"');
+    $twice = qbBuilderCount($editor, $home, [...$data(3), ...$data(3)], 'san-pham-so-10"');
+
+    $visitor = function (string $path, array $blocks): int {
+        app(Tenancy::class)->enter(1, fn () => StorefrontCards::page($path, 'Khối', $blocks));
+        test()->get('http://a.test'.$path)->assertOk();
+        qbBuilderFresh();
+        $count = countQueries(fn () => test()->get('http://a.test'.$path)->assertOk());
+        qbBuilderFresh();
+
+        return $count;
+    };
+    $vStatic = $visitor('/tinh', [['type' => 'cta', 'props' => ['heading' => 'Tĩnh']]]);
+    $vFew = $visitor('/mot-lan', $data(3));
+    $vTwice = $visitor('/hai-lan', [...$data(3), ...$data(3)]);
+
+    // measured 29/11: the frame 11 / 24 / 24 / 37 (a static block; one of each kind at 3 rows; at 12
+    // rows; two of each), a visitor's page 10 / 23 / 36. Flat in the rows; each of these blocks reads
+    // its own rows (13 for one of each kind), on a visitor's page just the same, so the frame adds
+    // its one read and nothing per block.
+    expect($few)->toBeLessThanOrEqual(24)
+        ->and($many)->toBe($few)
+        ->and($twice - $few)->toBe($few - $static)
+        ->and($few - $vFew)->toBe($static - $vStatic)
+        ->and($twice - $vTwice)->toBe($static - $vStatic);
 });

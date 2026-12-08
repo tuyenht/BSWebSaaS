@@ -4,12 +4,12 @@ use App\Modules\Forms\Models\FormField;
 use App\Modules\Forms\Support\FormFieldTypes;
 use App\Modules\Tenancy\Context\SiteTime;
 use Carbon\CarbonImmutable;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Validator;
 
 /*
- * The rules of the field types form_fields cannot hold yet (number, date, radio, checkboxes):
- * written and checked now so that widening the type CHECK is their only remaining schema step.
- * Fields are built in memory — no form row can carry these types today.
+ * The rules of each field type a visitor answers, number, date, one choice (radio) and several
+ * choices (checkboxes) among them. Fields are built in memory: the rules never read the database.
  */
 
 /**
@@ -71,6 +71,7 @@ it('caps a number answer at 15 digits and 6 decimals', function (mixed $value, b
     'exponent' => ['1e3', false],
     '7 decimals' => ['1.1234567', false],
     'words' => ['twelve', false],
+    'a trailing line break' => ["5\n", false],
 ]);
 
 it('keeps a number answer inside the bounds the site set', function (): void {
@@ -105,12 +106,54 @@ it('drops a choice without a value and a value listed twice', function (): void 
     expect(FormFieldTypes::choiceValues($field))->toBe(['cnc']);
 });
 
-it('shows only the types the storefront form block can draw', function (): void {
+it('shows every type the storefront form block can draw, and a choice field only with choices', function (): void {
     expect(FormFieldTypes::isCollectable(typedField('text')))->toBeTrue()
         ->and(FormFieldTypes::isCollectable(typedField('select', PICKS)))->toBeTrue()
         ->and(FormFieldTypes::isCollectable(typedField('select')))->toBeFalse()
-        ->and(FormFieldTypes::isCollectable(typedField('radio', PICKS)))->toBeFalse()
-        ->and(FormFieldTypes::isCollectable(typedField('number')))->toBeFalse();
+        ->and(FormFieldTypes::isCollectable(typedField('radio', PICKS)))->toBeTrue()
+        ->and(FormFieldTypes::isCollectable(typedField('radio')))->toBeFalse()
+        ->and(FormFieldTypes::isCollectable(typedField('checkboxes', PICKS)))->toBeTrue()
+        ->and(FormFieldTypes::isCollectable(typedField('checkboxes')))->toBeFalse()
+        ->and(FormFieldTypes::isCollectable(typedField('number')))->toBeTrue()
+        ->and(FormFieldTypes::isCollectable(typedField('date')))->toBeTrue()
+        ->and(FormFieldTypes::isCollectable(typedField('color')))->toBeFalse()
+        ->and(FormFieldTypes::STORED_TYPES)->toBe(FormFieldTypes::TYPES)
+        ->and(FormFieldTypes::DRAWN_TYPES)->toBe(FormFieldTypes::TYPES);
+});
+
+it('draws a file field only while the platform takes its kind of file', function (): void {
+    config(['forms.file_kinds' => ['cad', 'cv', 'img']]);
+    $cv = typedField('file', ['options' => ['accept' => 'cv']]);
+    expect(FormFieldTypes::isCollectable($cv))->toBeTrue()
+        ->and(FormFieldTypes::isCollectable(typedField('file')))->toBeTrue(); // no kind reads as drawings
+
+    config(['forms.file_kinds' => ['cad', 'img']]);
+    expect(FormFieldTypes::isCollectable($cv))->toBeFalse()
+        ->and(FormFieldTypes::fileKinds())->toBe(['cad', 'img']);
+
+    config(['forms.file_kinds' => ['img', 'nope', 'cad']]); // the platform's order never changes the builder's
+    expect(FormFieldTypes::fileKinds())->toBe(['cad', 'img']);
+});
+
+it('reads a file field\'s number of files between 1 and 5, else 3, and its kind, else drawings', function (): void {
+    expect(FormFieldTypes::maxFiles(typedField('file', ['validation' => ['max_files' => 5]])))->toBe(5)
+        ->and(FormFieldTypes::maxFiles(typedField('file', ['validation' => ['max_files' => 9]])))->toBe(3)
+        ->and(FormFieldTypes::maxFiles(typedField('file', ['validation' => ['max_files' => 0]])))->toBe(3)
+        ->and(FormFieldTypes::maxFiles(typedField('file')))->toBe(3)
+        ->and(FormFieldTypes::fileKind(typedField('file', ['options' => ['accept' => 'exe']])))->toBe('cad')
+        ->and(FormFieldTypes::accept('img'))->toBe('.jpg,.jpeg,.png')
+        ->and(FormFieldTypes::accept('nope'))->toBe('');
+});
+
+it('takes only sent files in a file field, a few at most, and needs one when it is required', function (): void {
+    $file = fn (): UploadedFile => UploadedFile::fake()->createWithContent('a.pdf', '%PDF-1.4');
+
+    expect(fieldPasses(typedField('file'), [$file(), $file()]))->toBeTrue()
+        ->and(fieldPasses(typedField('file'), null))->toBeTrue()
+        ->and(fieldPasses(typedField('file'), ['a.pdf']))->toBeFalse()
+        ->and(fieldPasses(typedField('file'), $file()))->toBeFalse()   // not a list
+        ->and(fieldPasses(typedField('file'), array_fill(0, 21, $file())))->toBeFalse()
+        ->and(fieldPasses(typedField('file', ['is_required' => true]), null))->toBeFalse();
 });
 
 it('reads each choice in the visitor\'s language, else Vietnamese, else its value', function (): void {

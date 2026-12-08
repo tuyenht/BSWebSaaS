@@ -251,6 +251,13 @@ describe('contact Zalo', function (): void {
         }
     });
 
+    it('labels a Zalo card with no label of its own as an invitation to message, never the raw number or link', function (): void {
+        $html = contactHtml(['variant' => 'cards', 'zalo' => 'https://zalo.me/0915668383']);
+
+        expect($html)->toContain('>'.__('storefront.contact_zalo_cta').'<span class="sr-only">')
+            ->and(substr_count($html, '0915668383'))->toBe(1);
+    });
+
     it('draws a Zalo link in the plain list look and escapes the label', function (): void {
         $html = contactHtml(['zalo' => 'https://zalo.me/0915668383', 'zalo_label' => '<i>Zalo</i>']);
 
@@ -560,16 +567,17 @@ describe('about links through the block renderer', function (): void {
             $page = Entry::query()->create(['type' => 'page', 'status' => 'published', 'published_at' => now()]);
             $page->translations()->create(['locale' => 'vi', 'title' => 'Liên hệ', 'slug' => 'lien-he', 'status' => 'published', 'body' => ['blocks' => []]]);
             SiteRoute::query()->create(['locale' => 'vi', 'path' => '/lien-he', 'entry_id' => $page->id]);
-            Media::query()->create([
+            // named by its row: the file's key in the button names nothing any more
+            $doc = Media::query()->create([
                 'collection' => 'library', 'slug' => 'ho-so', 'hash' => hash('sha256', 'a/library/ho-so-aaaaaaaaaaaa.pdf'),
                 'storage_key' => 'a/library/ho-so-aaaaaaaaaaaa.pdf', 'disk' => 'r2', 'mime' => 'application/pdf', 'size' => 2_400_000, 'original_filename' => 'Hồ sơ.pdf',
             ]);
 
             $tiles = [
                 ['icon' => 'link', 'label' => 'Ấn liên hệ Ế', 'url_do' => ['k' => 'page', 'page' => $page->ulid]],
-                ['icon' => 'document', 'label' => 'Ấn hồ sơ Ế', 'url_do' => ['k' => 'file', 'file' => 'a/library/ho-so-aaaaaaaaaaaa.pdf']],
+                ['icon' => 'document', 'label' => 'Ấn hồ sơ Ế', 'url_do' => ['k' => 'file', 'media' => $doc->ulid]],
                 ['icon' => 'link', 'label' => 'Ấn liên hệ hai Ế', 'url_do' => ['k' => 'page', 'page' => $page->ulid]],
-                ['icon' => 'document', 'label' => 'Ấn hồ sơ hai Ế', 'url_do' => ['k' => 'file', 'file' => 'a/library/ho-so-aaaaaaaaaaaa.pdf']],
+                ['icon' => 'document', 'label' => 'Ấn hồ sơ hai Ế', 'url_do' => ['k' => 'file', 'media' => $doc->ulid]],
             ];
             $render = static function (array $links): array {
                 app()->setLocale('vi');

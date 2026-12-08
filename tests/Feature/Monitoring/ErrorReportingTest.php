@@ -12,6 +12,7 @@ use App\Modules\Monitoring\Support\ReportScope;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Contracts\Debug\ExceptionHandler;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -20,6 +21,7 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Validation\ValidationException;
+use Livewire\Features\SupportFileUploads\MissingFileUploadsTraitException;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /*
@@ -49,6 +51,31 @@ beforeEach(function (): void {
 
 afterEach(function (): void {
     forgetMonitoringKeys($this->monitoringPrefix);
+});
+
+it('answers an upload sent to a screen that takes no files as a bad request, not as our fault', function (): void {
+    // Scanners post Livewire's start-upload call to the sign-in and forgotten-password screens.
+    // Livewire refuses it; that is a bad request from outside, so it is neither counted nor mailed; one warning line keeps it visible.
+    $probe = new MissingFileUploadsTraitException(new class
+    {
+        public function getName(): string
+        {
+            return 'admin.login';
+        }
+    });
+
+    Log::spy();
+
+    report($probe);
+    sendMonitoringNotices();
+    $response = app(ExceptionHandler::class)->render(Request::create('http://a.test/livewire/update', 'POST'), $probe);
+
+    expect(monitoringMails())->toBe([])
+        ->and(monitoringCounts())->toBe([])
+        ->and($response->getStatusCode())->toBe(400);
+    // Still visible: one warning line, never an error.
+    Log::shouldHaveReceived('warning')->once()->withArgs(fn (string $line, array $context): bool => str_contains($context['refused'], '[admin.login]') && $context['host'] === 'a.test');
+    Log::shouldNotHaveReceived('error');
 });
 
 it('groups errors by where they happen, not by their message', function (): void {

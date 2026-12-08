@@ -1,14 +1,20 @@
 <?php
 
 use App\Modules\Admin\Http\Controllers\AccessRequestController;
+use App\Modules\Admin\Http\Controllers\BuilderPreviewController;
+use App\Modules\Admin\Http\Controllers\FacebookDataDeletionController;
 use App\Modules\Admin\Http\Controllers\HintPreferenceController;
 use App\Modules\Admin\Http\Controllers\LeadExportController;
+use App\Modules\Admin\Http\Controllers\LeadFileDownloadController;
+use App\Modules\Admin\Http\Controllers\MediaFileDownloadController;
 use App\Modules\Admin\Http\Controllers\OAuthController;
 use App\Modules\Admin\Http\Controllers\SessionController;
+use App\Modules\Admin\Http\Controllers\SupportBackController;
 use App\Modules\Admin\Http\Controllers\SupportSignInController;
 use App\Modules\Admin\Http\Controllers\ThemePreferenceController;
 use App\Modules\Admin\Http\Middleware\AddServerTiming;
 use App\Modules\Admin\Http\Middleware\EnforceSupportSession;
+use App\Modules\Admin\Http\Middleware\RequireConsoleAuthenticator;
 use App\Modules\Admin\Http\Middleware\RestrictAdminAddress;
 use App\Modules\Admin\Http\Middleware\SetLocale;
 use App\Modules\Admin\Http\Middleware\TrackSignedInDevice;
@@ -21,6 +27,7 @@ use App\Modules\Admin\Livewire\Blocks\Library as BlockLibrary;
 use App\Modules\Admin\Livewire\Catalog\Editor as CatalogEditor;
 use App\Modules\Admin\Livewire\Catalog\Index as CatalogIndex;
 use App\Modules\Admin\Livewire\CatalogSettings;
+use App\Modules\Admin\Livewire\Categories\BandEditor as CategoryBandEditor;
 use App\Modules\Admin\Livewire\Categories\Index as CategoriesIndex;
 use App\Modules\Admin\Livewire\ComponentGallery;
 use App\Modules\Admin\Livewire\Dashboard;
@@ -55,12 +62,14 @@ use App\Modules\Admin\Livewire\ResetPassword;
 use App\Modules\Admin\Livewire\Roles\Index as RolesIndex;
 use App\Modules\Admin\Livewire\SeoSettings;
 use App\Modules\Admin\Livewire\Settings\Domains as DomainSettings;
+use App\Modules\Admin\Livewire\Settings\Permalinks as PermalinkSettings;
 use App\Modules\Admin\Livewire\Settings\Redirects as RedirectSettings;
 use App\Modules\Admin\Livewire\SocialSettings;
 use App\Modules\Admin\Livewire\TwoFactorChallenge;
 use App\Modules\Admin\Livewire\Users\Index as UsersIndex;
 use App\Modules\Admin\Livewire\WebsiteAppearanceSettings;
 use App\Modules\Admin\Livewire\WorkflowSettings;
+use App\Modules\Admin\Navigation\SettingsMenu;
 use App\Modules\Admin\Support\Leads\LeadExportTicket;
 use App\Modules\Admin\Support\Locales;
 use App\Modules\Audit\Facades\Audit;
@@ -83,9 +92,11 @@ use App\Modules\Storefront\Http\Middleware\EdgeCacheHeaders;
 use App\Modules\Storefront\Http\Middleware\PreloadHeadAssets;
 use App\Modules\Storefront\Http\Middleware\ShowSiteStatePage;
 use App\Modules\Storefront\Http\Middleware\StorefrontSession;
+use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Http\Controllers\CaddyAskController;
 use App\Modules\Tenancy\Http\Middleware\ServeOnPrimaryDomain;
 use App\Modules\Tenancy\Http\Middleware\SetCurrentSite;
+use App\Modules\Tenancy\Models\Site;
 use App\Modules\Theme\Theming\SiteSeo;
 use Illuminate\Auth\Events\Verified;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
@@ -140,15 +151,41 @@ Route::domain((string) config('tenancy.platform_host'))
 
             return back(fallback: route('platform.login'));
         })->name('platform.locale');
+
+        // The console host's front page: a signed-in member goes on to the console; a visitor (and the
+        // Google/Facebook app reviews, which need a public page saying what the app is) gets the intro.
+        Route::get('/', function () {
+            if (Auth::check()) {
+                return redirect()->route('platform.tenants.index');
+            }
+
+            return view('admin::platform-intro');
+        })->name('platform.dashboard');
+
+        // A website's admin address typed on the console host. This host carries no website, so the
+        // tenant admin routes would answer "not found": «/admin» means the console's first page (a
+        // guest signs in on the way and lands there after).
+        Route::get('/'.config('admin.prefix', 'admin'), fn () => redirect()->route('platform.tenants.index'))
+            ->name('platform.admin-address');
     });
 
-// Protected: platform operators only (EnsurePlatformAccess). 2FA is enforced at login
-// (TOTP or email-OTP), so the TOTP-enrollment ' 2fa' gate is not layered here.
+// …and any deeper «/admin/…» address there is an unknown console address (the same answer as the
+// fallback below: back to the console with a notice for a signed-in member who opened it, "not
+// found" otherwise). Registered here, ahead of the tenant admin routes, which would otherwise take it.
 Route::domain((string) config('tenancy.platform_host'))
-    ->middleware([AddServerTiming::class, 'web', 'auth', 'auth.session', 'platform', SetLocale::class, TrackSignedInDevice::class])
+    ->middleware(['web', 'auth.session', SetLocale::class])
     ->group(function (): void {
-        Route::get('/', fn () => redirect()->route('platform.tenants.index'))->name('platform.dashboard');
+        Route::get('/'.config('admin.prefix', 'admin').'/{any}', [SessionController::class, 'unknownOnPlatform'])
+            ->where('any', '.*')->name('platform.admin-unknown');
+    });
 
+// Protected: platform operators only (EnsurePlatformAccess). Signing in takes a second step (the
+// authenticator app, or an e-mailed code for staff without one); working here also needs the app
+// turned on (owner decision 03/12/2026): without it an operator reaches only the account page and
+// what it uses (RequireConsoleAuthenticator, also on /livewire/update).
+Route::domain((string) config('tenancy.platform_host'))
+    ->middleware([AddServerTiming::class, 'web', 'auth', 'auth.session', 'platform', SetLocale::class, TrackSignedInDevice::class, RequireConsoleAuthenticator::class])
+    ->group(function (): void {
         // Operator tenant management (read-only). `tenants` is GLOBAL (D6) — queried with no
         // tenant context; addressed by ulid (D2, never the raw id).
         Route::get('/tenants', Index::class)->name('platform.tenants.index');
@@ -160,18 +197,38 @@ Route::domain((string) config('tenancy.platform_host'))
         // One site's domain names; reading needs platform.sites.view, changing platform.sites.manage
         // (checked by the component on every request, including Livewire updates).
         Route::get('/sites/{ulid}/domains', DomainSettings::class)->name('platform.sites.domains');
+        // One site's approval workflow per content type (also the website page's «Quy trình duyệt» tab);
+        // seeing it needs platform.sites.view, changing a flow platform.workflows.manage (checked by
+        // the component on every request, including Livewire updates).
+        Route::get('/sites/{ulid}/workflows', WorkflowSettings::class)->name('platform.sites.workflows');
         Route::get('/audit', AuditIndex::class)->name('platform.audit.index');
         // "Đăng nhập hỗ trợ": every support session, read out of the audit trail; needs
         // platform.sites.impersonate (checked by the component on every request, actions included).
         Route::get('/support', SupportSessionsIndex::class)->name('platform.support.index');
+        // Where a website sends the support desk's browser back (a refused link, an ended session):
+        // the website list, with the start box open again on what was being started if that was
+        // under 10 minutes ago. Only the codes the box knows are taken from the address.
+        Route::get('/support/back', SupportBackController::class)->name('platform.support.back');
         // "Thông báo": the console has no notification store yet — the page shows its empty state.
         Route::get('/notifications', PlatformNotifications::class)->name('platform.notifications');
+        // "Tài khoản của tôi": the operator's own account, the same page as a website's (own
+        // profile, password, two-step sign-in, devices, linked accounts, preferences).
+        Route::get('/account', Account::class)->name('platform.account');
+        // «Liên kết» on that page: links Google/Facebook to the operator's own account, on the
+        // platform's shared app. The console has no social sign-in, so this start only ever links
+        // (never signs in or makes an account); the shared callback returns to /account?tab=linked.
+        // A form post with the page's CSRF token, so another site cannot start a link for them.
+        Route::post('/oauth/{provider}/start', [OAuthController::class, 'connectFromConsole'])
+            ->where('provider', '[a-z]+')
+            ->name('platform.oauth.start');
         // Plans and features (+ the read-only website types at #loai-website); writes need platform.billing.manage
         Route::get('/plans', PlansIndex::class)->name('platform.plans.index');
         Route::get('/plans/new', PlanEdit::class)->name('platform.plans.create');
         Route::get('/plans/{key}', PlanEdit::class)->where('key', '[A-Za-z0-9_-]{1,64}')->name('platform.plans.edit');
 
         Route::get('/settings/email', EmailSettings::class)->defaults('scope', 'platform')->name('platform.settings.email');
+        // The platform's shared Google/Facebook sign-in apps (super_admin only, checked by the component on every request).
+        Route::get('/settings/social', SocialSettings::class)->defaults('scope', 'platform')->name('platform.settings.social');
         Route::get('/settings/security', LoginSecuritySettings::class)->name('platform.settings.security');
 
         // Per-user Customizer persistence (fetch/JSON). Mirrored per plane because the
@@ -271,8 +328,9 @@ Route::prefix(config('admin.prefix', 'admin'))
         // "Tài khoản của tôi": the signed-in member's own account, one tab at a time (?tab=…). Every
         // member reaches it; the component scopes every read and write to auth()->user().
         Route::get('/account', Account::class)->name('admin.account');
-        // The older addresses of the account page land on it (bookmarks, the settings menu).
-        Route::get('/settings', fn () => redirect()->route('admin.account'))->name('admin.settings');
+        // Settings: the first section the member may open (the list of sections on phones), or their
+        // own «Bảo mật» when they manage no site-wide setting. The older security address lands there.
+        Route::get('/settings', fn () => redirect()->to(SettingsMenu::entryUrlForMember()))->name('admin.settings');
         Route::get('/settings/security', fn () => redirect()->route('admin.account', ['tab' => 'security']))->name('admin.settings.security');
         // Site-wide settings — only roles with `settings.manage` (owner/admin/super_admin).
         // The Livewire components ALSO guard in boot() because the livewire/update endpoint
@@ -292,15 +350,23 @@ Route::prefix(config('admin.prefix', 'admin'))
         Route::get('/settings/advanced', AdvancedSettings::class)->middleware('can:settings.manage')->name('admin.settings.advanced');
         // What visitors see while the website is under maintenance (a signed-in member sees the site).
         Route::get('/settings/advanced/preview', MaintenancePreviewController::class)->middleware('can:settings.manage')->name('admin.settings.advanced.preview');
+        // The address format of pages, posts and products. settings.manage, checked by the component
+        // itself (no route gate: a member without it gets the board's no-permission card).
+        Route::get('/settings/permalinks', PermalinkSettings::class)->name('admin.settings.permalinks');
         // The site's redirects (old address → new one). settings.manage, checked by the component
         // itself (no route gate: a member without it gets the board's no-permission card).
         Route::get('/settings/redirects', RedirectSettings::class)->name('admin.settings.redirects');
         // The site's domain names: whoever holds domains.view may look, domains.manage may change.
         // The component checks both itself (no route gate: a viewer gets the no-permission card).
         Route::get('/settings/domains', DomainSettings::class)->name('admin.settings.domains');
-        // Approval-workflow switchboard — platform operators only (no tenant role template
-        // grants this permission; super_admin passes via Gate::before).
-        Route::get('/settings/workflows', WorkflowSettings::class)->middleware('can:platform.workflows.manage')->name('admin.settings.workflows');
+        // The approval-workflow switchboard moved to the platform console: the older address sends an
+        // operator to this website's «Quy trình duyệt» tab there. The gate stays (no tenant role template
+        // grants the permission; super_admin passes via Gate::before), so a member learns nothing. 302,
+        // not 301: the target depends on the website and must not be cached by the browser.
+        Route::get('/settings/workflows', fn () => redirect()->route('platform.sites.show', [
+            'ulid' => Site::query()->whereKey(app(CurrentSite::class)->id())->value('ulid'),
+            'tab' => 'quy-trinh',
+        ]))->middleware('can:platform.workflows.manage')->name('admin.settings.workflows');
 
         // Per-user Customizer persistence (fetch/JSON) — any authenticated member, own prefs only.
         Route::post('/theme-preference', [ThemePreferenceController::class, 'store'])->name('admin.theme.save');
@@ -327,7 +393,9 @@ Route::prefix(config('admin.prefix', 'admin'))
 
         // Content CRUD (W4 + post collections). One section-driven set of routes for
         // every entry type (?section=… picks the type); addressed by ulid (D2).
-        Route::get('/content', EntriesIndex::class)->middleware('can:entries.view')->name('admin.entries.index');
+        // no `can:` on the list: a member without entries.view sees the screen's own no-permission card,
+        // drawn from the same ability the component checks again on every later request (hydrate)
+        Route::get('/content', EntriesIndex::class)->name('admin.entries.index');
         // no `can:` here: a member without catalog.view sees the screen's own no-permission card
         Route::get('/catalog', CatalogIndex::class)->name('admin.catalog.index');
         // no `can:` either: the editor shows the plan and no-permission cards itself, a member who may
@@ -345,9 +413,19 @@ Route::prefix(config('admin.prefix', 'admin'))
         // «Xem trước»: the real storefront page of a page or post of this site, whatever its status, for
         // whoever may open it (EntryPolicy::preview): never cached or indexed, its forms switched off.
         Route::get('/content/{ulid}/preview', [StorefrontController::class, 'preview'])->middleware('can:entries.view')->name('admin.entries.preview');
+        // The page builder's preview frame: the same page drawn from the editor's UNSAVED blocks (a
+        // multipart form posted into the frame), for whoever may edit the entry; writes nothing, at most
+        // BuilderPreviewController::PER_MINUTE a minute per member and site, every refusal a small page
+        // the frame's script reports to the editor.
+        Route::post('/content/{ulid}/builder-preview', BuilderPreviewController::class)
+            ->middleware('throttle:'.BuilderPreviewController::LIMITER)
+            ->name(BuilderPreviewController::ROUTE);
 
         // Chuyên mục (?section=…): the component re-checks taxonomies.manage on every request (boot) and per method.
         Route::get('/taxonomies', CategoriesIndex::class)->middleware('can:taxonomies.manage')->name('admin.taxonomies.index');
+        // «Sửa trong Trình dựng trang» of a band around a category's list: the component re-checks taxonomies.manage
+        // on every request (boot) and the category policy per method.
+        Route::get('/taxonomies/{ulid}/bands/{slot}', CategoryBandEditor::class)->middleware('can:taxonomies.manage')->name('admin.taxonomies.band');
         // Trình đơn: the component re-checks menus.manage on every request (boot) and per method.
         Route::get('/menus', MenusIndex::class)->middleware('can:menus.manage')->name('admin.menus.index');
         // Thư viện khối: both screens re-check the plan's module and ContentBlockPolicy on every request (boot).
@@ -366,6 +444,13 @@ Route::prefix(config('admin.prefix', 'admin'))
             ->where('token', LeadExportTicket::PATTERN)
             ->middleware('throttle:20,1')
             ->name('admin.forms.export');
+        // «Tải về» of a file a visitor sent with a lead: by the file's ulid (D2), for a member given
+        // forms.files, never in a support session; audited, then a 60-second signed link to the
+        // private disk that the browser saves (LeadFileDownloadController).
+        Route::get('/forms/files/{ulid}', LeadFileDownloadController::class)
+            ->where('ulid', '[0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{26}')
+            ->middleware('throttle:60,1')
+            ->name('admin.forms.file');
         Route::get('/forms/{ulid}', FormsInbox::class)->name('admin.forms.show');
         // Biểu mẫu (the forms themselves, contacts module): no `can:` here either — the screens show
         // the plan and no-permission cards themselves and ask FormPolicy on every request and write.
@@ -376,6 +461,12 @@ Route::prefix(config('admin.prefix', 'admin'))
         // Media library (DAM). Read gated by media.view; upload/delete re-gate media.upload/.delete
         // inside the component (the livewire/update endpoint bypasses this route middleware).
         Route::get('/media', MediaLibrary::class)->middleware('can:media.view')->name('admin.media.index');
+        // «Tải xuống» in the library's file drawer: by the file's ulid (D2), media.view, this
+        // website's live files only; a 60-second signed link that saves it (MediaFileDownloadController).
+        Route::get('/media/files/{ulid}/download', MediaFileDownloadController::class)
+            ->where('ulid', '[0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{26}')
+            ->middleware(['can:media.view', 'throttle:60,1'])
+            ->name('admin.media.download');
 
         // Upload endpoints (DAM): presign issues an R2 PUT URL, register finalizes (browser PUTs
         // straight to R2 — no PHP upload limit / Livewire-temp / proxy); upload is the local-disk
@@ -405,10 +496,25 @@ Route::get('/oauth/callback', [OAuthController::class, 'callback'])
     ->middleware('web')
     ->name('oauth.callback');
 
-// ── Auth + 2FA-setup redirect targets (stubs until P1 UIs; precede the catch-all) ─
+// Meta's data-deletion callback for the platform's shared Facebook app (no tenant context, like the
+// callback above). Posted by Meta's servers: no session token, so it is exempt from CSRF in
+// bootstrap/app.php and proven by its signature instead; it starts no session and sets no cookie.
+// The status page shows the confirmation code. Both share one per-IP limit.
+Route::post('/oauth/facebook/data-deletion', [FacebookDataDeletionController::class, 'request'])
+    ->withoutMiddleware([StartSession::class, ShareErrorsFromSession::class, PreventRequestForgery::class])
+    ->middleware('throttle:'.FacebookDataDeletionController::LIMITER)
+    ->name('oauth.facebook.deletion');
+Route::get('/oauth/facebook/data-deletion/{code}', [FacebookDataDeletionController::class, 'status'])
+    ->where('code', '[a-z0-9]{32}')
+    ->middleware(['web', 'throttle:'.FacebookDataDeletionController::LIMITER])
+    ->name('oauth.facebook.deletion.status');
+
+// ── Auth redirect target (stub until a P1 UI; precedes the catch-all) ─
 Route::get('/login', fn () => response()->json(['message' => 'Authentication required.'], 401))
     ->name('login');
 
+// No gate sends anyone here (the console's authenticator gate opens the account page instead); kept
+// because it keeps «/two-factor/…» a system address on every website (RedirectRules).
 Route::get('/two-factor/setup', fn () => response()->json(['message' => 'Two-factor authentication setup required.'], 423))
     ->name('two-factor.setup');
 

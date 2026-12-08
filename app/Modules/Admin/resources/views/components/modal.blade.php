@@ -8,6 +8,8 @@
     'closeLabel' => null,
     'compact' => false,
     'alert' => false,
+    'describedby' => null,
+    'dismiss' => null,
 ])
 @php
     // Self-contained per-instance modal. $trigger opens it; Escape / backdrop / close button
@@ -15,20 +17,25 @@
     // the dialog (or the one marked [autofocus]) is focused on open; Tab stays inside while open.
     // Scroll-lock is bound to `open` (released automatically on close or a wire:navigate reset).
     //
-    // `model` hands the open state to a Livewire property instead (entangled live): the server
-    // opens it, and every way of closing it sets the property back. A model dialog is the shared
+    // `model` hands the open state to a Livewire property instead (entangled, not live): the server
+    // opens it; ✕, the backdrop, Escape and a footer hide() close it in the browser at once and set
+    // the property back without a request of their own, so the server reads the close with the next
+    // request (an updated<Prop> hook runs then, before that request's action). A close the server
+    // must act on at once (a staged file to delete) names the host's `dismiss` method, called once
+    // the dialog is hidden; it should be #[Renderless]. A model dialog is the shared
     // form dialog (design .kh-dlg): centred, at most the screen's height less 32px with its body
     // scrolling between a fixed header and footer; below 600px a sheet from the bottom, full width,
-    // its footer buttons stacked full width. `subtitle` is one line under the title; `closeLabel`
+    // its footer buttons stacked full width with the main (last) button on top, like confirm-dialog; the markup
+    // and Tab order stay as written (Cancel first), only the drawing is reversed. `subtitle` is one line under the title; `closeLabel`
     // names the ✕ ("Đóng hộp Đổi gói").
     //
     // A screen that keeps its state in the browser passes `state` (an Alpine expression: the dialog
     // is open while it is set) and `close` (the Alpine call that clears it) instead of `model`: the
     // same form dialog, the opener taken and focused again the same way. A `heading` slot replaces
     // the title when it is drawn from that state.
-    $sizes = ['sm' => 'max-w-sm', 'md' => 'max-w-lg', 'lg' => 'max-w-2xl', 'wide' => 'max-w-160', 'wider' => 'max-w-205', 'narrow' => 'max-w-120'];
+    $sizes = ['sm' => 'max-w-sm', 'md' => 'max-w-lg', 'lg' => 'max-w-2xl', 'wide' => 'max-w-160', 'wider' => 'max-w-205', 'narrow' => 'max-w-120', 'mid' => 'max-w-180'];
     $box = $sizes[$size] ?? $sizes['md'];
-    $sheetBoxes = ['sm' => 'min-[600px]:max-w-sm', 'md' => 'min-[600px]:max-w-lg', 'lg' => 'min-[600px]:max-w-2xl', 'wide' => 'min-[600px]:max-w-160', 'wider' => 'min-[600px]:max-w-205', 'narrow' => 'min-[600px]:max-w-120'];
+    $sheetBoxes = ['sm' => 'min-[600px]:max-w-sm', 'md' => 'min-[600px]:max-w-lg', 'lg' => 'min-[600px]:max-w-2xl', 'wide' => 'min-[600px]:max-w-160', 'wider' => 'min-[600px]:max-w-205', 'narrow' => 'min-[600px]:max-w-120', 'mid' => 'min-[600px]:max-w-180'];
     $sheetBox = $sheetBoxes[$size] ?? $sheetBoxes['md'];
     $tid = ($model ?? $state) !== null ? 'modal-title-'.substr(md5((string) ($model ?? $state)), 0, 8) : 'modal-title-'.\Illuminate\Support\Str::random(6);
     $alpine = $state !== null;
@@ -40,13 +47,14 @@
         // the server may open it too, so the opener is taken whenever `open` turns true, and focus goes
         // back to it on close while it is still on the page (a row menu's item is gone by then, but the
         // menu puts focus on its ⋮ before the dialog opens, so the ⋮ is what is kept)
-        ? "{ open: \$wire.entangle('".$model."').live, opener: null, show() { this.open = true; }, hide() { if (this.\$root.getAttribute('aria-busy') !== 'true') { this.open = false; } },"
+        ? "{ open: \$wire.entangle('".$model."'), opener: null, show() { this.open = true; }, hide() { if (this.\$root.getAttribute('aria-busy') !== 'true') { this.open = false;".($dismiss !== null ? ' this.$wire.'.$dismiss.'();' : '').' } },'
             ." init() { this.\$watch('open', (v) => { if (v) { this.opener = document.activeElement; return; }"
             ." const back = this.opener; this.opener = null; this.\$nextTick(() => { if (back && back.isConnected) back.focus(); }); }); } }"
         : '{ open: false, opener: null, show() { this.opener = document.activeElement; this.open = true; }, hide() { this.open = false; this.opener?.focus(); } }');
     $form = $model !== null || $alpine;
     // `compact`: the sheet below 600px stops at 90% of the screen's height (default 92%). `alert`: the
-    // dialog is a question that must be answered or dismissed, so it is an alertdialog.
+    // dialog is a question that must be answered or dismissed, so it is an alertdialog. `describedby`
+    // names the element inside that says what the dialog is about (read out with its title).
     $sheetMax = $compact ? 'max-h-[90dvh]' : 'max-h-[92dvh]';
     $dialogRole = $alert ? 'alertdialog' : 'dialog';
 @endphp
@@ -67,7 +75,7 @@
             <div x-show="open" x-transition.opacity @click="hide()" class="absolute inset-0 bg-gray-900/45"></div>
 
             <div x-show="open" x-transition x-trap="open"
-                 role="{{ $dialogRole }}" aria-modal="true" aria-labelledby="{{ $tid }}"
+                 role="{{ $dialogRole }}" aria-modal="true" aria-labelledby="{{ $tid }}" @if ($describedby) aria-describedby="{{ $describedby }}" @endif
                  class="relative flex {{ $sheetMax }} w-full flex-col rounded-t-xl bg-surface shadow-lg min-[600px]:max-h-[calc(100dvh-2rem)] {{ $sheetBox }} min-[600px]:rounded-md">
                 <div class="flex items-start gap-3 border-b border-border px-5 py-4">
                     <div class="min-w-0 flex-1">
@@ -82,7 +90,7 @@
                 </div>
                 <div class="flex min-h-0 flex-1 flex-col gap-3.5 overflow-auto px-5 py-4">{{ $slot }}</div>
                 @isset($footer)
-                    <div class="flex flex-wrap justify-end gap-2 border-t border-border px-5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] max-[599.98px]:*:flex-[1_1_100%]">{{ $footer }}</div>
+                    <div class="flex flex-wrap justify-end gap-2 border-t border-border px-5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] max-[599.98px]:flex-col-reverse max-[599.98px]:*:w-full">{{ $footer }}</div>
                 @endisset
             </div>
         </div>
@@ -106,7 +114,7 @@
                 @endif
                 <div class="p-4">{{ $slot }}</div>
                 @isset($footer)
-                    <div class="flex justify-end gap-2 border-t border-border px-4 py-3">{{ $footer }}</div>
+                    <div class="flex flex-wrap justify-end gap-2 border-t border-border px-4 py-3 max-[599.98px]:flex-col-reverse max-[599.98px]:*:w-full">{{ $footer }}</div>
                 @endisset
             </div>
         </div>

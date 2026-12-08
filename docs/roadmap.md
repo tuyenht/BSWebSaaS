@@ -1,8 +1,18 @@
-# Roadmap — BSWebSaaS (cập nhật 01/10/2026)
+# Roadmap — BSWebSaaS (cập nhật 07/12/2026; mục 1–4 giữ nguyên từ 01/10, đọc như lịch sử)
 
 > Nguồn "đang ở đâu / làm gì tiếp" DUY NHẤT được theo dõi trong git (thay master backlog 24/06 trong `plans/`,
 > vốn bị `.gitignore` và đã lỗi thời). Chi tiết thiết kế ở `design.md`; tiến độ từng commit ở `git log`.
 > Không ghi SHA của prod ở đây (lỗi thời nhanh) — xem nhật ký deploy.
+
+## 0. Hiện trạng 08/12/2026 (kiểm qua GitHub 08/12 10:20)
+
+- ✅ **Bản 27** (#1272 + #1266, sổ hạn mức AI + bảng giá AI theo nhà cung cấp) đã lên prod 08/12 09:50 (#1310, #1311; phòng TT3 kiểm độc lập: 146 OK, 0 lỗi). Hạn mức `ai.words_monthly` theo gói đã đúng số owner chốt; không website nào ghi đè.
+- 🔶 **Bản 28** = #1292 (khóa truy cập ở bước 2): CI đang chạy → soát Opus + Fable → owner merge → deploy. **`main` khóa cho tới khi bản 28 lên prod** (ngoại lệ: PR chỉ sửa tài liệu). #1313 (giá Haiku/Sonnet 5.5) cũng phải chờ hoặc được TT xác nhận đi cùng bản nào.
+- ⏳ Sau bản 27: `ai:eval` so Haiku 5.5 với mô hình dịch hiện tại (phòng TT) → owner quyết.
+- ⏳ **Dòng 130** (khung chờ hộp Chọn ảnh): thiết kế xong (canvas bảng 13), giao phòng Design port; merge sau bản 28.
+- ⏳ **Dòng 126** (giá, gói mua thêm, tên theo ngôn ngữ, bảng giá công khai): owner chốt phương án C 08/12 (#1312); thiết kế 2 bảng đã lên canvas; chờ owner duyệt → COUNCIL backend (schema giá theo ngày hiệu lực, gói mua thêm, bản dịch, hợp đồng `BillingGateway` / WHMCS) trước khi code.
+- Sau bản 28, mở hàng đợi lần lượt: #906 (Valkey, ghi «tạo lại container Valkey» vào tệp phát hành) → #1274 (chờ owner duyệt 4 chỗ lệch) → #1182 (soát Opus, đường tải tệp lên) → #1269 FrankenPHP (thử worker pool + D14 trên máy thật trước). Trình dựng giữ nguyên lệnh tạm dừng 03/12: #1176, #1194, #1197, #1199; #1207 chỉ mở khi owner nhắn «mở #1207».
+- ⏭ Giai đoạn 2 đăng nhập không mật khẩu (#1296, đã chốt 3 quyết định): sau khi bản 28 chạy ổn 2–4 tuần.
 
 **Website khách An Vinh (02/11):** ✅ lát A — đầu trang, chân trang, dải tiêu đề (#344) → 🔶 lát B — slider, thẻ dịch vụ/sản phẩm/dự án/tin, danh sách dạng thẻ có lọc chuyên mục, phân trang không COUNT, trang đo `/do-kiem` trong CI (PR mở) → ⬜ các trang còn lại theo demo.
 
@@ -78,3 +88,5 @@ Meilisearch · đóng gói core v1.0 (installer, quét white-label — gồm đ�
 `--vz-*` cùng lúc đồng bộ design system với Claude Design —, tài liệu EN, bench 1M bản ghi/tenant, versioning — backlog "G-P") ·
 chạy Claude Code bằng user không phải root + tách dev khỏi prod (giải pháp gốc thay host-guard; nhánh lưu trữ
 `ops/host-guard-and-deploy-scripts`) · trang quản trị của website khách trên tên miền riêng, tách khỏi địa chỉ website (chặn tận gốc việc «Mã nhúng thêm» dùng phiên đăng nhập quản trị; làm trước khi website thật đầu tiên bật mã nhúng).
+
+**Hoãn có chủ đích (05/12, owner duyệt):** one-off `cms:block-category-keys` (khối «Danh sách bài viết» gọi danh mục bằng mã) chạy ở một bản deploy sau `96e59fb2 → 7b3a24f0` khi code đọc cả hai dạng đã chạy ổn vài ngày (chưa đưa vào `7b3a24f0 → e6c366d3`) — hàm `oneoff_block_category_keys` viết sẵn trong release file đó, chỉ cần đưa vào `ONEOFFS` · cờ «bản dịch máy, chưa đọc lại» (cột `machine_translated_at timestamptz` trên các bảng `*_translations`, xoá khi người lưu lại) chờ board thiết kế huy hiệu + bộ lọc · bộ màu «Tối» pha màu thương hiệu: không làm (board 27 dùng nền mực cố định) · hạn mức AI giữ 20.000 từ/tháng · đổi model dịch sang Haiku 5.5: chờ owner so chất lượng trên mẫu thật (đổi dòng ghim ở CLAUDE.md §1).

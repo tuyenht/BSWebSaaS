@@ -5,19 +5,27 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Livewire;
 
 use App\Modules\Admin\Notifications\TwoFactorDisabledNotification;
+use App\Modules\Admin\Support\AccountPasskeys;
+use App\Modules\Admin\Support\AdminPlane;
+use App\Modules\Admin\Support\DisplayName;
 use App\Modules\Admin\Support\EmailChange;
 use App\Modules\Admin\Support\Locales;
-use App\Modules\Admin\Support\SettingsRepository;
+use App\Modules\Admin\Support\SecondFactorGuesses;
 use App\Modules\Admin\Support\SignedInDevices;
 use App\Modules\Admin\Support\SocialAuth;
 use App\Modules\Admin\Theme\AdminChromeResolver;
 use App\Modules\Audit\Facades\Audit;
+use App\Modules\Identity\Actions\ConfirmIdentity;
+use App\Modules\Identity\Actions\IdentityCheck;
+use App\Modules\Identity\Models\Passkey;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Passkeys\PasskeyService;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Identity\Support\UserPreferences;
 use App\Modules\Identity\TwoFactor\TwoFactorService;
 use App\Modules\Notifications\Registry\NotificationKinds;
 use App\Modules\Notifications\Support\NotificationPreferences;
+use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\ConcurrencyError;
@@ -28,6 +36,7 @@ use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Support\ContactPhone;
 use Carbon\CarbonImmutable;
 use DateTimeInterface;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\RateLimiter;
@@ -35,7 +44,6 @@ use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rules\Password;
 use Illuminate\View\View;
-use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\Url;
 use Livewire\Component;
@@ -52,8 +60,12 @@ use Throwable;
  * During a support session the page opens read only: staff signed in as the member see it but
  * every change is refused (SupportSession::forbid). Password checks (the current password, a
  * dialog's re-entry, a two-factor code) are rate limited per member.
+ *
+ * The same page serves both planes: a website's admin (/admin/account, its layout) and the
+ * platform console (/account, the console's layout, operators only). On the console it reads no
+ * website: no site chip, no site defaults, and the notification choices give way to a note (the
+ * console has no notification store yet).
  */
-#[Layout('admin::layouts.app')]
 final class Account extends Component
 {
     /** The sections the screen shows. */
@@ -62,6 +74,9 @@ final class Account extends Component
     public const int NAME_MAX = 120;
 
     public const int TITLE_MAX = 80;
+
+    /** A passkey's name, once cleaned (AccountPasskeys::rename() takes 1 to 80 characters). */
+    public const int PASSKEY_NAME_MAX = 80;
 
     /**
      * The country a member's phone is read in: a number typed with a leading 0 is Vietnamese (10
@@ -85,6 +100,15 @@ final class Account extends Component
     private const string TFA_SESSION_AT = 'account.tfa_secret_at';
 
     private const int TFA_PENDING_SECONDS = 600;
+
+    /**
+     * A move of the authenticator app to a new phone, past its first step: the step (2 scan, 3 type
+     * the new code), the new secret, the fingerprint of the secret it started from, the sha256 of
+     * the recovery code step 1 passed with (null for an app code) and when it started. In the
+     * session like the setup's secret, never in the page's public state; dropped after
+     * TFA_PENDING_SECONDS like the setup.
+     */
+    private const string MOVE_SESSION = 'account.tfa_move';
 
     /**
      * Kinds shown in the notification table and who receives each (a permission, `owner` for the
@@ -176,6 +200,24 @@ final class Account extends Component
 
     public string $tfaCode = '';
 
+    /**
+     * «Chuyển sang điện thoại mới» while two-step sign-in stays on: 0 = closed, 1 = password + a code
+     * of the old app (or a recovery code), 2 = scan the new code, 3 = type the new app's code,
+     * 4 = moved. Steps 2 and 3 are only ever reached through the session's record (MOVE_SESSION).
+     */
+    #[Locked]
+    public int $mvStep = 0;
+
+    /** Step 1 passed with a recovery code: the success line says it now counts as used. */
+    #[Locked]
+    public bool $mvUsedRecovery = false;
+
+    public string $mvPassword = '';
+
+    public string $mvOld = '';
+
+    public string $mvNew = '';
+
     /** @var list<string> shown once, right after they are made */
     #[Locked]
     public array $recoveryCodes = [];
@@ -213,11 +255,55 @@ final class Account extends Component
 
     public string $emailCode = '';
 
+    /**
+     * The browser cannot make passkeys: set by admin-passkey.js, which alone can tell. It changes
+     * only what the passkey card shows (its warning, the add button locked); nothing trusts it.
+     */
+    public bool $pkUnsupported = false;
+
+    /** The passkey dialog's step: '' | 'ask' (password) | 'wait' (the browser's prompt) | 'name' | 'confirm' (remove). */
+    #[Locked]
+    public string $pkStep = '';
+
+    /** The ulid of the passkey being named, renamed or removed. */
+    #[Locked]
+    public string $pkTarget = '';
+
+    /** The ulid of the passkey this page just added: its row says «Vừa thêm». */
+    #[Locked]
+    public string $pkFresh = '';
+
+    /** The name the passkey just added got from the server (its provider or device). */
+    #[Locked]
+    public string $pkSuggested = '';
+
+    /** The browser's prompt is open (step 2 of adding). */
+    #[Locked]
+    public bool $pkWaiting = false;
+
+    /** Why the browser's prompt ended without a passkey: '' | 'cancel' | 'exists'. */
+    #[Locked]
+    public string $pkError = '';
+
+    /**
+     * The options of step 2, kept for «Thử lại» while their challenge lives (until $pkOptionsUntil):
+     * the browser already has them, and the server checks the answer against its own copy.
+     */
+    #[Locked]
+    public string $pkOptions = '';
+
+    #[Locked]
+    public int $pkOptionsUntil = 0;
+
+    public string $pkName = '';
+
     public function boot(): void
     {
         // The livewire/update endpoint bypasses route middleware: re-assert a signed-in member
-        // on every request. Each change also scopes to auth()->user().
-        abort_unless(auth()->user() instanceof User, 403);
+        // (an operator on the console) on every request. Each change also scopes to auth()->user().
+        $user = auth()->user();
+        abort_unless($user instanceof User, 403);
+        abort_if(AdminPlane::isPlatform() && ! app(PlatformAccess::class)->isOperator($user), 403);
     }
 
     public function mount(): void
@@ -225,6 +311,14 @@ final class Account extends Component
         $this->fillProfile($this->member());
         $this->tab = in_array($this->tab, self::TABS, true) ? $this->tab : 'profile';
         $this->tfaStep = $this->pendingSecret() !== null && $this->member()->two_factor_confirmed_at === null ? 1 : 0;
+        $move = $this->pendingMove();
+        $this->mvStep = $move !== null && $this->member()->two_factor_confirmed_at !== null ? $move['step'] : 0;
+        $this->mvUsedRecovery = $move !== null && $move['recovery'] !== null;
+        // Platform staff must use an authenticator app: until it is on, the page opens on «Bảo mật»
+        // unless a link asked for another tab (the warning above the tabs shows on every tab).
+        if ($this->tab === 'profile' && AdminPlane::isPlatform() && $this->member()->two_factor_confirmed_at === null) {
+            $this->tab = 'security';
+        }
     }
 
     public function updatedTab(): void
@@ -483,14 +577,13 @@ final class Account extends Component
         }
 
         $key = 'account-2fa:'.$user->id;
-        if (RateLimiter::tooManyAttempts($key, self::ATTEMPTS)) {
-            $this->addError('tfaCode', __('admin.account.throttled', ['seconds' => RateLimiter::availableIn($key)]));
+        if (! $this->takeTry($key)) {
+            $this->addError('tfaCode', __('admin.account.throttled', ['seconds' => max(1, RateLimiter::availableIn($key))]));
 
             return;
         }
 
         if (! app(TwoFactorService::class)->enable($user, $secret, $code)) {
-            RateLimiter::hit($key, self::DECAY);
             $this->addError('tfaCode', __('admin.account.tfa_code_wrong'));
 
             return;
@@ -518,6 +611,237 @@ final class Account extends Component
         $this->reset('recoveryCodes');
     }
 
+    // ───────────────────────────── move to a new phone ─────────────────────────────
+
+    /**
+     * «Chuyển sang điện thoại mới»: open step 1 with empty fields. Only while two-step sign-in is on
+     * and nothing else of it is open; whatever move was pending is dropped.
+     */
+    public function openMove(): void
+    {
+        $this->writable();
+        $user = $this->member();
+        $this->forgetMove();
+        if ($user->two_factor_confirmed_at === null || $this->tfaStep !== 0) {
+            $this->mvStep = 0;
+
+            return;
+        }
+
+        $this->mvStep = 1;
+        $this->focus('ac-mv-pw');
+    }
+
+    /**
+     * Step 1: the password (the page's re-check, rate limited) and then a code of the old app or one
+     * unused recovery code (rate limited like the setup's code). A code of the old app is taken at
+     * once (it never passes twice); a recovery code is only checked here and taken in step 3, so
+     * «Hủy» leaves it unused. Then a new secret is made and kept in the session.
+     */
+    public function checkMove(): void
+    {
+        $this->writable();
+        $this->resetErrorBag(['mvPassword', 'mvOld']);
+        $user = $this->member();
+        if ($this->mvStep !== 1 || $user->two_factor_confirmed_at === null) {
+            return;
+        }
+
+        $typed = trim($this->mvOld);
+        $digits = (string) preg_replace('/\s+/', '', $typed);
+        $isApp = preg_match('/^\d{6}$/', $digits) === 1;
+        $isRecovery = ! $isApp && TwoFactorService::looksLikeRecoveryCode($typed);
+        $pwMissing = $this->mvPassword === '';
+        $oldBad = $typed === '' || (! $isApp && ! $isRecovery);
+        if ($pwMissing) {
+            $this->addError('mvPassword', __('admin.account.pw_current_required'));
+        }
+        if ($typed === '') {
+            $this->addError('mvOld', __('admin.account.mv_old_required'));
+        } elseif ($oldBad) {
+            $this->addError('mvOld', __('admin.account.mv_old_format'));
+        }
+        if ($pwMissing || $oldBad) {
+            $this->focus($pwMissing ? 'ac-mv-pw' : 'ac-mv-old');
+
+            return;
+        }
+
+        if (! $this->passwordMatches($user, $this->mvPassword, 'mvPassword', __('admin.account.dlg_pw_wrong'))) {
+            $this->focus('ac-mv-pw');
+
+            return;
+        }
+
+        // a code of the old app or a recovery code is a guess at the sign-in second factor: it
+        // spends the budget sign-in spends (SecondFactorGuesses), so switching between the two
+        // places buys no extra guesses, and a refused try is on record as sign-in's are
+        $key = SecondFactorGuesses::key($user);
+        if (! SecondFactorGuesses::take($user)) {
+            SecondFactorGuesses::recordLocked($user, $isApp ? 'totp' : 'recovery');
+            $this->addError('mvOld', __('admin.account.throttled', ['seconds' => SecondFactorGuesses::retryIn($user)]));
+            $this->focus('ac-mv-old');
+
+            return;
+        }
+
+        $service = app(TwoFactorService::class);
+        $passed = $isApp ? $service->verifyOnce($user, $digits) : $service->hasRecoveryCode($user, $typed);
+        if (! $passed) {
+            // Unused recovery codes are all the account keeps, so a code that never existed and one
+            // already used read the same: the wording names both.
+            $this->addError('mvOld', $isApp ? __('admin.account.mv_old_wrong') : __('admin.account.mv_rc_wrong'));
+            $this->focus('ac-mv-old');
+
+            return;
+        }
+
+        RateLimiter::clear($key);
+        session()->put(self::MOVE_SESSION, [
+            'user' => Cast::int($user->getKey()),
+            'step' => 2,
+            'secret' => $service->generateSecret(),
+            'from' => $service->fingerprint(Cast::string($user->two_factor_secret)),
+            'recovery' => $isApp ? null : TwoFactorService::recoveryDigest($typed),
+            'at' => now()->getTimestamp(),
+        ]);
+        $this->reset('mvPassword', 'mvOld', 'mvNew');
+        $this->mvUsedRecovery = ! $isApp;
+        $this->mvStep = 2;
+        $this->focus('ac-mv-s2');
+    }
+
+    /** Step 2 → 3, once the new code was shown (only from the session's step 2). */
+    public function moveNext(): void
+    {
+        $this->writable();
+        $move = $this->pendingMove();
+        if ($move === null || $move['step'] !== 2) {
+            $this->moveGone();
+
+            return;
+        }
+
+        session()->put(self::MOVE_SESSION, [...$move, 'step' => 3]);
+        $this->mvStep = 3;
+        $this->focus('ac-mv-new');
+    }
+
+    /** «Quay lại» on step 3: the same new code again. */
+    public function moveBack(): void
+    {
+        $this->writable();
+        $move = $this->pendingMove();
+        if ($move === null || $move['step'] !== 3) {
+            $this->moveGone();
+
+            return;
+        }
+
+        session()->put(self::MOVE_SESSION, [...$move, 'step' => 2]);
+        $this->mvStep = 2;
+        $this->reset('mvNew');
+        $this->resetErrorBag('mvNew');
+        $this->focus('ac-mv-s2');
+    }
+
+    /**
+     * Step 3: a code of the new app. The secret is replaced (and the recovery code of step 1 taken)
+     * in one transaction; two-step sign-in never goes off and the other recovery codes stay. On
+     * record and told to the member in the bell and by mail, like turning it on or off.
+     */
+    public function confirmMove(): void
+    {
+        $this->writable();
+        $this->resetErrorBag('mvNew');
+        $user = $this->member();
+        $move = $this->pendingMove();
+        if ($move === null || $move['step'] !== 3 || $this->mvStep !== 3) {
+            $this->moveGone();
+
+            return;
+        }
+
+        $code = (string) preg_replace('/\s+/', '', $this->mvNew);
+        if (preg_match('/^\d{6}$/', $code) !== 1) {
+            $this->addError('mvNew', __('admin.account.tfa_code_format'));
+            $this->focus('ac-mv-new');
+
+            return;
+        }
+
+        $key = 'account-2fa:'.$user->id;
+        if (! $this->takeTry($key)) {
+            $this->addError('mvNew', __('admin.account.throttled', ['seconds' => max(1, RateLimiter::availableIn($key))]));
+            $this->focus('ac-mv-new');
+
+            return;
+        }
+
+        $result = app(TwoFactorService::class)->moveTo($user, $move['from'], $move['secret'], $code, $move['recovery']);
+        if ($result === TwoFactorService::MOVE_WRONG_CODE) {
+            $this->addError('mvNew', __('admin.account.mv_new_wrong'));
+            $this->focus('ac-mv-new');
+
+            return;
+        }
+        // the new app's code was right: whatever happens next, it was no wrong guess
+        RateLimiter::clear($key);
+        if ($result === TwoFactorService::MOVE_RECOVERY_GONE) {
+            // used to sign in somewhere meanwhile: step 1 again, with another code
+            $this->forgetMove();
+            $this->reset('mvPassword', 'mvOld', 'mvNew', 'mvUsedRecovery');
+            $this->mvStep = 1;
+            $this->addError('mvOld', __('admin.account.mv_rc_used'));
+            $this->focus('ac-mv-old');
+
+            return;
+        }
+        if ($result !== TwoFactorService::MOVED) {
+            $this->moveGone();
+
+            return;
+        }
+
+        $this->forgetMove();
+        Audit::record('auth.2fa.moved', [
+            'actor_id' => $user->getKey(),
+            'actor_label' => $user->email,
+            'meta' => ['factor' => $move['recovery'] === null ? 'totp' : 'recovery'],
+        ]);
+        $user->notify((new TwoFactorDisabledNotification(
+            app(SiteTime::class)->now()->format('d/m/Y H:i'),
+            moved: true,
+        ))->forCurrentSite());
+
+        $this->reset('mvPassword', 'mvOld', 'mvNew');
+        $this->mvStep = 4;
+        $this->notify(__('admin.account.mv_toast'));
+        $this->focus('ac-mv-done');
+    }
+
+    /** «Hủy» at any step: the pending move is dropped, nothing changes (a recovery code stays unused). */
+    public function cancelMove(): void
+    {
+        $this->writable();
+        $this->forgetMove();
+        $this->reset('mvStep', 'mvUsedRecovery', 'mvPassword', 'mvOld', 'mvNew');
+        $this->resetErrorBag(['mvPassword', 'mvOld', 'mvNew']);
+        $this->focus('ac-mv-open');
+    }
+
+    /** «Xong» after the move. */
+    public function finishMove(): void
+    {
+        $this->writable();
+        if ($this->mvStep !== 4) {
+            return;
+        }
+
+        $this->reset('mvStep', 'mvUsedRecovery');
+        $this->focus('ac-mv-open');
+    }
+
     // ───────────────────────────── dialogs ─────────────────────────────
 
     /** Open a confirm dialog: turn two-factor on / regenerate codes / turn it off (all ask for the password) or unlink a provider. */
@@ -529,7 +853,9 @@ final class Account extends Component
 
         $allowed = match ($kind) {
             'enable' => ! $twoFactorOn,
-            'regen', 'disable' => $twoFactorOn,
+            'regen' => $twoFactorOn,
+            // Platform staff cannot turn the authenticator app off, on the console or on a website.
+            'disable' => $twoFactorOn && ! $this->keepsAuthenticator($user),
             'unlink' => $user->socialIdentities()->where('provider', $provider)->exists(),
             default => false,
         };
@@ -546,6 +872,7 @@ final class Account extends Component
 
     public function closeDialog(): void
     {
+        $this->endPasskeyDialog();
         $this->dialogOpen = false;
         $this->dialog = '';
         $this->dialogProvider = '';
@@ -577,8 +904,9 @@ final class Account extends Component
     public function disableTwoFactor(): void
     {
         $this->writable();
-        $this->resetErrorBag('confirmPassword');
         $user = $this->member();
+        abort_if($this->keepsAuthenticator($user), 403);
+        $this->resetErrorBag('confirmPassword');
         if ($this->dialog !== 'disable' || $user->two_factor_confirmed_at === null) {
             return;
         }
@@ -628,6 +956,207 @@ final class Account extends Component
         ]);
 
         $this->closeDialog();
+    }
+
+    // ───────────────────────────── passkeys ─────────────────────────────
+
+    /**
+     * «Thêm khóa truy cập»: the add dialog at step 1 (the password), only while adding is open
+     * (passkeyLock()). The passkeys are the member's own on the host the page is open on.
+     */
+    public function openPasskeyAdd(): void
+    {
+        $this->writable();
+        $user = $this->member();
+        if ($this->passkeyLock($user, $this->passkeyQuery($user)->count()) !== null) {
+            return;
+        }
+
+        $this->openPasskeyDialog('pkAdd', 'ask');
+    }
+
+    /** «Đổi tên»: the name step for one of the member's own passkeys on this host (no password). */
+    public function openPasskeyRename(string $ulid): void
+    {
+        $this->writable();
+        $passkey = Str::isUlid($ulid) ? $this->passkeyQuery($this->member())->where('ulid', $ulid)->first(['id', 'name', 'credential']) : null;
+        if ($passkey === null) {
+            return;
+        }
+
+        $this->openPasskeyDialog('pkRen', 'name', $ulid);
+        $this->pkName = self::passkeyName($passkey);
+        $this->focus('ac-pk-name');
+    }
+
+    /** «Xóa»: the confirmation for one of the member's own passkeys on this host (no password). */
+    public function openPasskeyRemove(string $ulid): void
+    {
+        $this->writable();
+        if (! Str::isUlid($ulid) || ! $this->passkeyQuery($this->member())->where('ulid', $ulid)->exists()) {
+            return;
+        }
+
+        $this->openPasskeyDialog('pkDel', 'confirm', $ulid);
+    }
+
+    /**
+     * Step 1 → 2 of adding: the password again (ConfirmIdentity, with its own try limit), then the
+     * options for the browser's prompt, sent to admin-passkey.js (account-passkey-create).
+     */
+    public function passkeyOptions(): void
+    {
+        $this->writable();
+        $this->resetErrorBag('confirmPassword');
+        $user = $this->member();
+        if ($this->dialog !== 'pkAdd' || $this->pkStep !== 'ask') {
+            return;
+        }
+        if ($this->passkeyLock($user, $this->passkeyQuery($user)->count()) !== null) {
+            $this->closeDialog();
+
+            return;
+        }
+
+        $options = app(AccountPasskeys::class)->options($user, $this->confirmPassword);
+        if ($options instanceof IdentityCheck) {
+            $this->addError('confirmPassword', match ($options) {
+                IdentityCheck::Throttled => __('admin.account.throttled', ['seconds' => app(ConfirmIdentity::class)->retryIn($user)]),
+                IdentityCheck::NoPassword => __('admin.account.pk_why_no_password'),
+                IdentityCheck::Missing => __('admin.account.dlg_pw_required'),
+                default => __('admin.account.dlg_pw_wrong'),
+            });
+            $this->focus('ac-dlg-pw');
+
+            return;
+        }
+
+        $this->reset('confirmPassword');
+        $this->pkOptions = $options;
+        $this->pkOptionsUntil = now()->getTimestamp() + PasskeyService::TTL;
+        $this->pkStep = 'wait';
+        $this->promptPasskey();
+    }
+
+    /** «Thử lại» at step 2: the same options while their challenge lives, else back to the password. */
+    public function passkeyRetry(): void
+    {
+        $this->writable();
+        if ($this->dialog !== 'pkAdd' || $this->pkStep !== 'wait' || $this->pkWaiting) {
+            return;
+        }
+        if ($this->pkOptions === '' || $this->pkOptionsUntil <= now()->getTimestamp()) {
+            $this->reset('pkOptions', 'pkOptionsUntil', 'pkError');
+            $this->pkStep = 'ask';
+            $this->focus('ac-dlg-pw');
+
+            return;
+        }
+
+        $this->promptPasskey();
+    }
+
+    /**
+     * The browser made a passkey (its JSON answer): kept under its suggested name, the member told
+     * in the bell and by mail (AccountPasskeys), then step 3 names it. A refused answer (the
+     * challenge ran out, another add filled the ten) reads as a prompt that ended too late.
+     */
+    public function passkeyCreated(string $response): void
+    {
+        $this->writable();
+        if ($this->dialog !== 'pkAdd' || $this->pkStep !== 'wait' || ! $this->pkWaiting) {
+            return;
+        }
+
+        $this->reset('pkOptions', 'pkOptionsUntil');
+        $passkey = app(AccountPasskeys::class)->add($this->member(), $response);
+        $this->pkWaiting = false;
+        if ($passkey === null) {
+            $this->pkError = 'cancel';
+
+            return;
+        }
+
+        $this->pkFresh = $this->pkTarget = $passkey->ulid;
+        $this->pkName = $this->pkSuggested = (string) $passkey->name;
+        $this->pkError = '';
+        $this->pkStep = 'name';
+        $this->focus('ac-pk-name');
+    }
+
+    /** The browser's prompt ended without a passkey: 'exists' (this device has one already), else cancelled or timed out. */
+    public function passkeyFailed(string $reason): void
+    {
+        $this->writable();
+        if ($this->dialog !== 'pkAdd' || $this->pkStep !== 'wait' || ! $this->pkWaiting) {
+            return;
+        }
+
+        $this->pkWaiting = false;
+        $this->pkError = $reason === 'exists' ? 'exists' : 'cancel';
+    }
+
+    /** «Lưu khóa» (step 3 of adding) or «Lưu tên» (renaming): 1 to PASSKEY_NAME_MAX characters once cleaned. */
+    public function savePasskeyName(): void
+    {
+        $this->writable();
+        $this->resetErrorBag('pkName');
+        if (! in_array($this->dialog, ['pkAdd', 'pkRen'], true) || $this->pkStep !== 'name') {
+            return;
+        }
+
+        $name = self::plain($this->pkName);
+        $length = mb_strlen($name);
+        if ($length === 0 || $length > self::PASSKEY_NAME_MAX) {
+            $this->addError('pkName', __($length === 0 ? 'admin.account.pk_name_required' : 'admin.account.pk_name_long'));
+            $this->focus('ac-pk-name');
+
+            return;
+        }
+
+        $adding = $this->dialog === 'pkAdd';
+        $saved = ($adding && $name === $this->pkSuggested)
+            || app(AccountPasskeys::class)->rename($this->member(), $this->pkTarget, $name);
+        if ($saved) {
+            $this->notify(__($adding ? 'admin.account.pk_added_toast' : 'admin.account.pk_renamed_toast', ['name' => $name]));
+        }
+        // the toast is said: closing must not say «added» again under the suggested name
+        $this->pkStep = '';
+        $this->closeDialog();
+    }
+
+    /**
+     * «Xóa khóa»: removes the passkey (the member is told in the bell and by mail), then hands the
+     * passkeys this host still accepts to the browser (account-passkey-signal), so a provider that
+     * listens hides the removed one.
+     */
+    public function removePasskey(): void
+    {
+        $this->writable();
+        if ($this->dialog !== 'pkDel' || $this->pkStep !== 'confirm') {
+            return;
+        }
+
+        $user = $this->member();
+        $passkey = $this->passkeyQuery($user)->where('ulid', $this->pkTarget)->first(['id', 'name', 'credential']);
+        $name = $passkey === null ? '' : self::passkeyName($passkey);
+        $accepted = app(AccountPasskeys::class)->remove($user, $this->pkTarget);
+        if ($accepted !== null) {
+            $this->dispatch('account-passkey-signal', accepted: $accepted->toArray());
+            $this->notify(__('admin.account.pk_removed_toast', ['name' => $name]));
+            if ($this->pkFresh === $this->pkTarget) {
+                $this->pkFresh = '';
+            }
+        }
+        $this->closeDialog();
+    }
+
+    /** The dialog was closed from the browser (Escape, the backdrop, ✕): a passkey dialog ends as «Hủy» would. */
+    public function updatedDialogOpen(bool $open): void
+    {
+        if (! $open && in_array($this->dialog, ['pkAdd', 'pkRen', 'pkDel'], true)) {
+            $this->closeDialog();
+        }
     }
 
     // ───────────────────────────── sign-in email ─────────────────────────────
@@ -840,10 +1369,10 @@ final class Account extends Component
         UserPreferences::set($this->member(), ['locale'], $code);
 
         // The whole admin changes language: reload the page in it.
-        $this->redirectRoute('admin.account', ['tab' => 'prefs']);
+        $this->redirectRoute(AdminPlane::prefix().'.account', ['tab' => 'prefs']);
     }
 
-    /** Light, dark, or follow the device ('auto', the member's own choice only). */
+    /** Light, dark, or follow the device ('auto'); the member's own pick wins over the site default. */
     public function setScheme(string $scheme): void
     {
         $this->writable();
@@ -919,31 +1448,80 @@ final class Account extends Component
         $readOnly = app(SupportSession::class)->active();
         $twoFactorOn = $user->two_factor_confirmed_at !== null;
         $secret = $this->tfaStep === 1 || $this->tfaStep === 2 ? $this->pendingSecret() : null;
+        // A step 2 or 3 on screen whose record is gone (expired, or another account's): closed, as a step would.
+        $move = in_array($this->mvStep, [2, 3], true) ? $this->pendingMove() : null;
+        if (in_array($this->mvStep, [2, 3], true) && $move === null) {
+            $this->moveGone();
+        }
+        $moveSecret = $this->mvStep === 2 && $twoFactorOn ? $move['secret'] ?? null : null;
+        $platform = AdminPlane::isPlatform();
 
         $view = view('admin::livewire.account', [
             'user' => $user,
+            'platform' => $platform,
+            'platformName' => $platform ? Cast::string(config('admin.brand.name')) : '',
             'readOnly' => $readOnly,
             'initials' => self::initials($user->name),
             'roleLabel' => RoleLabel::topOf($user),
-            'siteName' => app(CurrentSite::class)->hasId() ? app(SiteDirectory::class)->nameOfCurrent(app(CurrentSite::class)) : '',
+            'siteName' => ! $platform && app(CurrentSite::class)->hasId() ? app(SiteDirectory::class)->nameOfCurrent(app(CurrentSite::class)) : '',
             'twoFactorOn' => $twoFactorOn,
+            'needTwoFactor' => $platform && ! $twoFactorOn,
+            // only the «Bảo mật» tab shows it: other tabs ask nothing more of the database
+            'keepsAuthenticator' => $this->tab === 'security' && $this->keepsAuthenticator($user),
             'twoFactorSince' => $twoFactorOn ? app(SiteTime::class)->forDisplay($user->two_factor_confirmed_at)?->format('d/m/Y') : null,
             'codesLeft' => count(Cast::strings($user->two_factor_recovery_codes)),
             'tfaQr' => $secret !== null ? app(TwoFactorService::class)->qrSvg($user, $secret) : null,
             'tfaKey' => $secret !== null ? implode(' ', str_split($secret, 4)) : null,
             'tfaRawKey' => $secret,
+            'mvQr' => $moveSecret !== null ? app(TwoFactorService::class)->qrSvg($user, $moveSecret) : null,
+            'mvKey' => $moveSecret !== null ? implode(' ', str_split($moveSecret, 4)) : null,
+            'mvRawKey' => $moveSecret,
             'providers' => $this->providerRows($user),
             'locales' => Locales::available(),
             'prefs' => $this->preferenceState($user),
             'noticeGroups' => $this->noticeGroups($user),
+            ...$this->passkeyCard($user, $twoFactorOn),
             ...($this->tab === 'sessions' ? $this->deviceRows($user) : ['devices' => [], 'deviceOthers' => 0]),
         ]);
+        $view->layout($platform ? 'admin::layouts.platform' : 'admin::layouts.app');
         $view->title(__('admin.account.title'));
 
         return $view;
     }
 
     // ───────────────────────────── helpers ─────────────────────────────
+
+    /**
+     * What the passkey card and its dialogs draw (read on the «Bảo mật» tab only, where they are). «Chưa có bước 2» shows
+     * when this account can sign in with no second step at all: no authenticator app, and no
+     * password (a password sign-in always asks for an emailed code, Login), so only Google or
+     * Facebook vouching for the mailbox lets it in; platform staff never skip the code.
+     *
+     * @return array{passkeys: list<array{ulid: string, name: string, provider: ?string, icon: string, synced: bool, meta: string}>, passkeyHost: string, passkeyLock: ?string, passkeyLeft: int, passkeyNoStep: bool, passkeyTarget: ?array{ulid: string, name: string, provider: ?string, icon: string, synced: bool, meta: string}}
+     */
+    private function passkeyCard(User $user, bool $twoFactorOn): array
+    {
+        if ($this->tab !== 'security') {
+            return ['passkeys' => [], 'passkeyHost' => '', 'passkeyLock' => null, 'passkeyLeft' => 0, 'passkeyNoStep' => false, 'passkeyTarget' => null];
+        }
+
+        $rows = $this->passkeyRows($user);
+        $target = null;
+        foreach ($rows as $row) {
+            if ($this->pkTarget !== '' && $row['ulid'] === $this->pkTarget) {
+                $target = $row;
+            }
+        }
+
+        return [
+            'passkeys' => $rows,
+            'passkeyHost' => request()->getHost(),
+            'passkeyLock' => $this->passkeyLock($user, count($rows)),
+            'passkeyLeft' => max(0, PasskeyService::MAX_PER_HOST - count($rows)),
+            'passkeyNoStep' => ! $twoFactorOn && $this->lacksPassword($user) && ! $this->keepsAuthenticator($user),
+            'passkeyTarget' => $target,
+        ];
+    }
 
     /**
      * The rows of "Phiên đăng nhập": this device first, then the others by last use. A support
@@ -1073,10 +1651,129 @@ final class Account extends Component
         return $user;
     }
 
+    /**
+     * Platform staff must keep the authenticator app on: on the console, and on any website they are
+     * also a member of (accounts are shared, so a website's page reaches the same account). Asked
+     * once per request at most (PlatformAccess memoizes it); the console's boot has already asked.
+     */
+    private function keepsAuthenticator(User $user): bool
+    {
+        return AdminPlane::isPlatform() || app(PlatformAccess::class)->isOperator($user);
+    }
+
     /** Never on someone's behalf: staff signed in for support only look. */
     private function writable(): void
     {
         app(SupportSession::class)->forbid();
+    }
+
+    /**
+     * The member's own passkeys on the host the page is open on: a passkey is bound to its host
+     * (PasskeyService), so another address's never shows here, nor is touched from here.
+     *
+     * @return Builder<Passkey>
+     */
+    private function passkeyQuery(User $user): Builder
+    {
+        return Passkey::query()->where('user_id', $user->id)->where('rp_id', request()->getHost());
+    }
+
+    /**
+     * Why «Thêm khóa truy cập» is locked, in the board's order, or null when it is open: a support
+     * session, a browser without passkeys, an account with no password to confirm, the ten on this host.
+     */
+    private function passkeyLock(User $user, int $count): ?string
+    {
+        return match (true) {
+            app(SupportSession::class)->active() => Cast::string(__('admin.account.pk_why_ro')),
+            $this->pkUnsupported => Cast::string(__('admin.account.pk_why_unsupported')),
+            $this->lacksPassword($user) => Cast::string(__('admin.account.pk_why_no_password')),
+            $count >= PasskeyService::MAX_PER_HOST => Cast::string(__('admin.account.pk_why_full', ['max' => PasskeyService::MAX_PER_HOST])),
+            default => null,
+        };
+    }
+
+    /**
+     * The passkey card's rows, oldest first (a new passkey joins at the end), in one query of the
+     * columns they need: the provider, its icon and whether it syncs are read from the stored record.
+     *
+     * @return list<array{ulid: string, name: string, provider: ?string, icon: string, synced: bool, meta: string}>
+     */
+    private function passkeyRows(User $user): array
+    {
+        $time = app(SiteTime::class);
+        $today = $time->now();
+        $rows = [];
+        foreach ($this->passkeyQuery($user)->orderBy('id')->get(['id', 'ulid', 'name', 'credential', 'created_at', 'last_used_at']) as $passkey) {
+            $provider = $passkey->providerName();
+            $name = self::passkeyName($passkey);
+            $added = $time->forDisplay($passkey->created_at);
+            $used = $time->forDisplay($passkey->last_used_at);
+            $rows[] = [
+                'ulid' => $passkey->ulid,
+                'name' => $name,
+                'provider' => $provider,
+                // the provider's Remix line icon, drawn by the admin icon set under its short name
+                'icon' => (string) preg_replace('/-line$/', '', $passkey->providerIcon()),
+                'synced' => $passkey->synced(),
+                'meta' => implode(' · ', array_filter([
+                    $provider !== null && $provider !== $name ? $provider : null,
+                    $added !== null ? __('admin.account.pk_added_on', ['date' => $added->format('d/m/Y')]) : null,
+                    match (true) {
+                        $used === null => __('admin.account.pk_never'),
+                        $used->isSameDay($today) => __('admin.account.pk_last_today', ['time' => $used->format('H:i')]),
+                        $used->isSameDay($today->subDay()) => __('admin.account.pk_last_yesterday', ['time' => $used->format('H:i')]),
+                        default => __('admin.account.pk_last_on', ['date' => $used->format('d/m/Y')]),
+                    },
+                ])),
+            ];
+        }
+
+        return $rows;
+    }
+
+    /** A passkey's name as the list shows it: its own, else its provider's, else «another device». */
+    private static function passkeyName(Passkey $passkey): string
+    {
+        return $passkey->name ?? $passkey->providerName() ?? __('auth.passkey.device.other');
+    }
+
+    private function openPasskeyDialog(string $kind, string $step, string $target = ''): void
+    {
+        $this->closeDialog();
+        $this->dialog = $kind;
+        $this->pkStep = $step;
+        $this->pkTarget = $target;
+        $this->dialogOpen = true;
+    }
+
+    /** Opens the browser's prompt with the kept options (admin-passkey.js); its answer comes back to passkeyCreated()/passkeyFailed(). */
+    private function promptPasskey(): void
+    {
+        $this->pkWaiting = true;
+        $this->pkError = '';
+        $this->dispatch('account-passkey-create', options: $this->pkOptions);
+    }
+
+    /**
+     * A passkey dialog closing: a passkey added and not named yet («Bỏ qua, giữ tên gợi ý», or the
+     * dialog shut at step 3) keeps its suggested name and is said added; a browser prompt still open
+     * is closed (account-passkey-abort), and its options and challenge are let go.
+     */
+    private function endPasskeyDialog(): void
+    {
+        if ($this->dialog === 'pkAdd' && $this->pkStep === 'name' && $this->pkSuggested !== '') {
+            $this->notify(__('admin.account.pk_added_toast', ['name' => $this->pkSuggested]));
+        }
+        if ($this->dialog === 'pkAdd' && $this->pkWaiting) {
+            $this->dispatch('account-passkey-abort');
+        }
+        if ($this->dialog === 'pkAdd') {
+            // the challenge the password opened ends with the dialog, not 5 minutes later
+            session()->forget(PasskeyService::REGISTER);
+        }
+        $this->reset('pkStep', 'pkTarget', 'pkSuggested', 'pkWaiting', 'pkError', 'pkOptions', 'pkOptionsUntil', 'pkName');
+        $this->resetErrorBag('pkName');
     }
 
     private function pendingSecret(): ?string
@@ -1091,6 +1788,67 @@ final class Account extends Component
         }
 
         return is_string($secret) && $secret !== '' ? $secret : null;
+    }
+
+    /**
+     * The pending move past step 1, or null (none, or left open longer than TFA_PENDING_SECONDS,
+     * which drops it: a session picked up later cannot finish it without the password).
+     *
+     * A record started by another account (the session signed in as someone else since) is dropped
+     * the same way: one account's new secret is never shown to, nor finished by, another.
+     *
+     * @return array{user: int, step: int, secret: string, from: string, recovery: ?string, at: int}|null
+     */
+    private function pendingMove(): ?array
+    {
+        $move = Cast::arr(session(self::MOVE_SESSION));
+        $owner = Cast::int($move['user'] ?? null);
+        $step = Cast::int($move['step'] ?? null);
+        $secret = Cast::string($move['secret'] ?? null);
+        $from = Cast::string($move['from'] ?? null);
+        $recovery = $move['recovery'] ?? null;
+        $at = Cast::int($move['at'] ?? null);
+        if ($owner === 0 || $owner !== Cast::int(auth()->id())
+            || ! in_array($step, [2, 3], true) || $secret === '' || $from === '' || ($recovery !== null && ! is_string($recovery))
+            || now()->getTimestamp() - $at > self::TFA_PENDING_SECONDS) {
+            $this->forgetMove();
+
+            return null;
+        }
+
+        return ['user' => $owner, 'step' => $step, 'secret' => $secret, 'from' => $from, 'recovery' => $recovery, 'at' => $at];
+    }
+
+    /**
+     * Count this try of a password or a code before it is checked (an atomic increment), so tries
+     * sent side by side never get more than ATTEMPTS checks in a window; false once over it.
+     */
+    private function takeTry(string $key): bool
+    {
+        return RateLimiter::hit($key, self::DECAY) <= self::ATTEMPTS;
+    }
+
+    private function forgetMove(): void
+    {
+        session()->forget(self::MOVE_SESSION);
+    }
+
+    /** The pending move expired, or a step was asked for out of turn: back to «Đang bật», nothing changed. */
+    private function moveGone(): void
+    {
+        $open = $this->mvStep !== 0;
+        $this->forgetMove();
+        $this->reset('mvStep', 'mvUsedRecovery', 'mvPassword', 'mvOld', 'mvNew');
+        $this->resetErrorBag(['mvPassword', 'mvOld', 'mvNew']);
+        if ($open) {
+            $this->notify(__('admin.account.mv_gone'), 'info');
+        }
+    }
+
+    /** Move keyboard focus to the element with $id once the page has redrawn (board 23's focus order). */
+    private function focus(string $id): void
+    {
+        $this->dispatch('account-focus', id: $id);
     }
 
     /** The form fields and their "saved" twins from what is stored. */
@@ -1256,18 +2014,20 @@ final class Account extends Component
         return $errors;
     }
 
-    /** Check the member's own password, at most ATTEMPTS wrong tries per DECAY seconds. */
+    /**
+     * Check the member's own password, at most ATTEMPTS tries per DECAY seconds: each try is
+     * counted before the password is checked, and the count is cleared once it is right.
+     */
     private function passwordMatches(User $user, string $password, string $field, string $wrong): bool
     {
         $key = 'account-reauth:'.$user->id;
-        if (RateLimiter::tooManyAttempts($key, self::ATTEMPTS)) {
-            $this->addError($field, __('admin.account.throttled', ['seconds' => RateLimiter::availableIn($key)]));
+        if (! $this->takeTry($key)) {
+            $this->addError($field, __('admin.account.throttled', ['seconds' => max(1, RateLimiter::availableIn($key))]));
 
             return false;
         }
 
         if ($password === '' || ! Hash::check($password, $user->getAuthPassword())) {
-            RateLimiter::hit($key, self::DECAY);
             $this->addError($field, $password === '' ? __('admin.account.dlg_pw_required') : $wrong);
 
             return false;
@@ -1301,7 +2061,8 @@ final class Account extends Component
 
     private function receives(User $user, string $kind): bool
     {
-        if (! array_key_exists($kind, self::NOTICE_AUDIENCE)) {
+        // The console has no notification store yet: nothing there to choose.
+        if (AdminPlane::isPlatform() || ! array_key_exists($kind, self::NOTICE_AUDIENCE)) {
             return false;
         }
 
@@ -1368,13 +2129,15 @@ final class Account extends Component
     private function preferenceState(User $user): array
     {
         $own = Cast::arr($user->preferences['theme'] ?? null);
-        $resolved = app(AdminChromeResolver::class)->resolve($user);
-        $site = Cast::arr(app(SettingsRepository::class)->get('admin_theme'));
+        $chrome = app(AdminChromeResolver::class);
+        $resolved = $chrome->resolve($user);
+        // the console has no site tier (AdminChromeResolver::resolve skips it there too)
+        $site = AdminPlane::isPlatform() ? [] : $chrome->siteDefaults();
         $siteSize = Cast::string($site['text_size'] ?? null);
 
         return [
             'locale' => app()->getLocale(),
-            'scheme' => AdminChromeResolver::followsDevice($user) ? AdminChromeResolver::SCHEME_AUTO : $resolved['scheme'],
+            'scheme' => $chrome->followsDeviceFor($user) ? AdminChromeResolver::SCHEME_AUTO : $resolved['scheme'],
             'textSize' => $resolved['text_size'],
             'ownTextSize' => in_array($own['text_size'] ?? null, AdminChromeResolver::FIELDS['text_size'], true),
             'siteTextSize' => in_array($siteSize, AdminChromeResolver::FIELDS['text_size'], true) ? $siteSize : 'md',
@@ -1414,16 +2177,9 @@ final class Account extends Component
         return $out;
     }
 
-    /** The last two words' first letters ("Nguyễn Ngọc Anh" → "NA"), or the first two letters of one word. */
+    /** The avatar's letters (DisplayName::initials, board 23 as board 01): «Nguyễn Ngọc Anh» → «NA»; an empty name «?». */
     public static function initials(string $name): string
     {
-        $words = preg_split('/\s+/u', trim($name), -1, PREG_SPLIT_NO_EMPTY) ?: [];
-        if (count($words) >= 2) {
-            $initials = mb_substr($words[count($words) - 2], 0, 1).mb_substr($words[count($words) - 1], 0, 1);
-        } else {
-            $initials = mb_substr($words[0] ?? '?', 0, 2);
-        }
-
-        return Str::upper($initials);
+        return DisplayName::initials($name) ?: '?';
     }
 }

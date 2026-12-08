@@ -6,7 +6,7 @@
              'border-primary/25 bg-primary/6' => $note['governed'],
              'border-border bg-surface' => ! $note['governed'],
          ])>
-    <x-bs-admin::icon name="ri-shield-user" class="size-[min(1.5rem,calc(1rem+var(--user-text-boost)))] shrink-0 text-primary-text" />
+    <x-bs-admin::icon name="ri-shield-user" class="size-ic shrink-0 text-primary-text" />
     <span class="inline-flex items-center whitespace-nowrap rounded-full bg-primary/12 px-2.5 py-0.5 text-caption font-bold text-primary-text">{{ $note['role'] }}</span>
     <span class="min-w-0 flex-[1_1_16rem] [overflow-wrap:anywhere]">{{ $note['text'] }}</span>
     <span class="text-caption text-text-muted [overflow-wrap:anywhere]">{{ $note['summary'] }}</span>

@@ -8,6 +8,7 @@ use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Models\ProductTranslation;
 use App\Modules\Catalog\Support\ContactPageSetting;
 use App\Modules\Cms\Routing\PathBuilder;
+use App\Modules\Cms\Support\ReusableBlockExpander;
 use App\Modules\Theme\Rendering\PageRenderer;
 use App\Modules\Theme\Theming\StorefrontSettings;
 use Illuminate\Database\Eloquent\Builder;
@@ -35,10 +36,16 @@ final readonly class ProductPage
         private StorefrontSettings $settings,
     ) {}
 
-    /** The published product a public route points at, with what its page shows; null when there is none. */
+    /**
+     * The published product a public route points at, with what its page shows; null when there is
+     * none, or when its end time («Gỡ khỏi website lúc») has come: products:unpublish-due archives it
+     * within a minute, and until then it already answers as not found (checked on the row in hand).
+     */
     public function published(int $id, string $locale): ?Product
     {
-        return $this->query($locale)->whereKey($id)->where('status', 'published')->first();
+        $product = $this->query($locale)->whereKey($id)->where('status', 'published')->first();
+
+        return $product !== null && ($product->expires_at === null || $product->expires_at > now()) ? $product : null;
     }
 
     /** Any product of the site by its ulid (draft, published or taken down), for the admin's preview; null when there is none. */
@@ -106,7 +113,8 @@ final readonly class ProductPage
             'contact' => ProductDetail::contact(is_array($chrome['brand'] ?? null) ? $chrome['brand'] : null),
         ];
         $extra['related'] = $category !== null ? $this->products->related($product, $category, $locale) : [];
-        $extra['slotBlocks'] = $this->slots->blocks(SlotContext::PRODUCT_SLOTS, $locale, $category);
+        // The shared blocks the slots place are put in first (one query for the page, none without any).
+        $extra['slotBlocks'] = app(ReusableBlockExpander::class)->expand([], $this->slots->blocks(SlotContext::PRODUCT_SLOTS, $locale, $category), $locale)['slots'];
         $extra['slotContext'] = $this->slots->context($extra['slotBlocks'], $category, $locale, is_array($chrome['brand'] ?? null) ? $chrome['brand'] : null);
 
         if (! $preview) {

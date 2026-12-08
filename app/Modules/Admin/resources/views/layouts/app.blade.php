@@ -93,9 +93,16 @@
             // resolved), re-synced after each wire:navigate via the morph-updated data-active-group.
             $navItems = collect($navSections)->flatMap(fn ($section) => $section->items);
             $activeGroup = $navItems->first(fn ($i) => $i->hasChildren() && $i->active)?->key ?? '';
-            // The page's trail (⌂ › entry › child) from the same menu, shown above the page.
-            $trail = app(\App\Modules\Admin\Navigation\AdminNav::class)->trail($navItems, isset($title) ? (string) $title : null);
-            // The current page's row (and its group's, so the collapsed rail still shows it): white
+            // The page's trail (⌂ › entry › child) from the same menu, shown above the page. An error
+            // page inside the frame has none: its board keeps only the menu and the top bar, and its
+            // heading already says where the reader is. Below 600px (and on a short landscape screen) a
+            // top-level screen sits 12px under the bar and its trail gives its room to the screen: the
+            // way back is the menu.
+            $shellNav = app(\App\Modules\Admin\Navigation\AdminNav::class);
+            $trail = empty($errorFrame) ? $shellNav->trail($navItems, isset($title) ? (string) $title : null) : [];
+            $topLevel = empty($errorFrame) && $shellNav->onTopLevelScreen();
+            $trailTop = $trail !== [] && $topLevel;
+            // The current page's row (its group's only while that group is closed or the rail is collapsed): white
             // ink, the active fill and an inset bar on the left — told apart by shape, not only by
             // color, now that resting items are white/.85. Links also carry aria-current="page".
             $currentRow = 'text-sidebar-fg-active bg-sidebar-active shadow-[inset_3px_0_0_var(--color-sidebar-fg-active)]';
@@ -136,10 +143,20 @@
                                         @click="openGroup = (openGroup === '{{ $item->key }}' ? '' : '{{ $item->key }}')"
                                         aria-expanded="{{ $item->key === $activeGroup ? 'true' : 'false' }}"
                                         :aria-expanded="openGroup === '{{ $item->key }}'"
-                                        :class="openGroup === '{{ $item->key }}' && 'text-sidebar-fg-active'"
+                                        {{-- The current page's group (design board 01, barOn): while it is open its
+                                             child link carries the bar, so the group row only turns bold and bright —
+                                             one marked row, not two. Closed (another group opened) it takes the bar
+                                             back, and on the collapsed rail (.is-trail in admin-chrome.css) it always
+                                             has it, so the reader still sees where they are. --}}
+                                        @if ($item->active)
+                                            :class="(openGroup === '{{ $item->key }}' ? 'text-sidebar-fg-active' : '{{ $currentRow }}')"
+                                        @else
+                                            :class="openGroup === '{{ $item->key }}' && 'text-sidebar-fg-active'"
+                                        @endif
                                         @class([
-                                            'group flex min-h-control w-full cursor-pointer items-center gap-3 px-3 py-2.5 text-body font-medium transition-colors hover:text-sidebar-fg-hover any-pointer-coarse:min-h-hit',
-                                            $currentRow => $item->active,
+                                            'group flex min-h-control w-full cursor-pointer items-center gap-3 px-3 py-2.5 text-body transition-colors hover:text-sidebar-fg-hover any-pointer-coarse:min-h-hit',
+                                            'font-medium' => ! $item->active,
+                                            'is-trail font-semibold text-sidebar-fg-active' => $item->active,
                                         ])>
                                     <x-bs-admin::icon :name="$item->icon ?? 'doc'" class="size-5 shrink-0" />
                                     <span class="sidebar-label flex-1 text-start">{{ $item->label }}</span>
@@ -202,7 +219,7 @@
         <header class="admin-topbar sticky top-0 z-20 flex h-[var(--spacing-header)] items-center gap-3 border-b border-topbar-border bg-topbar ps-3 pe-6 shadow-card">
             <button type="button" x-ref="menuButton" @click="open ? close() : (open = true)" aria-label="{{ __('admin.menu') }}"
                     aria-controls="admin-sidebar" aria-expanded="false" :aria-expanded="open ? 'true' : 'false'"
-                    class="group grid size-control any-pointer-coarse:size-hit place-items-center rounded-xl text-topbar-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-topbar-fg lg:hidden">
+                    class="group grid size-control shrink-0 any-pointer-coarse:size-hit place-items-center rounded-xl text-topbar-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-topbar-fg lg:hidden">
                 {{-- Below 1024px the menu button sits on a filled 36px tile (the board's phone and tablet bar). --}}
                 <span class="grid size-9 place-items-center rounded-[0.625rem] bg-topbar-hover transition-[filter] group-hover:brightness-90 group-active:brightness-80">
                     <x-bs-admin::icon name="menu" class="size-5" />
@@ -214,8 +231,9 @@
             </button>
 
             {{-- Below 1024px the menu button is followed by the brand mark (the sidebar holds it from 1024px). --}}
+            {{-- Owner rule (04/12/2026): the logo keeps its look on hover — no background or colour change; keyboard focus keeps its ring. --}}
             <a href="{{ route('admin.dashboard') }}" wire:navigate aria-label="{{ config('admin.brand.name') }}" title="{{ config('admin.brand.name') }}"
-               class="topbar-logo -ms-1 inline-flex h-hit min-w-hit shrink-0 items-center justify-center rounded px-1 transition-colors hover:bg-topbar-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-topbar-fg lg:hidden">
+               class="topbar-logo -ms-1 inline-flex h-hit min-w-hit shrink-0 items-center justify-center rounded px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-topbar-fg lg:hidden">
                 <x-bs-admin::brand-logo context="topbar" />
             </a>
 
@@ -234,30 +252,28 @@
                                data-placeholders="{{ __('admin.search_placeholder') }}|{{ __('admin.search_placeholder_2') }}|{{ __('admin.search_placeholder_3') }}|{{ __('admin.search_placeholder_4') }}|{{ __('admin.search_placeholder_5') }}"
                                class="admin-search-input field w-full rounded-lg border border-topbar-search-border bg-topbar-search ps-9 pe-3 text-topbar-search-fg placeholder:text-topbar-search-placeholder transition-colors focus:border-topbar-search-accent focus:bg-topbar-search-focus">
                     </span>
-                    <button type="button" x-show="open" x-cloak @click="hide()" aria-label="{{ __('admin.close') }}"
-                            class="grid size-control any-pointer-coarse:size-hit shrink-0 place-items-center rounded text-topbar-fg transition-colors hover:bg-topbar-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-topbar-fg sm:hidden">
-                        <x-bs-admin::icon name="x" class="size-5" />
-                    </button>
+                    <x-bs-admin::topbar-button display="grid sm:hidden" :label="__('admin.close')" x-show="open" x-cloak @click="hide()">
+                        <x-bs-admin::icon name="x" />
+                    </x-bs-admin::topbar-button>
             </div>
 
             {{-- Right cluster: (phone) search · language · fullscreen · light/dark · notifications · user.
                  Below 768px the language and light/dark buttons step out: the user menu carries both. --}}
             <div class="ms-auto flex items-center gap-1">
-                <button type="button" id="admin-search-trigger" @click="$dispatch('bs-top-search-open')" aria-label="{{ __('admin.search') }}" title="{{ __('admin.search') }}"
-                        class="grid size-control any-pointer-coarse:size-hit place-items-center rounded text-topbar-fg transition-colors hover:bg-topbar-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-topbar-fg sm:hidden">
-                    <x-bs-admin::icon name="search" class="size-5" />
-                </button>
+                <x-bs-admin::topbar-button display="grid sm:hidden" id="admin-search-trigger" :label="__('admin.search')" @click="$dispatch('bs-top-search-open')">
+                    <x-bs-admin::icon name="search" />
+                </x-bs-admin::topbar-button>
                 @include('admin::partials.topbar-tools')
                 @include('admin::partials.topbar-user')
             </div>
         </header>
 
         {{-- Page content --}}
-        <main class="flex-1 p-4 lg:p-6">
+        <main @class(['flex-1 p-4 lg:p-6', 'max-[599.98px]:pt-3 [@media(max-height:500px)]:pt-3' => $topLevel]) @if ($topLevel) data-top-level @endif>
             @include('admin::partials.session-guard')
             {{-- One trail per page: none on the dashboard, nor where the screen draws its own header or trail. --}}
             @if ($trail !== [])
-                <x-bs-admin::breadcrumb :items="$trail" class="mb-2" />
+                <x-bs-admin::breadcrumb :items="$trail" :class="$trailTop ? 'mb-2 max-[599.98px]:hidden [@media(max-height:500px)]:hidden' : 'mb-2'" />
             @endif
             {{ $slot }}
         </main>

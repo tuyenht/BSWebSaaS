@@ -16,7 +16,8 @@
 <div class="@container">
 @if ($state !== 'data')
     <div class="mx-auto flex w-full max-w-[1400px] flex-col gap-4">
-        <x-bs-admin::page-header :title="$label !== '' ? __('categories.title', ['section' => $label]) : $u('crumb')" class="!mb-0" />
+        <x-bs-admin::screen-head :title="$label !== '' ? __('categories.title', ['section' => $label]) : $u('crumb')"
+            :crumb="$label !== '' ? [['label' => $label, 'url' => $listUrl], ['label' => $u('crumb')]] : [['label' => $u('crumb')]]" :guide="false" />
         <x-bs-admin::card>
             <div class="mx-auto flex max-w-xl flex-col items-center gap-3 py-8 text-center">
                 <span class="inline-flex size-12 items-center justify-center rounded-full bg-surface-muted text-text-muted"><x-bs-admin::icon name="ri-lock-2" class="size-6" /></span>
@@ -58,12 +59,17 @@
             'movedItems', 'movedItemsTo', 'detachedItems', 'tooDeepAdd', 'editTitle', 'addChildTitle', 'addTitle', 'lineSrc',
             'lineFull', 'lineEmpty', 'slugPage', 'slugAuto', 'slugKeep', 'slugWarn', 'outerOpt', 'unsavedTitle', 'unsavedText',
             'unsavedDrop', 'unsavedSave', 'saved', 'added', 'copied', 'example', 'tplGone', 'lockedOpt', 'onSave', 'saveMove',
-            'cxSaveTitle', 'save',
+            'cxSaveTitle', 'save', 'stFull', 'stEmpty', 'stMiss', 'langProg',
+            'bandTop', 'bandBot', 'bandShortNone', 'bandShortOwnN', 'bandShortOwnEmpty', 'bandShortDefN', 'bandShortDefEmpty',
+            'bandNoneT', 'bandNoneS', 'bandEmptyOwn', 'bandEmptyDef', 'bandEmptyS', 'bandOwnT', 'bandOwnS', 'bandDefT', 'bandDefS',
+            'bandHintOwnHas', 'bandHintOwnEmpty', 'bandHintDef', 'bandOptDefHas', 'bandOptDefNone', 'bandDrop', 'bandPage', 'bandPageAny',
+            'bandOpening', 'bandMapAria', 'bandItem', 'bandItems',
         ])->mapWithKeys(fn (string $k): array => [$k => $u(\Illuminate\Support\Str::snake($k))])->all();
         $config = [
             'section' => $screen['section']['key'], 'label' => $label, 'main' => $main, 'locales' => $locales, 'langNames' => $langNames,
             'bases' => $bases, 'layouts' => $layouts, 'detailLayouts' => $detailLayouts, 'products' => $products, 'canManage' => $canManage, 'limits' => $screen['limits'], 'texts' => $texts,
             'support' => $support, 'supportWhy' => $supWhy,
+            'bandSite' => $bandSite, 'bandUrl' => $bandUrl, 'open' => $open, 'flash' => $flash,
         ];
         // a few names to start from, for the standard sections (a section of the website's own has none)
         $exampleSet = ['posts' => 'n', 'services' => 's', 'projects' => 'j', 'catalog' => 'p'][$screen['section']['key']] ?? null;
@@ -79,15 +85,15 @@
     @endphp
     <div x-ignore wire:ignore.self data-bs-lazy="bsCategories" x-data="bsCategories(@js($config))" x-on:category-cover-picked.window="coverPicked($event.detail)"
         class="mx-auto flex w-full max-w-[1400px] flex-col gap-4">
-        <header class="flex flex-col gap-1">
-            <x-bs-admin::title-row :title="__('categories.title', ['section' => $label])">
-                <x-bs-admin::button class="shrink-0" x-on:click="openAdd(null)" aria-disabled="{{ $off }}" :title="$offWhy"
-                    :label="$u('add')" :short="__('admin.list.add_short')">
-                    <x-bs-admin::icon name="ri-add" class="size-4" />
-                </x-bs-admin::button>
-            </x-bs-admin::title-row>
-            <p class="m-0 text-body text-text-muted [overflow-wrap:anywhere]">{{ $products ? $u('desc_products') : $u('desc_posts', ['section' => $lowerLabel]) }}</p>
-        </header>
+        <x-bs-admin::screen-head :title="__('categories.title', ['section' => $label])"
+            :crumb="[['label' => $label, 'url' => $listUrl], ['label' => $u('crumb')]]"
+            :desc="$products ? $u('desc_products') : $u('desc_posts', ['section' => $lowerLabel])"
+            :guide="\App\Modules\Admin\Support\Guide\ScreenGuide::print($products ? 'catalog_cats' : 'cats', __('categories.title', ['section' => $label]), fill: ['list' => $support || $limitNames === null ? '' : implode(', ', $limitNames)])">
+            <x-bs-admin::button class="shrink-0" x-on:click="openAdd(null)" aria-disabled="{{ $off }}" :title="$offWhy" data-guide="add"
+                :label="$u('add')" :short="__('admin.list.add_short')">
+                <x-bs-admin::icon name="ri-add" class="size-4" />
+            </x-bs-admin::button>
+        </x-bs-admin::screen-head>
 
         {{-- shown until the screen's part has started (one more download for this screen only); the
              shared loader marks the root when the download is lost, and the CSS swaps the two blocks --}}
@@ -132,7 +138,7 @@
                 <x-bs-admin::alert color="warning" icon="ri-user-shared" role="note">{{ $u('support_banner') }}</x-bs-admin::alert>
             @endif
             @if ($role)
-                <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-small text-text-muted @max-[56.24rem]:order-last" role="note">
+                <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-small text-text-muted @max-[56.24rem]:order-last" role="note" @if (! $support && $limitNames !== null) data-guide="scope" @endif>
                     <x-bs-admin::icon name="ri-shield-user" class="size-4 shrink-0" />
                     <x-bs-admin::badge soft pill color="primary">{{ $role }}</x-bs-admin::badge>
                     <x-bs-admin::button size="sm" variant="ghost" color="primary" x-on:click="roleOpen = !roleOpen" x-bind:aria-expanded="roleOpen.toString()">
@@ -148,9 +154,9 @@
                     <div class="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
                         <span class="text-small font-semibold text-text-strong whitespace-nowrap @max-[56.24rem]:hidden" x-text="fill({{ $j($u('total')) }}, { n: counts.total })">{{ $u('total', ['n' => $total]) }}</span>
                         <div class="min-w-48 flex-[1_1_16rem]">
-                            <x-bs-admin::search :label="$u('search_label')" :placeholder="$u('search_ph', ['n' => $total])" x-model="q" data-cm-q />
+                            <x-bs-admin::search :label="$u('search_label')" :placeholder="$u('search_ph', ['n' => $total])" x-model="q" data-cm-q data-guide="search" />
                         </div>
-                        <x-bs-admin::button size="sm" variant="outline" color="secondary" x-on:click="toggleChips()" x-bind:aria-expanded="(fOpen || chip !== 'all').toString()">
+                        <x-bs-admin::button size="sm" variant="outline" color="secondary" x-on:click="toggleChips()" data-guide="chips" x-bind:aria-expanded="(fOpen || chip !== 'all').toString()">
                             <x-bs-admin::icon name="ri-filter-3" class="size-4" /> <span x-text="fOpen || chip !== 'all' ? {{ $j($u('chips_off')) }} : {{ $j($u('chips')) }}">{{ $u('chips') }}</span>
                         </x-bs-admin::button>
                         <div x-show="fOpen || chip !== 'all'" role="group" aria-label="{{ $u('chips_group') }}" class="flex basis-full flex-wrap gap-2 @min-[56.25rem]:order-none">
@@ -197,7 +203,7 @@
                         <span class="w-[calc(13rem+var(--user-text-boost)*8)] shrink-0 text-right">{{ $u('col_act') }}</span>
                     </div>
 
-                    <x-bs-admin::tree host move="treeMove" narrow-step="1.25rem" :label="$u('tree_label', ['section' => $lowerLabel])" :max-depth="$depth" :noun="$u('tree_noun')">
+                    <x-bs-admin::tree host move="treeMove" narrow-step="1.25rem" data-guide="rows" :label="$u('tree_label', ['section' => $lowerLabel])" :max-depth="$depth" :noun="$u('tree_noun')">
                         @foreach ($rows as $r)
                             @php
                                 $n = $r['node'];
@@ -208,7 +214,7 @@
                                 $slug = '/'.($n['slugs'][$main] ?? '');
                                 $tpl = $layoutName($n['listTemplate']);
                                 $lockWhy = ! $isRoot && ! $n['movable'] ? __('categories.reason_outside_category_limits') : null;
-                                $data = collect($n)->only(['key', 'parent', 'name', 'names', 'slugs', 'descriptions', 'seoTitles', 'seoDescriptions', 'trail', 'listTemplate', 'detailTemplate', 'cover', 'items', 'locked', 'editable', 'movable'])->all();
+                                $data = collect($n)->only(['key', 'parent', 'name', 'names', 'slugs', 'descriptions', 'seoTitles', 'seoDescriptions', 'trail', 'listTemplate', 'detailTemplate', 'cover', 'items', 'locked', 'editable', 'movable', 'bands'])->all();
                                 $canChild = $canManage && ! $support && $r['level'] < $depth;
                                 $changeOff = $lockWhy !== null || ! $canManage || $support;
                                 $changeWhy = $lockWhy ?? ($support ? $supWhy : null);
@@ -250,11 +256,11 @@
                                             <span>{{ $count }}</span>
                                         @endif
                                     </span>
-                                    <x-bs-admin::button size="sm" variant="outline" color="secondary" x-on:click="openEdit({{ $j($n['key']) }})" aria-label="{{ $u('edit_of', ['name' => $n['name']]) }}" class="@max-[20.6rem]:hidden">
+                                    <x-bs-admin::button size="sm" variant="outline" color="secondary" x-on:click="openEdit({{ $j($n['key']) }})" aria-label="{{ $u('edit_of', ['name' => $n['name']]) }}" data-guide="row-edit" class="@max-[20.6rem]:hidden">
                                         <x-bs-admin::icon name="ri-pencil" class="size-4" /> {{ $u('edit') }}
                                     </x-bs-admin::button>
                                     @if ($r['level'] < $depth)
-                                        <x-bs-admin::button size="sm" variant="outline" color="secondary" x-on:click="openAdd({{ $j($n['key']) }}, true)" aria-disabled="{{ $off }}"
+                                        <x-bs-admin::button size="sm" variant="outline" color="secondary" x-on:click="openAdd({{ $j($n['key']) }}, true)" aria-disabled="{{ $off }}" data-guide="row-child"
                                             aria-label="{{ $u('add_child_of', ['name' => $n['name']]) }}" :title="$offWhy ?? $u('add_child_of', ['name' => $n['name']])" class="@max-[37.49rem]:hidden">
                                             <x-bs-admin::icon name="ri-add" class="size-4" /> {{ $u('child') }}
                                         </x-bs-admin::button>
@@ -322,24 +328,64 @@
                     </x-bs-admin::alert>
                 </template>
                 @if ($multi)
+                    {{-- the languages (board 10): the source and the version open as pills, the others behind «+N» --}}
                     <div class="flex flex-col gap-2">
-                        <div class="flex flex-wrap items-center gap-2" role="group" aria-label="{{ $u('langs') }}">
-                            <x-bs-admin::icon name="ri-translate-2" class="size-5 text-text-muted" />
+                        <div class="relative flex flex-wrap items-center gap-1.5 rounded-md border border-border bg-surface px-2 py-1.5" role="group" aria-label="{{ $u('langs') }}"
+                            x-on:click.outside="langClose(false)" x-on:focusout="langLeave($event)" x-on:keydown.escape="if (langOpen) { $event.stopPropagation(); langClose(true) }">
+                            <span class="inline-flex px-0.5 text-text-muted" title="{{ $u('langs') }}"><x-bs-admin::icon name="ri-translate-2" class="size-5" /></span>
                             @foreach ($locales as $c)
-                                <x-bs-admin::button size="sm" variant="outline" color="secondary" x-on:click="pickLang('{{ $c }}')" x-bind:aria-pressed="(cur === '{{ $c }}').toString()"
-                                    x-bind:title="{{ $j($langNames[$c]) }} + (pan && langSt('{{ $c }}') !== 'full' ? ' — ' + {{ $j($u('lang_none')) }} : '') {{ $c === $main ? '+ '.$j(' · '.$u('lang_src_short')) : '' }}">
-                                    <span class="size-2 rounded-full" x-bind:class="pan && langSt('{{ $c }}') === 'full' ? 'bg-success-text' : 'bg-warning-text'" aria-hidden="true"></span>
-                                    {{ $langNames[$c] }} <span class="text-caption text-text-muted">{{ strtoupper($c) }}</span>
-                                    @if ($c === $main)<x-bs-admin::icon name="ri-star-fill" class="size-3.5 text-warning-text" />@endif
-                                </x-bs-admin::button>
+                                <button type="button" x-show="langShown('{{ $c }}')" x-on:click="langClose(false); pickLang('{{ $c }}')" x-bind:aria-pressed="(cur === '{{ $c }}').toString()"
+                                    x-bind:title="{{ $j($langNames[$c]) }} + ' — ' + langState('{{ $c }}'){{ $c === $main ? ' + '.$j(' · '.$u('lang_src_short')) : '' }}"
+                                    @class([
+                                        'inline-flex min-h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-border-strong bg-surface px-3 text-small whitespace-nowrap text-text hover:bg-surface-hover any-pointer-coarse:min-h-hit',
+                                        'aria-pressed:border-primary-text aria-pressed:bg-primary-soft aria-pressed:font-semibold aria-pressed:text-primary-text',
+                                    ])>
+                                    <span class="lb-dot" x-bind:data-k="pan && langSt('{{ $c }}') === 'full' ? null : (pan && langSt('{{ $c }}') === 'empty' ? 'empty' : 'partial')" aria-hidden="true"></span>
+                                    <span class="@max-[18.75rem]:hidden">{{ $langNames[$c] }}</span><span class="hidden @max-[18.75rem]:inline">{{ strtoupper($c) }}</span>
+                                    @if ($c === $main)<span class="lb-star" title="{{ __('admin.lb.source_tip') }}"><x-bs-admin::icon name="ri-star-fill" class="!size-[calc(0.8125rem+var(--user-text-boost))]" /></span>@endif
+                                </button>
                             @endforeach
+                            <button type="button" data-cm-lang-more x-show="langMore > 0" x-on:click="langToggle()" aria-haspopup="dialog" x-bind:aria-expanded="langOpen.toString()"
+                                x-bind:aria-label="fill({{ $j($u('lang_more')) }}, { n: langMore })"
+                                class="inline-flex min-h-9 shrink-0 cursor-pointer items-center gap-1 rounded-full border border-border-strong bg-surface px-3 text-small whitespace-nowrap text-text hover:bg-surface-hover any-pointer-coarse:min-h-hit">
+                                <span x-text="'+' + langMore"></span><x-bs-admin::icon name="ri-arrow-down-s" class="size-4" />
+                            </button>
+                            <x-bs-admin::lang-panel :label="$u('lang_panel')" x-show="langOpen" x-cloak :none="count($locales) >= 6 ? '! langAnyHit()' : null"
+                                class="absolute start-0 top-[calc(100%+0.25rem)] z-30 w-[min(17.5rem,calc(100cqw-1rem))] rounded-md border border-border bg-surface p-1.5 text-body shadow-card">
+                                <p class="mx-2 mb-1.5 mt-0.5 text-caption text-text-muted" x-text="langProg"></p>
+                                @if (count($locales) >= 6)
+                                    <div class="mx-1 mb-1.5">
+                                        <x-bs-admin::search :label="__('admin.lb.search_aria')" :placeholder="$u('lang_search_ph')" x-model="langQ" data-cm-lang-q />
+                                    </div>
+                                @endif
+                                @foreach ($locales as $c)
+                                    <button type="button" data-cm-lang-row x-show="langHit('{{ $c }}')" x-on:click="langGo('{{ $c }}')" x-bind:aria-current="(cur === '{{ $c }}').toString()"
+                                        class="grid min-h-hit w-full cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 rounded px-2.5 py-1.5 text-start text-text hover:bg-surface-hover aria-[current=true]:bg-primary-soft">
+                                        <span class="lb-dot" x-bind:data-k="pan && langSt('{{ $c }}') === 'full' ? null : (pan && langSt('{{ $c }}') === 'empty' ? 'empty' : 'partial')" aria-hidden="true"></span>
+                                        <span class="min-w-0"><b class="font-semibold text-text-strong [overflow-wrap:anywhere]">{{ $langNames[$c] }}</b><small class="block text-caption text-text-muted" x-text="langState('{{ $c }}'){{ $c === $main ? ' + '.$j(' · '.$u('st_src')) : '' }}"></small></span>
+                                        @if ($c === $main)<span class="lb-star" title="{{ __('admin.lb.source_tip') }}"><x-bs-admin::icon name="ri-star-fill" class="!size-[calc(0.8125rem+var(--user-text-boost))]" /></span>@else<span></span>@endif
+                                    </button>
+                                @endforeach
+                                @if ($langManage !== null)
+                                    <x-slot:foot>
+                                        <div class="my-1 h-px bg-border" aria-hidden="true"></div>
+                                        <a href="{{ $langManage }}" data-cm-lang-manage wire:navigate class="flex min-h-menu-row items-center gap-2 rounded px-2.5 text-text no-underline hover:bg-surface-hover any-pointer-coarse:min-h-menu-row-touch">
+                                            <x-bs-admin::icon name="ri-settings-3" class="size-4 shrink-0 text-text-muted" /><span>{{ __('admin.lb.manage') }}</span>
+                                        </a>
+                                    </x-slot:foot>
+                                @endif
+                            </x-bs-admin::lang-panel>
                         </div>
-                        <p class="flex items-start gap-2 text-small text-text-muted"><x-bs-admin::icon name="ri-information" class="mt-0.5 size-4 shrink-0" /><span x-text="pan ? lineText : ''"></span></p>
+                        <p class="flex items-start gap-2 rounded px-3 py-2 text-small leading-normal" x-bind:class="lineWarn ? 'bg-warning-soft text-warning-text' : 'border border-border bg-surface-muted text-text'">
+                            <span x-show="!lineWarn"><x-bs-admin::icon name="ri-information" class="mt-0.5 size-4 shrink-0" /></span>
+                            <span x-show="lineWarn" x-cloak><x-bs-admin::icon name="ri-error-warning" class="mt-0.5 size-4 shrink-0" /></span>
+                            <span x-text="pan ? lineText : ''"></span>
+                        </p>
                     </div>
                 @endif
 
                 <div class="flex flex-col gap-1.5">
-                    <label for="cm-name" class="text-small font-semibold text-text-strong">{{ $u('f_name') }} <span class="text-danger-text" aria-hidden="true">*</span>@if ($multi) <span class="text-caption text-text-muted" x-text="cur.toUpperCase()"></span>@endif</label>
+                    <label for="cm-name" class="text-small font-semibold text-text-strong">{{ $u('f_name') }} <span class="text-danger-text" aria-hidden="true">*</span>@if ($multi) <x-bs-admin::lang-chip :code="$main" x="cur" />@endif</label>
                     <x-bs-admin::input id="cm-name" maxlength="{{ $screen['limits']['name'] }}" aria-required="true" aria-describedby="cm-name-m" x-model="fName"
                         x-bind:dir="'ltr'" x-on:blur="pan && cur === {{ $j($main) }} && (pan.touched = true)" x-bind:aria-invalid="pan && nameBad ? 'true' : null" placeholder="{{ $namePh }}" />
                     <p id="cm-name-m" x-show="pan && nameBad" role="alert" class="text-small text-danger-text">{{ __('categories.reason_name_invalid') }}</p>
@@ -347,7 +393,7 @@
                 </div>
 
                 <div class="flex flex-col gap-1.5">
-                    <label for="cm-slug" class="text-small font-semibold text-text-strong">{{ $u('f_slug') }}@if ($multi) <span class="text-caption text-text-muted" x-text="cur.toUpperCase()"></span>@endif</label>
+                    <label for="cm-slug" class="text-small font-semibold text-text-strong">{{ $u('f_slug') }}@if ($multi) <x-bs-admin::lang-chip :code="$main" x="cur" />@endif</label>
                     <div class="flex min-w-0 items-stretch overflow-hidden rounded border border-border-input bg-surface-muted focus-ring-within">
                         <span class="flex min-w-0 max-w-[50%] items-center border-r border-border-input px-2 font-mono text-caption text-text-muted [overflow-wrap:anywhere]" x-text="(@js($bases)[cur] || '')" x-bind:title="(@js($bases)[cur] || '')"></span>
                         <input id="cm-slug" type="text" dir="ltr" inputmode="url" autocapitalize="off" spellcheck="false" maxlength="{{ $screen['limits']['slug'] }}" placeholder="tin-cong-ty"
@@ -408,8 +454,68 @@
                             @if ($hint)<p class="text-small text-text-muted">{{ $hint }}</p>@endif
                         </div>
                     @endforeach
+                    {{-- «Khối trên danh sách / Khối dưới danh sách» (board 10 .cm-bands): the page in three parts, then each
+                         band in its own box — what it shows now in the drawer's language, «Sửa trong Trình dựng trang» (the
+                         band's blocks in the builder, BandEditor) and where it takes its blocks from. Saved with the drawer. --}}
+                    <section id="cm-bands" class="flex min-w-0 flex-col gap-3 border-t border-border pt-4" aria-labelledby="cm-bands-t">
+                        <div class="flex flex-wrap items-center gap-2">
+                            <h3 id="cm-bands-t" class="m-0 text-body font-semibold text-text-strong [overflow-wrap:anywhere]">{{ $u('bands_title') }}</h3>
+                            @if ($multi)<x-bs-admin::lang-chip :code="$main" x="cur" />@endif
+                        </div>
+                        <p class="m-0 text-small text-text-muted">{{ $u('bands_lead') }}</p>
+                        <ol class="m-0 flex list-none flex-col gap-1 rounded-md bg-surface-muted p-2" x-bind:aria-label="pan ? bandMapLabel : ''">
+                            @foreach (['before_list' => null, 'list' => $u('band_list'), 'after_list' => null] as $part => $text)
+                                <li @class([
+                                    'flex flex-wrap items-center justify-between gap-x-2 rounded border px-3 py-1 text-small',
+                                    'border-dashed border-border-input bg-surface text-text' => $text === null,
+                                    'border-border bg-transparent text-text-muted' => $text !== null,
+                                ])>
+                                    <span>{{ $text ?? ($part === 'before_list' ? $u('band_top') : $u('band_bot')) }}</span>
+                                    <small class="text-caption font-semibold text-text-muted" @if ($text === null) x-text="pan ? bandView('{{ $part }}').short : ''" @endif>{{ $text !== null ? $u('band_auto') : '' }}</small>
+                                </li>
+                            @endforeach
+                        </ol>
+                        @foreach (\App\Modules\Admin\Support\Categories\CategoryBands::SLOTS as $bandSlot)
+                            <div class="flex min-w-0 flex-col gap-3 rounded-md border border-border-strong px-4 pt-3 pb-4" role="group" aria-labelledby="cm-b-{{ $bandSlot }}-t" data-cm-band="{{ $bandSlot }}">
+                                <h4 id="cm-b-{{ $bandSlot }}-t" class="m-0 text-small font-semibold text-text-strong">{{ $bandSlot === 'before_list' ? $u('band_top') : $u('band_bot') }}</h4>
+                                <div class="flex min-w-0 items-start gap-3 rounded bg-surface-muted p-3 text-small text-text" x-bind:data-k="pan ? bandView('{{ $bandSlot }}').kind : ''">
+                                    <span class="shrink-0" x-bind:class="pan && ['empty', 'none'].includes(bandView('{{ $bandSlot }}').kind) ? 'text-text-muted' : 'text-primary-text'" aria-hidden="true">
+                                        <span x-show="pan && bandView('{{ $bandSlot }}').kind === 'none'"><x-bs-admin::icon name="ri-eye-off" class="size-5" /></span>
+                                        <span x-show="pan && bandView('{{ $bandSlot }}').kind === 'empty'"><x-bs-admin::icon name="ri-inbox" class="size-5" /></span>
+                                        <span x-show="pan && ['own', 'default'].includes(bandView('{{ $bandSlot }}').kind)"><x-bs-admin::icon name="{{ $bandSlot === 'before_list' ? 'ri-layout-top' : 'ri-layout-bottom' }}" class="size-5" /></span>
+                                    </span>
+                                    <div class="min-w-0 [overflow-wrap:anywhere]">
+                                        <b class="block font-semibold text-text-strong" x-text="pan ? bandView('{{ $bandSlot }}').nowTitle : ''"></b>
+                                        <template x-if="pan && bandView('{{ $bandSlot }}').list.length">
+                                            <ul class="my-1 list-disc ps-5"><template x-for="(x, i) in bandView('{{ $bandSlot }}').list" :key="i"><li x-text="x"></li></template></ul>
+                                        </template>
+                                        <span class="block text-small text-text-muted" x-text="pan ? bandView('{{ $bandSlot }}').nowSub : ''"></span>
+                                    </div>
+                                </div>
+                                <template x-if="pan && bandView('{{ $bandSlot }}').canEdit">
+                                    <div class="flex flex-col gap-1.5">
+                                        <span><x-bs-admin::button size="sm" variant="outline" color="neutral" class="max-w-full" aria-describedby="cm-b-{{ $bandSlot }}-h" x-on:click="editBand('{{ $bandSlot }}')"
+                                            aria-disabled="{{ $off }}" :title="$offWhy"><x-bs-admin::icon name="ri-layout-masonry" class="size-4" /> {{ $u('band_edit') }}</x-bs-admin::button></span>
+                                        <p id="cm-b-{{ $bandSlot }}-h" class="m-0 text-small text-text-muted" x-text="bandView('{{ $bandSlot }}').editHint"></p>
+                                    </div>
+                                </template>
+                                <fieldset class="m-0 flex min-w-0 flex-col gap-2 border-0 p-0">
+                                    <legend class="mb-1.5 p-0 text-small font-semibold text-text-strong">{{ $u('band_from') }}</legend>
+                                    @foreach (['default' => [$u('band_opt_def'), null], 'own' => [$u('band_opt_own'), $u('band_opt_own_s')], 'none' => [$u('band_opt_none'), $u('band_opt_none_s')]] as $mode => [$label, $sub])
+                                        <label class="flex min-h-hit cursor-pointer items-start gap-2.5 rounded border border-border-strong px-3 py-2.5 has-[:checked]:border-primary-text has-[:checked]:bg-[color-mix(in_srgb,var(--color-primary-text)_6%,transparent)]">
+                                            <input type="radio" name="cm-b-{{ $bandSlot }}" value="{{ $mode }}" class="mt-0.5 size-4.5 shrink-0 accent-primary-text" x-model="pan.d.bands['{{ $bandSlot }}']" />
+                                            <span class="min-w-0 text-body text-text [overflow-wrap:anywhere]">{{ $label }}<span class="block text-small text-text-muted" @if ($sub === null) x-text="pan ? bandView('{{ $bandSlot }}').defSub : ''" @endif>{{ $sub }}</span></span>
+                                        </label>
+                                    @endforeach
+                                </fieldset>
+                                <template x-if="pan && bandView('{{ $bandSlot }}').dropWarn">
+                                    <x-bs-admin::alert color="warning" role="status"><span x-text="bandView('{{ $bandSlot }}').dropText"></span></x-bs-admin::alert>
+                                </template>
+                            </div>
+                        @endforeach
+                    </section>
                     <div class="flex flex-col gap-1.5">
-                        <label for="cm-desc" class="text-small font-semibold text-text-strong">{{ $u('f_desc') }}@if ($multi) <span class="text-caption text-text-muted" x-text="cur.toUpperCase()"></span>@endif</label>
+                        <label for="cm-desc" class="text-small font-semibold text-text-strong">{{ $u('f_desc') }}@if ($multi) <x-bs-admin::lang-chip :code="$main" x="cur" />@endif</label>
                         <textarea id="cm-desc" rows="3" maxlength="{{ $screen['limits']['description'] }}" x-model="pan.d.descriptions[cur]" placeholder="{{ $products ? $u('desc_ph_products') : $u('desc_ph_posts') }}"
                             class="field w-full rounded border border-border-input bg-surface-muted px-3"></textarea>
                         <p class="text-small text-text-muted">{{ $u('f_desc_hint') }}</p>
@@ -431,12 +537,12 @@
                         </div>
                     </div>
                     <x-bs-admin::seo-fields title-model="seoTitle" description-model="seoDescription" page-title-model="seoName" slug-model="seoSlug"
-                        :kind="$products ? 'product' : 'post'" :address="['base' => $bases[$main] ?? '', 'home' => null, 'homeSlug' => 'home']" :locale="$main" :multi-locale="$multi" id="cm-seo" />
+                        :kind="$products ? 'product' : 'post'" :address="['base' => $bases[$main] ?? '', 'home' => null, 'homeSlug' => 'home']" :locale="$main" :multi-locale="$multi" :label-chip="$multi ? 'cur' : null" id="cm-seo" />
                 </div>
             </div>
             <x-slot:footer>
                 <x-bs-admin::button variant="outline" color="secondary" x-on:click="panClose()">{{ __('admin.cancel') }}</x-bs-admin::button>
-                <span x-show="pan && pan.mode === 'add'"><x-bs-admin::button variant="outline" color="secondary" x-on:click="save(true)" x-bind:aria-disabled="pan && pan.saving ? 'true' : null"><x-bs-admin::icon name="ri-add" class="size-4" /> {{ $u('save_new') }}</x-bs-admin::button></span>
+                <span x-show="pan && pan.mode === 'add'" class="max-[599.98px]:*:w-full"><x-bs-admin::button variant="outline" color="secondary" x-on:click="save(true)" x-bind:aria-disabled="pan && pan.saving ? 'true' : null"><x-bs-admin::icon name="ri-add" class="size-4" /> {{ $u('save_new') }}</x-bs-admin::button></span>
                 <x-bs-admin::button x-on:click="save()" x-bind:aria-disabled="(pan && pan.saving) || {{ $support ? 'true' : 'false' }} ? 'true' : null" :title="$support ? $supWhy : null">
                     <x-bs-admin::icon name="ri-save-3" class="size-4" /> <span x-text="pan && pan.saving ? {{ $j($u('saving')) }} : (pan ? saveText : {{ $j($u('save')) }})">{{ $u('save') }}</span>
                 </x-bs-admin::button>

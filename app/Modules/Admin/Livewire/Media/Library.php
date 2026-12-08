@@ -2,21 +2,32 @@
 
 namespace App\Modules\Admin\Livewire\Media;
 
+use App\Modules\Admin\Livewire\Concerns\WithMediaDetailDrawer;
 use App\Modules\Admin\Livewire\Concerns\WithMediaLibraryPicker;
 use App\Modules\Admin\Support\MediaDeleteRights;
 use App\Modules\Admin\Support\MediaLibraryDirectory;
 use App\Modules\Admin\Support\MediaUsageLocator;
+use App\Modules\Admin\Support\UpgradeInvitation;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
+use App\Modules\Media\Actions\PurgeMedia;
+use App\Modules\Media\Actions\RegisterMediaUpload;
+use App\Modules\Media\Actions\TrashMedia;
+use App\Modules\Media\Exceptions\MediaRejectedException;
 use App\Modules\Media\Jobs\DeleteLargeMediaFolder;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Models\MediaFolder;
 use App\Modules\Media\Services\MediaUrlResolver;
+use App\Modules\Media\Support\MediaStorage;
+use App\Modules\Shared\Support\Bytes;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\BrandMediaIds;
 use App\Modules\Tenancy\Context\CurrentSite;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -25,8 +36,10 @@ use Illuminate\View\View;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\On;
+use Livewire\Attributes\Renderless;
 use Livewire\Component;
 use LogicException;
+use RuntimeException;
 use Throwable;
 
 /**
@@ -38,11 +51,13 @@ use Throwable;
  * folder needs media.folders and deleting for good needs media.purge (both the website admin's),
  * moving files into a folder stays with media.upload and the Trash with media.delete.own / .any
  * (MediaDeleteRights: «own» = only this person's own uploads that nobody uses). The upload
- * panes and the detail panel are the shared picker's (WithMediaLibraryPicker in manage mode).
+ * panes are the shared picker's (WithMediaLibraryPicker in manage mode); a file opens in the
+ * library's own detail drawer (WithMediaDetailDrawer).
  */
 #[Layout('admin::layouts.app')]
 final class Library extends Component
 {
+    use WithMediaDetailDrawer;
     use WithMediaLibraryPicker;
 
     /** '' = all files, '-' = files in no folder, else a folder slug. */
@@ -61,6 +76,30 @@ final class Library extends Component
 
     /** @var list<string> */
     public array $uses = [];
+
+    /** @var list<string> «Người tạo»: the chosen uploaders' ulids */
+    public array $by = [];
+
+    /** «Thời gian» by upload day: a MediaLibraryDirectory::WHEN choice ('' = every time). */
+    public string $when = '';
+
+    /** «Tùy chọn»: the first and last upload day (Y-m-d, either may be empty). */
+    public string $from = '';
+
+    public string $to = '';
+
+    /**
+     * The «Thư mục» choice of the Filter sheet while the folder column is hidden: '' = all files,
+     * '-' = files in no folder, a folder slug, or '~trash' while the Trash is open (no folder chosen).
+     */
+    public string $folderPick = '';
+
+    /**
+     * Whether the Filter sheet or one filter's panel is open: only then are the groups' own counts read
+     * (each «Thời gian» choice, each uploader, the list of uploaders). The browser turns it on as one
+     * opens and off, with no request of its own, once none is open; a page turn or a drawer never reads them.
+     */
+    public bool $tally = false;
 
     public string $sort = 'new';
 
@@ -96,13 +135,21 @@ final class Library extends Component
 
     public bool $askTrashOpen = false;
 
-    /** How many chosen files stay out of that Trash move (someone else's, or in use): the question's wording. */
+    /** How many chosen files stay out of that Trash move (someone else's, in use, or a brand image): the question's wording. */
     #[Locked]
     public int $trashKept = 0;
 
-    /** With media.delete.own: how many of the chosen files the asked question sends (its title and OK). */
+    /** How many of those kept files are the website's brand images (only ever replaced): their own line. */
+    #[Locked]
+    public int $trashKeptBrand = 0;
+
+    /** How many of the chosen files the asked question sends (its title and OK). */
     #[Locked]
     public int $trashGo = 0;
+
+    /** With media.delete.any: whether a file that question sends is in use somewhere (its warning line). */
+    #[Locked]
+    public bool $trashGoUsed = false;
 
     public bool $askPurgeOpen = false;
 
@@ -165,7 +212,7 @@ final class Library extends Component
     public const int FOLDER_UNDO_MINUTES = 15;
 
     /** Properties that change which files are listed: the page and the selection start again. */
-    private const array LIST_PROPS = ['search', 'kinds', 'formats', 'uses', 'sort', 'per', 'status', 'folder'];
+    private const array LIST_PROPS = ['search', 'kinds', 'formats', 'uses', 'by', 'when', 'from', 'to', 'sort', 'per', 'status', 'folder'];
 
     public function mount(): void
     {
@@ -184,12 +231,26 @@ final class Library extends Component
     public function updated(string $property): void
     {
         $name = Str::before($property, '.');
+        if ($name === 'folderPick') {
+            $this->setFolder($this->folderPick);
+
+            return;
+        }
+        if ($name === 'when' && $this->when !== MediaLibraryDirectory::RANGE) {
+            $this->from = $this->to = '';
+        }
+        if ($name === 'from' || $name === 'to') {
+            $this->when = self::dayOr($this->from) !== '' || self::dayOr($this->to) !== '' ? MediaLibraryDirectory::RANGE : $this->when;
+        }
         $this->clean();
         if (in_array($name, self::LIST_PROPS, true)) {
             $this->restart();
         }
         if ($name === 'newFolderName') {
             $this->resetErrorBag('newFolderName');
+        }
+        if (in_array($name, ['moveOpen', 'askTrashOpen', 'askPurgeOpen'], true) && $this->{$name} === false) {
+            $this->single = false; // a dialog closed by Esc or its backdrop: the open file's turn ends
         }
     }
 
@@ -233,7 +294,20 @@ final class Library extends Component
     public function clearFilters(): void
     {
         $this->search = '';
-        $this->kinds = $this->formats = $this->uses = [];
+        $this->kinds = $this->formats = $this->uses = $this->by = [];
+        $this->when = $this->from = $this->to = '';
+        $this->restart();
+    }
+
+    public function clearBy(): void
+    {
+        $this->by = [];
+        $this->restart();
+    }
+
+    public function clearWhen(): void
+    {
+        $this->when = $this->from = $this->to = '';
         $this->restart();
     }
 
@@ -316,17 +390,55 @@ final class Library extends Component
         $this->picked = [];
     }
 
-    public function openUpload(): void
+    /**
+     * The upload panel, on its choice of source; 'device' goes straight to the device pane (files
+     * dropped on the page, handed over by the browser). New files go into the folder in view.
+     */
+    public function openUpload(string $source = ''): void
     {
         abort_unless(Gate::allows('media.upload'), 403);
 
         $this->uploadOpen = true;
-        $this->pickerSource = null;
+        $this->pickerSource = $source === 'device' ? 'device' : null;
         $this->closePickerDetail();
+        $this->dispatch('media-upload-opened'); // the page moves focus to the panel's heading
+    }
+
+    /** «Tải ảnh lên vào đây» (a folder's menu): that folder opens, with the upload panel on it. */
+    public function uploadInto(string $slug): void
+    {
+        abort_unless(Gate::allows('media.upload'), 403);
+
+        $folder = self::folderBySlug($slug);
+        if ($folder === null) {
+            return; // gone meanwhile, or never this site's
+        }
+        if (self::deleting($folder)) {
+            // being emptied in the background: the upload endpoints would leave a new file unsorted
+            $this->say(__('media.lib.folder_deleting', ['name' => $folder->name]), 'info');
+
+            return;
+        }
+        $this->setFolder((string) $folder->slug);
+        if ($folder->parent_id !== null) {
+            $this->dispatch('media-folder-open', slug: Cast::string(MediaFolder::query()->whereKey($folder->parent_id)->value('slug')));
+        }
+        $this->openUpload();
+    }
+
+    /** «Mở Thùng rác» / «Dọn Thùng rác» on the storage card: the Trash opens (the upload panel closes). */
+    public function openTrash(): void
+    {
+        abort_unless(MediaDeleteRights::some(), 403);
+
+        $this->closeUpload();
+        $this->setFolder('~trash');
     }
 
     public function closeUpload(): void
     {
+        $this->discardStagedUrlPreview();
+        $this->pickerUrlInput = '';
         $this->uploadOpen = false;
         $this->pickerSource = null;
     }
@@ -541,6 +653,7 @@ final class Library extends Component
         $this->reparentOpen = true;
     }
 
+    #[Renderless]
     public function cancelReparent(): void
     {
         $this->reparentOpen = false;
@@ -692,6 +805,7 @@ final class Library extends Component
         $this->askFolderOpen = true;
     }
 
+    #[Renderless]
     public function cancelDeleteFolder(): void
     {
         $this->askFolderOpen = false;
@@ -773,14 +887,17 @@ final class Library extends Component
     {
         abort_unless(Gate::allows('media.upload'), 403);
 
+        $this->single = false;
         $this->moveTo = '';
         $this->moveOpen = $this->picked !== [];
     }
 
+    #[Renderless]
     public function cancelMove(): void
     {
         $this->moveOpen = false;
         $this->moveTo = '';
+        $this->single = false;
     }
 
     public function confirmMove(): void
@@ -800,8 +917,8 @@ final class Library extends Component
             }
         }
 
-        $n = Media::query()->whereIn('ulid', $this->picked)->update(['folder_id' => $target?->id]);
-        $this->picked = [];
+        $n = Media::query()->whereIn('ulid', $this->targets())->update(['folder_id' => $target?->id]);
+        $this->doneWithTargets();
         $this->cancelMove();
         $this->say(__('media.lib.moved', ['n' => $n, 'folder' => $target !== null ? $target->name : __('media.lib.unfiled')]));
     }
@@ -814,28 +931,8 @@ final class Library extends Component
     {
         abort_unless(MediaDeleteRights::some(), 403);
 
-        $chosen = Media::query()->whereIn('ulid', $this->picked)->count();
-        $mine = app(MediaDeleteRights::class)->trashable(Media::query()->whereIn('ulid', $this->picked))->count();
-        if ($mine === 0) {
-            if ($chosen === 0 || MediaDeleteRights::any()) {
-                $this->picked = []; // the chosen files are gone meanwhile: nothing left to send
-
-                return;
-            }
-            $this->say(__('media.lib.trash_none_mine'), 'error');
-
-            return;
-        }
-        $this->trashKept = $chosen - $mine;
-        $this->trashGo = $mine;
-        $used = Media::query()->whereIn('ulid', $this->picked);
-        app(MediaUsageLocator::class)->constrain($used, true);
-        if ($this->trashKept > 0 || $used->exists()) {
-            $this->askTrashOpen = true;
-
-            return;
-        }
-        $this->confirmTrash();
+        $this->single = false;
+        $this->askTrash();
     }
 
     public function confirmTrash(): void
@@ -843,21 +940,80 @@ final class Library extends Component
         abort_unless(MediaDeleteRights::some(), 403);
 
         // only what this person may send: someone else's file (or one in use, for «own») stays
-        $rows = app(MediaDeleteRights::class)->trashable(Media::query()->whereIn('ulid', $this->picked))->get();
-        $rows->each->delete(); // one by one, so the observers fire
-        $this->picked = [];
+        // only the ones still out of the Trash go (and count): one by one, through TrashMedia
+        $rows = app(TrashMedia::class)->trash(app(MediaDeleteRights::class)->trashable(Media::query()->whereIn('ulid', $this->targets()))->get());
+        // the open file went to the Trash: its drawer goes with it, and the chosen files stay chosen
+        if ($this->single) {
+            $this->closeDetail();
+        } else {
+            $this->picked = [];
+        }
         $this->askTrashOpen = false;
         $this->trashKept = 0;
+        $this->trashKeptBrand = 0;
         $this->trashGo = 0;
+        $this->trashGoUsed = false;
         $this->say(__('media.lib.trashed', ['n' => $rows->count()]));
         $this->undoTrash = Cast::strings($rows->pluck('ulid')->all()); // after say(): this toast's Hoàn tác
     }
 
+    #[Renderless]
     public function cancelTrash(): void
     {
         $this->askTrashOpen = false;
         $this->trashKept = 0;
+        $this->trashKeptBrand = 0;
         $this->trashGo = 0;
+        $this->trashGoUsed = false;
+        $this->single = false;
+    }
+
+    /** The Trash question for targets(), or the move itself when there is nothing to ask. */
+    private function askTrash(): void
+    {
+        $chosen = Media::query()->whereIn('ulid', $this->targets())->count();
+        $mine = app(MediaDeleteRights::class)->trashable(Media::query()->whereIn('ulid', $this->targets()))->count();
+        // the website's brand images stay, whoever asks: said apart, with their own reason
+        $brand = $chosen === $mine ? 0 : Media::query()->whereIn('ulid', $this->targets())->whereIn('id', BrandMediaIds::query())->count();
+        if ($mine === 0) {
+            if ($chosen > 0 && $brand === $chosen) {
+                $this->single = false;
+                $this->say(__('media.lib.trash_none_brand'), 'error');
+
+                return;
+            }
+            if ($chosen === 0 || MediaDeleteRights::any()) {
+                $this->doneWithTargets(); // the chosen files are gone meanwhile: nothing left to send
+
+                return;
+            }
+            $this->single = false;
+            $this->say(__('media.lib.trash_none_mine'), 'error');
+
+            return;
+        }
+        $this->trashKept = $chosen - $mine;
+        $this->trashKeptBrand = min($brand, $this->trashKept);
+        $this->trashGo = $mine;
+        if ($this->trashKept > 0) {
+            // with «any» a file that goes may be in use elsewhere (with «own» it never is): the question warns
+            if (MediaDeleteRights::any()) {
+                $going = app(MediaDeleteRights::class)->trashable(Media::query()->whereIn('ulid', $this->targets()));
+                app(MediaUsageLocator::class)->constrain($going, true);
+                $this->trashGoUsed = $going->exists();
+            }
+            $this->askTrashOpen = true;
+
+            return;
+        }
+        $used = Media::query()->whereIn('ulid', $this->targets());
+        app(MediaUsageLocator::class)->constrain($used, true);
+        if ($used->exists()) {
+            $this->askTrashOpen = true;
+
+            return;
+        }
+        $this->confirmTrash();
     }
 
     /** "Hoàn tác" on the toast after a move to Trash. */
@@ -865,7 +1021,7 @@ final class Library extends Component
     {
         abort_unless(MediaDeleteRights::some(), 403);
 
-        $n = MediaDeleteRights::restorable(Media::onlyTrashed()->whereIn('ulid', $this->undoTrash))->get()->each->restore()->count();
+        $n = app(TrashMedia::class)->restore(MediaDeleteRights::restorable(Media::onlyTrashed()->whereIn('ulid', $this->undoTrash))->get())->count();
         $this->undoTrash = [];
         $this->say(__('media.lib.restored', ['n' => $n]));
     }
@@ -875,7 +1031,7 @@ final class Library extends Component
         abort_unless(MediaDeleteRights::some(), 403);
 
         // with media.delete.own only what this person put in the Trash comes back out
-        $n = MediaDeleteRights::restorable(Media::onlyTrashed()->whereIn('ulid', $this->picked))->get()->each->restore()->count();
+        $n = app(TrashMedia::class)->restore(MediaDeleteRights::restorable(Media::onlyTrashed()->whereIn('ulid', $this->picked))->get())->count();
         $this->picked = [];
         $this->say(__('media.lib.restored', ['n' => $n]));
     }
@@ -889,14 +1045,49 @@ final class Library extends Component
         abort_unless(Gate::allows('media.purge'), 403);
         app(SupportSession::class)->forbid();
 
+        $this->single = false;
         $this->purgeAll = $all;
-        $this->askPurgeOpen = $all || $this->picked !== [];
+        $this->askPurgeOpen = false;
+        if ($all || $this->picked !== []) {
+            $this->openPurgeQuestion();
+        }
     }
 
+    /**
+     * Opens the «Xóa vĩnh viễn» question, or, when every file it would name is one of the website's
+     * brand images (they stay in the Trash, PurgeMedia), says so instead of asking about none.
+     */
+    private function openPurgeQuestion(): void
+    {
+        $query = $this->purgeQuery();
+        if (! BrandMediaIds::exclude(clone $query)->exists()) {
+            $brand = (clone $query)->whereIn('id', BrandMediaIds::query())->count();
+            if ($brand > 0) {
+                $this->cancelPurge();
+                $this->say(__('media.lib.purge_kept_brand', ['n' => $brand]), 'error');
+
+                return;
+            }
+        }
+        $this->askPurgeOpen = true;
+    }
+
+    /**
+     * The files the «Xóa vĩnh viễn» question names: the whole Trash, or the chosen / open ones in it.
+     *
+     * @return Builder<Media>
+     */
+    private function purgeQuery(): Builder
+    {
+        return $this->purgeAll ? Media::onlyTrashed() : Media::onlyTrashed()->whereIn('ulid', $this->targets());
+    }
+
+    #[Renderless]
     public function cancelPurge(): void
     {
         $this->askPurgeOpen = false;
         $this->purgeAll = false;
+        $this->single = false;
     }
 
     public function confirmPurge(): void
@@ -904,18 +1095,41 @@ final class Library extends Component
         abort_unless(Gate::allows('media.purge'), 403);
         app(SupportSession::class)->forbid();
 
-        $query = $this->purgeAll ? Media::onlyTrashed() : Media::onlyTrashed()->whereIn('ulid', $this->picked);
-        $rows = $query->get();
-        $bytes = Cast::int($rows->sum('size'));
-        $rows->each->forceDelete(); // one by one, so the observer drops attachments and the stored file
-        $this->picked = [];
+        $query = $this->purgeQuery();
+        // one by one, so the observer drops attachments and the stored file, a page of files at a time
+        // (a whole Trash is never loaded at once); the message counts what was really deleted (a file
+        // taken back out of the Trash meanwhile is kept)
+        $done = app(PurgeMedia::class)->purgeAll(clone $query);
+        // the website's brand images stay in the Trash: said apart, with their reason
+        $brand = (clone $query)->whereIn('id', BrandMediaIds::query())->count();
+        if ($this->single) {
+            $this->closeDetail(); // the open file is gone for good
+        } else {
+            $this->picked = [];
+        }
         $this->cancelPurge();
-        $this->say(__('media.lib.purged', ['n' => $rows->count(), 'size' => self::bytes($bytes)]));
+        $said = __('media.lib.purged', ['n' => $done['files'], 'size' => Bytes::size($done['bytes'])]);
+        $this->say($brand > 0 ? $said.' '.__('media.lib.purge_kept_brand', ['n' => $brand]) : $said);
     }
 
-    public function openDetail(string $ulid): void
+    /*
+    | The shared picker's detail panel is the editors'; this page opens a file in its own drawer
+    | (WithMediaDetailDrawer), which saves every language at once.
+    */
+
+    public function openPickerDetail(string $ulid): void
     {
-        $this->openPickerDetail($ulid);
+        $this->openDetail($ulid);
+    }
+
+    public function closePickerDetail(): void
+    {
+        $this->closeDetail();
+    }
+
+    public function savePickerDetailAlt(): void
+    {
+        abort(403);
     }
 
     /*
@@ -948,9 +1162,40 @@ final class Library extends Component
         abort(403);
     }
 
+    /**
+     * «Từ đường link» on the upload panel: the previewed picture is copied into the library, into the
+     * folder the panel names, under the same right as the device pane (media.upload). The shared
+     * picker's other insert, its bigint-id selection, stays closed on this page.
+     */
     public function insertPicked(): void
     {
-        abort(403);
+        abort_unless($this->uploadOpen && $this->hasUrlPick() && Gate::allows('media.upload'), 403);
+
+        $preview = $this->pickerUrlPreview ?? throw new LogicException('checked above');
+        try {
+            app(RegisterMediaUpload::class)->handle(
+                $preview['tempKey'],
+                $preview['filename'],
+                is_int(Auth::id()) ? Auth::id() : null,
+                mayRestore: Gate::allows('media.delete.any'),
+                folderId: $this->uploadFolder()?->id,
+            );
+        } catch (MediaRejectedException $e) {
+            $this->discardStagedUrlPreview(); // register may have dropped the staged bytes: a new preview is needed
+            $this->addError('pickerUrlInput', $e->userMessage());
+
+            return;
+        } catch (RuntimeException $e) {
+            report($e);
+            $this->discardStagedUrlPreview();
+            $this->addError('pickerUrlInput', __('media.err_unexpected'));
+
+            return;
+        }
+        $this->reset('pickerUrlInput', 'pickerUrlPreview', 'pickerUrlSaveCopy');
+        $this->pickerSource = null; // back to the sources, ready for the next file
+        $this->onPickerMediaUploaded();
+        $this->say(__('media.upload_success'));
     }
 
     public function pickerBulkDelete(): void
@@ -1001,32 +1246,72 @@ final class Library extends Component
         $canPurge = Gate::allows('media.purge');
         $trash = $this->status === 'trash' && $canDelete;
         $directory = app(MediaLibraryDirectory::class);
+        // the Filter sheet's «Thư mục» group shows where the list is (no folder chosen in the Trash)
+        $this->folderPick = $trash ? '~trash' : $this->folder;
 
         $failed = false;
         $folders = new Collection;
-        $counts = ['byFolder' => [], 'unfiled' => 0, 'all' => 0, 'trash' => 0];
+        $counts = ['byFolder' => [], 'unfiled' => 0, 'all' => 0, 'trash' => 0, 'many' => false, 'uploaders' => []];
         $page = ['rows' => new Collection, 'older' => null, 'newer' => null, 'lost' => false];
         $totals = ['n' => 0, 'bytes' => 0];
         $current = null;
         $mineN = null;
         $chosenN = null;
+        $people = new Collection;
+        $byCounts = [];
+        $whenCounts = [];
+        $groupCounts = [];
+        $useCounts = [];
+        $usage = null;
         try {
             // a savepoint inside the request's tenancy transaction: a failed read leaves it usable
-            DB::transaction(function () use ($directory, $canDelete, $canDeleteAny, $trash, &$folders, &$counts, &$page, &$totals, &$current, &$mineN, &$chosenN): void {
+            DB::transaction(function () use ($directory, $canDelete, $canDeleteAny, $trash, &$folders, &$counts, &$page, &$totals, &$current, &$mineN, &$chosenN, &$people, &$byCounts, &$whenCounts, &$groupCounts, &$useCounts, &$usage): void {
+                // «Dung lượng đã dùng»: the stored and Trash totals and the plan's ceiling, one statement
+                $usage = app(MediaStorage::class)->usage();
                 $folders = MediaFolder::inTreeOrder(MediaFolder::query()->orderBy('position')->orderBy('name')->orderBy('id')
                     ->get(['id', 'name', 'slug', 'parent_id', 'position']));
                 $current = $this->currentFolder($folders);
-                $counts = $directory->counts($canDelete);
+                $counts = $directory->counts($canDelete, $this->tally);
                 if ($canDelete && ! $canDeleteAny) {
                     // «own»: the Trash holds only this person's own files
                     $counts['trash'] = MediaDeleteRights::visibleTrash(Media::onlyTrashed())->count();
                 }
-                $query = $directory->filtered($this->filters($current, $folders, $trash));
-                if ($trash) {
-                    MediaDeleteRights::visibleTrash($query);
+                // «Người tạo» (offered from two uploaders on): the site's uploaders while the filters are open,
+                // else the chosen ones alone, for their names; ulid only to the page
+                $uploaderIds = array_keys($counts['uploaders']);
+                if ($this->tally && count($uploaderIds) >= 2) {
+                    $people = User::query()->whereIn('id', $uploaderIds)->get(['id', 'ulid', 'name']);
+                } elseif ($this->by !== []) {
+                    $people = $directory->uploadersAmong($this->by);
                 }
+                // a ulid of nobody who uploaded here filters nothing, so it neither stays chosen nor counts on «Lọc»
+                $known = $people->pluck('ulid')->map(fn (mixed $u): string => Cast::string($u))->all();
+                $this->by = array_values(array_filter($this->by, fn (string $u): bool => in_array($u, $known, true)));
+                $filters = $this->filters($current, $folders, $trash, $people);
+                $visible = function (Builder $query) use ($trash): Builder {
+                    return $trash ? MediaDeleteRights::visibleTrash($query) : $query;
+                };
+                $query = $visible($directory->filtered($filters));
                 $page = $directory->page($query, $this->sort, $this->per, $this->after, $this->before);
                 $totals = $directory->totals($query);
+                // while the filters are open, each group's own counts, read with every other condition on as the
+                // board counts them (each one statement over the matching files)
+                if ($this->tally) {
+                    if (count($uploaderIds) >= 2) {
+                        $byCounts = $directory->uploaderCounts($visible($directory->filtered(['by' => []] + $filters)));
+                    }
+                    $whenCounts = $directory->whenCounts($visible($directory->filtered(['since' => null, 'until' => null] + $filters)), $this->from, $this->to);
+                    // «Loại tệp», «Định dạng» and «Tình trạng» (live files only), each without its own choices
+                    $groupCounts['kinds'] = $directory->kindCounts($visible($directory->filtered(['kinds' => []] + $filters)));
+                    $groupCounts['formats'] = $directory->formatCounts($visible($directory->filtered(['formats' => []] + $filters)));
+                    if (! $trash) {
+                        $groupCounts['uses'] = $directory->useCounts($directory->filtered(['uses' => []] + $filters));
+                    }
+                }
+                if (! $trash) {
+                    // «Dùng ở N nơi» on each tile and list row: one statement for the page
+                    $useCounts = app(MediaUsageLocator::class)->countsFor($page['rows']);
+                }
                 if ($canDelete && ! $canDeleteAny && $this->picked !== []) {
                     // «own», with files chosen: how many of them the Trash button / Khôi phục acts on
                     $mineN = $trash
@@ -1047,16 +1332,18 @@ final class Library extends Component
         }
 
         $purge = ['n' => 0, 'bytes' => 0];
+        $purgeKeptBrand = 0;
         if ($this->askPurgeOpen && $canPurge && ! $failed) {
-            $purge = $directory->totals($this->purgeAll ? Media::onlyTrashed() : Media::onlyTrashed()->whereIn('ulid', $this->picked));
+            // only what really goes is counted: the website's brand images stay in the Trash (their own line)
+            $purge = $directory->totals(BrandMediaIds::exclude($this->purgeQuery()));
+            $purgeKeptBrand = $this->purgeQuery()->whereIn('id', BrandMediaIds::query())->count();
         }
 
-        $detail = $this->pickerDetailMedia($this->pickerDetailUlid, withFolder: true);
-        $uploader = null;
-        if ($detail?->created_by !== null) {
-            $name = User::query()->whereKey($detail->created_by)->value('name');
-            $uploader = is_string($name) ? $name : null;
-        }
+        $drawer = $failed ? null : $this->detailView();
+        $canUpload = Gate::allows('media.upload');
+        $storage = $usage === null ? null : self::storageMeter($usage, MediaStorage::enforcing());
+        // the full state's second button: the plans when the platform invites upgrades, else support
+        $upsell = $storage !== null && $storage['level'] === 'full' && $canUpload && app(UpgradeInvitation::class)->isOn();
 
         // a folder's count holds its sub-folders' files, as its list does
         $treeN = [];
@@ -1074,14 +1361,20 @@ final class Library extends Component
             'treeN' => $treeN,
             'kidsOf' => $folders->whereNotNull('parent_id')->countBy('parent_id')->all(),
             'current' => $current,
+            // where a file added now goes (the upload panel, the drop cover): none in the Trash, outside
+            // a folder, or in a folder being deleted, as the upload endpoints decide
+            'upFolder' => $trash || $current === null || self::deleting($current) ? null : $current,
             'counts' => $counts,
             'rows' => $page['rows'],
             'olderUlid' => $page['older'],
             'newerUlid' => $page['newer'],
             'totals' => $totals,
             'trash' => $trash,
-            'canUpload' => Gate::allows('media.upload'),
+            'canUpload' => $canUpload,
             'canDelete' => $canDelete,
+            'storage' => $storage,
+            'upsell' => $upsell,
+            'supportMail' => Cast::string(config('support.mailbox')) ?: Cast::string(config('mail.from.address')),
             'canDeleteAny' => $canDeleteAny,
             // «own», with files chosen: how many of them the Trash button / Khôi phục acts on
             'mineN' => $mineN,
@@ -1092,27 +1385,53 @@ final class Library extends Component
             'support' => app(SupportSession::class)->active(),
             'urls' => app(MediaUrlResolver::class),
             'purge' => $purge,
+            'purgeKeptBrand' => $purgeKeptBrand,
             'retention' => Cast::int(config('media.trash_retention_days', 30), 30),
-            'mp' => [
-                'detail' => $detail,
-                'detailUsages' => $detail === null ? [] : app(MediaUsageLocator::class)->usagesFor($detail, $this->pickerContentLocale()),
-                'detailUploader' => $uploader,
-                'urls' => app(MediaUrlResolver::class),
-            ],
+            // how many files the move / Trash dialog acts on: the open file alone, or the chosen ones
+            'targetN' => count($this->targets()),
+            'drawer' => $drawer,
+            'uploaders' => $this->uploaderOptions($people, $this->tally ? $byCounts : null),
+            'manyUploaders' => $counts['many'],
+            'whenCounts' => $whenCounts,
+            'groupCounts' => $groupCounts,
+            'useCounts' => $useCounts,
         ]);
         $view->title(__('media.lib.title'));
 
         return $view;
     }
 
-    /** "12,3 MB" — the size of files as people read it, Vietnamese decimal comma. */
-    public static function bytes(int $bytes): string
+    /**
+     * The «Dung lượng đã dùng» card from the library's totals (board 12): the level — `full` once the
+     * ceiling is reached, `warn` from 80 %, else `ok` — the bar's percent (at most 100) and the texts in
+     * megabytes to a tenth. As on the board, the level comes from the used figure the card shows (to a
+     * tenth of a megabyte), and the percent is rounded down from it, so the bar never reads 80 while
+     * the card is still `ok`, nor 100 before it says the room is used up. `full` (nothing more can be
+     * uploaded) only while the storage switch refuses uploads: with it off a website above its plan is
+     * told so on the `warn` card, never «chưa tải thêm được», which would not be true.
+     *
+     * @param  array{used: int, trash: int, limit: int}  $usage  bytes
+     * @return array{level: 'ok'|'warn'|'full', pct: int, used: string, limit: string, status: string, trash: string}
+     */
+    public static function storageMeter(array $usage, bool $enforcing): array
     {
-        if ($bytes < 1024 * 1024) {
-            return number_format(max(1, (int) round($bytes / 1024)), 0, ',', '.').' KB';
-        }
+        $used = max(0, $usage['used']);
+        $limit = max(0, $usage['limit']);
+        $share = MediaStorage::share($used, $limit);
+        $over = $share['over'];
+        $level = $over && $enforcing ? 'full' : ($share['warn'] ? 'warn' : 'ok');
+        $limitText = Bytes::megabytes($limit, 0);
+        $left = Bytes::megabytes(max(0, $limit - $used));
 
-        return number_format($bytes / 1048576, 1, ',', '.').' MB';
+        return [
+            'level' => $level,
+            'pct' => $share['pct'],
+            'used' => Bytes::megabytes($used),
+            'limit' => $limitText,
+            'status' => $over ? __('media.lib.st_used_all', ['limit' => $limitText])
+                : __($level === 'warn' ? 'media.lib.st_warn' : 'media.lib.st_left', ['left' => $left]),
+            'trash' => Bytes::megabytes(max(0, $usage['trash'])),
+        ];
     }
 
     /** A folder of this site by its slug (the scope and RLS keep another site's out), or null. */
@@ -1154,6 +1473,21 @@ final class Library extends Component
     {
         return Media::withTrashed()->whereIn('folder_id', $folderIds)
             ->offset(Cast::int(config('media.folder_undo_max_files', 100000)))->exists();
+    }
+
+    /**
+     * The folder a file added now goes into, as the upload panel names it: the one in view, unless
+     * that is the Trash, all files, the unsorted ones or a folder being deleted (the upload endpoints
+     * leave a file unsorted then too).
+     */
+    private function uploadFolder(): ?MediaFolder
+    {
+        if (($this->status === 'trash' && MediaDeleteRights::some()) || $this->folder === '' || $this->folder === '-') {
+            return null;
+        }
+        $folder = self::folderBySlug($this->folder);
+
+        return $folder !== null && ! self::deleting($folder) ? $folder : null;
     }
 
     /** Whether a queued job is deleting this folder: nothing new goes under it. */
@@ -1379,11 +1713,39 @@ final class Library extends Component
     }
 
     /**
-     * @param  Collection<int, MediaFolder>  $folders
-     * @return array{folders: list<int>|null, unfiled: bool, trash: bool, search: string, kinds: list<string>, formats: list<string>, uses: list<string>}
+     * The «Người tạo» options (board 12): the site's uploaders, the member first as «Của tôi (…)», the
+     * others by name; each with how many files match with every other condition on, while the filters
+     * are open ($counts null: no count, the options are then only the chosen people, for their names).
+     *
+     * @param  Collection<int, User>  $people
+     * @param  array<int, int>|null  $counts
+     * @return list<array{value: string, label: string, count?: int}>
      */
-    private function filters(?MediaFolder $current, Collection $folders, bool $trash): array
+    private function uploaderOptions(Collection $people, ?array $counts): array
     {
+        $me = Auth::id();
+        $sorted = $people->sort(fn (User $a, User $b): int => [$a->id !== $me, mb_strtolower((string) $a->name), (string) $a->ulid]
+            <=> [$b->id !== $me, mb_strtolower((string) $b->name), (string) $b->ulid]);
+        $out = [];
+        foreach ($sorted as $person) {
+            $out[] = [
+                'value' => (string) $person->ulid,
+                'label' => $person->id === $me ? Cast::string(__('entries.f_mine', ['name' => $person->name])) : (string) $person->name,
+            ] + ($counts === null ? [] : ['count' => $counts[$person->id] ?? 0]);
+        }
+
+        return $out;
+    }
+
+    /**
+     * @param  Collection<int, MediaFolder>  $folders
+     * @param  Collection<int, User>  $people  the site's uploaders read for «Người tạo» (a chosen ulid outside them is dropped)
+     * @return array{folders: list<int>|null, unfiled: bool, trash: bool, search: string, kinds: list<string>, formats: list<string>, uses: list<string>, by: list<int>, since: CarbonImmutable|null, until: CarbonImmutable|null}
+     */
+    private function filters(?MediaFolder $current, Collection $folders, bool $trash, Collection $people): array
+    {
+        [$since, $until] = MediaLibraryDirectory::window($this->when, $this->from, $this->to);
+
         return [
             // a folder shows its sub-folders' files too
             'folders' => $current === null ? null : array_values(array_merge([$current->id], $folders->where('parent_id', $current->id)->pluck('id')->map(fn (mixed $id): int => Cast::int($id))->all())),
@@ -1393,6 +1755,9 @@ final class Library extends Component
             'kinds' => $this->kinds,
             'formats' => $this->formats,
             'uses' => $trash ? [] : $this->uses,
+            'by' => array_values(array_map(fn (mixed $id): int => Cast::int($id), $people->whereIn('ulid', $this->by)->pluck('id')->all())),
+            'since' => $since,
+            'until' => $until,
         ];
     }
 
@@ -1402,6 +1767,19 @@ final class Library extends Component
         $this->kinds = array_values(array_intersect(array_filter($this->kinds, 'is_string'), MediaLibraryDirectory::KINDS));
         $this->formats = array_values(array_intersect(array_filter($this->formats, 'is_string'), array_keys(MediaLibraryDirectory::FORMATS)));
         $this->uses = array_values(array_intersect(array_filter($this->uses, 'is_string'), MediaLibraryDirectory::USES));
+        $this->by = array_values(array_unique(array_filter(Cast::strings($this->by), fn (string $u): bool => self::ulidOr($u) !== '')));
+        $this->from = self::dayOr($this->from);
+        $this->to = self::dayOr($this->to);
+        if (! in_array($this->when, MediaLibraryDirectory::WHEN, true)) {
+            $this->when = '';
+        }
+        if ($this->when !== MediaLibraryDirectory::RANGE) {
+            $this->from = $this->to = '';
+        }
+        if ($this->from !== '' && $this->to !== '' && $this->from > $this->to) {
+            // «Từ» after «Đến»: the two days swap, so the range lists what they span rather than nothing
+            [$this->from, $this->to] = [$this->to, $this->from];
+        }
         $this->picked = array_values(array_filter(Cast::strings($this->picked), fn (string $u): bool => self::ulidOr($u) !== ''));
         if (! array_key_exists($this->sort, MediaLibraryDirectory::SORTS)) {
             $this->sort = 'new';
@@ -1441,5 +1819,15 @@ final class Library extends Component
     private static function ulidOr(string $value): string
     {
         return Str::isUlid($value) ? $value : '';
+    }
+
+    /** A real calendar day as the date field sends it (Y-m-d), else ''. */
+    private static function dayOr(string $value): string
+    {
+        if (preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $value, $m) !== 1) {
+            return '';
+        }
+
+        return checkdate((int) $m[2], (int) $m[3], (int) $m[1]) ? $value : '';
     }
 }

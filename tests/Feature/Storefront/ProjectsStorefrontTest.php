@@ -1,12 +1,14 @@
 <?php
 
 use App\Modules\Cms\Models\SiteRoute;
+use App\Modules\Media\Support\MediaKey;
 use App\Modules\Provisioning\Actions\ProvisionSite;
 use App\Modules\Provisioning\Actions\SeedAnVinhContent;
 use App\Modules\Provisioning\Data\ProvisionSiteData;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\Site;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 
 /*
  * Cơ Khí Chính Xác An Vinh storefront — collection and page smoke tests.
@@ -24,6 +26,7 @@ beforeEach(function (): void {
          restart identity cascade'
     );
     truncateRbac();
+    Storage::fake(MediaKey::disk());
 });
 
 function seedAnVinhStorefront(): void
@@ -85,7 +88,7 @@ it('renders a project detail with breadcrumb JSON-LD', function (): void {
     $html = $this->get('http://anvinh.platform.test/du-an/day-chuyen-lap-rap-tu-dong')->assertOk()->getContent();
 
     expect($html)
-        ->toContain('<title>Dây chuyền lắp ráp tự động</title>')
+        ->toContain('<title>Dây chuyền lắp ráp tự động | Cơ Khí Chính Xác An Vinh</title>')
         ->toContain('<nav class="sf-crumbs')
         ->toContain('href="/du-an"')
         ->toContain('"@type":"BreadcrumbList"')
@@ -113,7 +116,7 @@ it('renders a service detail page with breadcrumb', function (): void {
     $html = $this->get('http://anvinh.platform.test/dich-vu/thiet-ke-jig-do-ga')->assertOk()->getContent();
 
     expect($html)
-        ->toContain('<title>Thiết kế Jig &amp; Đồ gá</title>')
+        ->toContain('<title>Thiết kế Jig &amp; Đồ gá | Cơ Khí Chính Xác An Vinh</title>')
         ->toContain('<nav class="sf-crumbs')
         ->toContain('href="/dich-vu"')
         ->toContain('"@type":"BreadcrumbList"')
@@ -137,7 +140,7 @@ it('renders a product detail page with breadcrumb', function (): void {
     $html = $this->get('http://anvinh.platform.test/san-pham/truc-may-cnc')->assertOk()->getContent();
 
     expect($html)
-        ->toContain('<title>Trục máy CNC</title>')
+        ->toContain('<title>Trục máy CNC | Cơ Khí Chính Xác An Vinh</title>')
         ->toContain('<nav class="sf-crumbs')
         ->toContain('href="/san-pham"')
         ->toContain('"name":"Sản phẩm"');
@@ -149,7 +152,7 @@ it('renders /gioi-thieu with about content', function (): void {
     $html = $this->get('http://anvinh.platform.test/gioi-thieu')->assertOk()->getContent();
 
     expect($html)
-        ->toContain('<title>Giới thiệu</title>')
+        ->toContain('<title>Giới thiệu | Cơ Khí Chính Xác An Vinh</title>')
         ->toContain('<meta name="description" content="Giới thiệu Cơ Khí Chính Xác An Vinh')  // §5: page has a real meta description, not empty
         ->toContain('?w=1280')         // about image resolved at the whitelisted content-image width — the Worker serves it (a non-whitelisted ?w would 400)
         ->not->toContain('?w=800')     // regression guard: the width must never be the rejected 800
@@ -163,7 +166,7 @@ it('renders /doi-tac with partner names and testimonials', function (): void {
     $html = $this->get('http://anvinh.platform.test/doi-tac')->assertOk()->getContent();
 
     expect($html)
-        ->toContain('<title>Đối tác</title>')
+        ->toContain('<title>Đối tác | Cơ Khí Chính Xác An Vinh</title>')
         ->toContain('VinFast')
         ->toContain('Hutchinson')
         ->toContain('Vinmanutech');
@@ -197,7 +200,7 @@ it('renders the home page with An Vinh heading and resolved media URLs in entry_
     expect($html)->toContain('Sản phẩm tiêu biểu');
 
     // Header carries the brand logo (server-resolved from the 'brand' site setting)
-    expect($html)->toContain('site-header__logo')->toContain('an-vinh/brand/logo-');
+    expect($html)->toContain('site-header__logo')->toContain(Site::query()->firstWhere('name', 'An Vinh')->code.'/logo-');
 });
 
 it('news posts are listed at /tin-tuc', function (): void {

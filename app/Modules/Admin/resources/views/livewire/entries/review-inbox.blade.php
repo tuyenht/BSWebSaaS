@@ -15,7 +15,45 @@
     $reloads = 'setTab,search,sectionFilter,clearFilters,reloadInbox';
     $Js = \Illuminate\Support\Js::class;
 @endphp
-<div class="space-y-4">
+{{-- The keyboard (board 17): ↑ / ↓ walk the list, Enter runs the publishing move of the post being read through
+     its own button, so its question always comes first. Only while the focus is on this screen or nowhere, never
+     while a dialog, the guide, the bell or a menu is open (the reader covering a phone's screen excepted) or a
+     question is on its way, nor in a field; Enter stays with a button, a link or another post's row that has the
+     focus; with the move out of sight (a phone showing the list) Enter opens the marked post instead; a held Enter
+     never repeats it; a key held with Ctrl, Alt or ⌘ stays the browser's; ↑ on the first post and ↓ on the last
+     stay the page's scroll. An open dialog is found by its role (aria-modal is valid only on one). --}}
+<div class="space-y-4" x-data="{
+        inboxAsking: false,
+        inboxSteps: 0,
+        key(e) {
+            if (e.defaultPrevented || e.isComposing || e.altKey || e.ctrlKey || e.metaKey || this.inboxAsking || ! ['ArrowDown', 'ArrowUp', 'Enter'].includes(e.key)) { return }
+            if ([...document.querySelectorAll('[role=dialog], [role=alertdialog], [role=menu]')].some((d) => ! d.matches('[data-inbox-reader]') && d.getClientRects().length > 0)) { return }
+            const t = e.target instanceof Element ? e.target : null;
+            if (t && t !== document.body && t !== document.documentElement && ! $root.contains(t)) { return }
+            if (t?.closest('input, textarea, select, [contenteditable]:not([contenteditable=false])')) { return }
+            if (e.key !== 'Enter') {
+                const rows = [...$root.querySelectorAll('[data-inbox-open]')];
+                const at = rows.findIndex((r) => r.hasAttribute('data-current'));
+                if (rows.length === 0 || (at === 0 && e.key === 'ArrowUp') || (at === rows.length - 1 && e.key === 'ArrowDown' && ! $root.querySelector('[data-inbox-more]'))) { return }
+                e.preventDefault();
+                this.inboxSteps++;
+                Promise.resolve().then(() => $wire.step(e.key === 'ArrowDown' ? 1 : -1, true)).then(() => {
+                    if (! $wire.detail || window.matchMedia('(min-width: 64rem)').matches) { $root.querySelector('[data-inbox-open][data-current]')?.scrollIntoView({ block: 'nearest' }) }
+                }).catch(() => {}).finally(() => { this.inboxSteps-- });
+                return;
+            }
+            if (e.repeat) { return }
+            // a step on its way: the page still shows the post being left, so Enter waits for the new one
+            if (this.inboxSteps > 0) { e.preventDefault(); return }
+            const row = t?.closest('[data-inbox-open]');
+            if (row ? ! row.hasAttribute('data-current') : t?.closest('button, a[href], summary, [role=button], [role=checkbox], [role=switch], [role=tab], [role=radio], [role=link], [role=menuitem], [role=option]')) { return }
+            const go = $root.querySelector('[data-inbox-primary]');
+            if (go?.disabled) { return }
+            if (go && go.getClientRects().length > 0) { e.preventDefault(); go.click(); return }
+            // a phone showing the list: Enter opens the post ↑ / ↓ marked, to be read before any move
+            const mark = $wire.detail || window.matchMedia('(min-width: 64rem)').matches ? null : $root.querySelector('[data-inbox-open][data-current]');
+            if (mark && mark.getClientRects().length > 0) { e.preventDefault(); mark.click(); }
+        } }" x-on:keydown.window="key($event)">
     {{-- The header, as the admin shell draws it (board 17): the trail «⌂ › Hộp duyệt», the title row with the (?)
          guide and «Tải lại» at its end, then the one line on what the screen is for. --}}
     <header class="flex flex-col gap-1">
@@ -26,7 +64,7 @@
             </x-slot:help>
             <x-bs-admin::button variant="outline" color="neutral" data-guide="reload" wire:click="reloadInbox" wire:loading.attr="disabled" wire:target="reloadInbox"
                                 :title="__('admin.inbox.reload_tip')" :label="__('admin.inbox.reload')">
-                <x-bs-admin::icon name="ri-refresh" class="size-[min(1.5rem,calc(1rem+var(--user-text-boost)))]" />
+                <x-bs-admin::icon name="ri-refresh" class="size-ic" />
             </x-bs-admin::button>
         </x-bs-admin::title-row>
         <p class="m-0 text-small leading-relaxed text-text-muted [text-wrap:pretty]">{{ __('admin.inbox.subtitle') }}</p>
@@ -40,7 +78,7 @@
 
     {{-- What the last «Duyệt đăng N bài» could not move, post by post: stays until closed. --}}
     @if ($bulkFailed !== [])
-        <x-bs-admin::alert color="danger" icon="ri-error-warning" data-inbox-bulk-failed>
+        <x-bs-admin::alert color="danger" icon="ri-error-warning" data-inbox-bulk-failed wire:key="bulk-failed-{{ $bulkRun }}" x-data="{ gone: false }" x-show="! gone">
             <div class="flex items-start gap-2">
                 <div class="min-w-0 flex-1 space-y-1.5">
                     <p class="font-semibold">{{ __('admin.inbox.bulk_failed', ['count' => count($bulkFailed)]) }}</p>
@@ -50,7 +88,7 @@
                         @endforeach
                     </ul>
                 </div>
-                <x-bs-admin::button variant="ghost" color="danger" icon wire:click="dismissBulk" :title="__('admin.close')" :aria-label="__('admin.close')" class="shrink-0">
+                <x-bs-admin::button variant="ghost" color="danger" icon x-on:click="gone = true; $wire.dismissBulk()" :title="__('admin.close')" :aria-label="__('admin.close')" class="shrink-0">
                     <x-bs-admin::icon name="ri-close" class="size-5" />
                 </x-bs-admin::button>
             </div>
@@ -65,7 +103,7 @@
                 'border-primary-text bg-primary/5 font-semibold text-primary-text' => $tab === $key,
                 'border-border-input bg-surface text-text hover:bg-surface-hover' => $tab !== $key,
             ])>
-                <x-bs-admin::icon :name="$icon" class="size-[min(1.5rem,calc(1rem+var(--user-text-boost)))]" />
+                <x-bs-admin::icon :name="$icon" class="size-ic" />
                 {{ __('admin.inbox.tab_'.$key) }}
                 @unless ($loadFailed)
                     <span @class([
@@ -139,14 +177,15 @@
                                        clear="clearPicked" :clear-label="__('admin.inbox.bulk_clear')" :skip="$bulk['why']" class="min-[600px]:mx-0!" data-inbox-bulk>
                     @if ($bulk['ready'] > 0)
                         <x-bs-admin::button size="sm" color="primary" :title="$bulk['why']" wire:loading.attr="disabled" wire:target="approvePicked"
-                                            x-on:click="$bsConfirm({
-                                                icon: 'question',
+                                            x-on:click="inboxAsking = true; $bsConfirm({
+                                                icon: 'publish',
                                                 danger: false,
+                                                focusCancel: true,
                                                 title: {{ $Js::from(__('admin.inbox.bulk_title', ['count' => $bulk['ready']])) }},
                                                 text: {{ $Js::from(__('admin.inbox.bulk_text', ['count' => $bulk['ready']])) }},
                                                 confirm: {{ $Js::from(__('admin.inbox.bulk_ok', ['count' => $bulk['ready']])) }},
                                                 cancel: {{ $Js::from(__('entries.wf_ap_cancel')) }},
-                                            }).then(ok => ok && $wire.approvePicked())">
+                                            }).then(ok => ok && $wire.approvePicked()).finally(() => { inboxAsking = false })">
                             <x-bs-admin::icon name="ri-check-double" class="size-4" />{{ __('admin.inbox.bulk_ok', ['count' => $bulk['ready']]) }}
                         </x-bs-admin::button>
                     @else
@@ -225,7 +264,7 @@
 
                 @if ($total > count($rows))
                     <div class="mt-3 flex justify-center">
-                        <x-bs-admin::button color="light" size="sm" wire:click="loadMore" wire:loading.attr="disabled">
+                        <x-bs-admin::button color="light" size="sm" wire:click="loadMore" wire:loading.attr="disabled" data-inbox-more>
                             <x-bs-admin::icon name="ri-arrow-down" class="size-4" />{{ __('admin.inbox.load_more', ['count' => $total - count($rows)]) }}
                         </x-bs-admin::button>
                     </div>
@@ -267,7 +306,7 @@
             <section aria-label="{{ __('admin.inbox.reading') }}" data-guide="reader" data-inbox-reader x-data="bsSeoFields({{ $Js::from($seoConfig) }})"
                      x-trap.inert.noscroll.noautofocus.noreturn="narrow && $wire.detail" x-bind:role="narrow && $wire.detail ? 'dialog' : null"
                      x-bind:aria-modal="narrow && $wire.detail ? 'true' : null" @class([
-                'flex min-w-0 flex-col bg-surface lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:rounded-md lg:border lg:border-border lg:shadow-card',
+                'flex min-w-0 flex-col bg-surface lg:sticky lg:top-[calc(var(--topbar-height)+var(--support-bar-h,0px)+1rem)] lg:max-h-[calc(100dvh-var(--topbar-height)-var(--support-bar-h,0px)-2rem)] lg:rounded-md lg:border lg:border-border lg:shadow-card',
                 'max-lg:fixed max-lg:inset-0 max-lg:z-50 max-lg:pt-[env(safe-area-inset-top)] max-lg:ps-[env(safe-area-inset-left)] max-lg:pe-[env(safe-area-inset-right)]' => $detail,
                 'max-lg:hidden' => ! $detail,
             ])>
@@ -302,7 +341,7 @@
                     {{-- The step the post is at, and the whole road: a rail from 600px, a bar below --}}
                     <div class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                         <span class="inline-flex items-center gap-1 text-small font-bold text-primary-text">
-                            <x-bs-admin::icon :name="$reader['step_icon']" class="size-[min(1.5rem,calc(0.875rem+var(--user-text-boost)))] shrink-0" />{{ __('admin.wfb.step_of', ['n' => $reader['step_no'], 'total' => $reader['step_count'], 'label' => $reader['step_label']]) }}
+                            <x-bs-admin::icon :name="$reader['step_icon']" class="size-ic-sm shrink-0" />{{ __('admin.wfb.step_of', ['n' => $reader['step_no'], 'total' => $reader['step_count'], 'label' => $reader['step_label']]) }}
                         </span>
                         <span class="inline-flex items-center gap-1 text-caption text-text-muted">
                             <x-bs-admin::icon name="ri-flow-chart" class="size-[min(1.5rem,calc(0.75rem+var(--user-text-boost)))] shrink-0" />{{ $reader['workflow'] }}
@@ -348,7 +387,7 @@
                     {{-- The last thing said when the post last moved --}}
                     @if ($lastNote !== null)
                         <p class="m-0 flex gap-2.5 rounded-r border-l-2 border-border-strong bg-surface-muted px-3 py-3 text-small leading-relaxed text-text">
-                            <x-bs-admin::icon name="ri-chat-quote" class="size-[min(1.5rem,calc(1rem+var(--user-text-boost)))] shrink-0 text-text-muted" />
+                            <x-bs-admin::icon name="ri-chat-quote" class="size-ic shrink-0 text-text-muted" />
                             <span class="min-w-0 [overflow-wrap:anywhere]">{{ $lastNote }}</span>
                         </p>
                     @endif
@@ -356,7 +395,7 @@
                     {{-- What the post still lacks (board 17 `missLine`): approving stays possible --}}
                     @if ($reader['missing'] !== [])
                         <p class="m-0 flex gap-2.5 rounded-r border-l-2 border-warning-base bg-warning-base/15 px-3 py-3 text-small leading-relaxed text-warning-text" data-inbox-missing>
-                            <x-bs-admin::icon name="ri-error-warning" class="size-[min(1.5rem,calc(1rem+var(--user-text-boost)))] shrink-0" />
+                            <x-bs-admin::icon name="ri-error-warning" class="size-ic shrink-0" />
                             <span class="min-w-0 [overflow-wrap:anywhere]">{{ __('admin.inbox.missing_line', ['items' => implode(', ', $reader['missing'])]) }}</span>
                         </p>
                     @endif
@@ -536,27 +575,29 @@
                             @foreach ($reader['actions'] as $action)
                                 @if ($action['note'])
                                     {{-- A move that demands a reason opens the reason dialog (with «Giao cho») --}}
-                                    <x-bs-admin::button :color="$action['to_published'] ? 'primary' : 'danger'" :variant="$action['to_published'] ? 'solid' : 'outline'" wire:key="act-{{ $action['key'] }}" data-inbox-act="{{ $action['key'] }}"
+                                    <x-bs-admin::button :color="$action['to_published'] ? 'primary' : 'danger'" :variant="$action['to_published'] ? 'solid' : 'outline'" wire:key="act-{{ $action['key'] }}" data-inbox-act="{{ $action['key'] }}" :data-inbox-primary="$action['primary']"
                                                      wire:click="askNote({{ $Js::from($action['key']) }})" wire:loading.attr="disabled">
                                         <x-bs-admin::icon :name="$action['icon']" class="size-4" />{{ $action['label'] }}
                                     </x-bs-admin::button>
                                 @elseif ($action['first'])
                                     {{-- The first publication asks «Khi nào đăng?» first (board 17): now, or approved for a later time --}}
-                                    <x-bs-admin::button color="primary" wire:key="act-{{ $action['key'] }}" wire:loading.attr="disabled" data-inbox-act="{{ $action['key'] }}"
-                                                     x-on:click="$dispatch('inbox-ap', {{ $Js::from(['key' => $action['key']]) }})">
+                                    <x-bs-admin::button color="primary" wire:key="act-{{ $action['key'] }}" wire:loading.attr="disabled" data-inbox-act="{{ $action['key'] }}" :data-inbox-primary="$action['primary']"
+                                                     x-on:click="$dispatch('inbox-ap', {{ $Js::from(['key' => $action['key'], 'ulid' => $reader['ulid']]) }})">
                                         <x-bs-admin::icon name="ri-check-double" class="size-4" />{{ $action['label'] }}
                                     </x-bs-admin::button>
                                 @elseif ($action['to_published'])
-                                    {{-- Going live is asked first (board 17 «Duyệt đăng “…”?», the same question as the posts list) --}}
-                                    <x-bs-admin::button color="primary" wire:key="act-{{ $action['key'] }}" wire:loading.attr="disabled" data-inbox-act="{{ $action['key'] }}"
-                                                     x-on:click="$bsConfirm({
-                                                         icon: 'question',
+                                    {{-- Going live is asked first (board 17 «Duyệt đăng “…”?», the same question as the posts list): the
+                                         globe in a green circle, and «Để tôi đọc lại đã» focused, so a second Enter never publishes --}}
+                                    <x-bs-admin::button color="primary" wire:key="act-{{ $action['key'] }}" wire:loading.attr="disabled" data-inbox-act="{{ $action['key'] }}" :data-inbox-primary="$action['primary']"
+                                                     x-on:click="inboxAsking = true; $bsConfirm({
+                                                         icon: 'publish',
                                                          danger: false,
+                                                         focusCancel: true,
                                                          title: {{ $Js::from(__('entries.wf_ap_title', ['title' => \Illuminate\Support\Str::limit($reader['title'], 42, '…')])) }},
                                                          text: {{ $Js::from(__('entries.wf_ap_text')) }},
                                                          confirm: {{ $Js::from(__('entries.wf_ap_ok')) }},
                                                          cancel: {{ $Js::from(__('entries.wf_ap_cancel')) }},
-                                                     }).then(ok => ok && $wire.apply({{ $Js::from($action['key']) }}))">
+                                                     }).then(ok => ok && $wire.apply({{ $Js::from($action['key']) }}, {{ $Js::from($reader['ulid']) }})).finally(() => { inboxAsking = false })">
                                         <x-bs-admin::icon name="ri-check-double" class="size-4" />{{ $action['label'] }}
                                     </x-bs-admin::button>
                                 @else
@@ -571,10 +612,10 @@
                     @if ($nav !== null)
                         <span class="ms-auto flex items-center gap-1.5 max-[599.98px]:ms-0 max-[599.98px]:w-full max-[599.98px]:justify-between" data-guide="nav">
                             <span class="flex items-center gap-1.5">
-                                <x-bs-admin::button variant="ghost" color="primary" icon wire:click="step(-1)" :disabled="$nav['at'] <= 1" :title="__('admin.inbox.prev')" :aria-label="__('admin.inbox.prev')">
+                                <x-bs-admin::button variant="ghost" color="primary" icon data-repeat wire:click="step(-1)" :disabled="$nav['at'] <= 1" :title="__('admin.inbox.prev')" :aria-label="__('admin.inbox.prev')">
                                     <x-bs-admin::icon name="ri-arrow-up-s" class="size-[min(1.5rem,calc(1.125rem+var(--user-text-boost)))]" />
                                 </x-bs-admin::button>
-                                <x-bs-admin::button variant="ghost" color="primary" icon wire:click="step(1)" :disabled="$nav['at'] >= $nav['of']" :title="__('admin.inbox.next')" :aria-label="__('admin.inbox.next')">
+                                <x-bs-admin::button variant="ghost" color="primary" icon data-repeat wire:click="step(1)" :disabled="$nav['at'] >= $nav['of']" :title="__('admin.inbox.next')" :aria-label="__('admin.inbox.next')">
                                     <x-bs-admin::icon name="ri-arrow-down-s" class="size-[min(1.5rem,calc(1.125rem+var(--user-text-boost)))]" />
                                 </x-bs-admin::button>
                             </span>
@@ -640,8 +681,8 @@
                     </div>
                 </div>
                 @endif
-                <div class="flex flex-wrap justify-end gap-2 border-t border-border-soft pt-3 max-[599.98px]:*:flex-[1_1_100%]">
-                    <x-bs-admin::button color="light" autofocus wire:click="closeNote">{{ __('admin.cancel') }}</x-bs-admin::button>
+                <div class="flex flex-wrap justify-end gap-2 border-t border-border-soft pt-3 max-[599.98px]:flex-col-reverse max-[599.98px]:*:w-full">
+                    <x-bs-admin::button color="light" autofocus @click="hide(); $wire.closeNote()">{{ __('admin.cancel') }}</x-bs-admin::button>
                     <x-bs-admin::button :color="$noteDialog['live'] ? 'primary' : 'danger'" :variant="$noteDialog['live'] ? 'solid' : 'outline'" wire:loading.attr="disabled" wire:target="apply" data-inbox-note-ok
                                         x-on:click="if (! String($wire.note ?? '').trim()) { bad = true; $refs.note.focus(); return; } $wire.apply({{ $Js::from($noteDialog['key']) }})">{{ $noteDialog['label'] }}</x-bs-admin::button>
                 </div>
@@ -668,10 +709,10 @@
                     if (this.busy || ! this.ap) { return }
                     this.err = this.check();
                     if (this.err) { document.getElementById('inbox-ap-at')?.focus(); return }
-                    const key = this.ap.key;
-                    if (this.mode !== 'sched') { this.ap = null; $wire.apply(key); return }
+                    const key = this.ap.key, ulid = this.ap.ulid;
+                    if (this.mode !== 'sched') { this.ap = null; $wire.apply(key, ulid); return }
                     this.busy = true;
-                    $wire.approveLater(key, this.value).then((e) => { this.busy = false; if (e) { this.err = e; document.getElementById('inbox-ap-at')?.focus(); return } this.ap = null; }, () => { this.busy = false; });
+                    $wire.approveLater(key, this.value, ulid).then((e) => { this.busy = false; if (e) { this.err = e; document.getElementById('inbox-ap-at')?.focus(); return } this.ap = null; }, () => { this.busy = false; });
                 } }"
              x-on:inbox-ap.window="open($event.detail)" data-inbox-ap>
             <x-bs-admin::modal state="ap" close="ap = null" size="narrow" alert :close-label="__('admin.close')"

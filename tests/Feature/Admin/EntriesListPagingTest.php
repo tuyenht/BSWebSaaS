@@ -416,7 +416,10 @@ it('reads only the website it is on, and still refuses a member who may not view
             ->assertDontSee('Bài của website B');
         expect($test->viewData('pager')['total'])->toBe(41);
 
-        Livewire::actingAs($outsider->fresh())->test(Index::class, ['section' => 'posts'])->assertForbidden();
+        // the no-permission card, reading no row, then every later request refused
+        Livewire::actingAs($outsider->fresh())->test(Index::class, ['section' => 'posts'])
+            ->assertSeeHtml('data-state="noperm"')->assertDontSee('Đông 0')
+            ->set('search', 'Bài')->assertForbidden();
     });
 });
 

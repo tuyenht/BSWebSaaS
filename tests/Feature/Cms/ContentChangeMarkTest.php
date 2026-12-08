@@ -15,6 +15,7 @@ use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Routing\CategoryRelinker;
 use App\Modules\Cms\Support\EntryDraftApplier;
 use App\Modules\Identity\Models\User;
+use App\Modules\Media\Models\Media;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
 use Carbon\CarbonImmutable;
@@ -138,12 +139,17 @@ it('leaves the mark for a save of anything else on the language', function (arra
 })->with([
     'its review status' => [['status' => 'published']],
     'its address' => [['slug' => 'an-pham-dia-chi-moi']],
-    'the share image column the page does not use' => [['og_image_id' => 42]],
+    // a file of the site (the column's key holds it to one): the share image is not drawn on the page, so it moves neither the content date nor the language-bar mark
+    'the share image the page does not draw' => [fn (): array => ['og_image_id' => app(Tenancy::class)->enter(1, fn (): int => Media::query()->create([
+        'collection' => 'library', 'slug' => 'anh-chia-se', 'hash' => hash('sha256', 'anh-chia-se'),
+        'storage_key' => 's/library/anh-chia-se-abcdef123456.png', 'mime' => 'image/png', 'size' => 1024,
+    ])->id)]],
 ]);
 
+// The cover meta still holds is an outside address (or a glyph): a storage key there is no cover.
 it('leaves the mark for a save of the entry that keeps its cover', function (array $change): void {
     app(Tenancy::class)->enter(1, function () use ($change): void {
-        [$post, $translation] = markPost(meta: ['image_url' => 's/library/ong-thep-abcdef123456.webp', 'layout' => 'wide']);
+        [$post, $translation] = markPost(meta: ['image_url' => 'https://cdn.example.test/ong-thep.webp', 'layout' => 'wide']);
         pinMarks();
 
         $post->update($change);
@@ -154,17 +160,17 @@ it('leaves the mark for a save of the entry that keeps its cover', function (arr
     'its layout' => [['template_override' => 'post-wide']],
     'its place in a list' => [['position' => 5]],
     'its view count' => [['view_count' => 12]],
-    'another part of meta' => [['meta' => ['image_url' => 's/library/ong-thep-abcdef123456.webp', 'layout' => 'narrow']]],
+    'another part of meta' => [['meta' => ['image_url' => 'https://cdn.example.test/ong-thep.webp', 'layout' => 'narrow']]],
 ]);
 
 it('moves the mark of every language when the cover changes, and of no other entry', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
-        [$post, $vi] = markPost(meta: ['image_url' => 's/library/ong-thep-abcdef123456.webp']);
+        [$post, $vi] = markPost(meta: ['image_url' => 'https://cdn.example.test/ong-thep.webp']);
         $en = $post->translations()->create(['locale' => 'en', 'title' => 'Ấn phẩm tiếng Anh ở', 'slug' => 'an-pham-en', 'status' => 'draft', 'body' => ['blocks' => []]]);
         [, $other] = markPost('bai-khac');
         pinMarks();
 
-        $post->update(['meta' => ['image_url' => 's/library/kho-thep-fedcba654321.webp']]);
+        $post->update(['meta' => ['image_url' => 'https://cdn.example.test/kho-thep.webp']]);
 
         expect(markOf($vi->id))->not->toBe(CONTENT_MARK_OLD_ISO)
             ->and(markOf($en->id))->not->toBe(CONTENT_MARK_OLD_ISO)

@@ -177,7 +177,7 @@ it('marks one image high priority on a covered list with cards, so the cover win
         $category = StorefrontCards::category('Ấn phẩm số hóa', 'an-pham-so-hoa', listTemplate: 'grid-news');
         $category->update(['cover_media_id' => $photo->id]);
         foreach ([['Đề án mùa hè', 'de-an-mua-he'], ['Ống thép cỡ nhỏ', 'ong-thep-co-nho']] as [$title, $slug]) {
-            StorefrontCards::post($category, $title, $slug, null, ['image_url' => $photo->storage_key]);
+            StorefrontCards::post($category, $title, $slug, null, cover: $photo);
         }
     });
 
@@ -192,7 +192,7 @@ it('keeps a post cover from competing with a hero that opens the body', function
     app(Tenancy::class)->enter($site, function (): void {
         $photo = StorefrontCards::media('ong-thep');
         $category = StorefrontCards::category('Ấn phẩm số hóa', 'an-pham-so-hoa');
-        $post = StorefrontCards::post($category, 'Đề án mùa hè', 'de-an-mua-he', null, ['image_url' => $photo->storage_key]);
+        $post = StorefrontCards::post($category, 'Đề án mùa hè', 'de-an-mua-he', null, cover: $photo);
         $post->translations()->update(['body' => ['blocks' => [['type' => 'hero', 'props' => ['heading' => 'Ống thép cỡ nhỏ', 'image_url' => $photo->id]]]]]);
     });
 
@@ -207,7 +207,7 @@ it('keeps one high-priority image whichever body section prints one, and the cov
     app(Tenancy::class)->enter($site, function () use ($blocks): void {
         $photo = StorefrontCards::media('ong-thep');
         $category = StorefrontCards::category('Ấn phẩm số hóa', 'an-pham-so-hoa');
-        $post = StorefrontCards::post($category, 'Đề án mùa hè', 'de-an-mua-he', null, ['image_url' => $photo->storage_key]);
+        $post = StorefrontCards::post($category, 'Đề án mùa hè', 'de-an-mua-he', null, cover: $photo);
         $withPhoto = array_map(fn (array $block): array => ['type' => $block['type'], 'props' => array_map(fn (mixed $value): mixed => $value === 'PHOTO' ? $photo->id : $value, $block['props'])], $blocks);
         $post->translations()->update(['body' => ['blocks' => $withPhoto]]);
     });
@@ -286,7 +286,7 @@ it('prints the news post band with its category, dates, excerpt and cover captio
         $photo = StorefrontCards::media('ong-thep');
         $photo->update(['alt' => ['vi' => 'Ống thép xếp trong kho cũ'], 'title' => ['vi' => 'Ảnh: kho thép mới mở']]);
         $category = StorefrontCards::category('Ấn phẩm số hóa', 'an-pham-so-hoa');
-        $post = StorefrontCards::post($category, 'Đề án mùa hè', 'de-an-mua-he', CarbonImmutable::parse('2026-09-01 08:00:00', 'UTC'), ['image_url' => $photo->storage_key], 'Ước tính chi phí cả năm đó');
+        $post = StorefrontCards::post($category, 'Đề án mùa hè', 'de-an-mua-he', CarbonImmutable::parse('2026-09-01 08:00:00', 'UTC'), excerpt: 'Ước tính chi phí cả năm đó', cover: $photo);
         $post->translations()->update(['updated_at' => CarbonImmutable::parse('2026-09-05 08:00:00', 'UTC'), 'content_changed_at' => CarbonImmutable::parse('2026-09-05 08:00:00', 'UTC')]);
     });
 
@@ -332,7 +332,7 @@ it('reads a post page in a fixed number of queries, however many posts its categ
     $many = countQueries(fn () => $this->get($path)->assertOk());
 
     expect($many)->toBe($few)
-        ->and($few)->toBeLessThanOrEqual(17); // measured: the parent category's name, then previous, next and related in one read with their titles and addresses
+        ->and($few)->toBeLessThanOrEqual(18); // measured: the parent category's name, then previous, next and related in one read with their titles and addresses, then the post's tags
 });
 
 it('shows a post on the default post layout when its category holds a layout that cannot render a post', function (string $stored): void {
@@ -369,7 +369,7 @@ it('marks the menu item of the section a post sits in, in the desktop menu, the 
         ->toMatch('#<a class="sf-nav__link" href="/an-pham-so-hoa"\s+aria-current="page"#');
 });
 
-it('fills "other projects" to three: the category\'s own projects first, then the newest of its branch', function (): void {
+it('lists only the category\'s own projects under "other projects", never padding from its sibling categories', function (): void {
     $site = StorefrontCards::site();
     app(Tenancy::class)->enter($site, function (): void {
         $outer = StorefrontCards::category('Dự án các loại', 'du-an-cac-loai');
@@ -385,9 +385,10 @@ it('fills "other projects" to three: the category\'s own projects first, then th
     });
 
     $html = $this->get(BC_HOST.'/tu-dong-hoa-a/dang-xem')->assertOk()->getContent();
-    $links = array_values(array_filter(array_unique(bcLinks($html, '<section class="post-related', '</section>')), fn (string $href): bool => str_contains($href, '/o-to-') || str_contains($href, '/cung-muc')));
+    $links = array_values(array_unique(bcLinks($html, '<section class="post-related', '</section>')));
 
-    expect($links)->toBe(['/tu-dong-hoa-a/cung-muc', '/o-to-a/o-to-moi', '/o-to-a/o-to-cu'])
+    expect(array_values(array_filter($links, fn (string $href): bool => str_contains($href, '/cung-muc'))))->toBe(['/tu-dong-hoa-a/cung-muc'])
+        ->and(implode(' ', $links))->not->toContain('/o-to-')
         ->and($html)->not->toContain('href="/tu-dong-hoa-a/dang-xem"');
 });
 

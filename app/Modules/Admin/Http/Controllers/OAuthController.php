@@ -2,12 +2,19 @@
 
 namespace App\Modules\Admin\Http\Controllers;
 
+use App\Modules\Admin\Http\Middleware\TrackSignedInDevice;
+use App\Modules\Admin\Support\AdminPlane;
+use App\Modules\Admin\Support\EmailOtp;
 use App\Modules\Admin\Support\OAuthError;
 use App\Modules\Admin\Support\OAuthFlow;
+use App\Modules\Admin\Support\OAuthState;
+use App\Modules\Admin\Support\PasskeySignIn;
 use App\Modules\Admin\Support\PlatformSettings;
 use App\Modules\Admin\Support\SecretCipher;
 use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Admin\Support\SocialAuth;
+use App\Modules\Admin\Support\TenantMailer;
+use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\SocialIdentity;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
@@ -17,6 +24,8 @@ use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Pipeline\Pipeline;
+use Illuminate\Session\Middleware\AuthenticateSession;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Cookie;
@@ -39,6 +48,11 @@ use Throwable;
  *
  * Security: state + login token are single-use (Cache::pull); social login NEVER auto-
  * provisions — the provider-verified email must already be a member of the origin site.
+ *
+ * The platform console (no website) starts one thing only: an operator linking a sign-in account
+ * to their own account (connectFromConsole). Its callback reads the platform's shared app, enters
+ * no website and returns to the console's /account?tab=linked, built from the console's own route,
+ * never from the stored origin.
  */
 final readonly class OAuthController
 {
@@ -65,6 +79,22 @@ final readonly class OAuthController
             'connect' => 'connect',
             default => 'login',
         };
+
+        return $this->begin($request, $provider, $purpose);
+    }
+
+    /**
+     * «Liên kết» on the console's account page. The console has no social sign-in, so whatever the
+     * address asks for this only links a sign-in account to the signed-in operator's own account;
+     * the route's middleware has already required a signed-in operator.
+     */
+    public function connectFromConsole(Request $request, string $provider): RedirectResponse
+    {
+        return $this->begin($request, $provider, 'connect');
+    }
+
+    private function begin(Request $request, string $provider, string $purpose): RedirectResponse
+    {
         $cfg = config("oauth.providers.$provider");
 
         if (! is_array($cfg) || ! in_array($purpose, Cast::arr($cfg['supports'] ?? null), true)) {
@@ -94,7 +124,8 @@ final readonly class OAuthController
             return $this->failLocal($purpose, OAuthError::NotConfigured);
         }
 
-        $state = Str::random(40);
+        $origin = $request->getSchemeAndHttpHost();
+        $state = OAuthState::mint($origin);
         $verifier = Str::random(64);
 
         // Bind this flow to the initiating browser. A random nonce is set as an HttpOnly cookie on
@@ -105,7 +136,7 @@ final readonly class OAuthController
         $nonce = Str::random(40);
 
         Cache::put('oauth-state:'.$state, [
-            'origin' => $request->getSchemeAndHttpHost(),
+            'origin' => $origin,
             'provider' => $provider,
             'purpose' => $purpose,
             'verifier' => $verifier,
@@ -128,8 +159,10 @@ final readonly class OAuthController
         $state = $request->query('state');
         $data = is_string($state) ? Cache::pull('oauth-state:'.$state) : null;
 
+        // Expired, already used or never ours: the flow is over, but the person still goes back to
+        // the sign-in page of the website they started from when the value itself proves which.
         if (! is_array($data)) {
-            return redirect()->route('admin.login')->withErrors(['oauth' => __('admin.oauth_state_mismatch')]);
+            return $this->failBack(OAuthState::origin($state), OAuthError::StateMismatch);
         }
 
         $origin = Cast::string($data['origin'] ?? null);
@@ -140,15 +173,40 @@ final readonly class OAuthController
         $nonceHash = Cast::string($data['nonce'] ?? null);
         $host = (string) (parse_url($origin, PHP_URL_HOST) ?: '');
 
+        // The console host is a return target for a link and nothing else (only a link starts there).
+        $console = $this->isConsole($origin);
+        if ($console && $purpose !== 'connect') {
+            return $this->failBack(null, OAuthError::Failed);
+        }
+
         if ($request->query('error') !== null || ! is_string($request->query('code'))) {
             return $this->failTo($origin, $purpose, OAuthError::Failed);
         }
 
+        // An operator linking an account on the console: no website to enter, the platform's shared
+        // app only.
+        if ($console) {
+            // The start and this callback share the console's host and session. The session gets
+            // the same checks as every console page first (a password changed or this device signed
+            // out since the start ends it here too), then the link is finished only by the operator
+            // who started it and still is one: a consent page passed to someone else, a shared
+            // browser where another person has signed in since, or a platform role removed since,
+            // links nothing. Website returns skip these checks:
+            // their member is signed in on the website's host, not here.
+            $response = (new Pipeline(app()))->send($request)
+                ->through([AuthenticateSession::class, TrackSignedInDevice::class])
+                ->then(fn (Request $request): RedirectResponse => Auth::id() === $userId && $this->signedInOperator()
+                    ? $this->complete($request, $origin, $provider, $purpose, $verifier, $userId, $nonceHash)
+                    : $this->failTo($origin, $purpose, OAuthError::Failed));
+
+            return $response instanceof RedirectResponse ? $response : $this->failTo($origin, $purpose, OAuthError::Failed);
+        }
+
         // The origin rode along in server-side state, but it is still a redirect target: only a
-        // verified domain of a site is one. Anything else lands on this host's own sign-in page.
+        // verified domain of a site is one. Anything else lands on the console's sign-in page.
         $resolved = $this->sites->resolve($host);
         if ($resolved === null) {
-            return redirect()->route('admin.login')->withErrors(['oauth' => __('admin.oauth_failed')]);
+            return $this->failBack(null, OAuthError::Failed);
         }
 
         // Re-enter the originating tenant's context to read its app + store/verify.
@@ -181,8 +239,43 @@ final readonly class OAuthController
             return redirect()->route('admin.login')->withErrors(['email' => __('admin.oauth_failed')])->withCookie($forget);
         }
 
+        $provider = Cast::string($data['provider'] ?? null);
+
+        // The second factor applies here exactly as after a password: the authenticator app when the
+        // person turned it on; otherwise the emailed code, unless the provider itself vouched for the
+        // account's own mailbox (a code sent there would reach whoever already holds that inbox).
+        // Platform staff without the app never skip the code: the console needs the app, and their
+        // account opens every website, so the provider's word alone does not sign them in anywhere.
+        // Not authenticated until the challenge passes; the provider rides along for the log.
+        // Unlike the password path, an account email not yet verified is no refusal here: the
+        // vouching provider verified that very address, and the emailed code proves the inbox.
+        if ($user->two_factor_confirmed_at !== null || ($data['trusted'] ?? false) !== true
+            || app(PlatformAccess::class)->isOperator($user)) {
+            $request->session()->put('2fa.user_id', $user->getAuthIdentifier());
+            $request->session()->put('2fa.via', $provider);
+
+            if ($user->two_factor_confirmed_at !== null) {
+                return redirect()->route('admin.two-factor.challenge')->withCookie($forget);
+            }
+
+            // Same flood guard as the password path: never a new code while one is outstanding, and
+            // none yet for a member with a passkey for this host (the next screen offers it first).
+            if (! app(PasskeySignIn::class)->available($user) && app(EmailOtp::class)->canResend($user)) {
+                app(EmailOtp::class)->send($user);
+            }
+
+            return redirect()->route('admin.otp.challenge')->withCookie($forget);
+        }
+
+        // A half-done second-factor step from an earlier attempt is not left lying in the session.
+        $request->session()->forget(['2fa.user_id', '2fa.via']);
         Auth::login($user);
         $request->session()->regenerate();
+        Audit::record('auth.login.succeeded', [
+            'actor_id' => $user->getAuthIdentifier(),
+            'actor_label' => $user->email,
+            'meta' => ['factor' => 'social', 'provider' => $provider],
+        ]);
 
         return redirect()->intended(route('admin.dashboard'))->withCookie($forget);
     }
@@ -229,13 +322,15 @@ final readonly class OAuthController
         // Fast path: a previously-established (provider, sub) link. The link was created by an
         // AUTHENTICATED connect (or an earlier verified-email login), so it is itself the proof
         // of ownership — no email_verified needed, which is what lets Facebook/MS/Yahoo work.
+        $linkedElsewhere = false;
         if ($sub !== '') {
             $linked = SocialIdentity::query()->where('provider', $provider)->where('sub', $sub)->first();
             if ($linked !== null) {
                 $user = User::find($linked->user_id);
                 if ($user instanceof User && $this->memberOfOrigin($user)) {
-                    return $this->bounceLogin($origin, $user, $nonceHash);
+                    return $this->bounceLogin($origin, $user, $nonceHash, $provider, $this->vouchesForMailbox($info, $provider, $user));
                 }
+                $linkedElsewhere = $user instanceof User;
             }
         }
 
@@ -244,7 +339,10 @@ final readonly class OAuthController
         $field = Cast::string(config("oauth.providers.$provider.email_field"), 'email');
         $email = $info[$field] ?? null;
         if (! is_string($email) || $email === '' || ($info['email_verified'] ?? false) !== true) {
-            return $this->failTo($origin, 'login', OAuthError::Failed);
+            // Nothing proves which account this is: say how to link it, not "try again" (retrying
+            // never helps — Facebook never asserts a verified email). A linked account that is
+            // simply not a member of this website is told so.
+            return $this->failTo($origin, 'login', $linkedElsewhere ? OAuthError::NotMember : OAuthError::NotLinked);
         }
 
         $user = User::query()->where('email', $email)->first();
@@ -265,7 +363,7 @@ final readonly class OAuthController
             );
         }
 
-        return $this->bounceLogin($origin, $user, $nonceHash);
+        return $this->bounceLogin($origin, $user, $nonceHash, $provider, $this->vouchesForMailbox($info, $provider, $user));
     }
 
     /**
@@ -284,6 +382,7 @@ final readonly class OAuthController
 
         $cfg = $this->tenant->get('email') ?? [];
         $cfg['method'] = 'oauth2';
+        $cfg['provider'] = $provider;
         $cfg['oauth'] = array_merge(Cast::arr($cfg['oauth'] ?? null), [
             'provider' => $provider,
             'refresh_token' => SecretCipher::encrypt($refresh),
@@ -291,6 +390,7 @@ final readonly class OAuthController
         ]);
         $cfg['from_address'] ??= $connectedEmail;
         $this->tenant->put('email', 'config', $cfg);
+        app(TenantMailer::class)->forgetOwnOutboxFailing();
 
         return redirect()->away($this->originPath($origin, 'settings/email').'?oauth=connected');
     }
@@ -298,7 +398,8 @@ final readonly class OAuthController
     /**
      * Link the authenticated member's account to this provider identity (sub). The member was
      * authenticated on the ORIGIN host when they started connect; their id rode along in the
-     * single-use state (the callback host has no session), so it is trustworthy here.
+     * single-use state, so it is trustworthy here. A website's callback host has no session of its
+     * member; a console link is checked against the signed-in operator before it gets here.
      *
      * @param  array<string, mixed>  $info
      */
@@ -322,8 +423,33 @@ final readonly class OAuthController
             ['user_id' => $user->getKey(), 'provider' => $provider],
             ['sub' => $sub, 'email' => Cast::stringOrNull($info['email'] ?? null)],
         );
+        Audit::record('auth.social.linked', [
+            'actor_id' => $user->getKey(),
+            'actor_label' => $user->email,
+            // The provider only, as the unlink row: the provider's email must not outlive the link.
+            'meta' => ['provider' => $provider],
+        ]);
+
+        if ($this->isConsole($origin)) {
+            return redirect()->route('platform.account', ['tab' => 'linked', 'oauth' => 'connected']);
+        }
 
         return redirect()->away($this->originPath($origin, 'account').'?tab=linked&oauth=connected');
+    }
+
+    /**
+     * Whether the provider asserted, as verified, the very email the account uses — the mailbox the
+     * emailed code would go to. Facebook never asserts it; another verified email is not the account's.
+     *
+     * @param  array<string, mixed>  $info
+     */
+    private function vouchesForMailbox(array $info, string $provider, User $user): bool
+    {
+        $email = $info[Cast::string(config("oauth.providers.$provider.email_field"), 'email')] ?? null;
+
+        return ($info['email_verified'] ?? false) === true
+            && is_string($email) && $email !== ''
+            && mb_strtolower($email) === mb_strtolower((string) $user->email);
     }
 
     private function subjectField(string $provider): string
@@ -341,12 +467,14 @@ final readonly class OAuthController
      * The session lives on the origin host — bounce there with a single-use login token. The token
      * payload carries the nonce hash so finish() can verify the same browser that began the flow.
      */
-    private function bounceLogin(string $origin, User $user, string $nonceHash): RedirectResponse
+    private function bounceLogin(string $origin, User $user, string $nonceHash, string $provider, bool $trusted): RedirectResponse
     {
         $token = Str::random(48);
         Cache::put('oauth-login:'.$token, [
             'uid' => $user->getAuthIdentifier(),
             'nonce' => $nonceHash,
+            'provider' => $provider,
+            'trusted' => $trusted,
         ], self::LOGIN_TTL);
 
         return redirect()->away($this->originPath($origin, 'oauth/finish').'?token='.$token);
@@ -358,7 +486,8 @@ final readonly class OAuthController
     private function creds(string $provider, string $purpose): array
     {
         if ($purpose === 'login' || $purpose === 'connect') {
-            $cfg = $this->social->config($provider) ?? [];
+            // A provider the website switched off has no app here, even when the shared app works.
+            $cfg = $this->social->enabled($provider) ? ($this->social->config($provider) ?? []) : [];
 
             return [
                 is_string($cfg['client_id'] ?? null) ? $cfg['client_id'] : null,
@@ -389,6 +518,10 @@ final readonly class OAuthController
 
     private function failTo(string $origin, string $purpose, OAuthError $error): RedirectResponse
     {
+        if ($purpose === 'connect' && $this->isConsole($origin)) {
+            return redirect()->route('platform.account', ['tab' => 'linked', 'oauth_error' => $error->value]);
+        }
+
         $path = match ($purpose) {
             'email' => 'settings/email?',
             'connect' => 'account?tab=linked&',
@@ -398,11 +531,48 @@ final readonly class OAuthController
         return redirect()->away($this->originPath($origin, $path).'oauth_error='.$error->value);
     }
 
+    /**
+     * A failure before the origin's site is entered: back to the origin's sign-in page only when it
+     * is a verified domain of a site (the same test the success path passes), otherwise to the
+     * sign-in page of the console host, which is where the callback itself lives. A flow begun on
+     * the console (only ever a link) goes back to the console's linked accounts.
+     */
+    private function failBack(?string $origin, OAuthError $error): RedirectResponse
+    {
+        if ($origin !== null && $this->isConsole($origin)) {
+            return $this->failTo($origin, 'connect', $error);
+        }
+
+        $host = $origin === null ? '' : (string) (parse_url($origin, PHP_URL_HOST) ?: '');
+
+        if ($origin !== null && $host !== '' && $this->sites->resolve($host) !== null) {
+            return $this->failTo($origin, 'login', $error);
+        }
+
+        return redirect()->route('platform.login', ['oauth_error' => $error->value]);
+    }
+
+    /** Whether the person signed in right now is platform staff (any platform role). */
+    private function signedInOperator(): bool
+    {
+        $user = Auth::user();
+
+        return $user instanceof User && $this->platformAccess->isOperator($user);
+    }
+
+    /** Whether a flow's origin is the platform console's host (the configured one, exactly). */
+    private function isConsole(string $origin): bool
+    {
+        $console = Cast::string(config('tenancy.platform_host'));
+
+        return $console !== '' && parse_url($origin, PHP_URL_HOST) === $console;
+    }
+
     private function failLocal(string $purpose, OAuthError $error): RedirectResponse
     {
         [$route, $params] = match (true) {
             $purpose === 'email' && Auth::check() => ['admin.settings.email', []],
-            $purpose === 'connect' && Auth::check() => ['admin.account', ['tab' => 'linked']],
+            $purpose === 'connect' && Auth::check() => [AdminPlane::prefix().'.account', ['tab' => 'linked']],
             default => ['admin.login', []],
         };
 

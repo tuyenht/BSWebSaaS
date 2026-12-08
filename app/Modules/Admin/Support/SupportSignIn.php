@@ -233,14 +233,39 @@ final readonly class SupportSignIn
      */
     public function assertTarget(User $staff, User $member): void
     {
+        $code = $this->refusal($staff, $member);
+        if ($code !== null) {
+            throw ValidationException::withMessages([$code === 'member_invalid' ? 'member' : 'site' => __('admin.support.'.$code)]);
+        }
+    }
+
+    /**
+     * Why the staff member cannot be signed in as this member of the current site now, as a code
+     * the console can show (site_inactive · switched_off · member_invalid), or null when they can.
+     * Inside the site's context.
+     */
+    public function refusal(User $staff, User $member): ?string
+    {
+        $site = $this->siteRefusal();
+        if ($site !== null) {
+            return $site;
+        }
+
+        return $member->is($staff) || $this->platform->isOperator($member) || ! $member->roles()->exists()
+            ? 'member_invalid'
+            : null;
+    }
+
+    /**
+     * Why nobody may be signed in as a member of the current site now (site_inactive ·
+     * switched_off), or null. Inside the site's context.
+     */
+    public function siteRefusal(): ?string
+    {
         if (! $this->entitlement->siteIsActive()) {
-            throw ValidationException::withMessages(['site' => __('admin.support.site_inactive')]);
+            return 'site_inactive';
         }
-        if (! $this->access->allowed()) {
-            throw ValidationException::withMessages(['site' => __('admin.support.switched_off')]);
-        }
-        if ($member->is($staff) || $this->platform->isOperator($member) || ! $member->roles()->exists()) {
-            throw ValidationException::withMessages(['member' => __('admin.support.member_invalid')]);
-        }
+
+        return $this->access->allowed() ? null : 'switched_off';
     }
 }

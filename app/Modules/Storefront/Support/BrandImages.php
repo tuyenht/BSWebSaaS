@@ -15,11 +15,8 @@ use App\Modules\Tenancy\Context\CurrentSite;
  * media scope (BelongsToSite, an explicit site_id, RLS underneath), and none at all when no id is
  * set; a picture in the trash or of another site resolves to nothing.
  *
- * Until an image is first saved on the settings screen, the URL the older general.brand setting
- * holds for it (SiteIdentity's `legacy_images`) is what the page shows, so no live page changes by
- * a byte before the site is edited; that save removes the URL, and the media id is the one source
- * from then on (an image the user removes stays removed). The logo on a dark background falls back
- * to the normal logo.
+ * The media id is the one source: an address the older general.brand setting may still hold for an
+ * image is not read. The logo on a dark background falls back to the normal logo.
  *
  * Widths follow what the older setting stored: the logo and its dark twin are the master file, the
  * favicon 64px, the share image 1280px (snapped to the widths the media host allows).
@@ -27,7 +24,7 @@ use App\Modules\Tenancy\Context\CurrentSite;
 final readonly class BrandImages
 {
     /** Slot → the width its address asks for (null = the master file). */
-    private const array WIDTHS = ['logo' => null, 'logo_dark' => null, 'favicon' => 64, 'og_image' => 1280];
+    public const array WIDTHS = ['logo' => null, 'logo_dark' => null, 'favicon' => 64, 'og_image' => 1280];
 
     public function __construct(
         private MediaUrlResolver $urls,
@@ -49,7 +46,6 @@ final readonly class BrandImages
      */
     private function resolve(?array $identity): array
     {
-        $legacy = Cast::arr($identity['legacy_images'] ?? null);
         $ids = array_filter(Cast::arr($identity['media_ids'] ?? null), is_int(...));
 
         $keys = [];
@@ -60,22 +56,15 @@ final readonly class BrandImages
 
         $images = [];
         foreach (self::WIDTHS as $slot => $width) {
-            $old = $legacy[$slot] ?? null;
             $key = isset($ids[$slot]) ? ($keys[$ids[$slot]] ?? null) : null;
-            $images[$slot] = match (true) {
-                is_string($old) && $old !== '' => $old,
-                is_string($key) && $key !== '' => $this->urls->url($key, $width),
-                default => null,
-            };
+            $images[$slot] = is_string($key) && $key !== '' ? $this->urls->url($key, $width) : null;
         }
         $images['logo_dark'] ??= $images['logo'];
 
-        // The share image's shown size, known only for a library picture (the older URL carries none):
-        // the master's size, scaled down to the width the address asks for (never enlarged).
+        // The share image's shown size: the master's size, scaled down to the width the address asks for (never enlarged).
         $ogSize = null;
         $og = isset($ids['og_image']) ? ($rows[$ids['og_image']] ?? null) : null;
-        $legacyOg = $legacy['og_image'] ?? null;
-        if ($og !== null && ! (is_string($legacyOg) && $legacyOg !== '') && is_int($og->width) && $og->width > 0 && is_int($og->height) && $og->height > 0) {
+        if ($og !== null && is_int($og->width) && $og->width > 0 && is_int($og->height) && $og->height > 0) {
             $shown = min($og->width, self::WIDTHS['og_image']);
             $ogSize = [$shown, max(1, (int) round($og->height * $shown / $og->width))];
         }
@@ -106,7 +95,7 @@ final readonly class BrandImages
 
     /**
      * The identity with the four addresses under the keys the theme reads (`logo`, `logo_dark`,
-     * `favicon`, `og_image`), the ids and older URLs taken out; null stays null.
+     * `favicon`, `og_image`), the ids taken out; null stays null.
      *
      * @param  array<string, mixed>|null  $identity
      * @return array<string, mixed>|null
@@ -119,7 +108,7 @@ final readonly class BrandImages
 
         ['images' => $resolved, 'ogSize' => $ogSize] = $this->resolve($identity);
         $images = array_filter($resolved, fn (?string $url): bool => $url !== null);
-        unset($identity['media_ids'], $identity['legacy_images']);
+        unset($identity['media_ids']);
 
         return [...$identity, ...$images, ...($ogSize !== null && isset($images['og_image']) ? ['og_image_width' => $ogSize[0], 'og_image_height' => $ogSize[1]] : [])];
     }

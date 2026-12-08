@@ -8,6 +8,7 @@ use App\Modules\Cms\Models\MemberCategoryScope;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Identity\Models\User;
+use App\Modules\Media\Models\Media;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Registry\PermissionRegistry;
@@ -625,14 +626,18 @@ it('keeps a governed post\'s lock when the main category field is emptied', func
     expect(eccCategoriesOf($post))->toBe([$events->id]);
 });
 
-it('holds the categories in order and the cover words last in what it compares, so a fresh form has nothing unsaved', function (): void {
+it('holds the categories in order and the fields added later (cover words, look, shown day, job card, focus keyword) last in what it compares, so a fresh form has nothing unsaved', function (): void {
     $root = eccSection('tin-tuc', 'Tin tức');
     $events = eccCategory('Sự kiện', $root);
     $notices = eccCategory('Thông báo', $root);
     $editor = eccMember('editor');
     $post = eccPost($editor, $notices, $events);
     app(Tenancy::class)->enter(1, function () use ($post): void {
-        $post->update(['meta' => ['image_url' => 'a/library/xuong-cccccccccccc.png']]);
+        // a real picture by its row (a storage key in meta is no cover, so it would carry no words)
+        $post->update(['cover_media_id' => Media::query()->create([
+            'collection' => 'library', 'slug' => 'xuong', 'hash' => str_repeat('c', 64),
+            'storage_key' => 'a/library/xuong-cccccccccccc.png', 'disk' => 'r2', 'mime' => 'image/png', 'size' => 1024,
+        ])->id]);
         $post->translationFor('vi')->update(['cover_alt' => 'Thợ đứng máy']);
     });
 
@@ -640,7 +645,7 @@ it('holds the categories in order and the cover words last in what it compares, 
         $form = Livewire::actingAs($editor)->test(Editor::class, ['ulid' => $post->ulid])
             ->assertSet('coverAlt', 'Thợ đứng máy')->assertSet('categoryIds', [$notices->id, $events->id]);
         $print = $form->get('storedPrint');
-        expect(array_slice(array_keys($print), -2))->toBe(['category', 'cover_alt'])
+        expect(array_slice(array_keys($print), -6))->toBe(['category', 'cover_alt', 'template', 'display_date', 'job', 'focus_keyword'])
             ->and($print['category'])->toBe($notices->id.','.$events->id);
         expect($form->viewData('changes'))->toBe(0);
 

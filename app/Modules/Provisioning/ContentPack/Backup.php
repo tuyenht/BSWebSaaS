@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Modules\Provisioning\ContentPack;
 
+use App\Modules\Admin\Support\Entries\SectionListViews;
 use App\Modules\Catalog\Models\Product;
+use App\Modules\Catalog\Support\ProductDescriptionUsage;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Menu;
 use App\Modules\Cms\Models\MenuAssignment;
@@ -15,6 +17,7 @@ use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\SiteProfile;
 use App\Modules\Tenancy\Models\SiteSetting;
 use Illuminate\Database\Eloquent\Model;
@@ -22,7 +25,7 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * Before --apply writes anything: a gzip JSON file of every row the plan is about to change (per
- * item: the record, its translations, routes, category links, images, image-usage rows, menu
+ * item: the record (a content section's row), its translations, routes, category links, images, image-usage rows, menu
  * tree or form fields; for a category, the routes of the posts and products it carries along; settings; the
  * profile; redirects) plus every redirect from or to an address the load moves, writes or vacates
  * (the new addresses of the posts and products a category carries along included),
@@ -160,6 +163,7 @@ final readonly class Backup
             'page', 'post' => $this->entryRows((int) $id),
             'product' => $this->productRows((int) $id),
             'taxonomy' => $this->taxonomyRows((int) $id, $planned->item->key, $planner),
+            'section' => $this->sectionRows((int) $id, $planned->verdict === PlanItem::REMOVE),
             'menu' => $this->menuRows($id, $planned->item->anchor(), $planner->defaultLocale()),
             'form' => $this->formRows((int) $id),
             'setting' => $this->settingRows($planned->item->anchor()),
@@ -167,6 +171,62 @@ final readonly class Backup
             'redirect' => $this->redirectRows($planned->item->anchor()),
             default => [],
         } + ['default_locale' => $planner->defaultLocale()];
+    }
+
+    /**
+     * A section's row and the categories it covers; one the load removes also keeps its permalink
+     * setting and its members' saved views of its post list.
+     *
+     * @return array<string, mixed>
+     */
+    public function sectionRows(int $id, bool $removed): array
+    {
+        $section = ContentSection::query()->findOrFail($id);
+        $rows = [
+            'section' => $section->attributesToArray(),
+            'categories' => array_values(DB::table('content_section_categories')->where('site_id', $this->site->id())->where('content_section_id', $id)
+                ->orderBy('id')->get()->map(fn (object $row): array => Cast::arr((array) $row))->all()),
+        ];
+        if ($removed) {
+            $rows['permalinks'] = array_values(SiteSetting::query()->where('group_name', 'permalinks')->where('key', $section->key)->orderBy('id')->get()
+                ->map(fn (Model $row): array => $row->attributesToArray())->all());
+            $rows['saved_list_views'] = SectionListViews::saved(Cast::int($section->site_id), $section->key);
+        }
+
+        return $rows;
+    }
+
+    /**
+     * Inside the write transaction, before anything is written: what the load removes must still be
+     * what the backup holds of it (a member may have saved a view of a removed section's list, or
+     * staff changed its permalink, after the backup was read and before the transaction opened).
+     * The members' rows are locked for the rest of the transaction.
+     *
+     * @param  array<string, mixed>  $snapshot
+     *
+     * @throws PackRejected the backup is stale
+     */
+    public function assertRemovalsUnchanged(Plan $plan, array $snapshot): void
+    {
+        $backedUp = [];
+        foreach (Cast::arr($snapshot['items'] ?? null) as $item) {
+            $item = Cast::arr($item);
+            $backedUp[Cast::string($item['key'] ?? null)] = Cast::arr($item['rows'] ?? null);
+        }
+        foreach ($plan->writes() as $planned) {
+            if ($planned->item->kind !== 'section' || $planned->verdict !== PlanItem::REMOVE || $planned->recordId === null) {
+                continue;
+            }
+            $key = Cast::string($planned->ref);
+            SectionListViews::members($this->site->id(), $key)->lockForUpdate()->pluck('id');
+            $now = $this->sectionRows($planned->recordId, true);
+            $then = $backedUp[$planned->item->key] ?? [];
+            foreach (['permalinks', 'saved_list_views', 'categories'] as $part) {
+                if (CanonicalHash::of(Cast::arr($now[$part] ?? null)) !== CanonicalHash::of(Cast::arr($then[$part] ?? null))) {
+                    throw new PackRejected("Refused: the section «{$key}» changed after the backup was taken; run the dry run and the apply again.");
+                }
+            }
+        }
     }
 
     /** @return array<string, mixed> */
@@ -196,6 +256,9 @@ final readonly class Backup
             'images' => $product->images->map(fn (Model $row): array => $row->attributesToArray())->all(),
             'routes' => SiteRoute::query()->where('product_id', $id)->get()->map(fn (Model $row): array => $row->attributesToArray())->all(),
             'categories' => $this->pivot('product_taxonomies', 'product_id', $id),
+            // The "in use" rows of the pictures its descriptions show, rewritten when one changes.
+            'mediables' => array_values(DB::table('mediables')->where('site_id', $this->site->id())->where('mediable_type', ProductDescriptionUsage::OWNER)
+                ->where('mediable_id', $id)->orderBy('id')->get()->map(fn (object $row): array => Cast::arr((array) $row))->all()),
         ];
     }
 
@@ -260,8 +323,13 @@ final readonly class Backup
     private function settingRows(string $anchor): array
     {
         [$group, $key] = explode('.', $anchor, 2);
+        $rows = ['setting' => SiteSetting::query()->where('group_name', $group)->where('key', $key)->first()?->attributesToArray()];
+        // the brand images the load writes land on the profile (its picture columns), so its row is kept too
+        if ('setting:'.$anchor === Planner::BRAND_ITEM) {
+            $rows['profile'] = SiteProfile::query()->first()?->attributesToArray();
+        }
 
-        return ['setting' => SiteSetting::query()->where('group_name', $group)->where('key', $key)->first()?->attributesToArray()];
+        return $rows;
     }
 
     /** @return array<string, mixed> */

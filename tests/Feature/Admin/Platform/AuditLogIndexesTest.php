@@ -10,6 +10,7 @@ use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Support\VietnameseFold;
 use App\Modules\Tenancy\Models\Site;
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
@@ -280,21 +281,25 @@ it('plans the website list search on the website name trigram index', function (
     $operator = auditIndexOperator();
     $sent = null;
     DB::listen(function (QueryExecuted $query) use (&$sent): void {
-        // the count the pager sends first: it carries the name condition and no order that could sway the planner
+        // the list's counts: one GROUP BY over the websites the search matches, no order that could sway the planner
         if ($sent === null && str_contains($query->sql, 'count(*)') && str_contains($query->sql, 'from "sites"') && str_contains($query->sql, 'translate(')) {
             $sent = ['sql' => $query->sql, 'bindings' => $query->connection->prepareBindings($query->bindings)];
         }
     });
 
+    // on the console's host, where the list (and the support box it holds) is served
+    $this->app->instance('request', Request::create('http://'.config('tenancy.platform_host').'/sites'));
     Livewire::withQueryParams(['q' => 'Hồ Chí Minh'])->actingAs($operator)->test(SitesIndex::class)->assertOk();
 
+    // the website's name and its customer's name are each their own lookup (UNION), each served by its own
+    // trigram index; with a handful of rows the planner would rather read a whole small index for the rest of
+    // the query, so each lookup is planned on its own, exactly as the screen wrote it
+    $byName = 'select "id" from "sites" where '.VietnameseFold::sql('name').' LIKE ?';
+    $byCustomer = 'select "id" from "tenants" where '.VietnameseFold::sql('name').' LIKE ?';
     expect($sent)->not->toBeNull('The screen sent no counted search query.')
-        ->and($sent['sql'])->toContain(VietnameseFold::sql('name').' like ?')
-        ->and($sent['sql'])->toContain(' and "sites"."deleted_at" is null');
-
-    // with a handful of websites the planner reads the live-websites index for the trash test
-    // whatever the name index; so the screen's own name condition is planned without it
-    $planned = str_replace(' and "sites"."deleted_at" is null', '', $sent['sql']);
-
-    expect(auditPlannedIndexes($planned, $sent['bindings']))->toBe(['sites_name_fold_trgm_index']);
+        ->and($sent['sql'])->toContain($byName)
+        ->and($sent['sql'])->toContain($byCustomer)
+        ->and($sent['sql'])->toContain(' and "sites"."deleted_at" is null')
+        ->and(auditPlannedIndexes($byName, [$sent['bindings'][0]]))->toBe(['sites_name_fold_trgm_index'])
+        ->and(auditPlannedIndexes($byCustomer, [$sent['bindings'][1]]))->toBe(['tenants_name_fold_trgm_index']);
 });

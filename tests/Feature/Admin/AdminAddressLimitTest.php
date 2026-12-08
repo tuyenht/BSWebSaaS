@@ -207,7 +207,7 @@ it('lets platform support in from anywhere during a live support session only', 
 
     // once its time is up the session ends, and the limit holds again
     $this->travel(16)->minutes();
-    fromIp($this, '198.51.100.50')->withHeader('User-Agent', IPL_UA)->get('http://a.test/admin')->assertRedirectContains('/admin/login');
+    fromIp($this, '198.51.100.50')->withHeader('User-Agent', IPL_UA)->get('http://a.test/admin')->assertRedirect(route('platform.support.back', ['e' => 'ended', 's' => Site::query()->findOrFail(1)->ulid]));
     fromIp($this, '198.51.100.50')->get('http://a.test/admin/login')->assertForbidden();
 });
 
@@ -225,7 +225,7 @@ it('stops letting a support session through the sign-in pages once support has l
     app(PlatformAccess::class)->forgetMemo();
 
     // the sign-in side ends the session as the rest of the admin does, and then the limit holds
-    fromIp($this, '198.51.100.50')->get('http://a.test/admin/session-expired')->assertRedirectContains('/admin/login');
+    fromIp($this, '198.51.100.50')->get('http://a.test/admin/session-expired')->assertRedirect(route('platform.support.back', ['e' => 'ended', 's' => Site::query()->findOrFail(1)->ulid]));
     fromIp($this, '198.51.100.50')->get('http://a.test/admin/login')->assertForbidden();
 });
 
@@ -492,7 +492,7 @@ it('shows another holder of settings.manage the list read-only', function (): vo
 
     app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($admin)->test(AdvancedSettings::class)
         ->assertSet('readOnly', true)
-        ->assertSee('Chỉ Chủ website đổi được chế độ bảo trì, nơi được vào trang quản trị và mã nhúng thêm.')
+        ->assertSee('Chỉ Chủ website đổi được chế độ bảo trì, nơi được vào trang quản trị, mã nhúng thêm và quyền đăng nhập của nhân viên hỗ trợ.')
         ->assertSeeHtml('data-adv-ip-row="2"')
         ->assertDontSeeHtml('data-adv-ip-remove')->assertDontSeeHtml('data-adv-ip-add-row')->assertDontSeeHtml('data-adv-ip-add-me')
         ->assertSee('Đã có trong danh sách'));

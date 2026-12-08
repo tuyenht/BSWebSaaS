@@ -5,6 +5,7 @@ use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Support\CategoryItemCounts;
 use App\Modules\Identity\Models\User;
+use App\Modules\Media\Support\MediaKey;
 use App\Modules\Monitoring\Jobs\SendErrorNotice;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Models\Permission;
@@ -21,6 +22,7 @@ use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Str;
+use PragmaRX\Google2FA\Google2FA;
 use Spatie\Permission\PermissionRegistrar;
 use Symfony\Component\Mailer\SentMessage;
 use Symfony\Component\Mime\Email;
@@ -90,14 +92,19 @@ function seedTenancy(): void
 {
     $admin = DB::connection('pgsql_admin');
     $admin->statement('truncate tenant_probes, domains, sites, tenants restart identity cascade');
+    // A removed website's code stays reserved (never issued again); truncate removes none, but a test
+    // that deleted site A or B would otherwise keep its code from the next seed.
+    $admin->table('reserved_site_codes')->where('reason', 'deleted_site')->delete();
+    // Old media folders owned by a website: truncate fires no delete trigger, and the ids restart.
+    $admin->table('reserved_site_codes')->where('reason', 'legacy_key')->whereNotNull('site_id')->delete();
 
     $admin->table('tenants')->insert([
         'ulid' => 'TENANT0000000000000000001', 'name' => 'T1', 'settings' => '{}',
         'created_at' => now(), 'updated_at' => now(),
     ]);
     $admin->table('sites')->insert([
-        ['ulid' => 'SITEA000000000000000000001', 'tenant_id' => 1, 'name' => 'A', 'status' => 'active', 'created_at' => now(), 'updated_at' => now()],
-        ['ulid' => 'SITEB000000000000000000001', 'tenant_id' => 1, 'name' => 'B', 'status' => 'active', 'created_at' => now(), 'updated_at' => now()],
+        ['ulid' => 'SITEA000000000000000000001', 'tenant_id' => 1, 'code' => 'aaaaaa', 'name' => 'A', 'status' => 'active', 'created_at' => now(), 'updated_at' => now()],
+        ['ulid' => 'SITEB000000000000000000001', 'tenant_id' => 1, 'code' => 'bbbbbb', 'name' => 'B', 'status' => 'active', 'created_at' => now(), 'updated_at' => now()],
     ]);
     $admin->table('domains')->insert([
         ['site_id' => 1, 'hostname' => 'a.test', 'kind' => 'subdomain', 'is_primary' => true, 'verified_at' => now(), 'created_at' => now(), 'updated_at' => now()],
@@ -109,6 +116,109 @@ function seedTenancy(): void
         ['site_id' => 1, 'locale' => 'vi', 'is_default' => true, 'enabled' => true, 'created_at' => now(), 'updated_at' => now()],
         ['site_id' => 2, 'locale' => 'vi', 'is_default' => true, 'enabled' => true, 'created_at' => now(), 'updated_at' => now()],
     ]);
+}
+
+/**
+ * Empties the pooled AI ledger (global, so seedTenancy's cascade does not reach it): the months, the
+ * day rollup, the attempts log and the running parts' holds (committed on their own connection, so
+ * they outlive the test that took them).
+ */
+function resetAiLedger(): void
+{
+    $admin = DB::connection('pgsql_admin');
+    $admin->statement('truncate ai_usage_holds, ai_usage_events, ai_usage_monthly, ai_usage_daily restart identity');
+    $admin->statement('select public.ai_usage_months_ensure()');
+}
+
+/**
+ * Puts customer $tenant on a fresh plan whose monthly AI words are $words (`ai.words_monthly` is
+ * customer-wide: only the plan sets it, shared by all the customer's websites). Written on the
+ * privileged connection, so it is committed at once. The plan key is unique per call.
+ */
+function aiWordsPlan(int $words, int $tenant = 1): void
+{
+    $admin = DB::connection('pgsql_admin');
+    $plan = (int) $admin->table('plans')->insertGetId([
+        'key' => 'ai-words-'.strtolower((string) Str::ulid()), 'name' => 'AI words '.$words, 'is_active' => true,
+        'sort_order' => 0, 'created_at' => now(), 'updated_at' => now(),
+    ]);
+    $admin->table('plan_features')->insert(['plan_id' => $plan, 'feature_key' => 'ai.words_monthly', 'value' => (string) $words]);
+    $admin->table('tenants')->where('id', $tenant)->update(['plan_id' => $plan]);
+}
+
+/** The permanent code of a site, the first folder of its media keys (read on the privileged connection). */
+function siteCode(int $siteId): string
+{
+    $code = DB::connection('pgsql_admin')->table('sites')->where('id', $siteId)->value('code');
+
+    return is_string($code) ? $code : '';
+}
+
+/**
+ * Storage keys that are not clean relative paths ({own}/{other} = the codes of sites 1/2). Storage
+ * rewrites several of them to a path under site 2's code, so the database and the application must
+ * both refuse every one, whatever its first segment looks like.
+ *
+ * @return array<string, string>
+ */
+function uncleanMediaKeys(): array
+{
+    return [
+        'dot segment before another code' => './{other}/anh-abcd.png',
+        'backslash after another code' => '{other}\anh-abcd.png',
+        'parent segment' => 'a/../{other}/anh-abcd.png',
+        'parent segment after own code' => '{own}/../{other}/anh-abcd.png',
+        'dot segment' => '{own}/./anh-abcd.png',
+        'empty segment' => '{own}//anh-abcd.png',
+        'leading slash' => '/{own}/anh-abcd.png',
+        'trailing slash' => '{own}/anh-abcd.png/',
+        'bare code' => '{own}/',
+        'single segment' => 'anh-abcd.png',
+        'staging' => '_incoming/a/01abc.png',
+        'empty' => '',
+        'leading space' => ' {own}/anh-abcd.png',
+        'final newline' => "{own}/anh-abcd.png\n",
+        'tab' => "{own}/anh\tabcd.png",
+        'escape character' => "{own}/anh\x1babcd.png",
+        'non-ascii letter' => '{own}/ảnh-abcd.png',
+    ];
+}
+
+/** $key with {own}/{other} replaced by the codes of sites 1 and 2. */
+function withSiteCodes(string $key): string
+{
+    return str_replace(['{own}', '{other}'], [siteCode(1), siteCode(2)], $key);
+}
+
+/**
+ * Runs $run as a single-site install (`media.tenant_prefix` off). Such an install keeps its uploads
+ * under the fixed collections, which its database leaves open; the test database is a multi-site
+ * one, where those folders are closed, so they are opened for the run and closed again afterwards.
+ *
+ * @template T
+ *
+ * @param  Closure(): T  $run
+ * @return T
+ */
+function inSingleSiteMode(Closure $run): mixed
+{
+    $admin = DB::connection('pgsql_admin');
+    $closed = fn () => $admin->table('reserved_site_codes')->whereIn('code', MediaKey::COLLECTIONS)->whereNull('site_id');
+    $frozen = $closed()->where('reason', 'legacy_key')->pluck('code')->all();
+    $closed()->where('reason', 'legacy_key')->update(['reason' => 'collection']);
+    $added = array_values(array_diff(MediaKey::COLLECTIONS, $closed()->pluck('code')->all()));
+    foreach ($added as $code) {
+        $admin->table('reserved_site_codes')->insert(['code' => $code, 'reason' => 'collection']);
+    }
+    config(['media.tenant_prefix' => false]);
+
+    try {
+        return $run();
+    } finally {
+        config(['media.tenant_prefix' => true]);
+        $closed()->whereIn('code', $added)->where('reason', 'collection')->delete();
+        $closed()->whereIn('code', $frozen)->where('reason', 'collection')->update(['reason' => 'legacy_key']);
+    }
 }
 
 /**
@@ -462,4 +572,26 @@ function edgeCacheRecorder(bool $hostsAccepted = true): object
     config(['tenancy.base_domains' => ['test']]);   // a.test / b.test sit in the purged zone
 
     return $fake;
+}
+
+/**
+ * The authenticator code for the 30-second step `$steps` away from now (0 = the one the app shows).
+ * An app code passes once, so a fixture that turns two-step sign-in on uses the previous step's code
+ * (-1), and the current code is still free for the sign-in or check under test.
+ */
+function totpCode(string $secret, int $steps = 0): string
+{
+    $engine = new Google2FA;
+
+    return $engine->oathTotp($secret, $engine->getTimestamp() + $steps);
+}
+
+/**
+ * Whether $code fits one of the steps the app's window accepts now (±2 steps, as TwoFactorService
+ * checks), remembering nothing: for fixtures that need a code the service would refuse. The service
+ * itself only checks a code by taking it.
+ */
+function totpFits(string $secret, string $code): bool
+{
+    return (new Google2FA)->verifyKey($secret, $code, 2) !== false;
 }

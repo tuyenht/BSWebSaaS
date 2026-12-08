@@ -12,9 +12,11 @@ use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Identity\TwoFactor\TwoFactorService;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Context\SiteLocale as SiteLanguages;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\Entitlement;
+use App\Modules\Tenancy\Models\SiteLocale;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -79,7 +81,7 @@ function exportTwoFactor(User $user): string
 {
     $service = app(TwoFactorService::class);
     $secret = $service->generateSecret();
-    $service->enable($user, $secret, (new Google2FA)->getCurrentOtp($secret));
+    $service->enable($user, $secret, totpCode($secret, -1));
 
     return $secret;
 }
@@ -258,7 +260,36 @@ it('escapes every cell a spreadsheet would run as a formula', function (): void 
         ->and(LeadCsvExport::cell("\tcmd"))->toBe("'\tcmd")
         ->and(LeadCsvExport::cell("\rx"))->toBe("'\rx")
         ->and(LeadCsvExport::cell('Bình thường = 1'))->toBe('Bình thường = 1')
-        ->and(LeadCsvExport::cell(''))->toBe('');
+        ->and(LeadCsvExport::cell(''))->toBe('')
+        // a plain negative number is a number, not a formula
+        ->and(LeadCsvExport::cell('-5'))->toBe('-5')
+        ->and(LeadCsvExport::cell('-12.5'))->toBe('-12.5')
+        ->and(LeadCsvExport::cell('-5+1'))->toBe("'-5+1");
+});
+
+it('keeps the leading zero of a phone number by writing it as a text formula, and only that', function (): void {
+    expect(LeadCsvExport::cell('0912345678'))->toBe('="0912345678"')
+        ->and(LeadCsvExport::cell('0'))->toBe('0')
+        ->and(LeadCsvExport::cell('912345678'))->toBe('912345678')
+        ->and(LeadCsvExport::cell('+84912345678'))->toBe("'+84912345678")
+        ->and(LeadCsvExport::cell('0912 345 678'))->toBe('0912 345 678')
+        ->and(LeadCsvExport::cell('0a12'))->toBe('0a12')
+        ->and(LeadCsvExport::cell("0912345678\n"))->toBe("0912345678\n")
+        ->and(LeadCsvExport::cell('=HYPERLINK("http://evil.test","x")'))->toBe('\'=HYPERLINK("http://evil.test","x")')
+        ->and(LeadCsvExport::cell('=1+1'))->toBe("'=1+1")
+        ->and(LeadCsvExport::cell('-'))->toBe("'-")
+        ->and(LeadCsvExport::cell('@'))->toBe("'@");
+});
+
+it('writes the phone of a lead as ="0912345678", which the CSV parses back unchanged', function (): void {
+    $manager = exportManager();
+    exportLead(1, 'Khách có số', ['phone' => '0912345678']);
+
+    $csv = $this->actingAs($manager)->get('http://a.test'.exportPath($manager))->assertOk()->streamedContent();
+    $rows = exportRows($csv);
+
+    expect($csv)->toContain('"=""0912345678"""')
+        ->and($rows[1][3])->toBe('="0912345678"');
 });
 
 it('escapes a form name that starts like a formula, in the real file', function (): void {
@@ -489,4 +520,26 @@ it('names the file after today in the website\'s own calendar', function (): voi
 
     expect($name)->toBe(__('leads.export_file', ['date' => $today]).'.csv')
         ->and(app(CurrentSite::class)->hasId())->toBeFalse();
+});
+
+it('writes the form name and the answers of the CSV in the site default language when the form has no text in the reader language', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        SiteLocale::query()->update(['is_default' => false]);
+        SiteLocale::query()->updateOrCreate(['locale' => 'en'], ['is_default' => true, 'enabled' => true, 'is_public' => true]);
+        app(SiteLanguages::class)->forget();
+        $form = Form::query()->create(['key' => 'quote', 'name' => ['de' => 'Anfrage', 'en' => 'Inquiry'], 'status' => 'active']);
+        $form->fields()->create(['key' => 'company', 'type' => 'text', 'label' => ['de' => 'Firma', 'en' => 'Company'], 'sort_order' => 1]);
+        $form->fields()->create(['key' => 'material', 'type' => 'select', 'label' => ['en' => 'Material'], 'sort_order' => 2,
+            'options' => ['choices' => [['value' => 'inox', 'label' => ['de' => 'Edelstahl', 'en' => 'Stainless']]]]]);
+        FormSubmission::query()->create(['form_id' => $form->id, 'name' => 'Khách', 'status' => 'new', 'data' => ['name' => 'Khách', 'company' => 'ACME', 'material' => 'inox']]);
+    });
+
+    $out = fopen('php://memory', 'r+');
+    app(LeadCsvExport::class)->write(1, ['tab' => 'all', 'search' => '', 'forms' => [], 'when' => '', 'from' => '', 'to' => ''], 'vi', $out);
+    rewind($out);
+    $rows = exportRows((string) stream_get_contents($out));
+
+    expect($rows[1][4])->toBe('Inquiry')
+        ->and($rows[1][8])->toContain('Company')->not->toContain('Firma')
+        ->and($rows[1][8])->toContain('Stainless')->not->toContain('Edelstahl');
 });

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Provisioning\ContentPack;
 
+use App\Modules\Admin\Support\Entries\SectionListViews;
 use App\Modules\Admin\Support\Settings\BranchList;
 use App\Modules\Admin\Support\Settings\FloatingContactInput;
 use App\Modules\Admin\Support\Settings\HeadingDecorInput;
@@ -25,20 +26,25 @@ use App\Modules\Cms\Queries\PendingEntryDrafts;
 use App\Modules\Cms\Routing\CategoryChange;
 use App\Modules\Cms\Routing\CategoryRelinker;
 use App\Modules\Cms\Routing\PathBuilder;
+use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Taxonomy\TaxonomyRules;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormField;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Services\MediaUrlResolver;
+use App\Modules\Media\Support\MediaRefs;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\PermalinkConfig;
 use App\Modules\Tenancy\Models\ContentSection;
+use App\Modules\Tenancy\Models\ContentSectionCategory;
 use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteProfile;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Components\ButtonLink;
 use App\Modules\Theme\Rendering\LayoutSlots;
+use App\Modules\Workflow\Models\Workflow;
+use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Database\Query\Builder as QueryBuilder;
@@ -61,13 +67,23 @@ use Illuminate\Support\Facades\DB;
  * against the routes before anything is written (addresses()).
  *
  * Images: a slot resolves to the site's media row holding the slot's own file (same collection, same
- * sha256 — what the image step, `--media`, uploads), else to the row its `legacy_key` names. A block
+ * sha256 — what the image step, `--media`, uploads), else to the row its `legacy_key` names: the row
+ * holding that key, else the row that held it (`meta.moved_from`, written by media:rekey-site), else
+ * the row copied from it (`meta.seed_source`, written by the seeders). A block
  * image prop whose slot does not resolve is left out; a card image, a product gallery or a setting
  * whose slot does not resolve keeps its live value. Rows in the Trash never resolve.
  */
 final class Planner
 {
     private const int FACET_BASE = 1000;
+
+    /** The brand setting, and the images in it that the site profile now holds (as the settings screen's SetBrandImages moves them). */
+    public const string BRAND_ITEM = 'setting:general.brand';
+
+    /** The site-wide heading decoration. */
+    public const string HEADING_ITEM = 'setting:theme.heading_decor';
+
+    public const array BRAND_IMAGES = ['logo', 'logo_dark', 'favicon', 'og_image'];
 
     private string $locale = '';
 
@@ -98,6 +114,9 @@ final class Planner
     /** @var array<string, true> slots that name a file in the pack */
     private array $slotFiles = [];
 
+    /** @var array<string, string> each media address the plan wrote into a setting → the storage key it names */
+    private array $minted = [];
+
     /** @var list<string> */
     private array $warnings = [];
 
@@ -115,6 +134,9 @@ final class Planner
 
     /** @var array<string, list<array{column: string, id: int, locale: string, from: string, to: string}>> category key → the moves of the posts and products it carries along */
     private array $carriedMoves = [];
+
+    /** @var array<string, array{key: string, type: string}> category key → the section this load builds on it (a new binding) */
+    private array $plannedSections = [];
 
     private bool $lock = false;
 
@@ -163,6 +185,7 @@ final class Planner
         foreach ($this->taxonomyItems($pack, $context) as $planned) {
             $items[] = $planned;
         }
+        $sections = $this->sectionItems($pack, $context, $items);
         $entries = $this->entryItems($pack, $context);
         $products = $this->productItems($pack, $context);
         $menus = $this->menuItems($pack, $context);
@@ -173,6 +196,7 @@ final class Planner
                 'setting' => $this->settingItem($item, $context),
                 'profile' => $this->profileItem($item, $context),
                 'taxonomy' => null,
+                'section' => $sections[$item->key] ?? null,
                 'product' => $products[$item->key] ?? null,
                 'post', 'page' => $entries[$item->key] ?? null,
                 'menu' => $menus[$item->key] ?? null,
@@ -185,7 +209,10 @@ final class Planner
             }
         }
         $items = $this->addresses($items);
-        usort($items, fn (PlanItem $a, PlanItem $b): int => array_search($a->item->kind, Pack::KINDS, true) <=> array_search($b->item->kind, Pack::KINDS, true));
+        // By kind; among the sections, the removals first (a category the removed one covers is free
+        // before another section takes it).
+        usort($items, fn (PlanItem $a, PlanItem $b): int => [array_search($a->item->kind, Pack::KINDS, true), $a->item->removes() ? 0 : 1]
+            <=> [array_search($b->item->kind, Pack::KINDS, true), $b->item->removes() ? 0 : 1]);
 
         $this->gridWarnings($pack);
         $orphans = array_values(array_diff(array_keys($ledgerItems), array_map(fn (PackItem $item): string => $item->key, $pack->items), array_values($this->carried)));
@@ -293,12 +320,14 @@ final class Planner
         $this->slots = [];
         $this->packed = 0;
         $this->slotFiles = [];
+        $this->minted = [];
         $this->warnings = [];
         $this->matched = [];
         $this->carried = [];
         $this->plannedPaths = [];
         $this->branchRoutes = [];
         $this->carriedMoves = [];
+        $this->plannedSections = [];
         $this->lock = false;
     }
 
@@ -366,6 +395,10 @@ final class Planner
             }
         }
 
+        // A legacy key names a file filed before website codes; media:rekey-site files it under the
+        // site's code and records the old key in meta.moved_from, the seeders copy it there and record
+        // it in meta.seed_source. The row holding the key wins, else the oldest moved row, else the
+        // oldest seeded one.
         $keys = [];
         foreach ($pack->slots as $name => $slot) {
             $legacy = $slot['legacy_key'] ?? null;
@@ -377,9 +410,18 @@ final class Planner
             return;
         }
 
-        $media = Media::query()->whereIn('storage_key', array_values($keys))->get(['id', 'storage_key', 'mime', 'size'])->keyBy('storage_key');
+        $wanted = array_values(array_unique($keys));
+        $byKey = Media::query()->whereIn('storage_key', $wanted)->get(['id', 'storage_key', 'mime', 'size'])->keyBy('storage_key');
+        $byPrevious = [];
+        foreach (['moved_from', 'seed_source'] as $field) {
+            $previousRows = Media::query()->select(['id', 'storage_key', 'mime', 'size'])->selectRaw("meta->>'{$field}' AS previous_key")
+                ->whereIn(DB::raw("meta->>'{$field}'"), $wanted)->orderBy('id')->get();
+            foreach ($previousRows as $row) {
+                $byPrevious[Cast::string($row->getAttribute('previous_key'))] ??= $row;
+            }
+        }
         foreach ($keys as $name => $key) {
-            $row = $media->get($key);
+            $row = $byKey->get($key) ?? $byPrevious[$key] ?? null;
             if ($row instanceof Media) {
                 $this->slots[$name] = ['id' => $row->id, 'key' => $row->storage_key, 'mime' => $row->mime, 'size' => $row->size];
             }
@@ -509,7 +551,7 @@ final class Planner
         $skip = null;
         if ($draftPending) {
             $skip = [PlanItem::SKIP_DRAFT, 'a staff draft is waiting; overwriting would make it stale'];
-        } elseif ($ledger !== null && ! in_array($ledger['hash'], self::ledgerHashes($current, $ledger), true)) {
+        } elseif ($ledger !== null && ! in_array($ledger['hash'], [...self::ledgerHashes($current, $ledger, $desired), ...self::olderMaskHashes($item, $current)], true)) {
             $skip = [PlanItem::SKIP_EDITED, 'edited by staff since the last load'];
         } elseif ($ledger === null && $evidence !== null) {
             $skip = [PlanItem::SKIP_EDITED, $evidence];
@@ -538,13 +580,60 @@ final class Planner
      * parents were managed), or one whose recorded parent is still the live one: a page staff moved
      * since the last load is never taken for the loader's own write.
      *
+     * Each also with every download button whose file left the library for good (a `media` ulid no
+     * row holds, so filesByKey could not give its key back) read as the button the plan writes at
+     * the same place: the file is gone, so the button is no member's edit, and the item is planned
+     * as an update that writes the pack's button again, never as skipped.
+     *
      * @param  array<string, mixed>  $current
-     * @param  array{hash: string, ref: string, parent?: string|null}  $ledger
+     * @param  array{hash: string, ref: string, parent?: string|null, created?: bool}  $ledger
+     * @param  array<string, mixed>|null  $desired
      * @return list<string>
      */
-    private static function ledgerHashes(array $current, array $ledger): array
+    private static function ledgerHashes(array $current, array $ledger, ?array $desired = null): array
     {
         $optional = [[], ['published_at' => true], ['featured' => true], ['published_at' => true, 'featured' => true]];
+        $readings = [$current];
+        if ($desired !== null) {
+            $asPlanned = self::goneFilesAsPlanned($current, $desired);
+            if ($asPlanned !== $current) {
+                $readings[] = Cast::arr($asPlanned);
+            }
+        }
+        $states = [];
+        foreach ($readings as $reading) {
+            array_push($states, ...self::ledgerStates($reading, $ledger, $optional));
+        }
+
+        return array_values(array_unique(array_map(CanonicalHash::of(...), $states)));
+    }
+
+    /**
+     * The hash of a heading decoration with no mask picture as a load recorded it while the blank mask
+     * was stored as `mask_media` (or not at all) instead of `mask_ulid`: the same decoration, so it is
+     * no member's edit. None for another item, or once a picture is set.
+     *
+     * @param  array<string, mixed>  $current
+     * @return list<string>
+     */
+    private static function olderMaskHashes(PackItem $item, array $current): array
+    {
+        if ($item->key !== self::HEADING_ITEM || ($current['mask_ulid'] ?? '') !== '' || ($current['mask_media'] ?? '') !== '') {
+            return [];
+        }
+        $older = array_diff_key($current, ['mask_ulid' => true, 'mask_media' => true]);
+
+        return [CanonicalHash::of($older), CanonicalHash::of(['mask_media' => ''] + $older)];
+    }
+
+    /**
+     * @param  array<string, mixed>  $current
+     * @param  array{hash: string, ref: string, parent?: string|null, created?: bool}  $ledger
+     * @param  list<array<string, true>>  $optional
+     * @return list<array<string, mixed>>
+     */
+    private static function ledgerStates(array $current, array $ledger, array $optional): array
+    {
         $states = array_map(fn (array $drop): array => array_diff_key($current, $drop), $optional);
         if (! array_key_exists('parent', $ledger) || (array_key_exists('parent', $current) && $ledger['parent'] === $current['parent'])) {
             foreach ($optional as $drop) {
@@ -552,7 +641,34 @@ final class Planner
             }
         }
 
-        return array_values(array_unique(array_map(CanonicalHash::of(...), $states)));
+        return $states;
+    }
+
+    /**
+     * $current with every download button that still names its file by a ulid (filesByKey found no
+     * row for it: the file was purged) given the file the plan writes at the same place, when the
+     * plan writes a download button there; anything else as it is.
+     */
+    private static function goneFilesAsPlanned(mixed $current, mixed $desired): mixed
+    {
+        if (! is_array($current)) {
+            return $current;
+        }
+        if (($current['k'] ?? null) === 'file') {
+            $planned = is_array($desired) && ($desired['k'] ?? null) === 'file' && is_string($desired['file'] ?? null) ? $desired['file'] : null;
+            if ($planned === null || ButtonLink::fileRef($current) === null) {
+                return $current;
+            }
+            unset($current['media']);
+            $current['file'] = $planned;
+
+            return $current;
+        }
+        foreach ($current as $key => $child) {
+            $current[$key] = self::goneFilesAsPlanned($child, is_array($desired) ? ($desired[$key] ?? null) : null);
+        }
+
+        return $current;
     }
 
     /** @param list<string> $claims */
@@ -571,7 +687,7 @@ final class Planner
         $covers = Media::query()->whereIn('id', $rows->pluck('cover_media_id')->filter()->all())->pluck('storage_key', 'id');
         // Every language, not only the pack's: a category write re-syncs the posts and products under
         // it in every language they are routed in, and their addresses there carry these slugs.
-        $translations = $this->locked(TaxonomyTranslation::query())->get(['taxonomy_id', 'locale', 'name', 'slug', 'description', 'card_label']);
+        $translations = $this->locked(TaxonomyTranslation::query())->get(['taxonomy_id', 'locale', 'name', 'slug', 'description', 'card_label', 'seo_title', 'seo_description']);
 
         foreach ($rows as $row) {
             $this->taxonomies[$row->id] = [
@@ -590,7 +706,9 @@ final class Planner
                 $this->taxonomies[$translation->taxonomy_id]['tr'][$translation->locale] = ['name' => $translation->name, 'slug' => $translation->slug]
                     + (trim((string) $translation->description) === '' ? [] : ['description' => (string) $translation->description])
                     // Like the intro, part of the state only when set, so a category without one keeps its ledger hash.
-                    + (trim((string) $translation->card_label) === '' ? [] : ['card_label' => (string) $translation->card_label]);
+                    + (trim((string) $translation->card_label) === '' ? [] : ['card_label' => (string) $translation->card_label])
+                    + (trim((string) $translation->seo_title) === '' ? [] : ['seo_title' => (string) $translation->seo_title])
+                    + (trim((string) $translation->seo_description) === '' ? [] : ['seo_description' => (string) $translation->seo_description]);
             }
         }
     }
@@ -752,6 +870,15 @@ final class Planner
                 if ($label !== '') {
                     $translation = Cast::arr($translation) + ['card_label' => $label];
                 }
+                // The Google title and description the same way.
+                foreach (['seo_title', 'seo_description'] as $field) {
+                    $seo = array_key_exists($locale, Cast::arr($item->data[$field] ?? null))
+                        ? (TaxonomyRules::seoText(Cast::string(Cast::arr($item->data[$field])[$locale])) ?? '')
+                        : Cast::string(Cast::arr($live[$locale] ?? null)[$field] ?? null);
+                    if ($seo !== '') {
+                        $translation = Cast::arr($translation) + [$field => $seo];
+                    }
+                }
             }
             $translations[$locale] = $translation;
         }
@@ -790,6 +917,504 @@ final class Planner
         $desired['translations'] = $translations;
 
         return $desired;
+    }
+
+    // ---------------------------------------------------------------- content sections
+
+    /**
+     * Each pack section's line: the site's section under the same key, or a new one. A section
+     * covers one category or several side by side (content_section_categories); its first one is
+     * fixed (the loader never moves a section to another category), a category it covers is never
+     * taken off it, and others may be added. It is never changed to another kind or to other
+     * permissions (a conflict), and a category another section covers is not added to it, unless
+     * the pack removes that section in the same load (the removal is written first). A new section
+     * is refused when an active workflow already waits on its key: the workflow would govern the
+     * branch's posts the moment the section exists, and no one chose that for them. A site's section
+     * the loader has not written before keeps its label, icon and order (skip:edited, as products:
+     * nothing tells a staff choice apart from an old default); when those already match the pack
+     * and only the categories differ, it is adopted (no screen lets staff choose a section's
+     * categories, so there is no staff choice to keep). Whether a new category takes its branch
+     * from another section or moves a post's address is decided once the category tree is planned
+     * (sectionMoves).
+     *
+     * @param  list<PlanItem>  $taxonomies  the plan's category lines
+     * @return array<string, PlanItem>
+     */
+    private function sectionItems(Pack $pack, PlanContext $context, array $taxonomies): array
+    {
+        $items = $pack->ofKind('section');
+        if ($items === []) {
+            return [];
+        }
+
+        $live = [];
+        $keys = array_map(fn (PackItem $item): string => $item->anchor(), $items);
+        foreach ($this->locked(ContentSection::query()->whereIn('key', $keys))->get(['id', 'key', 'label', 'icon', 'sort_order', 'entry_type', 'taxonomy_id', 'permission_prefix', 'list_template', 'detail_template', 'meta']) as $row) {
+            $live[$row->key] = $row;
+        }
+        $bound = [];   // category id → the section that covers it
+        $covers = [];  // section key → the category ids it covers
+        foreach ($this->locked(ContentSectionCategory::query()
+            ->join('content_sections as cs', fn (JoinClause $join) => $join->on('cs.id', '=', 'content_section_categories.content_section_id')
+                ->on('cs.site_id', '=', 'content_section_categories.site_id')))
+            ->orderBy('content_section_categories.taxonomy_id')
+            ->toBase()->get(['content_section_categories.taxonomy_id', 'cs.key']) as $row) {
+            $bound[Cast::int($row->taxonomy_id)] = Cast::string($row->key);
+            $covers[Cast::string($row->key)][] = Cast::int($row->taxonomy_id);
+        }
+        $removing = [];   // section keys the pack removes
+        foreach ($items as $item) {
+            if ($item->removes()) {
+                $removing[$item->anchor()] = true;
+            }
+        }
+        // Accepted race: a workflow switched on, or a section added by staff, between the apply's re-plan and its
+        // commit is not blocked. The window is one transaction, and the next plan shows it.
+        $waiting = [];   // section key → the active workflow already keyed to it
+        foreach ($this->locked(Workflow::query()->whereIn('applies_to_type', $keys)->where('is_active', true))->get(['applies_to_type', 'name']) as $workflow) {
+            $waiting[$workflow->applies_to_type] ??= $workflow->name;
+        }
+        $created = [];
+        foreach ($taxonomies as $planned) {
+            if ($planned->verdict === PlanItem::CREATE && $planned->recordId === null) {
+                $created[$planned->item->key] = true;
+            }
+        }
+
+        $removals = [];
+        $planned = [];
+        foreach ($items as $item) {
+            $key = $item->anchor();
+            if ($item->removes()) {
+                $removals[$item->key] = $this->sectionRemoval($context, $item, $live[$key] ?? null, $waiting[$key] ?? null, $covers[$key] ?? []);
+
+                continue;
+            }
+            $categoryKeys = $item->sectionCategories();
+            $categoryKey = $categoryKeys[0] ?? '';
+            $categoryId = $this->matched[$categoryKey] ?? null;
+            $row = $live[$key] ?? null;
+            $current = $row === null ? null : $this->sectionState($row, $covers[$key] ?? []);
+            $desired = $this->desiredSection($item, $current);
+            $added = $row === null ? $categoryKeys : array_values(array_diff($categoryKeys, [Cast::stringOrNull($current['category'] ?? null), ...Cast::strings($current['more_categories'] ?? [])]));
+            $dropped = $row === null ? [] : array_values(array_diff(Cast::strings($current['more_categories'] ?? []), $categoryKeys));
+            $taken = null;   // a category this section would add that another one covers
+            foreach ($added as $adding) {
+                $id = $this->matched[$adding] ?? null;
+                if ($id === null && ! isset($created[$adding])) {
+                    $taken = "{$adding} is not on the site and this load does not create it";
+                    break;
+                }
+                if ($id !== null && isset($bound[$id]) && $bound[$id] !== $key && ! isset($removing[$bound[$id]])) {
+                    $taken = "{$adding} is already the section «{$bound[$id]}»; a category carries one section";
+                    break;
+                }
+            }
+            $conflict = match (true) {
+                $row === null => match (true) {
+                    $taken !== null => $taken,
+                    isset($waiting[$key]) => "the workflow «{$waiting[$key]}» already waits on the section key «{$key}»; it would govern the posts of {$categoryKey} the moment the section exists: switch that workflow off, or give the section another key, first",
+                    default => null,
+                },
+                $row->entry_type !== 'post' => "the site's section «{$key}» is not a post section; the loader never changes a section's kind",
+                ! in_array($row->permission_prefix, [null, '', 'entries'], true) => "the site's section «{$key}» uses the «{$row->permission_prefix}» permissions; the loader never changes a section's permissions",
+                $row->taxonomy_id === null || Cast::int($row->taxonomy_id) !== $categoryId => "the site's section «{$key}» is built on ".(Cast::stringOrNull($current['category'] ?? null) ?? 'no category').'; the loader never moves a section to another category',
+                $dropped !== [] => "the site's section «{$key}» also covers ".implode(', ', $dropped).'; the loader never takes a category off a section',
+                default => $taken,
+            };
+
+            // Only the categories differ: nothing staff chose is overwritten.
+            $onlyCategories = $current !== null
+                && CanonicalHash::of(array_diff_key($current, ['more_categories' => true])) === CanonicalHash::of(array_diff_key($desired, ['more_categories' => true]));
+            $line = $this->decide(
+                $context,
+                $item,
+                $current,
+                $desired,
+                $row === null ? null : $key,
+                $row?->id,
+                evidence: $onlyCategories ? null : 'a section the loader has not written before keeps the label, icon and order the site gave it',
+                conflict: $conflict,
+            );
+            if ($line->writes()) {
+                foreach ($added as $adding) {
+                    $this->plannedSections[$adding] = ['key' => $key, 'type' => 'posts'];
+                }
+            }
+            $planned[$item->key] = $line;
+        }
+
+        return $removals + $planned;
+    }
+
+    /**
+     * The line of a section the pack removes. Only a section this loader created and nobody changed
+     * since may go: one the pack's ledger records as created here (a line written before lines
+     * recorded that does not say, so it goes only when the run names it with --force-item: the
+     * person vouches the load created it), whose label, icon and menu place still hash as
+     * the ledger recorded, whose kind and permissions are the loader's, and on which staff set no
+     * layout or setting of their own. Refused while an active workflow uses its key (its posts would
+     * leave that workflow). Not on the site: nothing to remove. Where its posts go, and whether any
+     * address moves, is decided once the category tree is planned (sectionRemovals).
+     *
+     * @param  list<int>  $covered  the category ids it covers
+     */
+    private function sectionRemoval(PlanContext $context, PackItem $item, ?ContentSection $row, ?string $workflow, array $covered): PlanItem
+    {
+        $key = $item->anchor();
+        $desired = [PackItem::REMOVE => true];
+        if ($row === null) {
+            return new PlanItem($item, PlanItem::UNCHANGED, null, $desired, null, null, ['not on the site; nothing to remove']);
+        }
+        $current = $this->sectionState($row, $covered);
+        $ledger = $context->ledger[$item->key] ?? null;
+        $hashes = $ledger === null ? [] : self::ledgerHashes($current, $ledger);
+        $conflict = match (true) {
+            $ledger === null => "the site's section «{$key}» was not created by this pack's loads (no ledger line); a pack removes only a section it created",
+            ($ledger['created'] ?? false) !== true && ! in_array($item->key, $context->forced, true) => ($ledger['created'] ?? null) === false
+                ? "the loader took the section «{$key}» over from the site; a pack removes only a section it created"
+                : "the ledger line of the section «{$key}» predates the record of who created it; if this pack's load created it, --force-item={$item->key} to remove it",
+            ! in_array($ledger['hash'], $hashes, true) => "the section «{$key}» was edited by staff since the last load (label, icon or menu place); the loader removes only a section exactly as it wrote it",
+            $row->entry_type !== 'post' || ! in_array($row->permission_prefix, [null, '', 'entries'], true) => "the section «{$key}» no longer has the kind or permissions the loader gave it; the loader removes only a section exactly as it wrote it",
+            $row->list_template !== null || $row->detail_template !== null || Cast::arr($row->meta) !== [] => "staff gave the section «{$key}» layouts or settings of its own; the loader removes only a section exactly as it wrote it",
+            $workflow !== null => "the workflow «{$workflow}» is active on the section «{$key}»; removing the section would take its posts out of it: switch that workflow off first",
+            default => null,
+        };
+        if ($conflict !== null) {
+            return new PlanItem($item, PlanItem::CONFLICT, $current, $desired, $key, $row->id, [$conflict]);
+        }
+
+        // Removed on the run's word that the load created it (a ledger line that does not say).
+        $vouched = ($ledger['created'] ?? null) === null;
+
+        return new PlanItem($item, PlanItem::REMOVE, $current, $desired, $key, $row->id, [], $vouched);
+    }
+
+    /**
+     * What removing each section does once the tree is planned: the posts of its branches then
+     * belong, category by category, to the nearest section above (in the tree the load leaves) or to
+     * the section the load adds that category to, which must exist, or they would show in no admin
+     * list; and no post address may move (a post's address follows its section's permalink). A
+     * removal that passes leaves $bindings without the section (its categories in $freed), so every
+     * address this load composes is the one the site has after it; the line says where the posts
+     * go, which workflow then governs them, and how many saved list views go with the section.
+     *
+     * @param  list<PlanItem>  $items
+     * @param  array<string, array{id: int|null, parent: string|null, slugs: array<string, string>}>  $tree
+     * @param  array<int, array{key: string, type: string}>  $bindings  the live bindings; a removal that passes is taken out
+     * @param  array<string, list<int>>  $freed  pack key → the categories a passing removal lets go of
+     * @return array<string, array{0: string|null, 1: string}> pack key → [conflict, note]
+     */
+    private function sectionRemovals(array $items, array $tree, array &$bindings, array &$freed): array
+    {
+        $lines = [];
+        foreach ($items as $planned) {
+            if ($planned->verdict !== PlanItem::REMOVE || $planned->recordId === null) {
+                continue;
+            }
+            $key = $planned->item->anchor();
+            $categoryIds = array_keys(array_filter($bindings, static fn (array $bound): bool => $bound['key'] === $key));
+            if ($categoryIds === []) {
+                // Built on no category: none of the posts belong to it.
+                $lines[$planned->item->key] = [null, "removes the section «{$key}»; no post belongs to it; 0 post addresses move".$this->savedViewsNote($key)];
+
+                continue;
+            }
+            $without = $bindings;
+            foreach ($categoryIds as $id) {
+                unset($without[$id]);
+            }
+            $categoryKeys = array_map(fn (int $id): string => $this->taxonomyKey($id), $categoryIds);
+            $receivers = [];
+            $orphan = null;
+            foreach ($categoryKeys as $categoryKey) {
+                $receiver = $this->nearestSection($categoryKey, $tree, $without);
+                if ($receiver === null) {
+                    $orphan = $categoryKey;
+                    break;
+                }
+                $receivers[$receiver['key']] = true;
+            }
+            if ($orphan !== null) {
+                $lines[$planned->item->key] = ["without the section «{$key}», {$orphan} would belong to no section and its posts would show in no admin list; the loader removes a section only when another section takes each of its categories (one above it, or one the pack adds it to)", ''];
+
+                continue;
+            }
+
+            $moves = [];
+            $before = $this->permalinkOf(['key' => $key, 'type' => 'posts']);
+            $changed = [];
+            foreach ($tree as $node => $place) {
+                if ($place['id'] === null || ($this->nearestSection($node, $tree, $bindings)['key'] ?? null) !== $key) {
+                    continue;
+                }
+                if ($this->permalinkOf($this->nearestSection($node, $tree, $without)) !== $before) {
+                    $changed[] = $place['id'];
+                }
+            }
+            foreach (array_chunk($changed, 1000) as $chunk) {
+                $query = $this->branchItems('post', $chunk, published: false)->orderBy('it.id')->orderBy('r.locale');
+                if ($this->lock) {
+                    $query->lock(self::LOCK);
+                }
+                foreach ($query->get(['pv.taxonomy_id', 'r.locale', 'r.path', 'tr.slug']) as $row) {
+                    $path = Cast::string($row->path);
+                    $new = $this->itemPath('post', $this->taxonomyKey(Cast::int($row->taxonomy_id)), $tree, $without, Cast::string($row->locale), Cast::string($row->slug));
+                    if ($new !== $path) {
+                        $moves[] = "{$path} → {$new}";
+                    }
+                }
+            }
+            $names = '«'.implode('», «', array_keys($receivers)).'»';
+            if ($moves !== []) {
+                $count = count($moves);
+                $lines[$planned->item->key] = [
+                    "{$count} post address".($count === 1 ? '' : 'es').' under '.implode(', ', $categoryKeys)." would move without the section «{$key}» (".implode(', ', array_slice($moves, 0, 3)).($count > 3 ? ', …' : '')
+                        ."); the loader never moves addresses for a section: give {$names} the permalink these posts have now first",
+                    '',
+                ];
+
+                continue;
+            }
+
+            $bindings = $without;
+            $freed[$planned->item->key] = $categoryIds;
+            $workflows = [];
+            foreach (array_keys($receivers) as $receiver) {
+                $workflow = $this->locked(Workflow::query()->where('applies_to_type', $receiver)->where('is_active', true))->value('name');
+                if (is_string($workflow)) {
+                    $workflows[] = "«{$workflow}»";
+                }
+            }
+            $lines[$planned->item->key] = [null, "removes the section «{$key}» (built on ".implode(', ', $categoryKeys)."); its posts join {$names}"
+                .($workflows === [] ? '' : ' and its workflow'.(count($workflows) === 1 ? ' ' : 's ').implode(', ', $workflows))
+                .'; 0 post addresses move; the row is backed up first'.$this->savedViewsNote($key)];
+        }
+
+        return $lines;
+    }
+
+    /** How many of the site's members keep a saved view of the section's post list (pruned with it). */
+    private function savedViewsNote(string $key): string
+    {
+        $count = SectionListViews::members($this->site->id(), $key)->count();
+
+        return $count === 0 ? '' : "; {$count} saved list view".($count === 1 ? '' : 's').' of it pruned';
+    }
+
+    /**
+     * A section's managed fields. Its key, kind and permissions are fixed (a mismatch is a conflict),
+     * its templates and meta are the site's own. `category` is its first category; the others it
+     * covers are `more_categories` (sorted), a key present only when there are some, so a section
+     * over one category keeps the hash its ledger line recorded.
+     *
+     * @param  list<int>  $covered  the category ids content_section_categories gives it
+     * @return array<string, mixed>
+     */
+    private function sectionState(ContentSection $row, array $covered = []): array
+    {
+        $first = $row->taxonomy_id === null ? null : Cast::int($row->taxonomy_id);
+        $more = [];
+        foreach ($covered as $id) {
+            if ($id !== $first) {
+                $more[] = $this->taxonomyKey($id);
+            }
+        }
+
+        return self::withMoreCategories([
+            'label' => $row->label,
+            'entry_type' => $row->entry_type,
+            'category' => $first === null ? null : $this->taxonomyKey($first),
+            'icon' => $row->icon,
+            'sort_order' => $row->sort_order,
+        ], $more);
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $current
+     * @return array<string, mixed>
+     */
+    private function desiredSection(PackItem $item, ?array $current): array
+    {
+        $categories = $item->sectionCategories();
+
+        return self::withMoreCategories([
+            'label' => Cast::string($item->data['label'] ?? null),
+            'entry_type' => 'post',
+            'category' => $categories[0] ?? '',
+            // An item that names no icon keeps the live one.
+            'icon' => array_key_exists('icon', $item->data) ? Cast::stringOrNull($item->data['icon']) : Cast::stringOrNull($current['icon'] ?? null),
+            'sort_order' => Cast::int($item->data['sort_order'] ?? null),
+        ], array_slice($categories, 1));
+    }
+
+    /**
+     * @param  array<string, mixed>  $state
+     * @param  list<string>  $more
+     * @return array<string, mixed>
+     */
+    private static function withMoreCategories(array $state, array $more): array
+    {
+        $more = array_values(array_unique($more));
+        sort($more, SORT_STRING);
+
+        return $more === [] ? $state : $state + ['more_categories' => $more];
+    }
+
+    /**
+     * What each new section binding does to the posts already filed under its branch (a category a
+     * section starts to cover, and every category below it that no other section covers). A branch
+     * that belongs to another section, through a category above it or the category itself, is
+     * refused: the new binding would take its posts out of that section (its workflow, its
+     * reviewers' reach, its admin list), so a pack binds a section only to a branch that belongs to
+     * no section, in the tree as it is and as the load leaves it (a section the load removes has
+     * let go of its categories by now: $bindings). Then the addresses: a post's address follows its
+     * section's permalink, so a binding whose section composes addresses differently from the one
+     * the branch had ($liveBindings) would move them. The loader never moves addresses for a
+     * section — such a binding is a conflict and leaves the plan; otherwise the line says that
+     * nothing moves. Only categories whose permalink changes are read (one query per thousand of
+     * them; none when the permalink stays, as for a flat section on a flat branch).
+     *
+     * @param  list<PlanItem>  $items
+     * @param  array<string, array{id: int|null, parent: string|null, slugs: array<string, string>}>  $tree
+     * @param  array<int, array{key: string, type: string}>  $bindings  as the load leaves them, but this load's new ones
+     * @param  array<int, array{key: string, type: string}>  $liveBindings  as the site has them now
+     * @return array<string, array{0: string|null, 1: string}> pack key → [conflict, note]
+     */
+    private function sectionMoves(array $items, array $tree, array $bindings, array $liveBindings): array
+    {
+        $lines = [];
+        $live = $this->plannedTree([]);
+        foreach ($items as $planned) {
+            if ($planned->item->kind !== 'section' || $planned->item->removes() || ! $planned->writes()) {
+                continue;
+            }
+            $sectionKey = $planned->item->anchor();
+            $adding = array_keys(array_filter($this->plannedSections, static fn (array $section): bool => $section['key'] === $sectionKey));
+            if ($adding === []) {
+                continue;
+            }
+            $conflict = null;
+            foreach ($adding as $categoryKey) {
+                // The live tree is keyed by the category's live slugs, which this load may be renaming.
+                $liveId = $this->matched[$categoryKey] ?? null;
+                $owner = ($liveId === null ? null : $this->boundAbove($this->taxonomyKey($liveId), $live, $bindings))
+                    ?? $this->boundAbove($categoryKey, $tree, $bindings);
+                if ($owner !== null && $owner[0] !== $sectionKey) {
+                    $conflict = "{$categoryKey} belongs to the section «{$owner[0]}» (built on {$owner[1]}); a section here would take its posts out of «{$owner[0]}»: its workflow, its reviewers and its admin list. The loader builds a section only on a branch that belongs to no section";
+                    break;
+                }
+            }
+
+            $moves = [];
+            if ($conflict === null) {
+                $after = $this->permalinkOf(['key' => $sectionKey, 'type' => 'posts']);
+                $changed = [];
+                foreach ($tree as $key => $node) {
+                    if ($node['id'] === null || ($this->nearestSection($key, $tree, $bindings)['key'] ?? null) !== $sectionKey) {
+                        continue;
+                    }
+                    if ($this->permalinkOf($this->nearestSection($key, $tree, $liveBindings, $sectionKey)) !== $after) {
+                        $changed[] = $node['id'];
+                    }
+                }
+                foreach (array_chunk($changed, 1000) as $chunk) {
+                    $query = $this->branchItems('post', $chunk, published: false)->orderBy('it.id')->orderBy('r.locale');
+                    if ($this->lock) {
+                        $query->lock(self::LOCK);
+                    }
+                    foreach ($query->get(['pv.taxonomy_id', 'r.locale', 'r.path', 'tr.slug']) as $row) {
+                        $path = Cast::string($row->path);
+                        $new = $this->itemPath('post', $this->taxonomyKey(Cast::int($row->taxonomy_id)), $tree, $bindings, Cast::string($row->locale), Cast::string($row->slug));
+                        if ($new !== $path) {
+                            $moves[] = "{$path} → {$new}";
+                        }
+                    }
+                }
+            }
+            $named = implode(', ', $adding);
+            if ($conflict === null && $moves === []) {
+                $lines[$planned->item->key] = [null, ($planned->verdict === PlanItem::CREATE ? 'built on ' : 'adds ')."{$named}; 0 post addresses move"];
+
+                continue;
+            }
+            foreach ($adding as $categoryKey) {
+                unset($this->plannedSections[$categoryKey]);
+            }
+            if ($conflict === null) {
+                $count = count($moves);
+                $conflict = "{$count} post address".($count === 1 ? '' : 'es').' under '.$named.' would move ('.implode(', ', array_slice($moves, 0, 3)).($count > 3 ? ', …' : '')
+                    .'); the loader never moves addresses for a section: give the section the permalink its posts have now first';
+            }
+            $lines[$planned->item->key] = [$conflict, ''];
+        }
+
+        return $lines;
+    }
+
+    /**
+     * The section a category's posts belong to as the load leaves the tree: the nearest category up
+     * the planned tree that a section is built on (this load's new ones included, but $except).
+     *
+     * @param  array<string, array{id: int|null, parent: string|null, slugs: array<string, string>}>  $tree
+     * @param  array<int, array{key: string, type: string}>  $bindings
+     * @return array{key: string, type: string}|null
+     */
+    private function nearestSection(string $key, array $tree, array $bindings, ?string $except = null): ?array
+    {
+        $seen = [];
+        for ($cursor = $key; $cursor !== null && isset($tree[$cursor]) && ! isset($seen[$cursor]); $cursor = $tree[$cursor]['parent']) {
+            $seen[$cursor] = true;
+            $planned = $this->plannedSections[$cursor] ?? null;
+            if ($planned !== null && $planned['key'] !== $except) {
+                return $planned;
+            }
+            $id = $tree[$cursor]['id'];
+            if ($id !== null && isset($bindings[$id])) {
+                return $bindings[$id];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The site's section a category's posts belong to before this load binds anything (the nearest
+     * category up the given tree that a live section is built on, this load's new ones left out),
+     * and the category it is built on.
+     *
+     * @param  array<string, array{id: int|null, parent: string|null, slugs: array<string, string>}>  $tree
+     * @param  array<int, array{key: string, type: string}>  $bindings
+     * @return array{0: string, 1: string}|null
+     */
+    private function boundAbove(string $key, array $tree, array $bindings): ?array
+    {
+        $seen = [];
+        for ($cursor = $key; $cursor !== null && isset($tree[$cursor]) && ! isset($seen[$cursor]); $cursor = $tree[$cursor]['parent']) {
+            $seen[$cursor] = true;
+            $id = $tree[$cursor]['id'];
+            if ($id !== null && isset($bindings[$id])) {
+                return [$bindings[$id]['key'], $cursor];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * How a section composes its posts' addresses: its permalink pattern, with the base segment for
+     * the `base` preset (no section: the flat default).
+     *
+     * @param  array{key: string, type: string}|null  $section
+     */
+    private function permalinkOf(?array $section): string
+    {
+        if ($section === null) {
+            return PermalinkConfig::DEFAULT_PATTERN;
+        }
+        $pattern = $this->permalinks->pattern($section['key'], $section['type']);
+
+        return $pattern === 'base' ? 'base:'.($this->permalinks->base($section['key']) ?? '') : $pattern;
     }
 
     // ---------------------------------------------------------------- entries
@@ -893,6 +1518,9 @@ final class Planner
             $current = $id === null ? null : ($states[$id]['state'] ?? null);
             $desired = $this->desiredEntry($item, $current);
             $notes = [];
+            if ($current !== null && ($states[$id]['expired'] ?? false)) {
+                $desired = self::keepExpired($current, $desired, $notes);
+            }
             if ($item->kind === 'page' && $current !== null) {
                 $notes[] = $this->blockSummary($current, $desired);
             }
@@ -937,7 +1565,7 @@ final class Planner
      * @param  list<int>  $ids
      * @param  list<int>  $dated
      * @param  list<int>  $parented
-     * @return array<int, array{ulid: string, state: array<string, mixed>}>
+     * @return array<int, array{ulid: string, expired: bool, state: array<string, mixed>}>
      */
     public function entryStates(array $ids, array $dated = [], array $parented = []): array
     {
@@ -945,7 +1573,10 @@ final class Planner
             return [];
         }
 
-        $entries = $this->locked(Entry::query()->whereIn('id', $ids))->get(['id', 'ulid', 'type', 'status', 'published_at', 'meta', 'parent_id']);
+        $entries = $this->locked(Entry::query()->whereIn('id', $ids))->get(['id', 'ulid', 'type', 'status', 'published_at', 'expires_at', 'cover_media_id', 'meta', 'parent_id']);
+        // a post's card image as every reader sees it (EntryCover): the file its row names, else the glyph
+        // or address in its meta; one read for the page of entries, only when one names a file by its row
+        $covers = EntryCover::refs($entries);
         $parentIds = [];
         foreach ($entries as $entry) {
             if ($entry->type === 'page' && $entry->parent_id !== null) {
@@ -954,12 +1585,13 @@ final class Planner
         }
         $this->rememberEntryKeys($parentIds);
         $translations = $this->locked(EntryTranslation::query()->whereIn('entry_id', $ids)->whereIn('locale', $this->locales))
-            ->get(['entry_id', 'locale', 'title', 'slug', 'body', 'excerpt', 'seo_title', 'seo_description', 'author_name', 'status']);
+            ->get(['entry_id', 'locale', 'title', 'slug', 'body', 'excerpt', 'seo_title', 'seo_description', 'author_name', 'focus_keyword', 'status']);
         $byEntry = [];
         foreach ($translations as $translation) {
             $byEntry[$translation->entry_id][] = $translation;
         }
         $categories = $this->categoryKeys('entry_taxonomies', 'entry_id', $ids);
+        $fileKeys = self::fileKeysByRow($translations->pluck('body')->all());
 
         $states = [];
         foreach ($entries as $entry) {
@@ -968,11 +1600,15 @@ final class Planner
                 $row = [
                     'title' => $translation->title,
                     'excerpt' => $translation->excerpt,
-                    'body' => $translation->body,
+                    'body' => $fileKeys === [] ? $translation->body : self::filesByKey($translation->body, $fileKeys),
                     'seo_title' => $translation->seo_title,
                     'seo_description' => $translation->seo_description,
                     'status' => $translation->status,
                 ];
+                // The focus keyword is part of the state only when set, so an item without one keeps its ledger hash.
+                if (trim((string) $translation->focus_keyword) !== '') {
+                    $row['focus_keyword'] = $translation->focus_keyword;
+                }
                 if ($entry->type === 'post') {
                     $row['slug'] = $translation->slug;
                     // A post's byline is part of the state only when set, so a post without one keeps its ledger hash.
@@ -995,8 +1631,9 @@ final class Planner
                 }
             }
             if ($entry->type === 'post') {
-                $image = $entry->meta['image_url'] ?? null;
-                $state['image'] = is_string($image) && $image !== '' ? $image : null;
+                // in the key form the ledger hashes (a post moved from its key to its row hashes as it did)
+                $image = EntryCover::value($entry, $covers);
+                $state['image'] = $image !== '' ? $image : null;
                 $state['categories'] = $categories[$entry->id] ?? [];
                 // Only when present, so a post without them hashes as it did before they existed
                 // and ledger lines written then keep reading as unchanged.
@@ -1011,10 +1648,74 @@ final class Planner
             foreach ($this->locales as $locale) {
                 $state['translations'][$locale] = $byLocale[$locale] ?? null;
             }
-            $states[$entry->id] = ['ulid' => $entry->ulid, 'state' => $state];
+            $states[$entry->id] = ['ulid' => $entry->ulid, 'expired' => self::pastEnd($entry->expires_at), 'state' => $state];
         }
 
         return $states;
+    }
+
+    /**
+     * The storage key of every file a download button names by its library row (`do.media`, the
+     * file's ulid) in these bodies, by upper-case ulid: one read for them all, none when no button
+     * names a file by its row. The Trash counts (the same file, as its key named it).
+     *
+     * @param  array<array-key, mixed>  $bodies
+     * @return array<string, string> upper-case ulid → storage key
+     */
+    private static function fileKeysByRow(array $bodies): array
+    {
+        $ulids = [];
+        $collect = static function (mixed $value) use (&$collect, &$ulids): void {
+            if (! is_array($value)) {
+                return;
+            }
+            $ulid = ($value['k'] ?? null) === 'file' ? ButtonLink::fileRef($value) : null;
+            if ($ulid !== null) {
+                $ulids[$ulid] = true;
+
+                return;
+            }
+            foreach ($value as $child) {
+                $collect($child);
+            }
+        };
+        $collect($bodies);
+        if ($ulids === []) {
+            return [];
+        }
+
+        $keys = [];
+        foreach (Media::withTrashed()->whereIn('ulid', array_map('strval', array_keys($ulids)))->get(['ulid', 'storage_key']) as $row) {
+            $keys[strtoupper($row->ulid)] = $row->storage_key;
+        }
+
+        return $keys;
+    }
+
+    /**
+     * A body with every download button that names its file by row written in the key form the plan
+     * writes (`{"k": "file", "file": <storage key>}`), so a body the loader stored by row (or a member
+     * saved since) hashes as the ledger recorded it. A row not found is left as it is (it reads as a
+     * change).
+     *
+     * @param  array<string, string>  $keys  upper-case ulid → storage key
+     */
+    private static function filesByKey(mixed $value, array $keys): mixed
+    {
+        if (! is_array($value)) {
+            return $value;
+        }
+        if (($value['k'] ?? null) === 'file') {
+            $ulid = ButtonLink::fileRef($value);
+            if ($ulid !== null && isset($keys[$ulid])) {
+                unset($value['media']);
+                $value['file'] = $keys[$ulid];
+            }
+
+            return $value;
+        }
+
+        return array_map(static fn (mixed $child): mixed => self::filesByKey($child, $keys), $value);
     }
 
     /**
@@ -1100,6 +1801,10 @@ final class Planner
                 'seo_description' => self::text($item->data, 'seo_description', $locale),
                 'status' => $status,
             ];
+            $keyword = self::text($item->data, 'focus_keyword', $locale);
+            if ($keyword !== null) {
+                $row['focus_keyword'] = $keyword;
+            }
             if ($item->kind === 'post') {
                 $row['slug'] = $locale === $this->locale ? $item->anchor() : Cast::string($slugs[$locale] ?? null, $item->anchor());
                 $author = self::text($item->data, 'author', $locale);
@@ -1117,6 +1822,35 @@ final class Planner
     private static function packDate(PackItem $item): ?string
     {
         return Cast::string($item->data['status'] ?? null, 'draft') === 'published' ? Cast::stringOrNull($item->data['published_at'] ?? null) : null;
+    }
+
+    /** Whether a stored end time («Gỡ khỏi website lúc») has passed. */
+    private static function pastEnd(?CarbonInterface $expiresAt): bool
+    {
+        return $expiresAt !== null && $expiresAt <= now();
+    }
+
+    /**
+     * An item past its end time keeps the status and the dates it has: a reload never puts it back on
+     * the website (the Applier holds the same line), so the plan names what the load will write.
+     *
+     * @param  array<string, mixed>  $current
+     * @param  array<string, mixed>  $desired
+     * @param  list<string>  $notes
+     * @return array<string, mixed>
+     */
+    private static function keepExpired(array $current, array $desired, array &$notes): array
+    {
+        $kept = $desired;
+        $kept['status'] = $current['status'] ?? $desired['status'];
+        if (array_key_exists('published_at', $desired)) {
+            $kept['published_at'] = $current['published_at'] ?? null;
+        }
+        if ($kept !== $desired) {
+            $notes[] = 'past its end time: keeps its status ('.Cast::string($kept['status']).') and its dates, not the pack\'s';
+        }
+
+        return $kept;
     }
 
     /** @param array<string, mixed> $data */
@@ -1212,13 +1946,19 @@ final class Planner
         foreach ($items as $item) {
             $id = $ids[$item->key] ?? null;
             $current = $id === null ? null : ($states[$id]['state'] ?? null);
+            $desired = $this->desiredProduct($item, $current);
+            $notes = [];
+            if ($current !== null && ($states[$id]['expired'] ?? false)) {
+                $desired = self::keepExpired($current, $desired, $notes);
+            }
             $planned[$item->key] = $this->decide(
                 $context,
                 $item,
                 $current,
-                $this->desiredProduct($item, $current),
+                $desired,
                 $id === null ? null : ($states[$id]['ulid'] ?? null),
                 $id,
+                $notes,
                 evidence: 'catalog edits leave no history, so a product the loader has not written before counts as edited',
             );
         }
@@ -1235,7 +1975,7 @@ final class Planner
      * @param  list<int>  $ids
      * @param  list<int>  $dated
      * @param  list<int>  $flagged
-     * @return array<int, array{ulid: string, state: array<string, mixed>}>
+     * @return array<int, array{ulid: string, expired: bool, state: array<string, mixed>}>
      */
     public function productStates(array $ids, array $dated = [], array $flagged = []): array
     {
@@ -1243,7 +1983,7 @@ final class Planner
             return [];
         }
 
-        $products = $this->locked(Product::query()->whereIn('id', $ids))->get(['id', 'ulid', 'status', 'published_at', 'is_featured']);
+        $products = $this->locked(Product::query()->whereIn('id', $ids))->get(['id', 'ulid', 'status', 'published_at', 'expires_at', 'is_featured']);
         $translations = $this->locked(ProductTranslation::query()->whereIn('product_id', $ids)->whereIn('locale', $this->locales))
             ->get(['product_id', 'locale', 'name', 'slug', 'summary', 'description', 'seo_title', 'seo_description']);
         $byProduct = [];
@@ -1291,7 +2031,7 @@ final class Planner
             foreach ($this->locales as $locale) {
                 $state['translations'][$locale] = $byLocale[$locale] ?? null;
             }
-            $states[$product->id] = ['ulid' => $product->ulid, 'state' => $state];
+            $states[$product->id] = ['ulid' => $product->ulid, 'expired' => self::pastEnd($product->expires_at), 'state' => $state];
         }
 
         return $states;
@@ -1736,6 +2476,15 @@ final class Planner
         $row = $this->locked(SiteSetting::query()->where('group_name', $group)->where('key', $name))->first(['group_name', 'key', 'value']);
         $live = $row === null ? null : Cast::arr($row->value);
         $managed = $item->managedKeys();
+        if ($item->key === self::BRAND_ITEM) {
+            // The profile is read even before a brand row exists, so a picture staff chose there shows
+            // in the plan whenever the load would take it away.
+            $live = $this->brandImagesFromProfile($live ?? [], self::brandImagesOwned($managed));
+            $live = $live === [] && $row === null ? null : $live;
+        }
+        if ($item->key === self::HEADING_ITEM && $live !== null) {
+            $live = HeadingDecorInput::fields($live);
+        }
 
         $current = $live === null ? null : self::settingState($live, $managed);
         $desired = [];
@@ -1753,12 +2502,78 @@ final class Planner
 
                     continue;
                 }
-                $value = $this->urls->url($slot['key']);
+                $value = $this->mintedUrl($slot['key']);
             }
             $desired[$key] = $value;
         }
 
         return $this->decide($context, $item, $current, $this->asTheAdminStores($item, $desired, $managed, $live), $current === null ? null : $item->anchor(), null);
+    }
+
+    /**
+     * The brand images (logo, logo on a dark background, favicon, share image) a brand item owns: every one for an item that
+     * owns the whole value, only its managed ones otherwise. The item decides each of them: one its
+     * value leaves out or states null ends with no image (Applier::brandImages clears the picture).
+     *
+     * @param  list<string>|null  $managed
+     * @return list<string>
+     */
+    public static function brandImagesOwned(?array $managed): array
+    {
+        return $managed === null ? self::BRAND_IMAGES : array_values(array_intersect(self::BRAND_IMAGES, $managed));
+    }
+
+    /**
+     * The brand setting with each image the pack item owns (BRAND_IMAGES) that the
+     * setting no longer holds read from the site profile's picture, in the address form the plan
+     * writes: the loader (and the settings screen) store a brand image as the profile's picture and
+     * take its address out of the setting, so a brand image moved to the profile hashes as it did,
+     * and one the item no longer names shows as there, to be removed. An image the item does not own
+     * is never added. One read of the profile and one of its pictures (this website's, outside the
+     * Trash, pictures only), none when the setting still holds every owned image.
+     *
+     * @param  array<array-key, mixed>  $live
+     * @param  list<string>  $owned  the brand images the pack item owns (brandImagesOwned)
+     * @return array<array-key, mixed>
+     */
+    private function brandImagesFromProfile(array $live, array $owned): array
+    {
+        $columns = [];
+        foreach ($owned as $slot) {
+            $held = $live[$slot] ?? null;
+            if (! (is_string($held) && $held !== '')) {
+                $columns[$slot] = SiteProfile::IMAGE_COLUMNS[$slot];
+            }
+        }
+        $profile = $columns === [] ? null : $this->locked(SiteProfile::query())->first(array_values($columns));
+        if ($profile === null) {
+            return $live;
+        }
+        $ids = array_filter(array_map(fn (string $column): ?int => MediaRefs::id($profile->getAttribute($column)), $columns));
+        $keys = $ids === [] ? collect() : Media::query()->whereIn('id', array_values(array_unique($ids)))->where('mime', 'like', 'image/%')->pluck('storage_key', 'id');
+        foreach ($ids as $slot => $id) {
+            $key = $keys->get($id);
+            if (is_string($key)) {
+                $live[$slot] = $this->mintedUrl($key);
+            }
+        }
+
+        return $live;
+    }
+
+    /** A file's media address as the plan writes it into a setting, remembered so the loader can tell which file it names. */
+    private function mintedUrl(string $key): string
+    {
+        $url = $this->urls->url($key);
+        $this->minted[$url] = $key;
+
+        return $url;
+    }
+
+    /** The storage key of the file behind a media address this plan wrote into a setting, null for any other value. */
+    public function mintedKey(mixed $url): ?string
+    {
+        return is_string($url) ? ($this->minted[$url] ?? null) : null;
     }
 
     /**
@@ -1779,9 +2594,12 @@ final class Planner
      */
     private function asTheAdminStores(PackItem $item, array $desired, ?array $managed, ?array $live): array
     {
-        if ($item->key === 'setting:theme.heading_decor' || $item->key === 'setting:storefront.floating_contact') {
+        if ($item->key === self::HEADING_ITEM || $item->key === 'setting:storefront.floating_contact') {
             $whole = $managed === null ? $desired : array_replace($live ?? [], $desired);
-            if ($item->key === 'setting:theme.heading_decor') {
+            if ($item->key === self::HEADING_ITEM) {
+                if (! array_key_exists('mask_media', $desired)) {
+                    unset($whole['mask_media']); // a live value's older key, which nothing draws
+                }
                 try {
                     $stored = HeadingDecorInput::checked(array_combine(array_map('strval', array_keys($whole)), $whole)) ?? $whole;
                 } catch (SettingsChangeRejected $e) {
@@ -2276,7 +3094,27 @@ final class Planner
     private function addresses(array $items): array
     {
         $tree = $this->plannedTree($items);
-        $bindings = $this->sectionBindings();
+        $live = $bindings = $this->sectionBindings();
+        // Before any address is composed: a section the load removes leaves the bindings (when its
+        // removal holds), then a new binding that would take posts from another section or move a
+        // post's address drops out.
+        $freed = [];
+        $removals = $this->sectionRemovals($items, $tree, $bindings, $freed);
+        $sectionLines = $this->sectionMoves($items, $tree, $bindings, $live);
+        // A removal whose posts were to join a binding that just dropped out stays: nothing takes them.
+        foreach ($freed as $key => $categoryIds) {
+            foreach ($categoryIds as $id) {
+                $categoryKey = $this->taxonomyKey($id);
+                if ($this->nearestSection($categoryKey, $tree, $bindings) === null) {
+                    foreach ($categoryIds as $back) {
+                        $bindings[$back] = $live[$back];
+                    }
+                    $removals[$key] = ['without the section «'.substr($key, strlen('section:'))."», {$categoryKey} would belong to no section: the section the pack adds it to does not take it (its own line says why)", ''];
+                    break;
+                }
+            }
+        }
+        $sectionLines += $removals;
         $writing = array_values(array_filter($items, fn (PlanItem $planned): bool => $planned->writes()));
 
         $routed = $this->routedLocales($writing);
@@ -2325,6 +3163,12 @@ final class Planner
         $out = [];
         foreach ($items as $planned) {
             $key = $planned->item->key;
+            if (isset($sectionLines[$key])) {
+                [$conflict, $note] = $sectionLines[$key];
+                $out[] = $conflict !== null ? $planned->asConflict($conflict) : $planned->carrying([$note], null);
+
+                continue;
+            }
             if (isset($conflicts[$key])) {
                 $out[] = $planned->asConflict($conflicts[$key]);
 
@@ -2381,15 +3225,20 @@ final class Planner
     }
 
     /**
-     * The section built on each category (the first by display order), as SectionResolver reads it.
+     * The section that covers each category (content_section_categories, one at most), as
+     * SectionResolver reads it.
      *
      * @return array<int, array{key: string, type: string}>
      */
     private function sectionBindings(): array
     {
         $bindings = [];
-        foreach (ContentSection::query()->whereNotNull('taxonomy_id')->orderBy('sort_order')->orderBy('id')->get(['taxonomy_id', 'key', 'entry_type']) as $section) {
-            $bindings[Cast::int($section->taxonomy_id)] ??= ['key' => Cast::string($section->key), 'type' => $section->entry_type === 'page' ? 'pages' : 'posts'];
+        $rows = ContentSectionCategory::query()
+            ->join('content_sections as cs', fn (JoinClause $join) => $join->on('cs.id', '=', 'content_section_categories.content_section_id')
+                ->on('cs.site_id', '=', 'content_section_categories.site_id'))
+            ->toBase()->get(['content_section_categories.taxonomy_id', 'cs.key', 'cs.entry_type']);
+        foreach ($rows as $row) {
+            $bindings[Cast::int($row->taxonomy_id)] = ['key' => Cast::string($row->key), 'type' => $row->entry_type === 'page' ? 'pages' : 'posts'];
         }
 
         return $bindings;
@@ -2466,7 +3315,8 @@ final class Planner
 
     /**
      * A post's or product's address from its primary category in the planned tree — PathBuilder's
-     * presets (flat, category, category_path, base) and SectionResolver's section walk.
+     * presets (flat, category, category_path, base) and SectionResolver's section walk, with the
+     * sections this load builds.
      *
      * @param  array<string, array{id: int|null, parent: string|null, slugs: array<string, string>}>  $tree
      * @param  array<int, array{key: string, type: string}>  $bindings
@@ -2482,8 +3332,8 @@ final class Planner
             for ($cursor = $primary; $cursor !== null && isset($tree[$cursor]) && ! isset($seen[$cursor]); $cursor = $tree[$cursor]['parent']) {
                 $seen[$cursor] = true;
                 $id = $tree[$cursor]['id'];
-                if ($id !== null && isset($bindings[$id])) {
-                    $bound = $bindings[$id];
+                $bound = $this->plannedSections[$cursor] ?? ($id !== null ? $bindings[$id] ?? null : null);
+                if ($bound !== null) {
                     break;
                 }
             }
@@ -2654,8 +3504,9 @@ final class Planner
      *
      * @param  'post'|'product'  $kind
      * @param  list<int>  $taxonomyIds
+     * @param  bool  $published  only published items (what a relink re-syncs); false: every item that holds an address
      */
-    private function branchItems(string $kind, array $taxonomyIds): QueryBuilder
+    private function branchItems(string $kind, array $taxonomyIds, bool $published = true): QueryBuilder
     {
         [$pivot, $column, $table, $translations] = self::BRANCH_KINDS[$kind];
         $query = DB::table("{$pivot} as pv")
@@ -2665,8 +3516,10 @@ final class Planner
             ->where('pv.site_id', $this->site->id())
             ->where('pv.position', 0)
             ->whereIn('pv.taxonomy_id', $taxonomyIds)
-            ->where('it.status', 'published')
             ->whereNull('it.deleted_at');
+        if ($published) {
+            $query->where('it.status', 'published');
+        }
         if ($kind === 'post') {
             $query->where('it.type', 'post');
         }

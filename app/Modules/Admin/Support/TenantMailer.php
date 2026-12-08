@@ -2,6 +2,7 @@
 
 namespace App\Modules\Admin\Support;
 
+use App\Modules\Admin\Support\Mail\MailSendContext;
 use App\Modules\Shared\Contracts\TenantMailConfigurator;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
@@ -34,6 +35,8 @@ use Throwable;
  */
 final readonly class TenantMailer implements TenantMailConfigurator
 {
+    private const string OWN_FAILING_KEY = 'mail-own-outbox-failing:';
+
     public function __construct(
         private SettingsRepository $tenant,
         private PlatformSettings $platform,
@@ -44,17 +47,27 @@ final readonly class TenantMailer implements TenantMailConfigurator
      */
     public function resolve(): ?array
     {
-        $tenant = $this->tenant->get('email');
+        return $this->pick()[0];
+    }
+
+    /**
+     * The sender resolve() picks, and whether it is the site's own (not the platform's).
+     *
+     * @return array{0: array<string, mixed>|null, 1: bool}
+     */
+    private function pick(bool $platformOnly = false): array
+    {
+        $tenant = $platformOnly ? null : $this->tenant->get('email');
         if ($this->usable($tenant)) {
-            return $tenant;
+            return [$tenant, true];
         }
 
         $platform = $this->platform->get('email');
         if ($this->usable($platform)) {
-            return $platform;
+            return [$platform, false];
         }
 
-        return null;
+        return [null, false];
     }
 
     public function isConfigured(): bool
@@ -62,34 +75,140 @@ final readonly class TenantMailer implements TenantMailConfigurator
         return $this->resolve() !== null;
     }
 
-    public function apply(): bool
+    /**
+     * Whether mail can leave with this site's own sender as read by the caller (null = none), else
+     * with the platform's: the same order as resolve(), for a caller that already read the site row.
+     *
+     * @param  array<string, mixed>|null  $own
+     */
+    public function canSendWith(?array $own): bool
+    {
+        return $this->usable($own) || $this->usable($this->platform->get('email'));
+    }
+
+    /**
+     * When the site's own outbox is picked but cannot send (a revoked or expired sign-in, a key that
+     * no longer decrypts), mail leaves through the platform's shared outbox instead of being lost,
+     * and the «Email» page is told the own outbox is failing. A test send passes $fallback = false:
+     * it must report the outbox the site picked, not whichever one happened to work.
+     */
+    public function apply(bool $fallback = true): bool
+    {
+        return $this->configure($fallback, platformOnly: false);
+    }
+
+    /**
+     * For a mail that carries something acting on the person's account across every website (a
+     * password-reset link, an email-verification link, a sign-in code, a code that changes the sign-in
+     * email): it leaves only through the platform's shared outbox, never the website's own, so a
+     * website's mail server never sees it. The website's sender name stays; the address and the
+     * server are the platform's. No platform outbox → the log mailer, never the website's own. Nor
+     * does it carry the website's Reply-To (MailSendContext::$accountMail, read by SetTenantReplyTo).
+     */
+    public function applyPlatform(): bool
+    {
+        return $this->configure(false, platformOnly: true);
+    }
+
+    private function configure(bool $fallback, bool $platformOnly): bool
     {
         // Purge cached transports FIRST so a warmed Octane worker cannot reuse the previous
         // request/tenant's live transport object regardless of what we configure below.
         Mail::purge('smtp');
         Mail::purge('admin_xoauth2');
 
-        $cfg = $this->resolve();
+        // What is set up below is noted for the mail log and the daily limit (MailSendContext).
+        $context = app(MailSendContext::class);
+        $context->begin();
+        $context->accountMail = $platformOnly;
+
+        [$cfg, $siteOwn] = $this->pick($platformOnly);
         if ($cfg === null) {
             // No email override found anywhere in the resolution chain. Force the global
             // config to a safe no-op mailer so a previous request's SMTP config cannot
             // bleed through in the same Octane worker.
             config(['mail.default' => 'log']);
+            $context->applied('platform', 'log', 'config');
 
             return false;
         }
 
-        $applied = match ($cfg['method'] ?? 'smtp_password') {
-            'smtp_password' => $this->applySmtpPassword($cfg),
+        $applied = $this->applyConfig($cfg, $siteOwn);
+        $via = $siteOwn ? 'own' : 'platform';
+
+        if ($siteOwn) {
+            $this->noteOwnOutbox($applied);
+            $platform = $this->platform->get('email');
+            if (! $applied && $fallback && is_array($platform) && $this->usable($platform)) {
+                $applied = $this->applyConfig($platform, false);
+                $via = 'platform';
+            }
+        }
+
+        if (! $applied) {
+            // A sender that could not be set up may return before writing any config: never leave
+            // the previous request's live mailer (another site's server) in place in this worker.
+            config(['mail.default' => 'log']);
+            $context->applied($via, 'log', $context->hostRefused ? 'refused_host' : 'config');
+
+            return false;
+        }
+
+        $this->applyTenantIdentity();
+        $context->applied($via, Cast::string(config('mail.default')));
+
+        return true;
+    }
+
+    /**
+     * The outbox the website's next mail would try first: its own when one is set up and did not
+     * fail on its last send, else the platform's. For a record made after the send's own context is
+     * gone (a queued mail that failed for good); the send itself is told by apply().
+     *
+     * @return 'own'|'platform'
+     */
+    public function outbox(): string
+    {
+        return $this->pick()[1] && ! $this->ownOutboxFailing() ? 'own' : 'platform';
+    }
+
+    /** @param array<string, mixed> $cfg */
+    private function applyConfig(array $cfg, bool $siteOwn): bool
+    {
+        return match ($cfg['method'] ?? 'smtp_password') {
+            'smtp_password' => $this->applySmtpPassword($cfg, $siteOwn),
             'oauth2' => $this->applyOAuth2($cfg),
             default => false,
         };
+    }
 
-        if ($applied) {
-            $this->applyTenantIdentity();
+    /** Whether the site's own outbox failed on its last send (cleared by its next good one). */
+    public function ownOutboxFailing(): bool
+    {
+        $current = app(CurrentSite::class);
+
+        return $current->hasId() && Cache::has(self::OWN_FAILING_KEY.$current->id());
+    }
+
+    /** The website just set up or reconnected its own outbox: judge it again on its next send. */
+    public function forgetOwnOutboxFailing(): void
+    {
+        $this->noteOwnOutbox(true);
+    }
+
+    private function noteOwnOutbox(bool $ok): void
+    {
+        $current = app(CurrentSite::class);
+        if (! $current->hasId()) {
+            return;
         }
 
-        return $applied;
+        $key = self::OWN_FAILING_KEY.$current->id();
+        if ($ok) {
+            Cache::forget($key);
+        } else {
+            Cache::put($key, true, now()->addDays(7));
+        }
     }
 
     /**
@@ -131,16 +250,16 @@ final readonly class TenantMailer implements TenantMailConfigurator
      */
     private function usable(?array $cfg): bool
     {
-        if (! is_array($cfg)) {
+        // A website that picked the platform's shared outbox keeps its own setup stored, unused.
+        if (! is_array($cfg) || ($cfg['provider'] ?? null) === 'platform') {
             return false;
         }
 
         if (($cfg['method'] ?? 'smtp_password') === 'smtp_password') {
-            $smtp = Cast::arr($cfg['smtp'] ?? null);
-
             // A blank password is not a usable credential — fall through (tenant → platform → log)
             // rather than attempting SMTP auth (or decrypting an empty payload) and failing the send.
-            return ! empty($smtp['host']) && ! empty($smtp['username']) && ! empty($smtp['password']);
+            // A mail service's server comes from the relay table, its login from it or its own field.
+            return MailRelay::ready($cfg);
         }
 
         $oauth = Cast::arr($cfg['oauth'] ?? null);
@@ -151,12 +270,40 @@ final readonly class TenantMailer implements TenantMailConfigurator
     /**
      * @param  array<string, mixed>  $cfg
      */
-    private function applySmtpPassword(array $cfg): bool
+    private function applySmtpPassword(array $cfg, bool $siteOwn): bool
     {
-        $smtp = Cast::arr($cfg['smtp'] ?? null);
-        $from = $cfg['from_address'] ?? ($smtp['username'] ?? null);
+        // A mail service sends through its own relay, its server taken from the relay table, never
+        // from what is stored; «Email khác» through the server the website typed in.
+        $smtp = MailRelay::smtpOf($cfg);
+        $from = $cfg['from_address'] ?? MailRelay::defaultFrom($cfg);
+        $password = is_string($smtp['password'] ?? null) ? SecretCipher::decrypt($smtp['password']) : null;
         $port = Cast::int($smtp['port'] ?? null, 587);
         $encryption = is_string($smtp['encryption'] ?? null) ? $smtp['encryption'] : 'tls';
+
+        // A site's own server never leads to a private address or a non-mail port, even one saved
+        // before that was checked or whose name now resolves elsewhere: send nothing (log mailer).
+        // The platform's sender is the operator's and may be a relay on the private network.
+        if ($siteOwn) {
+            $guard = app(MailHostGuard::class);
+            $host = Cast::string($smtp['host'] ?? null);
+            $refusal = $guard->allowsPort($port) ? $guard->refusal($host) : 'port';
+            // A name that does not resolve right now (a passing DNS fault) is left to the connection:
+            // it fails there and the queued mail is tried again, instead of going to the log for good.
+            if ($refusal !== null && $refusal !== MailHostGuard::UNRESOLVABLE) {
+                config(['mail.default' => 'log']);
+                app(MailSendContext::class)->hostRefused = true;
+                // Mail is held back, so it must not vanish unseen (lead notices, password resets).
+                report(new MailHostRefused($host, $port, $refusal, app(CurrentSite::class)->hasId() ? app(CurrentSite::class)->id() : null));
+
+                return false;
+            }
+        }
+
+        // A stored password that no longer decrypts (a rotated key) reads as ''; sending would fail
+        // at the server, so count the sender as not set up and let apply() fall back.
+        if (is_string($smtp['password'] ?? null) && $smtp['password'] !== '' && $password === '') {
+            return false;
+        }
 
         config([
             'mail.default' => 'smtp',
@@ -169,8 +316,9 @@ final readonly class TenantMailer implements TenantMailConfigurator
             // value throws UnsupportedSchemeException. SSL or port 465 → smtps; otherwise smtp.
             'mail.mailers.smtp.scheme' => ($encryption === 'ssl' || $port === 465) ? 'smtps' : 'smtp',
             'mail.mailers.smtp.encryption' => $encryption,
-            'mail.mailers.smtp.username' => $smtp['username'] ?? null,
-            'mail.mailers.smtp.password' => is_string($smtp['password'] ?? null) ? SecretCipher::decrypt($smtp['password']) : null,
+            // Postmark's login is its key (never stored in the clear).
+            'mail.mailers.smtp.username' => MailRelay::loginIsKey(MailRelay::of($cfg)) ? $password : ($smtp['username'] ?? null),
+            'mail.mailers.smtp.password' => $password,
             'mail.from.address' => $from,
             'mail.from.name' => $cfg['from_name'] ?? config('admin.brand.name'),
         ]);
@@ -210,7 +358,9 @@ final readonly class TenantMailer implements TenantMailConfigurator
             'mail.mailers.admin_xoauth2.encryption' => $smtp['encryption'] ?? 'tls',
             'mail.mailers.admin_xoauth2.username' => $username,
             'mail.mailers.admin_xoauth2.access_token' => $accessToken,
-            'mail.from.address' => $cfg['from_address'] ?? $username,
+            // Google, Microsoft and Yahoo send only as the mailbox signed in, so its address is the
+            // sender (the Email screen shows it locked); a stored «Địa chỉ gửi đi» is for another outbox.
+            'mail.from.address' => $username,
             'mail.from.name' => $cfg['from_name'] ?? config('admin.brand.name'),
         ]);
 

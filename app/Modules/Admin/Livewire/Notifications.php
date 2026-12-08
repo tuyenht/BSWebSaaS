@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Livewire;
 
+use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\NotificationLink;
 use App\Modules\Admin\Support\NotificationRows;
 use App\Modules\Cms\Models\Entry;
@@ -422,8 +423,7 @@ final class Notifications extends Component
         $toAll = __('admin.ntf.see_all');
 
         return match ($this->tab) {
-            // The board's "Tùy chọn thông báo" lives on the account page, not built yet: no button.
-            'tat-ca' => $state('ri-notification-off', 'all'),
+            'tat-ca' => $state('ri-notification-off', 'all', __('admin.ntf.prefs'), AdminPlane::route('account', ['tab' => 'prefs'])),
             'chua-doc' => $state('ri-check-double', 'unread', $toAll, all: true),
             'duyet-bai' => match (true) {
                 app(ReviewQueue::class)->activeWorkflows()->isEmpty() => $state('ri-send-plane', 'wf_off', $toAll, all: true),

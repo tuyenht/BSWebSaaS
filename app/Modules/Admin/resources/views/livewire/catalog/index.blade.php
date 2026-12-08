@@ -155,26 +155,17 @@
 @endphp
 <div class="catalog-index flex flex-col gap-3">
 
-    <header class="flex flex-col gap-1">
-        <nav aria-label="{{ __('admin.breadcrumb') }}" class="hidden text-caption text-text-muted min-[600px]:block">
-            <div class="flex items-center gap-1.5">
-                <a href="{{ route('admin.dashboard') }}" wire:navigate class="hit-area inline-flex items-center gap-1 transition-colors hover:text-primary-text">
-                    <x-bs-admin::icon name="home" class="size-3.5" /> {{ __('admin.breadcrumb_home') }}
-                </a>
-                <x-bs-admin::icon name="chevron-right" class="size-3.5 text-placeholder" />
-                <span class="font-medium">{{ $title }}</span>
-            </div>
-        </nav>
-        <x-bs-admin::title-row :title="$title">
-            @if ($canManage)
-                <x-bs-admin::button color="primary" class="shrink-0" :href="route('admin.catalog.create')"
-                    :label="__('catalog.create_new')" :short="__('admin.list.add_short')">
-                    <x-bs-admin::icon name="ri-add" class="size-4" />
-                </x-bs-admin::button>
-            @endif
-        </x-bs-admin::title-row>
-        <p class="m-0 text-body text-text-muted [overflow-wrap:anywhere]">{{ __('catalog.desc') }}</p>
-    </header>
+    <x-bs-admin::screen-head :title="$title" gap="0.75rem"
+        :crumb="[['label' => $title, 'url' => route('admin.catalog.index')], ['label' => __('admin.list')]]"
+        :desc="__('catalog.desc')" :mdesc="__('catalog.mdesc')"
+        :guide="\App\Modules\Admin\Support\Guide\ScreenGuide::print('products', $title)">
+        @if ($canManage)
+            <x-bs-admin::button color="primary" class="shrink-0" :href="route('admin.catalog.create')" data-guide="add"
+                :label="__('catalog.create_new')" :short="__('admin.list.add_short')">
+                <x-bs-admin::icon name="ri-add" class="size-4" />
+            </x-bs-admin::button>
+        @endif
+    </x-bs-admin::screen-head>
 
     @if ($failed)
         <x-bs-admin::card flush role="alert" data-state="error" class="min-w-0 p-6 text-center">
@@ -198,7 +189,7 @@
         </x-bs-admin::card>
     @else
     <div class="min-w-0 min-[600px]:rounded-md min-[600px]:border min-[600px]:border-border min-[600px]:bg-surface min-[600px]:pb-4 min-[600px]:shadow-card">
-        <x-bs-admin::group-row :groups="$groups" :active="$tab" model="tab" :label="__('catalog.groups_label')" />
+        <x-bs-admin::group-row :groups="$groups" :active="$tab" model="tab" :label="__('catalog.groups_label')" data-guide="tabs" />
 
         {{-- What shows on each product follows the list's own width: below 600 the member's card choice, 600–899
              every detail, from 900 their column choice (both kept in their own preferences). --}}
@@ -245,15 +236,15 @@
             <div class="flex flex-col gap-3 pb-3 min-[600px]:px-4 min-[600px]:pt-4 min-[900px]:pt-3 @min-[56.25rem]/lt:flex-row @min-[56.25rem]/lt:flex-wrap @min-[56.25rem]/lt:items-center">
                 <div class="min-w-0 text-body @min-[56.25rem]/lt:min-w-[19em] @min-[56.25rem]/lt:max-w-[30em] @min-[56.25rem]/lt:flex-[999_1_19em] @min-[56.25rem]/lt:[&:has(+[data-below='1'])]:max-w-none">
                     <x-bs-admin::search id="catalog-search" :label="__('catalog.search_label')" :placeholder="__('catalog.search_hint')"
-                        :clear-label="__('catalog.search_clear')" clear-action="$set('search', '')" :clear-on="trim($search) !== ''" wire:model.live.debounce.300ms="search" />
+                        :clear-label="__('catalog.search_clear')" clear-action="$set('search', '')" :clear-on="trim($search) !== ''" wire:model.live.debounce.300ms="search" data-guide="search" />
                 </div>
                 <x-bs-admin::tool-row class="@min-[56.25rem]/lt:min-w-0 @min-[56.25rem]/lt:flex-[1_1_auto] @min-[56.25rem]/lt:flex-wrap @min-[56.25rem]/lt:gap-3">
                     @if ($canManage && $pageUlids !== [])
                         <div class="min-w-0 @min-[56.25rem]/lt:hidden">
-                            <x-bs-admin::list.check :checked="$allState" :label="$selLabel" :aria-label="$selAria" visible wire:click="{{ $selectCall }}" />
+                            <x-bs-admin::list.check :checked="$allState" :label="$selLabel" :aria-label="$selAria" visible wire:click="{{ $selectCall }}" data-guide="bulk-all" />
                         </div>
                     @endif
-                    <x-bs-admin::filter-panel class="ms-auto flex-nowrap min-[900px]:min-w-0 min-[900px]:shrink min-[900px]:flex-wrap @min-[56.25rem]/lt:ms-0 @min-[56.25rem]/lt:min-w-0 @min-[56.25rem]/lt:shrink @min-[56.25rem]/lt:flex-wrap" :sections="$sections"
+                    <x-bs-admin::filter-panel opens="sheet" class="ms-auto flex-nowrap min-[900px]:min-w-0 min-[900px]:shrink min-[900px]:flex-wrap @min-[56.25rem]/lt:ms-0 @min-[56.25rem]/lt:min-w-0 @min-[56.25rem]/lt:shrink @min-[56.25rem]/lt:flex-wrap" :sections="$sections"
                         :active="$filterCount" :active-narrow="$filterCountNarrow" clear="clearAllFilters" :clear-closes="true" :results="__('catalog.show_n', ['n' => $fmt($matchCount), 'unit' => $noun])" />
                     <x-bs-admin::sort-menu class="@min-[56.25rem]/lt:ms-auto @min-[56.25rem]/lt:in-data-[below=1]:ms-0" :options="$sortOptions" :active="$sortOn" :lit="! $sortIsDefault" set="setSort" />
                     <x-bs-admin::cols-menu class="hidden @min-[56.25rem]/lt:block" id="catalog-cols" :selected="$cols"
@@ -267,17 +258,14 @@
                 :chips="$chips" :clear="$filtering ? 'clearAllFilters' : null" />
 
             @if ($tab === 'trash')
-                <div class="mb-3 flex items-start gap-2.5 rounded-md border border-border bg-surface-muted px-3 py-2 text-caption text-text min-[600px]:mx-4">
-                    <x-bs-admin::icon name="ri-time" class="mt-px size-[min(1.5rem,calc(1rem+var(--user-text-boost)))] shrink-0 text-info-text" />
-                    <span class="min-w-0 flex-1">{{ __('catalog.trash_auto_note', ['days' => \App\Modules\Catalog\Support\ProductTrash::DAYS]) }}</span>
-                </div>
+                <x-bs-admin::trash-note class="min-[600px]:mx-4" :text="__('catalog.trash_auto_note', ['days' => \App\Modules\Catalog\Support\ProductTrash::DAYS])" />
             @endif
 
             @if ($pickedN > 0 && $bulk !== [])
                 <x-bs-admin::list.bulk :label="__('catalog.bulk_region')" :status="__('catalog.bulk_selected', ['count' => $num($pickedN)])" :clear-label="__('catalog.bulk_clear')" :skip="$bulkSkip">
                     @foreach ($bulk as $action)
                         <x-bs-admin::button size="sm" variant="soft" :color="$action['color']" :title="$action['title']" aria-disabled="{{ $action['ok'] > 0 ? 'false' : 'true' }}"
-                            class="aria-disabled:opacity-60" x-on:click="{{ $action['click'] }}">
+                            x-on:click="{{ $action['click'] }}">
                             <x-bs-admin::icon :name="$action['icon']" class="size-4" /> {{ $action['label'] }}
                         </x-bs-admin::button>
                     @endforeach
@@ -397,11 +385,14 @@ JS, ['@ULID@' => (string) Js::from($product->ulid)]) : '{}';
                         $whenText = $stampText === null ? null : ($trashed ? __('catalog.trash_days_left', ['n' => \App\Modules\Catalog\Support\ProductTrash::daysLeft($stamp, $nowAt)]) : __('catalog.updated_at', ['date' => $stampText]));
                         $whenTitle = $stampText === null ? null : ($trashed ? __('catalog.trashed_at_title', ['date' => $stampText]) : __('catalog.updated_full', ['date' => $stampText]));
                         $whenCard = $trashed || $stamp === null ? $whenText : $editedShort($stamp);
+                        // taken down at its end time (board 08): «Hết hạn dd/mm/yyyy» under the pill and in the card's line; the pill stays
+                        $expiredText = $trashed || $product->status !== 'archived' || $product->expires_at === null || $product->expires_at->isFuture()
+                            ? null : __('catalog.list_expired', ['date' => app(\App\Modules\Tenancy\Context\SiteTime::class)->forDisplay($product->expires_at)?->format('d/m/Y')]);
                     @endphp
                     <x-bs-admin::list.row wire:key="{{ $rowKey }}" data-row-ulid="{{ $product->ulid }}" :selected="in_array($product->ulid, $picked, true)" :data-name="$quickEdit ? $name : null" :data-slug="$quickEdit ? ($slugLeaf ?? '') : null" x-data="{{ $rowX }}">
                         @if ($canManage)
                             <x-bs-admin::list.cell col="chk">
-                                <x-bs-admin::list.check :checked="in_array($product->ulid, $picked, true)" :label="__('catalog.bulk_sel_named', ['name' => $name])" wire:click="toggleSelect(['{{ $product->ulid }}'])" />
+                                <x-bs-admin::list.check :checked="in_array($product->ulid, $picked, true)" :label="__('catalog.bulk_sel_named', ['name' => $name])" wire:click="toggleSelect(['{{ $product->ulid }}'])" data-guide="row-check" />
                             </x-bs-admin::list.cell>
                         @endif
                         <x-bs-admin::list.cell col="main">
@@ -415,7 +406,7 @@ JS, ['@ULID@' => (string) Js::from($product->ulid)]) : '{}';
                                 @endif
                                 <div class="min-w-0 flex-1">
                                     <div @if ($quickEdit) x-show="! editing" @endif>
-                                    <x-bs-admin::list.name :href="$canManage && ! $trashed ? route('admin.catalog.edit', ['ulid' => $product->ulid]) : null" :act="$canManage && $trashed ? 'trashedNote' : null"
+                                    <x-bs-admin::list.name data-guide="row-open" :href="$canManage && ! $trashed ? route('admin.catalog.edit', ['ulid' => $product->ulid]) : null" :act="$canManage && $trashed ? 'trashedNote' : null"
                                             :quick-edit="$quickEdit ? __('catalog.quick_edit_named', ['name' => $name]) : null">{{ $name }}</x-bs-admin::list.name>
                                     </div>
                                     @if ($quickEdit)
@@ -442,7 +433,7 @@ JS, ['@ULID@' => (string) Js::from($product->ulid)]) : '{}';
                                                 @unless ($trashed)
                                                     <button type="button" class="list-cpy" title="{{ __('catalog.copy_slug') }}" aria-label="{{ __('catalog.copy_slug_aria', ['url' => $fullShown]) }}"
                                                         x-on:click="copy({{ Js::from($fullUrl) }})">
-                                                        <x-bs-admin::icon name="ri-file-copy" class="size-[calc(1rem+var(--user-text-boost))]" />
+                                                        <x-bs-admin::icon name="ri-file-copy" class="size-ic" />
                                                     </button>
                                                 @endunless
                                             </span>
@@ -472,6 +463,9 @@ JS, ['@ULID@' => (string) Js::from($product->ulid)]) : '{}';
                                         @if ($tags !== [])
                                             <span class="list-m" data-for="badge" x-show="vBadge">{{ collect($tags)->pluck('l')->implode(', ') }}</span>
                                         @endif
+                                        @if ($expiredText)
+                                            <span class="list-m" data-for="when" data-expired>{{ $expiredText }}</span>
+                                        @endif
                                         @if ($whenCard)
                                             <span class="list-m" data-for="when">{{ $whenCard }}</span>
                                         @endif
@@ -499,7 +493,7 @@ JS, ['@ULID@' => (string) Js::from($product->ulid)]) : '{}';
                                 @if ($oldText !== null)<span class="sp-old">{{ $oldText }}</span>@endif
                             </x-bs-admin::list.cell>
                             <x-bs-admin::list.cell col="stock">
-                                <span class="sp-stk" data-k="{{ $stockKind }}"><x-bs-admin::icon :name="$stockIcon" class="size-[calc(1rem+var(--user-text-boost))] shrink-0" />{{ $stockText }}</span>
+                                <span class="sp-stk" data-k="{{ $stockKind }}"><x-bs-admin::icon :name="$stockIcon" class="size-ic shrink-0" />{{ $stockText }}</span>
                             </x-bs-admin::list.cell>
                         @endif
                         <x-bs-admin::list.cell col="badge">
@@ -518,9 +512,12 @@ JS, ['@ULID@' => (string) Js::from($product->ulid)]) : '{}';
                                     <div x-data="{ open: false, up: false, close(back) { this.open = false; if (back) { this.$refs.pill.focus() } } }" x-on:click.outside="open = false" x-on:keydown.escape="if (open) { $event.stopPropagation(); close(true) }" class="relative inline-block">
                                         <x-bs-admin::status-pill button x-ref="pill" :status="$product->status" aria-haspopup="menu" x-bind:aria-expanded="open.toString()" aria-label="{{ __('catalog.status_pill_name', ['status' => $statusText($product->status)]) }}" title="{{ __('catalog.status_menu_label') }}"
                                             x-on:click="up = window.innerHeight - $el.getBoundingClientRect().bottom < 240; open = ! open; open && $nextTick(() => $focus.within($refs.menu).first())">{{ $statusText($product->status) }}</x-bs-admin::status-pill>
-                                        <x-bs-admin::list.menu class="absolute left-0 z-30 mt-1 w-64 rounded-lg border border-border bg-surface p-1 shadow-lg" x-bind:class="up && 'bottom-full mb-1 mt-0'" :label="__('catalog.status_menu_label')">
+                                        <x-bs-admin::list.menu class="list-stm absolute left-0 z-30 mt-1 w-64 max-w-[calc(100vw-2rem)] rounded-lg border border-border bg-surface p-1 shadow-lg" x-bind:class="up && 'bottom-full mb-1 mt-0'" :label="__('catalog.status_menu_label')" on-open>
+                                            {{-- the menu's own name says the same, so a screen reader hears it once --}}
+                                            <div class="list-lmh" aria-hidden="true">{{ __('catalog.status_menu_label') }}</div>
                                             @foreach ($statusMoves[$product->status] as $move)
                                                 <button type="button" role="menuitem" x-on:click="$wire.setStatus({{ Js::from($product->ulid) }}, {{ Js::from($move) }})" class="list-mi rounded">
+                                                    <x-bs-admin::status-pill dot :status="$move" />
                                                     <span class="flex min-w-0 flex-col text-left">
                                                         <span class="font-medium">{{ __('catalog.move_'.$move) }}</span>
                                                         <span class="text-caption text-text-muted">{{ __('catalog.move_'.$move.'_hint') }}</span>
@@ -537,6 +534,11 @@ JS, ['@ULID@' => (string) Js::from($product->ulid)]) : '{}';
                                 <div class="list-st-meta" title="{{ $whenTitle }}">
                                     <x-bs-admin::icon name="ri-history" class="size-3 shrink-0" />
                                     <span>{{ $whenText }}</span>
+                                </div>
+                            @endif
+                            @if ($expiredText)
+                                <div class="list-st-meta" data-expired>
+                                    <span>{{ $expiredText }}</span>
                                 </div>
                             @endif
                         </x-bs-admin::list.cell>
@@ -592,7 +594,11 @@ JS, ['@ULID@' => (string) Js::from($product->ulid)]) : '{}';
                                                 <x-bs-admin::list.menu-item icon="ri-file-copy" x-show="mode === 'card'" x-on:click="copy({{ Js::from($fullUrl) }})">{{ __('catalog.copy_path') }}</x-bs-admin::list.menu-item>
                                             @endif
                                             @if ($fullUrl !== null || $live || $previewUrl !== null)
-                                                <x-bs-admin::list.menu-sep x-show="{{ $fullUrl !== null ? "mode === 'card'".($live || $previewUrl !== null ? ' || ! xvVis' : '') : '! xvVis' }}" />
+                                                @php
+                                                    // built here: a double quote inside a component attribute's echo ends the attribute
+                                                    $sepShow = $fullUrl !== null ? 'mode === \'card\''.($live || $previewUrl !== null ? ' || ! xvVis' : '') : '! xvVis';
+                                                @endphp
+                                                <x-bs-admin::list.menu-sep x-show="{{ $sepShow }}" />
                                             @endif
                                             <x-bs-admin::list.menu-item icon="ri-star" wire:click="toggleFlag('{{ $product->ulid }}', 'featured', {{ $product->is_featured ? 'false' : 'true' }})">{{ __($product->is_featured ? 'catalog.flag_remove_featured' : 'catalog.flag_add_featured') }}</x-bs-admin::list.menu-item>
                                             <x-bs-admin::list.menu-item icon="ri-fire" wire:click="toggleFlag('{{ $product->ulid }}', 'best', {{ $product->is_bestseller ? 'false' : 'true' }})">{{ __($product->is_bestseller ? 'catalog.flag_remove_best' : 'catalog.flag_add_best') }}</x-bs-admin::list.menu-item>

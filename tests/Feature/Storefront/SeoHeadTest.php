@@ -8,9 +8,11 @@ use App\Modules\Provisioning\Actions\ProvisionSite;
 use App\Modules\Provisioning\Data\ProvisionSiteData;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\Site;
+use App\Modules\Tenancy\Models\SiteProfile;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Chrome\StorefrontChrome;
 use Illuminate\Support\Facades\DB;
+use Tests\Fixtures\StorefrontCards;
 
 /*
  * SEO head baseline (PR-A): every storefront page emits canonical + Open Graph through the
@@ -99,7 +101,7 @@ it('emits canonical + OG article + BreadcrumbList on a post, no extra queries', 
             ->toContain('<nav class="sf-crumbs sf-crumbs--dark post-band__crumbs"');  // the visible trail
     });
 
-    expect($count)->toBeLessThanOrEqual(18);   // SEO reuses resolved data → no new queries (+2: previous, next, related)
+    expect($count)->toBeLessThanOrEqual(19);   // SEO reuses resolved data → no new queries (+2: previous, next, related; +1: the post's tags)
 });
 
 it('emits canonical + OG website + BreadcrumbList on a category list', function (): void {
@@ -147,7 +149,27 @@ it('uses the tenant brand favicon when set, and the platform file only as fallba
     $html = $this->get('http://anvinh.platform.test/')->assertOk()->getContent();
     expect($html)->toContain('<link rel="icon" href="/favicon.ico"');
 
-    // A tenant that sets brand.favicon gets its own icon — no platform branding leak.
+    // A tenant that sets its favicon gets its own icon — no platform branding leak. The profile's row
+    // names it: an address in general.brand, which used to be read, shows nothing.
+    $site = Site::query()->firstWhere('name', 'An Vinh');
+    app(Tenancy::class)->enter($site->id, function (): void {
+        SiteSetting::query()->updateOrCreate(
+            ['group_name' => 'general', 'key' => 'brand'],
+            ['value' => ['name' => 'An Vinh', 'favicon' => 'https://files.example.test/an-vinh/brand/logo-64.png']],
+        );
+    });
+    StorefrontCards::pinMediaConfig();
+    app(Tenancy::class)->enter($site->id, function (): void {
+        (SiteProfile::query()->first() ?? new SiteProfile)->fill(['favicon_media_id' => StorefrontCards::media('bieu-tuong', 64, 64)->id])->save();
+    });
+
+    $html = $this->get('http://anvinh.platform.test/')->assertOk()->getContent();
+    expect($html)->toMatch('#<link rel="icon" href="https://files\.test/[^"]*bieu-tuong-#');
+    expect($html)->not->toContain('<link rel="icon" href="/favicon.ico"')->not->toContain('logo-64.png');
+});
+
+it('shows the platform favicon for a site whose only favicon is an address in general.brand', function (): void {
+    seoProvision();
     $site = Site::query()->firstWhere('name', 'An Vinh');
     app(Tenancy::class)->enter($site->id, function (): void {
         SiteSetting::query()->updateOrCreate(
@@ -157,8 +179,7 @@ it('uses the tenant brand favicon when set, and the platform file only as fallba
     });
 
     $html = $this->get('http://anvinh.platform.test/')->assertOk()->getContent();
-    expect($html)->toContain('<link rel="icon" href="https://files.example.test/an-vinh/brand/logo-64.png"');
-    expect($html)->not->toContain('<link rel="icon" href="/favicon.ico"');
+    expect($html)->toContain('<link rel="icon" href="/favicon.ico"')->not->toContain('logo-64.png');
 });
 
 it('preloads the one Inter Latin and Vietnamese file only for a site whose font is Inter', function (): void {

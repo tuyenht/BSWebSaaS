@@ -2,6 +2,7 @@
 
 namespace App\Modules\Media\Models;
 
+use App\Modules\Media\Services\PdfPages;
 use App\Modules\Shared\Concerns\HasUlidColumn;
 use App\Modules\Tenancy\Concerns\BelongsToSite;
 use Illuminate\Database\Eloquent\Model;
@@ -34,6 +35,7 @@ use Illuminate\Support\Str;
  * @property int $position
  * @property array<string, string> $alt
  * @property array<string, string> $title
+ * @property array<array-key, mixed> $meta
  */
 final class Media extends Model
 {
@@ -47,6 +49,15 @@ final class Media extends Model
      * point where screen readers and search snippets cut it off.
      */
     public const int ALT_MAX_LENGTH = 188;
+
+    /**
+     * The recommended alt length the cap above is built from: past it the drawer's «n/188» counter
+     * turns to the warning colour (design board 12 draws the warning above 150).
+     */
+    public const int ALT_RECOMMENDED_LENGTH = 150;
+
+    /** The longest picture title (one locale) an admin may save (design board 12 «Tiêu đề ảnh»). */
+    public const int TITLE_MAX_LENGTH = 120;
 
     /** Sniffed mime → the extension label the library groups/badges by ("Định dạng" filter). */
     public const array MIME_EXT_LABELS = [
@@ -68,6 +79,13 @@ final class Media extends Model
 
     #[\Override]
     protected $guarded = [];
+
+    /**
+     * Set by TrashMedia and PurgeMedia on a row their own look (taken under its row lock) found not to
+     * be a brand image, so MediaObserver's last check does not ask again for each file. Never stored;
+     * the observer uses it once (BrandMediaIds).
+     */
+    private bool $brandImageCleared = false;
 
     /**
      * @return array<string, string>
@@ -116,6 +134,21 @@ final class Media extends Model
         });
     }
 
+    /** Marks this row as looked at and found not to be one of the website's brand images. */
+    public function clearAsNotBrandImage(): void
+    {
+        $this->brandImageCleared = true;
+    }
+
+    /** Whether a chokepoint cleared this row (clearAsNotBrandImage), forgetting it: one delete per mark. */
+    public function takeBrandImageClearance(): bool
+    {
+        $cleared = $this->brandImageCleared;
+        $this->brandImageCleared = false;
+
+        return $cleared;
+    }
+
     /**
      * Every soft attachment of this master (a mediable points back via media_id).
      *
@@ -136,10 +169,34 @@ final class Media extends Model
         return $this->belongsTo(MediaFolder::class, 'folder_id');
     }
 
+    /**
+     * A PDF's page count (meta.pages, filled by a queued count after upload), or null for anything
+     * else, a PDF not counted (yet), or a stored value that is not a sensible count.
+     */
+    public function pageCount(): ?int
+    {
+        if ($this->mime !== PdfPages::MIME) {
+            return null;
+        }
+
+        return PdfPages::valid($this->meta['pages'] ?? null);
+    }
+
     /** Extension badge for this master ("jpg", "pdf"…) — unmapped mimes fall back to the subtype. */
     public function extLabel(): string
     {
         return self::MIME_EXT_LABELS[$this->mime] ?? Str::after($this->mime, '/');
+    }
+
+    /** The name a download of this file is saved under: the uploaded name, else its slug (or ulid) and type. */
+    public function downloadName(): string
+    {
+        $name = $this->original_filename;
+        if ($name !== null && $name !== '') {
+            return $name;
+        }
+
+        return ($this->slug !== null && $this->slug !== '' ? $this->slug : $this->ulid).'.'.$this->extLabel();
     }
 
     /**

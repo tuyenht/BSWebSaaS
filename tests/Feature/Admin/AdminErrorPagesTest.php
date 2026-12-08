@@ -6,6 +6,7 @@ use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Http\Middleware\SetCurrentSite;
+use Dom\HTMLDocument;
 use Illuminate\Http\Exceptions\ThrottleRequestsException;
 use Illuminate\Http\Request;
 use Illuminate\Log\Events\MessageLogged;
@@ -79,17 +80,17 @@ function assertNoLeak(string $html): void
 }
 
 it('shows "no permission" inside the admin frame with the member\'s role and who may', function (): void {
-    errorMember('editor', ['entries.view']);
+    errorMember('editor', ['menus.manage']);
     $member = errorMember('media-only', ['media.view']);
 
-    $html = $this->actingAs($member)->get('http://a.test/admin/content')
+    $html = $this->actingAs($member)->get('http://a.test/admin/menus')
         ->assertForbidden()
         ->assertHeader('Cache-Control', 'no-store, private')
         ->getContent();
 
     expect($html)
         ->toContain('data-te-page="noperm"')
-        ->toContain(e(__('errors.noperm.title', ['screen' => __('errors.screen.content')])))
+        ->toContain(e(__('errors.noperm.title', ['screen' => __('admin.menu_builder')])))
         ->toContain(e(__('errors.noperm.line', ['role' => 'media-only'])))
         ->toContain('te-chip')
         ->toContain('editor')
@@ -121,11 +122,11 @@ it('keeps sending a guest to the sign-in', function (): void {
 it('speaks the member\'s admin language', function (): void {
     $member = errorMember('media-only', ['media.view']);
 
-    $html = $this->actingAs($member)->withSession(['locale' => 'en'])->get('http://a.test/admin/content')
+    $html = $this->actingAs($member)->withSession(['locale' => 'en'])->get('http://a.test/admin/menus')
         ->assertForbidden()->getContent();
 
     $en = json_decode((string) file_get_contents(lang_path('en.json')), true);
-    expect($html)->toContain(e(str_replace(':screen', $en['errors.screen.content'], $en['errors.noperm.title'])));
+    expect($html)->toContain(e(str_replace(':screen', $en['admin.menu_builder'], $en['errors.noperm.title'])));
 });
 
 it('shows "not found" with the trash and the list for a member who may delete', function (): void {
@@ -335,6 +336,21 @@ it('shows a fault with a short reference and support, and nothing internal', fun
     assertNoLeak($html);
 });
 
+it('draws no trail on an error page inside the frame, so nothing repeats its heading', function (): void {
+    errorMember('editor', ['entries.view']);
+    $member = errorMember('media-only', ['media.view']);
+    $trails = fn (string $html): int => count(HTMLDocument::createFromString($html, LIBXML_NOERROR)->querySelectorAll('nav[aria-label="'.__('admin.breadcrumb').'"]'));
+
+    $fault = (string) $this->actingAs($member)->get('http://a.test/admin/_fault/boom')->assertStatus(500)->getContent();
+    $busy = (string) $this->actingAs($member)->get('http://a.test/admin/_fault/busy')->assertStatus(429)->getContent();
+    $noperm = (string) $this->actingAs($member)->get('http://a.test/admin/menus')->assertForbidden()->getContent();
+
+    foreach (['e500' => $fault, 'rate' => $busy, 'noperm' => $noperm] as $page => $html) {
+        expect($html)->toContain('data-te-page="'.$page.'"')->toContain('bsSession(') // inside the frame…
+            ->and($trails($html))->toBe(0, $page);                                     // …with no trail
+    }
+});
+
 it('writes the reference on the page to the log, and gives a later abort(500) its own', function (): void {
     $member = errorMember();
     $earlier = null;
@@ -470,6 +486,60 @@ it('answers an unknown console address with "not found" for a guest and "no perm
     expect(session('url.intended'))->toBeNull();
 
     $this->actingAs(User::factory()->create())->get($platform.'/khong-co')->assertForbidden();
+});
+
+it('sends the website admin address typed on the console host to the console', function (): void {
+    $operator = User::factory()->create();
+    app(PlatformAccess::class)->onPlatform(fn () => $operator->assignRole('super_admin'));
+    $platform = 'http://'.config('tenancy.platform_host');
+
+    // The console host carries no website, so «/admin» there means the console: signed in it opens
+    // the console, a guest signs in and then lands on the console (not on a "not found" page).
+    foreach (['/admin', '/admin/'] as $path) {
+        $this->actingAs($operator)->get($platform.$path)->assertRedirect(route('platform.tenants.index'));
+    }
+    // A deeper «/admin/…» there is an unknown console address: back to the console with a notice.
+    foreach (['/admin/content', '/admin/login'] as $path) {
+        $this->actingAs($operator)->withHeaders(navigation())->get($platform.$path)
+            ->assertRedirect(route('platform.tenants.index'))
+            ->assertSessionHas('admin.notice', __('errors.unknown_address'));
+    }
+    $this->flushHeaders();
+
+    auth()->logout();
+    $this->flushSession();
+    $this->get($platform.'/admin')->assertRedirect(route('platform.tenants.index'));
+    $this->get(route('platform.tenants.index'))->assertRedirect(route('platform.login'));
+    expect(session('url.intended'))->toBe(route('platform.tenants.index'));
+    // …and a guest's deeper address is "not found", with no sign-in asked for.
+    $this->flushSession();
+    $this->withHeaders(navigation())->get($platform.'/admin/content')->assertNotFound();
+    expect(session('url.intended'))->toBeNull();
+    $this->flushHeaders();
+
+    // A website's own /admin is untouched.
+    $this->flushSession();
+    $this->get('http://a.test/admin')->assertRedirect('http://a.test/admin/login');
+    $this->get('http://a.test/admin/login')->assertOk();
+});
+
+it('speaks Vietnamese on an admin error page that has no website and no chosen language', function (): void {
+    config(['app.locale' => 'en']);
+    $vi = json_decode((string) file_get_contents(lang_path('vi.json')), true);
+
+    // A signed-in admin address on a host that is no website: the fault comes before any language
+    // was set (the console showed this page in English while the app's own default was 'en').
+    $html = $this->actingAs(User::factory()->create())->withHeaders(navigation())->get('http://no-such-site.test/admin/content')
+        ->assertNotFound()->getContent();
+
+    expect($html)->toContain(e($vi['errors.notfound.title']));
+
+    // The member's own saved language still wins over that default.
+    $en = json_decode((string) file_get_contents(lang_path('en.json')), true);
+    $html = $this->actingAs(User::factory()->create(['preferences' => ['locale' => 'en']]))->withHeaders(navigation())
+        ->get('http://no-such-site.test/admin/content')->assertNotFound()->getContent();
+
+    expect($html)->toContain(e($en['errors.notfound.title']));
 });
 
 it('keeps no page to come back to that walks out of the admin or into the sign-in pages', function (): void {

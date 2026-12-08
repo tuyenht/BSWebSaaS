@@ -4,18 +4,15 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Livewire;
 
+use App\Modules\Admin\Livewire\Concerns\RestoresSettingsSection;
+use App\Modules\Admin\Livewire\Concerns\ShowsSettingsToast;
 use App\Modules\Admin\Livewire\Concerns\WithMediaLibraryPicker;
-use App\Modules\Admin\Support\Settings\ResetSettingsSection;
 use App\Modules\Admin\Support\Settings\SetBrandImages;
 use App\Modules\Admin\Support\Settings\SetPhoneMenuStyle;
 use App\Modules\Admin\Support\Settings\SettingsChangeRejected;
-use App\Modules\Admin\Support\Settings\SettingsStamp;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Shared\Support\Cast;
-use App\Modules\Tenancy\Context\SiteIdentity;
-use App\Modules\Tenancy\Context\SiteLocale;
-use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Models\SiteProfile;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Chrome\StorefrontChrome;
@@ -35,8 +32,7 @@ use Livewire\Component;
  * like any field, and saved in one step through SetBrandImages, which looks every key up again in
  * the site's media scope: another site's picture, one in the trash or a file that is not a picture
  * is refused under its slot and nothing is written. "Gỡ ảnh" empties a slot (the picture stays in
- * the library). A logo or favicon that is still the older general.brand URL shows in its slot, so
- * it can be replaced or removed here.
+ * the library).
  *
  * A second card, "Đầu trang & menu điện thoại", switches the site search on or off ("Có tìm kiếm": the
  * header's magnifier, the search page and the 404 page's box) and sets the phone menu's tone (Theo đầu
@@ -54,6 +50,8 @@ use Livewire\Component;
 #[Layout('admin::layouts.app')]
 final class WebsiteAppearanceSettings extends Component
 {
+    use RestoresSettingsSection;
+    use ShowsSettingsToast;
     use WithMediaLibraryPicker {
         openImagePicker as private openLibrary;
         togglePickerItem as private toggleLibraryItem;
@@ -61,15 +59,6 @@ final class WebsiteAppearanceSettings extends Component
 
     /** The slots of this page, in the page's order (SiteProfile::IMAGE_COLUMNS keys). */
     public const array SLOTS = ['logo', 'logo_dark', 'favicon'];
-
-    /** The slots whose older URL general.brand may still hold. */
-    private const array LEGACY_SLOTS = ['logo', 'favicon'];
-
-    /**
-     * A slot's draft value while it is still the older URL general.brand holds (never a media key,
-     * so a save that sends it for a slot whose saved value is not that is refused).
-     */
-    public const string OLD_IMAGE = '@old';
 
     /** The phone menu's tone and accent when the header setting does not say. */
     private const string DEFAULT_TONE = 'light';
@@ -107,10 +96,6 @@ final class WebsiteAppearanceSettings extends Component
     #[Locked]
     public array $saved = ['logo' => '', 'logo_dark' => '', 'favicon' => ''];
 
-    /** @var array<string, string> slot → the older general.brand URL the site still shows for it */
-    #[Locked]
-    public array $legacy = [];
-
     /**
      * Slots whose stored image no longer resolves (the picture went to the trash): they show empty,
      * and the next save clears the stored reference.
@@ -119,20 +104,6 @@ final class WebsiteAppearanceSettings extends Component
      */
     #[Locked]
     public array $stale = [];
-
-    /**
-     * What "Khôi phục mặc định" removed, for "Hoàn tác" (kept on the server side of the component).
-     *
-     * @var array<array-key, mixed>|null
-     */
-    #[Locked]
-    public ?array $undo = null;
-
-    public string $toast = '';
-
-    public string $toastTone = 'success';
-
-    public int $toastSeq = 0;
 
     public function boot(): void
     {
@@ -223,12 +194,12 @@ final class WebsiteAppearanceSettings extends Component
             }
         }
         // Choosing a picture is reading the Image library: a draft naming one needs its permission.
-        $choosing = array_filter($picks, static fn (string $key): bool => $key !== '' && $key !== self::OLD_IMAGE);
+        $choosing = array_filter($picks, static fn (string $key): bool => $key !== '');
         abort_if($choosing !== [] && ! Gate::allows('media.view'), 403);
 
         try {
-            // One step: a key the library refuses (another site's, in the trash, not a picture, or
-            // the older-URL marker on a slot that does not hold one) writes no slot at all.
+            // One step: a key the library refuses (another site's, in the trash, not a picture) writes
+            // no slot at all.
             // The phone menu's two keys go in the same transaction: either everything is saved or nothing.
             DB::transaction(function () use ($picks): void {
                 app(SetBrandImages::class)->handle($picks);
@@ -283,66 +254,12 @@ final class WebsiteAppearanceSettings extends Component
         $this->notify(__('admin.gs.toast_reset'));
     }
 
-    /** "Khôi phục mặc định": the three images are emptied at once; the message offers "Hoàn tác". */
-    #[Authorize('settings.manage')]
-    public function restoreDefaults(): void
-    {
-        try {
-            $undo = app(ResetSettingsSection::class)->reset('appearance');
-        } catch (SettingsChangeRejected $e) {
-            if ($e->reason !== 'busy') {
-                throw $e;
-            }
-            $this->notify(__('admin.settings.busy'), 'error');
-
-            return;
-        }
-
-        $this->apply($this->load());
-        $this->resetErrorBag();
-        $this->notify(__('admin.set.restored'));
-        $this->undo = $undo;
-    }
-
-    /** "Hoàn tác" after "Khôi phục mặc định": the images come back (one since purged stays empty). */
-    #[Authorize('settings.manage')]
-    public function undoRestore(): void
-    {
-        if ($this->undo === null) {
-            return;
-        }
-        try {
-            app(ResetSettingsSection::class)->undo($this->undo);
-        } catch (SettingsChangeRejected $e) {
-            if ($e->reason !== 'busy') {
-                throw $e;
-            }
-            $payload = $this->undo;
-            $this->notify(__('admin.settings.busy'), 'error');
-            $this->undo = $payload;   // still offered: the next try may find the lock free
-
-            return;
-        }
-
-        $this->apply($this->load());
-        $this->notify(__('admin.set.undone'));
-    }
-
-    #[Authorize('settings.manage')]
-    public function dismissToast(?int $seq = null): void
-    {
-        if ($seq === null || $seq === $this->toastSeq) {
-            $this->toast = '';
-            $this->undo = null;
-        }
-    }
-
     public function render(): View
     {
         $draft = $this->draft() ?? $this->saved;
         // A member without the Image library sees only what is saved: a key typed into the draft is not looked up.
         $library = Gate::allows('media.view');
-        $keys = array_values(array_filter($draft, fn (string $key, string $slot): bool => $key !== '' && $key !== self::OLD_IMAGE
+        $keys = array_values(array_filter($draft, fn (string $key, string $slot): bool => $key !== ''
             && ($library || $key === $this->saved[$slot]), ARRAY_FILTER_USE_BOTH));
         // The pictures the draft names, in one query: only live pictures of this site resolve.
         $media = $keys === [] ? collect() : Media::query()->whereIn('storage_key', $keys)->where('mime', 'like', 'image/%')
@@ -353,7 +270,6 @@ final class WebsiteAppearanceSettings extends Component
         foreach (self::SLOTS as $slot) {
             $key = $draft[$slot];
             $picked = $key !== '' ? $media->get($key) : null;
-            $old = $key === self::OLD_IMAGE ? ($this->legacy[$slot] ?? null) : null;
             $slots[$slot] = match (true) {
                 $picked instanceof Media => [
                     'thumb' => $urls->url($picked->storage_key, 320),
@@ -361,11 +277,6 @@ final class WebsiteAppearanceSettings extends Component
                     'meta' => $picked->width !== null && $picked->height !== null
                         ? Cast::string(__('admin.seoset.share_size', ['w' => $picked->width, 'h' => $picked->height]))
                         : Cast::string(__('admin.seoset.share_from_library')),
-                ],
-                $old !== null => [
-                    'thumb' => str_starts_with(strtolower($old), 'https://') ? $old : null,   // never a plain-http image on the admin
-                    'name' => rawurldecode(basename(Cast::string(parse_url($old, PHP_URL_PATH)))) ?: $old,
-                    'meta' => Cast::string(__('admin.seoset.share_old')),
                 ],
                 default => null,
             };
@@ -408,10 +319,9 @@ final class WebsiteAppearanceSettings extends Component
     }
 
     /**
-     * The saved images by their media keys (only a live picture of the site counts), and the older
-     * general.brand URL of a slot that has no image of its own yet.
+     * The saved images by their media keys (only a live picture of the site counts).
      *
-     * @return array{images: array{logo: string, logo_dark: string, favicon: string}, legacy: array<string, string>, stale: list<string>, menu: array{tone: string, accent: string, search: bool}|null}
+     * @return array{images: array{logo: string, logo_dark: string, favicon: string}, stale: list<string>, menu: array{tone: string, accent: string, search: bool}|null}
      */
     private function load(): array
     {
@@ -427,9 +337,7 @@ final class WebsiteAppearanceSettings extends Component
         $keys = $ids === [] ? [] : Media::query()->whereIn('id', array_values($ids))->where('mime', 'like', 'image/%')
             ->pluck('storage_key', 'id')->all();
 
-        $legacyUrls = Cast::arr(app(SiteIdentity::class)->for(app(SiteLocale::class)->default())['legacy_images'] ?? null);
         $images = ['logo' => '', 'logo_dark' => '', 'favicon' => ''];
-        $legacy = [];
         $stale = [];
         foreach (self::SLOTS as $slot) {
             $key = isset($ids[$slot]) ? ($keys[$ids[$slot]] ?? null) : null;
@@ -440,11 +348,6 @@ final class WebsiteAppearanceSettings extends Component
             }
             if (isset($ids[$slot])) {
                 $stale[] = $slot;
-            }
-            $old = in_array($slot, self::LEGACY_SLOTS, true) ? ($legacyUrls[$slot] ?? null) : null;
-            if (is_string($old) && preg_match('~\Ahttps?://~i', $old) === 1) {
-                $images[$slot] = self::OLD_IMAGE;
-                $legacy[$slot] = $old;
             }
         }
 
@@ -459,15 +362,14 @@ final class WebsiteAppearanceSettings extends Component
             ];
         }
 
-        return ['images' => $images, 'legacy' => $legacy, 'stale' => $stale, 'menu' => $menu];
+        return ['images' => $images, 'stale' => $stale, 'menu' => $menu];
     }
 
-    /** @param  array{images: array{logo: string, logo_dark: string, favicon: string}, legacy: array<string, string>, stale: list<string>, menu: array{tone: string, accent: string, search: bool}|null}  $loaded */
+    /** @param  array{images: array{logo: string, logo_dark: string, favicon: string}, stale: list<string>, menu: array{tone: string, accent: string, search: bool}|null}  $loaded */
     private function apply(array $loaded): void
     {
         $this->images = $loaded['images'];
         $this->saved = $loaded['images'];
-        $this->legacy = $loaded['legacy'];
         $this->stale = $loaded['stale'];
         $this->hasMenu = $loaded['menu'] !== null;
         $this->savedMenu = $loaded['menu'] ?? self::DEFAULT_MENU;
@@ -479,8 +381,7 @@ final class WebsiteAppearanceSettings extends Component
     }
 
     /**
-     * The draft as sent, checked for shape: exactly the page's slots, each a string; the older-URL
-     * marker only where the saved value is that marker. Null when it was tampered with.
+     * The draft as sent, checked for shape: exactly the page's slots, each a string. Null when it was tampered with.
      *
      * @return array{logo: string, logo_dark: string, favicon: string}|null
      */
@@ -497,11 +398,7 @@ final class WebsiteAppearanceSettings extends Component
             if (! is_string($value)) {
                 return null;
             }
-            $value = trim($value);
-            if ($value === self::OLD_IMAGE && $this->saved[$slot] !== self::OLD_IMAGE) {
-                return null;
-            }
-            $draft[$slot] = $value;
+            $draft[$slot] = trim($value);
         }
 
         return $draft;
@@ -538,30 +435,15 @@ final class WebsiteAppearanceSettings extends Component
         return preg_match('/\A#[0-9a-f]{6}\z/i', $primary) === 1 ? $primary : 'var(--color-primary)';
     }
 
-    /**
-     * "Cập nhật lần cuối 14:05 · Ngọc Anh" (today) or "… 12/11/2026 · …" (another day, in the site's
-     * date format and time zone); null when nothing of the section was ever saved.
-     */
-    private function stampText(): ?string
+    protected function settingsSection(): string
     {
-        $stamp = app(SettingsStamp::class)->forSection('appearance');
-        if ($stamp === null) {
-            return null;
-        }
-        $time = app(SiteTime::class);
-        $local = $time->forDisplay($stamp['at']);
-        $when = $local !== null && $local->isSameDay($time->now()) ? $local->format('H:i') : $time->day($stamp['at'], app()->getLocale());
-
-        return $stamp['by'] !== null
-            ? Cast::string(__('admin.set.stamp', ['when' => $when, 'name' => $stamp['by']]))
-            : Cast::string(__('admin.set.stamp_anon', ['when' => $when]));
+        return 'appearance';
     }
 
-    private function notify(string $message, string $tone = 'success'): void
+    /** After «Khôi phục mặc định» or «Hoàn tác»: the images as now stored (one since purged stays empty). */
+    protected function reloadSaved(): void
     {
-        $this->toast = $message;
-        $this->toastTone = $tone;
-        $this->toastSeq++;
-        $this->undo = null;
+        $this->apply($this->load());
+        $this->resetErrorBag();
     }
 }

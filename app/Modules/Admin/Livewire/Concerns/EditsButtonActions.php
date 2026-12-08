@@ -17,6 +17,7 @@ use App\Modules\Theme\Components\ButtonLink;
 use App\Modules\Theme\Components\ComponentRegistry;
 use Illuminate\Support\Facades\Gate;
 use Livewire\Attributes\Locked;
+use Livewire\Attributes\Renderless;
 
 /**
  * The page editor's "Khi bấm nút" control for every block button (ButtonLink): pick what the button
@@ -188,6 +189,12 @@ trait EditsButtonActions
         }
     }
 
+    /**
+     * ✕, «Hủy», Escape or the backdrop on "Tải tệp" (the dialog's `dismiss`, called once the browser has hidden
+     * it): what it resets is drawn only inside that hidden dialog, so nothing is drawn again; the focus
+     * still goes back to the button's file row.
+     */
+    #[Renderless]
     public function closeButtonFilePicker(): void
     {
         $this->authorizeEditing();
@@ -199,14 +206,21 @@ trait EditsButtonActions
         }
     }
 
-    /** A document of THIS site's library (site-scoped lookup), never a key taken as given. */
-    public function pickButtonFile(string $key): void
+    /**
+     * A document of THIS site's library, named by its row ulid: the format is checked, then the row
+     * is looked up site-scoped (documents only, outside the Trash) and its own ulid is stored, never
+     * the value as sent.
+     */
+    public function pickButtonFile(string $ulid): void
     {
         $this->authorizeEditing();
         abort_unless(Gate::allows('media.view'), 403);
         $path = $this->buttonFilePath;
-        if ($this->buttonPath($path) && Media::query()->where('storage_key', $key)->whereIn('mime', ButtonLink::DOCUMENT_MIMES)->exists()) {
-            $this->putButton($path, ['k' => 'file', 'file' => $key]);
+        $media = $this->buttonPath($path) && preg_match(ButtonLink::ULID_PATTERN, $ulid) === 1
+            ? Media::query()->where('ulid', strtoupper($ulid))->whereIn('mime', ButtonLink::DOCUMENT_MIMES)->value('ulid')
+            : null;
+        if (is_string($media)) {
+            $this->putButton($path, ['k' => 'file', 'media' => $media]);
             $this->buttonTouched[ButtonActions::fid($path)] = true;
         }
         $this->closeButtonFilePicker();
@@ -225,7 +239,7 @@ trait EditsButtonActions
      * What the panel draws for every button, and the library's documents while the dialog is open.
      *
      * @param  array<string, array<array-key, mixed>>  $schemas
-     * @return array{buttons: array<string, array<string, mixed>>, documents: list<array{key: string, name: string, meta: string, icon: string}>, fileCurrent: string}
+     * @return array{buttons: array<string, array<string, mixed>>, documents: list<array{ulid: string, name: string, meta: string, icon: string, current: bool}>}
      */
     private function buttonPanel(array $schemas): array
     {
@@ -251,10 +265,15 @@ trait EditsButtonActions
         }
         $this->buttonResults = $results;
 
+        $currentRef = ($current['k'] ?? null) === 'file' ? ButtonLink::fileRef($current) : null;
+        $documents = [];
+        foreach ($this->showButtonFilePicker && Gate::allows('media.view') ? $panel->documents() : [] as $doc) {
+            $documents[] = $doc + ['current' => $currentRef === strtoupper($doc['ulid'])];
+        }
+
         return [
             'buttons' => $buttons,
-            'documents' => $this->showButtonFilePicker && Gate::allows('media.view') ? $panel->documents() : [],
-            'fileCurrent' => Cast::string($current['file'] ?? ''),
+            'documents' => $documents,
         ];
     }
 
@@ -293,7 +312,7 @@ trait EditsButtonActions
      */
     private function carried(array $value): array
     {
-        $keep = ['k' => true, 'page' => true, 'url' => true, 'blank' => true, 'anchor' => true, 'phone' => true, 'email' => true, 'subject' => true, 'file' => true];
+        $keep = ['k' => true, 'page' => true, 'url' => true, 'blank' => true, 'anchor' => true, 'phone' => true, 'email' => true, 'subject' => true, 'media' => true];
         $value = array_intersect_key($value, $keep);
 
         return ButtonLink::problem($value) === 'kind' ? ['k' => $value['k']] : $value;
@@ -328,10 +347,13 @@ trait EditsButtonActions
         return $phone !== '' ? $phone : trim(Cast::string($identity['hotline'] ?? ''));
     }
 
-    /** Put focus back on a part of the button's control after the redraw (the clicked part is gone). */
+    /**
+     * Put focus back on a part of the button's control after the redraw (the clicked part is gone): the
+     * copy on screen, the form under the block's row or the full-screen builder's (its ids start `pb-`).
+     */
     private function focusButton(string $path, string $part): void
     {
         $id = 'btn-act-'.ButtonActions::fid($path).'-'.$part;
-        $this->js('setTimeout(() => document.getElementById('.json_encode($id).')?.focus(), 30)');
+        $this->js('setTimeout(() => ['.json_encode('pb-'.$id).', '.json_encode($id).'].map((i) => document.getElementById(i)).find((el) => el && el.getClientRects().length > 0)?.focus(), 30)');
     }
 }

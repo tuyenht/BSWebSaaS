@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support;
 
+use App\Modules\Shared\Support\Cast;
+
 /**
  * How «Trình dựng» shows a block kind to a person: its name, a short kind chip, a glyph and a tint
  * (design 07 block rows, with the names of designs 27/28 for kinds that board does not draw). A
@@ -51,7 +53,49 @@ final class BlockKinds
         'pricing' => ['ri-price-tag-3', 'primary', 'pricing'],
         'stats' => ['ri-bar-chart-box', 'primary', 'stats'],
         'quick_links' => ['ri-apps', 'primary', 'links'],
+        'reusable_ref' => ['ri-shapes', 'muted', 'other'],
     ];
+
+    /**
+     * The groups of the full-screen builder's «Thêm Khối» list (board 27 LIBGROUPS), in order. A kind no
+     * group names (one registered later) joins the last group, so nothing listed is ever left out.
+     */
+    private const array GROUPS = [
+        'basic' => ['hero', 'hero_slider', 'page_header', 'about', 'features', 'quick_links', 'richtext_html', 'richtext', 'gallery', 'video', 'faq'],
+        'trust' => ['testimonial', 'team', 'stats', 'process', 'pricing', 'cta'],
+        'data' => ['entry_grid', 'latest_posts', 'product_grid', 'recent_posts', 'category_list'],
+        'other' => ['contact', 'form', 'partners', 'branches', 'consult', 'file_card'],
+    ];
+
+    /**
+     * The kinds a body may hold (`$types`, in the registry's order), sorted into the builder's groups:
+     * each group with its name and its kinds in the group's own order; an empty group is left out.
+     *
+     * @param  list<string>  $types
+     * @return list<array{key: string, label: string, types: list<string>}>
+     */
+    public static function groups(array $types): array
+    {
+        $out = [];
+        foreach (self::GROUPS as $key => $members) {
+            $in = array_values(array_intersect($members, $types));
+            if ($key === 'other') {
+                $named = array_merge(...array_values(self::GROUPS));
+                $in = array_merge($in, array_values(array_diff($types, $named)));
+            }
+            if ($in !== []) {
+                $out[] = ['key' => $key, 'label' => Cast::string(__('entries.pb.group_'.$key)), 'types' => $in];
+            }
+        }
+
+        return $out;
+    }
+
+    /** The line under a kind's name in the builder's list, in plain words (`entries.block_desc.*`). */
+    public static function hint(string $type): string
+    {
+        return Cast::string(__(isset(self::KINDS[$type]) ? 'entries.block_desc.'.$type : 'entries.block_desc.other'));
+    }
 
     /**
      * The row of one block kind.

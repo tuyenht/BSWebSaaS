@@ -31,17 +31,16 @@
             </div>
         </div>
     @else
-        <header class="flex flex-col gap-1">
-            <x-bs-admin::title-row :title="__('admin.platform_plans')">
-                @if ($canPlans)
-                    <x-bs-admin::button color="primary" class="shrink-0" :href="route('platform.plans.create')" title="{{ __('admin.plans_add_tip') }}"
-                        :label="__('admin.plans_add')" :short="__('admin.list.add_short')">
-                        <x-bs-admin::icon name="ri-add" :class="$glyph" />
-                    </x-bs-admin::button>
-                @endif
-            </x-bs-admin::title-row>
-            <p class="m-0 max-w-[72ch] text-body text-text-muted [text-wrap:pretty]">{{ __('admin.plans_desc') }}</p>
-        </header>
+        <x-bs-admin::screen-head :title="__('admin.platform_plans')" :crumb="[['label' => __('admin.platform_plans')]]"
+            :desc="__('admin.plans_desc')"
+            :guide="\App\Modules\Admin\Support\Guide\ScreenGuide::print('plans', __('admin.platform_plans'))">
+            @if ($canPlans)
+                <x-bs-admin::button color="primary" class="shrink-0" :href="route('platform.plans.create')" title="{{ __('admin.plans_add_tip') }}" data-guide="add"
+                    :label="__('admin.plans_add')" :short="__('admin.list.add_short')">
+                    <x-bs-admin::icon name="ri-add" :class="$glyph" />
+                </x-bs-admin::button>
+            @endif
+        </x-bs-admin::screen-head>
     @endif
 
     @if ($canPlans && ! $canTypes)
@@ -71,24 +70,16 @@
             <div class="grid gap-3 min-[720px]:grid-cols-2">
                 @foreach ([false, true] as $on)
                     @php $now = $invitation === $on; @endphp
-                    <figure @class(['m-0 flex flex-col gap-2 rounded-md border p-3', 'border-primary-text bg-primary-soft' => $now, 'border-border' => ! $now])>
+                    <figure @class(['m-0 flex min-w-0 flex-col gap-2 rounded-md border p-3', 'border-primary-text bg-primary-soft' => $now, 'border-border' => ! $now])>
                         <figcaption class="flex flex-wrap items-center gap-2 text-caption font-semibold text-text">
                             {{ $on ? __('admin.plans_inv_when_on') : __('admin.plans_inv_when_off') }}
                             @if ($now)
                                 <x-bs-admin::badge :soft="true" color="primary"><x-bs-admin::icon name="ri-check" class="size-3.5" />{{ __('admin.plans_inv_now') }}</x-bs-admin::badge>
                             @endif
                         </figcaption>
-                        <div class="flex items-start gap-2.5 rounded border border-border bg-surface p-3" aria-hidden="true">
-                            <x-bs-admin::icon name="ri-lock" class="mt-0.5 size-5 shrink-0 text-text-muted" />
-                            <div class="flex min-w-0 flex-col gap-1 text-caption">
-                                <b class="text-text-strong">{{ PlanFeatureText::name('rbac.custom_roles') }}</b>
-                                @if ($on)
-                                    <span class="text-text-muted">{{ __('admin.plans_inv_mock_on') }}</span>
-                                    <span class="inline-flex items-center gap-1 font-semibold text-primary-text"><x-bs-admin::icon name="ri-arrow-right-up" class="size-4" />{{ __('admin.plans_inv_mock_cta') }}</span>
-                                @else
-                                    <span class="text-text-muted">{{ __('admin.plans_inv_mock_off') }}</span>
-                                @endif
-                            </div>
+                        {{-- a picture of what a website sees (board «Gói & tính năng» .gt-mock): the shared plan lock, its button drawn, not a link --}}
+                        <div class="rounded border border-border bg-surface px-3 py-2.5" aria-hidden="true">
+                            <x-bs-admin::plan-lock :title="PlanFeatureText::name('rbac.custom_roles')" lock="ri-lock" icon="ri-arrow-right-up" tone="accent" :mock="$on" :href="false" :label="__('admin.plans_inv_mock_cta')">{{ $on ? __('admin.plans_inv_mock_on') : __('admin.plans_inv_mock_off') }}</x-bs-admin::plan-lock>
                         </div>
                         <p class="{{ $sub }}">{{ $on ? __('admin.plans_inv_note_on') : __('admin.plans_inv_note_off') }}</p>
                     </figure>
@@ -182,7 +173,7 @@
                                 <div class="{{ $sub }}">{{ __('admin.plans_position', ['n' => $row['pos']]) }}</div>
                             </div>
                             <div class="col-start-2 row-start-1 flex items-center gap-2.5 justify-self-end @min-[52rem]/pl:col-start-auto @min-[52rem]/pl:justify-self-start">
-                                <button type="button" class="switch hit-area" role="switch" aria-checked="{{ $row['sold'] ? 'true' : 'false' }}"
+                                <button type="button" class="switch hit-area" data-guide="row-switch" role="switch" aria-checked="{{ $row['sold'] ? 'true' : 'false' }}"
                                         aria-label="{{ __('admin.plans_sold_aria', ['name' => $row['name']]) }}"
                                         wire:click="toggleSold({{ Js::from($row['key']) }})" wire:loading.attr="disabled" wire:target="toggleSold"></button>
                                 <x-bs-admin::status-pill :status="$statusPill[$row['status']]">{{ $statusText[$row['status']] }}</x-bs-admin::status-pill>
@@ -195,7 +186,7 @@
                                 </x-bs-admin::button>
                                 <x-bs-admin::dropdown align="end">
                                     <x-slot:trigger>
-                                        <x-bs-admin::button variant="ghost" color="secondary" size="sm" :icon="true" title="{{ __('admin.plans_more') }}" aria-label="{{ __('admin.plans_more_aria', ['name' => $row['name']]) }}">
+                                        <x-bs-admin::button variant="ghost" color="secondary" size="sm" :icon="true" data-guide="row-more" title="{{ __('admin.plans_more') }}" aria-label="{{ __('admin.plans_more_aria', ['name' => $row['name']]) }}">
                                             <x-bs-admin::icon name="ri-more-2-fill" class="size-5" />
                                         </x-bs-admin::button>
                                     </x-slot:trigger>
@@ -204,12 +195,12 @@
                                         <x-bs-admin::icon name="ri-file-copy" :class="$glyph" />{{ __('admin.plans_duplicate') }}
                                     </button>
                                     <button type="button" class="gap-2 border-t border-border px-3 text-start text-text hover:bg-surface-hover aria-disabled:cursor-not-allowed aria-disabled:text-text-muted"
-                                            aria-disabled="{{ $first ? 'true' : 'false' }}" @unless ($first) wire:click="move({{ Js::from($row['key']) }}, -1)" @click="open = false" @endunless>
+                                            aria-disabled="{{ $first ? 'true' : 'false' }}" @unless ($first) data-repeat wire:click="move({{ Js::from($row['key']) }}, -1)" @click="open = false" @endunless>
                                         <x-bs-admin::icon name="ri-arrow-up" :class="$glyph" />{{ __('admin.plans_move_up') }}
                                     </button>
                                     @if ($first)<p class="m-0 px-3 pb-1 text-caption text-text-muted">{{ __('admin.plans_move_up_why') }}</p>@endif
                                     <button type="button" class="gap-2 px-3 text-start text-text hover:bg-surface-hover aria-disabled:cursor-not-allowed aria-disabled:text-text-muted"
-                                            aria-disabled="{{ $last ? 'true' : 'false' }}" @unless ($last) wire:click="move({{ Js::from($row['key']) }}, 1)" @click="open = false" @endunless>
+                                            aria-disabled="{{ $last ? 'true' : 'false' }}" @unless ($last) data-repeat wire:click="move({{ Js::from($row['key']) }}, 1)" @click="open = false" @endunless>
                                         <x-bs-admin::icon name="ri-arrow-down" :class="$glyph" />{{ __('admin.plans_move_down') }}
                                     </button>
                                     @if ($last)<p class="m-0 px-3 pb-1 text-caption text-text-muted">{{ __('admin.plans_move_down_why') }}</p>@endif
@@ -249,7 +240,7 @@
         {{-- Loại website: read only --}}
         <section id="loai-website" class="flex scroll-mt-4 flex-col gap-3" aria-labelledby="plans-types-h">
             <div class="flex flex-col gap-1">
-                <h2 id="plans-types-h" class="m-0 text-[calc(1.25rem+var(--user-text-boost))] font-semibold leading-snug text-text-strong">{{ __('admin.plans_types_title') }}</h2>
+                <h2 id="plans-types-h" data-guide="types" class="m-0 text-[calc(1.25rem+var(--user-text-boost))] font-semibold leading-snug text-text-strong">{{ __('admin.plans_types_title') }}</h2>
                 <p class="m-0 max-w-[72ch] text-body text-text-muted">{{ __('admin.plans_types_desc') }}</p>
             </div>
             @if ($failed)

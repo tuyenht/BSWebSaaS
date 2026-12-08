@@ -9,6 +9,7 @@
         "php": "^8.5",
         "bacon/bacon-qr-code": "^3.1",
         "ezyang/htmlpurifier": "^4.19",
+        "laravel/ai": "^1.5",
         "laravel/framework": "^13.8",
         "laravel/horizon": "^5.47",
         "laravel/octane": "^2.17",
@@ -17,7 +18,8 @@
         "livewire/blaze": "^1.0",
         "livewire/livewire": "^4.3",
         "pragmarx/google2fa": "^9.0",
-        "spatie/laravel-permission": "^8.0"
+        "spatie/laravel-permission": "^8.0",
+        "web-auth/webauthn-lib": "^5.3"
     },
     "require-dev": {
         "fakerphp/faker": "^1.23",
@@ -37,7 +39,8 @@
         "guzzlehttp/guzzle": ">=8.0",
         "guzzlehttp/promises": ">=3.0",
         "guzzlehttp/psr7": ">=3.0",
-        "guzzlehttp/uri-template": ">=2.0"
+        "guzzlehttp/uri-template": ">=2.0",
+        "hamcrest/hamcrest-php": ">=3.0"
     },
     "autoload": {
         "psr-4": {

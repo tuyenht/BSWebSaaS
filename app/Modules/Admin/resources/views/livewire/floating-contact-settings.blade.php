@@ -51,13 +51,6 @@
             'title' => $nameOf($lc).' — '.$label.' · '.__('admin.fc.lang_count', ['done' => $done, 'all' => $filled]).($pub ? '' : ' · '.__('admin.fc.st_hidden'))];
     }
     $cur = $langInfo[$lang] ?? reset($langInfo);
-    $complete = count(array_filter($langInfo, fn (array $l): bool => $l['done'] >= $filled));
-    $prog = $complete.'/'.count($langInfo);
-    $dotClass = static fn (string $kind): string => match ($kind) {
-        'src', 'ok' => 'bg-success-base',
-        'partial' => 'bg-warning-base',
-        default => 'border-[1.5px] border-dashed border-text-faint',
-    };
     $missingLangs = count(array_filter($langInfo, fn (array $l): bool => ! $l['src'] && $l['done'] < $filled));
     // On the source language the bar first explains what the source is, with "Đã hiểu"; once the
     // member has put that away it lives in the section's (i) note and only the live part stays (how
@@ -76,7 +69,12 @@
     $noteOk = $cur['src'] && ! $srcHintOk;
     $leftInBar = $cur['src'] && $srcHintOk && $missingText !== '';
     $noteTone = $note === null ? '' : ['warning' => 'bg-warning-soft text-warning-text', 'src' => 'bg-primary-soft text-text', 'ok' => 'bg-success-soft text-success-text'][$note['tone']];
-    $manyLangs = count($locales) > 5;
+    // the shared bar's items (LangBar::items' shape), in this page's words
+    $langBar = array_values(array_map(fn (array $l): array => [
+        'code' => $l['code'], 'label' => $l['name'], 'kind' => ['src' => 'source', 'ok' => 'saved'][$l['kind']] ?? $l['kind'],
+        'done' => $l['done'], 'total' => $filled, 'href' => '#', 'current' => $l['code'] === $cur['code'], 'source' => $l['src'], 'public' => $l['pub'], 'live' => false,
+        'state' => $l['label'], 'fields' => __('admin.fc.lang_count', ['done' => $l['done'], 'all' => $filled]),
+    ], $langInfo));
 
     // A channel's errors that no field on screen shows: on a switched-off row every field but the
     // name is folded away; on a row switched on, only the labels of the other languages are.
@@ -130,96 +128,35 @@
     $buySafe = FloatingContact::color($buyColor) ?? FloatingContact::BUY_COLOR;
 @endphp
 <x-bs-admin::settings-shell active="floating" :unsaved="$changes" :invalid="count($errors->keys())" first-error="fc-first-error" :hints="count($locales) > 1 ? [FirstHints::LANG_SOURCE => $srcHint] : []">
+    <x-slot:more><x-bs-admin::settings-restore-more :name="__('admin.fc.title')" /></x-slot:more>
     {{-- `ico`: the channel whose "Tùy chỉnh nút" group is open (one at a time). The first field in error
          gets the focus after a refused save, its group or folded "mã Remix Icon" opened first. --}}
     <div class="@container/fc flex flex-col gap-4"
          x-data="{ ico: null }"
          x-on:fc-first-error.window="$nextTick(() => { const el = $el.querySelector('[aria-invalid=true]'); if (! el) { return; } const g = el.closest('[data-fc-ico]'); if (g) { ico = g.dataset.fcIco; } const d = el.closest('details'); if (d) { d.open = true; } $nextTick(() => el.focus()); })">
+        <x-bs-admin::settings-stamp :stamp="$stamp" />
 
-        {{-- Language of the hover labels (only on a site with more than one) --}}
+        {{-- Language of the hover labels (only on a site with more than one): the shared language bar, switching in
+             place, with this page's own words for a language's state and its line under the bar --}}
         @if (count($locales) > 1)
-            <div class="rounded-md border border-border-strong bg-surface-muted">
-                <div class="flex flex-wrap items-center gap-2.5 px-2.5 py-1.5 max-md:py-1">
-                    <x-bs-admin::icon name="ri-translate-2" class="size-[min(1.5rem,calc(1rem+var(--user-text-boost)))] shrink-0 text-text-muted" title="{{ __('admin.fc.lang_icon_title') }}" />
-
-                    @unless ($manyLangs)
-                        <div role="group" aria-label="{{ __('admin.fc.lang_icon_title') }}" class="hidden min-w-0 flex-wrap items-center gap-1.5 p-px @min-[40rem]/fc:flex">
-                            @foreach ($langInfo as $l)
-                                <button type="button" wire:click="setLang({{ Js::from($l['code']) }})" aria-pressed="{{ $l['code'] === $lang ? 'true' : 'false' }}" title="{{ $l['title'] }}"
-                                        @class(['hit-area-row inline-flex min-h-control-row items-center gap-1.5 rounded-md border px-2.5 text-small font-medium',
-                                            'border-primary-text bg-surface text-primary-text shadow-[inset_0_0_0_1px_var(--color-primary-text)]' => $l['code'] === $lang,
-                                            'border-border-input bg-surface text-text hover:bg-surface-hover' => $l['code'] !== $lang])>
-                                    <span class="size-2 shrink-0 rounded-full {{ $dotClass($l['kind']) }}" aria-hidden="true"></span>{{ $l['name'] }}
-                                    @if ($l['src'])
-                                        <x-bs-admin::icon name="ri-star-fill" class="size-[min(1.5rem,calc(0.75rem+var(--user-text-boost)))] shrink-0 text-warning-base" title="{{ __('admin.fc.lang_src') }}" />
-                                    @endif
-                                </button>
-                            @endforeach
-                        </div>
-                    @endunless
-
-                    {{-- The current language and every language with its state: the only picker on a narrow page or a site with many languages --}}
-                    <div x-data="{ open: false, q: '' }" x-on:keydown.escape="if (open) { open = false; $refs.opener.focus() }" x-on:click.outside="open = false"
-                         @class(['relative flex', '@min-[40rem]/fc:hidden' => ! $manyLangs])>
-                        <button type="button" x-ref="opener" x-on:click="open = ! open" x-bind:aria-expanded="open ? 'true' : 'false'" aria-haspopup="true" title="{{ $cur['title'] }}"
-                                class="hit-area-row inline-flex min-h-control-row items-center gap-1.5 rounded-md border border-primary-text bg-surface px-2.5 text-small font-medium text-primary-text">
-                            <span class="size-2 shrink-0 rounded-full {{ $dotClass($cur['kind']) }}" aria-hidden="true"></span>
-                            <span>{{ $cur['name'] }}</span>
-                            <span class="text-caption font-bold uppercase text-text-muted">{{ $cur['code'] }}</span>
-                            @if ($cur['src'])
-                                <x-bs-admin::icon name="ri-star-fill" class="size-[min(1.5rem,calc(0.75rem+var(--user-text-boost)))] shrink-0 text-warning-base" title="{{ __('admin.fc.lang_src') }}" />
-                            @endif
-                            <x-bs-admin::icon name="ri-arrow-down-s" class="{{ $glyph }} text-text-muted" />
-                        </button>
-                        <div x-show="open" x-cloak x-transition.opacity.duration.100ms
-                             class="absolute top-[calc(100%+6px)] left-0 z-90 max-h-[21.25rem] w-max max-w-[min(18.5rem,calc(100vw-2rem))] min-w-60 overflow-y-auto rounded-lg border border-border-strong bg-surface p-1.5 shadow-lg">
-                            <div class="flex items-baseline justify-between gap-2.5 px-2 pt-2 pb-1.5">
-                                <span class="text-caption font-bold tracking-[.04em] text-text-muted uppercase">{{ __('admin.fc.lang_panel_title') }}</span>
-                                <span class="text-caption whitespace-nowrap text-text-muted">{{ __('admin.fc.lang_prog', ['prog' => $prog]) }}</span>
-                            </div>
-                            @if (count($locales) >= 6)
-                                <label class="field mx-1 mb-1.5 flex items-center gap-2 rounded-md border border-border-input bg-surface px-2.5 focus-ring-within">
-                                    <x-bs-admin::icon name="ri-search" class="{{ $glyph }} text-text-muted" />
-                                    <input type="search" x-model="q" placeholder="{{ __('admin.fc.lang_search') }}" aria-label="{{ __('admin.fc.lang_search') }}"
-                                           class="min-w-0 flex-1 border-0 bg-transparent text-body text-text-strong outline-0">
-                                </label>
-                            @endif
-                            @foreach ($langInfo as $l)
-                                <button type="button" wire:click="setLang({{ Js::from($l['code']) }})" x-on:click="open = false" aria-pressed="{{ $l['code'] === $lang ? 'true' : 'false' }}"
-                                        x-show="q === '' || {{ Js::from(mb_strtolower($l['name'].' '.$l['code'])) }}.includes(q.toLowerCase())"
-                                        @class(['flex min-h-menu-row w-full flex-wrap items-center gap-x-2.5 gap-y-0.5 rounded-md px-2.5 py-1.5 text-start hover:bg-surface-hover any-pointer-coarse:min-h-menu-row-touch',
-                                            'bg-primary-soft' => $l['code'] === $lang])>
-                                    <span class="size-2 shrink-0 rounded-full {{ $dotClass($l['kind']) }}" aria-hidden="true"></span>
-                                    <span class="flex min-w-0 flex-[1_1_8.75rem] flex-col gap-px">
-                                        <span @class(['text-small text-text-strong', 'font-semibold' => $l['code'] === $lang])>{{ $l['name'] }}</span>
-                                        <span class="text-caption text-text-muted">{{ $l['label'] }}{{ $l['pub'] ? '' : ' · '.__('admin.fc.st_hidden') }}</span>
-                                    </span>
-                                    <span class="ms-auto text-caption whitespace-nowrap text-text-muted">{{ __('admin.fc.lang_count', ['done' => $l['done'], 'all' => $filled]) }}</span>
-                                </button>
-                            @endforeach
-                        </div>
-                    </div>
-
-                    <span class="hidden items-center gap-1.5 text-caption text-text-muted @min-[50rem]/fc:inline-flex">
-                        <span class="size-2 shrink-0 rounded-full {{ $dotClass($cur['kind']) }}" aria-hidden="true"></span>{{ $cur['label'] }}
-                    </span>
+            <x-bs-admin::lang-bar :langs="$langBar" :manage="route('admin.settings.languages')" pick="setLang">
+                <x-slot:row>
                     @if ($leftInBar)
                         <span class="min-w-0 flex-[1_1_8em] text-caption leading-[1.35] text-text-muted [overflow-wrap:break-word] [text-wrap:pretty] md:hidden" data-lang-left>{{ $missingText }}</span>
                     @endif
-                    <span @class(['min-w-2 flex-auto', 'max-md:hidden' => $leftInBar])></span>
-                    <span @class(['h-5 w-px shrink-0 bg-border-strong', 'max-md:hidden' => $leftInBar]) aria-hidden="true"></span>
-                    <span class="shrink-0 text-caption whitespace-nowrap text-text-muted" title="{{ __('admin.fc.lang_prog_title') }}">{{ $prog }}</span>
-                </div>
-                @if ($note !== null)
-                    <div @class(['flex items-start gap-2 border-t border-border px-3 py-2 text-caption leading-normal '.$noteTone, 'flex-wrap gap-y-1.5' => $noteOk, 'max-md:hidden' => $leftInBar])>
-                        <x-bs-admin::icon :name="$note['icon']" class="mt-px size-[min(1.5rem,calc(0.875rem+var(--user-text-boost)))] shrink-0" />
-                        <span @class(['min-w-0', 'flex-[1_1_14em]' => $noteOk])>{{ $note['text'] }}</span>
-                        @if ($noteOk)
-                            <x-bs-admin::hint-ok :key="FirstHints::LANG_SOURCE" class="ms-auto" />
-                        @endif
-                    </div>
-                @endif
-            </div>
+                </x-slot:row>
+                <x-slot:note>
+                    @if ($note !== null)
+                        <div @class(['flex items-start gap-2 border-t border-border px-3 py-2 text-caption leading-normal '.$noteTone, 'flex-wrap gap-y-1.5' => $noteOk, 'max-md:hidden' => $leftInBar])>
+                            <x-bs-admin::icon :name="$note['icon']" class="mt-px size-ic-sm shrink-0" />
+                            <span @class(['min-w-0', 'flex-[1_1_14em]' => $noteOk])>{{ $note['text'] }}</span>
+                            @if ($noteOk)
+                                <x-bs-admin::hint-ok :key="FirstHints::LANG_SOURCE" class="ms-auto" />
+                            @endif
+                        </div>
+                    @endif
+                </x-slot:note>
+            </x-bs-admin::lang-bar>
         @endif
 
         <div class="grid items-start gap-5 @min-[56rem]/fc:grid-cols-[minmax(0,1fr)_minmax(0,26.25rem)]">
@@ -257,7 +194,7 @@
                                     <div class="seg" role="group" aria-labelledby="fc-pos-l">
                                         @foreach (['right' => 'ri-align-right', 'left' => 'ri-align-left', 'bottom' => 'ri-align-bottom'] as $p => $icon)
                                             <button type="button" aria-pressed="{{ $position === $p ? 'true' : 'false' }}" wire:click="setPosition({{ Js::from($p) }})" class="inline-flex items-center justify-center gap-1.5">
-                                                <x-bs-admin::icon :name="$icon" class="size-[min(1.5rem,calc(1rem+var(--user-text-boost)))] shrink-0" />{{ __('admin.fc.pos_'.$p) }}
+                                                <x-bs-admin::icon :name="$icon" class="size-ic shrink-0" />{{ __('admin.fc.pos_'.$p) }}
                                             </button>
                                         @endforeach
                                     </div>
@@ -265,7 +202,7 @@
                                 <p class="text-caption leading-snug text-text-muted">@if ($isV){{ $dial ? __('admin.fc.dial_note_on', ['n' => FloatingContact::DIAL_FROM - 1]) : __('admin.fc.dial_note_off') }} @endif{{ __('admin.fc.offset_default', ['x' => FloatingContact::DEFAULT_OFFSET_X, 'y' => FloatingContact::DEFAULT_OFFSET_Y]) }}@if ($position === 'bottom') {{ __('admin.fc.pos_bottom_phone_only') }}@endif</p>
                                 <details class="group" wire:ignore.self @if ($offsetX !== FloatingContact::DEFAULT_OFFSET_X || $offsetY !== FloatingContact::DEFAULT_OFFSET_Y) open @endif>
                                     <summary class="hit-area inline-flex min-h-8 cursor-pointer list-none items-center gap-1 text-[calc(0.78125rem+var(--user-text-boost))] font-semibold text-text [&::-webkit-details-marker]:hidden">
-                                        <x-bs-admin::icon name="ri-arrow-right-s" class="size-[min(1.5rem,calc(1rem+var(--user-text-boost)))] shrink-0 transition-transform group-open:rotate-90 motion-reduce:transition-none" />{{ __('admin.fc.more_settings') }}
+                                        <x-bs-admin::icon name="ri-arrow-right-s" class="size-ic shrink-0 transition-transform group-open:rotate-90 motion-reduce:transition-none" />{{ __('admin.fc.more_settings') }}
                                     </summary>
                                     <div class="flex flex-col gap-3.5 pt-2.5">
                                         <div class="grid grid-cols-1 gap-3.5 @min-[28rem]/fc:grid-cols-2">
@@ -338,7 +275,7 @@
                                     </span>
                                     <div class="flex shrink-0 flex-col gap-2" wire:sort:ignore>
                                         @foreach ([[-1, 'ri-arrow-up-s', 'up', $loop->first], [1, 'ri-arrow-down-s', 'down', $loop->last]] as [$step, $icon, $dir, $edge])
-                                            <button type="button" wire:click="move({{ Js::from($key) }}, {{ $step }})" @disabled($edge)
+                                            <button type="button" wire:click="move({{ Js::from($key) }}, {{ $step }})" @disabled($edge) data-repeat
                                                     aria-label="{{ __('admin.fc.'.$dir, ['name' => $label]) }}" title="{{ __('admin.fc.'.$dir, ['name' => $label]) }}"
                                                     class="inline-flex size-6 items-center justify-center rounded text-text-muted hover:bg-surface-hover hover:text-text disabled:opacity-40 any-pointer-coarse:size-11">
                                                 <x-bs-admin::icon :name="$icon" class="size-[min(1.5rem,calc(0.9375rem+var(--user-text-boost)))]" />
@@ -385,7 +322,7 @@
                                                 @unless (in_array($key, FloatingContact::CORE, true))
                                                     <button type="button" wire:click="deleteChannel({{ Js::from($key) }})" aria-label="{{ __('admin.fc.delete_aria', ['name' => $label]) }}" title="{{ __('admin.fc.delete') }}"
                                                             class="inline-flex size-[1.625rem] items-center justify-center rounded-md border border-border bg-surface text-danger-text hover:bg-danger-soft any-pointer-coarse:size-11">
-                                                        <x-bs-admin::icon name="ri-delete-bin" class="size-[min(1.5rem,calc(0.875rem+var(--user-text-boost)))]" />
+                                                        <x-bs-admin::icon name="ri-delete-bin" class="size-ic-sm" />
                                                     </button>
                                                 @endunless
                                             </div>
@@ -490,7 +427,7 @@
                                                 </div>
                                                 <details class="group" wire:ignore.self @if ($errors->has("channels.$i.icon") || ! in_array($c['icon'], ContactIcons::CUSTOM, true)) open @endif>
                                                     <summary class="hit-area inline-flex min-h-8 cursor-pointer list-none items-center gap-1 text-[calc(0.78125rem+var(--user-text-boost))] font-semibold text-text [&::-webkit-details-marker]:hidden">
-                                                        <x-bs-admin::icon name="ri-arrow-right-s" class="size-[min(1.5rem,calc(1rem+var(--user-text-boost)))] shrink-0 transition-transform group-open:rotate-90 motion-reduce:transition-none" />{{ __('admin.fc.icon_more') }}
+                                                        <x-bs-admin::icon name="ri-arrow-right-s" class="size-ic shrink-0 transition-transform group-open:rotate-90 motion-reduce:transition-none" />{{ __('admin.fc.icon_more') }}
                                                     </summary>
                                                     <div class="pt-2">
                                                         <input type="text" wire:model.live.blur="channels.{{ $i }}.icon" placeholder="{{ __('admin.fc.icon_code_ph') }}" aria-label="{{ __('admin.fc.icon_code_aria', ['name' => $label]) }}"
@@ -514,7 +451,7 @@
                                                     @endif
                                                     @if ($reuse !== null && in_array($key, \App\Modules\Admin\Livewire\FloatingContactSettings::REUSE, true) && trim($c['value']) === '')
                                                         <button type="button" wire:click="reuseNumber({{ Js::from($key) }})" class="hit-area mt-1.5 inline-flex min-h-[1.875rem] items-center gap-1.5 rounded-[7px] border border-dashed border-border-input bg-transparent px-2.5 text-caption font-semibold text-primary-text">
-                                                            <x-bs-admin::icon name="ri-file-copy" class="size-[min(1.5rem,calc(0.875rem+var(--user-text-boost)))] shrink-0" />{{ __('admin.fc.reuse', ['number' => $reuse]) }}
+                                                            <x-bs-admin::icon name="ri-file-copy" class="size-ic-sm shrink-0" />{{ __('admin.fc.reuse', ['number' => $reuse]) }}
                                                         </button>
                                                     @endif
                                                 </div>
@@ -534,8 +471,11 @@
                             @endforeach
                         </div>
 
+                        {{-- The ready-made channels: drawn by the server when opened (togglePresetMenu); the
+                             button closes them in the browser at once and sets presetMenu back without a request of
+                             its own (the server reads it with the next one). --}}
                         @if ($presetMenu)
-                            <div class="grid grid-cols-1 gap-2 rounded-lg border border-border bg-surface-muted p-2.5 @min-[24rem]/fc:grid-cols-2">
+                            <div class="grid grid-cols-1 gap-2 rounded-lg border border-border bg-surface-muted p-2.5 @min-[24rem]/fc:grid-cols-2" x-show="$wire.presetMenu">
                                 @foreach ($hasPresets as $k)
                                     <button type="button" wire:click="addPreset({{ Js::from($k) }})" @disabled($full)
                                             class="flex min-h-control items-center gap-2 rounded-lg border border-border bg-surface px-2.5 py-2 text-start text-[calc(0.78125rem+var(--user-text-boost))] font-semibold text-text hover:bg-surface-hover any-pointer-coarse:min-h-hit">
@@ -555,7 +495,7 @@
                                 <x-bs-admin::icon name="ri-add-circle" class="{{ $glyph }} text-primary-text" />{{ __('admin.fc.add_title') }}
                             </p>
                             <div class="flex flex-wrap gap-2">
-                                <button type="button" wire:click="togglePresetMenu" aria-expanded="{{ $presetMenu ? 'true' : 'false' }}"
+                                <button type="button" x-on:click="$wire.presetMenu ? $wire.$set('presetMenu', false, false) : $wire.togglePresetMenu()" aria-expanded="{{ $presetMenu ? 'true' : 'false' }}" x-bind:aria-expanded="$wire.presetMenu ? 'true' : 'false'"
                                         class="flex min-w-[min(12rem,100%)] flex-1 flex-col items-center gap-1 rounded-lg border-[1.5px] border-dashed border-border-strong bg-surface-muted px-2 py-3 text-primary-text hover:bg-primary-soft">
                                     <span class="flex items-center gap-1.5 text-[calc(0.78125rem+var(--user-text-boost))] font-semibold"><x-bs-admin::icon name="ri-apps-2" class="size-[min(1.5rem,calc(0.9375rem+var(--user-text-boost)))]" />{{ __('admin.fc.add_preset') }}</span>
                                     <span class="text-center text-caption text-text-muted">{{ __('admin.fc.add_preset_sub') }}</span>
@@ -591,7 +531,7 @@
                                     <p class="text-caption leading-normal text-text-muted">{{ __('admin.fc.buy_sub') }}</p>
                                     @unless ($hasShop)
                                         <p id="fc-buy-n" class="mt-1 flex items-start gap-1.5 text-caption leading-normal text-warning-text">
-                                            <x-bs-admin::icon name="ri-information" class="mt-px size-[min(1.5rem,calc(0.875rem+var(--user-text-boost)))] shrink-0" />{{ __('admin.fc.buy_no_shop') }}
+                                            <x-bs-admin::icon name="ri-information" class="mt-px size-ic-sm shrink-0" />{{ __('admin.fc.buy_no_shop') }}
                                         </p>
                                     @endunless
                                 </div>
@@ -614,7 +554,7 @@
                                             <span aria-hidden="true" @class(['relative flex size-[1.625rem] items-center justify-center overflow-hidden rounded-[7px]',
                                                     'shadow-[0_0_0_2px_var(--color-surface),0_0_0_3px_var(--color-primary-text)]' => $customBuy, 'bg-[conic-gradient(#f06548,#f7b84b,#0ab39c,#299cdb,#6559cc,#f06548)]' => ! $customBuy])
                                                   @if ($customBuy) style="background: {{ $buySafe }}" @endif>
-                                                <x-bs-admin::icon name="ri-add" class="pointer-events-none size-[min(1.5rem,calc(0.875rem+var(--user-text-boost)))] text-white drop-shadow-[0_0_3px_rgb(0_0_0/0.6)]" />
+                                                <x-bs-admin::icon name="ri-add" class="pointer-events-none size-ic-sm text-white drop-shadow-[0_0_3px_rgb(0_0_0/0.6)]" />
                                             </span>
                                             <input type="color" value="{{ $customBuy ? $buySafe : FloatingContact::BUY_COLOR }}" x-on:change="$wire.setBuyColor($event.target.value)" aria-label="{{ __('admin.fc.buy_custom') }}"
                                                    class="absolute inset-0 size-full cursor-pointer border-0 opacity-0">
@@ -624,11 +564,11 @@
                                 </div>
                             @endif
                             <p class="flex items-start gap-2 text-caption leading-normal text-text-muted">
-                                <x-bs-admin::icon name="ri-information" class="mt-px size-[min(1.5rem,calc(0.875rem+var(--user-text-boost)))] shrink-0 text-info-text" />{{ __('admin.fc.bar_note_v2', ['n' => FloatingContact::BAR_CAP]) }}
+                                <x-bs-admin::icon name="ri-information" class="mt-px size-ic-sm shrink-0 text-info-text" />{{ __('admin.fc.bar_note_v2', ['n' => FloatingContact::BAR_CAP]) }}
                             </p>
                             <details class="group border-t border-border-soft pt-3" wire:ignore.self>
                                 <summary class="hit-area inline-flex min-h-8 cursor-pointer list-none items-center gap-1 text-[calc(0.78125rem+var(--user-text-boost))] font-semibold text-text [&::-webkit-details-marker]:hidden">
-                                    <x-bs-admin::icon name="ri-arrow-right-s" class="size-[min(1.5rem,calc(1rem+var(--user-text-boost)))] shrink-0 transition-transform group-open:rotate-90 motion-reduce:transition-none" />{{ __('admin.fc.tone') }} · <span class="font-medium text-text-muted">{{ __('admin.fc.tone_'.$barTone) }}</span>
+                                    <x-bs-admin::icon name="ri-arrow-right-s" class="size-ic shrink-0 transition-transform group-open:rotate-90 motion-reduce:transition-none" />{{ __('admin.fc.tone') }} · <span class="font-medium text-text-muted">{{ __('admin.fc.tone_'.$barTone) }}</span>
                                 </summary>
                                 <div class="flex flex-col gap-2 pt-2.5">
                                     <span id="fc-tone-l" class="sr-only">{{ __('admin.fc.tone') }}</span>
@@ -695,7 +635,7 @@
                     <div class="flex items-center justify-between gap-2.5 border-b border-border px-4 py-3">
                         <h2 class="{{ $name }}">{{ __('admin.fc.preview') }}@if ($isH)<span class="font-normal text-text-muted"> · {{ __('admin.fc.on_phone') }}</span>@endif</h2>
                         <div class="flex items-center gap-2" wire:ignore>
-                            <div class="seg" role="group" aria-label="{{ __('admin.fc.pv_page') }}">
+                            <div class="seg seg-soft" role="group" aria-label="{{ __('admin.fc.pv_page') }}">
                                 <button type="button" x-on:click="dark = false" x-bind:aria-pressed="dark ? 'false' : 'true'" aria-pressed="true" aria-label="{{ __('admin.fc.pv_light') }}" title="{{ __('admin.fc.pv_light') }}" class="inline-flex items-center justify-center">
                                     <x-bs-admin::icon name="sun" class="size-[min(1.5rem,calc(0.9375rem+var(--user-text-boost)))]" />
                                 </button>
@@ -703,7 +643,7 @@
                                     <x-bs-admin::icon name="moon" class="size-[min(1.5rem,calc(0.9375rem+var(--user-text-boost)))]" />
                                 </button>
                             </div>
-                            <div class="seg" role="group" aria-label="{{ __('admin.fc.device') }}" x-show="$wire.layout !== 'horizontal'" @if ($isH) style="display: none" @endif>
+                            <div class="seg seg-soft" role="group" aria-label="{{ __('admin.fc.device') }}" x-show="$wire.layout !== 'horizontal'" @if ($isH) style="display: none" @endif>
                                 <button type="button" x-on:click="pick = 'desktop'" x-bind:aria-pressed="dev === 'desktop' ? 'true' : 'false'" aria-pressed="true" aria-label="{{ __('admin.fc.desk') }}" title="{{ __('admin.fc.desk') }}" class="inline-flex items-center justify-center">
                                     <x-bs-admin::icon name="ri-computer" class="size-[min(1.5rem,calc(0.9375rem+var(--user-text-boost)))]" />
                                 </button>
@@ -797,5 +737,5 @@
         </div>
     </div>
 
-    <x-bs-admin::toast :message="$toast" :tone="$toastTone" dismiss="dismissToast" :seq="$toastSeq" />
+    <x-bs-admin::toast :message="$toast" :tone="$toastTone" dismiss="dismissToast" :seq="$toastSeq" :undo="$undo !== null ? 'undoRestore' : null" />
 </x-bs-admin::settings-shell>

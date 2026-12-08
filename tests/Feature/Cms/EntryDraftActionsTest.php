@@ -831,7 +831,12 @@ it('carries a live post\'s cover words through a pending change, and sets the on
         expect($entry->fresh()->translationFor('vi'))->title->toBe('Bản tin mới')->cover_alt->toBe('Thợ đứng máy phay');
 
         // another picture held with no words for it: the old picture's words are not carried over
-        $change = app(SaveEntryDraft::class)->handle($entry->fresh(), $author, 'vi', ['title' => 'Ảnh mới'], ['meta' => ['image_url' => 'a/library/kho-dddddddddddd.png']]);
+        // (named by its row: a storage key sent by a save names no picture)
+        $other = Media::query()->create([
+            'collection' => 'library', 'slug' => 'kho', 'hash' => str_repeat('d', 64),
+            'storage_key' => 'a/library/kho-dddddddddddd.png', 'disk' => 'r2', 'mime' => 'image/png', 'size' => 1024,
+        ]);
+        $change = app(SaveEntryDraft::class)->handle($entry->fresh(), $author, 'vi', ['title' => 'Ảnh mới'], ['cover_media_id' => $other->id]);
         expect($change->content['locales']['vi']['cover_alt'])->toBeNull();
         app(ApplyEntryDraft::class)->handle($entry->fresh(), $publisher, $change->version());
         expect($entry->fresh()->translationFor('vi')->cover_alt)->toBeNull();
@@ -850,7 +855,8 @@ it('empties every language\'s cover words in a pending change that swaps the pic
         $entry = changeLivePost($author, changeNewsCategory(), ['vi', 'en']);
         $live = function () use ($entry, $old): Entry {
             // written straight to the rows: the model in hand may still hold the values set before
-            Entry::query()->whereKey($entry->id)->update(['meta' => json_encode(['image_url' => $old->storage_key])]);
+            // (the pictures of this test are named by row: a storage key names none)
+            Entry::query()->whereKey($entry->id)->update(['cover_media_id' => $old->id, 'meta' => '{}']);
             DB::table('entry_translations')->where('entry_id', $entry->id)->where('locale', 'vi')->update(['cover_alt' => 'Thợ đứng máy']);
             DB::table('entry_translations')->where('entry_id', $entry->id)->where('locale', 'en')->update(['cover_alt' => 'A machinist at work']);
 
@@ -861,7 +867,7 @@ it('empties every language\'s cover words in a pending change that swaps the pic
         $entry = $live();
         $change = app(SaveEntryDraft::class)->handle($entry, $author, 'en', ['title' => 'New title']);
         expect($change->content['locales']['en']['cover_alt'])->toBe('A machinist at work');
-        $change = app(SaveEntryDraft::class)->handle($entry->fresh(), $author, 'vi', [], ['meta' => ['image_url' => $new->storage_key]]);
+        $change = app(SaveEntryDraft::class)->handle($entry->fresh(), $author, 'vi', [], ['cover_media_id' => $new->id]);
         expect($change->content['locales']['vi']['cover_alt'])->toBeNull()
             ->and($change->content['locales']['en']['cover_alt'])->toBeNull()
             ->and($entry->fresh()->translationFor('en')->cover_alt)->toBe('A machinist at work');   // visitors keep the live words
@@ -872,7 +878,7 @@ it('empties every language\'s cover words in a pending change that swaps the pic
         // the picture swapped first, English text held after: its live words are not carried into the change
         $entry = $live();
         expect(changeOf($entry))->toBeNull();
-        app(SaveEntryDraft::class)->handle($entry, $author, 'vi', [], ['meta' => ['image_url' => $new->storage_key]]);
+        app(SaveEntryDraft::class)->handle($entry, $author, 'vi', [], ['cover_media_id' => $new->id]);
         $change = app(SaveEntryDraft::class)->handle($entry->fresh(), $author, 'en', ['title' => 'New title']);
         expect($change->content['locales']['en']['cover_alt'])->toBeNull();
         app(ApplyEntryDraft::class)->handle($entry->fresh(), $publisher, $change->version());
@@ -881,8 +887,8 @@ it('empties every language\'s cover words in a pending change that swaps the pic
         // a change that swaps the picture and then puts the live one back: the live words come back with it
         $entry = $live();
         app(SaveEntryDraft::class)->handle($entry, $author, 'en', ['title' => 'Newer title']);
-        app(SaveEntryDraft::class)->handle($entry->fresh(), $author, 'vi', [], ['meta' => ['image_url' => $new->storage_key]]);
-        $change = app(SaveEntryDraft::class)->handle($entry->fresh(), $author, 'vi', [], ['meta' => ['image_url' => $old->storage_key]]);
+        app(SaveEntryDraft::class)->handle($entry->fresh(), $author, 'vi', [], ['cover_media_id' => $new->id]);
+        $change = app(SaveEntryDraft::class)->handle($entry->fresh(), $author, 'vi', [], ['cover_media_id' => $old->id]);
         expect($change->content['locales']['vi']['cover_alt'])->toBe('Thợ đứng máy')
             ->and($change->content['locales']['en']['cover_alt'])->toBe('A machinist at work');
         app(ApplyEntryDraft::class)->handle($entry->fresh(), $publisher, $change->version());
@@ -904,5 +910,93 @@ it('leaves the byline as it is when applying a change saved before bylines exist
         app(ApplyEntryDraft::class)->handle($entry->fresh(), $publisher, $change->fresh()->version());
 
         expect($entry->fresh()->translationFor('vi'))->title->toBe('Bản tin cũ')->author_name->toBe('Phòng Kỹ thuật');
+    });
+});
+
+it('carries a live post\'s focus keyword through a pending change, per language, and applies the one the change names', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        [$author, $publisher] = changeCast();
+        $entry = changeLivePost($author, changeNewsCategory(), ['vi', 'en']);
+        $entry->translationFor('vi')->update(['focus_keyword' => 'bản tin kỹ thuật']);
+        $entry->translationFor('en')->update(['focus_keyword' => 'engineering news']);
+        $entry = $entry->fresh();
+
+        $change = app(SaveEntryDraft::class)->handle($entry, $author, 'vi', ['title' => 'Bản tin mới']);
+        expect($change->content['locales']['vi']['focus_keyword'])->toBe('bản tin kỹ thuật');
+
+        $change = app(SaveEntryDraft::class)->handle($entry->fresh(), $author, 'vi', ['focus_keyword' => 'tin gia công CNC']);
+        expect($entry->fresh()->translationFor('vi')->focus_keyword)->toBe('bản tin kỹ thuật');   // the live words stay until applied
+        app(ApplyEntryDraft::class)->handle($entry->fresh(), $publisher, $change->version());
+        expect($entry->fresh()->translationFor('vi'))->title->toBe('Bản tin mới')->focus_keyword->toBe('tin gia công CNC')
+            ->and($entry->fresh()->translationFor('en')->focus_keyword)->toBe('engineering news');
+
+        // words the column cannot take are refused, nothing held
+        expect(changeRejection(fn () => app(SaveEntryDraft::class)->handle($entry->fresh(), $author, 'vi', ['focus_keyword' => str_repeat('a', 121)])))
+            ->toBe('content_invalid')
+            ->and(changeOf($entry->fresh()))->toBeNull();
+    });
+});
+
+it('leaves the focus keyword as it is when applying a change saved before it existed', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        [$author, $publisher] = changeCast();
+        $entry = changeLivePost($author, changeNewsCategory());
+        $change = app(SaveEntryDraft::class)->handle($entry, $author, 'vi', ['title' => 'Bản tin cũ']);
+        $content = $change->content;
+        unset($content['locales']['vi']['focus_keyword']);
+        $change->forceFill(['content' => $content])->save();
+        $entry->translationFor('vi')->update(['focus_keyword' => 'bản tin kỹ thuật']);
+
+        app(ApplyEntryDraft::class)->handle($entry->fresh(), $publisher, $change->fresh()->version());
+
+        expect($entry->fresh()->translationFor('vi'))->title->toBe('Bản tin cũ')->focus_keyword->toBe('bản tin kỹ thuật');
+    });
+});
+
+it('names the picture of a change by its row, and the applied post too, with no old key beside it', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        [$author, $publisher] = changeCast();
+        $media = Media::query()->create([
+            'collection' => 'library', 'slug' => 'bia-moi', 'hash' => str_repeat('f', 64),
+            'storage_key' => 'a/library/bia-moi-ffffffffffff.png', 'disk' => 'r2', 'mime' => 'image/png', 'size' => 1024,
+        ]);
+        $entry = changeLivePost($author, changeNewsCategory());
+
+        // by its row: an old key sent beside it is not kept
+        $change = app(SaveEntryDraft::class)->handle($entry, $author, 'vi', [], ['cover_media_id' => $media->id, 'meta' => ['image_url' => 'a/library/cu-000000000000.png']]);
+        expect($change->content['shared']['cover_media_id'])->toBe($media->id)
+            ->and($change->content['shared']['meta'])->not->toHaveKey('image_url');
+        // the change's files are read FOR KEY SHARE in the apply's transaction: a purge meanwhile waits for it
+        $held = [];
+        DB::listen(function ($query) use (&$held): void {
+            if (str_contains($query->sql, 'from "media"') && str_contains($query->sql, '"id" in') && str_contains($query->sql, 'for key share')) {
+                $held[] = $query->bindings;
+            }
+        });
+        app(ApplyEntryDraft::class)->handle($entry->fresh(), $publisher, $change->version());
+        expect($held)->not->toBeEmpty()
+            ->and(in_array($media->id, array_merge(...$held), true))->toBeTrue()
+            ->and($entry->fresh()->cover_media_id)->toBe($media->id)
+            ->and($entry->fresh()->meta)->not->toHaveKey('image_url');
+
+        // a change naming the picture by its storage key only (held from before): it used to be applied
+        // as the row, and names no picture now; nothing of it stays in the post
+        Entry::query()->whereKey($entry->id)->update(['cover_media_id' => null]);
+        $change = app(SaveEntryDraft::class)->handle($entry->fresh(), $author, 'vi', ['title' => 'Không ảnh'], ['meta' => ['image_url' => $media->storage_key]]);
+        expect($change->content['shared']['meta'])->not->toHaveKey('image_url');
+        $content = $change->content;
+        $content['shared']['meta']['image_url'] = $media->storage_key;
+        $change->forceFill(['content' => $content])->save();
+        app(ApplyEntryDraft::class)->handle($entry->fresh(), $publisher, $change->fresh()->version());
+        expect($entry->fresh()->cover_media_id)->toBeNull()
+            ->and($entry->fresh()->meta)->not->toHaveKey('image_url');
+
+        // a glyph and an outside address are held and applied as they are
+        foreach (['shield', 'https://cdn.example.test/a/b.jpg'] as $value) {
+            $change = app(SaveEntryDraft::class)->handle($entry->fresh(), $author, 'vi', [], ['meta' => ['image_url' => $value]]);
+            app(ApplyEntryDraft::class)->handle($entry->fresh(), $publisher, $change->version());
+            expect($entry->fresh()->cover_media_id)->toBeNull()
+                ->and($entry->fresh()->meta)->toMatchArray(['image_url' => $value]);
+        }
     });
 });

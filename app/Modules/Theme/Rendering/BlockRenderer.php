@@ -4,6 +4,7 @@ namespace App\Modules\Theme\Rendering;
 
 use App\Modules\Media\Services\MediaLibraryUrls;
 use App\Modules\Shared\Contracts\PageLinks;
+use App\Modules\Shared\Support\BuilderPreview;
 use App\Modules\Theme\Components\ButtonLink;
 use App\Modules\Theme\Components\ComponentRegistry;
 use App\Modules\Theme\Components\SchemaHtml;
@@ -30,6 +31,12 @@ use Illuminate\Contracts\View\Factory as ViewFactory;
  * open a page or a library file are resolved the same way: every page ulid and file key on the page,
  * then one lookup each (none when the page has no such button), and each button gets its current
  * address or none.
+ *
+ * In the page builder's preview frame (BuilderPreview) the first element of each block of the page's
+ * own body carries `data-pb-i`, the block's place in the editor's list (ReusableBlockExpander sets it;
+ * the blocks a shared block brings carry the reference's place), and the empty mark of a shared block
+ * that shows nothing is drawn as a zero-height `<div data-pb-i data-pb-empty>`. Nothing else changes:
+ * no wrapper, no extra element in the page's flow. A visitor's page never carries either.
  */
 final readonly class BlockRenderer
 {
@@ -193,7 +200,7 @@ final readonly class BlockRenderer
         $ids = [];
         $anchors = [];
         $pageRefs = [];
-        $fileRefs = [];
+        $mediaRefs = [];
         foreach ($bodies as $body) {
             foreach (is_array($body['blocks'] ?? null) ? $body['blocks'] : [] as $block) {
                 if (! is_array($block)) {
@@ -218,13 +225,13 @@ final readonly class BlockRenderer
                 }
                 $refs = ButtonLink::refs($props, $schema);
                 $pageRefs = array_merge($pageRefs, $refs['pages']);
-                $fileRefs = array_merge($fileRefs, $refs['files']);
+                $mediaRefs = array_merge($mediaRefs, $refs['media']);
             }
         }
         // The anchors of this page's sections are taken ids: a row of a list block must not repeat one.
         request()->attributes->set('sf_zigzag_ids', $anchors + (array) request()->attributes->get('sf_zigzag_ids', []));
         $pages = $this->pageLinks->paths(array_values(array_unique($pageRefs)), app()->getLocale());
-        $files = $this->mediaUrls->fileUrls(array_values(array_unique($fileRefs)), ButtonLink::DOCUMENT_MIMES);
+        $files = $this->mediaUrls->fileRefUrls(array_values(array_unique($mediaRefs)), ButtonLink::DOCUMENT_MIMES);
 
         // One batched lookup for the whole page (site-scoped; unknown ids simply resolve to nothing).
         // The same rows give each URL its srcset (server-built from storage keys, never from props) and
@@ -234,6 +241,7 @@ final readonly class BlockRenderer
         // Pass 2 — render each block, swapping each image prop's media_id for its resolved URL, inside
         // the look wrapper when the block sets one (StyleProps).
         $out = [];
+        $marks = BuilderPreview::on();
         foreach ($bodies as $position => $body) {
             $html = '';
             $isOwn = $ownBody && $position === 0;
@@ -246,7 +254,18 @@ final readonly class BlockRenderer
                     continue;
                 }
 
+                $place = $marks && $isOwn && is_int($block[BuilderPreview::INDEX] ?? null) ? $block[BuilderPreview::INDEX] : null;
                 $type = $block['type'] ?? null;
+                if ($place !== null && $type === BuilderPreview::EMPTY_TYPE) {
+                    $state = match ($block['state'] ?? null) {
+                        'draft' => 'draft',
+                        'hidden' => 'hidden',
+                        default => 'gone',
+                    };
+                    $html .= '<div data-pb-i="'.$place.'" data-pb-empty="'.$state.'"></div>';
+
+                    continue;
+                }
                 if (! is_string($type) || ! $this->registry->has($type)) {
                     continue; // allow-list gate
                 }
@@ -277,12 +296,13 @@ final readonly class BlockRenderer
 
                 // A block that draws nothing gets no wrapper either (an empty band would still take a margin),
                 // unless a link points at its anchor.
-                $html .= $wrapper === null || ($wrapper['image'] === null && $wrapper['id'] === null && trim($section) === '') ? $section : $this->views->make('theme::partials.sf-section', [
+                $drawn = $wrapper === null || ($wrapper['image'] === null && $wrapper['id'] === null && trim($section) === '') ? $section : $this->views->make('theme::partials.sf-section', [
                     'wrapper' => $wrapper,
                     'section' => $section,
                     'srcset' => $wrapper['image'] !== null ? ($srcsets[$wrapper['image']] ?? null) : null,
                     'eager' => $high,
                 ])->render();
+                $html .= $place !== null ? self::marked($drawn, $place) : $drawn;
                 // The claim is spent once a block drew any image; a block with none passes it on, but only
                 // on a page whose layout has no photo of its own above the body.
                 $high = $high && $leadAnyBlock && ! $wrapperPhoto && ! str_contains($section, '<img');
@@ -292,6 +312,34 @@ final readonly class BlockRenderer
         }
 
         return $out;
+    }
+
+    /**
+     * $html with `data-pb-i="$place"` on its first element. What comes before it is passed over whole:
+     * comments, <script>, <style>, <template> and <noscript> elements with what they hold (a JSON-LD
+     * script ahead of a block holds markup-like text that is no element), and <link> / <meta> tags. A
+     * block that draws nothing, or whose leading element is never closed, stays as it is.
+     */
+    public static function marked(string $html, int $place): string
+    {
+        $skip = 'script|style|template|noscript';
+        $at = 0;
+        // a comment | a whole skipped element | a link or meta tag | a comment or skipped element never
+        // closed (2: give up) | an element's name (3: mark it)
+        $pattern = '~<(?:!--.*?-->|('.$skip.')\\b[^>]*>.*?</\\1\\s*>|(?:link|meta)\\b[^>]*>|(!--|(?:'.$skip.')\\b)|(?!(?:link|meta)\\b)([a-zA-Z][a-zA-Z0-9-]*)(?=[\\s/>]))~si';
+        while (preg_match($pattern, $html, $m, PREG_OFFSET_CAPTURE | PREG_UNMATCHED_AS_NULL, $at) === 1) {
+            if ($m[2][0] !== null) {
+                break;
+            }
+            if ($m[3][0] !== null) {
+                $end = $m[3][1] + strlen($m[3][0]);
+
+                return substr($html, 0, $end).' data-pb-i="'.$place.'"'.substr($html, $end);
+            }
+            $at = $m[0][1] + strlen((string) $m[0][0]);
+        }
+
+        return $html;
     }
 
     /**

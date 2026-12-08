@@ -5,7 +5,10 @@ declare(strict_types=1);
 namespace App\Modules\Storefront\Support;
 
 use App\Modules\Catalog\Models\Product;
+use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\SiteRoute;
+use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
@@ -27,7 +30,8 @@ use Symfony\Component\HttpKernel\Exception\ServiceUnavailableHttpException;
  *  - an entry that is a form's thank-you page (noindex, see ThankYouPages) is left out;
  *  - an entry route: the entry is published (soft-deletes respected) AND its translation in the
  *    route's language is published;
- *  - a category route: the category has a translation in the route's language;
+ *  - a category route: the category has a translation in the route's language; a tag route also needs
+ *    two posts published in that language (the tag page is noindex until then);
  *  - a product route: the product is published (soft-deletes respected) and has a translation in
  *    the route's language. Cms's SiteRoute stays Catalog-agnostic (no product relation), so the
  *    Storefront matches product_id against a Catalog subquery here.
@@ -73,8 +77,8 @@ final readonly class SitemapRoutes
      *
      * @param  array{0: string, 1: int}|null  $from
      * @param  array{0: string, 1: int}|null  $to
-     *                                             image is the page's main picture, read in the same query: a post or page's cover (the
-     *                                             image_url its og:image uses: a stored key, or a full link kept as it is) or a product's first
+     *                                             image is the page's main picture, read in the same query: a post or page's share picture for that language, else its cover (the
+     *                                             value its og:image uses: a stored key, or a full link kept as it is) or a product's first
      *                                             photo (the storage key of its first gallery media, trashed ones left out); null when none.
      * @return list<array{path: string, locale: string, lastmod: string|null, image: string|null}>
      */
@@ -97,13 +101,16 @@ final readonly class SitemapRoutes
                     join products o on o.site_id = t.site_id and o.id = t.product_id
                     where t.site_id = routes.site_id and t.product_id = routes.product_id and t.locale = routes.locale)
             ) end as updated_at')
-            ->selectRaw("case when routes.entry_id is not null then
-                (select e.meta->>'image_url' from entries e where e.site_id = routes.site_id and e.id = routes.entry_id)
+            ->selectRaw('case when routes.entry_id is not null then
+                coalesce(
+                    (select m.storage_key from entry_translations t join media m on m.site_id = t.site_id and m.id = t.og_image_id and m.deleted_at is null
+                        where t.site_id = routes.site_id and t.entry_id = routes.entry_id and t.locale = routes.locale and m.storage_key like \'%/%\'),
+                    (select '.EntryCover::valueSql('e').' from entries e where e.site_id = routes.site_id and e.id = routes.entry_id))
                 when routes.product_id is not null then
                 (select m.storage_key from product_images pi join media m on m.site_id = pi.site_id and m.id = pi.media_id
                     where pi.site_id = routes.site_id and pi.product_id = routes.product_id and m.deleted_at is null
                     order by pi.position, pi.id limit 1)
-            end as image")
+            end as image')
             ->toBase()
             ->cursor();
 
@@ -288,7 +295,17 @@ final readonly class SitemapRoutes
                         ->where('entry_translations.status', 'published')))
                     ->orWhereHas('taxonomy', fn (Builder $taxonomy) => $taxonomy
                         ->whereHas('translations', fn (Builder $translation) => $translation
-                            ->whereColumn('taxonomy_translations.locale', 'routes.locale')))
+                            ->whereColumn('taxonomy_translations.locale', 'routes.locale'))
+                        // a tag page is listed once it holds two posts published in the route's language
+                        // (it is noindex until then): at most two pivot rows read per tag, with no COUNT
+                        ->where(fn (Builder $kind) => $kind->where('taxonomies.vocabulary', '!=', Taxonomy::TAG)
+                            ->orWhereRaw('cardinality(array(select 1 from entry_taxonomies et
+                                join entries e on e.site_id = et.site_id and e.id = et.entry_id
+                                    and e.type = \'post\' and e.status = \'published\' and e.deleted_at is null
+                                where et.site_id = taxonomies.site_id and et.taxonomy_id = taxonomies.id and et.position >= ?
+                                    and exists (select 1 from entry_translations t where t.site_id = e.site_id and t.entry_id = e.id
+                                        and t.locale = routes.locale and t.status = \'published\')
+                                limit 2)) = 2', [Entry::FACET_POSITION_BASE])))
                     ->orWhereIn('product_id', Product::query()
                         ->select('products.id')
                         ->where('status', 'published')

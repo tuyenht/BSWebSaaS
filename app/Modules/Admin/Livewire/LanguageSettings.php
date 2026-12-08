@@ -15,19 +15,22 @@ use App\Modules\Tenancy\Actions\ConfigureSiteLocale;
 use App\Modules\Tenancy\Context\SiteLocale as SiteLocales;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Exceptions\SiteLocaleChangeRejectedException;
+use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\SiteLocale;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\View\View;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
+use Livewire\Attributes\Renderless;
 use Livewire\Component;
 
 /**
  * Settings › Ngôn ngữ website: which languages editors write in («Đang soạn»), which of them
  * visitors see («Khách thấy») and which one is the default (the star: the source for
  * translations and the version the bare domain opens). Every platform content language is a row;
- * the plan's `locales.max` (the default included) locks the ones that would go over it.
+ * the website's language limit (Entitlement::localeLimit: the plan's `locales.max` plus the
+ * languages bought for it, the default included) locks the ones that would go over it.
  *
  * Changes are a draft until «Lưu» (the shared save bar). Turning a public language off, opening a
  * language that is off to visitors and changing the default each ask first and say what happens.
@@ -162,6 +165,7 @@ final class LanguageSettings extends Component
         }
     }
 
+    #[Renderless]
     public function cancelAsk(): void
     {
         $this->asking = false;
@@ -219,6 +223,7 @@ final class LanguageSettings extends Component
             $this->notify(match ($e->reason) {
                 'limit_reached' => __('admin.lng.err_limit', ['max' => $max]),
                 'default_locked' => __('admin.lng.err_default'),
+                'prefix_in_use' => __('admin.lng.err_prefix', ['section' => $this->sectionLabel($e->section)]),
                 default => __('admin.lng.err_invalid'),
             }, 'error');
 
@@ -374,7 +379,7 @@ final class LanguageSettings extends Component
 
     private function limit(): int
     {
-        return max(1, (int) app(Entitlement::class)->featureValue('locales.max'));
+        return app(Entitlement::class)->localeLimit();
     }
 
     private function limitNotice(): void
@@ -424,6 +429,16 @@ final class LanguageSettings extends Component
         }
 
         return $out;
+    }
+
+    /** A permalink section's name as Settings › Permalinks shows it, never its raw key. */
+    private function sectionLabel(?string $key): string
+    {
+        return match ($key) {
+            null, 'pages' => __('admin.pl.pages'),
+            'products' => __('admin.pl.products'),
+            default => ContentSection::query()->firstWhere('key', $key)?->localizedLabel() ?? __('admin.pl.pages'),
+        };
     }
 
     private function notify(string $message, string $tone = 'success'): void

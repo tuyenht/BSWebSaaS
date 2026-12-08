@@ -37,6 +37,8 @@ final readonly class SiteResolver
 
     private const int MISS_TTL = 60;
 
+    private const string SUBDOMAIN_KEY = 'tenancy:subdomain:v1:';
+
     public function __construct(private Cache $cache) {}
 
     public function resolve(string $host): ?ResolvedHost
@@ -92,6 +94,37 @@ final readonly class SiteResolver
         return $resolved !== null && $resolved->siteId === $siteId ? $resolved->primaryHost : null;
     }
 
+    /**
+     * The site's platform subdomain: the one address of the site that the platform owns (made with
+     * the site, verified from birth, never pointed by the customer's DNS). A link that carries a
+     * secret for the shared sign-in account is built here, never on a customer's own domain, whose
+     * owner could point it at another server and read the secret when the member clicks. Null when
+     * the site has none that is verified.
+     */
+    public function platformSubdomainFor(int $siteId): ?string
+    {
+        // Remembered a while (one invite run asks it per address): the subdomain is made with the
+        // site and cannot be removed or renamed; forgetSite() drops it too.
+        $known = $this->cache->get(self::SUBDOMAIN_KEY.$siteId);
+        if (is_string($known) && $known !== '') {
+            return $known;
+        }
+
+        $host = Domain::query()
+            ->where('site_id', $siteId)
+            ->where('kind', 'subdomain')
+            ->whereNotNull('verified_at')
+            ->orderBy('id')
+            ->value('hostname');
+
+        if (! is_string($host) || $host === '') {
+            return null;
+        }
+        $this->cache->put(self::SUBDOMAIN_KEY.$siteId, $host, self::HIT_TTL);
+
+        return $host;
+    }
+
     /** Drop what is remembered about these hosts — call after any write to `domains`. */
     public function forget(string ...$hosts): void
     {
@@ -125,6 +158,7 @@ final readonly class SiteResolver
      */
     public function forgetSite(int $siteId): void
     {
+        $this->cache->forget(self::SUBDOMAIN_KEY.$siteId);
         $this->forget(...Cast::strings(Domain::query()->where('site_id', $siteId)->pluck('hostname')->all()));
     }
 

@@ -859,8 +859,10 @@ it('hides the measuring switch, the “Kết nối” row and “Dịch bằng A
 
     app(Tenancy::class)->enter(1, function () use ($admin): void {
         $lw = Livewire::actingAs($admin)->test(FloatingContactSettings::class)
-            ->assertDontSee('Dịch bằng AI')->assertDontSee('Kết nối')->assertDontSee('Chi tiết kỹ thuật')
+            ->assertDontSee('Dịch bằng AI')->assertDontSee('Chi tiết kỹ thuật')
             ->assertDontSee('đo lường')->assertDontSeeHtml('toggleTrack');
+        // The row's own label; the settings menu's «Tiếp thị & Kết nối» heading is not that row.
+        expect($lw->html())->not->toMatch('/>\s*Kết nối\s*</u');
         $lw->call('save')->assertHasNoErrors();
     });
     expect(fcsStored(1)['track'] ?? null)->toBeFalse();
@@ -1000,7 +1002,10 @@ it('opens on a flat query budget, the taps read in one query', function (): void
         // Flat: the shell's cached nav and permissions, the top bar's notifications, the site's settings
         // and languages, and the one grouped read of the last 30 days' taps (an index on site_id, day leads it).
         // (a first visit with nothing saved also reads the footer's list once, for the map link the maps channel starts with.)
-        ->and($count)->toBeLessThanOrEqual(11);
+        // +2: the settings menu's «Chưa cấu hình» dot reads the site's sender and codes in one query, and the
+        // platform's sender when the site has none of its own (this site has none).
+        // +1: the «Cập nhật lần cuối» line reads the setting's own save time and who saved it.
+        ->and($count)->toBeLessThanOrEqual(14);
 });
 
 it('says the bottom position is a phone position only while that position is chosen', function (): void {
@@ -1148,6 +1153,42 @@ it('does not offer directions among the ready-made channels', function (): void 
     });
 });
 
+it('opens the ready-made channels on the server and closes them in the browser, telling the server with the next request', function (): void {
+    $admin = fcsAdmin();
+
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        $lw = Livewire::actingAs($admin)->test(FloatingContactSettings::class);
+        $html = fn (): string => html_entity_decode(fcsBare($lw), ENT_QUOTES | ENT_HTML5);
+        expect($html())->toContain("x-on:click=\"\$wire.presetMenu ? \$wire.\$set('presetMenu', false, false) : \$wire.togglePresetMenu()\"")
+            ->toContain("x-bind:aria-expanded=\"\$wire.presetMenu ? 'true' : 'false'\"")
+            ->not->toContain('wire:click="togglePresetMenu"')
+            ->not->toMatch('~addPreset\(~');
+
+        $lw->call('togglePresetMenu')->assertSet('presetMenu', true);
+        expect($html())->toMatch('~x-show="\$wire\.presetMenu">\s*<button type="button" wire:click="addPreset\(~');
+
+        // the browser hid the list and set the flag back without a request; the next request draws it away
+        $lw->set('presetMenu', false);
+        expect($html())->not->toMatch('~addPreset\(~');
+    });
+});
+
+it('marks the move buttons as repeatable and sends a picked colour only once it is chosen', function (): void {
+    $admin = fcsAdmin();
+
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        $html = html_entity_decode(fcsBare(Livewire::actingAs($admin)->test(FloatingContactSettings::class)->call('setLayout', 'combo')->set('buyOn', true)), ENT_QUOTES | ENT_HTML5);
+        preg_match_all('~<button type="button" wire:click="move\([^>]*>~', $html, $moves);
+
+        expect($moves[0])->not->toBeEmpty();
+        foreach ($moves[0] as $move) {
+            expect($move)->toContain(' data-repeat');
+        }
+        expect($html)->toContain('x-on:change="$wire.setBuyColor($event.target.value)"')
+            ->not->toMatch('~x-on:input="\$wire\.setBuyColor~');
+    });
+});
+
 it('keeps a maps row a site added from the old list as the one maps row, with its value and switch', function (): void {
     $admin = fcsAdmin();
     fcsSave(['enabled' => true, 'layout' => 'combo', 'channels' => [
@@ -1266,4 +1307,15 @@ it('draws the phone preview at the visitor phone width and gives every colour sw
             ->and($html)->toContain('class="'.$hit.' focus-ring-within relative"')
             ->and($html)->not->toContain('size-[1.625rem] rounded-[7px] any-pointer-coarse:size-11');
     });
+});
+
+it('draws the preview toggles and the block look options in the soft segmented look, not the brand fill', function (): void {
+    $views = base_path('app/Modules/Admin/resources/views/livewire');
+    $fc = file_get_contents($views.'/floating-contact-settings.blade.php');
+    $look = file_get_contents($views.'/entries/partials/block-look.blade.php');
+
+    expect($fc)->toContain('class="seg seg-soft" role="group" aria-label="{{ __(\'admin.fc.pv_page\') }}"')
+        ->and($fc)->toContain('class="seg seg-soft" role="group" aria-label="{{ __(\'admin.fc.device\') }}"')
+        ->and(substr_count($look, 'class="seg seg-soft"'))->toBe(substr_count($look, 'class="seg'))
+        ->and($look)->not->toContain('<div class="seg">');
 });

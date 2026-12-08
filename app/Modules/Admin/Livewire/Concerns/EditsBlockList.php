@@ -5,18 +5,21 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Livewire\Concerns;
 
 use App\Modules\Admin\Support\BlockKinds;
+use App\Modules\Admin\Support\Builder\LayoutForStorage;
 use App\Modules\Admin\Support\EntryProseBody;
 use App\Modules\Catalog\Components\ProductGridComponent;
+use App\Modules\Cms\Support\BlockIds;
+use App\Modules\Cms\Support\GridCategoryKey;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Services\MediaLibraryUrls;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Components\ComponentRegistry;
 use App\Modules\Theme\Components\SchemaImages;
 use App\Modules\Theme\Components\StyleProps;
 use App\Modules\Theme\Theming\ThemeResolver;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
-use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Locked;
 
 /**
@@ -44,6 +47,43 @@ trait EditsBlockList
     public ?int $openBlock = null;
 
     /**
+     * The layout's version: one more for every request that changed the blocks, whatever changed them
+     * (a button, a field, a template). «Hoàn tác» / «Làm lại» put a layout back only from the version the
+     * browser saw (restoreLayout): another change in between refuses it. Never set by the browser.
+     */
+    #[Locked]
+    public int $layoutVersion = 0;
+
+    /** One more each time the layout is loaded whole in place: the browser starts its history again. */
+    #[Locked]
+    public int $layoutEpoch = 0;
+
+    /** The layout's print as the request came in (null: not taken, e.g. the first render). */
+    private ?string $layoutPrintIn = null;
+
+    public function hydrateEditsBlockList(): void
+    {
+        $this->layoutPrintIn = $this->layoutPrint();
+    }
+
+    public function dehydrateEditsBlockList(): void
+    {
+        if ($this->layoutPrintIn !== null && $this->layoutPrint() !== $this->layoutPrintIn) {
+            $this->layoutVersion++;
+        }
+        $this->layoutPrintIn = null;
+    }
+
+    /** The blocks, and a written body where the screen has one: what one step of the history holds. */
+    private function layoutPrint(): string
+    {
+        $prose = property_exists($this, 'prose') && $this->{'prose'} === true;
+        $html = $prose && property_exists($this, 'bodyHtml') ? $this->{'bodyHtml'} : '';
+
+        return hash('xxh128', serialize([$this->blocks, $prose, $html]));
+    }
+
+    /**
      * Blocks whose "Trình bày" panel shows the top and bottom spacing apart, by index (editor state
      * only, never saved; a block whose two steps differ shows them apart anyway).
      *
@@ -69,6 +109,7 @@ trait EditsBlockList
         [$blocks[$index - 1], $blocks[$index]] = [$blocks[$index], $blocks[$index - 1]];
         $this->blocks = $blocks;
         $this->lookSplit = [];
+        $this->resetErrorBag('blocks');
         $this->followMove($index, $index - 1);
     }
 
@@ -83,6 +124,7 @@ trait EditsBlockList
         [$blocks[$index], $blocks[$index + 1]] = [$blocks[$index + 1], $blocks[$index]];
         $this->blocks = $blocks;
         $this->lookSplit = [];
+        $this->resetErrorBag('blocks');
         $this->followMove($index, $index + 1);
     }
 
@@ -165,7 +207,8 @@ trait EditsBlockList
         $type = $this->blocks[$index]['type'] ?? null;
         $registry = app(ComponentRegistry::class);
 
-        return is_string($type) && $registry->has($type)
+        // a shared block keeps its own look: its place holds only the block's ulid
+        return is_string($type) && $type !== BlockReference::TYPE && $registry->has($type)
             && ($registry->schemaFor($type)[$key] ?? null) === (StyleProps::SCHEMA[$key] ?? false);
     }
 
@@ -229,6 +272,10 @@ trait EditsBlockList
         // Clear a stale save-time error so it doesn't linger over valid edits (mirrors addBlock).
         $this->resetErrorBag('blocks');
         $items = $list['items'];
+        // A full list takes no more (the form shows «Đã đủ» in place of the button; the save check refuses more too).
+        if ($list['max'] !== null && count($items) >= $list['max']) {
+            return;
+        }
         $items[] = $list['blank'];
         $this->putItems($index, $key, $items);
     }
@@ -330,13 +377,20 @@ trait EditsBlockList
 
     /**
      * The formatted-text blocks of a layout in the editor's form: library pictures by address, so no
-     * id reaches the browser (as in the written body).
+     * id reaches the browser (as in the written body). An article grid saved with only its category's
+     * slug opens with the category's key (read in the language being edited, the screen's `locale`), so
+     * its list shows the category chosen and saving writes the key (GridCategoryKey).
      *
      * @param  list<array{type: string, props: array<string, mixed>}>  $blocks
      * @return list<array{type: string, props: array<string, mixed>}>
      */
     private function layoutForEditor(array $blocks): array
     {
+        $locale = Cast::string(data_get($this, 'locale')); // every host screen has a public `locale`
+        if ($locale !== '') {
+            /** @var list<array{type: string, props: array<string, mixed>}> $blocks only props of article grids change */
+            $blocks = app(GridCategoryKey::class)->upgrade($blocks, $locale)['blocks'];
+        }
         $prose = app(EntryProseBody::class);
         foreach ($blocks as $index => $block) {
             if ($block['type'] === EntryProseBody::TYPE && is_string($block['props']['html'] ?? null)) {
@@ -349,30 +403,22 @@ trait EditsBlockList
 
     /**
      * The layout as stored: each formatted-text block names its library pictures by id. A picture
-     * that is not one of this site's library pictures refuses: saving would drop it.
+     * that is not one of this site's library pictures refuses: saving would drop it (LayoutForStorage).
      *
-     * @return list<array{type: string, props: array<string, mixed>}>
+     * @return list<array{type: string, props: array<string, mixed>, id?: string, src?: string}>
      */
     private function layoutForStorage(): array
     {
-        $prose = app(EntryProseBody::class);
-        $blocks = $this->blocks;
-        $foreign = 0;
-        foreach ($blocks as $index => $block) {
-            $props = $block['props'] ?? null;
-            if (($block['type'] ?? null) === EntryProseBody::TYPE && is_array($props) && is_string($props['html'] ?? null)) {
-                $stored = $prose->forStorage($props['html']);
-                $props['html'] = $stored['html'];
-                $blocks[$index]['props'] = $props;
-                $foreign += $stored['foreign'];
-            }
-        }
-        if ($foreign > 0) {
-            throw ValidationException::withMessages(['blocks' => __('entries.ed.body_foreign_images', ['n' => $foreign])]);
-        }
+        return app(LayoutForStorage::class)->blocks($this->blocks, ids: $this->keepsBlockIds());
+    }
 
-        /** @var list<array{type: string, props: array<string, mixed>}> $blocks */
-        return $blocks;
+    /**
+     * Whether this screen's blocks carry block ids (BlockIds: a page body does, for «Mã trang»). A
+     * host that keeps them declares its own keepsBlockIds() returning true.
+     */
+    private function keepsBlockIds(): bool
+    {
+        return false;
     }
 
     /**
@@ -396,9 +442,10 @@ trait EditsBlockList
     /**
      * What each block's "Trình bày" panel shows: the colour set it paints today, whether a heavy set
      * (brand, dark) repeats on a neighbour (two such bands side by side read as one), the photo band,
-     * the first block (it never moves) and whether its spacing is shown apart.
+     * the first block (it never moves), whether its spacing is shown apart and whether it draws a section
+     * heading (its decoration and alignment are then offered).
      *
-     * @return array<int, array{scheme: string, clash: bool, image: bool, first: bool, split: bool}>
+     * @return array<int, array{scheme: string, clash: bool, image: bool, first: bool, split: bool, heading: bool}>
      */
     private function looks(): array
     {
@@ -420,6 +467,7 @@ trait EditsBlockList
                 'image' => $scheme === null,
                 'first' => $i === 0,
                 'split' => $this->spacingSplit($i),
+                'heading' => $this->takesLook($i, 'heading_decor') && $this->takesLook($i, 'heading_align'),
             ];
         }
 
@@ -493,7 +541,7 @@ trait EditsBlockList
      * Resolve a list-typed prop: its current items (re-indexed) + a blank item template
      * shaped by the schema `of`. Returns null when #index.$key isn't an authorable list.
      *
-     * @return array{items: array<int, mixed>, blank: mixed}|null
+     * @return array{items: array<int, mixed>, blank: mixed, max: int|null}|null
      */
     private function resolveList(int $index, string $key): ?array
     {
@@ -518,6 +566,7 @@ trait EditsBlockList
         return [
             'items' => is_array($current) ? array_values($current) : [],
             'blank' => $this->blankFromOf($spec['of'] ?? null),
+            'max' => is_int($spec['max'] ?? null) ? $spec['max'] : null,
         ];
     }
 
@@ -648,7 +697,11 @@ trait EditsBlockList
     }
 
     /**
-     * @return list<array{type: string, props: array<string, mixed>}>
+     * The stored blocks in the editor's form: each its type and props (numbers pulled into range), and
+     * its block id and source id when well-formed (BlockIds; a malformed one is dropped here and a host
+     * that keeps ids gives a new one when the layout opens).
+     *
+     * @return list<array{type: string, props: array<string, mixed>, id?: string, src?: string}>
      */
     private function normalizeBlocks(mixed $blocks): array
     {
@@ -661,7 +714,7 @@ trait EditsBlockList
             if (is_array($block) && isset($block['type']) && is_string($block['type'])) {
                 /** @var array<string, mixed> $props block props are keyed by prop name (a stored body is JSON objects) */
                 $props = $this->clampNumbers($block['type'], is_array($block['props'] ?? null) ? $block['props'] : []);
-                $normalized[] = ['type' => $block['type'], 'props' => $props];
+                $normalized[] = BlockIds::keysOf($block) + ['type' => $block['type'], 'props' => $props];
             }
         }
 
@@ -681,6 +734,9 @@ trait EditsBlockList
         }
 
         $index = (int) $match[1];
+        if (BlockReference::is($this->blocks[$index] ?? null)) {
+            return; // a shared block's place holds only the block's ulid (its own blocks keep their anchors)
+        }
         $field = "blocks.{$index}.props.anchor_id";
         $typed = is_string($value) ? trim($value) : '';
         $anchor = rtrim(Str::limit(Str::slug($typed), 64, ''), '-');

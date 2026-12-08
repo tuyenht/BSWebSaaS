@@ -6,11 +6,16 @@ use App\Modules\Admin\Livewire\Concerns\FocusesAuthField;
 use App\Modules\Admin\Livewire\Concerns\SwitchesLocale;
 use App\Modules\Admin\Notifications\ResetPasswordLinkNotification;
 use App\Modules\Admin\Support\AdminPlane;
+use App\Modules\Admin\Support\ClientAddress;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
+use App\Modules\Rbac\Http\Middleware\EnsureTenantMember;
+use App\Modules\Tenancy\Context\CurrentSite;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
+use Illuminate\Support\Timebox;
 use Illuminate\View\View;
 use Livewire\Attributes\Layout;
 use Livewire\Component;
@@ -20,10 +25,16 @@ use Livewire\Component;
  * the same generic confirmation to avoid account enumeration. Actual reset-link delivery
  * (mailer + token broker) is wired separately — this screen is the request entry point.
  *
- * Abuse-throttled like Login: reset mail goes out over the TENANT's own SMTP, so an
- * un-throttled spray would weaponise the tenant's sender identity / mail quota. Two hourly
- * ceilings (per email+IP, per IP) bound it; a throttled request returns the SAME generic
- * message so the cap itself leaks nothing.
+ * Abuse-throttled like Login: reset mail carries the website's sender name and counts on its
+ * mail log, so an un-throttled spray would weaponise its identity. Two hourly ceilings (per
+ * email+IP, per IP) bound it; a throttled request returns the SAME generic message so the cap
+ * itself leaks nothing.
+ *
+ * On a website's host a link goes only to someone who may enter that website's admin (the same
+ * rule as EnsureTenantMember); anyone else gets the same reply and no mail. The account is shared
+ * by every website, so a website must never be able to start a reset of an account it does not
+ * hold. The link itself always leaves through the platform's outbox (TenantMailer::applyPlatform()).
+ * The platform console (no website) serves every account, as before.
  */
 #[Layout('admin::layouts.auth')]
 final class ForgotPassword extends Component
@@ -32,6 +43,12 @@ final class ForgotPassword extends Component
     use SwitchesLocale;
 
     private const int MAX_PER_EMAIL = 5;   // reset requests per email+IP per hour
+
+    /** Every reply waits at least this long (microseconds); see submit(). */
+    public const int REPLY_FLOOR_US = 1_000_000;
+
+    /** Floored replies one source address may start per minute, on each of the two pages. */
+    private const int FLOORS_PER_IP_MINUTE = 10;
 
     private const int MAX_PER_IP = 20;     // reset requests per source IP per hour (spray guard)
 
@@ -47,7 +64,44 @@ final class ForgotPassword extends Component
         $this->sent = false;
         $this->validateOrFocus(['email' => 'required|email'], ['email' => Str::lower(__('auth.email_label'))]);
 
-        $ip = (string) request()->ip();
+        // Every way out below (capped, unknown address, not a member here, a repeated ask inside the
+        // broker's throttle, a link made and queued) answers after the same floor, so the reply time
+        // tells nobody whether an address has an account or belongs to this website. The floor sits
+        // well above the slowest way (one Argon2id hash of the token, its row, the queue push, and
+        // the broker's own 200 ms box).
+        if (self::tooFast('admin-forgot-ip-minute:')) {
+            $this->addError('email', __('auth.too_many_attempts', ['seconds' => RateLimiter::availableIn(self::fastKey('admin-forgot-ip-minute:'))]));
+
+            return;
+        }
+
+        app(Timebox::class)->call(fn () => $this->answer(), self::REPLY_FLOOR_US);
+    }
+
+    /**
+     * The floor holds a server worker for its whole length, so one address may not start more than a
+     * few in a minute. The key is the address alone (never the account), so this quick refusal tells
+     * nothing about who has an account.
+     */
+    public static function tooFast(string $prefix): bool
+    {
+        $key = self::fastKey($prefix);
+        if (RateLimiter::tooManyAttempts($key, self::FLOORS_PER_IP_MINUTE)) {
+            return true;
+        }
+        RateLimiter::hit($key, 60);
+
+        return false;
+    }
+
+    public static function fastKey(string $prefix): string
+    {
+        return $prefix.sha1(ClientAddress::current());
+    }
+
+    private function answer(): void
+    {
+        $ip = ClientAddress::current();
         $key = 'admin-forgot:'.sha1(Str::lower($this->email).'|'.$ip);
         $ipKey = 'admin-forgot-ip:'.sha1($ip);
 
@@ -62,13 +116,35 @@ final class ForgotPassword extends Component
         RateLimiter::hit($key, 3600);
         RateLimiter::hit($ipKey, 3600);
 
+        // An unknown address, or not a member here → the same reply, no token made (an existing link
+        // of theirs stays valid).
+        $user = Password::broker()->getUser(['email' => $this->email]);
+        if (! $user instanceof User || ! $this->mayResetHere($user)) {
+            $this->sentResponse();
+
+            return;
+        }
+
         // The link is composed HERE, in the request — the queued notification runs in a worker
         // with no request host, which could pick neither the right plane (admin ↔ platform route
-        // names) nor the right absolute host. Queuing also makes the reply constant-time: a
-        // synchronous SMTP send is slower for an existing address than the broker's fast miss
-        // for an unknown one — a timing oracle the uniform reply body alone cannot close.
+        // names) nor the website. On a website it points at the platform's own address for the site,
+        // not the host asked on (see AdminPlane::accountRoute). Queuing also keeps the SMTP send out
+        // of the reply time, under the floor above.
+        // Asked before the broker writes a token: with no safe host for the link, the member's
+        // earlier link stays valid and the refusal is recorded; the reply is the same as everyone's.
+        if (! AdminPlane::hasAccountHost()) {
+            Log::error('Account link refused: the website has no verified platform subdomain.', [
+                'site_id' => app(CurrentSite::class)->id(),
+                'host' => request()->getHost(),
+            ]);
+            Audit::record('auth.password.reset_send_failed', ['actor_label' => $this->email]);
+            $this->sentResponse();
+
+            return;
+        }
+
         Password::sendResetLink(['email' => $this->email], function (User $user, string $token): void {
-            $notification = (new ResetPasswordLinkNotification(AdminPlane::route('password.reset', [
+            $notification = (new ResetPasswordLinkNotification(AdminPlane::accountRoute('password.reset', [
                 'token' => $token,
                 'email' => $user->getEmailForPasswordReset(),
             ])))->forCurrentSite();
@@ -78,6 +154,12 @@ final class ForgotPassword extends Component
         });
 
         $this->sentResponse();
+    }
+
+    /** No website (the platform console) serves every account; a website only its members. */
+    private function mayResetHere(User $user): bool
+    {
+        return ! app(CurrentSite::class)->hasId() || app(EnsureTenantMember::class)->admits($user);
     }
 
     /** Uniform "sent" reply — identical whether the address exists or the request was capped. */

@@ -108,3 +108,17 @@ it('keeps a page flat by default even when it has a parent', function (): void {
 
     $this->get('http://a.test/thiet-ke-web')->assertOk();
 });
+
+it('composes the path of a page that is not saved yet without a deprecation', function (): void {
+    $editor = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($editor): void {
+        enableNestedPages();
+        grantRole($editor, 'editor', ['entries.edit.any', 'entries.publish']);
+        $parent = publishNestedPage($editor, 'dich-vu', 'Dịch vụ');
+        $this->withoutDeprecationHandling();
+
+        expect(app(PathBuilder::class)->forEntry(new Entry(['type' => 'page']), 'vi', 'x'))->toBe('/x')
+            ->and(app(PathBuilder::class)->forEntry(new Entry(['type' => 'page', 'parent_id' => $parent->id]), 'vi', 'x'))->toBe('/dich-vu/x');
+    });
+});

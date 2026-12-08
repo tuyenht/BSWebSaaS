@@ -7,9 +7,9 @@ namespace App\Modules\Storefront\Http\Controllers;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Support\ProductIndexLink;
 use App\Modules\Cms\Models\Entry;
-use App\Modules\Cms\Models\EntryTranslation;
 use App\Modules\Cms\Models\Redirect;
 use App\Modules\Cms\Models\SiteRoute;
+use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Cms\Models\TaxonomyTranslation;
 use App\Modules\Cms\Routing\PathBuilder;
 use App\Modules\Cms\Routing\RedirectRules;
@@ -17,26 +17,28 @@ use App\Modules\Cms\Routing\ResolvedCategory;
 use App\Modules\Cms\Routing\ResolvedContent;
 use App\Modules\Cms\Routing\ResolvedProduct;
 use App\Modules\Cms\Routing\RouteResolver;
-use App\Modules\Cms\Support\JobFacts;
+use App\Modules\Cms\Support\EntryCover;
+use App\Modules\Cms\Support\ReusableBlockExpander;
 use App\Modules\Cms\Taxonomy\CategoryTemplates;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Shared\Support\Cast;
-use App\Modules\Shared\Support\PreviewMode;
 use App\Modules\Shared\Support\SafeLink;
-use App\Modules\Storefront\Support\ArticleData;
+use App\Modules\Storefront\EdgeCache\PageEndTime;
+use App\Modules\Storefront\Rendering\EntryPage;
+use App\Modules\Storefront\Rendering\EntryPreviewPage;
+use App\Modules\Storefront\Search\SearchHit;
+use App\Modules\Storefront\Search\SearchText;
+use App\Modules\Storefront\Search\SiteSearch;
 use App\Modules\Storefront\Support\Breadcrumbs;
-use App\Modules\Storefront\Support\JobPosting;
 use App\Modules\Storefront\Support\ListPage;
 use App\Modules\Storefront\Support\NotFoundPage;
 use App\Modules\Storefront\Support\PageChrome;
-use App\Modules\Storefront\Support\PostDetail;
 use App\Modules\Storefront\Support\ProductPage;
 use App\Modules\Storefront\Support\SlotContext;
-use App\Modules\Storefront\Support\ThankYouPages;
 use App\Modules\Storefront\Support\TitleDisambiguator;
+use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
-use App\Modules\Theme\Chrome\StorefrontCsp;
 use App\Modules\Theme\Rendering\PageRenderer;
 use App\Modules\Theme\Rendering\TemplateCatalog;
 use App\Modules\Theme\Rendering\TemplateResolver;
@@ -57,6 +59,12 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
  */
 final readonly class StorefrontController
 {
+    /** Most search windows a news list's results page reads to fill itself (each examines up to SiteSearch::EXAMINE posts). */
+    private const int SEARCH_WINDOWS = 5;
+
+    /** The request attribute that carries the resolved language to the plain 404 view. */
+    public const string NOT_FOUND_LOCALE = 'storefront.not_found_locale';
+
     public function __construct(
         private RouteResolver $resolver,
         private PageRenderer $renderer,
@@ -66,16 +74,15 @@ final readonly class StorefrontController
         private ListPage $lists,
         private TemplateResolver $templates,
         private Breadcrumbs $crumbs,
-        private PostDetail $posts,
         private CategoryTemplates $categoryTemplates,
-        private JobPosting $jobs,
         private SlotContext $slots,
         private PageChrome $pageChrome,
         private ProductPage $productPage,
-        private ThankYouPages $thankYou,
         private TitleDisambiguator $titles,
         private NotFoundPage $notFoundPage,
         private RedirectRules $redirectRules,
+        private EntryPage $entryPage,
+        private EntryPreviewPage $previewPage,
     ) {}
 
     public function __invoke(Request $request): Response
@@ -88,6 +95,10 @@ final readonly class StorefrontController
         // looked up for them is a stored redirect (checked with the same call as any other path);
         // without one they get the plain 404 before any content, settings or menus are read.
         $dotted = str_contains(rawurldecode($requestPath), '.');
+        // …except the address of a page of the website this one replaced (`/gioi-thieu.html`,
+        // `/san-pham.aspx`): a visitor followed an old link, so without a redirect it gets the
+        // site's own 404 page, as any other missing page does.
+        $oldPage = $dotted && self::looksLikeOldPage(rawurldecode($requestPath));
 
         $default = $this->locale->default();
 
@@ -95,7 +106,9 @@ final readonly class StorefrontController
 
         if ($redirectTo !== null) {
             // A default-locale prefix before a dotted path (`/vi//evil.example/x`) is refused, never rewritten.
-            abort_if($dotted, 404);
+            if ($dotted) {
+                return $this->dottedNotFound($request, $oldPage, $locale, $default, $requestPath, $path);
+            }
 
             return redirect()->to($redirectTo, 301);
         }
@@ -112,7 +125,9 @@ final readonly class StorefrontController
             }
 
             $moved = $locale === $default ? $this->resolver->heldElsewhere($this->formerLocales($default), $path, routes: false) : null;
-            abort_if($moved === null, 404);
+            if ($moved === null) {
+                return $this->dottedNotFound($request, $oldPage, $locale, $default, $requestPath, $path);
+            }
 
             return redirect()->to($this->paths->publicUrl($path, $moved), 301);
         }
@@ -147,7 +162,7 @@ final readonly class StorefrontController
 
             return $resolved instanceof ResolvedCategory
                 ? $this->renderCategory($resolved, $locale, $path, $chrome)
-                : $this->renderEntry($resolved, $locale, $path, $chrome);
+                : $this->entryPage->render($resolved, $locale, $path, $chrome);
         } catch (NotFoundHttpException) {
             return $this->notFound($chrome);
         }
@@ -169,28 +184,13 @@ final readonly class StorefrontController
         $locale = $request->query('locale', $default);
         abort_unless(is_string($locale) && $this->locale->isEnabled($locale), 404);
 
-        $entry = Entry::query()->where('ulid', $ulid)->first();
+        $entry = Entry::query()->where('ulid', $ulid)->addSelect([EntryCover::KEY => EntryCover::keySubquery()])->first();
         // not allowed answers like a missing entry (as the product preview does): a ulid probe learns nothing
         abort_unless($entry !== null && Gate::allows('preview', $entry), 404);
         $translation = $entry->translationFor($locale);
         abort_if($translation === null, 404);
 
-        // The page's own strings in the content's language, as on the public pages.
-        app()->setLocale($locale);
-        PreviewMode::enable($request);
-
-        $path = $this->paths->forEntry($entry, $locale, (string) $translation->slug);
-        $chrome = $this->pageChrome->for($locale, $default, $this->paths->publicUrl($path, $locale), []);
-
-        $response = $this->renderEntry(new ResolvedContent($entry, $translation), $locale, $path, $chrome, preview: true);
-        $response->headers->add([
-            'Cache-Control' => 'private, no-store',
-            'X-Robots-Tag' => 'noindex, nofollow',
-            'Referrer-Policy' => 'no-referrer',
-            'Content-Security-Policy' => StorefrontCsp::header()."; frame-ancestors 'self'",
-        ]);
-
-        return $response;
+        return $this->previewPage->respond($request, $entry, $translation, $locale);
     }
 
     /**
@@ -208,6 +208,45 @@ final readonly class StorefrontController
     private function notFound(array $chrome): Response
     {
         return $this->notFoundPage->respond($chrome);
+    }
+
+    /**
+     * The language the storefront resolved for a path it refused with the plain 404 (a scanner's
+     * path), for the plain 404 view to speak; null when the storefront did not get that far.
+     */
+    public static function notFoundLocale(Request $request): ?string
+    {
+        $locale = $request->attributes->get(self::NOT_FOUND_LOCALE);
+
+        return is_string($locale) && $locale !== '' ? $locale : null;
+    }
+
+    /**
+     * The 404 for a path with a dot and no stored redirect. An old website's page address gets the
+     * site's own 404 page, in its language (the same work as any other missing page, no more); a
+     * scanner's path gets the plain 404 before any content, settings or menus are read, its words in
+     * the language resolved for the address.
+     */
+    private function dottedNotFound(Request $request, bool $oldPage, string $locale, string $default, string $requestPath, string $path): Response
+    {
+        app()->setLocale($locale);
+        if ($oldPage) {
+            return $this->notFound($this->chrome($locale, $default, $requestPath, null, $path));
+        }
+        $request->attributes->set(self::NOT_FOUND_LOCALE, $locale);
+
+        abort(404);
+    }
+
+    /**
+     * Whether a path with a dot reads as a page address of an older website: words joined by
+     * hyphens in every segment and one page extension at the end (`.html`, `.htm`, `.shtml`, `.asp`,
+     * `.aspx`, `.jsp`). A dot anywhere else, a hidden file, an empty segment or any other extension
+     * (`.php`, `.env`, `.bak`, `.xml`…) is a scanner's.
+     */
+    private static function looksLikeOldPage(string $decodedPath): bool
+    {
+        return preg_match('#\A(?:/[\pL\pN_~-]+)+\.(?:html?|shtml|aspx?|jsp)\z#iu', $decodedPath) === 1;
     }
 
     /**
@@ -288,138 +327,6 @@ final readonly class StorefrontController
     }
 
     /**
-     * @param  array<string, mixed>  $chrome  page chrome (menu, lang, hreflang)
-     */
-    private function renderEntry(ResolvedContent $content, string $locale, string $path, array $chrome, bool $preview = false): Response
-    {
-        $entry = $content->entry;
-
-        $categoryTemplate = null;
-        $extra = $chrome;
-        // The page view is counted by the visitor's browser (sf-view.js → RecordEntryView), never
-        // here: a page the edge serves never reaches this code, and counting both would double it.
-        $extra['viewBeacon'] = route('storefront.views.record', ['entry' => $entry->ulid], false);
-        $canonical = url($this->paths->publicUrl($path, $locale));
-        $extra['canonical'] = $canonical;
-        $extra['ogType'] = $entry->type === 'post' ? 'article' : 'website';
-
-        // Featured image for og:image — posts carry meta['image_url'] as a raw R2 key.
-        // Resolve at 1280 (whitelisted width; Cloudflare Worker serves it via cf.image).
-        // Pages without a featured image omit $extra['ogImage'] so head.blade.php
-        // falls back to the site-wide brand og_image automatically.
-        $metaImageKey = data_get($entry->meta, 'image_url');
-        if (is_string($metaImageKey) && $metaImageKey !== '') {
-            $extra['ogImage'] = $this->media->url($metaImageKey, 1280);
-        }
-
-        // The breadcrumb trail (Home → … → self) feeds both the head's BreadcrumbList JSON-LD and
-        // the on-page breadcrumb, so the two always match. The home page has none.
-        $self = $this->crumbs->crumb($content->translation->title, $this->paths->publicUrl($path, $locale));
-
-        // A post is shown under its primary category: the category drives its layout
-        // (detail_template), its breadcrumb (the category and the ones above it) and the previous,
-        // next and related posts. The band reads its dates, excerpt and cover photo. Pages get
-        // their parent pages as breadcrumb levels instead. The Cms lookups live here so the Theme
-        // module stays Cms-agnostic.
-        if ($entry->type === 'post') {
-            $category = $entry->primaryCategory();
-            // The category's own layout, or the one of the category above when it follows its parent;
-            // a layout of the wrong role, or one the theme lacks, falls back like null.
-            $categoryTemplate = $category !== null ? $this->categoryTemplates->detail($category) : null;
-            $extra['post'] = $this->posts->band($entry, $content->translation, $locale);
-
-            // A post on a job layout carries its deadline state and the JobPosting data for the head.
-            $own = $entry->template_override;
-            $postTemplate = $own !== null && TemplateCatalog::fits($own, TemplateCatalog::ROLE_POST) ? $own : $categoryTemplate;
-            $brand = data_get($chrome, 'brand');
-            $job = $this->jobs->forPost($entry, $content->translation, $postTemplate, $canonical, is_array($brand) ? $brand : null);
-            if ($job !== null) {
-                $extra['deadline'] = $job['state'];
-                $extra['post'] += JobFacts::read($entry->meta, $locale);
-                if ($job['ld'] !== null) {
-                    $extra['jobLd'] = $job['ld'];
-                }
-            } else {
-                $extra['articleLd'] = ArticleData::ld(
-                    $entry, $content->translation, $canonical, url($this->paths->publicUrl('/', $locale)), $locale,
-                    is_string($extra['ogImage'] ?? null) ? $extra['ogImage'] : null, is_array($brand) ? $brand : null,
-                    // The capability look prints no author line, so its data names no byline either.
-                    $postTemplate !== 'capability',
-                );
-            }
-
-            // The blocks of the side column and of the band below the post; the newest posts of the
-            // category's root branch are read with the related posts only when a block asks for them.
-            $slotBlocks = $this->slots->blocks(SlotContext::POST_SLOTS, $locale, $category);
-            $extra['slotBlocks'] = $slotBlocks;
-            $withRecent = SlotContext::has($slotBlocks, 'recent_posts');
-            $brandData = is_array($brand) ? $brand : null;
-
-            $categoryTranslation = $category?->translationFor($locale);
-            if ($category !== null && $categoryTranslation !== null) {
-                $extra['category'] = [
-                    'name' => $categoryTranslation->name,
-                    'url' => $this->paths->publicUrl($this->paths->forTaxonomy($categoryTranslation->slug), $locale),
-                ];
-                $extra['breadcrumb'] = [
-                    $this->crumbs->home($locale),
-                    ...$this->crumbs->category($category, $locale, $categoryTranslation->name, $categoryTranslation->slug),
-                    $self,
-                ];
-                $extra['crumbsShown'] = $this->crumbs->visible($extra['breadcrumb'], true);
-                // The capability layout draws neither neighbours nor related cards: read them only when a block needs the recent posts.
-                if ($postTemplate !== 'capability' || $withRecent) {
-                    $extra += $this->posts->siblings($entry, $category, $locale, true, $withRecent, $postTemplate === 'project');
-                }
-            }
-            $extra['slotContext'] = $this->slots->context($slotBlocks, $category, $locale, $brandData, is_array($extra['recent'] ?? null) ? $extra['recent'] : [], $entry->id);
-            unset($extra['recent']);
-        } elseif ($path !== '/') {
-            $extra['breadcrumb'] = [$this->crumbs->home($locale), ...$this->crumbs->parentPages($entry, $locale), $self];
-            $extra['crumbsShown'] = $this->crumbs->visible($extra['breadcrumb'], false);
-        }
-
-        // A page on the layout with a table of contents shows the day it took effect (and the day it
-        // last changed) in its title band.
-        if ($entry->type === 'page' && $entry->template_override === TemplateCatalog::PAGE_TOC) {
-            $extra['pageDates'] = $this->posts->dates($entry, $content->translation, $locale);
-        }
-
-        // A form's thank-you page is only for someone who just sent it: kept out of search results.
-        if ($entry->type === 'page' && $path !== '/' && $this->thankYou->has($entry->ulid)) {
-            $extra['robots'] = 'noindex';
-        }
-
-        // The home page names the website itself: the name search results show for the site.
-        $brandName = data_get($chrome, 'brand.name');
-        if ($path === '/' && is_string($brandName) && trim($brandName) !== '') {
-            $extra['websiteLd'] = ['@context' => 'https://schema.org', '@type' => 'WebSite', 'name' => trim($brandName), 'url' => $canonical, 'inLanguage' => $locale];
-        }
-
-        // A preview (preview()) prints none of what tells search engines or link previews about a page
-        // (no canonical, share image or JSON-LD: the head leaves them out), counts no view, asks not to
-        // be indexed and says on the page that it is a preview.
-        if ($preview) {
-            unset($extra['viewBeacon'], $extra['canonical'], $extra['ogImage']);
-            $extra['preview'] = true;
-            $extra['previewLive'] = $entry->status === 'published';
-            $extra['robots'] = 'noindex, nofollow';
-        }
-
-        $html = $this->renderer->render(
-            $entry->type,
-            $entry->template_override,
-            $content->translation->title,
-            $content->translation->body,
-            self::entrySeo($content->translation) + ['home' => $path === '/'] + $this->pageTitleSeo($entry, $content->translation, $locale, $extra),
-            $categoryTemplate,
-            $extra,
-        );
-
-        return response($html);
-    }
-
-    /**
      * A category list page. A category with a card layout (`grid-*` list template) lists its whole
      * subtree as cards with child-category chips; the default layout lists only its own posts as
      * titles. Both page without a COUNT (ListPage).
@@ -434,6 +341,9 @@ final readonly class StorefrontController
         // working through the post→product migration (posts until products land, products after).
         // A category below the catalog root lists the products filed under it, on the same terms.
         $taxonomy = $resolved->taxonomy;
+        if ($taxonomy->vocabulary === Taxonomy::TAG) {
+            return $this->renderTag($resolved, $locale, $path, $chrome);
+        }
         // The real list layout, with "follow the parent" already turned into a layout name or null.
         $listTemplate = $this->categoryTemplates->list($taxonomy);
         // Asked through ProductIndexLink, which remembers both for the request: a page showing the
@@ -455,6 +365,8 @@ final readonly class StorefrontController
             // Posts whose PRIMARY category (pivot position 0) is this one or any below it.
             $query = Entry::query()
                 ->select('entries.*', 'entry_taxonomies.taxonomy_id as primary_taxonomy_id')
+                // the cover's file named by id, in this query (EntryCover)
+                ->addSelect([EntryCover::KEY => EntryCover::keySubquery()])
                 ->join('entry_taxonomies', fn (JoinClause $join) => $join->on('entry_taxonomies.entry_id', '=', 'entries.id')->where('entry_taxonomies.position', 0))
                 ->whereIn('entry_taxonomies.taxonomy_id', $this->lists->subtree($taxonomy));
         } else {
@@ -465,13 +377,35 @@ final readonly class StorefrontController
             ->where('entries.status', 'published')
             ->whereHas('translations', fn (Builder $query) => $query->where('locale', $locale)->where('status', 'published'))
             ->with(['translations', 'routes']);
-        ['rows' => $rows, 'more' => $more] = $this->lists->window($query, Entry::class, $position);
+        $news = $cards && TemplateCatalog::cards($listTemplate) === 'news';
+        // A news list's own search box: the words typed (kept in the box) and, when there are words to look
+        // for, the matching posts of this category and those below it in place of the newest ones.
+        $search = $news ? SearchText::from(request()->query('q')) : null;
+        $root = $search !== null && $search->searchable() ? self::postRoot($taxonomy) : null;
+        if ($search !== null && $root !== null) {
+            // asked for at the call, as ProductIndexLink is: it reads the request's site
+            $found = app(SiteSearch::class)->inCategory($search, $locale, $root, $taxonomy->id, $position['after'], ListPage::PER_PAGE, self::SEARCH_WINDOWS);
+            $hits = $found->hits;
+            $cursor = $found->cursor;
+            $more = $found->more;
+            $ids = array_map(fn (SearchHit $hit): int => $hit->id, $hits);
+            // read in one statement, then put back in the search's order
+            $order = array_flip($ids);
+            $rows = $ids === [] ? $query->getModel()->newCollection() : $query->whereIn('entries.id', $ids)->get()->sortBy(fn (Entry $row): int => $order[$row->id] ?? PHP_INT_MAX)->values();
+            $last = $cursor ?? ($hits === [] ? null : $hits[array_key_last($hits)]->ulid);
+        } else {
+            ['rows' => $rows, 'more' => $more] = $this->lists->window($query, Entry::class, $position);
+            $last = ListPage::ulidOf($rows->last());
+        }
 
         $posts = [];
         $extra = $chrome;
+        if ($search !== null) {
+            $extra['listSearch'] = ['q' => $search->text, 'on' => $root !== null];
+        }
         if ($cards) {
             ['chips' => $chips, 'labels' => $labels] = $this->lists->chips($taxonomy, $locale);
-            $extra['cards'] = $this->lists->postCards($rows, $locale, $labels, TemplateCatalog::cards($listTemplate) === 'news');
+            $extra['cards'] = $this->lists->postCards($rows, $locale, $labels, $news);
             $extra['chips'] = $chips;
             $extra['band'] = $this->listBand($resolved);
         } else {
@@ -494,7 +428,75 @@ final readonly class StorefrontController
             }
         }
 
-        return $this->listResponse($resolved, $locale, $path, $position, $more, ListPage::ulidOf($rows->last()), $posts, $extra, $listTemplate);
+        return $this->listResponse($resolved, $locale, $path, $position, $more, $last, $posts, $extra, $listTemplate);
+    }
+
+    /**
+     * The level-1 post category a category sits under (itself when it is one), as the site search groups
+     * posts; null when it is not a post category. Pure: the path labels are ids, the first is the top.
+     */
+    private static function postRoot(Taxonomy $category): ?int
+    {
+        if ($category->vocabulary !== 'post_cat') {
+            return null;
+        }
+        $top = explode('.', (string) $category->path)[0];
+
+        return ctype_digit($top) ? (int) $top : ($category->parent_id === null ? $category->id : null);
+    }
+
+    /**
+     * A tag's page: the published posts filed under the tag (a facet term, any pivot position from
+     * Entry::FACET_POSITION_BASE up) whose version in this language is published, newest first, as
+     * news cards with keyset paging like every list. Its title is "Tag: name" (the h1, the crumb and
+     * the head's title), under a fixed sentence naming the site, on the plain dark band with its
+     * pattern (a tag has no cover). While the tag has fewer than two such posts the page is
+     * `noindex,follow` (a thin page; the sitemap leaves it out too, SitemapRoutes): the first page
+     * holds every post then, so it decides without a count.
+     *
+     * A tag whose posts are all unpublished (a draft's, one waiting for approval, one in the trash)
+     * has no page (404): a tag is made by any save of a member who may edit a post, so its name reaches
+     * visitors only once a post carrying it went live, through publishing and so through approval
+     * where a workflow asks for one. A tag no post carries any more (taken off its last post) answers
+     * 404 too, so a name typed on a draft and removed again never becomes public. So does a page past
+     * the last post.
+     *
+     * @param  array<string, mixed>  $chrome  page chrome (menu, lang, hreflang)
+     */
+    private function renderTag(ResolvedCategory $resolved, string $locale, string $path, array $chrome): Response
+    {
+        $position = $this->lists->position(request());
+        // resolved per request: the controller is kept between requests, the current site is not
+        $siteId = app(CurrentSite::class)->id();
+        $tagged = fn (Builder $query): Builder => $query
+            ->join('entry_taxonomies as tagged', fn (JoinClause $join) => $join->on('tagged.entry_id', '=', 'entries.id')
+                ->where('tagged.site_id', $siteId)
+                ->where('tagged.taxonomy_id', $resolved->taxonomy->id)->where('tagged.position', '>=', Entry::FACET_POSITION_BASE));
+        $live = $tagged(Entry::query())
+            ->where('entries.type', 'post')
+            ->where('entries.status', 'published')
+            ->whereHas('translations', fn (Builder $query) => $query->where('locale', $locale)->where('status', 'published'));
+        ['rows' => $rows, 'more' => $more] = $this->lists->window($live->select('entries.*')->addSelect([EntryCover::KEY => EntryCover::keySubquery()])->with(['translations', 'routes']), Entry::class, $position);
+        $first = $position['after'] === null && $position['page'] === 1;
+        $site = trim(Cast::string(data_get($chrome, 'brand.name')));
+
+        $extra = $chrome;
+        $extra['chips'] = [];
+        $extra['band'] = [
+            'subtitle' => $site !== '' ? __('storefront.tag_intro', ['site' => $site]) : __('storefront.tag_intro_plain'),
+            'image' => null,
+            'srcset' => null,
+            'pattern' => true,
+        ];
+        // no live post in this language carries the tag (or the page is past the last post): no page
+        abort_if($rows->isEmpty(), 404);
+        $extra['cards'] = $this->lists->postCards($rows, $locale, [], true);
+        if ($first && ! $more && $rows->count() < 2) {
+            $extra['robots'] = 'noindex,follow';
+        }
+        $title = __('storefront.tag_title', ['name' => $resolved->translation->name]);
+
+        return $this->listResponse($resolved, $locale, $path, $position, $more, ListPage::ulidOf($rows->last()), [], $extra, 'grid-news', $title);
     }
 
     /**
@@ -552,13 +554,20 @@ final readonly class StorefrontController
      * @param  list<array{title: string, url: string}>  $titles
      * @param  array<string, mixed>  $extra
      */
-    private function listResponse(ResolvedCategory $resolved, string $locale, string $path, array $position, bool $more, ?string $lastUlid, array $titles, array $extra, ?string $listTemplate): Response
+    private function listResponse(ResolvedCategory $resolved, string $locale, string $path, array $position, bool $more, ?string $lastUlid, array $titles, array $extra, ?string $listTemplate, ?string $title = null): Response
     {
+        // the page's title (h1, last crumb, head): the category's name unless the caller words it
+        $title ??= $resolved->translation->name;
         // Each paginated page self-canonicals (with ?page=N) — rel=prev/next signals the series;
         // canonicaling page-N→page-1 would drop the deeper pages from the index.
         $base = url($this->paths->publicUrl($path, $locale));
         $canonical = $base;
-        if ($position['after'] !== null) {
+        $listSearch = is_array($extra['listSearch'] ?? null) ? $extra['listSearch'] : [];
+        $searching = ($listSearch['on'] ?? false) === true;
+        if ($searching) {
+            // a search's results are not a page of their own: the plain list is the one indexed
+            $extra['robots'] = 'noindex,follow';
+        } elseif ($position['after'] !== null) {
             $canonical .= '?sau='.$position['after'];
             $extra['robots'] = 'noindex,follow';
         } elseif ($position['page'] > 1) {
@@ -567,7 +576,10 @@ final readonly class StorefrontController
         $extra['canonical'] = $canonical;
         $extra['ogType'] = 'website';
         // Home → the categories above → this one (its own entry keeps the page's canonical address).
-        $trail = $this->crumbs->category($resolved->taxonomy, $locale, $resolved->translation->name, $resolved->translation->slug);
+        // a tag stands alone under Home, at its own address
+        $trail = $resolved->taxonomy->vocabulary === Taxonomy::TAG
+            ? [$this->crumbs->crumb($title, $this->paths->publicUrl($this->paths->forTag($resolved->translation->slug), $locale))]
+            : $this->crumbs->category($resolved->taxonomy, $locale, $resolved->translation->name, $resolved->translation->slug);
         $parentName = count($trail) >= 2 ? $trail[count($trail) - 2]['name'] : null;
         $lastLevel = count($trail) - 1;
         $trail = array_map(
@@ -578,14 +590,30 @@ final readonly class StorefrontController
         $extra['breadcrumb'] = [$this->crumbs->home($locale), ...$trail];
         $extra['crumbsShown'] = $this->crumbs->visible($extra['breadcrumb'], false);
         // The band below the list (the list's own category speaks first, then the site's default).
-        $extra['slotBlocks'] = $this->slots->blocks(SlotContext::LIST_SLOTS, $locale, $resolved->taxonomy);
+        // The shared blocks they place are put in first (one query for the page, none without any).
+        $extra['slotBlocks'] = app(ReusableBlockExpander::class)->expand([], $this->slots->blocks(SlotContext::LIST_SLOTS, $locale, $resolved->taxonomy), $locale)['slots'];
         $extra['slotContext'] = $this->slots->context($extra['slotBlocks'], $resolved->taxonomy, $locale, is_array($extra['brand'] ?? null) ? $extra['brand'] : null);
+
+        if ($searching) {
+            // the next results keep the words; a page after the first leads back to the first results
+            $words = ['q' => Cast::string($listSearch['q'] ?? '')];
+            $links = ['prevUrl' => null, 'nextUrl' => $more && $lastUlid !== null ? request()->url().'?'.http_build_query([...$words, 'sau' => $lastUlid]) : null];
+            if ($position['after'] !== null) {
+                $links['firstUrl'] = request()->url().'?'.http_build_query($words);
+            }
+        } else {
+            $links = $this->lists->links(request()->url(), $position, $more, $lastUlid);
+        }
+        // a tag's page from the second on also leads back to the first, beside "previous"
+        if ($resolved->taxonomy->vocabulary === Taxonomy::TAG && $position['after'] === null && $position['page'] > 1) {
+            $links['firstUrl'] = request()->url();
+        }
 
         $html = $this->renderer->renderCategory(
             $listTemplate,
-            $resolved->translation->name,
+            $title,
             $titles,
-            $this->lists->links(request()->url(), $position, $more, $lastUlid),
+            $links,
             self::categorySeo($resolved->translation, $parentName, Cast::string(data_get($extra, 'brand.name'))) + $this->categoryTitleSeo($resolved, $locale, $parentName),
             $extra,
         );
@@ -607,6 +635,7 @@ final readonly class StorefrontController
 
         $translation = $product->translationFor($locale);
         abort_if($translation === null, 404);
+        app(PageEndTime::class)->until($product->expires_at);
 
         return response($this->productPage->render($product, $translation, $locale, $path, $chrome));
     }
@@ -713,26 +742,6 @@ final readonly class StorefrontController
     }
 
     /**
-     * The name a page is searched under when another page or category of the site has the same name:
-     * its parent page's name is added. A page without a staff-written Google title, with a published
-     * parent, is the only one checked (one read); a post, the home page and a top-level page cost nothing.
-     *
-     * @param  array<string, mixed>  $extra
-     * @return array{pageTitle?: string}
-     */
-    private function pageTitleSeo(Entry $entry, EntryTranslation $translation, string $locale, array $extra): array
-    {
-        $crumbs = is_array($extra['breadcrumb'] ?? null) ? array_values($extra['breadcrumb']) : [];
-        if ($entry->type !== 'page' || trim((string) $translation->seo_title) !== '' || count($crumbs) < 3) {
-            return [];
-        }
-        $crumb = $crumbs[count($crumbs) - 2];
-        $parent = is_array($crumb) ? ($crumb['name'] ?? null) : null;
-
-        return ['pageTitle' => $this->titles->title($translation->title, is_string($parent) ? $parent : null, $locale, $entry->id, null)];
-    }
-
-    /**
      * The same for a category: its parent's name is added when the name is taken. The trail is the one
      * the page already built (home, the categories above, this one), so the parent's name costs nothing.
      *
@@ -789,25 +798,6 @@ final readonly class StorefrontController
             'description' => $filled($translation->seo_description)
                 ?? $filled(self::cut(str((string) $translation->description)->squish()->toString()))
                 ?? (is_string($generated) ? $generated : null),
-        ];
-    }
-
-    /**
-     * What a post or page tells search engines and link previews: its own Google title, else what
-     * the site's search settings make of the page title (PageRenderer); its own Google description,
-     * else its short excerpt, else nothing, so the head falls back to the site's default description
-     * and then the brand description. A blank value counts as none.
-     *
-     * @return array{title: string|null, description: string|null}
-     */
-    private static function entrySeo(EntryTranslation $translation): array
-    {
-        $filled = static fn (?string $value): ?string => $value !== null && trim($value) !== '' ? $value : null;
-
-        return [
-            'title' => $filled($translation->seo_title),
-            // The excerpt may hold line breaks (a news card shows it as is); a description is one line.
-            'description' => $filled($translation->seo_description) ?? $filled(str((string) $translation->excerpt)->squish()->toString()),
         ];
     }
 }

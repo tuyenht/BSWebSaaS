@@ -12,6 +12,7 @@ use App\Modules\Forms\Support\FormDraft;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
+use Dom\HTMLDocument;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Livewire\Livewire;
@@ -157,10 +158,17 @@ it('filters by group, by a search that ignores Vietnamese marks, and by leads re
     $manager = builderManager();
     $quote = seedBuilderForm(1, 'bao-gia', 'Yêu cầu báo giá');
     seedBuilderForm(1, 'tu-van', 'Đăng ký tư vấn', 'disabled');
+    $advice = seedBuilderForm(1, 'hoi-dap', 'Hỏi đáp kỹ thuật');
     app(Tenancy::class)->enter(1, fn () => FormSubmission::query()->create(['form_id' => $quote->id, 'data' => [], 'status' => 'new']));
+    // a form whose only lead is in the Trash has received none, as «Khách liên hệ» shows it
+    app(Tenancy::class)->enter(1, fn () => FormSubmission::query()->create(['form_id' => $advice->id, 'data' => [], 'status' => 'read'])
+        ->forceFill(['deleted_at' => now()])->save());
 
     app(Tenancy::class)->enter(1, function () use ($manager): void {
         Livewire::actingAs($manager)->test(FormList::class)
+            ->set('has', ['no'])->assertSee('Hỏi đáp kỹ thuật')
+            ->set('has', ['yes'])->assertDontSee('Hỏi đáp kỹ thuật')
+            ->set('has', [])
             ->set('search', 'bao gia')->assertSee('Yêu cầu báo giá')->assertDontSee('Đăng ký tư vấn')
             ->set('search', 'dang ky')->assertSee('Đăng ký tư vấn')->assertDontSee('Yêu cầu báo giá')
             ->set('search', '')->set('tab', 'off')->assertSee('Đăng ký tư vấn')->assertDontSee('Yêu cầu báo giá')
@@ -196,7 +204,31 @@ it('creates a form from a starting point, with the consent box last and a key fr
         expect($form->name['vi'])->toBe('Báo giá inox')
             ->and($form->status)->toBe('active')
             ->and($form->settings['edited'] ?? null)->toBeTrue()
-            ->and(fieldKeys($form))->toBe(['name', 'phone', 'email', 'company', 'message', 'consent']);
+            ->and(fieldKeys($form))->toBe(['name', 'phone', 'email', 'company', 'message', 'drawing', 'consent']);
+        $drawing = FormField::query()->where('form_id', $form->id)->where('key', 'drawing')->firstOrFail();
+        expect($drawing->type)->toBe('file')
+            ->and($drawing->options['accept'] ?? null)->toBe('cad')
+            ->and($drawing->validation['max_files'] ?? null)->toBe(3);
+    });
+});
+
+it('holds CVs back unless the platform turns them on', function (): void {
+    expect(config('forms.file_kinds'))->toBe(['cad', 'img']);
+});
+
+it('starts an application form with a one-file CV field when CVs are on, and leaves it out while they are held back', function (): void {
+    $manager = builderManager();
+    config(['forms.file_kinds' => ['cad', 'cv', 'img']]);
+
+    app(Tenancy::class)->enter(1, function () use ($manager): void {
+        Livewire::actingAs($manager)->test(FormEditor::class, ['purpose' => 'application'])->call('save');
+        $form = Form::query()->latest('id')->firstOrFail();
+        $cv = FormField::query()->where('form_id', $form->id)->where('key', 'cv')->firstOrFail();
+        expect([$cv->type, $cv->options['accept'] ?? null, $cv->validation['max_files'] ?? null])->toBe(['file', 'cv', 1]);
+
+        config(['forms.file_kinds' => ['cad', 'img']]);
+        $page = Livewire::actingAs($manager)->test(FormEditor::class, ['purpose' => 'application']);
+        expect(array_column($page->get('fields'), 'key'))->not->toContain('cv');
     });
 });
 
@@ -215,6 +247,9 @@ it('saves renamed, reordered, removed and new fields in place and keeps the cons
         $page = Livewire::actingAs($manager)->test(FormEditor::class, ['ulid' => $form->ulid])
             ->assertSet('saved.name', 'Yêu cầu báo giá');
         expect($page->instance()->changeCount())->toBe(0);
+        // up/down are meant to be pressed again and again: the shared double-click guard leaves them alone
+        expect(substr_count($page->html(), 'wire:click="move('))->toBeGreaterThan(0)
+            ->toBe(preg_match_all('/wire:click="move\([^"]*\)" data-repeat/', $page->html()));
 
         $page->set('fields.0.label', 'Tên của bạn')
             ->call('move', 'email', -1)
@@ -236,6 +271,66 @@ it('saves renamed, reordered, removed and new fields in place and keeps the cons
             ->and($fields['consent']->is_required)->toBeTrue();
         expect($page->instance()->changeCount())->toBe(0);
     });
+});
+
+it('adds a number, a day, one choice and several choices, and keeps each with its choices', function (): void {
+    $manager = builderManager();
+    $form = seedBuilderForm(1, 'bao-gia', 'Yêu cầu báo giá');
+
+    app(Tenancy::class)->enter(1, function () use ($manager, $form): void {
+        $page = Livewire::actingAs($manager)->test(FormEditor::class, ['ulid' => $form->ulid])
+            ->assertSeeHtml("addField('number')")->assertSeeHtml("addField('date')")
+            ->assertSeeHtml("addField('radio')")->assertSeeHtml("addField('checkboxes')")
+            ->assertSee(__('form_builder.fields_hint_rest', ['n' => 11]));
+        $keys = [];
+        foreach (['number' => 'Số lượng', 'date' => 'Ngày hẹn', 'radio' => 'Khung giờ', 'checkboxes' => 'Dịch vụ'] as $type => $label) {
+            $page->call('addField', $type);
+            $i = count($page->get('fields')) - 1;
+            $keys[$type] = $page->get("fields.{$i}.key");
+            $page->set("fields.{$i}.label", $label);
+            if ($type === 'radio' || $type === 'checkboxes') {
+                $page->assertSeeHtml('id="bm-o-'.$keys[$type].'"')->set("fields.{$i}.choices", "Buổi sáng\nBuổi chiều");
+            }
+        }
+        $page->call('save')->assertSet('toastMsg', __('form_builder.toast_saved'));
+
+        $fields = FormField::query()->where('form_id', $form->id)->get()->keyBy('key');
+        expect(fieldKeys($form))->toBe(['name', 'email', ...array_values($keys), 'consent'])
+            ->and($fields[$keys['number']]->type)->toBe('number')
+            ->and($fields[$keys['date']]->type)->toBe('date')
+            ->and($fields[$keys['radio']]->type)->toBe('radio')
+            ->and(array_column($fields[$keys['radio']]->options['choices'], 'value'))->toBe(['buoi-sang', 'buoi-chieu'])
+            ->and($fields[$keys['checkboxes']]->type)->toBe('checkboxes')
+            ->and(array_column($fields[$keys['checkboxes']]->options['choices'], 'value'))->toBe(['buoi-sang', 'buoi-chieu']);
+    });
+});
+
+it('asks for the choices of «Chọn một» and «Chọn nhiều» before saving', function (string $type): void {
+    $manager = builderManager();
+    $form = seedBuilderForm(1, 'bao-gia', 'Yêu cầu báo giá');
+
+    app(Tenancy::class)->enter(1, function () use ($manager, $form, $type): void {
+        $page = Livewire::actingAs($manager)->test(FormEditor::class, ['ulid' => $form->ulid])->call('addField', $type);
+        $page->set('fields.2.label', 'Khung giờ')->call('save')->assertSee(__('form_builder.choices_error'));
+
+        expect(fieldKeys($form))->toBe(['name', 'email', 'consent']);
+    });
+})->with(['radio', 'checkboxes']);
+
+it('saves every type the editor offers and still refuses a type it does not know', function (): void {
+    $form = seedBuilderForm(1, 'bao-gia', 'Yêu cầu báo giá');
+    $save = fn (string $type, string $choices = '') => app(Tenancy::class)->enter(1, fn () => app(SaveForm::class)->handle($form->fresh(), [
+        'name' => 'Báo giá', 'success' => '', 'active' => true, 'emails' => [],
+        'fields' => [['key' => 'name', 'type' => 'text', 'label' => 'Họ tên', 'required' => true, 'choices' => ''],
+            ['key' => 'answer', 'type' => $type, 'label' => 'Câu hỏi', 'required' => false, 'choices' => $choices]],
+    ], 'vi'));
+
+    foreach (['number' => '', 'date' => '', 'radio' => "A\nB", 'checkboxes' => "A\nB"] as $type => $choices) {
+        $save($type, $choices);
+        expect(app(Tenancy::class)->enter(1, fn () => FormField::query()->where('form_id', $form->id)->where('key', 'answer')->value('type')))->toBe($type);
+    }
+
+    expect(fn () => $save('color'))->toThrow(InvalidArgumentException::class);
 });
 
 it('puts a removed field back with undo', function (): void {
@@ -324,7 +419,9 @@ it('refuses a field key, a field kind or the recipients set straight from the pa
     });
 })->with([
     'key' => ['fields.0.key', 'consent'],
-    'kind' => ['fields.0.type', 'file'],
+    'kind' => ['fields.0.type', 'color'],
+    'a kind of file the platform has not' => ['fields.0.accept', 'exe'],
+    'too many files' => ['fields.0.max_files', 9],
     'all fields' => ['fields', []],
     'a row the draft has not' => ['fields.9.label', 'Thêm'],
     'a list as a label' => ['fields.0.label', ['x']],
@@ -418,6 +515,94 @@ it('lets the page change a field\'s kind, required mark and choices', function (
         expect($field->type)->toBe('select')
             ->and($field->is_required)->toBeFalse()
             ->and(Form::query()->find($form->id)?->status)->toBe('disabled');
+    });
+});
+
+it('adds a file field with the kind and number of files picked, and saves them beside its other settings', function (): void {
+    $manager = builderManager();
+    $form = seedBuilderForm(1, 'bao-gia', 'Yêu cầu báo giá');
+
+    app(Tenancy::class)->enter(1, function () use ($manager, $form): void {
+        $page = Livewire::actingAs($manager)->test(FormEditor::class, ['ulid' => $form->ulid])
+            ->call('addField', 'file');
+        $key = $page->get('openKey');
+        $i = count($page->get('fields')) - 1;
+        // a new file field starts as drawings, up to 3 files (board «Biểu mẫu»)
+        expect($page->get("fields.{$i}"))->toMatchArray(['type' => 'file', 'accept' => 'cad', 'max_files' => 3]);
+        $page->assertSee(__('form_builder.file_accept'))
+            ->assertSee(__('form_builder.file_size', ['mb' => 20]))
+            ->assertSee(__('form_builder.file_ext', ['ext' => '.step · .stp · .iges · .igs · .dwg · .dxf · .pdf']))
+            ->set("fields.{$i}.label", 'Ảnh hiện trạng')
+            ->set("fields.{$i}.accept", 'img')
+            ->set("fields.{$i}.max_files", '5')
+            ->assertSee(__('form_builder.file_preview', ['types' => 'JPG, PNG']))
+            ->call('save')
+            ->assertSet('toastMsg', __('form_builder.toast_saved'));
+
+        $field = FormField::query()->where('form_id', $form->id)->where('key', $key)->firstOrFail();
+        expect($field->type)->toBe('file')
+            ->and($field->options)->toBe(['accept' => 'img'])
+            ->and($field->validation)->toBe(['max_files' => 5])
+            ->and(fieldKeys($form))->toBe(['name', 'email', $key, 'consent'])
+            ->and($page->instance()->changeCount())->toBe(0);
+
+        // turned into another kind of field, it keeps no file setting
+        $page->set("fields.{$i}.type", 'text')->call('save');
+        $field->refresh();
+        expect([$field->type, $field->options, $field->validation])->toBe(['text', [], []]);
+    });
+});
+
+it('keeps a kind the platform has since held back on a field that has it, never lets it be picked anew', function (): void {
+    $manager = builderManager();
+    $form = seedBuilderForm(1, 'tuyen-dung', 'Ứng tuyển');
+    app(Tenancy::class)->enter(1, fn () => FormField::query()->create(['form_id' => $form->id, 'key' => 'cv', 'type' => 'file', 'label' => ['vi' => 'CV'], 'is_required' => false,
+        'options' => ['accept' => 'cv'], 'validation' => ['max_files' => 1], 'sort_order' => 3]));
+    config(['forms.file_kinds' => ['cad', 'img']]);
+
+    app(Tenancy::class)->enter(1, function () use ($manager, $form): void {
+        $page = Livewire::actingAs($manager)->test(FormEditor::class, ['ulid' => $form->ulid]);
+        expect($page->instance()->changeCount())->toBe(0);
+        $page->set('fields.0.label', 'Tên')->call('save')->assertSet('toastMsg', __('form_builder.toast_saved'));
+        expect(FormField::query()->where('form_id', $form->id)->where('key', 'cv')->value('options'))->toBe(['accept' => 'cv']);
+
+        // a held-back kind is never newly given to a field, even straight from the page
+        $page->call('addField', 'file');
+        $i = count($page->get('fields')) - 1;
+        $page->set("fields.{$i}.accept", 'cv')->assertForbidden();
+    });
+
+    expect(fn () => app(Tenancy::class)->enter(1, fn () => app(SaveForm::class)->handle(null, [
+        'name' => 'Mới', 'success' => '', 'active' => true, 'emails' => [],
+        'fields' => [['key' => 'cv', 'type' => 'file', 'label' => 'CV', 'required' => false, 'choices' => '', 'accept' => 'cv', 'max_files' => 1]],
+    ], 'vi')))->toThrow(InvalidArgumentException::class);
+});
+
+it('offers no file type while the platform takes no kind of file', function (): void {
+    $manager = builderManager();
+    $form = seedBuilderForm(1, 'bao-gia', 'Yêu cầu báo giá');
+    config(['forms.file_kinds' => []]);
+
+    app(Tenancy::class)->enter(1, function () use ($manager, $form): void {
+        $page = Livewire::actingAs($manager)->test(FormEditor::class, ['ulid' => $form->ulid])
+            ->assertSee(__('form_builder.fields_hint_rest', ['n' => 10]))
+            ->call('addField', 'file');
+        expect(array_column($page->get('fields'), 'type'))->not->toContain('file');
+        $page->set('fields.0.type', 'file')->assertForbidden();
+    });
+});
+
+it('refuses a file field from a member without forms.manage', function (): void {
+    $viewer = User::factory()->create();
+    app(Tenancy::class)->enter(1, fn () => grantRole($viewer, 'editor', ['forms.view']));
+    $form = seedBuilderForm(1, 'bao-gia', 'Yêu cầu báo giá');
+
+    app(Tenancy::class)->enter(1, function () use ($viewer, $form): void {
+        Livewire::actingAs($viewer->fresh())->test(FormEditor::class, ['ulid' => $form->ulid])
+            ->call('addField', 'file')
+            ->call('save');
+
+        expect(fieldKeys($form))->toBe(['name', 'email', 'consent']);
     });
 });
 
@@ -549,4 +734,36 @@ it('never turns on another site\'s form from the inbox', function (): void {
             ->assertSet('toastTone', 'error');
     });
     app(Tenancy::class)->enter(2, fn () => expect(Form::query()->find($other->id)?->status)->toBe('disabled'));
+});
+
+it('draws a form\'s card as the board does: its switch on the buttons\' row below 768, under the name from 768, «Sửa» outlined', function (): void {
+    $manager = builderManager();
+    seedBuilderForm(1, 'bao-gia', 'Yêu cầu báo giá', 'disabled');
+
+    $html = $this->actingAs($manager)->get('http://a.test/admin/form-builder')->assertOk()->getContent();
+    $dom = HTMLDocument::createFromString((string) $html, LIBXML_NOERROR);
+    $list = $dom->querySelector('.list-rows[data-kind="facts"][data-cols="forms"]');
+    expect($list)->not->toBeNull()->and($list->getAttribute('data-card'))->toBe('acts');
+
+    $row = $list->querySelector('.list-r:not(.list-hd)');
+    $cells = [];
+    foreach ($row->children as $cell) {
+        preg_match('/\blist-c-(\w+)/', (string) $cell->getAttribute('class'), $m);
+        $cells[] = $m[1] ?? '?';
+    }
+    // name (with its line and the wide switch), the card's switch, the two facts, the buttons
+    expect($cells)->toBe(['main', 'st', 'f1', 'f2', 'act']);
+
+    $name = $row->querySelector('.list-c-main [role="switch"][data-sw="name"]');
+    $card = $row->querySelector('.list-c-st > [role="switch"][data-sw="card"]');
+    expect($name)->not->toBeNull()->and($card)->not->toBeNull()
+        ->and($row->querySelectorAll('[role="switch"]')->length)->toBe(2);
+    foreach (['aria-checked', 'aria-label', 'wire:click'] as $attr) {
+        expect($card->getAttribute($attr))->toBe($name->getAttribute($attr));
+    }
+    expect($card->getAttribute('aria-checked'))->toBe('false');
+
+    // «Sửa» is the board's plain button (.sx-btn: the field edge on the card fill), ⋮ beside it
+    $edit = $row->querySelector('.list-c-act [data-row-btn]');
+    expect((string) $edit->getAttribute('class'))->toContain('border-border-input')->toContain('bg-surface')->not->toMatch('#(^|\s)bg-admin-primary/10(\s|$)#');
 });

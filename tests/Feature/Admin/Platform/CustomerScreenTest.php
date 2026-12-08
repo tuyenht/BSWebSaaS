@@ -42,7 +42,7 @@ beforeEach(function (): void {
 
 function khStaff(string $role): User
 {
-    $user = User::factory()->create();
+    $user = User::factory()->withAuthenticatorApp()->create();
     app(PlatformAccess::class)->onPlatform(fn () => $user->assignRole($role));
     app(PlatformAccess::class)->forgetMemo();
 
@@ -623,7 +623,8 @@ it('forbids anyone without platform.tenants.view, on the page and on every updat
 
     $this->actingAs($user)->get(khHost().'/tenants')->assertForbidden();
     $this->actingAs($user)->get(khHost().'/tenants/'.$ulid)->assertForbidden();
-    Livewire::actingAs($user)->test(Index::class)->assertForbidden();
+    // past the plane's own gate, the list draws its no-permission card and refuses every later request
+    Livewire::actingAs($user)->test(Index::class)->assertSeeHtml('data-state="noperm"')->set('search', 'T1')->assertForbidden();
     Livewire::actingAs($user)->test(Detail::class, ['ulid' => $ulid])->assertForbidden();
 });
 

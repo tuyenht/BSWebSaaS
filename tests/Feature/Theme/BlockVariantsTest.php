@@ -33,7 +33,7 @@ function variantPage(array $blocks): string
         StorefrontCards::product('Jig kiểm VF7', 'jig-vf7', $jigs, $photo, CarbonImmutable::parse('2026-10-02 08:00', 'UTC'));
 
         $news = StorefrontCards::news();
-        StorefrontCards::post($news, 'Khánh thành xưởng', 'khanh-thanh', CarbonImmutable::parse('2026-10-05 23:30', 'UTC'), ['image_url' => $photo->storage_key], 'Xưởng mới.');
+        StorefrontCards::post($news, 'Khánh thành xưởng', 'khanh-thanh', CarbonImmutable::parse('2026-10-05 23:30', 'UTC'), excerpt: 'Xưởng mới.', cover: $photo);
 
         StorefrontCards::page('/khoi', 'Các khối', $blocks);
     });
@@ -104,6 +104,17 @@ it('renders contact cards with tel and mailto links and a hidden h2 when there i
         ->and($html)->toContain('<h3 class="sf-contact-card__title">Trụ sở &amp; Nhà máy</h3>')
         ->and($html)->toContain('<h3 class="sf-contact-card__title">Điện thoại</h3>')
         ->and($html)->toContain('<iframe class="sf-map" src="https://www.google.com/maps/embed?pb=1"');
+});
+
+it('lays four contact cards two by two below 1280px and in one row from 1280px', function (): void {
+    $css = (string) file_get_contents(resource_path('css/sf-form.css'));
+    preg_match('/@media \(min-width: 1024px\) \{\s*\.sf-contact-cards \{.*?\n\}/s', $css, $wide);
+    preg_match('/@media \(min-width: 1280px\) \{\s*\/\*[^*]*\*\/\s*\.sf-contact-cards:has\(> :nth-child\(4\)\) \{\s*grid-template-columns: ([^;]+);/s', $css, $widest);
+
+    // At 1024px four cards in one row are too narrow for their text: the fourth card keeps the grid at two.
+    expect($wide[0] ?? '')->toMatch('/\.sf-contact-cards \{\s*grid-template-columns: repeat\(3, minmax\(0, 1fr\)\);/')
+        ->and($wide[0] ?? '')->toMatch('/\.sf-contact-cards:has\(> :nth-child\(4\)\) \{\s*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);/')
+        ->and($widest[1] ?? '')->toBe('repeat(4, minmax(0, 1fr))');
 });
 
 it('renders features as top-rule cards with their glyphs', function (): void {

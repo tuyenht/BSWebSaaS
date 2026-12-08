@@ -92,28 +92,27 @@ final readonly class MediaLibraryUrls
     }
 
     /**
-     * Storage key => the file's own address, for the keys that name a file of this site (not in the
-     * Trash) whose type is one of $mimes — what a "Tải tệp" block button links to. One query; an
-     * unknown, foreign or trashed key resolves to nothing.
+     * The addresses of the library files a page's "Tải tệp" buttons (or the heading mask) name, by row
+     * ulid: only this site's files outside the Trash whose type is one of $mimes. ONE query, none when
+     * nothing is named; an unknown, foreign, trashed or malformed value resolves to nothing.
      *
-     * @param  list<string>  $keys
+     * @param  list<string>  $ulids
      * @param  list<string>  $mimes
-     * @return array<string, string>
+     * @return array<string, string> upper-case ulid => address
      */
-    public function fileUrls(array $keys, array $mimes): array
+    public function fileRefUrls(array $ulids, array $mimes): array
     {
-        if ($keys === []) {
+        $ulids = array_values(array_unique(array_map(strtoupper(...), array_filter($ulids, static fn (string $ulid): bool => preg_match('/\A[0-9A-HJKMNP-TV-Z]{26}\z/i', $ulid) === 1))));
+        if ($ulids === []) {
             return [];
         }
 
-        $urls = [];
-        foreach (Media::query()->whereIn('storage_key', $keys)->whereIn('mime', $mimes)->pluck('storage_key') as $key) {
-            if (is_string($key)) {
-                $urls[$key] = $this->resolver->fileUrl($key);
-            }
+        $found = [];
+        foreach (Media::query()->whereIn('mime', $mimes)->whereIn('ulid', $ulids)->get(['ulid', 'storage_key']) as $media) {
+            $found[strtoupper($media->ulid)] = $this->resolver->fileUrl($media->storage_key);
         }
 
-        return $urls;
+        return $found;
     }
 
     /**

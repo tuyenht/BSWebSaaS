@@ -4,6 +4,7 @@
     'title' => '',
     'icon' => 'ri-information',
     'danger' => false,
+    'warning' => false,
     'ok' => '',
     'confirm',
     'cancel',
@@ -15,7 +16,8 @@
     // question as its title, one line per consequence (the slot: <x-bs-admin::confirm-line>), then
     // [Hủy] and the change. Hủy takes the focus first, so Enter never makes the change by
     // accident; Escape and the backdrop cancel. A change that cannot be undone is `danger` (the
-    // red button with the bin) and says so in its lines. `model` is the host's open flag
+    // red button with the bin) and says so in its lines; `warning` tints only the icon box for a
+    // change that can be undone but takes something off the website. `model` is the host's open flag
     // (entangled); `confirm` and `cancel` are the host's public methods. Below 600px it is a sheet
     // from the bottom with its buttons stacked, the change on top. The `alt` slot holds a second
     // way through (buttons between Hủy and the change). `cancel-label` renames Hủy where the
@@ -30,16 +32,24 @@
     $seed = substr(md5((string) ($model ?? $state)), 0, 8);
     $tid = 'confirm-title-'.$seed;
     $did = 'confirm-lines-'.$seed;
-    $cancelCall = $alpine ? $cancel : '$wire.'.$cancel.'()';
-    $data = $alpine ? '{ get open() { return !!('.$state.'); } }' : "{ open: \$wire.entangle('".$model."').live }";
+    //
+    // With `model`, Hủy, Escape and the backdrop hide the dialog in the browser at once (`shut`), then
+    // call the host's `cancel`, which resets the question on the server (#[Renderless] where nothing it
+    // resets is drawn outside the dialog). The next time the server opens it, `shut` is dropped; a cancel
+    // that fails (lost connection, a refused guard) shows the dialog again, as the server still has it open.
+    $cancelCall = $alpine ? $cancel : 'dismiss()';
+    $data = $alpine
+        ? '{ get open() { return !!('.$state.'); }, get up() { return this.open; } }'
+        : "{ open: \$wire.entangle('".$model."').live, shut: false, get up() { return !! this.open && ! this.shut; },"
+            ." init() { this.\$watch('open', (v) => { if (v) { this.shut = false; } }); }, dismiss() { this.shut = true; this.\$wire.".$cancel.'().catch(() => { this.shut = false; }); } }';
 @endphp
 <div x-data="{{ $data }}"
-     x-effect="document.body.style.overflow = open ? 'hidden' : ''"
-     @keydown.escape.window="open && {{ $cancelCall }}">
-    <div x-show="open" x-cloak class="fixed inset-0 z-90 flex items-end justify-center min-[600px]:items-center min-[600px]:p-4">
-        <div x-show="open" x-transition.opacity @click="{{ $cancelCall }}" class="absolute inset-0 bg-gray-900/45"></div>
+     x-effect="document.body.style.overflow = up ? 'hidden' : ''"
+     @keydown.escape.window="up && {{ $cancelCall }}">
+    <div x-show="up" x-cloak class="fixed inset-0 z-90 flex items-end justify-center min-[600px]:items-center min-[600px]:p-4">
+        <div x-show="up" x-transition.opacity @click="{{ $cancelCall }}" class="absolute inset-0 bg-gray-900/45"></div>
 
-        <div x-show="open" x-transition x-trap="open"
+        <div x-show="up" x-transition x-trap="up"
              role="alertdialog" aria-modal="true" aria-labelledby="{{ $tid }}" aria-describedby="{{ $did }}"
              class="relative flex max-h-[92dvh] w-full flex-col rounded-t-xl bg-surface shadow-lg min-[600px]:max-h-[calc(100dvh-2rem)] min-[600px]:max-w-120 min-[600px]:rounded-md">
             <div class="flex min-h-0 flex-1 flex-col gap-2.5 overflow-auto px-5.5 pt-5 pb-4">
@@ -54,7 +64,8 @@
                         <span @class([
                             'inline-flex size-9 shrink-0 items-center justify-center rounded-lg',
                             'bg-danger-soft text-danger-text' => $danger,
-                            'bg-primary-soft text-primary-text' => ! $danger,
+                            'bg-warning-soft text-warning-text' => $warning && ! $danger,
+                            'bg-primary-soft text-primary-text' => ! $danger && ! $warning,
                         ])>
                             <x-bs-admin::icon :name="$icon" class="size-[min(1.5rem,calc(1.125rem+var(--user-text-boost)))]" />
                         </span>
@@ -72,14 +83,14 @@
                         <span x-text="({{ $state }})?.ok || @js(__('admin.confirm'))">{{ __('admin.confirm') }}</span>
                     </x-bs-admin::button>
                     <x-bs-admin::button color="danger" x-show="({{ $state }})?.danger" x-cloak x-on:click="{{ $confirm }}">
-                        <x-bs-admin::icon :name="$okIcon" class="size-[calc(1rem+var(--user-text-boost))]" />
+                        <x-bs-admin::icon :name="$okIcon" class="size-ic" />
                         <span x-text="({{ $state }})?.ok || @js(__('admin.confirm'))">{{ __('admin.confirm') }}</span>
                     </x-bs-admin::button>
                 @else
-                    <x-bs-admin::button variant="outline" color="secondary" autofocus wire:click="{{ $cancel }}">{{ $cancelLabel ?? __('admin.cancel') }}</x-bs-admin::button>
+                    <x-bs-admin::button variant="outline" color="secondary" autofocus x-on:click="dismiss()">{{ $cancelLabel ?? __('admin.cancel') }}</x-bs-admin::button>
                     {{ $alt ?? '' }}
                     <x-bs-admin::button :color="$danger ? 'danger' : 'primary'" wire:click="{{ $confirm }}">
-                        @if ($danger)<x-bs-admin::icon :name="$okIcon" class="size-[calc(1rem+var(--user-text-boost))]" />@endif
+                        @if ($danger)<x-bs-admin::icon :name="$okIcon" class="size-ic" />@endif
                         {{-- a host fills its labels only when it opens the dialog: closed, the button still has a name --}}
                         <span>{{ $ok !== '' ? $ok : __('admin.confirm') }}</span>
                     </x-bs-admin::button>

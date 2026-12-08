@@ -37,7 +37,7 @@
             <x-bs-admin::button variant="outline" color="secondary" wire:click="$refresh"><x-bs-admin::icon name="ri-refresh" class="size-4" />{{ __('admin.members.retry') }}</x-bs-admin::button>
         </div>
     @else
-        <x-bs-admin::list kind="facts" data-cols="invites" :label="__('admin.members.inv_list_label')">
+        <x-bs-admin::list kind="facts" card-acts data-cols="invites" :label="__('admin.members.inv_list_label')">
             @if ($invRows->isNotEmpty())
                 <x-bs-admin::list.head>
                     <x-bs-admin::list.cell head col="main">{{ __('admin.members.col_email') }}</x-bs-admin::list.cell>
@@ -87,8 +87,8 @@
                         @if ($inv->message !== null && $inv->message !== '')
                             <p class="list-sub m-0 truncate" title="{{ $inv->message }}">{{ __('admin.members.inv_msg_line', ['msg' => $inv->message]) }}</p>
                         @endif
+                        {{-- the card's status is the pill at its top right (the st cell), as board 22 .tv-irow --}}
                         <p class="list-line m-0">
-                            <x-bs-admin::status-pill :status="'invite-'.$k">{{ __('admin.members.ist_'.$k) }}</x-bs-admin::status-pill>
                             @foreach ($meta as $part)
                                 <span>{{ $part }}</span>
                             @endforeach
@@ -140,7 +140,7 @@
                                     <span class="contents" x-data="{ left: {{ $coolLeft }}, t: null }"
                                           x-init="if (left > 0) t = setInterval(() => { left = Math.max(0, left - 1); if (! left) clearInterval(t) }, 1000)">
                                         <x-bs-admin::button size="sm" variant="soft" color="primary" data-row-btn id="inv-resend-{{ $inv->ulid }}"
-                                            aria-disabled="{{ $why !== null ? 'true' : 'false' }}" ::aria-disabled="{{ $why !== null ? 'true' : 'left > 0' }}" class="aria-disabled:opacity-60"
+                                            aria-disabled="{{ $why !== null ? 'true' : 'false' }}" ::aria-disabled="{{ $why !== null ? 'true' : 'left > 0' }}"
                                             :aria-label="__('admin.members.inv_resend_aria', ['email' => $inv->email])"
                                             wire:click="resendInvitation({{ Js::from($inv->ulid) }})">
                                             <x-bs-admin::icon name="ri-mail-send" class="size-4" />
@@ -149,7 +149,7 @@
                                     </span>
                                 @elseif ($canInvite && $k === 'revoked')
                                     <x-bs-admin::button size="sm" variant="soft" color="primary" data-row-btn id="inv-reinvite-{{ $inv->ulid }}"
-                                        aria-disabled="{{ $locked || $full ? 'true' : 'false' }}" class="aria-disabled:opacity-60"
+                                        aria-disabled="{{ $locked || $full ? 'true' : 'false' }}"
                                         :aria-label="__('admin.members.inv_reinvite_aria', ['email' => $inv->email])"
                                         wire:click="reinvite({{ Js::from($inv->ulid) }})">
                                         <x-bs-admin::icon name="ri-user-add" class="size-4" /> {{ __('admin.members.inv_reinvite') }}
@@ -200,7 +200,7 @@
                                 <h2 class="m-0 text-[calc(1.125rem+var(--user-text-boost))] font-semibold text-text-strong">{{ __('admin.members.inv_empty_title') }}</h2>
                                 <p class="m-0 max-w-[62ch] text-body text-text-muted">{{ __('admin.members.inv_empty_text', ['days' => InviteMember::VALID_DAYS]) }}</p>
                                 @if ($canInvite)
-                                    <x-bs-admin::button color="primary" class="mt-2 aria-disabled:opacity-60" aria-disabled="{{ $inviteWhy !== null ? 'true' : 'false' }}" :title="$inviteWhy" wire:click="openInvite">
+                                    <x-bs-admin::button color="primary" class="mt-2" aria-disabled="{{ $inviteWhy !== null ? 'true' : 'false' }}" :title="$inviteWhy" wire:click="openInvite">
                                         <x-bs-admin::icon name="ri-user-add" class="size-4" /> {{ __('admin.members.invite') }}
                                     </x-bs-admin::button>
                                 @endif

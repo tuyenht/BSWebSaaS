@@ -414,28 +414,22 @@ it('opens the library on pictures only, and refuses a file that is not a picture
     });
 })->with(['application/pdf', 'image/svg+xml']);
 
-it('shows a share image that is still the older brand URL, keeps it on other saves and removes it with "Gỡ ảnh"', function (): void {
+// The share image card used to show the older address and keep it on other saves. No page reads it now:
+// the card is empty, and another save still leaves the stored value alone.
+it('shows no share image for an older brand URL, and leaves it stored on other saves', function (): void {
     $admin = seoAdmin(1, ['media.view']);
     app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->create(['group_name' => 'general', 'key' => 'brand', 'value' => ['name' => 'An Vinh', 'og_image' => 'https://old.test/anh-cu.png']]));
-    $brand = fn (): array => (array) app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->where('group_name', 'general')->where('key', 'brand')->value('value'));
 
     app(Tenancy::class)->enter(1, function () use ($admin): void {
         $lw = Livewire::actingAs($admin)->test(SeoSettings::class)
-            ->assertSee('anh-cu.png')->assertSee('Ảnh đặt trước đây')->assertSeeHtml('aria-label="Gỡ ảnh"')
+            ->assertDontSee('anh-cu.png')->assertDontSee('Ảnh đặt trước đây')
+            ->assertSee('Chọn từ Thư viện ảnh hoặc tải ảnh mới lên')
             ->assertSee('Chưa có thay đổi');
-        expect($lw->html())->toContain('<img src="https://old.test/anh-cu.png" alt="Ảnh khi chia sẻ"');
         $lw->set('form.template', '%tieu-de%')->call('save')->assertHasNoErrors();
+        expect(SiteSetting::query()->where('group_name', 'general')->where('key', 'brand')->value('value'))
+            ->toEqual(['name' => 'An Vinh', 'og_image' => 'https://old.test/anh-cu.png']);
     });
-    expect($brand()['og_image'] ?? null)->toBe('https://old.test/anh-cu.png');
-
-    app(Tenancy::class)->enter(1, function () use ($admin): void {
-        Livewire::actingAs($admin)->test(SeoSettings::class)
-            ->call('removeShareImage')->assertSee('1 thay đổi chưa lưu')
-            ->call('save')->assertHasNoErrors()
-            ->assertSee('Chọn từ Thư viện ảnh hoặc tải ảnh mới lên')->assertDontSee('anh-cu.png');
-    });
-    expect($brand())->toBe(['name' => 'An Vinh'])
-        ->and(seoShareId())->toBeNull();
+    expect(seoShareId())->toBeNull();
 });
 
 it('re-checks the library permission when the picker opens', function (): void {

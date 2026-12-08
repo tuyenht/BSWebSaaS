@@ -9,7 +9,10 @@
     // the row: the empty state), f1–f3 (the short fact columns of a list kind="facts"). `head` makes it a column header; `sort` (ascending, descending
     // or none) says how the list is sorted by it.
     // cat, price, stock and badge are the product list's own columns (list kind="catalog").
-    $cols = ['chk', 'main', 'st', 'au', 'act', 'full', 'f1', 'f2', 'f3', 'cat', 'step', 'price', 'stock', 'badge'];
+    // lc is a facts list's languages column (list.langs in each row; the list's `langs` sizes it): a fact
+    // like f1–f3, so on the card it joins their line with «·».
+    $cols = ['chk', 'main', 'st', 'au', 'act', 'full', 'f1', 'f2', 'f3', 'lc', 'cat', 'step', 'price', 'stock', 'badge'];
     $col = in_array($col, $cols, true) ? $col : 'main';
+    $fact = in_array($col, ['f1', 'f2', 'f3', 'lc'], true);
 @endphp
-<div role="{{ $head ? 'columnheader' : 'cell' }}"@if ($head && $sort) aria-sort="{{ $sort }}"@endif {{ $attributes->merge(['class' => 'list-c list-c-'.$col.(str_starts_with($col, 'f') && $col !== 'full' ? ' list-c-f' : '')]) }}>{{ $slot }}</div>
+<div role="{{ $head ? 'columnheader' : 'cell' }}"@if ($head && $sort) aria-sort="{{ $sort }}"@endif {{ $attributes->merge(['class' => 'list-c list-c-'.$col.($fact ? ' list-c-f' : '')]) }}>{{ $slot }}</div>

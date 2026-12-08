@@ -52,6 +52,22 @@
         'minutes' => __('admin.rte.minutes'), 'pick' => __('admin.rte.block_pick'),
         'colorText' => __('admin.rte.color_text_one'), 'colorBg' => __('admin.rte.color_bg_one'),
         'sheet' => ['para' => __('admin.rte.g_style'), 'size' => __('admin.rte.size'), 'color' => __('admin.rte.color')],
+        'img' => [
+            'titleNew' => __('admin.rte.img_title_new'), 'titleEdit' => __('admin.rte.img_title_edit'), 'unnamed' => __('admin.rte.img_unnamed'),
+            'save' => __('admin.rte.img_save'), 'insert' => __('admin.rte.img_insert'),
+            'saved' => __('admin.rte.img_saved'), 'inserted' => __('admin.rte.img_inserted'), 'removed' => __('admin.rte.img_removed'),
+            'hint' => ['big' => __('admin.rte.img_hint_big'), 'left' => __('admin.rte.img_hint_left'), 'right' => __('admin.rte.img_hint_right'), 'center' => __('admin.rte.img_hint_center')],
+            // the sheet's own words: admin-rich-editor-image.js draws it (buildImageSheet)
+            'close' => __('admin.rte.close'), 'closeEsc' => __('admin.rte.close_esc'), 'change' => __('admin.rte.img_change'), 'pickTitle' => __('admin.rte.img_pick_title'),
+            'alt' => __('admin.rte.img_alt'), 'altPh' => __('admin.rte.img_alt_ph'), 'cap' => __('admin.rte.img_caption'), 'capPh' => __('admin.rte.img_caption_ph'),
+            'link' => __('admin.rte.img_link'), 'linkPh' => 'https://', 'linkBad' => __('admin.rte.img_link_bad'),
+            'size' => __('admin.rte.img_size'), 'align' => __('admin.rte.img_align'),
+            'sizes' => ['full' => __('admin.rte.img_size_full'), 'lg' => __('admin.rte.img_size_lg'), 'md' => __('admin.rte.img_size_md'), 'sm' => __('admin.rte.img_size_sm')],
+            'sizeTitles' => ['full' => __('admin.rte.img_size_title', ['w' => '100%']), 'lg' => __('admin.rte.img_size_title', ['w' => '75%']), 'md' => __('admin.rte.img_size_title', ['w' => '50%']), 'sm' => __('admin.rte.img_size_title', ['w' => '33%'])],
+            'aligns' => ['left' => __('admin.rte.img_align_left'), 'center' => __('admin.rte.img_align_center'), 'right' => __('admin.rte.img_align_right')],
+            'alignTitles' => ['left' => __('admin.rte.img_align_left_title'), 'center' => __('admin.rte.img_align_center_title'), 'right' => __('admin.rte.img_align_right_title')],
+            'reopen' => __('admin.rte.img_reopen'), 'remove' => __('admin.rte.img_remove'), 'cancel' => __('admin.rte.cancel'),
+        ],
         'blocks' => [
             'p' => __('admin.rte.b_p'), 'h' => __('admin.rte.b_h'), 'blockquote' => __('admin.rte.b_quote'),
             'li' => __('admin.rte.b_li'), 'oli' => __('admin.rte.b_oli'), 'td' => __('admin.rte.b_td'), 'th' => __('admin.rte.b_th'),
@@ -90,7 +106,8 @@
         ]],
     ];
 @endphp
-<div wire:ignore class="rte" data-rte="{{ $target }}" data-rte-words="{{ json_encode($words, JSON_UNESCAPED_UNICODE) }}">
+{{-- In the writing area a picture shows the size and alignment its sheet gave it (the website lets text run round a Vừa or Nhỏ one). --}}
+<div wire:ignore class="rte [&_.jodit-wysiwyg_img]:cursor-pointer [&_.jodit-wysiwyg_img[data-size]]:block [&_.jodit-wysiwyg_img[data-size=full]]:w-full [&_.jodit-wysiwyg_img[data-size=lg]]:w-3/4 [&_.jodit-wysiwyg_img[data-size=md]]:w-1/2 [&_.jodit-wysiwyg_img[data-size=sm]]:w-1/3 [&_.jodit-wysiwyg_img[data-align=center]]:mx-auto [&_.jodit-wysiwyg_img[data-align=right]]:ms-auto [&_.jodit-wysiwyg_figcaption]:mt-1.5 [&_.jodit-wysiwyg_figcaption]:text-caption [&_.jodit-wysiwyg_figcaption]:text-text-muted [&_.jodit-wysiwyg_figure:has(img[data-align=center])_figcaption]:text-center [&_.jodit-wysiwyg_figure:has(img[data-align=right])_figcaption]:text-end" data-rte="{{ $target }}" data-rte-words="{{ json_encode($words, JSON_UNESCAPED_UNICODE) }}">
     <div class="rte-frame">
         <div class="rte-tbw" data-rows="1">
             <div class="rte-tbs">
@@ -218,9 +235,23 @@
             @endforeach
         </div>
     </dialog>
+
+    {{-- The image sheet (design 06 «Thuộc tính ảnh» / «Chèn ảnh vào bài»): opens once a picture is chosen in
+         «Chọn ảnh», and on a click on a picture in the text. admin-rich-editor-image.js draws it when the frame
+         starts (buildImageSheet, from words.img) and writes the picture the way both server profiles keep it;
+         the page sends only the shared parts it is built from: one admin button of each look and its icons. --}}
+    <template data-rte-img-parts>
+        <x-bs-admin::button data-p="opt" variant="outline" color="neutral" size="sm" aria-pressed="false" />
+        <x-bs-admin::button data-p="out" variant="outline" color="neutral" />
+        <x-bs-admin::button data-p="danger" variant="outline" color="danger" />
+        <x-bs-admin::button data-p="main" />
+        @foreach (['ri-image-2', 'ri-close', 'ri-image-add', 'ri-error-warning', 'ri-align-left', 'ri-align-center', 'ri-align-right', 'ri-delete-bin', 'ri-check'] as $icon)
+            <x-bs-admin::icon :name="$icon" data-i="{{ $icon }}" />
+        @endforeach
+    </template>
 </div>
 <input type="hidden" data-rich-sync="{{ $target }}" wire:model="{{ $target }}">
 <span class="hidden" aria-hidden="true">
-    <button type="button" data-rich-action="image" tabindex="-1" wire:click="openImagePicker('editor')"></button>
+    <button type="button" data-rich-action="image" tabindex="-1" wire:island="mediaPicker" wire:click="openImagePicker('editor')"></button>
     <button type="button" data-rich-action="video" tabindex="-1" wire:click="openVideoDialog"></button>
 </span>

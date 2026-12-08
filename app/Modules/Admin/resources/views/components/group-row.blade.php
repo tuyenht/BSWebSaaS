@@ -9,11 +9,13 @@
     // groups live at the top of the Filter panel. Groups filter the same records, so they are
     // aria-pressed buttons, never ARIA tabs; the chosen one is underlined and bold, not only coloured.
     // One line that never wraps or scrolls sideways: groups that do not fit move into "Khác ▾",
-    // last first, while the chosen group and Trash always stay in the row. "Khác" sits right after
+    // last first, while the chosen group, a pinned one and Trash always stay in the row. "Khác" sits right after
     // the last group and Trash at the far end, at least 2rem apart; the menu never leaves the row.
     //
-    // $groups: list<array{key: string, label: string, icon?: string|null, count?: int|string|null, trash?: bool, tone?: string}>
-    // A count given as text ("hơn 10.000", for a list that stops counting) is shown as given. A group
+    // $groups: list<array{key: string, label: string, icon?: string|null, count?: int|string|null, trash?: bool, tone?: string, pin?: bool, hot?: bool}>
+    // A group with no count (null) draws none (board 16's «Tất cả»). A group with `pin` never moves into
+    // "Khác" either (board 16 keeps «Mới» in the row), and one with `hot` draws its count filled in the
+    // accent (board 16's «Mới 12» while new leads wait). A count given as text ("hơn 10.000", for a list that stops counting) is shown as given. A group
     // with a tone (a record status, "all" or "trash") draws its count in that status's own ink and tint,
     // the same as the status pill on its rows; the label beside it says what the number is.
     // $active: the chosen group's key. $model: the host Livewire property a click sets.
@@ -113,7 +115,7 @@
                 @continue
             @endif
             @php $on = $group['key'] === $active; @endphp
-            <button type="button" data-g="{{ $group['key'] }}" data-guide="tab-{{ $group['key'] }}" data-pin="{{ $on || ($group['trash'] ?? false) ? '1' : '0' }}" @if ($group['trash'] ?? false) data-trash @endif
+            <button type="button" data-g="{{ $group['key'] }}" data-guide="tab-{{ $group['key'] }}" data-pin="{{ $on || ($group['trash'] ?? false) || ($group['pin'] ?? false) ? '1' : '0' }}" @if ($group['trash'] ?? false) data-trash @endif
                     aria-pressed="{{ $on ? 'true' : 'false' }}"
                     wire:click="{{ $setter($group['key']) }}"
                     @class([
@@ -130,10 +132,11 @@
                 @if (($n = $fmt($group['count'] ?? null)) !== null && ($group['tone'] ?? null) !== null)
                     <x-bs-admin::status-pill count :status="$group['tone']">{{ $n }}</x-bs-admin::status-pill>
                 @elseif ($n !== null)
-                    <span @class([
+                    <span @if ($group['hot'] ?? false) data-hot @endif @class([
                         'inline-flex min-w-5 items-center justify-center rounded-full px-1.5 text-caption font-semibold leading-normal',
-                        'bg-surface-hover text-text' => ! $on,
-                        'bg-primary/10 text-primary-text' => $on,
+                        'bg-primary text-white' => $group['hot'] ?? false,
+                        'bg-surface-hover text-text' => ! $on && ! ($group['hot'] ?? false),
+                        'bg-primary/10 text-primary-text' => $on && ! ($group['hot'] ?? false),
                     ])>{{ $n }}</span>
                 @endif
             </button>

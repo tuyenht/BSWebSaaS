@@ -2,6 +2,7 @@
 
 namespace App\Modules\Admin\Livewire\Entries;
 
+use App\Modules\Admin\Errors\AdminErrorPages;
 use App\Modules\Admin\Support\CategoryTree;
 use App\Modules\Admin\Support\Entries\EntryListFilter;
 use App\Modules\Admin\Support\Entries\EntryListGuide;
@@ -12,6 +13,7 @@ use App\Modules\Admin\Support\Entries\ListGroup;
 use App\Modules\Admin\Support\Entries\PageMoveWords;
 use App\Modules\Admin\Support\Entries\PostRoleNote;
 use App\Modules\Admin\Support\Entries\ScheduleInput;
+use App\Modules\Admin\Support\Entries\SectionListViews;
 use App\Modules\Admin\Support\FirstHints;
 use App\Modules\Admin\Support\SeoFields;
 use App\Modules\Admin\Support\TreeRows;
@@ -27,6 +29,7 @@ use App\Modules\Cms\Enums\EntryStatus;
 use App\Modules\Cms\Enums\RevisionKind;
 use App\Modules\Cms\Exceptions\EntryDraftRejectedException;
 use App\Modules\Cms\Exceptions\EntryNotGovernedException;
+use App\Modules\Cms\Exceptions\ExpiredContentException;
 use App\Modules\Cms\Exceptions\HomePageLockedException;
 use App\Modules\Cms\Exceptions\PageMoveRejectedException;
 use App\Modules\Cms\Exceptions\RouteConflictException;
@@ -42,6 +45,7 @@ use App\Modules\Cms\Support\BlankEntrySlug;
 use App\Modules\Cms\Support\CategoryItemCounts;
 use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Cms\Support\EntryBlockMediaReconciler;
+use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Cms\Support\EntryReviewReach;
 use App\Modules\Cms\Support\EntryTrash;
 use App\Modules\Cms\Support\EntryWorkflowResolver;
@@ -50,6 +54,8 @@ use App\Modules\Cms\Support\PageRules;
 use App\Modules\Cms\Validation\EntryContentRules;
 use App\Modules\Identity\Models\User;
 use App\Modules\Media\Services\MediaUrlResolver;
+use App\Modules\Media\Support\MediaRefs;
+use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\ConcurrencyError;
 use App\Modules\Shared\Support\Slugger;
@@ -77,6 +83,7 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Js;
 use Illuminate\Support\Str;
@@ -338,16 +345,27 @@ final class Index extends Component
     ];
 
     /**
-     * Every request of this screen — the first render, each action and each live property change — is
-     * refused once the member may no longer see entries: the livewire/update endpoint skips route middleware.
+     * Every later request of this screen — each action and each live property change, through the
+     * livewire/update endpoint, which skips route middleware — is refused once the member may not see
+     * entries. The first one draws them the no-permission card instead (mount, render), from the same
+     * decision: nothing of the list is read for them, and nothing they send back is run.
      */
-    public function boot(): void
+    public function hydrate(): void
     {
         $this->authorize('viewAny', Entry::class);
     }
 
+    /** Whether this member's role may see entries at all (the screen's one read decision). */
+    private function mayView(): bool
+    {
+        return Gate::allows('viewAny', Entry::class);
+    }
+
     public function mount(?string $section = null): void
     {
+        if (! $this->mayView()) {
+            return;
+        }
         $this->section = $section ?? request()->query('section');
         // #[Url] hydrates perPage directly from the query string during mount, which bypasses
         // updatedPerPage() below (that hook only fires on a later property *change*, not this
@@ -359,7 +377,7 @@ final class Index extends Component
 
         $section = $this->resolveSection();
         $this->entryType = $section instanceof ContentSection && $section->entry_type === 'post' ? 'post' : 'page';
-        $this->viewKey = $this->entryType === 'post' && $section instanceof ContentSection ? 'entries.post.'.$section->key : 'entries.page';
+        $this->viewKey = $this->entryType === 'post' && $section instanceof ContentSection ? SectionListViews::key($section->key) : 'entries.page';
         $lists = Cast::arr(Cast::arr($this->actingUser()->preferences)['lists'] ?? null);
         $view = Cast::arr($lists[$this->viewKey] ?? null);
         $cols = $this->colsHere();
@@ -683,7 +701,7 @@ final class Index extends Component
         } catch (RouteConflictException $e) {
             // its address, or a sub-page's it would move along, is another item's: nothing changed
             $this->toast(Cast::string(__($e->subPageOf($entry->id) ? 'entries.subpage_path_taken'
-                : ($e->reserved() ? 'entries.slug_reserved' : 'entries.slug_conflict'), ['path' => $e->path])));
+                : ($e->reserved() ? 'entries.slug_reserved' : 'entries.slug_conflict'), ['path' => $e->address()])));
 
             return;
         } catch (ModelNotFoundException) {
@@ -692,6 +710,10 @@ final class Index extends Component
             return;
         } catch (HomePageLockedException $refused) {
             $this->refuse($refused->getMessage());   // the live Home page: the menu hides the move, the action refuses it
+
+            return;
+        } catch (ExpiredContentException $refused) {
+            $this->refuse($refused->getMessage());   // past its end time: the end time is moved or cleared first
 
             return;
         } catch (AuthorizationException) {
@@ -745,6 +767,10 @@ final class Index extends Component
             $this->move($entry, $key, $note);
         } catch (InvalidTransitionException) {
             $this->toast(__('admin.wfb.err_stale'));   // moved on elsewhere meanwhile, or the flow changed
+
+            return;
+        } catch (ExpiredContentException $refused) {
+            $this->refuse($refused->getMessage());   // past its end time: the end time is moved or cleared first
 
             return;
         } catch (AuthorizationException) {
@@ -840,6 +866,10 @@ final class Index extends Component
             $this->refuse($refused->getMessage());   // the live Home page: the menu hides the item, the action refuses it
 
             return null;
+        } catch (ExpiredContentException $refused) {
+            $this->refuse($refused->getMessage());   // past its end time: the end time is moved or cleared first
+
+            return null;
         } catch (AuthorizationException) {
             $this->refuse($this->refusalFor($entry, 'status'));
 
@@ -869,6 +899,10 @@ final class Index extends Component
             $moved = app(TransitionEntryStatus::class)->unschedule($entry, $this->actingUser());
         } catch (ModelNotFoundException) {
             $this->toastStaleRow();
+
+            return;
+        } catch (ExpiredContentException $refused) {
+            $this->refuse($refused->getMessage());   // past its end time: the end time is moved or cleared first
 
             return;
         } catch (AuthorizationException) {
@@ -1026,7 +1060,7 @@ final class Index extends Component
         } catch (RouteConflictException $e) {
             // the new address, or a sub-page's it moves along, is another item's: nothing changed
             $this->fieldError(Cast::string(__($e->subPageOf($entry->id) ? 'entries.subpage_path_taken'
-                : ($e->reserved() ? 'entries.slug_reserved' : 'entries.slug_conflict'), ['path' => $e->path])));
+                : ($e->reserved() ? 'entries.slug_reserved' : 'entries.slug_conflict'), ['path' => $e->address()])));
 
             return;
         }
@@ -1334,9 +1368,15 @@ final class Index extends Component
 
         // a row's slug in a language (none: ''), and the one the dialog shows: the default language's, else any
         $slugIn = static fn (Entry $row, string $lc): string => trim(Cast::string($row->translations->firstWhere('locale', $lc)?->slug), '/');
-        $shownSlug = static function (Entry $row) use ($slugIn, $locale): string {
+        // the website's language order, for the language that stands in when the default one has no address
+        $rank = array_flip(app(SiteLocale::class)->inSiteOrder(array_values(array_unique(array_map(
+            static fn ($translation): string => (string) $translation->locale,
+            array_merge(...array_map(static fn (Entry $row): array => $row->translations->all(), $all->all())),
+        )))));
+        $inSiteOrder = static fn (Entry $row): array => $row->translations->sortBy(fn ($translation): int => $rank[(string) $translation->locale] ?? PHP_INT_MAX)->values()->all();
+        $shownSlug = static function (Entry $row) use ($slugIn, $locale, $inSiteOrder): string {
             $slug = $slugIn($row, $locale);
-            foreach ($slug === '' ? $row->translations : [] as $translation) {
+            foreach ($slug === '' ? $inSiteOrder($row) : [] as $translation) {
                 $slug = trim(Cast::string($translation->slug), '/');
                 if ($slug !== '') {
                     break;
@@ -1345,9 +1385,9 @@ final class Index extends Component
 
             return $slug;
         };
-        $title = static function (Entry $row) use ($locale): string {
+        $title = static function (Entry $row) use ($locale, $inSiteOrder): string {
             $text = Cast::string($row->translations->firstWhere('locale', $locale)?->title);
-            foreach ($text === '' ? $row->translations : [] as $translation) {
+            foreach ($text === '' ? $inSiteOrder($row) : [] as $translation) {
                 $text = Cast::string($translation->title);
                 if ($text !== '') {
                     break;
@@ -1394,6 +1434,16 @@ final class Index extends Component
 
         // where the page's address would land in each language it is published in, and which of those are taken
         $leafShown = $shownSlug($page);
+        // the language the shown address is in (the default's, else the first that has one): its /{locale} shows, as visitors see it
+        $shownLocale = $locale;
+        if ($slugIn($page, $locale) === '') {
+            foreach ($inSiteOrder($page) as $translation) {
+                if (trim(Cast::string($translation->slug), '/') !== '') {
+                    $shownLocale = (string) $translation->locale;
+                    break;
+                }
+            }
+        }
         $published = [];
         foreach ($page->status === EntryStatus::Published->value ? $page->translations : [] as $translation) {
             if ($translation->status === EntryStatus::Published->value && trim((string) $translation->slug, '/') !== '') {
@@ -1401,6 +1451,7 @@ final class Index extends Component
             }
         }
         $wanted = [];
+        $published = app(SiteLocale::class)->inSiteOrder($published);
         foreach ($candidates as $i => $c) {
             foreach ($published as $lc) {
                 $p = ($c['row'] === null ? '' : $prefix($c['row'], static fn (Entry $row): string => $slugIn($row, $lc))).'/'.$slugIn($page, $lc);
@@ -1423,17 +1474,25 @@ final class Index extends Component
 
         $home = isset($homes[$page->id]);
         $height = $home ? null : PageRules::heightOf($page);
-        $current = $page->parent_id === null ? '' : (($row = $byId->get($page->parent_id)) instanceof Entry ? $prefix($row, $shownSlug) : null);
+        $inShown = static fn (Entry $r): string => $slugIn($r, $shownLocale);
+        $current = $page->parent_id === null ? '' : (($row = $byId->get($page->parent_id)) instanceof Entry ? $prefix($row, $inShown) : null);
         $out = [];
         foreach ($candidates as $i => $c) {
             $row = $c['row'];
             $here = $page->parent_id === $row?->id;
             $at = $row === null ? '' : $prefix($row, $shownSlug);
-            $ns = $nested && $leafShown !== '' && $at !== $current ? $at.'/'.$leafShown : null;
+            $atShown = $row === null ? '' : $prefix($row, $inShown);
+            // the path the dialog's search matches (parents in any language) is set when either reading moves; the label only when the shown language's address does
+            $ns = $nested && $leafShown !== '' && ($at !== $current || $atShown !== $current) ? $at.'/'.$leafShown : null;
+            // the address visitors open: the parent's and the page's own slugs in the same language, then its /{locale}
+            $nsShown = $ns === null || $atShown === $current ? null : app(PathBuilder::class)->publicUrl(
+                $atShown.'/'.$slugIn($page, $shownLocale),
+                $shownLocale,
+            );
             $clash = null;
             foreach ($nested ? ($wanted[$i] ?? []) : [] as $lc => $p) {
                 if (isset($taken[$lc.' '.$p])) {
-                    $clash = $p;
+                    $clash = app(PathBuilder::class)->publicUrl($p, $lc);
                     break;
                 }
             }
@@ -1453,7 +1512,7 @@ final class Index extends Component
                 'why' => $why,
                 'label' => $here ? Cast::string(__('entries.mv_here')) : ($why !== null
                     ? Cast::string(__('entries.mv_locked', ['why' => mb_strtolower(mb_substr($why, 0, 1)).mb_substr($why, 1)]))
-                    : Cast::string($ns !== null ? __('entries.mv_becomes_path', ['n' => $c['lv'] + 1, 'path' => $ns]) : __('entries.mv_becomes', ['n' => $c['lv'] + 1]))),
+                    : Cast::string($nsShown !== null ? __('entries.mv_becomes_path', ['n' => $c['lv'] + 1, 'path' => $nsShown]) : __('entries.mv_becomes', ['n' => $c['lv'] + 1]))),
                 'path' => $ns,
             ];
         }
@@ -2021,7 +2080,7 @@ final class Index extends Component
             return null;
         }
 
-        $tally = [$doneKey => 0, $skippedKey => 0, 'entries.bulk_governed' => 0, 'entries.bulk_path_taken' => 0, 'entries.bulk_failed' => 0];
+        $tally = [$doneKey => 0, $skippedKey => 0, 'entries.bulk_governed' => 0, 'entries.bulk_path_taken' => 0, 'entries.bulk_expired' => 0, 'entries.bulk_failed' => 0];
         $done = [];
         $counts = app(CategoryItemCounts::class);
 
@@ -2073,7 +2132,7 @@ final class Index extends Component
     {
         $tally = $run['tally'];
         $parts = [Cast::string(__($doneKey, ['count' => $tally[$doneKey]] + $replace))];
-        foreach ([$skippedKey, 'entries.bulk_governed', 'entries.bulk_path_taken', 'entries.bulk_failed'] as $key) {
+        foreach ([$skippedKey, 'entries.bulk_governed', 'entries.bulk_path_taken', 'entries.bulk_expired', 'entries.bulk_failed'] as $key) {
             if ($tally[$key] > 0) {
                 $parts[] = Cast::string(__($key, ['count' => $tally[$key]]));
             }
@@ -2259,6 +2318,8 @@ final class Index extends Component
             return $counts->batch(fn (): bool => DB::transaction(fn (): bool => $action($entry))) ? $doneKey : $skippedKey;
         } catch (WorkflowGovernedException) {
             return 'entries.bulk_governed';   // left as is: only the editor's approval block may move it
+        } catch (ExpiredContentException) {
+            return 'entries.bulk_expired';    // past its end time: it would come down again at once
         } catch (AuthorizationException) {
             return $skippedKey;               // not theirs to change: an expected answer, not a fault
         } catch (RouteConflictException) {
@@ -2829,12 +2890,23 @@ final class Index extends Component
             + ($this->when !== '' ? 1 : 0);
     }
 
+    /**
+     * The section the list files posts for, when it covers categories (its id): a post section that
+     * covers none, or a page list, holds every post or page (null).
+     */
+    private function coveringSectionId(): ?int
+    {
+        $section = $this->resolveSection();
+
+        return $section instanceof ContentSection && $section->taxonomy_id !== null ? (int) $section->id : null;
+    }
+
     /** The section's categories, read once per request (an empty tree for a page list). */
     private function categoryTree(): CategoryTree
     {
         if ($this->catTree === null) {
             $this->catTree = $this->entryType === 'post'
-                ? CategoryTree::postSection(app(CurrentSite::class)->id(), app(SiteLocale::class)->default(), $this->resolveSection()?->taxonomy_id)
+                ? CategoryTree::postSection(app(CurrentSite::class)->id(), app(SiteLocale::class)->default(), $this->coveringSectionId(), $this->resolveSection()?->taxonomy_id)
                 : CategoryTree::none();
         }
 
@@ -2871,6 +2943,18 @@ final class Index extends Component
 
     public function render(): View
     {
+        if (! $this->mayView()) {
+            return view('admin::livewire.noperm', [
+                'title' => __('admin.state.entries_h1'),
+                'heading' => __('admin.state.entries_title'),
+                'text' => ($role = RoleLabel::topOf($this->actingUser())) !== null
+                    ? __('admin.state.entries_text', ['role' => $role])
+                    : __('admin.state.entries_text_plain'),
+                // «Nhờ cấp quyền», as the 403 page offered it before this screen drew its own card
+                'askAccess' => AdminErrorPages::accessRequest(request()),
+            ]);
+        }
+
         $this->clean();
         // The list's statements are planned for this website's own numbers. PgBouncer keeps
         // prepared statements, and a plan Postgres makes once for every website (a generic plan)
@@ -2899,7 +2983,7 @@ final class Index extends Component
         $scopeOn = $type === 'post' && in_array(self::CAT_SCOPE, $this->catF, true) && $scopes->isLimited($user);
         $catKeys = $tree->known($this->catF);
         $this->catF = [...($scopeOn ? [self::CAT_SCOPE] : []), ...$catKeys];
-        $filter = new EntryListFilter($type === 'post' ? 'post' : 'page', $this->tab, $section?->taxonomy_id, $this->search, $this->langF, $this->creatorF,
+        $filter = new EntryListFilter($type === 'post' ? 'post' : 'page', $this->tab, $this->coveringSectionId(), $this->search, $this->langF, $this->creatorF,
             $this->templateF, $this->transF, $locales, $locale, $from, $until, $tree->idsUnder($catKeys),
             $scopeOn ? ($scopes->allowedTaxonomyIds($user) ?? []) : null,
             // the Trash: everyone's for who may remove any record, only their own for who may remove only theirs, none otherwise
@@ -2910,7 +2994,7 @@ final class Index extends Component
         $list = new EntryListQuery($filter, app(CurrentSite::class)->id(), function (Builder $rows) use ($scopes, $user, $type): void {
             $scopes->selectHasLimits($rows, $user, EntryListQuery::COLUMNS);
             if ($type === 'post') {
-                $rows->selectRaw("entries.meta->>'image_url' as cover_key");
+                $rows->selectRaw(EntryCover::valueSql('entries').' as cover_value');
             }
         });
 
@@ -3064,8 +3148,10 @@ final class Index extends Component
                 $entry = $item['entry'];
                 $primary = $entry->relationLoaded('taxonomies') ? $entry->taxonomies->first() : null;
                 $rowCategory[$entry->ulid] = $tree->label($primary instanceof Taxonomy ? $primary->id : null);
-                $key = $entry->getAttribute('cover_key');
-                $rowCover[$entry->ulid] = is_string($key) && $key !== '' ? $urls->url($key, 96) : null;
+                // an old cover value may be a glyph name or an outside address: only a storage key is a
+                // picture of ours (the test the storefront's cards use)
+                $key = $entry->getAttribute('cover_value');
+                $rowCover[$entry->ulid] = is_string($key) && MediaRefs::looksLikeKey($key) ? $urls->url($key, 96) : null;
             }
         }
 

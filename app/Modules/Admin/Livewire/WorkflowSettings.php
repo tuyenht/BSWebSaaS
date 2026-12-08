@@ -2,12 +2,20 @@
 
 namespace App\Modules\Admin\Livewire;
 
+use App\Modules\Admin\Livewire\Concerns\ConsoleOnly;
+use App\Modules\Admin\Support\Customers\CustomerPermissions;
 use App\Modules\Admin\Support\Entries\SectionBranch;
+use App\Modules\Admin\Support\Locales;
+use App\Modules\Admin\Support\Sites\SitePermissions;
 use App\Modules\Admin\Support\WorkflowChangedMeanwhile;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\EntryDraft;
+use App\Modules\Identity\Models\User;
+use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Context\SiteLocale;
+use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\Plan;
@@ -16,9 +24,9 @@ use App\Modules\Tenancy\Models\Site;
 use App\Modules\Workflow\Actions\InstantiateWorkflow;
 use App\Modules\Workflow\Models\Workflow;
 use App\Modules\Workflow\Registry\WorkflowTemplateRegistry;
+use Closure;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -36,20 +44,37 @@ use Livewire\Component;
  * Every pick and switch is staged in the browser; nothing reaches the database until the
  * operator saves, and then the whole batch is applied in one transaction (save()).
  *
- * Operator-only by design (north-star: super_admin enables approval per site × per type): the
- * gate is `platform.workflows.manage`, which no tenant role template grants — only platform
- * operators pass, via Gate::before. Granting the permission to a role later opens the screen
- * without a code change.
+ * It lives on the platform console (design 04, the website page's «Quy trình duyệt» tab, and the
+ * stand-alone `/sites/{ulid}/workflows`). The website is chosen by its public key, kept #[Locked];
+ * its bigint id never reaches the page. The console's requests carry no website context (its
+ * Livewire endpoint enters none either), so every read and write of the website's rows runs inside
+ * Tenancy::enter() for that website (inSite()): RLS, BelongsToSite, CurrentSite and Entitlement
+ * then all answer for it, and the context ends with the request's work.
+ *
+ * Operator-only by design (north-star: super_admin enables approval per site × per type): seeing
+ * the screen needs `platform.sites.view` (as the website page does), changing a flow
+ * `platform.workflows.manage`, a platform permission no tenant role template grants; a member
+ * who may only look gets the lock card. Both are checked on every request, actions included.
  *
  * Only POST collections can be governed: workflow resolution runs through SectionResolver,
  * which derives the section from a post's primary category — pages carry no taxonomy, so a
  * page can never reach the engine and offering a toggle for it would be a lie.
  */
-#[Layout('admin::layouts.app')]
+#[Layout('admin::layouts.platform')]
 final class WorkflowSettings extends Component
 {
+    use ConsoleOnly;
+
     /** Most sections one save may name: far above any real site, low enough to bound the work. */
     private const int MAX_CHANGES = 200;
+
+    /** The website being set up, by its public key (never its bigint id). */
+    #[Locked]
+    public string $siteUlid = '';
+
+    /** Drawn inside the console's website page (its «Quy trình duyệt» tab), which has the title. */
+    #[Locked]
+    public bool $embedded = false;
 
     #[Locked]
     public string $toast = '';
@@ -65,11 +90,23 @@ final class WorkflowSettings extends Component
     #[Locked]
     public int $toastSeq = 0;
 
+    /** The website read once per request (its key, name and customer: all the page shows of it). */
+    private ?Site $site = null;
+
     public function boot(): void
     {
-        // Defense-in-depth: the livewire/update endpoint bypasses route middleware, so
-        // re-check the operator gate on every request (mount + every action).
-        abort_unless(Gate::allows('platform.workflows.manage'), 403);
+        // The screen belongs to the console (ConsoleOnly answers 404 under a website's host, so it
+        // never nests one website inside another).
+        // Defense-in-depth: the livewire/update endpoint bypasses route middleware, so re-check
+        // on every request (mount + every action) that the member may see websites at all.
+        abort_unless(app(SitePermissions::class)->canView(auth()->user()), 403);
+    }
+
+    public function mount(string $ulid, bool $embedded = false): void
+    {
+        $this->siteUlid = $ulid;
+        $this->embedded = $embedded;
+        $this->site(); // an unknown website answers 404
     }
 
     /**
@@ -92,6 +129,18 @@ final class WorkflowSettings extends Component
      * @return bool whether the batch was saved (the page keeps its staged changes when not)
      */
     public function save(array $changes): bool
+    {
+        $this->authorizeManage();
+
+        return $this->inSite(fn (): bool => $this->apply($changes));
+    }
+
+    /**
+     * save()'s work, inside the website's context.
+     *
+     * @param  array<mixed>  $changes
+     */
+    private function apply(array $changes): bool
     {
         $sections = $this->governableSections()->keyBy('key');
         $templateKeys = WorkflowTemplateRegistry::keys();
@@ -171,6 +220,7 @@ final class WorkflowSettings extends Component
     /** Close the message of a refused save. */
     public function dismissSaveError(): void
     {
+        $this->authorizeManage();
         $this->saveError = '';
     }
 
@@ -180,32 +230,55 @@ final class WorkflowSettings extends Component
      */
     public function staged(string $sectionKey, ?string $templateKey = null): void
     {
-        $section = $this->governableSections()->firstWhere('key', $sectionKey);
-        if ($section === null) {
-            return;
-        }
+        $this->authorizeManage();
 
-        if ($templateKey === null) {
-            $this->showToast(__('admin.wf.staged_none', ['name' => $section->localizedLabel()]));
+        $this->inSite(function () use ($sectionKey, $templateKey): void {
+            $section = $this->governableSections()->firstWhere('key', $sectionKey);
+            if ($section === null) {
+                return;
+            }
 
-            return;
-        }
+            if ($templateKey === null) {
+                $this->showToast(__('admin.wf.staged_none', ['name' => $section->localizedLabel()]));
 
-        $template = WorkflowTemplateRegistry::localized(app()->getLocale())[$templateKey] ?? null;
-        if ($template !== null) {
-            $this->showToast(__('admin.wf.staged_pick', ['name' => $section->localizedLabel(), 'wf' => $template['name']]));
-        }
+                return;
+            }
+
+            $template = WorkflowTemplateRegistry::localized(app()->getLocale())[$templateKey] ?? null;
+            if ($template !== null) {
+                $this->showToast(__('admin.wf.staged_pick', ['name' => $section->localizedLabel(), 'wf' => $template['name']]));
+            }
+        });
     }
 
     /** The message $seq hid itself or was closed; a newer one on its way is kept. */
     public function dismissToast(int $seq): void
     {
+        $this->authorizeManage();
         if ($seq === $this->toastSeq) {
             $this->toast = '';
         }
     }
 
     public function render(): View
+    {
+        $user = auth()->user();
+        abort_unless($user instanceof User, 403);
+
+        $data = $this->inSite(fn (): array => $this->mayManage($user) ? $this->screen() : $this->lockCard($user));
+        $view = view('admin::livewire.workflow-settings', $data);
+        $view->title(__('admin.workflow_settings'));
+
+        return $view;
+    }
+
+    /**
+     * The switchboard: every governable section with its flow, counts and what a change would move
+     * (inside the website's context).
+     *
+     * @return array<string, mixed>
+     */
+    private function screen(): array
     {
         $sections = $this->governableSections();
         $workflows = Workflow::query()->get()->keyBy('applies_to_type');
@@ -217,7 +290,7 @@ final class WorkflowSettings extends Component
         $rows = $sections->map(function (ContentSection $section) use ($workflows, $counts, $movable): array {
             /** @var Workflow|null $workflow */
             $workflow = $workflows->get($section->key);
-            $tally = $counts[(int) $section->taxonomy_id] ?? null;
+            $tally = $counts[$section->id] ?? null;
             $saved = $this->savedState($workflow);
 
             return [
@@ -227,7 +300,7 @@ final class WorkflowSettings extends Component
                 'total' => is_numeric($tally?->total) ? (int) $tally->total : 0,
                 'writers' => is_numeric($tally?->writers) ? (int) $tally->writers : 0,
                 'pending' => is_numeric($tally?->pending) ? (int) $tally->pending : 0,
-                'movable' => $movable[(int) $section->taxonomy_id] ?? 0,
+                'movable' => $movable[$section->id] ?? 0,
                 'template' => $saved['template'],
                 'workflow_name' => $saved['template'] !== null ? $workflow?->name : null,
                 'active' => $saved['active'],
@@ -239,7 +312,8 @@ final class WorkflowSettings extends Component
         // Only worth the lookup when there is actually something locked to explain.
         $grantingPlans = $editorialLocked ? $this->plansGranting('workflow.editorial') : [];
 
-        $view = view('admin::livewire.workflow-settings', [
+        return [
+            'allowed' => true,
             'rows' => $rows,
             'templates' => $this->templateCards($templates, $editorialLocked, $grantingPlans[0] ?? null),
             'editorialLocked' => $editorialLocked,
@@ -249,10 +323,65 @@ final class WorkflowSettings extends Component
                 ? route('platform.tenants.show', $site['tenant_ulid'])
                 : null,
             'hasAnyWorkflow' => collect($rows)->contains(fn (array $row): bool => $row['template'] !== null),
-        ]);
-        $view->title(__('admin.workflow_settings'));
+            // the language the stored stage names are written in (InstantiateWorkflow)
+            'siteLanguage' => Locales::label(app(SiteLocale::class)->default()),
+        ];
+    }
 
-        return $view;
+    /**
+     * What a member who may see websites but not change flows gets: the lock card, with their
+     * group and how many content types of the website have approval switched on.
+     *
+     * @return array<string, mixed>
+     */
+    private function lockCard(User $user): array
+    {
+        $workflows = Workflow::query()->get()->keyBy('applies_to_type');
+        $on = $this->governableSections()
+            ->filter(fn (ContentSection $section): bool => $this->savedState($workflows->get($section->key))['active'])
+            ->count();
+
+        return [
+            'allowed' => false,
+            'role' => app(CustomerPermissions::class)->groupName($user),
+            'types' => $on > 0 ? trans_choice('admin.psites.wf_types', $on, ['count' => $on]) : __('admin.psites.wf_types_none'),
+        ];
+    }
+
+    // ── Who may do what, and which website ─────────────────────────────────
+
+    private function mayManage(User $user): bool
+    {
+        $platform = app(PlatformAccess::class);
+
+        return $platform->isSuperAdmin($user) || $platform->can($user, 'platform.workflows.manage');
+    }
+
+    private function authorizeManage(): void
+    {
+        $user = auth()->user();
+        abort_unless($user instanceof User && $this->mayManage($user), 403);
+    }
+
+    /** The chosen website, read once per request; an unknown key answers 404. */
+    private function site(): Site
+    {
+        return $this->site ??= Site::query()
+            ->where('ulid', $this->siteUlid)
+            ->firstOrFail(['id', 'ulid', 'name', 'tenant_id']);
+    }
+
+    /**
+     * Run $work inside the chosen website's context (one transaction, SET LOCAL, cleared after).
+     *
+     * @template T
+     *
+     * @param  Closure(): T  $work
+     * @return T
+     */
+    private function inSite(Closure $work): mixed
+    {
+        return app(Tenancy::class)->enter(Cast::int($this->site()->getKey()), $work);
     }
 
     /**
@@ -323,24 +452,24 @@ final class WorkflowSettings extends Component
     }
 
     /**
-     * The site being edited, its customer's public key and the plan it is on — one query; every
-     * part may be missing (a site with no customer or no plan) and the page says so.
+     * The site being edited (from site(), already read this request), its customer's public key and
+     * the plan it is on — one query for those two (tenants is a platform table, no RLS); the plan
+     * may be missing and the page says so.
      *
      * @return array{key: string, name: string, tenant_ulid: string|null, plan: string|null}
      */
     private function siteSummary(): array
     {
-        $row = Site::query()
-            ->whereKey(app(CurrentSite::class)->id())
-            ->leftJoin('tenants', 'sites.tenant_id', '=', 'tenants.id')
+        $site = $this->site();
+        $row = DB::table('tenants')
             ->leftJoin('plans', 'tenants.plan_id', '=', 'plans.id')
-            ->toBase()
-            ->first(['sites.ulid as site_ulid', 'sites.name as site_name', 'tenants.ulid as tenant_ulid', 'plans.name as plan_name']);
+            ->where('tenants.id', $site->tenant_id)
+            ->first(['tenants.ulid as tenant_ulid', 'plans.name as plan_name']);
 
         return [
             // the page keeps unsaved picks per site in the browser under this public key
-            'key' => is_string($row?->site_ulid) ? $row->site_ulid : '',
-            'name' => is_string($row?->site_name) ? $row->site_name : '',
+            'key' => $site->ulid,
+            'name' => $site->name,
             'tenant_ulid' => is_string($row?->tenant_ulid) ? $row->tenant_ulid : null,
             'plan' => is_string($row?->plan_name) ? $row->plan_name : null,
         ];
@@ -446,45 +575,45 @@ final class WorkflowSettings extends Component
 
     /**
      * Total, writer and pending tallies per section in ONE grouped query (§6 flat, not per-row):
-     * a post belongs to the section whose category, or one below it (branchSql()), is its primary
-     * category (pivot position 0), mirroring the list screen's scope so both surfaces always
-     * report the same numbers.
+     * a post belongs to the section that covers its primary category (pivot position 0), or one
+     * above it (branchSql()), mirroring the list screen's scope so both surfaces always report the
+     * same numbers.
      *
      * @param  Collection<int, ContentSection>  $sections
-     * @return array<int|string, \stdClass> rows of {taxonomy_id, total, writers, pending} keyed by taxonomy_id
+     * @return array<int|string, \stdClass> rows of {section_id, total, writers, pending} keyed by the section's id
      */
     private function sectionCounts(Collection $sections): array
     {
-        $taxonomyIds = $sections->pluck('taxonomy_id')->all();
+        $sectionIds = array_values(array_map(static fn (ContentSection $section): int => $section->id, $sections->all()));
 
-        if ($taxonomyIds === []) {
+        if ($sectionIds === []) {
             return [];
         }
 
         $site = app(CurrentSite::class)->id();
-        [$branch, $bindings] = $this->branchSql(array_values(array_map(Cast::int(...), $taxonomyIds)));
+        [$branch, $bindings] = $this->branchSql($sectionIds);
 
         $rows = DB::select($branch.<<<'SQL'
-            SELECT branch.section_root AS taxonomy_id, count(*) AS total, count(distinct e.author_id) AS writers,
+            SELECT branch.section_id, count(*) AS total, count(distinct e.author_id) AS writers,
                    count(*) filter (where e.status = 'pending') AS pending
             FROM branch
             JOIN entry_taxonomies AS et ON et.site_id = ? AND et.taxonomy_id = branch.id AND et.position = 0
             JOIN entries AS e ON e.site_id = ? AND e.id = et.entry_id AND e.deleted_at IS NULL
             WHERE NOT branch.looped
-            GROUP BY branch.section_root
+            GROUP BY branch.section_id
             SQL, [...$bindings, $site, $site]);
 
         $counts = [];
         foreach ($rows as $row) {
             /** @var \stdClass $row */
-            $counts[Cast::int($row->taxonomy_id ?? null)] = $row;
+            $counts[Cast::int($row->section_id ?? null)] = $row;
         }
 
         return $counts;
     }
 
     /**
-     * How many posts each section's change would move, keyed by the section's taxonomy_id, in ONE
+     * How many posts each section's change would move, keyed by the section's id, in ONE
      * query for every section: the posts restartInFlightEntries() releases — those holding a stage
      * of their own, or whose pending change does — so a confirm never names fewer than it moves.
      *
@@ -493,28 +622,28 @@ final class WorkflowSettings extends Component
      */
     private function movableCounts(Collection $sections): array
     {
-        $rootIds = array_values(array_unique(array_map(Cast::int(...), $sections->pluck('taxonomy_id')->filter()->all())));
-        if ($rootIds === []) {
+        $sectionIds = array_values(array_map(static fn (ContentSection $section): int => $section->id, $sections->all()));
+        if ($sectionIds === []) {
             return [];
         }
 
         $site = app(CurrentSite::class)->id();
-        [$branch, $bindings] = $this->branchSql($rootIds);
+        [$branch, $bindings] = $this->branchSql($sectionIds);
 
         $rows = DB::select($branch.<<<'SQL'
-            SELECT branch.section_root, count(*) AS movable
+            SELECT branch.section_id, count(*) AS movable
             FROM branch
             JOIN entry_taxonomies AS et ON et.site_id = ? AND et.taxonomy_id = branch.id AND et.position = 0
             JOIN entries AS e ON e.site_id = ? AND e.id = et.entry_id AND e.deleted_at IS NULL
             LEFT JOIN entry_drafts AS d ON d.site_id = ? AND d.entry_id = e.id
             WHERE NOT branch.looped AND (e.workflow_state IS NOT NULL OR d.workflow_state IS NOT NULL)
-            GROUP BY branch.section_root
+            GROUP BY branch.section_id
             SQL, [...$bindings, $site, $site, $site]);
 
         $counts = [];
         foreach ($rows as $row) {
             $row = (array) $row;
-            $counts[Cast::int($row['section_root'] ?? null)] = Cast::int($row['movable'] ?? null);
+            $counts[Cast::int($row['section_id'] ?? null)] = Cast::int($row['movable'] ?? null);
         }
 
         return $counts;
@@ -534,7 +663,7 @@ final class WorkflowSettings extends Component
             return;
         }
 
-        [$branch, $bindings] = $this->branchSql([(int) $section->taxonomy_id]);
+        [$branch, $bindings] = $this->branchSql([$section->id]);
         $members = $branch.<<<'SQL'
             SELECT et.entry_id
             FROM branch
@@ -556,17 +685,17 @@ final class WorkflowSettings extends Component
     }
 
     /**
-     * The categories each section files posts under, as a recursive CTE `branch (section_root, id)`: a
-     * section's own category and every category below it, down the parent chain (the source of
-     * truth — the ltree path may not be written yet). Membership follows SectionResolver, where
-     * the NEAREST bound category wins, so the walk stops at a sub-category that another section is
-     * built on: its posts belong to that section. The CYCLE clause ends a parent loop.
+     * The categories each section files posts under, as a recursive CTE `branch (section_id, id)`:
+     * every category a section covers and every category below them, down the parent chain (the
+     * source of truth — the ltree path may not be written yet). Membership follows SectionResolver,
+     * where the NEAREST covered category wins, so the walk stops at a sub-category that another
+     * section covers: its posts belong to that section. The CYCLE clause ends a parent loop.
      *
-     * @param  non-empty-list<int>  $rootIds
+     * @param  non-empty-list<int>  $sectionIds
      * @return array{0: literal-string, 1: list<int>}
      */
-    private function branchSql(array $rootIds): array
+    private function branchSql(array $sectionIds): array
     {
-        return SectionBranch::with(app(CurrentSite::class)->id(), $rootIds);
+        return SectionBranch::ofSections(app(CurrentSite::class)->id(), $sectionIds);
     }
 }

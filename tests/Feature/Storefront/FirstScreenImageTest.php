@@ -35,7 +35,7 @@ it('gives the one early image to the first block\'s photo and makes every other 
         $other = StorefrontCards::media('anh-phu', 1200, 800);
         $news = StorefrontCards::news();
         foreach (['mot', 'hai', 'ba'] as $n) {
-            StorefrontCards::post($news, 'Bài '.$n, 'bai-'.$n, null, ['image_url' => StorefrontCards::media('bai-'.$n, 960, 600)->storage_key], 'Tóm tắt.');
+            StorefrontCards::post($news, 'Bài '.$n, 'bai-'.$n, null, excerpt: 'Tóm tắt.', cover: StorefrontCards::media('bai-'.$n, 960, 600));
             StorefrontCards::product('Sản phẩm '.$n, 'san-pham-'.$n, null, StorefrontCards::media('sp-'.$n, 960, 640));
         }
         $first = match ($lead) {
@@ -113,7 +113,7 @@ it('keeps the slides after the first lazy, and on a page led by text gives the c
 it('offers phone-sized widths for the photos of a plain post list and a product grid', function (): void {
     $siteId = StorefrontCards::site();
     app(Tenancy::class)->enter($siteId, function (): void {
-        StorefrontCards::post(StorefrontCards::news(), 'Bài một', 'bai-mot', null, ['image_url' => StorefrontCards::media('bai-mot', 1600, 1000)->storage_key]);
+        StorefrontCards::post(StorefrontCards::news(), 'Bài một', 'bai-mot', null, cover: StorefrontCards::media('bai-mot', 1600, 1000));
         StorefrontCards::product('Sản phẩm một', 'san-pham-mot', null, StorefrontCards::media('sp-mot', 1600, 1000));
         StorefrontCards::page('/khoi', 'Các khối', [
             ['type' => 'entry_grid', 'props' => ['heading' => 'Tin', 'taxonomy_slug' => 'tin-tuc']],
@@ -149,7 +149,7 @@ it('lets a first block with a background photo hold the claim through its wrappe
 it('keeps the claim on a post cover: a body led by text does not pass it to a later photo', function (): void {
     $siteId = StorefrontCards::site();
     app(Tenancy::class)->enter($siteId, function (): void {
-        $post = StorefrontCards::post(StorefrontCards::news(), 'Bài có ảnh', 'bai-co-anh', null, ['image_url' => StorefrontCards::media('bia')->storage_key]);
+        $post = StorefrontCards::post(StorefrontCards::news(), 'Bài có ảnh', 'bai-co-anh', null, cover: StorefrontCards::media('bia'));
         $post->translations()->update(['body' => ['blocks' => [
             ['type' => 'richtext', 'props' => ['heading' => 'Mở đầu']],
             ['type' => 'about', 'props' => ['heading' => 'Xưởng', 'image_url' => StorefrontCards::media('xuong')->id]],

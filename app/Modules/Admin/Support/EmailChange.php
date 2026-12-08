@@ -114,7 +114,7 @@ final class EmailChange
         $id = Cast::int($user->getKey());
         $caps = [
             'account' => ['email-change-send:'.$id, self::MAX_SENDS_PER_HOUR],
-            'ip' => ['email-change-send-ip:'.sha1((string) request()->ip()), self::MAX_SENDS_PER_HOUR_PER_IP],
+            'ip' => ['email-change-send-ip:'.sha1(ClientAddress::current()), self::MAX_SENDS_PER_HOUR_PER_IP],
             // one cap per direction: another account naming this address as its new one must not
             // stop the codes this address's own member needs for a second step
             'address' => ['email-change-send-to:'.($toNew ? 'new:' : 'current:').sha1(Str::lower($to)), self::MAX_SENDS_PER_HOUR_PER_ADDRESS],
@@ -166,8 +166,8 @@ final class EmailChange
             }
             $service = app(TwoFactorService::class);
             $ok = $recovery
-                ? $service->consumeRecoveryCode($user, Str::lower(trim($code)))
-                : $service->verify(Cast::string($user->two_factor_secret), $code);
+                ? $service->consumeRecoveryCode($user, $code)
+                : $service->verifyOnce($user, $code);
             if (! $ok) {
                 return self::WRONG;
             }
@@ -273,15 +273,18 @@ final class EmailChange
         }
     }
 
-    /** "nguyen.van@congty.vn" → "n***@congty.vn": enough for the old address to know it, no more. */
-    public static function mask(string $email): string
+    /**
+     * "nguyen.van@congty.vn" → "n***@congty.vn": enough for the old address to know it, no more.
+     * $hidden stands for the rest of the name (the sign-in step writes "n•••@congty.vn").
+     */
+    public static function mask(string $email, string $hidden = '***'): string
     {
         $at = strrpos($email, '@');
         if ($at === false || $at === 0) {
-            return '***';
+            return $hidden;
         }
 
-        return mb_substr(substr($email, 0, $at), 0, 1).'***'.substr($email, $at);
+        return mb_substr(substr($email, 0, $at), 0, 1).$hidden.substr($email, $at);
     }
 
     /**

@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Admin\Http\Middleware\EnforceSupportSession;
+use App\Modules\Admin\Livewire\AdvancedSettings;
 use App\Modules\Admin\Notifications\SupportSignInNotification;
 use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Admin\Support\SupportAccess;
@@ -28,10 +29,12 @@ use App\Modules\Tenancy\Models\Site;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Validation\ValidationException;
+use Livewire\Livewire;
 
 /*
  * Support sign-in (design.md v2.33–v2.34): platform staff enter a website's admin AS one of its
@@ -104,6 +107,12 @@ function supportAudit(): array
     return AuditLog::query()->orderBy('id')->pluck('action')->all();
 }
 
+/** Where website $site sends the support desk's browser back: the console, with what went wrong and which website. */
+function supportBack(string $code, int $site = 1): string
+{
+    return route('platform.support.back', ['e' => $code, 's' => Site::query()->findOrFail($site)->ulid]);
+}
+
 // ── entering ────────────────────────────────────────────────────────────────────────
 
 it('signs the staff member in as the chosen member, on record, and tells the owners', function (): void {
@@ -151,21 +160,63 @@ it('lets each link work once, within a minute, in the browser it was made for, o
             enterSupport($this, $token)->assertStatus(303);
             auth()->logout();
             $this->flushSession();
-            enterSupport($this, $token)->assertRedirectContains('/admin/login');
+            enterSupport($this, $token)->assertRedirect(supportBack('link_invalid'));
         })(),
         'too late' => (function () use ($token): void {
             $this->travel(61)->seconds();
-            enterSupport($this, $token)->assertRedirectContains('/admin/login');
+            enterSupport($this, $token)->assertRedirect(supportBack('link_invalid'));
         })(),
-        'another browser' => enterSupport($this, $token, ua: 'Mozilla/5.0 (someone else)')->assertRedirectContains('/admin/login'),
-        'another site' => enterSupport($this, $token, host: 'b.test')->assertRedirectContains('/admin/login'),
-        'no token' => $this->get('http://a.test/admin/support/enter')->assertRedirectContains('/admin/login'),
+        'another browser' => enterSupport($this, $token, ua: 'Mozilla/5.0 (someone else)')->assertRedirect(supportBack('link_invalid')),
+        'another site' => enterSupport($this, $token, host: 'b.test')->assertRedirect(supportBack('link_invalid', 2)),
     };
 
     if ($case !== 'used twice') {
         $this->assertGuest();
     }
-})->with(['used twice', 'too late', 'another browser', 'another site', 'no token']);
+})->with(['used twice', 'too late', 'another browser', 'another site']);
+
+it('keeps the console\'s address from an address with no token: it goes to the website\'s sign-in page', function (string $url): void {
+    supportMember(1, 'owner');
+
+    $this->get($url)->assertRedirect(route('admin.login'))->assertSessionHasErrors('email');
+    $this->assertGuest();
+})->with([
+    'no token' => 'http://a.test/admin/support/enter',
+    'an empty token' => 'http://a.test/admin/support/enter?token=',
+    'a token that is not text' => 'http://a.test/admin/support/enter?token[]=x',
+]);
+
+it('keeps the console\'s address off a customer\'s own domain: a refused link there goes to the website\'s sign-in page', function (): void {
+    $owner = supportMember(1, 'owner');
+    $token = supportToken(platformStaff('support'), $owner);
+    DB::connection('pgsql_admin')->table('domains')->insert([
+        'site_id' => 1, 'hostname' => 'congty-a.test', 'kind' => 'custom', 'is_primary' => false, 'is_redirect' => false,
+        'verified_at' => now(), 'ssl_status' => 'active', 'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    foreach (['http://congty-a.test/admin/support/enter', 'http://congty-a.test/admin/support/enter?token=not-a-token'] as $url) {
+        $this->get($url)->assertRedirect(route('admin.login'))->assertSessionHasErrors('email');
+    }
+    $this->assertGuest();
+    // the link itself is untouched by this and still opens the session on the platform subdomain
+    enterSupport($this, $token)->assertStatus(303);
+});
+
+it('ends a session on a customer\'s own domain with the website\'s sign-in page, never the console\'s address', function (): void {
+    $owner = supportMember(1, 'owner');
+    DB::connection('pgsql_admin')->table('domains')->insert([
+        'site_id' => 1, 'hostname' => 'congty-a.test', 'kind' => 'custom', 'is_primary' => false, 'is_redirect' => false,
+        'verified_at' => now(), 'ssl_status' => 'active', 'created_at' => now(), 'updated_at' => now(),
+    ]);
+    enterSupport($this, supportToken(platformStaff('support'), $owner, 15))->assertStatus(303);
+
+    $this->travel(16)->minutes();
+
+    $this->get('http://congty-a.test/admin')->assertRedirect(route('admin.login'))
+        ->assertSessionHas('status', __('admin.support.ended'));
+    $this->assertGuest();
+    expect(AuditLog::query()->where('action', 'support.session.ended')->sole()->meta)->toBe(['why' => 'expired']);
+});
 
 it('replaces a session the browser already had on the site host', function (): void {
     $owner = supportMember(1, 'owner');
@@ -234,6 +285,48 @@ it('refuses a link to a site that is not active', function (): void {
     expect(fn () => supportToken($staff, $owner))->toThrow(ValidationException::class);
 });
 
+// a website paused in the link's minute answers with its own paused page (site.active runs first)
+it('sends a refused link back to the console, saying why', function (string $case, string $code): void {
+    $owner = supportMember(1, 'owner');
+    $editor = supportMember(1, 'editor');
+    $staff = platformStaff('support');
+    $token = supportToken($staff, $editor);
+
+    match ($case) {
+        'switched off' => app(Tenancy::class)->enter(1, fn () => app(SupportAccess::class)->set($owner, false)),
+        'member removed' => app(Tenancy::class)->enter(1, fn () => $editor->roles()->detach()),
+        'right lost' => (function () use ($staff): void {
+            app(PlatformAccess::class)->onPlatform(fn () => $staff->removeRole('support'));
+            app(PlatformAccess::class)->forgetMemo();
+        })(),
+    };
+    app(TeamContext::class)->forget();
+
+    enterSupport($this, $token)->assertRedirect(supportBack($code));
+    $this->assertGuest();
+    expect(AuditLog::query()->where('action', 'support.session.entered')->exists())->toBeFalse();
+})->with([
+    'switched off' => ['switched off', 'switched_off'],
+    'member removed' => ['member removed', 'member_invalid'],
+    'right lost' => ['right lost', 'link_invalid'],
+]);
+
+it('tells SupportSignIn::assertTarget\'s callers apart: the site is off, the owner switched it off, the member is wrong', function (): void {
+    $owner = supportMember(1, 'owner');
+    $staff = platformStaff('support');
+    $signIn = app(SupportSignIn::class);
+    $why = fn (User $member): ?string => app(Tenancy::class)->enter(1, fn () => $signIn->refusal($staff, $member));
+
+    expect($why($owner))->toBeNull()
+        ->and($why($staff))->toBe('member_invalid');
+
+    app(Tenancy::class)->enter(1, fn () => app(SupportAccess::class)->set($owner, false));
+    expect($why($owner))->toBe('switched_off');
+
+    DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['status' => 'suspended']);
+    expect($why($owner))->toBe('site_inactive');
+});
+
 // ── inside the session ──────────────────────────────────────────────────────────────
 
 it('ends the session when its time is up, on pages and on Livewire updates', function (string $via): void {
@@ -244,7 +337,7 @@ it('ends the session when its time is up, on pages and on Livewire updates', fun
     $this->travel(16)->minutes();
 
     $via === 'page'
-        ? $this->get('http://a.test/admin')->assertRedirectContains('/admin/login')
+        ? $this->get('http://a.test/admin')->assertRedirect(supportBack('ended'))
         : $this->withHeader('X-Livewire', '1')->post('http://a.test/livewire/update', [])->assertForbidden();
 
     $this->assertGuest();
@@ -254,13 +347,26 @@ it('ends the session when its time is up, on pages and on Livewire updates', fun
         ->toBe(AuditLog::query()->where('action', 'support.session.entered')->sole()->support_session_ulid);
 })->with(['page', 'livewire']);
 
+it('ends the session in the page builder’s preview frame with the frame’s own page, which cannot follow a redirect', function (): void {
+    $owner = supportMember(1, 'owner');
+    enterSupport($this, supportToken(platformStaff('support'), $owner, 15))->assertStatus(303);
+
+    $this->travel(16)->minutes();
+
+    $html = (string) $this->withoutVite()->post('http://a.test/admin/content/01JZZZZZZZZZZZZZZZZZZZZZZZ/builder-preview', ['locale' => 'vi', 'blocks' => '[]', 'nonce' => str_repeat('ab', 16)])
+        ->assertForbidden()->getContent();
+
+    expect($html)->toContain('<meta name="bs-pb-error" content="403"')->toContain('<meta name="bs-pb" content="'.str_repeat('ab', 16).'">');
+    $this->assertGuest();
+});
+
 it('ends the session at the next request once the owner turns support sign-in off', function (): void {
     $owner = supportMember(1, 'owner');
     enterSupport($this, supportToken(platformStaff('support'), $owner))->assertStatus(303);
 
     app(Tenancy::class)->enter(1, fn () => app(SettingsRepository::class)->put('support_access', 'config', ['enabled' => false]));
 
-    $this->get('http://a.test/admin')->assertRedirectContains('/admin/login');
+    $this->get('http://a.test/admin')->assertRedirect(supportBack('ended'));
     $this->assertGuest();
 });
 
@@ -272,9 +378,29 @@ it('ends the session at the next request once the staff member loses the right',
     app(PlatformAccess::class)->onPlatform(fn () => $staff->removeRole('support'));
     app(PlatformAccess::class)->forgetMemo();
 
-    $this->get('http://a.test/admin')->assertRedirectContains('/admin/login');
+    $this->get('http://a.test/admin')->assertRedirect(supportBack('ended'));
     $this->assertGuest();
 });
+
+it('ends the session, on record, once the member is removed from the site, on pages and on Livewire updates', function (string $via, string $how): void {
+    $owner = supportMember(1, 'owner');
+    $editor = supportMember(1, 'editor');
+    enterSupport($this, supportToken(platformStaff('support'), $editor))->assertStatus(303);
+    $this->get('http://a.test/admin')->assertOk();
+
+    // removed outright, or left only with a role that went to the trash
+    $how === 'removed'
+        ? app(Tenancy::class)->enter(1, fn () => $editor->roles()->detach())
+        : DB::connection('pgsql_admin')->table('roles')->where('site_id', 1)->where('name', 'editor')->update(['deleted_at' => now()]);
+    app(TeamContext::class)->forget();
+
+    $via === 'page'
+        ? $this->get('http://a.test/admin')->assertRedirect(supportBack('ended'))
+        : $this->withHeader('X-Livewire', '1')->post('http://a.test/livewire/update', [])->assertForbidden();
+
+    $this->assertGuest();
+    expect(AuditLog::query()->where('action', 'support.session.ended')->sole()->meta)->toBe(['why' => 'member_removed']);
+})->with(['page', 'livewire'])->with(['removed', 'role in the trash']);
 
 it('fills the staff member into every audit row of the session, and nowhere else', function (): void {
     $owner = supportMember(1, 'owner');
@@ -503,7 +629,7 @@ it('ends the session, on record, when the site is paused', function (): void {
 
     DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['status' => 'suspended']);
 
-    $this->get('http://a.test/admin')->assertRedirectContains('/admin/login');
+    $this->get('http://a.test/admin')->assertRedirect(supportBack('ended'));
     $this->assertGuest();
     expect(AuditLog::query()->where('action', 'support.session.ended')->value('meta'))->toBe(['why' => 'site_inactive']);
 });
@@ -545,4 +671,62 @@ it('names a staff member without a name as support staff, never by their email',
     $staff = User::factory()->create(['name' => '', 'email' => 'nv@platform.test']);
 
     expect(SupportSession::staffLabel($staff))->toBe(__('admin.support.staff'));
+});
+
+// ── the owner's switch on «Bảo mật & Nâng cao» ──────────────────────────────────────
+
+it('lets only the website owner (or a platform operator) switch support sign-in, not every holder of settings.manage', function (): void {
+    $admin = supportMember(1, 'admin');
+    $owner = supportMember(1, 'owner');
+
+    expect(app(Tenancy::class)->enter(1, fn (): bool => Gate::forUser($admin)->allows('settings.manage')))->toBeTrue();
+    expect(fn () => app(Tenancy::class)->enter(1, fn () => app(SupportAccess::class)->set($admin, false)))
+        ->toThrow(AuthorizationException::class);
+    expect(app(Tenancy::class)->enter(1, fn (): bool => app(SupportAccess::class)->allowed()))->toBeTrue()
+        ->and(supportAudit())->not->toContain('settings.support_access.changed');
+
+    app(Tenancy::class)->enter(1, fn () => app(SupportAccess::class)->set($owner, false));
+    app(Tenancy::class)->enter(1, fn () => app(SupportAccess::class)->set(platformStaff('super_admin'), true));
+    expect(app(Tenancy::class)->enter(1, fn (): bool => app(SupportAccess::class)->allowed()))->toBeTrue();
+});
+
+it('locks the support switch on «Bảo mật & Nâng cao» during a support session, even for the owner', function (): void {
+    $owner = supportMember(1, 'owner');
+    enterSupport($this, supportToken(platformStaff('support'), $owner))->assertStatus(303);
+
+    $page = (string) $this->withHeader('User-Agent', SUPPORT_UA)->get('http://a.test/admin/settings/advanced')->assertOk()
+        ->assertSee('Cho phép nhân viên hỗ trợ đăng nhập dưới tên thành viên')
+        ->assertSee('Không làm được việc này khi nhân viên hỗ trợ đang đăng nhập thay thành viên.')
+        ->assertSeeHtml('data-adv-support-locked')
+        ->assertDontSeeHtml('wire:click="toggleSupport"')
+        ->getContent();
+
+    // the action itself is refused too, whatever the page draws
+    expect(preg_match('/wire:snapshot="([^"]*advanced-settings[^"]*)"/', $page, $m))->toBe(1);
+    $refused = $this->withHeader('User-Agent', SUPPORT_UA)->withHeader('X-Livewire', '1')->postJson('http://a.test/livewire/update', ['components' => [[
+        'snapshot' => html_entity_decode($m[1]), 'updates' => [],
+        'calls' => [['method' => 'toggleSupport', 'params' => [], 'metadata' => []]],
+    ]]])->assertForbidden();
+    // refused by the support lock itself, not by an ended session (which is a 403 too)
+    expect($refused->exception?->getMessage())->toBe(__('admin.support.locked'));
+    expect(fn () => asMember($owner, true, fn () => app(SupportAccess::class)->set($owner, false)))
+        ->toThrow(AuthorizationException::class);
+    expect(app(Tenancy::class)->enter(1, fn (): bool => app(SupportAccess::class)->allowed()))->toBeTrue()
+        ->and(supportAudit())->not->toContain('settings.support_access.changed');
+});
+
+it('ends an open support session at its next request once the owner switches support sign-in off on the page', function (): void {
+    $owner = supportMember(1, 'owner');
+    $editor = supportMember(1, 'editor');
+    enterSupport($this, supportToken(platformStaff('support'), $editor))->assertStatus(303);
+    $this->get('http://a.test/admin')->assertOk();
+
+    app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($owner)->test(AdvancedSettings::class)
+        ->call('toggleSupport')->call('save')->assertReturned(true));
+    app('auth')->forgetGuards();
+
+    $this->get('http://a.test/admin')->assertRedirect(supportBack('ended'));
+    $this->assertGuest();
+    expect(AuditLog::query()->where('action', 'support.session.ended')->sole()->meta)->toBe(['why' => 'switched_off'])
+        ->and(AuditLog::query()->where('action', 'settings.support_access.changed')->sole()->meta)->toEqual(['enabled' => false, 'was' => true]);
 });

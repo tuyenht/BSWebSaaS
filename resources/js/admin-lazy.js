@@ -25,10 +25,20 @@ const PARTS = {
     bsMenus: () => import('./admin-menus.js'),
     bsEditorSave: () => import('./admin-editor.js'),
     bsUnsaved: () => import('./admin-unsaved.js'),
+    bsSitePreview: () => import('./admin-site-preview.js'),
     bsLangBar: () => import('./admin-lang-bar.js'),
     bsSaveBar: () => import('./admin-save-bar.js'),
     bsBell: () => import('./admin-bell.js'),
     bsNotifications: () => import('./admin-notifications.js'),
+    bsMediaDrawer: () => import('./admin-media-drawer.js'),
+    bsSocialKeys: () => import('./admin-social.js'),
+    bsEmailSig: () => import('./admin-email-signature.js'),
+    bsEmailTpl: () => import('./admin-email-template.js'),
+    bsBuilder: () => import('./admin-builder.js'),
+    bsTplPick: () => import('./admin-builder.js'),
+    bsInsPick: () => import('./admin-builder.js'),
+    bsPasskey: () => import('./admin-passkey.js'),
+    bsPasskeyStep: () => import('./admin-passkey.js'),
 };
 
 export function makeLazy({ parts, alpine, reload }) {

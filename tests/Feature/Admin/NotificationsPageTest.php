@@ -10,6 +10,7 @@ use App\Modules\Notifications\Support\NotificationSearchText;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
+use Dom\HTMLDocument;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -98,7 +99,7 @@ it('lists the reader\'s own notices on this site by day, newest first, with each
         ->assertDontSee('Website khác')
         ->assertDontSee('sx-note', false)
         ->assertDontSee('Chờ backend')
-        ->assertDontSee('Tùy chọn thông báo') // the account page is not built yet
+        ->assertSee('Tùy chọn thông báo')
         ->getContent();
 
     expect(strpos($html, 'Trần Văn Hùng'))->toBeLessThan(strpos($html, 'Sai số gia công'))
@@ -238,6 +239,33 @@ it('shows each tab\'s empty state as the board words it', function (): void {
     npPage($me, ['tab' => 'duyet-bai'])->assertSee('Website đang đăng thẳng, không qua bước duyệt.');
 });
 
+it('leads to the member\'s own notification choices from the header and from the empty "Tất cả" tab', function (): void {
+    $me = npMember();
+    // The header goes straight to the notifications card (board: «Tùy chọn › Thông báo»); the empty state opens the tab.
+    $link = '/admin/account?tab=prefs#ac-h-ntf"';
+    $tab = '/admin/account?tab=prefs"';
+
+    $html = $this->actingAs($me)->get('http://a.test/admin/notifications')->assertOk()->getContent();
+    expect(substr_count($html, $link))->toBe(1)
+        ->and(substr_count($html, $tab))->toBe(1)
+        ->and(substr_count($html, 'Tùy chọn thông báo'))->toBe(2);
+
+    // With notices: the header keeps its button, before "Đánh dấu đã đọc tất cả" in the reading order.
+    npNotice($me, 1);
+    $this->actingAs($me)->get('http://a.test/admin/notifications')->assertOk()
+        ->assertSeeInOrder([$link, 'Tùy chọn thông báo', 'Đánh dấu đã đọc tất cả'], false);
+    npPage($me)->assertSee('Tùy chọn thông báo');
+
+    // The other empty tabs keep their own button.
+    npPage($me, ['tab' => 'bao-mat'])->assertSee('href="'.route('admin.settings.security').'"', false);
+
+    // The page it leads to is the member's own preferences tab, which every member may open.
+    $this->actingAs($me)->get('http://a.test/admin/account?tab=prefs')->assertOk()->assertSee('id="ac-h-ntf"', false);
+
+    app()->setLocale('en');
+    npPage($me)->assertSee('Notification preferences');
+});
+
 it('never marks anything read for the member while a support person is signed in as them', function (): void {
     $me = npMember();
     $staff = User::factory()->create(['name' => 'Lê Hoàng Phúc']);
@@ -308,7 +336,7 @@ it('links the bell\'s foot to the page on a website and in the platform console'
         ->assertSee('Xem tất cả thông báo');
 
     $host = (string) config('tenancy.platform_host');
-    $operator = User::factory()->create();
+    $operator = User::factory()->withAuthenticatorApp()->create();
     app(PlatformAccess::class)->onPlatform(fn () => $operator->assignRole('super_admin'));
     app(PlatformAccess::class)->forgetMemo();
     $this->actingAs($operator->fresh())->get("http://{$host}/tenants")
@@ -317,14 +345,17 @@ it('links the bell\'s foot to the page on a website and in the platform console'
 
 it('shows the platform console\'s page empty, with nothing read from a store', function (): void {
     $host = (string) config('tenancy.platform_host');
-    $operator = User::factory()->create();
+    $operator = User::factory()->withAuthenticatorApp()->create();
     app(PlatformAccess::class)->onPlatform(fn () => $operator->assignRole('super_admin'));
     app(PlatformAccess::class)->forgetMemo();
 
     $this->actingAs($operator->fresh())->get("http://{$host}/notifications")->assertOk()
         ->assertSee('Bạn chưa có thông báo mới.')
         ->assertSee('id="tb-tab-chua-doc"', false)->assertDontSee('id="tb-tab-duyet-bai"', false)
-        ->assertDontSee('Chờ backend')->assertDontSee('kho thông báo riêng');
+        ->assertDontSee('Chờ backend')->assertDontSee('kho thông báo riêng')
+        // "Tùy chọn thông báo" opens the console's own account page, never a website's.
+        ->assertSee('Tùy chọn thông báo')->assertSee(e(route('platform.account', ['tab' => 'prefs']).'#ac-h-ntf'), false)
+        ->assertDontSee('/admin/account', false);
 
     Livewire::actingAs($operator->fresh())->test(PlatformNotifications::class)->call('show', 'chua-doc')
         ->assertSee('Bạn đã đọc hết thông báo.')->call('show', 'duyet-bai')->assertStatus(404);
@@ -481,4 +512,22 @@ it('reads a search in a fixed number of queries, one walk of the reader\'s notic
     npCall($page, 'more');
     expect($sql)->toHaveCount(4)
         ->and(collect($sql)->filter(fn (string $q): bool => str_contains($q, '"search_text"'))->count())->toBe(1);
+});
+
+it('draws the tabs as the board does: rows that wrap, each with its line, above the search in the same bar', function (): void {
+    $user = npMember();
+    npNotice($user, 1);
+
+    $dom = HTMLDocument::createFromString(npPage($user)->html(), LIBXML_NOERROR);
+    $tabs = $dom->querySelector('[role="tablist"]');
+    $bar = $tabs?->parentElement;
+    $class = (string) $tabs?->getAttribute('class');
+
+    // board c-thong-bao: the tab rows wrap (never scroll sideways) and each row is underlined; the bar's own line runs under the search
+    expect($tabs)->not->toBeNull()
+        ->and($class)->toContain('tab-rows')->not->toContain('overflow-x-auto')
+        ->and($tabs->querySelectorAll('[role="tab"]')->length)->toBeGreaterThan(1)
+        ->and((string) $tabs->querySelector('[role="tab"]')?->getAttribute('class'))->not->toContain('whitespace-nowrap')->not->toContain('shrink-0')
+        ->and((string) $bar?->getAttribute('class'))->toContain('border-b')
+        ->and($bar?->querySelector('input[type="search"]'))->not->toBeNull();
 });

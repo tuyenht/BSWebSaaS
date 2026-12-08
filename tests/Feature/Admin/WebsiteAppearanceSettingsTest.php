@@ -118,8 +118,8 @@ it('lists both looks in the settings menus under their own names and addresses, 
     // Each page marks its own entry as the one open (the shell's key).
     $look = (string) $this->get('http://a.test/admin/settings/appearance')->assertOk()->getContent();
     $panel = (string) $this->get('http://a.test/admin/settings/admin-ui')->assertOk()->getContent();
-    expect($look)->toMatch('~href="'.preg_quote(route('admin.settings.appearance'), '~').'"[^>]*class="[^"]*bg-admin-primary/10~')
-        ->and($panel)->toMatch('~href="'.preg_quote(route('admin.settings.admin-ui'), '~').'"[^>]*class="[^"]*bg-admin-primary/10~');
+    expect($look)->toMatch('~href="'.preg_quote(route('admin.settings.appearance'), '~').'"[^>]*class="[^"]*bg-primary/10~')
+        ->and($panel)->toMatch('~href="'.preg_quote(route('admin.settings.admin-ui'), '~').'"[^>]*class="[^"]*bg-primary/10~');
 });
 
 it('still saves the admin panel look to admin_theme.config on its new address', function (): void {
@@ -213,24 +213,36 @@ it('refuses a file that is not a picture under the slot it was picked for', func
     });
 });
 
-it('shows a logo or favicon still held as the older URL, keeps it on save and removes it with "Gỡ ảnh"', function (): void {
+// The slot used to show the older address and keep it on save. No page reads it now, so the slot is
+// empty; the stored value is left alone until this slot is saved.
+it('shows a slot whose image is only an older URL as empty, and a save of another slot leaves that URL stored', function (string $url): void {
     $admin = lookAdmin();
-    app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->updateOrCreate(['group_name' => 'general', 'key' => 'brand'], ['value' => ['name' => 'An Vinh', 'logo' => 'https://old.test/logo-an-vinh.png']]));
+    $icon = lookMedia(1, 'bieu-tuong');
+    $logo = lookMedia(1, 'logo-moi');
+    $brand = fn (): array => (array) SiteSetting::query()->where('key', 'brand')->value('value');
+    app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->updateOrCreate(['group_name' => 'general', 'key' => 'brand'], ['value' => ['name' => 'An Vinh', 'logo' => $url]]));
+
+    app(Tenancy::class)->enter(1, function () use ($admin, $icon, $logo, $brand, $url): void {
+        $page = Livewire::actingAs($admin)->test(WebsiteAppearanceSettings::class)
+            ->assertSet('images.logo', '')->assertSet('stale', [])
+            ->assertDontSee('logo-an-vinh.png')->assertDontSee('Ảnh đặt trước đây');
+        $page->call('pickFor', 'favicon')->call('pickImage', $icon->id)->call('save')->assertHasNoErrors();
+        expect($brand())->toEqual(['name' => 'An Vinh', 'logo' => $url]);
+
+        $page->call('pickFor', 'logo')->call('pickImage', $logo->id)->call('save')->assertHasNoErrors();
+        expect($brand())->toBe(['name' => 'An Vinh']);
+    });
+})->with(['https://old.test/logo-an-vinh.png', 'http://old.test/logo-an-vinh.png']);
+
+it('never takes the older-URL marker of a page opened before as a picture', function (): void {
+    $admin = lookAdmin();
 
     app(Tenancy::class)->enter(1, function () use ($admin): void {
-        $page = Livewire::actingAs($admin)->test(WebsiteAppearanceSettings::class)
-            ->assertSet('images.logo', WebsiteAppearanceSettings::OLD_IMAGE)
-            ->assertSee('logo-an-vinh.png')->assertSee('Ảnh đặt trước đây')->assertSee('https://old.test/logo-an-vinh.png', false);
-        $page->call('save')->assertHasNoErrors();
-        expect(SiteSetting::query()->where('key', 'brand')->value('value'))->toMatchArray(['logo' => 'https://old.test/logo-an-vinh.png']);
-
-        // The marker on a slot that holds no older URL is refused.
         Livewire::actingAs($admin)->test(WebsiteAppearanceSettings::class)
-            ->set('images.logo_dark', WebsiteAppearanceSettings::OLD_IMAGE)->call('save')->assertHasErrors(['images']);
-
-        $page->call('removeImage', 'logo')->call('save')->assertHasNoErrors()->assertSet('images.logo', '');
-        expect(SiteSetting::query()->where('key', 'brand')->value('value'))->toBe(['name' => 'An Vinh']);
+            ->set('images.logo', '@old')->call('save')->assertHasErrors(['images.logo']);
     });
+
+    expect(lookProfile()['logo_media_id'] ?? null)->toBeNull();
 });
 
 it('says when the section was last saved and by whom', function (): void {
@@ -295,23 +307,14 @@ it('lets a member without the Image library save the page but not choose a pictu
     expect(lookProfile()['logo_media_id'] ?? null)->toBeNull();
 });
 
-it('shows an older plain-http logo by name only, without loading it on the admin', function (): void {
-    $admin = lookAdmin();
-    app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->updateOrCreate(['group_name' => 'general', 'key' => 'brand'], ['value' => ['logo' => 'http://old.test/logo-cu.png']]));
-
-    app(Tenancy::class)->enter(1, function () use ($admin): void {
-        Livewire::actingAs($admin)->test(WebsiteAppearanceSettings::class)
-            ->assertSet('images.logo', WebsiteAppearanceSettings::OLD_IMAGE)
-            ->assertSee('logo-cu.png')->assertDontSee('src="http://old.test/logo-cu.png"', false);
-    });
-});
-
 it('clears a slot whose picture went to the trash on the next save', function (): void {
     $admin = lookAdmin();
     $logo = lookMedia(1, 'logo');
     $this->actingAs($admin);
     app(Tenancy::class)->enter(1, fn () => app(SetBrandImages::class)->handle(['logo' => $logo->storage_key]));
-    app(Tenancy::class)->enter(1, fn () => Media::query()->whereKey($logo->id)->first()?->delete());
+    // a logo trashed before brand images were kept out of the trash (today the delete is refused),
+    // so the row is moved there directly, past the model's guard
+    app(Tenancy::class)->enter(1, fn () => Media::query()->whereKey($logo->id)->update(['deleted_at' => now()]));
     expect(lookProfile()['logo_media_id'])->toBe($logo->id);   // the trash keeps the reference
 
     app(Tenancy::class)->enter(1, function () use ($admin): void {

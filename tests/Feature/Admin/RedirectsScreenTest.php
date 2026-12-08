@@ -7,6 +7,7 @@ use App\Modules\Cms\Models\Taxonomy;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
+use Dom\HTMLDocument;
 use Illuminate\Support\Facades\DB;
 use Livewire\Livewire;
 
@@ -103,6 +104,26 @@ it('opens over HTTP for an admin', function (): void {
     rdRow(1, '/cu', '/moi');
 
     $this->actingAs($admin)->get('http://a.test/admin/settings/redirects')->assertOk()->assertSee('Chuyển hướng')->assertSee('/cu');
+});
+
+it('opens inside the settings frame, its add button ending the frame\'s title row', function (): void {
+    $admin = blockLibraryUser(1, 'admin');
+
+    $html = (string) $this->actingAs($admin)->get('http://a.test/admin/settings/redirects')->assertOk()->getContent();
+    $dom = HTMLDocument::createFromString($html, LIBXML_NOERROR);
+    $shell = $dom->querySelector('[data-set-shell]');
+
+    expect($shell)->not->toBeNull()
+        ->and($dom->querySelectorAll('h1')->length)->toBe(1)
+        ->and(trim((string) $shell->querySelector('nav[data-set-nav] a[aria-current="page"]')?->textContent))->toBe('Chuyển hướng')
+        // one add button, on the title row and not in the section below it
+        ->and($dom->querySelectorAll('#rd-add')->length)->toBe(1)
+        ->and($shell->querySelector('[data-set-main] #rd-add'))->toBeNull()
+        // the frame's short description replaces the page's own heading block; no save bar (nothing to save)
+        ->and($html)->toContain('Đưa khách từ địa chỉ cũ sang địa chỉ mới.')
+        ->and($shell->querySelector('[data-set-savebar]'))->toBeNull()
+        // the list's own frame sits 12px inside the section card, as the board draws it
+        ->and(explode(' ', (string) $shell->querySelector('[data-set-main] > [data-set-card]')?->getAttribute('class')))->toContain('p-3')->not->toContain('p-[1.375rem]');
 });
 
 it('never shows nor touches another website’s redirects', function (): void {
@@ -276,6 +297,15 @@ it('filters by source, language and kind, searches both addresses, and counts ea
     });
 });
 
+it('lets the list buttons wrap on a narrow screen instead of pushing the page sideways', function (): void {
+    $user = blockLibraryUser(1, 'admin');
+
+    $html = app(Tenancy::class)->enter(1, fn (): string => Livewire::actingAs($user)->test(Redirects::class)->html());
+
+    expect((string) HTMLDocument::createFromString($html, LIBXML_NOERROR)->querySelector('[data-rd-csv-open]')?->parentElement?->className)
+        ->toContain('flex-wrap')->toContain('min-w-0')->not->toContain('flex-nowrap')->not->toContain('shrink-0');
+});
+
 it('pages with Trước/Sau through rows of the same time, each once, by the id tie-break', function (): void {
     $admin = blockLibraryUser(1, 'admin');
     foreach (range(1, 25) as $i) {
@@ -334,6 +364,7 @@ it('lists a page of redirects on a flat query budget, whatever they lead to', fu
     $seed(3, 8);
     $many = $render();
 
-    // 10: the page, its counts and its names, plus the website's switch for redirects to another website
-    expect($many)->toBe($few)->and($many)->toBeLessThanOrEqual(10);
+    // 11: the page, its counts and its names, plus the website's switch for redirects to another website,
+    // plus the settings menu's read of whether Email and Tích hợp are set up (its «Chưa cấu hình» dot; measured +1 here)
+    expect($many)->toBe($few)->and($many)->toBeLessThanOrEqual(11);
 });

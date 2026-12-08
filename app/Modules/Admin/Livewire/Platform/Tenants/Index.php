@@ -2,14 +2,18 @@
 
 namespace App\Modules\Admin\Livewire\Platform\Tenants;
 
+use App\Modules\Admin\Livewire\Concerns\ConsoleOnly;
 use App\Modules\Admin\Support\Customers\CustomerDirectory;
 use App\Modules\Admin\Support\Customers\CustomerPermissions;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\UserPreferences;
+use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\BoundedRead;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteTime;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Str;
 use Illuminate\View\View;
@@ -31,6 +35,8 @@ use Livewire\Component;
 #[Layout('admin::layouts.platform')]
 final class Index extends Component
 {
+    use ConsoleOnly;
+
     /** Where this list's choices live in the member's preferences. */
     public const string PREFS = 'platform.customers';
 
@@ -60,13 +66,21 @@ final class Index extends Component
     /** @var list<string> the optional columns this member shows */
     public array $cols = self::COLS;
 
-    public function boot(): void
+    /**
+     * Every later request (each live change, through livewire/update, which skips route middleware) is
+     * refused to a member who may not see customers. The first one draws them the no-permission card
+     * instead (mount, render), from the same decision: no customer is read for them.
+     */
+    public function hydrate(): void
     {
         abort_unless(app(CustomerPermissions::class)->canView(auth()->user()), 403);
     }
 
     public function mount(): void
     {
+        if (! app(CustomerPermissions::class)->canView(auth()->user())) {
+            return;
+        }
         $view = Cast::arr(Cast::arr(Cast::arr($this->member()->preferences)['lists'] ?? null)[self::PREFS] ?? null);
         $this->per = in_array($view['per'] ?? null, CustomerDirectory::PER_PAGE, true) ? Cast::int($view['per']) : 20;
         $this->cols = isset($view['cols']) ? self::known(Cast::arr($view['cols']), self::COLS) : self::COLS;
@@ -133,8 +147,21 @@ final class Index extends Component
 
     public function render(): View
     {
-        $directory = app(CustomerDirectory::class);
         $permissions = app(CustomerPermissions::class);
+        if (! $permissions->canView(auth()->user())) {
+            $role = self::platformRole($this->member());
+            $view = view('admin::livewire.noperm', [
+                'title' => __('admin.platform_tenants'),
+                'heading' => __('admin.state.tenants_title'),
+                'text' => $role !== null ? __('admin.state.tenants_text', ['role' => $role]) : __('admin.state.tenants_text_plain'),
+                'align' => 'start',
+                'back' => false,
+            ]);
+            $view->title(__('admin.platform_tenants'));
+
+            return $view;
+        }
+        $directory = app(CustomerDirectory::class);
         $this->clean();
         $member = $this->member();
         $failed = false;
@@ -182,6 +209,14 @@ final class Index extends Component
         $view->title(__('admin.platform_tenants'));
 
         return $view;
+    }
+
+    /** The member's highest platform group as people read it (the no-permission card names it), or null. */
+    private static function platformRole(User $user): ?string
+    {
+        $role = app(PlatformAccess::class)->onPlatform(fn (): ?Model => $user->roles()->orderByDesc('level')->first(['roles.name', 'roles.is_system']));
+
+        return $role === null ? null : RoleLabel::forName(Cast::string($role->getAttribute('name')), (bool) $role->getAttribute('is_system'));
     }
 
     private function member(): User

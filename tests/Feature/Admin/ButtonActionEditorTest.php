@@ -10,6 +10,8 @@ use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteSetting;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 
 /*
@@ -36,6 +38,18 @@ function actionEditor(array $permissions = ['entries.create', 'entries.edit.any'
     return $user->fresh();
 }
 
+/**
+ * The editor of a new page, saved under a title of its own and opened in the builder: a block's forms (the
+ * button control among them) are drawn in the builder's right panel, never under the editor's rows (board 07).
+ */
+function actionBuilder(): Testable
+{
+    return Livewire::actingAs(actionEditor())->test(Editor::class)
+        ->set('title', 'Trang nút '.Str::lower(Str::random(8)))
+        ->call('openBuilder')
+        ->assertSet('builderOpen', true);
+}
+
 function actionPage(string $title, string $path, string $type = 'page'): Entry
 {
     $entry = Entry::query()->create(['type' => $type, 'status' => 'published', 'published_at' => now()]);
@@ -55,10 +69,10 @@ function actionDoc(string $key, string $name = 'Hồ sơ năng lực.pdf'): Medi
 
 it('draws the control in place of the bare address field, for every button of the block', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
-        Livewire::actingAs(actionEditor())->test(Editor::class)
+        actionBuilder()
             ->set('blocks', [['type' => 'hero', 'props' => ['heading' => 'Xin chào', 'cta_label' => 'Liên hệ', 'cta2_label' => 'Gọi ngay']]])
-            ->assertSeeHtml('id="btn-act-0-props-cta_url"')
-            ->assertSeeHtml('id="btn-act-0-props-cta2_url"')
+            ->assertSeeHtml('id="pb-btn-act-0-props-cta_url"')
+            ->assertSeeHtml('id="pb-btn-act-0-props-cta2_url"')
             ->assertSee('Khi bấm nút “Liên hệ”')
             ->assertSee('Khi bấm nút “Gọi ngay”')
             ->assertDontSeeHtml('wire:model="blocks.0.props.cta_url"');
@@ -67,7 +81,7 @@ it('draws the control in place of the bare address field, for every button of th
 
 it('opens the list of the seven kinds, the current one checked; the form kind is not offered until forms ship', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
-        $c = Livewire::actingAs(actionEditor())->test(Editor::class)
+        $c = actionBuilder()
             ->set('blocks', [['type' => 'cta', 'props' => ['button_label' => 'Báo giá', 'button_url_do' => ['k' => 'tel', 'phone' => '0915668383']]]])
             ->call('toggleButtonKinds', '0.props.button_url')
             ->assertSeeHtml('role="radiogroup" aria-label="Nút “Báo giá” làm gì khi bấm"')
@@ -103,7 +117,7 @@ it('switches kind, writes the typed value and clears the older address', functio
 
 it('shows a problem only once the field is left, and an unsafe link at once', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
-        $c = Livewire::actingAs(actionEditor())->test(Editor::class)
+        $c = actionBuilder()
             ->set('blocks', [['type' => 'cta', 'props' => ['button_label' => 'A']]])
             ->call('setButtonKind', '0.props.button_url', 'url')
             ->assertDontSee('Hãy dán địa chỉ liên kết')
@@ -115,7 +129,8 @@ it('shows a problem only once the field is left, and an unsafe link at once', fu
             ->call('setButtonField', '0.props.button_url', 'url', 'javascript:alert(1)')
             ->assertSee('không an toàn nên sẽ bị chặn')
             ->call('setButtonField', '0.props.button_url', 'url', 'https://facebook.com/tencongty')
-            ->assertDontSeeHtml('role="alert"')
+            // no problem left under the control (the builder around it holds live lines of its own)
+            ->assertDontSeeHtml('class="btn-act__err"')
             ->assertSeeHtml('aria-checked="true"')
             ->call('toggleButtonBlank', '0.props.button_url')
             ->assertSet('blocks.0.props.button_url_do.blank', false);
@@ -130,7 +145,7 @@ it('sorts an older address into its kind with the note, and keeps it until chang
     app(Tenancy::class)->enter(1, function (): void {
         $page = actionPage('Liên hệ', '/lien-he');
 
-        $c = Livewire::actingAs(actionEditor())->test(Editor::class)
+        $c = actionBuilder()
             ->set('blocks', [['type' => 'hero', 'props' => ['cta_label' => 'Liên hệ', 'cta_url' => '/lien-he', 'cta2_label' => 'Zalo', 'cta2_url' => 'https://zalo.me/0915668383']]])
             ->assertSee('Nút này có liên kết cũ “/lien-he” nên đã được tự xếp vào kiểu “Mở trang trong website”. Chưa đúng thì bấm “Đổi”.')
             ->assertSee('Nút này có liên kết cũ “https://zalo.me/0915668383” nên đã được tự xếp vào kiểu “Nhắn Zalo”.')
@@ -151,7 +166,7 @@ it('finds a page or post by name, ignoring marks, and takes only one of this sit
         $page = actionPage('Liên hệ', '/lien-he');
         actionPage('Tin công ty', '/tin-cong-ty', 'post');
 
-        Livewire::actingAs(actionEditor())->test(Editor::class)
+        actionBuilder()
             // The second button is set to a phone call: an unset page button opens its own search, which lists the posts too.
             ->set('blocks', [['type' => 'cta', 'props' => ['button_label' => 'A', 'button_url_do' => ['k' => 'page'], 'button2_label' => 'B', 'button2_url_do' => ['k' => 'tel']]]])
             ->assertSee('Tìm trang hoặc bài viết theo tên')
@@ -179,7 +194,7 @@ it('says at once when the chosen page has gone', function (): void {
         $page = actionPage('Liên hệ', '/lien-he');
         $page->delete();
 
-        Livewire::actingAs(actionEditor())->test(Editor::class)
+        actionBuilder()
             ->set('blocks', [['type' => 'cta', 'props' => ['button_label' => 'A', 'button_url_do' => ['k' => 'page', 'page' => $page->ulid]]]])
             ->assertSee('Trang không còn trong website')
             ->assertSee('không còn trong website (có thể đã bị xóa hoặc đổi địa chỉ). Hãy chọn trang khác.');
@@ -188,7 +203,7 @@ it('says at once when the chosen page has gone', function (): void {
 
 it('lists the parts with an anchor, or says how to add one', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
-        Livewire::actingAs(actionEditor())->test(Editor::class)
+        actionBuilder()
             ->set('blocks', [['type' => 'cta', 'props' => ['button_label' => 'A', 'button_url_do' => ['k' => 'anchor']]]])
             ->assertSee('Trang này chưa có phần nào điền ô Neo liên kết.')
             ->set('blocks', [
@@ -203,13 +218,13 @@ it('lists the parts with an anchor, or says how to add one', function (): void {
     });
 });
 
-it("picks a document of this site's library in the file dialog, never another site's", function (): void {
-    app(Tenancy::class)->enter(2, fn () => actionDoc('b/library/ho-so-bbbbbbbbbbbb.pdf', 'Ấn phẩm bên ấy'));
+it("picks a document of this site's library in the file dialog by its row, never another site's", function (): void {
+    $foreign = app(Tenancy::class)->enter(2, fn (): string => actionDoc('b/library/ho-so-bbbbbbbbbbbb.pdf', 'Ấn phẩm bên ấy')->ulid);
 
-    app(Tenancy::class)->enter(1, function (): void {
+    app(Tenancy::class)->enter(1, function () use ($foreign): void {
         $doc = actionDoc('a/library/ho-so-aaaaaaaaaaaa.pdf');
 
-        Livewire::actingAs(actionEditor())->test(Editor::class)
+        actionBuilder()
             ->set('blocks', [['type' => 'cta', 'props' => ['button_label' => 'Tải hồ sơ', 'button_url_do' => ['k' => 'file']]]])
             ->assertSee('Chưa chọn tệp. Khách bấm nút sẽ tải tệp này về máy.')
             ->call('openButtonFilePicker', '0.props.button_url')
@@ -218,15 +233,90 @@ it("picks a document of this site's library in the file dialog, never another si
             ->assertSee('Hồ sơ năng lực.pdf')
             ->assertSee('PDF · 2,4 MB')
             ->assertDontSee('Ấn phẩm bên ấy')
-            ->call('pickButtonFile', 'b/library/ho-so-bbbbbbbbbbbb.pdf')
+            ->assertSeeHtml("pickButtonFile('{$doc->ulid}')")
+            ->assertDontSeeHtml($doc->storage_key)
+            ->call('pickButtonFile', $foreign)
             ->assertSet('blocks.0.props.button_url_do', ['k' => 'file'])
             ->call('openButtonFilePicker', '0.props.button_url')
-            ->call('pickButtonFile', $doc->storage_key)
-            ->assertSet('blocks.0.props.button_url_do', ['k' => 'file', 'file' => $doc->storage_key])
+            ->call('pickButtonFile', strtolower($doc->ulid))
+            ->assertSet('blocks.0.props.button_url_do', ['k' => 'file', 'media' => $doc->ulid])
             ->assertSet('showButtonFilePicker', false)
+            ->assertSee('Hồ sơ năng lực.pdf')
             ->assertSee('Đổi tệp')
             ->call('clearButtonFile', '0.props.button_url')
             ->assertSet('blocks.0.props.button_url_do', ['k' => 'file']);
+    });
+});
+
+it('takes from the file dialog only a well formed ulid of a document of this site outside the Trash', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $doc = actionDoc('a/library/ho-so-aaaaaaaaaaaa.pdf');
+        $image = Media::query()->create([
+            'collection' => 'library', 'slug' => 'anh', 'hash' => hash('sha256', 'anh'),
+            'storage_key' => 'a/library/anh-aaaaaaaaaaaa.png', 'disk' => 'r2', 'mime' => 'image/png', 'size' => 1000,
+        ]);
+        $trashed = actionDoc('a/library/ho-so-dddddddddddd.pdf');
+        $trashed->delete();
+
+        $c = Livewire::actingAs(actionEditor())->test(Editor::class)
+            ->set('blocks', [['type' => 'cta', 'props' => ['button_label' => 'Tải hồ sơ', 'button_url_do' => ['k' => 'file']]]]);
+        foreach ([$doc->storage_key, $image->ulid, $trashed->ulid, $doc->ulid.'x', '01J0000000000000000000000B'] as $sent) {
+            $c->call('openButtonFilePicker', '0.props.button_url')
+                ->call('pickButtonFile', $sent)
+                ->assertSet('blocks.0.props.button_url_do', ['k' => 'file']);
+        }
+    });
+});
+
+// The older file key used to show its document; it names nothing now, and the panel says so at once.
+it('marks a button\'s document as the current one in the dialog, and shows an older file key as a file that is gone', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $doc = actionDoc('a/library/ho-so-aaaaaaaaaaaa.pdf');
+        actionDoc('a/library/ho-so-cccccccccccc.pdf', 'Bảng giá.pdf');
+
+        actionBuilder()
+            ->set('blocks', [['type' => 'cta', 'props' => ['button_label' => 'Tải hồ sơ', 'button_url_do' => ['k' => 'file', 'file' => $doc->storage_key]]]])
+            ->assertDontSee('Hồ sơ năng lực.pdf')
+            ->assertSee('Tệp đã chọn không còn trong thư viện. Hãy chọn tệp khác.');
+
+        foreach ([['k' => 'file', 'media' => $doc->ulid], ['k' => 'file', 'media' => strtolower($doc->ulid)]] as $do) {
+            $html = actionBuilder()
+                ->set('blocks', [['type' => 'cta', 'props' => ['button_label' => 'Tải hồ sơ', 'button_url_do' => $do]]])
+                ->assertSee('Hồ sơ năng lực.pdf')
+                ->assertSee('Đổi tệp')
+                ->call('openButtonFilePicker', '0.props.button_url')
+                ->html();
+
+            expect(substr_count($html, 'aria-pressed="true" wire:click="pickButtonFile('))->toBe(1)
+                ->and($html)->toMatch('~aria-pressed="true" wire:click="pickButtonFile\(\''.$doc->ulid.'\'\)"~');
+        }
+    });
+});
+
+it('refuses to save a file button whose ulid in the blocks is not a document of this site', function (): void {
+    $foreign = app(Tenancy::class)->enter(2, fn (): string => actionDoc('b/library/ho-so-bbbbbbbbbbbb.pdf')->ulid);
+
+    app(Tenancy::class)->enter(1, function () use ($foreign): void {
+        $doc = actionDoc('a/library/ho-so-aaaaaaaaaaaa.pdf');
+        $image = Media::query()->create([
+            'collection' => 'library', 'slug' => 'anh', 'hash' => hash('sha256', 'anh'),
+            'storage_key' => 'a/library/anh-aaaaaaaaaaaa.png', 'disk' => 'r2', 'mime' => 'image/png', 'size' => 1000,
+        ]);
+        $save = static fn (string $slug, array $do) => Livewire::actingAs(actionEditor())->test(Editor::class)
+            ->set('title', 'Trang chủ')
+            ->set('slug', $slug)
+            ->set('blocks', [['type' => 'cta', 'props' => ['heading' => 'Tải', 'button_label' => 'Tải hồ sơ', 'button_url_do' => $do]]])
+            ->call('save');
+
+        foreach (['another site' => $foreign, 'an image' => $image->ulid, 'unknown' => '01J0000000000000000000000B', 'malformed' => 'not-a-ulid'] as $case => $ulid) {
+            $save('trang-'.strtolower(str_replace(' ', '-', $case)), ['k' => 'file', 'media' => $ulid])->assertHasErrors('blocks');
+        }
+        $save('trang-hai-dang', ['k' => 'file', 'media' => $doc->ulid, 'file' => $doc->storage_key])->assertHasErrors('blocks');
+        expect(EntryTranslation::query()->where('slug', 'like', 'trang-%')->count())->toBe(0);
+
+        $save('trang-dung', ['k' => 'file', 'media' => $doc->ulid])->assertHasNoErrors();
+        expect(EntryTranslation::query()->where('slug', 'trang-dung')->value('body')['blocks'][0]['props']['button_url_do'])
+            ->toBe(['k' => 'file', 'media' => $doc->ulid]);
     });
 });
 
@@ -248,7 +338,7 @@ it('says how to fill an empty library, and opens no file dialog without the libr
 
 it('works on the buttons of list items too', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
-        Livewire::actingAs(actionEditor())->test(Editor::class)
+        actionBuilder()
             ->set('blocks', [['type' => 'quick_links', 'props' => ['items' => [['icon' => 'phone', 'label' => 'Gọi', 'url' => 'tel:0915668383']]]]])
             ->assertSee('Nút này có liên kết cũ “tel:0915668383” nên đã được tự xếp vào kiểu “Gọi điện”.')
             ->call('setButtonField', '0.props.items.0.url', 'phone', '0915 668 383')
@@ -304,13 +394,13 @@ it('refuses every button call to a member who may not edit the page', function (
     'useSitePhone' => ['useSitePhone', ['0.props.button_url']],
     'openButtonFilePicker' => ['openButtonFilePicker', ['0.props.button_url']],
     'closeButtonFilePicker' => ['closeButtonFilePicker', []],
-    'pickButtonFile' => ['pickButtonFile', ['a/library/ho-so-aaaaaaaaaaaa.pdf']],
+    'pickButtonFile' => ['pickButtonFile', ['01J0000000000000000000000B']],
     'clearButtonFile' => ['clearButtonFile', ['0.props.button_url']],
 ]);
 
 it('says what is wrong with a Zalo number or link, an internal address or an email', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
-        Livewire::actingAs(actionEditor())->test(Editor::class)
+        actionBuilder()
             ->set('blocks', [['type' => 'cta', 'props' => ['button_label' => 'A']]])
             ->call('setButtonKind', '0.props.button_url', 'zalo')
             ->call('setButtonField', '0.props.button_url', 'phone', 'zalo.me/abc')
@@ -332,7 +422,7 @@ it("takes the site's number for a phone button, and says when it is in use", fun
     app(Tenancy::class)->enter(1, function (): void {
         SiteSetting::query()->updateOrCreate(['group_name' => 'general', 'key' => 'brand'], ['value' => ['name' => 'Ấn phẩm mẫu số', 'phone' => '0915668383']]);
 
-        Livewire::actingAs(actionEditor())->test(Editor::class)
+        actionBuilder()
             ->set('blocks', [['type' => 'cta', 'props' => ['button_label' => 'Ấn gọi cô Hà', 'button_url_do' => ['k' => 'tel']]]])
             ->assertSee('Lấy số của website: 0915 668 383')
             ->assertDontSee('Đang dùng số của website')
@@ -347,13 +437,17 @@ it('says at once when the chosen file or part has gone', function (): void {
         $doc = actionDoc('a/library/ho-so-aaaaaaaaaaaa.pdf');
         $doc->delete();
 
-        Livewire::actingAs(actionEditor())->test(Editor::class)
+        actionBuilder()
             ->set('blocks', [
                 ['type' => 'cta', 'props' => ['button_label' => 'Ấn tải hồ sơ', 'button_url_do' => ['k' => 'file', 'file' => $doc->storage_key]]],
                 ['type' => 'cta', 'props' => ['button_label' => 'Đọc câu hỏi đáp nhé', 'button_url_do' => ['k' => 'anchor', 'anchor' => 'hoi-dap']]],
             ])
             ->assertSee('Tệp đã chọn không còn trong thư viện. Hãy chọn tệp khác.')
             ->assertSee('Phần có Neo liên kết “hoi-dap” không còn trên trang này (Neo liên kết đã đổi hoặc phần đã bị xóa). Hãy chọn lại một phần khác.');
+
+        actionBuilder()
+            ->set('blocks', [['type' => 'cta', 'props' => ['button_label' => 'Ấn tải hồ sơ', 'button_url_do' => ['k' => 'file', 'media' => $doc->ulid]]]])
+            ->assertSee('Tệp đã chọn không còn trong thư viện. Hãy chọn tệp khác.');
     });
 });
 
@@ -372,7 +466,7 @@ it('opens the editor on the same number of queries however many buttons of each 
                 foreach ([
                     ['k' => 'page', 'page' => $page->ulid], ['k' => 'page'], ['k' => 'url', 'url' => 'https://facebook.com/tencongty'],
                     ['k' => 'anchor', 'anchor' => 'hoi-dap'], ['k' => 'tel', 'phone' => '0915668383'], ['k' => 'zalo', 'phone' => '0915668383'],
-                    ['k' => 'mail', 'email' => 'lienhe@tencongty.vn'], ['k' => 'file', 'file' => $doc->storage_key],
+                    ['k' => 'mail', 'email' => 'lienhe@tencongty.vn'], ['k' => 'file', 'file' => $doc->storage_key], ['k' => 'file', 'media' => $doc->ulid],
                 ] as $do) {
                     $blocks[] = ['type' => 'cta', 'props' => ['button_label' => 'Ấn thử nhé', 'button_url_do' => $do]];
                 }
@@ -402,7 +496,7 @@ it('opens the editor on the same number of queries however many buttons of each 
 it('searches pages only when the search text changes, not on every redraw', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
         actionPage('Ấn liên hệ', '/lien-he');
-        $c = Livewire::actingAs(actionEditor())->test(Editor::class)
+        $c = actionBuilder()
             ->set('blocks', [['type' => 'cta', 'props' => ['button_label' => 'Ấn thử nhé', 'button_url_do' => ['k' => 'page']]]]);
 
         $searches = static function (Closure $redraw): int {
@@ -429,7 +523,7 @@ it('keeps the search of one button apart from the second button of the same bloc
     app(Tenancy::class)->enter(1, function (): void {
         actionPage('Liên hệ', '/lien-he');
 
-        $c = Livewire::actingAs(actionEditor())->test(Editor::class)
+        $c = actionBuilder()
             ->set('blocks', [['type' => 'cta', 'props' => [
                 'button_label' => 'A', 'button_url_do' => ['k' => 'page'],
                 'button2_label' => 'B', 'button2_url_do' => ['k' => 'page'],
@@ -443,10 +537,67 @@ it('keeps the search of one button apart from the second button of the same bloc
 
 it('ties the notice of a gone product to its field in plain text, not as an alert', function (): void {
     app(Tenancy::class)->enter(1, function (): void {
-        Livewire::actingAs(actionEditor())->test(Editor::class)
+        actionBuilder()
             ->set('blocks', [['type' => 'product_grid', 'props' => ['source' => 'picked', 'product_keys' => ['01ARZ3NDEKTSV4RRFFQ69G5FAV']]]])
-            ->assertSeeHtml('aria-describedby="gone-0-0"')
-            ->assertSeeHtml('<span class="error" id="gone-0-0">')
-            ->assertDontSeeHtml('role="alert"');
+            ->assertSeeHtml('aria-describedby="pb-gone-0-0"')
+            ->assertSeeHtml('<span class="error" id="pb-gone-0-0">')
+            ->assertDontSeeHtml('id="pb-gone-0-0" role="alert"');
+    });
+});
+
+it('closes the list of kinds in the browser: the server is told with the next request and draws the value again', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $c = actionBuilder()
+            ->set('blocks', [['type' => 'cta', 'props' => ['button_label' => 'Báo giá', 'button_url_do' => ['k' => 'tel', 'phone' => '0915668383']]]])
+            ->assertDontSeeHtml('wire:click="toggleButtonKinds')
+            ->assertDontSeeHtml('role="radiogroup"');
+        $html = fn (): string => html_entity_decode($c->html(), ENT_QUOTES | ENT_HTML5);
+        $valuePart = '~<div class="contents" x-show="! open"\s*(style="display: none")?\s*>~';
+        expect($html())->toContain("get open() { return this.\$wire.buttonOpen === '0.props.button_url'; }")
+            ->toContain("x-on:click=\"open ? \$wire.\$set('buttonOpen', null, false) : \$wire.toggleButtonKinds('0.props.button_url')\"")
+            ->toContain("x-bind:aria-expanded=\"open ? 'true' : 'false'\"")
+            ->and(preg_match($valuePart, $html(), $m))->toBe(1)
+            ->and($m[1] ?? '')->toBe('');
+
+        // opening draws the list on the server; the value part stays on the page, hidden, so closing needs no request
+        $c->call('toggleButtonKinds', '0.props.button_url')
+            ->assertSet('buttonOpen', '0.props.button_url')
+            ->assertSeeHtml('aria-expanded="true"')
+            ->assertSeeHtml('value="0915668383"');
+        expect($html())->toMatch('~role="radiogroup" aria-label="[^"]+" x-show="open"~')
+            ->and(preg_match($valuePart, $html(), $m))->toBe(1)
+            ->and($m[1] ?? '')->toBe('style="display: none"');
+
+        // the browser set the flag back without a request; the next request carries it and draws the list away
+        $c->set('buttonOpen', null)
+            ->assertDontSeeHtml('role="radiogroup"')
+            ->assertSeeHtml('aria-expanded="false"');
+        expect(preg_match($valuePart, $html(), $m))->toBe(1)
+            ->and($m[1] ?? '')->toBe('');
+
+        // a path that is no button of the block opens nothing
+        $c->call('toggleButtonKinds', '0.props.button_label')->assertSet('buttonOpen', null);
+    });
+});
+
+it('hides the file dialog in the browser first, then clears it without drawing and puts the focus back on the button', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        actionDoc('a/library/ho-so-cccccccccccc.pdf');
+
+        $c = actionBuilder()
+            ->set('blocks', [['type' => 'cta', 'props' => ['button_label' => 'Tải hồ sơ', 'button_url_do' => ['k' => 'file']]]])
+            ->call('openButtonFilePicker', '0.props.button_url')
+            ->assertSet('showButtonFilePicker', true)
+            ->assertSet('buttonFilePath', '0.props.button_url')
+            ->assertSeeHtml('this.open = false; this.$wire.closeButtonFilePicker(); }')
+            ->assertDontSeeHtml('wire:click="closeButtonFilePicker"');
+        expect(html_entity_decode($c->html(), ENT_QUOTES | ENT_HTML5))
+            ->toMatch('~<button[^>]*x-on:click="hide\(\)"[^>]*>(?:\s|<[^>]+>)*'.preg_quote(__('entries.btn_file_dialog_cancel'), '~').'~u');
+
+        $c->call('closeButtonFilePicker')
+            ->assertSet('showButtonFilePicker', false)
+            ->assertSet('buttonFilePath', '');
+        expect($c->effects)->not->toHaveKey('html')
+            ->and(json_encode($c->effects['xjs'] ?? []))->toContain('btn-act-0-props-button_url-file');
     });
 });

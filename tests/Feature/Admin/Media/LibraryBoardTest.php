@@ -6,7 +6,9 @@ use App\Modules\Media\Models\Media;
 use App\Modules\Media\Models\MediaFolder;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Registry\PermissionRegistry;
+use App\Modules\Shared\Support\Bytes;
 use App\Modules\Tenancy\Context\Tenancy;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
@@ -206,6 +208,35 @@ it('sends to the Trash with undo, restores and purges for good', function (): vo
     });
 });
 
+/*
+ * «Xóa hết» deletes the whole Trash a page of files at a time: the Trash is never loaded whole, and
+ * the message still counts every file and its size.
+ */
+it('empties the whole Trash a page at a time and counts every file it deleted', function (): void {
+    $user = libUser(['media.view', 'media.delete.any', 'media.purge']);
+    $files = collect(['a.png', 'b.png', 'c.png'])->map(fn (string $name): Media => libFile(1, $name));
+    app(Tenancy::class)->enter(1, fn () => $files->each(fn (Media $m) => $m->delete()));
+
+    $listed = [];
+    app(Tenancy::class)->enter(1, function () use ($user, &$listed): void {
+        $page = Livewire::actingAs($user)->test(Library::class)
+            ->call('setFolder', '~trash')
+            ->call('askPurge', true);
+        DB::listen(function ($query) use (&$listed): void {
+            if (preg_match('/^select \* from "media" .*"deleted_at" is not null/', $query->sql) === 1) {
+                $listed[] = $query->sql;
+            }
+        });
+        $page->call('confirmPurge')
+            ->assertSet('toast', __('media.lib.purged', ['n' => 3, 'size' => Bytes::size(3 * 2048)]));
+
+        expect(Media::withTrashed()->count())->toBe(0);
+    });
+
+    expect($listed)->not->toBeEmpty()
+        ->and(collect($listed)->every(fn (string $sql): bool => str_contains($sql, ' limit ')))->toBeTrue();
+});
+
 it('filters by kind, format and alt text, and says how many match', function (): void {
     $user = libUser(['media.view']);
     libFile(1, 'bang-gia.pdf', ['width' => null, 'height' => null]);
@@ -278,7 +309,7 @@ it('opens the detail by ulid and keeps the bigint id out of the wire data', func
         $page = Livewire::actingAs($user)->test(Library::class)
             ->call('openDetail', $file->ulid)
             ->assertSet('pickerDetailUlid', $file->ulid)
-            ->assertSet('pickerDetailAlt', 'Máy tiện')
+            ->assertSet('detailAlt', ['vi' => 'Máy tiện'])
             ->assertSee('chi-tiet.png');
 
         $data = $page->getData();
@@ -293,7 +324,7 @@ it('opens the detail by ulid and keeps the bigint id out of the wire data', func
             ->call('closePickerDetail')
             ->call('openDetail', $theirs->ulid)->assertSet('pickerDetailUlid', null)
             ->call('openDetail', 'khong-phai-ulid')->assertSet('pickerDetailUlid', null)
-            ->call('savePickerDetailAlt');
+            ->call('saveDetail');
 
         expect(fn () => Livewire::actingAs($user)->test(Library::class)->set('pickerDetailUlid', $theirs->ulid))
             ->toThrow(CannotUpdateLockedPropertyException::class);
@@ -317,6 +348,7 @@ it('closes the shared picker\'s bigint-id endpoints on this page', function (str
     'empty trash' => ['emptyPickerTrash', []],
     'create folder' => ['createPickerFolder', []],
     'insert' => ['insertPicked', []],
+    'save alt by picker' => ['savePickerDetailAlt', []],
 ]);
 
 it('starts again at page 1 when the cursor file is gone or forged', function (): void {
@@ -510,8 +542,10 @@ it('lets the author touch only their own files: someone else\'s stays put and ou
     $gone = libFile(1, 'da-xoa.png');
     app(Tenancy::class)->enter(1, fn () => $gone->delete());
 
+    // the Trash is offered (the «Trạng thái» group), and someone else's file is not in it
     $this->actingAs($user)->get('http://a.test/admin/media')->assertOk()
-        ->assertSee('value="~trash"', false)
+        ->assertSee('data-fsheet="status"', false)
+        ->assertSee('value="trash"', false)
         ->assertDontSee('da-xoa');
 
     app(Tenancy::class)->enter(1, function () use ($user, $live, $gone): void {

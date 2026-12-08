@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Livewire;
 
+use App\Modules\Admin\Livewire\Concerns\RestoresSettingsSection;
+use App\Modules\Admin\Livewire\Concerns\ShowsSettingsToast;
 use App\Modules\Admin\Livewire\Concerns\WithMediaLibraryPicker;
 use App\Modules\Admin\Support\SeoFields;
 use App\Modules\Admin\Support\Settings\SetBrandImages;
@@ -35,6 +37,7 @@ use Illuminate\View\View;
 use Livewire\Attributes\Authorize;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
+use Livewire\Attributes\Renderless;
 use Livewire\Component;
 
 /**
@@ -57,20 +60,20 @@ use Livewire\Component;
  * It also says whether AI bots reach the website (AiCrawlerCheck, run off the request by
  * CheckAiCrawlers): opening the page starts a check when the kept result is missing or older than
  * a day, and "Kiểm tra lại" starts one at most once a minute per site.
+ *
+ * Above the fields, when the section was last saved; «Khôi phục mặc định» puts back the title
+ * template, the two switches and the robots lines (the titles, descriptions and share image stay
+ * as written), with «Hoàn tác».
  */
 #[Layout('admin::layouts.app')]
 final class SeoSettings extends Component
 {
+    use RestoresSettingsSection;
+    use ShowsSettingsToast;
     use WithMediaLibraryPicker {
         openImagePicker as private openLibrary;
         togglePickerItem as private toggleLibraryItem;
     }
-
-    /**
-     * The draft's share image while it is still the older URL general.brand holds (a site whose
-     * share image was never saved here): never a media key, so a save that sends it is refused.
-     */
-    private const string OLD_IMAGE = '@old';
 
     /** "Kiểm tra lại" (the AI crawler check): once per site in this many seconds. */
     public const int RECHECK_WINDOW = 60;
@@ -113,12 +116,6 @@ final class SeoSettings extends Component
      */
     #[Locked]
     public array $saved = ['i18n' => [], 'shared' => ['template' => '', 'indexable' => true, 'sitemap' => true, 'robots' => ''], 'image' => ''];
-
-    public string $toast = '';
-
-    public string $toastTone = 'success';
-
-    public int $toastSeq = 0;
 
     /** The address the AI check looks at, read once per request ('' = not read yet). */
     private ?string $aiHost = '';
@@ -165,6 +162,7 @@ final class SeoSettings extends Component
     }
 
     #[Authorize('settings.manage')]
+    #[Renderless]
     public function cancelHide(): void
     {
         $this->confirmHide = false;
@@ -342,14 +340,6 @@ final class SeoSettings extends Component
         $this->notify(__('admin.gs.toast_reset'));
     }
 
-    #[Authorize('settings.manage')]
-    public function dismissToast(?int $seq = null): void
-    {
-        if ($seq === null || $seq === $this->toastSeq) {
-            $this->toast = '';
-        }
-    }
-
     public function render(): View
     {
         $siteLocale = app(SiteLocale::class);
@@ -371,7 +361,6 @@ final class SeoSettings extends Component
         $urls = app(MediaUrlResolver::class);
         $images = app(BrandImages::class)->for(app(SiteIdentity::class)->for($this->lang));
         $picked = $this->pickedShareImage();
-        $oldImage = $this->shareKey === self::OLD_IMAGE ? ($images['og_image'] ?? null) : null;
         $shareImage = match (true) {
             $this->shareKey === $this->saved['image'] => $images['og_image'] ?? $images['logo'] ?? '',
             $picked !== null => $urls->url($picked->storage_key, 1280),
@@ -388,6 +377,7 @@ final class SeoSettings extends Component
             'defaultLocale' => $siteLocale->default(),
             'locales' => $this->locales(),
             'changes' => $this->changeCount(),
+            'stamp' => $this->stampText(),
             'previewConfig' => SeoFields::clientConfig(
                 ['title' => "i18n.{$this->lang}.title", 'description' => "i18n.{$this->lang}.description"],
                 ['base' => $home, 'home' => $home, 'homeSlug' => ''],
@@ -403,11 +393,6 @@ final class SeoSettings extends Component
                     'meta' => $picked->width !== null && $picked->height !== null
                         ? Cast::string(__('admin.seoset.share_size', ['w' => $picked->width, 'h' => $picked->height]))
                         : Cast::string(__('admin.seoset.share_from_library')),
-                ],
-                $oldImage !== null && preg_match('~\Ahttps?://~i', $oldImage) === 1 => [
-                    'thumb' => $oldImage,
-                    'name' => rawurldecode(basename(Cast::string(parse_url($oldImage, PHP_URL_PATH)))) ?: $oldImage,
-                    'meta' => Cast::string(__('admin.seoset.share_old')),
                 ],
                 default => null,
             },
@@ -683,7 +668,7 @@ final class SeoSettings extends Component
      */
     private function pickedShareImage(): ?Media
     {
-        if ($this->shareKey === '' || $this->shareKey === self::OLD_IMAGE) {
+        if ($this->shareKey === '') {
             return null;
         }
 
@@ -701,17 +686,12 @@ final class SeoSettings extends Component
         }
 
         // The saved share image, by its key: only a live picture of the site counts (one query).
-        // Without one, the older URL general.brand may still hold is what the site shows.
         $image = Media::query()->whereIn('id', SiteProfile::query()->select(SiteProfile::IMAGE_COLUMNS['og_image']))
             ->where('mime', 'like', 'image/%')->value('storage_key');
-        if (! is_string($image) || $image === '') {
-            $old = Cast::arr(app(SiteIdentity::class)->for(app(SiteLocale::class)->default())['legacy_images'] ?? null)['og_image'] ?? null;
-            $image = is_string($old) && $old !== '' ? self::OLD_IMAGE : '';
-        }
 
         return ['i18n' => $i18n, 'shared' => [
             'template' => $stored['template'], 'indexable' => $stored['indexable'], 'sitemap' => $stored['sitemap'], 'robots' => $stored['robots'],
-        ], 'image' => $image];
+        ], 'image' => is_string($image) ? $image : ''];
     }
 
     /** @param  array{i18n: array<string, array{title: string, description: string}>, shared: array{template: string, indexable: bool, sitemap: bool, robots: string}, image: string}  $loaded */
@@ -854,10 +834,28 @@ final class SeoSettings extends Component
         return $errors;
     }
 
-    private function notify(string $message, string $tone = 'success'): void
+    protected function settingsSection(): string
     {
-        $this->toast = $message;
-        $this->toastTone = $tone;
-        $this->toastSeq++;
+        return 'seo';
+    }
+
+    protected function restoreSection(): string
+    {
+        return 'seo_rules';
+    }
+
+    /** After «Khôi phục mặc định» or «Hoàn tác»: the stored template, switches and robots lines; the texts and image drafts stay as typed. */
+    protected function reloadSaved(): void
+    {
+        $shared = $this->load()['shared'];
+        if ($shared !== $this->saved['shared']) {
+            $this->forgetAiCheck();   // what the AI check looked at changed
+        }
+        $this->form = $shared;
+        $this->saved['shared'] = $shared;
+        $this->confirmHide = false;
+        foreach (array_keys($shared) as $key) {
+            $this->resetErrorBag('form.'.$key);
+        }
     }
 }

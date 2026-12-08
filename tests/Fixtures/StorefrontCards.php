@@ -16,6 +16,7 @@ use App\Modules\Provisioning\Actions\ProvisionSite;
 use App\Modules\Provisioning\Data\ProvisionSiteData;
 use App\Modules\Tenancy\Models\ContentSection;
 use App\Modules\Tenancy\Models\Site;
+use App\Modules\Tenancy\Models\SiteProfile;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 
@@ -48,6 +49,15 @@ final class StorefrontCards
     public static function pinMediaConfig(string $driver = 'cloudflare'): void
     {
         config(['media.driver' => $driver, 'media.cloudflare.base' => 'https://files.test']);
+    }
+
+    /** The site's logo as it is stored: a library row the profile names (an address in general.brand draws nothing). */
+    public static function logo(string $slug = 'logo'): Media
+    {
+        $logo = self::media($slug, 320, 80);
+        (SiteProfile::query()->first() ?? new SiteProfile)->fill(['logo_media_id' => $logo->id])->save();
+
+        return $logo;
     }
 
     public static function media(string $slug, int $width = 1600, int $height = 900): Media
@@ -95,10 +105,10 @@ final class StorefrontCards
      *
      * @param  array<string, mixed>  $meta
      */
-    public static function post(Taxonomy $category, string $title, string $slug, ?CarbonImmutable $publishedAt = null, array $meta = [], string $excerpt = ''): Entry
+    public static function post(Taxonomy $category, string $title, string $slug, ?CarbonImmutable $publishedAt = null, array $meta = [], string $excerpt = '', ?Media $cover = null): Entry
     {
         $entry = Entry::query()->create([
-            'type' => 'post', 'status' => 'published', 'published_at' => $publishedAt ?? CarbonImmutable::parse('2026-10-01 08:00:00', 'UTC'), 'meta' => $meta,
+            'type' => 'post', 'status' => 'published', 'cover_media_id' => $cover?->id, 'published_at' => $publishedAt ?? CarbonImmutable::parse('2026-10-01 08:00:00', 'UTC'), 'meta' => $meta,
         ]);
         $entry->translations()->create([
             'locale' => 'vi', 'title' => $title, 'slug' => $slug, 'status' => 'published', 'excerpt' => $excerpt !== '' ? $excerpt : null,

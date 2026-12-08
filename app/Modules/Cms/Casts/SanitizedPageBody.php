@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Cms\Casts;
 
+use App\Modules\Cms\Support\BlockIds;
 use App\Modules\Shared\Support\RichTextSanitizer;
 use App\Modules\Theme\Components\ComponentRegistry;
 use App\Modules\Theme\Components\SchemaHtml;
@@ -66,11 +67,20 @@ final readonly class SanitizedPageBody implements CastsAttributes, ComparesCasta
      * keys back in its own order, while the editor writes them in the order it built them, so the
      * keys of an object are compared in any order (a list keeps its order: it is the order on the
      * page). The editor also turns a stored "6" for a number prop into 6; a number and a string
-     * that spells exactly that number count as the same value. Nothing else is equated.
+     * that spells exactly that number count as the same value. A body's block ids (BlockIds: `id`,
+     * `src`) are not what the page shows: an older body that only gained them on opening is the same
+     * body (its ids, given by place, are given again on the next opening). Nothing else is equated.
      */
     public function compare(Model $model, string $key, mixed $firstValue, mixed $secondValue): bool
     {
-        return self::same(self::decode($firstValue), self::decode($secondValue));
+        $first = self::decode($firstValue);
+        $second = self::decode($secondValue);
+        if ($this->shape === 'body') {
+            $first = BlockIds::strip($first);
+            $second = BlockIds::strip($second);
+        }
+
+        return self::same($first, $second);
     }
 
     /** One decoded JSON value against another, by the rule of compare(). */

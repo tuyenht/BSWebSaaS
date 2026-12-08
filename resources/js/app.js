@@ -36,6 +36,16 @@ import './admin-list-state.js';
 // Where the focus goes back to after a row's ⋮ pick or status change (window.bsListFocus).
 import './admin-list-focus.js';
 
+// A wire:click is sent once: a second click on the same element while the first is on its way is dropped,
+// and the element is aria-busy meanwhile ([data-repeat] buttons may be pressed again). Before the picker's.
+import './admin-click-guard.js';
+
+// The «Chọn ảnh» picker: its frame shows the moment an opener is clicked, and no picker click is sent twice.
+import './admin-picker-wait.js';
+
+// Where a toast stands while a dialog is open, so it never covers the dialog's buttons (window.bsToastSpot).
+import './admin-toast-spot.js';
+
 // The "Nút liên hệ nổi" screen (window.bsFloatingContact): a channel's own icon picture, uploaded to the
 // media library, and the preview frame's reopening of the dial or the "Thêm" sheet.
 import './admin-floating-contact.js';
@@ -47,6 +57,8 @@ import './admin-session.js';
 // The topbar search box: the placeholder that fits, the phone-width magnifier (Alpine.data 'bsTopSearch').
 import './admin-top-search.js';
 import './admin-nav.js';
+// The settings frame's section menu: its search box and the phone list page (Alpine.data 'bsSetNav').
+import './admin-settings-nav.js';
 
 // A screen's «Hướng dẫn» (x-bs-admin::guide): its drawer and cards download on the first press.
 document.addEventListener('click', (e) => {
@@ -127,6 +139,15 @@ document.addEventListener('bs-rich-editors-remount', mountRichEditors);
 // Quick-upload dropzone on the picker's source-select screen: drag-drop or "browse files" stages
 // the File objects on window.__pendingPickerFiles and opens the device pane, whose island drains
 // them on init (a File can't survive a Livewire round-trip, so it's handed over client-side).
+// window.bsStagePickerFiles does the staging for any other drop that opens the picker on its device
+// pane (the post editor's empty cover box: pictures only, `type` 'image/').
+window.bsStagePickerFiles = (files, type = '') => {
+    const list = Array.from(files ?? []).filter((f) => f.type.startsWith(type));
+    window.__pendingPickerFiles = list.length ? list : null;
+
+    return list.length;
+};
+
 document.addEventListener('alpine:init', () => {
     window.Alpine.data('pickerQuickUpload', () => ({
         pick() {
@@ -143,7 +164,7 @@ document.addEventListener('alpine:init', () => {
             if (!files?.length) {
                 return;
             }
-            window.__pendingPickerFiles = Array.from(files);
+            window.bsStagePickerFiles(files);
             this.$wire.openPickerSource('device');
         },
     }));

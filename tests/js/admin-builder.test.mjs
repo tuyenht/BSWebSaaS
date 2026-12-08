@@ -1,0 +1,2034 @@
+// The full-screen page builder (resources/js/admin-builder.js): which frame messages it believes, how
+// the page is scaled into the middle column, the search that ignores Vietnamese marks, the pacing of
+// preview loads, what an empty written body is, how the right panel's forms follow the builder opening
+// and closing; and what the frame's own script (resources/js/sf-builder-bridge.js) tells it. `node --test tests/js/admin-builder.test.mjs`.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { JSDOM } from 'jsdom';
+import { blankHtml, builder, BYTES, CODE_WAIT, CODES, current, fieldGroups, fieldHint, fieldsIn, fit, fold, formsKeeper, history, insPick, makeNonce, markHint, matchField, moved, pacer, pageCode, rankTemplates, record, stamp, STEPS, tplPick, trusted, WIDTHS } from '../../resources/js/admin-builder.js';
+
+const ORIGIN = 'https://admin.example.test';
+const shownWin = { name: 'shown' };
+const loadingWin = { name: 'loading' };
+const frames = { shown: { win: shownWin, nonce: 'a'.repeat(32) }, loading: { win: loadingWin, nonce: 'b'.repeat(32) } };
+const ctx = { origin: ORIGIN, frames, count: 3 };
+const msg = (data, { origin = ORIGIN, source = shownWin } = {}) => ({ origin, source, data });
+
+test('believes a shown page only from this origin, from the frame on screen, with its nonce', () => {
+    const ok = { type: 'scroll', nonce: 'a'.repeat(32), i: 1, off: 20 };
+    assert.deepEqual(trusted(msg(ok), ctx), ok);
+    assert.equal(trusted(msg(ok, { origin: 'https://evil.test' }), ctx), null, 'another origin');
+    assert.equal(trusted(msg(ok, { origin: 'null' }), ctx), null, 'a sandboxed page');
+    assert.equal(trusted(msg(ok, { source: loadingWin }), ctx), null, 'the frame still loading');
+    assert.equal(trusted(msg(ok, { source: {} }), ctx), null, 'some other window');
+    assert.equal(trusted(msg({ ...ok, nonce: 'b'.repeat(32) }), ctx), null, 'the loading frame’s nonce');
+    assert.equal(trusted(msg({ ...ok, nonce: undefined }), ctx), null, 'no nonce');
+    assert.equal(trusted(msg({ ...ok, type: 'eval' }), ctx), null, 'a type not listed');
+    assert.equal(trusted(msg({ ...ok, type: 'eval', rects: [[0, 0, 1, 1]] }), ctx), null, 'a type not listed, shaped like one that is');
+    assert.equal(trusted(msg('scroll'), ctx), null, 'not an object');
+    assert.equal(trusted(null, ctx), null);
+});
+
+test('takes ready and error only from the frame loading, with that load’s nonce', () => {
+    const ready = { type: 'ready', nonce: 'b'.repeat(32), n: 3, height: 2400 };
+    assert.deepEqual(trusted(msg(ready, { source: loadingWin }), ctx), ready);
+    assert.equal(trusted(msg(ready, { source: shownWin }), ctx), null, 'the frame on screen');
+    assert.equal(trusted(msg({ ...ready, nonce: 'a'.repeat(32) }, { source: shownWin }), ctx), null, 'the frame on screen, with its own nonce');
+    assert.equal(trusted(msg({ type: 'scroll', nonce: 'b'.repeat(32), i: 0, off: 0 }, { source: loadingWin }), ctx), null, 'a page still loading does not report');
+    assert.equal(trusted(msg({ ...ready, nonce: 'a'.repeat(32) }, { source: loadingWin }), ctx), null, 'an older load');
+    assert.equal(trusted(msg(ready, { source: loadingWin }), { ...ctx, frames: { shown: frames.shown, loading: null } }), null, 'nothing loading');
+
+    const err = { type: 'error', nonce: 'b'.repeat(32), code: 429, retry: 30 };
+    assert.deepEqual(trusted(msg(err, { source: loadingWin }), ctx), err);
+});
+
+test('drops numbers out of range or not whole', () => {
+    const at = (data, source = shownWin) => trusted(msg({ nonce: source === shownWin ? 'a'.repeat(32) : 'b'.repeat(32), ...data }, { source }), ctx);
+    assert.equal(at({ type: 'ready', n: 4, height: 10 }, loadingWin), null, 'more blocks than the page has');
+    assert.equal(at({ type: 'ready', n: 1.5, height: 10 }, loadingWin), null);
+    assert.equal(at({ type: 'ready', n: 1, height: -1 }, loadingWin), null);
+    assert.equal(at({ type: 'ready', n: '1', height: 10 }, loadingWin), null, 'a string');
+    assert.equal(at({ type: 'scroll', i: 1, off: Number.NaN }), null);
+    assert.equal(at({ type: 'scroll', i: 1, off: 1e12 }), null);
+    assert.equal(at({ type: 'select', i: 3 }), null, 'past the last block');
+    assert.notEqual(at({ type: 'select', i: 2 }), null);
+    assert.equal(at({ type: 'insert', at: 4 }), null);
+    assert.equal(at({ type: 'key', key: 'Enter' }), null);
+    assert.notEqual(at({ type: 'key', key: 'Escape' }), null);
+    assert.notEqual(at({ type: 'key', key: 'z', shift: false }), null);
+    assert.notEqual(at({ type: 'key', key: 'y', shift: false }), null);
+    assert.notEqual(at({ type: 'key', key: 'd', shift: true }), null);
+    assert.equal(at({ type: 'key', key: 'z' }), null, 'whether Shift was held is said');
+    assert.notEqual(at({ type: 'key', key: 'z', shift: false, repeat: true }), null);
+    assert.equal(at({ type: 'key', key: 'z', shift: false, repeat: 'yes' }), null, 'a held key is said as true or false');
+    assert.equal(at({ type: 'key', key: 'x', shift: false }), null, 'a key not listed');
+    assert.notEqual(at({ type: 'key', key: 'Delete', i: 2 }), null);
+    assert.notEqual(at({ type: 'key', key: 'Backspace', i: 0 }), null);
+    assert.equal(at({ type: 'key', key: 'Delete', i: 3 }), null, 'past the last block');
+    assert.equal(at({ type: 'key', key: 'Delete' }), null, 'which block is said');
+    assert.equal(at({ type: 'key', key: 'Delete', i: '1' }), null, 'a string');
+    assert.equal(at({ type: 'rects', rects: [[0, 0, 10]] }), null);
+    assert.equal(at({ type: 'rects', rects: [[0, 0, 10, 10], [0, 0, 1, 1], [0, 0, 1, 1], [0, 0, 1, 1]] }), null, 'more rects than blocks');
+    assert.notEqual(at({ type: 'rects', rects: [[0, 0, 10, 10]] }), null);
+});
+
+test('knows only the refusal codes the preview gives, and a wait only with 429', () => {
+    const at = (data) => trusted(msg({ type: 'error', nonce: 'b'.repeat(32), ...data }, { source: loadingWin }), ctx);
+    assert.deepEqual(CODES, [403, 404, 413, 419, 422, 429, 500, 503], 'BuilderFrameError::CODES');
+    for (const code of CODES) {
+        assert.notEqual(at({ code, retry: code === 429 ? 5 : 0 }), null, String(code));
+    }
+    assert.equal(at({ code: 418, retry: 0 }), null, 'a code the preview never gives');
+    assert.equal(at({ code: 0, retry: 0 }), null);
+    assert.equal(at({ code: 429, retry: 0 }), null, 'a 429 says how long');
+    assert.equal(at({ code: 429, retry: 301 }), null);
+    assert.equal(at({ code: 422, retry: 5 }), null, 'a wait without 429');
+});
+
+test('keeps the device width and scales down, never up, to the room there is', () => {
+    assert.deepEqual(WIDTHS, { desktop: 1080, tablet: 834, phone: 390 });
+    assert.deepEqual(fit(1200, 700, 1080), { s: 1, percent: 100, height: 700 });
+    const half = fit(540, 600, 1080);
+    assert.equal(half.s, 0.5);
+    assert.equal(half.percent, 50);
+    assert.equal(half.height, 1200, 'once scaled the frame fills the room’s height');
+    assert.equal(fit(695, 500, 834).percent, 83);
+    assert.equal(fit(0, 500, 390).s, 1, 'no room measured yet');
+    assert.equal(fit(390, 10, 390).height, 240, 'never lower than a usable frame');
+});
+
+test('finds blocks without Vietnamese marks and in any case', () => {
+    assert.equal(fold('Thư viện ảnh'), 'thu vien anh');
+    assert.equal(fold('ĐỘI NGŨ'), 'doi ngu');
+    assert.ok(fold('Liên hệ & bản đồ').includes(fold('lien he')));
+    assert.equal(fold(null), '');
+});
+
+test('makes a new 32-digit hex nonce for each load', () => {
+    let k = 0;
+    const source = { getRandomValues: (a) => a.fill(k++ * 17 % 256) };
+    const one = makeNonce(source);
+    assert.match(one, /^[0-9a-f]{32}$/);
+    assert.notEqual(makeNonce(source), one);
+    assert.match(makeNonce(), /^[0-9a-f]{32}$/);
+});
+
+test('waits for the typing to stop and keeps two seconds between loads', () => {
+    let now = 0;
+    const timers = [];
+    const p = pacer({
+        now: () => now,
+        later: (f, ms) => {
+            const t = { f, at: now + ms, live: true };
+            timers.push(t);
+            return t;
+        },
+        cancel: (t) => {
+            if (t) {
+                t.live = false;
+            }
+        },
+        gap: 2000,
+    });
+    const runs = [];
+    const tick = (to) => {
+        now = to;
+        for (const t of timers) {
+            if (t.live && t.at <= now) {
+                t.live = false;
+                t.f();
+            }
+        }
+    };
+
+    p.ask(600, () => runs.push(now));
+    tick(300);
+    p.ask(600, () => runs.push(now)); // a later keystroke restarts the wait
+    tick(899);
+    assert.deepEqual(runs, []);
+    tick(900);
+    assert.deepEqual(runs, [900]);
+
+    p.ask(0, () => runs.push(now)); // straight after: held to the gap
+    tick(1000);
+    assert.deepEqual(runs, [900]);
+    tick(2900);
+    assert.deepEqual(runs, [900, 2900]);
+
+    p.ask(600, () => runs.push(now));
+    p.stop();
+    tick(10000);
+    assert.deepEqual(runs, [900, 2900], 'stopped');
+});
+
+test('reads a written body with nothing to see as empty', () => {
+    assert.equal(blankHtml(''), true);
+    assert.equal(blankHtml('<p>&nbsp;</p><p><br></p>'), true);
+    assert.equal(blankHtml('<p>​</p>'), true);
+    assert.equal(blankHtml('<p>Chào</p>'), false);
+    assert.equal(blankHtml('<p><img src="a.jpg"></p>'), false);
+    assert.equal(blankHtml('<hr>'), false);
+});
+
+// The frame's script, run in a page (jsdom) whose marked elements carry `marks` as data-pb-i, in order,
+// each 100px high below the one before (an empty mark is 0 high: `empty` lists their positions). What it
+// posts to the editor is collected; `tell` sends it a message as the editor would (or as anyone else
+// would, with its options).
+let runs = 0;
+const GLOBALS = ['window', 'document', 'HTMLElement', 'Element', 'MutationObserver', 'requestAnimationFrame'];
+async function bridge(t, marks, { empty = [] } = {}) {
+    const nonce = 'b'.repeat(32);
+    const body = marks.map((i, k) => (empty.includes(k) ? `<div data-pb-i="${i}" data-pb-empty="draft"></div>` : `<section data-pb-i="${i}"><a href="/x">x</a></section>`)).join('');
+    const dom = new JSDOM(`<!doctype html><html><head><meta name="bs-pb" content="${nonce}"></head><body>${body}<form><button>s</button></form></body></html>`,
+        { url: `${ORIGIN}/preview`, pretendToBeVisual: true });
+    const w = dom.window;
+    const sent = [];
+    const parent = { postMessage: (m, to) => sent.push({ m, to }) };
+    Object.defineProperty(w, 'parent', { value: parent, configurable: true });
+    w.scrollTo = () => {};
+    Array.from(w.document.querySelectorAll('[data-pb-i]')).forEach((el, k) => {
+        const h = empty.includes(k) ? 0 : 100;
+        const top = k * 100;
+        el.getBoundingClientRect = () => ({ top, left: 0, right: 1000, bottom: top + h, width: 1000, height: h });
+    });
+    for (const name of GLOBALS) {
+        globalThis[name] = name === 'window' ? w : name === 'document' ? w.document : w[name];
+    }
+    t.after(() => {
+        for (const name of GLOBALS) {
+            delete globalThis[name];
+        }
+        w.close();
+    });
+    await import(`../../resources/js/sf-builder-bridge.js?run=${++runs}`);
+    const tell = (data, { origin = ORIGIN, source = parent, key = nonce } = {}) => {
+        const e = new w.MessageEvent('message', { data: { ...data, nonce: key }, origin });
+        Object.defineProperty(e, 'source', { value: source });
+        w.dispatchEvent(e);
+    };
+
+    return { sent, w, doc: w.document, tell, layer: () => w.document.querySelector('.pbx') };
+}
+const SAY = { pick: 'Chọn khối :name', ins: 'Chèn khối vào đây', pill: 'Chèn khối', end: 'Thêm khối vào cuối trang' };
+
+// The editor as formsKeeper sees it: each call waits until the test answers it; an answered open or
+// close redraws data-pb-forms as the server would (when `draws` lets it), before the promise settles.
+function fakeEditor({ draws = true } = {}) {
+    const st = { drawn: false, calls: [], told: [], waiting: [] };
+    st.keeper = formsKeeper({
+        drawn: () => st.drawn,
+        call: (open) => {
+            st.calls.push(open);
+
+            return new Promise((resolve, reject) => {
+                st.waiting.push({
+                    ok: () => {
+                        if (draws) {
+                            st.drawn = open;
+                        }
+                        resolve(open ? '/preview' : undefined);
+                    },
+                    fail: (status) => reject({ status, body: null, json: null, errors: null }),
+                });
+            });
+        },
+        told: (status) => st.told.push(status),
+    });
+    st.answer = async (how = 'ok', status = null) => {
+        const w = st.waiting.shift();
+        assert.ok(w, 'a call is waiting');
+        if (how === 'ok') {
+            w.ok();
+        } else {
+            w.fail(status);
+        }
+        await settle();
+    };
+
+    return st;
+}
+const settle = () => new Promise((r) => setImmediate(r));
+
+test('a close still on its way when the builder reopens is put right once it lands', async () => {
+    const ed = fakeEditor();
+    ed.keeper.sync(true);
+    await settle();
+    await ed.answer();
+    assert.equal(ed.drawn, true);
+
+    ed.keeper.sync(false); // «Thu nhỏ»
+    await settle();
+    ed.keeper.sync(true); // opened again before the close was answered: the forms still read as drawn
+    await settle();
+    assert.deepEqual(ed.calls, [true, false], 'one call at a time');
+    await ed.answer(); // the close lands: nothing drawn while the builder is open
+    assert.equal(ed.drawn, false);
+    assert.deepEqual(ed.calls, [true, false, true], 'asks for the forms again');
+    await ed.answer();
+    assert.equal(ed.drawn, true);
+    ed.keeper.redrawn();
+    await settle();
+    assert.deepEqual(ed.calls, [true, false, true], 'nothing more once it matches');
+});
+
+test('an open still on its way when the builder closes is undone once it lands', async () => {
+    const ed = fakeEditor();
+    ed.keeper.sync(true);
+    await settle();
+    ed.keeper.sync(false);
+    await settle();
+    await ed.answer(); // the open lands after the builder closed
+    assert.deepEqual(ed.calls, [true, false]);
+    await ed.answer();
+    assert.equal(ed.drawn, false, 'not drawn twice until a reload');
+    assert.ok(!ed.told.some((s) => s !== null), 'no error said');
+});
+
+test('a refused open says why, asks no more by itself, and «Thử lại» asks again', async () => {
+    const ed = fakeEditor();
+    ed.keeper.sync(true);
+    await settle();
+    await ed.answer('fail', 403);
+    assert.deepEqual(ed.told, [403], 'the panel says why instead of staying blank');
+    for (let i = 0; i < 3; i++) {
+        ed.keeper.redrawn();
+        await settle();
+    }
+    assert.deepEqual(ed.calls, [true], 'no redraw starts a loop');
+
+    ed.keeper.retry();
+    await settle();
+    assert.deepEqual(ed.calls, [true, true]);
+    await ed.answer();
+    assert.equal(ed.drawn, true);
+    assert.equal(ed.told.at(-1), null, 'the error goes once the forms are there');
+});
+
+test('an open that never reached the server says so and goes again at the next redraw', async () => {
+    const ed = fakeEditor();
+    ed.keeper.sync(true);
+    await settle();
+    await ed.answer('fail', null);
+    assert.deepEqual(ed.told, [0], 'no answer: the connection text');
+    await settle();
+    assert.deepEqual(ed.calls, [true], 'not tried again at once');
+    ed.keeper.redrawn(); // the connection is back: an update of the editor landed
+    await settle();
+    assert.deepEqual(ed.calls, [true, true]);
+    await ed.answer();
+    assert.equal(ed.drawn, true);
+    assert.equal(ed.told.at(-1), null);
+});
+
+test('a refused close says nothing, and a closed builder never asks for the forms', async () => {
+    const ed = fakeEditor();
+    ed.keeper.sync(true);
+    await settle();
+    await ed.answer();
+    ed.keeper.sync(false);
+    await settle();
+    await ed.answer('fail', 403);
+    assert.ok(!ed.told.some((s) => s !== null), 'a closed builder shows no error');
+    ed.keeper.redrawn();
+    await settle();
+    assert.deepEqual(ed.calls, [true, false]);
+});
+
+test('a reply that draws nothing is not asked again on every redraw', async () => {
+    const ed = fakeEditor({ draws: false });
+    ed.keeper.sync(true);
+    await settle();
+    await ed.answer();
+    for (let i = 0; i < 5; i++) {
+        ed.keeper.redrawn();
+        await settle();
+    }
+    assert.deepEqual(ed.calls, [true]);
+    ed.keeper.sync(false);
+    await settle();
+    ed.keeper.sync(true); // opening again asks once more
+    await settle();
+    assert.deepEqual(ed.calls, [true, true]);
+});
+
+test('the frame says ready with the editor’s blocks it drew: a shared block’s blocks count as the one reference', async (t) => {
+    // block 0, then a shared block (place 1) that brought three blocks, then block 2
+    const { sent } = await bridge(t, [0, 1, 1, 1, 2]);
+    const ready = sent.find((s) => s.m.type === 'ready');
+    assert.equal(ready.m.n, 3);
+    assert.equal(ready.to, ORIGIN, 'only to this origin');
+    assert.deepEqual(trusted({ origin: ORIGIN, source: loadingWin, data: ready.m }, ctx), ready.m,
+        'a page whose shared block holds several blocks is believed (three blocks in the editor)');
+
+    // a page of one shared block of two blocks: one block in the editor
+    const one = (await bridge(t, [0, 0])).sent.find((s) => s.m.type === 'ready');
+    assert.equal(one.m.n, 1);
+    assert.notEqual(trusted({ origin: ORIGIN, source: loadingWin, data: one.m }, { ...ctx, count: 1 }), null);
+});
+
+test('the frame passes Escape on only when the page itself did not use it', async (t) => {
+    const { sent, w, doc } = await bridge(t, [0]);
+    const keys = () => sent.filter((s) => s.m.type === 'key').length;
+    const esc = (target, taken = false) => {
+        const e = new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+        if (taken) {
+            e.preventDefault();
+        }
+        target.dispatchEvent(e);
+    };
+    esc(doc.body);
+    assert.equal(keys(), 1);
+    esc(doc.body, true);
+    assert.equal(keys(), 1, 'a widget of the page took it');
+    const dlg = doc.createElement('dialog');
+    dlg.setAttribute('open', '');
+    const inside = doc.createElement('button');
+    dlg.append(inside);
+    doc.body.append(dlg);
+    esc(inside);
+    assert.equal(keys(), 1, 'the focus is in an open dialog of the page (the photo viewer)');
+    doc.body.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    assert.equal(keys(), 1, 'only Escape');
+});
+
+test('the frame draws the builder’s buttons in the order of the blocks, with the editor’s words, over an inert page', async (t) => {
+    const { doc, tell, layer } = await bridge(t, [0, 1, 1, 2]);
+    assert.equal(layer().children.length, 0, 'nothing before the editor sends the names');
+    assert.ok(Array.from(doc.body.children).filter((el) => el !== layer()).every((el) => el.inert === true), 'the page itself is inert');
+
+    tell({ type: 'init', names: ['Ảnh bìa', 'Khối dùng chung A', null], say: SAY, boost: 2 });
+    const buttons = Array.from(layer().querySelectorAll('button'));
+    assert.deepEqual(buttons.map((b) => `${b.className}:${b.dataset.i}`),
+        ['pbx-ins:0', 'pbx-pick:0', 'pbx-ins:1', 'pbx-pick:1', 'pbx-ins:2', 'pbx-ins pbx-end:3'],
+        '«Chèn khối vào đây» above each block, then its own button, «Thêm khối vào cuối trang» last; written text has no button of its own');
+    assert.equal(buttons[1].getAttribute('aria-label'), 'Chọn khối Ảnh bìa');
+    assert.equal(buttons[1].getAttribute('aria-pressed'), 'false');
+    assert.equal(buttons[1].textContent, 'Ảnh bìa');
+    assert.equal(buttons[0].getAttribute('aria-label'), 'Chèn khối vào đây');
+    assert.equal(buttons[5].textContent, 'Thêm khối vào cuối trang');
+    assert.equal(layer().style.getPropertyValue('--pbx-b'), '2px');
+    // the shared block's button covers its two elements together (100px each, from 100px)
+    assert.equal(buttons[3].style.top, '100px');
+    assert.equal(buttons[3].style.height, '200px');
+    assert.equal(buttons[5].style.top, '400px', 'the end goes after the last block');
+
+    tell({ type: 'init', names: ['<img src=x onerror=alert(1)>'], say: SAY });
+    assert.equal(layer().querySelector('img'), null, 'a name is text, never markup');
+
+    tell({ type: 'scale', s: 0.5 });
+    assert.equal(layer().style.getPropertyValue('--pbx-i'), '2');
+});
+
+test('the frame believes only the editor: its window, this origin, the nonce', async (t) => {
+    const { tell, layer } = await bridge(t, [0]);
+    const init = { type: 'init', names: ['Ảnh bìa'], say: SAY };
+    tell(init, { key: 'c'.repeat(32) });
+    tell(init, { origin: 'https://evil.test' });
+    tell(init, { source: {} });
+    assert.equal(layer().children.length, 0);
+    tell({ ...init, names: new Array(101).fill('x') });
+    assert.equal(layer().children.length, 0, 'more blocks than a page holds');
+    tell(init);
+    assert.equal(layer().children.length, 3);
+});
+
+test('a block’s button chooses it, saying whether the keyboard pressed it; an insert button names its place', async (t) => {
+    const { w, sent, tell, layer } = await bridge(t, [0, 1]);
+    tell({ type: 'init', names: ['A', 'B'], say: SAY });
+    const sentOf = (type) => sent.filter((s) => s.m.type === type).map((s) => s.m);
+    const pick1 = layer().querySelector('.pbx-pick[data-i="1"]');
+    pick1.dispatchEvent(new w.MouseEvent('click', { bubbles: true, detail: 1 }));
+    pick1.click(); // Enter or Space: a click without a pointer
+    assert.deepEqual(sentOf('select').map(({ i, kb }) => [i, kb]), [[1, false], [1, true]]);
+    layer().querySelector('.pbx-ins[data-i="1"]').click();
+    layer().querySelector('.pbx-end').click();
+    assert.deepEqual(sentOf('insert').map((m) => m.at), [1, 2]);
+    assert.ok(sent.every((s) => s.to === ORIGIN && s.m.nonce === 'b'.repeat(32)));
+
+    tell({ type: 'select', i: 1 });
+    assert.equal(layer().querySelector('.pbx-pick[data-i="1"]').getAttribute('aria-pressed'), 'true');
+    // where the chosen block is seen goes back (its toolbar sits at its top right), once per change
+    assert.deepEqual(sentOf('rects').at(-1).rects, [[0, 100, 1000, 100]]);
+    const many = sentOf('rects').length;
+    tell({ type: 'select', i: 1 });
+    assert.equal(sentOf('rects').length, many + 1, 'the editor asked: it is answered, the same box too');
+    w.dispatchEvent(new w.Event('scroll'));
+    await new Promise((done) => w.requestAnimationFrame(() => done()));
+    assert.equal(sentOf('rects').length, many + 1, 'a scroll that moved nothing says nothing');
+    tell({ type: 'select', i: null });
+    assert.equal(layer().querySelectorAll('[aria-pressed="true"]').length, 0);
+    assert.deepEqual(sentOf('rects').at(-1).rects, [], 'nothing chosen: no box');
+
+    tell({ type: 'focus', i: 1 });
+    assert.equal(w.document.activeElement, pick1);
+    tell({ type: 'focus', i: 2, ins: true });
+    assert.equal(w.document.activeElement, layer().querySelector('.pbx-end'));
+});
+
+test('a shared block that shows nothing here still has a button; the page never follows a link or sends a form', async (t) => {
+    const { w, doc, tell, layer } = await bridge(t, [0, 1], { empty: [1] });
+    tell({ type: 'init', names: ['A', 'Khối đã xóa'], say: SAY });
+    const gone = layer().querySelector('.pbx-pick[data-i="1"]');
+    assert.equal(gone.hidden, false);
+    assert.ok(gone.classList.contains('pbx-pick--empty'));
+
+    const click = new w.MouseEvent('click', { bubbles: true, cancelable: true });
+    doc.querySelector('a[href]').dispatchEvent(click);
+    assert.equal(click.defaultPrevented, true);
+    const send = new w.Event('submit', { bubbles: true, cancelable: true });
+    doc.querySelector('form').dispatchEvent(send);
+    assert.equal(send.defaultPrevented, true);
+});
+
+// «Mẫu trang dựng sẵn» (builder/templates): the dialog's search ranks as PageTemplateLibrary::search does,
+// over the real library; a card inserts through the editor and closes, a refusal stays open with its reason.
+
+const LIB = JSON.parse(readFileSync(new URL('../../database/page-templates/templates.json', import.meta.url), 'utf8')).items;
+const libRows = () => {
+    const groups = [];
+    const rows = {};
+    LIB.forEach((t) => {
+        if (!groups.includes(t.group)) {
+            groups.push(t.group);
+        }
+        rows[t.key] = [fold(t.label), fold(`${t.label} ${t.desc} ${t.group}`), groups.indexOf(t.group)];
+    });
+    return rows;
+};
+const keyOf = (label) => LIB.find((t) => t.label === label).key;
+const first = (v) => Object.keys(v.order).find((k) => v.order[k] === 0);
+
+test('ranks the template whose name holds the whole search first, without marks', () => {
+    const rows = libRows();
+    assert.equal(first(rankTemplates(rows, 'nha hang')), keyOf('Nhà hàng / quán cà phê'));
+    assert.equal(first(rankTemplates(rows, 'Nhà hàng')), keyOf('Nhà hàng / quán cà phê'));
+    assert.equal(first(rankTemplates(rows, 'nha khoa')), keyOf('Nha khoa'));
+    const nhaHang = rankTemplates(rows, 'nha hang');
+    assert.equal(nhaHang.gorder[rows[keyOf('Nhà hàng / quán cà phê')][2]], 0, 'its group comes first');
+    assert.equal(rankTemplates(rows, '').n, LIB.length, 'an empty search lists every template');
+    assert.equal(rankTemplates(rows, 'khong co nganh nay xyz').n, 0);
+});
+
+test('ranks by the whole search in the name, then words starting a word, then words inside, then the order', () => {
+    const rows = {
+        e: ['nhahang', 'nhahang', 2], // both words inside, «hang» starts no word: 2 × 10
+        a: ['bao hanh nha', 'bao hanh nha', 0], // «hang» nowhere: not a match
+        b: ['hang nha', 'hang nha', 0], // every word starts a word: 50 + 2 × 10
+        c: ['nha hang', 'nha hang', 1], // the whole search: 100 + 50 + 2 × 10
+        d: ['khac', 'khac nha hang', 2], // only in the description: 0
+        f: ['nhahang moi', 'nhahang moi', 2], // the same as e, later in the library: after it
+    };
+    const v = rankTemplates(rows, 'nha hang');
+    assert.deepEqual(Object.keys(v.order).sort((x, y) => v.order[x] - v.order[y]), ['c', 'b', 'e', 'f', 'd']);
+    assert.deepEqual(Object.keys(v.gorder).sort((x, y) => v.gorder[x] - v.gorder[y]), ['1', '0', '2']);
+});
+
+test('closes the dialog when the editor inserted the template, keeps it open with the reason when not', async () => {
+    const cfg = { rows: libRows(), say: { none: 'none :q', hits: ':n', going: 'going', failed: 'failed' } };
+    const part = tplPick(cfg);
+    part.$watch = () => {};
+    part.$wire = { applyPageTemplate: async () => ({ at: 3 }) };
+    part.open();
+    await part.apply(keyOf('Nha khoa'));
+    assert.equal(part.tp, false);
+
+    part.$wire = { applyPageTemplate: async () => ({ error: 'Ảnh trong Thùng rác' }) };
+    part.open();
+    await part.apply(keyOf('Nha khoa'));
+    assert.equal(part.tp, true);
+    assert.equal(part.error, 'Ảnh trong Thùng rác');
+    assert.equal(part.live(), 'Ảnh trong Thùng rác');
+
+    part.$wire = { applyPageTemplate: async () => { throw new Error('offline'); } };
+    await part.apply(keyOf('Nha khoa'));
+    assert.equal(part.error, 'failed');
+    assert.equal(part.busy, null);
+});
+
+// «Chọn khối để chèn» (builder/insert): everything goes in at the place it was opened for; the builder
+// hears where it went; a refusal keeps the dialog open with the reason.
+test('the insert dialog puts a block at its place and tells the builder; a refusal stays open with the reason', async (t) => {
+    const heard = [];
+    globalThis.window = new EventTarget();
+    for (const type of ['bs-ins-done', 'bs-ref-pick']) {
+        window.addEventListener(type, (e) => heard.push([type, e.detail.at]));
+    }
+    t.after(() => delete globalThis.window);
+    const calls = [];
+    const part = insPick({ say: { full: 'full', failed: 'failed', going: 'going' } });
+    part.$nextTick = (f) => f();
+    part.$wire = {
+        addBlock: async (type, at) => (calls.push(['addBlock', type, at]), at),
+        insertBlockPreset: async (key, at) => (calls.push(['preset', key, at]), { at }),
+    };
+
+    part.open({ at: 2 });
+    assert.equal(part.ip, true);
+    await part.empty('hero');
+    assert.equal(part.ip, false);
+    part.open({ at: 0 });
+    await part.preset('preset:hero-sales');
+    assert.deepEqual(calls, [['addBlock', 'hero', 2], ['preset', 'preset:hero-sales', 0]]);
+    assert.deepEqual(heard, [['bs-ins-done', 2], ['bs-ins-done', 0]]);
+
+    part.open({ at: 'x' });
+    assert.equal(part.at, null, 'a place that is not a whole number: the end');
+    part.open({ at: 1 });
+    part.shared();
+    assert.equal(part.ip, false);
+    assert.deepEqual(heard.at(-1), ['bs-ref-pick', 1], 'the shared block picker gets the same place');
+
+    part.$wire = { addBlock: async () => null, insertBlockPreset: async () => ({ error: 'Ảnh trong Thùng rác' }) };
+    part.open({ at: 1 });
+    await part.empty('hero');
+    assert.equal(part.ip, true);
+    assert.equal(part.error, 'full', 'the editor refuses an empty block only for a full page');
+    await part.preset('preset:hero-sales');
+    assert.equal(part.error, 'Ảnh trong Thùng rác');
+    part.$wire = { addBlock: async () => { throw new Error('offline'); } };
+    await part.empty('hero');
+    assert.equal(part.error, 'failed');
+    assert.equal(part.busy, null);
+    assert.equal(heard.length, 3, 'nothing heard for a refusal');
+});
+
+test('each «Chèn khối vào đây» is read with the block it goes before; a name is kept as typed', async (t) => {
+    const { tell, layer } = await bridge(t, [0, 1, 2]);
+    tell({ type: 'init', names: ['Ảnh bìa', 'Giá $& $1', null], say: { ...SAY, insAt: 'Chèn khối vào đây, trước khối :name' } });
+    const label = (sel) => layer().querySelector(sel).getAttribute('aria-label');
+    assert.equal(label('.pbx-ins[data-i="0"]'), 'Chèn khối vào đây, trước khối Ảnh bìa');
+    assert.equal(label('.pbx-ins[data-i="1"]'), 'Chèn khối vào đây, trước khối Giá $& $1');
+    assert.equal(label('.pbx-pick[data-i="1"]'), 'Chọn khối Giá $& $1');
+    assert.equal(label('.pbx-ins[data-i="2"]'), 'Chèn khối vào đây', 'written text has no name to read');
+    assert.equal(label('.pbx-end'), null);
+});
+
+test('a click on the page counts only from a page drawn from the blocks as they are now', () => {
+    const frames = { a: { rev: 1, print: 'vi\nT\n[A,B]' }, b: { rev: 0, print: null } };
+    assert.equal(current(frames.a, 1), true);
+    assert.equal(current(frames.b, 1), false);
+    assert.equal(current(null, 0), false);
+
+    // a move is sent (rev 2) and lands (rev 3): the old page waits for the new one
+    assert.equal(current(frames.a, 3), false);
+    frames.b = { rev: 3, print: 'vi\nT\n[B,A]' };
+    // the new page fails to load: an update that keeps the blocks [B,A] does not make the old page current
+    stamp(frames, ['a', null], 'vi\nT\n[B,A]', 5);
+    assert.equal(current(frames.a, 5), false, 'the old page still shows [A,B]');
+
+    // an update that changed nothing: the page on screen and the one on its way are current again
+    stamp(frames, ['a', 'b'], 'vi\nT\n[B,A]', 6);
+    assert.equal(current(frames.b, 6), true);
+    assert.equal(current(frames.a, 6), false);
+    stamp(frames, ['a', 'b'], 'vi\nT\n[A,B]', 7);
+    assert.equal(current(frames.a, 7), true);
+    // a frame never drawn is never current
+    const blank = { rev: 0, print: null };
+    stamp({ blank }, ['blank'], null, 8);
+    assert.equal(current(blank, 8), false);
+});
+
+test('the insert pill says «Chèn khối», its tip where; the box sent is the chosen block in view, none out of it', async (t) => {
+    const { w, sent, tell, layer } = await bridge(t, [0, 1, 2]);
+    tell({ type: 'init', names: ['A', 'B', 'C'], say: SAY });
+    const ins = layer().querySelector('.pbx-ins[data-i="1"]');
+    assert.equal(ins.textContent, 'Chèn khối');
+    assert.equal(ins.title, 'Chèn khối vào đây');
+    assert.equal(layer().querySelector('.pbx-end').textContent, 'Thêm khối vào cuối trang');
+
+    const boxes = () => sent.filter((s) => s.m.type === 'rects').map((s) => s.m.rects);
+    tell({ type: 'select', i: 1 });
+    // scrolled 150px down: the top half of block 1 (100–200) is above the page's view
+    Object.defineProperty(w, 'scrollY', { value: 150, configurable: true });
+    w.dispatchEvent(new w.Event('scroll'));
+    await new Promise((done) => w.requestAnimationFrame(() => done()));
+    assert.deepEqual(boxes().at(-1), [[0, 0, 1000, 50]]);
+    // scrolled past it: no box, the toolbar goes with the block
+    Object.defineProperty(w, 'scrollY', { value: 400, configurable: true });
+    w.dispatchEvent(new w.Event('scroll'));
+    await new Promise((done) => w.requestAnimationFrame(() => done()));
+    assert.deepEqual(boxes().at(-1), []);
+});
+
+// The builder itself (its Alpine part, without Alpine): what a click on the page does while the editor's
+// updates come and go. `changed` stands in for the landed update as the real one ends (count + keepRev),
+// the rest is the builder's own code.
+test('the builder acts on a click on the page only while that page shows the blocks as they are', (t) => {
+    globalThis.window = { location: { origin: ORIGIN } };
+    globalThis.requestAnimationFrame = (f) => f();
+    t.after(() => {
+        delete globalThis.window;
+        delete globalThis.requestAnimationFrame;
+    });
+    const b = builder({ preview: '/p', say: {}, lib: {} });
+    b.$wire = { $id: 'ed', locale: 'vi', title: 'Trang', blocks: [{ type: 'cta' }, { type: 'hero' }] };
+    const did = [];
+    b.choose = (i) => did.push(['select', i]);
+    b.insertAt = (at) => did.push(['insert', at]);
+    let landed = 0;
+    b.changed = function () {
+        landed++;
+        this.rev++;
+        this.keepRev();
+    };
+    const win = {};
+    const nonce = 'n'.repeat(32);
+    b.count = 2;
+    b.shown = 'a';
+    b.frames.a = { win, nonce, rev: b.rev, print: b.printNow() };
+    const click = (data) => b.message({ origin: ORIGIN, source: win, data: { ...data, nonce } });
+    const update = (id = 'ed') => {
+        const cb = {};
+        b.committing({ component: { id }, succeed: (f) => (cb.succeed = f), respond: (f) => (cb.respond = f) });
+
+        return cb;
+    };
+
+    click({ type: 'select', i: 1 });
+    assert.deepEqual(did, [['select', 1]], 'the page is current');
+
+    // an update on its way: the page waits
+    let u = update();
+    click({ type: 'select', i: 0 });
+    click({ type: 'insert', at: 2 });
+    assert.equal(did.length, 1, 'nothing taken while an update is on its way');
+    // another component's update is none of the page's business
+    const rev = b.rev;
+    assert.deepEqual(update('other'), {});
+    assert.equal(b.rev, rev);
+
+    // lost to the network: no success, only the end; the blocks are as they were, the page is current again
+    u.respond();
+    click({ type: 'insert', at: 2 });
+    assert.deepEqual(did.at(-1), ['insert', 2]);
+
+    // an update that moves the blocks lands: the page on screen shows the old order, nothing is taken
+    u = update();
+    b.$wire.blocks = [{ type: 'hero' }, { type: 'cta' }];
+    u.succeed();
+    u.respond();
+    assert.equal(landed, 1);
+    click({ type: 'select', i: 0 });
+    assert.equal(did.length, 2);
+
+    // the new page is in: drawn from the blocks as they are, at the current count
+    b.frames.a = { win, nonce, rev: b.rev, print: b.printNow() };
+    click({ type: 'select', i: 0 });
+    assert.deepEqual(did.at(-1), ['select', 0]);
+
+    // an update that changed nothing lands: the page stays current
+    u = update();
+    u.succeed();
+    u.respond();
+    click({ type: 'select', i: 1 });
+    assert.deepEqual(did.at(-1), ['select', 1]);
+});
+
+test('a new page says no box until it is told the chosen block; a box is cut to the page\'s view', async (t) => {
+    const { w, sent, tell } = await bridge(t, [0, 1, 2]);
+    tell({ type: 'init', names: ['A', 'B', 'C'], say: SAY });
+    const boxes = () => sent.filter((s) => s.m.type === 'rects').map((s) => s.m.rects);
+    assert.deepEqual(boxes(), [], 'nothing chosen yet: the editor keeps its toolbar where it is');
+    // the chosen block out of view on the new page: the answer is said, empty (no toolbar left behind)
+    Object.defineProperty(w, 'scrollY', { value: 5000, configurable: true });
+    tell({ type: 'select', i: 2 });
+    assert.deepEqual(boxes(), [[]]);
+    Object.defineProperty(w, 'scrollY', { value: 0, configurable: true });
+    Object.defineProperty(w, 'scrollX', { value: 300, configurable: true });
+    tell({ type: 'select', i: 2 });
+    // block 2 is 1000 wide from x 0; the page is scrolled 300 sideways: only what is in view
+    assert.deepEqual(boxes().at(-1), [[0, 200, Math.min(700, w.innerWidth), 100]]);
+});
+
+test('the block toolbar: at the block, held inside the frame, kept while it has the focus', (t) => {
+    globalThis.window = { location: { origin: ORIGIN } };
+    t.after(() => delete globalThis.window);
+    const b = builder({ preview: '/p', say: {}, lib: {} });
+    const rect = (left, top, right, bottom) => ({ getBoundingClientRect: () => ({ left, top, right, bottom }) });
+    // the frame 390 wide at x 400, y 200, 700 tall; the band over it spans 400..790 at y 180
+    b.shown = 'a';
+    b.$refs = { frame_a: rect(400, 200, 790, 900), barw: rect(400, 180, 790, 180), bar: { offsetHeight: 50, offsetWidth: 170 } };
+    b.scale = 1;
+    b.box = [0, 100, 390, 230];
+    assert.deepEqual(b.barAt(), { top: '126px', right: '6px' }, '6px inside the block\'s top right');
+    b.box = [0, 690, 390, 10];
+    assert.deepEqual(b.barAt(), { top: '664px', right: '6px' }, 'held at the frame\'s bottom, never under it');
+    b.box = [0, 100, 120, 200];
+    assert.deepEqual(b.barAt(), { top: '126px', right: '214px' }, 'a narrow block at the left: held at the frame\'s left');
+    b.scale = 0.5;
+    assert.deepEqual(b.barAt(), {}, 'drawn smaller: over the frame\'s top right (its own place)');
+
+    b.scale = 1;
+    b.view = 'frame';
+    b.names = ['A', 'B'];
+    b.sel = 1;
+    b.box = [0, 100, 390, 230];
+    assert.equal(b.barShown(), true);
+    const at = b.barAt();
+    b.box = null;
+    assert.equal(b.barShown(), false, 'its block out of view: gone');
+    b.barFocus = true;
+    assert.equal(b.barShown(), true, 'unless the focus is on it');
+    assert.deepEqual(b.barAt(), at, 'then it stays where it was');
+    b.sel = null;
+    assert.equal(b.barShown(), false);
+});
+
+test('a block chosen from the keyboard: the focus goes to its toolbar once the toolbar shows', (t) => {
+    globalThis.window = { location: { origin: ORIGIN } };
+    t.after(() => delete globalThis.window);
+    const b = builder({ preview: '/p', say: {}, lib: {} });
+    let shown = false;
+    let focused = 0;
+    const first = { getClientRects: () => (shown ? [{}] : []), focus: () => focused++ };
+    b.$refs = { bar: { querySelector: () => first } };
+    b.$nextTick = (f) => f();
+    const win = {};
+    const nonce = 'n'.repeat(32);
+    b.count = 2;
+    b.shown = 'a';
+    b.$wire = { locale: 'vi', title: 'T', blocks: [{ type: 'cta' }, { type: 'hero' }] };
+    b.frames.a = { win, nonce, rev: b.rev, print: b.printNow() };
+    const say = (data) => b.message({ origin: ORIGIN, source: win, data: { ...data, nonce } });
+
+    // at full size the toolbar waits for where the block is: no focus yet
+    b.choose(1, true);
+    assert.equal(focused, 0);
+    shown = true;
+    say({ type: 'rects', rects: [[0, 100, 390, 200]] });
+    assert.equal(focused, 1, 'shown: the focus goes to its first button');
+    say({ type: 'rects', rects: [[0, 120, 390, 200]] });
+    assert.equal(focused, 1, 'once');
+
+    // the block out of view: the wait ends, nothing jumps later
+    shown = false;
+    b.choose(0, true);
+    say({ type: 'rects', rects: [] });
+    shown = true;
+    say({ type: 'rects', rects: [[0, 0, 390, 100]] });
+    assert.equal(focused, 1);
+
+    // with the mouse: the focus stays where it is
+    b.choose(1, false);
+    say({ type: 'rects', rects: [[0, 100, 390, 200]] });
+    assert.equal(focused, 1);
+});
+
+test('keeps 50 steps back and 16 MB of layouts, drops the steps forward on a new change, moves with the server\'s version', () => {
+    const step = (n, size = 4) => ({ json: String(n).padEnd(size, ' '), v: n, sel: null });
+    const h = history(step(0), 1);
+    for (let n = 1; n <= 51; n++) {
+        record(h, step(n));
+    }
+    assert.equal(STEPS, 50);
+    assert.equal(h.past.length, 50, '51 changes: 50 can be undone');
+    assert.equal(h.past[0].v, 1, 'the oldest went first');
+    assert.equal(h.now.v, 51);
+
+    moved(h, -1, 52);
+    moved(h, -1, 53);
+    assert.deepEqual([h.now.v, h.now.json.trim(), h.past.length, h.future.length], [53, '49', 48, 2], 'back twice: the server\'s version, the layout of then');
+    moved(h, 1, 54);
+    assert.deepEqual([h.now.json.trim(), h.future.length], ['50', 1]);
+    record(h, step(60));
+    assert.equal(h.future.length, 0, 'a new change: nothing to redo');
+    moved(h, 1, 99);
+    assert.equal(h.now.v, 60, 'nothing forward: nothing moves');
+
+    // 16 MB at two bytes a character: the oldest layouts go until it fits, the one on screen stays
+    const big = history({ json: 'x'.repeat(4 * 1024 * 1024), v: 0, sel: null }, 1);
+    for (let n = 1; n <= 3; n++) {
+        record(big, { json: 'x'.repeat(4 * 1024 * 1024), v: n, sel: null });
+    }
+    assert.equal(BYTES, 16 * 1024 * 1024);
+    assert.equal(big.past.length, 1, 'four layouts of 8 MB: one back');
+    const huge = history({ json: 'a', v: 0, sel: null }, 1);
+    record(huge, { json: 'x'.repeat(9 * 1024 * 1024), v: 1, sel: null });
+    assert.deepEqual([huge.past.length, huge.now.v], [0, 1], 'one layout past the ceiling: no step back, the page as it is');
+});
+
+test('the frame sends the builder\'s keys up: Ctrl/⌘ + Z, Y, D, and Delete only on a block\'s own button', async (t) => {
+    const { w, sent, tell, layer, doc } = await bridge(t, [0, 1]);
+    tell({ type: 'init', names: ['A', 'B'], say: SAY });
+    const keys = () => sent.filter((s) => s.m.type === 'key').map(({ m }) => ({ ...m, nonce: undefined }));
+    const press = (target, key, mods = {}) => {
+        const e = new w.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...mods });
+        target.dispatchEvent(e);
+
+        return e.defaultPrevented;
+    };
+    assert.equal(press(doc.body, 'z', { ctrlKey: true }), true, 'the page\'s own undo is not used');
+    press(doc.body, 'Z', { ctrlKey: true, shiftKey: true });
+    press(doc.body, 'y', { metaKey: true });
+    press(doc.body, 'd', { ctrlKey: true });
+    press(doc.body, 'z', { ctrlKey: true, altKey: true });
+    press(doc.body, 'z');
+    assert.deepEqual(keys().map(({ key, shift }) => [key, shift]), [['z', false], ['z', true], ['y', false], ['d', false]]);
+
+    press(doc.body, 'Delete');
+    press(layer().querySelector('.pbx-ins[data-i="1"]'), 'Delete');
+    assert.equal(keys().length, 4, 'Delete away from a block\'s button: nothing');
+    const pick = layer().querySelector('.pbx-pick[data-i="1"]');
+    assert.equal(press(pick, 'Backspace'), true);
+    press(pick, 'Delete', { shiftKey: true });
+    assert.deepEqual(keys().slice(4).map(({ key, i }) => [key, i]), [['Backspace', 1]]);
+    assert.ok(sent.filter((s) => s.m.type === 'key').every((s) => s.m.nonce === 'b'.repeat(32)));
+    for (const k of sent.filter((s) => s.m.type === 'key')) {
+        assert.notEqual(trusted({ origin: ORIGIN, source: shownWin, data: { ...k.m, nonce: 'a'.repeat(32) } }, ctx), null, 'the editor believes what the frame sends');
+    }
+});
+
+// a builder with an editor that counts its layout as the server does: every change one version more
+function undoRig(t) {
+    globalThis.window = { location: { origin: ORIGIN } };
+    globalThis.requestAnimationFrame = (f) => f();
+    globalThis.document = { activeElement: null };
+    t.after(() => {
+        delete globalThis.window;
+        delete globalThis.requestAnimationFrame;
+        delete globalThis.document;
+    });
+    const b = builder({ preview: '/p', say: { removed: 'Đã xóa khối “:name”', undo_stale: 'STALE', redo_stale: 'RSTALE', undo_refused: 'REFUSED', undone: 'UNDONE', redone: 'REDONE', call_lost: 'LOST', call_error: 'ERROR', err_419: 'E419', err_403: 'E403', err_404: 'E404' }, lib: {} });
+    b.$nextTick = (f) => f();
+    b.$refs = {};
+    b.$root = { querySelector: () => null };
+    b.liveCount = () => b.$wire.blocks.length;
+    b.readNames = () => {
+        b.names = b.$wire.blocks.map((x) => x.type);
+    };
+    b.load = () => {};
+    b.forms = { redrawn: () => {} };
+    const calls = [];
+    // one update of the editor: what it changes, then Livewire's end of it (commit hook), then its answer
+    const land = (change) => {
+        const cb = {};
+        b.committing({ component: { id: 'ed' }, succeed: (f) => (cb.s = f), respond: (f) => (cb.r = f) });
+        const before = JSON.stringify(b.$wire.blocks);
+        const out = change();
+        if (JSON.stringify(b.$wire.blocks) !== before) {
+            b.$wire.layoutVersion++;
+        }
+        cb.s?.();
+        cb.r?.();
+
+        return out;
+    };
+    b.$wire = {
+        $id: 'ed', locale: 'vi', title: 'T', prose: false, layoutVersion: 0, layoutEpoch: 1,
+        blocks: [{ type: 'cta', props: { heading: 'Liên hệ / “Báo giá”' } }, { type: 'hero', props: [] }],
+        removeBlock: async (i, ref, quiet) => land(() => {
+            calls.push(['removeBlock', i, quiet]);
+            b.$wire.blocks = b.$wire.blocks.filter((_, k) => k !== i);
+        }),
+        duplicateBlock: async (i) => land(() => {
+            calls.push(['duplicateBlock', i]);
+            b.$wire.blocks = [...b.$wire.blocks.slice(0, i + 1), b.$wire.blocks[i], ...b.$wire.blocks.slice(i + 1)];
+
+            return i + 1;
+        }),
+        restoreLayout: async (json, base) => land(() => {
+            calls.push(['restoreLayout', base]);
+            if (base !== b.$wire.layoutVersion || b.refuse) {
+                return null;
+            }
+            b.$wire.blocks = JSON.parse(json);
+
+            return b.$wire.layoutVersion + 1;
+        }),
+    };
+    b.readNames();
+    b.count = 2;
+    b.track();
+
+    return { b, calls, land };
+}
+
+test('a delete asks nothing, says «Đã xóa khối “…”» with «Hoàn tác», and that puts the block back', async (t) => {
+    const { b, calls } = undoRig(t);
+    const first = JSON.stringify(b.$wire.blocks);
+    assert.equal(b.canUndo(), false, 'nothing to undo yet');
+
+    await b.remove(0);
+    assert.deepEqual(calls, [['removeBlock', 0, true]], 'the editor says nothing itself');
+    assert.equal(b.toast.text, 'Đã xóa khối “cta”');
+    assert.equal(b.toast.undo, true);
+    assert.equal(b.canUndo(), true);
+
+    await b.toastUndo();
+    assert.equal(JSON.stringify(b.$wire.blocks), first, 'the same layout, slashes and marks and all');
+    assert.deepEqual(calls.at(-1), ['restoreLayout', 1], 'from the version the server last told');
+    assert.equal(b.toast, null);
+    assert.equal(b.canRedo(), true);
+
+    await b.step(1);
+    assert.equal(b.$wire.blocks.length, 1, 'forward again');
+    assert.equal(b.canRedo(), false);
+});
+
+test('a field typed in and then a block deleted: the field goes first as its own step, the delete\'s «Hoàn tác» keeps it', async (t) => {
+    const { b, calls, land } = undoRig(t);
+    // the panel's field (deferred: wire:model) — typed here, sent with the editor's next request
+    let typedHeading = null;
+    b.$wire.$commit = async () => land(() => {
+        calls.push(['$commit']);
+        if (typedHeading !== null) {
+            b.$wire.blocks = b.$wire.blocks.map((x, k) => (k === 0 ? { ...x, props: { heading: typedHeading } } : x));
+            typedHeading = null;
+        }
+    });
+    typedHeading = 'Mới gõ';
+    b.typed({ target: { closest: () => null } });
+    await b.remove(1);
+    assert.deepEqual(calls, [['$commit'], ['removeBlock', 1, true]], 'the field\'s change went on its own, before the delete');
+    assert.equal(b.hist.past.length, 2, 'two steps: the field, then the delete');
+    await b.toastUndo();
+    assert.deepEqual(b.$wire.blocks.map((x) => x.type), ['cta', 'hero'], 'the block is back');
+    assert.equal(b.$wire.blocks[0].props.heading, 'Mới gõ', 'and the typed heading stays');
+
+    // typing in «Tìm khối» is not a change of the page
+    b.dirty = false;
+    b.typed({ target: { closest: (q) => (q === 'input[type=search]' ? {} : null) } });
+    assert.equal(b.dirty, false);
+});
+
+test('a click that left a field waits for the field\'s change before its own call (never one request)', async (t) => {
+    const { b, calls, land } = undoRig(t);
+    let release;
+    b.$wire.$commit = () => new Promise((go) => {
+        release = () => {
+            land(() => {
+                calls.push(['$commit']);
+                b.$wire.blocks = [{ type: 'cta', props: { heading: 'Gõ' } }, ...b.$wire.blocks.slice(1)];
+            });
+            go();
+        };
+    });
+    b.typed({ target: { closest: () => null } });
+    b.flush(); // the field's change event, as the pointer goes down on «Xóa»
+    const going = b.remove(1);
+    await new Promise((r) => setTimeout(r, 0));
+    assert.deepEqual(calls, [], 'the delete waits');
+    release();
+    await going;
+    assert.deepEqual(calls, [['$commit'], ['removeBlock', 1, true]]);
+    assert.equal(b.hist.past.length, 2);
+});
+
+test('a field\'s change that could not go (offline) stays to go first next time', async (t) => {
+    const { b, calls, land } = undoRig(t);
+    let fail = true;
+    b.$wire.$commit = async () => {
+        if (fail) {
+            throw new Error('offline');
+        }
+        return land(() => calls.push(['$commit']));
+    };
+    b.typed({ target: { closest: () => null } });
+    await b.flush();
+    assert.equal(b.dirty, true, 'still to send');
+    fail = false;
+    await b.remove(1);
+    assert.deepEqual(calls, [['$commit'], ['removeBlock', 1, true]]);
+});
+
+test('a delete that changed nothing says nothing (its «Hoàn tác» would take back the step before)', async (t) => {
+    const { b, calls } = undoRig(t);
+    await b.dup(0);
+    await b.remove(9);
+    assert.deepEqual(calls.at(-1), ['removeBlock', 9, true]);
+    assert.equal(b.toast, null, 'no «Đã xóa khối»');
+    assert.equal(b.hist.past.length, 1, 'only the copy is a step');
+});
+
+test('the delete\'s «Hoàn tác» undoes only while that delete is the last step', async (t) => {
+    const { b, calls } = undoRig(t);
+    await b.remove(1);
+    const toast = b.toast;
+    await b.dup(0);
+    b.toast = toast; // still on screen
+    await b.toastUndo();
+    assert.equal(calls.filter((c) => c[0] === 'restoreLayout').length, 0, 'another change came after: it just closes');
+    assert.equal(b.toast, null);
+});
+
+test('a refused step keeps the history and says why; a change on its way lands first and is a step of its own', async (t) => {
+    const { b, land } = undoRig(t);
+    await b.remove(0);
+    b.refuse = true;
+    await b.step(-1);
+    assert.equal(b.toast.text, 'REFUSED');
+    assert.equal(b.toast.tone, 'error');
+    assert.equal(b.canUndo(), true, 'the history stays');
+    b.refuse = false;
+
+    // a field left by the very click on «Hoàn tác»: its update is on its way when the step starts
+    const cb = {};
+    b.committing({ component: { id: 'ed' }, succeed: (f) => (cb.s = f), respond: (f) => (cb.r = f) });
+    const going = b.step(-1);
+    b.$wire.blocks = [{ type: 'hero', props: { heading: 'Mới' } }];
+    b.$wire.layoutVersion++;
+    cb.s();
+    cb.r();
+    await going;
+    assert.equal(b.toast, null, 'not refused: it waited for the field');
+    assert.deepEqual(b.$wire.blocks, [{ type: 'hero', props: [] }], 'back from the field\'s change');
+    assert.deepEqual([b.hist.past.length, b.hist.future.length], [1, 1], 'the field\'s change was a step of its own, now forward');
+    assert.equal(JSON.parse(b.hist.past[0].json).length, 2, 'one more back: before the delete');
+
+    // the server's version moved without the builder hearing of it: «Trang vừa thay đổi»
+    b.$wire.layoutVersion += 5;
+    b.track = () => {};
+    await b.step(-1);
+    assert.equal(b.toast.text, 'STALE');
+    void land;
+});
+
+test('a layout loaded whole starts the history again; written text goes back as its one formatted-text block', (t) => {
+    const { b, land } = undoRig(t);
+    land(() => {
+        b.$wire.blocks = [];
+    });
+    assert.equal(b.canUndo(), true);
+    b.$wire.layoutEpoch = 2;
+    land(() => {
+        b.$wire.blocks = [{ type: 'cta', props: [] }];
+    });
+    assert.equal(b.canUndo(), false, 'another person\'s change applied: nothing to undo');
+
+    b.$wire.prose = true;
+    b.$wire.bodyHtml = '<p>Xưởng</p>';
+    b.$wire.proseLook = { bg: 'tint' };
+    assert.deepEqual(JSON.parse(b.snapNow()), [{ type: 'richtext_html', props: { bg: 'tint', html: '<p>Xưởng</p>' } }]);
+    b.$wire.bodyHtml = '';
+    b.$wire.proseLook = [];
+    assert.equal(b.snapNow(), '[]');
+});
+
+test('the keys: Ctrl/⌘ + Z back, + Shift + Z or + Y forward, + D a copy; never in a field or a dialog; Delete only at a block', (t) => {
+    const { b } = undoRig(t);
+    const dom = new JSDOM('<div id="ov" role="dialog"><input id="f"><div role="dialog" id="d"><button id="db">x</button></div><ol><li class="pb-row"><button data-pb-pick="1" id="p">B</button><button id="up">↑</button></li></ol><button id="other">x</button><div id="bar"><button id="bb">x</button></div><div contenteditable="true" id="ce"></div></div>');
+    const d = dom.window.document;
+    globalThis.Element = dom.window.Element;
+    t.after(() => delete globalThis.Element);
+    b.$refs = { ov: d.getElementById('ov'), bar: d.getElementById('bar') };
+    const did = [];
+    b.step = (dir) => did.push(['step', dir]);
+    b.dup = (i) => did.push(['dup', i]);
+    b.remove = (i, fromBar) => did.push(['remove', i, fromBar]);
+    const press = (id, key, mods = {}) => {
+        const e = new dom.window.KeyboardEvent('keydown', { key, cancelable: true, ...mods });
+        Object.defineProperty(e, 'target', { value: d.getElementById(id) });
+        b.key(e);
+
+        return e.defaultPrevented;
+    };
+    // heard on the whole document: nothing while the builder is closed
+    b.open = false;
+    assert.equal(press('other', 'z', { ctrlKey: true }), false);
+    assert.equal(did.length, 0);
+    b.open = true;
+    assert.equal(press('other', 'z', { ctrlKey: true }), true);
+    press('other', 'Z', { ctrlKey: true, shiftKey: true });
+    press('other', 'y', { metaKey: true });
+    b.sel = 1;
+    press('other', 'd', { ctrlKey: true });
+    assert.deepEqual(did, [['step', -1], ['step', 1], ['step', 1], ['dup', 1]]);
+
+    assert.equal(press('f', 'z', { ctrlKey: true }), false, 'in a field: the field\'s own undo');
+    press('ce', 'z', { ctrlKey: true });
+    press('db', 'z', { ctrlKey: true });
+    b.sel = null;
+    press('other', 'd', { ctrlKey: true });
+    assert.equal(did.length, 4, 'a field, a writing area, a dialog, nothing chosen: nothing');
+
+    press('other', 'Delete');
+    press('f', 'Backspace');
+    assert.equal(did.length, 4, 'Delete away from a block: nothing');
+    assert.equal(press('p', 'Delete'), true);
+    press('up', 'Backspace');
+    b.sel = 0;
+    press('bb', 'Delete');
+    press('p', 'Delete', { shiftKey: true });
+    assert.deepEqual(did.slice(4), [['remove', 1, false], ['remove', 1, false], ['remove', 0, true]]);
+});
+
+test('a key from the page acts like the same key here; Delete only from a page drawn from the blocks as they are', (t) => {
+    const { b } = undoRig(t);
+    const did = [];
+    b.step = (dir) => did.push(['step', dir]);
+    b.remove = (i, fromBar) => did.push(['remove', i, fromBar]);
+    const win = {};
+    const nonce = 'n'.repeat(32);
+    b.shown = 'a';
+    b.frames.a = { win, nonce, rev: b.rev, print: b.printNow() };
+    const say = (data) => b.message({ origin: ORIGIN, source: win, data: { ...data, nonce } });
+    say({ type: 'key', key: 'z', shift: true });
+    say({ type: 'key', key: 'Delete', i: 1 });
+    b.rev++;
+    say({ type: 'key', key: 'Delete', i: 0 });
+    assert.deepEqual(did, [['step', 1], ['remove', 1, true]]);
+    // a held Ctrl+Z in the page goes on stepping, until a step is refused: then its repeats stop there too
+    b.frames.a.rev = b.rev;
+    say({ type: 'key', key: 'z', shift: false, repeat: true });
+    b.stepStuck = true;
+    say({ type: 'key', key: 'z', shift: false, repeat: true });
+    say({ type: 'key', key: 'y', shift: false, repeat: true });
+    assert.deepEqual(did.slice(2), [['step', -1]], 'no step for a held key after a refusal');
+    say({ type: 'key', key: 'z', shift: false });
+    assert.deepEqual(did.at(-1), ['step', -1], 'a new press tries again');
+});
+
+// The builder with what its methods touch outside themselves faked: the window (a phone-or-tablet width
+// when `narrow`), the document's focus, the editor's calls ($wire), the page in frame `a` (what is
+// posted to it is collected in `told`) and a frame `b` loading the next page.
+function liveBuilder(t, { narrow = false, count = 3 } = {}) {
+    const body = { tagName: 'BODY', getClientRects: () => [], closest: () => null, focus() {} };
+    const doc = { activeElement: body, body, documentElement: { classList: { add() {}, remove() {} } }, querySelector: () => null };
+    globalThis.window = {
+        location: { origin: ORIGIN, href: `${ORIGIN}/admin/content/x/edit` },
+        matchMedia: (q) => ({ matches: narrow && q === '(max-width: 1023px)' }),
+        getComputedStyle: () => ({ getPropertyValue: () => '0px', fontSize: '16px', visibility: 'visible' }),
+    };
+    globalThis.document = doc;
+    t.after(() => {
+        delete globalThis.window;
+        delete globalThis.document;
+    });
+    const b = builder({ preview: '/p', say: {}, lib: {} });
+    const told = [];
+    const shownWin = { postMessage: (m) => told.push(m) };
+    const loadingWin = { postMessage: (m) => told.push(m) };
+    const el = (name, extra = {}) => ({ name, focus() { doc.activeElement = this; }, getClientRects: () => [{}], closest: () => null, disabled: false, ...extra });
+    b.$refs = { live: { dataset: { pbCount: String(count) } }, frame_a: el('frame_a'), frame_b: el('frame_b'), h1fo: el('h1fo'), leftClose: el('leftClose'), rightClose: el('rightClose'), tabLib: el('tabLib') };
+    b.$root = { querySelector: () => null };
+    b.$nextTick = (f) => f();
+    b.forms = { sync() {}, redrawn() {}, retry() {} };
+    b.fitFrame = () => {};
+    b.load = () => {};
+    b.pace = { ask() {}, stop() {} };
+    b.count = count;
+    b.view = 'frame';
+    b.shown = 'a';
+    b.frames.a = { win: shownWin, nonce: 'a'.repeat(32), rev: 0, print: null };
+    // the next page drawn, with `n` blocks: it says ready from frame b and takes the place of frame a
+    const ready = (n = b.count) => {
+        b.loading = 'b';
+        b.frames.b = { win: loadingWin, nonce: 'b'.repeat(32), rev: b.rev, print: null };
+        b.message({ origin: ORIGIN, source: loadingWin, data: { type: 'ready', nonce: 'b'.repeat(32), n, height: 900 } });
+        // the new page is now frame a again, as the test sees it
+        b.frames.a = { ...b.frames.b, win: shownWin };
+        b.shown = 'a';
+    };
+
+    return { b, doc, el, told, ready, selects: () => told.filter((m) => m.type === 'select'), focuses: () => told.filter((m) => m.type === 'focus') };
+}
+
+test('a block action pressed again while the first is on its way does nothing: one block goes, not the next one too', async (t) => {
+    const { b } = liveBuilder(t);
+    const calls = [];
+    const answers = [];
+    b.$wire = { removeBlock: (i) => (calls.push(i), new Promise((r) => answers.push(r))) };
+    // the field typed in (none here) goes first: the call itself leaves a moment later
+    const tick = () => new Promise((r) => setTimeout(r, 0));
+    const pressed = [b.remove(1), b.remove(1)]; // a double click: the second press while the first is out
+    await tick();
+    assert.deepEqual(calls, [1]);
+    answers.forEach((r) => r());
+    await Promise.all(pressed);
+    assert.equal(b.busy, false);
+    // a removal pressed while a copy is on its way does nothing either
+    let copied;
+    b.$wire.duplicateBlock = () => new Promise((r) => { copied = r; });
+    const copy = b.dup(0);
+    const late = b.remove(2);
+    await tick();
+    assert.deepEqual(calls, [1], 'nothing removed while the copy is out');
+    copied(null);
+    answers.forEach((r) => r());
+    await Promise.all([copy, late]);
+});
+
+test('removing a shared block sends the block it means, so a repeat after the first went through takes nothing', async (t) => {
+    const { b } = liveBuilder(t);
+    const sent = [];
+    b.$wire = { $commit: async () => {}, removeBlock: async (...a) => { sent.push(a); } };
+    await b.remove(1, false, '01ABC');
+    await b.remove(2);
+    assert.deepEqual(sent.map((a) => a.slice(0, 2)), [[1, '01ABC'], [2, null]]);
+});
+
+test('a block refused by «Thêm Khối» (the page is full) or lost on the way chooses no block', async (t) => {
+    const { b } = liveBuilder(t, { count: 100 });
+    b.$wire = { addBlock: async () => null };
+    b.sel = null;
+    await b.add('hero');
+    assert.equal(b.sel, null, 'not the last block, as if it had just gone in');
+    b.sel = 3;
+    await b.add('hero');
+    assert.equal(b.sel, 3, 'the chosen block stays chosen');
+    b.$wire = { addBlock: async () => { throw new Error('offline'); } };
+    await b.add('hero');
+    assert.equal(b.sel, 3);
+    assert.equal(b.busy, false);
+
+    // added: the block where it went is chosen, and shown on the next page that holds it
+    b.$refs.live.dataset.pbCount = '5';
+    b.$wire = { addBlock: async () => 4 };
+    await b.add('hero');
+    assert.equal(b.sel, 4);
+    assert.equal(b.count, 5);
+    assert.equal(b.showNext, true);
+});
+
+test('the chosen block is shown once, by the first page that holds it, after «Sửa nội dung» or a block added', async (t) => {
+    const { b, ready, selects } = liveBuilder(t, { count: 5 });
+    await b.start(null, false, { sel: 4 });
+    assert.equal(b.sel, 4);
+    ready(3); // an older page, without block 4 yet
+    assert.deepEqual(selects().at(-1), { i: 4, show: false, type: 'select', nonce: 'b'.repeat(32) });
+    ready(5);
+    assert.equal(selects().at(-1).show, true, 'scrolled to');
+    ready(5);
+    assert.equal(selects().at(-1).show, false, 'once: the member’s own scroll is kept after');
+
+    b.close(false);
+    assert.equal(b.showNext, false);
+});
+
+test('at 1023px and below «Sửa nội dung» opens the panel with the block’s form, «Thêm khối» the one with the blocks', async (t) => {
+    const narrow = liveBuilder(t, { narrow: true });
+    await narrow.b.start(null, false, { sel: 1 });
+    assert.equal(narrow.b.drawer, 'right');
+    assert.equal(narrow.doc.activeElement.name, 'rightClose', 'its close button takes the focus');
+    narrow.b.close(false);
+    await narrow.b.start(null, false, { tab: 'lib' });
+    assert.equal(narrow.b.drawer, 'left');
+    assert.equal(narrow.doc.activeElement.name, 'leftClose');
+    narrow.b.close(false);
+    await narrow.b.start(null, false);
+    assert.equal(narrow.b.drawer, null, 'opened by itself: no panel');
+});
+
+test('on a wide screen the panels are there already: no drawer opens', async (t) => {
+    const wide = liveBuilder(t);
+    await wide.b.start(null, false, { sel: 1 });
+    assert.equal(wide.b.drawer, null);
+    assert.equal(wide.doc.activeElement.name, 'h1fo');
+});
+
+test('the focus a block going in left for the next page is not taken back once the member is elsewhere', (t) => {
+    const { b, doc, el, ready, focuses } = liveBuilder(t);
+    b.open = true;
+    const placed = () => {
+        b.refocus = { i: 1, ins: false };
+    };
+
+    // nothing touched since: the page drawn next has the focus on the block
+    placed();
+    doc.activeElement = doc.body;
+    ready();
+    assert.deepEqual(focuses().map((m) => m.i), [1]);
+
+    // typing in the panel: dropped, the keys stay in the field
+    placed();
+    b.typed();
+    ready();
+    assert.equal(focuses().length, 1);
+
+    // the focus went into a panel (a click on a field)
+    placed();
+    const field = el('field', { closest: (s) => (s === '#pb-left, #pb-right' ? {} : null) });
+    b.focusIn({ target: field });
+    ready();
+    assert.equal(focuses().length, 1);
+
+    // the focus is in a field when the page arrives, without a key yet
+    placed();
+    doc.activeElement = field;
+    ready();
+    assert.equal(focuses().length, 1);
+    assert.equal(doc.activeElement, field, 'the field keeps it');
+
+    // a failed load, or the builder closed: dropped, no later page takes it
+    placed();
+    b.failed(429, 5);
+    doc.activeElement = doc.body;
+    ready();
+    assert.equal(focuses().length, 1);
+    placed();
+    b.close(false);
+    b.open = true;
+    ready();
+    assert.equal(focuses().length, 1);
+});
+
+test('«Nhân bản» gives the focus back to the button pressed, which was disabled while the copy was made', async (t) => {
+    const { b, doc, el } = liveBuilder(t);
+    const barDup = el('barDup');
+    const railDup = el('railDup');
+    b.$refs.bar = { querySelector: (s) => (s === '[data-pb-bar-dup]' ? barDup : null), contains: () => false };
+    b.$root = { querySelector: (s) => (s === '[data-pb-dup="1"]' ? railDup : null) };
+    b.$refs.live.dataset.pbCount = '4';
+    b.$wire = { duplicateBlock: async (i) => { doc.activeElement = doc.body; return i + 1; } };
+    doc.activeElement = barDup;
+    await b.dup(1, true);
+    assert.equal(doc.activeElement, barDup);
+    assert.equal(b.sel, 2);
+
+    doc.activeElement = railDup;
+    await b.dup(1);
+    assert.equal(doc.activeElement, railDup);
+
+    // refused (the page is full): the focus comes back all the same
+    b.$wire = { duplicateBlock: async () => { doc.activeElement = doc.body; return null; } };
+    doc.activeElement = railDup;
+    await b.dup(1);
+    assert.equal(doc.activeElement, railDup);
+
+    // the member went on meanwhile: left there
+    const other = el('other');
+    b.$wire = { duplicateBlock: async () => { doc.activeElement = other; return 2; } };
+    doc.activeElement = railDup;
+    await b.dup(1);
+    assert.equal(doc.activeElement, other);
+});
+
+test('a key held down acts once: Delete takes one block and Ctrl+D makes one copy, in the builder and from the page', async (t) => {
+    const { b } = undoRig(t);
+    b.open = true;
+    const dom = new JSDOM('<div id="ov" role="dialog"><ol><li class="pb-row"><button data-pb-pick="1" id="p">B</button></li></ol><div id="bar"><button id="bb">x</button></div><button id="other">x</button></div>');
+    const d = dom.window.document;
+    globalThis.Element = dom.window.Element;
+    t.after(() => delete globalThis.Element);
+    b.$refs = { ov: d.getElementById('ov'), bar: d.getElementById('bar') };
+    const did = [];
+    b.step = (dir) => did.push(['step', dir]);
+    b.dup = (i) => did.push(['dup', i]);
+    b.remove = (i, fromBar) => did.push(['remove', i, fromBar]);
+    const press = (id, key, mods = {}) => {
+        const e = new dom.window.KeyboardEvent('keydown', { key, cancelable: true, ...mods });
+        Object.defineProperty(e, 'target', { value: d.getElementById(id) });
+        b.key(e);
+
+        return e.defaultPrevented;
+    };
+    b.sel = 1;
+    press('p', 'Delete');
+    assert.equal(press('p', 'Delete', { repeat: true }), true, 'the repeat is used up, not passed on');
+    press('p', 'Backspace', { repeat: true });
+    press('bb', 'Delete', { repeat: true });
+    press('other', 'd', { ctrlKey: true });
+    assert.equal(press('other', 'd', { ctrlKey: true, repeat: true }), true, 'the browser\'s own Ctrl+D is kept off too');
+    press('other', 'z', { ctrlKey: true, repeat: true });
+    assert.deepEqual(did, [['remove', 1, false], ['dup', 1], ['step', -1]], 'one delete, one copy; a held Ctrl+Z goes on stepping back');
+    // a step refused (or its call lost): the repeats stop sending it; a new press tries again
+    b.stepStuck = true;
+    assert.equal(press('other', 'z', { ctrlKey: true, repeat: true }), true);
+    press('other', 'y', { ctrlKey: true, repeat: true });
+    assert.equal(did.length, 3, 'no step for a repeat after a refusal');
+    press('other', 'z', { ctrlKey: true });
+    assert.deepEqual(did.at(-1), ['step', -1]);
+
+    // the page in the frame sends nothing for a repeat of Delete or Ctrl+D
+    const { w, sent, tell, layer, doc } = await bridge(t, [0, 1]);
+    tell({ type: 'init', names: ['A', 'B'], say: SAY });
+    const keys = () => sent.filter((x) => x.m.type === 'key').map(({ m }) => [m.key, m.i ?? null]);
+    const send = (target, key, mods = {}) => {
+        const e = new w.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...mods });
+        target.dispatchEvent(e);
+
+        return e.defaultPrevented;
+    };
+    const pick = layer().querySelector('.pbx-pick[data-i="1"]');
+    send(pick, 'Delete');
+    assert.equal(send(pick, 'Delete', { repeat: true }), true);
+    send(pick, 'Backspace', { repeat: true });
+    send(doc.body, 'd', { ctrlKey: true });
+    send(doc.body, 'd', { ctrlKey: true, repeat: true });
+    send(doc.body, 'z', { ctrlKey: true, repeat: true });
+    assert.deepEqual(keys(), [['Delete', 1], ['d', null], ['z', null]]);
+    assert.equal(sent.filter((x) => x.m.type === 'key').at(-1).m.repeat, true, 'a held Ctrl+Z is said to be held');
+});
+
+test('with the focus dropped on the page\'s body the builder\'s keys still act; a key in another part of the page is not the builder\'s', (t) => {
+    const { b } = undoRig(t);
+    b.open = true;
+    const dom = new JSDOM('<body><div id="ov" role="dialog" tabindex="-1"><button id="first">a</button><button id="last">b</button></div><div role="dialog" id="pick"><input id="q"><button id="pb">x</button></div></body>');
+    const d = dom.window.document;
+    globalThis.Element = dom.window.Element;
+    globalThis.document = d;
+    t.after(() => delete globalThis.Element);
+    const ov = d.getElementById('ov');
+    b.$refs = { ov };
+    b.stops = () => [d.getElementById('first'), d.getElementById('last')];
+    const did = [];
+    b.step = (dir) => did.push(['step', dir]);
+    b.escape = () => did.push(['escape']);
+    const press = (target, key, mods = {}) => {
+        const e = new dom.window.KeyboardEvent('keydown', { key, cancelable: true, ...mods });
+        Object.defineProperty(e, 'target', { value: target });
+        b.key(e);
+
+        return e.defaultPrevented;
+    };
+    assert.equal(press(d.body, 'z', { ctrlKey: true }), true, 'Ctrl+Z right after «Thêm Khối», the button off and the focus gone');
+    press(d.documentElement, 'y', { ctrlKey: true });
+    press(d.body, 'Escape');
+    assert.deepEqual(did, [['step', -1], ['step', 1], ['escape']]);
+
+    // a picker over the builder, outside its layer (a library opened from a field): its keys are its own
+    press(d.getElementById('pb'), 'z', { ctrlKey: true });
+    press(d.getElementById('pb'), 'Escape');
+    assert.equal(press(d.getElementById('pb'), 'Tab'), false);
+    assert.equal(did.length, 3);
+
+    // Tab from the body, or from the layer itself, goes into the layer; Shift+Tab to its last stop
+    d.body.focus();
+    assert.equal(press(d.body, 'Tab'), true);
+    assert.equal(d.activeElement.id, 'first');
+    ov.focus();
+    assert.equal(d.activeElement, ov);
+    assert.equal(press(ov, 'Tab', { shiftKey: true }), true);
+    assert.equal(d.activeElement.id, 'last');
+    // and still round at the ends
+    assert.equal(press(d.activeElement, 'Tab'), true);
+    assert.equal(d.activeElement.id, 'first');
+
+    // a modal open over the builder (the shared-block picker, an x-trap dialog outside the layer) with the
+    // focus dropped on the body: the key is that dialog's, the layout behind it stays as it is
+    const modal = d.createElement('div');
+    modal.setAttribute('aria-modal', 'true');
+    d.body.append(modal);
+    globalThis.window.getComputedStyle = dom.window.getComputedStyle.bind(dom.window);
+    modal.getClientRects = () => [{}];
+    const before = did.length;
+    assert.equal(press(d.body, 'z', { ctrlKey: true }), false);
+    press(d.body, 'Escape');
+    assert.equal(did.length, before, 'nothing done behind the dialog');
+    modal.getClientRects = () => [];
+    // the builder's own layer is a modal too: it never counts as one open over the builder
+    b.$refs.ov.setAttribute('aria-modal', 'true');
+    b.$refs.ov.getClientRects = () => [{}];
+    press(d.body, 'z', { ctrlKey: true });
+    assert.deepEqual(did.at(-1), ['step', -1], 'once it is closed the keys are the builder\'s again');
+    modal.remove();
+
+    b.open = false;
+    const atClose = did.length;
+    press(d.body, 'z', { ctrlKey: true });
+    assert.equal(did.length, atClose, 'closed: nothing');
+});
+
+test('after «Thêm Khối», «Nhân bản» by Ctrl+D or a step, the focus is never left on the page\'s body', async (t) => {
+    const { b, doc, el } = liveBuilder(t, { count: 3 });
+    const ov = el('ov', { contains: (x) => x !== doc.body });
+    b.$refs.ov = ov;
+    const rows = {};
+    b.$root = { querySelector: (q) => rows[q] ?? null };
+
+    // «Thêm Khối»: its button is off while the block goes in (the browser drops the focus): back on it
+    const addBtn = el('addBtn');
+    doc.activeElement = addBtn;
+    b.$wire = { addBlock: async () => { doc.activeElement = doc.body; b.$refs.live.dataset.pbCount = '4'; return 3; } };
+    await b.add('hero');
+    assert.equal(doc.activeElement, addBtn);
+
+    // its button gone meanwhile: the row of the block that went in; no row in view: the layer
+    rows['[data-pb-pick="4"]'] = el('row4');
+    b.$wire = { addBlock: async () => { doc.activeElement = doc.body; addBtn.isConnected = false; b.$refs.live.dataset.pbCount = '5'; return 4; } };
+    doc.activeElement = addBtn;
+    await b.add('hero');
+    assert.equal(doc.activeElement.name, 'row4');
+    b.$wire = { addBlock: async () => { doc.activeElement = doc.body; return null; } };
+    b.sel = null;
+    doc.activeElement = addBtn;
+    await b.add('hero');
+    assert.equal(doc.activeElement, ov);
+
+    // the member went elsewhere meanwhile: left there
+    const other = el('other');
+    b.$wire = { addBlock: async () => { doc.activeElement = other; return 3; } };
+    await b.add('hero');
+    assert.equal(doc.activeElement, other);
+
+    // Ctrl+D with the focus on the page's body (the rail's button not in view): the copy's row
+    rows['[data-pb-pick="2"]'] = el('row2');
+    b.$wire = { duplicateBlock: async () => 2 };
+    doc.activeElement = doc.body;
+    await b.dup(1);
+    assert.equal(doc.activeElement.name, 'row2');
+});
+
+test('a step that takes away the row with the focus gives it to the chosen row or the layer, and a screen reader hears it went', async (t) => {
+    const { b } = undoRig(t);
+    const body = { tagName: 'BODY' };
+    document.body = body;
+    window.getComputedStyle = () => ({ visibility: 'visible' });
+    const el = (name) => ({ name, isConnected: true, disabled: false, focus() { document.activeElement = this; }, getClientRects: () => [{}], closest: () => null });
+    const ov = el('ov');
+    ov.contains = (x) => x !== body;
+    b.$refs = { ov };
+    const rows = {};
+    b.$root = { querySelector: (q) => rows[q] ?? null };
+    b.sel = 1;
+    await b.dup(1); // the copy is chosen: block 2
+    assert.equal(b.sel, 2);
+    const row2 = el('row2');
+    row2.focus();
+    const restore = b.$wire.restoreLayout;
+    b.$wire.restoreLayout = async (...a) => {
+        // the row with the focus leaves the page: the browser puts the focus on the body
+        row2.isConnected = false;
+        document.activeElement = body;
+
+        return restore(...a);
+    };
+    assert.equal(await b.step(-1), true);
+    assert.equal(b.said, 'UNDONE');
+    assert.equal(b.sel, null, 'none was chosen then');
+    assert.equal(document.activeElement, ov, 'no row of it in view: the layer, where Ctrl+Shift+Z and Tab still work');
+
+    // a click on an empty part of the builder (Safari focuses no button on a click): the focus on the body
+    rows[`[data-pb-pick="${b.hist.future.at(-1).sel}"]`] = el('chosenRow');
+    document.activeElement = body;
+    b.$wire.restoreLayout = restore;
+    assert.equal(await b.step(1), true);
+    assert.equal(b.said, 'REDONE');
+    assert.equal(b.sel, b.hist.now.sel);
+    assert.equal(document.activeElement.name, 'chosenRow', 'the row of the block chosen then');
+});
+
+test('a step or a delete whose call did not come back says so in plain words; a redo says redo', async (t) => {
+    const { b } = undoRig(t);
+    await b.remove(0);
+    const restore = b.$wire.restoreLayout;
+    const fail = (status) => {
+        b.$wire.restoreLayout = async () => {
+            throw { status, body: null, json: null, errors: null };
+        };
+    };
+    for (const [status, text] of [[null, 'LOST'], [419, 'E419'], [403, 'E403'], [500, 'ERROR'], [413, 'ERROR']]) {
+        fail(status);
+        assert.equal(await b.step(-1), false);
+        assert.deepEqual([b.toast.text, b.toast.tone], [text, 'error'], `status ${status}`);
+        assert.equal(b.canUndo(), true, 'the history stays');
+        assert.equal(b.said, '', 'nothing said as done');
+        assert.equal(b.stepStuck, true, 'a held key stops sending the step');
+    }
+    b.$wire.restoreLayout = restore;
+    assert.equal(await b.step(-1), true);
+    assert.equal(b.stepStuck, false, 'a step that went frees the held key again');
+    await b.remove(0);
+    b.$wire.restoreLayout = async () => null;
+    assert.equal(await b.step(-1), false);
+    assert.equal(b.stepStuck, true, 'refused by the editor: a held key stops too');
+    b.$wire.restoreLayout = restore;
+    assert.equal(await b.step(-1), true);
+    assert.equal(b.stepStuck, false);
+
+    // refused because the page changed meanwhile (another change landed first): a redo says it could not
+    // be redone, an undo that it could not be undone
+    b.$wire.restoreLayout = async () => {
+        b.$wire.layoutVersion++;
+
+        return null;
+    };
+    assert.equal(await b.step(1), false);
+    assert.equal(b.toast.text, 'RSTALE');
+    assert.equal(await b.step(-1), false);
+    assert.equal(b.toast.text, 'STALE');
+    // a layout the editor does not take: the same words both ways (they name no direction)
+    b.$wire.restoreLayout = async () => null;
+    assert.equal(await b.step(-1), false);
+    assert.equal(b.toast.text, 'REFUSED');
+
+    // a delete lost on the way says so, and nothing is taken back by a «Hoàn tác» that is not there
+    b.$wire.removeBlock = async () => {
+        throw { status: null };
+    };
+    b.toast = null;
+    await b.remove(0);
+    assert.deepEqual([b.toast.text, b.toast.undo ?? false], ['LOST', false]);
+});
+
+/** A «Mã trang» part inside a stand-in builder (the builder's code, toast, flush, closeCode and lost). */
+function codePart(wire) {
+    const part = pageCode({ say: { count: ':n đoạn', copied: 'COPIED', copy_fail: 'BLOCKED', call_err: 'CALL' } });
+    Object.assign(part, {
+        code: true,
+        toast: null,
+        toastSeq: 0,
+        closed: 0,
+        flushed: 0,
+        $refs: {},
+        $nextTick: (f) => f(),
+        $wire: wire,
+        flush: async () => {
+            part.flushed++;
+        },
+        closeCode() {
+            this.code = false;
+            this.closed++;
+        },
+        lost() {
+            this.toast = { text: 'LOST', tone: 'error' };
+        },
+    });
+
+    return part;
+}
+
+test('«Mã trang» reads the text afresh after the fields still being sent, and says when it cannot', async () => {
+    let n = 0;
+    const part = codePart({ pageCode: async () => (n++ === 0 ? { text: 'T', segments: 3, data: null } : Promise.reject(new Error('lost'))) });
+    await part.load();
+    assert.equal(part.flushed, 1);
+    assert.equal(part.state, 'ready');
+    assert.equal(part.text, 'T');
+    assert.equal(part.countText(), '3 đoạn');
+    assert.equal(part.data, null, 'no technical tab without data');
+    await part.load();
+    assert.equal(part.state, 'error');
+});
+
+test('«Mã trang» checks a paste once typing stops and keeps only the newest answer', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const asked = [];
+    const answers = [];
+    const part = codePart({ checkPageCode: (text) => new Promise((go) => { asked.push(text); answers.push(go); }) });
+
+    part.paste = 'a';
+    part.typedPaste();
+    part.paste = 'ab';
+    part.typedPaste();
+    assert.equal(part.checking, true);
+    t.mock.timers.tick(CODE_WAIT);
+    assert.deepEqual(asked, ['ab'], 'one call for the last text');
+    part.paste = 'abc';
+    part.typedPaste();
+    t.mock.timers.tick(CODE_WAIT);
+    answers[0]({ ok: true, tone: 'ok', lines: ['OLD'] });
+    await Promise.resolve();
+    assert.equal(part.report, null, 'an older answer is dropped');
+    answers[1]({ ok: false, tone: 'error', lines: ['NO'] });
+    await new Promise((go) => setImmediate(go));
+    assert.deepEqual(part.report.lines, ['NO']);
+    assert.equal(part.canApply(), false, 'an error blocks «Áp dụng»');
+
+    part.paste = '   ';
+    part.typedPaste();
+    assert.equal(part.report, null);
+    assert.equal(part.checking, false);
+});
+
+test('«Áp dụng» sends the paste, then empties the box and closes the drawer; a refusal stays with its words', async () => {
+    const sent = [];
+    let answer = { ok: true, tone: 'ok', lines: ['OK'] };
+    const part = codePart({ applyPageCode: async (text) => (sent.push(text), answer) });
+    part.paste = '[#a.b] x';
+    part.report = { ok: true, tone: 'ok', lines: ['OK'] };
+    await part.apply();
+    assert.deepEqual(sent, ['[#a.b] x']);
+    assert.equal(part.paste, '');
+    assert.equal(part.closed, 1);
+
+    answer = { ok: false, tone: 'error', lines: ['GONE'] };
+    part.paste = '[#a.b] y';
+    part.report = { ok: true, tone: 'ok', lines: ['OK'] };
+    await part.apply();
+    assert.equal(part.closed, 1);
+    assert.deepEqual(part.report.lines, ['GONE']);
+    assert.equal(part.paste, '[#a.b] y');
+});
+
+test('«Sao chép» says when the browser blocks the clipboard and selects the text instead', async () => {
+    const part = codePart({});
+    let selected = false;
+    part.$refs.out = { focus() {}, select() { selected = true; } };
+    part.text = 'T';
+    const had = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    Object.defineProperty(globalThis, 'navigator', { value: { clipboard: { writeText: async () => { throw new Error('denied'); } } }, configurable: true });
+    try {
+        await part.copy();
+    } finally {
+        if (had) {
+            Object.defineProperty(globalThis, 'navigator', had);
+        }
+    }
+    assert.equal(part.toast.text, 'BLOCKED');
+    assert.equal(part.toast.tone, 'error');
+    assert.equal(selected, true);
+});
+
+// A click on the page also marks the field that holds what was clicked (board 27).
+const field = (value, src = '') => ({ value, src });
+
+test('the field for what was clicked: the exact words first, then the words held once HTML and spacing are set aside', () => {
+    const fields = [field('Dịch vụ của chúng tôi'), field('Dịch vụ'), field('<p>Chúng tôi <strong>làm</strong>\n web</p>')];
+    assert.equal(matchField(fields, { text: '  Dịch vụ ', img: '' }), 1, 'exact (trimmed) beats a longer value holding it');
+    assert.equal(matchField(fields, { text: 'Chúng tôi làm web', img: '' }), 2, 'HTML stripped');
+    assert.equal(matchField(fields, { text: 'làm web', img: '' }), 2, 'held inside a value');
+    assert.equal(matchField([field('Xem'), field('Xem thêm')], { text: 'Xem thêm chi tiết', img: '' }), 1,
+        'words that hold a value: the value that covers most of them');
+    assert.equal(matchField([field('Đọc'), field('ab')], { text: 'ab cd', img: '' }), -1, 'a value under 3 characters is never found inside the words');
+    assert.equal(matchField([field('Giới thiệu')], { text: 'Liên hệ', img: '' }), -1, 'no match: nothing (never a guess)');
+    assert.equal(matchField([field('ab cd')], { text: 'b', img: '' }), -1, 'words under 3 characters are found only exactly');
+    assert.equal(matchField([], { text: 'x', img: '' }), -1);
+    assert.equal(matchField([field('Tom & Jerry')], { text: 'Tom & Jerry', img: '' }), 0);
+    assert.equal(matchField([field('Tom &amp; Jerry, ngày')], { text: 'Tom & Jerry', img: '' }), 0, 'entities read as their characters');
+});
+
+test('the field for what was clicked: the shortest value holding the words wins; a picture by its file name', () => {
+    const fields = [field('Thiết kế website chuyên nghiệp cho doanh nghiệp'), field('Thiết kế website chuyên nghiệp'), field('website chuyên nghiệp nhé')];
+    assert.equal(matchField(fields, { text: 'website chuyên', img: '' }), 2, 'shortest');
+    const pics = [field('', '/m/abc/hero-111111111111.webp?w=320'), field('', '/m/abc/team-222222222222.webp?w=320')];
+    assert.equal(matchField(pics, { text: '', img: 'team-222222222222.webp' }), 1);
+    assert.equal(matchField(pics, { text: '', img: 'other-3.webp' }), -1);
+    assert.equal(matchField([field('Đội ngũ'), ...pics], { text: '', img: 'hero-111111111111.webp' }), 1, 'words are not looked at for a picture');
+});
+
+test('a hint is believed only as words or a file name of bounded length; a bad one is dropped, the choice kept', () => {
+    assert.deepEqual(fieldHint({ text: 'Xin chào', img: '' }), { text: 'Xin chào', img: '' });
+    assert.deepEqual(fieldHint({ img: 'a.webp' }), { text: '', img: 'a.webp' });
+    for (const bad of [null, 'x', [], { text: 5 }, { text: 'x'.repeat(301) }, { img: 'x'.repeat(201) }, { text: '  ', img: '' }, { text: 'x', img: {} }]) {
+        assert.equal(fieldHint(bad), null, JSON.stringify(bad));
+    }
+    const at = (data) => trusted(msg({ nonce: 'a'.repeat(32), type: 'select', i: 1, kb: false, ...data }), ctx);
+    assert.deepEqual(at({ hint: { text: 'Xin chào', img: '' } }).hint, { text: 'Xin chào', img: '' });
+    const big = at({ hint: { text: 'x'.repeat(5000), img: '' } });
+    assert.deepEqual([big.i, 'hint' in big], [1, false], 'oversize: the block is chosen, no field looked for');
+    assert.equal('hint' in at({ hint: { text: ['x'] } }), false, 'not a string');
+    assert.equal(trusted(msg({ nonce: 'a'.repeat(32), type: 'select', i: 1, hint: { text: 'Xin chào' } }, { origin: 'https://evil.test' }), ctx), null, 'another origin: nothing');
+});
+
+test('the frame says what was under the pointer in the chosen block: the smallest element with words, a picture\'s file name; never from the keyboard', async (t) => {
+    const { w, doc, sent, tell, layer } = await bridge(t, [0, 1]);
+    tell({ type: 'init', names: ['A', 'B'], say: SAY });
+    // block 1 is at 100..200: a heading over the top half, a picture under it
+    const sec = doc.querySelector('[data-pb-i="1"]');
+    sec.innerHTML = '<div><h2>  Dịch vụ <em>web</em> </h2><img src="https://cdn.test/m/abc/team-222222222222.webp?w=640"></div>';
+    const rect = (el, top, h) => (el.getBoundingClientRect = () => ({ top, left: 0, right: 1000, bottom: top + h, width: 1000, height: h }));
+    rect(sec.firstChild, 100, 100);
+    rect(sec.querySelector('h2'), 100, 50);
+    sec.querySelector('em').getBoundingClientRect = () => ({ top: 110, left: 400, right: 450, bottom: 130, width: 50, height: 20 });
+    rect(sec.querySelector('img'), 150, 50);
+    const pick = layer().querySelector('.pbx-pick[data-i="1"]');
+    const click = (x, y, detail = 1) => pick.dispatchEvent(new w.MouseEvent('click', { bubbles: true, detail, clientX: x, clientY: y }));
+    const last = () => sent.filter((s) => s.m.type === 'select').at(-1).m;
+
+    click(100, 120);
+    assert.deepEqual(last().hint, { text: 'Dịch vụ web', img: '' }, 'the heading, spacing folded');
+    click(420, 120);
+    assert.deepEqual(last().hint, { text: 'web', img: '' }, 'the smallest element there');
+    click(100, 170);
+    assert.deepEqual(last().hint, { text: '', img: 'team-222222222222.webp' });
+    pick.click();
+    assert.equal('hint' in last(), false, 'a keyboard pick says nothing more');
+    assert.equal(last().kb, true);
+    click(100, 120);
+    assert.notEqual(trusted({ origin: ORIGIN, source: loadingWin, data: { ...last(), nonce: 'b'.repeat(32) } }, { ...ctx, frames: { shown: frames.loading, loading: null } }), null, 'the editor believes it');
+});
+
+function panelDom(t) {
+    const dom = new JSDOM(`<!doctype html><body><div id="pb-right"><div class="pb-form">
+        <label>Tiêu đề <input type="text" wire:model="blocks.1.props.title"></label>
+        <label>Mô tả <textarea wire:model.blur="blocks.1.props.text"></textarea></label>
+        <label>Ảnh <span data-picker-home><img class="image-prop__preview" src="/m/abc/team-222222222222.webp?w=320"><button type="button" wire:click="openBlockImagePicker('1.props.image')">Chọn</button></span></label>
+        <fieldset class="prop-list"><div class="prop-list__item"><label>Nhãn <input type="text" wire:model="blocks.1.props.items.0.label"></label></div></fieldset>
+        <label>Khác <input type="text" wire:model="blocks.10.props.title"></label>
+        <label>Kiểu <input type="radio" wire:model="blocks.1.props.align" value="Dịch vụ"></label>
+    </div></div><button id="out">x</button></body>`, { url: `${ORIGIN}/admin`, pretendToBeVisual: true });
+    const w = dom.window;
+    const d = w.document;
+    d.querySelector('[wire\\:model="blocks.1.props.title"]').value = 'Dịch vụ';
+    d.querySelector('textarea').value = '<p>Chúng tôi <b>làm</b> web</p>';
+    d.querySelector('[wire\\:model="blocks.1.props.items.0.label"]').value = 'Gói Cơ bản';
+    d.querySelector('[wire\\:model="blocks.10.props.title"]').value = 'Dịch vụ';
+    const scrolled = [];
+    w.Element.prototype.getClientRects = function () {
+        return [{}];
+    };
+    w.Element.prototype.scrollIntoView = function (o) {
+        scrolled.push([this.textContent.trim().split(/\s/)[0], o]);
+    };
+    w.matchMedia = (q) => ({ matches: q.includes('reduce') });
+    const names = ['window', 'document', 'Node', 'requestAnimationFrame'];
+    for (const name of names) {
+        globalThis[name] = name === 'window' ? w : name === 'document' ? d : w[name];
+    }
+    t.after(() => {
+        for (const name of names) {
+            delete globalThis[name];
+        }
+        w.close();
+    });
+
+    return { w, d, panel: d.getElementById('pb-right'), scrolled };
+}
+
+test('the panel reads block i\'s fields by wire:model only, a picture by its «Chọn ảnh» call', (t) => {
+    const { panel } = panelDom(t);
+    const fields = fieldsIn(panel, 1);
+    assert.deepEqual(fields.map((f) => f.value), ['Dịch vụ', '<p>Chúng tôi <b>làm</b> web</p>', '', 'Gói Cơ bản'],
+        'not block 10, not a choice button');
+    assert.equal(fields[2].src, '/m/abc/team-222222222222.webp?w=320');
+    assert.equal(fields[3].at.className, 'prop-list__item', 'a list\'s field is marked by its item card');
+    assert.equal(fields[0].at.tagName, 'LABEL');
+});
+
+test('a click on the page marks the field holding it and shows it; the mark goes at a click elsewhere or the next choice', async (t) => {
+    const { w, d, panel, scrolled } = panelDom(t);
+    const marked = () => Array.from(d.querySelectorAll('.pb-hit')).map((el) => el.textContent.trim().split(/\s/)[0]);
+
+    let at = await markHint(panel, 1, { text: 'Dịch vụ', img: '' });
+    assert.deepEqual(marked(), ['Tiêu'], 'block 1\'s field, not block 10\'s');
+    assert.deepEqual(scrolled.at(-1), ['Tiêu', { block: 'nearest', behavior: 'auto' }], 'no motion when the system asks for less');
+
+    // a click inside the field keeps it; elsewhere takes it away
+    at.querySelector('input').dispatchEvent(new w.Event('pointerdown', { bubbles: true }));
+    assert.deepEqual(marked(), ['Tiêu']);
+    d.getElementById('out').dispatchEvent(new w.Event('pointerdown', { bubbles: true }));
+    assert.deepEqual(marked(), []);
+
+    at = await markHint(panel, 1, { text: 'làm web', img: '' });
+    assert.deepEqual(marked(), ['Mô']);
+    await markHint(panel, 1, { text: 'Gói Cơ bản', img: '' });
+    assert.deepEqual(marked(), ['Nhãn'], 'the next choice moves the mark: one at a time; a list item\'s card');
+    await markHint(panel, 1, { text: '', img: 'team-222222222222.webp' });
+    assert.deepEqual(marked(), ['Ảnh']);
+    assert.equal(await markHint(panel, 1, { text: 'Không có ở đây', img: '' }), null);
+    assert.deepEqual(marked(), [], 'no match: nothing marked');
+    assert.equal(await markHint(panel, 1, { text: 'Dịch vụ', img: '' }, () => false), null, 'the block was let go meanwhile');
+    assert.deepEqual(marked(), []);
+    d.getElementById('out').focus();
+    await markHint(panel, 1, { text: 'Dịch vụ', img: '' });
+    d.querySelector('textarea').focus();
+    assert.deepEqual(marked(), [], 'the focus moved elsewhere (the keyboard)');
+});
+
+test('the form not drawn yet: the mark waits a few frames for it, then gives up', async (t) => {
+    const { w, panel } = panelDom(t);
+    let shown = false;
+    w.Element.prototype.getClientRects = function () {
+        return shown ? [{}] : [];
+    };
+    const later = markHint(panel, 1, { text: 'Dịch vụ', img: '' });
+    await new Promise((r) => w.requestAnimationFrame(() => w.requestAnimationFrame(r)));
+    shown = true;
+    assert.equal((await later)?.tagName, 'LABEL');
+    shown = false;
+    assert.equal(await markHint(panel, 1, { text: 'Dịch vụ', img: '' }), null);
+});
+
+test('the builder marks a field for a pointer\'s click on the page only; a keyboard pick keeps its focus and marks nothing', async (t) => {
+    const { w, d } = panelDom(t);
+    const b = builder({ preview: '/p', say: {}, lib: {} });
+    b.$wire = { $id: 'ed', locale: 'vi', title: 'Trang', blocks: [{ type: 'cta' }, { type: 'hero' }] };
+    b.$nextTick = (f) => f();
+    b.$refs = {};
+    const win = {};
+    const nonce = 'n'.repeat(32);
+    b.count = 2;
+    b.shown = 'a';
+    b.frames.a = { win, nonce, rev: b.rev, print: b.printNow() };
+    const click = (data) => b.message({ origin: ORIGIN, source: win, data: { type: 'select', nonce, ...data } });
+    const frame = () => new Promise((r) => w.requestAnimationFrame(r));
+    const marked = () => d.querySelectorAll('.pb-hit').length;
+
+    click({ i: 1, kb: false, hint: { text: 'Dịch vụ', img: '' } });
+    assert.equal(b.sel, 1);
+    await frame();
+    assert.equal(marked(), 1);
+    click({ i: 0, kb: true, hint: { text: 'Dịch vụ', img: '' } });
+    await frame();
+    assert.deepEqual([b.sel, marked()], [0, 0], 'from the keyboard: chosen, nothing marked');
+    click({ i: 1, kb: false, hint: { text: 'x'.repeat(301), img: '' } });
+    await frame();
+    assert.deepEqual([b.sel, marked()], [1, 0], 'a hint too long: chosen, nothing marked');
+});
+
+// The panel's fields in board 27's groups (FieldGroups.php + bsFieldGroups).
+test('field groups: the first opens at the start; a member\'s toggles stay until a click on the page opens only one', () => {
+    const g = fieldGroups('text');
+    assert.deepEqual([g.isOpen('text'), g.isOpen('btn')], [true, false]);
+    g.toggle('btn');
+    g.toggle('text');
+    assert.deepEqual([g.isOpen('text'), g.isOpen('btn')], [false, true], 'each group on its own');
+    g.toggle('media');
+    assert.deepEqual([g.isOpen('btn'), g.isOpen('media')], [true, true], 'several may be open');
+    g.only('media');
+    assert.deepEqual([g.isOpen('text'), g.isOpen('btn'), g.isOpen('media')], [false, false, true]);
+    g.only(null);
+    assert.deepEqual([g.isOpen('text'), g.isOpen('media')], [true, false], 'no field: the first again');
+});
+
+function groupsDom(t) {
+    const dom = new JSDOM(`<!doctype html><body><div id="pb-right"><div class="pb-form"><div class="block-props" data-pb-groups="1">
+        <div class="pb-grp" data-pb-grp="text"><button type="button" aria-controls="g-text">Chữ</button><div id="g-text">
+            <label>Tiêu đề <input type="text" wire:model="blocks.1.props.heading"></label></div></div>
+        <div class="pb-grp" data-pb-grp="btn"><button type="button" aria-controls="g-btn">Nút bấm</button><div id="g-btn" style="display: none">
+            <label>Chữ trên nút <input type="text" wire:model="blocks.1.props.cta_label"></label></div></div>
+    </div></div></div><button id="out">x</button></body>`, { url: `${ORIGIN}/admin`, pretendToBeVisual: true });
+    const w = dom.window;
+    const d = w.document;
+    d.querySelector('[wire\\:model="blocks.1.props.heading"]').value = 'Gia công cơ khí chính xác';
+    d.querySelector('[wire\\:model="blocks.1.props.cta_label"]').value = 'Nhận báo giá';
+    // shown = not inside an element hidden with display: none (as Alpine's x-show hides a group)
+    w.Element.prototype.getClientRects = function () {
+        return this.closest('[style*="display: none"]') ? [] : [{}];
+    };
+    const scrolled = [];
+    w.Element.prototype.scrollIntoView = function () {
+        scrolled.push(this.textContent.trim());
+    };
+    w.matchMedia = () => ({ matches: false });
+    const box = d.querySelector('[data-pb-groups]');
+    // bsFieldGroups on the box, drawing x-show by hand
+    const g = fieldGroups('text');
+    const draw = () => d.querySelectorAll('[data-pb-grp]').forEach((el) => {
+        el.lastElementChild.style.display = g.isOpen(el.dataset.pbGrp) ? '' : 'none';
+    });
+    box.addEventListener('pb-grp', (e) => {
+        g.only(e.detail);
+        draw();
+    });
+    const names = ['window', 'document', 'Node', 'requestAnimationFrame'];
+    for (const name of names) {
+        globalThis[name] = name === 'window' ? w : name === 'document' ? d : w[name];
+    }
+    t.after(() => {
+        for (const name of names) {
+            delete globalThis[name];
+        }
+        w.close();
+    });
+
+    return { d, panel: d.getElementById('pb-right'), g, draw, scrolled };
+}
+
+test('a click on the page opens the group of the field it marks, closes the others, then shows the field', async (t) => {
+    const { d, panel, g, scrolled } = groupsDom(t);
+    const at = await markHint(panel, 1, { text: 'Nhận báo giá', img: '' });
+    assert.equal(at?.textContent.trim(), 'Chữ trên nút');
+    assert.deepEqual([g.isOpen('btn'), g.isOpen('text')], [true, false]);
+    assert.equal(d.getElementById('g-btn').style.display, '', 'the group shows');
+    assert.deepEqual(scrolled, ['Chữ trên nút'], 'scrolled to once its group shows');
+    assert.ok(at.classList.contains('pb-hit'));
+});
+
+test('a member\'s own toggle is kept until the next click on the page; a click with no field opens the first group only', async (t) => {
+    const { panel, g, draw } = groupsDom(t);
+    g.toggle('btn');
+    draw();
+    assert.deepEqual([g.isOpen('text'), g.isOpen('btn')], [true, true], 'kept: nothing on the page was clicked');
+    assert.equal(await markHint(panel, 1, { text: 'Không có ở đây', img: '' }), null);
+    assert.deepEqual([g.isOpen('text'), g.isOpen('btn')], [true, false]);
+    g.toggle('text');
+    g.toggle('btn');
+    draw();
+    assert.equal(await markHint(panel, 1, null), null, 'a click with no hint');
+    assert.deepEqual([g.isOpen('text'), g.isOpen('btn')], [true, false]);
+    assert.equal((await markHint(panel, 1, { text: 'Gia công cơ khí chính xác', img: '' }))?.textContent.trim(), 'Tiêu đề');
+    assert.deepEqual([g.isOpen('text'), g.isOpen('btn')], [true, false]);
+});

@@ -21,13 +21,15 @@ use Illuminate\Support\Str;
  * the post categories under it, or every product category. Each row is keyed by its ulid (never a
  * raw id) and carries what the row and the editor drawer show — names, slugs, descriptions and
  * Google fields per language, the "Thuộc …" parent and the trail above it, the templates, the
- * picture, the item count (items_count) — plus what the viewer may do with it:
+ * picture, the item count (items_count), the two bands around its list (CategoryBands: mode and
+ * block names) — plus what the viewer may do with it:
  *  - locked: a section's root, which always stays at level 1 and is never moved, merged or deleted;
  *  - editable / movable: TaxonomyPolicy update / move, so a member limited to some categories sees
  *    which rows are theirs (and which one their limits name).
  *
  * A fixed number of queries whatever the size of the tree: the categories, their translations,
- * the pictures (when there are any), the sections and the tree version. Rows made before keys
+ * the pictures (when there are any), the bands of the categories that have their own, the sections
+ * and the tree version. Rows made before keys
  * existed (no ulid yet) are left out; their sub-categories show at the outer level.
  */
 final readonly class CategoryScreen
@@ -36,6 +38,7 @@ final readonly class CategoryScreen
         private CategorySections $sections,
         private SiteLocale $locales,
         private MediaUrlResolver $urls,
+        private CategoryBands $bands,
     ) {}
 
     /**
@@ -49,6 +52,7 @@ final readonly class CategoryScreen
         $main = $this->locales->default();
         $translations = $this->translations($ids);
         $covers = $this->covers($ids, $forest);
+        $bands = $this->bands->forCategories($ids);
         $shownSet = array_flip($ids);
 
         $nodes = [];
@@ -57,7 +61,7 @@ final readonly class CategoryScreen
             if (! $row instanceof Taxonomy || $row->ulid === null) {
                 continue;
             }
-            $parent = $id === $section['root'] ? null : $forest->parentOf($id);
+            $parent = in_array($id, self::rootsOf($section), true) ? null : $forest->parentOf($id);
             $parentRow = $parent === null ? null : $forest->get($parent);
             $own = $translations[$id] ?? [];
             $trail = [];
@@ -82,6 +86,7 @@ final readonly class CategoryScreen
                 'listTemplate' => $row->list_template,
                 'detailTemplate' => $row->detail_template,
                 'cover' => $covers[$id] ?? null,
+                'bands' => $bands[$id] ?? CategoryBands::blank(),
                 'items' => $row->items_count,
                 'locked' => $locked,
                 'editable' => Gate::forUser($viewer)->allows('update', $row),
@@ -155,7 +160,9 @@ final readonly class CategoryScreen
         $roots = [];
         if ($section['vocabulary'] === CategorySections::POST_VOCABULARY) {
             foreach ($this->sections->postSections() as $post) {
-                $roots[$post['root']] = $post['key'];
+                foreach ($post['roots'] as $root) {
+                    $roots[$root] ??= $post['key'];
+                }
             }
         }
 
@@ -163,7 +170,8 @@ final readonly class CategoryScreen
     }
 
     /**
-     * The categories the section shows: the root and its branch, or the whole vocabulary.
+     * The categories the section shows: each category it covers with its branch (the first one
+     * first), or the whole vocabulary.
      *
      * @param  array{key: string, label: string, vocabulary: string, root: int|null, prefix: string}  $section
      * @return list<int>
@@ -174,7 +182,42 @@ final readonly class CategoryScreen
             return $this->drawingOrder($section, $forest);
         }
 
-        return $forest->has($section['root']) ? $forest->branch($section['root']) : [];
+        return self::branches(self::rootsOf($section), $forest);
+    }
+
+    /**
+     * The categories a post section covers, its first one first (the section's `root` alone when
+     * the shape names no others).
+     *
+     * @param  array{root: int|null, roots?: list<int>, ...}  $section
+     * @return list<int>
+     */
+    public static function rootsOf(array $section): array
+    {
+        if ($section['root'] === null) {
+            return [];
+        }
+
+        return array_values(array_unique([$section['root'], ...($section['roots'] ?? [])]));
+    }
+
+    /**
+     * Each root's branch, one after the other, a category listed once (a covered category below
+     * another one of the same section is drawn under it).
+     *
+     * @param  list<int>  $roots
+     * @return list<int>
+     */
+    private static function branches(array $roots, CategoryForest $forest): array
+    {
+        $out = [];
+        foreach ($roots as $root) {
+            if ($forest->has($root)) {
+                array_push($out, ...$forest->branch($root));
+            }
+        }
+
+        return array_values(array_unique($out));
     }
 
     /**
@@ -243,7 +286,7 @@ final readonly class CategoryScreen
             if (! $forest->has($post['root']) || ($post['key'] !== $section['key'] && ! Gate::forUser($viewer)->allows($post['prefix'].'.view'))) {
                 continue;
             }
-            $ids = array_values(array_filter($forest->branch($post['root']), static fn (int $id): bool => ! isset($excluded[$id])));
+            $ids = array_values(array_filter(self::branches(self::rootsOf($post), $forest), static fn (int $id): bool => ! isset($excluded[$id])));
             $groups[] = ['section' => $post['key'], 'label' => $post['label'], 'ids' => $ids];
         }
 
@@ -265,7 +308,7 @@ final readonly class CategoryScreen
     private function drawingOrder(array $section, CategoryForest $forest): array
     {
         if ($section['root'] !== null && $forest->has($section['root'])) {
-            return $forest->branch($section['root']);
+            return self::branches(self::rootsOf($section), $forest);
         }
 
         $out = [];

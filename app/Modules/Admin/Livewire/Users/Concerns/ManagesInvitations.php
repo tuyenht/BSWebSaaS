@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Livewire\Users\Concerns;
 
+use App\Modules\Admin\Support\AdminPlane;
+use App\Modules\Admin\Support\Mail\MailTemplates;
 use App\Modules\Admin\Support\Members\InvitationDirectory;
 use App\Modules\Admin\Support\Members\MemberDirectory;
 use App\Modules\Cms\Actions\InviteMemberWithCategories;
@@ -19,6 +21,7 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Str;
+use Livewire\Attributes\Renderless;
 use Livewire\Attributes\Url;
 
 /**
@@ -60,6 +63,18 @@ trait ManagesInvitations
             return;
         }
         if ($this->carriesTrashedRole($invitation)) {
+            return;
+        }
+        // a new link would replace the old one and reach nobody: «Lời mời thành viên» is off
+        if (app(MailTemplates::class)->isOff('team_invite')) {
+            $this->say(__('admin.members.inv_mail_off'), 'error');
+
+            return;
+        }
+        // nor when the site has no platform address for the link (AdminPlane::accountRoute)
+        if (! AdminPlane::hasAccountHost()) {
+            $this->say(__('admin.members.inv_resend_no_host'), 'error');
+
             return;
         }
         // the roles in full: the grant check reads each one's guard and permissions
@@ -106,6 +121,7 @@ trait ManagesInvitations
         }
     }
 
+    #[Renderless]
     public function cancelRevoke(): void
     {
         $this->revokeOpen = false;

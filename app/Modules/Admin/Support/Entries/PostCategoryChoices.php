@@ -6,7 +6,10 @@ namespace App\Modules\Admin\Support\Entries;
 
 use App\Modules\Admin\Support\Categories\CategorySections;
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Taxonomy\CategoryTemplates;
+use App\Modules\Cms\Taxonomy\TaxonomyRules;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Theme\Rendering\TemplateCatalog;
 use Illuminate\Database\Query\JoinClause;
 
 /**
@@ -26,7 +29,7 @@ final class PostCategoryChoices
     /** A website's categories are few; the read stops here whatever the data. */
     public const int LIMIT = 2000;
 
-    /** @var array<int, array{ulid: string|null, parent: int|null, name: string}> */
+    /** @var array<int, array{ulid: string|null, parent: int|null, name: string, list: string|null}> */
     private array $nodes = [];
 
     /** @var array<int, list<int>> parent id (0: the top) → child ids, in menu order */
@@ -35,10 +38,13 @@ final class PostCategoryChoices
     /** @var array<string, int> ulid → id */
     private array $byUlid = [];
 
-    /** @var array<int, string> section root id → section key */
+    /** @var array<int, string> every category a section covers → that section's key */
     private array $rootKey = [];
 
-    /** @var array<string, array{key: string, label: string, root: int}> section key → section, in menu order */
+    /** @var array<int, string> a section's first category (it is the section itself, not a row) → that section's key */
+    private array $homeRoot = [];
+
+    /** @var array<string, array{key: string, label: string, root: int, roots: list<int>}> section key → section, in menu order */
     private array $sections = [];
 
     /** @var array<int, string|null> memo: category id → its section key */
@@ -48,8 +54,11 @@ final class PostCategoryChoices
     {
         $choices = new self;
         foreach ($sections->postSections() as $section) {
-            $choices->sections[$section['key']] = ['key' => $section['key'], 'label' => $section['label'], 'root' => $section['root']];
-            $choices->rootKey[$section['root']] ??= $section['key'];
+            $choices->sections[$section['key']] = ['key' => $section['key'], 'label' => $section['label'], 'root' => $section['root'], 'roots' => $section['roots']];
+            foreach ($section['roots'] as $root) {
+                $choices->rootKey[$root] ??= $section['key'];
+            }
+            $choices->homeRoot[$section['root']] ??= $section['key'];
         }
 
         $rows = Taxonomy::query()
@@ -60,14 +69,15 @@ final class PostCategoryChoices
                 ->where('td.site_id', '=', $siteId)->where('td.locale', '=', $defaultLocale))
             ->orderBy('taxonomies.position')->orderBy('taxonomies.id')
             ->limit(self::LIMIT)
-            ->toBase()->get(['taxonomies.id', 'taxonomies.ulid', 'taxonomies.parent_id', 'tt.name as name', 'td.name as fallback']);
+            ->toBase()->get(['taxonomies.id', 'taxonomies.ulid', 'taxonomies.parent_id', 'taxonomies.list_template', 'tt.name as name', 'td.name as fallback']);
 
         foreach ($rows as $row) {
             $row = (array) $row;
             $id = Cast::int($row['id'] ?? 0);
             $name = Cast::string($row['name'] ?? '') ?: Cast::string($row['fallback'] ?? '') ?: Cast::string(__('entries.unnamed'));
             $parent = $row['parent_id'] ?? null;
-            $choices->nodes[$id] = ['ulid' => Cast::stringOrNull($row['ulid'] ?? null), 'parent' => $parent === null ? null : Cast::int($parent), 'name' => $name];
+            $choices->nodes[$id] = ['ulid' => Cast::stringOrNull($row['ulid'] ?? null), 'parent' => $parent === null ? null : Cast::int($parent), 'name' => $name,
+                'list' => Cast::stringOrNull($row['list_template'] ?? null)];
         }
         foreach ($choices->nodes as $id => $node) {
             // a parent outside the read (or itself) leaves the category at the top
@@ -105,13 +115,16 @@ final class PostCategoryChoices
         return $this->nodes[$id]['name'] ?? null;
     }
 
-    /** Whether a section is built on this category (it is the section, not a row). */
+    /**
+     * Whether this is a section's first category (it is the section, not a row). Another category a
+     * section covers beside it («Tuyển dụng» in «Tin tức») is a row like any other.
+     */
     public function isSectionRoot(int $id): bool
     {
-        return isset($this->rootKey[$id]);
+        return isset($this->homeRoot[$id]);
     }
 
-    /** The category a section is built on, or null. */
+    /** A section's first category, or null. */
     public function rootOf(?string $sectionKey): ?int
     {
         return $sectionKey !== null ? ($this->sections[$sectionKey]['root'] ?? null) : null;
@@ -140,6 +153,27 @@ final class PostCategoryChoices
         }
 
         return $this->sectionMemo[$id] = null;
+    }
+
+    /**
+     * Whether the category's list page is a job list (the «Tuyển dụng» layout, a job grid), its own
+     * layout or the one it follows from above (CategoryTemplates::listFromChain); no query.
+     */
+    public function isJobList(int $id): bool
+    {
+        if (! isset($this->nodes[$id])) {
+            return false;
+        }
+        $above = [];
+        $at = $this->nodes[$id]['parent'];
+        $seen = [$id => true];
+        while ($at !== null && isset($this->nodes[$at]) && ! isset($seen[$at]) && count($above) < TaxonomyRules::MAX_DEPTH) {
+            $seen[$at] = true;
+            $above[] = $this->nodes[$at]['list'];
+            $at = $this->nodes[$at]['parent'];
+        }
+
+        return TemplateCatalog::isJob(app(CategoryTemplates::class)->listFromChain('post_cat', $this->nodes[$id]['list'], $above));
     }
 
     /** The category's level in the vocabulary, a top-level one being 1 (TaxonomyRules::MAX_DEPTH counts the same way). */
@@ -207,7 +241,7 @@ final class PostCategoryChoices
                 'ulid' => $ulid,
                 'label' => $this->nodes[$id]['name'],
                 'depth' => min(2, $depth),
-                'path' => $above === null || isset($this->rootKey[$above]) ? '' : $this->pathOf($above).' › ',
+                'path' => $above === null || isset($this->homeRoot[$above]) ? '' : $this->pathOf($above).' › ',
                 'on' => $ticked,
                 'main' => $id === $main,
                 'section' => $other ? $this->sectionLabel($section) : null,
@@ -243,6 +277,14 @@ final class PostCategoryChoices
             $root = $this->sections[$key]['root'];
             if ($this->rootKey[$root] === $key) {
                 $this->walk($root, 0, $out, $seen);
+            }
+            // the other categories it covers sit beside the first one's children, their own below them
+            foreach (array_slice($this->sections[$key]['roots'], 1) as $also) {
+                if (isset($this->nodes[$also]) && ! isset($seen[$also]) && $this->rootKey[$also] === $key) {
+                    $seen[$also] = true;
+                    $out[] = [$also, 0];
+                    $this->walk($also, 1, $out, $seen);
+                }
             }
         }
         // no section above: from the top of the tree, sections' own branches already listed
@@ -280,7 +322,7 @@ final class PostCategoryChoices
         $names = [];
         $at = $id;
         $seen = [];
-        while ($at !== null && isset($this->nodes[$at]) && ! isset($seen[$at]) && ! isset($this->rootKey[$at])) {
+        while ($at !== null && isset($this->nodes[$at]) && ! isset($seen[$at]) && ! isset($this->homeRoot[$at])) {
             $seen[$at] = true;
             array_unshift($names, $this->nodes[$at]['name']);
             $at = $this->nodes[$at]['parent'];

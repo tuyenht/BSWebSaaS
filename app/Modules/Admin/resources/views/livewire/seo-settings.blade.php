@@ -1,6 +1,8 @@
 @php
     use App\Modules\Admin\Livewire\SeoSettings;
+    use App\Modules\Admin\Support\LangBar;
     use App\Modules\Admin\Support\SeoFields;
+    use App\Modules\Tenancy\Context\SiteLocale;
     use App\Modules\Theme\Theming\SiteSeo;
     use Illuminate\Support\Js;
 
@@ -16,12 +18,18 @@
     // The title template's "+ Tên trang" / "+ Tên website" buttons add their placeholder at the
     // end of the draft in the browser and send it like a typed and left field.
     $glyph = 'size-[min(1.5rem,calc(1rem+var(--user-text-boost)))] shrink-0';
-    $localeNames = (array) config('locales.labels');
-    $nameOf = static fn (string $lc): string => (string) ($localeNames[$lc] ?? strtoupper($lc));
     $multi = count($locales) > 1;
     $onSource = $lang === $defaultLocale;
     $lockShared = $multi && ! $onSource;
     $limits = SeoFields::LIMITS;
+
+    // The language bar: each language's state from how many of its own fields hold words.
+    $langRows = [];
+    foreach ($i18nDraft as $lc => $row) {
+        $langRows[$lc] = ['done' => count(array_filter($row, static fn (string $v): bool => trim($v) !== '')), 'mark' => null, 'live' => false];
+    }
+    $langBar = LangBar::items($langRows, $locales, $defaultLocale, app(SiteLocale::class)->public(), $lang,
+        count(reset($i18nDraft) ?: []), static fn (): string => '#');
 
     // Placeholders the title template's buttons add: [placeholder, label key, accessible-name key].
     $inserts = [['%tieu-de%', 'admin.seoset.ins.page', 'admin.seoset.ins.page_aria'], ['%ten-website%', 'admin.seoset.ins.site', 'admin.seoset.ins.site_aria']];
@@ -36,7 +44,7 @@
         default => null,
     };
     $caps = ['title' => SeoFields::hardCap('seoTitle'), 'template' => SeoFields::hardCap('seoTitle'), 'description' => SeoFields::hardCap('seoDesc'), 'robots' => SiteSeo::ROBOTS_MAX];
-    $placeholders = ['title' => __('admin.seo.title_placeholder'), 'template' => '%tieu-de% | %ten-website%', 'description' => __('admin.seo.description_placeholder'), 'robots' => "User-agent: *\nDisallow:"];
+    $placeholders = ['title' => __('admin.seo.title_placeholder'), 'template' => SiteSeo::DEFAULT_TEMPLATE, 'description' => __('admin.seo.description_placeholder'), 'robots' => "User-agent: *\nDisallow:"];
 
     // A field is shown when the one it depends on is on (the design's `when`).
     $shown = static fn (string $key): bool => match ($key) {
@@ -53,29 +61,17 @@
     $mutedCard = 'col-span-full rounded-lg border border-border bg-surface-muted';
 @endphp
 <x-bs-admin::settings-shell active="seo" :unsaved="$changes" :invalid="$errorCount" live-errors first-error="seo-first-error" :first-error-detail="['group' => $firstErrorGroup]">
+    <x-slot:more><x-bs-admin::settings-restore-more :name="__('admin.seoset.title')" /></x-slot:more>
     <div class="@container/seo flex flex-col gap-4" data-set-form
          x-data="{ open: {{ Js::from($groupKeys[0]) }}, info: null }"
          x-on:seo-first-error.window="open = $event.detail.group; $nextTick(() => $el.querySelector('[aria-invalid=true]:not([disabled]), [data-ferr-focus]')?.focus())"
          x-on:keydown.escape="if (info) { const b = $el.querySelector('[aria-controls=\'' + info + '\']'); info = null; b?.focus() }">
 
-        {{-- The language being edited (only on a site with more than one) --}}
+        <x-bs-admin::settings-stamp :stamp="$stamp" />
+
+        {{-- The language being edited (only on a site with more than one): the shared language bar, switching in place --}}
         @if ($multi)
-            <div class="flex flex-wrap items-center gap-2.5 rounded-md border border-border-strong bg-surface-muted px-2.5 py-1.5 max-md:py-1">
-                <x-bs-admin::icon name="ri-translate-2" class="{{ $glyph }} text-text-muted" title="{{ __('admin.gs.lang_title') }}" />
-                <div role="group" aria-label="{{ __('admin.gs.lang_title') }}" class="flex min-w-0 flex-wrap items-center gap-1.5 p-px">
-                    @foreach ($locales as $lc)
-                        <button type="button" wire:click="setLang({{ Js::from($lc) }})" aria-pressed="{{ $lc === $lang ? 'true' : 'false' }}" lang="{{ $lc }}"
-                                @class(['hit-area-row inline-flex min-h-control-row items-center gap-1.5 rounded-md border px-2.5 text-small font-medium',
-                                    'border-primary-text bg-surface text-primary-text shadow-[inset_0_0_0_1px_var(--color-primary-text)]' => $lc === $lang,
-                                    'border-border-input bg-surface text-text hover:bg-surface-hover' => $lc !== $lang])>
-                            {{ $nameOf($lc) }}
-                            @if ($lc === $defaultLocale)
-                                <x-bs-admin::icon name="ri-star-fill" class="size-[min(1.5rem,calc(0.75rem+var(--user-text-boost)))] shrink-0 text-warning-base" title="{{ __('admin.gs.lang_src') }}" />
-                            @endif
-                        </button>
-                    @endforeach
-                </div>
-            </div>
+            <x-bs-admin::lang-bar :langs="$langBar" :manage="route('admin.settings.languages')" pick="setLang" />
         @endif
 
         @if ($errorCount > 0)
@@ -123,7 +119,7 @@
 
                             @if ($kind === 'note')
                                 <p class="{{ $noteBox }}" role="note">
-                                    <x-bs-admin::icon name="ri-information" class="mt-px size-[min(1.5rem,calc(0.875rem+var(--user-text-boost)))] shrink-0" />
+                                    <x-bs-admin::icon name="ri-information" class="mt-px size-ic-sm shrink-0" />
                                     @if ($key === 'domain_note' && $domainsLink !== null)
                                         <span class="min-w-0">{{ __('admin.seoset.domain_note_before') }}<a href="{{ $domainsLink }}" wire:navigate class="hit-area-row font-semibold underline underline-offset-2">{{ __('admin.seoset.domain_note_link') }}</a>{{ __('admin.seoset.domain_note_after') }}</span>
                                     @else
@@ -159,7 +155,7 @@
                                         <p id="{{ $limitId }}" class="mt-0.5 text-small leading-normal text-pretty text-text-muted">{{ $aiCard['limit'] }}</p>
                                     @endif
                                     <x-slot:actions>
-                                        <x-bs-admin::button variant="outline" color="secondary" wire:click="recheck" class="aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
+                                        <x-bs-admin::button variant="outline" color="secondary" wire:click="recheck"
                                             :aria-disabled="$waiting ? 'true' : 'false'" :aria-describedby="$aiCard['limited'] ? $limitId : null">
                                             @if ($aiCard['busy'])
                                                 <x-bs-admin::icon name="ri-loader-4" :class="$glyph.' animate-spin motion-reduce:animate-none'" /><span>{{ __('admin.seoset.ai.running') }}</span>
@@ -215,7 +211,7 @@
                                             <button type="button" class="hit-area-row inline-flex items-center gap-1 self-start text-caption text-text-muted hover:text-primary-text"
                                                     x-on:click="info = info === '{{ $infoId }}' ? null : '{{ $infoId }}'" x-bind:aria-expanded="info === '{{ $infoId }}' ? 'true' : 'false'"
                                                     aria-controls="{{ $infoId }}" aria-label="{{ __('admin.gs.detail_aria', ['label' => __('admin.seoset.f.'.$key)]) }}">
-                                                <x-bs-admin::icon name="ri-information" class="size-[min(1.5rem,calc(0.875rem+var(--user-text-boost)))]" />{{ __('admin.gs.detail') }}
+                                                <x-bs-admin::icon name="ri-information" class="size-ic-sm" />{{ __('admin.gs.detail') }}
                                             </button>
                                             <div id="{{ $infoId }}" role="note" x-show="info === '{{ $infoId }}'" x-cloak class="{{ $infoBox }}">{{ $hint }}</div>
                                         @endif
@@ -250,7 +246,7 @@
                                             @unless ($locked)
                                                 <div class="flex shrink-0 items-center gap-[7px]">
                                                     @if ($canPick)
-                                                        <x-bs-admin::button size="sm" variant="outline" color="secondary" wire:click="openImagePicker" data-share-change
+                                                        <x-bs-admin::button size="sm" variant="outline" color="secondary" wire:island="mediaPicker" wire:click="openImagePicker" data-share-change
                                                                             :data-ferr-focus="$imgBad" :aria-describedby="trim(($imgBad ? $errId.' ' : '').$fid.'-hint')">{{ __('admin.seoset.share_change') }}</x-bs-admin::button>
                                                     @endif
                                                     <x-bs-admin::tooltip :text="__('admin.seoset.share_remove')">
@@ -262,7 +258,7 @@
                                             @endunless
                                         </div>
                                     @elseif ($canPick && ! $locked)
-                                        <button type="button" wire:click="openImagePicker" data-share-change aria-labelledby="{{ $fid }}-l {{ $fid }}-pick"
+                                        <button type="button" wire:island="mediaPicker" wire:click="openImagePicker" data-share-change aria-labelledby="{{ $fid }}-l {{ $fid }}-pick"
                                                 @if ($imgBad) data-ferr-focus @endif aria-describedby="{{ trim(($imgBad ? $errId.' ' : '').$fid.'-hint') }}"
                                                 class="flex min-h-control w-full items-center gap-3.5 rounded-lg border border-dashed bg-surface p-4 text-start hover:border-primary-text {{ $imgBad ? 'border-danger-text' : 'border-border-strong' }}">
                                             <x-bs-admin::icon name="ri-image-add" class="size-6 shrink-0 text-text-muted" />
@@ -300,7 +296,7 @@
                                         <button type="button" class="hit-area inline-flex size-control shrink-0 items-center justify-center rounded-md text-text-muted hover:text-primary-text aria-expanded:text-primary-text max-md:size-7"
                                                 x-on:click="info = info === '{{ $infoId }}' ? null : '{{ $infoId }}'" x-bind:aria-expanded="info === '{{ $infoId }}' ? 'true' : 'false'"
                                                 aria-controls="{{ $infoId }}" aria-label="{{ __('admin.gs.info_aria') }}">
-                                            <x-bs-admin::icon name="ri-information" class="size-[min(1.5rem,calc(0.875rem+var(--user-text-boost)))]" />
+                                            <x-bs-admin::icon name="ri-information" class="size-ic-sm" />
                                         </button>
                                     @endif
                                 </span>
@@ -345,7 +341,7 @@
                             </div>
                             @if ($key === 'robots' && $robotsNote !== null)
                                 <p class="{{ $noteBox }}" role="note" data-robots-note>
-                                    <x-bs-admin::icon name="ri-information" class="mt-px size-[min(1.5rem,calc(0.875rem+var(--user-text-boost)))] shrink-0" />
+                                    <x-bs-admin::icon name="ri-information" class="mt-px size-ic-sm shrink-0" />
                                     <span class="min-w-0">{{ $robotsNote }}</span>
                                 </p>
                             @endif
@@ -367,5 +363,5 @@
         <x-bs-admin::confirm-line icon="ri-time">{{ __('admin.seoset.cf_l3') }}</x-bs-admin::confirm-line>
     </x-bs-admin::confirm-dialog>
 
-    <x-bs-admin::toast :message="$toast" :tone="$toastTone" dismiss="dismissToast" :seq="$toastSeq" />
+    <x-bs-admin::toast :message="$toast" :tone="$toastTone" dismiss="dismissToast" :seq="$toastSeq" :undo="$undo !== null ? 'undoRestore' : null" />
 </x-bs-admin::settings-shell>

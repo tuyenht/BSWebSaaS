@@ -9,6 +9,7 @@ use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Identity\TwoFactor\TwoFactorService;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
+use Illuminate\Contracts\Hashing\Hasher;
 use Illuminate\Foundation\Vite;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -62,7 +63,7 @@ function withTwoFactor(User $user): User
 {
     $service = app(TwoFactorService::class);
     $secret = $service->generateSecret();
-    $service->enable($user, $secret, (new Google2FA)->getCurrentOtp($secret));
+    $service->enable($user, $secret, totpCode($secret, -1));
 
     return $user->fresh();
 }
@@ -73,7 +74,7 @@ it('opens at /admin/account and sends the old addresses there', function (): voi
     $this->actingAs($user)->get('http://a.test/admin/account')->assertOk()
         ->assertSee('Tài khoản của tôi')
         ->assertSee('Hồ sơ')->assertSee('Bảo mật')->assertSee('Tài khoản liên kết')->assertSee('Tùy chọn');
-    $this->actingAs($user)->get('http://a.test/admin/settings')->assertRedirect('/admin/account');
+    $this->actingAs($user)->get('http://a.test/admin/settings')->assertRedirect('/admin/account?tab=security');
     $this->actingAs($user)->get('http://a.test/admin/settings/security')->assertRedirect('/admin/account?tab=security');
 });
 
@@ -180,9 +181,56 @@ it('pauses the current-password check after five wrong tries', function (): void
         $page = accountPage($user)->set('current_password', 'old-password-123')->set('password', 'mua-ca-phe-luc-7-gio')
             ->set('password_confirmation', 'mua-ca-phe-luc-7-gio')->call('changePassword');
         expect($page->errors()->first('current_password'))->toContain('Bạn đã thử sai nhiều lần');
+        // counted too: a try is counted first and checked after (see the next test)
+        expect(RateLimiter::attempts('account-reauth:'.$user->id))->toBe(6);
     });
 
     expect(Hash::check('old-password-123', $user->fresh()->password))->toBeTrue();
+});
+
+it('counts each password try before the password is checked, so tries sent side by side get five checks at most', function (): void {
+    $user = accountMember();
+    $real = app('hash');
+    $probe = new class($real, 'account-reauth:'.$user->id) implements Hasher
+    {
+        /** @var list<int> how many tries were counted when each password was checked */
+        public array $countedAtCheck = [];
+
+        public function __construct(private readonly Hasher $real, private readonly string $key) {}
+
+        public function check(#[SensitiveParameter] $value, $hashedValue, array $options = []): bool
+        {
+            $this->countedAtCheck[] = RateLimiter::attempts($this->key);
+
+            return $this->real->check($value, $hashedValue, $options);
+        }
+
+        public function info($hashedValue): array
+        {
+            return $this->real->info($hashedValue);
+        }
+
+        public function make(#[SensitiveParameter] $value, array $options = []): string
+        {
+            return $this->real->make($value, $options);
+        }
+
+        public function needsRehash($hashedValue, array $options = []): bool
+        {
+            return $this->real->needsRehash($hashedValue, $options);
+        }
+    };
+    Hash::swap($probe);
+
+    app(Tenancy::class)->enter(1, function () use ($user): void {
+        accountPage($user)->call('openDialog', 'enable')
+            ->set('confirmPassword', 'wrong-password')->call('startTwoFactor')->assertHasErrors(['confirmPassword'])
+            ->set('confirmPassword', 'wrong-password')->call('startTwoFactor')->assertHasErrors(['confirmPassword']);
+    });
+
+    // a request that has not been counted yet would see 0 then 1: the limit could not hold side by side
+    expect($probe->countedAtCheck)->toBe([1, 2]);
+    Hash::swap($real);
 });
 
 it('turns two-step sign-in on in three steps, on record, warns the member and shows the codes once', function (): void {
@@ -251,6 +299,27 @@ it('pauses the password check of the two-step setup after five wrong tries', fun
     });
 
     expect(session('account.tfa_secret'))->toBeNull();
+});
+
+it('pauses the code check of the two-step setup after five wrong codes, counting each try before its code is checked', function (): void {
+    $user = accountMember();
+
+    app(Tenancy::class)->enter(1, function () use ($user): void {
+        $page = accountPage($user)->set('tab', 'security')->call('openDialog', 'enable')
+            ->set('confirmPassword', 'old-password-123')->call('startTwoFactor')->call('twoFactorNext')->assertSet('tfaStep', 2);
+        $secret = (string) session('account.tfa_secret');
+        $wrong = collect(['000000', '111111', '222222', '333333'])->first(fn (string $c): bool => ! totpFits($secret, $c));
+        foreach (range(1, 5) as $_) {
+            $page->set('tfaCode', (string) $wrong)->call('confirmTwoFactor')->assertHasErrors(['tfaCode']);
+        }
+
+        // Even the right code waits now, and that try is counted too.
+        $page->set('tfaCode', (new Google2FA)->getCurrentOtp($secret))->call('confirmTwoFactor')->assertSet('tfaStep', 2);
+        expect($page->errors()->first('tfaCode'))->toContain('Bạn đã thử sai nhiều lần')
+            ->and(RateLimiter::attempts('account-2fa:'.$user->id))->toBe(6);
+    });
+
+    expect($user->fresh()->two_factor_confirmed_at)->toBeNull();
 });
 
 it('drops a two-step setup left open for more than ten minutes', function (): void {

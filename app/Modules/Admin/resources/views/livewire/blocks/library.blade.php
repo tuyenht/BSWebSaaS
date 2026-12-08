@@ -1,4 +1,4 @@
-{{-- «Thư viện khối tái dùng» (board 28): the explainer, the «Quay lại …» band when the member came from
+{{-- «Khối dùng chung» (board 28): the explainer, the «Quay lại …» band when the member came from
      another screen, the status groups and region chips (from 900px; below that both live in the Filter
      sheet, with a summary line under the toolbar), the search, then one row per block. Region icons
      and tints come from the region (the board's per-block colours are mock data). --}}
@@ -84,7 +84,7 @@
                     <x-bs-admin::search id="blocks-search" :label="__('blocks.search_label')" :placeholder="__('blocks.search_placeholder')"
                         maxlength="100" wire:model.live.debounce.300ms="search" />
                 </div>
-                <x-bs-admin::filter-panel class="shrink-0 flex-nowrap min-[900px]:ms-auto" :sections="$sections" :label="__('admin.list.filter')"
+                <x-bs-admin::filter-panel opens="dropdown" class="shrink-0 flex-nowrap min-[900px]:ms-auto" :sections="$sections" :label="__('admin.list.filter')"
                     :active="0" :active-narrow="$narrowActive"
                     :results="__('blocks.filter_see', ['n' => $num($matched)])" clear="clearFilters" clear-closes />
             </div>
@@ -115,12 +115,15 @@
             @endif
 
             <div class="min-w-0 max-[599.98px]:rounded-md max-[599.98px]:border max-[599.98px]:border-border max-[599.98px]:bg-surface max-[599.98px]:[&_.list-g]:border-t-0">
-                <x-bs-admin::list kind="facts" data-cols="blocks" :label="__('blocks.list_label')" busy="search,tab,region,clearFilters,clearSearch,loadMore">
+                <x-bs-admin::list kind="facts" card-acts card-grid data-cols="blocks" :label="__('blocks.list_label')" busy="search,tab,region,clearFilters,clearSearch,loadMore">
                     @if ($rows !== [])
                         <x-bs-admin::list.head>
                             <x-bs-admin::list.cell head col="main">{{ __('blocks.col_name') }}</x-bs-admin::list.cell>
                             <x-bs-admin::list.cell head col="f1">{{ __('blocks.col_key') }}</x-bs-admin::list.cell>
                             <x-bs-admin::list.cell head col="f2">{{ __('blocks.col_region') }}</x-bs-admin::list.cell>
+                            @if ($multi)
+                                <x-bs-admin::list.cell head col="lc">{{ __('blocks.col_langs') }}</x-bs-admin::list.cell>
+                            @endif
                             <x-bs-admin::list.cell head col="f3">{{ __('blocks.col_usage') }}</x-bs-admin::list.cell>
                             <x-bs-admin::list.cell head col="st">{{ __('blocks.col_status') }}</x-bs-admin::list.cell>
                             <x-bs-admin::list.cell head col="act">{{ __('admin.actions') }}</x-bs-admin::list.cell>
@@ -143,12 +146,6 @@
                                         <span class="text-caption text-text-muted">{{ __('blocks.updated', ['day' => $row['updated']]) }}</span>
                                     </div>
                                 </div>
-                                @if ($multi)
-                                    <p class="list-line m-0">
-                                        <x-bs-admin::list.langs :locales="$locales" :source="$defaultLocale" :name="$row['name']" :has="$row['locales']"
-                                            :href="fn (string $lc): string => route('admin.blocks.edit', ['ulid' => $row['ulid'], 'locale' => $lc])" />
-                                    </p>
-                                @endif
                             </x-bs-admin::list.cell>
                             <x-bs-admin::list.cell col="f1">
                                 <span class="inline-flex min-w-0 max-w-full items-center gap-1.5">
@@ -159,7 +156,17 @@
                                     </button>
                                 </span>
                             </x-bs-admin::list.cell>
-                            <x-bs-admin::list.cell col="f2"><span class="text-text-muted">{{ $regionLabel($row['region']) }}</span></x-bs-admin::list.cell>
+                            <x-bs-admin::list.cell col="f2">
+                                <span class="text-text-muted">{{ $regionLabel($row['region']) }}</span>
+                            </x-bs-admin::list.cell>
+                            {{-- the languages column (board 28, on a website with more than one): a chip per language,
+                                 each opening that version; on the card it follows the region: «Chân trang · VI EN JA» --}}
+                            @if ($multi)
+                                <x-bs-admin::list.cell col="lc">
+                                    <x-bs-admin::list.langs :locales="$locales" :source="$defaultLocale" :name="$row['name']" :has="$row['locales']" :note="false"
+                                        :href="fn (string $lc): string => route('admin.blocks.edit', ['ulid' => $row['ulid'], 'locale' => $lc])" />
+                                </x-bs-admin::list.cell>
+                            @endif
                             <x-bs-admin::list.cell col="f3">
                                 <button type="button" wire:click="showUsage({{ $ulid }})" title="{{ __('blocks.usage_tip') }}" aria-haspopup="dialog"
                                     @class([
@@ -175,12 +182,18 @@
                             </x-bs-admin::list.cell>
                             <x-bs-admin::list.cell col="act">
                                 <x-bs-admin::list.actions :name="$row['name']" :title="__('blocks.more_aria', ['name' => $row['name']])">
-                                    <x-bs-admin::button size="sm" variant="soft" color="primary" wire:click="openEdit({{ $ulid }})" data-row-btn aria-haspopup="dialog"
+                                    <x-bs-admin::button size="sm" variant="ghost" color="primary" wire:click="openEdit({{ $ulid }})" data-row-btn aria-haspopup="dialog" class="@min-[48rem]/list:size-control-row @min-[48rem]/list:shrink-0 @min-[48rem]/list:px-0"
                                         title="{{ __('blocks.edit_tip') }}" :aria-label="__('blocks.edit_aria', ['name' => $row['name']])">
-                                        <x-bs-admin::icon name="ri-edit-2" class="size-4" /> {{ __('blocks.edit') }}
+                                        {{-- the table draws the pencil alone (board 28 .bl-ed, its name and tip as before); the card keeps the word --}}
+                                        <x-bs-admin::icon name="ri-edit-2" class="size-4" /><span class="@min-[48rem]/list:hidden">{{ __('blocks.edit') }}</span>
                                     </x-bs-admin::button>
                                     <x-slot:menu>
                                         <p class="list-mh m-0" aria-hidden="true">{{ __('blocks.more_aria', ['name' => $row['name']]) }}</p>
+                                        @if ($row['published'])
+                                            <x-bs-admin::list.menu-item icon="ri-draft" wire:click="askUnpublish({{ $ulid }})">{{ __('blocks.unpublish') }}</x-bs-admin::list.menu-item>
+                                        @else
+                                            <x-bs-admin::list.menu-item icon="ri-send-plane" wire:click="publish({{ $ulid }})">{{ __('blocks.publish') }}</x-bs-admin::list.menu-item>
+                                        @endif
                                         <x-bs-admin::list.menu-item icon="ri-file-copy" wire:click="duplicate({{ $ulid }})">{{ __('blocks.duplicate') }}</x-bs-admin::list.menu-item>
                                         <x-bs-admin::list.menu-sep />
                                         <x-bs-admin::list.menu-item icon="ri-delete-bin-6" danger wire:click="askDelete({{ $ulid }})">{{ __('blocks.delete') }}</x-bs-admin::list.menu-item>
@@ -225,8 +238,8 @@
         <span>{{ __('blocks.footer_note') }}</span>
     </p>
 
-    {{-- «Tạo / Sửa khối tái dùng»: the name and the region; the content is made in the block editor --}}
-    <x-bs-admin::modal model="formOpen" :title="$editing === null ? __('blocks.form_title_new') : __('blocks.form_title_edit')" :close-label="__('blocks.close')">
+    {{-- «Tạo / Sửa khối dùng chung»: the name and the region; the content is made in the block editor --}}
+    <x-bs-admin::modal model="formOpen" dismiss="closeForm" :title="$editing === null ? __('blocks.form_title_new') : __('blocks.form_title_edit')" :close-label="__('blocks.close')">
         <form id="block-form" wire:submit="saveBlock" class="flex flex-col gap-4" novalidate>
             <x-bs-admin::input :label="__('blocks.f_name')" wire:model="name" id="block-name" maxlength="{{ ContentBlock::NAME_MAX }}"
                 :placeholder="__('blocks.f_name_placeholder')" autocomplete="off" autofocus />
@@ -252,7 +265,7 @@
             </p>
         </form>
         <x-slot:footer>
-            <x-bs-admin::button variant="outline" color="secondary" wire:click="closeForm">{{ __('blocks.cancel') }}</x-bs-admin::button>
+            <x-bs-admin::button variant="outline" color="secondary" @click="hide()">{{ __('blocks.cancel') }}</x-bs-admin::button>
             @if ($editing !== null)
                 <x-bs-admin::button variant="soft" color="primary" wire:click="openContent">
                     <x-bs-admin::icon name="ri-artboard-2" class="size-4" /> {{ __('blocks.open_content') }}
@@ -265,7 +278,7 @@
     </x-bs-admin::modal>
 
     {{-- «Nơi đang dùng khối» --}}
-    <x-bs-admin::modal model="usageOpen" :title="__('blocks.usage_title')"
+    <x-bs-admin::modal model="usageOpen" dismiss="closeUsage" :title="__('blocks.usage_title')"
         :subtitle="$usage !== null ? __('blocks.usage_sub', ['name' => $usage['name'], 'places' => trans_choice('blocks.n_places', $usage['total'], ['n' => $num($usage['total'])])]) : null"
         :close-label="__('blocks.close')">
         @if ($usage !== null)
@@ -297,28 +310,33 @@
             <p class="m-0 mt-3 text-small text-text-muted">{{ __('blocks.usage_hint') }}</p>
         @endif
         <x-slot:footer>
-            <x-bs-admin::button variant="outline" color="secondary" wire:click="closeUsage">{{ __('blocks.close') }}</x-bs-admin::button>
+            <x-bs-admin::button variant="outline" color="secondary" @click="hide()">{{ __('blocks.close') }}</x-bs-admin::button>
         </x-slot:footer>
     </x-bs-admin::modal>
 
-    {{-- «Xóa khối tái dùng?»: no Trash, so the question says what uses the block --}}
+    {{-- «Xóa khối dùng chung?» / «Đưa khối về nháp?»: one question for both; no Trash, so it says what uses the block --}}
     @php
         $del = $deleting;
         $delPlaces = $del['places'] ?? 0;
+        $toDraft = $asking === 'draft';
+        $placesText = fn (): string => '<b class="font-semibold text-text-strong">'.e(trans_choice('blocks.n_places', $delPlaces, ['n' => $num($delPlaces)])).'</b>';
+        $nameText = $del === null ? '' : '<b class="font-semibold text-text-strong">'.e($del['name']).'</b>';
     @endphp
-    <x-bs-admin::confirm-dialog model="confirmOpen" danger icon="ri-alert" ok-icon="ri-delete-bin-6"
-        :title="__('blocks.del_title')" :ok="__('blocks.del_ok')" :cancel-label="__('blocks.del_stay')"
-        confirm="confirmDelete" cancel="cancelDelete">
+    <x-bs-admin::confirm-dialog model="confirmOpen" :danger="! $toDraft" :warning="$toDraft" :icon="$toDraft ? 'ri-draft' : 'ri-alert'" :ok-icon="$toDraft ? 'ri-draft' : 'ri-delete-bin-6'"
+        :title="$toDraft ? __('blocks.unpub_title') : __('blocks.del_title')" :ok="$toDraft ? __('blocks.unpub_ok') : __('blocks.del_ok')" :cancel-label="__('blocks.del_stay')"
+        :confirm="$toDraft ? 'confirmUnpublish' : 'confirmDelete'" cancel="cancelDelete">
         @if ($del !== null)
             <p class="m-0 [overflow-wrap:anywhere]">
-                @if ($delPlaces > 0)
-                    {!! __('blocks.del_used', ['name' => '<b class="font-semibold text-text-strong">'.e($del['name']).'</b>', 'places' => '<b class="font-semibold text-text-strong">'.e(trans_choice('blocks.n_places', $delPlaces, ['n' => $num($delPlaces)])).'</b>']) !!}
+                @if ($toDraft)
+                    {!! __('blocks.unpub_used', ['name' => $nameText, 'places' => $placesText()]) !!}
+                @elseif ($delPlaces > 0)
+                    {!! __('blocks.del_used', ['name' => $nameText, 'places' => $placesText()]) !!}
                 @else
-                    {!! __('blocks.del_free', ['name' => '<b class="font-semibold text-text-strong">'.e($del['name']).'</b>']) !!}
+                    {!! __('blocks.del_free', ['name' => $nameText]) !!}
                 @endif
             </p>
             @if ($del['menu'] && $delPlaces > 0)
-                <x-bs-admin::alert color="warning" role="note" class="mt-1">{{ __('blocks.del_menu') }}</x-bs-admin::alert>
+                <x-bs-admin::alert color="warning" role="note" class="mt-1">{{ $toDraft ? __('blocks.unpub_menu') : __('blocks.del_menu') }}</x-bs-admin::alert>
             @endif
         @endif
     </x-bs-admin::confirm-dialog>

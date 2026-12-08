@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Provisioning\Console;
 
 use App\Modules\Audit\Facades\Audit;
+use App\Modules\Audit\Support\DateChangeAudit;
 use App\Modules\Cms\Support\PageRules;
 use App\Modules\Cms\Taxonomy\TaxonomyTree;
 use App\Modules\Provisioning\ContentPack\Applier;
@@ -134,15 +135,16 @@ final class LoadContentPackCommand extends Command
         }
 
         $backupFile = null;
+        $backup = app(Backup::class);
+        $snapshot = [];
         if ($plan->writes() !== []) {
-            $backup = app(Backup::class);
             $snapshot = $tenancy->enter($siteId, fn (): array => $backup->snapshot($plan, $planner));
             $backupFile = $backup->write($plan, $snapshot);
             $this->line("Backup: {$backupFile}");
         }
 
         try {
-            $written = $tenancy->enter($siteId, function () use ($planner, $pack, $site, $host, $forced, $expected, $siteId, $backupFile): int {
+            $written = $tenancy->enter($siteId, function () use ($planner, $pack, $site, $host, $forced, $expected, $siteId, $backupFile, $backup, $snapshot): int {
                 TaxonomyTree::lock($siteId);
                 // The page tree's lock before plan() row-locks pages: a move in the admin takes it before its row
                 // locks too, so the two wait for each other instead of deadlocking.
@@ -154,8 +156,12 @@ final class LoadContentPackCommand extends Command
                 if (! hash_equals($plan->fingerprint, $expected)) {
                     throw new PackRejected('Refused: plan changed, run the dry run again.');
                 }
+                // What a removal deletes beyond its plan line (saved list views, its permalink) is read
+                // again here, under the transaction, against the backup taken before it opened.
+                $backup->assertRemovalsUnchanged($plan, $snapshot);
 
-                $written = app(Applier::class)->apply($plan, $planner);
+                // every date the load changes (publish time, end time, display day) is audited as the pack's
+                $written = app(DateChangeAudit::class)->during(DateChangeAudit::VIA_CONTENT_PACK, fn (): int => app(Applier::class)->apply($plan, $planner));
                 $this->recordLedger($plan, $planner);
 
                 if ($written > 0) {
@@ -204,6 +210,16 @@ final class LoadContentPackCommand extends Command
                 continue;
             }
             $hash = $readBack->currentHash();
+            if ($readBack->item->removes()) {
+                // A removed section leaves the ledger with its row; one still on the site did not go as planned.
+                if ($before->verdict === PlanItem::REMOVE && $readBack->recordId !== null) {
+                    $drift[] = $key.' (still on the site)';
+                } elseif ($before->verdict !== PlanItem::REMOVE && $before->verdict !== PlanItem::UNCHANGED && isset($previous[$key])) {
+                    $items[$key] = $previous[$key];   // refused or skipped: the line stays for the next load
+                }
+
+                continue;
+            }
             if ($before->writes() || $before->verdict === PlanItem::UNCHANGED) {
                 if ($hash === null || $hash !== $before->desiredHash()) {
                     $diff = new PlanItem($readBack->item, $readBack->verdict, $readBack->current ?? [], $before->desired, null, null);
@@ -217,6 +233,18 @@ final class LoadContentPackCommand extends Command
                     $line['parent'] = ! array_key_exists('parent', $readBack->item->data) && isset($previous[$key]) && array_key_exists('parent', $previous[$key])
                         ? $previous[$key]['parent']
                         : $parents[$readBack->recordId];
+                }
+                if ($readBack->item->kind === 'section') {
+                    // Whether the loader made the section: only one it made may a later pack remove. A
+                    // line written before lines recorded it keeps counting as made (no flag).
+                    $created = match (true) {
+                        $before->verdict === PlanItem::CREATE => true,
+                        ! isset($previous[$key]) => false,
+                        default => $previous[$key]['created'] ?? null,
+                    };
+                    if ($created !== null) {
+                        $line['created'] = $created;
+                    }
                 }
                 $items[$key] = $line;
             } elseif (isset($previous[$key])) {
@@ -240,8 +268,6 @@ final class LoadContentPackCommand extends Command
 
     /**
      * The image step: plan every slot with a file, print it (dry run), or upload exactly that plan.
-     * Refused before anything is read from the site's media when another website shares its
-     * storage folder.
      *
      * @param  list<string>  $forced
      */
@@ -255,7 +281,6 @@ final class LoadContentPackCommand extends Command
         }
 
         $step = app(MediaStep::class);
-        $step->assertFolderNotShared($site);
         $lines = $tenancy->enter($site->id, fn (): array => $step->plan($pack, $site, $forced));
         $fingerprint = MediaStep::fingerprint($pack, $site->ulid, $forced, $lines);
 
@@ -361,7 +386,7 @@ final class LoadContentPackCommand extends Command
         $ledger = $plan->ledger === null ? 'none (first load)' : "v{$plan->ledger['pack_version']} loaded {$plan->ledger['loaded_at']}";
         $this->line("Site: {$plan->siteName} ({$plan->host})   Pack: {$plan->pack->code} v{$plan->pack->version}   Ledger: {$ledger}");
 
-        $labels = ['setting' => 'SETTINGS', 'profile' => 'PROFILE', 'taxonomy' => 'TAXONOMY', 'product' => 'PRODUCTS', 'post' => 'POSTS', 'page' => 'PAGES', 'form' => 'FORMS', 'menu' => 'MENUS', 'redirect' => 'REDIRECTS'];
+        $labels = ['setting' => 'SETTINGS', 'profile' => 'PROFILE', 'taxonomy' => 'TAXONOMY', 'section' => 'SECTIONS', 'product' => 'PRODUCTS', 'post' => 'POSTS', 'page' => 'PAGES', 'form' => 'FORMS', 'menu' => 'MENUS', 'redirect' => 'REDIRECTS'];
         $verbose = $this->output->getVerbosity() >= OutputInterface::VERBOSITY_VERBOSE;
         // -vv: each changed field in full, so what staff wrote can be compared with the pack before a --force-item
         $full = $this->output->getVerbosity() >= OutputInterface::VERBOSITY_VERY_VERBOSE;

@@ -28,6 +28,7 @@
 import { Jodit } from 'jodit';
 import 'jodit/es2021/jodit.min.css';
 import { countWords, linkVerdict, moveInlineStyles, readMinutes } from './admin-rich-editor-text.js';
+import { applyImage, buildImageSheet, fileName, imageHtml, linkOk as imageLinkOk, readImage, removeImage } from './admin-rich-editor-image.js';
 // The bare `jodit` entry (esm/index.js → esm/plugins/index.js) ships only the "essential"
 // plugins. Every tool whose command lives outside that set must import its plugin here, or the
 // button renders but silently no-ops on click.
@@ -36,11 +37,10 @@ import 'jodit/esm/plugins/justify/justify.js'; // left/center/right/justify
 import 'jodit/esm/plugins/indent/indent.js'; // indent/outdent (margin-left; padding-left in cells)
 import 'jodit/esm/plugins/clean-html/clean-html.js'; // eraser (removeFormat)
 import 'jodit/esm/plugins/source/source.js';
-import 'jodit/esm/plugins/resizer/resizer.js'; // drag-resize frames (img → width/height attrs)
+import 'jodit/esm/plugins/resizer/resizer.js'; // drag-resize frames (video, table; a picture takes a size in its sheet)
 import 'jodit/esm/plugins/select-cells/select-cells.js'; // fires the cell popup + all table* commands
 import 'jodit/esm/plugins/resize-cells/resize-cells.js'; // drag column widths
 import 'jodit/esm/plugins/table-keyboard-navigation/table-keyboard-navigation.js';
-import 'jodit/esm/plugins/image-properties/image-properties.js'; // dblclick img → alt/size dialog
 import 'jodit/esm/plugins/paste/paste.js'; // consumes askBeforePasteHTML/defaultActionOnPaste
 import 'jodit/esm/plugins/paste-from-word/paste-from-word.js';
 import jaPack from 'jodit/esm/langs/ja.js';
@@ -103,11 +103,11 @@ function bindGlobal() {
     if (globalBound) {
         return;
     }
+    // The picture chosen in «Chọn ảnh» goes into the frame's image sheet, which places it.
     onLivewire('admin-editor-insert-image', (params) => {
         const url = params?.url;
         if (typeof url === 'string' && url !== '' && activeFrame) {
-            activeFrame.restore();
-            activeFrame.editor.s.insertImage(url);
+            activeFrame.picked(url);
         }
     });
     // Server-built fragments (video embeds) — inserted verbatim at the caret; the write-time
@@ -206,21 +206,9 @@ function editorOptions(placeholder) {
         // libraries from cdnjs at runtime — a white-label/CSP violation.
         sourceEditor: 'area',
         beautifyHTML: false,
-        // Dblclick-image dialog trimmed to what survives the server allowlist (img[src|alt|
-        // width|height]) — src/link/margins/class/style/align edits and the unconfigured
-        // filebrowser affordances would either be stripped on save or dead-end.
-        image: {
-            editSrc: false,
-            useImageEditor: false,
-            editTitle: false,
-            editLink: false,
-            editBorderRadius: false,
-            editMargins: false,
-            editClass: false,
-            editStyle: false,
-            editId: false,
-            editAlign: false,
-        },
+        // A picture is set in the frame's own image sheet (size, alignment, caption, link), not by
+        // dragging: drag handles stay on videos and tables only.
+        allowResizeTags: new Set(['iframe', 'table', 'jodit', 'video']),
     };
 }
 
@@ -244,6 +232,18 @@ function mountFrame(wrap) {
     const linkNote = q('[data-rte-link-note]');
     const linkOkBtn = q('[data-rte-link-ok]');
     const charsDlg = q('[data-rte-chars]');
+    // the image sheet is drawn here, once, from the parts and words the page sends (board 06)
+    const imgParts = q('template[data-rte-img-parts]');
+    if (imgParts && !q('[data-rte-img]')) {
+        imgParts.after(buildImageSheet(imgParts, words.img || {}, q('[data-rich-editor]').dataset.richTarget || ''));
+    }
+    const imgDlg = q('[data-rte-img]');
+    const imgIn = {
+        alt: q('[data-rte-img-alt]'),
+        caption: q('[data-rte-img-caption]'),
+        link: q('[data-rte-img-link]'),
+    };
+    const imgLinkErr = q('[data-rte-img-link-e]');
     const tag = q('[data-rte-tag]');
     const coarse = window.matchMedia('(any-pointer: coarse)');
     const fmt = new Intl.NumberFormat(document.documentElement.lang || 'vi');
@@ -268,6 +268,9 @@ function mountFrame(wrap) {
     let measureN = 0;
     let raf = 0;
     let idle = 0;
+    // The image sheet: the picture it edits (null while inserting a new one) and the values it shows.
+    let imgNode = null;
+    let img = null;
 
     const frame = { wrap, target, editor };
     let quiet = false;
@@ -646,6 +649,112 @@ function mountFrame(wrap) {
         insert(`<table><tbody><tr>${cell(1)}${cell(2)}${cell(3)}</tr><tr><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td></tr></tbody></table><p><br></p>`);
     };
 
+    // ── the image sheet (design 06): a new picture opens it once chosen in «Chọn ảnh»; a click on a picture reopens it ──
+    const imgW = words.img || {};
+    const imgShow = () => {
+        const edit = imgNode !== null;
+        q('[data-rte-img-title]').textContent = edit ? imgW.titleEdit : imgW.titleNew;
+        q('[data-rte-img-ok-t]').textContent = edit ? imgW.save : imgW.insert;
+        q('[data-rte-img-remove]').hidden = !edit;
+        q('[data-rte-img-thumb]').src = img.src;
+        q('[data-rte-img-name]').textContent = img.alt || fileName(img.src) || imgW.unnamed;
+        for (const k of ['alt', 'caption', 'link']) {
+            imgIn[k].value = img[k];
+        }
+        imgMark();
+        imgLinkState(false);
+    };
+    // The pressed size and alignment, and the line under them that says how the text will run.
+    const imgMark = () => {
+        for (const b of imgDlg.querySelectorAll('[data-rte-img-size]')) {
+            b.setAttribute('aria-pressed', String(b.dataset.rteImgSize === img.size));
+        }
+        for (const b of imgDlg.querySelectorAll('[data-rte-img-align]')) {
+            b.setAttribute('aria-pressed', String(b.dataset.rteImgAlign === img.align));
+        }
+        const big = img.size === 'full' || img.size === 'lg';
+        q('[data-rte-img-hint]').textContent = (imgW.hint || {})[big ? 'big' : img.align] || '';
+    };
+    // The link is checked when the field is left and on save; the message stays until the link is right.
+    const imgLinkState = (show) => {
+        const ok = imageLinkOk(imgIn.link.value);
+        if (show || ok) {
+            imgLinkErr.hidden = ok;
+            imgIn.link.setAttribute('aria-invalid', String(!ok));
+            if (ok) {
+                imgIn.link.removeAttribute('aria-describedby');
+            } else {
+                imgIn.link.setAttribute('aria-describedby', imgLinkErr.id);
+            }
+        }
+
+        return ok;
+    };
+    const imgOpen = () => {
+        closeMenu();
+        imgShow();
+        imgDlg.showModal();
+        imgIn.alt.focus();
+    };
+    // A picture in the text was clicked: its sheet, with what it holds.
+    const imgEdit = (node) => {
+        frame.save();
+        imgNode = node;
+        img = readImage(node);
+        imgOpen();
+    };
+    const imgRead = () => {
+        for (const k of ['alt', 'caption', 'link']) {
+            img[k] = imgIn[k].value.trim();
+        }
+    };
+    // «Đổi ảnh»: the sheet steps aside for «Chọn ảnh» and comes back with the new picture.
+    const imgPick = () => {
+        if (img) {
+            imgRead();
+        }
+        imgDlg.close();
+        clickWireAction(frame, 'image');
+    };
+    frame.picked = (url) => {
+        // Back from «Đổi ảnh»: the values typed so far stay, the picture changes.
+        if (img && (imgNode === null || body.contains(imgNode))) {
+            img.src = url;
+        } else {
+            imgNode = null;
+            img = { src: url, alt: '', caption: '', link: '', size: 'full', align: 'center' };
+        }
+        imgOpen();
+    };
+    const imgSave = () => {
+        imgRead();
+        if (!imgLinkState(true)) {
+            imgIn.link.focus();
+
+            return;
+        }
+        imgDlg.close();
+        if (imgNode && body.contains(imgNode)) {
+            applyImage(imgNode, img);
+            editor.synchronizeValues();
+            toast(imgW.saved);
+        } else {
+            insert(`${imageHtml(img)}<p><br></p>`);
+            toast(imgW.inserted);
+        }
+        imgNode = null;
+        img = null;
+    };
+    const imgRemove = () => {
+        imgDlg.close();
+        if (imgNode && body.contains(imgNode)) {
+            removeImage(imgNode);
+            editor.synchronizeValues();
+            toast(imgW.removed);
+        }
+        imgNode = null;
+        img = null;
+    };
     // Tool name → what it does. Keys are FULL_BUTTONS (the contract test reads them).
     const TOOLS = {
         bold: () => run('bold'),
@@ -658,7 +767,11 @@ function mountFrame(wrap) {
         ol: () => run('insertOrderedList'),
         link: openLink,
         unlink,
-        libraryImage: () => clickWireAction(frame, 'image'),
+        libraryImage: () => {
+            imgNode = null;
+            img = null;
+            clickWireAction(frame, 'image');
+        },
         embedVideo: () => clickWireAction(frame, 'video'),
         undo: () => run('undo'),
         redo: () => run('redo'),
@@ -686,7 +799,7 @@ function mountFrame(wrap) {
     // ── events ──
     const onMouseDown = (e) => {
         // Keep the caret in the writing area while a button of the bar or a list is pressed.
-        if (e.target.closest('button') && !e.target.closest('dialog.rte-dlg')) {
+        if (e.target.closest('button') && !e.target.closest('dialog.rte-dlg, dialog[data-rte-img]')) {
             e.preventDefault();
         }
     };
@@ -747,6 +860,18 @@ function mountFrame(wrap) {
             insert(escapeHtml(d.rteChar));
         } else if (d.rteLinkOk !== undefined) {
             linkOk();
+        } else if (d.rteImgSize) {
+            img.size = d.rteImgSize;
+            imgMark();
+        } else if (d.rteImgAlign) {
+            img.align = d.rteImgAlign;
+            imgMark();
+        } else if (d.rteImgPick !== undefined) {
+            imgPick();
+        } else if (d.rteImgOk !== undefined) {
+            imgSave();
+        } else if (d.rteImgRemove !== undefined) {
+            imgRemove();
         } else if (d.rteClose !== undefined) {
             b.closest('dialog')?.close();
         }
@@ -772,6 +897,12 @@ function mountFrame(wrap) {
         if (t === linkIn && e.key === 'Enter') {
             e.preventDefault();
             linkOk();
+
+            return;
+        }
+        if (e.key === 'Enter' && t.matches?.('[data-rte-img] input')) {
+            e.preventDefault();
+            imgSave();
 
             return;
         }
@@ -822,6 +953,10 @@ function mountFrame(wrap) {
     wrap.addEventListener('click', onClick);
     wrap.addEventListener('keydown', onKeyDown);
     linkIn.addEventListener('input', linkState);
+    const onImgLinkBlur = () => imgLinkState(imgIn.link.value.trim() !== '');
+    const onImgLinkInput = () => imgLinkErr.hidden || imgLinkState(false);
+    imgIn.link.addEventListener('blur', onImgLinkBlur);
+    imgIn.link.addEventListener('input', onImgLinkInput);
     const customEl = q('[data-rte-custom]');
     const onCustom = (e) => {
         closeMenu();
@@ -846,6 +981,15 @@ function mountFrame(wrap) {
     editor.events.on(body, 'blur', () => push(editor.value));
     editor.events.on('focus', () => {
         activeFrame = frame;
+    });
+    // A click on a picture in the text opens its sheet.
+    editor.events.on(body, 'click', (e) => {
+        const pic = e.target?.closest?.('img');
+        if (pic && body.contains(pic) && editor.getMode() === Jodit.constants.MODE_WYSIWYG) {
+            e.preventDefault();
+            activeFrame = frame;
+            imgEdit(pic);
+        }
     });
     // Ctrl+K opens our link dialog (not Jodit's); Ctrl+\ clears formatting; Ctrl+Shift+8 / 7 make lists.
     editor.events.on('beforeCommand', (command) => {
@@ -888,6 +1032,8 @@ function mountFrame(wrap) {
         wrap.removeEventListener('click', onClick);
         wrap.removeEventListener('keydown', onKeyDown);
         linkIn.removeEventListener('input', linkState);
+        imgIn.link.removeEventListener('blur', onImgLinkBlur);
+        imgIn.link.removeEventListener('input', onImgLinkInput);
         customEl.removeEventListener('change', onCustom);
         tb.removeEventListener('scroll', onScroll);
         ro.disconnect();

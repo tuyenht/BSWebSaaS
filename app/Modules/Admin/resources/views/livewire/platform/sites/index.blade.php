@@ -1,57 +1,251 @@
-<div>
-    <div class="mb-4">
-        <h1 class="text-lg font-semibold text-heading">{{ __('admin.platform_sites') }}</h1>
-    </div>
+@php
+    use App\Modules\Admin\Livewire\Platform\Sites\Index;
+    use App\Modules\Admin\Support\Sites\SiteDirectory;
+    use Illuminate\Support\Js;
+    use Illuminate\Support\Number;
 
-    {{-- Filters --}}
-    <div class="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center">
-        <input type="search" wire:model.live.debounce.300ms="search" placeholder="{{ __('admin.search_placeholder_4') }}"
-               class="field w-full rounded border border-border bg-surface-muted px-3 text-text placeholder:text-placeholder transition-colors focus:border-primary-text focus:bg-surface sm:max-w-xs">
-        <select wire:model.live="status"
-                class="field w-full rounded border border-border bg-surface-muted px-3 text-text transition-colors focus:border-primary-text focus:bg-surface sm:max-w-[200px]">
-            <option value="">{{ __('admin.all_statuses') }}</option>
-            <option value="active">{{ __('admin.status_active') }}</option>
-            <option value="provisioning">{{ __('admin.status_provisioning') }}</option>
-            <option value="suspended">{{ __('admin.status_suspended') }}</option>
-            <option value="archived">{{ __('admin.status_archived') }}</option>
-        </select>
-    </div>
+    $num = fn (int $n): string => Number::format($n, locale: app()->getLocale());
+    $plansById = $planList->keyBy('id');
+    $planName = function (?int $id) use ($plansById): string {
+        $plan = $id === null ? null : $plansById->get($id);
+        if ($plan === null) {
+            return __('admin.customers_no_plan');
+        }
 
-    <div class="overflow-x-auto rounded-lg border border-border bg-surface shadow-card">
-        <table class="w-full text-sm">
-            <thead class="border-b border-border bg-surface-muted text-left text-xs uppercase tracking-wider text-body-muted">
-                <tr>
-                    <th class="px-4 py-3 font-semibold">{{ __('admin.name') }}</th>
-                    <th class="px-4 py-3 font-semibold">{{ __('admin.primary_domain') }}</th>
-                    <th class="px-4 py-3 font-semibold">{{ __('admin.tenant') }}</th>
-                    <th class="px-4 py-3 font-semibold">{{ __('admin.site_type') }}</th>
-                    <th class="px-4 py-3 font-semibold">{{ __('admin.status') }}</th>
-                    <th class="px-4 py-3 text-end font-semibold">{{ __('admin.actions') }}</th>
-                </tr>
-            </thead>
-            <tbody class="divide-y divide-border-soft">
-                @forelse ($sites as $site)
-                    <tr wire:key="site-{{ $site->id }}">
-                        <td class="px-4 py-3 font-medium text-heading">{{ $site->name }}</td>
-                        <td class="px-4 py-3 text-body-muted">{{ $site->domains->firstWhere('is_primary', true)?->hostname ?? $site->domains->first()?->hostname ?? __('admin.no_domain') }}</td>
-                        <td class="px-4 py-3 text-body-muted">{{ $site->tenant?->name ?? '—' }}</td>
-                        <td class="px-4 py-3 text-body-muted">{{ $site->siteType?->key ?? '—' }}</td>
-                        <td class="px-4 py-3 text-body-muted">{{ $site->status ? __('admin.status_'.$site->status) : '—' }}</td>
-                        <td class="px-4 py-3 text-end">
-                            <a href="{{ route('platform.sites.show', $site->ulid) }}" wire:navigate
-                               class="font-medium text-accent transition-colors hover:underline">{{ __('admin.view') }}</a>
-                        </td>
-                    </tr>
-                @empty
-                    <tr>
-                        <td colspan="6" class="px-4 py-8 text-center text-placeholder">{{ __('admin.no_sites') }}</td>
-                    </tr>
-                @endforelse
-            </tbody>
-        </table>
-    </div>
+        return $plan->is_active ? $plan->name : __('admin.customers_plan_legacy', ['plan' => $plan->name]);
+    };
+    $created = fn ($at): string => $siteTime->forDisplay($at)?->locale(app()->getLocale())->isoFormat('L') ?? '—';
 
-    <div class="mt-4">
-        {{ $sites->links() }}
+    $groups = [];
+    foreach (Index::TABS as $key) {
+        $groups[] = ['key' => $key, 'label' => __('admin.psites.group_'.$key), 'count' => $counts[$key] ?? 0];
+    }
+    $groupLabel = $tab === 'all' ? null : (collect($groups)->firstWhere('key', $tab)['label'] ?? null);
+
+    $colLabels = ['kh' => __('admin.psites.col_customer'), 'type' => __('admin.psites.col_type'), 'date' => __('admin.psites.col_created')];
+    $show = fn (string $k): bool => in_array($k, $cols, true);
+    $typeOptions = $typeList->map(fn ($t): array => ['value' => $t->key, 'label' => SiteDirectory::typeName($t), 'count' => $typeCounts[$t->id] ?? 0])->values()->all();
+    $planOptions = $planList->map(fn ($p): array => [
+        'value' => $p->key,
+        'label' => $p->is_active ? $p->name : __('admin.customers_plan_legacy', ['plan' => $p->name]),
+        'count' => $planCounts[$p->id] ?? 0,
+    ])->values()->all();
+
+    $sections = [
+        ['key' => 'status', 'label' => __('admin.psites.filter_status'), 'icon' => 'ri-flag', 'model' => 'tab', 'value' => $tab, 'default' => 'all',
+            'sheet' => true, 'class' => 'min-[900px]:hidden',
+            'options' => array_map(fn (array $g): array => ['value' => $g['key'], 'label' => $g['label'], 'count' => $g['count']], $groups)],
+    ];
+    if ($typeOptions !== []) {
+        $sections[] = ['key' => 'type', 'label' => __('admin.psites.filter_type'), 'icon' => 'ri-layout-2', 'model' => 'types', 'multiple' => true, 'value' => $types, 'reset' => 'clearTypes', 'options' => $typeOptions];
+    }
+    if ($planOptions !== []) {
+        $sections[] = ['key' => 'plan', 'label' => __('admin.psites.filter_plan'), 'icon' => 'ri-price-tag-3', 'model' => 'plans', 'multiple' => true, 'value' => $plans, 'reset' => 'clearPlans', 'options' => $planOptions];
+    }
+    // a view choice, not a filter: there exactly while the rows are cards
+    $sections[] = ['key' => 'card', 'label' => __('admin.psites.filter_on_card'), 'model' => 'cols', 'multiple' => true, 'value' => $cols, 'sheet' => true,
+        'class' => '@min-[37.5rem]/ws:hidden', 'on' => false,
+        'options' => array_map(fn (string $k, string $l): array => ['value' => $k, 'label' => $l], array_keys($colLabels), $colLabels)];
+
+    $chosenTypes = array_values(array_filter($types, fn (string $k): bool => $typeList->contains('key', $k)));
+    $chosenPlans = array_values(array_filter($plans, fn (string $k): bool => $planList->contains('key', $k)));
+    $q = trim($search);
+    $narrowed = $searching || $chosenTypes !== [] || $chosenPlans !== [];
+    // remove calls are fixed method names with Js::from() arguments, never raw input (filter-status contract)
+    $chips = [];
+    if ($searching) {
+        $chips[] = ['label' => __('admin.psites.chip_search', ['q' => $q]), 'remove' => 'clearSearch', 'aria' => __('admin.psites.chip_search_aria')];
+    }
+    foreach ($chosenTypes as $key) {
+        $name = SiteDirectory::typeName($typeList->firstWhere('key', $key));
+        $chips[] = ['label' => __('admin.psites.chip_type', ['type' => $name]), 'remove' => 'removeType('.Js::from($key).')', 'aria' => __('admin.psites.chip_remove_aria', ['name' => $name])];
+    }
+    foreach ($chosenPlans as $key) {
+        $name = $planList->firstWhere('key', $key)->name;
+        $chips[] = ['label' => __('admin.psites.chip_plan', ['plan' => $name]), 'remove' => 'removePlan('.Js::from($key).')', 'aria' => __('admin.psites.chip_remove_aria', ['name' => $name])];
+    }
+    $matched = $counts[$tab] ?? 0;
+    $filtering = $tab !== 'all' || $narrowed;
+    $chosen = count($chosenTypes) + count($chosenPlans);
+    $busy = 'search,tab,types,plans,per,older,newer,clearFilters,clearTypes,clearPlans,removeType,removePlan,clearSearch,$refresh';
+    // the board's domain note (.wn-dst): coloured words with their icon after the address, not a chip
+    $domainTones = [
+        'stopped' => ['text-danger-text', 'ri-close-circle'],
+        'broken' => ['text-danger-text', 'ri-error-warning'],
+        'wait' => ['text-warning-text', 'ri-time'],
+        'ip' => ['text-info-text', 'ri-route'],
+    ];
+    $lostAfter = \App\Modules\Tenancy\Domains\DomainHealth::LOST_AFTER_DAYS;
+@endphp
+<div class="flex flex-col gap-4">
+    <x-bs-admin::screen-head :title="__('admin.platform_sites')"
+        :crumb="[['label' => __('admin.platform_sites')]]"
+        :desc="__('admin.psites.desc')" :mdesc="__('admin.psites.mdesc')"
+        :guide="\App\Modules\Admin\Support\Guide\ScreenGuide::print('sites', __('admin.platform_sites'))" />
+
+    @if ($roleStrip !== null)
+        <p role="note" class="m-0 flex items-start gap-2 rounded border border-border bg-surface-muted px-3.5 py-2.5 text-body text-text [overflow-wrap:anywhere]">
+            <x-bs-admin::icon name="ri-shield-user" class="mt-0.5 size-5 shrink-0 text-text-muted" />
+            <span>{{ $roleStrip }}</span>
+        </p>
+    @endif
+
+    {{-- The list card: groups (from 900) · search + tools · the active-filter line · the rows · the pager. Below 600
+         the card frame moves onto the rows, so the tools stand on the page and the first record comes up sooner. --}}
+    <div class="@container/ws min-w-0 min-[600px]:rounded-md min-[600px]:border min-[600px]:border-border min-[600px]:bg-surface min-[600px]:shadow-card">
+        <x-bs-admin::group-row :groups="$groups" :active="$tab" model="tab" :label="__('admin.psites.groups_label')" />
+
+        <div class="flex flex-wrap items-center gap-3 pb-3 min-[600px]:px-4 min-[600px]:pt-4 min-[900px]:pt-3">
+            <div class="min-w-0 flex-[1_1_12rem] text-body min-[900px]:max-w-[30em]">
+                <x-bs-admin::search id="sites-search" :label="__('admin.psites.search_label')" :placeholder="__('admin.psites.search_placeholder')"
+                    maxlength="{{ SiteDirectory::SEARCH_MAX }}" wire:model.live.debounce.300ms="search" data-guide="search" />
+            </div>
+            <x-bs-admin::filter-panel opens="dropdown" class="shrink-0 flex-nowrap" data-guide="filter" :sections="$sections" :label="__('admin.list.filter')"
+                :active="$chosen" :active-narrow="$chosen + ($tab !== 'all' ? 1 : 0)"
+                :results="__('admin.psites.filter_see', ['n' => $num($matched)])" clear="clearFilters" />
+            {{-- Cột (from 900): Website, Trạng thái and Thao tác always show --}}
+            <x-bs-admin::cols-menu class="hidden shrink-0 min-[900px]:ms-auto min-[900px]:block" id="sites-cols" :options="$colLabels" :selected="array_values(array_intersect(Index::COLS, $cols))"
+                :locked="[__('admin.psites.col_site'), __('admin.psites.col_status'), __('admin.actions')]" />
+        </div>
+
+        {{-- Below 900: "Tạm ngưng · N website · Bỏ lọc" + chips. From 900 the groups say the status, so the line only
+             lists the search and the filters. --}}
+        <x-bs-admin::filter-status class="-mx-3 -mt-1 mb-2 min-[600px]:mx-1 min-[900px]:hidden" :group="$groupLabel"
+            :summary="$filtering ? __('admin.psites.filter_summary', ['n' => $num($matched)]) : null" :chips="$chips" :clear="$filtering ? 'clearFilters' : null" />
+        @if ($narrowed)
+            <x-bs-admin::filter-status class="-mt-1 mb-2 min-[600px]:mx-1 max-[899.98px]:hidden" :summary="__('admin.psites.filtering')"
+                :chips="$chips" clear="clearFilters" />
+        @endif
+
+        <p wire:loading.delay class="sr-only" role="status" wire:target="{{ $busy }}">{{ __('admin.psites.loading') }}</p>
+
+        <div class="min-w-0 max-[599.98px]:rounded-md max-[599.98px]:border max-[599.98px]:border-border max-[599.98px]:bg-surface max-[599.98px]:[&_.list-g]:border-t-0">
+            @if ($failed)
+                <div role="alert">
+                    <x-bs-admin::list.state icon="ri-wifi-off" kind="error" :title="__('admin.psites.error_title')">
+                        {{ __('admin.psites.error_body') }}
+                        <x-slot:action>
+                            <x-bs-admin::button color="primary" wire:click="$refresh"><x-bs-admin::icon name="ri-refresh" class="size-4" />{{ __('admin.list.retry') }}</x-bs-admin::button>
+                        </x-slot:action>
+                    </x-bs-admin::list.state>
+                </div>
+            @else
+                <x-bs-admin::list kind="facts" data-cols="sites" :data-sup="$canImpersonate ? '1' : null" :label="__('admin.psites.list_label')" :busy="$busy">
+                    @if ($rows->isNotEmpty())
+                        <x-bs-admin::list.head>
+                            <x-bs-admin::list.cell head col="main">{{ __('admin.psites.col_site') }}</x-bs-admin::list.cell>
+                            @if ($show('kh'))<x-bs-admin::list.cell head col="f1">{{ __('admin.psites.col_customer') }}</x-bs-admin::list.cell>@endif
+                            @if ($show('type'))<x-bs-admin::list.cell head col="f2">{{ __('admin.psites.col_type') }}</x-bs-admin::list.cell>@endif
+                            @if ($show('date'))<x-bs-admin::list.cell head col="f3">{{ __('admin.psites.col_created') }}</x-bs-admin::list.cell>@endif
+                            <x-bs-admin::list.cell head col="st">{{ __('admin.psites.col_status') }}</x-bs-admin::list.cell>
+                            <x-bs-admin::list.cell head col="act">{{ __('admin.actions') }}</x-bs-admin::list.cell>
+                        </x-bs-admin::list.head>
+                    @endif
+
+                    @forelse ($rows as $site)
+                        @php
+                            $href = route('platform.sites.show', $site->ulid);
+                            $statusLabel = __('admin.psites.status_'.$site->status);
+                            $host = SiteDirectory::shownHost($site);
+                            $served = SiteDirectory::servedHost($site);
+                            $ds = SiteDirectory::domainState($site);
+                            $customer = $site->tenant;
+                            $customerName = $customer?->name ?? '';
+                            // a customer with no plan reads «Chưa có gói» alone, not «Gói Chưa có gói»
+                            $plan = $customer?->plan_id !== null && $plansById->has($customer->plan_id)
+                                ? __('admin.psites.plan_of', ['plan' => $planName($customer->plan_id)])
+                                : __('admin.customers_no_plan');
+                            $typeName = SiteDirectory::typeName($site->siteType) ?? '—';
+                            $date = $created($site->created_at);
+                        @endphp
+                        <x-bs-admin::list.row wire:key="ws-{{ $site->ulid }}">
+                            <x-bs-admin::list.cell col="main">
+                                <x-bs-admin::list.name :href="$href" data-guide="row-open">{{ $site->name }}</x-bs-admin::list.name>
+                                <p class="list-sub m-0">
+                                    <span class="[overflow-wrap:anywhere]">{{ $host ?? __('admin.no_domain') }}</span>
+                                    @if ($ds !== null)
+                                        · <span class="inline-flex items-center gap-1 text-caption font-semibold {{ $domainTones[$ds['state']][0] }}"><x-bs-admin::icon :name="$domainTones[$ds['state']][1]" class="size-[calc(0.875rem+var(--user-text-boost))] shrink-0" />{{ __('admin.psites.domain_'.$ds['state'], ['days' => $num($ds['days']), 'left' => $num(max(0, $lostAfter - $ds['days']))]) }}</span>
+                                    @endif
+                                </p>
+                                <p class="list-line m-0">
+                                    <x-bs-admin::status-pill :status="$site->status">{{ $statusLabel }}</x-bs-admin::status-pill>
+                                    <span>{{ $host ?? __('admin.no_domain') }}</span>
+                                    @if ($show('kh'))<span>{{ $plan }}</span>@endif
+                                    @if ($show('date'))<span>{{ $date }}</span>@endif
+                                    @if ($show('type'))<span>{{ $typeName }}</span>@endif
+                                    @if ($show('kh') && $customerName !== '' && $customerName !== $site->name)<span>{{ __('admin.psites.card_customer_is', ['name' => $customerName]) }}</span>@endif
+                                </p>
+                            </x-bs-admin::list.cell>
+                            @if ($show('kh'))
+                                <x-bs-admin::list.cell col="f1">
+                                    <span class="block [overflow-wrap:anywhere]">{{ $customerName !== '' ? $customerName : '—' }}</span>
+                                    <span class="block text-small text-text-muted">{{ $plan }}</span>
+                                </x-bs-admin::list.cell>
+                            @endif
+                            @if ($show('type'))<x-bs-admin::list.cell col="f2">{{ $typeName }}</x-bs-admin::list.cell>@endif
+                            @if ($show('date'))<x-bs-admin::list.cell col="f3">{{ $date }}</x-bs-admin::list.cell>@endif
+                            <x-bs-admin::list.cell col="st">
+                                <x-bs-admin::status-pill :status="$site->status">{{ $statusLabel }}</x-bs-admin::status-pill>
+                            </x-bs-admin::list.cell>
+                            <x-bs-admin::list.cell col="act">
+                                <x-bs-admin::list.actions :name="$site->name" :title="__('admin.psites.row_menu_title', ['name' => $site->name])">
+                                    @if ($served !== null)
+                                        <x-bs-admin::button size="sm" variant="soft" color="primary" :href="'https://'.$served" :navigate="false" target="_blank" rel="noopener" data-row-btn
+                                            :aria-label="__('admin.psites.open_site_aria', ['name' => $site->name])">
+                                            <x-bs-admin::icon name="ri-external-link" class="size-4" /> {{ __('admin.psites.open_site') }}
+                                        </x-bs-admin::button>
+                                    @endif
+                                    @if ($canImpersonate)
+                                        <x-bs-admin::button size="sm" variant="soft" color="primary" data-row-btn data-sup-btn
+                                            x-on:click="$dispatch('open-support-start', { ulid: {{ Js::from($site->ulid) }} })">
+                                            <x-bs-admin::icon name="ri-user-shared" class="size-4" /> {{ __('admin.support.start_title') }}
+                                        </x-bs-admin::button>
+                                    @endif
+                                    <x-slot:menu>
+                                        <p class="list-mh m-0" aria-hidden="true">{{ __('admin.psites.row_menu_title', ['name' => $site->name]) }}</p>
+                                        @if ($served !== null)
+                                            <x-bs-admin::list.menu-item icon="ri-external-link" :href="'https://'.$served" target="_blank" rel="noopener">{{ __('admin.psites.open_site') }}</x-bs-admin::list.menu-item>
+                                        @endif
+                                        @if ($canImpersonate)
+                                            {{-- only while the row's own button is hidden (data-xm="rb") --}}
+                                            <x-bs-admin::list.menu-item icon="ri-user-shared" data-xm="rb"
+                                                x-on:click="$dispatch('open-support-start', { ulid: {{ Js::from($site->ulid) }} })">{{ __('admin.support.start_title') }}</x-bs-admin::list.menu-item>
+                                        @endif
+                                        <x-bs-admin::list.menu-item icon="ri-file-list-3" :href="$href" wire:navigate>{{ __('admin.psites.view_detail') }}</x-bs-admin::list.menu-item>
+                                        @if ($canOpenCustomers && $customer !== null)
+                                            <x-bs-admin::list.menu-item icon="ri-building-2" :href="route('platform.tenants.show', $customer->ulid)" wire:navigate>{{ __('admin.psites.view_customer') }}</x-bs-admin::list.menu-item>
+                                        @endif
+                                    </x-slot:menu>
+                                </x-bs-admin::list.actions>
+                            </x-bs-admin::list.cell>
+                        </x-bs-admin::list.row>
+                    @empty
+                        <x-bs-admin::list.row>
+                            <x-bs-admin::list.cell col="full">
+                                @if ($filtering)
+                                    <x-bs-admin::list.state icon="ri-search" :title="__('admin.psites.nomatch_title')">
+                                        {{ __('admin.psites.nomatch_body') }}
+                                        <x-slot:action>
+                                            <x-bs-admin::button variant="outline" color="primary" wire:click="clearFilters">{{ __('admin.list.clear_filters') }}</x-bs-admin::button>
+                                        </x-slot:action>
+                                    </x-bs-admin::list.state>
+                                @else
+                                    <x-bs-admin::list.state icon="ri-window" :title="__('admin.psites.empty_title')">{{ __('admin.psites.empty_body') }}</x-bs-admin::list.state>
+                                @endif
+                            </x-bs-admin::list.cell>
+                        </x-bs-admin::list.row>
+                    @endforelse
+                </x-bs-admin::list>
+
+                @if ($rows->isNotEmpty())
+                    <x-bs-admin::list.pager :older="$older" :newer="$newer" :sizes="SiteDirectory::PER_PAGE" model="per"
+                        :label="__('admin.psites.pager_label')" :per-label="__('admin.customers_per_page')"
+                        :prev="__('admin.customers_prev')" :next="__('admin.customers_next')" />
+                @endif
+            @endif
+        </div>
     </div>
+    @if ($canImpersonate)
+        <livewire:admin.platform.support.start-dialog />
+    @endif
 </div>

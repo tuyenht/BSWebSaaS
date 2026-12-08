@@ -1,0 +1,1669 @@
+/*
+ | The full-screen page builder over the content editor (board 27, `.pb3-*` rules), ported to the admin
+ | tokens. Its own Vite entry, linked by the content editor only (@assets). Layout: a fixed layer over
+ | the admin (under the pickers it opens, z 90), a top bar, the left panel (252), the page frame, the
+ | right panel (320); at 1023px and below the two panels become drawers opened from the top bar. The
+ | page is drawn in an iframe at the device's own width and scaled down with a transform inside a box
+ | that clips to the scaled size (--pb-w / --pb-h / --pb-s, set by admin-builder.js), so the column never
+ | scrolls sideways and the page inside never re-flows. Every colour is a shared token; text follows
+ | --user-text-boost.
+ */
+
+/* The admin theme and utilities for @apply, without emitting app.css a second time. */
+@reference './app.css';
+
+html.pb-lock,
+html.pb-lock body {
+    overflow: hidden;
+}
+
+.pb-ov {
+    position: fixed;
+    inset: 0;
+    z-index: 80;
+    display: flex;
+    flex-direction: column;
+    background: var(--color-bg);
+    color: var(--color-text);
+    font-size: var(--text-body);
+    line-height: 1.5;
+}
+
+/* the layer takes the focus only when what held it went away (key(), focusBack()): no ring around the screen */
+.pb-ov:focus {
+    outline: none;
+}
+
+.pb-vh {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+}
+
+/* ---- context bar (board 27:401) ---------------------------------------------------------- */
+.pb-ctx {
+    flex-shrink: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    padding: 8px 16px;
+    background: color-mix(in srgb, var(--color-primary-text) 10%, var(--color-surface));
+    border-bottom: 1px solid var(--color-border-strong);
+}
+
+.pb-ctx__t {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    font-size: var(--text-small);
+    font-weight: 600;
+    color: var(--color-primary-text);
+    overflow-wrap: anywhere;
+}
+
+.pb-ctx__a {
+    margin-inline-start: auto;
+    display: inline-flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px;
+}
+
+/* ---- top bar (27:413) -------------------------------------------------------------------- */
+.pb-tb {
+    position: relative;
+    z-index: 20;
+    flex-shrink: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 12px;
+    min-height: 56px;
+    padding: 8px 14px;
+    background: var(--color-surface);
+    border-bottom: 1px solid var(--color-border-strong);
+    box-shadow: 0 1px 2px rgb(56 65 74 / 0.06);
+}
+
+.pb-title {
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    line-height: 1.2;
+}
+
+.pb-title__h {
+    font-size: var(--text-small);
+    font-weight: 600;
+    color: var(--color-text-strong);
+}
+
+/* the page's name under the title at 1023px and below, wrapping rather than cut (27:48, :69) */
+.pb-title__pn {
+    display: none;
+    overflow-wrap: anywhere;
+    line-height: 1.35;
+    font-size: var(--text-caption);
+    font-weight: 600;
+    color: var(--color-primary-text);
+}
+
+.pb-title__s {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: var(--text-caption);
+    color: var(--color-text-muted);
+}
+
+.pb-tbc {
+    margin: 0 auto;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+}
+
+.pb-tbr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.pb-lang {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--color-border);
+    background: var(--color-surface);
+    font-size: var(--text-caption);
+    color: var(--color-text-muted);
+    cursor: default;
+}
+
+/* segmented control (languages, frame size) */
+.pb-seg {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 2px;
+    padding: 3px;
+    border-radius: 8px;
+    background: var(--color-surface-muted);
+    box-shadow: inset 0 0 0 1px var(--color-border);
+}
+
+.pb-seg__b {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-width: var(--spacing-control);
+    min-height: var(--spacing-control);
+    padding: 0 10px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    font: inherit;
+    font-size: var(--text-small);
+    font-weight: 600;
+    color: var(--color-text-muted);
+    text-decoration: none;
+    cursor: pointer;
+
+    &:hover {
+        color: var(--color-text-strong);
+        background: var(--color-surface-hover);
+    }
+
+    &[aria-current='true'],
+    &[aria-pressed='true'],
+    &[aria-selected='true'] {
+        background: var(--color-surface);
+        color: var(--color-primary-text);
+        box-shadow: 0 1px 2px rgb(56 65 74 / 0.12), inset 0 0 0 1px var(--color-border-strong);
+    }
+}
+
+.pb-ib {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-width: var(--spacing-control);
+    min-height: var(--spacing-control);
+    padding: 0 12px;
+    border: 1px solid var(--color-border-strong);
+    border-radius: 6px;
+    background: var(--color-surface);
+    font: inherit;
+    font-size: var(--text-small);
+    font-weight: 600;
+    white-space: nowrap;
+    color: var(--color-text);
+    cursor: pointer;
+
+    &:hover {
+        background: var(--color-surface-hover);
+    }
+
+    &.pb-ib--sq {
+        padding: 0;
+    }
+}
+
+/* «Hoàn tác» / «Làm lại» (board 27 navBtn): no frame; with nothing to do, faint and not acting */
+.pb-hist {
+    display: inline-flex;
+    gap: 2px;
+}
+
+.pb-ib--nav {
+    border-color: transparent;
+    background: transparent;
+    color: var(--color-text);
+
+    &[aria-disabled='true'] {
+        color: var(--color-text-faint);
+        cursor: not-allowed;
+        background: transparent;
+    }
+}
+
+.pb-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: var(--spacing-control);
+    padding: 0 4px;
+    border: 0;
+    background: transparent;
+    font: inherit;
+    font-size: var(--text-caption);
+    color: var(--color-text-muted);
+    cursor: default;
+
+    &[data-s='offline'],
+    &[data-s='error'] {
+        cursor: pointer;
+        color: var(--color-danger-text);
+    }
+}
+
+.pb-dot {
+    width: 8px;
+    height: 8px;
+    flex-shrink: 0;
+    border-radius: 50%;
+    background: var(--color-text-faint);
+
+    [data-s='saved'] > &,
+    [data-s='auto'] > & {
+        background: var(--color-success-text);
+    }
+
+    [data-s='dirty'] > & {
+        background: var(--color-warning-text);
+    }
+
+    [data-s='offline'] > &,
+    [data-s='error'] > & {
+        background: var(--color-danger-text);
+    }
+}
+
+.pb-dbtns {
+    display: none;
+    position: relative;
+}
+
+/* «⋯» is always there («Mã trang»); its «Xem» group only at 1023px and below, where the size buttons fold away */
+.pb-morew {
+    display: inline-block;
+    position: relative;
+}
+
+.pb-menu__view {
+    display: none;
+}
+
+.pb-menu__sep {
+    height: 1px;
+    margin: 6px 4px;
+    background: var(--color-border);
+}
+
+.pb-menu {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    z-index: 330;
+    min-width: 220px;
+    max-width: calc(100vw - 16px);
+    padding: 6px;
+    background: var(--color-surface);
+    border: 1px solid var(--color-border-strong);
+    border-radius: 6px;
+    box-shadow: 0 12px 30px rgb(20 24 33 / 0.18);
+}
+
+.pb-menu__h {
+    padding: 4px 10px 2px;
+    font-size: var(--text-caption);
+    font-weight: 600;
+    color: var(--color-text-muted);
+}
+
+.pb-mi {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-height: var(--spacing-menu-row);
+    padding: 0 10px;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    font: inherit;
+    font-size: var(--text-small);
+    text-align: start;
+    color: var(--color-text);
+    cursor: pointer;
+
+    &:hover,
+    &:focus-visible {
+        background: var(--color-surface-hover);
+    }
+
+    &[aria-checked='true'] {
+        font-weight: 600;
+        color: var(--color-primary-text);
+    }
+}
+
+/* ---- body: left · centre · right --------------------------------------------------------- */
+.pb-main {
+    flex: 1;
+    display: flex;
+    min-height: 0;
+}
+
+.pb-left,
+.pb-right {
+    flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    background: var(--color-surface);
+}
+
+.pb-left {
+    width: 252px;
+    border-right: 1px solid var(--color-border-strong);
+}
+
+.pb-right {
+    width: 320px;
+    border-left: 1px solid var(--color-border-strong);
+}
+
+.pb-sc {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+.pb-dclose {
+    display: none;
+}
+
+.pb-scrim {
+    display: none;
+}
+
+.pb-tabs {
+    display: flex;
+    gap: 2px;
+    padding: 8px 8px 0;
+    border-bottom: 1px solid var(--color-border);
+}
+
+.pb-tab {
+    flex: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: var(--spacing-control);
+    padding: 0 8px;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: transparent;
+    font: inherit;
+    font-size: var(--text-small);
+    font-weight: 600;
+    color: var(--color-text-muted);
+    cursor: pointer;
+
+    &[aria-selected='true'] {
+        color: var(--color-primary-text);
+        border-bottom-color: var(--color-primary-text);
+    }
+}
+
+.pb-hint {
+    margin: 0;
+    padding: 4px 2px 8px;
+    font-size: var(--text-caption);
+    line-height: 1.5;
+    color: var(--color-text-muted);
+}
+
+.pb-lib {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-height: var(--spacing-hit);
+    padding: 8px 11px;
+    border: 1px solid var(--color-border);
+    border-radius: 9px;
+    background: var(--color-surface);
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+    transition: border-color 0.12s, background-color 0.12s;
+
+    &:hover {
+        border-color: var(--color-primary-text);
+        background: var(--color-surface-hover);
+    }
+
+    &.pb-lib--ref {
+        border-style: dashed;
+        border-color: color-mix(in srgb, var(--color-primary-text) 35%, var(--color-surface));
+        background: color-mix(in srgb, var(--color-primary-text) 4%, var(--color-surface));
+    }
+
+    /* «Mẫu trang dựng sẵn» (board 27:479-483): dashed on the muted surface, a solid brand glyph square */
+    &.pb-lib--tpl {
+        margin-bottom: 10px;
+        border-style: dashed;
+        border-color: var(--color-border-strong);
+        background: var(--color-surface-muted);
+
+        .pb-lib__ic {
+            background: var(--color-primary);
+            color: var(--color-on-primary);
+        }
+
+        .pb-lib__n {
+            color: var(--color-primary-text);
+        }
+    }
+}
+
+.pb-lib__ic {
+    width: 32px;
+    height: 32px;
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 8px;
+}
+
+.pb-lib__tx {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+}
+
+.pb-lib__n {
+    font-size: var(--text-small);
+    font-weight: 600;
+    line-height: 1.3;
+    color: var(--color-text-strong);
+}
+
+.pb-lib__d {
+    font-size: var(--text-caption);
+    line-height: 1.4;
+    color: var(--color-text-muted);
+}
+
+.pb-div {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 6px 0 8px;
+    font-size: var(--text-caption);
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--color-text-muted);
+
+    &::before,
+    &::after {
+        content: '';
+        flex: 1;
+        height: 1px;
+        background: var(--color-border);
+    }
+
+    &::before {
+        flex: 0 0 0;
+    }
+}
+
+.pb-search {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin-bottom: 8px;
+    padding: 0 9px;
+    border: 1px solid var(--color-border-input);
+    border-radius: 7px;
+    background: var(--color-surface);
+
+    &:focus-within {
+        border-color: var(--color-primary-text);
+        box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-primary-text) 16%, transparent);
+    }
+
+    /* sized by the shared `field` utility (control height, 44 on touch, the user's body text) */
+    & input {
+        flex: 1;
+        min-width: 0;
+        padding-inline: 0;
+        color: var(--color-text);
+        outline: none;
+    }
+}
+
+.pb-grp {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    min-height: var(--spacing-hit);
+    padding: 7px 4px 5px;
+    border: 0;
+    background: transparent;
+    font: inherit;
+    font-size: var(--text-caption);
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    text-align: start;
+    color: var(--color-text-muted);
+    cursor: pointer;
+
+    & .pb-grp__n {
+        margin-inline-start: auto;
+        font-weight: 600;
+        letter-spacing: 0;
+    }
+}
+
+.pb-items {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0;
+    padding: calc((var(--spacing-hit) - var(--spacing-control)) / 2) 0 5px;
+    list-style: none;
+}
+
+/* outline rows (27:525): the actions show on the selected row, on hover and on keyboard focus, and
+   always on a touch screen (no hover there) */
+.pb-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.pb-row {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    min-height: var(--spacing-control-row);
+    padding-inline-end: 2px;
+    border: 1px solid transparent;
+    border-radius: 7px;
+
+    &:hover {
+        background: var(--color-surface-hover);
+    }
+
+    &[data-on] {
+        border-color: color-mix(in srgb, var(--color-primary-text) 45%, var(--color-surface));
+        background: color-mix(in srgb, var(--color-primary-text) 8%, var(--color-surface));
+    }
+}
+
+.pb-row__b {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    min-height: var(--spacing-control-row);
+    padding: 0 8px;
+    border: 0;
+    background: transparent;
+    font: inherit;
+    font-size: var(--text-small);
+    text-align: start;
+    color: var(--color-text);
+    cursor: pointer;
+
+    & span {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    &:disabled {
+        cursor: default;
+    }
+}
+
+.pb-act {
+    display: none;
+    align-items: center;
+    gap: 2px;
+    flex-shrink: 0;
+
+    .pb-row:hover &,
+    .pb-row:focus-within &,
+    .pb-row[data-on] & {
+        display: inline-flex;
+    }
+
+    @media (any-pointer: coarse) {
+        display: inline-flex;
+    }
+}
+
+.pb-mini {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--spacing-control-row);
+    height: var(--spacing-control-row);
+    padding: 0;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--color-text-muted);
+    cursor: pointer;
+
+    &:hover:not(:disabled) {
+        background: var(--color-surface);
+        color: var(--color-text-strong);
+    }
+
+    &.pb-mini--del:hover {
+        color: var(--color-danger-text);
+    }
+
+    &:disabled {
+        opacity: 0.4;
+        cursor: default;
+    }
+}
+
+/* ---- centre: the page frame (27:540) ----------------------------------------------------- */
+.pb-center {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    position: relative;
+    padding: 12px 20px 20px;
+    overflow: hidden;
+    background: var(--color-bg);
+}
+
+/* the chosen block's toolbar (board 27:76-81, .pb3-sctw / .pb3-sctb): a wrapper as wide as the frame and
+   0 high (it takes back the column's 8px gap), so choosing a block never moves the frame; the bar floats at
+   its top right, at its real size; four buttons a row while they fit, else two rows of two */
+.pb-btbw {
+    position: relative;
+    z-index: 3;
+    flex-shrink: 0;
+    width: calc(var(--pb-w, 1080px) * var(--pb-s, 1));
+    max-width: 100%;
+    height: 0;
+    margin-bottom: -8px;
+    container-type: inline-size;
+}
+
+.pb-btb {
+    position: absolute;
+    top: 0;
+    right: 0;
+    box-sizing: border-box;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px;
+    max-width: 100%;
+    padding: 2px;
+    border: 1px solid var(--color-border-strong);
+    border-radius: 7px;
+    background: var(--color-surface);
+    box-shadow: 0 1px 2px rgb(56 65 74 / 0.15);
+}
+
+.pb-btb__n {
+    flex: 1 1 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+    min-height: var(--spacing-control);
+    padding: 0 8px;
+    font-size: var(--text-caption);
+    font-weight: 600;
+    color: var(--color-primary-text);
+}
+
+.pb-btb__b {
+    display: grid;
+    flex: 0 0 auto;
+    grid-template-columns: repeat(4, var(--spacing-control));
+    gap: 2px;
+}
+
+/* at full size: in the chosen block's top right corner, its buttons alone (board 27:574, .pb3-itb) */
+.pb-btb--in {
+    flex-wrap: nowrap;
+    gap: 1px;
+    border-color: var(--color-border);
+    box-shadow: 0 4px 12px rgb(30 32 37 / 0.15);
+
+    & .pb-btb__n {
+        display: none;
+    }
+}
+
+@container (max-width: 200px) {
+    .pb-btb__b {
+        grid-template-columns: repeat(2, var(--spacing-control));
+    }
+}
+
+.pb-btbtn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--spacing-control);
+    height: var(--spacing-control);
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--color-text);
+    cursor: pointer;
+
+    &:hover:not(:disabled) {
+        background: var(--color-surface-hover);
+        color: var(--color-primary-text);
+    }
+
+    &:disabled {
+        opacity: 0.4;
+        cursor: default;
+    }
+
+    &.pb-btbtn--del {
+        color: var(--color-danger-text);
+    }
+}
+
+/* why the last change was refused: over the foot of the page, until closed or the next change goes through */
+.pb-note {
+    position: absolute;
+    bottom: 16px;
+    left: 50%;
+    z-index: 5;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: min(560px, calc(100% - 32px));
+    padding: 8px 8px 8px 12px;
+    border: 1px solid color-mix(in srgb, var(--color-danger-text) 45%, var(--color-surface));
+    border-radius: 10px;
+    background: var(--color-surface);
+    box-shadow: 0 8px 24px -12px rgb(20 30 50 / 0.35);
+    font-size: var(--text-small);
+    color: var(--color-text-strong);
+    transform: translateX(-50%);
+}
+
+/* the shared message box, laid flat inside the note (the note gives the frame and the close button) */
+.pb-note__msg {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 6px 8px;
+    font-size: inherit;
+}
+
+.pb-scl {
+    flex-shrink: 0;
+    margin: 0;
+    font-size: var(--text-caption);
+    color: var(--color-text-muted);
+}
+
+.pb-clip {
+    position: relative;
+    flex-shrink: 0;
+    width: calc(var(--pb-w, 1080px) * var(--pb-s, 1));
+    height: calc(var(--pb-h, 600px) * var(--pb-s, 1));
+    overflow: hidden;
+    border-radius: 12px;
+    box-shadow: 0 22px 55px -20px rgb(20 30 50 / 0.32), 0 2px 8px rgb(30 32 37 / 0.06);
+}
+
+.pb-box {
+    position: absolute;
+    top: 0;
+    left: 0;
+    display: flex;
+    flex-direction: column;
+    width: var(--pb-w, 1080px);
+    height: var(--pb-h, 600px);
+    background: #fff;
+    transform: scale(var(--pb-s, 1));
+    transform-origin: 0 0;
+}
+
+.pb-chrome {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    height: 40px;
+    padding: 0 15px;
+    background: var(--color-surface-muted);
+    border-bottom: 1px solid var(--color-border);
+
+    & i {
+        width: 11px;
+        height: 11px;
+        border-radius: 50%;
+        background: #f06559;
+
+        &:nth-child(2) {
+            background: #f7bd4b;
+        }
+
+        &:nth-child(3) {
+            background: #3fc35e;
+        }
+    }
+
+    & span {
+        flex: 1;
+        min-width: 0;
+        margin-inline-start: 10px;
+        padding: 3px 12px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        border-radius: 6px;
+        background: var(--color-surface);
+        font-size: 12px;
+        color: var(--color-text-muted);
+    }
+}
+
+.pb-notch {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 26px;
+    background: #0f141b;
+
+    & span {
+        width: 52px;
+        height: 6px;
+        border-radius: 6px;
+        background: #3a4150;
+    }
+}
+
+.pb-frames {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+}
+
+.pb-fr {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border: 0;
+    background: #fff;
+    visibility: hidden;
+
+    &[data-on] {
+        visibility: visible;
+    }
+}
+
+/* veil, error and empty sit over the frame at the admin's own size (outside the scaled box) */
+.pb-veil,
+.pb-err,
+.pb-empty {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    padding: 24px;
+    text-align: center;
+}
+
+.pb-veil {
+    background: rgb(255 255 255 / 0.72);
+    font-size: var(--text-small);
+    font-weight: 600;
+    color: var(--color-text);
+
+    & svg {
+        animation: pb-spin 1s linear infinite;
+    }
+}
+
+.pb-err,
+.pb-empty {
+    background: var(--color-surface);
+}
+
+.pb-err__t,
+.pb-empty__t {
+    margin: 0;
+    font-size: var(--text-lead);
+    font-weight: 700;
+    color: var(--color-text-strong);
+}
+
+.pb-err__x,
+.pb-empty__x {
+    max-width: 22rem;
+    margin: 0;
+    font-size: var(--text-small);
+    line-height: 1.6;
+    color: var(--color-text-muted);
+}
+
+.pb-empty__ic {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 70px;
+    height: 70px;
+    border-radius: 50%;
+    background: var(--color-bg);
+    color: var(--color-text-muted);
+}
+
+@keyframes pb-spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .pb-veil svg {
+        animation: none;
+    }
+}
+
+/* ---- right panel (27:681) ---------------------------------------------------------------- */
+.pb-sel {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 9px;
+    padding: 12px 15px;
+    border-bottom: 1px solid var(--color-border);
+}
+
+.pb-sel__ic {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    flex-shrink: 0;
+    border-radius: 7px;
+}
+
+.pb-sel__n {
+    flex: 1 1 8em;
+    min-width: 0;
+    font-size: var(--text-small);
+    font-weight: 600;
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+    color: var(--color-text-strong);
+}
+
+.pb-card {
+    margin: 0 0 12px;
+    padding: 14px;
+    border: 1px solid var(--color-border);
+    border-radius: 10px;
+    background: var(--color-surface-muted);
+}
+
+.pb-card__h {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 5px;
+    font-size: var(--text-small);
+    font-weight: 700;
+    color: var(--color-text-strong);
+}
+
+.pb-card__x {
+    margin: 0 0 10px;
+    font-size: var(--text-caption);
+    line-height: 1.5;
+    color: var(--color-text-muted);
+}
+
+.pb-kv {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    margin: 0;
+    font-size: var(--text-caption);
+    color: var(--color-text-muted);
+
+    & div {
+        display: flex;
+        justify-content: space-between;
+        gap: 8px;
+    }
+
+    & dd {
+        margin: 0;
+        font-weight: 700;
+        color: var(--color-text);
+    }
+
+    &[data-over] dd.pb-cap {
+        color: var(--color-danger-text);
+    }
+}
+
+.pb-over {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    margin: 9px 0 0;
+    font-size: var(--text-caption);
+    line-height: 1.45;
+    color: var(--color-danger-text);
+}
+
+.pb-pick {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    padding: 28px 20px 12px;
+    text-align: center;
+    font-size: var(--text-small);
+    line-height: 1.5;
+    color: var(--color-text-muted);
+
+    & span {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 48px;
+        height: 48px;
+        border-radius: 50%;
+        background: var(--color-bg);
+    }
+}
+
+.pb-form {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 15px;
+}
+
+/* the field holding what was clicked on the page (board 27, admin-builder.js markHint): the accent's
+   tint with a 3px bar at its start; a list's item card gets the accent's outline. The tint is the
+   10% mix the chosen rows use, so the field's text keeps its contrast; the padding is taken back
+   by the margin, so nothing around it moves */
+.pb-form label.pb-hit {
+    margin: -6px -8px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--color-primary-text) 10%, var(--color-surface));
+    box-shadow: inset 3px 0 0 var(--color-primary-text);
+}
+
+.pb-form .prop-list__item.pb-hit {
+    outline: 2px solid var(--color-primary-text);
+    outline-offset: 0;
+}
+
+/* the panel's field groups (board 27, FieldGroups + bsFieldGroups): a button per group with its icon,
+   its name and, while closed, a one-line summary; the open group's fields follow it */
+.pb-grp {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+}
+
+.pb-grp__h {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-height: 52px;
+    padding: 8px 12px;
+    border: 1px solid var(--color-border);
+    border-radius: 10px;
+    background: var(--color-surface);
+    font: inherit;
+    text-align: start;
+    color: var(--color-text-strong);
+    cursor: pointer;
+
+    &:hover {
+        background: var(--color-surface-hover);
+    }
+
+    &[aria-expanded='true'] {
+        background: color-mix(in srgb, var(--color-primary-text) 6%, var(--color-surface));
+    }
+
+    &:focus-visible {
+        outline: 2px solid var(--color-primary-text);
+        outline-offset: 2px;
+    }
+}
+
+.pb-grp__ic {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    flex-shrink: 0;
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--color-primary-text) 10%, var(--color-surface));
+    color: var(--color-primary-text);
+}
+
+.pb-grp__t {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+}
+
+.pb-grp__n {
+    font-size: var(--text-small);
+    font-weight: 600;
+}
+
+.pb-grp__s {
+    overflow: hidden;
+    font-size: var(--text-caption);
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    color: var(--color-text-muted);
+}
+
+.pb-grp__chev {
+    flex-shrink: 0;
+    color: var(--color-text-muted);
+
+    [aria-expanded='true'] > & {
+        transform: rotate(180deg);
+    }
+}
+
+/* ---- the three-button «Còn thay đổi chưa lưu» (SweetAlert2, board 27:971): «Ở lại» and «Thoát không
+   lưu» as outlines, the second in the danger colour; stacked on a phone ------------------------- */
+.bs-swal-out {
+    border: 1px solid var(--color-border-input); /* a control's edge: 3:1 (WCAG 1.4.11) */
+    color: var(--color-text);
+}
+
+.bs-swal-out--danger {
+    border-color: var(--color-danger-text);
+    color: var(--color-danger-text);
+}
+
+@media (max-width: 480px) {
+    .bs-swal-stack {
+        flex-direction: column;
+        align-items: stretch;
+        width: 100%;
+        padding: 0 1.25em;
+        box-sizing: border-box;
+
+        & > button {
+            margin: 0.3125em 0;
+        }
+    }
+}
+
+/* ---- 1023px and below: panels become drawers (27:1300) ----------------------------------- */
+@media (max-width: 1023px) {
+    .pb-title {
+        flex: 1 1 140px;
+        min-width: 0;
+    }
+
+    .pb-title__h {
+        overflow-wrap: anywhere;
+    }
+
+    .pb-title__pn {
+        display: block;
+    }
+
+    .pb-devseg {
+        display: none;
+    }
+
+    .pb-dbtns {
+        display: inline-flex;
+        gap: 8px;
+    }
+
+    .pb-menu__view {
+        display: block;
+    }
+
+    .pb-left,
+    .pb-right {
+        position: fixed;
+        top: 0;
+        bottom: 0;
+        z-index: 320;
+        width: min(340px, calc(100vw - 40px));
+        visibility: hidden;
+        box-shadow: 0 0 40px rgb(20 24 33 / 0.25);
+        transition: transform 0.2s, visibility 0.2s;
+    }
+
+    .pb-left {
+        left: 0;
+        transform: translateX(-100%);
+    }
+
+    .pb-right {
+        right: 0;
+        transform: translateX(100%);
+    }
+
+    /* visible at once on opening (its close button takes the focus straight away), hidden only once it has slid out */
+    .pb-ov[data-drawer='left'] .pb-left,
+    .pb-ov[data-drawer='right'] .pb-right {
+        visibility: visible;
+        transform: none;
+        transition: transform 0.2s, visibility 0s;
+    }
+
+    .pb-ov[data-drawer] .pb-scrim {
+        display: block;
+        position: fixed;
+        inset: 0;
+        z-index: 310;
+        background: rgb(20 24 33 / 0.45);
+    }
+
+    .pb-dclose {
+        display: flex;
+        justify-content: flex-end;
+        padding: 4px 6px 0;
+    }
+
+    .pb-tabs .pb-dclose {
+        padding: 0;
+    }
+
+    .pb-center {
+        padding: 10px 12px 12px;
+    }
+}
+
+@media (max-width: 1023px) and (prefers-reduced-motion: reduce) {
+    .pb-left,
+    .pb-right {
+        transition: none;
+    }
+}
+
+/* «Thuộc tính» says «Chỉnh» on the narrowest phones */
+.pb-props-s {
+    display: none;
+}
+
+@media (max-width: 400px) {
+    .pb-props-l {
+        display: none;
+    }
+
+    .pb-props-s {
+        display: inline;
+    }
+}
+
+/* «Mẫu trang dựng sẵn» dialog (board 27:954-978, builder/templates): groups in caps, two cards a row
+   from 600px, each with a tinted 40px glyph square, its name and what it holds. The search reorders
+   groups and cards with `order`. */
+.tpl-pick__gh {
+    margin: 6px 0 0;
+    font-size: var(--text-caption);
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+    color: var(--color-text-muted);
+}
+
+.tpl-pick__grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+
+    @media (min-width: 600px) {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+.tpl-pick__card {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    min-height: var(--spacing-hit);
+    padding: 14px;
+    border: 1px solid var(--color-border);
+    border-radius: 10px;
+    background: var(--color-surface);
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+    transition: border-color 0.12s, background-color 0.12s;
+
+    &:hover {
+        border-color: var(--color-primary-text);
+        background: var(--color-surface-hover);
+    }
+
+    &[aria-busy='true'] {
+        cursor: progress;
+    }
+}
+
+.tpl-pick__ic {
+    width: 40px;
+    height: 40px;
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 9px;
+    background: color-mix(in srgb, var(--color-primary-text) 10%, var(--color-surface));
+    color: var(--color-primary-text);
+}
+
+.tpl-pick__tx {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.tpl-pick__n {
+    font-size: var(--text-body);
+    font-weight: 700;
+    color: var(--color-text-strong);
+}
+
+.tpl-pick__d {
+    margin-top: 2px;
+    font-size: var(--text-caption);
+    line-height: 1.5;
+    color: var(--color-text-muted);
+}
+
+.tpl-pick__go {
+    margin-top: 6px;
+    font-size: var(--text-caption);
+    font-weight: 600;
+    color: var(--color-primary-text);
+}
+
+/* «Chọn khối để chèn» (board 27:931-950, builder/insert): two cards a row at every width, as the board
+   draws it, each a 36px glyph square, its name and what it holds (both wrap, never cut); «Khối trống» and
+   each group of «Khối dựng sẵn» under a caps caption */
+.ins-pick__grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+}
+
+.ins-pick__gh {
+    grid-column: 1 / -1;
+    margin: 6px 0 0;
+    font-size: var(--text-caption);
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+    color: var(--color-text-muted);
+}
+
+.ins-pick__h {
+    grid-column: 1 / -1;
+    margin: 8px 0 0;
+    font-size: var(--text-body);
+    font-weight: 700;
+    color: var(--color-text-strong);
+}
+
+.pb-lib.pb-lib--box {
+    padding: 12px;
+    border-radius: 10px;
+
+    .pb-lib__ic {
+        width: 36px;
+        height: 36px;
+    }
+
+    &.pb-lib--ref {
+        border-style: solid;
+    }
+
+    &[aria-busy='true'] {
+        cursor: progress;
+    }
+}
+
+.pb-lib__ic.ins-pick__ic {
+    background: color-mix(in srgb, var(--color-primary-text) 10%, var(--color-surface));
+    color: var(--color-primary-text);
+}
+
+/* a chosen shared block's panel (builder/ref-panel, board 27:700-715) */
+.pb-card.pb-card--ref {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin: 0;
+    background: var(--color-surface);
+
+    & > * {
+        margin: 0;
+    }
+}
+
+/* ---- «Mã trang» (builder/code): a drawer from the right over a dimmed page ------------------ */
+.pb-code-scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 340;
+    background: rgb(15 18 30 / 0.45);
+}
+
+.pb-code {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 341;
+    display: flex;
+    flex-direction: column;
+    width: min(540px, 94vw);
+    background: var(--color-surface);
+    color: var(--color-text);
+    box-shadow: 0 0 40px rgb(20 24 33 / 0.25);
+
+    @media (max-width: 639.98px) {
+        width: 100vw;
+    }
+}
+
+.pb-code__hd {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 14px 12px 12px 20px;
+    border-bottom: 1px solid var(--color-border);
+}
+
+.pb-code__t {
+    font-size: calc(1.0625rem + var(--user-text-boost));
+    font-weight: 600;
+    line-height: 1.35;
+    color: var(--color-text-strong);
+    overflow-wrap: anywhere;
+}
+
+.pb-code__s {
+    margin-top: 4px;
+    font-size: var(--text-small);
+    color: var(--color-text-muted);
+}
+
+.pb-code__tabs {
+    margin: 12px 20px 0;
+    align-self: flex-start;
+}
+
+.pb-code__bd {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 16px 20px max(20px, env(safe-area-inset-bottom));
+}
+
+.pb-code__sec {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+
+    & + & {
+        margin-top: 20px;
+        padding-top: 20px;
+        border-top: 1px solid var(--color-border);
+    }
+}
+
+.pb-code__sh {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.pb-code__h {
+    font-size: var(--text-body);
+    font-weight: 600;
+    color: var(--color-text-strong);
+}
+
+.pb-code__n,
+.pb-code__hint,
+.pb-code__note {
+    font-size: var(--text-small);
+    color: var(--color-text-muted);
+}
+
+.pb-code__n {
+    flex-shrink: 0;
+}
+
+.pb-code__stack {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.pb-code__row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+}
+
+.pb-code__ta {
+    display: block;
+    width: 100%;
+    min-height: 9rem;
+    padding: 10px 12px;
+    border: 1px solid var(--color-border-strong);
+    border-radius: 6px;
+    background: var(--color-surface);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: var(--text-small);
+    line-height: 1.5;
+    color: var(--color-text);
+    resize: vertical;
+
+    &[readonly] {
+        background: var(--color-surface-muted);
+    }
+
+    &.pb-code__ta--data {
+        min-height: 20rem;
+    }
+}
+
+.pb-code__err {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    font-size: var(--text-small);
+    color: var(--color-danger-text);
+}
+
+.pb-code__rep {
+    padding: 10px 12px;
+    border: 1px solid var(--color-border);
+    border-radius: 6px;
+    background: var(--color-surface-muted);
+    font-size: var(--text-small);
+    color: var(--color-text);
+
+    /* nothing to say yet: the live region stays, unseen */
+    &:not(.pb-code__rep--on) {
+        padding: 0;
+        border: 0;
+        background: none;
+    }
+
+    &[data-tone='warn'] {
+        border-color: color-mix(in oklab, var(--color-warning-text) 45%, transparent);
+        background: var(--color-warning-soft);
+    }
+
+    &[data-tone='error'] {
+        border-color: color-mix(in oklab, var(--color-danger-text) 45%, transparent);
+        color: var(--color-danger-text);
+    }
+}

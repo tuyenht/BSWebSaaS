@@ -149,7 +149,8 @@ it('shows a locked row: the reason beside the name, a greyed grip, and no drag',
         ->and($html)->toContain('draggable="false"')
         ->and($html)->toContain('<span class="tree-grip" aria-hidden="true"  data-off="1"  title="Lê Hoàng Phúc đang sửa">')
         ->and($html)->toContain('<span>Lê Hoàng Phúc đang sửa</span>')
-        ->and($html)->toContain('<div role="gridcell" class="tree-c tree-c-act"><button type="button">Sửa</button></div>');
+        ->and($html)->toContain('class="tree-c tree-c-act [&amp;:has(&gt;.border-border-input)_.list-more&gt;button]:border ')
+        ->and($html)->toContain('"><button type="button">Sửa</button></div>');
 });
 
 it('draws a still tree with no behaviour: plain names, no drag, the drag states in place', function (): void {
@@ -309,3 +310,13 @@ it('refuses a gallery move into a locked record, out of a locked one, into itsel
     'a fourth level' => ['gia-cong-cnc', 'lich-su', 'Chỉ được lồng tối đa 3 cấp.'],
     'a record that is gone' => ['khong-co', null, 'Mục này không còn nữa — danh sách đã được tải lại.'],
 ]);
+
+it('draws a row that is not being dragged without a deprecation', function (): void {
+    $this->withoutDeprecationHandling();
+    $html = (string) $this->blade(
+        '<x-bs-admin::tree label="T" move="m"><x-bs-admin::tree.row :row="$rows[0]" name="Lịch sử"><x-bs-admin::tree.name>Lịch sử</x-bs-admin::tree.name></x-bs-admin::tree.row></x-bs-admin::tree>',
+        ['rows' => TreeRows::build([['key' => 'a', 'parent' => null]])],
+    );
+
+    expect($html)->toContain('data-k="a"')->not->toContain('data-drop=');
+});

@@ -13,6 +13,7 @@ use App\Modules\Admin\Livewire\SocialSettings;
 use App\Modules\Admin\Livewire\WebsiteAppearanceSettings;
 use App\Modules\Admin\Support\LoginTurnstile;
 use App\Modules\Admin\Support\PlatformSettings;
+use App\Modules\Admin\Support\SecretCipher;
 use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
@@ -20,6 +21,7 @@ use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteSetting;
+use Illuminate\Support\Facades\DB;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
@@ -41,8 +43,23 @@ beforeEach(function (): void {
 });
 
 afterEach(function (): void {
+    DB::connection('pgsql_admin')->table('platform_settings')->where('group_name', 'oauth_social')->delete();   // platform_settings is never rolled back
     Livewire::flushState();   // a full-page GET leaves Livewire's asset-injection flag set for the next file's pages
 });
+
+/**
+ * Runs $test where $page lives: the console's login security on the console (no website, as
+ * Livewire\Concerns\ConsoleOnly needs), every other settings screen inside website 1.
+ */
+function sbOn(string $page, Closure $test): void
+{
+    if ($page === LoginSecuritySettings::class) {
+        $test();
+
+        return;
+    }
+    app(Tenancy::class)->enter(1, $test);
+}
 
 function sbAdmin(): User
 {
@@ -50,6 +67,17 @@ function sbAdmin(): User
     app(Tenancy::class)->enter(1, fn () => grantRole($admin, 'site-admin', ['settings.manage']));
 
     return $admin->fresh();
+}
+
+/** A website admin whose platform opened Google and Facebook, so quick sign-in's switches show. */
+function sbSocialAdmin(): User
+{
+    config(['admin.encryption_key' => 'base64:'.base64_encode('0123456789abcdef0123456789abcdef')]);
+    foreach (['google', 'facebook'] as $provider) {
+        app(PlatformSettings::class)->put('oauth_social', $provider, ['client_id' => $provider.'-shared', 'client_secret' => SecretCipher::encrypt('shared-secret'), 'enabled' => true, 'status' => 'ok']);
+    }
+
+    return sbAdmin();
 }
 
 /** A platform operator (super_admin) for the system-wide login security, its switch saved on. */
@@ -115,7 +143,7 @@ it('shows exactly one bar on every settings section that saves, with the shared 
 it('turns the bar on after one change, and "Bỏ thay đổi" puts the saved value back', function (string $page, Closure $change, string $property, mixed $saved, ?Closure $who = null): void {
     $admin = $who instanceof Closure ? $who() : sbAdmin();
 
-    app(Tenancy::class)->enter(1, function () use ($admin, $page, $change, $property, $saved): void {
+    sbOn($page, function () use ($admin, $page, $change, $property, $saved): void {
         $lw = Livewire::actingAs($admin)->test($page);
         expect(sbClean($lw->html()))->toBeTrue();
 
@@ -131,7 +159,7 @@ it('turns the bar on after one change, and "Bỏ thay đổi" puts the saved val
     'seo' => [SeoSettings::class, fn (Testable $lw) => $lw->set('form.template', '%tieu-de%'), 'form.template', ''],
     'admin panel appearance' => [AdminUiSettings::class, fn (Testable $lw) => $lw->set('scheme', 'dark'), 'scheme', ''],
     'email' => [EmailSettings::class, fn (Testable $lw) => $lw->set('fromName', 'Cửa hàng A'), 'fromName', ''],
-    'quick sign-in' => [SocialSettings::class, fn (Testable $lw) => $lw->set('forms.google.client_id', 'abc.apps'), 'forms.google.client_id', ''],
+    'quick sign-in' => [SocialSettings::class, fn (Testable $lw) => $lw->call('toggle', 'google')->call('confirmAsk'), 'on.google', true, fn () => sbSocialAdmin()],
     'catalog' => [CatalogSettings::class, fn (Testable $lw) => $lw->set('mode', 'commerce'), 'mode', 'brochure'],
     'floating contact' => [FloatingContactSettings::class, fn (Testable $lw) => $lw->call('toggleEnabled'), 'enabled', false],
     'integrations' => [IntegrationsSettings::class, fn (Testable $lw) => $lw->set('tokens.google', 'abcdefghijklmnopqrstuvwxyz'), 'tokens.google', ''],
@@ -142,7 +170,7 @@ it('turns the bar on after one change, and "Bỏ thay đổi" puts the saved val
 it('goes back to nothing to save once the change is saved', function (string $page, Closure $change, ?Closure $who = null): void {
     $admin = $who instanceof Closure ? $who() : sbAdmin();
 
-    app(Tenancy::class)->enter(1, function () use ($admin, $page, $change): void {
+    sbOn($page, function () use ($admin, $page, $change): void {
         $lw = Livewire::actingAs($admin)->test($page);
         $change($lw);
         expect(sbClean($lw->html()))->toBeFalse();
@@ -153,24 +181,25 @@ it('goes back to nothing to save once the change is saved', function (string $pa
 })->with([
     'admin panel appearance' => [AdminUiSettings::class, fn (Testable $lw) => $lw->set('scheme', 'dark')],
     'email' => [EmailSettings::class, fn (Testable $lw) => $lw->set('fromName', 'Cửa hàng A')],
-    'quick sign-in' => [SocialSettings::class, fn (Testable $lw) => $lw->set('forms.google.client_id', 'abc.apps')],
+    'quick sign-in' => [SocialSettings::class, fn (Testable $lw) => $lw->call('toggle', 'google')->call('confirmAsk'), fn () => sbSocialAdmin()],
     'catalog' => [CatalogSettings::class, fn (Testable $lw) => $lw->set('mode', 'commerce')],
     'login security' => [LoginSecuritySettings::class, fn (Testable $lw) => $lw->set('turnstileLogin', false), fn () => sbOperator()],
     'website appearance: "Có tìm kiếm"' => [WebsiteAppearanceSettings::class, fn (Testable $lw) => $lw->call('toggleSearch'), fn () => sbHeaderAdmin()],
 ]);
 
-it('saves every quick sign-in app that changed with the one "Lưu", and leaves the others alone', function (): void {
-    $admin = sbAdmin();
+it('saves every quick sign-in switch that changed with the one "Lưu"', function (): void {
+    $admin = sbSocialAdmin();
 
     app(Tenancy::class)->enter(1, function () use ($admin): void {
         Livewire::actingAs($admin)->test(SocialSettings::class)
-            ->set('forms.google.client_id', 'g.apps')
-            ->set('forms.facebook.client_id', 'fb-123')
+            ->call('toggle', 'google')->call('confirmAsk')
+            ->call('toggle', 'facebook')->call('confirmAsk')
             ->call('save')->assertHasNoErrors();
 
         Livewire::actingAs($admin)->test(SocialSettings::class)
-            ->assertSet('forms.google.client_id', 'g.apps')
-            ->assertSet('forms.facebook.client_id', 'fb-123');
+            ->assertSet('on.google', false)
+            ->assertSet('on.facebook', false);
+        expect(app(SettingsRepository::class)->get('oauth_social', 'google'))->toBe(['on' => false, 'own' => false]);
     });
 });
 
@@ -185,13 +214,13 @@ it('answers "Lưu" with nothing to save on quick sign-in without an error', func
 
 it('keeps the section\'s message above the bar, never over "Lưu"', function (): void {
     $this->actingAs(sbAdmin())->get('http://a.test/admin/settings/general')->assertOk()
-        ->assertSee('bottom-[max(1rem,calc(var(--sb-h,0px)+0.5rem),env(safe-area-inset-bottom))]', false);
+        ->assertSee('bottom-[max(1rem,calc(var(--sb-h,0px)+0.5rem),env(safe-area-inset-bottom),var(--toast-over,0px))]', false);
 });
 
 it('still refuses the save and the discard once the settings permission is gone', function (string $page, string $action, bool $operator = false): void {
     $admin = $operator ? sbOperator() : sbAdmin();
 
-    app(Tenancy::class)->enter(1, function () use ($admin, $page, $action, $operator): void {
+    sbOn($page, function () use ($admin, $page, $action, $operator): void {
         $lw = Livewire::actingAs($admin)->test($page);
         if ($operator) {
             app(PlatformAccess::class)->onPlatform(fn () => $admin->removeRole('super_admin'));
@@ -270,7 +299,7 @@ it('never stores a login security switch that is not on or off', function (): vo
 it('answers the bar with true only when a section really saved', function (string $page, Closure $change, ?Closure $who = null): void {
     $admin = $who instanceof Closure ? $who() : sbAdmin();
 
-    app(Tenancy::class)->enter(1, function () use ($admin, $page, $change): void {
+    sbOn($page, function () use ($admin, $page, $change): void {
         $lw = Livewire::actingAs($admin)->test($page);
         $change($lw);
         $lw->call('save')->assertHasNoErrors();
@@ -280,7 +309,7 @@ it('answers the bar with true only when a section really saved', function (strin
     'general' => [GeneralSettings::class, fn (Testable $lw) => $lw->set('i18n.vi.name', 'Cơ khí An Vinh')->set('form.legalName', 'CÔNG TY TNHH CƠ KHÍ AN VINH')],
     'admin panel appearance' => [AdminUiSettings::class, fn (Testable $lw) => $lw->set('scheme', 'dark')],
     'email' => [EmailSettings::class, fn (Testable $lw) => $lw->set('fromName', 'Cửa hàng A')],
-    'quick sign-in' => [SocialSettings::class, fn (Testable $lw) => $lw->set('forms.google.client_id', 'abc.apps')],
+    'quick sign-in' => [SocialSettings::class, fn (Testable $lw) => $lw->call('toggle', 'google')->call('confirmAsk'), fn () => sbSocialAdmin()],
     'catalog' => [CatalogSettings::class, fn (Testable $lw) => $lw->set('mode', 'commerce')],
     'floating contact' => [FloatingContactSettings::class, fn (Testable $lw) => $lw->call('toggleEnabled')],
     'integrations' => [IntegrationsSettings::class, fn (Testable $lw) => $lw->set('tokens.google', 'abcdefghijklmnopqrstuvwxyz')],
@@ -298,19 +327,21 @@ it('answers false when quick sign-in has nothing to save', function (): void {
 });
 
 it('keeps the quick sign-in providers out of the browser\'s reach, so a tampered request writes no other key', function (): void {
-    $admin = sbAdmin();
+    $admin = sbSocialAdmin();
 
     app(Tenancy::class)->enter(1, function () use ($admin): void {
         $lw = Livewire::actingAs($admin)->test(SocialSettings::class);
-        expect(fn () => $lw->set('providers', ['google', 'facebook', 'evil']))->toThrow(CannotUpdateLockedPropertyException::class)
-            ->and(fn () => $lw->set('secretSet', ['google' => true]))->toThrow(CannotUpdateLockedPropertyException::class);
+        expect(fn () => $lw->set('on', ['google' => true, 'evil' => true]))->toThrow(CannotUpdateLockedPropertyException::class)
+            ->and(fn () => $lw->set('apps', []))->toThrow(CannotUpdateLockedPropertyException::class)
+            ->and(fn () => $lw->set('scope', 'platform'))->toThrow(CannotUpdateLockedPropertyException::class)
+            ->and(fn () => $lw->set('askProvider', 'evil'))->toThrow(CannotUpdateLockedPropertyException::class);
 
-        // a form row for a provider the screen does not offer: neither "Lưu" nor a named save stores it
-        $lw->set('forms.evil', ['client_id' => 'x', 'client_secret' => 'y', 'enabled' => true])->call('save')->assertOk();
-        $lw->call('save', 'evil')->assertOk();
+        // a provider the screen does not offer: neither the switch nor "Lưu" nor «Dùng khóa riêng» stores it
+        $lw->call('toggle', 'evil')->call('save')->assertOk();
+        $lw->call('useOwn', 'evil', 'x', 'y')->assertOk();
 
         expect(app(SettingsRepository::class)->get('oauth_social', 'evil'))->toBeNull()
-            ->and($lw->get('providers'))->toBe(['google', 'facebook']);
+            ->and(array_keys($lw->get('on')))->toBe(['google', 'facebook']);
     });
 });
 
@@ -384,7 +415,7 @@ it('says plainly when the bar could not load, with a "Lưu" that works without i
 it('sends Enter in a settings form through the bar, never straight to the save', function (string $page, ?Closure $who = null): void {
     $admin = $who instanceof Closure ? $who() : sbAdmin();
 
-    app(Tenancy::class)->enter(1, function () use ($admin, $page): void {
+    sbOn($page, function () use ($admin, $page): void {
         $html = Livewire::actingAs($admin)->test($page)->html();
 
         expect($html)->not->toMatch('/<form(?![^>]*\\bhidden\\b)[^>]*wire:submit/')
@@ -395,7 +426,6 @@ it('sends Enter in a settings form through the bar, never straight to the save',
 })->with([
     'admin panel appearance' => [AdminUiSettings::class],
     'email' => [EmailSettings::class],
-    'quick sign-in' => [SocialSettings::class],
     'login security' => [LoginSecuritySettings::class, fn () => sbOperator()],
 ]);
 

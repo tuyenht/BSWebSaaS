@@ -12,6 +12,7 @@ use App\Modules\Admin\Support\Settings\SettingsStamp;
 use App\Modules\Admin\Support\Settings\SettingsWrite;
 use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Admin\Support\SiteOwner;
+use App\Modules\Admin\Support\SupportAccess;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
@@ -57,6 +58,11 @@ use Livewire\Component;
  * lock him out (a member in a support session is let in by support itself and is not checked).
  * Switched off, the valid addresses are kept for later. Saving it purges nothing on the edge: the
  * admin is never cached there.
+ *
+ * And whether platform support staff may sign in as a member (SupportAccess): one switch, on by
+ * default, saved through SupportAccess::set() (the owner only, recorded only when it changes). Inside
+ * a support session it is locked: staff must never switch their own access back on. Switching it off
+ * ends an open support session at its next request (EnforceSupportSession).
  *
  * The page edits a draft and saves it in one step (the shared save bar). The reopen time is checked
  * when its fields are left and again on save: both a day and an hour, and not already past (a time
@@ -139,6 +145,14 @@ final class AdvancedSettings extends Component
     #[Locked]
     public bool $ipTried = false;
 
+    /** The support sign-in switch as drafted; changed only through toggleSupport(). */
+    #[Locked]
+    public bool $supportOn = true;
+
+    /** The support sign-in switch as saved: its chip follows it. */
+    #[Locked]
+    public bool $supportSavedOn = true;
+
     /** Set once at mount: the member may look but not change («Chỉ xem»). */
     #[Locked]
     public bool $readOnly = true;
@@ -196,6 +210,16 @@ final class AdvancedSettings extends Component
             $this->ips[] = ['id' => ++$this->ipSeq, 'address' => $me, 'note' => Cast::string(__('admin.adv.ip.me_note'))];
         }
         $this->checkIps();
+    }
+
+    /** Never inside a support session: staff would be switching their own access. */
+    #[Authorize('settings.manage')]
+    public function toggleSupport(): void
+    {
+        abort_unless(self::mayChange(), 403);
+        app(SupportSession::class)->forbid();
+
+        $this->supportOn = ! $this->supportOn;
     }
 
     /** «Thêm địa chỉ»: an empty row, focused by the page. */
@@ -391,7 +415,8 @@ final class AdvancedSettings extends Component
         $changed = $this->unsavedFields();
         $codeTouched = array_filter($changed, static fn (string $f): bool => str_starts_with($f, 'code.')) !== [];
         $ipPart = array_filter($changed, static fn (string $f): bool => str_starts_with($f, 'ip.')) !== [];
-        $mtTouched = array_filter($changed, static fn (string $f): bool => ! str_starts_with($f, 'code.') && ! str_starts_with($f, 'ip.')) !== [];
+        $supportPart = array_filter($changed, static fn (string $f): bool => str_starts_with($f, 'support.')) !== [];
+        $mtTouched = array_filter($changed, static fn (string $f): bool => ! str_starts_with($f, 'code.') && ! str_starts_with($f, 'ip.') && ! str_starts_with($f, 'support.')) !== [];
 
         $confirmed = $confirmed && $this->codeAsked;
         if (! $confirmed && $codeTouched && $this->codeOn && SiteEmbedCode::hasCode($this->draftCode()) && ! $this->codeAcknowledged) {
@@ -405,7 +430,7 @@ final class AdvancedSettings extends Component
         try {
             // read what is saved under the lock: another tab's save is neither lost (the words of a
             // language not shown here) nor miscounted (each switch's audit compares with its row)
-            $written = SettingsWrite::run('advanced', function () use ($confirmed, $mtTouched, $codeTouched, $ipPart): array {
+            $written = SettingsWrite::run('advanced', function () use ($confirmed, $mtTouched, $codeTouched, $ipPart, $supportPart): array {
                 $repository = app(SettingsRepository::class);
 
                 // a touched part is written only when it differs from its row (a part never saved
@@ -445,6 +470,14 @@ final class AdvancedSettings extends Component
                         app(EdgeCachePause::class)->during(fn () => $repository->put(AdminAddressLimit::GROUP, AdminAddressLimit::KEY, $ip));
                         $ipWritten = ['value' => $ip, 'was' => AdminAddressLimit::shape($savedIp)];
                     }
+                }
+
+                // the owner only, never inside a support session; it reads the row under its lock and
+                // writes (and records) only a change
+                if ($supportPart) {
+                    $user = Auth::user();
+                    abort_unless($user instanceof User, 403);
+                    app(SupportAccess::class)->set($user, $this->supportOn);
                 }
 
                 return [
@@ -925,12 +958,15 @@ final class AdvancedSettings extends Component
         $this->ipTouched = [];
         $this->ipTried = false;
 
+        $this->supportOn = SupportAccess::enabledIn($rows->first(static fn (SiteSetting $row): bool => $row->group_name === SupportAccess::GROUP && $row->key === SupportAccess::KEY)?->value);
+        $this->supportSavedOn = $this->supportOn;
+
         $this->stampRows = $rows;
         $this->rememberSaved();
     }
 
     /**
-     * The rows this page edits: maintenance, the embed code and the address limit.
+     * The rows this page edits: maintenance, the embed code, the address limit and support sign-in.
      *
      * @return Builder<SiteSetting>
      */
@@ -938,7 +974,8 @@ final class AdvancedSettings extends Component
     {
         return SiteSetting::query()->where(static fn (Builder $q): Builder => $q
             ->where(static fn (Builder $m): Builder => $m->where('group_name', SiteMaintenance::GROUP)->whereIn('key', [SiteMaintenance::KEY, SiteEmbedCode::KEY]))
-            ->orWhere(static fn (Builder $a): Builder => $a->where('group_name', AdminAddressLimit::GROUP)->where('key', AdminAddressLimit::KEY)));
+            ->orWhere(static fn (Builder $a): Builder => $a->where('group_name', AdminAddressLimit::GROUP)->where('key', AdminAddressLimit::KEY))
+            ->orWhere(static fn (Builder $s): Builder => $s->where('group_name', SupportAccess::GROUP)->where('key', SupportAccess::KEY)));
     }
 
     /**
@@ -974,8 +1011,8 @@ final class AdvancedSettings extends Component
     }
 
     /**
-     * Both switches, each language's words, the reopen time and each place's code as they would be
-     * kept, for the save bar.
+     * Every switch, each language's words, the reopen time, each place's code and the address rows as
+     * they would be kept, for the save bar.
      *
      * @return array<string, bool|string|list<array{0: string, 1: string}>>
      */
@@ -992,6 +1029,7 @@ final class AdvancedSettings extends Component
         }
         $state['ip.on'] = $this->ipOn;
         $state['ip.rows'] = array_map(static fn (array $row): array => [trim($row['address']), trim($row['note'])], $this->ips);
+        $state['support.on'] = $this->supportOn;
 
         return $state;
     }

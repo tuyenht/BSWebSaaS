@@ -1,12 +1,14 @@
 {{--
     "Thông báo" — design c-thong-bao, ported onto the admin tokens (Notifications.php; the platform
-    console's empty copy: Platform/Notifications.php). The header with "Đánh dấu đã đọc tất cả", a
+    console's empty copy: Platform/Notifications.php). The header with "Tùy chọn thông báo" (the
+    member's own notification choices on «Tài khoản của tôi» › «Tùy chọn»; the console has no account
+    page, so its copy leaves it out) and "Đánh dấu đã đọc tất cả" (first on a narrow card), a
     card with the tabs (one per group, each with its count), the search box (the site's page only:
     the platform console has no notices to search; Escape or "Bỏ tìm" empties it), the 90-day line, and the tab's list
     grouped by the site's day, eight more on "Tải thêm". A row opens where it leads (marked read);
-    "Đã đọc" marks it read; the shared toast offers "Hoàn tác". The Alpine part bsNotifications
-    (resources/js/admin-notifications.js, started by the shared lazy loader) moves between tabs with
-    the arrow keys, opens a row's link on a click anywhere in the row, and inserts the shared error
+    "Đã đọc" marks it read; the shared toast offers "Hoàn tác". The tabs are the shared count-tabs (the
+    arrow keys move between them). The Alpine part bsNotifications (resources/js/admin-notifications.js,
+    started by the shared lazy loader) opens a row's link on a click anywhere in the row, and inserts the shared error
     alert with "Thử lại" when a request is lost. The row column is the card's width (@container).
 --}}
 @php
@@ -28,9 +30,12 @@
             <p class="mt-1 text-body text-text-muted [text-wrap:pretty]">{{ __('admin.ntf.desc') }}</p>
         </header>
         <div class="ml-auto flex max-w-full flex-wrap gap-2 @max-[32.4375rem]/tb:flex-[1_1_100%]">
-            <x-bs-admin::button :wire:click="$platform ? null : 'readAll'" class="@max-[32.4375rem]/tb:w-full"
+            <x-bs-admin::button variant="outline" color="neutral" :href="\App\Modules\Admin\Support\AdminPlane::route('account', ['tab' => 'prefs']).'#ac-h-ntf'" class="max-w-full @max-[32.4375rem]/tb:w-full">
+                <x-bs-admin::icon name="ri-settings-3" class="size-ic" /><span>{{ __('admin.ntf.prefs') }}</span>
+            </x-bs-admin::button>
+            <x-bs-admin::button :wire:click="$platform ? null : 'readAll'" class="max-w-full @max-[32.4375rem]/tb:order-first @max-[32.4375rem]/tb:w-full"
                                 :aria-disabled="$allOff ? 'true' : null" :aria-describedby="$allOff ? 'tb-allwhy' : null">
-                <x-bs-admin::icon name="ri-check-double" class="size-[calc(1rem+var(--user-text-boost))]" /><span>{{ __('admin.bell.read_all') }}</span>
+                <x-bs-admin::icon name="ri-check-double" class="size-ic" /><span>{{ __('admin.bell.read_all') }}</span>
             </x-bs-admin::button>
         </div>
     </div>
@@ -42,18 +47,8 @@
     <section class="overflow-hidden rounded-md border border-border bg-surface shadow-card" aria-label="{{ __('admin.ntf.list') }}"
              x-ignore wire:ignore.self data-bs-lazy="bsNotifications" x-data="bsNotifications">
         <div class="flex flex-wrap items-end gap-x-4 gap-y-2 border-b border-border px-4 pt-2">
-            <div role="tablist" aria-label="{{ __('admin.ntf.tabs') }}" x-on:keydown="tabKey($event)"
-                 class="-mb-px flex flex-[1_1_100%] overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                @foreach ($tabs as $t)
-                    @php($on = $t['key'] === $tab)
-                    <button type="button" role="tab" id="tb-tab-{{ $t['key'] }}" aria-controls="tb-panel" title="{{ $t['label'] }}"
-                            aria-selected="{{ $on ? 'true' : 'false' }}" tabindex="{{ $on ? 0 : -1 }}"
-                            wire:key="tb-tab-{{ $t['key'] }}" wire:click="show('{{ $t['key'] }}')"
-                            class="group inline-flex min-h-control shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 border-transparent px-2.5 text-body font-medium text-text-muted transition-colors hover:text-text-strong aria-selected:border-primary-text aria-selected:font-semibold aria-selected:text-primary-text any-pointer-coarse:min-h-hit @max-[37.4375rem]/tb:gap-1 @max-[37.4375rem]/tb:px-2">
-                        {{ $t['label'] }}<span class="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-surface-hover px-1.5 text-[calc(0.75rem+var(--user-text-boost))] font-semibold text-text group-aria-selected:bg-[color-mix(in_srgb,var(--color-primary-text)_12%,var(--color-surface))] group-aria-selected:text-primary-text">{{ $t['n'] }}</span>
-                    </button>
-                @endforeach
-            </div>
+            <x-bs-admin::count-tabs :tabs="array_map(fn (array $t): array => ['key' => $t['key'], 'label' => $t['label'], 'count' => $t['n']], $tabs)"
+                                    :active="$tab" action="show" panel="tb-panel" ids="tb-tab" :label="__('admin.ntf.tabs')" class="-mb-px flex-[1_1_100%]" />
             @unless ($platform)
                 <div class="mb-2 min-w-0 flex-[1_1_100%]">
                     <x-bs-admin::search :label="__('admin.ntf.search_label')" :placeholder="__('admin.ntf.search_ph')"
@@ -65,7 +60,7 @@
             @endunless
         </div>
         <p class="flex items-center gap-1.5 px-4 py-2 text-small text-text-muted">
-            <x-bs-admin::icon name="ri-time" class="size-[calc(1rem+var(--user-text-boost))] shrink-0" /><span>{{ __('admin.ntf.keep') }}</span>
+            <x-bs-admin::icon name="ri-time" class="size-ic shrink-0" /><span>{{ __('admin.ntf.keep') }}</span>
         </p>
 
         <div id="tb-panel" role="tabpanel" aria-labelledby="tb-tab-{{ $tab }}">
@@ -74,7 +69,7 @@
                     <span class="flex flex-wrap items-center gap-x-3 gap-y-2">
                         <span class="min-w-0 flex-[1_1_15rem]" x-text="failed === 'load' ? @js(__('admin.bell.error_load')) : @js(__('admin.bell.error_save'))"></span>
                         <x-bs-admin::button variant="outline" color="neutral" class="max-w-full" x-on:click="again()">
-                            <x-bs-admin::icon name="ri-refresh" class="size-[calc(1rem+var(--user-text-boost))]" /><span>{{ __('admin.bell.retry') }}</span>
+                            <x-bs-admin::icon name="ri-refresh" class="size-ic" /><span>{{ __('admin.bell.retry') }}</span>
                         </x-bs-admin::button>
                     </span>
                 </x-bs-admin::alert>
@@ -93,7 +88,7 @@
             <div wire:loading.remove wire:target="show">
                 @if ($empty !== null)
                     <div class="m-4 flex flex-col items-center gap-2 rounded-md border border-dashed border-border-strong px-4 py-8 text-center">
-                        <x-bs-admin::icon :name="$empty['icon']" class="size-[calc(2rem+var(--user-text-boost))] text-text-muted" />
+                        <x-bs-admin::icon :name="$empty['icon']" class="size-ic-xl text-text-muted" />
                         <p class="text-[calc(1rem+var(--user-text-boost))] font-semibold leading-[1.4] text-text-strong [overflow-wrap:anywhere]">{{ $empty['title'] }}</p>
                         <p class="max-w-[52ch] text-body text-text-muted [text-wrap:pretty]">{{ $empty['desc'] }}</p>
                         @if ($empty['btn'] !== null)
@@ -119,7 +114,7 @@
                                          'bg-surface' => ! $item['unread'],
                                      ])>
                                     <span class="inline-flex size-10 shrink-0 items-center justify-center rounded-full @max-[37.4375rem]/tb:size-9 {{ $tones[$item['tone']] ?? $tones['info'] }}" aria-hidden="true">
-                                        <x-bs-admin::icon :name="$item['icon']" class="size-[calc(1.1875rem+var(--user-text-boost))]" />
+                                        <x-bs-admin::icon :name="$item['icon']" class="size-ic-lg" />
                                     </span>
                                     <div class="min-w-0">
                                         <p @class(['text-text-strong [overflow-wrap:anywhere] [text-wrap:pretty]', 'font-semibold' => $item['unread']])>{{ $item['text'] }}</p>
@@ -134,7 +129,7 @@
                                         </div>
                                         @if ($item['denied'])
                                             <p class="mt-1.5 flex items-start gap-1.5 text-small text-warning-text">
-                                                <x-bs-admin::icon name="ri-lock" class="mt-0.5 size-[calc(1rem+var(--user-text-boost))] shrink-0" /><span>{{ __('admin.ntf.denied') }}</span>
+                                                <x-bs-admin::icon name="ri-lock" class="mt-0.5 size-ic shrink-0" /><span>{{ __('admin.ntf.denied') }}</span>
                                             </p>
                                         @endif
                                     </div>
@@ -143,13 +138,13 @@
                                             <x-bs-admin::button variant="outline" color="neutral" size="sm" :href="$item['url']" :navigate="false" data-open x-on:click="follow($event, '{{ $item['ulid'] }}')"
                                                aria-label="{{ __('admin.ntf.act_aria', ['act' => $item['act'], 'text' => $item['text']]) }}"
                                                class="max-w-full max-w-[13.75rem] @max-[37.4375rem]/tb:min-w-0 @max-[37.4375rem]/tb:max-w-none @max-[37.4375rem]/tb:flex-[1_1_auto]">
-                                                <span class="min-w-0 truncate">{{ $item['act'] }}</span><x-bs-admin::icon name="ri-arrow-right-s" class="size-[calc(1rem+var(--user-text-boost))] shrink-0" />
+                                                <span class="min-w-0 truncate">{{ $item['act'] }}</span><x-bs-admin::icon name="ri-arrow-right-s" class="size-ic shrink-0" />
                                             </x-bs-admin::button>
                                         @endif
                                         @if ($item['unread'] && ! $supporting)
                                             <x-bs-admin::button variant="ghost" size="sm" wire:click="read('{{ $item['ulid'] }}')"
                                                                 aria-label="{{ __('admin.ntf.read_aria', ['text' => $item['text']]) }}">
-                                                <x-bs-admin::icon name="ri-check" class="size-[calc(1rem+var(--user-text-boost))]" /><span>{{ __('admin.ntf.read') }}</span>
+                                                <x-bs-admin::icon name="ri-check" class="size-ic" /><span>{{ __('admin.ntf.read') }}</span>
                                             </x-bs-admin::button>
                                         @endif
                                     </div>
@@ -160,7 +155,7 @@
                     <div class="flex flex-col items-center gap-1.5 border-t border-border px-4 pb-4 pt-3 text-center text-small text-text-muted">
                         @if ($more)
                             <x-bs-admin::button variant="outline" color="neutral" class="max-w-full" wire:click="more" wire:loading.attr="aria-busy" wire:target="more">
-                                <x-bs-admin::icon name="ri-arrow-down" class="size-[calc(1rem+var(--user-text-boost))]" /><span>{{ __('admin.ntf.more') }}</span>
+                                <x-bs-admin::icon name="ri-arrow-down" class="size-ic" /><span>{{ __('admin.ntf.more') }}</span>
                             </x-bs-admin::button>
                             <span>{{ __('admin.ntf.shown', ['shown' => $shown, 'total' => $totalLabel]) }}</span>
                         @else

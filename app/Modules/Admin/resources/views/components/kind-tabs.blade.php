@@ -20,7 +20,7 @@
 @endphp
 <div role="tablist" aria-label="{{ $label }}"
      x-on:keydown="if (! ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes($event.key)) return; const t = [...$el.querySelectorAll('[role=tab]')], i = Math.max(0, t.indexOf(document.activeElement)), k = $event.key, n = k === 'Home' ? 0 : k === 'End' ? t.length - 1 : (i + (k === 'ArrowRight' ? 1 : -1) + t.length) % t.length; $event.preventDefault(); t[n].focus(); t[n].click()"
-     {{ $attributes->merge(['class' => 'flex gap-1 border-b border-border']) }}>
+     {{ $attributes->merge(['class' => 'flex gap-1 border-b border-border-strong']) }}>
     @foreach ($tabs as $tab)
         @php $on = $tab['key'] === $active; @endphp
         <button type="button" role="tab" id="{{ $panel }}-tab-{{ $tab['key'] }}" aria-controls="{{ $panel }}"
@@ -33,7 +33,7 @@
                 ])>
             <span class="[overflow-wrap:anywhere]">{{ $tab['label'] }}</span>
             @if (($n = $fmt($tab['count'] ?? null, $tab['cap'] ?? null)) !== null)
-                <span class="inline-flex min-w-5 shrink-0 items-center justify-center rounded-full bg-surface-hover px-1.5 text-caption font-semibold leading-normal text-text">{{ $n }}</span>
+                <x-bs-admin::tab-count>{{ $n }}</x-bs-admin::tab-count>
             @endif
         </button>
     @endforeach

@@ -830,6 +830,26 @@
         display: none;
     }
 
+    /* In a tree's sub line (the categories, board 10) the language versions read by the tree's
+       width: below 900 the line is text only, the «Chưa dịch: …» note standing for the chips (a
+       summary button, more than four languages, stays) and nothing when every version exists; from
+       900 the chips alone, which name what is missing themselves. */
+    @container tree (width < 56.25rem) {
+        .tree .list-m[data-for='langs'] .list-lcg {
+            display: none;
+        }
+
+        .tree .list-m[data-for='langs']:not(:has(.list-lmiss, .list-lsw)) {
+            display: none;
+        }
+    }
+
+    @container tree (width >= 56.25rem) {
+        .tree .list-m[data-for='langs'] .list-lmiss {
+            display: none;
+        }
+    }
+
     .list-pop-h {
         font-weight: 600;
         color: var(--color-text-strong);
@@ -1522,8 +1542,55 @@
         overflow-wrap: break-word;
     }
 
+    /* The card line (.list-line): pieces joined by " · ", drawn only where a list's card shows it
+       (below 600; some lists to 768 or 900). As in the meta line, each dot hangs in the gap before
+       its piece and a dot that would open a line falls left of the line box and is clipped away, so
+       a wrapped line never starts with «·». A status pill takes no dot before it (the boards'
+       .sx-nd): no dot is ever drawn inside the pill. The gap each side of a dot is the boards' 8px
+       (.sx-seps --sx-dg), which is also how far the clip lets a piece reach left of the line: the
+       shared focus ring (2px + 2px offset) stays whole. The line holds words only: a piece you can
+       press (a chip, a button) and its hit area never stand in it (the block library's language
+       chips sit in the region cell). */
     .list-line {
+        --list-dw: 0.5em;
+        --list-dg: 0.5rem;
         display: none;
+        flex-wrap: wrap;
+        align-items: center;
+        column-gap: calc(var(--list-dw) + 2 * var(--list-dg));
+        row-gap: 0;
+        margin-top: 0.125rem;
+        clip-path: inset(-100vh -100vw -100vh calc(-1 * var(--list-dg)));
+        font-size: var(--text-small);
+        line-height: 1.4;
+        color: var(--color-text-muted);
+        overflow-wrap: anywhere;
+    }
+
+    .list-line > * {
+        position: relative;
+        min-width: 0;
+    }
+
+    .list-line > *::before {
+        content: '·';
+        display: inline-block;
+        width: var(--list-dw);
+        margin-inline: calc(-1 * (var(--list-dw) + var(--list-dg))) var(--list-dg);
+        text-align: center;
+        pointer-events: none;
+    }
+
+    .list-line > [data-s]::before {
+        content: none;
+    }
+
+    /* The status pill inside the line is as tall as the text: it is not a button. */
+    .list-line [data-s] {
+        min-height: 0;
+        padding-block: 0;
+        line-height: 1.4;
+        font-size: var(--text-caption);
     }
 
     @container list (width < 37.5rem) {
@@ -1557,27 +1624,6 @@
 
         .list-line {
             display: flex;
-            flex-wrap: wrap;
-            align-items: center;
-            gap: 0 0.25rem;
-            margin-top: 0.125rem;
-            font-size: var(--text-small);
-            line-height: 1.4;
-            color: var(--color-text-muted);
-            overflow-wrap: anywhere;
-        }
-
-        .list-line > * + *::before {
-            content: '·';
-            margin-inline-end: 0.25rem;
-        }
-
-        /* The status pill inside the line is as tall as the text: it is not a button. */
-        .list-line [data-s] {
-            min-height: 0;
-            padding-block: 0;
-            line-height: 1.4;
-            font-size: var(--text-caption);
         }
     }
 
@@ -1681,6 +1727,66 @@
         }
     }
 
+    /* A facts list's languages column (list.cell col="lc", list.langs inside): from the table on it
+       takes a share of the row like the board's 1fr column (board 28 .bl-hd), never narrower than
+       3.45 control rows at the default text size (7.75rem: kept there at the larger sizes, where the
+       other columns' least widths grow, so a 1024 list still holds the blocks table), and its chips
+       wrap inside it, so however many languages the website has and at every text size the row fits
+       the list. The chips' own «·» of the meta line is not drawn: on the card the cell takes the
+       facts' «·» before it. */
+    .list-rows[data-kind='facts'] .list-c-lc > .list-m::before {
+        content: none;
+    }
+
+    @container list (width >= 48rem) {
+        .list-rows[data-kind='facts'] .list-c-lc {
+            flex: 1 1 0;
+            min-width: min(calc(3.45 * var(--spacing-control-row)), 7.75rem);
+        }
+    }
+
+    /* A facts list whose cards stand two to a row (list kind="facts" card-acts card-grid; board 28
+       .bl-tbl): from a 600 list to a 1024 one the rows are cards in two columns, each one a `list`
+       size container of its own, so what is inside a card lays out by the card's width (below 600:
+       the list's phone card, the same card as on a phone); the table starts at 1024. A card is
+       bordered and rounded, 0.75rem inside, its pieces centred on their line (board .bl-row), the
+       empty state takes both columns. The row's own rules still read the
+       list's width, so the table's row rules (from 768) are undone here; grid-column undoes the
+       table grid's (from 900). */
+    @container list (37.5rem <= width < 64rem) {
+        .list-rows[data-kind='facts'][data-card='acts'][data-grid] .list-g {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 0.75rem;
+            padding: 0.75rem;
+        }
+
+        .list-rows[data-kind='facts'][data-card='acts'][data-grid] .list-hd {
+            display: none;
+        }
+
+        .list-rows[data-kind='facts'][data-card='acts'][data-grid] .list-r:not(.list-hd) {
+            container: list / inline-size;
+            --list-tap: var(--spacing-hit);
+            --list-nlh: calc((0.9375rem + var(--user-text-boost)) * 1.45);
+            display: flex;
+            grid-column: auto;
+            flex-wrap: wrap;
+            align-items: center;
+            column-gap: 0.5rem;
+            row-gap: 0.375rem;
+            min-height: 0;
+            padding: 0.75rem;
+            border: 1px solid var(--color-border);
+            border-radius: 0.375rem;
+        }
+
+        .list-rows[data-kind='facts'][data-card='acts'][data-grid] .list-r:has(> .list-c-full) {
+            grid-column: 1 / -1;
+            border: 0;
+        }
+    }
+
     /* data-cols="people" (the members list): the roles column shares the room with the name, and
        the status and actions columns are sized by the body text so "Đang hoạt động" stays on one
        line and a labelled button + ⋮ fits beside it at every text size (board 22). */
@@ -1700,9 +1806,87 @@
         }
     }
 
+    /* data-cols="sites" (the console's website list): the status column holds "Đang hoạt động" on one
+       line and the actions column holds «Mở website» + ⋮ side by side at every text size (board 04
+       .wn-row); the customer column shares the room with the name. */
+    @container list (width >= 48rem) {
+        .list-rows[data-kind='facts'][data-cols='sites'] .list-c-f1 {
+            flex: 1 1 0;
+            min-width: 7.5rem;
+        }
+
+        .list-rows[data-kind='facts'][data-cols='sites'] .list-c-st {
+            flex: 0 0 max(10rem, calc(9.2 * var(--text-body)));
+            min-width: 0;
+        }
+
+        .list-rows[data-kind='facts'][data-cols='sites'] .list-c-act {
+            flex: 0 0 max(12.5rem, calc(10.5 * var(--text-body)));
+        }
+    }
+
+    /* With «Đăng nhập dưới tên khách hàng» on the rows too (data-sup: the member may sign in as a customer),
+       the actions column holds [Mở website][⋮] over [Đăng nhập dưới tên khách hàng], so the ⋮ never sits
+       alone; from board 04's wide table (1180 = 73.75rem) at the default text size the three sit on one
+       line (board 04 .wn-cact). When the row has no room for that column beside the others at their least
+       widths (the name 11.25rem, the customer 7.5rem), the whole column, its header «Thao tác» too, moves
+       to a second line of the row, at its right: the header and the rows wrap at the same width because
+       their cells share the same bases, and the auto margin only takes room on a line of its own (on the
+       first line the name grows into it), so the name is never squeezed and the row never overflows. */
+    @container list (width >= 48rem) {
+        .list-rows[data-kind='facts'][data-cols='sites'][data-sup] .list-r {
+            flex-wrap: wrap;
+            row-gap: 0.75rem;
+        }
+
+        .list-rows[data-kind='facts'][data-cols='sites'][data-sup] .list-c-act {
+            flex: 0 0 max(16.25rem, calc(18.5 * var(--text-body)));
+            margin-inline-start: auto;
+        }
+
+        .list-rows[data-kind='facts'][data-cols='sites'][data-sup] .list-c-act > .list-acts {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) auto;
+            grid-template-areas: 'o m' 'l l';
+            justify-content: end;
+            justify-items: end;
+            gap: 0.5rem;
+        }
+
+        .list-rows[data-kind='facts'][data-cols='sites'][data-sup] .list-acts > a[data-row-btn] {
+            grid-area: o;
+        }
+
+        .list-rows[data-kind='facts'][data-cols='sites'][data-sup] .list-acts > [data-sup-btn] {
+            grid-area: l;
+        }
+
+        .list-rows[data-kind='facts'][data-cols='sites'][data-sup] .list-acts > .list-more {
+            grid-area: m;
+        }
+    }
+
+    @container list (width >= 73.75rem) {
+        :root:not([data-text-size='lg'], [data-text-size='xl'], [data-text-size='xxl']) .list-rows[data-kind='facts'][data-cols='sites'][data-sup] .list-c-act {
+            flex: 0 0 auto;
+        }
+
+        :root:not([data-text-size='lg'], [data-text-size='xl'], [data-text-size='xxl']) .list-rows[data-kind='facts'][data-cols='sites'][data-sup] .list-c-act > .list-acts {
+            display: flex;
+        }
+    }
+
+    /* A ⋮ item that repeats a row button (data-xm="rb") is in the menu only while the row buttons are
+       hidden (the cards and the line layout, below 768). */
+    @container list (width >= 48rem) {
+        .list-rows[data-kind='facts'] .list-menu [data-xm~='rb'] {
+            display: none;
+        }
+    }
+
     /* data-cols="invites" (the members screen's invitations): the state is the chosen tab, so from
-       768 the status column is not drawn (the card line below 600 and the 600–767 status row keep
-       it); the sent and end times hold "dd/mm/yyyy hh:mm" on one line at every text size, the end
+       768 the status column is not drawn (below 768 the card keeps it at its top right, and its
+       line carries the times in words, board 22 .tv-icardm); the sent and end times hold "dd/mm/yyyy hh:mm" on one line at every text size, the end
        time with its "Còn N giờ" chip under it (board 22 .tv-irow). */
     @container list (width >= 48rem) {
         .list-rows[data-kind='facts'][data-cols='invites'] .list-c-st {
@@ -1729,35 +1913,120 @@
         }
     }
 
-    /* 600–767 the invitations keep the phone card: the times need their words ("gửi …", "hết hạn …"),
-       which only the meta line under the address carries (board 22 .tv-icardm up to 767). */
-    @container list (37.5rem <= width < 48rem) {
-        .list-rows[data-kind='facts'][data-cols='invites'] :is(.list-c-st, .list-c-f) {
+    /* A facts list whose card keeps its row buttons (list kind="facts" card-acts; boards 15 «Biểu mẫu»,
+       22 «Lời mời», 28 «Thư viện khối»). Below 768 a card reads: [name … status] at the top (the
+       status pill drops under the name when the two do not fit), the card line (or the facts the
+       screen shows on the card), then the row's buttons and ⋮ on a row of their own at the right.
+       The status is the pill at the top right, so a screen leaves it out of the card line. */
+    @container list (width < 48rem) {
+        .list-rows[data-kind='facts'][data-card='acts'] .list-r:not(.list-hd) {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: flex-start;
+            column-gap: 0.5rem;
+            row-gap: 0.375rem;
+            padding: 0.625rem 0.75rem;
+        }
+
+        .list-rows[data-kind='facts'][data-card='acts'] .list-c-main {
+            order: 1;
+            flex: 1 1 min(100%, 10rem);
+        }
+
+        /* level with the name's first line: both stand in a hit-sized band */
+        .list-rows[data-kind='facts'][data-card='acts'] .list-c-st {
+            display: flex;
+            order: 2;
+            flex: 0 0 auto;
+            align-self: flex-start;
+            align-items: center;
+            min-height: var(--spacing-hit);
+            max-width: 100%;
+        }
+
+        .list-rows[data-kind='facts'][data-card='acts'] .list-c-f {
+            display: none;
+            order: 3;
+        }
+
+        .list-rows[data-kind='facts'][data-card='acts'] .list-c-full {
+            flex: 1 1 100%;
+        }
+
+        .list-rows[data-kind='facts'][data-card='acts'] .list-c-act {
+            order: 4;
+            flex: 1 1 100%;
+            align-self: auto;
+        }
+
+        .list-rows[data-kind='facts'][data-card='acts'] .list-c-act:not(:has(*)) {
             display: none;
         }
 
-        .list-rows[data-kind='facts'][data-cols='invites'] .list-line {
+        /* !important: the facts rules hide the row buttons below 768 the same way. */
+        .list-rows[data-kind='facts'][data-card='acts'] .list-c-act [data-row-btn] {
+            display: inline-flex !important;
+        }
+
+        .list-rows[data-kind='facts'][data-card='acts'] .list-line {
             display: flex;
-            flex-wrap: wrap;
+        }
+
+        /* The block library (board 28 .bl-row below 1024): the card shows the reference code on its own
+           line, then "region · VI EN JA · N nơi" (the languages cell after the region, each piece after
+           the first with a «·» before it, as the board's), then «Sửa» filling its row beside ⋮, drawn
+           with the field edge (.bl-ed: border-input, no fill). */
+        .list-rows[data-kind='facts'][data-card='acts'][data-cols='blocks'] .list-c-f {
+            display: flex;
+            align-self: center;
             align-items: center;
-            gap: 0 0.25rem;
-            margin-top: 0.125rem;
-            font-size: var(--text-small);
-            line-height: 1.4;
-            color: var(--color-text-muted);
-            overflow-wrap: anywhere;
+            flex: 0 1 auto;
         }
 
-        .list-rows[data-kind='facts'][data-cols='invites'] .list-line > * + *::before {
-            content: '·';
-            margin-inline-end: 0.25rem;
+        .list-rows[data-kind='facts'][data-card='acts'][data-cols='blocks'] .list-c-f1 {
+            flex: 1 1 100%;
         }
 
-        .list-rows[data-kind='facts'][data-cols='invites'] .list-line [data-s] {
-            min-height: 0;
-            padding-block: 0;
-            line-height: 1.4;
-            font-size: var(--text-caption);
+        .list-rows[data-kind='facts'][data-card='acts'][data-cols='blocks'] .list-c-f2::before {
+            content: none;
+        }
+
+        .list-rows[data-kind='facts'][data-card='acts'][data-cols='blocks'] .list-c-act [data-row-btn] {
+            flex: 1 1 auto;
+            border: 1px solid var(--color-border-input);
+        }
+
+        /* The forms list (board 15 .bm-row below 768): the name and its line take the card's width,
+           then one row with the switch at the left and «Sửa · ⋮» at the right; when the two do not
+           fit, «Sửa · ⋮» drops under the switch, still at the right. The switch under the name is
+           the one drawn from 768. */
+        .list-rows[data-kind='facts'][data-card='acts'][data-cols='forms'] .list-c-main {
+            flex: 1 1 100%;
+        }
+
+        /* !important: the switch-row utility sits in a later layer and would win. */
+        .list-rows[data-kind='facts'][data-card='acts'][data-cols='forms'] .list-c-main [data-sw='name'] {
+            display: none !important;
+        }
+
+        .list-rows[data-kind='facts'][data-card='acts'][data-cols='forms'] .list-c-st {
+            order: 3;
+            align-self: center;
+        }
+
+        .list-rows[data-kind='facts'][data-card='acts'][data-cols='forms'] .list-c-act {
+            order: 4;
+            flex: 0 0 auto;
+            align-self: center;
+            margin-inline-start: auto;
+        }
+    }
+
+    /* The forms list draws its switch under the name from 768, so its card switch (the st cell) is not
+       drawn there. */
+    @container list (width >= 48rem) {
+        .list-rows[data-kind='facts'][data-cols='forms'] .list-c-st {
+            display: none;
         }
     }
 
@@ -1772,6 +2041,41 @@
         .list-rows[data-kind='facts'][data-cols='forms'] .list-c-f2 {
             flex: 0 1 15rem;
             min-width: 10rem;
+        }
+    }
+
+    /* data-cols="blocks" (the block library, board 28 .bl-hd/.bl-row): its table (from 1024, card-grid)
+       shares the room as the board's columns do (name 2.1, code 1.5, region 1.1, usage 0.8, status
+       0.9, languages 1 above), each kept to a least width; the actions the pencil and ⋮. */
+    @container list (width >= 64rem) {
+        .list-rows[data-kind='facts'][data-cols='blocks'] .list-c-main {
+            flex: 2.1 1 0;
+            min-width: 9rem;
+        }
+
+        .list-rows[data-kind='facts'][data-cols='blocks'] .list-c-f1 {
+            flex: 1.5 1 0;
+            min-width: calc(3.5 * var(--spacing-control-row));
+        }
+
+        .list-rows[data-kind='facts'][data-cols='blocks'] .list-c-f2 {
+            flex: 1.1 1 0;
+            min-width: calc(5rem + 3 * var(--user-text-boost));
+        }
+
+        .list-rows[data-kind='facts'][data-cols='blocks'] .list-c-f3 {
+            flex: 0.8 1 0;
+            min-width: calc(5rem + 3 * var(--user-text-boost));
+        }
+
+        /* "Đã xuất bản" stays on one line at every text size */
+        .list-rows[data-kind='facts'][data-cols='blocks'] .list-c-st {
+            flex: 0.9 1 0;
+            min-width: max(8.75rem, calc(9 * var(--text-body)));
+        }
+
+        .list-rows[data-kind='facts'][data-cols='blocks'] .list-c-act {
+            flex: 0 0 calc(3 * var(--spacing-control-row) + 0.25rem);
         }
     }
 
@@ -1961,19 +2265,6 @@
 
         .list-rows[data-kind='facts'][data-cols='redirects'] .list-line {
             display: flex;
-            flex-wrap: wrap;
-            align-items: center;
-            gap: 0 0.25rem;
-            margin-top: 0.125rem;
-            font-size: var(--text-small);
-            line-height: 1.4;
-            color: var(--color-text-muted);
-            overflow-wrap: anywhere;
-        }
-
-        .list-rows[data-kind='facts'][data-cols='redirects'] .list-line > * + *::before {
-            content: '·';
-            margin-inline-end: 0.25rem;
         }
     }
 
@@ -2065,19 +2356,6 @@
 
         .list-rows[data-kind='facts'][data-cols='roles'] .list-line {
             display: flex;
-            flex-wrap: wrap;
-            align-items: center;
-            gap: 0 0.25rem;
-            margin-top: 0.125rem;
-            font-size: var(--text-small);
-            line-height: 1.4;
-            color: var(--color-text-muted);
-            overflow-wrap: anywhere;
-        }
-
-        .list-rows[data-kind='facts'][data-cols='roles'] .list-line > * + *::before {
-            content: '·';
-            margin-inline-end: 0.25rem;
         }
     }
 
@@ -2371,7 +2649,8 @@
             display: none;
         }
 
-        .list-more:not(:has(.list-mi:not([data-xm~='xv']))) {
+        .list-more[data-has~='allxv'],
+        .list-more:not([data-has]):not(:has(.list-mi:not([data-xm~='xv']))) {
             display: none;
         }
     }
@@ -2404,13 +2683,20 @@
             display: none;
         }
 
-        .list-rows[data-acts~='xv']:not([data-acts~='xd']):not([data-acts~='xt']) .list-more:not(:has(.list-mi:not([data-xm]), .list-mi[data-xm~='xd'], .list-mi[data-xm~='xt'])),
-        .list-rows[data-acts~='xd']:not([data-acts~='xv']):not([data-acts~='xt']) .list-more:not(:has(.list-mi:not([data-xm]), .list-mi[data-xm~='xv'], .list-mi[data-xm~='xt'])),
-        .list-rows[data-acts~='xt']:not([data-acts~='xv']):not([data-acts~='xd']) .list-more:not(:has(.list-mi:not([data-xm]), .list-mi[data-xm~='xv'], .list-mi[data-xm~='xd'])),
-        .list-rows[data-acts~='xv'][data-acts~='xd']:not([data-acts~='xt']) .list-more:not(:has(.list-mi:not([data-xm]), .list-mi[data-xm~='xt'])),
-        .list-rows[data-acts~='xv'][data-acts~='xt']:not([data-acts~='xd']) .list-more:not(:has(.list-mi:not([data-xm]), .list-mi[data-xm~='xd'])),
-        .list-rows[data-acts~='xd'][data-acts~='xt']:not([data-acts~='xv']) .list-more:not(:has(.list-mi:not([data-xm]), .list-mi[data-xm~='xv'])),
-        .list-rows[data-acts~='xv'][data-acts~='xd'][data-acts~='xt'] .list-more:not(:has(.list-mi:not([data-xm]))) {
+        .list-rows[data-acts~='xv']:not([data-acts~='xd']):not([data-acts~='xt']) .list-more[data-has]:not([data-has~='plain']):not([data-has~='xd']):not([data-has~='xt']),
+        .list-rows[data-acts~='xv']:not([data-acts~='xd']):not([data-acts~='xt']) .list-more:not([data-has]):not(:has(.list-mi:not([data-xm]), .list-mi[data-xm~='xd'], .list-mi[data-xm~='xt'])),
+        .list-rows[data-acts~='xd']:not([data-acts~='xv']):not([data-acts~='xt']) .list-more[data-has]:not([data-has~='plain']):not([data-has~='xv']):not([data-has~='xt']),
+        .list-rows[data-acts~='xd']:not([data-acts~='xv']):not([data-acts~='xt']) .list-more:not([data-has]):not(:has(.list-mi:not([data-xm]), .list-mi[data-xm~='xv'], .list-mi[data-xm~='xt'])),
+        .list-rows[data-acts~='xt']:not([data-acts~='xv']):not([data-acts~='xd']) .list-more[data-has]:not([data-has~='plain']):not([data-has~='xv']):not([data-has~='xd']),
+        .list-rows[data-acts~='xt']:not([data-acts~='xv']):not([data-acts~='xd']) .list-more:not([data-has]):not(:has(.list-mi:not([data-xm]), .list-mi[data-xm~='xv'], .list-mi[data-xm~='xd'])),
+        .list-rows[data-acts~='xv'][data-acts~='xd']:not([data-acts~='xt']) .list-more[data-has]:not([data-has~='plain']):not([data-has~='xt']),
+        .list-rows[data-acts~='xv'][data-acts~='xd']:not([data-acts~='xt']) .list-more:not([data-has]):not(:has(.list-mi:not([data-xm]), .list-mi[data-xm~='xt'])),
+        .list-rows[data-acts~='xv'][data-acts~='xt']:not([data-acts~='xd']) .list-more[data-has]:not([data-has~='plain']):not([data-has~='xd']),
+        .list-rows[data-acts~='xv'][data-acts~='xt']:not([data-acts~='xd']) .list-more:not([data-has]):not(:has(.list-mi:not([data-xm]), .list-mi[data-xm~='xd'])),
+        .list-rows[data-acts~='xd'][data-acts~='xt']:not([data-acts~='xv']) .list-more[data-has]:not([data-has~='plain']):not([data-has~='xv']),
+        .list-rows[data-acts~='xd'][data-acts~='xt']:not([data-acts~='xv']) .list-more:not([data-has]):not(:has(.list-mi:not([data-xm]), .list-mi[data-xm~='xv'])),
+        .list-rows[data-acts~='xv'][data-acts~='xd'][data-acts~='xt'] .list-more[data-has]:not([data-has~='plain']),
+        .list-rows[data-acts~='xv'][data-acts~='xd'][data-acts~='xt'] .list-more:not([data-has]):not(:has(.list-mi:not([data-xm]))) {
             display: none;
         }
     }

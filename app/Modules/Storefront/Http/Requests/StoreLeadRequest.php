@@ -4,10 +4,13 @@ namespace App\Modules\Storefront\Http\Requests;
 
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormField;
+use App\Modules\Forms\Support\FormDraft;
 use App\Modules\Forms\Support\FormFieldTypes;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteLocale;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Validation\ValidationException;
 
 /**
  * Validates a storefront lead submission (the contact / quote form, GĐ1). The endpoint is public
@@ -15,6 +18,11 @@ use Illuminate\Foundation\Http\FormRequest;
  * controller + SubmitForm, not here. The rules come from the fields the site defined for the form
  * (FormFieldTypes): every field the visitor is shown is validated and kept, nothing else is. A form
  * that asks for both email and phone needs one of them, so such a lead is always reachable.
+ *
+ * A file field's files come as a list under its key (`drawing[]`); an empty file box sends nothing.
+ * They are checked for being files only: each is kept or refused on its own afterwards (SubmitForm),
+ * never by failing the lead. A send whose body is over post_max_size reaches here with nothing in
+ * it (PHP drops the whole body): the visitor gets their form back with one plain message.
  */
 final class StoreLeadRequest extends FormRequest
 {
@@ -54,6 +62,67 @@ final class StoreLeadRequest extends FormRequest
         // that form only. Set on the application request: the error redirect and the controller's
         // withInput() flash that one, not this copy. Never a stored field (not in rules()).
         request()->merge(['lead_form' => (string) $this->route('key')]);
+
+        $limit = self::postLimit();
+        if ($limit > 0 && Cast::int($this->server('CONTENT_LENGTH')) > $limit) {
+            throw ValidationException::withMessages(['form' => __('forms.err_files_total', ['mb' => intdiv($limit, 1024 * 1024)])]);
+        }
+    }
+
+    /**
+     * What the validator reads: the input, and each file field's uploads as a list without the
+     * empty entries a file box left blank sends (no list at all when none is left).
+     *
+     * @return array<string, mixed>
+     */
+    #[\Override]
+    public function validationData(): array
+    {
+        /** @var array<string, mixed> $data */
+        $data = $this->all();
+        foreach ($this->collectableFields() as $field) {
+            // A number typed the Vietnamese way («1,5») is read as 1.5 and kept that way. The rule is
+            // one only: a lone comma with digits on both sides and no dot is the decimal separator.
+            // Anything mixing both marks («1,234.5») is not guessed at and fails the number rule.
+            if ($field->type === 'number' && is_string($data[$field->key] ?? null) && preg_match('/^-?\d+,\d+$/D', $data[$field->key]) === 1) {
+                $data[$field->key] = str_replace(',', '.', $data[$field->key]);
+            }
+            if ($field->type !== FormFieldTypes::FILE || ! array_key_exists($field->key, $data)) {
+                continue;
+            }
+            $sent = $data[$field->key] instanceof UploadedFile ? [$data[$field->key]] : $data[$field->key]; // a lone file sent without []
+            $sent = is_array($sent) ? array_values(array_filter($sent, fn (mixed $one): bool => $one !== null && $one !== '')) : $sent;
+            if ($sent === [] || $sent === null || $sent === '') {
+                unset($data[$field->key]);
+            } else {
+                $data[$field->key] = $sent;
+            }
+        }
+
+        return $data;
+    }
+
+    /**
+     * The answers to keep with the lead, and the files sent with it by file field key (validated:
+     * files only), apart.
+     *
+     * @return array{0: array<string, mixed>, 1: array<string, list<UploadedFile>>}
+     */
+    public function answersAndFiles(): array
+    {
+        /** @var array<string, mixed> $answers */
+        $answers = $this->validated();
+        $files = [];
+        foreach ($this->collectableFields() as $field) {
+            if ($field->type !== FormFieldTypes::FILE) {
+                continue;
+            }
+            $sent = $answers[$field->key] ?? [];
+            unset($answers[$field->key]);
+            $files[$field->key] = array_values(array_filter(is_array($sent) ? $sent : [], fn (mixed $one): bool => $one instanceof UploadedFile));
+        }
+
+        return [$answers, array_filter($files)];
     }
 
     /**
@@ -99,9 +168,10 @@ final class StoreLeadRequest extends FormRequest
         $attributes = [];
         foreach ($this->collectableFields() as $field) {
             $labels = Cast::arr($field->label);
-            $label = Cast::string($labels[$locale] ?? $labels['vi'] ?? null);
+            $label = FormDraft::text($labels, $locale);
             if ($label !== '') {
                 $attributes[$field->key] = $label;
+                $attributes[$field->key.'.*'] = $label; // each pick of «Chọn nhiều» is named by the field too
             }
         }
 
@@ -141,6 +211,14 @@ final class StoreLeadRequest extends FormRequest
         foreach ($this->collectableFields() as $field) {
             if (FormFieldTypes::isChoice($field->type)) {
                 $messages[$field->key.'.required'] = __('forms.err_choice_required');
+                // a list sent for one choice is a choice to make again, not text to type again
+                $messages[$field->key.'.string'] = __('forms.err_choice_invalid');
+                $messages[$field->key.'.*.string'] = __('forms.err_choice_invalid');
+            }
+            if ($field->type === FormFieldTypes::FILE) {
+                $messages[$field->key.'.required'] = __('forms.err_file_required');
+                $messages[$field->key.'.array'] = __('forms.err_field_invalid');
+                $messages[$field->key.'.max'] = __('forms.err_field_invalid');
             }
             if ($field->type === 'number') {
                 $messages[$field->key.'.min'] = __('forms.err_number_min');
@@ -180,6 +258,22 @@ final class StoreLeadRequest extends FormRequest
         $form = $this->leadForm();
 
         return $form === null ? [] : array_values($form->fields->filter(FormFieldTypes::isCollectable(...))->all());
+    }
+
+    /** post_max_size in bytes (0 when unlimited), read as PHP reads it. */
+    private static function postLimit(): int
+    {
+        $value = trim((string) ini_get('post_max_size'));
+        if ($value === '' || is_numeric($value)) {
+            return (int) $value;
+        }
+
+        return (int) $value * match (strtoupper(substr($value, -1))) {
+            'K' => 1024,
+            'M' => 1024 * 1024,
+            'G' => 1024 * 1024 * 1024,
+            default => 1,
+        };
     }
 
     private function field(string $key): ?FormField

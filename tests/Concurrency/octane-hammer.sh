@@ -40,9 +40,9 @@ quietly() {
         exit 1
     fi
 }
-# migrate:fresh drops tables only: the audit-log functions (CREATE FUNCTION, owned by audit_owner) would stay
+# migrate:fresh drops tables only: the audit-log and mail-log functions (CREATE FUNCTION, owned by their roles) would stay
 # behind and make their migration fail with "already exists" on a database that ran it before.
-quietly php artisan tinker --execute 'DB::connection("pgsql_admin")->statement("DROP FUNCTION IF EXISTS public.audit_log_month_create(date), public.audit_log_months_ensure(), public.audit_log_month_drop(date, text), public.audit_log_months(), public.audit_log_month_count(date)");'
+quietly php artisan tinker --execute 'DB::connection("pgsql_admin")->statement("DROP FUNCTION IF EXISTS public.audit_log_month_create(date), public.audit_log_months_ensure(), public.audit_log_month_drop(date, text), public.audit_log_months(), public.audit_log_month_count(date), public.mail_log_month_create(date), public.mail_log_months_ensure(), public.mail_log_month_drop(date), public.mail_log_months(), public.mail_daily_prune(date)");'
 quietly php artisan migrate:fresh --database=pgsql_admin --force
 quietly php artisan rbac:sync
 
@@ -132,14 +132,19 @@ echo "▶ permission change: every worker loads the permissions, another process
 # owner of anvinh above.
 STALE="$(mktemp)"
 export STALE
+# A member without the permission gets the screen's no-permission card (data-state="noperm", still a
+# 200) in place of the list, so the body tells the two apart, not the status alone.
 content_probe() {
-    local n=$1 want=$2 code
-    code=$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' -b "${JAR_A}" -A octane-hammer -H "Host: anvinh.platform.test" "${BASE}/admin/content")
-    if [[ "${want}" == allowed && "${code}" != "200 " ]]; then
-        echo "FAIL host=anvinh.platform.test path=/admin/content n=${n} got=${code} (before the change)" >> "${FAILS}"
-    elif [[ "${want}" == denied && "${code}" == "200 " ]]; then
+    local n=$1 want=$2 code body noperm=no
+    body="$(mktemp)"
+    code=$(curl -s -o "${body}" -w '%{http_code} %{redirect_url}' -b "${JAR_A}" -A octane-hammer -H "Host: anvinh.platform.test" "${BASE}/admin/content")
+    grep -q 'data-state="noperm"' "${body}" && noperm=yes
+    rm -f "${body}"
+    if [[ "${want}" == allowed && ( "${code}" != "200 " || "${noperm}" == yes ) ]]; then
+        echo "FAIL host=anvinh.platform.test path=/admin/content n=${n} got=${code} noperm=${noperm} (before the change)" >> "${FAILS}"
+    elif [[ "${want}" == denied && "${code}" == "200 " && "${noperm}" == no ]]; then
         echo "STALE n=${n}: the content list still opened after entries.view was taken away" >> "${STALE}"
-    elif [[ "${want}" == denied && "${code}" != "403 " ]]; then
+    elif [[ "${want}" == denied && "${code}" != "403 " && "${code}" != "200 " ]]; then
         echo "FAIL host=anvinh.platform.test path=/admin/content n=${n} got=${code} (after the change)" >> "${FAILS}"
     fi
 }

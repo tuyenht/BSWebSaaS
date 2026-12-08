@@ -346,6 +346,80 @@
     }
 }
 
+/* A news list's search box beside the chips (board «Tin tức»): stacked on a phone, the chips left and
+   the box right from 768px. The box keeps the site search field's border and focus colours (3:1). */
+.sf-list .sf-list-tools {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    margin-bottom: 3rem;
+}
+
+.sf-list .sf-list-tools > .sf-chips {
+    margin-bottom: 0;
+}
+
+.sf-list .sf-list-search__field {
+    position: relative;
+    display: block;
+}
+
+.sf-list .sf-list-search__in {
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 2.75rem;
+    padding: 0.625rem 1rem 0.625rem 2.75rem;
+    border: 0;
+    border-radius: 9999px;
+    background: var(--color-surface-tint, color-mix(in srgb, var(--color-surface) 94%, var(--color-dark)));
+    box-shadow: inset 0 0 0 1px #848e9e;
+    color: var(--color-text-strong, #0f172a);
+    font: inherit;
+    font-size: 1rem;
+    appearance: none;
+}
+
+.sf-list .sf-list-search__in::placeholder {
+    color: #64748b;
+    opacity: 1;
+}
+
+.sf-list .sf-list-search__in::-webkit-search-cancel-button {
+    display: none;
+}
+
+.sf-list .sf-list-search__in:focus {
+    outline: 2px solid transparent;
+    box-shadow: inset 0 0 0 2px var(--color-primary-text, #b45309);
+}
+
+.sf-list .sf-list-search__icon {
+    position: absolute;
+    top: 50%;
+    left: 1rem;
+    color: #64748b;
+    transform: translateY(-50%);
+    pointer-events: none;
+}
+
+@media (min-width: 768px) {
+    .sf-list .sf-list-tools {
+        flex-direction: row;
+        align-items: center;
+        justify-content: space-between;
+    }
+
+    .sf-list .sf-list-tools > .sf-chips {
+        min-width: 0;
+    }
+
+    .sf-list .sf-list-search {
+        flex: none;
+        width: 20rem;
+        margin-left: auto;
+    }
+}
+
 .sf-empty-box {
     display: flex;
     flex-direction: column;

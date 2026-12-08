@@ -125,25 +125,25 @@ final class ButtonActions
         $siteText = null;
         $ulids = [];
         $legacyPaths = [];
-        $keys = [];
+        $fileUlids = [];
         foreach (array_keys($paths) as $path) {
             $buttons[$path] = self::current($blocks, $path);
             $value = $buttons[$path]['value'];
             $ulid = $value['k'] === 'page' ? Cast::string($value['page'] ?? '') : '';
             $legacy = $value['k'] === 'page' ? Cast::string($value['path'] ?? '') : '';
-            $key = $value['k'] === 'file' ? Cast::string($value['file'] ?? '') : '';
+            $file = $value['k'] === 'file' ? ButtonLink::fileRef($value) : null;
             if ($ulid !== '') {
                 $ulids[] = $ulid;
             } elseif ($legacy !== '') {
                 $legacyPaths[] = $legacy;
             }
-            if ($key !== '') {
-                $keys[] = $key;
+            if ($file !== null) {
+                $fileUlids[] = $file;
             }
         }
 
         $pages = $this->pages(array_values(array_unique($ulids)), array_values(array_unique($legacyPaths)), $locale);
-        $files = $this->files(array_values(array_unique($keys)));
+        $files = $this->files(array_values(array_unique($fileUlids)));
         $anchors = $this->anchors($blocks, $schemas);
         $searches = [];
 
@@ -186,9 +186,10 @@ final class ButtonActions
                 $view['siteSame'] = $siteDigits !== '' && $digits === $siteDigits;
             }
             if ($kind === 'file') {
-                $key = Cast::string($value['file'] ?? '');
-                $view['file'] = $key !== '' ? ($files[$key] ?? null) : null;
-                $view['fileGone'] = $key !== '' && $view['file'] === null;
+                $ref = ButtonLink::fileRef($value);
+                $view['file'] = $ref !== null ? ($files[$ref] ?? null) : null;
+                // a key in `file` (an old screen's value, refused at save) names no file: said at once
+                $view['fileGone'] = $view['file'] === null && ($ref !== null || ButtonLink::problem($value) !== null);
             }
 
             $problem = $this->problem($view, $anchors);
@@ -200,15 +201,16 @@ final class ButtonActions
     }
 
     /**
-     * Documents of the library for the "Chọn tệp cho khách tải" dialog, newest first.
+     * Documents of the library for the "Chọn tệp cho khách tải" dialog, newest first. Each is picked by
+     * its row ulid.
      *
-     * @return list<array{key: string, name: string, meta: string, icon: string}>
+     * @return list<array{ulid: string, name: string, meta: string, icon: string}>
      */
     public function documents(int $limit = 60): array
     {
         $docs = [];
         $rows = Media::query()->whereIn('mime', ButtonLink::DOCUMENT_MIMES)->orderByDesc('created_at')->orderByDesc('id')
-            ->limit($limit)->get(['storage_key', 'original_filename', 'mime', 'size', 'created_at']);
+            ->limit($limit)->get(['ulid', 'storage_key', 'original_filename', 'mime', 'size', 'created_at']);
         foreach ($rows as $media) {
             $docs[] = $this->document($media);
         }
@@ -393,32 +395,39 @@ final class ButtonActions
     }
 
     /**
-     * @param  list<string>  $keys
-     * @return array<string, array{key: string, name: string, meta: string, icon: string}>
+     * The documents the buttons name, by upper-case row ulid: one query. Files in the Trash, of
+     * another site or not documents are left out (gone).
+     *
+     * @param  list<string>  $ulids
+     * @return array<string, array{ulid: string, name: string, meta: string, icon: string}>
      */
-    private function files(array $keys): array
+    private function files(array $ulids): array
     {
-        if ($keys === []) {
+        $ulids = array_values(array_unique(array_map(strtoupper(...), array_filter($ulids, static fn (string $ulid): bool => preg_match(ButtonLink::ULID_PATTERN, $ulid) === 1))));
+        if ($ulids === []) {
             return [];
         }
 
         $found = [];
-        foreach (Media::query()->whereIn('storage_key', $keys)->whereIn('mime', ButtonLink::DOCUMENT_MIMES)->get(['storage_key', 'original_filename', 'mime', 'size', 'created_at']) as $media) {
-            $found[$media->storage_key] = $this->document($media);
+        $rows = Media::query()->whereIn('mime', ButtonLink::DOCUMENT_MIMES)
+            ->whereIn('ulid', $ulids)
+            ->get(['ulid', 'storage_key', 'original_filename', 'mime', 'size', 'created_at']);
+        foreach ($rows as $media) {
+            $found[strtoupper($media->ulid)] = $this->document($media);
         }
 
         return $found;
     }
 
     /**
-     * @return array{key: string, name: string, meta: string, icon: string}
+     * @return array{ulid: string, name: string, meta: string, icon: string}
      */
     private function document(Media $media): array
     {
         $date = $media->created_at?->format('d/m/Y');
 
         return [
-            'key' => $media->storage_key,
+            'ulid' => $media->ulid,
             'name' => $media->original_filename ?? basename($media->storage_key),
             'meta' => Media::typeAndSize($media->mime, $media->size).($date !== null ? ' · '.__('entries.btn_file_uploaded', ['date' => $date]) : ''),
             'icon' => self::DOC_ICONS[$media->mime] ?? 'ri-file',

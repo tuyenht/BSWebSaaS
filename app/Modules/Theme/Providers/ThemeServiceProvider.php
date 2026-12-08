@@ -4,6 +4,7 @@ namespace App\Modules\Theme\Providers;
 
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Models\SiteSetting;
+use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Components\BranchesComponent;
 use App\Modules\Theme\Components\ComponentRegistry;
 use App\Modules\Theme\Components\SectionComponent;
@@ -56,7 +57,7 @@ final class ThemeServiceProvider extends ServiceProvider
                 'title' => ['type' => 'text'],
                 'text' => ['type' => 'textarea'],
                 // A glyph key of theme::partials.icon (unknown → no icon); shown by the top-rule cards.
-                'icon' => ['type' => 'text'],
+                'icon' => ['type' => 'text', 'translate' => false],
                 // Optional: where the card leads ("Xem chi tiết →", the whole card pressable), typed like a quick link's.
                 'url' => ['type' => 'url', 'action' => 'title'],
             ]],
@@ -141,13 +142,16 @@ final class ThemeServiceProvider extends ServiceProvider
             'url' => ['type' => 'url', 'action' => 'title'],
         ],
         // The consult box of a side column: a small line, a heading, a line of text and one button; the hotline and
-        // the email come from the site's contact settings.
+        // the email come from the site's contact settings unless the box names its own (phone, email).
         'consult' => [
             'eyebrow' => ['type' => 'text'],
             'heading' => ['type' => 'text'],
             'text' => ['type' => 'textarea'],
             'button_label' => ['type' => 'text'],
             'button_url' => ['type' => 'url', 'action' => 'button_label'],
+            // Typed as the contact block types them, so a pack or an editor checks each as a number or an address.
+            'phone' => ['type' => 'url'],
+            'email' => ['type' => 'url'],
         ],
         // The title band of an inner page: it carries the page's single h1 (the layout skips its
         // own when this block leads the page). Title defaults to the page title; overlay is the
@@ -295,6 +299,11 @@ final class ThemeServiceProvider extends ServiceProvider
 
             // The branches list reads the site's settings, so it is data-bound like the product grid.
             $registry->register('branches', new BranchesComponent, headed: true);
+
+            // A place that shows one of the website's shared blocks: the storefront puts the block's own
+            // blocks in its place before drawing (ReusableBlockExpander), so its view draws nothing.
+            // Not offered in the builder's add list until the builder's chooser is designed.
+            $registry->register(BlockReference::TYPE, new SectionComponent('theme::sections.'.BlockReference::TYPE, BlockReference::SCHEMA), listed: false);
 
             return $registry;
         });

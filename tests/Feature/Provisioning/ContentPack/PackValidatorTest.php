@@ -145,7 +145,8 @@ it('refuses a block the admin would refuse, with the plain message', function (a
     'a library file by key in a block' => [
         ['post_aside' => ['vi' => ['blocks' => [['type' => 'cta', 'props' => ['heading' => 'Hi', 'button_label' => 'Go', 'button_url_do' => ['k' => 'file', 'file' => 'docs/brochure.pdf']]]]]]],
         [
-            "setting:storefront.layout_blocks: 'post_aside' (vi): A button points to a file that is not in this website’s library. Choose the button’s file again.",
+            // a key is refused by its shape now, before any file is looked for
+            "setting:storefront.layout_blocks: 'post_aside' (vi): A link in the \"cta\" block is not valid.",
             "setting:storefront.layout_blocks: 'post_aside' (vi): block 1 (cta) names a library picture or file by id or key; a block slot of a pack cannot reference media.",
         ],
     ],
@@ -233,6 +234,7 @@ it('refuses a heading decoration the admin would refuse', function (array $value
     'a colour that is not hex' => [['style' => 'gear', 'color' => 'custom', 'custom_color' => 'red'], "'custom_color' is not accepted"],
     'an unknown field' => [['style' => 'gear', 'glow' => true], "'glow' is not accepted"],
     'a mask picture' => [['mask_media' => 'a/b.png'], 'mask_media is a picture of the site'],
+    'a mask picture by its row' => [['mask_ulid' => '01JD6Q5Z8R3W4X2Y1V0T9S8R7Q'], 'mask_ulid is a picture of the site'],
     'an empty value' => [[], 'value must not be empty'],
 ]);
 
@@ -381,6 +383,20 @@ it('refuses a download button that names an image slot or a slot media.json does
         ->toContain("page:/gioi-thieu: document slot 'brochure' is not in media.json.");
 });
 
+it('refuses a page button that names a library file by its row or its key instead of a document slot', function (array $do, string $problem): void {
+    ContentPacks::item($this->folder, 'pages.json', 'page:/gioi-thieu', function (array $page) use ($do): array {
+        $page['body']['vi'][] = ['type' => 'cta', 'props' => ['heading' => 'Hồ sơ năng lực', 'button_label' => 'Tải hồ sơ', 'button_url_do' => $do]];
+
+        return $page;
+    });
+
+    expect(implode("\n", cpProblems()))->toContain('page:/gioi-thieu: body (vi): '.$problem);
+})->with([
+    'by its row' => [['k' => 'file', 'media' => '01JD6Q5Z8R3W4X2Y1V0T9S8R7Q'], 'A button points to a file that is not in this website’s library.'],
+    // refused by its shape now, whether or not the library has the file
+    'by its key' => [['k' => 'file', 'file' => 's/library/brochure.pdf'], 'A link in the "cta" block is not valid.'],
+]);
+
 it('refuses a download button outside a page or post body', function (): void {
     cpAddSlot($this->folder, ['slot' => 'profile', 'kind' => 'document'], 'media/profile.pdf', "%PDF-1.4\n%%EOF\n");
     cpAddSetting($this->folder, 'setting:storefront.layout_blocks', ['post_aside' => ['vi' => ['blocks' => [['type' => 'consult', 'props' => [
@@ -483,7 +499,7 @@ it('refuses a Cloudflare Web Analytics token the storefront would not print', fu
 ]);
 
 it('accepts a short card label on a category and a byline on a post, one line of plain text each', function (): void {
-    ContentPacks::item($this->folder, 'taxonomies.json', 'tax:post_cat/tin-tuc', fn (array $item): array => [...$item, 'card_label' => ['vi' => 'Bản tin']]);
+    ContentPacks::item($this->folder, 'taxonomies.json', 'tax:post_cat/tin-tuc', fn (array $item): array => [...$item, 'card_label' => ['vi' => 'Bản tin'], 'seo_title' => ['vi' => 'Tin tức | Công ty A'], 'seo_description' => ['vi' => 'Tin mới của Công ty A.']]);
     ContentPacks::item($this->folder, 'posts.json', 'post:ra-mat-website', fn (array $item): array => [...$item, 'author' => ['vi' => 'Phòng Kỹ thuật']]);
 
     expect(cpProblems())->toBe([]);
@@ -497,9 +513,30 @@ it('refuses a card label or a byline that is too long, holds tags or is not text
     'a label over 40 characters' => ['taxonomies.json', 'tax:post_cat/tin-tuc', 'card_label', str_repeat('a', 41), 'tax:post_cat/tin-tuc: card_label (vi) is longer than 40 characters.'],
     'a label with a tag' => ['taxonomies.json', 'tax:post_cat/tin-tuc', 'card_label', '<b>Tin</b>', 'tax:post_cat/tin-tuc: card_label (vi) must be one line of plain text'],
     'a label on two lines' => ['taxonomies.json', 'tax:post_cat/tin-tuc', 'card_label', "Tin\ntức", 'tax:post_cat/tin-tuc: card_label (vi) must be one line of plain text'],
+    'a Google title over 255 characters' => ['taxonomies.json', 'tax:post_cat/tin-tuc', 'seo_title', str_repeat('a', 256), 'tax:post_cat/tin-tuc: seo_title (vi) is longer than 255 characters.'],
+    'a Google description on two lines' => ['taxonomies.json', 'tax:post_cat/tin-tuc', 'seo_description', "Tin\ntức", 'tax:post_cat/tin-tuc: seo_description (vi) must be one line'],
+    'a Google title with spaces at the ends' => ['taxonomies.json', 'tax:post_cat/tin-tuc', 'seo_title', ' Tin tức ', 'tax:post_cat/tin-tuc: seo_title (vi) must be one line'],
     'a byline over 80 characters' => ['posts.json', 'post:ra-mat-website', 'author', str_repeat('a', 81), 'post:ra-mat-website: author (vi) is longer than 80 characters.'],
     'a byline with a tag' => ['posts.json', 'post:ra-mat-website', 'author', 'Phòng <i>Kỹ thuật</i>', 'post:ra-mat-website: author (vi) must be one line of plain text'],
     'a byline that is not text' => ['posts.json', 'post:ra-mat-website', 'author', 12, 'post:ra-mat-website: author (vi) must be text.'],
+]);
+
+it('accepts a focus keyword on a page and a post, one line of plain text each', function (): void {
+    ContentPacks::item($this->folder, 'pages.json', 'page:/gioi-thieu', fn (array $item): array => [...$item, 'focus_keyword' => ['vi' => 'gia công CNC theo yêu cầu']]);
+    ContentPacks::item($this->folder, 'posts.json', 'post:ra-mat-website', fn (array $item): array => [...$item, 'focus_keyword' => ['vi' => 'ra mắt website']]);
+
+    expect(cpProblems())->toBe([]);
+});
+
+it('refuses a focus keyword that is too long, holds tags or is not text', function (mixed $value, string $problem): void {
+    ContentPacks::item($this->folder, 'pages.json', 'page:/gioi-thieu', fn (array $item): array => [...$item, 'focus_keyword' => ['vi' => $value]]);
+
+    expect(implode("\n", cpProblems()))->toContain($problem);
+})->with([
+    'over 120 characters' => [str_repeat('a', 121), 'page:/gioi-thieu: focus_keyword (vi) is longer than 120 characters.'],
+    'with a tag' => ['gia công <b>CNC</b>', 'page:/gioi-thieu: focus_keyword (vi) must be one line of plain text'],
+    'on two lines' => ["gia công\nCNC", 'page:/gioi-thieu: focus_keyword (vi) must be one line of plain text'],
+    'not text' => [12, 'page:/gioi-thieu: focus_keyword (vi) must be text.'],
 ]);
 
 it('accepts a menu item icon from the website icon set and refuses any other name', function (mixed $icon, bool $ok): void {
@@ -517,4 +554,64 @@ it('accepts a menu item icon from the website icon set and refuses any other nam
     'markup' => ['<svg onload=alert(1)>', false],
     'not a string' => [['info'], false],
     'empty' => ['', false],
+]);
+
+it('refuses a page or post body that names a library picture by id: a pack names pictures by slot', function (string $file, string $key, string $type, array $props): void {
+    ContentPacks::item($this->folder, $file, $key, function (array $item) use ($type, $props): array {
+        $item['body']['vi'][] = ['type' => $type, 'props' => $props];
+
+        return $item;
+    });
+
+    expect(implode("\n", cpProblems()))->toContain("{$key}: body (vi): block ")
+        ->toContain("({$type}) names a library picture by id; a pack names its pictures as {\"media\": slot}.");
+})->with([
+    'an image prop' => ['pages.json', 'page:/gioi-thieu', 'about', ['heading' => 'Giới thiệu', 'image_url' => 7]],
+    'a gallery picture' => ['pages.json', 'page:/gioi-thieu', 'gallery', ['heading' => 'Ảnh', 'images' => [['image' => ['media' => 'about']], ['image' => 7]]]],
+    'a background picture' => ['pages.json', 'page:/gioi-thieu', 'cta', ['heading' => 'Liên hệ', 'button_label' => 'Gửi', 'button_url' => '/lien-he', 'bg_image' => 7]],
+    'a background video' => ['pages.json', 'page:/gioi-thieu', 'hero', ['heading' => 'Chào', 'bg_video' => 7]],
+    'a text, double quotes' => ['pages.json', 'page:/gioi-thieu', 'richtext_html', ['html' => '<p>Ảnh</p><img data-media-id="7" alt="x">']],
+    'a text, single quotes' => ['pages.json', 'page:/gioi-thieu', 'richtext_html', ['html' => "<p>Ảnh</p><img data-media-id='7' alt='x'>"]],
+    'a text, no quotes' => ['pages.json', 'page:/gioi-thieu', 'richtext_html', ['html' => '<p>Ảnh</p><img data-media-id=7 alt=x>']],
+    'a text, «>» in an earlier attribute' => ['pages.json', 'page:/gioi-thieu', 'richtext_html', ['html' => '<p>Ảnh</p><img alt="a>b" data-media-id="7">']],
+    'a text, capital letters' => ['pages.json', 'page:/gioi-thieu', 'richtext_html', ['html' => '<p>Ảnh</p><IMG DATA-MEDIA-ID="7" ALT="x">']],
+    'a text, a hidden character in the name' => ['pages.json', 'page:/gioi-thieu', 'richtext_html', ['html' => "<p>Ảnh</p><img data-media\u{0001}-id=\"7\" alt=\"x\">"]],
+    'a text, an id with leading zeros' => ['pages.json', 'page:/gioi-thieu', 'richtext_html', ['html' => '<p>Ảnh</p><img data-media-id="007" alt="x">']],
+    'a post body' => ['posts.json', 'post:thiet-ke-mau', 'richtext_html', ['html' => '<p>Ảnh</p><img data-media-id="7" alt="x">']],
+]);
+
+it('refuses a second-language body that names a library picture by id', function (): void {
+    ContentPacks::edit($this->folder, 'pack.json', fn (array $pack): array => ['locales' => ['vi', 'en']] + $pack);
+    ContentPacks::item($this->folder, 'pages.json', 'page:/gioi-thieu', function (array $page): array {
+        $page['body']['en'] = [['type' => 'richtext_html', 'props' => ['html' => '<p>Photo</p><img data-media-id="7" alt="x">']]];
+
+        return $page;
+    });
+
+    expect(implode("\n", cpProblems()))->toContain('page:/gioi-thieu: body (en): block 1 (richtext_html) names a library picture by id');
+});
+
+it('accepts a body that names its pictures by slot, writes a tag as words, or leaves a picture unset', function (): void {
+    ContentPacks::item($this->folder, 'pages.json', 'page:/gioi-thieu', function (array $page): array {
+        $page['body']['vi'][] = ['type' => 'about', 'props' => ['heading' => 'Giới thiệu', 'image_url' => ['media' => 'about']]];
+        $page['body']['vi'][] = ['type' => 'gallery', 'props' => ['heading' => 'Ảnh', 'images' => [['image' => ['media' => 'about'], 'caption' => 'Xưởng']]]];
+        $page['body']['vi'][] = ['type' => 'hero', 'props' => ['heading' => 'Chào', 'image_url' => null]];
+        $page['body']['vi'][] = ['type' => 'richtext_html', 'props' => ['html' => '<p>Viết &lt;img data-media-id="7"&gt; là sai.</p>']];
+
+        return $page;
+    });
+
+    expect(cpProblems())->toBe([]);
+});
+
+it('refuses a block slot text naming a picture by id however the tag is written', function (string $html): void {
+    cpAddSetting($this->folder, 'setting:storefront.layout_blocks', ['post_aside' => ['vi' => ['blocks' => [['type' => 'richtext_html', 'props' => ['html' => $html]]]]]]);
+
+    expect(cpProblems())->toContain("setting:storefront.layout_blocks: 'post_aside' (vi): block 1 (richtext_html) names a library picture or file by id or key; a block slot of a pack cannot reference media.");
+})->with([
+    'double quotes' => ['<p>x</p><img data-media-id="7" alt="x">'],
+    'single quotes' => ["<p>x</p><img data-media-id='7' alt='x'>"],
+    'no quotes' => ['<p>x</p><img data-media-id=7 alt=x>'],
+    '«>» in an earlier attribute' => ['<p>x</p><img alt="a>b" data-media-id="7">'],
+    'a hidden character in the name' => ["<p>x</p><img data-media\u{0001}-id=\"7\" alt=\"x\">"],
 ]);

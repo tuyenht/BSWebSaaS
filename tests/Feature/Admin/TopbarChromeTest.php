@@ -8,6 +8,7 @@ use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
 use Dom\Element;
 use Dom\HTMLDocument;
+use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\HtmlString;
 use Spatie\Permission\PermissionRegistrar;
@@ -69,9 +70,9 @@ it('renders the sidebar logo at the reference sizes (48px full, 22px collapsed m
         ->assertSee('brand-logo--sm h-[22px]', false); // collapsed rail mark = 22px
 });
 
-it('gives the platform console the shared tools but omits tenant account links', function (): void {
+it('gives the platform console the shared tools and its own account link, never a website\'s', function (): void {
     $host = (string) config('tenancy.platform_host');
-    $operator = User::factory()->create();
+    $operator = User::factory()->withAuthenticatorApp()->create();
     app(PlatformAccess::class)->onPlatform(fn () => $operator->assignRole('super_admin'));
     app(PlatformAccess::class)->forgetMemo();
 
@@ -88,6 +89,7 @@ it('gives the platform console the shared tools but omits tenant account links',
         ->assertSee('>Quản trị nền tảng</span>', false)                           // operator's primary-role label
         ->assertDontSee('Super Admin', false)
         ->assertSee(route('platform.logout', absolute: false), false)            // platform sign-out
+        ->assertSee('href="'.route('platform.account').'"', false)              // "Tài khoản của tôi" → the console's own page
         ->assertDontSee(route('admin.account', absolute: false), false); // no tenant account link on the operator plane
 });
 
@@ -115,7 +117,7 @@ function platformShellClasses(Element $element): array
 
 it('gives the platform console a menu button that drives the drawer, the laid-over menu and the collapse', function (): void {
     $host = (string) config('tenancy.platform_host');
-    $operator = User::factory()->create();
+    $operator = User::factory()->withAuthenticatorApp()->create();
     app(PlatformAccess::class)->onPlatform(fn () => $operator->assignRole('super_admin'));
     app(PlatformAccess::class)->forgetMemo();
 
@@ -161,9 +163,9 @@ it('gives the platform console a menu button that drives the drawer, the laid-ov
         ->and($backdrop->getAttribute('x-transition:leave'))->toBe('platform-fade');
 
     // With a sidebar, the topbar logo is the phone/tablet way home; the sidebar carries it from 1024px.
-    $home = platformShellOne($dom, 'header > a[href="'.route('platform.dashboard').'"]');
+    $home = platformShellOne($dom, 'header > a[href="'.route('platform.tenants.index').'"]');
     expect(platformShellClasses($home))->toContain('lg:hidden')
-        ->and($aside->querySelector('a[href="'.route('platform.dashboard').'"]'))->toBeInstanceOf(Element::class);
+        ->and($aside->querySelector('a.sidebar-brand-link[href="'.route('platform.tenants.index').'"]'))->toBeInstanceOf(Element::class);
 });
 
 it('keeps the logo and a way home in the topbar at every width when the operator may see no console screen', function (): void {
@@ -194,7 +196,7 @@ it('keeps the logo and a way home in the topbar at every width when the operator
         ->and($dom->querySelector('[aria-controls="platform-sidebar"]'))->toBeNull()
         ->and($dom->querySelector('div.platform-shell'))->toBeNull(); // no rail padding on the content
 
-    $home = platformShellOne($dom, 'header > a[href="'.route('platform.dashboard').'"]');
+    $home = platformShellOne($dom, 'header > a[href="'.route('platform.tenants.index').'"]');
     expect(platformShellClasses($home))->not->toContain('lg:hidden')
         ->and($home->firstElementChild)->toBeInstanceOf(Element::class); // the logo (or the initials chip)
 });
@@ -243,13 +245,13 @@ it('sizes the shell text by the text roles and gives its small links a 44px hit 
 
 it('gives the platform console logo and footer link a 44px hit area and caption-size footer text', function (): void {
     $host = (string) config('tenancy.platform_host');
-    $operator = User::factory()->create();
+    $operator = User::factory()->withAuthenticatorApp()->create();
     app(PlatformAccess::class)->onPlatform(fn () => $operator->assignRole('super_admin'));
     app(PlatformAccess::class)->forgetMemo();
 
     $dom = platformShellDom((string) $this->actingAs($operator->fresh())->get("http://{$host}/tenants")->assertOk()->getContent());
 
-    expect(platformShellClasses(platformShellOne($dom, 'header a[href="'.route('platform.dashboard').'"]')))->toContain('hit-area')
+    expect(platformShellClasses(platformShellOne($dom, 'header a[href="'.route('platform.tenants.index').'"]')))->toContain('hit-area')
         ->and(platformShellClasses(platformShellOne($dom, 'div.admin-content > footer')))->toContain('text-caption')->not->toContain('text-xs')
         ->and(platformShellClasses(platformShellOne($dom, 'div.admin-content > footer a[href]')))->toContain('hit-area', 'inline-block');
 });
@@ -260,6 +262,19 @@ it('sizes the kit badge at the caption size, so it follows the reader\'s text si
     preg_match('/<span class="([^"]*)">Hỗ trợ<\/span>/', $html, $m);
     expect($m)->not->toBeEmpty()
         ->and(explode(' ', $m[1]))->toContain('text-caption')->not->toContain('text-xs');
+});
+
+it('keeps the website menu button at its full size when the top bar is crowded', function (): void {
+    $user = User::factory()->create();
+    app(Tenancy::class)->enter(1, fn () => grantRole($user, 'editor', ['entries.view']));
+
+    $dom = platformShellDom((string) $this->actingAs($user->fresh())->get('http://a.test/admin/content')->assertOk()->getContent());
+
+    // A flex item shrinks to its content (the 36px tile) unless told not to: on a touch tablet the
+    // 44px target became 36 wide when the bar filled up.
+    $buttons = shellClassesOf($dom, 'header.admin-topbar button[aria-controls="admin-sidebar"]');
+    expect($buttons)->toHaveCount(1)
+        ->and($buttons[0])->toContain('shrink-0', 'any-pointer-coarse:size-hit');
 });
 
 it('sizes the site menu labels by the text roles, so they follow the reader\'s text size', function (): void {
@@ -280,6 +295,48 @@ it('sizes the site menu labels by the text roles, so they follow the reader\'s t
     $chrome = (string) file_get_contents(resource_path('css/admin-chrome.css'));
     expect($chrome)->toContain('top: calc(1.25rem + var(--text-body) * 1.5 - 0.2rem);')
         ->not->toContain('top: 2.35rem;');
+});
+
+it('names the fullscreen button for what it does now, and shows it only where the browser can', function (): void {
+    $user = User::factory()->create();
+    app(Tenancy::class)->enter(1, fn () => grantRole($user, 'editor', ['entries.view']));
+
+    $dom = platformShellDom((string) $this->actingAs($user->fresh())->withSession(['locale' => 'vi'])->get('http://a.test/admin/content')->assertOk()->getContent());
+
+    $button = null;
+    foreach ($dom->querySelectorAll('header.admin-topbar button') as $candidate) {
+        if (str_contains((string) $candidate->getAttribute('@click'), 'requestFullscreen')) {
+            $button = $candidate;
+        }
+    }
+    expect($button)->not->toBeNull()
+        ->and($button->getAttribute('aria-label'))->toBe('Toàn màn hình')     // before Alpine: the name it starts with
+        ->and($button->getAttribute('title'))->toBe('Toàn màn hình')          // a tip for the icon-only button
+        ->and($button->getAttribute('aria-pressed'))->toBe('false')
+        ->and((string) $button->getAttribute(':aria-label'))->toContain('Thoát toàn màn hình')
+        ->and((string) $button->getAttribute(':title'))->toContain('Thoát toàn màn hình')
+        ->and((string) $button->getAttribute(':aria-pressed'))->toContain('full')
+        ->and($button->getAttribute('x-show'))->toBe('can')                   // hidden where fullscreen is not offered (iPhone)
+        ->and((string) $button->getAttribute('x-data'))->toContain('document.fullscreenEnabled');
+});
+
+it('asks before signing out, in plain words, and signs out only on «Đăng xuất»', function (): void {
+    $user = User::factory()->create();
+    app(Tenancy::class)->enter(1, fn () => grantRole($user, 'editor', ['entries.view']));
+
+    $dom = platformShellDom((string) $this->actingAs($user->fresh())->withSession(['locale' => 'vi'])->get('http://a.test/admin/content')->assertOk()->getContent());
+
+    $ask = (string) platformShellOne($dom, 'form[data-bs-signout] button[type="submit"]')->getAttribute('x-on:click.prevent');
+    expect($ask)->toContain('$bsConfirm(')
+        ->toContain("icon: 'logout'")
+        ->toContain('Đăng xuất khỏi '.config('admin.brand.name').'?')
+        ->toContain('Bạn sẽ cần đăng nhập lại để tiếp tục chỉnh sửa. Mọi thay đổi đã lưu vẫn được giữ nguyên.')
+        ->toContain('userOpen = false; $refs.userButton.focus(); $bsConfirm(')   // «Hủy» returns focus to the avatar
+        ->toContain('.catch(() => true)')                 // a dialog that cannot load still lets the member out
+        ->toContain('ok && $el.form.requestSubmit()');   // the real submit, so the kept drafts are cleared too
+
+    // the session-expiry dialog signs out on its own button, without a second question
+    expect((string) file_get_contents(app_path('Modules/Admin/resources/views/partials/session-guard.blade.php')))->not->toContain('$bsConfirm');
 });
 
 it('gives the search box the long hint and its shorter forms, and no shortcut while it has nothing to search', function (): void {
@@ -310,6 +367,9 @@ it('puts the brand mark after the menu button below 1024px and a chevron on the 
     $logo = platformShellOne($dom, 'header.admin-topbar a.topbar-logo');
     expect($logo->getAttribute('href'))->toBe(route('admin.dashboard'))
         ->and(platformShellClasses($logo))->toContain('lg:hidden', 'h-hit', 'min-w-hit')
+        // owner rule 04/12/2026: the logo never changes background or colour on hover
+        ->and(platformShellClasses($logo))->not->toContain('hover:bg-topbar-hover')
+        ->and(platformShellClasses($logo))->not->toContain('transition-colors')
         ->and($logo->getAttribute('aria-label'))->toBe((string) config('admin.brand.name'));
 
     $userButton = platformShellOne($dom, 'header.admin-topbar button[aria-haspopup="true"][aria-label^="Topbar Tester"]');
@@ -354,4 +414,150 @@ it('writes the footer from the brand config and drops the built-by line when it 
         ->assertOk()
         ->assertSee('Bộ Khung Thử', false)
         ->assertDontSee('Phát triển bởi', false);
+});
+
+it('shows the board\'s two initials on the account button and on every avatar, diacritics kept', function (): void {
+    $user = User::factory()->create(['name' => 'Nguyễn Ngọc Ánh']);
+    app(Tenancy::class)->enter(1, fn () => grantRole($user, 'editor', ['entries.view']));
+
+    $dom = platformShellDom((string) $this->actingAs($user->fresh())->get('http://a.test/admin/content')->assertOk()->getContent());
+    $chip = platformShellOne($dom, 'header button[x-ref="userButton"] > span');
+    expect(trim((string) $chip->textContent))->toBe('NÁ')
+        ->and(trim(Blade::render('<x-bs-admin::avatar name="trần thị ổi" />')))->toContain('<span aria-hidden="true">TỔ</span>')
+        ->and(Blade::render('<x-bs-admin::avatar name="" />'))->toContain('<span aria-hidden="true">U</span>');
+});
+
+/** The top bar's icon buttons: the ones drawn by the shared x-bs-admin::topbar-button (board 01 .tb-ib). */
+function topbarIconButtons(HTMLDocument $dom): array
+{
+    return array_values(array_filter(
+        iterator_to_array($dom->querySelectorAll('header button')),
+        fn (Element $b): bool => in_array('active:bg-topbar-press', platformShellClasses($b), true),
+    ));
+}
+
+it('draws the top bar\'s icon buttons with one shared button on both planes', function (): void {
+    $user = User::factory()->create();
+    app(Tenancy::class)->enter(1, fn () => grantRole($user, 'editor', ['entries.view']));
+    $site = platformShellDom((string) $this->actingAs($user->fresh())->get('http://a.test/admin/content')->assertOk()->getContent());
+
+    $host = (string) config('tenancy.platform_host');
+    $operator = User::factory()->withAuthenticatorApp()->create();
+    app(PlatformAccess::class)->onPlatform(fn () => $operator->assignRole('super_admin'));
+    app(PlatformAccess::class)->forgetMemo();
+    $console = platformShellDom((string) $this->actingAs($operator->fresh())->get("http://{$host}/tenants")->assertOk()->getContent());
+
+    // a website: search (phone) and its ✕, language, fullscreen, light/dark, the bell; the console: the last four
+    expect(topbarIconButtons($site))->toHaveCount(6)
+        ->and(topbarIconButtons($console))->toHaveCount(4);
+    foreach ([$site, $console] as $dom) {
+        foreach (topbarIconButtons($dom) as $button) {
+            expect(platformShellClasses($button))->toContain('rounded-lg', 'text-topbar-fg-strong', 'hover:bg-topbar-button-hover', 'transition-colors');
+        }
+        // the bell is one of them, on the same frame on both planes
+        expect(platformShellClasses(platformShellOne($dom, 'header button[x-ref="bell"]')))->toContain('active:bg-topbar-press', 'size-control');
+    }
+    // the language button is the wide one (.tb-lb)
+    expect(platformShellClasses(platformShellOne($site, 'header button[title="'.__('admin.language').'"]')))->toContain('min-w-control', 'px-2');
+});
+
+it('gives the brand bar\'s icon buttons the board\'s white ink and black 12% hover, the menu tile keeping white 14%', function (): void {
+    $chrome = (string) file_get_contents(resource_path('css/admin-chrome.css'));
+    // the two brand-bar blocks: the chosen dark bar, and the automatic bar below 1024px
+    preg_match_all('~:root\[data-topbar=\'(?:dark|auto)\'\](?::not\([^)]*\))?\s*\{([^}]*)\}~', $chrome, $blocks);
+    expect($blocks[1])->toHaveCount(2);
+    foreach ($blocks[1] as $block) {
+        expect($block)->toMatch('~--color-topbar-fg-strong:\s*#ffffff;~')
+            ->toMatch('~--color-topbar-button-hover:\s*rgb\(0 0 0 / 0\.12\);~')
+            ->toMatch('~--color-topbar-hover:\s*rgb\(255 255 255 / 0\.14\);~')
+            ->toMatch('~--color-topbar-press:\s*rgb\(0 0 0 / 0\.2\);~');
+    }
+    // the light bar's hover is the board's #f3f6f9, the dark scheme's white 8%
+    expect((string) file_get_contents(resource_path('css/app.css')))->toMatch('~--color-topbar-button-hover:\s*#f3f6f9;~')
+        ->and($chrome)->toMatch('~--color-topbar-button-hover:\s*rgb\(255 255 255 / 0\.08\);~');
+});
+
+/** The classes of the page's <main> and its shell trail (null when the shell draws none). */
+function shellMainAndTrail(string $html): array
+{
+    $dom = platformShellDom($html);
+    $trail = $dom->querySelector('main > nav[aria-label="'.__('admin.breadcrumb').'"]');
+
+    return [platformShellClasses(platformShellOne($dom, 'main')), $trail];
+}
+
+it('keeps the library\'s trail on phones for a member who may not upload: no «Tải lên», not top-level', function (): void {
+    $headTrail = fn (string $html) => platformShellDom($html)->querySelector('[data-screen-head] > nav[aria-label="'.__('admin.breadcrumb').'"]');
+    $viewer = User::factory()->create();
+    app(Tenancy::class)->enter(1, fn () => grantRole($viewer, 'media-looker', ['media.view']));
+    $html = (string) $this->actingAs($viewer->fresh())->withSession(['locale' => 'vi'])->get('http://a.test/admin/media')->assertOk()->getContent();
+    [$classes, $trail] = shellMainAndTrail($html);
+
+    // the library draws its trail in its own head; the shell none, and <main> is not marked top-level
+    expect($classes)->not->toContain('max-[599.98px]:pt-3')
+        ->and($trail)->toBeNull()
+        ->and($headTrail($html))->not->toBeNull()
+        ->and(platformShellDom($html)->querySelector('main')?->hasAttribute('data-top-level'))->toBeFalse();
+
+    // one who may upload gets the board's top-level head: 12px under the bar, the trail stepping aside on phones
+    $uploader = User::factory()->create();
+    app(Tenancy::class)->enter(1, fn () => grantRole($uploader, 'media-sender', ['media.view', 'media.upload']));
+    $html = (string) $this->actingAs($uploader->fresh())->withSession(['locale' => 'vi'])->get('http://a.test/admin/media')->assertOk()->getContent();
+    [$classes] = shellMainAndTrail($html);
+    expect($classes)->toContain('max-[599.98px]:pt-3', '[@media(max-height:500px)]:pt-3')
+        ->and($headTrail($html))->not->toBeNull()
+        ->and(platformShellDom($html)->querySelector('main')?->hasAttribute('data-top-level'))->toBeTrue();
+});
+
+it('leaves the console screens on the shared screen head to it, and hides the trail on phones on a top-level screen', function (): void {
+    app()->setLocale('vi');
+    $host = (string) config('tenancy.platform_host');
+    $operator = User::factory()->withAuthenticatorApp()->create();
+    app(PlatformAccess::class)->onPlatform(fn () => $operator->assignRole('super_admin'));
+    app(PlatformAccess::class)->forgetMemo();
+    $get = fn (string $path): array => shellMainAndTrail((string) $this->actingAs($operator->fresh())->withSession(['locale' => 'vi'])->get("http://{$host}{$path}")->assertOk()->getContent());
+    $top = ['max-[599.98px]:pt-3', '[@media(max-height:500px)]:pt-3'];
+
+    // customers, websites, plans and the audit log draw their trail in their own head: the shell none,
+    // so each page has exactly one trail
+    foreach (['/tenants', '/sites', '/plans', '/audit'] as $path) {
+        $html = (string) $this->actingAs($operator->fresh())->withSession(['locale' => 'vi'])->get("http://{$host}{$path}")->assertOk()->getContent();
+        expect($get($path)[1])->toBeNull($path)
+            ->and(platformShellDom($html)->querySelectorAll('nav[aria-label="'.__('admin.breadcrumb').'"]'))->toHaveCount(1, $path)
+            ->and(platformShellDom($html)->querySelector('[data-screen-head] > nav[aria-label="'.__('admin.breadcrumb').'"]'))->not->toBeNull($path);
+    }
+    // customers and websites are the board's lvl1 screens; plans is one while it shows «Thêm gói»
+    // (short form «+ Thêm», board 30); the log is not
+    expect($get('/tenants')[0])->toContain(...$top)
+        ->and($get('/sites')[0])->toContain(...$top)
+        ->and($get('/plans')[0])->toContain(...$top)
+        ->and($get('/audit')[0])->not->toContain('max-[599.98px]:pt-3');
+
+    // the support sign-ins (lvl1): ⌂ › Đăng nhập hỗ trợ, stepping aside below 600px and on a short landscape screen
+    [$classes, $support] = $get('/support');
+    expect(trim((string) $support?->querySelector('[aria-current="page"]')?->textContent))->toBe(__('admin.platform_support'))
+        ->and(platformShellClasses($support))->toContain('max-[599.98px]:hidden', '[@media(max-height:500px)]:hidden')
+        ->and($classes)->toContain(...$top);
+
+    // a page outside the menu is named by its title, at every width; a settings screen draws its own trail
+    [$classes, $notifications] = $get('/notifications');
+    expect(trim((string) $notifications?->querySelector('[aria-current="page"]')?->textContent))->toBe(__('admin.notifications'))
+        ->and(platformShellClasses($notifications))->not->toContain('max-[599.98px]:hidden')
+        ->and($classes)->not->toContain('max-[599.98px]:pt-3')
+        ->and($get('/settings/email')[1])->toBeNull();
+});
+
+it('keeps the plans screen off the short head for an operator who cannot add a plan', function (): void {
+    app()->setLocale('vi');
+    $host = (string) config('tenancy.platform_host');
+    $operator = User::factory()->withAuthenticatorApp()->create();
+    // support may open the console but not edit plans
+    app(PlatformAccess::class)->onPlatform(fn () => $operator->assignRole('support'));
+    app(PlatformAccess::class)->forgetMemo();
+    $html = (string) $this->actingAs($operator->fresh())->withSession(['locale' => 'vi'])->get("http://{$host}/plans")->assertOk()->getContent();
+    [$classes] = shellMainAndTrail($html);
+
+    // no «Thêm gói» for this operator, so no «+ Thêm» short head (board 30, shell `(on && short) || lvl1`)
+    expect($html)->not->toContain(route('platform.plans.create'))
+        ->and($classes)->not->toContain('max-[599.98px]:pt-3');
 });

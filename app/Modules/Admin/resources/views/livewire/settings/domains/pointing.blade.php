@@ -50,7 +50,7 @@
         @if ($hasApex)
             <details class="border-t border-border pt-2 text-small" @if ($apex !== null) open @endif>
                 <summary class="hit-area flex min-h-control-row cursor-pointer list-none items-center gap-1.5 font-semibold text-primary-text any-pointer-coarse:min-h-hit [&::-webkit-details-marker]:hidden">
-                    <x-bs-admin::icon name="ri-arrow-right-s" class="size-[calc(1rem+var(--user-text-boost))] shrink-0 transition-transform in-open:rotate-90 motion-reduce:transition-none" />
+                    <x-bs-admin::icon name="ri-arrow-right-s" class="size-ic shrink-0 transition-transform in-open:rotate-90 motion-reduce:transition-none" />
                     {{ __('admin.domains_point_apex_q') }}
                 </summary>
                 <div class="mt-1.5 flex flex-col gap-2">
@@ -67,15 +67,15 @@
         @endif
         <details class="border-t border-border pt-2 text-small">
             <summary class="hit-area flex min-h-control-row cursor-pointer list-none items-center gap-1.5 font-semibold text-primary-text any-pointer-coarse:min-h-hit [&::-webkit-details-marker]:hidden">
-                <x-bs-admin::icon name="ri-arrow-right-s" class="size-[calc(1rem+var(--user-text-boost))] shrink-0 transition-transform in-open:rotate-90 motion-reduce:transition-none" />
+                <x-bs-admin::icon name="ri-arrow-right-s" class="size-ic shrink-0 transition-transform in-open:rotate-90 motion-reduce:transition-none" />
                 {{ __('admin.domains_advanced') }}
             </summary>
             <p class="m-0 mt-1.5">{{ __('admin.domains_point_advanced_body') }}</p>
         </details>
         @if ($manage)
             <div class="flex flex-wrap items-center gap-2">
-                <x-bs-admin::button variant="ghost" color="primary" size="sm" wire:click="requestHelp({{ \Illuminate\Support\Js::from($group->name) }})" :aria-disabled="$locked ? 'true' : null">
-                    <x-bs-admin::icon name="ri-customer-service-2" class="size-[calc(1rem+var(--user-text-boost))]" />
+                <x-bs-admin::button variant="ghost" color="primary" size="sm" wire:click="requestHelp({{ \Illuminate\Support\Js::from($group->name) }})" :aria-disabled="$locked ? 'true' : null" data-guide="help">
+                    <x-bs-admin::icon name="ri-customer-service-2" class="size-ic" />
                     <span>{{ __('admin.domains_point_help_btn') }}</span>
                 </x-bs-admin::button>
             </div>

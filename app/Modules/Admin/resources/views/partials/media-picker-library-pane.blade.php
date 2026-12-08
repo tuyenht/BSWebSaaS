@@ -12,7 +12,11 @@
 @php($folderNames = $mp['folders']->pluck('name', 'id'))
 {{-- Support staff signed in for a member never delete files for good: the Trash's buttons stay, greyed, with why (the server refuses it too). --}}
 @php($supportLocked = $pickerTrash && app(\App\Modules\Identity\Support\SupportSession::class)->active())
-<div class="flex min-h-0 flex-1">
+{{-- Below 600px (design 13, phones) the sort, type and format choices leave the toolbar for the «Lọc»
+     button and its «Lọc ảnh» sheet; its count says how many differ from how the picker opened. --}}
+@php($typeDefault = $imagePickerMode === 'single' ? 'image' : 'all')
+@php($filterOn = ($pickerSort !== 'recent' ? 1 : 0) + ($pickerType !== $typeDefault ? 1 : 0) + ($pickerFormat !== 'all' ? 1 : 0))
+<div class="flex min-h-0 flex-1" x-data="{ sheet: false }">
 
     {{-- Folder sidebar — a rail ≥640px, collapsed into the toolbar dropdown below on narrow screens. --}}
     <div class="hidden w-[184px] shrink-0 flex-col gap-0.5 overflow-auto border-r border-border p-[14px_10px] min-[640px]:flex">
@@ -44,7 +48,7 @@
                         <div class="flex items-center gap-1.5 text-[11px]">
                             <x-bs-admin::icon name="ri-link" class="size-3 shrink-0 text-body-muted" />
                             <span class="text-body-muted">/</span>
-                            <input type="text" wire:model.live="pickerNewFolderSlug"
+                            <input type="text" wire:model.live.debounce.300ms="pickerNewFolderSlug"
                                    class="field field-row min-w-0 flex-1 rounded border border-border-strong bg-surface px-1.5 font-semibold text-primary-text focus:border-primary-text">
                         </div>
                     @elseif ($pickerNewFolderSlug !== '')
@@ -110,7 +114,15 @@
                        class="field block w-full rounded-lg border border-border-strong bg-surface pl-[34px] pr-3 text-text placeholder:text-placeholder focus:border-primary-text">
             </div>
             @unless ($pickerTrash)
-                <select wire:model.live="pickerSort" class="field cursor-pointer rounded-lg border border-border-strong bg-surface px-2.5 text-text" aria-label="{{ __('media.picker_sort_label') }}">
+                <button type="button" data-mp-filter x-on:click="sheet = true" aria-haspopup="dialog" x-bind:aria-expanded="sheet ? 'true' : 'false'"
+                        aria-label="{{ $filterOn > 0 ? __('media.picker_filter_aria_on', ['count' => $filterOn]) : __('media.picker_filter_aria') }}"
+                        class="hidden min-h-control shrink-0 items-center gap-1.5 rounded-full border border-transparent bg-primary-text/7 px-3.5 text-body font-medium text-text hover:bg-primary-text/12 max-[599.98px]:inline-flex">
+                    <x-bs-admin::icon name="ri-filter-3" class="size-ic" />{{ __('media.picker_filter') }}
+                    @if ($filterOn > 0)
+                        <span class="inline-flex min-h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1.5 text-caption font-semibold text-white">{{ $filterOn }}</span>
+                    @endif
+                </button>
+                <select wire:model.live="pickerSort" class="field cursor-pointer rounded-lg border border-border-strong bg-surface px-2.5 text-text max-[599.98px]:hidden" aria-label="{{ __('media.picker_sort_label') }}">
                     <option value="recent">{{ __('media.picker_sort_recent') }}</option>
                     <option value="oldest">{{ __('media.picker_sort_oldest') }}</option>
                     <option value="nameAsc">{{ __('media.picker_sort_name_asc') }}</option>
@@ -119,7 +131,7 @@
                     <option value="sizeAsc">{{ __('media.picker_sort_size_asc') }}</option>
                     <option value="ext">{{ __('media.picker_sort_ext') }}</option>
                 </select>
-                <select wire:model.live="pickerType" class="field cursor-pointer rounded-lg border border-border-strong bg-surface px-2.5 text-text" aria-label="{{ __('media.picker_type_label') }}">
+                <select wire:model.live="pickerType" class="field cursor-pointer rounded-lg border border-border-strong bg-surface px-2.5 text-text max-[599.98px]:hidden" aria-label="{{ __('media.picker_type_label') }}">
                     <option value="all">{{ __('media.picker_type_all') }}</option>
                     <option value="image">{{ __('media.picker_type_image') }}</option>
                     <option value="video">{{ __('media.picker_type_video') }}</option>
@@ -128,7 +140,7 @@
                     <option value="used">{{ __('media.picker_type_used') }}</option>
                     <option value="unused">{{ __('media.picker_type_unused') }}</option>
                 </select>
-                <select wire:model.live="pickerFormat" class="field cursor-pointer rounded-lg border border-border-strong bg-surface px-2.5 text-text" aria-label="{{ __('media.picker_format_label') }}">
+                <select wire:model.live="pickerFormat" class="field cursor-pointer rounded-lg border border-border-strong bg-surface px-2.5 text-text max-[599.98px]:hidden" aria-label="{{ __('media.picker_format_label') }}">
                     <option value="all">{{ __('media.picker_format_all') }}</option>
                     @foreach ($mp['formats'] as $ext)
                         <option value="{{ $ext }}">{{ strtoupper($ext) }}</option>
@@ -312,7 +324,7 @@
                             </span>
                             <span class="min-w-0 flex-1 truncate text-[13px] text-body-text">{{ $m->original_filename }}</span>
                             <span class="w-[100px] text-[12.5px] text-body-muted">{{ $m->width !== null ? $m->width.' × '.$m->height : '—' }}</span>
-                            <span class="w-[70px] text-[12.5px] text-body-muted">{{ number_format($m->size / 1048576, 1) }} MB</span>
+                            <span class="w-[70px] text-[12.5px] text-text-muted">{{ \App\Modules\Shared\Support\Bytes::size((int) $m->size) }}</span>
                             <span class="w-[52px]"><span class="rounded-[5px] bg-admin-primary/8 px-[7px] py-0.5 text-[10px] font-semibold uppercase text-accent">{{ $m->extLabel() }}</span></span>
                             </button>
                             @unless ($pickerTrash)
@@ -344,4 +356,57 @@
             </div>
         @endif
     </div>
+
+    {{-- «Lọc ảnh» (design 13, phones): a sheet from the bottom over the picker, its own Esc and Tab
+         loop; «Bỏ lọc» puts sort, type and format back as the picker opened, «Xong» closes it. --}}
+    @unless ($pickerTrash)
+        <div x-show="sheet" x-cloak class="fixed inset-0 z-[95] flex items-end bg-black/45" x-on:click.self="sheet = false" x-on:keydown.escape.stop="sheet = false">
+                <div role="dialog" aria-modal="true" aria-labelledby="mp-fsh-t" x-trap.inert="sheet" data-mp-sheet
+                     class="flex max-h-[85%] w-full flex-col gap-3 overflow-auto rounded-t-xl bg-surface px-4 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] pt-3">
+                    <div class="flex items-center gap-2">
+                        <h2 id="mp-fsh-t" class="m-0 min-w-0 flex-1 text-lead font-semibold text-text-strong">{{ __('media.picker_filter_title') }}</h2>
+                        <button type="button" x-on:click="sheet = false" title="{{ __('admin.dismiss') }}" aria-label="{{ __('admin.dismiss') }}"
+                                class="hit-area flex size-control items-center justify-center rounded-lg text-text-muted hover:bg-surface-hover hover:text-text">
+                            <x-bs-admin::icon name="ri-close" class="size-ic" />
+                        </button>
+                    </div>
+                    <label class="flex flex-col gap-1.5 text-small font-semibold text-text-strong">{{ __('media.picker_sort_label') }}
+                        <select wire:model.live="pickerSort" class="field w-full cursor-pointer rounded border border-border-input bg-surface px-2.5 font-normal text-text">
+                            <option value="recent">{{ __('media.picker_sort_recent') }}</option>
+                            <option value="oldest">{{ __('media.picker_sort_oldest') }}</option>
+                            <option value="nameAsc">{{ __('media.picker_sort_name_asc') }}</option>
+                            <option value="nameDesc">{{ __('media.picker_sort_name_desc') }}</option>
+                            <option value="sizeDesc">{{ __('media.picker_sort_size_desc') }}</option>
+                            <option value="sizeAsc">{{ __('media.picker_sort_size_asc') }}</option>
+                            <option value="ext">{{ __('media.picker_sort_ext') }}</option>
+                        </select>
+                    </label>
+                    <label class="flex flex-col gap-1.5 text-small font-semibold text-text-strong">{{ __('media.picker_type_label') }}
+                        <select wire:model.live="pickerType" class="field w-full cursor-pointer rounded border border-border-input bg-surface px-2.5 font-normal text-text">
+                            <option value="all">{{ __('media.picker_type_all') }}</option>
+                            <option value="image">{{ __('media.picker_type_image') }}</option>
+                            <option value="video">{{ __('media.picker_type_video') }}</option>
+                            <option value="audio">{{ __('media.picker_type_audio') }}</option>
+                            <option value="doc">{{ __('media.picker_type_doc') }}</option>
+                            <option value="used">{{ __('media.picker_type_used') }}</option>
+                            <option value="unused">{{ __('media.picker_type_unused') }}</option>
+                        </select>
+                    </label>
+                    <label class="flex flex-col gap-1.5 text-small font-semibold text-text-strong">{{ __('media.picker_format_label') }}
+                        <select wire:model.live="pickerFormat" class="field w-full cursor-pointer rounded border border-border-input bg-surface px-2.5 font-normal text-text">
+                            <option value="all">{{ __('media.picker_format_all') }}</option>
+                            @foreach ($mp['formats'] as $ext)
+                                <option value="{{ $ext }}">{{ strtoupper($ext) }}</option>
+                            @endforeach
+                        </select>
+                    </label>
+                    <div class="flex gap-2 pt-1">
+                        <button type="button" x-on:click="$wire.pickerSort = 'recent'; $wire.pickerType = @js($typeDefault); $wire.pickerFormat = 'all'; $wire.$commit()"
+                                class="min-h-control flex-[1_1_0] rounded border border-border-input bg-surface px-3 text-body font-semibold text-text hover:bg-surface-hover">{{ __('media.picker_filter_clear') }}</button>
+                        <button type="button" x-on:click="sheet = false"
+                                class="min-h-control flex-[1_1_0] rounded border-0 bg-primary px-3 text-body font-semibold text-white">{{ __('media.picker_filter_done', ['count' => \Illuminate\Support\Number::format($mp['page']->total(), locale: app()->getLocale())]) }}</button>
+                    </div>
+                </div>
+        </div>
+    @endunless
 </div>

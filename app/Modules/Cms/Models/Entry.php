@@ -2,7 +2,10 @@
 
 namespace App\Modules\Cms\Models;
 
+use App\Modules\Audit\Support\DateChangeAudit;
 use App\Modules\Cms\Concerns\HasCategoryTaxonomies;
+use App\Modules\Cms\Support\DisplayDate;
+use App\Modules\Cms\Support\EntryCover;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Concerns\HasUlidColumn;
 use App\Modules\Tenancy\Concerns\BelongsToSite;
@@ -28,6 +31,7 @@ use Illuminate\Support\Carbon;
  * @property int|null $cover_media_id
  * @property int|null $author_id
  * @property Carbon|null $published_at
+ * @property Carbon|null $expires_at when it leaves the website by itself («Gỡ khỏi website lúc»); null = it stays
  * @property int $position
  * @property int $view_count
  * @property string|null $workflow_state the stage of the section's approval workflow, null until it joins one
@@ -42,6 +46,9 @@ class Entry extends Model
     use HasUlidColumn;
     use SoftDeletes;
 
+    /** The audit action of a change to one of the dates a reader sees or that decide when it is public (DateChangeAudit). */
+    public const string DATES_CHANGED = 'cms.entry.dates_changed';
+
     #[\Override]
     protected $guarded = [];
 
@@ -54,12 +61,30 @@ class Entry extends Model
     #[\Override]
     protected static function booted(): void
     {
-        // The cover photo is the one part of `meta` the page shows (the picture at the top, the
-        // share image, the Article image): a new one changes every language's content. Nothing else
-        // in `meta` does. getOriginal() still holds the stored value at `saved`.
+        // The cover photo (cover_media_id, or a glyph or address in `meta`) is the one part of `meta` the page
+        // shows (the picture at the top, the share image, the Article image): a new one changes every
+        // language's content. Nothing else in `meta` does. getOriginal() still holds the stored value at `saved`.
         static::saved(static function (Entry $entry): void {
-            if ($entry->wasChanged('meta') && self::coverOf($entry->getOriginal('meta')) !== self::coverOf($entry->meta)) {
+            if (($entry->wasChanged('meta') || $entry->wasChanged('cover_media_id'))
+                && ! EntryCover::same($entry->getOriginal('cover_media_id'), $entry->getOriginal('meta'), $entry->cover_media_id, $entry->meta)) {
                 self::markContentChanged([$entry->id]);
+            }
+        });
+
+        // The publish time, the end time and the day shown as published: each change leaves its
+        // audit row in the same transaction, whichever road made it (DateChangeAudit).
+        static::updated(static function (Entry $entry): void {
+            $changes = [];
+            foreach (['published_at', 'expires_at'] as $field) {
+                if ($entry->wasChanged($field)) {
+                    $changes[$field] = [$entry->getOriginal($field), $entry->getAttribute($field)];
+                }
+            }
+            if ($entry->wasChanged('meta')) {
+                $changes[DisplayDate::KEY] = [DisplayDate::of($entry->getOriginal('meta')), DisplayDate::of($entry->meta)];
+            }
+            if ($changes !== []) {
+                app(DateChangeAudit::class)->record($entry, self::DATES_CHANGED, $changes, $entry->ulid);
             }
         });
     }
@@ -75,11 +100,6 @@ class Entry extends Model
         if ($ids !== []) {
             EntryTranslation::query()->whereIn('entry_id', $ids)->update(['content_changed_at' => now()]);
         }
-    }
-
-    private static function coverOf(mixed $meta): mixed
-    {
-        return is_array($meta) ? ($meta['image_url'] ?? null) : null;
     }
 
     /**
@@ -196,6 +216,7 @@ class Entry extends Model
     {
         return [
             'published_at' => 'datetime',
+            'expires_at' => 'datetime',
             'position' => 'integer',
             'author_id' => 'integer',
             'scheduled_by' => 'integer',

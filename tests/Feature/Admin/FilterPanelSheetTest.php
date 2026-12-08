@@ -1,0 +1,89 @@
+<?php
+
+use Dom\Element;
+use Dom\HTMLDocument;
+
+/*
+ * What a list's «Lọc» button opens below 900, as each list's board draws it. Most boards (customers,
+ * forms, leads, support sign-ins, members, block library, audit log, redirects) draw a dropdown panel
+ * under the button at every width, phones included, hung from the end of the tool row; the posts,
+ * pages, products and media library boards draw the sheet from the bottom (two columns when wide enough).
+ */
+
+/** @return list<array{key: string, label: string, model: string, multiple?: bool, options: list<array{value: string, label: string}>}> */
+function fpsSections(): array
+{
+    return [
+        ['key' => 'kind', 'label' => 'Loại', 'model' => 'kinds', 'multiple' => true, 'options' => [
+            ['value' => 'a', 'label' => 'Một'],
+            ['value' => 'b', 'label' => 'Hai'],
+        ]],
+    ];
+}
+
+/** @return array{scrim: string, panel: string, head: string, modal: string, js: string} */
+function fpsParts(string $html): array
+{
+    $dom = HTMLDocument::createFromString($html, LIBXML_NOERROR);
+    $one = $dom->querySelector('[data-guide="filter-button"]:has(> button[data-lf])');
+    $panel = $one?->querySelector('[role="dialog"]');
+    $scrim = array_values(array_filter(iterator_to_array($one?->children ?? []), fn (Element $el): bool => $el->getAttribute('aria-hidden') === 'true'))[0] ?? null;
+
+    return [
+        'scrim' => (string) $scrim?->getAttribute('class'),
+        'panel' => ' '.$panel?->getAttribute('class').' ',
+        'head' => ' '.$panel?->firstElementChild?->getAttribute('class').' ',
+        'modal' => (string) $panel?->getAttribute('aria-modal'),
+        'js' => (string) $one?->getAttribute('x-data'),
+    ];
+}
+
+it('opens a dropdown panel under the button at every width by default, never the sheet', function (): void {
+    $parts = fpsParts((string) $this->blade('<x-bs-admin::filter-panel :sections="$sections" />', ['sections' => fpsSections()]));
+
+    expect($parts['panel'])->toContain(' absolute ', ' top-full ', ' end-0 ', ' w-[min(22.5rem,calc(100vw-2rem))] ', ' rounded-md ')
+        ->not->toContain(' fixed ')->not->toContain(' bottom-0 ')->not->toContain('rounded-t-xl')->not->toContain('min-[')
+        ->and($parts['scrim'])->toBe('')
+        ->and($parts['head'])->toContain(' hidden ')
+        ->and($parts['modal'])->toBe('false')
+        ->and($parts['js'])->toContain('this.wide = true;', 'place()');
+});
+
+it('keeps the sheet from the bottom below 900 for the lists whose board draws it', function (): void {
+    $parts = fpsParts((string) $this->blade('<x-bs-admin::filter-panel opens="sheet" :sections="$sections" />', ['sections' => fpsSections()]));
+
+    expect($parts['panel'])->toContain(' fixed ', ' bottom-0 ', ' rounded-t-xl ')->not->toContain('absolute')
+        ->and($parts['scrim'])->toContain('fixed inset-0')->not->toContain(':hidden')
+        ->and($parts['head'])->not->toContain('hidden')
+        ->and($parts['modal'])->toBe('true')
+        ->and($parts['js'])->toContain("this.wide = window.matchMedia('(min-width: 900px)').matches;");
+});
+
+it('still opens the one-button panel from 900 on a sheet list that keeps the button there', function (): void {
+    $parts = fpsParts((string) $this->blade('<x-bs-admin::filter-panel opens="sheet" :split-at="$split" :sections="$sections" />', [
+        'sections' => fpsSections(), 'split' => ['one' => '@min-[58.75rem]/kl:block', 'sections' => '@min-[58.75rem]/kl:hidden'],
+    ]));
+
+    expect($parts['panel'])->toContain(' fixed ', ' min-[900px]:absolute ')
+        ->and($parts['scrim'])->toContain('min-[900px]:hidden')
+        ->and($parts['head'])->toContain(' min-[900px]:hidden ');
+});
+
+it('follows each live list\'s board', function (string $view, string $opens): void {
+    $source = (string) file_get_contents(base_path('app/Modules/Admin/resources/views/livewire/'.$view.'.blade.php'));
+
+    expect(preg_match_all('/<x-bs-admin::filter-panel\b[^>]*?\sopens="([a-z]+)"/s', $source, $m))->toBe(1)
+        ->and($m[1][0])->toBe($opens);
+})->with([
+    'Quản lý bài viết (05)' => ['entries/index', 'sheet'],
+    'Sản phẩm — danh sách (08)' => ['catalog/index', 'sheet'],
+    'Thư viện ảnh & tệp (12)' => ['media/library', 'sheet'],
+    'Khách hàng (03)' => ['platform/tenants/index', 'dropdown'],
+    'Biểu mẫu (15)' => ['forms/builder', 'dropdown'],
+    'Khách liên hệ (16)' => ['forms/inbox', 'dropdown'],
+    'Đăng nhập hỗ trợ (20)' => ['platform/support/index', 'dropdown'],
+    'Thành viên (22)' => ['users/index', 'dropdown'],
+    'Thư viện khối (28)' => ['blocks/library', 'dropdown'],
+    'Nhật ký (29)' => ['platform/audit/index', 'dropdown'],
+    'Chuyển hướng' => ['settings/redirects', 'dropdown'],
+]);

@@ -6,7 +6,9 @@ use App\Modules\Admin\Support\MediaDeleteRights;
 use App\Modules\Admin\Support\MediaUsageLocator;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
+use App\Modules\Media\Actions\PurgeMedia;
 use App\Modules\Media\Actions\RegisterMediaUpload;
+use App\Modules\Media\Actions\TrashMedia;
 use App\Modules\Media\Exceptions\MediaRejectedException;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Models\MediaFolder;
@@ -15,6 +17,7 @@ use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Media\Support\MediaKey;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\VideoEmbed;
+use App\Modules\Tenancy\Context\BrandMediaIds;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Models\Site;
@@ -31,6 +34,7 @@ use Illuminate\Support\Str;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\On;
+use Livewire\Attributes\Renderless;
 use RuntimeException;
 
 /**
@@ -59,9 +63,17 @@ trait WithMediaLibraryPicker
      */
     public bool $pickerManageMode = false;
 
+    /**
+     * Counts the opens: the dialog is keyed by it, so each open draws a fresh dialog in the browser
+     * (one closed there stays hidden until the server opens the picker again).
+     */
+    #[Locked]
+    public int $pickerOpens = 0;
+
     public function openImagePicker(string $mode = 'gallery'): void
     {
         abort_unless(Gate::allows('media.view'), 403);
+        $this->pickerOpens++;
 
         $this->imagePickerMode = in_array($mode, ['editor', 'single'], true) ? $mode : 'gallery';
         // Fresh modal per open — stale filters/selection from a previous pick would surprise;
@@ -77,6 +89,11 @@ trait WithMediaLibraryPicker
         $this->showImagePicker = true;
     }
 
+    /**
+     * ✕, «Hủy», Escape and the backdrop hide the dialog in the browser first; this only drops the
+     * server's state (and a staged URL preview's bytes), so nothing is drawn again.
+     */
+    #[Renderless]
     public function closeImagePicker(): void
     {
         $this->discardStagedUrlPreview();
@@ -95,6 +112,7 @@ trait WithMediaLibraryPicker
     public function pickImage(int $mediaId): void
     {
         abort_unless(Gate::allows('media.view'), 403);
+        $this->forceRender(); // the pick changes the host, not just the picker
 
         // Only ids from THIS site's LIVE library — never an arbitrary id from the wire payload.
         $media = Media::query()->whereKey($mediaId)->first();
@@ -156,6 +174,17 @@ trait WithMediaLibraryPicker
 
     /** Gallery-mode hook — components that carry a gallery override this; default: no-op. */
     protected function addGalleryImage(int $mediaId): void {}
+
+    /**
+     * Library ids the picker marks as already attached (a host's gallery). The picker draws on its
+     * own (a Livewire island), so it asks the host here rather than reading the including view.
+     *
+     * @return list<int>
+     */
+    protected function pickerPickedIds(): array
+    {
+        return [];
+    }
 
     /**
      * Single-mode hook: the one live picture of THIS site that was picked (re-resolved through the
@@ -392,6 +421,7 @@ trait WithMediaLibraryPicker
     public function savePickerDetailAlt(): void
     {
         abort_unless(Gate::allows('media.upload'), 403);
+        $this->forceRender(); // the host may show this file's text too
 
         $media = $this->pickerDetailMedia($this->pickerDetailUlid);
         if ($media === null) {
@@ -406,12 +436,26 @@ trait WithMediaLibraryPicker
             return;
         }
 
-        // Per-locale JSONB — only this locale's key changes; other locales' alt survive.
-        $alt = $media->alt;
-        $alt[$this->pickerContentLocale()] = $text;
-        $media->update(['alt' => $alt]);
+        // Per-locale JSONB — only this locale's key changes; other locales' alt survive, read again
+        // under a row lock so a save of another language meanwhile (the library drawer) is kept.
+        $locale = $this->pickerContentLocale();
+        // The file can go to the Trash between the read above and the lock: then nothing is written
+        // and nothing is said to be saved.
+        $saved = DB::transaction(function () use ($media, $locale, $text): bool {
+            $locked = Media::query()->whereKey($media->id)->lockForUpdate()->first();
+            if ($locked === null) {
+                return false;
+            }
+            $alt = $locked->alt;
+            $alt[$locale] = $text;
+            $locked->update(['alt' => $alt]);
 
-        session()->flash('media-status', __('media.picker_detail_saved'));
+            return true;
+        });
+
+        if ($saved) {
+            session()->flash('media-status', __('media.picker_detail_saved'));
+        }
     }
 
     /** The live media of this site the detail panel shows, by ulid (null when it does not resolve). */
@@ -612,6 +656,7 @@ trait WithMediaLibraryPicker
     public function insertPicked(): void
     {
         abort_unless(Gate::allows('media.view'), 403);
+        $this->forceRender(); // the insert changes the host, not just the picker
 
         if ($this->hasUrlPick()) {
             $this->insertUrlPreview();
@@ -655,15 +700,22 @@ trait WithMediaLibraryPicker
     }
 
     /**
-     * Soft-delete the selection (Thùng rác) — per-model so observers keep firing. With
+     * Soft-delete the selection (Thùng rác) — per-model, through TrashMedia (the Trash total). With
      * media.delete.own only the chosen files this person uploaded and nobody uses go; the rest stay.
+     * The website's brand images always stay (they are only replaced), and the message says so.
      */
     public function pickerBulkDelete(): void
     {
         abort_unless(MediaDeleteRights::some(), 403);
+        $this->forceRender(); // the host may show a file that goes
 
-        app(MediaDeleteRights::class)->trashable(Media::query()->whereIn('id', $this->pickerSelected))->get()->each->delete();
+        app(TrashMedia::class)->trash(app(MediaDeleteRights::class)->trashable(Media::query()->whereIn('id', $this->pickerSelected))->get());
+        $brand = Media::query()->whereIn('id', $this->pickerSelected)->whereIn('id', BrandMediaIds::query())->count();
         $this->pickerSelected = [];
+        if ($brand > 0) {
+            // its own key: «media-status» lights the detail panel's «Đã lưu» tick, which this is not
+            session()->flash('media-notice', __('media.lib.ask_trash_kept_brand', ['n' => $brand]));
+        }
     }
 
     /*
@@ -672,18 +724,19 @@ trait WithMediaLibraryPicker
     |------------------------------------------------------------------------
     | Restore is gated to the delete rights (same as sending to trash); deleting for
     | good — a selection or the whole Trash — is the website admin's media.purge.
-    | Purge is per-instance so MediaObserver fires (drops attachments + the R2
-    | object); a mass forceDelete would bypass those events.
+    | Purge goes through PurgeMedia: per-instance so MediaObserver fires (drops
+    | attachments + the R2 object), and the storage totals go down with it.
     */
 
     public function restorePickerSelection(): void
     {
         abort_unless(MediaDeleteRights::some(), 403);
+        $this->forceRender(); // the host may show a file that comes back
 
         // restore() clears deleted_at → the row returns to its original folder (folder_id was
         // kept; if that folder was itself deleted the FK already SET NULL it to the root view).
         // With media.delete.own only what this person put in the Trash comes back out.
-        MediaDeleteRights::restorable(Media::onlyTrashed()->whereIn('id', $this->pickerSelected))->get()->each->restore();
+        app(TrashMedia::class)->restore(MediaDeleteRights::restorable(Media::onlyTrashed()->whereIn('id', $this->pickerSelected))->get());
         $this->pickerSelected = [];
         session()->flash('media-status', __('media.picker_trash_restored'));
     }
@@ -692,26 +745,41 @@ trait WithMediaLibraryPicker
     {
         abort_unless(Gate::allows('media.purge'), 403);
         app(SupportSession::class)->forbid();   // support staff never delete a member's files for good
+        $this->forceRender(); // the host may show a file that goes
 
-        Media::onlyTrashed()->whereIn('id', $this->pickerSelected)->get()->each->forceDelete();
+        app(PurgeMedia::class)->handle(Media::onlyTrashed()->whereIn('id', $this->pickerSelected)->get());
+        // the website's brand images stay in the Trash (PurgeMedia): the message says how many, and why
+        $brand = Media::onlyTrashed()->whereIn('id', $this->pickerSelected)->whereIn('id', BrandMediaIds::query())->count();
         $this->pickerSelected = [];
-        session()->flash('media-status', __('media.picker_trash_purged'));
+        session()->flash('media-status', $this->pickerPurgedMessage($brand));
     }
 
     public function emptyPickerTrash(): void
     {
         abort_unless(Gate::allows('media.purge'), 403);
         app(SupportSession::class)->forbid();   // support staff never delete a member's files for good
+        $this->forceRender(); // the host may show a file that goes
 
-        Media::onlyTrashed()->get()->each->forceDelete();
+        app(PurgeMedia::class)->purgeAll(Media::onlyTrashed()); // a page at a time: a whole Trash is never loaded at once
+        // a brand image left there means the Trash is not empty: never «Đã đổ sạch»
+        $brand = Media::onlyTrashed()->whereIn('id', BrandMediaIds::query())->count();
         $this->pickerSelected = [];
-        session()->flash('media-status', __('media.picker_trash_emptied'));
+        session()->flash('media-status', $brand > 0 ? $this->pickerPurgedMessage($brand) : __('media.picker_trash_emptied'));
+    }
+
+    /** «Đã xóa vĩnh viễn.», plus how many brand images stayed in the Trash and why when some did. */
+    private function pickerPurgedMessage(int $brandKept): string
+    {
+        $said = __('media.picker_trash_purged');
+
+        return $brandKept > 0 ? $said.' '.__('media.lib.purge_kept_brand', ['n' => $brandKept]) : $said;
     }
 
     /** Move the selection into a folder (null = back to the root "Tất cả ảnh" view). */
     public function pickerBulkMove(?int $folderId): void
     {
         abort_unless(Gate::allows('media.upload'), 403);
+        $this->forceRender(); // a host listing files by folder redraws too
 
         $target = $folderId === null ? null : MediaFolder::query()->whereKey($folderId)->first()?->id;
         if ($folderId !== null && $target === null) {
@@ -780,7 +848,7 @@ trait WithMediaLibraryPicker
      * Everything the picker modal renders, in one request-cached bundle (the Blade partial
      * reads $this->mediaPickerState). Empty shell while closed, so hidden modals cost nothing.
      *
-     * @return array{open: bool, page?: LengthAwarePaginator<int, Media>, folders?: Collection<int, MediaFolder>, total?: int, formats?: array<int, string>, selectedPreview?: EloquentCollection<int, Media>, urls?: MediaUrlResolver, detail?: Media|null, detailUsages?: list<array{kind: string, role: string, label: string, url: string|null}>, detailUploader?: string|null, contentLocale?: string, trashTotal?: int, words?: array{insert: string, note: string}|null}
+     * @return array{open: bool, page?: LengthAwarePaginator<int, Media>, folders?: Collection<int, MediaFolder>, total?: int, formats?: array<int, string>, selectedPreview?: EloquentCollection<int, Media>, urls?: MediaUrlResolver, detail?: Media|null, detailUsages?: list<array{kind: string, role: string, label: string, url: string|null, sub?: string|null}>, detailMore?: array{gallery: int, description: int, cover: int, content: int}, detailUploader?: string|null, contentLocale?: string, trashTotal?: int, words?: array{insert: string, note: string}|null}
      */
     #[Computed]
     public function mediaPickerState(): array
@@ -803,6 +871,7 @@ trait WithMediaLibraryPicker
             ->unique()->sort()->values()->all();
 
         $detail = $this->pickerDetailMedia($this->pickerDetailUlid, withFolder: true);
+        $places = $detail === null ? ['listed' => [], 'more' => ['gallery' => 0, 'description' => 0, 'cover' => 0, 'content' => 0]] : app(MediaUsageLocator::class)->placesOf($detail, $this->pickerContentLocale());
         $uploaderName = null;
         if ($detail?->created_by !== null) {
             $name = User::query()->whereKey($detail->created_by)->value('name');
@@ -818,7 +887,8 @@ trait WithMediaLibraryPicker
             'selectedPreview' => Media::query()->whereIn('id', array_slice($this->pickerSelected, 0, 3))->get(),
             'urls' => app(MediaUrlResolver::class),
             'detail' => $detail,
-            'detailUsages' => $detail === null ? [] : app(MediaUsageLocator::class)->usagesFor($detail, $this->pickerContentLocale()),
+            'detailUsages' => $places['listed'],
+            'detailMore' => $places['more'],
             'detailUploader' => $uploaderName,
             'contentLocale' => $this->pickerContentLocale(),
             'trashTotal' => MediaDeleteRights::some() ? MediaDeleteRights::visibleTrash(Media::onlyTrashed())->count() : 0,
@@ -886,8 +956,8 @@ trait WithMediaLibraryPicker
             'video' => $query->where('mime', 'like', 'video/%'),
             'audio' => $query->where('mime', 'like', 'audio/%'),
             'doc' => $query->where('mime', 'like', 'application/%'),
-            'used' => app(MediaUsageLocator::class)->constrain($query, true),
-            'unused' => app(MediaUsageLocator::class)->constrain($query, false),
+            'used' => app(MediaUsageLocator::class)->constrain($query, true, liveOwners: true),
+            'unused' => app(MediaUsageLocator::class)->constrain($query, false, liveOwners: true),
             default => null,
         };
 

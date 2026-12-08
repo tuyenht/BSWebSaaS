@@ -27,8 +27,9 @@ use Throwable;
  * the bell (`member.access_requested`) — the roles holding `users.manage` at a higher level than
  * the member's own, else the site owner.
  *
- * The screen is named by its route; the permission is read again from that route's own `can:` gate
- * on the server, never taken from the browser. At most PER_DAY requests per member and website in
+ * The screen is named by its route; the permission is read again on the server from that route's own
+ * `can:` gate (or, for a screen that draws its own no-permission card, from CARD_SCREENS), never taken
+ * from the browser. At most PER_DAY requests per member and website in
  * 24 hours, and one per screen (so the page still reads "Đã gửi yêu cầu" after a reload). The
  * counts live in the cache (Valkey): an eviction can allow one more request, which is harmless.
  * Only the member's name and ulid, the screen and the permission are kept; nothing of their device.
@@ -39,13 +40,27 @@ final readonly class AccessRequests
 
     private const int WINDOW = 86400;
 
+    /**
+     * Screens whose route carries no `can:` gate because the screen itself draws the no-permission
+     * card in place of a 403, with the permission that card stands for (the one its component checks).
+     * A member refused one of them may still ask for it, as on the 403 page.
+     *
+     * @var array<string, string>
+     */
+    private const array CARD_SCREENS = [
+        'admin.entries.index' => 'entries.view',
+    ];
+
     public function __construct(
         private CurrentSite $site,
         private MembershipLock $lock,
         private RoleHierarchyGuard $hierarchy,
     ) {}
 
-    /** The permission a route's own `can:` gate asks for, when it names one plainly. */
+    /**
+     * The permission a route's own `can:` gate asks for, when it names one plainly, else the one its
+     * screen's no-permission card stands for (CARD_SCREENS).
+     */
     public static function permissionOf(?Route $route): ?string
     {
         foreach ($route?->gatherMiddleware() ?? [] as $middleware) {
@@ -54,7 +69,7 @@ final readonly class AccessRequests
             }
         }
 
-        return null;
+        return self::CARD_SCREENS[(string) $route?->getName()] ?? null;
     }
 
     /**

@@ -88,17 +88,16 @@
         'names' => $skipped->map(fn ($u): string => __($u->id === $me->id ? 'admin.members.skip_you' : 'admin.members.skip_level', ['name' => $u->name]))->implode('; ')]);
 @endphp
 <div class="flex flex-col gap-4">
-    <header class="flex flex-col gap-1">
-        <x-bs-admin::title-row :title="__('admin.members.title')">
-            @if ($canInvite)
-                <x-bs-admin::button color="primary" id="members-invite" aria-disabled="{{ $inviteWhy !== null ? 'true' : 'false' }}" class="shrink-0 aria-disabled:opacity-60"
-                    :title="$inviteWhy" wire:click="openInvite" :label="__('admin.members.invite')" :short="__('admin.members.invite_short')">
-                    <x-bs-admin::icon name="ri-user-add" class="size-4" />
-                </x-bs-admin::button>
-            @endif
-        </x-bs-admin::title-row>
-        <p class="m-0 max-w-[72ch] text-body text-text-muted [text-wrap:pretty]">{{ __('admin.members.desc') }}</p>
-    </header>
+    <x-bs-admin::screen-head :title="__('admin.members.title')" :crumb="[['label' => __('admin.members.title')]]"
+        :desc="__('admin.members.desc')" :mdesc="__('admin.members.mdesc')"
+        :guide="\App\Modules\Admin\Support\Guide\ScreenGuide::print('members', __('admin.members.title'))">
+        @if ($canInvite)
+            <x-bs-admin::button color="primary" id="members-invite" data-guide="add" aria-disabled="{{ $inviteWhy !== null ? 'true' : 'false' }}" class="shrink-0"
+                :title="$inviteWhy" wire:click="openInvite" :label="__('admin.members.invite')" :short="__('admin.members.invite_short')">
+                <x-bs-admin::icon name="ri-user-add" class="size-4" />
+            </x-bs-admin::button>
+        @endif
+    </x-bs-admin::screen-head>
 
     @if ($support)
         <div role="note" class="flex items-start gap-2 rounded bg-warning-soft px-3.5 py-3 text-warning-text">
@@ -107,7 +106,7 @@
         </div>
     @endif
 
-    <x-bs-admin::kind-tabs :tabs="$tabs" :active="$tab" model="tab" panel="members-view" :label="__('admin.members.tabs_label')" />
+    <x-bs-admin::kind-tabs :tabs="$tabs" :active="$tab" model="tab" panel="members-view" :label="__('admin.members.tabs_label')" data-guide="tabs" />
 
     @if ($canInvite && ! $locked && $sent >= $limit - 10)
         <div role="note" @class(['flex items-start gap-2 rounded-md border px-3.5 py-3 text-body',
@@ -135,7 +134,7 @@
             <div class="min-w-0 flex-[1_1_12rem] text-body min-[900px]:max-w-[30em]">
                 <x-bs-admin::search id="members-search" :label="__($onInvites ? 'admin.members.inv_search_label' : 'admin.members.search_label')" :placeholder="__($onInvites ? 'admin.members.inv_search_hint' : 'admin.members.search_hint')"
                     :clear-label="__('admin.members.search_clear')" clear-action="clearSearch" :clear-on="$q !== ''"
-                    maxlength="{{ MemberDirectory::SEARCH_MAX }}" wire:model.live.debounce.300ms="search" />
+                    maxlength="{{ MemberDirectory::SEARCH_MAX }}" wire:model.live.debounce.300ms="search" data-guide="search" />
             </div>
             @if (! $onInvites && ! $failed && $pageUlids !== [])
                 <div class="min-w-0 @min-[48rem]/tv:hidden">
@@ -143,7 +142,7 @@
                 </div>
             @endif
             @if ($sections !== [])
-                <x-bs-admin::filter-panel class="shrink-0 flex-nowrap min-[900px]:ms-auto" :sections="$sections" :label="__('admin.list.filter')"
+                <x-bs-admin::filter-panel opens="dropdown" class="shrink-0 flex-nowrap min-[900px]:ms-auto" :sections="$sections" :label="__('admin.list.filter')"
                     :active="count($groups)" :results="__('admin.members.f_see', ['n' => $num($matched), 'unit' => $unit])" clear="clearGroups" />
             @endif
         </div>
@@ -168,11 +167,11 @@
         @if ($pickedRows->isNotEmpty())
             <x-bs-admin::list.bulk :label="__('admin.members.bulk_region')" :status="__('admin.members.bulk_selected', ['n' => $num($pickedRows->count())])"
                 clear="clearPicked" :clear-label="__('admin.members.bulk_clear')" :skip="$skipText">
-                <x-bs-admin::button size="sm" variant="soft" color="primary" id="members-bulk-roles" aria-disabled="{{ $locked || $okN === 0 ? 'true' : 'false' }}" class="aria-disabled:opacity-60"
+                <x-bs-admin::button size="sm" variant="soft" color="primary" id="members-bulk-roles" aria-disabled="{{ $locked || $okN === 0 ? 'true' : 'false' }}"
                     :title="$locked ? $lockedWhy : null" wire:click="openBulkPanel">
                     <x-bs-admin::icon name="ri-shield-user" class="size-4" /> {{ __('admin.members.bulk_groups', ['n' => $num($okN)]) }}
                 </x-bs-admin::button>
-                <x-bs-admin::button size="sm" variant="soft" color="danger" aria-disabled="{{ $locked || $okN === 0 ? 'true' : 'false' }}" class="aria-disabled:opacity-60"
+                <x-bs-admin::button size="sm" variant="soft" color="danger" aria-disabled="{{ $locked || $okN === 0 ? 'true' : 'false' }}"
                     :title="$locked ? $lockedWhy : null" wire:click="askRemovePicked">
                     <x-bs-admin::icon name="ri-user-unfollow" class="size-4" /> {{ __('admin.members.bulk_remove', ['n' => $num($okN)]) }}
                 </x-bs-admin::button>
@@ -256,8 +255,8 @@
                             <x-bs-admin::list.cell col="act">
                                 @if ($can)
                                     <x-bs-admin::list.actions :name="$member->name">
-                                        <x-bs-admin::button size="sm" variant="soft" color="primary" data-row-btn id="member-edit-{{ $member->ulid }}"
-                                            aria-disabled="{{ $locked ? 'true' : 'false' }}" class="aria-disabled:opacity-60"
+                                        <x-bs-admin::button size="sm" variant="soft" color="primary" data-row-btn data-guide="row-edit" id="member-edit-{{ $member->ulid }}"
+                                            aria-disabled="{{ $locked ? 'true' : 'false' }}"
                                             :aria-label="__('admin.members.edit_aria', ['name' => $member->name])"
                                             wire:click="openPanel({{ Js::from($member->ulid) }})">
                                             <x-bs-admin::icon name="ri-shield-user" class="size-4" /> {{ __('admin.members.edit') }}
@@ -298,7 +297,7 @@
                                     <h2 class="m-0 text-[calc(1.125rem+var(--user-text-boost))] font-semibold text-text-strong">{{ __('admin.members.only_you_title') }}</h2>
                                     <p class="m-0 max-w-[62ch] text-body text-text-muted">{{ __('admin.members.only_you_text') }}</p>
                                     @if ($canInvite)
-                                        <x-bs-admin::button color="primary" class="mt-2 aria-disabled:opacity-60" aria-disabled="{{ $locked ? 'true' : 'false' }}" wire:click="openInvite">
+                                        <x-bs-admin::button color="primary" class="mt-2" aria-disabled="{{ $locked ? 'true' : 'false' }}" wire:click="openInvite">
                                             <x-bs-admin::icon name="ri-user-add" class="size-4" /> {{ __('admin.members.invite') }}
                                         </x-bs-admin::button>
                                     @endif
@@ -342,8 +341,8 @@
                     <legend class="sr-only">{{ __('admin.members.col_roles') }}</legend>
                     @foreach ($choices as $role)
                         @php $fixed = ! in_array($role->name, $grantable, true); $rid = 'members-pn-role-'.substr(md5($role->name), 0, 10); @endphp
-                        <div class="flex min-h-hit items-start gap-3 rounded-md border border-border px-3 py-2.5 has-checked:border-primary has-checked:bg-primary/5">
-                            <input id="{{ $rid }}" type="checkbox" value="{{ $role->name }}" wire:model.live="panelRoles" @disabled($fixed) class="mt-1 size-4.5 shrink-0 accent-primary-text">
+                        <x-bs-admin::option-row as="div">
+                            <input id="{{ $rid }}" type="checkbox" value="{{ $role->name }}" wire:model.live="panelRoles" @disabled($fixed)>
                             <span class="flex min-w-0 flex-col items-start">
                                 <label for="{{ $rid }}" @class(['flex flex-col', 'cursor-pointer' => ! $fixed, 'cursor-not-allowed' => $fixed])>
                                     <span class="text-body font-medium text-text-strong [overflow-wrap:anywhere]">{{ RoleLabel::for($role) }}</span>
@@ -352,7 +351,7 @@
                                 <button type="button" class="inline-flex min-h-control-row items-center text-sm font-medium text-primary-text transition-colors hover:underline any-pointer-coarse:min-h-hit" aria-label="{{ __('admin.members.x_more_aria', ['role' => RoleLabel::for($role)]) }}"
                                     wire:click="openExplain({{ Js::from($role->name) }})">{{ __('admin.members.x_more') }}</button>
                             </span>
-                        </div>
+                        </x-bs-admin::option-row>
                     @endforeach
                 </fieldset>
                 @if ($panelError !== '')
@@ -371,7 +370,8 @@
                             <p class="m-0 flex items-start gap-1.5 text-small text-text-muted"><x-bs-admin::icon name="ri-information" class="mt-0.5 size-4 shrink-0" /><span>{{ __('admin.members.inv_sc_none') }}</span></p>
                         @else
                             @if (! $pnScope['feat'])
-                                <p class="m-0 flex items-start gap-1.5 text-small text-text-muted"><x-bs-admin::icon name="ri-lock-2" class="mt-0.5 size-4 shrink-0" /><span>{{ $pnScope['upsell'] ? __('admin.members.inv_sc_plan_upsell') : __('admin.members.inv_sc_plan_off') }}</span></p>
+                                {{-- the plan lock line, with «Xem gói nâng cấp» beside it when there is a plan to offer (board «Thành viên» .tv-pl) --}}
+                                <x-bs-admin::plan-lock layout="line" :href="$pnScope['upsell'] ? null : false">{{ $pnScope['upsell'] ? __('admin.members.inv_sc_plan_upsell') : __('admin.members.inv_sc_plan_off') }}</x-bs-admin::plan-lock>
                             @endif
                             @foreach ($pnScope['axes'] as $a)
                                 @include('admin::livewire.users.scope-axis', ['a' => $a, 'kind' => 'pn', 'prefix' => 'panel'])
@@ -405,7 +405,7 @@
             </div>
             <x-slot:footer>
                 <x-bs-admin::button variant="outline" color="secondary" wire:click="closePanel">{{ __('admin.cancel') }}</x-bs-admin::button>
-                <x-bs-admin::button color="primary" aria-disabled="{{ $locked ? 'true' : 'false' }}" class="aria-disabled:opacity-60" wire:click="saveRoles">
+                <x-bs-admin::button color="primary" aria-disabled="{{ $locked ? 'true' : 'false' }}" wire:click="saveRoles">
                     <x-bs-admin::icon name="ri-save-3" class="size-4" /> {{ __('admin.members.save_roles') }}
                 </x-bs-admin::button>
             </x-slot:footer>
@@ -426,13 +426,13 @@
                 <fieldset class="m-0 flex min-w-0 flex-col gap-2 border-0 p-0">
                     <legend class="sr-only">{{ __('admin.members.col_roles') }}</legend>
                     @foreach ($assignable as $role)
-                        <label class="flex min-h-hit cursor-pointer items-start gap-3 rounded-md border border-border px-3 py-2.5 has-checked:border-primary has-checked:bg-primary/5">
-                            <input type="checkbox" value="{{ $role->name }}" wire:model.live="panelRoles" class="mt-1 size-4.5 shrink-0 accent-primary-text">
+                        <x-bs-admin::option-row>
+                            <input type="checkbox" value="{{ $role->name }}" wire:model.live="panelRoles">
                             <span class="flex min-w-0 flex-col">
                                 <span class="text-body font-medium text-text-strong [overflow-wrap:anywhere]">{{ RoleLabel::for($role) }}</span>
                                 <span class="text-small text-text-muted">{{ $describe($role) }}</span>
                             </span>
-                        </label>
+                        </x-bs-admin::option-row>
                     @endforeach
                 </fieldset>
                 @if ($panelError !== '')
@@ -452,7 +452,7 @@
             </div>
             <x-slot:footer>
                 <x-bs-admin::button variant="outline" color="secondary" wire:click="closePanel">{{ __('admin.cancel') }}</x-bs-admin::button>
-                <x-bs-admin::button color="primary" aria-disabled="{{ $locked ? 'true' : 'false' }}" class="aria-disabled:opacity-60" wire:click="saveRoles">
+                <x-bs-admin::button color="primary" aria-disabled="{{ $locked ? 'true' : 'false' }}" wire:click="saveRoles">
                     <x-bs-admin::icon name="ri-save-3" class="size-4" /> {{ __('admin.members.save_many', ['n' => $num($okN)]) }}
                 </x-bs-admin::button>
             </x-slot:footer>
@@ -509,8 +509,8 @@
                         <p id="members-inv-roles-h" class="m-0 text-small text-text-muted">{{ __('admin.members.inv_roles_hint', ['role' => $myRole]) }}</p>
                         @foreach ($assignable as $role)
                             @php $rid = 'members-inv-role-'.substr(md5($role->name), 0, 10); @endphp
-                            <div class="flex min-h-hit items-start gap-3 rounded-md border border-border px-3 py-2.5 has-checked:border-primary has-checked:bg-primary/5">
-                                <input id="{{ $rid }}" type="checkbox" value="{{ $role->name }}" wire:model.live="inviteRoles" class="mt-1 size-4.5 shrink-0 accent-primary-text">
+                            <x-bs-admin::option-row as="div">
+                                <input id="{{ $rid }}" type="checkbox" value="{{ $role->name }}" wire:model.live="inviteRoles">
                                 <span class="flex min-w-0 flex-col items-start">
                                     <label for="{{ $rid }}" class="flex cursor-pointer flex-col">
                                         <span class="text-body font-medium text-text-strong [overflow-wrap:anywhere]">{{ RoleLabel::for($role) }}</span>
@@ -519,7 +519,7 @@
                                     <button type="button" class="inline-flex min-h-control-row items-center text-sm font-medium text-primary-text transition-colors hover:underline any-pointer-coarse:min-h-hit" aria-label="{{ __('admin.members.x_more_aria', ['role' => RoleLabel::for($role)]) }}"
                                         wire:click="openExplain({{ Js::from($role->name) }})">{{ __('admin.members.x_more') }}</button>
                                 </span>
-                            </div>
+                            </x-bs-admin::option-row>
                         @endforeach
                         @error('inviteRoles')<x-bs-admin::field-error>{{ $message }}</x-bs-admin::field-error>@enderror
                     </fieldset>
@@ -533,7 +533,8 @@
                                 <p class="m-0 flex items-start gap-1.5 text-small text-text-muted"><x-bs-admin::icon name="ri-information" class="mt-0.5 size-4 shrink-0" /><span>{{ __('admin.members.inv_sc_none') }}</span></p>
                             @else
                                 @if (! $invScope['feat'])
-                                    <p class="m-0 flex items-start gap-1.5 text-small text-text-muted"><x-bs-admin::icon name="ri-lock-2" class="mt-0.5 size-4 shrink-0" /><span>{{ $invScope['upsell'] ? __('admin.members.inv_sc_plan_upsell') : __('admin.members.inv_sc_plan_off') }}</span></p>
+                                    {{-- the plan lock line, with «Xem gói nâng cấp» beside it when there is a plan to offer (board «Thành viên» .tv-pl) --}}
+                                    <x-bs-admin::plan-lock layout="line" :href="$invScope['upsell'] ? null : false">{{ $invScope['upsell'] ? __('admin.members.inv_sc_plan_upsell') : __('admin.members.inv_sc_plan_off') }}</x-bs-admin::plan-lock>
                                 @endif
                                 @foreach ($invScope['axes'] as $a)
                                     @include('admin::livewire.users.scope-axis', ['a' => $a, 'kind' => 'inv', 'prefix' => 'invite'])
@@ -577,13 +578,13 @@
             @endif
             <x-slot:footer>
                 @if ($inviteResults === [])
-                    <x-bs-admin::button variant="outline" color="secondary" wire:click="closeInvite">{{ __('admin.cancel') }}</x-bs-admin::button>
-                    <x-bs-admin::button color="primary" wire:click="sendInvites" wire:loading.attr="aria-busy" aria-disabled="{{ $locked ? 'true' : 'false' }}" class="aria-disabled:opacity-60">
+                    <x-bs-admin::button variant="outline" color="secondary" @click="hide(); $wire.closeInvite()">{{ __('admin.cancel') }}</x-bs-admin::button>
+                    <x-bs-admin::button color="primary" wire:click="sendInvites" wire:loading.attr="aria-busy" aria-disabled="{{ $locked ? 'true' : 'false' }}">
                         <x-bs-admin::icon name="ri-send-plane" class="size-4" /> {{ __('admin.members.inv_send') }}
                     </x-bs-admin::button>
                 @else
                     <x-bs-admin::button variant="outline" color="secondary" wire:click="inviteAgain"><x-bs-admin::icon name="ri-user-add" class="size-4" /> {{ __('admin.members.inv_again') }}</x-bs-admin::button>
-                    <x-bs-admin::button color="primary" wire:click="closeInvite">{{ __('admin.members.inv_done') }}</x-bs-admin::button>
+                    <x-bs-admin::button color="primary" @click="hide(); $wire.closeInvite()">{{ __('admin.members.inv_done') }}</x-bs-admin::button>
                 @endif
             </x-slot:footer>
         </x-bs-admin::modal>
@@ -591,13 +592,13 @@
 
     {{-- «Nhóm này làm được gì?» (design 22, «Nhóm quyền»): after the panels and the invite dialog, so it stands over
          them (Escape closes it first, focus goes back to the button that opened it). --}}
-    <x-bs-admin::modal model="explainOpen" size="lg" :title="$explain !== null ? __('admin.members.x_title', ['role' => $explain['name']]) : ''"
+    <x-bs-admin::modal model="explainOpen" dismiss="closeExplain" size="lg" :title="$explain !== null ? __('admin.members.x_title', ['role' => $explain['name']]) : ''"
         :subtitle="$explain['meta'] ?? null" :close-label="__('admin.members.x_close')">
         @if ($explain !== null)
             <x-bs-admin::role-explain :areas="$explain['areas']" id-prefix="members-x" />
         @endif
         <x-slot:footer>
-            <x-bs-admin::button color="primary" wire:click="closeExplain">{{ __('admin.close') }}</x-bs-admin::button>
+            <x-bs-admin::button color="primary" @click="hide()">{{ __('admin.close') }}</x-bs-admin::button>
         </x-slot:footer>
     </x-bs-admin::modal>
 

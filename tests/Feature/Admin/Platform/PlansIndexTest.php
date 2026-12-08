@@ -43,7 +43,7 @@ beforeEach(function (): void {
 
 function plStaff(string $role): User
 {
-    $user = User::factory()->create();
+    $user = User::factory()->withAuthenticatorApp()->create();
     app(PlatformAccess::class)->onPlatform(fn () => $user->assignRole($role));
     app(PlatformAccess::class)->forgetMemo();
 
@@ -180,8 +180,13 @@ it('moves a plan up and down with an audit line, refuses past the ends, and Hoà
     $c = plPlan('C');
     $order = fn (): array => Plan::query()->orderBy('sort_order')->pluck('key')->all();
 
-    $page = Livewire::actingAs(plStaff('billing'))->test(Index::class)
-        ->call('move', $c->key, -1)
+    $page = Livewire::actingAs(plStaff('billing'))->test(Index::class);
+    // the up and down items may be pressed again while the last move is on its way (admin-click-guard.js)
+    $html = $page->html();
+    expect(substr_count($html, 'data-repeat wire:click="move('))->toBe(4)
+        ->and(substr_count($html, 'wire:click="move('))->toBe(4);
+
+    $page->call('move', $c->key, -1)
         ->assertSet('toast', __('admin.plans_toast_moved_up', ['name' => 'C', 'pos' => 2]));
     expect($order())->toBe([$a->key, $c->key, $b->key])
         ->and(plAudits('tenancy.plan.reordered'))->toBe(1);

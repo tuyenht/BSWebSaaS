@@ -31,7 +31,7 @@ function unchangedSite(): void
 
         $services = StorefrontCards::category('Dịch vụ', 'dich-vu');
         StorefrontCards::post($services, 'Gia công CNC', 'gia-cong-cnc', CarbonImmutable::parse('2026-10-02 08:00', 'UTC'), ['image_url' => 'shield'], 'Phay, tiện chính xác.');
-        StorefrontCards::post($services, 'Đồ gá hàn', 'do-ga-han', CarbonImmutable::parse('2026-10-01 08:00', 'UTC'), ['image_url' => $card->storage_key], 'Đồ gá cho dây chuyền.');
+        StorefrontCards::post($services, 'Đồ gá hàn', 'do-ga-han', CarbonImmutable::parse('2026-10-01 08:00', 'UTC'), excerpt: 'Đồ gá cho dây chuyền.', cover: $card);
 
         $catalog = StorefrontCards::category('Sản phẩm', 'san-pham');
         StorefrontCards::catalog($catalog);

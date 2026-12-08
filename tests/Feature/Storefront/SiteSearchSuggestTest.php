@@ -435,7 +435,9 @@ it('gives each row its picture from the media key at the small width, a product�
         $first = sgMedia('khuon-dau');
         $product->images()->create(['media_id' => $first->id, 'position' => 1]);
         $product->images()->create(['media_id' => sgMedia('khuon-sau')->id, 'position' => 2]);
-        sgPost('Khuôn bài có ảnh', attributes: ['meta' => ['image_url' => 'tenant/entries/bia-abcdef012345.jpg']], at: now()->subMinutes(5));
+        // a picture of the library is a cover by its row; its key left in meta (drawn before by this test) is none
+        sgPost('Khuôn bài có ảnh', attributes: ['cover_media_id' => sgMedia('khuon-bia')->id], at: now()->subMinutes(5));
+        sgPost('Đồ gá địa chỉ cũ', attributes: ['meta' => ['image_url' => sgMedia('do-ga-cu')->storage_key]]);
         sgPost('Khuôn bài ảnh cũ', attributes: ['meta' => ['image_url' => 'https://img.example.test/cu.jpg']], at: now()->subMinutes(6));
         sgPost('Khuôn bài ảnh http', attributes: ['meta' => ['image_url' => 'http://img.example.test/cu.jpg']], at: now()->subMinutes(8));
         sgPost('Khuôn bài ảnh lạ', attributes: ['meta' => ['image_url' => 'javascript:alert(1)']], at: now()->subMinutes(7));
@@ -447,7 +449,8 @@ it('gives each row its picture from the media key at the small width, a product�
     $urls = app(MediaUrlResolver::class);
 
     expect($items['Khuôn có ảnh']['thumb'])->toBe($urls->url('tenant/products/khuon-dau-0123456789ab.jpg', SearchSuggestions::THUMB_WIDTH))
-        ->and($items['Khuôn bài có ảnh']['thumb'])->toBe($urls->url('tenant/entries/bia-abcdef012345.jpg', SearchSuggestions::THUMB_WIDTH))
+        ->and($items['Khuôn bài có ảnh']['thumb'])->toBe($urls->url('tenant/products/khuon-bia-0123456789ab.jpg', SearchSuggestions::THUMB_WIDTH))
+        ->and(collect(sgGet('a.test', 'do ga')['items'])->pluck('thumb', 'label')->all())->toBe(['Đồ gá địa chỉ cũ' => null])
         // a cover saved as a full https address before keys were stored: as it is; anything else: none
         ->and($items['Khuôn bài ảnh cũ']['thumb'])->toBe('https://img.example.test/cu.jpg')
         // a plain http address would be mixed content on an https page: none

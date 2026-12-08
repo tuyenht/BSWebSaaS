@@ -31,15 +31,14 @@
                 @endif
             </span>
             @if ($supportMail !== '')
-                <x-bs-admin::button variant="outline" color="neutral" :href="'mailto:'.$supportMail" :navigate="false">
-                    <x-bs-admin::icon name="ri-customer-service-2" class="size-4" /> {{ __('admin.lng.support') }}
-                </x-bs-admin::button>
+                {{-- the plan's way on: here the board's «Liên hệ hỗ trợ», since the languages are sold by the support desk --}}
+                <x-bs-admin::plan-lock size="md" icon="ri-customer-service-2" :href="'mailto:'.$supportMail" :label="__('admin.lng.support')" />
             @endif
         </div>
     @endif
 
     <div class="@container overflow-hidden rounded-[9px] border border-border bg-surface">
-        <div class="grid grid-cols-[minmax(150px,1fr)_repeat(3,96px)] items-center gap-x-2 gap-y-2.5 border-b border-border bg-surface-hover px-3.5 py-[11px] text-[calc(0.75rem+var(--user-text-boost))] font-semibold text-text-muted @max-[32.5rem]:hidden" aria-hidden="true">
+        <div class="grid grid-cols-[minmax(150px,1fr)_repeat(3,96px)] items-center gap-x-2 gap-y-2.5 border-b border-border bg-surface-hover px-3.5 py-[11px] text-[calc(0.75rem+var(--user-text-boost))] font-bold tracking-[0.04em] text-text-muted uppercase @max-[32.5rem]:hidden" aria-hidden="true">
             <span class="min-w-0 truncate">{{ __('admin.lng.col_lang') }}</span>
             <span class="whitespace-nowrap text-center" title="{{ __('admin.lng.col_on_tip') }}">{{ __('admin.lng.col_on') }}</span>
             <span class="whitespace-nowrap text-center" title="{{ __('admin.lng.col_pub_tip') }}">{{ __('admin.lng.col_pub') }}</span>
@@ -131,7 +130,7 @@
         </ul>
 
         <div class="flex items-center gap-2 px-4 py-3 text-[calc(0.75rem+var(--user-text-boost))] text-text-muted">
-            <x-bs-admin::icon name="ri-information" class="shrink-0 size-[min(1.5rem,calc(0.875rem+var(--user-text-boost)))]" />{{ __('admin.lng.foot_off') }}
+            <x-bs-admin::icon name="ri-information" class="shrink-0 size-ic-sm" />{{ __('admin.lng.foot_off') }}
         </div>
     </div>
 

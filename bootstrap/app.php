@@ -1,9 +1,10 @@
 <?php
 
 use App\Http\Middleware\AddSecurityHeaders;
+use App\Http\Middleware\ValidatePostSize;
 use App\Modules\Admin\Errors\AdminErrorPages;
 use App\Modules\Admin\Errors\ErrorReference;
-use App\Modules\Identity\Http\Middleware\EnsureTwoFactorEnabled;
+use App\Modules\Admin\Livewire\TwoFactorChallenge;
 use App\Modules\Monitoring\ErrorReporter;
 use App\Modules\Rbac\Http\Middleware\EnsurePlatformAccess;
 use App\Modules\Rbac\Http\Middleware\EnsureTenantMember;
@@ -13,6 +14,20 @@ use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
+use Livewire\Features\SupportFileUploads\MissingFileUploadsTraitException;
+use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
+
+// PHP's built-in defaults put a call's arguments in an exception's trace and, since 8.5, build such a
+// trace for a fatal error too. Collecting the arguments while a magic method (a facade) is being entered
+// can read freed memory holding request bytes (CVE-2026-129474, fixed in PHP 8.5.13). Without arguments
+// no exception or fatal-error trace reads them, whatever raises it; without a trace for
+// fatal errors the published path is closed a second time. Set before the application is built: a worker
+// keeps both for every request it serves, and artisan, Horizon and the scheduler load this file too.
+// Fatal-error traces may return once PHP is 8.5.13 or newer; arguments stay off, as they can hold
+// personal data.
+ini_set('zend.exception_ignore_args', '1');
+ini_set('fatal_error_backtraces', '0');
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -43,7 +58,16 @@ return Application::configure(basePath: dirname(__DIR__))
         // by Turnstile + honeypot + rate-limit (§23/R20), not the session CSRF token — which can't
         // ride along on edge/full-page-cacheable storefront HTML. Exempt it so the public form
         // submits cleanly; every authenticated admin/platform POST keeps CSRF protection.
-        $middleware->validateCsrfTokens(except: ['forms/*']);
+        // Meta's data-deletion callback is posted by Meta's servers and proven by its signed_request.
+        $middleware->validateCsrfTokens(except: ['forms/*', 'oauth/facebook/data-deletion']);
+
+        // «Không hỏi lại trên máy này» after the second step keeps a plain "1" on the device: nothing
+        // about anyone, and changing it can only bring the passkey offer back or keep it away.
+        $middleware->encryptCookies(except: [TwoFactorChallenge::NO_OFFER_COOKIE]);
+
+        // A lead whose attached files add up past post_max_size comes back to its form with a plain
+        // message (StoreLeadRequest) rather than Laravel's 413 page; every other POST keeps it.
+        $middleware->replace(Illuminate\Http\Middleware\ValidatePostSize::class, ValidatePostSize::class);
 
         // Defense layer #1 (entitlement). Apply after SetCurrentSite has resolved
         // the tenant: 'site.active' gates lifecycle, 'module:<key>' gates modules.
@@ -52,7 +76,6 @@ return Application::configure(basePath: dirname(__DIR__))
             'module' => EnsureModuleEnabled::class,
             'platform' => EnsurePlatformAccess::class,
             'tenant.member' => EnsureTenantMember::class,
-            '2fa' => EnsureTwoFactorEnabled::class,
         ]);
 
         // Guests on the tenant admin plane land on the admin login; elsewhere the
@@ -71,9 +94,31 @@ return Application::configure(basePath: dirname(__DIR__))
         });
     })
     ->withExceptions(function (Exceptions $exceptions): void {
+        // Livewire's upload endpoint is called by its script, which reads a refused file's reasons
+        // from a 422 JSON answer (a redirect back would reach it as a page, not as the refusal).
         $exceptions->shouldRenderJsonWhen(
-            fn (Request $request) => $request->is('api/*'),
+            fn (Request $request) => $request->is('api/*') || $request->routeIs('livewire.upload-file'),
         );
+
+        // Livewire refuses a start-upload call on a screen that takes no files. Only a request we did
+        // not build sends one (scanners probe the sign-in screens), so it is a bad request from
+        // outside, not our fault: answered 400, never counted or mailed as an error. One warning
+        // line per probe keeps them visible in the log (render runs once per request; report
+        // skips HTTP exceptions).
+        $exceptions->map(
+            MissingFileUploadsTraitException::class,
+            fn (MissingFileUploadsTraitException $e): BadRequestHttpException => new BadRequestHttpException(previous: $e),
+        );
+        $exceptions->render(function (BadRequestHttpException $e, Request $request): null {
+            if ($e->getPrevious() instanceof MissingFileUploadsTraitException) {
+                Log::warning('Refused a file upload sent to a screen that takes no files', [
+                    'refused' => $e->getPrevious()->getMessage(),
+                    'host' => $request->getHost(),
+                ]);
+            }
+
+            return null;
+        });
 
         // Production error notices (app/Modules/Monitoring): count the fault and tell the operator.
         // Runs after Laravel's own ignore list (404, validation…); never returns false, so the

@@ -9,6 +9,8 @@ use App\Modules\Shared\Support\ConcurrencyError;
 use App\Modules\Shared\Support\RequestId;
 use App\Modules\Tenancy\Context\CurrentSite;
 use Illuminate\Support\Facades\Auth;
+use LogicException;
+use RuntimeException;
 use Throwable;
 
 /**
@@ -75,6 +77,28 @@ final class AuditService
     {
         $entry = $this->entry($action, $context);
         $entry->saveOrFail();
+
+        return $entry->ulid;
+    }
+
+    /**
+     * recordOrFail() for a caller writing many rows in a transaction it holds open (a file import):
+     * the insert runs in that transaction with no savepoint of its own, as a savepoint per row would
+     * pile up subtransactions in it. A failed insert throws and leaves the caller's transaction
+     * aborted: the caller rolls it back. Same context as record().
+     *
+     * @param  array<string, mixed>  $context
+     * @return string the row's ulid
+     */
+    public function recordInTransaction(string $action, array $context = []): string
+    {
+        $entry = $this->entry($action, $context);
+        if ($entry->getConnection()->transactionLevel() === 0) {
+            throw new LogicException('recordInTransaction() needs a transaction the caller holds open.');
+        }
+        if (! $entry->save()) {
+            throw new RuntimeException("The audit row {$action} was not written.");
+        }
 
         return $entry->ulid;
     }

@@ -23,6 +23,9 @@ use Illuminate\Contracts\View\Factory as ViewFactory;
  */
 final readonly class PageRenderer
 {
+    /** The layouts that print a post's opening title band (`$band`) full width above their columns: the post layout and the two that include it. */
+    private const array BAND_ABOVE_COLUMNS = ['theme::layouts.post', 'theme::layouts.capability', 'theme::layouts.job'];
+
     /** Ids the product layout itself prints (never made into a part's anchor). */
     private const array PRODUCT_IDS = ['thong-tin-san-pham', 'san-pham-cung-nhom'];
 
@@ -35,6 +38,36 @@ final readonly class PageRenderer
         private VideoFacades $videos,
         private SiteSeo $seo,
     ) {}
+
+    /**
+     * The page scripts a list of blocks drawn outside the page body needs (a menu's large panel): the
+     * same checks the body's own scripts go through, as the view flags the head reads. Blocks drawn
+     * there never move, so the scroll-in script is not one of them.
+     *
+     * @param  array<string, mixed>  $body
+     * @return array<string, true>
+     */
+    public function scriptFlags(array $body): array
+    {
+        $flags = [];
+        if ((self::sliderHints($body, null, $this->media)['sliderScript'] ?? false) || self::hasRails($body)) {
+            $flags['sliderScript'] = true;
+        }
+        if (self::playsVideo($body) || $this->blocks->playsRichVideo($body)) {
+            $flags['videoScript'] = true;
+        }
+        if (self::countsUp($body)) {
+            $flags['statsScript'] = true;
+        }
+        if (self::hasTabs($body)) {
+            $flags['tabsScript'] = true;
+        }
+        if ($this->hasBranchMap($body)) {
+            $flags['branchMapScript'] = true;
+        }
+
+        return $flags;
+    }
 
     /**
      * @param  array<string, mixed>  $body  the Page-JSON body
@@ -115,6 +148,10 @@ final readonly class PageRenderer
             $toc = ArticleToc::numbered($sections, array_map('strval', array_keys((array) request()->attributes->get('sf_zigzag_ids', []))));
             $sections = $toc['html'];
             $tocOwn = $toc['own'];
+        } elseif ($leadBlock === 'page_header' && in_array($layout, self::BAND_ABOVE_COLUMNS, true)) {
+            // A post whose body opens with a title band: the band is the page head, so the post layout prints it full
+            // width above the text and its side column, not inside the text column.
+            [$band, $sections] = self::splitBand($sections);
         }
 
         // Whether a section already printed a high-priority image (a hero, about, slider or a
@@ -122,9 +159,9 @@ final readonly class PageRenderer
         // the page asks for one high-priority image, not two. Matched on the tag: text (a post
         // about the attribute itself) cannot hold a raw "<", Blade and the purifier escape it.
         $bodyHighImage = preg_match('~<img\b[^>]*\sfetchpriority="high"~', $band.$sections) === 1;
-        // A post with a cover photo (the photo that also gives it its share image) leads with that photo
-        // from the media host: connect to the host with the HTML. A page's share image is not drawn.
-        if ($type === 'post' && ! isset($extra['mediaOrigin']) && ! empty($extra['ogImage'])) {
+        // A post with a cover photo leads with that photo from the media host: connect to the host with the
+        // HTML. Only a drawn cover counts: a share image alone (or a page's) is not drawn on the page.
+        if ($type === 'post' && ! isset($extra['mediaOrigin']) && ! empty($extra['coverDrawn'])) {
             $origin = $this->media->origin();
             if ($origin !== null && $origin !== request()->getSchemeAndHttpHost()) {
                 $extra['mediaOrigin'] = $origin;
@@ -143,6 +180,8 @@ final readonly class PageRenderer
             'toc' => $toc['items'],
             // The author numbered the headings: the contents list then adds no numbers of its own.
             'tocOwn' => $tocOwn,
+            // A post's own look over its category's layout («Mẫu hiển thị»): hero, wide, or null.
+            'layoutVariant' => $type === 'post' ? TemplateCatalog::variant($templateOverride) : null,
         ] + $extra)->render());
     }
 
@@ -562,6 +601,8 @@ final readonly class PageRenderer
         /** @var view-string $layout a theme layout name (TemplateResolver) */
         $layout = $this->templates->layoutFor('product');
         $extra = StorefrontChrome::withTrail($this->withSlots($extra));
+        // A picture's size and alignment from the image sheet are drawn as a page's are.
+        $descriptionHtml = RichHtml::sheetPictures($descriptionHtml);
         // Videos stored in the description render as the click-to-load façade (VideoFacades).
         ['html' => $descriptionHtml, 'videos' => $videos] = $this->videos->render($descriptionHtml);
         // A specification table gets the same narrow-column layout as one in a post body.

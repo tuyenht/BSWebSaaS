@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Navigation;
 
-use App\Modules\Admin\Support\SiteOwner;
+use App\Modules\Catalog\Models\Product;
 use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Identity\Models\User;
@@ -80,12 +80,24 @@ final class AdminNav
      * Screens the shell draws no trail above: the dashboard and the screens that carry their own
      * header (review inbox, component gallery), as on the shell board; and the screens that draw
      * their own trail in their header (content lists and editors, products, every settings
-     * screen, the forms list and editor), so no page shows two.
+     * screen, the forms list and editor, and the screens on the shared screen head: categories,
+     * menus, the media library, the leads inbox with a lead open in it, and the members list), so no
+     * page shows two.
      */
     private const NO_SHELL_TRAIL = [
         'admin.dashboard', 'admin.entries.review', 'admin.gallery',
         'admin.entries.index', 'admin.entries.create', 'admin.entries.edit',
-        'admin.catalog.*', 'admin.settings.*', 'admin.form-builder.create', 'admin.form-builder.edit',
+        'admin.catalog.*', 'admin.settings.*', 'platform.settings.*', 'admin.form-builder.create', 'admin.form-builder.edit',
+        'admin.form-builder.index', 'admin.forms.index', 'admin.forms.show', 'admin.taxonomies.index', 'admin.menus.index', 'admin.media.index', 'admin.users.index',
+    ];
+
+    /**
+     * The top-level screens that are one whatever the reader may do: the shell board (shell-screens.js)
+     * marks them `lvl1` (the leads inbox, a lead open in it, the members list) or always heads them
+     * with a short main button (categories, the forms list).
+     */
+    private const TOP_LEVEL_SCREENS = [
+        'admin.forms.index', 'admin.forms.show', 'admin.users.index', 'admin.taxonomies.index', 'admin.form-builder.index',
     ];
 
     /**
@@ -130,7 +142,7 @@ final class AdminNav
      * The page's trail under ⌂, read from the menu the sidebar already built (no query of its
      * own): the active entry, then its active child, the entry linking to its list when that is
      * not the page itself. A page outside the menu is named by its title. The member's account
-     * sits under Settings › Security in the menu but is its own page, so its title names it.
+     * lights the main menu's Settings but is its own page, so its title names it.
      *
      * @param  iterable<NavItem>  $items
      * @return list<array{label: string, url: ?string}>
@@ -142,7 +154,7 @@ final class AdminNav
             return [];
         }
 
-        if (! $request->routeIs('admin.account')) {
+        if (! $request->routeIs('admin.account', 'platform.account')) {
             foreach ($items as $item) {
                 if (! $item->active) {
                     continue;
@@ -161,6 +173,28 @@ final class AdminNav
         }
 
         return $title === null || $title === '' ? [] : [['label' => $title, 'url' => null]];
+    }
+
+    /**
+     * Whether this request is a top-level screen, as the shell board counts them (`data-ls`): one it
+     * marks `lvl1`, or one whose head carries a short main button («Thêm», «Tải lên», «Mời») for this
+     * reader — the content and product lists for whoever may add, the library for whoever may upload,
+     * the domains for whoever may add one under the plan. Below 600px (and on a short landscape
+     * screen) such a screen sits 12px under the bar and its trail steps aside: the way back is the menu.
+     */
+    public function onTopLevelScreen(): bool
+    {
+        $request = request();
+
+        return match (true) {
+            $request->routeIs(...self::TOP_LEVEL_SCREENS) => true,
+            $request->routeIs('admin.entries.index') => Gate::allows('entries.create'),
+            $request->routeIs('admin.catalog.index') => Gate::allows('create', Product::class),
+            $request->routeIs('admin.media.index') => Gate::allows('media.upload'),
+            $request->routeIs('admin.settings.domains') => Gate::allows('domains.manage')
+                && (int) app(Entitlement::class)->featureValue('custom_domains.max') > 0,
+            default => false,
+        };
     }
 
     /**
@@ -354,84 +388,21 @@ final class AdminNav
             );
         }
 
-        // Settings → group of tabs. Shown if the site carries the settings module (corporate
-        // always does). Security is every-member; the site-wide tabs need settings.manage, so a
-        // plain member sees Settings with only Security under it.
+        // Settings → one item, as on the design board: the sections are listed by the settings
+        // frame itself (SettingsMenu). Shown if the site carries the settings module (corporate
+        // always does). Security is every-member, so a plain member's «Cài đặt» opens their own
+        // «Bảo mật»; a holder of settings.manage lands on the first section (the list on phones).
         if (in_array('settings', $entitled, true)) {
-            $settingsChildren = [
-                new NavItem(
-                    key: 'settings.security',
-                    label: __('admin.security'),
-                    url: route('admin.account', ['tab' => 'security']),
-                    active: $request->routeIs('admin.account'),
-                ),
-            ];
-
-            if ($can('settings.manage')) {
-                foreach ([
-                    ['settings.general', 'admin.gs.title', 'admin.settings.general'],
-                    ['settings.appearance', 'admin.website_look', 'admin.settings.appearance'],
-                    ['settings.admin-ui', 'admin.admin_ui', 'admin.settings.admin-ui'],
-                    ['settings.langs', 'admin.lng.title', 'admin.settings.languages'],
-                    ['settings.email', 'admin.email_settings', 'admin.settings.email'],
-                    ['settings.social', 'admin.social_login', 'admin.settings.social'],
-                    ['settings.catalog', 'admin.catalog_settings', 'admin.settings.catalog'],
-                    ['settings.floating-contact', 'admin.fc.title', 'admin.settings.floating-contact'],
-                    ['settings.redirects', 'admin.rd.title', 'admin.settings.redirects'],
-                    ['settings.integrations', 'admin.int.title', 'admin.settings.integrations'],
-                ] as [$sKey, $sLabelKey, $sRoute]) {
-                    $settingsChildren[] = new NavItem(
-                        key: $sKey,
-                        label: __($sLabelKey),
-                        url: route($sRoute),
-                        active: $request->routeIs($sRoute),
-                        permission: 'settings.manage',
-                    );
-                }
-                // Only the owner changes maintenance and the other site-wide switches, so only the
-                // owner (or an operator) finds them in the menu; anyone else with the address reads them.
-                if (SiteOwner::is($request->user())) {
-                    $settingsChildren[] = new NavItem(
-                        key: 'settings.advanced',
-                        label: __('admin.adv.title'),
-                        url: route('admin.settings.advanced'),
-                        active: $request->routeIs('admin.settings.advanced'),
-                        permission: 'settings.manage',
-                    );
-                }
-            }
-
-            // Domains: read-only for whoever holds domains.view (adding and changing need
-            // domains.manage on the screen itself), so it sits outside the settings.manage block.
-            if (in_array('domains', $entitled, true) && $can('domains.view')) {
-                $settingsChildren[] = new NavItem(
-                    key: 'settings.domains',
-                    label: __('admin.domains'),
-                    url: route('admin.settings.domains'),
-                    active: $request->routeIs('admin.settings.domains'),
-                    permission: 'domains.view',
-                );
-            }
-
-            // Operator-only: approval-workflow switchboard. No tenant role template carries
-            // this permission, so only platform operators (Gate::before) ever see the tab.
-            if ($can('platform.workflows.manage')) {
-                $settingsChildren[] = new NavItem(
-                    key: 'settings.workflow',
-                    label: __('admin.workflow_settings'),
-                    url: route('admin.settings.workflows'),
-                    active: $request->routeIs('admin.settings.workflows'),
-                    permission: 'platform.workflows.manage',
-                );
-            }
-
             $items[] = new NavItem(
                 key: 'settings',
                 label: __('admin.settings'),
+                url: SettingsMenu::entryUrl(
+                    $can('settings.manage'),
+                    in_array('domains', $entitled, true) && $can('domains.view'),
+                ),
                 icon: 'ri-settings-4',
-                // The member's own account page sits under Settings › Bảo mật in this menu.
+                // The member's own account page (opened from the user-name menu) keeps «Cài đặt» lit.
                 active: $request->routeIs('admin.settings*', 'admin.account'),
-                children: $settingsChildren,
             );
         }
 

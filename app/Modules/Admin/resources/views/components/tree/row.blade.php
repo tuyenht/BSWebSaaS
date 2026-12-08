@@ -15,6 +15,8 @@
     // `below` is a full-width part under the row (an inline editor), outside the keyboard moves.
     // `sub` is the record's second line (its path, counts, languages): under the name, and on a
     // narrow tree (below 600px) across the whole row under the name and the actions, as a card.
+    // The ⋮ of a row whose buttons are bordered (board 10: «Sửa», «Mục con») is bordered the same way, the
+    // field edge on the card fill (.sx-btn sm ic); a row of light buttons (the menus tree) keeps a light ⋮.
     // `locked` is the reason the record cannot be moved or take children now (someone is editing
     // it…): the row shows it beside the name, the grip greys out and a drop on it is refused.
     // `state` draws a drag state in place, for the gallery: dragging · drop-in · drop-bad.
@@ -28,6 +30,8 @@
     // (while its editor is open, or while the list is filtered). A server-drawn row takes `drag-off`
     // as true when it is never dragged nor moved by the keys, yet still takes children (a fixed
     // first-level record): its grip greys out with `drag-off` as its tip when that is text.
+    // written out whole: the stylesheet build finds classes only as they are spelled in the source
+    $moreEdge = '[&:has(>.border-border-input)_.list-more>button]:border [&:has(>.border-border-input)_.list-more>button]:border-border-input [&:has(>.border-border-input)_.list-more>button]:bg-surface [&:has(>.border-border-input)_.list-more>button]:text-text [&:has(>.border-border-input)_.list-more>button]:hover:bg-surface-hover [&:has(>.border-border-input)_.list-more>button]:hover:text-text-strong';
     $frozen = $move === null;
     $client = is_string($row);
     if ($client) {
@@ -37,7 +41,7 @@
     } else {
         $key = $row['key'];
         $hasKids = $row['kids'] > 0;
-        $drop = ['drop-in' => 'in', 'drop-bad' => 'bad'][$state] ?? null;
+        $drop = match ($state) { 'drop-in' => 'in', 'drop-bad' => 'bad', default => null };
         $fixed = $dragOff === true || (is_string($dragOff) && $dragOff !== '');
         $collapse = __('admin.tree.collapse', ['name' => $name]);
         $expand = __('admin.tree.expand', ['name' => $name]);
@@ -63,7 +67,7 @@
         </div>
     </div>
     @isset($actions)
-        <div role="gridcell" class="tree-c tree-c-act">{{ $actions }}</div>
+        <div role="gridcell" class="tree-c tree-c-act {{ $moreEdge }}">{{ $actions }}</div>
     @endisset
     @isset($below)
         <div role="gridcell" class="tree-c tree-c-x" data-tree-x>{{ $below }}</div>
@@ -101,7 +105,7 @@
         </div>
     </div>
     @isset($actions)
-        <div role="gridcell" class="tree-c tree-c-act">{{ $actions }}</div>
+        <div role="gridcell" class="tree-c tree-c-act {{ $moreEdge }}">{{ $actions }}</div>
     @endisset
     @isset($below)
         <div role="gridcell" class="tree-c tree-c-x" data-tree-x>{{ $below }}</div>

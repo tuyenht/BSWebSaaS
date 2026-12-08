@@ -1,0 +1,73 @@
+<?php
+
+/*
+ * The website's AI features (design.md §1: Laravel AI SDK → Anthropic, behind our own interface).
+ *
+ * AI is on only when the provider's key is set (ANTHROPIC_API_KEY, config/ai.php): without it the
+ * TextTranslator stays UntranslatedTextTranslator and «Dịch sang N ngôn ngữ» is shown disabled with
+ * the reason. The translate path (P0) still reads that key from `.env`. The platform console's keys
+ * (P1, `ai_provider_keys`) ARE stored in the database, encrypted per row with the settings key
+ * (Admin\Support\Ai\AiKeyVault / AiKeyCipher); the app cannot read the ciphertext column, and no
+ * key is ever shown again, logged or put in an issue.
+ */
+
+// Each model's list price in micro-USD per million tokens (input, output): the cost the ledger records
+// for every provider call of a website's job (Shared\Ai\AiGateway::costMicroUsd) and the estimate
+// `ai:eval` prints. P1 reads them from the console's dated price table instead.
+$prices = [
+    'claude-haiku-4-5' => ['input' => 1_000_000, 'output' => 5_000_000],
+    'claude-sonnet-4-6' => ['input' => 3_000_000, 'output' => 15_000_000],
+];
+
+return [
+
+    'translate' => [
+        // The provider (a key of config/ai.php's `providers`) and model that translate a version.
+        // The model defaults to claude-haiku-4-5, one of the design's two pins (design.md §1): the owner
+        // chose it on 04/12/2026 for cost — translation does not need the larger model. Set
+        // AI_TRANSLATE_MODEL=claude-sonnet-4-6 for a site that needs more.
+        'provider' => env('AI_TRANSLATE_PROVIDER', 'anthropic'),
+        'model' => env('AI_TRANSLATE_MODEL', 'claude-haiku-4-5'),
+
+        // Seconds one call may take. A version is translated inside one admin request, which Octane
+        // stops after 30 s (config/octane.php max_execution_time): one call, and one retry only when
+        // the first failed fast enough for a second to fit in `budget` seconds.
+        'timeout' => (int) env('AI_TRANSLATE_TIMEOUT', 20),
+        'budget' => (int) env('AI_TRANSLATE_BUDGET', 25),
+
+        // One repair call for the texts that fail the automatic check (Shared\Ai\Content\TranslationLint),
+        // inside the time left in `budget` (at least 5 s). Set AI_TRANSLATE_REPAIR=false to turn it off.
+        'repair' => (bool) env('AI_TRANSLATE_REPAIR', true),
+
+        // The most source words one version may send (a longer page is refused in plain words, so a
+        // call never runs past the request's time limit).
+        'max_words' => (int) env('AI_TRANSLATE_MAX_WORDS', 4000),
+
+        // A run of «Dịch sang N ngôn ngữ» sends one part per language (Shared\Ai\AiGateway): how many
+        // parts of ONE website may call the AI at once (1–8, and one fewer than the platform's number
+        // while that is above 1, so one website never takes every slot), and how many across the platform. Each
+        // part holds an Octane worker (prod runs 4) and its request's transaction for up to `budget`
+        // seconds, so the platform's number stays below the workers; a busy moment is refused in plain
+        // words, nothing charged. A running part holds its words in the database ledger
+        // (ai_usage_holds) for `budget` + 135 seconds at most (Shared\Ai\AiGateway::holdSeconds):
+        // a worker that dies mid-call never keeps them longer.
+        'concurrent' => (int) env('AI_TRANSLATE_CONCURRENT', 2),
+        'platform' => (int) env('AI_TRANSLATE_PLATFORM', 2),
+    ],
+
+    // AI words a subscription's websites may use together per calendar month (Asia/Ho_Chi_Minh) when
+    // its plan names no number (FeatureRegistry `ai.words_monthly`, customer-wide: no website override).
+    // Source words sent are counted, pooled per customer (ai_usage_monthly).
+    'words_monthly' => (int) env('AI_WORDS_MONTHLY', 20000),
+
+    // Each model's list price (see $prices above).
+    'prices' => $prices,
+
+    // `php artisan ai:eval <task>`: the models compared when no --model is named (comma-separated;
+    // the job's own model is always one), and the prices it prints a cost with ($prices above).
+    'eval' => [
+        'models' => env('AI_EVAL_MODELS', ''),
+        'prices' => $prices,
+    ],
+
+];

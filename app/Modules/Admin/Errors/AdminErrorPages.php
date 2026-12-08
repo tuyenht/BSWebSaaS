@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Errors;
 
+use App\Modules\Admin\Http\Controllers\BuilderPreviewController;
 use App\Modules\Admin\Support\AccessRequests;
 use App\Modules\Admin\Support\AdminPlane;
+use App\Modules\Admin\Support\Builder\BuilderFrameError;
 use App\Modules\Admin\Support\Locales;
 use App\Modules\Admin\Theme\AdminBrandColor;
 use App\Modules\Admin\Theme\AdminChromeResolver;
@@ -59,6 +61,27 @@ final class AdminErrorPages
 
     public function render(Throwable $e, Request $request): ?Response
     {
+        // The page builder's preview frame: its parent cannot read a frame's status, so every refusal
+        // the route's middleware raises (an unknown host, the address limit, a closed site, a member of
+        // no role here: 403/404; the CSRF check, or a sign-in that ended: 419; the limiter: 429; a body
+        // over PHP's limit: 413; maintenance: 503) and a fault of ours gets the frame's own small page,
+        // which says the code to the editor instead of a full admin page nobody sees.
+        if (BuilderPreviewController::handles($request) && ! $e instanceof ValidationException && ! $e instanceof HttpResponseException) {
+            $code = $e instanceof AuthenticationException ? 419 : self::status($e);
+            if (! in_array($code, BuilderFrameError::CODES, true) || ($code === 500 && (bool) config('app.debug'))) {
+                return null;
+            }
+            try {
+                $retry = $e instanceof HttpExceptionInterface ? ($e->getHeaders()['Retry-After'] ?? null) : null;
+
+                return BuilderFrameError::response($code, $request, is_numeric($retry) ? (int) $retry : null);
+            } catch (Throwable $drawFailed) {
+                // as below: a page that cannot be drawn must not hide the first fault
+                report($drawFailed);
+
+                return null;
+            }
+        }
         if (! self::isAdminRequest($request)
             || $e instanceof ValidationException
             || $e instanceof HttpResponseException) {
@@ -123,16 +146,23 @@ final class AdminErrorPages
 
     /**
      * The admin language of this request, as SetLocale picks it (that middleware may not have run
-     * yet when the fault happened): the member's own switch, else the site's default language.
-     * The session is read only when this request started one (not during maintenance).
+     * yet when the fault happened): the member's own switch, else their saved language, else the
+     * site's default language, or the admin's own default when there is no site (the console host,
+     * an unknown host) rather than the app's default, which may be another language. The session is
+     * read only when this request started one (not during maintenance); the saved language only
+     * when the member was already loaded (a database fault never loads them here).
      */
     private function applyLocale(Request $request): void
     {
         $locale = $request->hasSession() ? $request->session()->get('locale') : null;
         if (! is_string($locale) || ! in_array($locale, Locales::codes(), true)) {
-            $locale = app(CurrentSite::class)->hasId() ? app(SiteLocale::class)->default() : null;
+            $member = Auth::guard()->hasUser() ? Auth::user() : null;
+            $locale = $member instanceof User ? ($member->preferences['locale'] ?? null) : null;
         }
-        if (is_string($locale) && in_array($locale, Locales::codes(), true)) {
+        if (! is_string($locale) || ! in_array($locale, Locales::codes(), true)) {
+            $locale = app(SiteLocale::class)->default();
+        }
+        if (in_array($locale, Locales::codes(), true)) {
             app()->setLocale($locale);
         }
     }
@@ -259,6 +289,20 @@ final class AdminErrorPages
     }
 
     /**
+     * The page Meta links a person to after their Facebook sign-in data was deleted on request: what
+     * was removed, that the password still works, and the confirmation code Meta showed them.
+     *
+     * @return array<string, mixed>
+     */
+    public static function facebookDataDeletedPage(string $code): array
+    {
+        return self::page('fb-data-deleted', __('admin.oauth_fb_deletion_title'), __('admin.oauth_fb_deletion_line'), [
+            'icon' => 'ri-checkbox-circle',
+            'ok' => __('admin.oauth_fb_deletion_code', ['code' => $code]),
+        ]);
+    }
+
+    /**
      * A path on this host's own admin plane to come back to, with its query string (a list's
      * filter, the Thùng rác tab), or null (anything else: another host, a scheme, a
      * protocol-relative or odd path, a backslash or control character, the sign-in pages).
@@ -371,7 +415,7 @@ final class AdminErrorPages
                 'primary' => $member ? self::action(__('errors.back_dashboard'), 'ri-dashboard', self::home()) : null,
             ]);
 
-        $ask = $member ? $this->accessRequest($request, $user) : null;
+        $ask = self::accessRequest($request);
         if ($ask === null) {
             return $page;
         }
@@ -380,39 +424,46 @@ final class AdminErrorPages
         $page['primary'] = null;
         $page['secondary'] = [self::action(__('errors.back_dashboard'), 'ri-dashboard', self::home())];
         $page['request'] = $ask;
-        if ($ask['state'] === 'sent') {
-            $page['ok'] = __('errors.noperm.sent', ['to' => $ask['to']]);
-        } elseif ($ask['state'] === 'limited') {
-            $page['why'] = __('errors.noperm.limited', ['count' => AccessRequests::PER_DAY]);
-        }
+        $page['ok'] = $ask['ok'];
+        $page['why'] = $ask['why'];
 
         return $page;
     }
 
     /**
-     * The "Nhờ cấp quyền" button of the no-permission page: where it posts, the screen it names,
-     * the address to come back to, its state and who it tells — null when there is nothing to ask.
+     * The "Nhờ cấp quyền" button of a no-permission page (the 403 page, or a screen's own
+     * no-permission card): where it posts, the screen it names (this request's route), the address
+     * to come back to, its state, who it tells, and the line that says it was sent (ok) or why no
+     * more go out today (why) — null when there is nothing to ask, or the user is not a member here.
      *
-     * @return array{url: string, screen: string, back: string, state: string, to: string}|null
+     * @return array{url: string, screen: string, back: string, state: string, to: string, ok: string|null, why: string|null}|null
      */
-    private function accessRequest(Request $request, User $user): ?array
+    public static function accessRequest(Request $request): ?array
     {
+        $user = Auth::user();
+        if (! $user instanceof User || $request->attributes->get('admin.member') !== true) {
+            return null;
+        }
         $screen = (string) $request->route()?->getName();
         $requests = app(AccessRequests::class);
         if ($requests->askable($user, $screen) === null) {
             return null;
         }
-        $to = $requests->recipients($user);
-        if ($to === []) {
+        $names = $requests->recipients($user);
+        if ($names === []) {
             return null; // nobody else runs this website: there is no one to ask
         }
+        $state = $requests->state($user, $screen);
+        $to = implode(', ', $names);
 
         return [
             'url' => route('admin.access.request', absolute: false),
             'screen' => $screen,
             'back' => self::safeReturnPath($request, $request->getRequestUri()) ?? self::home(),
-            'state' => $requests->state($user, $screen),
-            'to' => implode(', ', $to),
+            'state' => $state,
+            'to' => $to,
+            'ok' => $state === 'sent' ? Cast::string(__('errors.noperm.sent', ['to' => $to])) : null,
+            'why' => $state === 'limited' ? Cast::string(__('errors.noperm.limited', ['count' => AccessRequests::PER_DAY])) : null,
         ];
     }
 

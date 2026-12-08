@@ -3,6 +3,7 @@
 namespace App\Modules\Admin\Notifications;
 
 use App\Modules\Admin\Notifications\Concerns\QueuesTenantMail;
+use App\Modules\Admin\Support\Mail\MailTemplateMail;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Shared\Support\Cast;
 use Illuminate\Bus\Queueable;
@@ -19,7 +20,8 @@ use Throwable;
  * The reset URL is composed AT DISPATCH, inside the request — a queue worker has no request host,
  * so it could pick neither the right plane (admin ↔ platform route names) nor the right absolute
  * host for the link. Worker plumbing mirrors EmailOtpNotification: WithinSite isolation +
- * re-applied tenant mailer + bounded retries + audited final failure.
+ * the platform's outbox re-applied (never the website's own: the link resets the account on every
+ * website) + bounded retries + audited final failure.
  */
 final class ResetPasswordLinkNotification extends Notification implements ShouldQueue
 {
@@ -49,6 +51,7 @@ final class ResetPasswordLinkNotification extends Notification implements Should
             'actor_id' => $this->actorId,
             'meta' => ['site_id' => $this->tenantSiteId, 'error' => $e::class],
         ]);
+        $this->recordMailFailure($e);
     }
 
     /**
@@ -59,13 +62,27 @@ final class ResetPasswordLinkNotification extends Notification implements Should
         return ['mail'];
     }
 
+    protected function platformOutboxOnly(): bool
+    {
+        return true;
+    }
+
     public function toMail(object $notifiable): MailMessage
     {
-        $this->applyTenantMailer();
+        $this->applyPlatformMailer();
+
+        // The website's (or the platform's) wording of «Đặt lại mật khẩu» when it has one.
+        $templated = app(MailTemplateMail::class)->message('reset', [
+            '{customer_name}' => Cast::string(data_get($notifiable, 'name')),
+            '{reset_url}' => $this->resetUrl,
+        ]);
+        if ($templated !== null) {
+            return $templated;
+        }
 
         return (new MailMessage)
             ->subject(__('auth.reset_email_subject'))
-            ->greeting(Cast::string(config('admin.brand.name')))
+            ->greeting(__('rbac.invitation.mail_greeting'))
             ->line(__('auth.reset_email_intro'))
             ->action(__('auth.reset_password'), $this->resetUrl)
             ->line(__('auth.reset_email_outro'));

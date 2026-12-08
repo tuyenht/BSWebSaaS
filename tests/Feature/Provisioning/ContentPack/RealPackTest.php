@@ -2,6 +2,8 @@
 
 use App\Modules\Admin\Support\Settings\FloatingContactInput;
 use App\Modules\Cms\Models\SiteRoute;
+use App\Modules\Forms\Support\LeadRetention;
+use App\Modules\Forms\Support\LeadTrash;
 use App\Modules\Provisioning\ContentPack\PackReader;
 use App\Modules\Provisioning\ContentPack\PackValidator;
 use App\Modules\Tenancy\Models\SiteSetting;
@@ -19,6 +21,9 @@ use Tests\Fixtures\StorefrontCards;
  * them. It holds no testimonial, and plans with no conflict on a freshly provisioned site; after
  * loading, every internal link it holds resolves to a live address.
  */
+
+/** Job offers the company has sent itself (24/11/2026): published as sent. */
+const CONFIRMED_JOBS = ['post:ky-su-thiet-ke-co-khi-do-ga', 'post:ke-toan-noi-bo'];
 
 const RETIRED = ['post:thiet-ke-jig-do-ga', 'post:san-xuat-chi-tiet-may-oem'];
 
@@ -67,10 +72,19 @@ it('validates the real pack: schema, bodies, slots, content published but job of
         if (preg_match('/\A(page|post|product):/', $item->key) === 1) {
             $content++;
             if (in_array('tax:post_cat/tuyen-dung', $item->data['categories'] ?? [], true)) {
+                // A job offer goes live only once the company has sent it; the ones written ahead of that stay
+                // unverified drafts that list their claims for the confirmation sheet.
                 $jobs[] = $item->key;
-                expect($item->data['verified'])->toBeFalse($item->key)
-                    ->and($item->data['status'])->toBe('draft', $item->key)
-                    ->and($item->data['claims'])->not->toBeEmpty();
+                $confirmed = in_array($item->key, CONFIRMED_JOBS, true);
+                expect($item->data['verified'])->toBe($confirmed, $item->key)
+                    ->and($item->data['status'])->toBe($confirmed ? 'published' : 'draft', $item->key);
+                if ($confirmed) {
+                    // The card shows the pay among its facts, so the short text under it says what the job is.
+                    expect($item->data)->not->toHaveKey('claims')
+                        ->and($item->data['excerpt']['vi'])->not->toContain('triệu', $item->key);
+                } else {
+                    expect($item->data['claims'])->not->toBeEmpty();
+                }
             } else {
                 expect($item->data['verified'])->toBeTrue($item->key)
                     ->and($item->data['status'])->toBe(in_array($item->key, RETIRED, true) ? 'draft' : 'published', $item->key)
@@ -79,7 +93,7 @@ it('validates the real pack: schema, bodies, slots, content published but job of
         }
         expect(json_encode($item->data))->not->toContain('testimonial');
     }
-    expect($content)->toBe(46)->and($jobs)->toHaveCount(3);
+    expect($content)->toBe(47)->and($jobs)->toHaveCount(4);
     foreach ($pack->slots as $slot) {
         if (isset($slot['file'])) {
             expect(PackValidator::mime($pack->dir.'/'.$slot['file'], PackValidator::isDocument($slot)))->not->toBeNull();
@@ -184,12 +198,29 @@ it('lists the partners on their page with a call to contact, and links the priva
         ->and(collect($about['children'])->firstWhere('target', 'page:/chinh-sach-bao-mat')['label']['vi'] ?? null)->toBe('Chính sách bảo mật');
 });
 
-it('follows the storefront design: capability posts let the layout draw their band, projects lead with their sector', function (): void {
+it('shows no working hours on the contact cards or under the thank-you call', function (): void {
+    $items = collect((new PackReader)->read('an-vinh')->items)->keyBy(fn ($item) => $item->key);
+    $contact = collect($items['page:/lien-he']->data['body']['vi'])->firstWhere('type', 'contact');
+    $call = collect($items['page:/cam-on']->data['body']['vi'])->firstWhere('type', 'cta');
+
+    expect($contact['props'])->not->toHaveKey('hours')
+        ->and($call['props']['heading'])->toBe('Cần gấp? Gọi ngay cho kỹ sư')
+        ->and($call['props'])->not->toHaveKey('text');
+});
+
+it('follows the storefront design: capability posts open with a photo title band, projects lead with their sector', function (): void {
     $pack = (new PackReader)->read('an-vinh');
     $items = collect($pack->items)->keyBy(fn ($item) => $item->key);
 
+    // The capability board draws the post's photo behind its title band (no separate cover, no dates): a leading
+    // page_header with the post's own cover picture, its title left to the post so the two never differ.
     foreach (['thiet-ke-lap-trinh', 'gia-cong-cat-day-xung-dien', 'do-kiem-qa-qc', 'gia-cong-phay-tien-cnc', 'han-lap-rap-co-khi'] as $slug) {
-        expect($items['post:'.$slug]->data['body']['vi'][0]['type'])->not->toBe('page_header', $slug);
+        $post = $items['post:'.$slug]->data;
+        $band = $post['body']['vi'][0];
+        expect($band['type'])->toBe('page_header', $slug)
+            ->and($band['props']['image_url'])->toBe($post['image'], $slug)
+            ->and($band['props'])->not->toHaveKey('title')
+            ->and(trim((string) $band['props']['subtitle']))->not->toBe('', $slug);
     }
     $projects = $items->filter(fn ($item) => str_starts_with($item->key, 'post:') && in_array('tax:post_cat/du-an', $item->data['categories'], true));
     expect($projects)->toHaveCount(9);
@@ -237,6 +268,10 @@ it('publishes a privacy policy naming the company, what the form collects and ho
         ->toContain('họ tên')
         ->toContain('địa chỉ IP')
         ->toContain('Google Maps')
+        // The periods it promises are the ones the purges keep (no retention row on the site = the default).
+        ->toContain('lưu tối đa '.LeadRetention::DEFAULT_MONTHS.' tháng')
+        ->toContain('thư rác được xóa hẳn sau '.LeadRetention::SPAM_DAYS.' ngày')
+        ->toContain('thùng rác tối đa '.LeadTrash::DAYS.' ngày')
         // The band over the text carries the effective date; the body repeats none, so the page never gives two.
         ->not->toContain('Ngày hiệu lực');
 });
@@ -264,9 +299,20 @@ it('plans the real pack on a fresh site with no conflict, and every internal lin
         '/gia-cong-cat-day-xung-dien', '/han-lap-rap-co-khi', '/do-kiem-qa-qc', '/du-an', '/tin-tuc', '/san-pham', '/lien-he', '/ho-so-nang-luc'] as $path) {
         $this->get('http://'.ContentPacks::HOST.$path)->assertOk();
     }
-    foreach (['/ky-thuat-vien-van-hanh-may-cnc', '/ky-su-thiet-ke-co-khi-do-ga', '/nhan-vien-kiem-tra-chat-luong-qc'] as $path) {
+    foreach (['/ky-thuat-vien-van-hanh-may-cnc', '/nhan-vien-kiem-tra-chat-luong-qc'] as $path) {
         $this->get('http://'.ContentPacks::HOST.$path)->assertNotFound();
     }
+    // A job offer's side column asks for an application, never for a quote.
+    $this->get('http://'.ContentPacks::HOST.'/ky-su-thiet-ke-co-khi-do-ga')->assertOk()->assertSee('0985 885 286')
+        ->assertSee('Ứng tuyển vị trí này')->assertSee('mailto:ngavt@ckanvinh.vn', false)->assertDontSee('Cần tư vấn hoặc báo giá?')
+        ->assertSee('Thái Nguyên: TDP Kim Tỉnh, phường Trung Thành')->assertSee('Hotline 0985 885 286');
+    $this->get('http://'.ContentPacks::HOST.'/ke-toan-noi-bo')->assertOk()->assertSee('9 – 15 triệu')->assertSee('mailto:ngavt@ckanvinh.vn', false)
+        ->assertSee('Ứng tuyển vị trí này');
+    // The careers list keeps the board's heading on the page and tells search engines it is about jobs.
+    $this->get('http://'.ContentPacks::HOST.'/tuyen-dung')->assertOk()->assertSee('Kế toán nội bộ')->assertSee('Kỹ sư cơ khí')
+        ->assertSee('<title>Tuyển dụng – Gia nhập đội ngũ | Cơ Khí An Vinh</title>', false)
+        ->assertSee('<meta name="description" content="Việc làm tại 3 nhà máy', false)
+        ->assertSee('Tuyển dụng</h1>', false);
     $home = $this->get('http://'.ContentPacks::HOST.'/')->getContent();
     foreach (['/thiet-ke-lap-trinh' => 'Thiết kế Jig &amp; Đồ gá', '/gia-cong-phay-tien-cnc' => 'Gia công Phay &amp; Tiện CNC', '/han-lap-rap-co-khi' => 'Hàn &amp; Lắp ráp cơ khí', '/nang-luc' => 'Sản xuất chi tiết máy &amp; OEM'] as $href => $title) {
         expect($home)->toContain('<a class="sf-card__link" href="'.$href.'">'.$title.'</a>');
@@ -465,7 +511,7 @@ it('lists the five capabilities in the board order, names the list pages like th
         ->and($items['tax:post_cat/san-pham']->data['name']['vi'])->toBe('Sản phẩm của chúng tôi')
         ->and($items['tax:post_cat/du-an']->data['name']['vi'])->toBe('Dự án tiêu biểu')
         ->and($items['tax:post_cat/tin-tuc']->data['name']['vi'])->toBe('Tin tức & sự kiện')
-        ->and($items['tax:post_cat/tuyen-dung']->data['name']['vi'])->toBe('Gia nhập đội ngũ An Vinh');
+        ->and($items['tax:post_cat/tuyen-dung']->data['name']['vi'])->toBe('Tuyển dụng');
 
     $footer = collect($items['menu:footer']->data['items'][0]['children'])->pluck('label.vi')->all();
     expect($footer)->toBe(['Về công ty', 'Dự án', 'Nhà xưởng & máy móc', 'Hồ sơ năng lực', 'Chứng chỉ & thành tựu', 'Tin tức', 'Tuyển dụng', 'Liên hệ', 'Chính sách bảo mật']);

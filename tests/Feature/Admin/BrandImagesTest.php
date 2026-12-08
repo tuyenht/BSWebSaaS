@@ -18,13 +18,13 @@ use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Tenancy\Models\SiteProfile;
 use App\Modules\Tenancy\Models\SiteSetting;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 
 /*
  * A site's brand images (logo, logo on a dark background, favicon, share image) are media ids on
- * its profile, set by media key through the site's scope. Until an image is first saved, the URL
- * the older general.brand setting holds is what the storefront shows, so no live page changes;
- * the fill command records the ids without changing a page or a "last saved" stamp. Every settings
+ * its profile, set by media key through the site's scope. An address the older general.brand setting
+ * still holds is read by no page; a save of that image removes it. Every settings
  * and profile save records who made it; the stamp reads it; "Khôi phục mặc định" resets a section
  * and its undo payload brings it back.
  */
@@ -98,56 +98,29 @@ function settingsRowQueries(Closure $call): array
     return array_values(array_map(fn (array $query): array => ['query' => $query['query'], 'bindings' => $query['bindings']], $named));
 }
 
-it('keeps every page byte for byte when the fill command records the ids of the old brand URLs', function (): void {
+// The storefront used to show these addresses until the image was first saved, and a fill command
+// turned them into rows (its two tests went with it). Nothing reads them now: the page is that of a
+// website with no brand image, whether the address is on the media host or another one.
+it('shows nothing for an address the brand setting still holds, and leaves it stored', function (): void {
     $logo = brandMedia(1, 'logo');
-    $about = brandMedia(1, 'about');
-    brandSetting(1, [
+    brandSetting(1, ['name' => 'An Vinh', 'description' => 'Cơ khí chính xác']);
+    $none = brandHome();
+    $value = [
         'name' => 'An Vinh',
         'logo' => 'https://files.test/'.$logo->storage_key,
-        'favicon' => 'https://files.test/'.$logo->storage_key.'?w=64',
-        'og_image' => 'https://files.test/'.$about->storage_key.'?w=1280',
+        'logo_dark' => 'https://files.test/'.$logo->storage_key,
+        'favicon' => 'https://elsewhere.test/fav.png',
+        'og_image' => 'https://files.test/'.$logo->storage_key.'?w=1280',
         'description' => 'Cơ khí chính xác',
-    ]);
-    $before = brandHome();
-    expect($before)->toContain('src="https://files.test/'.$logo->storage_key.'"')
-        ->toContain('<link rel="icon" href="https://files.test/'.$logo->storage_key.'?w=64"')
-        ->toContain('https://files.test/'.$about->storage_key.'?w=1280');
+    ];
+    brandSetting(1, $value);
 
-    $this->artisan('site-profiles:fill-brand-images')->expectsOutputToContain('would fill')->assertSuccessful();
-    expect(brandProfile())->toBe([]);   // report only: nothing written
+    expect(brandHome())->toBe($none)->not->toContain($logo->storage_key)->not->toContain('elsewhere.test')
+        ->and(app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->where('key', 'brand')->sole()->value))->toEqual($value);
 
-    $this->artisan('site-profiles:fill-brand-images --apply')->expectsOutputToContain('filled')->assertSuccessful();
-    $profile = brandProfile();
-    expect($profile['logo_media_id'])->toBe($logo->id)
-        ->and($profile['favicon_media_id'])->toBe($logo->id)
-        ->and($profile['og_image_media_id'])->toBe($about->id)
-        ->and($profile['updated_at'])->toBeNull()
-        ->and($profile['updated_by'])->toBeNull()
-        ->and(brandHome())->toBe($before);
-
-    // A second run finds nothing left to fill.
-    $this->artisan('site-profiles:fill-brand-images --apply')->expectsOutputToContain('nothing to do')->assertSuccessful();
-});
-
-it('fills only empty columns, never moves a saved stamp, and reports a URL that names no picture of the site', function (): void {
-    $mine = brandMedia(1, 'logo');
-    $theirs = brandMedia(2, 'theirs');
-    $admin = brandAdmin();
-    app(Tenancy::class)->enter(1, fn () => SiteProfile::query()->create(['brand_name' => 'An Vinh']));
-    $this->actingAs($admin);
-    app(Tenancy::class)->enter(1, fn () => SiteProfile::query()->first()->update(['brand_name' => 'An Vinh 2']));
-    auth()->logout();
-    $stamped = brandProfile();
-    brandSetting(1, ['logo' => 'https://files.test/'.$mine->storage_key, 'favicon' => 'https://files.test/'.$theirs->storage_key, 'og_image' => 'https://elsewhere.test/a.png']);
-
-    $this->artisan('site-profiles:fill-brand-images --apply')->expectsOutputToContain('not found')->assertSuccessful();
-
-    $profile = brandProfile();
-    expect($profile['logo_media_id'])->toBe($mine->id)
-        ->and($profile['favicon_media_id'])->toBeNull()
-        ->and($profile['og_image_media_id'])->toBeNull()
-        ->and($profile['updated_at'])->toBe($stamped['updated_at'])
-        ->and($profile['updated_by'])->toBe($admin->id);
+    // the row beside it decides alone
+    app(Tenancy::class)->enter(1, fn () => SiteProfile::query()->create(['logo_media_id' => $logo->id]));
+    expect(brandHome())->toContain('src="https://files.test/'.$logo->storage_key.'"')->not->toContain('elsewhere.test');
 });
 
 it('shows the saved images once the old URLs are gone, the dark logo in the footer falling back to the logo', function (): void {
@@ -181,8 +154,9 @@ it('shows the saved images once the old URLs are gone, the dark logo in the foot
         ->and($tag[0])->toContain('fetchpriority="low"')
         ->not->toContain('loading="lazy"');
 
-    // A picture moved to the trash is no longer shown.
-    app(Tenancy::class)->enter(1, fn () => Media::query()->whereKey($logo->id)->first()->delete());
+    // A picture in the trash is no longer shown (a brand image never goes there now; one put there
+    // before that rule, by the database itself here, may still be).
+    DB::connection('pgsql_admin')->table('media')->where('id', $logo->id)->update(['deleted_at' => now()]);
     expect(brandHome())->not->toContain('sf-bar__logo');
 });
 
@@ -313,7 +287,7 @@ it('resets a section to its defaults and brings everything back with the undo pa
     expect(brandProfile()['logo_media_id'])->toBeNull()
         ->and($undoImages['profile']['logo_media_id'])->toBe($logo->storage_key)   // a media key, never the row id
         ->and(app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->where('key', 'brand')->first()->value))->toBe(['name' => 'An Vinh'])
-        ->and(brandHome())->not->toContain('https://old.test/fav.png');
+        ->and(brandHome())->not->toContain('https://old.test/fav.png');   // no page reads it, before or after
 
     app(Tenancy::class)->enter(1, function () use ($undoSeo, $undoImages): void {
         app(ResetSettingsSection::class)->undo($undoSeo);
@@ -321,7 +295,7 @@ it('resets a section to its defaults and brings everything back with the undo pa
     });
     expect(app(Tenancy::class)->enter(1, fn () => app(SettingsRepository::class)->get('seo')))->toBe(['indexable' => false])
         ->and(brandProfile()['logo_media_id'])->toBe($logo->id)
-        ->and(brandHome())->toContain('https://old.test/fav.png');
+        ->and(app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->where('key', 'brand')->sole()->value))->toHaveKey('favicon', 'https://old.test/fav.png');   // stored again, still not shown
 
     // A payload writes back nothing outside its section, and a media key of another site stays empty.
     $theirs = brandMedia(2, 'theirs');
@@ -337,12 +311,14 @@ it('resets a section to its defaults and brings everything back with the undo pa
         ->toThrow(SettingsChangeRejected::class, 'section_invalid: email');
 });
 
-it('clears an image when its picture is purged, through the foreign key', function (): void {
+it('clears an image when its picture is deleted past the app, through the foreign key', function (): void {
     $logo = brandMedia(1, 'logo');
     $this->actingAs(brandAdmin());
     app(Tenancy::class)->enter(1, fn () => app(SetBrandImages::class)->handle(['logo' => $logo->storage_key, 'logo_dark' => $logo->storage_key]));
 
-    app(Tenancy::class)->enter(1, fn () => Media::query()->whereKey($logo->id)->first()->forceDelete());
+    // the app never deletes a brand image (BrandImagesNotDeletableTest); a delete in the database
+    // itself still leaves no profile naming a file that is gone
+    DB::connection('pgsql_admin')->table('media')->where('id', $logo->id)->delete();
 
     expect(brandProfile()['logo_media_id'])->toBeNull()->and(brandProfile()['logo_dark_media_id'])->toBeNull();
 });
@@ -351,9 +327,11 @@ it('shows nothing for a profile image that names another site\'s picture', funct
     $mine = brandMedia(1, 'logo');
     $theirs = brandMedia(2, 'theirs');
     app(Tenancy::class)->enter(1, fn () => SiteProfile::query()->create(['brand_name' => 'Ở xưởng Bảo Hà']));
-    // The FK cannot tell sites apart: an id written past the settings screen may name any media row.
-    DB::connection('pgsql_admin')->table('site_profiles')->where('site_id', 1)
-        ->update(['logo_media_id' => $theirs->id, 'favicon_media_id' => $mine->id]);
+    // The database refuses another site's picture even past the settings screen (the same-site key);
+    // the reader still shows nothing for an id handed to it that names no picture of this site.
+    expect(fn () => DB::connection('pgsql_admin')->table('site_profiles')->where('site_id', 1)->update(['logo_media_id' => $theirs->id]))
+        ->toThrow(QueryException::class, 'site_profiles_logo_media_id_same_site_foreign');
+    DB::connection('pgsql_admin')->table('site_profiles')->where('site_id', 1)->update(['favicon_media_id' => $mine->id]);
 
     $images = app(Tenancy::class)->enter(1, fn () => app(BrandImages::class)->for(['media_ids' => ['logo' => $theirs->id, 'favicon' => $mine->id]]));
     expect($images['logo'])->toBeNull()
@@ -366,7 +344,8 @@ it('shows nothing for a profile image that names another site\'s picture', funct
         ->toContain($mine->storage_key);
 });
 
-it('shows the old brand URLs on a page in another language too', function (): void {
+// These addresses used to show on every language's pages; none reads them now.
+it('shows no old brand URL on a page in another language either, and the saved image on it', function (): void {
     brandSetting(1, ['name' => 'Ở xưởng Bảo Hà', 'logo' => 'https://old.test/logo.png', 'favicon' => 'https://old.test/fav.png']);
     app(Tenancy::class)->enter(1, function (): void {
         SiteLocale::query()->create(['locale' => 'en', 'is_default' => false, 'enabled' => true, 'is_public' => true]);
@@ -379,8 +358,12 @@ it('shows the old brand URLs on a page in another language too', function (): vo
     });
 
     expect($this->get('http://a.test/en/about')->assertOk()->getContent())
-        ->toContain('src="https://old.test/logo.png"')
-        ->toContain('<link rel="icon" href="https://old.test/fav.png"');
+        ->toContain('About')->not->toContain('https://old.test/');
+
+    $icon = brandMedia(1, 'bieu-tuong');
+    app(Tenancy::class)->enter(1, fn () => SiteProfile::query()->create(['favicon_media_id' => $icon->id]));
+    expect($this->get('http://a.test/en/about')->assertOk()->getContent())
+        ->toContain('<link rel="icon" href="https://files.test/'.$icon->storage_key)->not->toContain('https://old.test/');
 });
 
 it('locks the site row first and the brand row before reading it, in every save that writes it back', function (): void {
@@ -412,4 +395,21 @@ it('locks the site row first and the brand row before reading it, in every save 
         expect($undo['brand'])->toBe(['favicon' => 'https://old.test/fav.png']);   // so undo writes the row back too
         $locksFirst(settingsRowQueries(fn () => app(ResetSettingsSection::class)->undo($undo)));
     });
+});
+
+it('removes the older address of the logo on a dark background when that logo is saved, so the saved one shows', function (): void {
+    $dark = brandMedia(1, 'logo-dark');
+    $admin = brandAdmin();
+    brandSetting(1, ['name' => 'An Vinh', 'logo' => 'https://old.test/logo.png', 'logo_dark' => 'https://old.test/logo-dark.png']);
+    app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->create(['group_name' => 'storefront', 'key' => 'footer', 'value' => []]));
+    expect(brandHome())->not->toContain('https://old.test/');   // no page reads an address any more
+
+    $this->actingAs($admin);
+    app(Tenancy::class)->enter(1, fn () => app(SetBrandImages::class)->handle(['logo_dark' => $dark->storage_key]));
+    auth()->logout();
+
+    $brand = app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->where('group_name', 'general')->where('key', 'brand')->value('value'));
+    expect($brand)->toEqual(['name' => 'An Vinh', 'logo' => 'https://old.test/logo.png'])   // a slot the save does not name keeps its address
+        ->and(brandProfile()['logo_dark_media_id'])->toBe($dark->id)
+        ->and(brandHome())->toContain('sf-footer__logo" src="https://files.test/'.$dark->storage_key.'"');
 });
