@@ -170,6 +170,76 @@ it('keeps the picker\'s busy frame on the page, hidden, for the browser to show 
     expect((string) file_get_contents(resource_path('js/app.js')))->toContain("import './admin-picker-wait.js';");
 });
 
+/**
+ * The picker's waiting frame in a page's HTML, with the words it carries for the browser to draw.
+ *
+ * @return array{tag: string, words: array<string, string>, upload: string}
+ */
+function pickerWaitFrame(string $html): array
+{
+    preg_match('/<div data-picker-wait[^>]*><\/div>/', $html, $m);
+    expect($m)->not->toBeEmpty();
+    preg_match('/data-t="([^"]*)"/', $m[0], $t);
+    preg_match('/data-upload="([01])"/', $m[0], $u);
+    $words = json_decode(html_entity_decode($t[1] ?? '', ENT_QUOTES), true);
+    expect($words)->toBeArray();
+
+    /** @var array<string, string> $words */
+    return ['tag' => $m[0], 'words' => $words, 'upload' => $u[1] ?? ''];
+}
+
+it('sends the waiting frame light: board 13\'s words for the browser to draw it with, the drawing itself never', function (): void {
+    $editor = User::factory()->create();
+    $reader = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($editor, $reader): void {
+        grantRole($editor, 'editor', ['entries.create', 'entries.edit.any', 'media.view', 'media.upload']);
+        grantRole($reader, 'reviewer', ['entries.create', 'entries.edit.any', 'media.view']);
+
+        $html = Livewire::actingAs($editor->fresh())->test(EntryEditor::class)->html();
+        $frame = pickerWaitFrame($html);
+        expect($frame['tag'])
+            ->toContain('data-state="loading"', 'aria-busy="true"')
+            // a redraw of the island leaves the frame as the browser set it (shown, slow, failed, drawn)
+            ->toContain('wire:key="media-picker-wait" wire:ignore ')
+            ->and(strlen($frame['tag']))->toBeLessThan(2048)
+            // grey blocks and the slow / failed parts are drawn in the browser, not sent
+            ->and($html)->not->toContain('mp-sk')
+            ->and($frame['upload'])->toBe('1')
+            ->and($frame['words'])->toBe([
+                'title' => __('media.picker_title'),
+                'subtitle' => __('media.picker_subtitle'),
+                'dismiss' => __('admin.dismiss'),
+                'upload' => __('media.picker_tab_upload'),
+                'library' => __('media.picker_tab_library'),
+                'status' => __('media.picker_wait_status'),
+                'slow' => __('media.picker_wait_slow'),
+                'reload' => __('media.picker_wait_reload'),
+                'failed' => __('media.picker_wait_failed'),
+                'hint' => __('media.picker_wait_failed_hint'),
+                'retry' => __('media.picker_wait_retry'),
+                'close' => __('media.picker_wait_close'),
+                'cancel' => __('media.picker_cancel'),
+            ]);
+
+        // who may not upload gets no tab bar (not even its words), and the library's own subtitle
+        $readerFrame = pickerWaitFrame(Livewire::actingAs($reader->fresh())->test(EntryEditor::class)->html());
+        expect($readerFrame['upload'])->toBe('0')
+            ->and($readerFrame['words'])->not->toHaveKeys(['upload', 'library'])
+            ->and($readerFrame['words']['subtitle'])->toBe(__('media.picker_subtitle_library'));
+    });
+
+    // the light running over the blocks stops for who asks for less motion
+    expect((string) file_get_contents(resource_path('css/admin-upload.css')))
+        ->toMatch('/@media \(prefers-reduced-motion: reduce\) \{\s*\.mp-sk \{ animation: none; \}/');
+});
+
+it('gives focus back to the opener even when it had moved into the waiting frame', function (): void {
+    $source = (string) file_get_contents(app_path('Modules/Admin/resources/views/partials/media-picker-modal.blade.php'));
+
+    expect($source)->toContain("const w = a && a.closest ? a.closest('[data-picker-wait]') : null; if (w && w.pickerOpener) { a = w.pickerOpener; } this.back = a;");
+});
+
 it('opens the picker from the hosts\' buttons as an island call', function (string $view, int $count): void {
     $source = (string) file_get_contents(app_path('Modules/Admin/resources/views/'.$view));
 
