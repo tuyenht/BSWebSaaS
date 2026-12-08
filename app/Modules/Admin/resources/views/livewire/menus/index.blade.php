@@ -152,7 +152,7 @@
                         </select>
                     </label>
                     <x-bs-admin::button variant="outline" color="secondary" class="@min-[35.0625rem]:hidden" x-on:click="notify({{ $j($u('langsToast')) }}.replace(':n', d.locales.length))" title="{{ $u('langs_tip') }}" aria-label="{{ $u('langs_tip') }}">
-                        <x-bs-admin::icon name="ri-list-check-2" class="size-4" /><span class="@max-[23.75rem]:hidden">{{ $u('langs') }}</span>
+                        <x-bs-admin::icon name="ri-list-check-2" class="size-4" /><span class="min-w-0 text-center">{{ $u('langs') }}</span>
                     </x-bs-admin::button>
                     <div class="hidden min-w-0 flex-wrap items-center gap-1.5 @min-[35.0625rem]:flex" role="group" aria-label="{{ $u('lang_pick') }}">
                         <template x-for="l in d.locales" :key="l.code">
