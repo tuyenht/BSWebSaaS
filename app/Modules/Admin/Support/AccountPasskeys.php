@@ -107,10 +107,10 @@ final readonly class AccountPasskeys
             return null;
         }
 
-        // Each way in finishes only the challenge it began: the account screen (password) never
-        // spends a challenge the after-sign-in offer opened, and the offer never one of the account's.
+        // Each way in finishes only the challenge it began: the account screen (password, no
+        // context) never spends a challenge the after-sign-in offer opened, nor one of any other kind.
         $context = $this->passkeys->registrationContext();
-        if (($context === self::AFTER_SIGN_IN) !== $afterSignIn) {
+        if ($context !== ($afterSignIn ? self::AFTER_SIGN_IN : null)) {
             session()->forget(PasskeyService::REGISTER);
 
             return null;
