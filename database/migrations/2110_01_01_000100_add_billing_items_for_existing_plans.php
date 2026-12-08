@@ -6,12 +6,12 @@ use Illuminate\Database\Migrations\Migration;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Every plan that already exists gets its sales item (billing-pricing-spec §13.6 PR 1: «mặt hàng ban
+ * Every plan that already exists gets its sales item (billing-pricing-spec §13.6: «mặt hàng ban
  * đầu cho các gói đang có»), so the catalog never misses a plan a customer is on:
  *
  *  - code `plan.<plans.key>`, monthly, per website, «Đang bán» copied from plans.is_active (the one
  *    source for a plan, §2.2a), its place in the list from plans.sort_order;
- *  - the AI words it already grants (plan_features `ai.words_monthly`, when set as a number) as its
+ *  - the AI words it already grants (plan_features `ai.words_monthly`, when set as a whole number that fits an int) as its
  *    included AI; images stay unknown (NULL) until staff set them;
  *  - its name as the source text (the console writes plan names in Vietnamese, `vi`);
  *  - its counter: the websites not in the trash, of customers not removed, on the plan (tenants.plan_id is
@@ -36,7 +36,10 @@ return new class extends Migration
         DB::statement(
             "insert into billing_items (code, kind, plan_id, recurrence, scope, is_sold, sort_order, ai_words_monthly)
             select 'plan.' || p.key, 'plan', p.id, 'monthly', 'site', p.is_active, p.sort_order,
-                (select (pf.value #>> '{}')::integer from plan_features pf
+                (select case when (pf.value #>> '{}')::numeric between 0 and 2147483647
+                             and (pf.value #>> '{}')::numeric = trunc((pf.value #>> '{}')::numeric)
+                        then (pf.value #>> '{}')::numeric::integer end
+                 from plan_features pf
                  where pf.plan_id = p.id and pf.feature_key = 'ai.words_monthly' and jsonb_typeof(pf.value) = 'number')
             from plans p
             where not exists (select 1 from billing_items b where b.plan_id = p.id)

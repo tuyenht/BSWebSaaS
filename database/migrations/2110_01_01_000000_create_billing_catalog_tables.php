@@ -205,13 +205,14 @@ return new class extends Migration
             CREATE INDEX billing_discount_rules_group_index ON public.billing_discount_rules (group_key, basis, effective_from DESC, id DESC);
             CREATE UNIQUE INDEX billing_discount_rules_live_unique ON public.billing_discount_rules (group_key, basis, min_value, effective_from) WHERE cancelled_at IS NULL;
 
-            -- An item keeps what it is: a different code, kind, plan, book or size is a new item, so a
-            -- sold item and its dated prices never change meaning.
+            -- An item keeps what it is: a different code (case included), kind, plan, book, size,
+            -- recurrence or term is a new item, so a sold item and its dated prices never change meaning.
             CREATE FUNCTION public.billing_item_identity_guard() RETURNS trigger
-                LANGUAGE plpgsql AS $fn$
+                LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $fn$
             BEGIN
-                IF (NEW.code, NEW.kind, NEW.plan_id, NEW.book, NEW.units) IS DISTINCT FROM (OLD.code, OLD.kind, OLD.plan_id, OLD.book, OLD.units) THEN
-                    RAISE EXCEPTION 'billing: item % keeps its code, kind, plan, book and units', OLD.id USING ERRCODE = 'check_violation';
+                IF (NEW.code::text, NEW.kind, NEW.plan_id, NEW.book, NEW.units, NEW.recurrence, NEW.valid_months)
+                    IS DISTINCT FROM (OLD.code::text, OLD.kind, OLD.plan_id, OLD.book, OLD.units, OLD.recurrence, OLD.valid_months) THEN
+                    RAISE EXCEPTION 'billing: item % keeps its code, kind, plan, book, units, recurrence and term', OLD.id USING ERRCODE = 'check_violation';
                 END IF;
                 RETURN NEW;
             END
@@ -226,7 +227,7 @@ return new class extends Migration
             -- that its notice went out (both stamped by the database clock); the id of a staff account
             -- that no longer exists is cleared (the foreign keys' SET NULL). A cancelled row is final.
             CREATE FUNCTION public.billing_dated_row_guard() RETURNS trigger
-                LANGUAGE plpgsql AS $fn$
+                LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $fn$
             DECLARE
                 o jsonb;
                 n jsonb;
@@ -234,7 +235,7 @@ return new class extends Migration
             BEGIN
                 IF TG_OP = 'INSERT' THEN
                     IF NEW.effective_from < now() - interval '5 minutes'
-                        AND NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = current_user AND (rolsuper OR rolbypassrls)) THEN
+                        AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = current_user AND (rolsuper OR rolbypassrls)) THEN
                         RAISE EXCEPTION 'billing: a % row cannot start in the past', TG_TABLE_NAME USING ERRCODE = 'check_violation';
                     END IF;
                     IF to_jsonb(NEW) ->> 'cancelled_at' IS NOT NULL OR to_jsonb(NEW) ->> 'cancelled_by' IS NOT NULL OR to_jsonb(NEW) ->> 'notified_at' IS NOT NULL THEN

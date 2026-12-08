@@ -171,15 +171,28 @@ it('records once that a price notice went out, and clears an erased staff accoun
         ->and(DB::table('billing_item_prices')->whereNotNull('created_by')->orWhereNotNull('cancelled_by')->count())->toBe(0);
 });
 
-it('keeps an item what it is: code, kind, plan, book and size never change', function (): void {
+it('keeps an item what it is: code, kind, plan, book, size, recurrence and term never change', function (): void {
     $pack = bcItem(['code' => 'ai.words.ws', 'kind' => 'ai_pack', 'book' => 'words', 'units' => 30_000, 'scope' => 'account']);
     $change = fn (array $set): Closure => fn () => DB::table('billing_items')->where('id', $pack)->update($set);
 
     expect(bcFailure($change(['units' => 300_000])))->toBe('23514')
         ->and(bcFailure($change(['book' => 'images'])))->toBe('23514')
         ->and(bcFailure($change(['code' => 'ai.words.big'])))->toBe('23514')
+        ->and(bcFailure($change(['code' => 'AI.WORDS.WS'])))->toBe('23514')                          // case too
+        ->and(bcFailure($change(['recurrence' => 'once', 'valid_months' => 12])))->toBe('23514')
         ->and(bcFailure($change(['is_sold' => true, 'sort_order' => 5, 'is_recommended' => true])))->toBeNull()
         ->and(bcFailure(fn () => bcItem(['book' => 'words'])))->toBe('23514');                     // a book is an AI pack's
+});
+
+it('pins the guards to the system catalog, so a table the app names pg_roles cannot pass for a superuser', function (): void {
+    $config = DB::connection('pgsql_admin')->table('pg_proc')
+        ->whereIn('proname', ['billing_dated_row_guard', 'billing_item_identity_guard'])
+        ->orderBy('proname')->pluck('proconfig', 'proname')->all();
+
+    expect($config)->toBe([
+        'billing_dated_row_guard' => '{"search_path=pg_catalog, pg_temp"}',
+        'billing_item_identity_guard' => '{"search_path=pg_catalog, pg_temp"}',
+    ]);
 });
 
 it('checks the values of a price and a discount rule', function (): void {

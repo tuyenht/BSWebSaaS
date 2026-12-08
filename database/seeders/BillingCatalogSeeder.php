@@ -11,7 +11,7 @@ use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
 /**
- * The starting sales catalog (issue #1312, billing-pricing-spec §13.6 PR 1): the plans, features, AI
+ * The starting sales catalog (issue #1312, billing-pricing-spec §13.6): the plans, features, AI
  * packs and services with the prices, costs, components, grants, discount rules and texts of the
  * owner's design canvas, copied into `data/billing-catalog.json` from `project/ai-quota.js` (the canvas
  * version and file hash are in the file; BillingCatalogSeederTest pins them). Every price is BEFORE
