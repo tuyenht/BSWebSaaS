@@ -78,7 +78,7 @@
 
     {{-- What the last «Duyệt đăng N bài» could not move, post by post: stays until closed. --}}
     @if ($bulkFailed !== [])
-        <x-bs-admin::alert color="danger" icon="ri-error-warning" data-inbox-bulk-failed>
+        <x-bs-admin::alert color="danger" icon="ri-error-warning" data-inbox-bulk-failed wire:key="bulk-failed-{{ $bulkRun }}" x-data="{ gone: false }" x-show="! gone">
             <div class="flex items-start gap-2">
                 <div class="min-w-0 flex-1 space-y-1.5">
                     <p class="font-semibold">{{ __('admin.inbox.bulk_failed', ['count' => count($bulkFailed)]) }}</p>
@@ -88,7 +88,7 @@
                         @endforeach
                     </ul>
                 </div>
-                <x-bs-admin::button variant="ghost" color="danger" icon wire:click="dismissBulk" :title="__('admin.close')" :aria-label="__('admin.close')" class="shrink-0">
+                <x-bs-admin::button variant="ghost" color="danger" icon x-on:click="gone = true; $wire.dismissBulk()" :title="__('admin.close')" :aria-label="__('admin.close')" class="shrink-0">
                     <x-bs-admin::icon name="ri-close" class="size-5" />
                 </x-bs-admin::button>
             </div>
@@ -612,10 +612,10 @@
                     @if ($nav !== null)
                         <span class="ms-auto flex items-center gap-1.5 max-[599.98px]:ms-0 max-[599.98px]:w-full max-[599.98px]:justify-between" data-guide="nav">
                             <span class="flex items-center gap-1.5">
-                                <x-bs-admin::button variant="ghost" color="primary" icon wire:click="step(-1)" :disabled="$nav['at'] <= 1" :title="__('admin.inbox.prev')" :aria-label="__('admin.inbox.prev')">
+                                <x-bs-admin::button variant="ghost" color="primary" icon data-repeat wire:click="step(-1)" :disabled="$nav['at'] <= 1" :title="__('admin.inbox.prev')" :aria-label="__('admin.inbox.prev')">
                                     <x-bs-admin::icon name="ri-arrow-up-s" class="size-[min(1.5rem,calc(1.125rem+var(--user-text-boost)))]" />
                                 </x-bs-admin::button>
-                                <x-bs-admin::button variant="ghost" color="primary" icon wire:click="step(1)" :disabled="$nav['at'] >= $nav['of']" :title="__('admin.inbox.next')" :aria-label="__('admin.inbox.next')">
+                                <x-bs-admin::button variant="ghost" color="primary" icon data-repeat wire:click="step(1)" :disabled="$nav['at'] >= $nav['of']" :title="__('admin.inbox.next')" :aria-label="__('admin.inbox.next')">
                                     <x-bs-admin::icon name="ri-arrow-down-s" class="size-[min(1.5rem,calc(1.125rem+var(--user-text-boost)))]" />
                                 </x-bs-admin::button>
                             </span>
@@ -682,7 +682,7 @@
                 </div>
                 @endif
                 <div class="flex flex-wrap justify-end gap-2 border-t border-border-soft pt-3 max-[599.98px]:flex-col-reverse max-[599.98px]:*:w-full">
-                    <x-bs-admin::button color="light" autofocus wire:click="closeNote">{{ __('admin.cancel') }}</x-bs-admin::button>
+                    <x-bs-admin::button color="light" autofocus @click="hide(); $wire.closeNote()">{{ __('admin.cancel') }}</x-bs-admin::button>
                     <x-bs-admin::button :color="$noteDialog['live'] ? 'primary' : 'danger'" :variant="$noteDialog['live'] ? 'solid' : 'outline'" wire:loading.attr="disabled" wire:target="apply" data-inbox-note-ok
                                         x-on:click="if (! String($wire.note ?? '').trim()) { bad = true; $refs.note.focus(); return; } $wire.apply({{ $Js::from($noteDialog['key']) }})">{{ $noteDialog['label'] }}</x-bs-admin::button>
                 </div>

@@ -189,6 +189,7 @@ final class Library extends Component
         $this->formOpen = true;
     }
 
+    #[Renderless]
     public function closeForm(): void
     {
         $this->authorizeLibrary();
@@ -293,6 +294,7 @@ final class Library extends Component
         $this->usageOpen = true;
     }
 
+    #[Renderless]
     public function closeUsage(): void
     {
         $this->authorizeLibrary();

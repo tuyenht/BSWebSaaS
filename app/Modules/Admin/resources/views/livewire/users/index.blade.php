@@ -578,13 +578,13 @@
             @endif
             <x-slot:footer>
                 @if ($inviteResults === [])
-                    <x-bs-admin::button variant="outline" color="secondary" wire:click="closeInvite">{{ __('admin.cancel') }}</x-bs-admin::button>
+                    <x-bs-admin::button variant="outline" color="secondary" @click="hide(); $wire.closeInvite()">{{ __('admin.cancel') }}</x-bs-admin::button>
                     <x-bs-admin::button color="primary" wire:click="sendInvites" wire:loading.attr="aria-busy" aria-disabled="{{ $locked ? 'true' : 'false' }}">
                         <x-bs-admin::icon name="ri-send-plane" class="size-4" /> {{ __('admin.members.inv_send') }}
                     </x-bs-admin::button>
                 @else
                     <x-bs-admin::button variant="outline" color="secondary" wire:click="inviteAgain"><x-bs-admin::icon name="ri-user-add" class="size-4" /> {{ __('admin.members.inv_again') }}</x-bs-admin::button>
-                    <x-bs-admin::button color="primary" wire:click="closeInvite">{{ __('admin.members.inv_done') }}</x-bs-admin::button>
+                    <x-bs-admin::button color="primary" @click="hide(); $wire.closeInvite()">{{ __('admin.members.inv_done') }}</x-bs-admin::button>
                 @endif
             </x-slot:footer>
         </x-bs-admin::modal>
@@ -592,13 +592,13 @@
 
     {{-- «Nhóm này làm được gì?» (design 22, «Nhóm quyền»): after the panels and the invite dialog, so it stands over
          them (Escape closes it first, focus goes back to the button that opened it). --}}
-    <x-bs-admin::modal model="explainOpen" size="lg" :title="$explain !== null ? __('admin.members.x_title', ['role' => $explain['name']]) : ''"
+    <x-bs-admin::modal model="explainOpen" dismiss="closeExplain" size="lg" :title="$explain !== null ? __('admin.members.x_title', ['role' => $explain['name']]) : ''"
         :subtitle="$explain['meta'] ?? null" :close-label="__('admin.members.x_close')">
         @if ($explain !== null)
             <x-bs-admin::role-explain :areas="$explain['areas']" id-prefix="members-x" />
         @endif
         <x-slot:footer>
-            <x-bs-admin::button color="primary" wire:click="closeExplain">{{ __('admin.close') }}</x-bs-admin::button>
+            <x-bs-admin::button color="primary" @click="hide()">{{ __('admin.close') }}</x-bs-admin::button>
         </x-slot:footer>
     </x-bs-admin::modal>
 
