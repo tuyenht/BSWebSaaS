@@ -9,6 +9,7 @@
     'splitAt' => null,
     'opens' => 'dropdown',
     'tally' => null,
+    'look' => 'pill',
 ])
 @php
     // The filters of a record list (canvas [data-lf] / .lf-* / .ql-pop, K69 + K46), two surfaces from one list of sections:
@@ -57,6 +58,10 @@
     // $results: the footer button text, e.g. "Xem 12 dòng" — filters apply as they change, so it only closes the sheet.
     // $clear: the host's public method that resets every filter (shown when $active > 0).
     // $clearCloses: also close the sheet on [Bỏ lọc] (off by default; the lists whose board closes it turn it on).
+    // $look: how the section buttons from 900px are drawn — 'pill' (default: the tinted round pill) or 'outline' (the
+    //            board's plain .sx-btn, as board 15 draws «Liên hệ đã nhận»: slightly rounded corners, the field edge on
+    //            the card fill, a light grey on hover). Either way a section that filters, or whose panel is open, is
+    //            outlined in the accent colour, and the «Lọc» button below 900 stays a pill.
     //
     // Keyboard: opening focuses the first option; Esc or a click outside closes and focus returns to the button; Tab
     // stays inside the sheet.
@@ -114,6 +119,9 @@
     }
     $pill = 'hit-area group inline-flex min-h-control items-center gap-1.5 rounded-full border px-3.5 text-body font-medium transition-colors any-pointer-coarse:min-h-hit aria-expanded:border-primary-text aria-expanded:bg-primary/12 aria-expanded:text-primary-text';
     $pillState = fn (bool $on): string => $on ? 'border-primary-text bg-primary/12 text-primary-text' : 'border-transparent bg-primary/7 text-text hover:bg-primary/12';
+    $outline = $look === 'outline';
+    $secPill = $outline ? str_replace(' rounded-full ', ' rounded ', $pill) : $pill;
+    $secState = fn (bool $on): string => $outline && ! $on ? 'border-border-input bg-surface text-text hover:bg-surface-hover hover:text-text-strong' : $pillState($on);
     $pillIcon = fn (bool $on): string => 'size-4 shrink-0 group-aria-expanded:text-primary-text '.($on ? 'text-primary-text' : 'text-text-muted');
 @endphp
 <div {{ $attributes->merge(['class' => 'list-filters flex min-w-0 shrink-0 flex-wrap items-center gap-2']) }}>
@@ -135,7 +143,7 @@
             <button type="button" x-ref="button" data-fsec="{{ $section['key'] }}" data-act="{{ $section['on'] ? '1' : '0' }}"
                     @click="open ? hide() : show()"
                     :aria-expanded="open ? 'true' : 'false'" aria-controls="lfs-{{ $uid }}-{{ $section['key'] }}"
-                    class="{{ $pill }} {{ $pillState($section['on']) }}">
+                    class="{{ $secPill }} {{ $secState($section['on']) }}">
                 @if ($section['icon'] ?? null)
                     <x-bs-admin::icon :name="$section['icon']" class="{{ $pillIcon($section['on']) }}" />
                 @endif
