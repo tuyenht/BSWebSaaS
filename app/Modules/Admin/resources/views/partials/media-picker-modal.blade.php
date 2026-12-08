@@ -15,16 +15,37 @@
      an island: the partial asks the host ($this) for what it needs. --}}
 @island(name: 'mediaPicker', always: true)
 @php($mp = $this->mediaPickerState())
-{{-- The picker's frame, empty and busy: the browser shows it the moment an opener is clicked
-     (resources/js/admin-picker-wait.js) and the picker is drawn over it when the server answers.
-     Escape or a click beside it hides it, and the picker then closes as soon as it arrives. Only
-     for who may open the picker (media.view, as openImagePicker checks). --}}
+{{-- The picker's frame (design 13, «Khi vừa bấm mở hộp»): the browser shows it the moment an opener
+     is clicked and the picker is drawn over it when the server answers. Its inside (the fixed words:
+     title, the two tabs, «Hủy»; grey blocks where the library will be, as every open lands on the
+     library tab; no counts) is drawn by resources/js/admin-picker-wait.js the first time it is
+     shown, so neither the page nor any answer of this island carries it: only its words travel, in
+     data-t. data-state (set in the browser): loading → slow after 8 s («Tải lại») → failed when the
+     request fails («Thử lại» / «Đóng»). Escape, ✕, «Hủy», «Đóng» or a click beside it hides it, and a
+     picker that arrives after that closes at once. wire:ignore: a redraw of the island leaves it as
+     the browser set it. Only for who may open the picker (media.view, as openImagePicker checks). --}}
 @can('media.view')
-<div data-picker-wait hidden wire:key="media-picker-wait"
-     class="fixed inset-0 z-90 flex items-center justify-center bg-black/50 p-4 max-[599.98px]:p-0"
-     role="dialog" aria-modal="true" aria-busy="true" aria-label="{{ __('media.picker_title') }}">
-    <div class="h-[min(660px,calc(100dvh-2rem))] w-[min(1040px,calc(100vw-2rem))] rounded-[14px] border border-border-strong bg-surface shadow-[0_24px_60px_-22px_rgba(56,65,74,0.4)] max-[599.98px]:h-dvh max-[599.98px]:w-full max-[599.98px]:rounded-none max-[599.98px]:border-0"></div>
-</div>
+@php($waitUpload = auth()->user()?->can('media.upload') ?? false)
+<div data-picker-wait hidden wire:key="media-picker-wait" wire:ignore data-state="loading"
+     class="group fixed inset-0 z-90 flex items-center justify-center bg-black/50 p-4 max-[599.98px]:p-0"
+     role="dialog" aria-modal="true" aria-busy="true" aria-label="{{ __('media.picker_title') }}" data-upload="{{ $waitUpload ? 1 : 0 }}"
+     data-t="{{ json_encode([
+         'title' => __('media.picker_title'),
+         'subtitle' => $waitUpload ? __('media.picker_subtitle') : __('media.picker_subtitle_library'),
+         'dismiss' => __('admin.dismiss'),
+     ] + ($waitUpload ? [
+         'upload' => __('media.picker_tab_upload'),
+         'library' => __('media.picker_tab_library'),
+     ] : []) + [
+         'status' => __('media.picker_wait_status'),
+         'slow' => __('media.picker_wait_slow'),
+         'reload' => __('media.picker_wait_reload'),
+         'failed' => __('media.picker_wait_failed'),
+         'hint' => __('media.picker_wait_failed_hint'),
+         'retry' => __('media.picker_wait_retry'),
+         'close' => __('media.picker_wait_close'),
+         'cancel' => __('media.picker_cancel'),
+     ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) }}"></div>
 @endcan
 @if ($showImagePicker && ($mp['open'] ?? false))
     @php($canUpload = auth()->user()?->can('media.upload') ?? false)
@@ -33,7 +54,7 @@
     @php($editorLibraryOnly = ! $this->editorHotlinks())
     <div class="fixed inset-0 z-90 flex items-center justify-center bg-black/50 p-4 max-[599.98px]:p-0"
          role="dialog" aria-modal="true" aria-label="{{ __('media.picker_title') }}" wire:key="media-picker-{{ $pickerOpens }}" data-picker-root
-         x-data="{ back: null, home: null, shut: false, init() { const a = document.activeElement; this.back = a; this.home = a && a.closest ? a.closest('[data-picker-home]') : null; }, refocus() { const b = this.back, h = this.home, seen = (e) => e && e.isConnected && e.getClientRects().length > 0; setTimeout(() => { if (seen(b)) { b.focus(); return; } if (! h || ! h.isConnected) { return; } const f = [...h.querySelectorAll('[data-picker-focus]')].find(seen) || [...h.querySelectorAll('button:not([disabled])')].find(seen); if (f) { f.focus(); } }, 0); }, close() { if (this.shut) { return; } this.shut = true; this.refocus(); this.$wire.closeImagePicker(); }, destroy() { if (! this.shut) { this.refocus(); } } }"
+         x-data="{ back: null, home: null, shut: false, init() { let a = document.activeElement; const w = a && a.closest ? a.closest('[data-picker-wait]') : null; if (w && w.pickerOpener) { a = w.pickerOpener; } this.back = a; this.home = a && a.closest ? a.closest('[data-picker-home]') : null; }, refocus() { const b = this.back, h = this.home, seen = (e) => e && e.isConnected && e.getClientRects().length > 0; setTimeout(() => { if (seen(b)) { b.focus(); return; } if (! h || ! h.isConnected) { return; } const f = [...h.querySelectorAll('[data-picker-focus]')].find(seen) || [...h.querySelectorAll('button:not([disabled])')].find(seen); if (f) { f.focus(); } }, 0); }, close() { if (this.shut) { return; } this.shut = true; this.refocus(); this.$wire.closeImagePicker(); }, destroy() { if (! this.shut) { this.refocus(); } } }"
          x-show="! shut"
          x-on:keydown.escape.window="close()"
          x-on:click.self="close()">
