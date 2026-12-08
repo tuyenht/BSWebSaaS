@@ -8491,6 +8491,8 @@
     "media.lib.prev": "Trang trước",
     "media.lib.next": "Trang sau",
     "media.lib.move_title": "Di chuyển :n tệp vào…",
+    "media.lib.move_dest": "Thư mục đích",
+    "media.lib.move_unfiled_hint": "Không thuộc thư mục nào — vẫn hiện ở Tất cả ảnh",
     "media.lib.move_pick": "Chọn thư mục",
     "media.lib.move_ok": "Chuyển :n tệp vào :folder",
     "media.lib.moved": "Đã chuyển :n tệp vào :folder.",
