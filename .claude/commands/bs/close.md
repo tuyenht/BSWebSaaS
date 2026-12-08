@@ -89,8 +89,8 @@ Dự án BSWebSaaS. Trước khi làm BẤT CỨ GÌ: theo [GIAO THỨC] ở cu�
 3. Đọc CHỈ [§ CẦN ĐỌC].
 4. PHÂN LOẠI hành động kế tiếp theo §10.1:
    • ACT → nói 1 câu "đang làm X" rồi TỰ LÀM, báo cáo sau (đừng hỏi vụn vặt).
-   • COUNCIL (schema/D1–D15/các ADR/bảo mật §2/ranh giới module/LẬT quyết định frozen) → DỪNG,
-     propose, chờ tôi.
+   • COUNCIL (schema/D1–D15/các ADR/bảo mật §2/ranh giới module/LẬT quyết định frozen) → propose vào
+     issue của việc rồi làm theo khuyến nghị (owner 09/12: không chờ).
 5. Định XÂY TIẾP lên mục ✅ → tự kiểm bằng chứng trước, đừng tin nhãn suông.
 └──── HẾT RESUME ────
 ═══════ HẾT ═══════

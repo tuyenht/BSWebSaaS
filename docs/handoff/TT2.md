@@ -5,7 +5,7 @@ Chạy bằng `/bs:phong TT2`. Lệnh đó đọc `docs/handoff/chung.md` + file
 ## Việc 1. Tích hợp & theo dõi (ADR-22)
 
 - **Issue:** #1387 (báo cáo bằng comment vào đây)
-- **Điều kiện bắt đầu:** Bước 1 làm ngay. Phần viết mã chỉ khi CẢ HAI đúng: (a) owner đã comment duyệt trong #1387 (`gh api repos/tuyenht/BSWebSaaS/issues/1387/comments --jq '.[]|select(.user.login=="tuyenht")|.body'` có chữ «duyệt»); (b) `git grep -q "'site.pages_max'" origin/main -- app/Modules/Tenancy/Registry/FeatureRegistry.php` thành công (PR 3 của #1312 đã merge).
+- **Điều kiện bắt đầu:** làm ngay. Bước 1 đã xong (đề xuất bản 3 ở #1387); phần viết mã theo khuyến nghị của đề xuất, không chờ duyệt (owner 09/12). PR nào sửa `FeatureRegistry.php` khi #1395 (billing, #1312) còn mở thì dựng xong rồi rebase sau khi #1395 merge, không thêm trùng khóa `tracking.integrations`/`trial.readonly`.
 - **Xong khi:** các PR theo kế hoạch đã duyệt đều merge; feature-status.md ghi «Tích hợp & theo dõi» là đã chạy.
 
 ```
@@ -14,7 +14,7 @@ Nhiệm vụ: đưa «Tích hợp & Theo dõi» từ thiết kế thành chạy 
  - docs/tracking_integrations_spec.md (§7 các điểm COUNCIL còn mở), docs/tracking_storefront_impl.md, docs/adr/ADR-21-csp-nonce-cookieless.md,
  - bảng canvas project/c-integrations-panel.dc.html (nhúng ở Cài đặt › Tích hợp & Theo dõi của 01-khung-quan-tri).
 Hiện trạng main: chỉ có xác minh Google Search Console / Bing / Facebook (app/Modules/Admin/Livewire/IntegrationsSettings.php); đếm lượt bấm nút liên hệ đã có (Storefront ContactClickCounter, sự kiện contact_click). Xem docs/notes/feature-status.md.
-Bước 1 — COUNCIL (comment đề xuất vào #1387 rồi dừng chờ owner): ADR-22 đang Draft và ghi «Deferred cho An Vinh»; owner 08/12/2026 23:54 ưu tiên theo dõi chuyển đổi cho các website như An Vinh → trình đề xuất chấp nhận ADR-22, bỏ Deferred, chốt các mục §7 của spec (dedup event_id, consent theo nhóm, preview không bắn, tag health, sGTM tự host hay dịch vụ, nơi lưu sự kiện ngoài Postgres OLTP), kèm kế hoạch PR mỗi PR một việc.
+Bước 1 — COUNCIL (comment đề xuất vào #1387 rồi làm luôn theo khuyến nghị): ADR-22 đang Draft và ghi «Deferred cho An Vinh»; owner 08/12/2026 23:54 ưu tiên theo dõi chuyển đổi cho các website như An Vinh → trình đề xuất chấp nhận ADR-22, bỏ Deferred, chốt các mục §7 của spec (dedup event_id, consent theo nhóm, preview không bắn, tag health, sGTM tự host hay dịch vụ, nơi lưu sự kiện ngoài Postgres OLTP), kèm kế hoạch PR mỗi PR một việc.
 Sau khi duyệt, thứ tự gợi ý: site_integrations + RLS + secret mã hóa + màn port 1:1 → partial storefront + CSP theo công cụ bật + consent (đối chiếu Luật Bảo vệ dữ liệu cá nhân 91/2025/QH15 và Nghị định 356/2025/NĐ-CP — đã thay Nghị định 13/2023 từ 01/01/2026; đồng ý phải lưu được để kiểm chứng thời điểm và nội dung) → collector + fan-out máy chủ → attribution lead → webhook CRM có ký HMAC + thử lại → khung chat nhúng.
 Hiệu năng: mặc định không thẻ nào bật; job cwv (LCP ≤ 1.5s, JS ≤ 30KB của mình) phải xanh trên trang đo; đo thêm một lần khi bật GA4 + Meta Pixel và báo con số.
 Bảo mật: mọi dữ liệu theo site_id + RLS; khóa bí mật không ra trình duyệt; settings.manage cho mọi thao tác ghi; Livewire public method authorize + validate; collector giới hạn tốc độ/kích thước/schema.
