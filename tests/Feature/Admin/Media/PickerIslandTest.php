@@ -170,19 +170,25 @@ it('keeps the picker\'s busy frame on the page, hidden, for the browser to show 
     expect((string) file_get_contents(resource_path('js/app.js')))->toContain("import './admin-picker-wait.js';");
 });
 
-/** The picker's waiting frame in a page's HTML. */
-function pickerWaitFrame(string $html): string
+/**
+ * The picker's waiting frame in a page's HTML, with the words it carries for the browser to draw.
+ *
+ * @return array{tag: string, words: array<string, string>, upload: string}
+ */
+function pickerWaitFrame(string $html): array
 {
-    $start = strpos($html, '<div data-picker-wait');
-    expect($start)->not->toBeFalse();
-    // the frame's own closing tag is the first one back at the start of a line
-    preg_match('/^<div data-picker-wait.*?\n<\/div>\n/s', substr($html, (int) $start), $m);
+    preg_match('/<div data-picker-wait[^>]*><\/div>/', $html, $m);
     expect($m)->not->toBeEmpty();
+    preg_match('/data-t="([^"]*)"/', $m[0], $t);
+    preg_match('/data-upload="([01])"/', $m[0], $u);
+    $words = json_decode(html_entity_decode($t[1] ?? '', ENT_QUOTES), true);
+    expect($words)->toBeArray();
 
-    return $m[0];
+    /** @var array<string, string> $words */
+    return ['tag' => $m[0], 'words' => $words, 'upload' => $u[1] ?? ''];
 }
 
-it('draws the waiting frame as board 13 does: the fixed words at once, grey blocks for the library, no counts, and its slow and failed states', function (): void {
+it('sends the waiting frame light: board 13\'s words for the browser to draw it with, the drawing itself never', function (): void {
     $editor = User::factory()->create();
     $reader = User::factory()->create();
 
@@ -190,34 +196,37 @@ it('draws the waiting frame as board 13 does: the fixed words at once, grey bloc
         grantRole($editor, 'editor', ['entries.create', 'entries.edit.any', 'media.view', 'media.upload']);
         grantRole($reader, 'reviewer', ['entries.create', 'entries.edit.any', 'media.view']);
 
-        $frame = pickerWaitFrame(Livewire::actingAs($editor->fresh())->test(EntryEditor::class)->html());
-        expect($frame)
+        $html = Livewire::actingAs($editor->fresh())->test(EntryEditor::class)->html();
+        $frame = pickerWaitFrame($html);
+        expect($frame['tag'])
             ->toContain('data-state="loading"', 'aria-busy="true"')
-            // a redraw of the island keeps the frame's state (shown, slow, failed): only its insides are redrawn
-            ->toContain('wire:key="media-picker-wait" wire:ignore.self')
-            ->toMatch('/<div role="status" class="[^"]*group-data-\\[state=slow\\]:flex"/')
-            ->toContain(e(__('media.picker_title')), e(__('media.picker_subtitle')))
-            // both tabs by name, the library chosen (every open lands there), with no count
-            ->toContain(e(__('media.picker_tab_upload')), e(__('media.picker_tab_library')))
-            ->not->toMatch('/rounded-\[10px\][^>]*>\s*\d/')
-            ->toContain('>'.e(__('media.picker_cancel')).'</button>')
-            ->toContain('role="status" class="sr-only group-data-[state=failed]:hidden">'.e(__('media.picker_wait_status')))
-            // grey blocks where the library goes: six folder lines, the filter bar's two, twelve tiles with a name line each
-            ->and(substr_count($frame, 'class="mp-sk'))->toBe(6 + 2 + 12 * 2)
-            ->and($frame)->toContain('max-[599.98px]:hidden')
-            // grey blocks alone leave nothing to reach by keyboard, so the body only scrolls once it has buttons
-            ->toContain('overflow-hidden bg-surface group-data-[state=failed]:overflow-auto group-data-[state=slow]:overflow-auto')
-            // slow: the line and «Tải lại», shown only in that state
-            ->toMatch('/hidden[^"]*group-data-\[state=slow\]:flex[^>]*>.*?'.preg_quote(e(__('media.picker_wait_slow')), '/').'.*?data-wait-retry[^>]*>'.preg_quote(e(__('media.picker_wait_reload')), '/').'</s')
-            // failed: an alert with «Thử lại» and «Đóng», shown only in that state
-            ->toMatch('/role="alert" class="[^"]*hidden[^"]*group-data-\[state=failed\]:block">.*?'.preg_quote(e(__('media.picker_wait_failed')), '/').'.*?'.preg_quote(e(__('media.picker_wait_failed_hint')), '/').'.*?data-wait-retry[^>]*>'.preg_quote(e(__('media.picker_wait_retry')), '/').'<.*?data-wait-close[^>]*>'.preg_quote(e(__('media.picker_wait_close')), '/').'</s')
-            ->and(substr_count($frame, 'data-wait-close'))->toBe(3);   // ✕, «Đóng», «Hủy»
+            // a redraw of the island leaves the frame as the browser set it (shown, slow, failed, drawn)
+            ->toContain('wire:key="media-picker-wait" wire:ignore ')
+            ->and(strlen($frame['tag']))->toBeLessThan(2048)
+            // grey blocks and the slow / failed parts are drawn in the browser, not sent
+            ->and($html)->not->toContain('mp-sk')
+            ->and($frame['upload'])->toBe('1')
+            ->and($frame['words'])->toBe([
+                'title' => __('media.picker_title'),
+                'subtitle' => __('media.picker_subtitle'),
+                'dismiss' => __('admin.dismiss'),
+                'upload' => __('media.picker_tab_upload'),
+                'library' => __('media.picker_tab_library'),
+                'status' => __('media.picker_wait_status'),
+                'slow' => __('media.picker_wait_slow'),
+                'reload' => __('media.picker_wait_reload'),
+                'failed' => __('media.picker_wait_failed'),
+                'hint' => __('media.picker_wait_failed_hint'),
+                'retry' => __('media.picker_wait_retry'),
+                'close' => __('media.picker_wait_close'),
+                'cancel' => __('media.picker_cancel'),
+            ]);
 
-        // who may not upload sees no tab bar, and the library's own subtitle
+        // who may not upload gets no tab bar (not even its words), and the library's own subtitle
         $readerFrame = pickerWaitFrame(Livewire::actingAs($reader->fresh())->test(EntryEditor::class)->html());
-        expect($readerFrame)
-            ->toContain(e(__('media.picker_subtitle_library')))
-            ->not->toContain(e(__('media.picker_tab_upload')));
+        expect($readerFrame['upload'])->toBe('0')
+            ->and($readerFrame['words'])->not->toHaveKeys(['upload', 'library'])
+            ->and($readerFrame['words']['subtitle'])->toBe(__('media.picker_subtitle_library'));
     });
 
     // the light running over the blocks stops for who asks for less motion

@@ -53,11 +53,38 @@ function focusOpener(frame) {
     }
 }
 
+// the frame's inside lives in its own file (admin-picker-wait-frame.js), fetched as soon as a page
+// has a picker, so admin pages without one never load it
+let draw = null;
+let drawing = null;
+export function loadDrawing() {
+    drawing ??= import('./admin-picker-wait-frame.js').then((m) => {
+        draw = m.build;
+        return draw;
+    });
+    return drawing;
+}
+
+function drawn(frame) {
+    if (draw) {
+        draw(frame);
+        return;
+    }
+    // clicked before the file arrived (a few milliseconds): the backdrop now, the inside when it lands
+    loadDrawing().then((build) => {
+        build(frame);
+        if (! frame.hidden && frame.dataset.state === 'failed') {
+            frame.querySelector('[role="alert"] [data-wait-retry]')?.focus();
+        }
+    }, () => {});
+}
+
 function show(wait, doc) {
     const frame = wait.frame;
     if (! frame) {
         return;
     }
+    drawn(frame);
     if (! frame.pickerOnKey) {
         // a new run of the frame (not a «Tải lại» in it): remember where the user was
         const active = doc.activeElement;
@@ -235,6 +262,9 @@ export function guard({ action, onFinish, onError, onFailure }, doc = document) 
 
 let hooked = false;
 function hook() {
+    if (document.querySelector('[data-picker-wait]')) {
+        loadDrawing().catch(() => {});
+    }
     if (hooked || typeof window.Livewire?.interceptAction !== 'function') {
         return;
     }
@@ -242,3 +272,9 @@ function hook() {
     window.Livewire.interceptAction((args) => guard(args));
 }
 document.addEventListener('livewire:init', hook);
+// a page reached through wire:navigate fetches the drawing too, before its first click
+document.addEventListener('livewire:navigated', () => {
+    if (document.querySelector('[data-picker-wait]')) {
+        loadDrawing().catch(() => {});
+    }
+});

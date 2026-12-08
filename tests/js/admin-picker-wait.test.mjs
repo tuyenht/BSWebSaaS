@@ -1,4 +1,5 @@
-// The «Chọn ảnh» picker's waiting frame and double-click guard (resources/js/admin-picker-wait.js):
+// The «Chọn ảnh» picker's waiting frame and double-click guard (resources/js/admin-picker-wait.js, its
+// drawing in admin-picker-wait-frame.js):
 // `node --test tests/js/admin-picker-wait.test.mjs`.
 import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
@@ -8,19 +9,29 @@ const dom = new JSDOM(`<!doctype html><html><body>
   <div id="host" wire:id="h1">
     <button id="cover" wire:island="mediaPicker" wire:click="openCoverPicker">Chọn ảnh</button>
     <button id="block" wire:island="mediaPicker" wire:click="openBlockImagePicker">Chọn ảnh</button>
-    <div id="wait" data-picker-wait hidden data-state="loading" aria-busy="true"><div id="panel">
-      <button id="reload" data-wait-retry>Tải lại</button><button id="cancel" data-wait-close>Hủy</button>
-      <div role="alert"><button id="retryFailed" data-wait-retry>Thử lại</button><button id="closeFailed" data-wait-close>Đóng</button></div>
-    </div></div>
+    <div id="wait" data-picker-wait hidden data-state="loading" aria-busy="true" data-upload="1"
+         data-t='{"title":"Chọn ảnh","subtitle":"Chọn từ thư viện","dismiss":"Đóng","upload":"Tải lên tệp mới","library":"Thư viện ảnh","status":"Đang mở hộp chọn ảnh…","slow":"Đang mở lâu hơn thường lệ <b>","reload":"Tải lại","failed":"Chưa mở được hộp chọn ảnh","hint":"Có thể mạng đang chập chờn.","retry":"Thử lại","close":"Đóng","cancel":"Hủy"}'></div>
     <div id="child" wire:id="c1"><div id="childWait" data-picker-wait hidden></div></div>
   </div>
 </body></html>`);
 const { window } = dom;
 globalThis.window = window;
 globalThis.document = window.document;
-const { guard, forPicker, opens, QUIET_MS, SLOW_MS } = await import('../../resources/js/admin-picker-wait.js');
+const { guard, forPicker, opens, loadDrawing, QUIET_MS, SLOW_MS } = await import('../../resources/js/admin-picker-wait.js');
+const { build } = await import('../../resources/js/admin-picker-wait-frame.js');
+// a page with a picker fetches the frame's drawing at once; the tests start once it is in
+assert.equal(await loadDrawing(), build);
 const doc = window.document;
-const $ = (id) => doc.getElementById(id);
+// the frame's parts, as admin-picker-wait.js draws them on its first show
+const PARTS = {
+    panel: () => doc.querySelector('#wait > div'),
+    x: () => doc.querySelector('#wait [data-wait-close]'),
+    cancel: () => [...doc.querySelectorAll('#wait [data-wait-close]')].at(-1),
+    reload: () => doc.querySelector('#wait [role="status"] [data-wait-retry]'),
+    retryFailed: () => doc.querySelector('#wait [role="alert"] [data-wait-retry]'),
+    closeFailed: () => doc.querySelector('#wait [role="alert"] [data-wait-close]'),
+};
+const $ = (id) => (PARTS[id] ? PARTS[id]() : doc.getElementById(id));
 // the turns «Tải lại» / «Thử lại» send again: $wire.$island(name, options)[method](...params), as Livewire
 // would, each going through the guard as a new action
 const sent = [];
@@ -262,7 +273,7 @@ test('«Thử lại» sends the same opener again as a new turn, once however of
     assert.deepEqual([sent[0].name, sent[0].options, sent[0].method, sent[0].params], ['mediaPicker', { name: 'mediaPicker', mode: 'morph' }, 'openBlockImagePicker', ['0.props.bg_image']]);
     assert.equal(state(), 'loading');
     assert.equal($('wait').hidden, false);
-    assert.equal(doc.activeElement, $('cancel'), 'focus stays in the frame while the new turn is on its way');
+    assert.equal(doc.activeElement, $('x'), 'focus stays in the frame while the new turn is on its way');
     // while the new turn is on its way, the page's openers stay blocked
     const other = action('openCoverPicker', { el: $('cover') });
     other.run();
@@ -379,4 +390,59 @@ test('a hidden frame listens to nothing, and a frame redrawn hidden while it wai
     assert.equal($('wait').hidden, false, 'the failure is shown, not left on a hidden frame');
     click('closeFailed');
     assert.equal($('wait').pickerOnKey, null);
+});
+
+test('the frame draws its inside once, from its words: title, both tabs with no count, grey library blocks, the slow and failed parts', () => {
+    const frame = $('wait');
+    build(frame);
+    const inside = frame.innerHTML;
+    build(frame);
+    assert.equal(frame.innerHTML, inside, 'drawn once');
+    const text = frame.textContent;
+    for (const words of ['Chọn ảnh', 'Chọn từ thư viện', 'Tải lên tệp mới', 'Thư viện ảnh', 'Đang mở hộp chọn ảnh…', 'Tải lại', 'Chưa mở được hộp chọn ảnh', 'Có thể mạng đang chập chờn.', 'Thử lại', 'Hủy']) {
+        assert.ok(text.includes(words), words);
+    }
+    assert.ok(text.includes('thường lệ <b>') && ! frame.querySelector('b'), 'words are text, never markup');
+    assert.equal(frame.querySelectorAll('span.inline-flex').length, 2);
+    assert.doesNotMatch([...frame.querySelectorAll('span.inline-flex')].map((t) => t.textContent).join(), /\d/);
+    // six folder lines, the filter bar's two, twelve tiles with a name line each; hidden from screen readers
+    assert.equal(frame.querySelectorAll('.mp-sk').length, 6 + 2 + 12 * 2);
+    assert.ok([...frame.querySelectorAll('.mp-sk')].every((b) => b.closest('div[aria-hidden="true"]')));
+    assert.ok(frame.querySelector('[role="status"].group-data-\\[state\\=slow\\]\\:flex [data-wait-retry]'));
+    assert.ok(frame.querySelector('[role="alert"].group-data-\\[state\\=failed\\]\\:block [data-wait-retry]'));
+    assert.equal(frame.querySelectorAll('[data-wait-close]').length, 3, '✕, «Đóng», «Hủy»');
+    assert.equal(frame.querySelector('[data-wait-close]').title, 'Đóng');
+    assert.equal(frame.querySelectorAll('svg[aria-hidden="true"] path[d]').length, 6);
+
+    // who may not upload: no tab bar
+    const reader = doc.createElement('div');
+    reader.dataset.upload = '0';
+    reader.dataset.t = frame.dataset.t;
+    build(reader);
+    assert.equal(reader.querySelectorAll('span.inline-flex').length, 0);
+    assert.equal(reader.querySelectorAll('.mp-sk').length, 32);
+    // broken words never stop the frame
+    const broken = doc.createElement('div');
+    broken.dataset.t = '{';
+    build(broken);
+    assert.equal(broken.querySelectorAll('[data-wait-close]').length, 3);
+});
+
+test('a frame on a part of the page added later is drawn on its first show, and a failure there gets focus on «Thử lại»', async () => {
+    const late = doc.createElement('div');
+    late.setAttribute('wire:id', 'late');
+    late.innerHTML = '<button id="lateOpen">Chọn ảnh</button><div data-picker-wait hidden data-state="loading" data-upload="0" data-t="{}"></div>';
+    doc.body.appendChild(late);
+    const comp = { el: late, $wire: host.$wire };
+    const finish = [];
+    const failure = [];
+    const a = { name: 'openImagePicker', params: [], component: comp, metadata: { island: { name: 'mediaPicker', mode: 'morph' } }, origin: null, cancel() {} };
+    guard({ action: a, onFinish: (cb) => finish.push(cb), onFailure: (cb) => failure.push(cb) }, doc);
+    const frame = late.querySelector('[data-picker-wait]');
+    assert.equal(frame.hidden, false);
+    assert.ok(frame.querySelector('[data-wait-close]'), 'drawn at once once the file is in');
+    failure.forEach((cb) => cb({}));
+    finish.forEach((cb) => cb());
+    assert.equal(doc.activeElement, frame.querySelector('[role="alert"] [data-wait-retry]'));
+    late.remove();
 });
