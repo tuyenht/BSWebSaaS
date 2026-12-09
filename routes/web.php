@@ -81,6 +81,7 @@ use App\Modules\Media\Http\Controllers\MediaUploadController;
 use App\Modules\Storefront\Http\Controllers\FormSubmissionController;
 use App\Modules\Storefront\Http\Controllers\MaintenancePreviewController;
 use App\Modules\Storefront\Http\Controllers\ProductPreviewController;
+use App\Modules\Storefront\Http\Controllers\RecordConsent;
 use App\Modules\Storefront\Http\Controllers\RecordContactClick;
 use App\Modules\Storefront\Http\Controllers\RecordCspReport;
 use App\Modules\Storefront\Http\Controllers\RecordEntryView;
@@ -549,6 +550,15 @@ Route::post('/_click', RecordContactClick::class)
     ->withoutMiddleware([StartSession::class, ShareErrorsFromSession::class, PreventRequestForgery::class])
     ->middleware([SetCurrentSite::class, 'site.active'])
     ->name('storefront.contact-clicks.record');
+
+// ── Storefront consent choices — POST /_consent, sent by the website's own script when a visitor
+//    chooses on the consent banner, changes or withdraws a choice. Public like the taps: no session,
+//    no cookie, no CSRF token; the website is the host's; per-address limits, body capped, the
+//    choice must answer the website's current notice; no address is stored. ──
+Route::post(RecordConsent::PATH, RecordConsent::class)
+    ->withoutMiddleware([StartSession::class, ShareErrorsFromSession::class, PreventRequestForgery::class])
+    ->middleware([SetCurrentSite::class, 'site.active'])
+    ->name('storefront.consent.record');
 
 // ── Storefront policy reports — POST /_csp-report, sent by the visitor's browser when the page's
 //    Content-Security-Policy-Report-Only (the tracking tags' exact hosts, Storefront\Support\PageCsp)
