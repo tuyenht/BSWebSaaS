@@ -23,12 +23,13 @@ use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 
 /**
- * What one website gets of each feature (design 04, «Tính năng»), read-only: what its customer's plan
- * gives, the website's own value when it has one, the value that holds, and how much of it the
+ * What one website gets of each feature (design 04, «Tính năng»), read-only: what its plan gives,
+ * the website's own value when it has one, the value that holds, and how much of it the
  * website already uses. The change itself is SiteFeatures (the console) over OverrideSiteFeature.
  *
  * The value that holds is Entitlement's: the website's own value for a feature one website can hold,
- * else the plan's grant, else the registry default; a switch no plan carries is the website's own
+ * else the plan's grant (the plan the website carries, $planId; the customer's, $customerPlanId, for a
+ * feature of the whole customer), else the registry default; a switch no plan carries is the website's own
  * value or its default. Usage is counted where the database already knows it, as the board names it:
  * the customer's websites (`sites.max`, every website not deleted, as ProvisionSite counts them), the
  * website's own domain names (a name and its www. spelling count once, as AttachDomain does),
@@ -48,10 +49,13 @@ final readonly class SiteFeatureRows
     /**
      * @return list<array{key: string, name: string, kind: 'boolean'|'limit', wide: bool, siteOnly: bool, plan: bool|int, own: bool|int|null, value: bool|int, used: int|null, over: bool, extra: int}>
      */
-    public function rows(Site $site, ?int $planId): array
+    public function rows(Site $site, ?int $planId, ?int $customerPlanId): array
     {
         $siteId = Cast::int($site->getKey());
-        $planValues = $this->plans->values([$planId])[$planId ?? ''] ?? [];
+        // both plans in one read: a feature of the whole customer comes from the customer's plan
+        $values = $this->plans->values([$planId, $customerPlanId]);
+        $planValues = $values[$planId ?? ''] ?? [];
+        $customerValues = $values[$customerPlanId ?? ''] ?? [];
 
         [$read, $bytes] = $this->tenancy->enter($siteId, fn (): array => [
             DB::query()
@@ -84,7 +88,7 @@ final readonly class SiteFeatureRows
         foreach (FeatureRegistry::all() as $key => $feature) {
             $wide = $feature['scope'] !== 'site';
             $siteOnly = FeatureRegistry::siteOnly($key);
-            $plan = $siteOnly ? $feature['default'] : ($planValues[$key] ?? $feature['default']);
+            $plan = $siteOnly ? $feature['default'] : (($wide ? $customerValues : $planValues)[$key] ?? $feature['default']);
             $mine = ! $wide && array_key_exists($key, $own) ? self::coerce($own[$key], $feature['kind']) : null;
             $value = $mine ?? $plan;
             $n = $used[$key] ?? null;

@@ -133,8 +133,9 @@ final readonly class SiteDirectory
     }
 
     /**
-     * Every host name of the platform — or only of the websites whose customer is on $planId — handed
-     * to $each $size at a time, walked by id (never the whole table at once).
+     * Every host name of the platform — or only of the websites on $planId — handed to $each $size at
+     * a time, walked by id (never the whole table at once). A website on the plan is one that carries
+     * it or whose customer is on it: what Entitlement reads from it, whichever of the two it reads.
      *
      * @param  Closure(list<string>): void  $each
      */
@@ -142,9 +143,13 @@ final readonly class SiteDirectory
     {
         $query = Domain::query()->select(['id', 'hostname']);
         if ($planId !== null) {
-            $query->whereIn('site_id', Site::query()->select('sites.id')
-                ->join('tenants', 'tenants.id', '=', 'sites.tenant_id')
-                ->where('tenants.plan_id', $planId));
+            // Two selects joined by UNION, not one OR across sites and tenants: each half is driven by
+            // its own plan index (sites_plan_id_index, tenants_plan_id_index), where the OR would read
+            // every website. Both halves keep the soft-delete scope.
+            $query->whereIn('site_id', Site::query()->select('sites.id')->where('sites.plan_id', $planId)
+                ->union(Site::query()->select('sites.id')
+                    ->join('tenants', 'tenants.id', '=', 'sites.tenant_id')
+                    ->where('tenants.plan_id', $planId)));
         }
 
         $query->chunkById($size, static function (Collection $rows) use ($each): void {

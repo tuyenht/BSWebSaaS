@@ -13,9 +13,10 @@ use App\Modules\Tenancy\Registry\FeatureRegistry;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Give the current website its own value for one feature, over whatever its customer's plan grants
- * (design.md §15.2) — or, with null, take that value away so the plan decides again. The single
- * write path to `site_features`, so the rules hold whoever calls it:
+ * Give the current website its own value for one feature, over whatever its plan grants (the plan
+ * the website carries, else its customer's; design.md §15.2) — or, with null, take that value away
+ * so that plan decides again. The single write path to `site_features`, so the rules hold whoever
+ * calls it:
  *
  *  - the feature exists in the FeatureRegistry;
  *  - a switch takes true/false, a limit takes a whole number from 0 to 999,999,999;
