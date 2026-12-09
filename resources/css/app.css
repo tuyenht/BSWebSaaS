@@ -664,11 +664,18 @@ button:not(:disabled) {
     cursor: pointer;
 }
 
-/* Rich-editor video embed (VideoEmbed::html) — responsive 16:9 without inline layout styles.
+/* Rich-editor video embed (VideoEmbed::html) — responsive 16:9 (or the 4:3 / 1:1 modifier)
+   without inline layout styles.
    The storefront stylesheet must carry the same rule when P2 renders these bodies. */
 .video-embed {
     position: relative;
     aspect-ratio: 16 / 9;
+}
+.video-embed--4x3 {
+    aspect-ratio: 4 / 3;
+}
+.video-embed--1x1 {
+    aspect-ratio: 1;
 }
 .video-embed iframe {
     width: 100%;

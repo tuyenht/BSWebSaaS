@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Theme\Rendering;
 
 use App\Modules\Shared\Support\RichTextSanitizer;
+use App\Modules\Shared\Support\VideoEmbed;
 
 /**
  * Prepares one stored formatted-text value (an `html` prop, ADR-19) for printing. Pure: no query of
@@ -218,7 +219,8 @@ final readonly class RichHtml
             // only a frame carries src in the CMS list: the same players the sanitizer lets through
             'src' => preg_match('~[\x00-\x20\x7F]~', $decoded) !== 1 && preg_match(RichTextSanitizer::SAFE_IFRAME, $decoded) === 1,
             'style' => self::styleLooksSanitized($decoded),
-            'class' => $decoded === 'video-embed',
+            // the video wrapper's classes, one space apart, each on the sanitizer's list
+            'class' => array_all(explode(' ', $decoded), fn (string $class): bool => in_array($class, VideoEmbed::CLASSES, true)),
             default => true,
         };
     }
