@@ -635,3 +635,44 @@ it('reads only the lead’s own website’s tools and tokens', function (): void
     expect($sent)->toContain(LCV_TOKENS['meta'])->toContain(LCV_TOKENS['tiktok'])->toContain(LCV_TOKENS['ga4'])
         ->not->toContain('site-b-');
 });
+
+it('writes a tool\'s once-only key only after the tool took the lead, holding a send lock meanwhile, so a worker killed mid-send leaves the lead to its retry', function (): void {
+    Queue::fake();
+    lcvTools();
+    $during = [];
+    Http::fake(function (HttpRequest $request) use (&$during) {
+        if (parse_url($request->url(), PHP_URL_HOST) === 'graph.facebook.com') {
+            $job = lcvQueued()[0];
+            $key = SendLeadConversion::dedupeKey(1, 'meta', $job->lead->eventId);
+            $during = [
+                'marked' => Cache::has($key),
+                'locked' => ! Cache::lock(SendLeadWebhook::lockKey($key), 5)->get(),
+            ];
+
+            return Http::response(['events_received' => 1]);
+        }
+
+        return Http::response(['code' => 0, 'message' => 'OK'], str_contains($request->url(), 'google') ? 204 : 200);
+    });
+
+    lcvPost('bs_consent=v1.111; '.LCV_GA.'; '.LCV_ADS);
+    lcvRun();
+
+    $eventId = lcvQueued()[0]->lead->eventId;
+    expect($during)->toBe(['marked' => false, 'locked' => true])
+        ->and(Cache::has(SendLeadConversion::dedupeKey(1, 'meta', $eventId)))->toBeTrue()
+        ->and(Cache::lock(SendLeadWebhook::lockKey(SendLeadConversion::dedupeKey(1, 'meta', $eventId)), 5)->get())->toBeTrue();
+});
+
+it('skips a tool while another worker holds its send lock for the same lead', function (): void {
+    Queue::fake();
+    lcvTools();
+    lcvFakeTools();
+
+    lcvPost('bs_consent=v1.111; '.LCV_GA.'; '.LCV_ADS);
+    $eventId = lcvQueued()[0]->lead->eventId;
+    Cache::lock(SendLeadWebhook::lockKey(SendLeadConversion::dedupeKey(1, 'meta', $eventId)), 30)->get();
+
+    expect(lcvRun())->toBe(['ga4', 'tiktok'])
+        ->and(Cache::has(SendLeadConversion::dedupeKey(1, 'meta', $eventId)))->toBeFalse();
+});

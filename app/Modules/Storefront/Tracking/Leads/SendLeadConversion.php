@@ -25,9 +25,11 @@ use Throwable;
  *  - A tool takes the lead when it is switched on, has an id TrackingProviders accepts and its token;
  *    a token only the server copy uses (TrackingProviders::SERVER_SIDE_SECRETS) also needs the
  *    website's `server_side` switch and its plan's `tracking.server_side`.
- *  - Once per tool and lead: a 48-hour key (`tracking:lead:{site}:{provider}:{event id}`) is taken
- *    with an atomic add (SET NX in Valkey) before the send and dropped when the send fails, so a
- *    retry sends what failed and nothing twice.
+ *  - Once per tool and lead, at least once: a short lock (the job's timeout) is held on the tool and
+ *    lead while sending, so two workers never send it together; the 48-hour key
+ *    (`tracking:lead:{site}:{provider}:{event id}`) is written only after the tool took the lead. A
+ *    retry sends what failed, and a worker killed mid-send leaves no key, so the retry sends again;
+ *    the platforms drop the repeat by its event id.
  *  - One tool's failure never stops the others. The job then fails, is retried with growing pauses,
  *    and after the last try lands in failed_jobs. Logs and the failure name the tool, the HTTP status
  *    and the platform's error code — never the token, the hashes or the platform's reply.
@@ -68,12 +70,21 @@ final class SendLeadConversion implements ShouldQueue
         $failed = [];
         foreach ($targets as $provider => $tool) {
             $key = self::dedupeKey($this->lead->siteId, $provider, $this->lead->eventId);
-            if (! Cache::add($key, 1, now()->addHours(self::DEDUPE_HOURS))) {
-                continue;
+            $lock = Cache::lock(SendLeadWebhook::lockKey($key), $this->timeout);
+            if (! $lock->get()) {
+                continue;    // another worker is sending this lead to this tool right now
             }
-            if (! $this->send($provider, $tool['public_id'], $tool['token'])) {
-                Cache::forget($key);
-                $failed[] = $provider;
+            try {
+                if (Cache::has($key)) {
+                    continue;    // already taken
+                }
+                if ($this->send($provider, $tool['public_id'], $tool['token'])) {
+                    Cache::put($key, 1, now()->addHours(self::DEDUPE_HOURS));
+                } else {
+                    $failed[] = $provider;
+                }
+            } finally {
+                $lock->release();
             }
         }
 
@@ -132,7 +143,7 @@ final class SendLeadConversion implements ShouldQueue
             return false;
         }
 
-        // every way out but a taken lead returns false, so the caller always releases the once-only mark
+        // every way out but a taken lead returns false, so the caller writes the once-only key only for a taken lead
         Log::warning('A tracking tool did not take a lead.', [
             'site_id' => $this->lead->siteId, 'provider' => $provider, 'status' => $response->status(),
             'code' => $code, 'attempt' => $this->attempts(),

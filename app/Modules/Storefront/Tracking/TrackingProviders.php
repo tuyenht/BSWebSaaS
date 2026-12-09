@@ -134,7 +134,7 @@ final class TrackingProviders
      * Whether $value (already trimmed) is a well-formed id for the tool: valid UTF-8 with no control
      * character (C0, DEL or C1, as the table's CHECK refuses them), at most ID_MAX characters, and fitting the tool's pattern.
      */
-    public static function accepts(string $key, string $value): bool
+    public static function accepts(string $key, #[\SensitiveParameter] string $value): bool
     {
         $tool = self::get($key);
 
@@ -177,7 +177,7 @@ final class TrackingProviders
      * The name of another tool whose distinctive id $value looks like («Có vẻ đây là ID của …»), when
      * it does not fit $key's own pattern; null otherwise.
      */
-    public static function foreignOwner(string $key, string $value): ?string
+    public static function foreignOwner(string $key, #[\SensitiveParameter] string $value): ?string
     {
         $text = trim($value);
         if ($text === '' || self::accepts($key, $text)) {
