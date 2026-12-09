@@ -15,6 +15,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
+use stdClass;
 
 /**
  * Give an item a new price from a date on (billing_item_prices, append-only; billing-pricing-spec §2.2 b,
@@ -33,9 +34,11 @@ use Illuminate\Support\Facades\DB;
  *    10% or above 35% is allowed with a warning;
  *  - a rise for customers already on the item (apply_to `renewal`, «Khách đang dùng» > 0) starts at
  *    least N days ahead (platform setting, 15 by default, §12.7 a), N recorded on the row. A cut, or a
- *    price for new buyers only, may start today (§5). A rise is a higher monthly price, or a higher
- *    yearly price when both rows offer one, than the price in force for those customers: the newest
- *    `renewal` row (a `new_only` row never reaches them, so it is never the base);
+ *    price for new buyers only, may start today (§5). A customer may hold any earlier price, one bought
+ *    under a `new_only` row included, and a new `renewal` row moves every holder of an older price at
+ *    renewal (§5): so a rise is a higher monthly price than the lowest price any customer could hold
+ *    (every row not cancelled that is or was in force, of any apply_to), or a higher yearly price than
+ *    the lowest yearly price of those rows that offer one;
  *  - the catalog version moves on (§13.4.4) and the trail gets one line, in the same transaction.
  */
 final readonly class SchedulePrice
@@ -101,9 +104,7 @@ final readonly class SchedulePrice
                 $warnings = $item->kind === 'plan' ? self::retailCheck($itemId, $vnd) : [];
 
                 $current = Catalog::priceInForce($itemId, 'renewal');
-                $rise = $current !== null && ($vnd > Cast::int($current->price_vnd)
-                    || ($yearly !== null && $current->yearly_months !== null
-                        && $vnd * $yearly > Cast::int($current->price_vnd) * Cast::int($current->yearly_months)));
+                $rise = self::isRise($itemId, $vnd, $yearly);
                 $notice = null;
                 if ($rise && $applyTo === 'renewal' && Catalog::hasCustomers($item)) {
                     $notice = CatalogSettings::noticeDays();
@@ -132,6 +133,31 @@ final readonly class SchedulePrice
             // another price starting at the very same moment was saved meanwhile
             throw new CatalogChangeRejected('schedule_pending', ['code' => $code]);
         }
+    }
+
+    /**
+     * Whether the price is higher than one some customer on the item may hold. A customer may hold any
+     * earlier price, one bought under a `new_only` row included; the subscriptions are not recorded
+     * yet, so the base is the lowest price of every row not cancelled that is or was in force, of any
+     * apply_to: monthly, and yearly (price × months) among the rows that offer a yearly price.
+     *
+     * An item with no such row has no price anyone holds, so nothing is a rise yet: billing-pricing-spec
+     * §5 (docs/notes/billing-pricing-spec.md:404) moves a customer only to a `renewal` row newer than the
+     * price they hold, and without one there is none to move from.
+     */
+    private static function isRise(int $itemId, int $vnd, ?int $yearly): bool
+    {
+        $held = DB::selectOne(
+            'select min(price_vnd) as monthly, min(price_vnd * yearly_months) filter (where yearly_months is not null) as yearly
+            from billing_item_prices where item_id = ? and cancelled_at is null and effective_from <= now()',
+            [$itemId],
+        );
+        if (! $held instanceof stdClass || $held->monthly === null) {
+            return false;
+        }
+
+        return $vnd > Cast::int($held->monthly)
+            || ($yearly !== null && $held->yearly !== null && $vnd * $yearly > Cast::int($held->yearly));
     }
 
     /** @throws CatalogChangeRejected invalid · past */
