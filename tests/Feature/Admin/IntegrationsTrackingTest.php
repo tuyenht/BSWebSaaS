@@ -356,9 +356,20 @@ it('«Khôi phục» resets the website-wide tracking choices and keeps the tool
             ->set('consentMode', 'strict')->call('toggleServerSide')->call('save')->assertHasNoErrors()
             ->call('restoreDefaults')->assertSet('consentMode', 'mode')->assertSet('serverSide', false);
     });
-    expect(itrTracking())->toBeNull()
+    // back to the defaults, not away: a page prints the website's Google tags only where this setting exists
+    expect(itrTracking())->toEqual(['consent_mode' => 'mode', 'server_side' => false, 'consent_off_at' => null])
         ->and(itrRows()['meta']->public_id)->toBe('481920735560284')
         ->and(app(Tenancy::class)->enter(1, fn () => app(SiteIntegrations::class)->secret('meta')))->toBe(ITR_TOKEN);
+});
+
+it('«Khôi phục» on a website that never saved the page writes no tracking setting', function (): void {
+    $admin = itrAdmin();
+
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        Livewire::actingAs($admin)->test(IntegrationsSettings::class)->call('restoreDefaults')->assertSet('consentMode', 'mode');
+    });
+    // so its pages still read no tools (Storefront\Tracking\GoogleTag)
+    expect(itrTracking())->toBeNull();
 });
 
 it('stores the consent mode and when «Tắt hỏi» was chosen', function (): void {
