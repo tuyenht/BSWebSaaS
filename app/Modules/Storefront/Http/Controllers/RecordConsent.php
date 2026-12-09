@@ -94,7 +94,7 @@ final readonly class RecordConsent
         }
 
         // one visitor's choices are taken one at a time, so two equal requests sent together store once
-        DB::select('select pg_advisory_xact_lock(hashtextextended(?, 0))', ['consent:'.app(CurrentSite::class)->id().':'.$choice['visitor_key']]);
+        DB::select('select pg_advisory_xact_lock(hashtextextended(?, 0))', ['consent:'.$site->id().':'.$choice['visitor_key']]);
         if (! $this->repeatsLatest($choice, $notice->id)) {
             ConsentRecord::query()->create([
                 'visitor_key' => $choice['visitor_key'],

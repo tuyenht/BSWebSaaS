@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Storefront\Http\Controllers\RecordConsent;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Testing\TestResponse;
@@ -206,6 +207,22 @@ it('refuses a body over the cap, by its length and by reading no further than th
     rcPost($this, str_pad($padded, RecordConsent::MAX_BODY, ' '))->assertNoContent();
 
     expect(rcRows())->toHaveCount(1);
+});
+
+it('takes one visitor’s choices one at a time, locking that visitor on this website before it checks for a repeat', function (): void {
+    $queries = [];
+    DB::listen(function (QueryExecuted $q) use (&$queries): void {
+        $queries[] = [$q->sql, $q->bindings];
+    });
+
+    rcPost($this, rcJson())->assertNoContent();
+
+    $key = rcChoice()['visitor_key'];
+    $lock = array_search(true, array_map(fn (array $q): bool => str_contains($q[0], 'pg_advisory_xact_lock') && $q[1] === ['consent:1:'.$key], $queries), true);
+    $read = array_search(true, array_map(fn (array $q): bool => str_contains($q[0], 'from "consent_records"'), $queries), true);
+    expect($lock)->toBeInt()
+        ->and($read)->toBeInt()
+        ->and($lock)->toBeLessThan($read);
 });
 
 it('takes a choice from a visitor who brings the session cookie, such as one who has just sent a form', function (): void {
