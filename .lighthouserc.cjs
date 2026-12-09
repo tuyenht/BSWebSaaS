@@ -31,7 +31,8 @@ module.exports = {
       // the news list, and two pages site:seed-measurement adds: /do-kiem (slider, card grids,
       // contact cards) and /ban-tin (a news card grid with child-category chips).
       url: [`${origin}/`, `${origin}/lien-he`, `${origin}/tin-tuc`, `${origin}/do-kiem`, `${origin}/ban-tin`,
-        `${origin}/khanh-thanh-xuong-moi`, `${origin}/do-kiem-gioi-thieu`, `${origin}/do-kiem-noi-dung`, `${origin}/do-kiem-thuong-mai`],
+        `${origin}/khanh-thanh-xuong-moi`, `${origin}/do-kiem-gioi-thieu`, `${origin}/do-kiem-noi-dung`, `${origin}/do-kiem-thuong-mai`,
+        `${origin}/dao-tao-may-5-truc`, `${origin}/do-ga-kiem-tap-lo`],
       numberOfRuns: 3,
       // No startServerCommand: the job's "Serve the storefront over HTTP/2 + TLS" step has already
       // started PHP's built-in server behind scripts/cwv-serve.php (gzips HTML, CSS and JS the way
@@ -52,6 +53,9 @@ module.exports = {
       // (6 runs): LCP 1351–1422 ms, JS at most 4.9 KB.
       assertMatrix: [
         { matchingUrlPattern: '/do-kiem$', assertions: budgets('warn') },
+        // Joined 08/12 at the owner's request: a post in a child category and a product's page. LCP and JS warn until
+        // their own CI samples show headroom; accessibility, best practices and SEO gate at 100 from today.
+        { matchingUrlPattern: '/(dao-tao-may-5-truc|do-ga-kiem-tap-lo)$', assertions: budgets('warn') },
         { matchingUrlPattern: '^https?://[^/]+(/|/lien-he|/tin-tuc|/ban-tin|/khanh-thanh-xuong-moi|/do-kiem-gioi-thieu|/do-kiem-noi-dung|/do-kiem-thuong-mai)$', assertions: budgets('error') },
       ],
     },
