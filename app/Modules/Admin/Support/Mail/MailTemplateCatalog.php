@@ -64,7 +64,7 @@ final class MailTemplateCatalog
             'required' => ['{accept_url}'],
         ],
         'contact' => [
-            'group' => 'contact', 'icon' => 'ri-mail-check', 'kind' => self::SWITCH, 'i18n' => true, 'wired' => false, 'module' => 'contacts',
+            'group' => 'contact', 'icon' => 'ri-mail-check', 'kind' => self::SWITCH, 'i18n' => true, 'wired' => true, 'module' => 'contacts',
             'vars' => ['{customer_name}', '{site_name}', '{contact_email}', '{hotline}'],
             'required' => [],
         ],

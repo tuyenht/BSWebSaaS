@@ -83,8 +83,8 @@ it('moves a row to the Trash at once, and «Hoàn tác» brings it back', functi
         $page = tuPage($owner, 'Giới thiệu');
         $other = tuPage($owner, 'Liên hệ');
         $list = Livewire::actingAs($owner)->test(Index::class)->assertOk();
-        expect($list->html())->toContain("wire:click=\"trash('{$page->ulid}')\"")
-            ->and($list->html())->not->toContain(__('entries.trash_confirm', ['noun' => __('entries.noun_page')]));
+        expect(listMenusOpen($list->html()))->toContain("wire:click=\"trash('{$page->ulid}')\"")
+            ->and(listMenusOpen($list->html()))->not->toContain(__('entries.trash_confirm', ['noun' => __('entries.noun_page')]));
 
         $list->call('trash', $page->ulid)->assertOk()
             ->assertNotDispatched('entries-ask-trash')
@@ -378,7 +378,7 @@ it('counts on each bulk button the rows it would act on, with the reasons for th
         // a viewer: no bar at all
         $list = Livewire::actingAs($viewer)->test(Index::class)->set('selected', $all);
         expect($list->viewData('bulk'))->toBe([])
-            ->and($list->html())->not->toContain('data-guide="bulk-bar"');
+            ->and(listMenusOpen($list->html()))->not->toContain('data-guide="bulk-bar"');
 
         // a button with nothing to do says why instead of running
         $list = Livewire::actingAs($own)->test(Index::class)->set('selected', [$theirLive->ulid]);
@@ -437,7 +437,7 @@ it('says on a trashed row how many days it has before it is deleted for good', f
             Entry::withTrashed()->whereKey($page->id)->toBase()->update(['deleted_at' => now()->subDays($ago)->subHour()->utc()->toDateTimeString().'+00']);
         }
 
-        $html = Livewire::actingAs($owner)->test(Index::class)->call('setTab', 'trash')->html();
+        $html = listMenusOpen(Livewire::actingAs($owner)->test(Index::class)->call('setTab', 'trash')->html());
         expect($html)->toContain('Tự xóa vĩnh viễn sau 29 ngày')
             ->and($html)->toContain('Tự xóa vĩnh viễn sau 9 ngày')
             ->and($html)->toContain(__('entries.trash_goes_today'));

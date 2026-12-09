@@ -22,12 +22,15 @@ final class MailTemplateMail
         private readonly MailTemplates $templates,
         private readonly MailTemplateRenderer $renderer,
         private readonly MailBrand $brand,
+        private readonly MailTemplateDefaults $defaults,
     ) {}
 
     /**
      * @param  array<string, string>  $values  the mail's own `{name}` values (the website's are added)
+     * @param  bool  $orDefault  a mail with no wording of its own in code: while nothing is stored, its
+     *                           wording from MailTemplateDefaults (what the editor shows as the original)
      */
-    public function message(string $key, array $values, ?string $locale = null): ?MailMessage
+    public function message(string $key, array $values, ?string $locale = null, bool $orDefault = false): ?MailMessage
     {
         $locale ??= app()->getLocale();
         try {
@@ -37,8 +40,13 @@ final class MailTemplateMail
             $template = DB::transaction(fn (): ?array => $this->templates->stored($key, $locale));
         } catch (Throwable $e) {
             report($e);
-
-            return null;
+            if (! $orDefault) {
+                return null;
+            }
+            $template = null;
+        }
+        if ($template === null && $orDefault) {
+            $template = [...$this->defaults->for($key, $locale), 'locale' => $locale];
         }
         if ($template === null) {
             return null;
