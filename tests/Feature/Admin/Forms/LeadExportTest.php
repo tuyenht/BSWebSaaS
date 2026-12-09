@@ -28,7 +28,7 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 /*
  * «Tải danh sách về máy» in «Khách liên hệ»: a member who manages leads types their password (or
  * their authenticator code) again, gets a one-time pass that lives 60 seconds and is bound to them,
- * the website and the filter shown, and the browser downloads the CSV of that filter. The file is
+ * the website and the filter shown, and the browser downloads the file of that filter. The file is
  * streamed chunk by chunk, each chunk in its own tenant transaction; one audit row (no personal
  * data) is written before the first byte, one more when the file is done. Another website's leads
  * never appear, support staff signed in for a member never take the file, and a member who only
@@ -110,15 +110,22 @@ function exportPath(User $user, string $secret = 'password', array $set = []): s
     });
 }
 
-/** @return list<list<string>> the CSV's lines, BOM checked and dropped */
-function exportRows(string $csv): array
+/** The file's text: the UTF-16LE byte-order mark checked and dropped, the rest decoded to UTF-8. */
+function exportText(string $file): string
 {
-    expect(substr($csv, 0, 3))->toBe("\xEF\xBB\xBF");
+    expect(substr($file, 0, 2))->toBe("\xFF\xFE");
+
+    return mb_convert_encoding(substr($file, 2), 'UTF-8', 'UTF-16LE');
+}
+
+/** @return list<list<string>> the file's lines, split on tabs */
+function exportRows(string $file): array
+{
     $handle = fopen('php://memory', 'r+');
-    fwrite($handle, substr($csv, 3));
+    fwrite($handle, exportText($file));
     rewind($handle);
     $rows = [];
-    while (($row = fgetcsv($handle, null, ',', '"', '')) !== false) {
+    while (($row = fgetcsv($handle, null, "\t", '"', '')) !== false) {
         $rows[] = array_map(strval(...), $row);
     }
 
@@ -141,7 +148,7 @@ it('downloads the CSV of this website\'s leads once, after the password, with th
 
     $response = $this->actingAs($manager)->get('http://a.test'.$path);
     $response->assertOk()
-        ->assertHeader('Content-Type', 'text/csv; charset=UTF-8')
+        ->assertHeader('Content-Type', 'text/csv; charset=UTF-16LE')
         ->assertHeader('X-Content-Type-Options', 'nosniff');
     expect((string) $response->headers->get('Content-Disposition'))->toMatch('/^attachment; filename="lien-he-\d{2}-\d{2}-\d{4}\.csv"$/')
         ->and((string) $response->headers->get('Cache-Control'))->toContain('no-store');
@@ -149,8 +156,9 @@ it('downloads the CSV of this website\'s leads once, after the password, with th
     expect(exportAudits('forms.leads.exported'))->toHaveCount(1)
         ->and(exportAudits('forms.leads.export_finished'))->toHaveCount(0);
 
-    $csv = $response->streamedContent();
-    $rows = exportRows($csv);
+    $file = $response->streamedContent();
+    $csv = exportText($file);
+    $rows = exportRows($file);
     expect($rows[0])->toBe([__('leads.csv_ref'), __('leads.csv_name'), __('leads.csv_email'), __('leads.csv_phone'), __('leads.csv_form'),
         __('leads.csv_page'), __('leads.csv_sent'), __('leads.csv_status'), __('leads.csv_answers')])
         ->and(array_column(array_slice($rows, 1), 1))->toEqualCanonicalizing(['Nguyễn Thị Hoa', 'Trần Văn Bình']);
@@ -281,12 +289,13 @@ it('keeps the leading zero of a phone number by writing it as a text formula, an
         ->and(LeadCsvExport::cell('@'))->toBe("'@");
 });
 
-it('writes the phone of a lead as ="0912345678", which the CSV parses back unchanged', function (): void {
+it('writes the phone of a lead as ="0912345678", which the file parses back unchanged', function (): void {
     $manager = exportManager();
     exportLead(1, 'Khách có số', ['phone' => '0912345678']);
 
-    $csv = $this->actingAs($manager)->get('http://a.test'.exportPath($manager))->assertOk()->streamedContent();
-    $rows = exportRows($csv);
+    $file = $this->actingAs($manager)->get('http://a.test'.exportPath($manager))->assertOk()->streamedContent();
+    $csv = exportText($file);
+    $rows = exportRows($file);
 
     expect($csv)->toContain('"=""0912345678"""')
         ->and($rows[1][3])->toBe('="0912345678"');
@@ -542,4 +551,39 @@ it('writes the form name and the answers of the CSV in the site default language
     expect($rows[1][4])->toBe('Inquiry')
         ->and($rows[1][8])->toContain('Company')->not->toContain('Firma')
         ->and($rows[1][8])->toContain('Stainless')->not->toContain('Edelstahl');
+});
+
+it('writes a tab-separated UTF-16LE file that keeps commas, semicolons, tabs, line breaks and accents inside one cell', function (): void {
+    $manager = exportManager();
+    exportLead(1, 'Đặng Thị Ánh', ['phone' => '0912345678', 'email' => 'anh@example.test',
+        'data' => ['name' => 'Đặng Thị Ánh', 'message' => "Giá, số lượng; giao hàng\tgấp\nXin gọi lại \"sớm\""]]);
+
+    $file = $this->actingAs($manager)->get('http://a.test'.exportPath($manager))->assertOk()->streamedContent();
+    $text = exportText($file);
+    $rows = exportRows($file);
+    $row = collect($rows)->firstWhere(1, 'Đặng Thị Ánh');
+
+    expect(substr($file, 0, 2))->toBe("\xFF\xFE")
+        // every unit after the BOM is two bytes, and a line ends in a line feed unit
+        ->and(strlen($file) % 2)->toBe(0)
+        ->and(mb_check_encoding(substr($file, 2), 'UTF-16LE'))->toBeTrue()
+        // the header has nine cells split on tabs
+        ->and($rows[0])->toHaveCount(9)
+        ->and(substr_count(strtok($text, "\n"), "\t"))->toBe(8)
+        ->and($row)->toHaveCount(9)
+        ->and($row[1])->toBe('Đặng Thị Ánh')
+        ->and($row[2])->toBe('anh@example.test')
+        ->and($row[3])->toBe('="0912345678"')
+        // commas and semicolons stay in the answers cell; the tab and the line break are quoted
+        ->and($row[8])->toContain('Giá, số lượng; giao hàng'."\t".'gấp'."\n".'Xin gọi lại "sớm"');
+});
+
+it('ends an unfinished file with its warning line in the same UTF-16LE encoding', function (): void {
+    $out = fopen('php://memory', 'w+b');
+    fwrite($out, "\xFF\xFE");
+    app(LeadCsvExport::class)->unfinished($out);
+    rewind($out);
+    $file = (string) stream_get_contents($out);
+
+    expect(exportRows($file))->toBe([[__('leads.csv_unfinished')]]);
 });

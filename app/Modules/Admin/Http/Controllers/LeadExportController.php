@@ -95,7 +95,7 @@ final class LeadExportController
                 set_time_limit($limit);
             }
         }, 200, [
-            'Content-Type' => 'text/csv; charset=UTF-8',
+            'Content-Type' => 'text/csv; charset=UTF-16LE',
             'Content-Disposition' => 'attachment; filename="'.$name.'"',
             'X-Content-Type-Options' => 'nosniff',
             'Cache-Control' => 'no-store, private',
