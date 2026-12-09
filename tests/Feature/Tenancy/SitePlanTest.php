@@ -191,7 +191,8 @@ it('goes down and up again cleanly, each twice, and waits for a lock only briefl
 
 /**
  * A second session of the privileged role, outside Laravel, that can send a query without waiting for
- * it. It is ended $idle after it last did something inside an open transaction.
+ * it. It is ended $idle after it last did something inside an open transaction, and gives up any lock
+ * it waits for after 10s, so a test that goes wrong fails instead of hanging.
  */
 function spSession(string $idle): Connection
 {
@@ -202,8 +203,56 @@ function spSession(string $idle): Connection
     expect($conn)->toBeInstanceOf(Connection::class);
     assert($conn instanceof Connection);
     pg_query($conn, "SET idle_in_transaction_session_timeout = '{$idle}'");
+    pg_query($conn, "SET lock_timeout = '10s'");
 
     return $conn;
+}
+
+/**
+ * Sends, on $conn (inside its open transaction), what commits that transaction as soon as a backend
+ * that $waiter picks out (an SQL condition on a pg_locks row `l` of that backend) waits for it. No sleep
+ * decides the order: it polls every 10ms, and fails the transaction (spFinish() is then false) if
+ * nothing has waited after 20s. pg_locks, not pg_stat_activity: the latter is read once per
+ * transaction, so a loop inside one would never see the other backend start to wait.
+ */
+function spCommitOnceWaitedFor(Connection $conn, string $waiter): void
+{
+    pg_send_query($conn, sprintf(<<<'SQL'
+        DO $$
+        BEGIN
+            FOR i IN 1..2000 LOOP
+                IF EXISTS (SELECT 1 FROM pg_locks l WHERE (%s) AND pg_backend_pid() = ANY (pg_blocking_pids(l.pid))) THEN
+                    RETURN;
+                END IF;
+                PERFORM pg_sleep(0.01);
+            END LOOP;
+            RAISE EXCEPTION 'nothing waited for this transaction';
+        END $$;
+        COMMIT
+        SQL, $waiter));
+}
+
+/**
+ * Runs $work on the app connection inside one transaction, with $before given that connection's backend
+ * pid first: PgBouncer (transaction mode) hands the connection a backend per transaction, so only inside
+ * one is the pid that runs $work known in advance. $work's own transactions become savepoints; each
+ * statement still reads what was committed when it starts, as it would on its own.
+ */
+function spOnOneBackend(Closure $before, Closure $work): mixed
+{
+    $app = DB::connection();
+    $app->beginTransaction();
+    try {
+        $before((int) $app->scalar('select pg_backend_pid()'));
+        $result = $work();
+        $app->commit();
+
+        return $result;
+    } finally {
+        while ($app->transactionLevel() > 0) {
+            $app->rollBack();
+        }
+    }
 }
 
 /** Every result of what $conn sent last, then the session closed; true when none failed. */
@@ -343,6 +392,66 @@ it('drops an index an interrupted build left INVALID, then builds it again', fun
     }
 })->skip(getenv('CI') !== 'true', 'drops and builds an index on sites: runs on CI\'s own database only');
 
+it('drops the column taking sites before plans, and holding sites waits for plans only briefly', function (): void {
+    /** @var Migration $add */
+    $add = require database_path(SP_ADD);
+    /** @var Migration $index */
+    $index = require database_path(SP_INDEX);
+    $admin = DB::connection('pgsql_admin');
+    $migration = (int) $admin->scalar('select pg_backend_pid()');
+    $holder = null;
+
+    try {
+        spAsAdmin(fn () => $index->down());
+        // one try, and a lock wait longer than the holder keeps its tables: only a deadlock can fail it
+        $add->attempts = 1;
+        $add->lockWait = '10s';
+        $admin->statement("SET deadlock_timeout = '2s'");
+
+        // a request reading sites, then plans: down() waits for sites holding nothing on plans, so the
+        // request gets plans and ends. Taking plans first, down() would close a deadlock and fail here
+        $holder = spDeadlockHolder($migration, '1s');
+        spAsAdmin(fn () => $add->down());
+        $requestGotBoth = true;
+        while (($result = pg_get_result($holder)) !== false) {
+            $requestGotBoth = $requestGotBoth && in_array(pg_result_status($result), [PGSQL_TUPLES_OK, PGSQL_COMMAND_OK], true);
+        }
+        @pg_close($holder);
+        $holder = null;
+        expect($requestGotBoth)->toBeTrue()
+            ->and(spSchema())->toBe(['column' => null, 'key' => null, 'index' => null]);
+
+        // a long read of plans: holding sites, down() waits for plans only $heldLockWait, not $lockWait,
+        // and lets go of sites with nothing changed
+        spAsAdmin(fn () => $add->up());
+        $add->heldLockWait = '200ms';
+        $app = DB::connection();
+        $app->beginTransaction();
+        try {
+            $app->statement('LOCK TABLE plans IN ACCESS SHARE MODE');
+            $started = microtime(true);
+            spAsAdmin(fn () => expect(fn () => $add->down())->toThrow(RuntimeException::class, 'lock timeout (55P03) while dropping sites.plan_id, on try 1 of 1'));
+            $waited = microtime(true) - $started;
+        } finally {
+            $app->rollBack();
+        }
+        expect($waited)->toBeLessThan(5.0)
+            ->and(spSchema()['column'])->not->toBeNull()
+            ->and(spSchema()['key'])->not->toBeNull();
+    } finally {
+        if ($holder !== null) {
+            @pg_close($holder);
+        }
+        $admin->statement('RESET deadlock_timeout');
+        $add->lockWait = '3s';
+        spAsAdmin(function () use ($add, $index): void {
+            $add->up();
+            $index->up();
+        });
+    }
+    expect(spSchema())->toBe(SP_SCHEMA);
+})->skip(getenv('CI') !== 'true', 'drops and re-adds a column of sites: runs on CI\'s own database only');
+
 it('puts every website of the customer, trashed ones too, on the plan in the same transaction, and no other customer\'s', function (): void {
     $plan = spPlan('Pro');
     DB::connection('pgsql_admin')->table('sites')->where('id', 2)->update(['deleted_at' => now()]);
@@ -420,6 +529,64 @@ it('gives a new website its customer\'s plan, and none to the website of a custo
         ->and($onPlan->fresh()?->plan?->is($plan))->toBeTrue()
         ->and($none->tenant_id)->not->toBe(1)
         ->and(Site::query()->whereKey($none->id)->value('plan_id'))->toBeNull()
+        ->and(spDrift())->toBe(0);
+});
+
+it('gives a new website the plan a change committed while the website waited for its customer', function (): void {
+    $old = spPlan('Cũ', ['sites.max' => 5]);
+    $new = spPlan('Mới', ['sites.max' => 5]);
+    app(ChangeCustomerPlan::class)->handle(Tenant::query()->findOrFail(1), $old, 'Ký hợp đồng');
+
+    // a change to «Mới», written as ChangeCustomerPlan writes it (the customer locked, then its
+    // websites) and not committed yet. It commits once the new website's run waits for the customer's
+    // row (ProvisionSite runs several transactions and enters the website's context, so it is picked
+    // out by what it waits for, the tuple lock it holds on tenants while it waits, not by a pid)
+    $change = spSession('30s');
+    pg_query($change, 'BEGIN');
+    pg_query($change, 'SELECT id FROM tenants WHERE id = 1 FOR UPDATE');
+    pg_query($change, "UPDATE tenants SET plan_id = {$new->id} WHERE id = 1");
+    pg_query($change, "UPDATE sites SET plan_id = {$new->id} WHERE tenant_id = 1");
+    spCommitOnceWaitedFor($change, "l.locktype = 'tuple' AND l.relation = 'tenants'::regclass");
+
+    try {
+        $site = spProvision(1, 'sp5.platform.test');
+    } finally {
+        $committed = spFinish($change);
+    }
+
+    expect($committed)->toBeTrue()
+        ->and(Site::query()->whereKey($site->id)->value('plan_id'))->toBe($new->id)
+        ->and(spDrift())->toBe(0);
+});
+
+it('puts a website made just before a plan change on the plan the change gives', function (): void {
+    $old = spPlan('Cũ', ['sites.max' => 5]);
+    $new = spPlan('Mới', ['sites.max' => 5]);
+    app(ChangeCustomerPlan::class)->handle(Tenant::query()->findOrFail(1), $old, 'Ký hợp đồng');
+
+    // a new website, written as ProvisionSite writes it (the customer locked, its plan read under the
+    // lock) and not committed yet. It commits once the plan change's own backend waits for it
+    $provision = spSession('30s');
+    pg_query($provision, 'BEGIN');
+    $plan = pg_fetch_result(pg_query($provision, 'SELECT plan_id FROM tenants WHERE id = 1 FOR UPDATE'), 0, 0);
+    $made = (int) pg_fetch_result(pg_query_params(
+        $provision,
+        "INSERT INTO sites (ulid, tenant_id, name, status, plan_id, created_at, updated_at) VALUES ($1, 1, 'Mới', 'provisioning', $2, now(), now()) RETURNING id",
+        [(string) Str::ulid(), $plan],
+    ), 0, 0);
+    expect((int) $plan)->toBe($old->id);
+
+    try {
+        spOnOneBackend(
+            fn (int $change) => spCommitOnceWaitedFor($provision, "l.pid = {$change}"),
+            fn () => app(ChangeCustomerPlan::class)->handle(Tenant::query()->findOrFail(1), $new, 'Nâng cấp'),
+        );
+    } finally {
+        $committed = spFinish($provision);
+    }
+
+    expect($committed)->toBeTrue()
+        ->and(spSitePlans()[$made])->toBe($new->id)
         ->and(spDrift())->toBe(0);
 });
 
@@ -549,22 +716,13 @@ it('lets a plan change that commits while a backfill batch runs win', function (
     pg_query($change, 'SELECT id FROM tenants WHERE id = 1 FOR UPDATE');
     pg_query($change, 'UPDATE tenants SET plan_id = NULL WHERE id = 1');
     pg_query($change, 'UPDATE sites SET plan_id = NULL WHERE tenant_id = 1');
-    pg_send_query($change, <<<'SQL'
-        DO $$
-        BEGIN
-            FOR i IN 1..2000 LOOP
-                IF EXISTS (SELECT 1 FROM pg_locks l WHERE NOT l.granted AND pg_backend_pid() = ANY (pg_blocking_pids(l.pid))) THEN
-                    RETURN;
-                END IF;
-                PERFORM pg_sleep(0.01);
-            END LOOP;
-            RAISE EXCEPTION 'the backfill never waited for the plan change';
-        END $$;
-        COMMIT
-        SQL);
 
     try {
-        $this->artisan('tenancy:backfill-site-plans', $options)->assertSuccessful();
+        // the change commits once the backfill's own backend waits for it, not any other
+        spOnOneBackend(
+            fn (int $backfill) => spCommitOnceWaitedFor($change, "l.pid = {$backfill}"),
+            fn () => $this->artisan('tenancy:backfill-site-plans', $options)->assertSuccessful()->run(),
+        );
     } finally {
         $committed = spFinish($change);
     }
