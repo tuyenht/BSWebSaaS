@@ -1343,6 +1343,7 @@
     "admin.em_rm_kind_two_factor_disabled": "2段階認証の無効化",
     "admin.em_rm_kind_email_verification": "メールアドレスの確認",
     "admin.em_rm_kind_lead": "新しいお問い合わせ",
+    "admin.em_rm_kind_lead_ack": "お問い合わせ受付の確認",
     "admin.em_rm_kind_invitation": "メンバーの招待",
     "admin.em_rm_kind_domain_notice": "ドメインのお知らせ",
     "admin.em_rm_kind_domain_help": "ドメイン設定の依頼",
@@ -10319,5 +10320,5 @@
     "entries.ai.cancel_none": "翻訳を取り消しました — AI語数は使われていません。",
     "entries.ai.done_many": ":count件の版を翻訳しました。AI語数:words語を使用、残り:left語。",
     "entries.ai.err_held": "このウェブサイトの他の翻訳が今月最後のAI語数を使用中です — AI語数は使われていません。それらが終わってから再度お試しください。",
-    "admin.mt_customer_fallback": "お客"
+    "admin.mt_customer_fallback": "お客様"
 }

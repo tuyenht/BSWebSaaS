@@ -1343,6 +1343,7 @@
     "admin.em_rm_kind_two_factor_disabled": "Tắt xác minh hai bước",
     "admin.em_rm_kind_email_verification": "Xác minh địa chỉ email",
     "admin.em_rm_kind_lead": "Có liên hệ mới",
+    "admin.em_rm_kind_lead_ack": "Xác nhận đã nhận liên hệ",
     "admin.em_rm_kind_invitation": "Lời mời thành viên",
     "admin.em_rm_kind_domain_notice": "Thông báo tên miền",
     "admin.em_rm_kind_domain_help": "Nhờ trỏ giúp tên miền",

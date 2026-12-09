@@ -1343,6 +1343,7 @@
     "admin.em_rm_kind_two_factor_disabled": "两步验证已关闭",
     "admin.em_rm_kind_email_verification": "验证邮箱地址",
     "admin.em_rm_kind_lead": "新的联系",
+    "admin.em_rm_kind_lead_ack": "联系确认",
     "admin.em_rm_kind_invitation": "成员邀请",
     "admin.em_rm_kind_domain_notice": "域名通知",
     "admin.em_rm_kind_domain_help": "域名设置协助请求",

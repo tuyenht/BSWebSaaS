@@ -187,8 +187,14 @@ it('greets with a plain word when the name reads like an address', function (str
     'a phone number' => ['Gọi 0909123456', 'bạn'],
     'symbols' => ['Lãi 0% → vay ngay!', 'bạn'],
     'too long' => [str_repeat('Ánh ', 20), 'bạn'],
+    'a spaced domain with any ending' => ['spam . club', 'bạn'],
+    'a letter that imitates a dot' => ['vaytienꓸcom', 'bạn'],
+    'a word with a dot' => ['Mr. Bình', 'bạn'],
     'a plain name' => ['Nguyễn Văn A. Bình', 'Nguyễn Văn A. Bình'],
     'an apostrophe' => ["O'Neil Trần", "O'Neil Trần"],
+    'initials' => ['Nguyễn T. Ly', 'Nguyễn T. Ly'],
+    'a short last word' => ['Lê V. To', 'Lê V. To'],
+    'Japanese' => ['山田 太郎', '山田 太郎'],
     'one line' => ["Khách\nA", 'Khách A'],
 ]);
 
@@ -242,6 +248,7 @@ it('drops a confirmation held back for more than a day and a half', function ():
 });
 
 it('falls back to the original wording when the template cannot be read', function (): void {
+    app(Tenancy::class)->enter(1, fn () => app(MailTemplateStore::class)->put('contact', 'vi', 'Chúng tôi đã nhận thư của {customer_name}', '<p>Lời riêng của website</p>'));
     Queue::fake();
     lackSubmit();
     $job = lackQueued()[0];
@@ -254,7 +261,23 @@ it('falls back to the original wording when the template cannot be read', functi
         }
     });
 
-    expect(lackMail($job))->toContain('Cảm ơn bạn đã liên hệ');
+    $mail = lackMail($job);
+
+    expect($armed)->toBeFalse()
+        ->and($mail)->toContain('Cảm ơn bạn đã liên hệ')
+        ->and($mail)->not->toContain('Lời riêng của website');
+});
+
+it('sends a website no more confirmations a day than its daily mail limit', function (): void {
+    DB::connection('pgsql_admin')->table('site_features')->insert(['site_id' => 1, 'feature_key' => 'mail.platform_daily', 'value' => '2', 'created_at' => now(), 'updated_at' => now()]);
+    Queue::fake();
+
+    foreach ([1, 2, 3] as $n) {
+        RateLimiter::clear('lead-submit:'.app(Tenancy::class)->enter(1, fn () => Form::query()->value('id')).'|127.0.0.1');
+        lackSubmit(['email' => "khach{$n}@example.test"]);
+    }
+
+    expect(lackQueued())->toHaveCount(2);
 });
 
 it('keeps the lead and logs the confirmation that could not be queued', function (): void {
