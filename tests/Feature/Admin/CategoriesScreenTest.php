@@ -616,7 +616,7 @@ it('draws the screen: the header, the theme\'s templates and each row carrying i
     [$book, $app] = cxIn(1, fn (): array => [cxCreate('Ấn <b>phẩm</b> mới', $this->root), cxCreate('Ứng dụng số', $this->root)]);
 
     $html = $this->actingAs($this->editor->fresh())->get('http://a.test/admin/taxonomies?section=tin-tuc')->assertOk()
-        ->assertSee(__('categories.title', ['section' => 'Tin tức']))
+        ->assertSee(__('categories.title', ['section' => 'Tin tức', 'lower' => 'tin tức']))
         ->assertSee(__('categories.ui_add'))
         // below 768 the add button shows «+ Thêm», its name still «Thêm chuyên mục»
         ->assertSee('<span class="max-md:sr-only">'.e(__('categories.ui_add')).'</span><span class="md:hidden" aria-hidden="true">'.e(__('admin.list.add_short')).'</span>', false)
@@ -1059,4 +1059,89 @@ it('counts the items of the list each block kind\'s schema names, whatever that 
     ];
 
     expect(array_column(CategoryBands::names($blocks), 'items'))->toBe([3, 2, 1, 0, 1, 0, 1, 0, 0]);
+});
+
+/** The class tokens of the first element $xpath finds in $html. */
+function cxClassesAt(string $html, string $xpath): array
+{
+    $node = cxNodeAt($html, $xpath);
+
+    return preg_split('/\s+/', trim($node->getAttribute('class'))) ?: [];
+}
+
+function cxNodeAt(string $html, string $xpath): DOMElement
+{
+    $dom = new DOMDocument;
+    @$dom->loadHTML('<?xml encoding="utf-8"?>'.$html, LIBXML_NOERROR);
+    $node = (new DOMXPath($dom))->query($xpath)?->item(0);
+    expect($node)->toBeInstanceOf(DOMElement::class, 'nothing matches '.$xpath);
+
+    /** @var DOMElement $node */
+    return $node;
+}
+
+it('heads the screen with board 10\'s words: «Chuyên mục tin tức» and its line', function (): void {
+    cxIn(1, fn (): Taxonomy => cxCreate('Tin công ty', $this->root));
+
+    $html = $this->actingAs($this->editor->fresh())->withSession(['locale' => 'vi'])->get('http://a.test/admin/taxonomies?section=tin-tuc')->assertOk()->getContent();
+
+    expect(cxNodeAt($html, '//h1')->textContent)->toContain('Chuyên mục tin tức')->not->toContain('·')
+        ->and($html)->toContain('Nhóm tin tức theo chủ đề để khách tìm dễ hơn và đường dẫn gọn hơn.')
+        ->not->toContain('Chuyên mục giúp khách tìm');
+});
+
+it('ends the role note with the roles that only pick categories when writing, open from 900px', function (): void {
+    cxIn(1, function (): void {
+        foreach ([['author', 30, ['entries.view', 'entries.create']], ['contributor', 20, ['entries.view', 'entries.create']],
+            ['editor', 50, ['entries.view', 'entries.create', 'taxonomies.manage']], ['viewer', 10, ['entries.view']], ['Thực tập', 5, ['entries.create']]] as [$name, $level, $permissions]) {
+            grantRole(User::factory()->create(), $name, $permissions);
+            Role::query()->where('site_id', 1)->where('name', $name)->update(['is_system' => $name !== 'Thực tập', 'level' => $level]);
+        }
+        cxCreate('Tin công ty', $this->root);
+    });
+    cxIn(2, fn () => grantRole(User::factory()->create(), 'Cây bút B', ['entries.create']));
+    app(TeamContext::class)->forget();
+
+    $html = $this->actingAs($this->editor->fresh())->withSession(['locale' => 'vi'])->get('http://a.test/admin/taxonomies?section=tin-tuc')->assertOk()->getContent();
+
+    // highest level first, the site's own roles only; the editor and the viewer are not named
+    $sum = cxNodeAt($html, '//*[@data-cm-role-sum]');
+    expect(trim($sum->textContent))->toBe('Người viết, Cộng tác viên, Thực tập: chỉ chọn chuyên mục khi viết bài')
+        ->and($html)->not->toContain('Cây bút B');
+    // the words and the roles sit after the role's chip in the one note; below 900px «Chi tiết quyền» opens them
+    $note = $sum->parentNode;
+    expect($note)->toBeInstanceOf(DOMElement::class)
+        ->and($note->getAttribute('role'))->toBe('note');
+    foreach (['//*[@data-cm-role-text]', '//*[@data-cm-role-sum]'] as $part) {
+        $el = cxNodeAt($html, $part);
+        expect($el->hasAttribute('x-show'))->toBeFalse()
+            ->and($el->getAttribute('x-bind:class'))->toBe("{ '@max-[56.24rem]:hidden': ! roleOpen }")
+            ->and(cxClassesAt($html, $part))->not->toContain('hidden');
+    }
+    expect(cxClassesAt($html, '//*[@data-cm-role-text]'))->toContain('@min-[56.25rem]:grow')
+        ->and(cxClassesAt($html, '//*[@role="note"]/button[contains(@*[name()="x-on:click"], "roleOpen")]'))->toContain('@min-[56.25rem]:hidden');
+});
+
+it('keeps the search, «Lọc» and an edged «Thu gọn» on one tools row below 900px, as board 10 draws it', function (): void {
+    cxIn(1, fn (): Taxonomy => cxCreate('Sự kiện', cxCreate('Tin công ty', $this->root)));
+
+    $html = $this->actingAs($this->editor->fresh())->withSession(['locale' => 'vi'])->get('http://a.test/admin/taxonomies?section=tin-tuc')->assertOk()->getContent();
+
+    $box = cxNodeAt($html, '//div[@data-cm-qbox]');
+    $filter = cxNodeAt($html, '//button[@data-guide="chips"]');
+    $fold = cxNodeAt($html, '//button[@data-cm-fold]');
+    // the three share one row: the same parent
+    expect($filter->parentNode?->getNodePath())->toBe($box->parentNode?->getNodePath())->and($fold->parentNode?->getNodePath())->toBe($box->parentNode?->getNodePath());
+    // the field may narrow to 6rem below 900px (16rem and up stays as it was), its hint shortening to what fits
+    expect(cxClassesAt($html, '//div[@data-cm-qbox]'))->toContain('@max-[56.24rem]:basis-24')->toContain('@max-[56.24rem]:min-w-24')->toContain('min-w-48')
+        ->and($box->getAttribute('x-data'))->toContain('Tìm chuyên mục')->toContain('\u0022Tìm\u0022]')
+        // the short hint is bound, not written, so a re-render of the screen keeps it
+        ->and($box->getAttribute('x-init'))->toContain('ph = hints.find(')->not->toContain('.placeholder =')
+        ->and(cxNodeAt($html, '//div[@data-cm-qbox]//input[@data-cm-q]')->getAttribute('x-bind:placeholder'))->toBe('ph');
+    // «Thu gọn» wears the field edge on the card fill below 900px, and stays the plain ghost button wider
+    $foldClasses = cxClassesAt($html, '//button[@data-cm-fold]');
+    expect($foldClasses)->toContain('@max-[56.24rem]:border')->toContain('@max-[56.24rem]:border-border-input')->toContain('@max-[56.24rem]:bg-surface')
+        ->toContain('text-accent')->not->toContain('border')->not->toContain('border-border-input');
+    // a ghost button without framed-narrow is unchanged
+    expect(cxClassesAt($html, '//*[@role="note"]/button[contains(@*[name()="x-on:click"], "roleOpen")]'))->not->toContain('@max-[56.24rem]:border');
 });

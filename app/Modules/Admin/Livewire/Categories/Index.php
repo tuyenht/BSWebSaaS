@@ -32,6 +32,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Services\MediaUrlResolver;
+use App\Modules\Rbac\Models\Role;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
@@ -389,6 +390,7 @@ final class Index extends Component
             'detailLayouts' => $this->detailLayouts($found === null || $found['root'] !== null),
             'role' => RoleLabel::topOf($actor),
             'limitNames' => $limits === null ? null : $this->namesOf($limits, $main),
+            'pickOnly' => $found === null ? [] : $this->pickOnlyRoles($found['root'] === null),
             'listUrl' => $found !== null && $found['root'] === null ? route('admin.catalog.index') : route('admin.entries.index', $found !== null ? ['section' => $found['key']] : []),
             // "Liên hệ hỗ trợ" on the locked state: the platform's support mailbox
             'supportMail' => $state === 'locked' ? (Cast::string(config('support.mailbox')) ?: Cast::string(config('mail.from.address'))) : '',
@@ -452,6 +454,25 @@ final class Index extends Component
         sort($names);
 
         return array_values(array_unique($names));
+    }
+
+    /**
+     * The website's roles that add to this section but do not manage its categories, as people
+     * read them, highest first: the role note's «Người viết, Cộng tác viên: chỉ chọn chuyên mục
+     * khi viết bài» (board 10). Writing a post is `entries.create`, adding a product
+     * `catalog.manage`; the owner manages categories. One query, at most 20 roles.
+     *
+     * @return list<string>
+     */
+    private function pickOnlyRoles(bool $products): array
+    {
+        $adds = $products ? 'catalog.manage' : 'entries.create';
+        $roles = Role::query()->where('site_id', app(CurrentSite::class)->id())->where('name', '<>', 'owner')
+            ->whereHas('permissions', fn ($p) => $p->where('name', $adds))
+            ->whereDoesntHave('permissions', fn ($p) => $p->where('name', 'taxonomies.manage'))
+            ->select(['id', 'name', 'is_system', 'level'])->orderByDesc('level')->orderBy('name')->limit(20)->get();
+
+        return array_values($roles->map(fn (Role $role): string => RoleLabel::for($role))->all());
     }
 
     /**

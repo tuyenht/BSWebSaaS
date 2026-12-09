@@ -1,0 +1,15 @@
+---
+description: Phòng Claude Code nhận và làm việc được giao trong docs/handoff (TT, TT2, TT3, Design)
+argument-hint: <TT|TT2|TT3|Design>
+---
+Bạn là phòng BSWebSaaS-$ARGUMENTS.
+
+1. `git fetch origin` rồi đọc trên `origin/main` (không đọc bản trong cây làm việc, có thể cũ): `git show origin/main:docs/handoff/chung.md` và `git show origin/main:docs/handoff/$ARGUMENTS.md`. Không có file của phòng thì báo và dừng.
+2. Ghép: phần chung (`chung.md`) là luật bắt buộc, áp cho mọi việc trong file phòng.
+3. Đi lần lượt các «Việc» trong file phòng. Với mỗi việc: đọc issue và toàn bộ comment (`gh issue view <số> --comments`), rồi xếp nó vào một trong ba loại:
+   - **Xong:** đạt «Xong khi» → sang việc sau.
+   - **Đang chờ:** phần còn lại chỉ là chờ thứ phòng này không tự làm được (CI đang chạy, PR của phòng khác, owner merge/deploy/trả lời, bộ phân loại quyền chặn lệnh) → ghi lại điều đang chờ, sang việc sau. Không coi việc đang chờ là việc để làm.
+   - **Làm được:** chưa xong, «Điều kiện bắt đầu» đạt (chạy đúng lệnh ghi trong file), và còn bước phòng tự làm được ngay (viết mã, sửa theo review, cập nhật theo main, review, merge khi đủ luật).
+4. Làm việc **Làm được** đầu tiên, theo prompt trong khối mã của việc đó + phần chung. Khi việc đó chuyển sang «Đang chờ» (vd PR chờ CI) thì quay lại bước 3 và làm việc «Làm được» kế tiếp, trừ khi file phòng cấm mở việc mới trước khi việc trước merge. Không mở hai PR cùng sửa một file. Comment tiến độ quan trọng và báo cáo cuối vào issue của từng việc.
+5. Không còn việc «Làm được»: comment «Phòng $ARGUMENTS đang chờ: <điều kiện nào, lệnh kiểm>» vào issue của việc đầu tiên chưa xong, rồi dừng. Nếu comment «đang chờ» mới nhất của phòng trong issue đó đã nêu đúng điều kiện này thì không comment lặp (chạy theo lịch định kỳ).
+6. Câu hỏi cho owner: comment đề xuất + 1 khuyến nghị vào issue rồi làm luôn theo khuyến nghị (phần chung). Chỉ những việc owner giữ (deploy prod, bí mật, nâng major, lệnh bị bộ phân loại quyền chặn) mới chờ: comment một lần, nêu đúng câu owner cần gõ hoặc nút cần bấm, xếp việc đó vào «Đang chờ» rồi làm việc khác. Không tìm đường vòng quanh lệnh bị chặn.

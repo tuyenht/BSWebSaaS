@@ -64,6 +64,12 @@ it('seeds the measurement page and the news card grid', function (): void {
         ->and($news)->toContain('<a class="sf-chips__chip" href="/tin-nganh">Tin ngành</a>');
     $this->get('http://cwv.platform.test/tin-cong-ty')->assertOk();
 
+    // The measured post and product pages: a post in a child category marks that category current in
+    // the tinted side box (brand text on the tint, the contrast that failed on a live post, 08/12).
+    $post = $this->get('http://cwv.platform.test'.SeedMeasurementSite::CHILD_POST_PATH)->assertOk()->getContent();
+    expect($post)->toMatch('#<section class="slot-categories[^"]*".*?aria-current="page"><span class="slot-categories__name">Tin công ty</span>#s');
+    $this->get('http://cwv.platform.test'.SeedMeasurementSite::PRODUCT_PATH)->assertOk()->assertSee('Đồ gá kiểm bảng táp-lô');
+
     // The main menu has a parent with two sub-links: the phone-menu contrast pass needs them (tap-check.mjs).
     $home = $this->get('http://cwv.platform.test/')->assertOk()->getContent();
     expect($home)->toMatch('#<div class="sf-nav__panel" id="msm-\\d+">.*?<a class="sf-nav__sublink"\\s+href="/thiet-ke-do-ga"\\s*>(?:<span class="sf-nav__t">)?Thiết kế đồ gá(?:</span>)?</a>.*?<a class="sf-nav__sublink"\\s+href="/gia-cong-cnc"\\s*>(?:<span class="sf-nav__t">)?Gia công CNC(?:</span>)?</a>#s');

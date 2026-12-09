@@ -9,6 +9,7 @@ use App\Modules\Admin\Support\Leads\LeadExportTicket;
 use App\Modules\Admin\Support\Leads\LeadFileRows;
 use App\Modules\Admin\Support\Leads\LeadListQuery;
 use App\Modules\Audit\Facades\Audit;
+use App\Modules\Cms\Routing\FormPagePaths;
 use App\Modules\Forms\Actions\EraseLead;
 use App\Modules\Forms\Actions\SetFormStatus;
 use App\Modules\Forms\Models\Form;
@@ -24,6 +25,7 @@ use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Models\SiteSetting;
@@ -686,6 +688,7 @@ final class Inbox extends Component
                     ? new Collection
                     : $open->files()->select(['id', 'ulid', 'form_submission_id', 'field_key', 'original_name', 'size_bytes', 'status'])->get());
                 $formIds = array_values($forms->pluck('id')->map(fn (mixed $id): int => Cast::int($id))->all());
+                $any = $counts['all'] + $counts['spam'] + $counts[LeadListQuery::TRASH] > 0 || $this->filtering() || $this->leadsExist($hidden);
 
                 return [
                     'forms' => $forms,
@@ -697,13 +700,15 @@ final class Inbox extends Component
                     'total' => $this->filtering() ? $list->total($this->tab) : null,
                     // the ticked leads still in what is shown, with their status (the bar's counts)
                     'picked' => $canManage && $this->selected !== [] && $this->tab !== LeadListQuery::TRASH ? $this->pickedStatuses($list) : [],
-                    'any' => $counts['all'] + $counts['spam'] + $counts[LeadListQuery::TRASH] > 0 || $this->filtering() || $this->leadsExist($hidden),
+                    'any' => $any,
+                    // «Xem trang Liên hệ» on the empty card: a page visitors open the contact form on
+                    'contactPage' => $any ? null : $this->contactPage($forms),
                 ];
             });
         } catch (QueryException $e) {
             report($e);
             $read = ['forms' => new Collection, 'counts' => array_fill_keys([...LeadListQuery::TABS, LeadListQuery::TRASH], 0), 'rows' => new Collection, 'open' => null,
-                'formCounts' => null, 'whenCounts' => [], 'total' => null, 'picked' => [], 'any' => true, 'failed' => true];
+                'formCounts' => null, 'whenCounts' => [], 'total' => null, 'picked' => [], 'any' => true, 'contactPage' => null, 'failed' => true];
         }
 
         $this->selected = array_keys($read['picked']);
@@ -722,6 +727,7 @@ final class Inbox extends Component
             'total' => $read['total'],
             'picked' => $read['picked'],
             'empty' => ! $read['any'],
+            'contactPage' => $read['contactPage'],
             'failed' => $read['failed'] ?? false,
             'canManage' => $canManage,
             'support' => app(SupportSession::class)->active(),
@@ -901,6 +907,23 @@ final class Inbox extends Component
     {
         abort_unless($this->entitled(), 403);
         abort_unless(Gate::allows('forms.manage'), 403);
+    }
+
+    /**
+     * The public address of one page a visitor sees the website's own contact form on (the site's
+     * default language first), or null while no such page is open to visitors.
+     *
+     * @param  Collection<int, Form>  $forms
+     */
+    private function contactPage(Collection $forms): ?string
+    {
+        $contact = $forms->first(fn (Form $form): bool => $form->isSystem());
+        if ($contact === null) {
+            return null;
+        }
+        $id = Cast::int($contact->id);
+
+        return app(FormPagePaths::class)->of([$id], app(SiteLocale::class)->default())[$id] ?? null;
     }
 
     /**
