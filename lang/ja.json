@@ -2808,6 +2808,7 @@
     "admin.no_domains": "ドメインなし",
     "forms.lead_email_subject": ":form から新しいお問い合わせ",
     "forms.lead_email_intro": "「:form」フォームから新しいお問い合わせが届きました。",
+    "forms.lead_email_open": "この問い合わせを開く",
     "forms.lead_email_outro": "管理画面にログインして内容を確認し、返信してください。",
     "forms.lead_email_files": "添付ファイル :count 件 — 管理画面でお問い合わせを開いて確認・ダウンロードしてください。",
     "forms.lead_default_name": "お問い合わせフォーム",
