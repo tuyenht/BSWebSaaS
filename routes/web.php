@@ -53,6 +53,7 @@ use App\Modules\Admin\Livewire\Platform\Audit\Index as AuditIndex;
 use App\Modules\Admin\Livewire\Platform\Notifications as PlatformNotifications;
 use App\Modules\Admin\Livewire\Platform\Plans\Edit as PlanEdit;
 use App\Modules\Admin\Livewire\Platform\Plans\Index as PlansIndex;
+use App\Modules\Admin\Livewire\Platform\Pricing\Index as PricingIndex;
 use App\Modules\Admin\Livewire\Platform\Sites\Detail as SiteDetail;
 use App\Modules\Admin\Livewire\Platform\Sites\Index as SiteIndex;
 use App\Modules\Admin\Livewire\Platform\Support\Index as SupportSessionsIndex;
@@ -227,6 +228,10 @@ Route::domain((string) config('tenancy.platform_host'))
         Route::get('/plans', PlansIndex::class)->name('platform.plans.index');
         Route::get('/plans/new', PlanEdit::class)->name('platform.plans.create');
         Route::get('/plans/{key}', PlanEdit::class)->where('key', '[A-Za-z0-9_-]{1,64}')->name('platform.plans.edit');
+        // «Giá & bán hàng»: the sales catalog's prices, plans built from features, AI packs, services and their
+        // names per language; seeing it needs platform.billing.manage or platform.tenants.view (read only),
+        // changing it platform.billing.manage (checked by the component on every request, actions included).
+        Route::get('/pricing', PricingIndex::class)->name('platform.pricing.index');
 
         Route::get('/settings/email', EmailSettings::class)->defaults('scope', 'platform')->name('platform.settings.email');
         // The platform's shared Google/Facebook sign-in apps (super_admin only, checked by the component on every request).
