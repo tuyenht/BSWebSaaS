@@ -160,7 +160,8 @@ final readonly class LeadConversions
             if (count($sessions) >= self::GA_STREAMS_MAX) {
                 break;
             }
-            if (preg_match('/\A_ga_([A-Z0-9]{4,20})\z/', $name, $stream) !== 1) {
+            // a numeric cookie name comes back as an int key
+            if (preg_match('/\A_ga_([A-Z0-9]{4,20})\z/', (string) $name, $stream) !== 1) {
                 continue;
             }
             if (preg_match('/\AGS1\.\d+\.(\d{1,20})(?:\.|\z)/', $value, $m) === 1 || preg_match('/\AGS2\.\d+\.s(\d{1,20})(?:\$|\z)/', $value, $m) === 1) {

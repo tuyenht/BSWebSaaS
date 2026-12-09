@@ -369,6 +369,14 @@ it('hashes no email or phone and takes no ad cookie without ads consent', functi
         ->and($lead->analytics)->toBeTrue()->and($lead->ads)->toBeFalse();
 });
 
+it('reads the Analytics session among cookies whose names are numbers', function (): void {
+    Queue::fake();
+
+    lcvPost('1=x; 2=y; bs_consent=v1.100; '.LCV_GA);
+
+    expect(lcvQueued()[0]->lead->gaSessions)->toBe(['ABC123XYZ' => '1765270000']);
+});
+
 it('gives the same lead the same event id, and two leads different ones', function (): void {
     $lead = lcvLead();
     $from = fn (FormSubmission $lead) => app(Tenancy::class)->enter(1, fn () => app(LeadConversions::class)->from(lcvRequest('bs_consent=v1.010'), $lead))->eventId;

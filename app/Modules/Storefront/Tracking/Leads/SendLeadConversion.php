@@ -18,7 +18,7 @@ use Throwable;
 
 /**
  * Sends one lead (LeadConversion) to each of its website's switched-on tools that may take it
- * (LeadDestinations::PROVIDERS), from a worker on the low-priority `tracking` queue.
+ * (LeadDestinations::PROVIDERS), from a worker on the `tracking` queue.
  *
  *  - The website is the one the request ran in (the dispatch), never one named by anything else. The
  *    job enters it for one short read — the tracking setting, the tools with their ids and tokens,
@@ -136,6 +136,10 @@ final class SendLeadConversion implements ShouldQueue
                 ->withHeaders($request['headers'])
                 ->withQueryParameters($request['query'])
                 ->post($request['url'], $request['json']);
+            if (LeadDestinations::accepted($provider, $response)) {
+                return true;
+            }
+            $code = LeadDestinations::errorCode($provider, $response);
         } catch (Throwable $e) {
             // the exception's message may hold the address, and the address may hold the token
             Log::warning('A lead could not reach a tracking tool.', [
@@ -145,12 +149,10 @@ final class SendLeadConversion implements ShouldQueue
             return false;
         }
 
-        if (LeadDestinations::accepted($provider, $response)) {
-            return true;
-        }
+        // every way out but a taken lead returns false, so the caller always releases the once-only mark
         Log::warning('A tracking tool did not take a lead.', [
             'site_id' => $this->lead->siteId, 'provider' => $provider, 'status' => $response->status(),
-            'code' => LeadDestinations::errorCode($provider, $response), 'attempt' => $this->attempts(),
+            'code' => $code, 'attempt' => $this->attempts(),
         ]);
 
         return false;
