@@ -689,7 +689,7 @@ jobs:
       # every block (the sf-anchored switch), so axe checks the colours readers get.
       - name: axe accessibility scan
         run: >-
-          pnpm exec axe "https://${CWV_HOST}/#noi-dung" "https://${CWV_HOST}/lien-he#noi-dung" "https://${CWV_HOST}/tin-tuc#noi-dung" "https://${CWV_HOST}/do-kiem#noi-dung" "https://${CWV_HOST}/ban-tin#noi-dung" "https://${CWV_HOST}/khanh-thanh-xuong-moi#noi-dung" "https://${CWV_HOST}/do-kiem-gioi-thieu#noi-dung" "https://${CWV_HOST}/do-kiem-noi-dung#noi-dung" "https://${CWV_HOST}/do-kiem-thuong-mai#noi-dung"
+          pnpm exec axe "https://${CWV_HOST}/#noi-dung" "https://${CWV_HOST}/lien-he#noi-dung" "https://${CWV_HOST}/tin-tuc#noi-dung" "https://${CWV_HOST}/do-kiem#noi-dung" "https://${CWV_HOST}/ban-tin#noi-dung" "https://${CWV_HOST}/khanh-thanh-xuong-moi#noi-dung" "https://${CWV_HOST}/do-kiem-gioi-thieu#noi-dung" "https://${CWV_HOST}/do-kiem-noi-dung#noi-dung" "https://${CWV_HOST}/do-kiem-thuong-mai#noi-dung" "https://${CWV_HOST}/dao-tao-may-5-truc#noi-dung" "https://${CWV_HOST}/do-ga-kiem-tap-lo#noi-dung"
           --tags wcag2a,wcag2aa
           --chrome-path="${{ steps.chrome.outputs.chrome-path }}"
           --chromedriver-path="${{ steps.chrome.outputs.chromedriver-path }}"
@@ -715,7 +715,7 @@ jobs:
         run: >-
           node scripts/storefront/tap-check.mjs --chrome="${{ steps.chrome.outputs.chrome-path }}" --widths=320,390 --expect-arrows=/do-kiem
           --ignore-certificate-errors
-          "https://${CWV_HOST}/" "https://${CWV_HOST}/lien-he" "https://${CWV_HOST}/tin-tuc" "https://${CWV_HOST}/do-kiem" "https://${CWV_HOST}/ban-tin" "https://${CWV_HOST}/khanh-thanh-xuong-moi" "https://${CWV_HOST}/do-kiem-gioi-thieu" "https://${CWV_HOST}/do-kiem-noi-dung" "https://${CWV_HOST}/do-kiem-thuong-mai"
+          "https://${CWV_HOST}/" "https://${CWV_HOST}/lien-he" "https://${CWV_HOST}/tin-tuc" "https://${CWV_HOST}/do-kiem" "https://${CWV_HOST}/ban-tin" "https://${CWV_HOST}/khanh-thanh-xuong-moi" "https://${CWV_HOST}/do-kiem-gioi-thieu" "https://${CWV_HOST}/do-kiem-noi-dung" "https://${CWV_HOST}/do-kiem-thuong-mai" "https://${CWV_HOST}/dao-tao-may-5-truc" "https://${CWV_HOST}/do-ga-kiem-tap-lo"
 
       # Admin a11y: render the admin screens as a seeded owner (no login, no 2FA, no real env —
       # tests/Tools/RenderAdminPreviewTest.php) and gate them on STRUCTURAL WCAG 2A/2AA with axe in

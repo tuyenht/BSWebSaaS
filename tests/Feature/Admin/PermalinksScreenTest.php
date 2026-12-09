@@ -329,3 +329,27 @@ it('renders in the same number of queries however many post sections the website
     // sample and items) — one read covers the count and sample of every post section
     expect($three)->toBe($one)->and($three)->toBeLessThanOrEqual(26);
 });
+
+it('keeps each format\'s circle on the line of its name, a long name wrapping beside it', function (): void {
+    $manager = plsManager();
+    plsIn(fn () => plsPostSection('tin-tuc', 0));
+
+    $html = plsIn(fn (): string => Livewire::actingAs($manager)->test(Permalinks::class)->html());
+    $doc = new DOMDocument;
+    @$doc->loadHTML('<?xml encoding="utf-8"?>'.$html);
+    $heads = (new DOMXPath($doc))->query('//input[@type="radio" and starts-with(@name, "pl-")]/following-sibling::span[1]');
+    expect($heads)->not->toBeFalse()->and($heads->length)->toBeGreaterThan(3);
+
+    $names = [];
+    foreach ($heads as $head) {
+        $kids = array_values(array_filter(iterator_to_array($head->childNodes), fn (DOMNode $n): bool => $n instanceof DOMElement));
+        // the circle and the name never sit on two rows: the head row does not wrap, the circle
+        // is its first item and the name (with its badge) wraps inside the second
+        expect(preg_split('/\s+/', $head->getAttribute('class')))->not->toContain('flex-wrap')
+            ->and($kids)->toHaveCount(2)
+            ->and($kids[0]->nodeName)->toBe('svg')
+            ->and(preg_split('/\s+/', $kids[1]->getAttribute('class')))->toContain('min-w-0', 'flex-wrap');
+        $names[] = trim((string) $kids[1]->firstElementChild?->textContent);
+    }
+    expect($names)->toContain('Theo cả nhánh chuyên mục', 'Phẳng');
+});

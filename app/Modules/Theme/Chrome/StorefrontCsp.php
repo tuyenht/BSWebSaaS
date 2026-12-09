@@ -34,6 +34,11 @@ namespace App\Modules\Theme\Chrome;
  *   base-uri     'self'            – prevent base-tag injection attacks
  *   form-action  'self'            – constrain POST submission targets
  *
+ * header($extra) adds the sources of the website's tracking tags (Storefront\Tracking\GoogleTag): the
+ * hosts each tag loads from and reports to, and its fixed init script's sha256 hash — never a nonce,
+ * since the edge keeps one page for every visitor and answers 304 by ETag. While a new tag's list is
+ * proved, it is sent as Content-Security-Policy-Report-Only (reporting()) beside a looser enforced one.
+ *
  * withEmbedCode() is the one loosening, for a response that printed the website's extra embed code
  * (Storefront\Support\SiteEmbedCode: its owner switched it on, the visitor has no session). Pasted
  * snippets are inline scripts that load scripts, pixels, beacons, sockets and frames from their
@@ -46,22 +51,47 @@ namespace App\Modules\Theme\Chrome;
  */
 final class StorefrontCsp
 {
-    public static function header(): string
+    /**
+     * The strict policy; $extra adds sources to some directives (the website's tracking tags: their
+     * hosts and their fixed init script's hash), each source once, after the ones already there.
+     * With no $extra the policy is today's, byte for byte.
+     *
+     * @param  array<string, list<string>>  $extra  directive name → sources to add
+     */
+    public static function header(array $extra = []): string
     {
-        $media = implode(' ', self::mediaOrigins());
+        $media = self::mediaOrigins();
 
-        return implode('; ', [
-            "default-src 'self'",
-            trim("img-src 'self' ".$media.' data:'),
-            trim("media-src 'self' ".$media),
-            "style-src 'self' 'unsafe-inline'",
-            "script-src 'self' ".StorefrontChrome::textSizeBootHash().' https://challenges.cloudflare.com https://static.cloudflareinsights.com',
-            "connect-src 'self' https://cloudflareinsights.com",
-            'frame-src https://www.google.com https://challenges.cloudflare.com https://www.youtube-nocookie.com https://player.vimeo.com',
-            "font-src 'self'",
-            "base-uri 'self'",
-            "form-action 'self'",
-        ]);
+        $directives = [
+            'default-src' => ["'self'"],
+            'img-src' => ["'self'", ...$media, 'data:'],
+            'media-src' => ["'self'", ...$media],
+            'style-src' => ["'self'", "'unsafe-inline'"],
+            'script-src' => ["'self'", StorefrontChrome::textSizeBootHash(), 'https://challenges.cloudflare.com', 'https://static.cloudflareinsights.com'],
+            'connect-src' => ["'self'", 'https://cloudflareinsights.com'],
+            'frame-src' => ['https://www.google.com', 'https://challenges.cloudflare.com', 'https://www.youtube-nocookie.com', 'https://player.vimeo.com'],
+            'font-src' => ["'self'"],
+            'base-uri' => ["'self'"],
+            'form-action' => ["'self'"],
+        ];
+        foreach ($extra as $directive => $sources) {
+            if (isset($directives[$directive])) {
+                $directives[$directive] = array_values(array_unique([...$directives[$directive], ...$sources]));
+            }
+        }
+
+        $lines = [];
+        foreach ($directives as $directive => $sources) {
+            $lines[] = $directive.' '.implode(' ', $sources);
+        }
+
+        return implode('; ', $lines);
+    }
+
+    /** $policy with the address a browser sends its violation reports to (for the Report-Only header). */
+    public static function reporting(string $policy, string $uri): string
+    {
+        return $policy.'; report-uri '.$uri;
     }
 
     /** The policy of a response that carries the website's extra embed code (see the class). */

@@ -31,7 +31,7 @@ beforeEach(function (): void {
     // members and their audit rows from earlier tests (fixed emails below would collide)
     DB::connection('pgsql_admin')->statement('truncate users, audit_logs restart identity cascade');
     seedTenancy(); // customer T1 (id 1) with websites A (a.test) and B (b.test)
-    DB::connection('pgsql_admin')->statement('delete from plans');
+    deleteAllPlans();
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
     app(PlatformAccess::class)->forgetMemo();

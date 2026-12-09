@@ -45,3 +45,17 @@ it('draws an outline secondary button as the neutral bordered button of the boar
         expect((string) $this->blade("<x-bs-admin::button variant=\"outline\" color=\"{$color}\">Lưu</x-bs-admin::button>"))->toContain($edge);
     }
 });
+
+it('leaves a mail or phone link to the browser, never to wire:navigate, while a page link still opens in place', function (string $href, bool $navigates): void {
+    $dom = new DOMDocument;
+    @$dom->loadHTML('<?xml encoding="utf-8"?>'.(string) $this->blade('<x-bs-admin::button :href="$href">Mở</x-bs-admin::button>', ['href' => $href]));
+    $link = $dom->getElementsByTagName('a')->item(0);
+
+    expect($link)->not->toBeNull()
+        ->and($link?->getAttribute('href'))->toBe($href)
+        ->and($link?->hasAttribute('wire:navigate'))->toBe($navigates);
+})->with([
+    'mail' => ['mailto:hotro@example.test', false],
+    'phone' => ['tel:+84900000000', false],
+    'admin page' => ['/admin/categories', true],
+]);
