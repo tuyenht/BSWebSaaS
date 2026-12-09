@@ -8,6 +8,7 @@ use App\Modules\Admin\Support\Customers\CustomerPermissions;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Registry\FeatureRegistry;
 
 /**
  * What a platform member may do on the website screens (design 04), read from their platform
@@ -41,6 +42,20 @@ final readonly class SitePermissions
     public function canImpersonate(mixed $user): bool
     {
         return $user instanceof User && $this->platform->can($user, 'platform.sites.impersonate');
+    }
+
+    /**
+     * Giving a website its own value for a feature («Tính năng»), the check SiteFeatures makes:
+     * `platform.entitlements.manage` — managing websites is not enough. A switch no plan carries
+     * (FeatureRegistry::siteOnly) is a super admin's alone; pass its key to ask about it.
+     */
+    public function canOverrideFeatures(User $user, ?string $key = null): bool
+    {
+        if ($this->platform->isSuperAdmin($user)) {
+            return true;
+        }
+
+        return $this->platform->can($user, 'platform.entitlements.manage') && ($key === null || ! FeatureRegistry::siteOnly($key));
     }
 
     /** The note under the header for a member who may see websites but not change them, or null. */

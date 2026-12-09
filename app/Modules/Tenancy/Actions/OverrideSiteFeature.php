@@ -10,6 +10,7 @@ use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\SiteFeature;
 use App\Modules\Tenancy\Models\TenantHistory;
 use App\Modules\Tenancy\Registry\FeatureRegistry;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Give the current website its own value for one feature, over whatever its customer's plan grants
@@ -17,7 +18,7 @@ use App\Modules\Tenancy\Registry\FeatureRegistry;
  * write path to `site_features`, so the rules hold whoever calls it:
  *
  *  - the feature exists in the FeatureRegistry;
- *  - a switch takes true/false, a limit takes a whole number of 0 or more;
+ *  - a switch takes true/false, a limit takes a whole number from 0 to 999,999,999;
  *  - the feature is one a single website can hold: a customer-wide one (how many websites they may
  *    have) is set by the plan only.
  *
@@ -54,6 +55,8 @@ final readonly class OverrideSiteFeature
             throw new FeatureChangeRejectedException('wrong_kind');
         }
 
+        self::lock($key);
+
         // BelongsToSite scopes both the read and the write to the current website.
         $row = SiteFeature::query()->firstWhere('feature_key', $key);
         $stored = $row?->getAttribute('value');
@@ -74,6 +77,16 @@ final readonly class OverrideSiteFeature
         $this->recordHistory($key, $value, $actorUserId);
 
         return $was;
+    }
+
+    /**
+     * One change of a website's feature at a time, every caller included (the admin screens, the
+     * console commands): a transaction-scoped lock on (current website, feature), taken before the
+     * value is read. A row lock cannot do this, as it cannot hold a row that is not there yet.
+     */
+    public static function lock(string $key): void
+    {
+        DB::select("select pg_advisory_xact_lock(hashtextextended('site_feature:' || current_setting('app.current_site_id', true) || ':' || ?, 0))", [$key]);
     }
 
     private function recordHistory(string $key, bool|int|null $value, ?int $actorUserId): void
