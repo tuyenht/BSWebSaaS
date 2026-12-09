@@ -12,7 +12,7 @@
 #   feat(tracking): server-side lead conversions (#1413) — queue «tracking» read by Horizon supervisor-1
 #   feat(forms): new-lead email through the queue, with a button to the lead (#1408) — Opus ×2, Fable 5.2
 #   fix(theme): brand text 4.5:1 on the tinted band (#1323) · fix(storefront): product hreflang (#1399)
-#   feat(admin): image picker waiting frame (#1315) · fix(admin): small fixes #1326–#1332, #1336, #1354, #1382
+#   feat(admin): image picker waiting frame (#1315) · fix(admin): small fixes #1326–#1329, #1331, #1332, #1336, #1354, #1382
 #   test(shared) #1378
 # What changes: new empty tables (billing catalog, site_integrations, consent_notices/records) under the rules
 #   each PR's reviews checked; plans gets is_free; Horizon (restarted by the engine) reads the new «tracking»
@@ -21,9 +21,11 @@
 # One-off billing_catalog_261209 (BillingCatalogSeeder, privileged role in the migrate service) only adds what is
 #   missing; the 5 canvas plans are created NOT on sale, next to the 4 prod plans (none of their keys exists).
 #   It runs only with the owner's OK for this release.
-# Rollback: code only. The new tables and rows stay; the old code reads none of them. Jobs still waiting in
-#   «tracking» at rollback go to failed_jobs (hashes only, no raw personal data). consent_records rows are legal
-#   proof of consent: never drop that table once it holds real rows.
+# Rollback: code only. The new tables and rows stay; the old code reads none of them. The old Horizon config reads
+#   «default» only: jobs left in «tracking» stay in Valkey unread (hashes only, no raw personal data). New-lead
+#   mails queued by the new code (#1408) may fail on the old class: the lead itself is saved and shown in admin.
+#   Before a rollback, let «default» drain (horizon) when time allows. consent_records rows are legal proof of
+#   consent: never drop that table once it holds real rows.
 # shellcheck shell=bash disable=SC2034
 OLD=24423d1fab5bb7e9993dae950a5feb16fda2124c
 TARGET=32b25c710abcd2b443f12d4bff33e13f306d79e9
@@ -82,10 +84,9 @@ release_smoke() {
     n=$(curl -s -o /dev/null -w '%{http_code}' "https://${HOST}/admin/content" || true)
     expect "màn nội dung trả lời khách bằng chuyển sang đăng nhập" "${n}" "302"
     expect "3 bảng mới (tích hợp, thông báo đồng ý, bản ghi đồng ý) bật và ép RLS" "$(q "select count(*) from pg_class where relname in ('site_integrations', 'consent_notices', 'consent_records') and relrowsecurity and relforcerowsecurity")" "3"
-    n=$(curl -s "https://${HOST}/" | grep -c googletagmanager || true)
-    expect "trang chủ av1 chưa in thẻ Google (chưa website nào bật công cụ)" "${n}" "0"
+    expect "chưa website nào bật công cụ theo dõi (trang in như trước)" "$(q "select count(*) from site_integrations where enabled")" "0"
 }
 
 release_rollback() { # data the old code (24423d1f) cannot read
-    echo "     Code cũ không đọc các bảng mới (billing_*, site_integrations, consent_*): chúng ở lại, không mất dữ liệu. Job còn trong hàng «tracking» sẽ vào failed_jobs (chỉ có mã băm), xoá được. Không xoá bảng consent_records khi đã có bản ghi thật."
+    echo "     Code cũ không đọc các bảng mới (billing_*, site_integrations, consent_*): chúng ở lại, không mất dữ liệu. Job còn trong hàng «tracking» nằm lại trong Valkey, không ai đọc (chỉ có mã băm). Thư báo khách mới đang chờ trong hàng có thể lỗi với code cũ: khách vẫn được lưu và hiện trong quản trị. Không xoá bảng consent_records khi đã có bản ghi thật."
 }
