@@ -6,7 +6,7 @@ Chạy bằng `/bs:phong TT3`. Lệnh đó đọc `docs/handoff/chung.md` + file
 
 - **Issue:** #1388 (báo cáo bằng comment vào đây)
 - **Điều kiện bắt đầu:** ngay.
-- **Xong khi:** đã comment báo cáo cuối vào #1388 (bảng vấn đề + số đo) và các PR session tier đã merge; #1320 đã xử lý.
+- **Xong khi:** đã comment báo cáo cuối vào #1388 (bảng vấn đề + số đo). **09/12: XONG** (báo cáo 08/12 17:53 UTC). #1320 do PR #1323 của phòng Design đóng; TT3 không chờ PR đó, chỉ đo lại trang bài viết khi phòng Design báo #1323 đã merge.
 
 ```
 Nhiệm vụ: rà toàn diện website An Vinh (site thật đầu tiên) để đảm bảo chạy tốt, quản trị đủ, nhanh nhất, dễ theo dõi chuyển đổi và tương tác khách — owner ưu tiên việc này trước các màn hình chờ thiết kế.
@@ -78,7 +78,7 @@ Báo cáo #1388 mục 7. Khuyến nghị của phiên điều phối (không ph�
 ## Việc 8. Mục «Văn bản»
 
 - **Issue:** #1381 (báo cáo bằng comment vào đây)
-- **Điều kiện bắt đầu:** `git grep -lq "create('billing_items'" origin/main -- database/migrations` thành công (PR 1 của #1312 đã merge, tránh trùng số tầng migration).
+- **Điều kiện bắt đầu:** `git grep -lqi "CREATE TABLE public.billing_items" origin/main -- database/migrations` thành công (PR 1 của #1312 đã merge, tránh trùng số tầng migration).
 - **Xong khi:** PR migration + test xanh đã merge (owner merge); màn hình ghi «⏸ chờ owner thiết kế».
 
 ```
