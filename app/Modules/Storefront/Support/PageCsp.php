@@ -1,0 +1,69 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Storefront\Support;
+
+use App\Modules\Storefront\Http\Controllers\RecordCspReport;
+use App\Modules\Storefront\Tracking\GoogleTag;
+use App\Modules\Theme\Chrome\StorefrontCsp;
+
+/**
+ * The Content-Security-Policy headers of one storefront response, decided once from what the page
+ * printed. The security headers middleware sends them; ConditionalGet folds them into the page's
+ * ETag, so a change of policy alone (a tool's host list, a setting) never leaves the edge or a
+ * browser holding the old policy on a 304.
+ *
+ *  - The page printed the website's extra embed code: StorefrontCsp::withEmbedCode(), as it is — a
+ *    hash would make the browser ignore its 'unsafe-inline' — and no Report-Only policy.
+ *  - It printed Google tags (GoogleTag): while their list of hosts is proved, the exact policy (the
+ *    tools' hosts and the init script's hash) goes as Content-Security-Policy-Report-Only, reporting
+ *    to REPORT_PATH, and the enforced one allows the same scripts but lets images, connections and
+ *    frames reach any https host, so a host the list missed breaks nothing while it is reported.
+ *  - Anything else, and any answer that is not the page as drawn (200, or its 304): the strict policy.
+ */
+final readonly class PageCsp
+{
+    public const string HEADER = 'Content-Security-Policy';
+
+    public const string REPORT_ONLY_HEADER = 'Content-Security-Policy-Report-Only';
+
+    /** Where a browser sends the Report-Only policy's violations (RecordCspReport). */
+    public const string REPORT_PATH = RecordCspReport::PATH;
+
+    public function __construct(private SiteEmbedCode $embed, private GoogleTag $google) {}
+
+    /**
+     * @return array<string, string> header name → value, for a response with $status
+     */
+    public function headers(int $status): array
+    {
+        $drawn = in_array($status, [200, 304], true);
+
+        if ($drawn && $this->embed->printed()) {
+            return [self::HEADER => StorefrontCsp::withEmbedCode()];
+        }
+        if ($drawn && $this->google->printed()) {
+            $exact = $this->google->sources();
+            $open = ['script-src' => $exact['script-src'] ?? [], 'img-src' => ['https:'], 'connect-src' => ['https:'], 'frame-src' => ['https:']];
+
+            return [
+                self::HEADER => StorefrontCsp::header($open),
+                self::REPORT_ONLY_HEADER => StorefrontCsp::reporting(StorefrontCsp::header($exact), self::REPORT_PATH),
+            ];
+        }
+
+        return [self::HEADER => StorefrontCsp::header()];
+    }
+
+    /** The headers as one string, for the page's ETag. */
+    public function fingerprint(int $status): string
+    {
+        $text = '';
+        foreach ($this->headers($status) as $name => $value) {
+            $text .= $name.': '.$value."\n";
+        }
+
+        return $text;
+    }
+}
