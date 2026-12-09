@@ -99,9 +99,9 @@ final class RichTextSanitizer
         // of writable-path coupling under Octane. MUST precede maybeGetRawHTMLDefinition() —
         // that call finalizes the config and any set() after it throws.
         $config->set('Cache.DefinitionImpl', null);
-        // The ONLY class that survives is the video-embed wrapper (VideoEmbed::html) — every
-        // other class attribute is stripped, so styles can't be smuggled via class names.
-        $config->set('Attr.AllowedClasses', ['video-embed']);
+        // The ONLY classes that survive are the video-embed wrapper's and its frame-shape modifiers
+        // (VideoEmbed::html) — every other class is stripped, so styles can't be smuggled via class names.
+        $config->set('Attr.AllowedClasses', VideoEmbed::CLASSES);
         // HTML5 attributes missing from purifier's stock schema — declared so the youtube
         // player's fullscreen/lazy/permission hints survive sanitizing. Bump the revision when a
         // custom definition below changes.
