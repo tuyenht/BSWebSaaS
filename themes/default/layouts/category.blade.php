@@ -2,6 +2,7 @@
 <html lang="{{ $lang ?? 'vi' }}"{!! ($dir ?? 'ltr') === 'rtl' ? ' dir="rtl"' : '' !!}>
 <head>
 @include('theme::partials.head')
+@include('theme::partials.tracking', ['trackingSlot' => 'head'])
 @include('theme::partials.embed-code', ['embedSlot' => 'head'])
 </head>
 <body>

@@ -7,6 +7,7 @@ use App\Modules\Admin\Notifications\ResetPasswordLinkNotification;
 use App\Modules\Admin\Notifications\TwoFactorDisabledNotification;
 use App\Modules\Admin\Support\Mail\MailKinds;
 use App\Modules\Admin\Support\Mail\MailReason;
+use App\Modules\Admin\Support\Mail\MailTemplateStore;
 use App\Modules\Admin\Support\MailHostGuard;
 use App\Modules\Admin\Support\PlatformSettings;
 use App\Modules\Admin\Support\SecretCipher;
@@ -275,6 +276,8 @@ it('does not log a test send, a mail on another mailer or a mail with no website
 it('logs the contact-form notice, and its failure without losing the lead', function (): void {
     mlogPlatformOutbox();
     $form = mlogForm();
+    // Only the website's notice here: the visitor's own confirmation has its tests (LeadAcknowledgementTest).
+    app(Tenancy::class)->enter(1, fn () => app(MailTemplateStore::class)->setOff('contact', true));
 
     mlogSubmit($form);
     expect(mlogRows()->last()->kind)->toBe('lead')

@@ -121,7 +121,7 @@
 
         <section aria-label="{{ __('admin.rd.list_label') }}" class="min-w-0 min-[600px]:rounded-md min-[600px]:border min-[600px]:border-border min-[600px]:bg-surface min-[600px]:shadow-card">
           <div class="@container/lt flex min-w-0 flex-col">
-            <x-bs-admin::group-row class="px-2" :groups="$groups" :active="$tab" model="tab" :label="__('admin.rd.tabs_label')" data-guide="tabs" />
+            <x-bs-admin::group-row class="px-2" :groups="$groups" :active="$tab" model="tab" :label="__('admin.rd.tabs_label')" :trash-end="false" data-guide="tabs" />
             <div class="flex flex-wrap items-center gap-3 pb-3 min-[600px]:px-4 min-[600px]:pt-4">
                 <div class="min-w-0 flex-[1_1_12rem] text-body min-[900px]:max-w-[30em]">
                     <x-bs-admin::search id="rd-search" data-guide="search" :label="__('admin.rd.search_label')" placeholder="/gioi-thieu"
@@ -137,7 +137,7 @@
                     <x-bs-admin::filter-panel opens="dropdown" class="flex-nowrap" :sections="$sections" :label="__('admin.list.filter')"
                         :active="$active" :active-narrow="$active + ($tab !== RedirectDirectory::TAB_LIVE ? 1 : 0)"
                         :results="__('admin.rd.f_see', ['n' => $num($matched)])" clear="clearFilters" />
-                    <x-bs-admin::sort-menu :options="$sorts" :active="$sort" :lit="$sort !== RedirectDirectory::SORT_NEW" set="setSort" />
+                    <x-bs-admin::sort-menu :options="$sorts" :active="$sort" :lit="$sort !== RedirectDirectory::SORT_NEW" set="setSort" named />
                     <x-bs-admin::button variant="outline" color="secondary" wire:click="openCsv" aria-haspopup="dialog" data-rd-csv-open>
                         <x-bs-admin::icon name="ri-upload-2" class="size-ic shrink-0" /> {{ __('admin.rd.csv_open') }}
                     </x-bs-admin::button>

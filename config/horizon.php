@@ -204,9 +204,12 @@ return [
     // permission change or the shared catalog's expiry (config/permission.php). An hour costs one
     // cold boot per worker per hour.
     'defaults' => [
+        // `tracking`: a website's leads sent to its tracking tools. With balance=auto each queue gets its
+        // own share of the processes, so `tracking` is not ranked below `default`. What keeps it from
+        // holding up the mail is that its jobs are short (5 s per tool, 3 s to connect, 30 s in all).
         'supervisor-1' => [
             'connection' => 'redis',
-            'queue' => ['default'],
+            'queue' => ['default', 'tracking'],
             'balance' => 'auto',
             'autoScalingStrategy' => 'time',
             'maxProcesses' => 1,
