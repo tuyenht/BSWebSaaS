@@ -38,7 +38,7 @@ beforeEach(function (): void {
          site_locales, site_modules, site_features, content_sections, domains, sites, tenants,
          tenant_history, tenant_users, users, audit_logs restart identity cascade'
     );
-    $admin->statement('delete from plans');
+    deleteAllPlans();
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
     Cache::flush();

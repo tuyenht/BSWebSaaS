@@ -36,7 +36,7 @@ use Tests\Fixtures\FakeDns;
 
 beforeEach(function (): void {
     seedTenancy(); // tenant 1 owns sites 1 (a.test) and 2 (b.test)
-    DB::connection('pgsql_admin')->statement('delete from plans');
+    deleteAllPlans();
     Cache::flush();
     Notification::fake();
     edgeCacheRecorder();
