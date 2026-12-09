@@ -10,6 +10,10 @@
     // A locked item's click: its reason in a toast with the lock mark, kept until the member closes it.
     $lockMark = \Illuminate\Support\Facades\Blade::render('<x-bs-admin::icon name="ri-lock" class="size-4" />');
     $lockToast = fn (string $why): Js => Js::from(['text' => $why, 'icon' => $lockMark, 'stay' => true, 'close' => __('admin.close')]);
+    // The rows' ⋮ and status menus: each kind of item drawn once for the list (partials/row-menu-part), each row
+    // carrying which items it has, chosen below from its own rights, and its own words (App\Modules\Admin\Support\ListMenuKit)
+    $menuKit = new \App\Modules\Admin\Support\ListMenuKit('entries', ['t', 'u', 'vh', 'cu', 'ch', 'cw', 'tl', 'o', 'ow', 'oc', 'ocw', 'wt', 'wd'],
+        fn (string $kind, array $v): string => view('admin::livewire.entries.partials.row-menu-part', ['kind' => $kind, 'v' => $v, 'type' => $type, 'lockToast' => $lockToast, 'schedDefault' => $schedDefault])->render());
     // a list stops counting past 10,000 rows: such a count reads "hơn 10.000"
     $fmt = fn (int|string $n): string => is_string($n) ? $n : ($n > \App\Modules\Admin\Support\Entries\EntryListQuery::CAP ? __('entries.count_over') : \Illuminate\Support\Number::format($n, locale: app()->getLocale()));
     $num = fn (int $n): string => \Illuminate\Support\Number::format($n, locale: app()->getLocale());
@@ -683,51 +687,18 @@
                                                 $stOpts[] = $opt;
                                             }
                                         }
+                                        $stMenu = $menuKit->menu('panel:st', array_map(fn (string $opt): string => match (true) {
+                                            $opt === 'unsched' => 'unsched',
+                                            $opt === 'sched' => $homeLive ? 'schedHome' : 'sched',
+                                            default => ($homeLive ? 'optHome:' : 'opt:').$opt,
+                                        }, $stOpts), ['u' => $entry->ulid, 't' => $title, 'wt' => $when?->format('H:i'), 'wd' => $when?->format('d/m/Y')]);
                                     @endphp
-                                    <div x-data="{ open: false, up: false, close(back) { this.open = false; if (back) { this.$refs.pill.focus() } } }" x-on:click.outside="open = false" x-on:keydown.escape="if (open) { $event.stopPropagation(); close(true) }" class="relative inline-block">
+                                    <div x-data="bsListPill" x-on:click.outside="open = false" x-on:keydown.escape="esc($event)" class="relative inline-block">
                                         <x-bs-admin::status-pill button x-ref="pill" :status="$status" aria-haspopup="menu" x-bind:aria-expanded="open.toString()" title="{{ __('entries.status_menu_label') }}"
-                                            x-on:click="up = window.innerHeight - $el.getBoundingClientRect().bottom < 280; open = ! open; open && $nextTick(() => $focus.within($refs.menu).first())">{{ __('entries.status_'.$status) }}<span class="sr-only"> · {{ __('entries.status_menu_label') }}</span></x-bs-admin::status-pill>
-                                        <x-bs-admin::list.menu class="list-stm absolute left-0 z-30 mt-1 w-64 max-w-[calc(100vw-2rem)] rounded-lg border border-border bg-surface p-1 shadow-lg" x-bind:class="up && 'bottom-full mb-1 mt-0'" :label="__('entries.status_menu_label')" on-open>
-                                            {{-- the menu's own name says the same, so a screen reader hears it once --}}
-                                            <div class="list-lmh" aria-hidden="true">{{ __('entries.status_menu_label') }}</div>
-                                            @foreach ($stOpts as $opt)
-                                                @if ($opt === 'unsched')
-                                                    {{-- «Hủy hẹn giờ», asked first: back to a draft, never published at that time --}}
-                                                    <button type="button" role="menuitem" data-unsched x-on:click="$bsConfirm({ icon: 'warning', title: {{ $Js::from(__('entries.unsched_title')) }}, text: {{ $Js::from(__('entries.unsched_text', ['noun' => __('entries.noun_'.$entry->type), 'time' => $when?->format('H:i'), 'date' => $when?->format('d/m/Y'), 'step' => __('entries.status_draft')])) }}, confirm: {{ $Js::from(__('entries.unsched')) }}, cancel: {{ $Js::from(__('entries.unsched_keep')) }} }).then(ok => { window.bsListFocus?.expect({{ $Js::from($entry->ulid) }}, 'st', ! ok); ok && $wire.unschedule({{ $Js::from($entry->ulid) }}) })" class="list-mi rounded">
-                                                        <x-bs-admin::status-pill dot status="scheduled" /><span class="min-w-0 [overflow-wrap:anywhere]">{{ __('entries.unsched') }}</span>
-                                                    </button>
-                                                @elseif ($opt === 'sched' && $homeLive)
-                                                    <button type="button" role="menuitem" aria-disabled="true" data-home-locked="scheduled" x-on:click="$bsToast({{ $lockToast(__('entries.home_sched_why')) }})" class="list-mi rounded">
-                                                        <x-bs-admin::status-pill dot status="scheduled" />
-                                                        <span class="flex min-w-0 flex-col items-start gap-0.5 [overflow-wrap:anywhere]">
-                                                            <span>{{ __('entries.sched_title') }}</span>
-                                                            <span class="text-caption text-text-muted">{{ __('entries.home_sched_why') }}</span>
-                                                        </span>
-                                                    </button>
-                                                @elseif ($opt === 'sched')
-                                                    {{-- «Hẹn giờ đăng»: the dialog (one for the list) opens on tomorrow 08:00 of the website's clock --}}
-                                                    <button type="button" role="menuitem" data-sched x-on:click="$dispatch('entries-sched', {{ $Js::from(['ulid' => $entry->ulid, 'for' => __('entries.sched_for', ['title' => $title]), 'hint' => __('entries.sched_hint', ['noun' => __('entries.noun_'.$entry->type)]), 'value' => $schedDefault]) }})" class="list-mi rounded">
-                                                        <x-bs-admin::status-pill dot status="scheduled" /><span class="min-w-0 [overflow-wrap:anywhere]">{{ __('entries.sched_title') }}</span>
-                                                    </button>
-                                                @else
-                                                    @php
-                                                        $optLabel = $opt === 'archived' ? __('entries.status_menu_archived') : __('entries.status_'.$opt);
-                                                        $optNote = $homeLive ? __('entries.home_trash_why') : ($opt === 'archived' ? __('entries.status_menu_archived_hint') : null);
-                                                    @endphp
-                                                    @if ($homeLive)
-                                                        <button type="button" role="menuitem" aria-disabled="true" data-home-locked="{{ $opt }}" x-on:click="$bsToast({{ $lockToast(__('entries.home_trash_why')) }})" class="list-mi rounded">
-                                                    @else
-                                                        <button type="button" role="menuitem" @if ($opt === 'archived') data-archive @endif x-on:click="$wire.changeStatus(@js($entry->ulid), @js($opt))" class="list-mi rounded">
-                                                    @endif
-                                                        <x-bs-admin::status-pill dot :status="$opt" />
-                                                        <span class="flex min-w-0 flex-col items-start gap-0.5 [overflow-wrap:anywhere]">
-                                                            <span>{{ $optLabel }}</span>
-                                                            @if ($optNote)<span class="text-caption text-text-muted">{{ $optNote }}</span>@endif
-                                                        </span>
-                                                    </button>
-                                                @endif
-                                            @endforeach
-                                        </x-bs-admin::list.menu>
+                                            x-on:click="toggle($el)">{{ __('entries.status_'.$status) }}<span class="sr-only"> · {{ __('entries.status_menu_label') }}</span></x-bs-admin::status-pill>
+                                        {{-- «Đổi trạng thái» over the row's moves (partials/row-menu-part): «Hủy hẹn giờ» asked first, «Hẹn giờ đăng»
+                                             through the list's one dialog, a status to move to; on the live Home page each greyed with its reason --}}
+                                        <x-bs-admin::list.menu-kit :kit="$stMenu" />
                                     </div>
                                 @else
                                     <x-bs-admin::status-pill :status="$status">{{ __('entries.status_'.$status) }}</x-bs-admin::status-pill>
@@ -762,17 +733,77 @@
                             </span>
                         </x-bs-admin::list.cell>
 
+                        @php
+                            // the row's ⋮ (partials/row-menu-part), its items chosen here from the row's own rights as they always were:
+                            // a Trash row: Xóa vĩnh viễn (who may remove it) · outside the member's limits: every item locked under the
+                            // reason · otherwise: Xem trên website (published) or Xem trước · Sao chép đường dẫn | Sửa nhanh tiêu đề ·
+                            // Sửa đường dẫn (only while the path column is off) · Thêm trang con · Nhân bản · the page moves |
+                            // Chuyển vào Thùng rác (locked on the Home page, and on a colleague's record for who may remove only their own)
+                            $rowKinds = [];
+                            $rowWords = ['t' => $title, 'u' => $entry->ulid];
+                            if ($trashed) {
+                                $rowKinds = $may['delete'] ? ['destroy'] : [];
+                            } elseif ($out !== null) {
+                                $rowWords += ['o' => $out, 'ow' => $outWhy, 'oc' => $may['childWhy'] ?? $out, 'ocw' => $may['childWhy'] ?? $outWhy];
+                                $rowKinds[] = 'oQuick';
+                                if ($may['child'] !== null || $may['childWhy'] !== null) {
+                                    $rowKinds[] = 'oChild';
+                                }
+                                if ($canCreate) {
+                                    $rowKinds[] = 'oDup';
+                                }
+                                if (! $isPost && ! $isHome) {
+                                    array_push($rowKinds, 'oUp', 'oDown', 'oTo');
+                                }
+                                if ($may['deleteRole']) {
+                                    $rowKinds[] = 'oTrash';
+                                }
+                            } else {
+                                $rowWords += ['vh' => $viewHref, 'cu' => $publicOrigin.$path, 'ch' => $may['child'], 'cw' => $may['childWhy'], 'tl' => $trashLock];
+                                if ($viewHref) {
+                                    $rowKinds[] = $isLive ? 'view:1' : 'view:0';
+                                }
+                                if ($path) {
+                                    $rowKinds[] = 'copy';
+                                }
+                                if (($viewHref || $path) && ($quickEdit || $may['duplicate'] || $may['child'] !== null || $may['childWhy'] !== null)) {
+                                    $rowKinds[] = 'sep';
+                                }
+                                if ($quickEdit) {
+                                    $rowKinds[] = 'quick';
+                                    if (! $isHome && $path) {
+                                        $rowKinds[] = 'path';
+                                    }
+                                }
+                                if ($may['child'] !== null) {
+                                    $rowKinds[] = 'child';
+                                } elseif ($may['childWhy'] !== null) {
+                                    $rowKinds[] = 'childWhy';
+                                }
+                                if ($may['duplicate']) {
+                                    $rowKinds[] = 'dup';
+                                }
+                                if ($may['move']) {
+                                    array_push($rowKinds, ...($treeMode ? ['up', 'down'] : ['upOff', 'downOff']));
+                                    if (! $isHome) {
+                                        $rowKinds[] = 'moveTo';
+                                    }
+                                }
+                                if ($trashLock !== null) {
+                                    $rowKinds[] = 'trashLock';
+                                } elseif ($may['delete']) {
+                                    $rowKinds[] = 'trash';
+                                }
+                            }
+                            $rowMenu = $menuKit->menu('panel:row', $rowKinds, $rowWords);
+                        @endphp
                         <x-bs-admin::list.cell col="act">
-                            <x-bs-admin::list.actions :name="$title">
+                            <x-bs-admin::list.actions-kit :name="$title" :kit="$rowMenu">
                                 @if ($trashed)
                                     @if ($may['delete'])
                                         <x-bs-admin::button size="sm" variant="soft" color="primary" wire:click="restore('{{ $entry->ulid }}')">
                                             <x-bs-admin::icon name="ri-arrow-go-back" class="size-4" /> {{ __('entries.action_restore') }}
                                         </x-bs-admin::button>
-                                        <x-slot:menu>
-                                            <x-bs-admin::list.menu-item icon="ri-delete-bin" danger
-                                                x-on:click="$bsConfirm({ icon: 'trash-danger', text: {{ $Js::from(__('entries.force_delete_confirm', ['noun' => __('entries.noun_'.$entry->type)])) }}, confirm: {{ $Js::from(__('entries.action_destroy')) }}, cancel: {{ $Js::from(__('admin.cancel')) }} }).then(ok => ok && $wire.forceDelete({{ $Js::from($entry->ulid) }}))">{{ __('entries.action_destroy') }}</x-bs-admin::list.menu-item>
-                                        </x-slot:menu>
                                     @endif
                                 @elseif ($out !== null)
                                     {{-- outside the member's limits: one «🔒 Xem» that opens the record (on the website, or a preview), saying why it does not open the editor --}}
@@ -788,24 +819,6 @@
                                             <x-bs-admin::icon name="ri-lock" class="size-4" /> {{ __('admin.view') }}
                                         </x-bs-admin::button>
                                     @endif
-                                    <x-slot:menu>
-                                        <x-bs-admin::list.menu-item icon="ri-pencil" :why="$outWhy" x-on:click="$bsToast({{ $lockToast($out) }})">{{ __('entries.quick_edit_title') }}</x-bs-admin::list.menu-item>
-                                        @if ($may['child'] !== null || $may['childWhy'] !== null)
-                                            <x-bs-admin::list.menu-item icon="ri-add" data-child :why="$may['childWhy'] ?? $outWhy" x-on:click="$bsToast({{ $lockToast($may['childWhy'] ?? $out) }})">{{ __('entries.row_add_child') }}</x-bs-admin::list.menu-item>
-                                        @endif
-                                        @if ($canCreate)
-                                            <x-bs-admin::list.menu-item icon="ri-file-copy" :why="$outWhy" x-on:click="$bsToast({{ $lockToast($out) }})">{{ __('entries.action_duplicate') }}</x-bs-admin::list.menu-item>
-                                        @endif
-                                        @if (! $isPost && ! $isHome)
-                                            <x-bs-admin::list.menu-item icon="ri-arrow-up" :why="$outWhy" x-on:click="$bsToast({{ $lockToast($out) }})">{{ __('entries.row_move_up') }}</x-bs-admin::list.menu-item>
-                                            <x-bs-admin::list.menu-item icon="ri-arrow-down" :why="$outWhy" x-on:click="$bsToast({{ $lockToast($out) }})">{{ __('entries.row_move_down') }}</x-bs-admin::list.menu-item>
-                                            <x-bs-admin::list.menu-item icon="ri-drag-move-2" :why="$outWhy" x-on:click="$bsToast({{ $lockToast($out) }})">{{ __('entries.row_move_to') }}</x-bs-admin::list.menu-item>
-                                        @endif
-                                        @if ($may['deleteRole'])
-                                            <x-bs-admin::list.menu-sep />
-                                            <x-bs-admin::list.menu-item icon="ri-delete-bin" danger :why="$outWhy" x-on:click="$bsToast({{ $lockToast($out) }})">{{ __('entries.action_trash') }}</x-bs-admin::list.menu-item>
-                                        @endif
-                                    </x-slot:menu>
                                 @else
                                     @if ($viewHref)
                                         {{-- both open in a new tab and say so: a published record on the website, any other as a preview. The button sits in its own span (list-x) so the table can hide it when the name column needs the room; the ⋮ then offers «Xem» --}}
@@ -858,60 +871,8 @@
                                             <span class="list-x list-xe" data-x="xt" aria-hidden="true"></span>
                                         @endif
                                     @endif
-                                    {{-- «Xem trước» (not published) stays first in ⋮ even while the row shows «Xem» (no data-xm); «Xem trên website» leaves it then --}}
-                                    {{-- as the design's ⋮: Xem trên website (published) or Xem trước · Sao chép đường dẫn | Sửa nhanh tiêu đề ·
-                                         Sửa đường dẫn (only while the path column is off) · Nhân bản | Chuyển vào Thùng rác (locked on the Home page) --}}
-                                    <x-slot:menu>
-                                        @if ($viewHref)
-                                            <x-bs-admin::list.menu-item :icon="$isLive ? 'ri-external-link' : 'ri-eye'" :data-xm="$isLive ? 'xv' : null" :href="$viewHref" target="_blank" rel="noopener" :aria-label="($isLive ? __('entries.view_on_site') : __('entries.action_preview')).': '.$title.' ('.__('entries.opens_new_tab').')'">{{ $isLive ? __('entries.view_on_site') : __('entries.action_preview') }}</x-bs-admin::list.menu-item>
-                                        @endif
-                                        @if ($path)
-                                            <x-bs-admin::list.menu-item icon="ri-link" data-copy x-on:click="(navigator.clipboard ? navigator.clipboard.writeText({{ $Js::from($publicOrigin.$path) }}) : Promise.reject()).then(() => $bsToast({ text: {{ $Js::from(__('entries.link_copied', ['url' => $publicOrigin.$path])) }} }), () => $bsToast({ text: {{ $Js::from(__('admin.domains_copy_failed', ['text' => $publicOrigin.$path])) }}, stay: true }))">{{ __('entries.copy_link') }}</x-bs-admin::list.menu-item>
-                                        @endif
-                                        @if (($viewHref || $path) && ($quickEdit || $may['duplicate'] || $may['child'] !== null || $may['childWhy'] !== null))
-                                            <x-bs-admin::list.menu-sep />
-                                        @endif
-                                        @if ($quickEdit)
-                                            <x-bs-admin::list.menu-item icon="ri-pencil" x-on:click="$dispatch('list-quick-edit')">{{ __('entries.quick_edit_title') }}</x-bs-admin::list.menu-item>
-                                            @if (! $isHome && $path)
-                                                <x-bs-admin::list.menu-item icon="ri-link" data-path-edit x-show="! vPath" x-on:click="$dispatch('list-quick-slug')">{{ __('entries.edit_path') }}</x-bs-admin::list.menu-item>
-                                            @endif
-                                        @endif
-                                        {{-- «Thêm trang con»: the editor with this page as the parent (never on the Home page or a page on the last level) --}}
-                                        @if ($may['child'] !== null)
-                                            <x-bs-admin::list.menu-item icon="ri-add" data-child :href="$may['child']">{{ __('entries.row_add_child') }}</x-bs-admin::list.menu-item>
-                                        @elseif ($may['childWhy'] !== null)
-                                            <x-bs-admin::list.menu-item icon="ri-add" data-child :why="$may['childWhy']" x-on:click="$bsToast({{ $lockToast($may['childWhy']) }})">{{ __('entries.row_add_child') }}</x-bs-admin::list.menu-item>
-                                        @endif
-                                        @if ($may['duplicate'])
-                                            <x-bs-admin::list.menu-item icon="ri-file-copy" data-xm="xd" wire:click="duplicate('{{ $entry->ulid }}')">{{ __('entries.action_duplicate') }}</x-bs-admin::list.menu-item>
-                                        @endif
-                                        {{-- moves in the page tree: one place up or down only while the list shows the tree in website order
-                                             (the reason under the first of the two otherwise); «Chuyển đến…» in every view, never on the Home page --}}
-                                        @if ($may['move'])
-                                            @if ($treeMode)
-                                                <x-bs-admin::list.menu-item icon="ri-arrow-up" data-move="up" data-repeat wire:click="movePageStep('{{ $entry->ulid }}', 'up')">{{ __('entries.row_move_up') }}</x-bs-admin::list.menu-item>
-                                                <x-bs-admin::list.menu-item icon="ri-arrow-down" data-move="down" data-repeat wire:click="movePageStep('{{ $entry->ulid }}', 'down')">{{ __('entries.row_move_down') }}</x-bs-admin::list.menu-item>
-                                            @else
-                                                <x-bs-admin::list.menu-item icon="ri-arrow-up" data-move="up" :why="__('entries.move_off_why')" x-on:click="$bsToast({{ $lockToast(__('entries.move_off_why')) }})">{{ __('entries.row_move_up') }}</x-bs-admin::list.menu-item>
-                                                <x-bs-admin::list.menu-item icon="ri-arrow-down" data-move="down" off x-on:click="$bsToast({{ $lockToast(__('entries.move_off_why')) }})">{{ __('entries.row_move_down') }}</x-bs-admin::list.menu-item>
-                                            @endif
-                                            @if (! $isHome)
-                                                <x-bs-admin::list.menu-item icon="ri-drag-move-2" data-move="to" x-on:click="$dispatch('entries-mv', { ulid: {{ $Js::from($entry->ulid) }}, name: {{ $Js::from($title) }} })">{{ __('entries.row_move_to') }}</x-bs-admin::list.menu-item>
-                                            @endif
-                                        @endif
-                                        @if ($trashLock !== null)
-                                            <x-bs-admin::list.menu-sep data-xm="xt" />
-                                            {{-- locked, with the reason under it (the server refuses it too) --}}
-                                            <x-bs-admin::list.menu-item icon="ri-delete-bin" danger data-xm="xt" :why="$trashLock" x-on:click="$bsToast({{ $lockToast($trashLock) }})">{{ __('entries.action_trash') }}</x-bs-admin::list.menu-item>
-                                        @elseif ($may['delete'])
-                                            <x-bs-admin::list.menu-sep data-xm="xt" />
-                                            {{-- at once, with «Hoàn tác» on the message; the server asks first for a page with sub-pages --}}
-                                            <x-bs-admin::list.menu-item icon="ri-delete-bin" danger data-xm="xt" data-trash wire:click="trash('{{ $entry->ulid }}')">{{ __('entries.action_trash') }}</x-bs-admin::list.menu-item>
-                                        @endif
-                                    </x-slot:menu>
                                 @endif
-                            </x-bs-admin::list.actions>
+                            </x-bs-admin::list.actions-kit>
                         </x-bs-admin::list.cell>
                     </x-bs-admin::list.row>
                 @empty
@@ -1101,4 +1062,7 @@
 
     {{-- A move to the Trash or in the page tree, and its «Hoàn tác» (10 seconds); it rises above the bulk bar while that bar sticks to the bottom. --}}
     <x-bs-admin::toast :message="$toastMsg" :tone="$toastTone" :seq="$toastSeq" dismiss="closeToast" :undo="$trashUndo !== null ? 'undoTrash' : ($moveUndo !== null ? 'undoMovePage' : null)" :raised="count($selected) > 0 && $bulk !== []" />
+
+    {{-- the parts of the rows' menus, once for the list (window.bsListMenu builds a row's menu from them on its first opening) --}}
+    {!! $menuKit->html() !!}
 </div>
