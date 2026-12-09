@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Admin\Livewire\IntegrationsSettings;
+use App\Modules\Forms\Events\LeadReceived;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
 use App\Modules\Shared\Contracts\SecretBox;
@@ -187,6 +188,7 @@ it('reads the consent cookie only in the contract’s exact shape', function ():
 
 it('queues nothing when nothing could be sent, and adds no query to the form post', function (): void {
     Queue::fake();
+    Event::fake([LeadReceived::class]); // the visitor's own confirmation mail is not a conversion (LeadAcknowledgementTest)
     lcvTools();
     lcvPost(); // warm the request path once
 

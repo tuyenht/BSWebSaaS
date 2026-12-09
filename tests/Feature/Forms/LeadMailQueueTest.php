@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Forms\Actions\SubmitForm;
+use App\Modules\Forms\Events\LeadReceived;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
 use App\Modules\Forms\Notifications\NewLeadNotification;
@@ -157,6 +158,8 @@ it('keeps the visitor\'s confirmation and the lead when the queue cannot take th
         }
     });
     config(['queue.default' => 'unreachable', 'queue.connections.unreachable' => ['driver' => 'unreachable']]);
+    // Only the website's notice here: the visitor's own confirmation has its tests (LeadAcknowledgementTest).
+    Event::fake([LeadReceived::class]);
 
     lmqSubmit();
 

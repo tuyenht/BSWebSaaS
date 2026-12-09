@@ -1343,6 +1343,7 @@
     "admin.em_rm_kind_two_factor_disabled": "Two-step verification turned off",
     "admin.em_rm_kind_email_verification": "Email address verification",
     "admin.em_rm_kind_lead": "New contact",
+    "admin.em_rm_kind_lead_ack": "Contact confirmation",
     "admin.em_rm_kind_invitation": "Member invitation",
     "admin.em_rm_kind_domain_notice": "Domain notice",
     "admin.em_rm_kind_domain_help": "Domain setup help request",
@@ -10337,5 +10338,6 @@
     "entries.ai.cancel_some": "Cancelled — kept the :done finished versions; only their :words AI words were used.",
     "entries.ai.cancel_none": "Translation cancelled — no AI words were used.",
     "entries.ai.done_many": "Translated :count versions — :words AI words used, :left left.",
-    "entries.ai.err_held": "Other translations of this website are using the month's last AI words right now — no AI words were used. Try again when they finish."
+    "entries.ai.err_held": "Other translations of this website are using the month's last AI words right now — no AI words were used. Try again when they finish.",
+    "admin.mt_customer_fallback": "there"
 }
