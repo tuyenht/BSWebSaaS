@@ -7,20 +7,40 @@ namespace App\Modules\Admin\Livewire;
 use App\Modules\Admin\Livewire\Concerns\RestoresSettingsSection;
 use App\Modules\Admin\Livewire\Concerns\TracksSavedState;
 use App\Modules\Admin\Support\SettingsRepository;
+use App\Modules\Audit\Facades\Audit;
+use App\Modules\Storefront\Tracking\SiteIntegration;
+use App\Modules\Storefront\Tracking\SiteIntegrations;
+use App\Modules\Storefront\Tracking\TrackingProviders;
+use App\Modules\Tenancy\Entitlement\Entitlement;
+use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Chrome\SiteVerification;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\View\View;
+use InvalidArgumentException;
 use Livewire\Attributes\Authorize;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
 use Livewire\Component;
 
 /**
- * "Tích hợp & Theo dõi": the ownership codes a site gives Google Search Console, Bing Webmaster and
- * Facebook (site_settings group `storefront`, key `verification`). Each is one switch and one code;
- * only the code is stored, never markup, and a whole pasted meta tag is reduced to its content
- * value. The page edits a draft and saves it in one step; a code is checked when its field is left
- * and again on save. Writes are settings.manage-gated like every site-wide settings tab.
+ * "Tích hợp & Theo dõi" (board c-integrations-panel): the website's tracking tools, its consent mode
+ * and server-side switch, and the ownership codes it gives Google Search Console, Bing Webmaster and
+ * Facebook.
+ *
+ *  - Ownership codes: site_settings storefront/verification, one switch and one code each; only the
+ *    code is stored, never markup, and a whole pasted meta tag is reduced to its content value.
+ *  - Tracking tools (TrackingProviders): one site_integrations row each through SiteIntegrations — the
+ *    switch, the id (a pasted snippet is reduced to the id, with a notice), the load strategy, tag
+ *    scope and sample share the tool offers, and a server-side token. A token is write-only: the page
+ *    only knows whether one is stored; what is typed is cleared once saved.
+ *  - Website-wide: site_settings tracking/config — `consent_mode` (off · mode · strict), `server_side`
+ *    (switchable on only while the website's plan has `tracking.server_side`) and `consent_off_at`,
+ *    when «Tắt hỏi» was chosen (kept while it stays chosen).
+ *
+ * The page edits a draft and saves it in one step; a field is checked when it is left and again on
+ * save. Writes are settings.manage-gated like every site-wide settings tab, and each save that
+ * changes something is audited (never a token).
  */
 #[Layout('admin::layouts.app')]
 final class IntegrationsSettings extends Component
@@ -28,12 +48,82 @@ final class IntegrationsSettings extends Component
     use RestoresSettingsSection;
     use TracksSavedState;
 
-    /** @var array<string, bool> provider → switched on; changed only through toggle() */
+    /** The consent modes the page offers, and the one a website starts with. */
+    public const array CONSENT_MODES = ['off', 'mode', 'strict'];
+
+    public const string CONSENT_DEFAULT = 'mode';
+
+    public const string FEATURE_SERVER_SIDE = 'tracking.server_side';
+
+    /**
+     * Per tool that takes a server-side token: the provider's own name for it, and whether its field
+     * shows only while «Thu thập phía máy chủ» is on (a secret that only the server copy uses).
+     */
+    public const array TOKEN_NAMES = [
+        'ga4' => ['API Secret', true],
+        'meta' => ['Access Token (CAPI)', false],
+        'gads' => ['Conversion Label / Secret', true],
+        'tiktok' => ['Access Token', false],
+        'pinterest' => ['Access Token', false],
+        'snapchat' => ['Access Token', false],
+    ];
+
+    /**
+     * Per tool, as on the board: an example id (the field's placeholder and the format message), the
+     * provider's help article, and the pages «Mở đúng trang» / «Chưa có? Tạo mới» open ('' = none).
+     */
+    public const array LINKS = [
+        'ga4' => ['G-XXXXXXXXXX', 'https://support.google.com/analytics/answer/9539598', 'https://analytics.google.com/', 'https://analytics.google.com/analytics/web/#/provision'],
+        'clarity' => ['abcdefghij', 'https://learn.microsoft.com/clarity/setup-and-installation/clarity-setup', 'https://clarity.microsoft.com/', 'https://clarity.microsoft.com/'],
+        'meta' => ['0000000000000000', 'https://www.facebook.com/business/help/952192354843755', 'https://business.facebook.com/events_manager2/', 'https://www.facebook.com/business/tools/meta-pixel'],
+        'gads' => ['AW-XXXXXXXXX', 'https://support.google.com/google-ads/answer/6095821', 'https://ads.google.com/', 'https://ads.google.com/'],
+        'tiktok' => ['CXXXXXXXXXXXXXXXXX', 'https://ads.tiktok.com/help/article/get-started-pixel', 'https://ads.tiktok.com/', 'https://ads.tiktok.com/'],
+        'zalo' => ['1234567890123', 'https://business.zalo.me', 'https://business.zalo.me/', 'https://business.zalo.me/'],
+        'zalo_oa' => ['1234567890', 'https://oa.zalo.me', 'https://oa.zalo.me/', 'https://oa.zalo.me/'],
+        'messenger' => ['100000000000000', 'https://developers.facebook.com/docs/messenger-platform/discovery/facebook-chat-plugin', 'https://business.facebook.com/settings/pages', ''],
+        'tawk' => ['xxxxxxxx/1abcde', 'https://help.tawk.to', 'https://dashboard.tawk.to/', 'https://www.tawk.to/'],
+        'gtm' => ['GTM-XXXXXXX', 'https://support.google.com/tagmanager/answer/6103696', 'https://tagmanager.google.com/', 'https://tagmanager.google.com/'],
+        'pinterest' => ['2612345678901', 'https://help.pinterest.com/en/business/article/install-the-pinterest-tag', 'https://ads.pinterest.com/', 'https://ads.pinterest.com/'],
+        'linkedin' => ['1234567', 'https://www.linkedin.com/help/lms/answer/a418880', 'https://www.linkedin.com/campaignmanager/', 'https://www.linkedin.com/campaignmanager/'],
+        'x_ads' => ['o1abc', 'https://business.x.com/en/help/campaign-measurement-and-analytics/conversion-tracking-for-websites', 'https://ads.x.com/', 'https://ads.x.com/'],
+        'snapchat' => ['xxxxxxxx-xxxx-xxxx', 'https://businesshelp.snapchat.com/s/article/snap-pixel-about', 'https://ads.snapchat.com/', 'https://ads.snapchat.com/'],
+        'reddit' => ['t2_xxxxxxxx', 'https://business.reddithelp.com/s/article/install-the-reddit-pixel', 'https://ads.reddit.com/', 'https://ads.reddit.com/'],
+    ];
+
+    /** @var array<string, bool> provider or tool → switched on; changed only through toggle() */
     #[Locked]
     public array $on = [];
 
-    /** @var array<string, string> provider → the code as typed */
+    /** @var array<string, string> ownership provider → the code as typed */
     public array $tokens = [];
+
+    /** @var array<string, string> tool → the id as typed */
+    public array $ids = [];
+
+    /** @var array<string, string> tool → a token being typed (never a stored one) */
+    public array $secrets = [];
+
+    /** @var array<string, bool> tool → a token is stored and can still be read on the server */
+    #[Locked]
+    public array $secretSaved = [];
+
+    /** @var array<string, bool> tool → «Thay» was pressed: the field for a new token is open */
+    #[Locked]
+    public array $secretReplace = [];
+
+    /** @var array<string, string> switched-on tool → its load strategy */
+    public array $strategy = [];
+
+    /** @var array<string, string> switched-on tool → its tag scope */
+    public array $scope = [];
+
+    /** @var array<string, int|string> switched-on replay tool → its sample share */
+    public array $sample = [];
+
+    public string $consentMode = self::CONSENT_DEFAULT;
+
+    #[Locked]
+    public bool $serverSide = false;
 
     #[Locked]
     public string $toast = '';
@@ -71,6 +161,45 @@ final class IntegrationsSettings extends Component
             $this->on[$provider] = ! ($this->on[$provider] ?? false);
             // Switching on re-checks the code already typed, so a stale field never shows as valid.
             $this->check($provider);
+
+            return;
+        }
+
+        if (! TrackingProviders::exists($provider)) {
+            return;
+        }
+
+        $on = ! ($this->on[$provider] ?? false);
+        $this->on[$provider] = $on;
+        // Switching on starts at the recommended choices; off forgets them, as the board does.
+        unset($this->strategy[$provider], $this->scope[$provider], $this->sample[$provider]);
+        if ($on) {
+            $this->recommend($provider);
+            $this->checkId($provider);
+        } else {
+            $this->resetErrorBag(['ids.'.$provider, 'secrets.'.$provider]);
+            unset($this->secretReplace[$provider]);
+        }
+    }
+
+    /** «Thu thập phía máy chủ» (also the «Đo lường nâng cao (máy chủ)» row): on only when the plan has it. */
+    #[Authorize('settings.manage')]
+    public function toggleServerSide(): void
+    {
+        if (! $this->serverSide && ! $this->serverSideAllowed()) {
+            $this->notify(__('admin.int.server_locked'), 'error');
+
+            return;
+        }
+        $this->serverSide = ! $this->serverSide;
+    }
+
+    /** «Thay»: open the field for a new token in place of the stored one. */
+    #[Authorize('settings.manage')]
+    public function replaceSecret(string $tool): void
+    {
+        if (isset(self::TOKEN_NAMES[$tool]) && ($this->secretSaved[$tool] ?? false)) {
+            $this->secretReplace[$tool] = true;
         }
     }
 
@@ -124,28 +253,127 @@ final class IntegrationsSettings extends Component
         $this->check($provider);
     }
 
+    /** A tool's id was typed or pasted: a pasted snippet becomes the id (with a notice), then it is checked. */
+    public function updatedIds(mixed $value, ?string $tool = null): void
+    {
+        if ($tool === null || str_contains($tool, '.') || ! TrackingProviders::exists($tool)) {
+            $this->ids = self::strings($this->ids, array_keys(TrackingProviders::all()));
+
+            return;
+        }
+
+        if (! is_string($value)) {
+            $this->ids[$tool] = '';
+
+            return;
+        }
+
+        $found = TrackingProviders::extractId($tool, $value);
+        if ($found !== null) {
+            $this->ids[$tool] = $found;
+            $this->notify(__('admin.int.detected', ['code' => $found]));
+        } else {
+            $other = TrackingProviders::foreignOwner($tool, $value);
+            if ($other !== null) {
+                $this->notify(__('admin.int.foreign_toast', ['other' => $other, 'name' => self::toolName($tool)]), 'info');
+            }
+        }
+        $this->checkId($tool);
+    }
+
+    /** A token was typed: only a tool that takes one keeps it, and it is checked when the field is left. */
+    public function updatedSecrets(mixed $value, ?string $tool = null): void
+    {
+        if ($tool === null || str_contains($tool, '.') || ! isset(self::TOKEN_NAMES[$tool])) {
+            $this->secrets = self::strings($this->secrets, array_keys(self::TOKEN_NAMES), keepEmpty: false);
+
+            return;
+        }
+
+        if (! is_string($value)) {
+            unset($this->secrets[$tool]);
+
+            return;
+        }
+        $this->checkSecret($tool);
+    }
+
+    /** A load strategy, tag scope or sample share was chosen: anything the tool does not offer falls back. */
+    public function updated(string $name): void
+    {
+        $field = strstr($name, '.', true);
+        if (in_array($field === false ? $name : $field, ['strategy', 'scope', 'sample'], true)) {
+            $this->keepOfferedChoices();
+        }
+    }
+
+    public function updatedConsentMode(mixed $value): void
+    {
+        if (! in_array($value, self::CONSENT_MODES, true)) {
+            $this->consentMode = self::CONSENT_DEFAULT;
+        }
+    }
+
     #[Authorize('settings.manage')]
     public function save(): bool
     {
         $this->resetErrorBag();
+        $this->keepOfferedChoices();
         $bad = [];
         foreach (array_keys(SiteVerification::PROVIDERS) as $provider) {
             if (! $this->check($provider)) {
-                $bad[] = $provider;
+                $bad[] = (string) __('admin.int.p.'.$provider.'.name');
+            }
+        }
+        foreach (array_keys(TrackingProviders::all()) as $tool) {
+            $idOk = $this->checkId($tool, onSave: true);
+            if (! $idOk || ! $this->checkSecret($tool)) {
+                $bad[] = self::toolName($tool);
             }
         }
 
         if ($bad !== []) {
-            $names = array_map(fn (string $p): string => __('admin.int.p.'.$p.'.name'), $bad);
+            $bad = array_values(array_unique($bad));
             $this->notify(count($bad) > 1
-                ? __('admin.int.toast_invalid_many', ['count' => count($bad), 'names' => implode(', ', $names)])
-                : __('admin.int.toast_invalid_one', ['name' => $names[0]]), 'error');
+                ? __('admin.int.toast_invalid_many', ['count' => count($bad), 'names' => implode(', ', $bad)])
+                : __('admin.int.toast_invalid_one', ['name' => $bad[0]]), 'error');
             $this->dispatch('int-first-error');
 
             return false;
         }
 
-        app(SettingsRepository::class)->put('storefront', 'verification', $this->stored());
+        $saved = $this->savedTracking();
+        if ($this->serverSide && ! $saved['server_side'] && ! $this->serverSideAllowed()) {
+            $this->serverSide = false;
+            $this->notify(__('admin.int.server_locked'), 'error');
+
+            return false;
+        }
+
+        $changed = $this->unsavedCount() > 0;
+        try {
+            $tools = (new SiteSetting)->getConnection()->transaction(function () use ($saved): array {
+                app(SettingsRepository::class)->put('storefront', 'verification', $this->stored());
+                app(SettingsRepository::class)->put('tracking', 'config', $this->trackingValue($saved));
+
+                return $this->writeTools();
+            });
+        } catch (InvalidArgumentException) {
+            // Everything was checked above; a refusal here means the catalog and the page disagree.
+            $this->notify(__('admin.int.toast_failed'), 'error');
+
+            return false;
+        }
+
+        if ($changed) {
+            Audit::record('settings.integrations.changed', ['meta' => [
+                'verification' => array_intersect_key($this->on, SiteVerification::PROVIDERS),
+                'tools' => $tools,
+                'consent_mode' => $this->consentMode,
+                'server_side' => $this->serverSide,
+            ]]);
+        }
+
         $this->load();
         $this->notify(__('admin.int.toast_saved'));
 
@@ -175,10 +403,112 @@ final class IntegrationsSettings extends Component
         $view = view('admin::livewire.integrations-settings', [
             'changes' => $this->unsavedCount(),
             'stamp' => $this->stampText(),
+            'serverAllowed' => $this->serverSideAllowed(),
+            'board' => $this->board(),
         ]);
         $view->title(__('admin.int.title'));
 
         return $view;
+    }
+
+    /**
+     * What the page draws from the draft: per tool its state and badges, and the summary column —
+     * the data groups collected, the script weight estimate against the 30 KB budget and the hosts
+     * the website lets scripts load from. The weights are the catalog's estimates, as on the board.
+     *
+     * @return array{tools: array<string, array<string, mixed>>, marketingOn: bool, cats: list<string>, kb: int, over: bool, hint: string|null, origins: list<string>, dupGtm: bool}
+     */
+    private function board(): array
+    {
+        $kb = 0;
+        $shared = false;
+        $origins = [];
+        $cats = [];
+        $marketingOn = $this->serverSide;   // the server row sends marketing events too
+        $heavyNow = 0;
+        $serverSavings = 0;
+        $tools = [];
+        if ($this->serverSide) {
+            $cats['marketing'] = true;
+        }
+        foreach (TrackingProviders::all() as $key => $tool) {
+            $on = (bool) ($this->on[$key] ?? false);
+            $id = trim((string) ($this->ids[$key] ?? ''));
+            $connected = $on && $id !== '' && TrackingProviders::accepts($key, $id);
+            $serverRun = $this->serverSide && $tool['server'];
+            $strategy = (string) ($this->strategy[$key] ?? TrackingProviders::recommendedStrategy($key) ?? '');
+            $token = self::TOKEN_NAMES[$key] ?? null;
+            $tools[$key] = [
+                'on' => $on,
+                'connected' => $connected,
+                'serverRun' => $serverRun,
+                'strategy' => $strategy,
+                'scope' => (string) ($this->scope[$key] ?? TrackingProviders::recommendedScope($key) ?? ''),
+                'sample' => (int) ($this->sample[$key] ?? TrackingProviders::SAMPLE_RATE_RECOMMENDED),
+                'showSecret' => $on && $token !== null && (! $token[1] || $this->serverSide),
+            ];
+            if (! $on) {
+                continue;
+            }
+            if ($tool['consent'] !== null) {
+                $cats[$tool['consent']] = true;
+                $marketingOn = $marketingOn || $tool['consent'] === 'marketing';
+            }
+            if ($tool['server']) {
+                $serverSavings += $tool['kb'];
+            }
+            $deferrable = ! $tool['heavy'] && TrackingProviders::strategies($key) !== [];
+            if ($deferrable && $strategy === 'now') {
+                $heavyNow += (int) round($tool['kb'] * 0.65);
+            }
+            if ($tool['heavy'] && $strategy === 'now') {
+                $heavyNow += $tool['kb'] - 2;
+            }
+            if ($serverRun) {
+                $shared = true;
+
+                continue;
+            }
+            if ($tool['heavy']) {
+                $kb += $strategy === 'now' ? $tool['kb'] : 2;
+            } else {
+                $base = $strategy === 'idle' ? (int) round($tool['kb'] * 0.35) : $tool['kb'];
+                if ($tool['replay']) {
+                    $base = max(3, (int) round($base * $tools[$key]['sample'] / 100));
+                }
+                if (TrackingProviders::scopable($key) && $tools[$key]['scope'] === 'campaign') {
+                    $base = max(1, (int) round($base * 0.15));
+                }
+                $kb += $base;
+            }
+            foreach ($tool['csp'] as $host) {
+                $origins[$host] = true;
+            }
+        }
+        if ($this->serverSide) {
+            $shared = true;
+        }
+        if ($shared) {
+            $kb += 8;
+        }
+        $over = $kb > 30;
+        $hint = match (true) {
+            ! $over => null,
+            $heavyNow > 0 => (string) __('admin.int.cwv_over_click', ['kb' => $heavyNow]),
+            ! $this->serverSide && $serverSavings > 0 => (string) __('admin.int.cwv_over_server', ['kb' => max(1, $serverSavings - 8)]),
+            default => (string) __('admin.int.cwv_over_fc'),
+        };
+
+        return [
+            'tools' => $tools,
+            'marketingOn' => $marketingOn,
+            'cats' => array_values(array_filter(['analytics', 'marketing'], fn (string $cat): bool => isset($cats[$cat]))),
+            'kb' => $kb,
+            'over' => $over,
+            'hint' => $hint,
+            'origins' => array_keys($origins),
+            'dupGtm' => ($this->on['gtm'] ?? false) && (($this->on['ga4'] ?? false) || ($this->on['meta'] ?? false) || ($this->on['gads'] ?? false)),
+        ];
     }
 
     /** Whether a provider's code is fine to save; a bad one on a switched-on provider gets a message on its field. */
@@ -204,6 +534,192 @@ final class IntegrationsSettings extends Component
         ]));
 
         return false;
+    }
+
+    /**
+     * Whether a tool's id is fine to save: on a switched-on tool it must fit the tool (another tool's
+     * id is named as such); on save a switched-on tool also needs one. A switched-off tool is not checked.
+     */
+    private function checkId(string $tool, bool $onSave = false): bool
+    {
+        $this->resetErrorBag('ids.'.$tool);
+        $id = trim((string) ($this->ids[$tool] ?? ''));
+        if (! ($this->on[$tool] ?? false)) {
+            return true;
+        }
+        $field = mb_strtolower((string) __('admin.int.t.'.$tool.'.label'));
+        if ($id === '') {
+            if ($onSave) {
+                $this->addError('ids.'.$tool, __('admin.int.need_on', ['field' => $field]));
+
+                return false;
+            }
+
+            return true;
+        }
+        if (TrackingProviders::accepts($tool, $id)) {
+            return true;
+        }
+
+        $other = TrackingProviders::foreignOwner($tool, $id);
+        $example = self::LINKS[$tool][0] ?? '';
+        $this->addError('ids.'.$tool, $other !== null
+            ? __('admin.int.foreign_msg', ['other' => $other, 'name' => self::toolName($tool), 'field' => $field, 'example' => $example])
+            : __('admin.int.bad_format', ['field' => $field, 'example' => $example]));
+
+        return false;
+    }
+
+    /** Whether a typed token is fine to keep: one line of TOKEN_MIN–TOKEN_MAX characters (only where its field shows). */
+    private function checkSecret(string $tool): bool
+    {
+        $this->resetErrorBag('secrets.'.$tool);
+        $typed = trim((string) ($this->secrets[$tool] ?? ''));
+        if ($typed === '' || ! $this->secretShown($tool)) {
+            return true;
+        }
+        if (mb_strlen($typed) >= SiteIntegrations::TOKEN_MIN && strlen($typed) <= SiteIntegrations::TOKEN_MAX && preg_match('/\p{Cc}/u', $typed) === 0) {
+            return true;
+        }
+        $this->addError('secrets.'.$tool, __('admin.int.secret_bad', ['min' => SiteIntegrations::TOKEN_MIN]));
+
+        return false;
+    }
+
+    private function secretShown(string $tool): bool
+    {
+        $token = self::TOKEN_NAMES[$tool] ?? null;
+
+        return $token !== null && ($this->on[$tool] ?? false) && (! $token[1] || $this->serverSide);
+    }
+
+    /** The recommended strategy, scope and share of a tool being switched on. */
+    private function recommend(string $tool): void
+    {
+        $strategy = TrackingProviders::recommendedStrategy($tool);
+        if ($strategy !== null) {
+            $this->strategy[$tool] = $strategy;
+        }
+        $scope = TrackingProviders::recommendedScope($tool);
+        if ($scope !== null) {
+            $this->scope[$tool] = $scope;
+        }
+        if (TrackingProviders::get($tool)['replay'] ?? false) {
+            $this->sample[$tool] = TrackingProviders::SAMPLE_RATE_RECOMMENDED;
+        }
+    }
+
+    /** Keeps only the strategies, scopes and shares the switched-on tools offer; anything else is the recommended one. */
+    private function keepOfferedChoices(): void
+    {
+        $strategy = [];
+        $scope = [];
+        $sample = [];
+        foreach (TrackingProviders::all() as $tool => $def) {
+            if (! ($this->on[$tool] ?? false)) {
+                continue;
+            }
+            $s = $this->strategy[$tool] ?? null;
+            $rs = TrackingProviders::recommendedStrategy($tool);
+            if ($rs !== null) {
+                $strategy[$tool] = is_string($s) && in_array($s, TrackingProviders::strategies($tool), true) ? $s : $rs;
+            }
+            $c = $this->scope[$tool] ?? null;
+            $rc = TrackingProviders::recommendedScope($tool);
+            if ($rc !== null) {
+                $scope[$tool] = is_string($c) && in_array($c, ['all', 'campaign'], true) ? $c : $rc;
+            }
+            if ($def['replay']) {
+                $r = $this->sample[$tool] ?? null;
+                $r = is_numeric($r) ? (int) $r : 0;
+                $sample[$tool] = in_array($r, TrackingProviders::SAMPLE_RATES, true) ? $r : TrackingProviders::SAMPLE_RATE_RECOMMENDED;
+            }
+        }
+        $this->strategy = $strategy;
+        $this->scope = $scope;
+        $this->sample = $sample;
+    }
+
+    /**
+     * Writes each tool whose draft differs from its row (or that gets a new token), and returns what
+     * changed per tool for the audit: never a token, only whether one was set.
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    private function writeTools(): array
+    {
+        $box = app(SiteIntegrations::class);
+        $rows = $box->all();
+        $changed = [];
+        foreach (array_keys(TrackingProviders::all()) as $tool) {
+            $on = (bool) ($this->on[$tool] ?? false);
+            $id = trim((string) ($this->ids[$tool] ?? ''));
+            $id = $id !== '' && TrackingProviders::accepts($tool, $id) ? $id : null;
+            $strategy = $on ? ($this->strategy[$tool] ?? null) : null;
+            $scope = $on ? ($this->scope[$tool] ?? null) : null;
+            $sample = $on && isset($this->sample[$tool]) ? (int) $this->sample[$tool] : null;
+            $typed = trim((string) ($this->secrets[$tool] ?? ''));
+            $secret = $typed !== '' && $this->secretShown($tool) ? $typed : null;
+            $row = $rows[$tool] ?? null;
+
+            $same = $row instanceof SiteIntegration
+                ? $row->enabled === $on && $row->public_id === $id && $row->load_strategy === $strategy && $row->tag_scope === $scope && $row->sample_rate === $sample
+                : ! $on && $id === null;
+            if ($same && $secret === null) {
+                continue;
+            }
+
+            $box->save($tool, $on, $id, $secret, $strategy, $scope, $sample);
+            $changed[$tool] = [
+                'enabled' => $on,
+                'public_id' => $id,
+                'load_strategy' => $strategy,
+                'tag_scope' => $scope,
+                'sample_rate' => $sample,
+                'token_set' => $secret !== null,
+            ];
+        }
+
+        return $changed;
+    }
+
+    /**
+     * The tracking setting as stored, with the defaults for a website that never saved it.
+     *
+     * @return array{consent_mode: string, server_side: bool, consent_off_at: string|null}
+     */
+    private function savedTracking(): array
+    {
+        $saved = app(SettingsRepository::class)->get('tracking', 'config') ?? [];
+        $mode = $saved['consent_mode'] ?? null;
+        $at = $saved['consent_off_at'] ?? null;
+
+        return [
+            'consent_mode' => is_string($mode) && in_array($mode, self::CONSENT_MODES, true) ? $mode : self::CONSENT_DEFAULT,
+            'server_side' => ($saved['server_side'] ?? false) === true,
+            'consent_off_at' => is_string($at) && $at !== '' ? $at : null,
+        ];
+    }
+
+    /**
+     * @param  array{consent_mode: string, server_side: bool, consent_off_at: string|null}  $saved
+     * @return array{consent_mode: string, server_side: bool, consent_off_at: string|null}
+     */
+    private function trackingValue(array $saved): array
+    {
+        $off = $this->consentMode === 'off';
+
+        return [
+            'consent_mode' => $this->consentMode,
+            'server_side' => $this->serverSide,
+            // when «Tắt hỏi» was chosen: kept while it stays chosen, gone once another mode is
+            'consent_off_at' => $off ? ($saved['consent_mode'] === 'off' && $saved['consent_off_at'] !== null ? $saved['consent_off_at'] : CarbonImmutable::now('UTC')->toIso8601String()) : null,
+        ];
+    }
+
+    private function serverSideAllowed(): bool
+    {
+        return app(Entitlement::class)->featureEnabled(self::FEATURE_SERVER_SIDE);
     }
 
     /**
@@ -237,13 +753,44 @@ final class IntegrationsSettings extends Component
             $this->on[$provider] = ($row['on'] ?? false) === true;
             $this->tokens[$provider] = SiteVerification::valid($provider, $token) ? $token : '';
         }
+
+        $box = app(SiteIntegrations::class);
+        $rows = $box->all();
+        $this->strategy = $this->scope = $this->sample = $this->secrets = $this->secretReplace = $this->secretSaved = [];
+        foreach (TrackingProviders::all() as $tool => $def) {
+            $row = $rows[$tool] ?? null;
+            $on = $row instanceof SiteIntegration && $row->enabled;
+            $this->on[$tool] = $on;
+            $this->ids[$tool] = $row instanceof SiteIntegration ? (string) $row->public_id : '';
+            if ($on) {
+                $this->recommend($tool);
+                if ($row->load_strategy !== null) {
+                    $this->strategy[$tool] = $row->load_strategy;
+                }
+                if ($row->tag_scope !== null) {
+                    $this->scope[$tool] = $row->tag_scope;
+                }
+                if ($row->sample_rate !== null) {
+                    $this->sample[$tool] = $row->sample_rate;
+                }
+            }
+            if (isset(self::TOKEN_NAMES[$tool])) {
+                // a token that can no longer be decrypted (the key changed) shows as missing, to type again
+                $this->secretSaved[$tool] = $row?->secret_last4 !== null && $box->secret($tool) !== null;
+            }
+        }
+
+        $tracking = $this->savedTracking();
+        $this->consentMode = $tracking['consent_mode'];
+        $this->serverSide = $tracking['server_side'];
         $this->rememberSaved();
     }
 
     /**
-     * Per provider the switch and the code as it would be kept, for the save bar.
+     * Per provider and tool what would be kept, and the website-wide choices, for the save bar. A
+     * token being typed counts as a change (only its fingerprint is kept).
      *
-     * @return array<string, array{0: bool, 1: string}>
+     * @return array<string, mixed>
      */
     protected function trackedState(): array
     {
@@ -251,8 +798,46 @@ final class IntegrationsSettings extends Component
         foreach (array_keys(SiteVerification::PROVIDERS) as $provider) {
             $draft[$provider] = [(bool) ($this->on[$provider] ?? false), SiteVerification::extract($this->tokens[$provider] ?? '')];
         }
+        foreach (array_keys(TrackingProviders::all()) as $tool) {
+            $on = (bool) ($this->on[$tool] ?? false);
+            $draft['tool.'.$tool] = [$on, trim((string) ($this->ids[$tool] ?? '')),
+                $on ? ($this->strategy[$tool] ?? null) : null, $on ? ($this->scope[$tool] ?? null) : null,
+                $on && isset($this->sample[$tool]) ? (int) $this->sample[$tool] : null];
+            $typed = trim((string) ($this->secrets[$tool] ?? ''));
+            if ($typed !== '') {
+                $draft['secret.'.$tool] = $typed;
+            }
+        }
+        $draft['consent_mode'] = $this->consentMode;
+        $draft['server_side'] = $this->serverSide;
 
         return $draft;
+    }
+
+    private static function toolName(string $tool): string
+    {
+        return TrackingProviders::get($tool)['name'] ?? $tool;
+    }
+
+    /**
+     * The known keys' string values of a replaced array (an unknown key or a value that is not text is dropped).
+     *
+     * @param  array<array-key, mixed>  $values
+     * @param  list<string>  $known
+     * @return array<string, string>
+     */
+    private static function strings(array $values, array $known, bool $keepEmpty = true): array
+    {
+        $kept = [];
+        foreach ($known as $key) {
+            $value = $values[$key] ?? '';
+            $value = is_string($value) ? $value : '';
+            if ($keepEmpty || $value !== '') {
+                $kept[$key] = $value;
+            }
+        }
+
+        return $kept;
     }
 
     private function notify(string $message, string $tone = 'success'): void

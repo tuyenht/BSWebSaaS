@@ -1,0 +1,343 @@
+<?php
+
+use App\Modules\Admin\Livewire\IntegrationsSettings;
+use App\Modules\Audit\Models\AuditLog;
+use App\Modules\Identity\Models\User;
+use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Storefront\Tracking\SiteIntegration;
+use App\Modules\Storefront\Tracking\SiteIntegrations;
+use App\Modules\Storefront\Tracking\TrackingProviders;
+use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\SiteFeature;
+use App\Modules\Tenancy\Models\SiteSetting;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Lang;
+use Livewire\Attributes\Authorize;
+use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
+use Livewire\Livewire;
+use Symfony\Component\HttpKernel\Exception\HttpException;
+
+/*
+ * The tracking part of «Tích hợp & Theo dõi»: each tool's switch, id, load strategy, tag scope and
+ * sample share go to site_integrations through SiteIntegrations; the consent mode and the
+ * server-side switch go to site_settings tracking/config. A pasted snippet becomes the id with a
+ * notice, another tool's id is named, refused values are field errors, a token is write-only, the
+ * server-side switch needs the plan's feature, writes are settings.manage-gated, audited without the
+ * token, and every value belongs to the current website.
+ */
+
+beforeEach(function (): void {
+    truncateRbac();
+    seedTenancy();
+    DB::connection('pgsql_admin')->statement('truncate audit_logs restart identity cascade');
+    $this->artisan('rbac:sync')->assertSuccessful();
+    app(TeamContext::class)->forget();
+    app()->setLocale('vi');
+});
+
+function itrAdmin(int $siteId = 1): User
+{
+    $admin = User::factory()->create();
+    app(Tenancy::class)->enter($siteId, fn () => grantRole($admin, 'site-admin', ['settings.manage']));
+
+    return $admin->fresh();
+}
+
+/** @return array<string, SiteIntegration> */
+function itrRows(int $siteId = 1): array
+{
+    return app(Tenancy::class)->enter($siteId, fn () => SiteIntegration::query()->get()->keyBy('provider')->all());
+}
+
+/** @return array<string, mixed>|null */
+function itrTracking(int $siteId = 1): ?array
+{
+    return app(Tenancy::class)->enter($siteId, fn () => SiteSetting::query()
+        ->where('group_name', 'tracking')->where('key', 'config')->first()?->value);
+}
+
+/** @return list<array{action: string, meta: mixed}> */
+function itrAudits(): array
+{
+    return app(Tenancy::class)->enter(1, fn () => AuditLog::query()->orderBy('id')->get(['action', 'meta'])
+        ->filter(fn (AuditLog $row): bool => $row->action === 'settings.integrations.changed')
+        ->map(fn (AuditLog $row): array => ['action' => (string) $row->action, 'meta' => $row->meta])->values()->all());
+}
+
+function itrServerSide(bool $on, int $siteId = 1): void
+{
+    app(Tenancy::class)->enter($siteId, fn () => SiteFeature::query()->updateOrCreate(['feature_key' => 'tracking.server_side'], ['value' => $on]));
+}
+
+const ITR_TOKEN = 'EAAGm0PX4ZCpsBAKZCtoken-9876543210';
+
+it('saves a switched-on tool with its id and the recommended choices, and audits it', function (): void {
+    $admin = itrAdmin();
+
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        Livewire::actingAs($admin)->test(IntegrationsSettings::class)
+            ->call('toggle', 'ga4')->assertSet('strategy.ga4', 'idle')
+            ->call('toggle', 'clarity')->assertSet('sample.clarity', 25)
+            ->call('toggle', 'linkedin')->assertSet('scope.linkedin', 'campaign')
+            ->set('ids.ga4', 'G-8XY2AVML7Q')->set('ids.clarity', 'abcdefghij')->set('ids.linkedin', '1234567')
+            ->set('sample.clarity', '50')
+            ->call('save')->assertHasNoErrors()->assertSee('Đã lưu cấu hình tích hợp')
+            ->assertSet('on.ga4', true)->assertSet('sample.clarity', 50);
+    });
+
+    $rows = itrRows();
+    expect($rows['ga4']->only(['enabled', 'public_id', 'load_strategy', 'tag_scope', 'sample_rate']))
+        ->toBe(['enabled' => true, 'public_id' => 'G-8XY2AVML7Q', 'load_strategy' => 'idle', 'tag_scope' => null, 'sample_rate' => null])
+        ->and($rows['clarity']->sample_rate)->toBe(50)
+        ->and($rows['linkedin']->tag_scope)->toBe('campaign')
+        ->and(itrTracking())->toEqual(['consent_mode' => 'mode', 'server_side' => false, 'consent_off_at' => null]);
+
+    $audits = itrAudits();
+    expect($audits)->toHaveCount(1)
+        ->and($audits[0]['meta']['tools']['ga4'])->toMatchArray(['enabled' => true, 'public_id' => 'G-8XY2AVML7Q', 'token_set' => false])
+        ->and($audits[0]['meta']['consent_mode'])->toBe('mode');
+});
+
+it('switching a tool off keeps its id and forgets its choices', function (): void {
+    $admin = itrAdmin();
+
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        Livewire::actingAs($admin)->test(IntegrationsSettings::class)
+            ->call('toggle', 'tawk')->set('ids.tawk', '64f1a2b3c4d5e6f7a8b9c0d1/1habcde')->set('strategy.tawk', 'now')->call('save')
+            ->call('toggle', 'tawk')->assertSet('strategy', [])->call('save')->assertHasNoErrors();
+    });
+
+    expect(itrRows()['tawk']->only(['enabled', 'public_id', 'load_strategy']))->toBe(['enabled' => false, 'public_id' => '64f1a2b3c4d5e6f7a8b9c0d1/1habcde', 'load_strategy' => null]);
+});
+
+it('reduces a pasted snippet to the id and says so', function (): void {
+    $admin = itrAdmin();
+
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        Livewire::actingAs($admin)->test(IntegrationsSettings::class)->call('toggle', 'ga4')
+            ->set('ids.ga4', '<script async src="https://www.googletagmanager.com/gtag/js?id=G-8xy2avml7q"></script>')
+            ->assertSet('ids.ga4', 'G-8XY2AVML7Q')->assertHasNoErrors()
+            ->assertSet('toast', 'Đã tự nhận diện: G-8XY2AVML7Q')->assertSee('Đã tự nhận diện: G-8XY2AVML7Q');
+    });
+});
+
+it('names the tool another tool’s id belongs to, on the field and in a notice', function (): void {
+    $admin = itrAdmin();
+
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        Livewire::actingAs($admin)->test(IntegrationsSettings::class)->call('toggle', 'gads')
+            ->set('ids.gads', 'G-8XY2AVML7Q')
+            ->assertHasErrors('ids.gads')
+            ->assertSee('Đây có vẻ là mã của &quot;Google Analytics 4&quot; — không phải Google Ads', false)
+            ->assertSet('toast', 'Có vẻ đây là ID của Google Analytics 4 — không phải Google Ads')->assertSet('toastTone', 'info')
+            ->call('save')->assertSet('toastTone', 'error');
+    });
+
+    expect(itrRows())->toBe([]);
+});
+
+it('turns a refused value into a field error and saves nothing', function (string $field, string $value, string $tool): void {
+    $admin = itrAdmin();
+    itrServerSide(true);
+
+    app(Tenancy::class)->enter(1, function () use ($admin, $field, $value, $tool): void {
+        $page = Livewire::actingAs($admin)->test(IntegrationsSettings::class)->call('toggle', $tool);
+        if ($field === 'secrets') {
+            $page->set('ids.'.$tool, '481920735560284');
+        }
+        $page->set($field.'.'.$tool, $value)->call('save')
+            ->assertHasErrors($field.'.'.$tool)->assertSet('toastTone', 'error')
+            ->assertSee('aria-invalid="true"', false)
+            ->assertDispatched('int-first-error');
+    });
+
+    expect(itrRows())->toBe([])->and(itrTracking())->toBeNull();
+})->with([
+    'an id in the wrong form' => ['ids', 'abc', 'meta'],
+    'a switched-on tool with no id' => ['ids', '', 'meta'],
+    'a token too short' => ['secrets', 'short', 'meta'],
+    'a token on two lines' => ['secrets', "EAAGm0PX4ZCps\nBAKZCtoken-98765", 'meta'],
+]);
+
+it('falls back to what the tool offers when the browser sends a choice it does not', function (): void {
+    $admin = itrAdmin();
+
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        Livewire::actingAs($admin)->test(IntegrationsSettings::class)
+            ->call('toggle', 'ga4')->set('ids.ga4', 'G-8XY2AVML7Q')
+            ->set('strategy.ga4', 'facade')->assertSet('strategy.ga4', 'idle')
+            ->set('scope.ga4', 'campaign')->assertSet('scope', [])
+            ->set('sample.ga4', 10)->assertSet('sample', [])
+            ->set('strategy.reddit', 'now')->assertSet('strategy', ['ga4' => 'idle'])
+            ->set('consentMode', 'nope')->assertSet('consentMode', 'mode')
+            ->set('ids', ['ga4' => 'G-8XY2AVML7Q', 'evil' => 'x', 'meta' => ['a']])->assertOk()
+            ->call('save')->assertHasNoErrors();
+    });
+
+    expect(itrRows()['ga4']->only(['load_strategy', 'tag_scope', 'sample_rate']))->toBe(['load_strategy' => 'idle', 'tag_scope' => null, 'sample_rate' => null])
+        ->and(itrRows())->not->toHaveKey('evil');
+});
+
+it('keeps a token write-only: never in the page, its data or the audit, and shown only as saved', function (): void {
+    $admin = itrAdmin();
+
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        $page = Livewire::actingAs($admin)->test(IntegrationsSettings::class)
+            ->call('toggle', 'meta')->set('ids.meta', '481920735560284')->set('secrets.meta', ITR_TOKEN)
+            ->call('save')->assertHasNoErrors()
+            ->assertSet('secrets', [])->assertSet('secretSaved.meta', true);
+        expect($page->html())->not->toContain(ITR_TOKEN)->toContain('Không xem lại được.')
+            ->and(json_encode($page->getData()))->not->toContain(ITR_TOKEN);
+
+        $fresh = Livewire::actingAs($admin)->test(IntegrationsSettings::class)->assertSet('secretSaved.meta', true)->assertSet('secrets', []);
+        $cipher = (string) SiteIntegration::query()->where('provider', 'meta')->value('secret_enc');
+        expect($cipher)->not->toBe('')
+            ->and($fresh->html())->not->toContain(ITR_TOKEN)->not->toContain($cipher)
+            ->and(json_encode($fresh->getData()))->not->toContain(ITR_TOKEN)->not->toContain($cipher);
+
+        // «Thay» opens an empty field; leaving it empty keeps the stored token
+        $fresh->call('replaceSecret', 'meta')->assertSet('secretReplace.meta', true)->assertSee('Để trống thì giữ khóa đã lưu.')
+            ->call('save')->assertHasNoErrors();
+        expect(app(SiteIntegrations::class)->secret('meta'))->toBe(ITR_TOKEN);
+
+        expect(fn () => Livewire::actingAs($admin)->test(IntegrationsSettings::class)->set('secretSaved.meta', false))
+            ->toThrow(CannotUpdateLockedPropertyException::class);
+    });
+
+    expect(json_encode(itrAudits()))->not->toContain(ITR_TOKEN)
+        ->and(itrAudits()[0]['meta']['tools']['meta']['token_set'])->toBeTrue();
+});
+
+it('shows a token that can no longer be read as missing, to be typed again', function (): void {
+    $admin = itrAdmin();
+
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        test()->actingAs($admin);
+        app(SiteIntegrations::class)->save('meta', true, '481920735560284', ITR_TOKEN);
+        SiteIntegration::query()->where('provider', 'meta')->update(['secret_enc' => 'not-a-ciphertext']);
+
+        Livewire::actingAs($admin)->test(IntegrationsSettings::class)
+            ->assertSet('secretSaved.meta', false)->assertDontSee('Không xem lại được.')
+            ->assertSee('id="int-secret-meta"', false);
+    });
+});
+
+it('lets the server-side switch on only while the plan has it', function (): void {
+    $admin = itrAdmin();
+
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        Livewire::actingAs($admin)->test(IntegrationsSettings::class)
+            ->call('toggleServerSide')->assertSet('serverSide', false)->assertSet('toastTone', 'error')
+            ->assertSee('Gói hiện tại của website chưa có gửi sự kiện từ máy chủ.');
+
+        expect(fn () => Livewire::actingAs($admin)->test(IntegrationsSettings::class)->set('serverSide', true))
+            ->toThrow(CannotUpdateLockedPropertyException::class);
+    });
+    expect(itrTracking())->toBeNull();
+
+    itrServerSide(true);
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        Livewire::actingAs($admin)->test(IntegrationsSettings::class)
+            ->call('toggleServerSide')->assertSet('serverSide', true)
+            ->call('toggle', 'ga4')->set('ids.ga4', 'G-8XY2AVML7Q')
+            ->assertSee('id="int-secret-ga4"', false)   // GA4's secret is asked for only with server-side on
+            ->call('save')->assertHasNoErrors();
+    });
+    expect(itrTracking()['server_side'])->toBeTrue();
+
+    // the plan loses the feature: the saved switch can still be turned off, never back on
+    itrServerSide(false);
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        Livewire::actingAs($admin)->test(IntegrationsSettings::class)->assertSet('serverSide', true)
+            ->call('toggleServerSide')->assertSet('serverSide', false)
+            ->call('toggleServerSide')->assertSet('serverSide', false)->assertSet('toastTone', 'error');
+    });
+});
+
+it('stores the consent mode and when «Tắt hỏi» was chosen', function (): void {
+    $admin = itrAdmin();
+
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        Livewire::actingAs($admin)->test(IntegrationsSettings::class)
+            ->call('toggle', 'meta')->set('ids.meta', '481920735560284')
+            ->set('consentMode', 'off')->assertSee('chưa xin phép')
+            ->call('save')->assertHasNoErrors();
+    });
+    $first = itrTracking();
+    expect($first['consent_mode'])->toBe('off')->and($first['consent_off_at'])->toBeString();
+
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        Livewire::actingAs($admin)->test(IntegrationsSettings::class)->assertSet('consentMode', 'off')
+            ->call('toggle', 'clarity')->set('ids.clarity', 'abcdefghij')->call('save');
+    });
+    expect(itrTracking()['consent_off_at'])->toBe($first['consent_off_at']);
+
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        Livewire::actingAs($admin)->test(IntegrationsSettings::class)->set('consentMode', 'strict')->call('save');
+    });
+    expect(itrTracking())->toEqual(['consent_mode' => 'strict', 'server_side' => false, 'consent_off_at' => null]);
+});
+
+it('reads and writes only the current website’s tools', function (): void {
+    $admin = itrAdmin();
+    $other = itrAdmin(2);
+    app(Tenancy::class)->enter(2, function () use ($other): void {
+        test()->actingAs($other);
+        app(SiteIntegrations::class)->save('ga4', true, 'G-BBBB2222');
+        app(SiteIntegrations::class)->save('meta', true, '481920735560284', ITR_TOKEN);
+    });
+
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        Livewire::actingAs($admin)->test(IntegrationsSettings::class)
+            ->assertSet('on.ga4', false)->assertSet('ids.ga4', '')->assertSet('secretSaved.meta', false)->assertDontSee('G-BBBB2222')
+            ->call('toggle', 'ga4')->set('ids.ga4', 'G-AAAA1111')->call('save')->assertHasNoErrors();
+    });
+
+    expect(array_map(fn (SiteIntegration $r) => $r->public_id, itrRows(1)))->toBe(['ga4' => 'G-AAAA1111'])
+        ->and(array_map(fn (SiteIntegration $r) => $r->public_id, itrRows(2)))->toEqual(['ga4' => 'G-BBBB2222', 'meta' => '481920735560284']);
+});
+
+it('puts settings.manage on every action', function (string $method): void {
+    $attrs = (new ReflectionMethod(IntegrationsSettings::class, $method))->getAttributes(Authorize::class);
+    expect($attrs)->toHaveCount(1)->and($attrs[0]->getArguments()[0])->toBe('settings.manage');
+})->with(['toggle', 'toggleServerSide', 'replaceSecret', 'save', 'resetChanges', 'dismissToast']);
+
+it('refuses every action to someone without settings.manage', function (): void {
+    $member = User::factory()->create();
+    app(Tenancy::class)->enter(1, fn () => grantRole($member, 'plain-member', ['entries.view']));
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        Livewire::actingAs($member->fresh())->test(IntegrationsSettings::class)->assertForbidden();
+        test()->actingAs($member->fresh());
+        expect(fn () => app(SiteIntegrations::class)->save('ga4', true, 'G-8XY2AVML7Q'))->toThrow(HttpException::class);
+    });
+    expect(itrRows())->toBe([]);
+});
+
+it('has every tool’s words in all four languages', function (): void {
+    foreach (['vi', 'en', 'ja', 'zh'] as $locale) {
+        foreach (array_keys(TrackingProviders::all()) as $tool) {
+            foreach (['label', 'hint', 'note', 'about', 'step1', 'step2'] as $part) {
+                expect(Lang::has('admin.int.t.'.$tool.'.'.$part, $locale, false))->toBeTrue("{$locale}: admin.int.t.{$tool}.{$part}");
+            }
+            expect(IntegrationsSettings::LINKS)->toHaveKey($tool);
+        }
+        foreach (['load_note.heavy_facade', 'load_note.heavy_idle', 'load_note.heavy_now', 'load_note.tag_idle', 'load_note.tag_now', 'scope_note.all', 'scope_note.campaign',
+            'cm.off', 'cm.mode', 'cm.strict', 'server_locked', 'secret_bad', 'foreign_msg', 'foreign_toast', 'need_on', 't.sgtm.name'] as $key) {
+            expect(Lang::has('admin.int.'.$key, $locale, false))->toBeTrue("{$locale}: admin.int.{$key}");
+        }
+        expect(Lang::has('admin.audit.act.settings.integrations.changed', $locale, false))->toBeTrue();
+    }
+});
+
+it('draws the board’s groups, summary column and law references', function (): void {
+    $admin = itrAdmin();
+
+    $this->actingAs($admin)->get('http://a.test/admin/settings/integrations')->assertOk()
+        ->assertSee('Re‑marketing đa nền tảng — bám đuổi đúng khách')
+        ->assertSeeInOrder(['Đo lường (Analytics)', 'Quảng cáo &amp; Re‑marketing', 'Hỗ trợ &amp; Chat', 'Xác minh &amp; Công cụ', 'Nâng cao &amp; Kết nối', 'Công cụ quốc tế'], false)
+        ->assertSee('Google Analytics 4')->assertSee('Reddit Pixel')->assertSee('Đo lường nâng cao (máy chủ)')
+        ->assertSee('Xin phép (Consent)')->assertSee('Tác động tốc độ')->assertSee('Đảm bảo bảo mật')
+        ->assertSee('Luật 91/2025/QH15')->assertSee('356/2025/NĐ-CP')
+        ->assertDontSee('Nghị định 13')->assertDontSee('CNAME')->assertDontSee('Webhook')->assertDontSee('Gửi sự kiện thử');
+});
