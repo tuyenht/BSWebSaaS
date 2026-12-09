@@ -1,0 +1,306 @@
+<?php
+
+use App\Modules\Admin\Livewire\Catalog\Editor as ProductEditor;
+use App\Modules\Admin\Livewire\Entries\Editor;
+use App\Modules\Admin\Livewire\SeoSettings;
+use App\Modules\Cms\Actions\PublishEntry;
+use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\EntryDraft;
+use App\Modules\Identity\Models\User;
+use App\Modules\Media\Models\Media;
+use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Tenancy\Context\Tenancy;
+use Illuminate\Support\Facades\DB;
+use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
+use Livewire\Livewire;
+
+/*
+ * «Ảnh chia sẻ» on the editor's Google card (designs 07 and 05): the picture a link to the page or post
+ * shows on social networks, in place of the cover. Picked in the shared «Chọn ảnh» dialog from this
+ * site's live library (re-resolved by its ulid, pictures only, never a value from the wire), dropped
+ * with «Dùng lại ảnh đại diện», and saved on the default language's text (entry_translations.og_image_id)
+ * through the editor's own save, a held change included. One picture for every language: another
+ * language shows it and says where to change it.
+ */
+
+beforeEach(function (): void {
+    truncateRbac();
+    seedTenancy();
+    enableCatalog();
+    $this->artisan('rbac:sync')->assertSuccessful();
+    app(TeamContext::class)->forget();
+});
+
+/** A picture of the CURRENT site's library (the caller is inside Tenancy::enter). */
+function sieMedia(string $slug, array $attrs = []): Media
+{
+    $hash = hash('sha256', $slug);
+
+    return Media::query()->create(array_merge([
+        'collection' => 'library', 'slug' => $slug, 'hash' => $hash, 'original_filename' => $slug.'.png',
+        'storage_key' => 'a/library/'.$slug.'-'.substr($hash, 0, 12).'.png', 'disk' => 'r2', 'mime' => 'image/png', 'size' => 1024,
+    ], $attrs));
+}
+
+/** A draft page of site 1 in vi, with $cover as its cover (the caller is inside Tenancy::enter). */
+function siePage(?Media $cover = null, ?Media $share = null): Entry
+{
+    $page = Entry::query()->create(['type' => 'page', 'status' => 'draft', 'cover_media_id' => $cover?->id, 'meta' => []]);
+    $page->translations()->create(['locale' => 'vi', 'title' => 'Trang A', 'slug' => 'trang-a', 'status' => 'draft', 'body' => ['blocks' => []], 'og_image_id' => $share?->id]);
+
+    return $page;
+}
+
+/** @param  list<string>  $permissions */
+function sieMember(array $permissions = ['entries.view', 'entries.create', 'entries.edit.any', 'entries.publish', 'media.view']): User
+{
+    $user = User::factory()->create();
+    app(Tenancy::class)->enter(1, fn () => grantRole($user, 'share-'.md5(implode(',', $permissions)), $permissions));
+    app(TeamContext::class)->forget();
+
+    return $user->fresh();
+}
+
+function sieShareOf(Entry $page, string $locale = 'vi'): ?int
+{
+    return $page->translations()->where('locale', $locale)->value('og_image_id');
+}
+
+it('picks a share image in the shared dialog, says so, and saves it on the page, leaving the cover alone', function (): void {
+    $member = sieMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        $cover = sieMedia('anh-bia');
+        $picked = sieMedia('anh-chia-se');
+        $page = siePage($cover);
+
+        Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid])
+            ->assertSet('shareUlid', '')
+            ->assertSee(__('entries.ed.share.note_cover_page'))
+            ->assertSee(__('entries.ed.share.thumb_cover_page'))
+            ->assertSee(__('entries.ed.share.change'))
+            ->assertDontSee(__('entries.ed.share.reset'))
+            ->call('openSharePicker')
+            ->assertSet('showImagePicker', true)
+            ->assertSet('imagePickerMode', 'single')
+            ->assertSee(__('media.picker_insert_one'))
+            ->assertSee(__('media.picker_note_share'))
+            ->call('togglePickerItem', $picked->id)
+            ->call('insertPicked')
+            ->assertSet('showImagePicker', false)
+            ->assertSet('shareUlid', $picked->ulid)
+            ->assertSet('coverUlid', $cover->ulid)
+            ->assertSet('coverToast', __('entries.ed.share.picked', ['name' => 'anh-chia-se.png']))
+            ->assertSee(__('entries.ed.share.note_custom', ['name' => 'anh-chia-se.png']))
+            ->assertSee(__('entries.ed.share.thumb_custom', ['name' => 'anh-chia-se.png']))
+            ->assertSee(__('entries.ed.share.reset'))
+            ->call('save')
+            ->assertHasNoErrors()
+            ->assertSet('shareTouched', false);
+
+        expect(sieShareOf($page))->toBe($picked->id)
+            ->and($page->fresh()->cover_media_id)->toBe($cover->id);
+
+        // the form opens on it again
+        Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid])
+            ->assertSet('shareUlid', $picked->ulid);
+    });
+});
+
+it('goes back to the cover with «Dùng lại ảnh đại diện», and the save stores no share image', function (): void {
+    $member = sieMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        $cover = sieMedia('anh-bia');
+        $page = siePage($cover, sieMedia('anh-chia-se'));
+
+        Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid])
+            ->call('useCoverForShare')
+            ->assertSet('shareUlid', '')
+            ->assertSet('coverToast', __('entries.ed.share.reset_done_page'))
+            ->assertSee(__('entries.ed.share.note_cover_page'))
+            ->call('save')
+            ->assertHasNoErrors();
+
+        expect(sieShareOf($page))->toBeNull()
+            ->and($page->fresh()->cover_media_id)->toBe($cover->id);
+    });
+});
+
+it('says the website\'s share image stands in with neither a share image nor a cover, and offers «Thêm ảnh chia sẻ»', function (): void {
+    $member = sieMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        $page = siePage();
+
+        Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid])
+            ->assertSee(__('entries.ed.share.note_none'))
+            ->assertSee(__('entries.ed.share.add'))
+            ->assertSeeHtml('wire:click="openSharePicker"')
+            ->assertDontSeeHtml('data-share-thumb');
+    });
+});
+
+it('shows the share image without its buttons to a member who may not open the library, and refuses the picker', function (): void {
+    $member = sieMember(['entries.view', 'entries.create', 'entries.edit.any', 'entries.publish']);
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        $page = siePage(null, sieMedia('anh-chia-se'));
+
+        $test = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid])
+            ->assertSee(__('entries.ed.share.note_custom', ['name' => 'anh-chia-se.png']))
+            ->assertDontSeeHtml('wire:click="openSharePicker"')
+            ->assertDontSeeHtml('wire:click="useCoverForShare"');
+        $test->call('openSharePicker')->assertForbidden();
+        Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid])
+            ->call('useCoverForShare')
+            ->assertForbidden();
+
+        expect(sieShareOf($page))->not->toBeNull();
+    });
+});
+
+it('never takes a share image from the wire: another site\'s picture, one in the Trash and a file that is not a picture are refused', function (): void {
+    $member = sieMember();
+    $foreign = app(Tenancy::class)->enter(2, fn (): Media => sieMedia('anh-nguoi-khac', ['storage_key' => 'b/library/anh-nguoi-khac-bbbbbbbbbbbb.png']));
+
+    app(Tenancy::class)->enter(1, function () use ($member, $foreign): void {
+        $trashed = sieMedia('anh-da-bo');
+        $trashed->delete();
+        $pdf = sieMedia('ho-so', ['mime' => 'application/pdf', 'storage_key' => 'a/library/ho-so-ffffffffffff.pdf']);
+        $page = siePage();
+
+        $test = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid]);
+        expect(fn () => $test->set('shareUlid', $foreign->ulid))->toThrow(CannotUpdateLockedPropertyException::class);
+
+        $test->call('openSharePicker')
+            ->call('togglePickerItem', $foreign->id)      // another site's: invisible under the scope and row security
+            ->assertSet('pickerSelected', [])
+            ->call('pickImage', $foreign->id)
+            ->call('insertPicked')
+            ->assertSet('shareUlid', '')
+            ->call('openSharePicker')
+            ->call('pickImage', $trashed->id)
+            ->assertSet('shareUlid', '')
+            ->call('openSharePicker')
+            ->call('pickImage', $pdf->id)
+            ->assertSet('shareUlid', '')
+            // nor does a copy kept on this device carry one in
+            ->call('restoreKept', ['shareUlid' => $foreign->ulid])
+            ->assertSet('shareUlid', '')
+            ->call('restoreKept', ['shareUlid' => $trashed->ulid])
+            ->assertSet('shareUlid', '')
+            ->call('restoreKept', ['shareUlid' => 'not-a-ulid'])
+            ->assertSet('shareUlid', '')
+            ->call('save')
+            ->assertHasNoErrors();
+
+        expect(sieShareOf($page))->toBeNull();
+    });
+});
+
+it('writes nothing when the picked share image left the library before the save, and says so', function (): void {
+    $member = sieMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        $picked = sieMedia('anh-chia-se');
+        $page = siePage();
+
+        $test = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid])
+            ->call('openSharePicker')
+            ->call('pickImage', $picked->id)
+            ->assertSet('shareUlid', $picked->ulid)
+            ->set('title', 'Tiêu đề mới');
+        $picked->delete();
+        $test->call('save')
+            ->assertDispatched('bs-toast', text: __('entries.ed.share.gone'))
+            ->assertSet('shareUlid', '');
+
+        expect(sieShareOf($page))->toBeNull()
+            ->and($page->translations()->value('title'))->toBe('Trang A');
+    });
+});
+
+it('shows the default language\'s share image in another language and refuses to change it there', function (): void {
+    $member = sieMember();
+    DB::connection('pgsql_admin')->table('site_locales')->insert([
+        'site_id' => 1, 'locale' => 'en', 'is_default' => false, 'enabled' => true, 'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        $shared = sieMedia('anh-chia-se');
+        $other = sieMedia('anh-khac');
+        $page = siePage(null, $shared);
+        $page->translations()->create(['locale' => 'en', 'title' => 'Page A', 'slug' => 'page-a', 'status' => 'draft', 'body' => ['blocks' => []]]);
+        $locked = __('entries.ed.share.locked', ['lang' => 'Tiếng Việt']);
+
+        Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid, 'locale' => 'en'])
+            ->assertSet('shareUlid', $shared->ulid)
+            ->assertSee(__('entries.ed.share.note_custom', ['name' => 'anh-chia-se.png']))
+            ->call('openSharePicker')
+            ->assertSet('showImagePicker', false)
+            ->assertDispatched('bs-toast', text: $locked)
+            ->call('useCoverForShare')
+            ->assertSet('shareUlid', $shared->ulid)
+            ->call('restoreKept', ['shareUlid' => $other->ulid])
+            ->assertSet('shareUlid', $shared->ulid)
+            ->set('title', 'Page A, again')
+            ->call('save')
+            ->assertHasNoErrors();
+
+        // nothing written to either language's share image
+        expect(sieShareOf($page, 'en'))->toBeNull()
+            ->and(sieShareOf($page))->toBe($shared->id)
+            ->and($page->translations()->where('locale', 'en')->value('title'))->toBe('Page A, again');
+    });
+});
+
+it('holds a share image change of a live page in its pending change, lists it in «So sánh» and puts it live on «Cập nhật website»', function (): void {
+    $publisher = sieMember();
+    $writer = sieMember(['entries.view', 'entries.edit.any', 'media.view']);
+
+    app(Tenancy::class)->enter(1, function () use ($publisher, $writer): void {
+        $picked = sieMedia('anh-chia-se');
+        $page = siePage();
+        app(PublishEntry::class)->handle($page->fresh(), 'vi', $publisher);
+
+        Livewire::actingAs($writer)->test(Editor::class, ['ulid' => $page->ulid])
+            ->call('openSharePicker')
+            ->call('pickImage', $picked->id)
+            ->call('save')
+            ->assertHasNoErrors()
+            ->assertDispatched('bs-toast', text: __('entries.chg.t_saved'));
+
+        $change = EntryDraft::query()->where('entry_id', $page->id)->firstOrFail();
+        expect($change->content['locales']['vi']['og_image_id'])->toBe($picked->id)
+            ->and(sieShareOf($page))->toBeNull();
+
+        $html = Livewire::actingAs($publisher)->test(Editor::class, ['ulid' => $page->ulid])
+            ->assertSet('shareUlid', $picked->ulid)
+            ->call('openChangeDiff')
+            ->html();
+        expect(preg_match('~<ul[^>]*data-change-diff>(.*?)</ul>~s', $html, $diff))->toBe(1)
+            ->and($diff[1])->toContain(__('entries.ed.share.label'));
+
+        Livewire::actingAs($publisher)->test(Editor::class, ['ulid' => $page->ulid])
+            ->call('askApplyChange')
+            ->call('applyChange')
+            ->assertHasNoErrors();
+
+        expect(sieShareOf($page))->toBe($picked->id);
+    });
+});
+
+it('leaves the product editor\'s and the search settings\' Google card without a share image', function (): void {
+    $member = sieMember(['catalog.view', 'catalog.manage', 'settings.manage', 'media.view']);
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        foreach ([ProductEditor::class, SeoSettings::class] as $screen) {
+            Livewire::actingAs($member)->test($screen)
+                ->assertDontSeeHtml('data-share-note')
+                ->assertDontSeeHtml('data-share-thumb')
+                ->assertDontSeeHtml('openSharePicker')
+                ->assertDontSee(__('entries.ed.share.add'));
+        }
+    });
+});

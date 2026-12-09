@@ -180,7 +180,7 @@ final class Editor extends Component
      * The fields the save state and the leave dialog count against the saved entry. The block list
      * is counted apart (blocksChanged): the browser cannot write it the way the server does.
      */
-    public const array TRACKED = ['title', 'slug', 'excerpt', 'bodyHtml', 'seoTitle', 'seoDescription', 'focusKeyword', 'categoryIds', 'coverUlid', 'coverAlt', 'parentUlid', 'pageOrder', 'scheduleAt', 'statusTo', 'templateKey', 'displayDate', 'tags', 'expiresAt', 'jobFacts', 'jobDeadline', 'jobDeadlineAccent', 'jobBadge'];
+    public const array TRACKED = ['title', 'slug', 'excerpt', 'bodyHtml', 'seoTitle', 'seoDescription', 'focusKeyword', 'categoryIds', 'coverUlid', 'coverAlt', 'shareUlid', 'parentUlid', 'pageOrder', 'scheduleAt', 'statusTo', 'templateKey', 'displayDate', 'tags', 'expiresAt', 'jobFacts', 'jobDeadline', 'jobDeadlineAccent', 'jobBadge'];
 
     /** Which entry is being edited — server-resolved (mount/persist); never client-set. */
     #[Locked]
@@ -305,6 +305,36 @@ final class Editor extends Component
      * Google and a screen reader take from it; empty = the picture's own words, then the title.
      */
     public string $coverAlt = '';
+
+    /**
+     * «Ảnh chia sẻ» (the Google card, designs 07 and 05): the ulid of the picture of this site's library a link
+     * shared on social networks shows in place of the cover, stored as the row's id in the default language's
+     * entry_translations.og_image_id. One for every language: changed in the website's default language only;
+     * another language shows the default language's (the storefront falls back to it too). Locked: only a pick
+     * from this site's library (pickedSingleImage), «Dùng lại ảnh đại diện», a copy kept on this device
+     * (checked) and the server's own loads write it. '' = none: the cover stands in.
+     */
+    #[Locked]
+    public string $shareUlid = '';
+
+    /** The share picture was changed in this form since it was loaded or saved: only then does a save write it. */
+    #[Locked]
+    public bool $shareTouched = false;
+
+    /** The open «Chọn ảnh» picks the share picture (openSharePicker), not the cover. */
+    #[Locked]
+    public bool $sharePick = false;
+
+    /** The share picture's library row read in this request (the open reads it, the card draws it): one read. */
+    private ?Media $shareRow = null;
+
+    /**
+     * What this save writes of the share picture onto the default language's text (shareToStore), set before
+     * the held save reads it: nothing, or og_image_id.
+     *
+     * @var array{og_image_id?: int|null}
+     */
+    private array $shareWrite = [];
 
     /**
      * «Từ khóa muốn lên top»: the words this language of the page should be found by
@@ -680,6 +710,7 @@ final class Editor extends Component
         }
 
         $this->loadCover($entry->cover_media_id);
+        $this->loadShare($this->sharedShareId($entry, $translation));
         if ($this->type === 'post') {
             $this->templateKey = TemplateCatalog::variant($entry->template_override) ?? '';
             $this->displayDate = $this->storedDisplayDate = DisplayDate::of($entry->meta);
@@ -2256,6 +2287,7 @@ final class Editor extends Component
             return;
         }
         $this->blockImagePickerPath = '';   // the pick is the cover's, not a block's
+        $this->sharePick = false;
         $this->openImagePicker('single');
     }
 
@@ -2273,6 +2305,7 @@ final class Editor extends Component
             return false;
         }
         $this->blockImagePickerPath = '';
+        $this->sharePick = false;
         $this->openImagePicker('single');
         $this->setPickerTab('upload');
         $this->openPickerSource('device');
@@ -2341,6 +2374,11 @@ final class Editor extends Component
 
             return;
         }
+        if ($this->sharePick) {
+            $this->pickedShareImage($media);
+
+            return;
+        }
         $this->authorizeEditing();
         abort_unless(Gate::allows('media.view'), 403);
         if ($this->coverRefused() || ! str_starts_with($media->mime, 'image/')) {
@@ -2357,7 +2395,8 @@ final class Editor extends Component
     }
 
     /**
-     * The cover's footer words in «Chọn ảnh» (design 07: «Dùng ảnh này»); a block image keeps the picker's.
+     * The cover's and the share picture's footer words in «Chọn ảnh» (design 07: «Dùng ảnh này», «Chọn một ảnh để
+     * hiện khi chia sẻ»); a block image keeps the picker's.
      *
      * @return array{insert: string, note: string}|null
      */
@@ -2365,7 +2404,7 @@ final class Editor extends Component
     {
         return $this->blockImagePickerPath !== '' ? null : [
             'insert' => Cast::string(__('media.picker_insert_one')),
-            'note' => Cast::string(__('media.picker_note_cover')),
+            'note' => Cast::string(__($this->sharePick ? 'media.picker_note_share' : 'media.picker_note_cover')),
         ];
     }
 
@@ -2567,6 +2606,212 @@ final class Editor extends Component
         }
     }
 
+    /**
+     * «Thêm ảnh chia sẻ» / «Đổi ảnh» on the Google card (designs 07 and 05): the shared «Chọn ảnh» dialog, one
+     * picture, shown only when the link is shared on social networks (the cover stays). It is every
+     * language's, so it is changed in the website's default language only: another language says where.
+     */
+    public function openSharePicker(): void
+    {
+        $this->authorizeEditing();
+        abort_unless(Gate::allows('media.view'), 403);
+        if ($this->shareRefused()) {
+            return;
+        }
+        $this->blockImagePickerPath = '';
+        $this->sharePick = true;
+        $this->openImagePicker('single');
+    }
+
+    /** «Dùng lại ảnh đại diện»: the share picture leaves the form (saved with «Lưu»), the cover is shared again. */
+    public function useCoverForShare(): void
+    {
+        $this->authorizeEditing();
+        abort_unless(Gate::allows('media.view'), 403);
+        if ($this->shareRefused() || $this->shareUlid === '') {
+            return;
+        }
+        $this->shareUlid = '';
+        $this->shareRow = null;
+        $this->shareTouched = true;
+        $this->sayCover(Cast::string(__($this->type === 'page' ? 'entries.ed.share.reset_done_page' : 'entries.ed.share.reset_done_post')), null);
+    }
+
+    /**
+     * The picker's one picture for the share picture: from this site's live library (the picker re-resolves
+     * it), judged again here as every Livewire call is; a file that is not a picture is not taken.
+     */
+    private function pickedShareImage(Media $media): void
+    {
+        $this->authorizeEditing();
+        abort_unless(Gate::allows('media.view'), 403);
+        if ($this->shareRefused() || ! str_starts_with($media->mime, 'image/')) {
+            return;
+        }
+        $this->shareUlid = $media->ulid;
+        $this->shareRow = $media;
+        $this->shareTouched = true;
+        $this->sayCover(Cast::string(__('entries.ed.share.picked', ['name' => $this->shareLabel($media)])), null);
+    }
+
+    /** In another language than the website's default the shared picture is not changed: say where it is (design 05 setShared). */
+    private function shareRefused(): bool
+    {
+        $default = app(SiteLocale::class)->default();
+        if ($this->locale === $default) {
+            return false;
+        }
+        $this->dispatch('bs-toast', text: Cast::string(__('entries.ed.share.locked', ['lang' => Locales::label($default)])), stay: true, close: Cast::string(__('admin.close')));
+
+        return true;
+    }
+
+    /**
+     * The share picture the form opens on: the default language's; another language shows its own when it
+     * names one (as the storefront reads it), else the default language's (one more read, that language only).
+     */
+    private function sharedShareId(Entry $entry, ?EntryTranslation $translation): mixed
+    {
+        $default = app(SiteLocale::class)->default();
+        $own = $translation?->og_image_id;
+        if ($this->locale === $default || $own !== null) {
+            return $own;
+        }
+
+        return $entry->translationFor($default)?->og_image_id;
+    }
+
+    /** The form takes a stored share picture by its ulid, or '' when it names none of this site's live library. */
+    private function loadShare(mixed $ogImageId): void
+    {
+        $this->shareRow = MediaRefs::rows([$ogImageId], [], [], ['original_filename'])->byId($ogImageId);
+        $this->shareUlid = $this->shareRow->ulid ?? '';
+        $this->shareTouched = false;
+    }
+
+    /** The library row of the form's share picture (this site's, outside the Trash), read once per request. */
+    private function shareMedia(): ?Media
+    {
+        if ($this->shareUlid === '') {
+            return null;
+        }
+        if ($this->shareRow === null || strcasecmp($this->shareRow->ulid, $this->shareUlid) !== 0) {
+            $this->shareRow = MediaRefs::rows([], [$this->shareUlid], [], ['original_filename'])->byUlid($this->shareUlid);
+        }
+
+        return $this->shareRow;
+    }
+
+    /** A picture as the card names it: its file name, else «ảnh đã chọn». */
+    private function shareLabel(?Media $media): string
+    {
+        $name = $media?->original_filename;
+
+        return is_string($name) && $name !== '' ? $name : Cast::string(__('entries.ed.share.unnamed'));
+    }
+
+    /**
+     * What this save writes of the share picture: nothing when the form left it alone (or in another language
+     * than the default: it is every language's), else og_image_id, the picture read FOR KEY SHARE in the
+     * save's transaction by its ulid in this site's library (scope and row security), pictures only. Null when
+     * the form names a picture that is no longer there: said in a message that stays, nothing written.
+     *
+     * @return array{og_image_id?: int|null}|null
+     */
+    private function shareToStore(): ?array
+    {
+        if (! $this->shareTouched || $this->sharedLocked()) {
+            return [];
+        }
+        if ($this->shareUlid === '') {
+            return ['og_image_id' => null];
+        }
+        $row = preg_match(self::ULID_SHAPE, $this->shareUlid) === 1
+            ? Media::query()->where('ulid', strtoupper($this->shareUlid))->where('mime', 'like', 'image/%')->lock('for key share')->first(['id'])
+            : null;
+        if ($row === null) {
+            $this->shareUlid = '';
+            $this->shareRow = null;
+            $this->dispatch('bs-toast', text: Cast::string(__('entries.ed.share.gone')), stay: true, close: Cast::string(__('admin.close')));
+
+            return null;
+        }
+
+        return ['og_image_id' => $row->id];
+    }
+
+    /** The share picture kept on this device put back: in the default language only, and only one still in this site's library. */
+    private function restoreKeptShare(mixed $ulid): void
+    {
+        if (! is_string($ulid) || $this->sharedLocked() || ! Gate::allows('media.view')) {
+            return;
+        }
+        if ($ulid === '') {
+            if ($this->shareUlid !== '') {
+                $this->shareUlid = '';
+                $this->shareRow = null;
+                $this->shareTouched = true;
+            }
+
+            return;
+        }
+        $row = $this->libraryImage($ulid);
+        if ($row !== null && strcasecmp($row->ulid, $this->shareUlid) !== 0) {
+            $this->shareUlid = $row->ulid;
+            $this->shareRow = $row;
+            $this->shareTouched = true;
+        }
+    }
+
+    /**
+     * The share picture on the Google card (designs 07 and 05): the picture a shared link shows (the form's own,
+     * else the cover), its words, and the line under the card; the page's or the post's wording.
+     *
+     * @param  array{url: string, name: string, ratio: 'ok'|'warn'|null}|null  $cover
+     * @return array{thumb: string|null, thumbTitle: string, note: string, custom: bool, pickTitle: string, resetTitle: string, pick: string, reset: string, canPick: bool}
+     */
+    private function shareCard(MediaUrlResolver $urls, ?array $cover): array
+    {
+        $doc = $this->type === 'page' ? 'page' : 'post';
+        $media = $this->shareMedia();
+        $words = [
+            'pickTitle' => Cast::string(__('entries.ed.share.pick_title_'.$doc)),
+            'resetTitle' => Cast::string(__('entries.ed.share.reset_title_'.$doc)),
+            'pick' => 'openSharePicker',
+            'reset' => 'useCoverForShare',
+            'canPick' => Gate::allows('media.view'),
+        ];
+        if ($media !== null) {
+            $name = $this->shareLabel($media);
+
+            return [
+                'thumb' => $urls->url($media->storage_key, 640),
+                'thumbTitle' => Cast::string(__('entries.ed.share.thumb_custom', ['name' => $name])),
+                'note' => Cast::string(__('entries.ed.share.note_custom', ['name' => $name])),
+                'custom' => true,
+            ] + $words;
+        }
+
+        return [
+            'thumb' => $cover['url'] ?? null,
+            'thumbTitle' => Cast::string(__('entries.ed.share.thumb_cover_'.$doc)),
+            'note' => Cast::string(__($cover !== null ? 'entries.ed.share.note_cover_'.$doc : 'entries.ed.share.note_none')),
+            'custom' => false,
+        ] + $words;
+    }
+
+    /** A stored share picture as the member knows it (the stale question): its file name in the library. */
+    private function shareNameOf(mixed $ogImageId): string
+    {
+        $id = MediaRefs::id($ogImageId);
+        if ($id === null) {
+            return '';
+        }
+        $name = Media::withTrashed()->whereKey($id)->value('original_filename');
+
+        return is_string($name) && $name !== '' ? $name : Cast::string(__('entries.ed.share.unnamed'));
+    }
+
     /** The rich editor shows a library picture at an address the save can read back to the picture. */
     protected function editorImageUrl(Media $media): string
     {
@@ -2659,7 +2904,8 @@ final class Editor extends Component
             'categoryCard' => $this->categoryCard(),
             'jobCard' => $this->jobCard(),
             'urls' => $urls,
-            'cover' => $this->coverCard($urls),
+            'cover' => $cover = $this->coverCard($urls),
+            'share' => $this->shareCard($urls, $cover),
             'blockImageUrls' => $this->resolveBlockImageUrls($schemas),
             'goneProducts' => $this->goneProductKeys(),
             'looks' => $this->looks(),
@@ -2692,7 +2938,7 @@ final class Editor extends Component
         $this->saveFailed = false;
         // A language with no saved version yet loads nothing back: start from an empty form.
         $preset = $this->ulid === null ? $this->parentLoaded : null;
-        $this->reset('title', 'slug', 'excerpt', 'seoTitle', 'seoDescription', 'focusKeyword', 'coverUlid', 'coverTouched', 'coverAlt', 'templateKey', 'displayDate', 'storedDisplayDate', 'expiresAt', 'expiresLoaded', 'publishedDay', 'formToast', 'formUndo', 'tags', 'tagsLoaded', 'tagDraft', 'jobFacts', 'jobDeadline', 'jobDeadlineAccent', 'jobBadge', 'jobStored', 'blocks', 'bodyHtml', 'prose', 'proseLook', 'converted', 'lookSplit', 'openBlock',
+        $this->reset('title', 'slug', 'excerpt', 'seoTitle', 'seoDescription', 'focusKeyword', 'coverUlid', 'coverTouched', 'coverAlt', 'shareUlid', 'shareTouched', 'sharePick', 'templateKey', 'displayDate', 'storedDisplayDate', 'expiresAt', 'expiresLoaded', 'publishedDay', 'formToast', 'formUndo', 'tags', 'tagsLoaded', 'tagDraft', 'jobFacts', 'jobDeadline', 'jobDeadlineAccent', 'jobBadge', 'jobStored', 'blocks', 'bodyHtml', 'prose', 'proseLook', 'converted', 'lookSplit', 'openBlock',
             'transitionNote', 'assignTo', 'showImagePicker', 'blockImagePickerPath', 'coverToast', 'coverUndo', 'stale', 'overwrite',
             'parentUlid', 'parentLoaded', 'parentName', 'pageHome', 'scheduleAt', 'scheduleLoaded', 'statusTo', 'autoSaved', 'slugFresh', 'slugTouched');
         $this->mount($this->ulid, $this->sectionKey, $this->locale, $preset);
@@ -2767,6 +3013,7 @@ final class Editor extends Component
             }
         }
         $this->restoreKeptCover($kept['coverUlid'] ?? null, $kept['coverImageKey'] ?? null);
+        $this->restoreKeptShare($kept['shareUlid'] ?? null);
         // a post's own look and shown day, in the website's default language (they are every language's)
         if ($this->type === 'post' && ! $this->sharedLocked()) {
             $template = $kept['templateKey'] ?? null;
@@ -2849,6 +3096,8 @@ final class Editor extends Component
             'job' => md5((string) json_encode(self::keysSorted(is_array($meta) ? [$meta['facts'] ?? null, $meta['badge'] ?? null] : [null, null]))),
             // after them, as a later field: a form opened before it holds a print without it (see save())
             'focus_keyword' => md5((string) $translation?->focus_keyword),
+            // after it, as a later field: a form opened before «Ảnh chia sẻ» holds a print without it (see save())
+            'share' => md5((string) $translation?->og_image_id),
         ];
     }
 
@@ -2971,6 +3220,7 @@ final class Editor extends Component
             'seo_description' => [__('admin.seo.description_label'), $this->seoDescription, (string) $translation?->seo_description],
             'cover' => [__('entries.ed.card_cover'), $this->coverName($this->coverKey()), $this->coverName($cover)],
             'cover_alt' => [__('entries.ed.cover_alt_label'), $this->coverAlt, (string) $translation?->cover_alt],
+            'share' => [__('entries.ed.share.label'), $this->shareMedia() !== null ? $this->shareLabel($this->shareMedia()) : '', $this->shareNameOf($translation?->og_image_id)],
             'category' => [__('entries.ed.card_category'), $categoryNames($this->categoryIds), $categoryNames($theirIds)],
             'template' => [__('entries.rev.f_tpl'), $this->templateName($this->formTemplate($entry->template_override)), $this->templateName($entry->template_override)],
             'display_date' => [__('entries.ed.pd_label', ['doc' => $this->docNoun()]), $this->dayName($this->displayDate), $this->dayName(DisplayDate::of($entry->meta))],
@@ -4099,6 +4349,7 @@ final class Editor extends Component
         $orderRefused = false;
 
         $cover = null;
+        $share = [];
         $this->coverStoredSame = true;
         if ($this->ulid === null) {
             $this->authorize('create', Entry::class);
@@ -4107,7 +4358,8 @@ final class Editor extends Component
             $this->authorize('fileUnder', [Entry::class, $this->type, $this->type === 'post' ? $this->categoryId : null]);
             // the picture first: one gone from the library since the pick makes no entry
             $cover = $this->coverToStore(null, [], true);
-            if ($cover === null) {
+            $share = $cover !== null ? $this->shareToStore() : null;
+            if ($cover === null || $share === null) {
                 if ($filled) {
                     $this->slug = '';
                 }
@@ -4190,8 +4442,8 @@ final class Editor extends Component
             if ($this->overwrite !== null) {
                 $this->overwrite += ['cover_alt' => md5('')];
             }
-            // a form opened before «Mẫu hiển thị», «Ngày đăng hiện trên bài», «Thông tin tuyển dụng» and «Từ khóa muốn lên top» could not change them: read as stored
-            $later = array_intersect_key($stored['print'], ['template' => true, 'display_date' => true, 'job' => true, 'focus_keyword' => true]);
+            // a form opened before «Mẫu hiển thị», «Ngày đăng hiện trên bài», «Thông tin tuyển dụng», «Từ khóa muốn lên top» and «Ảnh chia sẻ» could not change them: read as stored
+            $later = array_intersect_key($stored['print'], ['template' => true, 'display_date' => true, 'job' => true, 'focus_keyword' => true, 'share' => true]);
             if ($this->storedPrint !== []) {
                 // a form opened before «Từ khóa muốn lên top» existed holds no words for it: it leaves the stored ones as they are
                 if (! array_key_exists('focus_keyword', $this->storedPrint)) {
@@ -4217,6 +4469,17 @@ final class Editor extends Component
             }
             // a cover this form left alone keeps what is stored, unless another save changed it and this one is kept over it
             $this->coverStoredSame = ($stored['print']['cover'] ?? null) === ($this->storedPrint['cover'] ?? null);
+            // the share picture before anything is written: one gone from the library since the pick writes nothing
+            $share = $this->shareToStore();
+            if ($share === null) {
+                if ($filled) {
+                    $this->slug = '';
+                }
+                $this->saveFailed = true;
+
+                return null;
+            }
+            $this->shareWrite = $share;
             if ($held) {
                 return $this->persistHeld($entry, $stored['translation'], $proseBody ?? $layoutBody ?? $this->blocks, $reparent, $filled);
             }
@@ -4305,7 +4568,7 @@ final class Editor extends Component
             'cover_alt' => $hasCover && $this->coverAlt !== '' ? $this->coverAlt : null,
             'focus_keyword' => $this->focusKeyword !== '' ? $this->focusKeyword : null,
             'status' => $this->translationStatus($entry, $translation),
-        ])->save();
+        ] + $share)->save();
         if ($coverChanged) {
             // the picture is every language's: the other languages' words described the one it replaced
             // (their pages then say the picture's own words, else the title), in this save's transaction
@@ -4355,6 +4618,7 @@ final class Editor extends Component
         // The main category just written is the form's own value, so it needs no second read.
         $this->storedPrint = self::printOf($translation, $this->coverPrint($entry->cover_media_id, $entry->meta), $entry->meta, $this->type === 'post' ? $this->categoryIds : [], $entry->template_override);
         $this->coverTouched = false;
+        $this->shareTouched = false;
         $this->jobSaved($entry->meta);
         $this->mayPublish = $this->user()->can('publish', $entry);
         if ($wasNew) {
