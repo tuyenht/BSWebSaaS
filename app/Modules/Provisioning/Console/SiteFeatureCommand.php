@@ -72,7 +72,7 @@ final class SiteFeatureCommand extends Command
                     $this->error(match ($e->reason) {
                         'unknown_feature' => "unknown_feature — no feature is called '{$key}'; run the command with only the host to list them.",
                         'customer_wide' => 'customer_wide — this feature belongs to the customer across all their websites; set it on their plan.',
-                        default => 'wrong_kind — a switch takes on or off, a limit takes a whole number of 0 or more.',
+                        default => 'wrong_kind — a switch takes on or off, a limit takes a whole number from 0 to 999999999.',
                     });
 
                     return self::FAILURE;

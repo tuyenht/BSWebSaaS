@@ -19,6 +19,9 @@ use Throwable;
  */
 final class FeatureRegistry
 {
+    /** The widest limit a feature takes: 9 digits, as a plan takes it. */
+    public const int LIMIT_MAX = 999_999_999;
+
     /**
      * `scope` says whose the feature is: `site` — one website holds it, so a single website can be
      * given its own value; `tenant` — it belongs to the customer across all their websites, so only
@@ -108,7 +111,7 @@ final class FeatureRegistry
 
     /**
      * Why $value cannot be stored for $key, or null when it can: the feature must exist, a switch
-     * takes true/false, a limit a whole number of 0 or more.
+     * takes true/false, a limit a whole number from 0 to LIMIT_MAX (9 digits).
      *
      * @return 'unknown_feature'|'wrong_kind'|null
      */
@@ -120,7 +123,9 @@ final class FeatureRegistry
             return 'unknown_feature';
         }
 
-        $ofKind = $feature['kind'] === 'limit' ? is_int($value) && $value >= 0 : is_bool($value);
+        // a limit is a whole number of at most 9 digits, as a plan takes it: a wider one overflows what
+        // it counts in (megabytes as bytes)
+        $ofKind = $feature['kind'] === 'limit' ? is_int($value) && $value >= 0 && $value <= self::LIMIT_MAX : is_bool($value);
 
         return $ofKind ? null : 'wrong_kind';
     }
