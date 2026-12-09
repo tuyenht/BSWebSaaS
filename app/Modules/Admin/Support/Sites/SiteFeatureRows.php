@@ -85,7 +85,7 @@ final readonly class SiteFeatureRows
         $extra = array_key_exists('locales.extra', $own) ? (int) self::coerce($own['locales.extra'], 'limit') : (int) FeatureRegistry::default('locales.extra');
 
         $rows = [];
-        foreach (FeatureRegistry::all() as $key => $feature) {
+        foreach (FeatureRegistry::listed() as $key => $feature) {
             $wide = $feature['scope'] !== 'site';
             $siteOnly = FeatureRegistry::siteOnly($key);
             $plan = $siteOnly ? $feature['default'] : (($wide ? $customerValues : $planValues)[$key] ?? $feature['default']);

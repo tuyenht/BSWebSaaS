@@ -32,9 +32,12 @@ final class FeatureRegistry
      * off, a limit at its default) until a super_admin sets it for one website (SiteFeatures), and a
      * plan grant for it is never stored or read. `pooled` marks a limit of the whole customer that its
      * websites add up (Entitlement reads one sum over the customer's websites, never one plan) and names
-     * the plan switch that says a plan adds its value per website rather than once.
+     * the plan switch that says a plan adds its value per website rather than once. `internal` marks a
+     * value of a plan that only the sales catalog writes (Billing, through SetPlanFeatures with
+     * `internal`): no screen, preview or report lists it (listed(), onPlans()), a hand-written plan table
+     * keeps what is stored for it, and no website holds its own.
      *
-     * @return array<string, array{name: string, kind: 'boolean'|'limit', default: bool|int, scope: 'site'|'tenant', plans?: false, pooled?: string}>
+     * @return array<string, array{name: string, kind: 'boolean'|'limit', default: bool|int, scope: 'site'|'tenant', plans?: false, pooled?: string, internal?: true}>
      */
     public static function all(): array
     {
@@ -84,7 +87,7 @@ final class FeatureRegistry
             // however many websites carry it (off: a plan from before the sales catalog, the trial).
             // Written by the catalog when it builds a plan (Billing PlanComposition: on, but off for the
             // free trial); never a website's own value; off by default, the behaviour before the pool.
-            self::AI_PER_WEBSITE => ['name' => 'Hạn mức AI tính theo từng website', 'kind' => 'boolean', 'default' => false, 'scope' => 'tenant'],
+            self::AI_PER_WEBSITE => ['name' => 'Hạn mức AI tính theo từng website', 'kind' => 'boolean', 'default' => false, 'scope' => 'tenant', 'internal' => true],
             // Whether the website's «Chuyển hướng» may send a visitor to another website (an https
             // address). Off: the screen does not offer it and the storefront ignores such rows.
             'redirects.external' => ['name' => 'Chuyển hướng sang website khác', 'kind' => 'boolean', 'default' => false, 'scope' => 'site', 'plans' => false],
@@ -100,20 +103,37 @@ final class FeatureRegistry
     }
 
     /**
-     * The features a plan may carry: every one but those only a website's own value sets (a
-     * super_admin's switch or limit for that one website). What the plan screens list, edit and compare.
+     * The features screens, previews and reports list: every one but the internal ones (see all()).
      *
-     * @return array<string, array{name: string, kind: 'boolean'|'limit', default: bool|int, scope: 'site'|'tenant', plans?: false, pooled?: string}>
+     * @return array<string, array{name: string, kind: 'boolean'|'limit', default: bool|int, scope: 'site'|'tenant', plans?: false, pooled?: string, internal?: true}>
+     */
+    public static function listed(): array
+    {
+        return array_filter(self::all(), static fn (array $feature): bool => ($feature['internal'] ?? false) !== true);
+    }
+
+    /**
+     * The features a plan may carry that staff set: every listed one but those only a website's own
+     * value sets (a super_admin's switch or limit for that one website). What the plan screens list,
+     * edit and compare. An internal value a plan carries is not among them (see all()).
+     *
+     * @return array<string, array{name: string, kind: 'boolean'|'limit', default: bool|int, scope: 'site'|'tenant', plans?: false, pooled?: string, internal?: true}>
      */
     public static function onPlans(): array
     {
-        return array_filter(self::all(), static fn (array $feature): bool => ($feature['plans'] ?? true) !== false);
+        return array_filter(self::listed(), static fn (array $feature): bool => ($feature['plans'] ?? true) !== false);
     }
 
     /** Whether $key is a feature no plan carries: only a website's own value (set by a super_admin) changes it. */
     public static function siteOnly(string $key): bool
     {
-        return self::has($key) && ! array_key_exists($key, self::onPlans());
+        return self::has($key) && (self::all()[$key]['plans'] ?? true) === false;
+    }
+
+    /** Whether $key is a plan value only the sales catalog writes and no screen lists (see all(): `internal`). */
+    public static function internal(string $key): bool
+    {
+        return (self::all()[$key]['internal'] ?? false) === true;
     }
 
     /**

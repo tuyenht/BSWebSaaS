@@ -16,7 +16,6 @@ use App\Modules\Tenancy\Actions\SetPlanFeatures;
 use App\Modules\Tenancy\Exceptions\FeatureChangeRejectedException;
 use App\Modules\Tenancy\Exceptions\PlanChangeRejectedException;
 use App\Modules\Tenancy\Models\Plan;
-use App\Modules\Tenancy\Models\PlanFeature;
 use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\Tenant;
 use App\Modules\Tenancy\Models\TenantHistory;
@@ -105,8 +104,9 @@ final readonly class PlatformPlans
         $copy = DB::transaction(function () use ($plan, $name): Plan {
             $copy = app(SavePlan::class)->handle(null, $name, false);
 
+            // what staff set: an internal value is the catalog's, never copied (the copy is set by hand)
             /** @var array<string, bool|int> $grants */
-            $grants = PlanFeature::query()->where('plan_id', $plan->id)->pluck('value', 'feature_key')->all();
+            $grants = PlanCatalog::grantsOf($plan);
             app(SetPlanFeatures::class)->handle($copy, $grants);
 
             return $copy;

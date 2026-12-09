@@ -507,7 +507,11 @@ it('makes a plan built from the catalog count its AI per website, and the free t
     expect($bizTable[FeatureRegistry::AI_PER_WEBSITE] ?? null)->toBeTrue()
         ->and($trialTable[FeatureRegistry::AI_PER_WEBSITE] ?? null)->toBeFalse()
         ->and(PlanComposition::stored(bkPlanOf($biz)->id)[FeatureRegistry::AI_PER_WEBSITE] ?? null)->toBeTrue()
-        ->and(PlanComposition::stored(bkPlanOf($trial)->id)[FeatureRegistry::AI_PER_WEBSITE] ?? null)->toBeFalse();
+        ->and(PlanComposition::stored(bkPlanOf($trial)->id)[FeatureRegistry::AI_PER_WEBSITE] ?? null)->toBeFalse()
+        // it is never sold: neither a plan nor a feature grants it
+        ->and(bkRefusal(fn () => app(SaveItem::class)->update($staff, $biz, ['grants' => [FeatureRegistry::AI_PER_WEBSITE => false]])))->toBe('unknown_feature')
+        ->and(bkRefusal(fn () => app(SaveItem::class)->update($staff, $users, ['grants' => ['users.max' => 2, FeatureRegistry::AI_PER_WEBSITE => false]])))->toBe('unknown_feature')
+        ->and(PlanComposition::stored(bkPlanOf($biz)->id)[FeatureRegistry::AI_PER_WEBSITE] ?? null)->toBeTrue();
 });
 
 it('refuses a composition that grants a key the registry does not know yet, writing nothing', function (): void {

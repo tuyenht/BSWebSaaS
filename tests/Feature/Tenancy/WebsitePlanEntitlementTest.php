@@ -127,8 +127,8 @@ it('answers every feature the same whether a website carries its customer\'s pla
         $grants[$key] = $feature['kind'] === 'limit' ? (int) $feature['default'] + 3 : ! $feature['default'];
     }
     $plan = wspPlan('Đủ', $grants);
-    // and a stray grant of each feature no plan carries
-    foreach (array_diff_key(FeatureRegistry::all(), FeatureRegistry::onPlans()) as $key => $feature) {
+    // and a stray grant of each feature no plan carries (the catalog's internal values are not staff's to grant)
+    foreach (array_filter(FeatureRegistry::all(), fn (array $feature, string $key): bool => FeatureRegistry::siteOnly($key), ARRAY_FILTER_USE_BOTH) as $key => $feature) {
         PlanFeature::query()->create(['plan_id' => $plan, 'feature_key' => $key, 'value' => $feature['kind'] === 'limit' ? 9 : ! $feature['default']]);
     }
     wspPlans($plan, [1 => null, 2 => null]);
@@ -163,9 +163,7 @@ it('answers every feature the same whether a website carries its customer\'s pla
         foreach (FeatureRegistry::all() as $key => $feature) {
             $value = match (true) {
                 $site === 1 && $key === 'users.max' => 42,
-                FeatureRegistry::siteOnly($key) => $feature['default'],
-                // the plan's per-website switch is on: each of the two active websites adds its grant
-                FeatureRegistry::pooled($key) !== null => $grants[$key] * 2,
+                FeatureRegistry::siteOnly($key), FeatureRegistry::internal($key) => $feature['default'],
                 default => $grants[$key],
             };
             $out[$key] = [$value, $value];
@@ -179,7 +177,7 @@ it('answers every feature the same whether a website carries its customer\'s pla
         ->and(array_intersect_key($none[0], FeatureRegistry::all()))->toBe($expected(1))
         ->and(array_intersect_key($none[1], FeatureRegistry::all()))->toBe($expected(2))
         ->and([$none[0]['localeLimit'], $none[0]['ai quota'], $none[0]['customer sites.max']])
-        ->toBe([$grants['locales.max'], $grants['ai.words_monthly'] * 2, $grants['sites.max']]);
+        ->toBe([$grants['locales.max'], $grants['ai.words_monthly'], $grants['sites.max']]);
 });
 
 it('reads the plan a website carries with no query more than its customer\'s', function (): void {

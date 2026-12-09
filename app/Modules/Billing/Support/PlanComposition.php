@@ -112,13 +112,11 @@ final class PlanComposition
             }
         }
 
-        // the trial counts once per customer, every other plan of the catalog once per website
-        $grants[FeatureRegistry::AI_PER_WEBSITE] = ! (bool) ($item->is_free ?? false);
-
         $unknown = [];
         $wrong = [];
         foreach ($grants as $key => $value) {
-            $refusal = FeatureRegistry::siteOnly($key) ? 'unknown_feature' : FeatureRegistry::refusal($key, $value);
+            // an internal value is the catalog's own (set below), never a grant
+            $refusal = FeatureRegistry::siteOnly($key) || FeatureRegistry::internal($key) ? 'unknown_feature' : FeatureRegistry::refusal($key, $value);
             if ($refusal === 'unknown_feature') {
                 $unknown[] = $key;
             } elseif ($refusal !== null) {
@@ -131,6 +129,9 @@ final class PlanComposition
         if ($wrong !== []) {
             throw new CatalogChangeRejected('wrong_kind', ['keys' => $wrong]);
         }
+
+        // the trial counts once per customer, every other plan of the catalog once per website
+        $grants[FeatureRegistry::AI_PER_WEBSITE] = ! (bool) ($item->is_free ?? false);
 
         ksort($grants);
 
@@ -217,7 +218,7 @@ final class PlanComposition
         }
 
         foreach ($writes as $planId => $table) {
-            app(SetPlanFeatures::class)->handle($planId, $table);
+            app(SetPlanFeatures::class)->handle($planId, $table, internal: true);
         }
 
         return count($writes);

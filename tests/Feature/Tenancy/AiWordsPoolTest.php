@@ -106,7 +106,7 @@ function apPool(int $site): int
 it('declares the AI words a pooled limit of the whole customer, under a plan switch that is off by default', function (): void {
     expect(FeatureRegistry::pooled(AiWordQuota::FEATURE))->toBe(FeatureRegistry::AI_PER_WEBSITE)
         ->and(FeatureRegistry::all()[FeatureRegistry::AI_PER_WEBSITE])->toMatchArray(['kind' => 'boolean', 'default' => false, 'scope' => 'tenant'])
-        ->and(FeatureRegistry::onPlans())->toHaveKey(FeatureRegistry::AI_PER_WEBSITE)
+        ->and(FeatureRegistry::internal(FeatureRegistry::AI_PER_WEBSITE))->toBeTrue()
         ->and(FeatureRegistry::pooled('sites.max'))->toBeNull()
         ->and(FeatureRegistry::pooled(FeatureRegistry::AI_PER_WEBSITE))->toBeNull();
     // a pooled feature is always a limit of the whole customer, and its switch a switch a plan carries
