@@ -71,6 +71,7 @@ use App\Modules\Admin\Navigation\PlatformNav;
 use App\Modules\Admin\Support\AdminAddressLimit;
 use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\Ai\AiQuotaBook;
+use App\Modules\Admin\Support\Ai\CatalogPriceFloor;
 use App\Modules\Admin\Support\Builder\CategoryPicker;
 use App\Modules\Admin\Support\Mail\MailLogWriter;
 use App\Modules\Admin\Support\Mail\MailSendContext;
@@ -88,6 +89,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Contracts\AiUsageBook;
 use App\Modules\Shared\Contracts\MailFailureRecorder;
+use App\Modules\Shared\Contracts\PriceFloor;
 use App\Modules\Shared\Contracts\SecretBox;
 use App\Modules\Shared\Contracts\TenantMailConfigurator;
 use App\Modules\Shared\Support\Cast;
@@ -154,6 +156,8 @@ final class AdminServiceProvider extends ServiceProvider
         // Shared\Ai\AiGateway holds, settles and releases AI units through Shared; the pooled
         // ledger behind it (ai_usage_monthly / ai_usage_holds) stays here.
         $this->app->bind(AiUsageBook::class, AiQuotaBook::class);
+        // Billing's SchedulePrice refuses a price under the floor; the costs behind it are read here.
+        $this->app->bind(PriceFloor::class, CatalogPriceFloor::class);
     }
 
     public function boot(): void

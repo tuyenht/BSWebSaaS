@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Tenancy\Actions;
 
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Events\PlansReordered;
 use App\Modules\Tenancy\Exceptions\PlanChangeRejectedException;
 use App\Modules\Tenancy\Models\Plan;
 use Illuminate\Support\Facades\DB;
@@ -12,7 +13,8 @@ use Illuminate\Support\Facades\DB;
 /**
  * Put the plans in the given order (the order they are listed and offered in). The list must name
  * every plan exactly once: a stale list from a screen opened before a plan was added is refused
- * rather than half-applied.
+ * rather than half-applied. PlansReordered is dispatched in the same transaction, so what follows the
+ * order (the plans' sales items) moves with it.
  */
 final readonly class ReorderPlans
 {
@@ -35,6 +37,8 @@ final readonly class ReorderPlans
             foreach ($planIds as $position => $id) {
                 Plan::query()->whereKey($id)->update(['sort_order' => $position + 1]);
             }
+
+            event(new PlansReordered($planIds));
         });
     }
 }

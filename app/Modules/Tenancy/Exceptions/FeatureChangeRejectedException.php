@@ -9,7 +9,8 @@ use DomainException;
 /**
  * A change to what a website or a plan is granted, refused for a BUSINESS reason the caller should
  * explain in plain words. Its own type so no broad `catch (RuntimeException)` swallows it. The
- * message IS the reason key, one of: unknown_feature · wrong_kind · customer_wide.
+ * message IS the reason key, one of: unknown_feature · wrong_kind · customer_wide · unknown_plan (the plan
+ * is gone) · plan_composed (the plan's table is derived from its sales components, never edited by hand).
  */
 final class FeatureChangeRejectedException extends DomainException
 {

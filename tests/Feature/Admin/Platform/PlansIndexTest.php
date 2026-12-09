@@ -225,9 +225,8 @@ it('discards a copy with the bare sales item the catalog gave it, never one whos
     $admin = DB::connection('pgsql_admin');
     $bare = plPlan('Bản sao trơn', false);
     $priced = plPlan('Bản sao có giá', false);
-    foreach ([$bare, $priced] as $plan) {
-        $admin->table('billing_items')->insert(['code' => 'plan.'.$plan->key, 'kind' => 'plan', 'plan_id' => $plan->id, 'recurrence' => 'monthly', 'scope' => 'site']);
-    }
+    // the catalog gave each new plan its bare sales item when the plan was made
+    expect($admin->table('billing_items')->whereIn('code', ['plan.'.$bare->key, 'plan.'.$priced->key])->count())->toBe(2);
     $admin->table('billing_item_prices')->insert(['item_id' => $admin->table('billing_items')->where('plan_id', $priced->id)->value('id'), 'effective_from' => now(), 'price_vnd' => 99_000]);
 
     app(PlatformPlans::class)->discardCopy($staff, $bare->fresh(), ['name' => $bare->name, 'features' => PlanCatalog::grantsOf($bare)]);
