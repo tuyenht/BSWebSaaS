@@ -57,4 +57,62 @@ vimeo.querySelector('button').click();
 check(() => assert.equal(vimeo.querySelector('iframe').getAttribute('src'), 'https://player.vimeo.com/video/123456789?autoplay=1'));
 check(() => assert.equal(unknown.querySelector('iframe'), null));
 
+// A video set to play on its own: its muted player goes in once half of it is in view, without taking
+// focus; one pressed first is no longer watched; with reduced motion nothing is watched at all.
+const MUTED = 'https://www.youtube-nocookie.com/embed/SxwkhMy4Ywo?rel=0&autoplay=1&mute=1';
+const autoBox = (title) => `<div class="sf-video sf-video--blank" data-sf-video data-src="https://www.youtube-nocookie.com/embed/SxwkhMy4Ywo?rel=0&amp;autoplay=1" data-autoplay="${MUTED.replaceAll('&', '&amp;')}" data-title="${title}">
+<a class="sf-video__play" href="https://www.youtube.com/watch?v=SxwkhMy4Ywo"><span class="sf-video__notice">Bấm để xem video trên YouTube</span></a></div>`;
+const loadWith = async (reduced, tag) => {
+    const page = new JSDOM(`<!doctype html><body><input id="here">${autoBox('Tự phát')}${autoBox('Bấm trước')}${box('https://player.vimeo.com/video/123456789?autoplay=1', 'Không tự phát')}</body>`);
+    const watch = { callback: null, observed: new Set(), made: 0 };
+    page.window.matchMedia = (query) => ({ matches: reduced && query.includes('reduce'), media: query });
+    page.window.IntersectionObserver = class {
+        constructor(callback, options) {
+            watch.callback = callback;
+            watch.options = options;
+            watch.made++;
+        }
+        observe(el) { watch.observed.add(el); }
+        unobserve(el) { watch.observed.delete(el); }
+    };
+    globalThis.window = page.window;
+    globalThis.document = page.window.document;
+    await import(`${script}?${tag}`);
+    return { page, watch };
+};
+
+{
+    const { page, watch } = await loadWith(false, 'in-view');
+    const pdoc = page.window.document;
+    const [auto, pressed, plain] = pdoc.querySelectorAll('[data-sf-video]');
+    const here = pdoc.getElementById('here');
+    here.focus();
+    // nothing loads at first paint; only the two autoplay boxes are watched, at half in view
+    check(() => assert.equal(pdoc.querySelectorAll('iframe').length, 0));
+    check(() => assert.deepEqual([...watch.observed], [auto, pressed]));
+    check(() => assert.equal(watch.options.threshold, 0.5));
+    check(() => assert.ok(!watch.observed.has(plain)));
+    // pressed before it came into view: no longer watched, plays its own (sound) player
+    pressed.querySelector('button').click();
+    check(() => assert.ok(!watch.observed.has(pressed)));
+    check(() => assert.equal(pressed.querySelector('iframe').getAttribute('src'), 'https://www.youtube-nocookie.com/embed/SxwkhMy4Ywo?rel=0&autoplay=1'));
+    here.focus();
+    // out of view: nothing; in view: the muted player, focus stays where it was, watched no more
+    watch.callback([{ target: auto, isIntersecting: false }]);
+    check(() => assert.equal(auto.querySelector('iframe'), null));
+    watch.callback([{ target: auto, isIntersecting: true }]);
+    check(() => assert.equal(auto.querySelector('iframe').getAttribute('src'), MUTED));
+    check(() => assert.equal(pdoc.activeElement, here));
+    check(() => assert.ok(!watch.observed.has(auto)));
+    check(() => assert.equal(plain.querySelector('iframe'), null));
+}
+{
+    const { page, watch } = await loadWith(true, 'reduced');
+    const pdoc = page.window.document;
+    // reduced motion: no watcher at all, every video waits for its press
+    check(() => assert.equal(watch.made, 0));
+    check(() => assert.equal(pdoc.querySelectorAll('iframe').length, 0));
+    check(() => assert.equal(pdoc.querySelector('[data-sf-video] .sf-video__play').tagName, 'BUTTON'));
+}
+
 console.log(`video-check: ${checks} checks passed`);
