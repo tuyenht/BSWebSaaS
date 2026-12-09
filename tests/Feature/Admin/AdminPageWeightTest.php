@@ -64,6 +64,7 @@ it('keeps the post editor within its page weight', function (): void {
     // the editor of a post, not a lighter page answering 200 in its place
     expect($html)->toContain('Bài ')->toContain('wire:snapshot')
         ->and($weight['kb'])->toBeGreaterThan(150.0)
-        ->and($weight['kb'])->toBeLessThanOrEqual(320.0)
+        // 319.3 KB before «Ảnh chia sẻ» on the Google card, which adds its picture, line and buttons (2.5 KB)
+        ->and($weight['kb'])->toBeLessThanOrEqual(325.0)
         ->and($weight['elements'])->toBeLessThanOrEqual(1370);
 });
