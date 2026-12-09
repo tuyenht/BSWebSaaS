@@ -62,6 +62,8 @@ Thêm provider mới = thêm **một entry** (+ [COUNCIL] vì đụng CSP). UI t
 - a11y: nút "i"/"Cách lấy" có `aria-expanded`; **i18n**: nội dung hướng dẫn cần dịch theo locale admin (en/vi/ja/zh) khi hiện thực.
 
 ## 7. [COUNCIL] cần chốt khi hiện thực
+> **Đã chốt 09/12/2026** (issue #1387): ADR-22 mục «Chốt 09/12/2026». Tóm tắt: dedup bằng `event_id` + sự kiện khách liên hệ chỉ từ máy chủ · consent theo nhóm, quảng cáo luôn chờ đồng ý, «Tắt hỏi» có xác nhận + nhật ký · preview/phiên không bắn · tag health = bộ đếm Valkey + gộp ngày + kênh thử của nền tảng · **không sGTM, không tên miền riêng (CNAME)**: collector `/_e` trên tên miền của website · sự kiện không vào Postgres OLTP · CSP bằng hash + danh sách host, không nonce. Các gạch đầu dòng dưới đây giữ làm lịch sử.
+
 - **Dedup đo lường:** khi vừa client pixel vừa server CAPI/Events API → gắn **event_id** chống đếm đôi.
 - **Consent theo nhóm** (analytics chạy sớm, marketing chờ đồng ý) thay vì công tắc toàn cục; **audit log** khi tenant chọn
   "Tắt hỏi"; cân nhắc platform ép mức consent tối thiểu theo vùng (trách nhiệm liên đới).
