@@ -77,6 +77,7 @@ use App\Modules\Admin\Support\Mail\MailLogWriter;
 use App\Modules\Admin\Support\Mail\MailSendContext;
 use App\Modules\Admin\Support\Mail\MailTemplateMail;
 use App\Modules\Admin\Support\Mail\MailTemplates;
+use App\Modules\Admin\Support\SecretCipherBox;
 use App\Modules\Admin\Support\Settings\BranchList;
 use App\Modules\Admin\Support\Settings\FloatingContactInput;
 use App\Modules\Admin\Support\Settings\HeadingDecorInput;
@@ -88,6 +89,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Contracts\AiUsageBook;
 use App\Modules\Shared\Contracts\MailFailureRecorder;
+use App\Modules\Shared\Contracts\SecretBox;
 use App\Modules\Shared\Contracts\TenantMailConfigurator;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
@@ -138,6 +140,8 @@ final class AdminServiceProvider extends ServiceProvider
         // Feature modules (Forms' lead notice) send tenant mail through the Shared contract; the
         // settings, secrets and OAuth transport behind it stay here.
         $this->app->bind(TenantMailConfigurator::class, TenantMailer::class);
+        // Storefront's tracking keeps its tokens through the Shared contract; the key stays here.
+        $this->app->bind(SecretBox::class, SecretCipherBox::class);
 
         // Per request (Octane-safe): where the website's admin may be opened from, read once.
         $this->app->scoped(AdminAddressLimit::class);

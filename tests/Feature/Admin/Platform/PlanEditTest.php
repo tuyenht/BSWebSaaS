@@ -28,7 +28,7 @@ beforeEach(function (): void {
     DB::connection('pgsql_admin')->statement('truncate audit_logs restart identity cascade');
     DB::connection('pgsql_admin')->statement('truncate tenant_history restart identity cascade');
     DB::connection('pgsql_admin')->table('tenants')->update(['plan_id' => null]);
-    DB::connection('pgsql_admin')->statement('delete from plans');
+    deleteAllPlans();
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
     app(PlatformAccess::class)->forgetMemo();

@@ -24,7 +24,7 @@ beforeEach(function (): void {
     $admin = DB::connection('pgsql_admin');
     $admin->statement('truncate tenant_history restart identity');
     seedTenancy();   // tenant 1, no plan
-    $admin->statement('delete from plans');
+    deleteAllPlans();
 });
 
 /**
