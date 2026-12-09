@@ -21,7 +21,8 @@ use Throwable;
  * website's own name, hotline and email.
  *
  * Queued like every website mail (QueuesTenantMail: the worker re-enters the website and its mailer;
- * MailQuota may hold it to the next day when the shared outbox's limit is reached).
+ * MailQuota may hold it to the next day when the shared outbox's limit is reached; a copy held past
+ * MAX_AGE_SECONDS is dropped, so a flood never turns into days of late mail).
  */
 final class LeadAcknowledgementNotification extends Notification implements ShouldQueue
 {
@@ -30,7 +31,21 @@ final class LeadAcknowledgementNotification extends Notification implements Shou
 
     public int $tries = 3;
 
-    public function __construct(private readonly string $customerName) {}
+    /** A confirmation held back this long (MailQuota re-queues it each day) says nothing useful any more: dropped. */
+    public const int MAX_AGE_SECONDS = 36 * 3600;
+
+    /** When the visitor sent the form (unix time), carried by every held copy. */
+    public readonly int $sentAt;
+
+    public function __construct(private readonly string $customerName)
+    {
+        $this->sentAt = now()->getTimestamp();
+    }
+
+    public function shouldSend(object $notifiable, string $channel): bool
+    {
+        return now()->getTimestamp() - $this->sentAt <= self::MAX_AGE_SECONDS;
+    }
 
     /**
      * @return list<int>

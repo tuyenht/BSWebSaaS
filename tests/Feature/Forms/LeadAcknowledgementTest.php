@@ -9,6 +9,7 @@ use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
 use App\Modules\Forms\Notifications\NewLeadNotification;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Entitlement\Entitlement;
 use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Notifications\SendQueuedNotifications;
 use Illuminate\Queue\Connectors\ConnectorInterface;
@@ -29,6 +30,8 @@ beforeEach(function (): void {
     Cache::flush();
     DB::connection('pgsql_admin')->statement('truncate site_settings, platform_settings, mail_logs, mail_templates, platform_mail_templates restart identity cascade');
     config(['services.turnstile.secret_key' => '']);
+    DB::connection('pgsql_admin')->statement('truncate site_modules restart identity cascade');
+    DB::connection('pgsql_admin')->table('site_modules')->insert(['site_id' => 1, 'module_key' => 'contacts', 'enabled' => true, 'created_at' => now(), 'updated_at' => now()]);
 
     app(Tenancy::class)->enter(1, fn () => Form::query()->create([
         'key' => 'contact',
@@ -141,12 +144,12 @@ it('sends nothing when the website turned the template off', function (): void {
     Queue::assertPushed(SendQueuedNotifications::class, fn (SendQueuedNotifications $job): bool => $job->notification instanceof NewLeadNotification);
 });
 
-it('sends one confirmation per address every 10 minutes, whatever the letter case', function (): void {
+it('sends one confirmation per mailbox every 10 minutes, whatever the letter case or +tag', function (): void {
     Queue::fake();
 
     lackSubmit();
     RateLimiter::clear('lead-submit:'.app(Tenancy::class)->enter(1, fn () => Form::query()->value('id')).'|127.0.0.1');
-    lackSubmit(['email' => 'KHACH-A@example.test']);
+    lackSubmit(['email' => 'KHACH-A+2@example.test']);
     lackSubmit(['email' => 'khach-b@example.test']);
 
     $to = array_map(fn (SendQueuedNotifications $job): string => $job->notifiables->first()->routes['mail'], lackQueued());
@@ -179,12 +182,79 @@ it('greets with a plain word when the name reads like an address', function (str
     'a domain' => ['vay-tien.example nhanh', 'bạn'],
     'an email' => ['me@spam.test', 'bạn'],
     'empty' => ['   ', 'bạn'],
+    'a spaced domain' => ['vay tien . com', 'bạn'],
+    'a full-width dot' => ['spam。com', 'bạn'],
+    'a phone number' => ['Gọi 0909123456', 'bạn'],
+    'symbols' => ['Lãi 0% → vay ngay!', 'bạn'],
+    'too long' => [str_repeat('Ánh ', 20), 'bạn'],
     'a plain name' => ['Nguyễn Văn A. Bình', 'Nguyễn Văn A. Bình'],
+    'an apostrophe' => ["O'Neil Trần", "O'Neil Trần"],
     'one line' => ["Khách\nA", 'Khách A'],
 ]);
 
-it('cuts a long name to 60 characters', function (): void {
-    expect(mb_strlen(SendLeadAcknowledgement::name(str_repeat('Ánh ', 40), 'vi')))->toBeLessThanOrEqual(60);
+it('greets in the page\'s language when it falls back', function (): void {
+    expect(SendLeadAcknowledgement::name('http://x.test', 'en'))->toBe('there');
+});
+
+it('counts one mailbox however its address is spelled', function (string $email, string $mailbox): void {
+    expect(SendLeadAcknowledgement::mailbox($email))->toBe($mailbox);
+})->with([
+    'case and spaces' => ['  Khach@Example.TEST ', 'khach@example.test'],
+    'a +tag' => ['khach+abc@example.test', 'khach@example.test'],
+    'gmail dots' => ['k.h.a.c.h+1@googlemail.com', 'khach@gmail.com'],
+    'dots elsewhere kept' => ['k.hach@example.test', 'k.hach@example.test'],
+]);
+
+it('sends at most three an hour to one mailbox from the whole platform', function (): void {
+    Queue::fake();
+
+    foreach ([1, 2, 3, 4] as $n) {
+        // As if each came from another website: only the platform-wide count is left in the way.
+        RateLimiter::clear('lead-ack:1:'.hash('sha256', 'victim@example.test'));
+        RateLimiter::clear('lead-submit:'.app(Tenancy::class)->enter(1, fn () => Form::query()->value('id')).'|127.0.0.1');
+        lackSubmit(['email' => "victim+{$n}@example.test"]);
+    }
+
+    expect(lackQueued())->toHaveCount(3);
+});
+
+it('sends nothing on a website without the contacts module', function (): void {
+    DB::connection('pgsql_admin')->table('site_modules')->where('site_id', 1)->where('module_key', 'contacts')->delete();
+    app(Tenancy::class)->enter(1, fn () => in_array('contacts', app(Entitlement::class)->entitledModuleKeys(), true))
+        && $this->markTestSkipped('site 1 is given contacts by its type in this seed');
+    Queue::fake();
+
+    lackSubmit();
+
+    expect(lackQueued())->toBe([]);
+});
+
+it('drops a confirmation held back for more than a day and a half', function (): void {
+    Queue::fake();
+    lackSubmit();
+    $copy = unserialize(serialize(lackQueued()[0]->notification));
+    $to = lackQueued()[0]->notifiables->first();
+
+    $this->travel(35)->hours();
+    expect($copy->shouldSend($to, 'mail'))->toBeTrue();
+    $this->travel(2)->hours();
+    expect($copy->shouldSend($to, 'mail'))->toBeFalse();
+});
+
+it('falls back to the original wording when the template cannot be read', function (): void {
+    Queue::fake();
+    lackSubmit();
+    $job = lackQueued()[0];
+    $armed = true;
+    // the read fails inside the database (as a broken table would), not only in PHP
+    DB::beforeExecuting(function (string $query) use (&$armed): void {
+        if ($armed && str_contains($query, 'mail_templates')) {
+            $armed = false;
+            DB::select('select 1 / 0');
+        }
+    });
+
+    expect(lackMail($job))->toContain('Cảm ơn bạn đã liên hệ');
 });
 
 it('keeps the lead and logs the confirmation that could not be queued', function (): void {

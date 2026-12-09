@@ -9,6 +9,7 @@ use App\Modules\Admin\Support\Mail\MailTemplates;
 use App\Modules\Forms\Events\LeadReceived;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Entitlement\Entitlement;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\RateLimiter;
@@ -19,10 +20,12 @@ use Throwable;
  *
  * A website's form can be made to mail any address, so the mail is kept useless to a spammer:
  *  - SubmitForm fires the event only for a lead that passed the honeypot and Turnstile;
- *  - at most one mail per address per website every 10 minutes;
- *  - it carries nothing the visitor wrote but a short name, and a name that reads like an address
- *    (a link, a domain, an email) is replaced by a plain word («bạn»);
- *  - MailQuota holds it to the next day once the shared outbox reaches the website's limit.
+ *  - one mailbox (lower case, `+tag` and Gmail dots ignored) gets at most one per website every 10
+ *    minutes and three an hour from the whole platform;
+ *  - it carries nothing the visitor wrote but a short name made of letters only; any other name
+ *    (digits, symbols, a link or a domain) is replaced by a plain word («bạn»);
+ *  - MailQuota holds it to the next day once the shared outbox reaches the website's limit, and a
+ *    held mail older than a day and a half is dropped (LeadAcknowledgementNotification).
  * A website that turned the template off on its «Mẫu thư» tab sends nothing.
  *
  * Runs in the visitor's request, inside the website's transaction: the switch is read there, in a
@@ -36,6 +39,11 @@ final class SendLeadAcknowledgement
 
     private const int EVERY_SECONDS = 600;
 
+    private const int PLATFORM_PER_HOUR = 3;
+
+    /** Top-level domains a greeting never carries (a name that ends like a link reads as one). */
+    private const string TLD = 'com|net|org|info|biz|vn|io|co|me|ru|cn|xyz|top|online|site|shop|link|click|app|dev|ly|to|cc|tk';
+
     public function handle(LeadReceived $event): void
     {
         $current = app(CurrentSite::class);
@@ -44,7 +52,8 @@ final class SendLeadAcknowledgement
         }
 
         try {
-            $off = DB::transaction(fn (): bool => app(MailTemplates::class)->isOff('contact'));
+            // The «Mẫu thư» tab shows the switch only to a website with the contacts module: one without it never sends.
+            $off = DB::transaction(fn (): bool => ! in_array('contacts', app(Entitlement::class)->entitledModuleKeys(), true) || app(MailTemplates::class)->isOff('contact'));
         } catch (Throwable $e) {
             report($e);
 
@@ -54,11 +63,15 @@ final class SendLeadAcknowledgement
             return;
         }
 
-        $key = 'lead-ack:'.$current->id().':'.hash('sha256', mb_strtolower(trim($event->email)));
-        if (RateLimiter::tooManyAttempts($key, 1)) {
+        // One mailbox, however it is spelled: per website once every 10 minutes, and a few an hour on the whole platform.
+        $mailbox = hash('sha256', self::mailbox($event->email));
+        $site = 'lead-ack:'.$current->id().':'.$mailbox;
+        $platform = 'lead-ack:any:'.$mailbox;
+        if (RateLimiter::tooManyAttempts($site, 1) || RateLimiter::tooManyAttempts($platform, self::PLATFORM_PER_HOUR)) {
             return;
         }
-        RateLimiter::hit($key, self::EVERY_SECONDS);
+        RateLimiter::hit($site, self::EVERY_SECONDS);
+        RateLimiter::hit($platform, 3600);
 
         $notice = (new LeadAcknowledgementNotification(self::name($event->submission->name, $event->locale)))->forCurrentSite();
         $notice->locale($event->locale);
@@ -77,13 +90,44 @@ final class SendLeadAcknowledgement
         });
     }
 
-    /** The visitor's name as the mail greets them: one line, short, and never something that reads as an address. */
+    /**
+     * The mailbox an address reaches: lower case, without a `+tag`, and for Gmail without the dots it
+     * ignores, so `Victim+1@…` and `v.ictim@gmail.com` count as the same person.
+     */
+    public static function mailbox(string $email): string
+    {
+        $email = mb_strtolower(trim($email));
+        $at = mb_strrpos($email, '@');
+        if ($at === false) {
+            return $email;
+        }
+        $local = mb_substr($email, 0, $at);
+        $domain = mb_substr($email, $at + 1);
+        $plus = mb_strpos($local, '+');
+        if ($plus !== false) {
+            $local = mb_substr($local, 0, $plus);
+        }
+        if ($domain === 'gmail.com' || $domain === 'googlemail.com') {
+            $local = str_replace('.', '', $local);
+            $domain = 'gmail.com';
+        }
+
+        return $local.'@'.$domain;
+    }
+
+    /**
+     * The visitor's name as the mail greets them: one line of at most 60 letters, made of letters,
+     * spaces, dots, apostrophes and hyphens only. Anything else (digits, symbols, a link or a domain,
+     * however spaced) is replaced by a plain word, so the mail cannot carry someone else's message.
+     */
     public static function name(?string $name, string $locale): string
     {
         $line = trim((string) preg_replace('/[\s\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/u', ' ', (string) $name));
-        $line = mb_substr($line, 0, self::NAME_MAX);
-        $looksLikeAddress = preg_match('~(://|www\.|@|[\p{L}\p{N}-]\.[\p{L}]{2,})~iu', $line) === 1;
+        $plain = $line !== ''
+            && mb_strlen($line) <= self::NAME_MAX
+            && preg_match("/^[\p{L}\p{M}][\p{L}\p{M} .'’-]*$/u", $line) === 1
+            && preg_match('/(^|[^\p{L}])www\b|[\p{L}\p{N}-]\.[\p{L}]{2,}|[\p{L}]\s*\.\s*('.self::TLD.')\b/iu', $line) !== 1;
 
-        return ($line === '' || $looksLikeAddress) ? (string) __('admin.mt_customer_fallback', [], $locale) : $line;
+        return $plain ? $line : (string) __('admin.mt_customer_fallback', [], $locale);
     }
 }
