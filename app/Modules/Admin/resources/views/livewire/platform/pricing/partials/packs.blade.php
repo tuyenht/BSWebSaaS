@@ -2,10 +2,7 @@
     use App\Modules\Admin\Livewire\Platform\Pricing\Index;
     use App\Modules\Admin\Support\Pricing\PricingBoard;
 
-    $calcs = [];
-    foreach ($packs as $key => $p) {
-        $calcs[$key] = $this->packCalc($p, Index::c($key), $board);
-    }
+    // $calcs: each plan's packCalc, made once by the component's render
     $cur = $packs[$pkSel] ?? null;
     $c = $cur === null ? null : $calcs[$pkSel];
     $item = $board[Index::c($pkSel)] ?? null;
@@ -90,14 +87,15 @@
                 @endif
 
                 <div class="grid gap-4 min-[960px]:grid-cols-2">
-                    <fieldset class="m-0 flex min-w-0 flex-col gap-1 rounded border border-border p-3">
+                    <fieldset class="m-0 flex min-w-0 flex-col rounded border border-border p-3">
                         <legend class="px-1 text-body font-semibold text-text-strong">{{ __('admin.pricing_ft_rest_title') }}</legend>
                         @foreach ($features as $fcode => $f)
                             @continue($f['everywhere'])
                             @php $q = (int) ($cur['comps'][$fcode] ?? 0); @endphp
-                            <div class="flex items-center justify-between gap-3 py-1" wire:key="pkf-{{ $pkSel }}-{{ $fcode }}">
-                                <label class="flex min-w-0 items-start gap-2 text-body">
-                                    <input type="checkbox" class="mt-1 size-4 shrink-0" @checked($q > 0) @disabled($ro) wire:click="toggleComponent(@js($fcode))">
+                            {{-- board .gb-fi: a row of a target's height, a dashed line between rows --}}
+                            <div class="flex min-h-control items-center justify-between gap-3 border-b border-dashed border-border py-1 last:border-b-0 any-pointer-coarse:min-h-hit" wire:key="pkf-{{ $pkSel }}-{{ $fcode }}">
+                                <label class="flex min-w-0 items-center gap-2.5 text-body">
+                                    <input type="checkbox" class="size-4.5 shrink-0" @checked($q > 0) @disabled($ro) wire:click="toggleComponent(@js($fcode))">
                                     <span class="[overflow-wrap:anywhere]">{{ PricingBoard::name($f) }}@if ($q > 1) × {{ $q }}@endif
                                         @if ($f['soon'])<x-bs-admin::badge soft color="warning">{{ __('admin.pricing_soon') }}</x-bs-admin::badge>@endif</span>
                                 </label>

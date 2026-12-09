@@ -287,6 +287,36 @@ it('approves a translation staff write and sends approved ones back to review wh
         ->and(AuditLog::query()->where('action', 'billing.item.text_saved')->count())->toBe(2);
 });
 
+it('approves a translation waiting for review as it is stored, and only one that can go live', function (): void {
+    $staff = bkStaff();
+    $plan = bkPlan('Cơ bản');
+    $id = bkItemId($plan);
+    $admin = DB::connection('pgsql_admin');
+    $admin->table('billing_item_translations')->insert([
+        ['item_id' => $id, 'locale' => 'en', 'name' => 'Basic', 'benefits' => '{"One","Two","Three"}', 'status' => 'ai_draft'],
+        ['item_id' => $id, 'locale' => 'ja', 'name' => 'ベーシック', 'benefits' => '{"一","二"}', 'status' => 'ai_draft'],
+    ]);
+    $status = fn (string $locale): ?string => DB::table('billing_item_translations')->where('item_id', $id)->where('locale', $locale)->value('status');
+
+    app(SaveItemText::class)->approve($staff, $plan, 'en');
+    expect(DB::table('billing_item_translations')->where('item_id', $id)->where('locale', 'en')->first(['name', 'status', 'approved_by']))
+        ->toEqual((object) ['name' => 'Basic', 'status' => 'approved', 'approved_by' => $staff->id])
+        ->and(AuditLog::query()->where('action', 'billing.item.text_approved')->count())->toBe(1);
+
+    // a plan's translation with fewer than three benefits, the source text, a language with no text
+    expect(bkRefusal(fn () => app(SaveItemText::class)->approve($staff, $plan, 'ja')))->toBe('benefits_count')
+        ->and($status('ja'))->toBe('ai_draft')
+        ->and(bkRefusal(fn () => app(SaveItemText::class)->approve($staff, $plan, 'vi')))->toBe('invalid')
+        ->and(bkRefusal(fn () => app(SaveItemText::class)->approve($staff, $plan, 'zh')))->toBe('invalid')
+        ->and(bkRefusal(fn () => app(SaveItemText::class)->approve($staff, 'plan.none', 'en')))->toBe('item_not_found');
+
+    // approving again changes nothing; staff without billing.manage may not approve
+    app(SaveItemText::class)->approve($staff, $plan, 'en');
+    expect(AuditLog::query()->where('action', 'billing.item.text_approved')->count())->toBe(1);
+    $other = User::factory()->create();
+    expect(fn () => app(SaveItemText::class)->approve($other, $plan, 'ja'))->toThrow(AuthorizationException::class);
+});
+
 it('schedules a price from now on, one at a time, before tax and with its tax on the row', function (): void {
     $staff = bkStaff();
     $code = bkFeature($staff, 'feature.news');

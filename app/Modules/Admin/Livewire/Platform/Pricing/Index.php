@@ -7,6 +7,7 @@ namespace App\Modules\Admin\Livewire\Platform\Pricing;
 use App\Modules\Admin\Livewire\Concerns\ConsoleOnly;
 use App\Modules\Admin\Support\Plans\PlanAccess;
 use App\Modules\Admin\Support\PlatformPlans;
+use App\Modules\Admin\Support\Pricing\MoneyInput;
 use App\Modules\Admin\Support\Pricing\PricingBoard;
 use App\Modules\Billing\Actions\CancelScheduledPrice;
 use App\Modules\Billing\Actions\SaveItem;
@@ -22,6 +23,7 @@ use App\Modules\Tenancy\Exceptions\FeatureChangeRejectedException;
 use App\Modules\Tenancy\Exceptions\PlanChangeRejectedException;
 use App\Modules\Tenancy\Models\Plan;
 use Carbon\CarbonImmutable;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Number;
@@ -43,11 +45,20 @@ use Throwable;
  * change in one transaction through the catalog Actions (a refusal rolls all of it back and says why);
  * a price change with its own date (the «Đổi giá» dialog) is written at once, as the board does.
  *
+ * «Lưu» writes only the fields changed since the page read them (the copy in `saved`), and refuses the
+ * whole batch, keeping what was typed, when someone else saved one of those fields in the meantime: a
+ * second member's save never puts back the values the first one replaced.
+ *
  * Every public method checks the member first (the livewire/update endpoint skips route middleware): a
  * write needs platform.billing.manage, checked again by each Action; staff with platform.tenants.view
- * read the page only. What a write acts on is taken from the server's own read, never from the browser.
+ * read the page only. The browser may set only the fields the page shows, as strings of the shape each
+ * field holds (updating()); what a write acts on is taken from the server's own read.
  *
  * @phpstan-import-type Item from PricingBoard
+ *
+ * @phpstan-type Pack array{name: string, fit: string, comps: array<string, int>, aiW: string, aiI: string, rec: bool, sold: bool, price: string}
+ * @phpstan-type Cell array{name: string, fit: string, ben: string, approve: bool}
+ * @phpstan-type Copy array{featPrice: array<string, string>, featSold: array<string, bool>, packs: array<string, Pack>, addSold: array<string, bool>, addRec: array<string, bool>, addBook: array<string, string>, tr: array<string, array<string, Cell>>}
  */
 #[Layout('admin::layouts.platform')]
 final class Index extends Component
@@ -77,6 +88,9 @@ final class Index extends Component
 
     public const int QTY_MAX = 20;
 
+    /** The longest text the browser may put in a field of the page (a benefits list of 12 lines included). */
+    private const int TYPED_MAX = 2000;
+
     #[Url(except: 'feats')]
     public string $tab = 'feats';
 
@@ -84,30 +98,38 @@ final class Index extends Component
     public array $featPrice = [];
 
     /** @var array<string, bool> feature code → «Đang bán lẻ» */
+    #[Locked]
     public array $featSold = [];
 
-    /** @var array<string, array{name: string, fit: string, comps: array<string, int>, aiW: string, aiI: string, rec: bool, sold: bool, price: string}> plan code (or "new") → the plan as edited */
+    /** @var array<string, Pack> plan code (or "new") → the plan as edited */
     public array $packs = [];
 
+    #[Locked]
     public string $pkSel = '';
 
     /** @var array<string, bool> AI pack code → «Đang bán» */
+    #[Locked]
     public array $addSold = [];
 
     /** @var array<string, bool> AI pack code → «Gợi ý chọn» */
+    #[Locked]
     public array $addRec = [];
 
-    /** @var array<string, array<string, array{name: string, fit: string, ben: string, approve: bool}>> locale → plan code → the text as edited */
+    /** @var array<string, array<string, Cell>> locale → plan code → the text as edited */
     public array $tr = [];
 
+    #[Locked]
     public string $trPlan = '';
 
+    #[Locked]
     public string $trLoc = 'en';
 
     /** @var list<string> plan codes whose «Lịch sử» is open */
+    #[Locked]
     public array $histOpen = [];
 
     /** Whether «Lưu» was pressed with an error left (the board shows a plan's errors from then on). */
+    #[Locked]
     public bool $tried = false;
 
     /** Why the catalog refused a plan's features at the last «Lưu», shown on that plan in «Dựng gói». */
@@ -141,13 +163,14 @@ final class Index extends Component
 
     public string $dlgMode = 'renewal';
 
+    #[Locked]
     public bool $dlgTried = false;
 
     /** A refusal the server gave the dialog's last save, already in words. */
     #[Locked]
     public string $dlgFail = '';
 
-    /** @var array<string, mixed> what the page loaded, to tell what changed */
+    /** @var array<string, mixed> what the page loaded (a Copy), to tell what changed */
     #[Locked]
     public array $saved = [];
 
@@ -159,6 +182,12 @@ final class Index extends Component
 
     #[Locked]
     public int $toastSeq = 0;
+
+    /** @var array<string, Item>|null the catalog as read in this request, so one request reads it once */
+    private ?array $memo = null;
+
+    /** The item a write of this request is about, to word a refusal that does not name it. */
+    private string $writing = '';
 
     public function boot(): void
     {
@@ -172,6 +201,26 @@ final class Index extends Component
         }
         if (app(PricingBoard::class)->canView(auth()->user())) {
             $this->load();
+        }
+    }
+
+    /**
+     * Only the fields the page shows may be set from the browser, each as a string of its own size; the
+     * rest (switches, the selected plan or cell, the open history) change through the methods.
+     *
+     * @throws AuthorizationException
+     */
+    public function updating(string $property, mixed $value): void
+    {
+        $ok = match (true) {
+            $property === 'tab' => is_string($value) && in_array($value, self::TABS, true),
+            in_array($property, ['dlgName', 'dlgN', 'dlgPrice', 'dlgYm', 'dlgFrom'], true) => is_string($value) && mb_strlen($value) <= 200,
+            $property === 'dlgMode' => in_array($value, ['renewal', 'new_only'], true),
+            $property === 'dlgOpen' => is_bool($value),
+            default => $this->typedField($property, $value),
+        };
+        if (! $ok) {
+            throw new AuthorizationException;
         }
     }
 
@@ -263,10 +312,11 @@ final class Index extends Component
         } elseif ($flag === 'rec' && array_key_exists($code, $this->addRec)) {
             $on = ! $this->addRec[$code];
             if ($on) {
-                // one suggestion per book, as the catalog keeps it
-                $book = Cast::string($this->savedOf('addBook')[$code] ?? '');
-                foreach ($this->addRec as $other => $was) {
-                    if (($this->savedOf('addBook')[$other] ?? '') === $book) {
+                // one suggestion per book, as the catalog keeps it (SaveItem clears the others of the book)
+                $books = $this->savedOf('addBook');
+                $book = Cast::string($books[$code] ?? '');
+                foreach (array_keys($this->addRec) as $other) {
+                    if (Cast::string($books[$other] ?? '') === $book) {
                         $this->addRec[$other] = false;
                     }
                 }
@@ -285,7 +335,7 @@ final class Index extends Component
         }
     }
 
-    /** «Duyệt bản dịch»: the translation as shown goes live with «Lưu». */
+    /** «Duyệt bản dịch»: the translation as shown goes live with «Lưu» (SaveItemText::approve). */
     public function approveCell(): void
     {
         $this->operator();
@@ -293,7 +343,7 @@ final class Index extends Component
             return;
         }
         $cell = $this->tr[$this->trLoc][$this->trPlan];
-        $lines = count(array_filter(array_map('trim', explode("\n", $cell['ben'])), fn (string $l): bool => $l !== ''));
+        $lines = count(self::lines($cell['ben']));
         if (trim($cell['name']) === '' || $lines < 3 || $lines > 12) {
             $this->say(Cast::string(__('admin.pricing_tr_approve_err')), 'error');
 
@@ -329,6 +379,12 @@ final class Index extends Component
 
             return;
         }
+        $clash = $this->conflicts($board);
+        if ($clash !== []) {
+            $this->say(Cast::string(__('admin.pricing_err_conflict', ['list' => implode(', ', $clash)])), 'error');
+
+            return;
+        }
 
         try {
             DB::transaction(function () use ($actor, $board, $parts): void {
@@ -339,28 +395,31 @@ final class Index extends Component
                     $this->savePacks($actor, $board);
                 }
                 if ($parts['add']) {
-                    $this->saveAddons($actor);
+                    $this->saveAddons($actor, $board);
                 }
                 if ($parts['tr']) {
-                    $this->saveTexts($actor);
+                    $this->saveTexts($actor, $board);
                 }
             });
         } catch (CatalogChangeRejected $e) {
             $text = $this->refusal($e, $board);
             if (in_array($e->reason, ['plan_customers_lose_features', 'plan_has_customers', 'component_coming_soon'], true)) {
                 // a refusal of a plan's features: shown on the plan as well, in «Dựng gói»
-                $plans = Cast::strings($e->details['plans'] ?? [$e->details['plan'] ?? '']);
-                $key = self::k($plans[0] ?? '');
-                $this->pkFail = $text;
-                $this->tab = 'packs';
-                if (isset($this->packs[$key])) {
-                    $this->pkSel = $key;
-                }
+                $plans = Cast::strings($e->details['plans'] ?? [$e->details['plan'] ?? $this->writing]);
+                $this->failOnPlan($text, $plans[0] ?? $this->writing);
             }
             $this->say($text, 'error');
 
             return;
-        } catch (PlanChangeRejectedException|FeatureChangeRejectedException) {
+        } catch (PlanChangeRejectedException $e) {
+            $text = $this->planRefusal($e->reason, $board);
+            if ($e->reason === 'plan_not_ready') {
+                $this->failOnPlan($text, $this->writing);
+            }
+            $this->say($text, 'error');
+
+            return;
+        } catch (FeatureChangeRejectedException) {
             $this->say(Cast::string(__('admin.pricing_err_other')), 'error');
 
             return;
@@ -368,6 +427,7 @@ final class Index extends Component
 
         $this->tried = false;
         $keep = $this->pkSel;
+        $this->memo = null;
         $this->load();
         if (isset($this->packs[$keep])) {
             $this->pkSel = $keep;
@@ -380,7 +440,7 @@ final class Index extends Component
     public function toggleHistory(string $code): void
     {
         $this->viewer();
-        if (! isset($this->board()[$code])) {
+        if (($this->board()[$code]['kind'] ?? null) !== 'plan') {
             return;
         }
         $this->histOpen = in_array($code, $this->histOpen, true)
@@ -396,12 +456,14 @@ final class Index extends Component
         abort_if($item === null || $item['kind'] !== 'plan', 404);
 
         try {
+            $this->writing = $code;
             app(CancelScheduledPrice::class)->handle($actor, $code);
         } catch (CatalogChangeRejected $e) {
             $this->say($this->refusal($e, $this->board()), 'error');
 
             return;
         }
+        $this->memo = null;
         $this->say(Cast::string(__('admin.pricing_toast_cancelled', ['name' => PricingBoard::name($item)])));
     }
 
@@ -413,8 +475,8 @@ final class Index extends Component
         abort_if($item === null || $item['kind'] !== 'plan' || $item['free'], 404);
 
         $this->openDialog('plan', $code);
-        $this->dlgPrice = $item['price'] === null ? '' : (string) Cast::int($item['price']);
-        $this->dlgYm = (string) Cast::int($item['yearly'] ?? 12);
+        $this->dlgPrice = $item['price'] === null ? '' : (string) $item['price'];
+        $this->dlgYm = (string) ($item['yearly'] ?? 12);
         $this->dlgFrom = $this->firstNextMonth();
     }
 
@@ -434,11 +496,11 @@ final class Index extends Component
         $item = $this->board()[$code] ?? null;
         abort_if($item === null || $item['kind'] !== 'ai_pack', 404);
         $this->openDialog('add', $code);
-        $this->dlgRecurrence = Cast::string($item['recurrence']);
+        $this->dlgRecurrence = $item['recurrence'];
         $this->dlgBook = Cast::string($item['book']);
         $this->dlgName = PricingBoard::name($item);
-        $this->dlgN = $item['units'] === null ? '' : (string) Cast::int($item['units']);
-        $this->dlgPrice = $item['price'] === null ? '' : (string) Cast::int($item['price']);
+        $this->dlgN = $item['units'] === null ? '' : (string) $item['units'];
+        $this->dlgPrice = $item['price'] === null ? '' : (string) $item['price'];
         $this->dlgFrom = $this->firstNextMonth();
     }
 
@@ -454,7 +516,7 @@ final class Index extends Component
 
             return;
         }
-        if ($calc['errs'] !== []) {
+        if ($calc['errs'] !== [] || $calc['price'] === null) {
             $this->dlgTried = true;
 
             return;
@@ -466,11 +528,12 @@ final class Index extends Component
         try {
             if ($this->dlgKind === 'plan') {
                 $item = $board[$this->dlgCode];
+                $this->writing = $this->dlgCode;
                 app(SchedulePrice::class)->handle($actor, $this->dlgCode, $price + ['yearly_months' => $calc['ym']]);
+                // the customers' notice emails come with subscriptions: until then the toast promises none
                 $text = $from === null
                     ? __('admin.pricing_toast_plan_now', ['name' => PricingBoard::name($item)])
-                    : __('admin.pricing_toast_plan_sched', ['name' => PricingBoard::name($item), 'date' => $from->format('d/m/Y')])
-                        .($calc['cust'] > 0 && $this->dlgMode !== 'new_only' ? ' '.__('admin.pricing_toast_plan_notice', ['n' => $calc['cust']]) : '');
+                    : __('admin.pricing_toast_plan_sched', ['name' => PricingBoard::name($item), 'date' => $from->format('d/m/Y')]);
                 if (! in_array($this->dlgCode, $this->histOpen, true)) {
                     $this->histOpen[] = $this->dlgCode;
                 }
@@ -486,14 +549,14 @@ final class Index extends Component
                             'text' => ['name' => $name],
                         ]);
                     } else {
-                        if ($calc['n'] !== $board[$code]['units']) {
-                            app(SaveItem::class)->update($actor, $code, ['units' => $calc['n']]);
-                        }
+                        // the number of units is part of what a pack is (SaveItem::IDENTITY): the dialog shows it, never changes it
+                        $this->writing = $code;
                         app(SaveItemText::class)->handle($actor, $code, 'vi', ['name' => $name]);
                     }
                     if ($code === $this->dlgCode && $calc['price'] === $board[$code]['price']) {
                         return;
                     }
+                    $this->writing = $code;
                     app(SchedulePrice::class)->handle($actor, $code, $price);
                 });
                 $text = $this->dlgCode === ''
@@ -508,6 +571,7 @@ final class Index extends Component
         }
 
         $this->dlgOpen = false;
+        $this->memo = null;
         $this->load(keepEdits: true);
         $this->say(Cast::string($text));
     }
@@ -525,6 +589,9 @@ final class Index extends Component
         $access = app(PricingBoard::class);
         $canView = $access->canView($user);
         $canEdit = $access->canEdit($user);
+        if (! in_array($this->tab, self::TABS, true)) {
+            $this->tab = 'feats';
+        }
 
         $failed = false;
         $board = [];
@@ -532,16 +599,20 @@ final class Index extends Component
         if ($canView) {
             try {
                 [$board, $history] = app(BoundedRead::class)->run(function () use ($access): array {
-                    $board = $access->read();
+                    $board = $this->memo ?? $access->read();
+                    // only plans the catalog has, each once: the list is the server's, but a stale one may name a plan gone since
+                    $plans = array_keys(array_filter($board, fn (array $i): bool => $i['kind'] === 'plan'));
+                    $this->histOpen = array_values(array_intersect($plans, array_unique($this->histOpen)));
+                    $ids = array_map(fn (string $code): int => $board[$code]['id'], $this->histOpen);
+                    $byId = $access->histories($ids);
                     $history = [];
                     foreach ($this->histOpen as $code) {
-                        if (isset($board[$code])) {
-                            $history[$code] = $access->history($board[$code]['id']);
-                        }
+                        $history[$code] = $byId[$board[$code]['id']] ?? [];
                     }
 
                     return [$board, $history];
                 });
+                $this->memo = $board;
             } catch (QueryException $e) {
                 if (! BoundedRead::timedOut($e)) {
                     report($e);
@@ -553,6 +624,13 @@ final class Index extends Component
             }
         }
 
+        $calcs = [];
+        if (! $failed) {
+            foreach ($this->packs as $key => $pack) {
+                $calcs[$key] = $this->packCalc($pack, self::c($key), $board);
+            }
+        }
+
         $view = view('admin::livewire.platform.pricing.index', [
             'canView' => $canView,
             'canEdit' => $canEdit,
@@ -560,8 +638,9 @@ final class Index extends Component
             'failed' => $failed,
             'board' => $board,
             'history' => $history,
+            'calcs' => $calcs,
             'dirty' => $failed ? [] : array_keys(array_filter($this->dirtyParts())),
-            'packErrors' => $failed ? [] : $this->batchErrors($board),
+            'packErrors' => $failed ? [] : $this->batchErrors($board, $calcs),
             'dlg' => $this->dlgOpen && ! $failed ? $this->dialogCalc($board) : null,
             'today' => $this->today(),
             'noticeDays' => CatalogSettings::noticeDays(),
@@ -586,16 +665,18 @@ final class Index extends Component
 
             return;
         }
+        $this->memo = $board;
         $this->fillCopy($board, $keepEdits);
     }
 
     /**
+     * The working copy of a catalog read: what the page edits, and what it compares the edits with.
+     *
      * @param  array<string, Item>  $board
+     * @return Copy
      */
-    private function fillCopy(array $board, bool $keepEdits): void
+    private static function copyOf(array $board): array
     {
-        $was = $keepEdits ? ['featPrice' => $this->featPrice, 'featSold' => $this->featSold, 'packs' => $this->packs, 'addSold' => $this->addSold, 'addRec' => $this->addRec, 'tr' => $this->tr] : null;
-
         $featPrice = $featSold = $addSold = $addRec = $addBook = $packs = [];
         $tr = array_fill_keys(PricingBoard::LOCALES, []);
         foreach ($board as $code => $item) {
@@ -624,13 +705,24 @@ final class Index extends Component
             }
         }
 
-        $this->saved = compact('featPrice', 'featSold', 'packs', 'addSold', 'addRec', 'addBook', 'tr');
-        $this->featPrice = $featPrice;
-        $this->featSold = $featSold;
-        $this->packs = $packs;
-        $this->addSold = $addSold;
-        $this->addRec = $addRec;
-        $this->tr = $tr;
+        return compact('featPrice', 'featSold', 'packs', 'addSold', 'addRec', 'addBook', 'tr');
+    }
+
+    /**
+     * @param  array<string, Item>  $board
+     */
+    private function fillCopy(array $board, bool $keepEdits): void
+    {
+        $was = $keepEdits ? ['featPrice' => $this->featPrice, 'featSold' => $this->featSold, 'packs' => $this->packs, 'addSold' => $this->addSold, 'addRec' => $this->addRec, 'tr' => $this->tr] : null;
+
+        $copy = self::copyOf($board);
+        $this->saved = $copy;
+        $this->featPrice = $copy['featPrice'];
+        $this->featSold = $copy['featSold'];
+        $this->packs = $copy['packs'];
+        $this->addSold = $copy['addSold'];
+        $this->addRec = $copy['addRec'];
+        $this->tr = $copy['tr'];
         if ($was !== null) {
             // a dialog's save keeps what was typed elsewhere on the page
             $this->featPrice = self::keep($this->featPrice, $was['featPrice']);
@@ -646,7 +738,7 @@ final class Index extends Component
             $this->pkSel = Cast::string(array_key_first($this->packs), '');
         }
         if (! isset($this->tr['vi'][$this->trPlan])) {
-            $this->trPlan = $this->pkSel === 'new' ? Cast::string(array_key_first($packs), '') : $this->pkSel;
+            $this->trPlan = $this->pkSel === 'new' ? Cast::string(array_key_first($copy['packs']), '') : $this->pkSel;
         }
     }
 
@@ -656,8 +748,28 @@ final class Index extends Component
         return Cast::arr($this->saved[$part] ?? []);
     }
 
+    /** A field the page shows, set from the browser: an existing row's field, as a string of a sane size. */
+    private function typedField(string $property, mixed $value): bool
+    {
+        if (! is_string($value) || mb_strlen($value) > self::TYPED_MAX) {
+            return false;
+        }
+        if (preg_match('/^featPrice\.([^.]+)$/', $property, $m) === 1) {
+            return array_key_exists($m[1], $this->featPrice);
+        }
+        if (preg_match('/^packs\.([^.]+)\.(name|fit|aiW|aiI|price)$/', $property, $m) === 1) {
+            return isset($this->packs[$m[1]]) && ($m[2] !== 'price' || $m[1] === 'new');
+        }
+        if (preg_match('/^tr\.([^.]+)\.([^.]+)\.(name|fit|ben)$/', $property, $m) === 1) {
+            // the source language's text is edited in «Dựng gói», never in the matrix
+            return $m[1] !== 'vi' && isset($this->tr[$m[1]][$m[2]]);
+        }
+
+        return false;
+    }
+
     /** @return array{ft: bool, pk: bool, add: bool, tr: bool} */
-    public function dirtyParts(): array
+    private function dirtyParts(): array
     {
         if ($this->saved === []) {
             return ['ft' => false, 'pk' => false, 'add' => false, 'tr' => false];
@@ -673,32 +785,39 @@ final class Index extends Component
 
     /**
      * The errors the board shows before a save: a plan's list (name, price, retail, cost) keyed by its code,
-     * and "feats" for a feature price that is not a whole thousand.
+     * and "feats" for a feature price that is not a whole amount, too large, under its floor or not a
+     * whole thousand.
      *
      * @param  array<string, Item>  $board
+     * @param  array<string, array{errs: list<string>}>|null  $calcs  the plans' packCalc, when already made
      * @return array<string, list<string>>
      */
-    public function batchErrors(array $board): array
+    private function batchErrors(array $board, ?array $calcs = null): array
     {
         $errors = [];
+        $saved = $this->savedOf('featPrice');
         foreach ($this->featPrice as $key => $typed) {
             $code = self::c($key);
             if (! isset($board[$code]) || $board[$code]['everywhere']) {
                 continue;
             }
+            if (MoneyInput::problem($typed) !== null) {
+                $errors['feats'][] = $code;
+
+                continue;
+            }
             // board ftBad: a feature on sale whose price is under its floor or not a whole thousand
-            $price = self::number($typed);
-            $floor = $board[$code]['floor'] === null ? 0 : Cast::int($board[$code]['floor']);
-            $edited = $typed !== ($board[$code]['price'] === null ? '' : (string) $board[$code]['price']);
+            $price = MoneyInput::parse($typed);
+            $floor = $board[$code]['floor'] ?? 0;
+            $edited = $typed !== Cast::string($saved[$key] ?? '');
             if (($edited || ($this->featSold[$key] ?? false)) && ($price === null || $price < max(1000, $floor) || $price % 1000 !== 0)) {
                 $errors['feats'][] = $code;
             }
         }
         foreach ($this->packs as $key => $pack) {
-            $code = self::c($key);
-            $list = $this->packCalc($pack, $code, $board)['errs'];
+            $list = ($calcs[$key] ?? $this->packCalc($pack, self::c($key), $board))['errs'];
             if ($list !== []) {
-                $errors[$code] = $list;
+                $errors[self::c($key)] = $list;
             }
         }
 
@@ -708,21 +827,18 @@ final class Index extends Component
     /**
      * The board's packCalc: retail sum, cost, saving and what blocks a sale.
      *
-     * @param  array{name: string, fit: string, comps: array<string, int>, aiW: string, aiI: string, rec: bool, sold: bool, price: string}  $pack
+     * @param  Pack  $pack
      * @param  array<string, Item>  $board
      * @return array{retail: int, n: int, price: ?int, cost: int, save: int, errs: list<string>, warn: string, waiting: list<string>, free: bool}
      */
-    public function packCalc(array $pack, string $code, array $board): array
+    private function packCalc(array $pack, string $code, array $board): array
     {
         $item = $board[$code] ?? null;
         $free = $item !== null && $item['free'];
-        $comps = [];
-        foreach ($pack['comps'] as $feature => $qty) {
-            $comps[$feature] = Cast::int($qty);
-        }
+        $comps = $pack['comps'];
         [$retail, $n] = PricingBoard::retail($comps, $board);
-        $cost = PricingBoard::planCost($comps, $item === null || $item['cost'] === null ? null : Cast::int($item['cost']), $board);
-        $price = $code === 'new' ? self::number($pack['price']) : ($item === null || $item['price'] === null ? null : Cast::int($item['price']));
+        $cost = PricingBoard::planCost($comps, $item === null ? null : $item['cost'], $board);
+        $price = $code === 'new' ? MoneyInput::parse($pack['price']) : ($item === null ? null : $item['price']);
         $save = $retail > 0 && $price !== null && $price > 0 ? (int) round((1 - $price / $retail) * 100) : 0;
         $waiting = [];
         foreach (array_keys(array_filter($comps)) as $feature) {
@@ -737,7 +853,10 @@ final class Index extends Component
             $errs[] = Cast::string(__('admin.pricing_pk_err_name'));
         }
         if (! $free) {
-            if ($price === null || $price < 1000) {
+            $problem = $code === 'new' ? MoneyInput::problem($pack['price']) : null;
+            if ($problem !== null) {
+                $errs[] = self::moneyText($problem);
+            } elseif ($price === null || $price < 1000) {
                 $errs[] = Cast::string(__('admin.pricing_pk_err_price'));
             } elseif ($price % 1000 !== 0) {
                 $errs[] = Cast::string(__('admin.pricing_pk_err_round'));
@@ -745,6 +864,12 @@ final class Index extends Component
                 $errs[] = Cast::string(__('admin.pricing_pk_err_retail', ['retail' => self::money($retail)]));
             } elseif ($price < $cost) {
                 $errs[] = Cast::string(__('admin.pricing_pk_err_cost', ['cost' => self::money($cost)]));
+            }
+        }
+        foreach ([$pack['aiW'], $pack['aiI']] as $typed) {
+            $problem = MoneyInput::problem($typed, MoneyInput::MAX_COUNT);
+            if ($problem !== null) {
+                $errs[] = self::countText($problem);
             }
         }
         $warn = '';
@@ -756,7 +881,7 @@ final class Index extends Component
             }
         }
 
-        return ['retail' => $retail, 'n' => $n, 'price' => $free ? 0 : $price, 'cost' => $cost, 'save' => $save, 'errs' => $errs, 'warn' => $warn, 'waiting' => $waiting, 'free' => $free];
+        return ['retail' => $retail, 'n' => $n, 'price' => $free ? 0 : $price, 'cost' => $cost, 'save' => $save, 'errs' => array_values(array_unique($errs)), 'warn' => $warn, 'waiting' => $waiting, 'free' => $free];
     }
 
     /**
@@ -765,23 +890,28 @@ final class Index extends Component
      * @param  array<string, Item>  $board
      * @return array{price: ?int, old: int, floor: ?int, cust: int, ym: ?int, perMonthYear: ?int, up: bool, minFrom: string, n: ?int, errs: list<string>, retail: int}|null
      */
-    public function dialogCalc(array $board): ?array
+    private function dialogCalc(array $board): ?array
     {
         $item = $this->dlgCode === '' ? null : ($board[$this->dlgCode] ?? null);
         if ($this->dlgKind === '' || ($this->dlgCode !== '' && $item === null)) {
             return null;
         }
-        $price = self::number($this->dlgPrice);
-        $old = $item === null ? 0 : Cast::int($item['price']);
-        $floor = $item === null ? null : ($item['floor'] === null ? null : Cast::int($item['floor']));
-        $cust = $item === null ? 0 : Cast::int($item['customers']);
+        $price = MoneyInput::parse($this->dlgPrice);
+        $old = $item === null ? 0 : (int) $item['price'];
+        $floor = $item === null ? null : $item['floor'];
+        $cust = $item === null ? 0 : $item['customers'];
         $isPlan = $this->dlgKind === 'plan';
-        $ym = $isPlan ? self::number($this->dlgYm) : null;
-        $n = $isPlan ? null : self::number($this->dlgN);
+        $ym = $isPlan ? MoneyInput::parse($this->dlgYm) : null;
+        // an existing pack's number of units is fixed (SaveItem::IDENTITY): the stored one, whatever was typed
+        $n = $isPlan ? null : ($item === null ? MoneyInput::parse($this->dlgN) : $item['units']);
         $retail = $isPlan && $item !== null ? PricingBoard::retail($item['components'], $board)[0] : 0;
 
         $errs = [];
-        if ($price === null || $price < 1000) {
+        $problem = MoneyInput::problem($this->dlgPrice);
+        if ($problem !== null) {
+            $errs[] = $problem === 'max' ? 'max' : 'money';
+            $price = null;
+        } elseif ($price === null || $price < 1000) {
             $errs[] = 'price';
         } elseif ($price % 1000 !== 0) {
             $errs[] = 'round';
@@ -793,7 +923,9 @@ final class Index extends Component
             if (trim($this->dlgName) === '' || mb_strlen(trim($this->dlgName)) > self::ADDON_NAME_MAX) {
                 $errs[] = 'name';
             }
-            if ($n === null || $n < 1) {
+            if ($item === null && MoneyInput::problem($this->dlgN, MoneyInput::MAX_COUNT) !== null) {
+                $errs[] = 'n_shape';
+            } elseif ($n === null || $n < 1) {
                 $errs[] = 'n';
             }
         }
@@ -820,23 +952,89 @@ final class Index extends Component
         return compact('price', 'old', 'floor', 'cust', 'ym', 'perMonthYear', 'up', 'minFrom', 'n', 'errs', 'retail');
     }
 
+    /**
+     * The names of the rows changed here that someone else saved since this page read them: for each
+     * field changed on the page, the catalog must still hold what the page read.
+     *
+     * @param  array<string, Item>  $board
+     * @return list<string>
+     */
+    private function conflicts(array $board): array
+    {
+        $now = self::copyOf($board);
+        $names = [];
+        $clash = function (string $code) use ($board, &$names): void {
+            $names[$code] = isset($board[$code]) ? PricingBoard::name($board[$code]) : $code;
+        };
+
+        foreach (['featPrice', 'featSold', 'addSold', 'addRec'] as $part) {
+            $was = $this->savedOf($part);
+            foreach (Cast::arr($this->{$part}) as $key => $typed) {
+                if (array_key_exists($key, $was) && $typed !== $was[$key]
+                    && (! array_key_exists($key, $now[$part]) || $now[$part][$key] !== $was[$key])) {
+                    $clash(self::c($key));
+                }
+            }
+        }
+
+        $was = $this->savedOf('packs');
+        foreach ($this->packs as $key => $pack) {
+            $before = Cast::arr($was[$key] ?? null);
+            if ($key === 'new' || $before == $pack) {
+                continue;
+            }
+            $fresh = $now['packs'][$key] ?? null;
+            foreach (['name', 'fit', 'comps', 'aiW', 'aiI', 'rec', 'sold'] as $field) {
+                if ($pack[$field] != ($before[$field] ?? null) && ($fresh === null || $fresh[$field] != ($before[$field] ?? null))) {
+                    $clash(self::c($key));
+                }
+            }
+        }
+
+        $was = $this->savedOf('tr');
+        foreach ($this->tr as $locale => $plans) {
+            $before = Cast::arr($was[$locale] ?? []);
+            foreach ($plans as $key => $cell) {
+                $old = Cast::arr($before[$key] ?? null);
+                if ($old == $cell) {
+                    continue;
+                }
+                $fresh = $now['tr'][$locale][$key] ?? null;
+                // a field typed over, or the text approved as it was read: the catalog must still hold it
+                foreach (['name', 'fit', 'ben'] as $field) {
+                    if (($cell[$field] !== ($old[$field] ?? null) || $cell['approve']) && ($fresh === null || $fresh[$field] !== ($old[$field] ?? null))) {
+                        $clash(self::c($key));
+                    }
+                }
+            }
+        }
+
+        return array_values($names);
+    }
+
     // ------------------------------------------------------------------ writes of the batch
 
     /** @param  array<string, Item>  $board */
     private function saveFeatures(User $actor, array $board): void
     {
+        $prices = $this->savedOf('featPrice');
+        $sold = $this->savedOf('featSold');
         foreach ($this->featPrice as $key => $typed) {
             $code = self::c($key);
-            if (! isset($board[$code])) {
+            if (! isset($board[$code]) || $board[$code]['everywhere'] || $typed === Cast::string($prices[$key] ?? '')) {
                 continue;
             }
-            $price = self::number($typed);
-            if ($price !== null && $price !== $board[$code]['price'] && ! $board[$code]['everywhere']) {
+            $price = MoneyInput::parse($typed);
+            if ($price !== null) {
+                $this->writing = $code;
                 app(SchedulePrice::class)->handle($actor, $code, ['price_vnd' => $price, 'effective_from' => null]);
             }
-            $sold = (bool) ($this->featSold[$key] ?? false);
-            if ($sold !== $board[$code]['sold']) {
-                app(SaveItem::class)->update($actor, $code, ['is_sold' => $sold]);
+        }
+        foreach ($this->featSold as $key => $on) {
+            $code = self::c($key);
+            if (isset($board[$code]) && $on !== Cast::bool($sold[$key] ?? null)) {
+                $this->writing = $code;
+                app(SaveItem::class)->update($actor, $code, ['is_sold' => $on]);
             }
         }
     }
@@ -846,84 +1044,113 @@ final class Index extends Component
     {
         $saved = $this->savedOf('packs');
         foreach ($this->packs as $key => $pack) {
-            if (isset($saved[$key]) && $saved[$key] == $pack) {
+            $was = $key === 'new' ? null : Cast::arr($saved[$key] ?? null);
+            if ($was == $pack) {
                 continue;
             }
             $name = trim($pack['name']);
-            $code = self::c($key);
-            if ($key === 'new') {
+            $changed = fn (string $field): bool => $was === null || $pack[$field] != ($was[$field] ?? null);
+
+            if ($was === null) {
+                $this->writing = 'plan.new';
                 $plan = app(PlatformPlans::class)->create($actor, $name, false);
                 $code = 'plan.'.$plan->key;
-                $was = null;
             } else {
-                $was = Cast::arr($saved[$key] ?? []);
+                $code = self::c($key);
                 $plan = Plan::query()->where('key', Cast::string($board[$code]['plan_key'] ?? ''))->first();
-                abort_if($plan === null, 404);
-                if ($name !== Cast::string($was['name'] ?? '')) {
+                if ($plan === null) {
+                    throw new PlanChangeRejectedException('plan_changed');
+                }
+                $this->writing = $code;
+                if ($changed('name')) {
                     app(PlatformPlans::class)->update($actor, $plan, $name, $plan->is_active);
                 }
             }
+            $this->writing = $code;
 
-            $text = ['name' => $name, 'fit' => trim($pack['fit'])];
-            app(SaveItemText::class)->handle($actor, $code, 'vi', $text);
-
-            $comps = array_filter(array_map(fn (mixed $q): int => Cast::int($q), $pack['comps']), fn (int $q): bool => $q > 0);
-            if ($was === null || $comps != Cast::arr($was['comps'] ?? [])) {
-                app(SavePlanComposition::class)->handle($actor, $code, $comps);
+            $text = array_filter(['name' => $name, 'fit' => trim($pack['fit'])], fn (string $field): bool => $changed($field), ARRAY_FILTER_USE_KEY);
+            if ($text !== []) {
+                app(SaveItemText::class)->handle($actor, $code, 'vi', $text);
             }
 
-            $data = [
-                'ai_words_monthly' => self::number($pack['aiW']),
-                'ai_images_monthly' => self::number($pack['aiI']),
-                'is_recommended' => $pack['rec'],
-            ];
-            app(SaveItem::class)->update($actor, $code, $data);
+            if ($changed('comps')) {
+                app(SavePlanComposition::class)->handle($actor, $code, array_filter($pack['comps'], fn (int $q): bool => $q > 0));
+            }
+
+            $data = array_filter([
+                'ai_words_monthly' => $changed('aiW') ? [MoneyInput::parse($pack['aiW'])] : null,
+                'ai_images_monthly' => $changed('aiI') ? [MoneyInput::parse($pack['aiI'])] : null,
+                'is_recommended' => $changed('rec') ? [$pack['rec']] : null,
+            ], fn (?array $set): bool => $set !== null);
+            if ($data !== []) {
+                app(SaveItem::class)->update($actor, $code, array_map(fn (array $set): mixed => $set[0], $data));
+            }
 
             if ($was === null) {
-                $price = self::number($pack['price']);
+                $price = MoneyInput::parse($pack['price']);
                 if ($price !== null) {
                     app(SchedulePrice::class)->handle($actor, $code, ['price_vnd' => $price, 'effective_from' => null]);
                 }
             }
-            if ($pack['sold'] !== (bool) ($was['sold'] ?? false)) {
+            if ($pack['sold'] !== Cast::bool($was['sold'] ?? null)) {
                 app(PlatformPlans::class)->update($actor, $plan->fresh() ?? $plan, $name, $pack['sold']);
             }
         }
     }
 
-    private function saveAddons(User $actor): void
+    /** @param  array<string, Item>  $board */
+    private function saveAddons(User $actor, array $board): void
     {
         $sold = $this->savedOf('addSold');
         $rec = $this->savedOf('addRec');
         // switches off first, so a suggestion moved within a book never meets two on at once
         foreach ([false, true] as $on) {
             foreach ($this->addRec as $key => $value) {
-                if ($value === $on && $value !== (bool) ($rec[$key] ?? false)) {
+                if ($value === $on && isset($board[self::c($key)]) && $value !== Cast::bool($rec[$key] ?? null)) {
+                    $this->writing = self::c($key);
                     app(SaveItem::class)->update($actor, self::c($key), ['is_recommended' => $value]);
                 }
             }
         }
         foreach ($this->addSold as $key => $value) {
-            if ($value !== (bool) ($sold[$key] ?? false)) {
+            if (isset($board[self::c($key)]) && $value !== Cast::bool($sold[$key] ?? null)) {
+                $this->writing = self::c($key);
                 app(SaveItem::class)->update($actor, self::c($key), ['is_sold' => $value]);
             }
         }
     }
 
-    private function saveTexts(User $actor): void
+    /** @param  array<string, Item>  $board */
+    private function saveTexts(User $actor, array $board): void
     {
         $saved = $this->savedOf('tr');
         foreach ($this->tr as $locale => $plans) {
+            if ($locale === 'vi') {
+                continue; // the source text is «Dựng gói»'s, written with its plan
+            }
             foreach ($plans as $key => $text) {
-                $was = Cast::arr(Cast::arr($saved[$locale] ?? [])[$key] ?? []);
-                if ($was == $text || trim($text['name']) === '') {
+                $code = self::c($key);
+                $was = Cast::arr(Cast::arr($saved[$locale] ?? [])[$key] ?? null);
+                if (! isset($board[$code]) || $was == $text || trim($text['name']) === '') {
                     continue;
                 }
-                app(SaveItemText::class)->handle($actor, self::c($key), $locale, [
-                    'name' => $text['name'],
-                    'fit' => $text['fit'],
-                    'benefits' => array_values(array_filter(array_map('trim', explode("\n", $text['ben'])), fn (string $l): bool => $l !== '')),
-                ]);
+                $this->writing = $code;
+                $set = [];
+                if ($text['name'] !== ($was['name'] ?? null)) {
+                    $set['name'] = $text['name'];
+                }
+                if ($text['fit'] !== ($was['fit'] ?? null)) {
+                    $set['fit'] = $text['fit'];
+                }
+                if ($text['ben'] !== ($was['ben'] ?? null)) {
+                    $set['benefits'] = self::lines($text['ben']);
+                }
+                if ($set !== []) {
+                    // a text staff write in another language is stored approved (SaveItemText)
+                    app(SaveItemText::class)->handle($actor, $code, $locale, $set);
+                } elseif ($text['approve']) {
+                    app(SaveItemText::class)->approve($actor, $code, $locale);
+                }
             }
         }
     }
@@ -946,6 +1173,17 @@ final class Index extends Component
         $this->dlgOpen = true;
     }
 
+    /** A refusal of a plan's features, shown on that plan in «Dựng gói» too. */
+    private function failOnPlan(string $text, string $code): void
+    {
+        $this->pkFail = $text;
+        $this->tab = 'packs';
+        $key = $code === 'plan.new' ? 'new' : self::k($code);
+        if (isset($this->packs[$key])) {
+            $this->pkSel = $key;
+        }
+    }
+
     /**
      * A refusal of the catalog, in the board's words where the board has them.
      *
@@ -957,8 +1195,10 @@ final class Index extends Component
         // item codes named in a refusal, as the board names them
         $names = fn (mixed $codes): string => implode(', ', array_map(
             fn (string $c): string => isset($board[$c]) ? PricingBoard::name($board[$c]) : $c, Cast::strings($codes)));
+        // the item the refused write was about: a plan's price has its own floor text
+        $plan = str_starts_with($this->writing, 'plan.');
         $text = match ($e->reason) {
-            'below_floor' => __($this->dlgKind === 'plan' ? 'admin.pricing_err_floor_plan' : 'admin.pricing_err_floor', ['floor' => self::money(Cast::int($d['floor_vnd'] ?? 0))]),
+            'below_floor' => __($plan ? 'admin.pricing_err_floor_plan' : 'admin.pricing_err_floor', ['floor' => self::money(Cast::int($d['floor_vnd'] ?? 0))]),
             'not_below_retail' => __('admin.pricing_err_retail', ['retail' => self::money(Cast::int($d['retail_vnd'] ?? 0))]),
             'notice' => __('admin.pricing_err_notice', ['days' => Cast::int($d['days'] ?? CatalogSettings::noticeDays()),
                 'date' => self::date(Cast::string($d['earliest'] ?? ''))]),
@@ -972,13 +1212,46 @@ final class Index extends Component
             'identity_fixed' => __('admin.pricing_err_identity_fixed'),
             'in_plans' => __('admin.pricing_err_in_plans'),
             'in_plans_on_sale' => __('admin.pricing_err_in_plans_on_sale', ['list' => $names($d['plans'] ?? [])]),
-            'plan_has_customers' => __('admin.pricing_err_has_customers', ['plan' => $names([$d['plan'] ?? ''])]),
-            'plan_customers_lose_features' => __('admin.pricing_err_lose_features', ['list' => $names($d['plans'] ?? [])]),
+            'plan_has_customers' => __('admin.pricing_err_has_customers', ['plan' => $names([$d['plan'] ?? $this->writing])]),
+            'plan_customers_lose_features' => __('admin.pricing_err_lose_features', ['list' => $names($d['plans'] ?? [$this->writing])]),
             'component_coming_soon' => __('admin.pricing_err_comp_soon', ['list' => $names($d['codes'] ?? [])]),
             default => __('admin.pricing_err_other'),
         };
 
         return Cast::string($text);
+    }
+
+    /**
+     * A refusal of the plan list the batch writes through (a new plan, a plan's name or «Đang bán»).
+     *
+     * @param  array<string, Item>  $board
+     */
+    private function planRefusal(string $reason, array $board): string
+    {
+        $name = isset($board[$this->writing]) ? PricingBoard::name($board[$this->writing]) : '';
+
+        return Cast::string(match ($reason) {
+            'plan_not_ready' => __('admin.pricing_err_not_ready'),
+            'name_required' => __('admin.pricing_pk_err_name'),
+            'plan_changed' => __('admin.pricing_err_conflict', ['list' => $name]),
+            default => __('admin.pricing_err_other'),
+        });
+    }
+
+    /** The words for a money field that is not a whole amount ("shape") or too large ("max"). */
+    public static function moneyText(string $problem): string
+    {
+        return Cast::string($problem === 'max'
+            ? __('admin.pricing_err_money_max', ['max' => self::money(MoneyInput::MAX_PRICE)])
+            : __('admin.pricing_err_money_shape'));
+    }
+
+    /** The words for a count field (AI words, images, units) that is not a whole number or too large. */
+    public static function countText(string $problem): string
+    {
+        return Cast::string($problem === 'max'
+            ? __('admin.pricing_err_count_max', ['max' => Number::format(MoneyInput::MAX_COUNT, locale: app()->getLocale())])
+            : __('admin.pricing_err_count_shape'));
     }
 
     /**
@@ -1001,6 +1274,12 @@ final class Index extends Component
         return $fresh;
     }
 
+    /** @return list<string> the non-empty lines of a benefits box */
+    private static function lines(string $text): array
+    {
+        return array_values(array_filter(array_map('trim', explode("\n", $text)), fn (string $l): bool => $l !== ''));
+    }
+
     /** An item's code as the working copy keys it: without dots, so a wire:model path can name it. */
     public static function k(string $code): string
     {
@@ -1013,10 +1292,10 @@ final class Index extends Component
         return str_replace(':', '.', $key);
     }
 
-    /** @return array<string, Item> */
+    /** @return array<string, Item> the catalog, read once per request (until a write of the request) */
     private function board(): array
     {
-        return app(PricingBoard::class)->read();
+        return $this->memo ??= app(PricingBoard::class)->read();
     }
 
     private function viewer(): User
@@ -1050,17 +1329,6 @@ final class Index extends Component
     private function firstNextMonth(): string
     {
         return CarbonImmutable::now(self::TIMEZONE)->startOfMonth()->addMonth()->format('Y-m-d');
-    }
-
-    /** A whole number of đồng as typed ("490.000", "490000 ₫"), or null when there is none. */
-    public static function number(string $typed): ?int
-    {
-        $digits = preg_replace('/\D+/', '', $typed) ?? '';
-        if ($digits === '' || strlen($digits) > 13) {
-            return null;
-        }
-
-        return (int) $digits;
     }
 
     public static function money(int|float $vnd): string

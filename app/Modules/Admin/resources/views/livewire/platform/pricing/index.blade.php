@@ -53,30 +53,31 @@
             @foreach (['w-[35%]', 'w-[90%]', 'w-[80%]', 'w-[85%]', 'w-[60%]'] as $w)
                 <div class="h-3.5 rounded bg-surface-hover {{ $w }}" aria-hidden="true"></div>
             @endforeach
-            <x-bs-admin::alert color="info" role="status" class="sr-only !p-0">{{ __('admin.pricing_loading') }}</x-bs-admin::alert>
+            <x-bs-admin::sr-live>{{ __('admin.pricing_loading') }}</x-bs-admin::sr-live>
         </div>
 
         @if ($failed)
-            <x-bs-admin::alert color="danger" class="{{ $card }} !p-0 !text-text">
-                <div class="flex flex-col items-center gap-2.5 px-4 py-10 text-center text-body text-text-muted">
+            {{-- board gb-empty role=alert: a card with the message, left-aligned, and «Thử lại» --}}
+            <x-bs-admin::card flush role="alert" data-state="error" class="min-w-0">
+                <div class="flex flex-col items-start gap-3 px-4 py-5 text-body text-text-muted">
                     <h2 class="{{ $h2 }}">{{ __('admin.pricing_failed_title') }}</h2>
                     <p class="m-0 max-w-[60ch]">{{ __('admin.pricing_failed_text') }}</p>
                     <x-bs-admin::button color="primary" wire:click="retry">
                         <x-bs-admin::icon name="ri-refresh" class="size-4" />{{ __('admin.pricing_retry') }}
                     </x-bs-admin::button>
                 </div>
-            </x-bs-admin::alert>
+            </x-bs-admin::card>
         @else
             <div id="gb-panel" role="tabpanel" aria-labelledby="gb-tab-{{ $tab }}" class="flex flex-col gap-4" wire:loading.remove wire:target="setTab,retry">
                 @include('admin::livewire.platform.pricing.partials.'.$tab)
             </div>
 
+            @php($dirtyText = $dirty === [] ? '' : __('admin.pricing_dirty', ['list' => implode(', ', array_map(fn (string $k): string => $dirtyNames[$k], $dirty))]))
             @if ($dirty !== [])
+                {{-- board .gb-sb: a sticky bar at the foot of the page, the sentence first, the buttons at the end --}}
                 <div role="region" aria-label="{{ __('admin.pricing_savebar') }}"
-                     class="sticky bottom-0 z-20 -mb-4 flex flex-wrap items-center gap-x-3.5 gap-y-2.5 border-t border-border bg-surface pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] lg:-mb-6">
-                    <x-bs-admin::alert color="warning" role="status" class="min-w-0 flex-auto !bg-transparent !p-0 font-semibold [overflow-wrap:anywhere]">
-                        {{ __('admin.pricing_dirty', ['list' => implode(', ', array_map(fn (string $k): string => $dirtyNames[$k], $dirty))]) }}
-                    </x-bs-admin::alert>
+                     class="sticky bottom-0 z-20 flex flex-wrap items-center justify-end gap-x-3 gap-y-2 rounded-md border border-border bg-surface px-4 py-3 shadow-[0_-2px_8px_rgb(15_23_41/0.08)]">
+                    <span class="min-w-0 flex-[1_1_220px] text-body text-text [overflow-wrap:anywhere]">{{ $dirtyText }}</span>
                     <x-bs-admin::button variant="outline" color="neutral" wire:click="resetChanges">{{ __('admin.pricing_discard') }}</x-bs-admin::button>
                     <x-bs-admin::button color="primary" wire:click="save" wire:loading.attr="disabled" wire:target="save"
                         :aria-disabled="$tried && $packErrors !== [] ? 'true' : null">
@@ -84,6 +85,8 @@
                     </x-bs-admin::button>
                 </div>
             @endif
+            {{-- the bar's sentence, announced as it changes (kept outside the bar, so its first words are read too) --}}
+            <x-bs-admin::sr-live>{{ $dirtyText }}</x-bs-admin::sr-live>
         @endif
 
         @if ($canEdit)

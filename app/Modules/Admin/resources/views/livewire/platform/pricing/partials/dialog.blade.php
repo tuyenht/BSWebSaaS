@@ -10,6 +10,9 @@
     $first = $d === null ? null : ($d['errs'][0] ?? null);
     $showErr = $d !== null && ($dlgFail !== '' || ($dlgTried && $first !== null));
     $errText = $dlgFail !== '' ? $dlgFail : match ($first) {
+        'money' => Index::moneyText('shape'),
+        'max' => Index::moneyText('max'),
+        'n_shape' => Index::countText('shape'),
         'price' => __('admin.pricing_err_price'),
         'round' => __('admin.pricing_err_round'),
         'ym' => __('admin.pricing_err_ym'),
@@ -31,6 +34,23 @@
     $saveL = $isPlan ? ($dlgFrom === $today ? __('admin.pricing_dlg_save_now') : __('admin.pricing_dlg_save_sched')) : ($isNew ? __('admin.pricing_pk_add') : __('admin.pricing_dlg_update'));
     $diff = $d === null || $d['price'] === null ? 0 : ($d['price'] - $d['old']) * $d['cust'];
     $hasCust = $d !== null && $d['cust'] > 0 && ! $isNew;
+
+    // the board's .gb-calc: label → value, shown as a list and read out as one sentence when it changes
+    $calc = [];
+    if ($d !== null) {
+        $calc[] = [__('admin.pricing_dlg_net'), $d['price'] === null ? '—' : Index::money($d['price'])];
+        if ($isPlan) {
+            $calc[] = [__('admin.pricing_dlg_year_total'), $d['price'] === null || $d['ym'] === null ? '—' : Index::money($d['price'] * $d['ym'])];
+            $calc[] = [__('admin.pricing_dlg_year_per'), $d['perMonthYear'] === null ? '—' : Index::money($d['perMonthYear']).' ('.__('admin.pricing_dlg_off_pct', ['n' => (int) round((12 - (int) $d['ym']) / 12 * 100)]).')'];
+        } else {
+            $calc[] = [__('admin.pricing_ad_col_unit'), $d['price'] === null || ! $d['n'] ? '—' : ($dlgBook === 'images' ? __('admin.pricing_ad_unit_images', ['p' => Index::money($d['price'] / $d['n'])]) : __('admin.pricing_ad_unit_words', ['p' => Index::money($d['price'] / $d['n'] * 1000)]))];
+        }
+        $calc[] = [__('admin.pricing_dlg_floor'), $d['floor'] === null ? __('admin.pricing_dlg_floor_wait') : Index::money($d['floor'])];
+        if ($hasCust) {
+            $calc[] = [$dlgMode === 'new_only' ? __('admin.pricing_dlg_impact_new') : __('admin.pricing_dlg_impact_renew'),
+                $dlgMode === 'new_only' ? __('admin.pricing_dlg_keep_old') : ($diff >= 0 ? '+' : '−').Index::money(abs($diff))];
+        }
+    }
 @endphp
 <x-bs-admin::modal model="dlgOpen" size="wide" :title="$title" :subtitle="$subtitle" :close-label="__('admin.pricing_dlg_close')">
     @if ($d !== null)
@@ -46,15 +66,16 @@
                 </div>
                 <div class="flex flex-col gap-1.5">
                     <label for="gb-d-n" class="text-body font-medium text-text-strong">{{ __('admin.pricing_ad_col_n') }}</label>
-                    <span class="inline-flex items-center gap-1.5"><input id="gb-d-n" type="text" inputmode="numeric" wire:model.live.blur="dlgN"
-                        aria-invalid="{{ $dlgTried && in_array('n', $d['errs'], true) ? 'true' : 'false' }}" class="field {{ $input }}">
+                    {{-- the number of units is what a pack is: set when it is added, read-only after (SaveItem keeps it) --}}
+                    <span class="inline-flex items-center gap-1.5"><input id="gb-d-n" type="text" inputmode="numeric" wire:model.live.blur="dlgN" @readonly(! $isNew)
+                        aria-invalid="{{ $dlgTried && array_intersect(['n', 'n_shape'], $d['errs']) !== [] ? 'true' : 'false' }}" class="field {{ $input }}">
                         <span class="shrink-0">{{ $dlgBook === 'images' ? __('admin.pricing_dlg_unit_images') : __('admin.pricing_dlg_unit_words') }}</span></span>
                 </div>
             @endif
             <div class="flex flex-col gap-1.5">
                 <label for="gb-d-p" class="text-body font-medium text-text-strong">{{ $isPlan || $dlgRecurrence === 'monthly' ? __('admin.pricing_dlg_price_month') : __('admin.pricing_ad_col_price') }}</label>
                 <span class="inline-flex items-center gap-1.5"><input id="gb-d-p" type="text" inputmode="numeric" wire:model.live.blur="dlgPrice" aria-describedby="gb-d-ph"
-                    aria-invalid="{{ $dlgTried && array_intersect(['price', 'round', 'floor', 'retail'], $d['errs']) !== [] ? 'true' : 'false' }}" class="field {{ $input }}"><span aria-hidden="true">₫</span></span>
+                    aria-invalid="{{ $dlgTried && array_intersect(['money', 'max', 'price', 'round', 'floor', 'retail'], $d['errs']) !== [] ? 'true' : 'false' }}" class="field {{ $input }}"><span aria-hidden="true">₫</span></span>
                 <p id="gb-d-ph" class="m-0 text-small text-text-muted">{{ __('admin.pricing_dlg_price_hint') }}</p>
             </div>
             @if ($isPlan)
@@ -86,22 +107,14 @@
                     </label>
                 </fieldset>
             @endif
-            <x-bs-admin::alert color="info" role="status" aria-label="{{ __('admin.pricing_dlg_calc') }}" class="!bg-transparent !p-0 !text-text min-[600px]:col-span-2">
-            <dl class="m-0 w-full flex flex-col gap-2 rounded border border-border bg-surface-muted p-3 text-body [&>div]:flex [&>div]:justify-between [&>div]:gap-3 [&_dd]:m-0 [&_dd]:font-semibold [&_dd]:tabular-nums">
-                <div><dt>{{ __('admin.pricing_dlg_net') }}</dt><dd>{{ $d['price'] === null ? '—' : Index::money($d['price']) }}</dd></div>
-                @if ($isPlan)
-                    <div><dt>{{ __('admin.pricing_dlg_year_total') }}</dt><dd>{{ $d['price'] === null || $d['ym'] === null ? '—' : Index::money($d['price'] * $d['ym']) }}</dd></div>
-                    <div><dt>{{ __('admin.pricing_dlg_year_per') }}</dt><dd>{{ $d['perMonthYear'] === null ? '—' : Index::money($d['perMonthYear']).' ('.__('admin.pricing_dlg_off_pct', ['n' => (int) round((12 - (int) $d['ym']) / 12 * 100)]).')' }}</dd></div>
-                @else
-                    <div><dt>{{ __('admin.pricing_ad_col_unit') }}</dt><dd>{{ $d['price'] === null || ! $d['n'] ? '—' : ($dlgBook === 'images' ? __('admin.pricing_ad_unit_images', ['p' => Index::money($d['price'] / $d['n'])]) : __('admin.pricing_ad_unit_words', ['p' => Index::money($d['price'] / $d['n'] * 1000)])) }}</dd></div>
-                @endif
-                <div><dt>{{ __('admin.pricing_dlg_floor') }}</dt><dd>{{ $d['floor'] === null ? __('admin.pricing_dlg_floor_wait') : Index::money($d['floor']) }}</dd></div>
-                @if ($hasCust)
-                    <div><dt>{{ $dlgMode === 'new_only' ? __('admin.pricing_dlg_impact_new') : __('admin.pricing_dlg_impact_renew') }}</dt>
-                        <dd>{{ $dlgMode === 'new_only' ? __('admin.pricing_dlg_keep_old') : ($diff >= 0 ? '+' : '−').Index::money(abs($diff)) }}</dd></div>
-                @endif
-            </dl>
-        </x-bs-admin::alert>
+            <div class="min-[600px]:col-span-2">
+                <dl aria-label="{{ __('admin.pricing_dlg_calc') }}" class="m-0 w-full flex flex-col gap-2 rounded border border-border bg-surface-muted p-3 text-body [&>div]:flex [&>div]:justify-between [&>div]:gap-3 [&_dd]:m-0 [&_dd]:font-semibold [&_dd]:tabular-nums">
+                    @foreach ($calc as [$label, $value])
+                        <div><dt>{{ $label }}</dt><dd>{{ $value }}</dd></div>
+                    @endforeach
+                </dl>
+                <x-bs-admin::sr-live>{{ __('admin.pricing_dlg_calc') }}: {{ implode('; ', array_map(fn (array $row): string => $row[0].' '.$row[1], $calc)) }}</x-bs-admin::sr-live>
+            </div>
         </div>
     @endif
 

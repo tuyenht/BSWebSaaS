@@ -81,15 +81,15 @@
                     <tr wire:key="prh-{{ $code }}">
                         <td colspan="8" class="bg-surface-muted">
                             <ul class="m-0 flex list-none flex-col gap-2 p-0" aria-label="{{ __('admin.pricing_pr_hist_aria', ['name' => $name]) }}">
-                                @forelse ($history[$code] ?? [] as $h)
-                                    @continue($h['cancelled'])
+                                {{-- a cancelled change is not shown: with only those, the list says there is none --}}
+                                @forelse (array_filter($history[$code] ?? [], fn (array $h): bool => ! $h['cancelled']) as $h)
                                     <li class="flex flex-wrap items-center gap-x-3 gap-y-1 text-body">
                                         <span class="font-semibold tabular-nums">{{ Index::date($h['from']) }}</span>
                                         <span class="min-w-0 flex-[1_1_16rem] [overflow-wrap:anywhere]">{{ __('admin.pricing_pr_hist_line', ['price' => Index::money($h['price']), 'ym' => $h['yearly'] ?? 12, 'mode' => $h['apply_to'] === 'new_only' ? __('admin.pricing_dlg_mode_new') : __('admin.pricing_dlg_mode_renew')]) }}
                                             <small class="{{ $sub }}">· {{ $h['by'] ?? __('admin.pricing_pr_by_system') }}</small></span>
                                         <x-bs-admin::badge soft :color="$h['pending'] ? 'warning' : 'success'">{{ $h['pending'] ? __('admin.pricing_pr_sched') : __('admin.pricing_pr_applied') }}</x-bs-admin::badge>
                                         @if ($h['pending'] && $canEdit)
-                                            <x-bs-admin::button size="sm" variant="ghost" color="danger" wire:click="cancelSchedule({{ \Illuminate\Support\Js::from($code) }})">{{ __('admin.pricing_pr_cancel') }}</x-bs-admin::button>
+                                            <x-bs-admin::button size="sm" variant="ghost" color="primary" wire:click="cancelSchedule({{ \Illuminate\Support\Js::from($code) }})">{{ __('admin.pricing_pr_cancel') }}</x-bs-admin::button>
                                         @endif
                                     </li>
                                 @empty

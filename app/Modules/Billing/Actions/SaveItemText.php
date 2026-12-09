@@ -55,6 +55,41 @@ final readonly class SaveItemText
     }
 
     /**
+     * «Duyệt bản dịch»: a translation stored in another language than the source (an «AI dịch · chờ
+     * duyệt» text) goes live as it is. A plan's translation needs its 3–12 benefits, as a write does.
+     * Approving one already approved changes nothing.
+     *
+     * @throws AuthorizationException
+     * @throws CatalogChangeRejected item_not_found · invalid (no text in that language, or the source) · benefits_count
+     */
+    public function approve(User $actor, string $code, string $locale): void
+    {
+        $this->access->authorize($actor);
+
+        DB::transaction(function () use ($actor, $code, $locale): void {
+            $locale = mb_strtolower($locale);
+            $item = Catalog::lockItem($code);
+            $stored = DB::table('billing_item_translations')->where('item_id', Cast::int($item->id))->where('locale', $locale)
+                ->first(['id', 'status', DB::raw('cardinality(benefits) as lines')]);
+            if ($stored === null || $stored->status === 'source') {
+                throw new CatalogChangeRejected('invalid', ['field' => 'locale']);
+            }
+            if ($stored->status === 'approved') {
+                return;
+            }
+            $lines = Cast::int($stored->lines);
+            if ($item->kind === 'plan' && ($lines < 3 || $lines > 12)) {
+                throw new CatalogChangeRejected('benefits_count', ['min' => 3, 'max' => 12]);
+            }
+
+            DB::table('billing_item_translations')->where('id', $stored->id)->update([
+                'status' => 'approved', 'approved_by' => Cast::int($actor->getKey()), 'approved_at' => now(), 'updated_at' => now(),
+            ]);
+            Catalog::audit($actor, 'billing.item.text_approved', ['item' => $item->code, 'locale' => $locale]);
+        });
+    }
+
+    /**
      * The write itself, inside the caller's transaction, for SaveItem's new item too.
      *
      * @param  array<string, mixed>  $text

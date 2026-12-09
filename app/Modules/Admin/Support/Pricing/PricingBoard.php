@@ -163,19 +163,29 @@ final readonly class PricingBoard
     }
 
     /**
-     * One plan's price changes, newest first (board «Lịch sử»), with who made each.
+     * The price changes of some plans, newest first (board «Lịch sử»), with who made each: at most
+     * HISTORY_MAX per plan, in one query whatever the number of plans.
      *
-     * @return list<array{id: int, from: string, price: int, yearly: ?int, apply_to: string, by: ?string, cancelled: bool, pending: bool}>
+     * @param  list<int>  $itemIds
+     * @return array<int, list<array{id: int, from: string, price: int, yearly: ?int, apply_to: string, by: ?string, cancelled: bool, pending: bool}>>
      */
-    public function history(int $itemId): array
+    public function histories(array $itemIds): array
     {
-        return array_values(DB::table('billing_item_prices as pr')->leftJoin('users as u', 'u.id', '=', 'pr.created_by')
-            ->where('pr.item_id', $itemId)
-            ->orderByDesc('pr.effective_from')->orderByDesc('pr.id')
-            ->limit(self::HISTORY_MAX)
-            ->get(['pr.id', 'pr.effective_from', 'pr.price_vnd', 'pr.yearly_months', 'pr.apply_to', 'u.name as by', 'pr.cancelled_at',
-                DB::raw('(pr.effective_from > now()) as is_pending')])
-            ->map(fn (object $r): array => [
+        if ($itemIds === []) {
+            return [];
+        }
+        $ranked = DB::table('billing_item_prices')->whereIn('item_id', $itemIds)
+            ->select(['id', 'item_id', 'effective_from', 'price_vnd', 'yearly_months', 'apply_to', 'created_by', 'cancelled_at',
+                DB::raw('row_number() over (partition by item_id order by effective_from desc, id desc) as rn')]);
+        $rows = DB::query()->fromSub($ranked, 'pr')->leftJoin('users as u', 'u.id', '=', 'pr.created_by')
+            ->where('pr.rn', '<=', self::HISTORY_MAX)
+            ->orderBy('pr.item_id')->orderBy('pr.rn')
+            ->get(['pr.id', 'pr.item_id', 'pr.effective_from', 'pr.price_vnd', 'pr.yearly_months', 'pr.apply_to', 'u.name as by', 'pr.cancelled_at',
+                DB::raw('(pr.effective_from > now()) as is_pending')]);
+
+        $out = [];
+        foreach ($rows as $r) {
+            $out[Cast::int($r->item_id)][] = [
                 'id' => Cast::int($r->id),
                 'from' => Cast::string($r->effective_from),
                 'price' => Cast::int($r->price_vnd),
@@ -184,7 +194,10 @@ final readonly class PricingBoard
                 'by' => $r->by === null ? null : Cast::string($r->by),
                 'cancelled' => $r->cancelled_at !== null,
                 'pending' => (bool) $r->is_pending,
-            ])->all());
+            ];
+        }
+
+        return $out;
     }
 
     /**

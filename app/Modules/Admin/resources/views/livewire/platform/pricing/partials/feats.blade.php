@@ -1,5 +1,6 @@
 @php
     use App\Modules\Admin\Livewire\Platform\Pricing\Index;
+    use App\Modules\Admin\Support\Pricing\MoneyInput;
     use App\Modules\Admin\Support\Pricing\PricingBoard;
 
     $comma = fn (float $x): string => str_replace('.', ',', (string) $x);
@@ -62,7 +63,8 @@
                     @php
                         $name = PricingBoard::name($f);
                         $key = Index::k($code);
-                        $price = Index::number($featPrice[$key] ?? '');
+                        $price = MoneyInput::parse($featPrice[$key] ?? '');
+                        $shape = MoneyInput::problem($featPrice[$key] ?? '');
                         $cost = $f['cost'];
                         $floor = $f['floor'] ?? 0;
                         if ($f['everywhere']) {
@@ -88,10 +90,14 @@
                             @else
                                 <span class="inline-flex items-center gap-1.5">
                                     <input type="text" inputmode="numeric" wire:model.live.blur="featPrice.{{ $key }}" @readonly($ro)
-                                        aria-label="{{ __('admin.pricing_ft_price_aria', ['name' => $name]) }}" aria-invalid="{{ isset($bad[$code]) ? 'true' : 'false' }}"
+                                        aria-label="{{ __('admin.pricing_ft_price_aria', ['name' => $name]) }}" aria-invalid="{{ isset($bad[$code]) || $shape !== null ? 'true' : 'false' }}"
+                                        @if ($shape !== null) aria-describedby="gb-ft-e-{{ $key }}" @endif
                                         class="field {{ $input }} w-28 text-right tabular-nums">
                                     <span aria-hidden="true">₫</span>
                                 </span>
+                                @if ($shape !== null)
+                                    <x-bs-admin::field-error id="gb-ft-e-{{ $key }}" class="mt-1 justify-end text-left">{{ Index::moneyText($shape) }}</x-bs-admin::field-error>
+                                @endif
                             @endif
                         </td>
                         <td class="text-right tabular-nums">{{ $cost === null ? '—' : Index::money($cost) }}</td>
