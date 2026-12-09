@@ -2718,9 +2718,10 @@ final class Editor extends Component
      *
      * @return array{og_image_id?: int|null}|null
      */
-    private function shareToStore(): ?array
+    private function shareToStore(bool $storedSame = true): ?array
     {
-        if (! $this->shareTouched || $this->sharedLocked()) {
+        // left alone it keeps what is stored, unless another save changed it and this one is kept over it
+        if ($this->sharedLocked() || (! $this->shareTouched && $storedSame)) {
             return [];
         }
         if ($this->shareUlid === '') {
@@ -4470,7 +4471,7 @@ final class Editor extends Component
             // a cover this form left alone keeps what is stored, unless another save changed it and this one is kept over it
             $this->coverStoredSame = ($stored['print']['cover'] ?? null) === ($this->storedPrint['cover'] ?? null);
             // the share picture before anything is written: one gone from the library since the pick writes nothing
-            $share = $this->shareToStore();
+            $share = $this->shareToStore(($stored['print']['share'] ?? null) === ($this->storedPrint['share'] ?? null));
             if ($share === null) {
                 if ($filled) {
                     $this->slug = '';

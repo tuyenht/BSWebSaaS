@@ -304,3 +304,27 @@ it('leaves the product editor\'s and the search settings\' Google card without a
         }
     });
 });
+
+it('keeps this form\'s share image on «Giữ bản của tôi» when another save changed only the share image', function (): void {
+    $member = sieMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        $mineShare = sieMedia('anh-cua-toi');
+        $theirShare = sieMedia('anh-cua-ban');
+        $page = siePage(null, $mineShare);
+
+        $mine = Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid])->assertSet('shareUlid', $mineShare->ulid);
+        Livewire::actingAs($member)->test(Editor::class, ['ulid' => $page->ulid])
+            ->call('openSharePicker')->call('togglePickerItem', $theirShare->id)->call('insertPicked')
+            ->call('save')->assertHasNoErrors();
+        expect(sieShareOf($page))->toBe($theirShare->id);
+
+        // this form never touched the share image, but the question showed it as this form's: keeping this version keeps it
+        $mine->set('title', 'Trang A mới')->call('save');
+        expect($mine->get('stale'))->not->toBeNull();
+        $mine->call('keepMine')->assertHasNoErrors()->assertSet('stale', null);
+
+        expect(sieShareOf($page))->toBe($mineShare->id)
+            ->and($page->fresh()->translationFor('vi')->title)->toBe('Trang A mới');
+    });
+});
