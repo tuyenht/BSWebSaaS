@@ -80,14 +80,15 @@ final class Detail extends Component
 
         $site = Site::query()
             ->where('ulid', $this->ulid)
-            ->select(['id', 'ulid', 'code', 'tenant_id', 'site_type_id', 'name', 'status', 'created_at'])
+            ->select(['id', 'ulid', 'code', 'tenant_id', 'plan_id', 'site_type_id', 'name', 'status', 'created_at'])
             ->with([
                 'tenant' => fn (BelongsTo $q) => $q->withTrashed()->select(['id', 'ulid', 'name', 'plan_id']),
                 'siteType' => fn (BelongsTo $q) => $q->select(['id', 'key', 'label']),
                 'domains' => fn (HasMany $q) => $q->select(SiteDirectory::DOMAIN_COLUMNS)->orderBy('id'),
             ])
             ->firstOrFail();
-        $planId = $site->tenant?->plan_id;
+        // the plan the website carries, else (not backfilled yet) its customer's: what Entitlement reads
+        $planId = $site->plan_id ?? $site->tenant?->plan_id;
         $plan = $planId === null ? null : Plan::query()->whereKey($planId)->first(['id', 'name', 'is_active']);
 
         $view = view('admin::livewire.platform.sites.detail', [

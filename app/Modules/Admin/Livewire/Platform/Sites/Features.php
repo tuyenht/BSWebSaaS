@@ -23,8 +23,8 @@ use Livewire\Attributes\Locked;
 use Livewire\Component;
 
 /**
- * A website's «Tính năng» tab (design 04): every feature with where its value comes from (the
- * customer's plan, or the website's own value), what the website already uses of it, and the value
+ * A website's «Tính năng» tab (design 04): every feature with where its value comes from (its
+ * plan, or the website's own value), what the website already uses of it, and the value
  * that holds; «Sửa» gives the website its own value with a reason, «Bỏ ghi đè — theo gói» hands it
  * back to the plan (with «Hoàn tác»). A feature that belongs to the whole customer is changed by the
  * plan only, on the customer's page.
@@ -297,20 +297,31 @@ final class Features extends Component
      */
     private function rows(): array
     {
-        return $this->rowsRead ??= app(SiteFeatureRows::class)->rows($this->site(), $this->planId());
+        return $this->rowsRead ??= app(SiteFeatureRows::class)->rows($this->site(), $this->planId(), $this->customerPlanId());
     }
 
-    /** The website, read once per request with its customer's plan; an unknown key answers 404. */
+    /** The website, read once per request with its plan and its customer's; an unknown key answers 404. */
     private function site(): Site
     {
         return $this->siteModel ??= Site::query()
             ->where('ulid', $this->siteUlid)
             ->with(['tenant' => fn (BelongsTo $q) => $q->withTrashed()->select(['id', 'ulid', 'plan_id'])])
-            ->firstOrFail(['id', 'ulid', 'name', 'tenant_id']);
+            ->firstOrFail(['id', 'ulid', 'name', 'tenant_id', 'plan_id']);
     }
 
-    /** The website's customer's plan; null = no plan (every feature at its default). */
+    /**
+     * The plan the website's features are read from: the one it carries, else (not backfilled yet)
+     * its customer's, as Entitlement reads it; null = no plan (every feature at its default).
+     */
     private function planId(): ?int
+    {
+        $planId = $this->site()->plan_id ?? $this->customerPlanId();
+
+        return $planId === null ? null : Cast::int($planId);
+    }
+
+    /** The customer's plan, which a feature of the whole customer is read from; null = no plan. */
+    private function customerPlanId(): ?int
     {
         $planId = $this->site()->tenant?->plan_id;
 

@@ -22,7 +22,7 @@ use Illuminate\Support\Facades\DB;
  * customer's websites already have above the new plan's limits stays; only adding more is blocked.
  *
  * Each website of the customer (trashed ones too) keeps a copy of the plan in `sites.plan_id`,
- * written here in the same transaction as the customer's; nothing reads it yet.
+ * written here in the same transaction as the customer's; Entitlement reads a website's features from it.
  *
  * A real change leaves a `plan_changed` row in the customer's history (tenant_history) in the same
  * transaction, so the plan and its history never disagree; staying on the same plan changes
