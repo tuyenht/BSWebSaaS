@@ -8,7 +8,7 @@
     $item = $board[Index::c($pkSel)] ?? null;
     $isNew = $pkSel === 'new';
     $showErr = $c !== null && $c['errs'] !== [] && ($tried || ! $isNew);
-    $freeTxt = implode(' · ', array_map(fn (array $f): string => PricingBoard::name($f), array_filter($features, fn (array $f): bool => $f['everywhere'])));
+    $freeTxt = implode(' · ', array_map(fn (array $f): string => (trim(explode(':', PricingBoard::name($f))[0]) ?: PricingBoard::name($f)), array_filter($features, fn (array $f): bool => $f['everywhere'])));
     $ym = $item['yearly'] ?? 12;
     $sellable = $c !== null && $c['waiting'] === [];
 @endphp
@@ -150,7 +150,7 @@
                         </div>
                         @if ($canEdit && $isNew)
                             <div>
-                                <x-bs-admin::button size="sm" variant="ghost" color="danger" wire:click="dropDraft">
+                                <x-bs-admin::button size="sm" variant="ghost" wire:click="dropDraft">
                                     <x-bs-admin::icon name="ri-delete-bin" class="size-4" />{{ __('admin.pricing_pk_drop') }}
                                 </x-bs-admin::button>
                             </div>
