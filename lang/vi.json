@@ -7259,7 +7259,7 @@
     "admin.int.secret_bad": "Khóa phải nằm trên một dòng và dài từ :min ký tự trở lên. Dán lại đúng khóa lấy từ trang quản trị của dịch vụ.",
     "admin.int.test_btn": "Gửi sự kiện thử",
     "admin.int.test_btn_aria": "Gửi sự kiện thử tới :name",
-    "admin.int.test_accepted.ga4": ":name đã nhận đúng mã đo lượt xem và dạng sự kiện. Lần thử này không kiểm tra khóa gửi từ máy chủ (API Secret): nếu khóa sai, bạn chỉ nhận ra khi có khách thật để lại thông tin mà số liệu không về :name.",
+    "admin.int.test_accepted.ga4": ":name đã nhận dạng sự kiện gửi thử. Lần thử này không kiểm tra mã đo lượt xem có thuộc đúng tài khoản của bạn không, cũng không kiểm tra khóa gửi từ máy chủ (API Secret): nếu một trong hai sai, bạn chỉ nhận ra khi có khách thật để lại thông tin mà số liệu không về :name.",
     "admin.int.test_accepted.meta": ":name đã nhận khóa gửi từ máy chủ và mã theo dõi quảng cáo đã lưu.",
     "admin.int.test_tag_printed": "Mã :name đã có trên website. Số liệu sẽ về khi có khách vào trang.",
     "admin.int.test_waiting_consent": "Mã :name đã có trên website nhưng đang chờ khách đồng ý qua thông báo xin phép. Website chưa hiển thị thông báo này, nên hiện mã chưa chạy.",

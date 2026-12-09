@@ -43,7 +43,7 @@ const ITE_TIKTOK_TOKEN = 'tiktok-access-token-ite-0001';
 const ITE_DEBUG = 'https://www.google-analytics.com/debug/mp/collect';
 const ITE_PIXEL = 'https://graph.facebook.com/v25.0/'.ITE_META;
 // what each server check really proves: GA4's validation server never checks the api_secret
-const ITE_GA4_OK = 'Google Analytics 4 đã nhận đúng mã đo lượt xem và dạng sự kiện. Lần thử này không kiểm tra khóa gửi từ máy chủ (API Secret): nếu khóa sai, bạn chỉ nhận ra khi có khách thật để lại thông tin mà số liệu không về Google Analytics 4.';
+const ITE_GA4_OK = 'Google Analytics 4 đã nhận dạng sự kiện gửi thử. Lần thử này không kiểm tra mã đo lượt xem có thuộc đúng tài khoản của bạn không, cũng không kiểm tra khóa gửi từ máy chủ (API Secret): nếu một trong hai sai, bạn chỉ nhận ra khi có khách thật để lại thông tin mà số liệu không về Google Analytics 4.';
 const ITE_META_OK = 'Meta Pixel (Facebook) đã nhận khóa gửi từ máy chủ và mã theo dõi quảng cáo đã lưu.';
 
 beforeEach(function (): void {
