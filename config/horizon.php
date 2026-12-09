@@ -204,9 +204,11 @@ return [
     // permission change or the shared catalog's expiry (config/permission.php). An hour costs one
     // cold boot per worker per hour.
     'defaults' => [
+        // `tracking` (a website's leads sent to its tracking tools) after `default`: it never holds up
+        // the mail and the site's own work, and a slow platform waits its turn.
         'supervisor-1' => [
             'connection' => 'redis',
-            'queue' => ['default'],
+            'queue' => ['default', 'tracking'],
             'balance' => 'auto',
             'autoScalingStrategy' => 'time',
             'maxProcesses' => 1,

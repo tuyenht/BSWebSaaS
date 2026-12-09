@@ -123,6 +123,32 @@ final readonly class SiteIntegrations
         return $readable;
     }
 
+    /**
+     * The switched-on tools among $providers that have an id, each with its plain token (null when none
+     * is stored or it can no longer be decrypted), for a send from the server: one query, in the
+     * website in context, and the tokens stay in the caller's memory only.
+     *
+     * @param  list<string>  $providers
+     * @return array<string, array{public_id: string, token: string|null}>
+     */
+    public function serverCredentials(array $providers): array
+    {
+        $tools = [];
+        $rows = SiteIntegration::query()
+            ->select(['id', 'provider', 'public_id', 'secret_enc'])
+            ->where('enabled', true)
+            ->whereIn('provider', $providers)
+            ->whereNotNull('public_id')
+            ->orderBy('provider')
+            ->get();
+        foreach ($rows as $row) {
+            $plain = is_string($row->secret_enc) ? $this->box->decrypt($row->secret_enc) : '';
+            $tools[$row->provider] = ['public_id' => (string) $row->public_id, 'token' => $plain === '' ? null : $plain];
+        }
+
+        return $tools;
+    }
+
     /** The tool's plain token, or null when none is stored (or it can no longer be decrypted). */
     public function secret(string $provider): ?string
     {

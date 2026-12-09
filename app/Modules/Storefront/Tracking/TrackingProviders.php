@@ -33,6 +33,13 @@ namespace App\Modules\Storefront\Tracking;
  */
 final class TrackingProviders
 {
+    /**
+     * The tools whose token only the server copy uses: the «Tích hợp» page shows its field only while
+     * the website's «Thu thập phía máy chủ» is on (IntegrationsSettings::TOKEN_NAMES says the same).
+     * A send with such a token needs that switch on and the website's plan to carry `tracking.server_side`.
+     */
+    public const array SERVER_SIDE_SECRETS = ['ga4', 'gads'];
+
     /** The shares of sessions a replay tool may record, and the recommended one. */
     public const array SAMPLE_RATES = [10, 25, 50, 100];
 
