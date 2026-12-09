@@ -88,7 +88,8 @@ final readonly class SavePlanComposition
             $plan = Catalog::lockItem($planCode);
             $planItemId = Cast::int($plan->id);
             $customers = Catalog::hasCustomers($plan);
-            if ($customers && ! PlanComposition::isComposed($planItemId)) {
+            if ($customers && ($components === [] || ! PlanComposition::isComposed($planItemId))) {
+                // an empty composition would leave a plan customers are on uncomposed, out of every re-derive;
                 // a composition would replace the hand-set table its customers are on
                 throw new CatalogChangeRejected('plan_has_customers', ['plan' => $plan->code]);
             }

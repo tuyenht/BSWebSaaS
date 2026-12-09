@@ -88,8 +88,13 @@ final readonly class ScheduleDiscountRule
                 // the step in force for those who renew now, for the trail
                 $current = (clone $step)->where('apply_to', 'renewal')->whereRaw('effective_from <= now()')
                     ->orderByDesc('effective_from')->orderByDesc('id')->first();
-                // the largest discount any customer may hold: every row that is or was in force, new_only included
-                $held = (clone $step)->whereRaw('effective_from <= now()')->max('discount_bp');
+                // the largest discount a customer may hold: customers renew onto the newest renewal step, so they
+                // hold it or a step in force after it (new_only included), never an older one
+                $held = $current === null
+                    ? (clone $step)->whereRaw('effective_from <= now()')->max('discount_bp')
+                    : (clone $step)->whereRaw('effective_from <= now()')
+                        ->whereRaw('(effective_from, id) >= (?::timestamptz, ?)', [$current->effective_from, $current->id])
+                        ->max('discount_bp');
 
                 $notice = null;
                 if ($held !== null && $discountBp < Cast::int($held) && $applyTo === 'renewal'

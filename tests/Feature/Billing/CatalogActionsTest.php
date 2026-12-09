@@ -663,6 +663,47 @@ it('tells a smaller discount from the largest one a customer may hold, one for n
     expect(bkRefusal(fn () => app(ScheduleDiscountRule::class)->handle($staff, 'content_updates', 'quantity', 10, 2000)))->toBeNull();
 });
 
+it('lets a cut start today: a price older than the renewal price in force is held by no one', function (): void {
+    $staff = bkStaff();
+    $code = bkFeature($staff, 'feature.news');
+    $admin = DB::connection('pgsql_admin')->table('billing_item_prices');
+    $admin->insert(['item_id' => bkItemId($code), 'effective_from' => now()->subDays(40), 'price_vnd' => 0]);           // renewal
+    $admin->insert(['item_id' => bkItemId($code), 'effective_from' => now()->subDays(20), 'price_vnd' => 100_000]);     // renewal
+    $admin->insert(['item_id' => bkItemId($code), 'effective_from' => now()->subHour(), 'price_vnd' => 600_000]);       // renewal, given with notice
+    bkCustomers($code, 2);
+
+    // everyone renews at 600k now: 550k from tomorrow is a cut, though 0 and 100k were in force before
+    expect(bkRefusal(fn () => app(SchedulePrice::class)->handle($staff, $code, ['price_vnd' => 550_000, 'effective_from' => now()->addDay()])))->toBeNull()
+        ->and(DB::table('billing_item_prices')->where('price_vnd', 550_000)->value('notice_days'))->toBeNull();
+    app(CancelScheduledPrice::class)->handle($staff, $code);
+    expect(bkRefusal(fn () => app(SchedulePrice::class)->handle($staff, $code, ['price_vnd' => 650_000])))->toBe('notice');
+});
+
+it('lets a larger discount start today: a step older than the renewal step in force is held by no one', function (): void {
+    $staff = bkStaff();
+    DB::table('billing_discount_groups')->insert(['key' => 'content_updates']);
+    $post = app(SaveItem::class)->create($staff, ['code' => 'service.post', 'kind' => 'service', 'discount_group' => 'content_updates', 'text' => ['name' => 'Đăng bài']]);
+    bkCustomers($post, 2);
+    $admin = DB::connection('pgsql_admin')->table('billing_discount_rules');
+    $admin->insert(['group_key' => 'content_updates', 'basis' => 'quantity', 'min_value' => 10, 'discount_bp' => 3000, 'effective_from' => now()->subDays(30)]);
+    $admin->insert(['group_key' => 'content_updates', 'basis' => 'quantity', 'min_value' => 10, 'discount_bp' => 1000, 'effective_from' => now()->subHour()]);
+
+    expect(bkRefusal(fn () => app(ScheduleDiscountRule::class)->handle($staff, 'content_updates', 'quantity', 10, 1200, now()->addDay())))->toBeNull();
+    app(CancelDiscountRule::class)->handle($staff, 'content_updates', 'quantity', 10);
+    expect(bkRefusal(fn () => app(ScheduleDiscountRule::class)->handle($staff, 'content_updates', 'quantity', 10, 800)))->toBe('notice');
+});
+
+it('never leaves a plan customers are on without its composition', function (): void {
+    $staff = bkStaff();
+    $users = bkFeature($staff, 'feature.users', ['users.max' => 2]);
+    $plan = bkPlan('Cơ bản');
+    app(SavePlanComposition::class)->handle($staff, $plan, [$users => 1]);
+    bkCustomers($plan, 1);
+
+    expect(bkRefusal(fn () => app(SavePlanComposition::class)->handle($staff, $plan, [])))->toBe('plan_has_customers')
+        ->and(DB::table('billing_plan_items')->where('plan_item_id', bkItemId($plan))->count())->toBe(1);
+});
+
 it('stores a date given in another time zone as the same instant', function (): void {
     $staff = bkStaff();
     $code = bkFeature($staff, 'feature.news');

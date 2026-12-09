@@ -136,20 +136,24 @@ final readonly class SchedulePrice
     }
 
     /**
-     * Whether the price is higher than one some customer on the item may hold. A customer may hold any
-     * earlier price, one bought under a `new_only` row included; the subscriptions are not recorded
-     * yet, so the base is the lowest price of every row not cancelled that is or was in force, of any
-     * apply_to: monthly, and yearly (price × months) among the rows that offer a yearly price.
+     * Whether the price is higher than one some customer on the item may hold. Customers renew onto the
+     * newest `renewal` row, so they hold that row or a newer one: a row in force after it (one bought
+     * under a `new_only` row included), never one older (billing-pricing-spec §5,
+     * docs/notes/billing-pricing-spec.md:404). The subscriptions are not recorded yet, so the base is the
+     * lowest of those rows, not cancelled and in force: monthly, and yearly (price × months) among the rows
+     * that offer a yearly price. With no `renewal` row in force yet, every row in force counts.
      *
-     * An item with no such row has no price anyone holds, so nothing is a rise yet: billing-pricing-spec
-     * §5 (docs/notes/billing-pricing-spec.md:404) moves a customer only to a `renewal` row newer than the
-     * price they hold, and without one there is none to move from.
+     * An item with no such row has no price anyone holds, so nothing is a rise yet: §5 moves a customer
+     * only to a `renewal` row newer than the price they hold, and without one there is none to move from.
      */
     private static function isRise(int $itemId, int $vnd, ?int $yearly): bool
     {
         $held = DB::selectOne(
-            'select min(price_vnd) as monthly, min(price_vnd * yearly_months) filter (where yearly_months is not null) as yearly
-            from billing_item_prices where item_id = ? and cancelled_at is null and effective_from <= now()',
+            'with held as (select id, effective_from, price_vnd, yearly_months, apply_to from billing_item_prices
+                where item_id = ? and cancelled_at is null and effective_from <= now()),
+            renewal as (select effective_from, id from held where apply_to = \'renewal\' order by effective_from desc, id desc limit 1)
+            select min(price_vnd) as monthly, min(price_vnd * yearly_months) filter (where yearly_months is not null) as yearly
+            from held where not exists (select 1 from renewal) or (effective_from, id) >= (select effective_from, id from renewal)',
             [$itemId],
         );
         if (! $held instanceof stdClass || $held->monthly === null) {
