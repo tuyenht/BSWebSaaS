@@ -378,6 +378,9 @@ it('draws the role strip: the role, the selling mode with its meaning, ﾂｫﾄ雪ｻ品ﾂ
             ->and(trim($parts[3]->textContent))->toBe(__('catalog.role_text_manage'));
 
         $mode = $parts[2];
+        // the group never wraps (so ﾂｫﾄ雪ｻ品ﾂｻ is never alone on a line) and keeps 4px below it for ﾂｫﾄ雪ｻ品ﾂｻ's tap area
+        expect(preg_split('/\s+/', (string) $mode->getAttribute('class')))->toContain('flex-nowrap', 'mb-1')->not->toContain('flex-wrap')
+            ->and(preg_split('/\s+/', (string) $mode->querySelector('a[data-mode-change]')?->getAttribute('class')))->toContain('shrink-0');
         expect($mode->getAttribute('title'))->toBe(__('catalog.mode_tip_commerce'))
             ->and(trim((string) $mode->querySelector('[data-mode-chip]')?->textContent))->toBe(__('catalog.mode_chip_commerce'))
             ->and($mode->querySelector('[data-mode-chip] svg'))->not->toBeNull()
@@ -404,6 +407,7 @@ it('tells a member who may only view on a brochure website so, with no ﾂｫﾄ雪ｻ品ﾂ
             ->and(trim((string) $strip?->querySelector('[data-mode-chip]')?->textContent))->toBe(__('catalog.mode_chip_brochure'))
             ->and($strip?->querySelector('[title]')?->getAttribute('title'))->toBe(__('catalog.mode_tip_brochure'))
             ->and($strip?->querySelector('a[data-mode-change]'))->toBeNull()
+            ->and(preg_split('/\s+/', (string) $strip?->querySelector('[data-mode-group]')?->getAttribute('class')))->not->toContain('mb-1')
             ->and((string) $strip?->textContent)->toContain(__('catalog.role_text_view'))->not->toContain(__('catalog.role_text_manage'));
     });
 });

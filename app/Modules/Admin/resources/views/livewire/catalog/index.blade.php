@@ -178,14 +178,17 @@
         <section aria-label="{{ __('catalog.role_aria') }}" data-role-strip class="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 rounded-md border border-border bg-surface px-3.5 py-2 text-small text-text">
             <x-bs-admin::icon name="ri-shield-user" class="size-ic shrink-0 text-primary-text" />
             <span class="inline-flex items-center whitespace-nowrap rounded-full bg-primary/12 px-2.5 py-0.5 text-caption font-bold text-primary-text">{{ $stripRole }}</span>
-            <span class="inline-flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1" title="{{ __('catalog.mode_tip_'.$stripMode) }}">
-                <span data-mode-chip class="inline-flex min-h-6 max-w-full items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-caption font-semibold text-primary-text">
+            {{-- board 08: the mode group never wraps, so «· Đổi» never falls onto a line of its own; below 600 it takes a
+                 full row and the chip's own text wraps, «Đổi» staying on its last line. With «Đổi» the row keeps 4px below it,
+                 so the button's 44px tap area does not reach into the sentence on the next line. --}}
+            <span data-mode-group class="inline-flex min-w-0 flex-nowrap items-center gap-x-2 max-[599.98px]:basis-full max-[599.98px]:items-baseline-last {{ $stripSettings ? 'mb-1' : '' }}" title="{{ __('catalog.mode_tip_'.$stripMode) }}">
+                <span data-mode-chip class="inline-flex min-h-6 min-w-0 max-w-full items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-caption font-semibold text-primary-text">
                     <x-bs-admin::icon :name="$selling ? 'ri-shopping-bag-3' : 'ri-presentation'" class="size-[calc(0.8125rem+var(--user-text-boost))] shrink-0" />{{ __('catalog.mode_chip_'.$stripMode) }}
                 </span>
                 <span class="sr-only">{{ __('catalog.mode_tip_'.$stripMode) }}</span>
                 @if ($stripSettings)
-                    <span class="text-text-muted" aria-hidden="true">·</span>
-                    <x-bs-admin::button variant="ghost" color="primary" size="sm" class="-my-2" :href="route('admin.settings.catalog')" data-mode-change
+                    <span class="shrink-0 text-text-muted" aria-hidden="true">·</span>
+                    <x-bs-admin::button variant="ghost" color="primary" size="sm" class="-my-2 shrink-0" :href="route('admin.settings.catalog')" data-mode-change
                         aria-label="{{ __('catalog.mode_change_aria') }}" title="{{ __('catalog.mode_change_aria') }}">{{ __('catalog.mode_change') }}</x-bs-admin::button>
                 @endif
             </span>
