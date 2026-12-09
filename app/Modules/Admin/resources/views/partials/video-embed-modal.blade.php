@@ -29,12 +29,12 @@
         <div role="dialog" aria-modal="true" aria-labelledby="video-embed-title" aria-describedby="video-embed-sub"
              class="flex w-full max-w-130 flex-col overflow-hidden rounded-lg bg-surface shadow-card">
             <div class="flex items-center gap-[11px] border-b border-border px-[18px] py-[15px]">
-                <span class="flex size-[34px] shrink-0 items-center justify-center rounded-lg bg-primary-soft text-[calc(1.0625rem+var(--user-text-boost))] text-accent" aria-hidden="true">
+                <span class="flex size-[34px] shrink-0 items-center justify-center rounded-lg bg-primary-soft text-[calc(1.0625rem+var(--user-text-boost))] text-primary-text" aria-hidden="true">
                     <x-bs-admin::icon name="ri-video-add" class="size-[1em]" />
                 </span>
                 <span class="flex min-w-0 flex-col gap-0.5">
-                    <h2 id="video-embed-title" class="m-0 text-[calc(0.90625rem+var(--user-text-boost))] font-semibold text-heading">{{ __('catalog.video_title') }}</h2>
-                    <span id="video-embed-sub" class="text-[calc(0.75rem+var(--user-text-boost))] text-body-muted">{{ __('catalog.video_subtitle') }}</span>
+                    <h2 id="video-embed-title" class="m-0 text-[calc(0.90625rem+var(--user-text-boost))] font-semibold text-text-strong">{{ __('catalog.video_title') }}</h2>
+                    <span id="video-embed-sub" class="text-[calc(0.75rem+var(--user-text-boost))] text-text-muted">{{ __('catalog.video_subtitle') }}</span>
                 </span>
                 {{-- kept from before the board: the visible way out at the top (the board closes from «Hủy» and Esc only) --}}
                 <x-bs-admin::button size="sm" variant="soft" color="primary" class="ms-auto shrink-0" wire:click="closeVideoDialog">{{ __('admin.dismiss') }}</x-bs-admin::button>
@@ -42,7 +42,7 @@
 
             <div class="flex flex-col gap-3.5 px-[18px] py-4">
                 <div class="flex flex-col gap-1.5">
-                    <label for="video-embed-url" class="text-[calc(0.78125rem+var(--user-text-boost))] font-medium text-body-text">{{ __('catalog.video_url_label') }}</label>
+                    <label for="video-embed-url" class="text-[calc(0.78125rem+var(--user-text-boost))] font-medium text-text">{{ __('catalog.video_url_label') }}</label>
                     <input type="url" id="video-embed-url" x-ref="url" wire:model="videoUrl"
                            x-on:input="url = $event.target.value"
                            x-on:keydown.enter.prevent="if (kind) { $wire.insertVideo() }"
@@ -82,9 +82,9 @@
                         @endif
                         <div class="flex items-center gap-3 px-[13px] py-[11px]">
                             <span class="flex min-w-0 flex-1 flex-col gap-0.5">
-                                <span id="video-{{ $local }}-l" class="text-[calc(0.8125rem+var(--user-text-boost))] text-heading">{{ __($label) }}</span>
+                                <span id="video-{{ $local }}-l" class="text-[calc(0.8125rem+var(--user-text-boost))] text-text-strong">{{ __($label) }}</span>
                                 @if ($local === 'autoplay')
-                                    <span id="video-autoplay-h" class="text-[calc(0.75rem+var(--user-text-boost))] leading-[1.45] text-body-muted">{!! str_replace(':muted', '<b>'.e(__('catalog.video_autoplay_muted')).'</b>', e(__('catalog.video_autoplay_hint', ['muted' => ':muted']))) !!}</span>
+                                    <span id="video-autoplay-h" class="text-[calc(0.75rem+var(--user-text-boost))] leading-[1.45] text-text-muted">{!! str_replace(':muted', '<b>'.e(__('catalog.video_autoplay_muted')).'</b>', e(__('catalog.video_autoplay_hint', ['muted' => ':muted']))) !!}</span>
                                 @endif
                             </span>
                             <button type="button" class="switch hit-area" role="switch" aria-checked="{{ $on ? 'true' : 'false' }}" aria-labelledby="video-{{ $local }}-l"@if ($local === 'autoplay') aria-describedby="video-autoplay-h"@endif
@@ -95,7 +95,7 @@
                 </div>
 
                 <div class="flex items-center gap-2.5" role="group" aria-labelledby="video-ratio-l">
-                    <span id="video-ratio-l" class="text-[calc(0.78125rem+var(--user-text-boost))] text-body-text">{{ __('catalog.video_ratio') }}</span>
+                    <span id="video-ratio-l" class="text-[calc(0.78125rem+var(--user-text-boost))] text-text">{{ __('catalog.video_ratio') }}</span>
                     <div class="seg seg-soft">
                         @foreach (array_keys(\App\Modules\Shared\Support\VideoEmbed::RATIOS) as $ratio)
                             <button type="button" aria-pressed="{{ $videoRatio === $ratio ? 'true' : 'false' }}"

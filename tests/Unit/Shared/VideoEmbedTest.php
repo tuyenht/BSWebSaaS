@@ -213,3 +213,9 @@ it('keeps the bar of a video that starts on its own, so a visitor can always pau
     // without autoplay the editor's choice holds
     expect(VideoEmbed::player('https://www.youtube-nocookie.com/embed/SxwkhMy4Ywo', ['controls' => false])['src'] ?? '')->toContain('controls=0');
 });
+
+it('takes no id, second or hash that ends in a line break', function (): void {
+    expect(VideoEmbed::player('https://www.youtube.com/watch?v=SxwkhMy4Ywo%0A'))->toBeNull()
+        ->and(VideoEmbed::player('https://www.youtube.com/watch?v=SxwkhMy4Ywo&t=30%0A')['src'] ?? '')->not->toContain('start=')
+        ->and(VideoEmbed::player('https://vimeo.com/123456789?h=abcdef12%0A')['src'] ?? '')->not->toContain('h=');
+});

@@ -173,16 +173,16 @@ final class VideoEmbed
             $youtubeId = $m[1];
         }
 
-        if ($youtubeId !== null && preg_match('~^[\w-]{5,20}$~', $youtubeId)) {
+        if ($youtubeId !== null && preg_match('~^[\w-]{5,20}$~D', $youtubeId)) {
             $at = $query['start'] ?? $query['t'] ?? null;
-            $start = is_string($at) && preg_match('~^(\d{1,6})s?$~', $at, $s) && (int) $s[1] > 0 ? (int) $s[1] : null;
+            $start = is_string($at) && preg_match('~^(\d{1,6})s?$~D', $at, $s) && (int) $s[1] > 0 ? (int) $s[1] : null;
 
             return ['provider' => 'youtube', 'id' => $youtubeId, 'start' => $start, 'hash' => null];
         }
 
-        $hash = isset($query['h']) && is_string($query['h']) && preg_match('~^[0-9a-f]{6,20}$~', $query['h']) ? $query['h'] : null;
+        $hash = isset($query['h']) && is_string($query['h']) && preg_match('~^[0-9a-f]{6,20}$~D', $query['h']) ? $query['h'] : null;
 
-        if (in_array($host, ['vimeo.com', 'www.vimeo.com'], true) && preg_match('~^/(\d{6,12})(?:/([0-9a-f]{6,20}))?(?:$|/)~', $path, $m)) {
+        if (in_array($host, ['vimeo.com', 'www.vimeo.com'], true) && preg_match('~^/(\d{6,12})(?:/([0-9a-f]{6,20}))?(?:$|/)~D', $path, $m)) {
             return ['provider' => 'vimeo', 'id' => $m[1], 'start' => null, 'hash' => $hash ?? (($m[2] ?? '') !== '' ? $m[2] : null)];
         }
 
