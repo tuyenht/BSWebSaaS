@@ -21,6 +21,9 @@ use Illuminate\Support\Facades\DB;
  * A plan that is no longer sold cannot be given to a customer who is not already on it. What the
  * customer's websites already have above the new plan's limits stays; only adding more is blocked.
  *
+ * Each website of the customer (trashed ones too) keeps a copy of the plan in `sites.plan_id`,
+ * written here in the same transaction as the customer's; nothing reads it yet.
+ *
  * A real change leaves a `plan_changed` row in the customer's history (tenant_history) in the same
  * transaction, so the plan and its history never disagree; staying on the same plan changes
  * nothing and records nothing. The customer row is locked before its plan is read, so two changes
@@ -56,6 +59,9 @@ final readonly class ChangeCustomerPlan
             }
 
             Tenant::query()->withTrashed()->whereKey($customer->id)->update(['plan_id' => $to]);
+            // every website of the customer, trashed ones too, carries its plan: same transaction, so
+            // the two never disagree (the websites' own updated_at is left as it was)
+            Site::query()->withTrashed()->where('tenant_id', $customer->id)->toBase()->update(['plan_id' => $to]);
 
             TenantHistory::query()->create([
                 'tenant_id' => $customer->id,

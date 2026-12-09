@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Tenancy\Providers;
 
 use App\Modules\Shared\Contracts\DomainProvisioner;
+use App\Modules\Tenancy\Console\BackfillSitePlans;
 use App\Modules\Tenancy\Console\ReconcileCounters;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\PermalinkConfig;
@@ -74,7 +75,7 @@ final class TenancyServiceProvider extends ServiceProvider
         Relation::morphMap(['site_setting' => SiteSetting::class]);
 
         if ($this->app->runningInConsole()) {
-            $this->commands([ReconcileCounters::class]);
+            $this->commands([ReconcileCounters::class, BackfillSitePlans::class]);
         }
 
         if (config('tenancy.assert', 'strict') === 'off') {
