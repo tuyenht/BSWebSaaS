@@ -1,6 +1,7 @@
 <?php
 
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
+use Illuminate\Support\Facades\File;
 
 /*
  * Module boundary invariants (CLAUDE.md §6 — "ranh giới module"; design.md Mục 22.1).
@@ -118,3 +119,16 @@ foreach ([...$namespacesExcept(['Monitoring']), 'App\\Http', 'App\\Console', 'Ap
 arch('Storefront module does not depend on Admin')
     ->expect('App\\Modules\\Storefront')
     ->not->toUse('App\\Modules\\Admin');
+
+// A website's own feature values are a tenant table read inside the website's context; Billing reaches
+// them only through Tenancy's actions (KeepSiteFeatures, OverrideSiteFeature), never by naming the table.
+it('never names site_features in the Billing module', function (): void {
+    $hits = [];
+    foreach (File::allFiles(base_path('app/Modules/Billing')) as $file) {
+        if (preg_match('~(?<![A-Za-z0-9_])site_features(?![A-Za-z0-9_])~', $file->getContents()) === 1) {
+            $hits[] = $file->getRelativePathname();
+        }
+    }
+
+    expect($hits)->toBe([]);
+});

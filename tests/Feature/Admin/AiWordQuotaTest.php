@@ -113,6 +113,19 @@ it('counts words only while the month stays within its limit, and never passes i
     });
 });
 
+it('compares a limit wider than an int, as the pool of a customer with many websites can be', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $quota = app(AiWordQuota::class);
+        expect($quota->charge(5, 3_000_000_000))->toBe(5)
+            ->and($quota->charge(7, 3_000_000_000))->toBe(12)
+            ->and($quota->charge(1, 12))->toBeNull()
+            // the month's count is an int: past it, a wider limit refuses instead of failing the statement
+            ->and($quota->charge(2_147_483_000, 3_000_000_000))->toBe(2_147_483_012)
+            ->and($quota->charge(1_000, 3_000_000_000))->toBeNull()
+            ->and($quota->charge(635, 3_000_000_000))->toBe(2_147_483_647);
+    });
+});
+
 it('reads the limit from the customer\'s plan, then config, never from one website\'s override', function (): void {
     // adapted (owner 07/12/2026: «quota per purchased plan»): the feature is customer-wide, so a
     // website override is refused and a stray override row is not read

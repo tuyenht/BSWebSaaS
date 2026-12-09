@@ -465,25 +465,25 @@ it('derives a plan\'s features from its components, the features in every plan, 
     $seo = bkFeature($staff, 'feature.seo');                                                     // sold as a line, grants nothing
     bkFeature($staff, 'feature.track', ['tracking.server_side' => true], ['is_included_everywhere' => true]);
     $plan = bkPlan('Doanh nghiệp');
-    // AI images are kept on the plan item as input; their key joins the registry later, so no table carries it yet
+    // the plan item's included AI words and images become the plan's two AI limits
     app(SaveItem::class)->update($staff, $plan, ['ai_words_monthly' => 5000, 'ai_images_monthly' => 8, 'grants' => ['media.storage_mb' => 300]]);
 
     $table = app(SavePlanComposition::class)->handle($staff, $plan, [$users => 3, $lang => 2, $seo => 1]);
 
-    $expected = ['ai.quota_per_website' => true, 'ai.words_monthly' => 5000, 'locales.max' => 3, 'media.storage_mb' => 300, 'tracking.server_side' => true, 'users.max' => 6, 'workflow.editorial' => true];
+    $expected = ['ai.images_monthly' => 8, 'ai.quota_per_website' => true, 'ai.words_monthly' => 5000, 'locales.max' => 3, 'media.storage_mb' => 300, 'tracking.server_side' => true, 'users.max' => 6, 'workflow.editorial' => true];
     expect($table)->toBe($expected)
         ->and(DB::table('plan_features')->where('plan_id', bkPlanOf($plan)->id)->orderBy('feature_key')->pluck('value', 'feature_key')->all())
-        ->toBe(['ai.quota_per_website' => 'true', 'ai.words_monthly' => '5000', 'locales.max' => '3', 'media.storage_mb' => '300', 'tracking.server_side' => 'true', 'users.max' => '6', 'workflow.editorial' => 'true'])
+        ->toBe(['ai.images_monthly' => '8', 'ai.quota_per_website' => 'true', 'ai.words_monthly' => '5000', 'locales.max' => '3', 'media.storage_mb' => '300', 'tracking.server_side' => 'true', 'users.max' => '6', 'workflow.editorial' => 'true'])
         ->and(AuditLog::query()->where('action', 'billing.plan.composition_saved')->value('meta'))->toMatchArray(['plan' => $plan, 'features' => $expected]);
 
     // a component dropped from the list is no longer part of the plan
     expect(app(SavePlanComposition::class)->handle($staff, $plan, [$users => 1]))
-        ->toBe(['ai.quota_per_website' => true, 'ai.words_monthly' => 5000, 'media.storage_mb' => 300, 'tracking.server_side' => true, 'users.max' => 2, 'workflow.editorial' => true]);
+        ->toBe(['ai.images_monthly' => 8, 'ai.quota_per_website' => true, 'ai.words_monthly' => 5000, 'media.storage_mb' => 300, 'tracking.server_side' => true, 'users.max' => 2, 'workflow.editorial' => true]);
 
     // a change to what a component grants reaches every plan made of it, in the same save
     app(SaveItem::class)->update($staff, $users, ['grants' => ['users.max' => 4]]);
     expect(DB::table('plan_features')->where('plan_id', bkPlanOf($plan)->id)->orderBy('feature_key')->pluck('value', 'feature_key')->all())
-        ->toBe(['ai.quota_per_website' => 'true', 'ai.words_monthly' => '5000', 'media.storage_mb' => '300', 'tracking.server_side' => 'true', 'users.max' => '4']);
+        ->toBe(['ai.images_monthly' => '8', 'ai.quota_per_website' => 'true', 'ai.words_monthly' => '5000', 'media.storage_mb' => '300', 'tracking.server_side' => 'true', 'users.max' => '4']);
 
     expect(bkRefusal(fn () => app(SavePlanComposition::class)->handle($staff, $plan, ['feature.track' => 1])))->toBe('not_a_feature')   // in every plan already
         ->and(bkRefusal(fn () => app(SavePlanComposition::class)->handle($staff, $plan, ['feature.none' => 1])))->toBe('not_a_feature')

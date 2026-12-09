@@ -105,10 +105,9 @@ it('copies the canvas it names', function (): void {
     expect($data['canvas'])->toMatchArray(['version' => '1796749679-852e', 'file' => 'project/ai-quota.js', 'sha256' => '92c524a78a16f91f56d302144e17ec1d3d9326973771dba9d4956887d6d5a5a5'])
         // keys the catalog grants that FeatureRegistry does not know yet: registered with the switches that use them
         ->and($grantKeys->reject(fn (string $k): bool => FeatureRegistry::has($k))->sort()->values()->all())->toBe([
-            'contact.chat', 'contact.floating', 'forms.attachments', 'forms.cv', 'module.catalog', 'module.contacts', 'module.orders',
-            'orders.coupons', 'sections.documents', 'sections.jobs', 'sections.legal_documents', 'sections.news', 'sections.projects',
-            'sections.services', 'seo.indexable', 'site.pages_max', 'tracking.integrations', 'trial.ads_after_days', 'trial.entries_max',
-            'trial.footer_notice', 'trial.form_submissions_monthly', 'trial.products_max', 'trial.readonly',
+            'contact.chat', 'forms.attachments', 'forms.cv', 'module.orders', 'orders.coupons', 'sections.legal_documents',
+            'seo.indexable', 'trial.ads_after_days', 'trial.entries_max', 'trial.footer_notice', 'trial.form_submissions_monthly',
+            'trial.products_max', 'trial.readonly',
         ]);
 });
 

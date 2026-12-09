@@ -16,7 +16,9 @@ use Illuminate\Support\Facades\DB;
 /**
  * Put a customer on a plan, or on none (design.md §15.2). The plan belongs to the customer, so
  * every website of theirs follows; a website's own feature values (`site_features`) stay as they
- * are and keep winning over the plan.
+ * are and keep winning over the plan. One exception: a customer with no plan put on one loses the
+ * values its websites were given only to keep what they used before a feature key existed
+ * (KeepSiteFeatures::clear, same transaction, one history row each), so the plan bought decides.
  *
  * A plan that is no longer sold cannot be given to a customer who is not already on it. What the
  * customer's websites already have above the new plan's limits stays; only adding more is blocked.
@@ -71,6 +73,11 @@ final readonly class ChangeCustomerPlan
                 'reason' => $reason,
                 'actor_user_id' => $actorUserId,
             ]);
+
+            // the values kept while the customer had no plan give way to the plan now bought
+            if ($was === null) {
+                app(KeepSiteFeatures::class)->clear($customer->id, $actorUserId);
+            }
 
             // what the customer's websites may show follows the plan
             foreach (Site::query()->where('tenant_id', $customer->id)->orderBy('id')->pluck('id') as $siteId) {

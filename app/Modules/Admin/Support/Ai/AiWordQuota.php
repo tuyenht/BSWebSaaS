@@ -70,7 +70,9 @@ final readonly class AiWordQuota
      * Count $words against this month, only while the month's total stays within $limit: the new total,
      * or null when it would go past (nothing is counted then). $period names the month (period(), read
      * once by a caller that later refunds, so a call crossing the month's midnight charges and refunds
-     * the same month); the running one when null.
+     * the same month); the running one when null. $limit may be the customer's pool, wider than an int (the
+     * sum over its websites): it is compared as a bigint, capped at the most the month's count (an int
+     * column) can hold, so a total past that is refused rather than failing the statement.
      */
     public function charge(int $words, int $limit, ?string $period = null): ?int
     {
@@ -83,9 +85,9 @@ final readonly class AiWordQuota
         // its count plus the words fits (ON CONFLICT re-reads the newest committed value).
         $row = DB::selectOne(
             'INSERT INTO ai_word_usage (site_id, period, words_used, created_at, updated_at)
-            SELECT ?, ?::date, ?::int, now(), now() WHERE ?::int <= ?::int
+            SELECT ?, ?::date, ?::int, now(), now() WHERE ?::bigint <= least(?::bigint, 2147483647)
             ON CONFLICT (site_id, period) DO UPDATE SET words_used = ai_word_usage.words_used + EXCLUDED.words_used, updated_at = now()
-                WHERE ai_word_usage.words_used + EXCLUDED.words_used <= ?::int
+                WHERE ai_word_usage.words_used::bigint + EXCLUDED.words_used <= least(?::bigint, 2147483647)
             RETURNING words_used',
             [app(CurrentSite::class)->id(), $period, $words, $words, $limit, $limit],
         );
