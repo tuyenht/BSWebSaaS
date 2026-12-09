@@ -8,6 +8,8 @@ use App\Modules\Audit\Facades\Audit;
 use App\Modules\Billing\Exceptions\CatalogChangeRejected;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
+use Carbon\CarbonImmutable;
+use DateTimeInterface;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use stdClass;
@@ -33,6 +35,27 @@ final class Catalog
         }
 
         return $item;
+    }
+
+    /**
+     * "Now" for a catalog write: the database's clock for the caller's transaction (now(), its start), to
+     * the microsecond. Every read of what is in force compares with that same now(), so a row written from
+     * it is in force for the rest of the transaction (a feature priced and a plan checked against it in
+     * one save), and two transactions never take the same instant. PHP's clock is never used: it runs
+     * apart from the transaction's, and a bound date loses its microseconds (at()).
+     */
+    public static function now(): CarbonImmutable
+    {
+        return CarbonImmutable::parse(Cast::string(DB::scalar('select now()')))->utc();
+    }
+
+    /**
+     * An instant as written to or compared in a query: UTC to the microsecond, with its offset. Laravel
+     * binds a date as 'Y-m-d H:i:s', cutting the microseconds off, so a date is never bound as it is.
+     */
+    public static function at(DateTimeInterface $at): string
+    {
+        return CarbonImmutable::instance($at)->utc()->format('Y-m-d H:i:s.uP');
     }
 
     /**

@@ -13,6 +13,7 @@
         'money' => Index::moneyText('shape'),
         'max' => Index::moneyText('max'),
         'n_shape' => Index::countText('shape'),
+        'n_max' => Index::countText('max'),
         'price' => __('admin.pricing_err_price'),
         'round' => __('admin.pricing_err_round'),
         'ym' => __('admin.pricing_err_ym'),
@@ -68,7 +69,7 @@
                     <label for="gb-d-n" class="text-body font-medium text-text-strong">{{ __('admin.pricing_ad_col_n') }}</label>
                     {{-- the number of units is what a pack is: set when it is added, read-only after (SaveItem keeps it) --}}
                     <span class="inline-flex items-center gap-1.5"><input id="gb-d-n" type="text" inputmode="numeric" wire:model.live.blur="dlgN" @readonly(! $isNew)
-                        aria-invalid="{{ $dlgTried && array_intersect(['n', 'n_shape'], $d['errs']) !== [] ? 'true' : 'false' }}" class="field {{ $input }}">
+                        aria-invalid="{{ $dlgTried && array_intersect(['n', 'n_shape', 'n_max'], $d['errs']) !== [] ? 'true' : 'false' }}" class="field {{ $input }}">
                         <span class="shrink-0">{{ $dlgBook === 'images' ? __('admin.pricing_dlg_unit_images') : __('admin.pricing_dlg_unit_words') }}</span></span>
                 </div>
             @endif

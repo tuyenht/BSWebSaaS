@@ -89,7 +89,7 @@
                                             <small class="{{ $sub }}">· {{ $h['by'] ?? __('admin.pricing_pr_by_system') }}</small></span>
                                         <x-bs-admin::badge soft :color="$h['pending'] ? 'warning' : 'success'">{{ $h['pending'] ? __('admin.pricing_pr_sched') : __('admin.pricing_pr_applied') }}</x-bs-admin::badge>
                                         @if ($h['pending'] && $canEdit)
-                                            <x-bs-admin::button size="sm" variant="ghost" color="primary" wire:click="cancelSchedule({{ \Illuminate\Support\Js::from($code) }})">{{ __('admin.pricing_pr_cancel') }}</x-bs-admin::button>
+                                            <x-bs-admin::button size="sm" variant="ghost" color="primary" wire:click="cancelSchedule({{ \Illuminate\Support\Js::from($code) }}, {{ \Illuminate\Support\Js::from($h['price']) }}, {{ \Illuminate\Support\Js::from($h['from']) }})">{{ __('admin.pricing_pr_cancel') }}</x-bs-admin::button>
                                         @endif
                                     </li>
                                 @empty

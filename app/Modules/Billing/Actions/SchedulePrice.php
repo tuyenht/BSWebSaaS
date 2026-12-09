@@ -12,6 +12,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Contracts\PriceFloor;
 use App\Modules\Shared\Support\Cast;
 use Carbon\CarbonImmutable;
+use DateTimeInterface;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
@@ -23,7 +24,9 @@ use stdClass;
  * row. The item's row is locked from the checks to the insert.
  *
  *  - from now or later: a date in the past would rewrite what customers were charged (a minute of
- *    slack for the time the form took; the database refuses more than five);
+ *    slack for the time the form took; the database refuses more than five). "Now" is the database's,
+ *    taken after the item's lock and stored to the microsecond (Catalog::now), so a price saved without
+ *    a date is in force for the rest of its transaction and two saves never start at the same instant;
  *  - one schedule at a time per item (G:665-677): cancel the pending one first;
  *  - a service with price levels has no price of its own («Từ» is its cheapest level, §13.10 item 2);
  *  - «Trả trước 12 tháng chỉ tính» (yearly_months, 9–12) only on a plan (§2.2 a);
@@ -79,12 +82,17 @@ final readonly class SchedulePrice
         if (! in_array($applyTo, ['renewal', 'new_only'], true)) {
             throw new CatalogChangeRejected('invalid', ['field' => 'apply_to']);
         }
-        $from = self::from($price['effective_from'] ?? null);
+        $given = $price['effective_from'] ?? null;
+        if ($given !== null && ! $given instanceof DateTimeInterface) {
+            throw new CatalogChangeRejected('invalid', ['field' => 'effective_from']);
+        }
 
         try {
-            return DB::transaction(function () use ($actor, $code, $vnd, $yearly, $taxCode, $rate, $applyTo, $from): array {
+            return DB::transaction(function () use ($actor, $code, $vnd, $yearly, $taxCode, $rate, $applyTo, $given): array {
                 $item = Catalog::lockItem($code);
                 $itemId = Cast::int($item->id);
+                $now = Catalog::now();
+                $from = self::from($given, $now);
 
                 if (DB::table('billing_items')->where('parent_item_id', $itemId)->exists()) {
                     throw new CatalogChangeRejected('has_levels', ['code' => $item->code]);
@@ -108,14 +116,14 @@ final readonly class SchedulePrice
                 $notice = null;
                 if ($rise && $applyTo === 'renewal' && Catalog::hasCustomers($item)) {
                     $notice = CatalogSettings::noticeDays();
-                    $earliest = CarbonImmutable::now()->addDays($notice);
+                    $earliest = $now->addDays($notice);
                     if ($from->lt($earliest)) {
                         throw new CatalogChangeRejected('notice', ['days' => $notice, 'earliest' => $earliest->toIso8601String()]);
                     }
                 }
 
                 DB::table('billing_item_prices')->insert([
-                    'item_id' => $itemId, 'effective_from' => $from, 'price_vnd' => $vnd, 'yearly_months' => $yearly,
+                    'item_id' => $itemId, 'effective_from' => Catalog::at($from), 'price_vnd' => $vnd, 'yearly_months' => $yearly,
                     'tax_code' => $taxCode, 'vat_rate_bp' => $rate, 'apply_to' => $applyTo, 'floor_vnd' => $floor,
                     'notice_days' => $notice, 'reason' => 'manual', 'created_by' => Cast::int($actor->getKey()),
                 ]);
@@ -130,8 +138,9 @@ final readonly class SchedulePrice
                 return ['effective_from' => $from, 'floor_vnd' => $floor, 'notice_days' => $notice, 'warnings' => $warnings];
             });
         } catch (UniqueConstraintViolationException) {
-            // another price starting at the very same moment was saved meanwhile
-            throw new CatalogChangeRejected('schedule_pending', ['code' => $code]);
+            // not a schedule waiting: under the item's lock one is refused above. Another price of the item
+            // starts at this very instant, written earlier in the same transaction
+            throw new CatalogChangeRejected('same_moment', ['code' => $code]);
         }
     }
 
@@ -164,17 +173,16 @@ final readonly class SchedulePrice
             || ($yearly !== null && $held->yearly !== null && $vnd * $yearly > Cast::int($held->yearly));
     }
 
-    /** @throws CatalogChangeRejected invalid · past */
-    private static function from(mixed $given): CarbonImmutable
+    /**
+     * When the price starts: now when no date is given, else the date, a little in the past read as now.
+     *
+     * @throws CatalogChangeRejected past
+     */
+    private static function from(?DateTimeInterface $given, CarbonImmutable $now): CarbonImmutable
     {
-        $now = CarbonImmutable::now();
         if ($given === null) {
             return $now;
         }
-        if (! $given instanceof \DateTimeInterface) {
-            throw new CatalogChangeRejected('invalid', ['field' => 'effective_from']);
-        }
-        // the same instant in UTC: a date is bound to the query without its offset
         $from = CarbonImmutable::instance($given)->utc();
         if ($from->lt($now->subSeconds(self::SLACK_SECONDS))) {
             throw new CatalogChangeRejected('past');

@@ -15,6 +15,7 @@ use App\Modules\Billing\Actions\SaveItemText;
 use App\Modules\Billing\Actions\SavePlanComposition;
 use App\Modules\Billing\Actions\SchedulePrice;
 use App\Modules\Billing\Exceptions\CatalogChangeRejected;
+use App\Modules\Billing\Support\Catalog;
 use App\Modules\Billing\Support\CatalogSettings;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\BoundedRead;
@@ -47,7 +48,11 @@ use Throwable;
  *
  * «Lưu» writes only the fields changed since the page read them (the copy in `saved`), and refuses the
  * whole batch, keeping what was typed, when someone else saved one of those fields in the meantime: a
- * second member's save never puts back the values the first one replaced.
+ * second member's save never puts back the values the first one replaced. The check runs in the
+ * transaction that writes, after the rows it reads are locked. A field typed keeps the value it was typed
+ * over as its base through any later read of the page (a dialog's save, «Thử lại»); a field not typed
+ * takes what the new read holds. The dialog does the same with its own copy (`dlgWas`), and «Hủy lịch
+ * này» cancels only the change the page showed.
  *
  * Every public method checks the member first (the livewire/update endpoint skips route middleware): a
  * write needs platform.billing.manage, checked again by each Action; staff with platform.tenants.view
@@ -58,6 +63,7 @@ use Throwable;
  *
  * @phpstan-type Pack array{name: string, fit: string, comps: array<string, int>, aiW: string, aiI: string, rec: bool, sold: bool, price: string}
  * @phpstan-type Cell array{name: string, fit: string, ben: string, approve: bool}
+ * @phpstan-type DialogCopy array{name?: string, price?: ?int, ym?: ?int}
  * @phpstan-type Copy array{featPrice: array<string, string>, featSold: array<string, bool>, packs: array<string, Pack>, addSold: array<string, bool>, addRec: array<string, bool>, addBook: array<string, string>, tr: array<string, array<string, Cell>>}
  */
 #[Layout('admin::layouts.platform')]
@@ -170,6 +176,10 @@ final class Index extends Component
     #[Locked]
     public string $dlgFail = '';
 
+    /** @var DialogCopy what the dialog read when it opened (the stored name, price, months), to tell what changed */
+    #[Locked]
+    public array $dlgWas = [];
+
     /** @var array<string, mixed> what the page loaded (a Copy), to tell what changed */
     #[Locked]
     public array $saved = [];
@@ -232,11 +242,12 @@ final class Index extends Component
         }
     }
 
-    /** «Thử lại» after the board failed to load. */
+    /** «Thử lại» after the board failed to load: what was typed stays (load's keepEdits). */
     public function retry(): void
     {
         $this->viewer();
-        $this->load();
+        $this->memo = null;
+        $this->load(keepEdits: true);
     }
 
     // ------------------------------------------------------------------ the batch («Lưu» / «Bỏ thay đổi»)
@@ -363,13 +374,12 @@ final class Index extends Component
     public function save(): void
     {
         $actor = $this->operator();
-        $board = $this->board();
         $parts = $this->dirtyParts();
         $this->pkFail = '';
         if (array_filter($parts) === []) {
             return;
         }
-        $errors = $this->batchErrors($board);
+        $errors = $this->batchErrors($this->board());
         if ($errors !== []) {
             $this->tried = true;
             $feats = count($errors['feats'] ?? []);
@@ -379,15 +389,18 @@ final class Index extends Component
 
             return;
         }
-        $clash = $this->conflicts($board);
-        if ($clash !== []) {
-            $this->say(Cast::string(__('admin.pricing_err_conflict', ['list' => implode(', ', $clash)])), 'error');
-
-            return;
-        }
 
         try {
-            DB::transaction(function () use ($actor, $board, $parts): void {
+            $clash = DB::transaction(function () use ($actor, $parts): array {
+                // the rows changed here are locked first, then read again and compared with what the page
+                // read: a save that commits meanwhile is seen here, or waits until this one ends
+                $this->lockChanged();
+                $this->memo = null;
+                $board = $this->board();
+                $clash = $this->conflicts($board);
+                if ($clash !== []) {
+                    return $clash;
+                }
                 if ($parts['ft']) {
                     $this->saveFeatures($actor, $board);
                 }
@@ -400,9 +413,11 @@ final class Index extends Component
                 if ($parts['tr']) {
                     $this->saveTexts($actor, $board);
                 }
+
+                return [];
             });
         } catch (CatalogChangeRejected $e) {
-            $text = $this->refusal($e, $board);
+            $text = $this->refusal($e, $this->board());
             if (in_array($e->reason, ['plan_customers_lose_features', 'plan_has_customers', 'component_coming_soon'], true)) {
                 // a refusal of a plan's features: shown on the plan as well, in «Dựng gói»
                 $plans = Cast::strings($e->details['plans'] ?? [$e->details['plan'] ?? $this->writing]);
@@ -412,7 +427,7 @@ final class Index extends Component
 
             return;
         } catch (PlanChangeRejectedException $e) {
-            $text = $this->planRefusal($e->reason, $board);
+            $text = $this->planRefusal($e->reason, $this->board());
             if ($e->reason === 'plan_not_ready') {
                 $this->failOnPlan($text, $this->writing);
             }
@@ -421,6 +436,11 @@ final class Index extends Component
             return;
         } catch (FeatureChangeRejectedException) {
             $this->say(Cast::string(__('admin.pricing_err_other')), 'error');
+
+            return;
+        }
+        if ($clash !== []) {
+            $this->say(Cast::string(__('admin.pricing_err_conflict', ['list' => implode(', ', $clash)])), 'error');
 
             return;
         }
@@ -448,8 +468,12 @@ final class Index extends Component
             : [...$this->histOpen, $code];
     }
 
-    /** «Hủy lịch này». */
-    public function cancelSchedule(string $code): void
+    /**
+     * «Hủy lịch này» of the change the page shows: its price and its start, as listed. Under the item's
+     * lock, the change waiting must still be that one; else someone changed the schedule since and nothing
+     * is cancelled.
+     */
+    public function cancelSchedule(string $code, int $price, string $from): void
     {
         $actor = $this->operator();
         $item = $this->board()[$code] ?? null;
@@ -457,13 +481,26 @@ final class Index extends Component
 
         try {
             $this->writing = $code;
-            app(CancelScheduledPrice::class)->handle($actor, $code);
+            $done = DB::transaction(function () use ($actor, $code, $price, $from): bool {
+                $pending = Catalog::pendingPrice(Cast::int(Catalog::lockItem($code)->id));
+                if ($pending === null || Cast::int($pending->price_vnd) !== $price || ! self::sameInstant(Cast::string($pending->effective_from), $from)) {
+                    return false;
+                }
+                app(CancelScheduledPrice::class)->handle($actor, $code);
+
+                return true;
+            });
         } catch (CatalogChangeRejected $e) {
             $this->say($this->refusal($e, $this->board()), 'error');
 
             return;
         }
         $this->memo = null;
+        if (! $done) {
+            $this->say(Cast::string(__('admin.pricing_err_conflict', ['list' => PricingBoard::name($item)])), 'error');
+
+            return;
+        }
         $this->say(Cast::string(__('admin.pricing_toast_cancelled', ['name' => PricingBoard::name($item)])));
     }
 
@@ -475,6 +512,7 @@ final class Index extends Component
         abort_if($item === null || $item['kind'] !== 'plan' || $item['free'], 404);
 
         $this->openDialog('plan', $code);
+        $this->dlgWas = ['price' => $item['price'], 'ym' => $item['yearly']];
         $this->dlgPrice = $item['price'] === null ? '' : (string) $item['price'];
         $this->dlgYm = (string) ($item['yearly'] ?? 12);
         $this->dlgFrom = $this->firstNextMonth();
@@ -499,18 +537,22 @@ final class Index extends Component
         $this->dlgRecurrence = $item['recurrence'];
         $this->dlgBook = Cast::string($item['book']);
         $this->dlgName = PricingBoard::name($item);
+        $this->dlgWas = ['name' => $this->dlgName, 'price' => $item['price']];
         $this->dlgN = $item['units'] === null ? '' : (string) $item['units'];
         $this->dlgPrice = $item['price'] === null ? '' : (string) $item['price'];
         $this->dlgFrom = $this->firstNextMonth();
     }
 
-    /** The dialog's «Hẹn đổi giá» / «Áp dụng từ hôm nay» / «Thêm gói» / «Cập nhật». */
+    /**
+     * The dialog's «Hẹn đổi giá» / «Áp dụng từ hôm nay» / «Thêm gói» / «Cập nhật». It writes only what was
+     * changed in it since it opened (`dlgWas`), and refuses, keeping what was typed, when someone else
+     * changed one of those values meanwhile: checked under the item's lock, in the transaction that writes.
+     */
     public function saveDialog(): void
     {
         $actor = $this->operator();
-        $board = $this->board();
         $this->dlgFail = '';
-        $calc = $this->dialogCalc($board);
+        $calc = $this->dialogCalc($this->board());
         if ($calc === null) {
             $this->dlgOpen = false;
 
@@ -523,49 +565,32 @@ final class Index extends Component
         }
 
         $from = $this->dlgFrom === $this->today() ? null : CarbonImmutable::createFromFormat('!Y-m-d', $this->dlgFrom, self::TIMEZONE);
-        $price = ['price_vnd' => $calc['price'], 'effective_from' => $from, 'apply_to' => $this->dlgMode === 'new_only' ? 'new_only' : 'renewal'];
+        $price = ['effective_from' => $from, 'apply_to' => $this->dlgMode === 'new_only' ? 'new_only' : 'renewal'];
+        $name = trim($this->dlgName);
 
         try {
-            if ($this->dlgKind === 'plan') {
-                $item = $board[$this->dlgCode];
-                $this->writing = $this->dlgCode;
-                app(SchedulePrice::class)->handle($actor, $this->dlgCode, $price + ['yearly_months' => $calc['ym']]);
-                // the customers' notice emails come with subscriptions: until then the toast promises none
-                $text = $from === null
-                    ? __('admin.pricing_toast_plan_now', ['name' => PricingBoard::name($item)])
-                    : __('admin.pricing_toast_plan_sched', ['name' => PricingBoard::name($item), 'date' => $from->format('d/m/Y')]);
-                if (! in_array($this->dlgCode, $this->histOpen, true)) {
-                    $this->histOpen[] = $this->dlgCode;
+            $text = DB::transaction(function () use ($actor, $calc, $from, $price, $name): ?string {
+                if ($this->dlgCode !== '') {
+                    Catalog::lockItem($this->dlgCode);
                 }
-            } else {
-                $name = trim($this->dlgName);
-                DB::transaction(function () use ($actor, $board, $calc, $name, $price): void {
-                    $code = $this->dlgCode;
-                    if ($code === '') {
-                        $code = app(SaveItem::class)->create($actor, [
-                            'code' => 'ai.'.$this->dlgBook.'.'.Str::lower(Str::random(8)),
-                            'kind' => 'ai_pack', 'book' => $this->dlgBook, 'units' => $calc['n'], 'recurrence' => $this->dlgRecurrence,
-                            'valid_months' => $this->dlgRecurrence === 'once' ? 12 : null, 'scope' => 'account',
-                            'text' => ['name' => $name],
-                        ]);
-                    } else {
-                        // the number of units is part of what a pack is (SaveItem::IDENTITY): the dialog shows it, never changes it
-                        $this->writing = $code;
-                        app(SaveItemText::class)->handle($actor, $code, 'vi', ['name' => $name]);
-                    }
-                    if ($code === $this->dlgCode && $calc['price'] === $board[$code]['price']) {
-                        return;
-                    }
-                    $this->writing = $code;
-                    app(SchedulePrice::class)->handle($actor, $code, $price);
-                });
-                $text = $this->dlgCode === ''
-                    ? __('admin.pricing_toast_add_new', ['name' => $name])
-                    : __('admin.pricing_toast_add_saved', ['name' => $name]);
-            }
+                $this->memo = null;
+                $board = $this->board();
+
+                return $this->dlgKind === 'plan'
+                    ? $this->writePlanPrice($actor, $board, $calc, $price, $from)
+                    : $this->writeAddon($actor, $board, $calc, $price, $name);
+            });
         } catch (CatalogChangeRejected $e) {
             $this->dlgTried = true;
-            $this->dlgFail = $this->refusal($e, $board);
+            $this->dlgFail = $this->refusal($e, $this->board());
+
+            return;
+        }
+        if ($text === null) {
+            // someone else changed what this dialog changes since it opened: nothing written, the typed values stay
+            $this->dlgTried = true;
+            $item = $this->board()[$this->dlgCode] ?? null;
+            $this->dlgFail = Cast::string(__('admin.pricing_err_conflict', ['list' => $item === null ? $name : PricingBoard::name($item)]));
 
             return;
         }
@@ -573,7 +598,7 @@ final class Index extends Component
         $this->dlgOpen = false;
         $this->memo = null;
         $this->load(keepEdits: true);
-        $this->say(Cast::string($text));
+        $this->say($text);
     }
 
     public function dismissToast(?int $seq = null): void
@@ -661,7 +686,9 @@ final class Index extends Component
             if (! BoundedRead::timedOut($e)) {
                 report($e);
             }
-            $this->saved = [];
+            if (! $keepEdits) {
+                $this->saved = [];
+            }
 
             return;
         }
@@ -709,37 +736,185 @@ final class Index extends Component
     }
 
     /**
+     * Start the working copy from a read. With $keepEdits (a dialog's save, «Thử lại») what was typed
+     * stays: see rebase().
+     *
      * @param  array<string, Item>  $board
      */
     private function fillCopy(array $board, bool $keepEdits): void
     {
-        $was = $keepEdits ? ['featPrice' => $this->featPrice, 'featSold' => $this->featSold, 'packs' => $this->packs, 'addSold' => $this->addSold, 'addRec' => $this->addRec, 'tr' => $this->tr] : null;
-
-        $copy = self::copyOf($board);
-        $this->saved = $copy;
+        $copy = $base = self::copyOf($board);
+        if ($keepEdits && $this->saved !== []) {
+            [$copy, $base] = $this->rebase($copy);
+        }
+        $this->saved = $base;
         $this->featPrice = $copy['featPrice'];
         $this->featSold = $copy['featSold'];
         $this->packs = $copy['packs'];
         $this->addSold = $copy['addSold'];
         $this->addRec = $copy['addRec'];
         $this->tr = $copy['tr'];
-        if ($was !== null) {
-            // a dialog's save keeps what was typed elsewhere on the page
-            $this->featPrice = self::keep($this->featPrice, $was['featPrice']);
-            $this->featSold = self::keep($this->featSold, $was['featSold']);
-            $this->packs = self::keep($this->packs, $was['packs'], 'new');
-            $this->addSold = self::keep($this->addSold, $was['addSold']);
-            $this->addRec = self::keep($this->addRec, $was['addRec']);
-            foreach ($was['tr'] as $loc => $plans) {
-                $this->tr[$loc] = self::keep($this->tr[$loc] ?? [], $plans);
-            }
-        }
         if (! isset($this->packs[$this->pkSel])) {
             $this->pkSel = Cast::string(array_key_first($this->packs), '');
         }
         if (! isset($this->tr['vi'][$this->trPlan])) {
             $this->trPlan = $this->pkSel === 'new' ? Cast::string(array_key_first($copy['packs']), '') : $this->pkSel;
         }
+    }
+
+    /**
+     * What was typed, over a new read: a field typed since the page read it (it differs from `saved`)
+     * keeps its typed value AND the value it was typed over as its base, so conflicts() still sees a
+     * change someone else saved to it meanwhile; any other field takes the new read, as shown and as base,
+     * so «Lưu» never writes back an old value the user did not type. A plan's draft stays as typed; a row
+     * gone from the catalog goes. A translation marked «Duyệt bản dịch» stays whole: it approves the text
+     * the user saw.
+     *
+     * @param  Copy  $fresh
+     * @return array{0: Copy, 1: Copy} what the page shows, and its base
+     */
+    private function rebase(array $fresh): array
+    {
+        /** @var Copy $was */
+        $was = $this->saved;
+        $shown = $base = $fresh;
+        [$shown['featPrice'], $base['featPrice']] = self::rebaseFlat($fresh['featPrice'], $this->featPrice, $was['featPrice']);
+        [$shown['featSold'], $base['featSold']] = self::rebaseFlat($fresh['featSold'], $this->featSold, $was['featSold']);
+        [$shown['addSold'], $base['addSold']] = self::rebaseFlat($fresh['addSold'], $this->addSold, $was['addSold']);
+        [$shown['addRec'], $base['addRec']] = self::rebaseFlat($fresh['addRec'], $this->addRec, $was['addRec']);
+        foreach ($this->packs as $key => $pack) {
+            if ($key === 'new') {
+                $shown['packs']['new'] = $pack;
+            } elseif (isset($fresh['packs'][$key], $was['packs'][$key])) {
+                [$shown['packs'][$key], $base['packs'][$key]] = self::rebasePack($fresh['packs'][$key], $pack, $was['packs'][$key]);
+            }
+        }
+        foreach ($this->tr as $locale => $plans) {
+            foreach ($plans as $key => $cell) {
+                if (! isset($fresh['tr'][$locale][$key], $was['tr'][$locale][$key])) {
+                    continue;
+                }
+                $old = $was['tr'][$locale][$key];
+                $new = $fresh['tr'][$locale][$key];
+                if ($cell['approve']) {
+                    [$shown['tr'][$locale][$key], $base['tr'][$locale][$key]] = [$cell, $old];
+
+                    continue;
+                }
+                [$name, $bName] = self::pick($cell['name'], $old['name'], $new['name']);
+                [$fit, $bFit] = self::pick($cell['fit'], $old['fit'], $new['fit']);
+                [$ben, $bBen] = self::pick($cell['ben'], $old['ben'], $new['ben']);
+                $shown['tr'][$locale][$key] = ['name' => $name, 'fit' => $fit, 'ben' => $ben, 'approve' => false];
+                $base['tr'][$locale][$key] = ['name' => $bName, 'fit' => $bFit, 'ben' => $bBen, 'approve' => false];
+            }
+        }
+
+        return [$shown, $base];
+    }
+
+    /**
+     * rebase() for a list of values keyed by item.
+     *
+     * @template T
+     *
+     * @param  array<string, T>  $fresh
+     * @param  array<string, T>  $typed
+     * @param  array<string, T>  $was
+     * @return array{0: array<string, T>, 1: array<string, T>}
+     */
+    private static function rebaseFlat(array $fresh, array $typed, array $was): array
+    {
+        $base = $fresh;
+        foreach ($typed as $key => $value) {
+            if (array_key_exists($key, $fresh) && array_key_exists($key, $was) && $value !== $was[$key]) {
+                $fresh[$key] = $value;
+                $base[$key] = $was[$key];
+            }
+        }
+
+        return [$fresh, $base];
+    }
+
+    /**
+     * rebase() for one plan of «Dựng gói», field by field.
+     *
+     * @param  Pack  $fresh
+     * @param  Pack  $typed
+     * @param  Pack  $was
+     * @return array{0: Pack, 1: Pack}
+     */
+    private static function rebasePack(array $fresh, array $typed, array $was): array
+    {
+        [$name, $bName] = self::pick($typed['name'], $was['name'], $fresh['name']);
+        [$fit, $bFit] = self::pick($typed['fit'], $was['fit'], $fresh['fit']);
+        [$comps, $bComps] = self::pick($typed['comps'], $was['comps'], $fresh['comps']);
+        [$aiW, $bAiW] = self::pick($typed['aiW'], $was['aiW'], $fresh['aiW']);
+        [$aiI, $bAiI] = self::pick($typed['aiI'], $was['aiI'], $fresh['aiI']);
+        [$rec, $bRec] = self::pick($typed['rec'], $was['rec'], $fresh['rec']);
+        [$sold, $bSold] = self::pick($typed['sold'], $was['sold'], $fresh['sold']);
+
+        return [
+            ['name' => $name, 'fit' => $fit, 'comps' => $comps, 'aiW' => $aiW, 'aiI' => $aiI, 'rec' => $rec, 'sold' => $sold, 'price' => $fresh['price']],
+            ['name' => $bName, 'fit' => $bFit, 'comps' => $bComps, 'aiW' => $bAiW, 'aiI' => $bAiI, 'rec' => $bRec, 'sold' => $bSold, 'price' => $fresh['price']],
+        ];
+    }
+
+    /**
+     * One field over a new read: typed (it differs from what was read) → the typed value, on its old base;
+     * else the new read, as shown and as base.
+     *
+     * @template T
+     *
+     * @param  T  $typed
+     * @param  T  $was
+     * @param  T  $fresh
+     * @return array{0: T, 1: T}
+     */
+    private static function pick(mixed $typed, mixed $was, mixed $fresh): array
+    {
+        // a plan's features compare as a set; any other field as typed
+        $changed = is_array($typed) ? $typed != $was : $typed !== $was;
+
+        return $changed ? [$typed, $was] : [$fresh, $fresh];
+    }
+
+    /**
+     * Locks the catalog rows this «Lưu» changes, in the catalog's lock order (Catalog::lockPlans): the
+     * plan rows first, then the plans' items, then the other items, each in id order.
+     */
+    private function lockChanged(): void
+    {
+        $codes = [];
+        foreach (['featPrice', 'featSold', 'addSold', 'addRec'] as $part) {
+            $was = $this->savedOf($part);
+            foreach (Cast::arr($this->{$part}) as $key => $value) {
+                if (! array_key_exists($key, $was) || $was[$key] !== $value) {
+                    $codes[] = self::c($key);
+                }
+            }
+        }
+        $was = $this->savedOf('packs');
+        foreach ($this->packs as $key => $pack) {
+            if ($key !== 'new' && ($was[$key] ?? null) != $pack) {
+                $codes[] = self::c($key);
+            }
+        }
+        $was = $this->savedOf('tr');
+        foreach ($this->tr as $locale => $plans) {
+            foreach ($plans as $key => $cell) {
+                if ((Cast::arr($was[$locale] ?? [])[$key] ?? null) != $cell) {
+                    $codes[] = self::c($key);
+                }
+            }
+        }
+        if ($codes === []) {
+            return;
+        }
+        $codes = array_values(array_unique($codes));
+        $plans = DB::table('billing_items')->whereIn('code', $codes)->whereNotNull('plan_id')->orderBy('plan_id')->pluck('plan_id')
+            ->map(fn (mixed $id): int => Cast::int($id))->all();
+        Catalog::lockPlans(array_values($plans));
+        DB::table('billing_items')->whereIn('code', $codes)->orderByRaw('plan_id is null')->orderBy('id')->lockForUpdate()->pluck('id');
     }
 
     /** @return array<string, mixed> */
@@ -923,8 +1098,9 @@ final class Index extends Component
             if (trim($this->dlgName) === '' || mb_strlen(trim($this->dlgName)) > self::ADDON_NAME_MAX) {
                 $errs[] = 'name';
             }
-            if ($item === null && MoneyInput::problem($this->dlgN, MoneyInput::MAX_COUNT) !== null) {
-                $errs[] = 'n_shape';
+            $nProblem = $item === null ? MoneyInput::problem($this->dlgN, MoneyInput::MAX_COUNT) : null;
+            if ($nProblem !== null) {
+                $errs[] = $nProblem === 'max' ? 'n_max' : 'n_shape';
             } elseif ($n === null || $n < 1) {
                 $errs[] = 'n';
             }
@@ -945,7 +1121,8 @@ final class Index extends Component
         } elseif ($this->dlgFrom < $minFrom) {
             $errs[] = 'notice';
         }
-        if ($isPlan && $item !== null && $price === $old && $ym === $item['yearly']) {
+        // nothing changed since the dialog opened (what it read then, not a newer read)
+        if ($isPlan && $item !== null && $price === ($this->dlgWas['price'] ?? null) && $ym === ($this->dlgWas['ym'] ?? null)) {
             $errs[] = 'same';
         }
 
@@ -1155,6 +1332,95 @@ final class Index extends Component
         }
     }
 
+    // ------------------------------------------------------------------ writes of the dialog
+
+    /**
+     * A plan's new price row: the price and «12 tháng chỉ tính» as changed in the dialog, the other one as
+     * stored now. Null when a value changed here was changed by someone else since the dialog opened.
+     *
+     * @param  array<string, Item>  $board
+     * @param  array{price: ?int, ym: ?int}  $calc
+     * @param  array{effective_from: ?CarbonImmutable, apply_to: string}  $price
+     */
+    private function writePlanPrice(User $actor, array $board, array $calc, array $price, ?CarbonImmutable $from): ?string
+    {
+        $item = $board[$this->dlgCode] ?? null;
+        $was = $this->dlgWas;
+        if ($item === null) {
+            return null;
+        }
+        $wasPrice = $was['price'] ?? null;
+        $wasYm = $was['ym'] ?? null;
+        $priceChanged = $calc['price'] !== $wasPrice;
+        $ymChanged = $calc['ym'] !== $wasYm;
+        if (($priceChanged && $item['price'] !== $wasPrice) || ($ymChanged && $item['yearly'] !== $wasYm)) {
+            return null;
+        }
+        $vnd = $priceChanged ? $calc['price'] : $item['price'];
+        if ($vnd === null) {
+            return null;
+        }
+        $this->writing = $this->dlgCode;
+        app(SchedulePrice::class)->handle($actor, $this->dlgCode, $price + ['price_vnd' => $vnd, 'yearly_months' => $ymChanged ? $calc['ym'] : $item['yearly']]);
+        if (! in_array($this->dlgCode, $this->histOpen, true)) {
+            $this->histOpen[] = $this->dlgCode;
+        }
+
+        // the customers' notice emails come with subscriptions: until then the toast promises none
+        return Cast::string($from === null
+            ? __('admin.pricing_toast_plan_now', ['name' => PricingBoard::name($item)])
+            : __('admin.pricing_toast_plan_sched', ['name' => PricingBoard::name($item), 'date' => $from->format('d/m/Y')]));
+    }
+
+    /**
+     * A new AI pack, or an AI pack's name and price as changed in the dialog (only those changed). Null when
+     * a value changed here was changed by someone else since the dialog opened.
+     *
+     * @param  array<string, Item>  $board
+     * @param  array{price: ?int, n: ?int}  $calc
+     * @param  array{effective_from: ?CarbonImmutable, apply_to: string}  $price
+     */
+    private function writeAddon(User $actor, array $board, array $calc, array $price, string $name): ?string
+    {
+        $vnd = $calc['price'];
+        if ($this->dlgCode === '') {
+            $this->writing = 'ai.new';
+            $code = app(SaveItem::class)->create($actor, [
+                'code' => 'ai.'.$this->dlgBook.'.'.Str::lower(Str::random(8)),
+                'kind' => 'ai_pack', 'book' => $this->dlgBook, 'units' => $calc['n'], 'recurrence' => $this->dlgRecurrence,
+                'valid_months' => $this->dlgRecurrence === 'once' ? 12 : null, 'scope' => 'account',
+                'text' => ['name' => $name],
+            ]);
+            $this->writing = $code;
+            app(SchedulePrice::class)->handle($actor, $code, $price + ['price_vnd' => $vnd]);
+
+            return Cast::string(__('admin.pricing_toast_add_new', ['name' => $name]));
+        }
+
+        $item = $board[$this->dlgCode] ?? null;
+        $was = $this->dlgWas;
+        if ($item === null) {
+            return null;
+        }
+        $wasName = $was['name'] ?? '';
+        $wasPrice = $was['price'] ?? null;
+        $nameChanged = $name !== $wasName;
+        $priceChanged = $vnd !== $wasPrice;
+        if (($nameChanged && PricingBoard::name($item) !== $wasName) || ($priceChanged && $item['price'] !== $wasPrice)) {
+            return null;
+        }
+        $this->writing = $this->dlgCode;
+        if ($nameChanged) {
+            // the number of units is part of what a pack is (SaveItem::IDENTITY): the dialog shows it, never changes it
+            app(SaveItemText::class)->handle($actor, $this->dlgCode, 'vi', ['name' => $name]);
+        }
+        if ($priceChanged && $vnd !== null) {
+            app(SchedulePrice::class)->handle($actor, $this->dlgCode, $price + ['price_vnd' => $vnd]);
+        }
+
+        return Cast::string(__('admin.pricing_toast_add_saved', ['name' => $name]));
+    }
+
     // ------------------------------------------------------------------ helpers
 
     private function openDialog(string $kind, string $code): void
@@ -1170,6 +1436,7 @@ final class Index extends Component
         $this->dlgMode = 'renewal';
         $this->dlgTried = false;
         $this->dlgFail = '';
+        $this->dlgWas = [];
         $this->dlgOpen = true;
     }
 
@@ -1207,6 +1474,8 @@ final class Index extends Component
             'name_too_long', 'fit_too_long' => __('admin.pricing_err_too_long', ['max' => Cast::int($d['max'] ?? self::NAME_MAX)]),
             'benefits_count' => __('admin.pricing_tr_ben_err'),
             'schedule_pending' => __('admin.pricing_err_schedule_pending'),
+            // another price of the item starting at that very instant: someone saved it meanwhile
+            'same_moment' => __('admin.pricing_err_conflict', ['list' => $names([$this->writing])]),
             'components_unpriced' => __('admin.pricing_err_unpriced', ['list' => $names($d['codes'] ?? [])]),
             'coming_soon' => __('admin.pricing_err_coming_soon'),
             'identity_fixed' => __('admin.pricing_err_identity_fixed'),
@@ -1254,24 +1523,14 @@ final class Index extends Component
             : __('admin.pricing_err_count_shape'));
     }
 
-    /**
-     * What was typed over what was read again, for the keys that are still there (and a draft).
-     *
-     * @template T
-     *
-     * @param  array<string, T>  $fresh
-     * @param  array<string, T>  $typed
-     * @return array<string, T>
-     */
-    private static function keep(array $fresh, array $typed, ?string $draft = null): array
+    /** Whether two instants as the database writes them are the same (false when one is not a date). */
+    private static function sameInstant(string $a, string $b): bool
     {
-        foreach ($typed as $key => $value) {
-            if (array_key_exists($key, $fresh) || $key === $draft) {
-                $fresh[$key] = $value;
-            }
+        try {
+            return CarbonImmutable::parse($a)->equalTo(CarbonImmutable::parse($b));
+        } catch (Throwable) {
+            return false;
         }
-
-        return $fresh;
     }
 
     /** @return list<string> the non-empty lines of a benefits box */

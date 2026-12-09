@@ -14,8 +14,11 @@ use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\Plan;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\Events\TransactionBeginning;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Js;
 use Illuminate\Support\Str;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Livewire;
@@ -157,7 +160,7 @@ it('lets support read the board and refuses every write, changing nothing', func
 
     foreach ([
         ['toggleFeatSold', [$c['feature']]], ['newPack', []], ['toggleComponent', [$c['feature']]], ['togglePackFlag', ['sold']],
-        ['toggleAddon', [$c['pack'], 'sold']], ['approveCell', []], ['save', []], ['cancelSchedule', [$c['plan']]],
+        ['toggleAddon', [$c['pack'], 'sold']], ['approveCell', []], ['save', []], ['cancelSchedule', [$c['plan'], 39000, '2026-01-01 00:00:00+00']],
         ['openPlanPrice', [$c['plan']]], ['openAddon', [$c['pack']]], ['saveDialog', []],
     ] as [$method, $args]) {
         Livewire::actingAs($support)->test(Index::class)->call($method, ...$args)->assertForbidden();
@@ -241,8 +244,9 @@ it('shows the catalog\'s refusal in words when a plan already has a price change
         ->assertSee(__('admin.pricing_err_schedule_pending'));
     expect(prPrices($c['plan']))->toBe([39000, 42000]);
 
+    $shown = (string) DB::table('billing_item_prices')->where('item_id', prItemId($c['plan']))->where('price_vnd', 42000)->value('effective_from');
     $page->set('dlgOpen', false)
-        ->call('cancelSchedule', $c['plan'])
+        ->call('cancelSchedule', $c['plan'], 42000, $shown)
         ->assertSet('toast', __('admin.pricing_toast_cancelled', ['name' => 'Cơ bản']));
     expect(prPrices($c['plan']))->toBe([39000]);
 });
@@ -416,9 +420,7 @@ it('never puts back a price another member saved meanwhile, and refuses a change
         ->assertSet('featPrice.'.$key, '70000');
     expect(prPrices($c['feature']))->toBe([50000, 60000]);
 
-    // «Bỏ thay đổi» reads the catalog again; the change then goes through (a second later: a price
-    // starts at the second it is saved, and an item takes one price a second)
-    sleep(1);
+    // «Bỏ thay đổi» reads the catalog again; the change then goes through
     $third->call('resetChanges')->assertSet('featPrice.'.$key, '60000')
         ->set('featPrice.'.$key, '70000')->call('save')->assertSet('toast', __('admin.pricing_toast_saved'));
     expect(prPrices($c['feature']))->toBe([50000, 60000, 70000]);
@@ -444,14 +446,14 @@ it('reads a price typed the Vietnamese way and refuses a decimal or a comma, wri
         ->assertSet('toast', __('admin.pricing_block_feats', ['n' => 1]));
     expect(prPrices($c['feature']))->toBe([50000]);
 
-    // two features, as a price starts at the second it is saved and one item takes one price a second
-    $other = prCatalog($staff, 'Khác', 'b')['feature'];
+    // one save after the other, as fast as they come
     Livewire::actingAs($staff)->test(Index::class)
         ->set($field, '1.200.000')
-        ->set('featPrice.'.Index::k($other), '1 300 000 ₫')
         ->call('save')->assertSet('toast', __('admin.pricing_toast_saved'));
-    expect(prPrices($c['feature']))->toBe([50000, 1200000])
-        ->and(prPrices($other))->toBe([50000, 1300000]);
+    Livewire::actingAs($staff)->test(Index::class)
+        ->set($field, '1 300 000 ₫')
+        ->call('save')->assertSet('toast', __('admin.pricing_toast_saved'));
+    expect(prPrices($c['feature']))->toBe([50000, 1200000, 1300000]);
 
     // the dialog reads its price the same way
     Livewire::actingAs($staff)->test(Index::class)
@@ -654,6 +656,19 @@ it('offers «Thử lại» when the board could not be read, and shows it once i
     $page->call('retry')
         ->assertDontSee(__('admin.pricing_failed_title'))
         ->assertSee('Trang tin tức');
+
+    // a read that fails while a price is typed: «Thử lại» keeps it, still waiting for «Lưu»
+    $key = 'featPrice.'.Index::k('feature.pr');
+    $page->set($key, '70000');
+    $slow->slow = true;
+    $page->call('setTab', 'packs')->assertSee(__('admin.pricing_failed_title'));
+    $slow->slow = false;
+    $page->call('retry')
+        ->assertDontSee(__('admin.pricing_failed_title'))
+        ->assertSet($key, '70000')
+        ->assertSeeHtml('aria-label="'.__('admin.pricing_savebar').'"')
+        ->call('save')->assertSet('toast', __('admin.pricing_toast_saved'));
+    expect(prPrices('feature.pr'))->toBe([50000, 70000]);
 });
 
 it('drops a draft plan and puts back what was typed with «Bỏ thay đổi»', function (): void {
@@ -675,4 +690,175 @@ it('drops a draft plan and puts back what was typed with «Bỏ thay đổi»', 
         ->assertDontSeeHtml('aria-label="'.__('admin.pricing_savebar').'"');
 
     expect(prPrices($c['feature']))->toBe([50000]);
+});
+
+it('keeps a price another member saved meanwhile through a dialog\'s save when this page did not type it, and refuses one it typed', function (): void {
+    $staff = prStaff();
+    $c = prCatalog($staff);
+    $key = 'featPrice.'.Index::k($c['feature']);
+    $today = now(Index::TIMEZONE)->toDateString();
+    $untyped = Livewire::actingAs($staff)->test(Index::class);
+    $typed = Livewire::actingAs($staff)->test(Index::class)->set($key, '70000');
+
+    // another member sets the feature's price while both pages are open
+    app(SchedulePrice::class)->handle($staff, $c['feature'], ['price_vnd' => 60000]);
+
+    // the first page did not type that price: after a dialog's save it shows 60.000, and its «Lưu» keeps it
+    $untyped->call('toggleAddon', $c['pack'], 'sold')
+        ->call('openPlanPrice', $c['plan'])->set('dlgPrice', '45000')->set('dlgFrom', $today)->call('saveDialog')
+        ->assertSet('dlgOpen', false)
+        ->assertSet($key, '60000')
+        ->assertSet('addSold.'.Index::k($c['pack']), true)
+        ->call('save')->assertSet('toast', __('admin.pricing_toast_saved'));
+    expect(prPrices($c['feature']))->toBe([50000, 60000])
+        ->and(prPrices($c['plan']))->toBe([39000, 45000])
+        ->and((bool) DB::table('billing_items')->where('code', $c['pack'])->value('is_sold'))->toBeTrue();
+
+    // the second page typed 70.000 over the 50.000 it read: after a dialog's save its «Lưu» is still refused
+    $typed->call('openAddon', $c['pack'])->set('dlgName', 'Nội dung S2')->call('saveDialog')
+        ->assertSet('dlgOpen', false)
+        ->assertSet($key, '70000')
+        ->call('save')
+        ->assertSet('toast', __('admin.pricing_err_conflict', ['list' => 'Trang tin tức']))
+        ->assertSet($key, '70000');
+    expect(prPrices($c['feature']))->toBe([50000, 60000]);
+});
+
+it('writes only what the dialog changed, and refuses a value someone else changed since it opened, keeping what was typed', function (): void {
+    $staff = prStaff();
+    $c = prCatalog($staff);
+    $today = now(Index::TIMEZONE)->toDateString();
+    $open = fn (string $method, string $code) => Livewire::actingAs($staff)->test(Index::class)->call($method, $code)->set('dlgFrom', $today);
+
+    // an AI pack's name only, while someone else set its price: their price stays
+    $page = $open('openAddon', $c['pack'])->set('dlgName', 'Nội dung S mới');
+    app(SchedulePrice::class)->handle($staff, $c['pack'], ['price_vnd' => 30000]);
+    $page->call('saveDialog')->assertSet('dlgOpen', false);
+    expect(prPrices($c['pack']))->toBe([20000, 30000])
+        ->and(DB::table('billing_item_translations')->where('item_id', prItemId($c['pack']))->where('locale', 'vi')->value('name'))->toBe('Nội dung S mới');
+
+    // its price, while someone else set it: refused in the page's words, nothing written, the typed price kept
+    $page = $open('openAddon', $c['pack'])->set('dlgPrice', '25000');
+    app(SchedulePrice::class)->handle($staff, $c['pack'], ['price_vnd' => 35000]);
+    $page->call('saveDialog')
+        ->assertSet('dlgOpen', true)
+        ->assertSet('dlgFail', __('admin.pricing_err_conflict', ['list' => 'Nội dung S mới']))
+        ->assertSee(__('admin.pricing_err_conflict', ['list' => 'Nội dung S mới']))
+        ->assertSet('dlgPrice', '25000');
+    expect(prPrices($c['pack']))->toBe([20000, 30000, 35000]);
+
+    // a plan's «12 tháng chỉ tính» only, while someone else set its price: their price stays, with the new months
+    $page = $open('openPlanPrice', $c['plan'])->set('dlgYm', '11');
+    app(SchedulePrice::class)->handle($staff, $c['plan'], ['price_vnd' => 42000, 'yearly_months' => 10]);
+    $page->call('saveDialog')->assertSet('dlgOpen', false);
+    $last = DB::table('billing_item_prices')->where('item_id', prItemId($c['plan']))->orderByDesc('id')->first(['price_vnd', 'yearly_months']);
+    expect(prPrices($c['plan']))->toBe([39000, 42000, 42000])
+        ->and((int) $last->yearly_months)->toBe(11);
+
+    // its price, while someone else changed it: refused, nothing written
+    $page = $open('openPlanPrice', $c['plan'])->set('dlgPrice', '41000');
+    app(SchedulePrice::class)->handle($staff, $c['plan'], ['price_vnd' => 43000, 'yearly_months' => 11]);
+    $page->call('saveDialog')
+        ->assertSet('dlgOpen', true)
+        ->assertSet('dlgFail', __('admin.pricing_err_conflict', ['list' => 'Cơ bản']))
+        ->assertSet('dlgPrice', '41000');
+    expect(prPrices($c['plan']))->toBe([39000, 42000, 42000, 43000]);
+});
+
+it('compares with the catalog inside the transaction that writes, so a price saved as «Lưu» begins is never overwritten', function (): void {
+    $staff = prStaff();
+    $c = prCatalog($staff);
+    $key = 'featPrice.'.Index::k($c['feature']);
+    $id = prItemId($c['feature']);
+    $page = Livewire::actingAs($staff)->test(Index::class)->set($key, '70000');
+
+    // another member's price commits once the page's save has begun its transaction
+    $armed = true;
+    Event::listen(TransactionBeginning::class, function () use (&$armed, $id): void {
+        if ($armed) {
+            $armed = false;
+            DB::connection('pgsql_admin')->table('billing_item_prices')->insert(['item_id' => $id, 'effective_from' => now()->subSecond(), 'price_vnd' => 60000]);
+        }
+    });
+    $page->call('save')
+        ->assertSet('toast', __('admin.pricing_err_conflict', ['list' => 'Trang tin tức']))
+        ->assertSet($key, '70000');
+    expect($armed)->toBeFalse()
+        ->and(prPrices($c['feature']))->toBe([50000, 60000]);
+});
+
+it('cancels only the price change the page showed', function (): void {
+    $staff = prStaff();
+    $c = prCatalog($staff);
+    $when = now()->addMonths(2)->startOfDay();
+    $pending = fn (int $vnd): string => (string) DB::table('billing_item_prices')->where('item_id', prItemId($c['plan']))
+        ->whereNull('cancelled_at')->where('price_vnd', $vnd)->value('effective_from');
+    app(SchedulePrice::class)->handle($staff, $c['plan'], ['price_vnd' => 42000, 'effective_from' => $when]);
+    $shown = $pending(42000);
+
+    $page = Livewire::actingAs($staff)->test(Index::class)
+        ->call('setTab', 'prices')->call('toggleHistory', $c['plan'])
+        ->assertSeeHtml('cancelSchedule('.Js::from($c['plan']).', '.Js::from(42000).', '.Js::from($shown).')');
+
+    // someone else replaces that change with another for the same day: the click on the one shown cancels nothing
+    app(CancelScheduledPrice::class)->handle($staff, $c['plan']);
+    app(SchedulePrice::class)->handle($staff, $c['plan'], ['price_vnd' => 45000, 'effective_from' => $when]);
+    $page->call('cancelSchedule', $c['plan'], 42000, $shown)
+        ->assertSet('toast', __('admin.pricing_err_conflict', ['list' => 'Cơ bản']))
+        ->assertSet('toastTone', 'error');
+    expect(prPrices($c['plan']))->toBe([39000, 45000]);
+
+    // the change shown now is cancelled
+    $page->call('cancelSchedule', $c['plan'], 45000, $pending(45000))
+        ->assertSet('toast', __('admin.pricing_toast_cancelled', ['name' => 'Cơ bản']));
+    expect(prPrices($c['plan']))->toBe([39000]);
+});
+
+it('says a number of AI units is too large, not that it is not a whole number', function (): void {
+    $staff = prStaff();
+    prCatalog($staff);
+
+    Livewire::actingAs($staff)->test(Index::class)
+        ->call('openAddon', null, 'monthly', 'words')
+        ->set('dlgName', 'Nội dung L')
+        ->set('dlgN', '3.000.000.000')
+        ->set('dlgPrice', '90000')
+        ->call('saveDialog')
+        ->assertSet('dlgOpen', true)
+        ->assertSee(Index::countText('max'))
+        ->assertDontSee(Index::countText('shape'));
+});
+
+it('checks a new plan against the feature prices saved in the same «Lưu»', function (): void {
+    $staff = prStaff();
+    $c = prCatalog($staff);
+    $other = app(SaveItem::class)->create($staff, ['code' => 'feature.pr2', 'kind' => 'feature', 'text' => ['name' => 'Biểu mẫu']]);
+    prPriceInForce($other, 30000);
+    $plans = DB::table('billing_items')->where('kind', 'plan')->count();
+
+    // a second turns while the save runs, between its transaction's start and its first write
+    $armed = true;
+    DB::listen(function (QueryExecuted $q) use (&$armed): void {
+        if ($armed && str_contains($q->sql, 'for update')) {
+            $armed = false;
+            usleep(1_000_000 - (int) now()->format('u') + 20_000);
+        }
+    });
+
+    // 60.000 is under the 80.000 the two features cost today, but not under the 55.000 they cost once
+    // the second one drops to 5.000 in the same save
+    Livewire::actingAs($staff)->test(Index::class)
+        ->call('setTab', 'packs')
+        ->call('newPack')
+        ->set('packs.new.name', 'Gói mới')
+        ->call('toggleComponent', $c['feature'])
+        ->call('toggleComponent', $other)
+        ->set('packs.new.price', '60000')
+        ->set('featPrice.'.Index::k($other), '5000')
+        ->call('save')
+        ->assertSet('toast', __('admin.pricing_err_retail', ['retail' => Index::money(55000)]))
+        ->assertSet('toastTone', 'error');
+    expect($armed)->toBeFalse()
+        ->and(prPrices($other))->toBe([30000])
+        ->and(DB::table('billing_items')->where('kind', 'plan')->count())->toBe($plans);
 });

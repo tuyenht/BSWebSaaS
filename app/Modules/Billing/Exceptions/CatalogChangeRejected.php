@@ -20,7 +20,9 @@ use DomainException;
  * plan_customers_lose_features (the change would take a key away from, or lower one of, a plan
  * customers are on: `plans`, `keys`) ·
  * component_coming_soon (a «Sắp có» component for a plan on sale: `codes`) · in_plans_on_sale (a
- * component of a plan on sale cannot become «Sắp có»: `plans`).
+ * component of a plan on sale cannot become «Sắp có»: `plans`) ·
+ * same_moment (another row of the item or step starts at that very instant, written earlier in the
+ * same transaction: never a schedule waiting, which is schedule_pending).
  */
 final class CatalogChangeRejected extends DomainException
 {

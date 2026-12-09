@@ -34,6 +34,8 @@ use stdClass;
  *  - the catalog version moves on and the trail gets one line, in the same transaction.
  *
  * The group row is locked from the checks to the insert, so two staff never schedule the same step at once.
+ * "Now" is the database's, taken after that lock and stored to the microsecond (Catalog::now), like a
+ * price's.
  */
 final readonly class ScheduleDiscountRule
 {
@@ -65,20 +67,18 @@ final readonly class ScheduleDiscountRule
         if (! in_array($applyTo, ['renewal', 'new_only'], true)) {
             throw new CatalogChangeRejected('invalid', ['field' => 'apply_to']);
         }
-        $now = CarbonImmutable::now();
-        // the same instant in UTC: a date is bound to the query without its offset
-        $at = $from === null ? $now : CarbonImmutable::instance($from)->utc();
-        if ($at->lt($now->subSeconds(self::SLACK_SECONDS))) {
-            throw new CatalogChangeRejected('past');
-        }
-        $at = $at->max($now);
-
         try {
-            return DB::transaction(function () use ($actor, $group, $basis, $minValue, $discountBp, $at, $applyTo): array {
+            return DB::transaction(function () use ($actor, $group, $basis, $minValue, $discountBp, $from, $applyTo): array {
                 $groupKey = DB::table('billing_discount_groups')->where('key', $group)->lockForUpdate()->value('key');
                 if ($groupKey === null) {
                     throw new CatalogChangeRejected('unknown_group', ['group' => $group]);
                 }
+                $now = Catalog::now();
+                $at = $from === null ? $now : CarbonImmutable::instance($from)->utc();
+                if ($at->lt($now->subSeconds(self::SLACK_SECONDS))) {
+                    throw new CatalogChangeRejected('past');
+                }
+                $at = $at->max($now);
 
                 $step = DB::table('billing_discount_rules')->where('group_key', $groupKey)->where('basis', $basis)
                     ->where('min_value', $minValue)->whereNull('cancelled_at');
@@ -100,7 +100,7 @@ final readonly class ScheduleDiscountRule
                 if ($held !== null && $discountBp < Cast::int($held) && $applyTo === 'renewal'
                     && self::customers(Cast::string($groupKey)) > 0) {
                     $notice = CatalogSettings::noticeDays();
-                    $earliest = CarbonImmutable::now()->addDays($notice);
+                    $earliest = $now->addDays($notice);
                     if ($at->lt($earliest)) {
                         throw new CatalogChangeRejected('notice', ['days' => $notice, 'earliest' => $earliest->toIso8601String()]);
                     }
@@ -108,7 +108,7 @@ final readonly class ScheduleDiscountRule
 
                 DB::table('billing_discount_rules')->insert([
                     'group_key' => $groupKey, 'basis' => $basis, 'min_value' => $minValue, 'discount_bp' => $discountBp,
-                    'effective_from' => $at, 'apply_to' => $applyTo, 'created_by' => Cast::int($actor->getKey()),
+                    'effective_from' => Catalog::at($at), 'apply_to' => $applyTo, 'created_by' => Cast::int($actor->getKey()),
                 ]);
                 $version = CatalogSettings::bumpVersion();
 
@@ -121,7 +121,9 @@ final readonly class ScheduleDiscountRule
                 return ['effective_from' => $at, 'notice_days' => $notice];
             });
         } catch (UniqueConstraintViolationException) {
-            throw new CatalogChangeRejected('schedule_pending', ['group' => $group]);
+            // not a schedule waiting: under the group's lock one is refused above. Another row of the step
+            // starts at this very instant, written earlier in the same transaction
+            throw new CatalogChangeRejected('same_moment', ['group' => $group]);
         }
     }
 

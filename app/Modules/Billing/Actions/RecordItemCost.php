@@ -19,7 +19,8 @@ use Illuminate\Support\Facades\DB;
  * spec §2.2 b, §4, §12.2): integer VND, before tax, per month for a monthly item, per purchase for a
  * one-off. It is the price floor's input (PriceFloor). A cost is never edited or cancelled: a new row
  * from a later date replaces it. A date in the past would change the floor of prices already saved, so
- * it is refused (a minute of slack for the time the form took).
+ * it is refused (a minute of slack for the time the form took). "Now" is the database's, taken after the
+ * item's lock and stored to the microsecond (Catalog::now), like a price's.
  */
 final readonly class RecordItemCost
 {
@@ -40,23 +41,21 @@ final readonly class RecordItemCost
         if ($costVnd < 0 || $costVnd > self::MAX_COST) {
             throw new CatalogChangeRejected('invalid', ['field' => 'cost_vnd']);
         }
-        $now = CarbonImmutable::now();
-        // the same instant in UTC: a date is bound to the query without its offset
-        $at = $from === null ? $now : CarbonImmutable::instance($from)->utc();
-        if ($at->lt($now->subSeconds(self::SLACK_SECONDS))) {
-            throw new CatalogChangeRejected('past');
-        }
-        $at = $at->max($now);
-
-        DB::transaction(function () use ($actor, $code, $costVnd, $at): void {
+        DB::transaction(function () use ($actor, $code, $costVnd, $from): void {
             $item = Catalog::lockItem($code);
             $itemId = Cast::int($item->id);
-            if (DB::table('billing_item_costs')->where('item_id', $itemId)->where('effective_from', $at)->exists()) {
+            $now = Catalog::now();
+            $at = $from === null ? $now : CarbonImmutable::instance($from)->utc();
+            if ($at->lt($now->subSeconds(self::SLACK_SECONDS))) {
+                throw new CatalogChangeRejected('past');
+            }
+            $at = $at->max($now);
+            if (DB::table('billing_item_costs')->where('item_id', $itemId)->where('effective_from', Catalog::at($at))->exists()) {
                 throw new CatalogChangeRejected('cost_exists');
             }
 
             DB::table('billing_item_costs')->insert([
-                'item_id' => $itemId, 'effective_from' => $at, 'cost_vnd' => $costVnd, 'created_by' => Cast::int($actor->getKey()),
+                'item_id' => $itemId, 'effective_from' => Catalog::at($at), 'cost_vnd' => $costVnd, 'created_by' => Cast::int($actor->getKey()),
             ]);
 
             Catalog::audit($actor, 'billing.cost.recorded', [

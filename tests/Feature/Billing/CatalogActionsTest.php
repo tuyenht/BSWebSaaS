@@ -11,11 +11,13 @@ use App\Modules\Billing\Actions\SavePlanComposition;
 use App\Modules\Billing\Actions\ScheduleDiscountRule;
 use App\Modules\Billing\Actions\SchedulePrice;
 use App\Modules\Billing\Exceptions\CatalogChangeRejected;
+use App\Modules\Billing\Support\Catalog;
 use App\Modules\Billing\Support\PlanComposition;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Contracts\PriceFloor;
+use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Actions\ReorderPlans;
 use App\Modules\Tenancy\Actions\SavePlan;
 use App\Modules\Tenancy\Exceptions\FeatureChangeRejectedException;
@@ -120,6 +122,12 @@ function bkCostInForce(string $code, int $vnd): void
     DB::connection('pgsql_admin')->table('billing_item_costs')->insert([
         'item_id' => bkItemId($code), 'effective_from' => now()->subHour(), 'cost_vnd' => $vnd,
     ]);
+}
+
+/** Waits until the clock has just turned a second, so what follows at once runs within one second. */
+function bkNextSecond(): void
+{
+    usleep(1_000_000 - (int) CarbonImmutable::now()->format('u') + 20_000);
 }
 
 function bkCustomers(string $code, int $count): void
@@ -970,4 +978,26 @@ it('flags a plan discount outside 10–35% without overflowing on the largest pl
     expect(app(SchedulePrice::class)->handle($staff, $small, ['price_vnd' => 65_000, 'effective_from' => now()->addDay()])['warnings'])->toBe([]);
     app(CancelScheduledPrice::class)->handle($staff, $small);
     expect(app(SchedulePrice::class)->handle($staff, $small, ['price_vnd' => 36_000])['warnings'])->toBe(['discount_outside_range']);
+});
+
+it('starts a price saved without a date at the database\'s instant, so two saves of one item within a second both go through', function (): void {
+    $staff = bkStaff();
+    $code = bkFeature($staff, 'feature.news');
+
+    // within one second, as two staff saving one after the other: the newer price is the one in force
+    bkNextSecond();
+    expect(bkRefusal(fn () => app(SchedulePrice::class)->handle($staff, $code, ['price_vnd' => 50_000])))->toBeNull()
+        ->and(bkRefusal(fn () => app(SchedulePrice::class)->handle($staff, $code, ['price_vnd' => 60_000])))->toBeNull()
+        ->and(bkRefusal(fn () => app(RecordItemCost::class)->handle($staff, $code, 10_000)))->toBeNull()
+        ->and(bkRefusal(fn () => app(RecordItemCost::class)->handle($staff, $code, 12_000)))->toBeNull()
+        ->and(Cast::int(Catalog::priceInForce(bkItemId($code))?->price_vnd))->toBe(60_000)
+        ->and(app(PriceFloor::class)->floorFor($code, CarbonImmutable::now()))->toBe(12_000);
+
+    // two prices of one item in one transaction start at the same instant: refused for that, not as a
+    // schedule waiting, and nothing of the transaction is kept
+    expect(bkRefusal(fn () => DB::transaction(function () use ($staff, $code): void {
+        app(SchedulePrice::class)->handle($staff, $code, ['price_vnd' => 70_000]);
+        app(SchedulePrice::class)->handle($staff, $code, ['price_vnd' => 80_000]);
+    })))->toBe('same_moment')
+        ->and(DB::table('billing_item_prices')->where('item_id', bkItemId($code))->orderBy('id')->pluck('price_vnd')->all())->toBe([50_000, 60_000]);
 });

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support\Ai;
 
+use App\Modules\Billing\Support\Catalog;
 use App\Modules\Shared\Contracts\PriceFloor;
 use App\Modules\Shared\Support\Cast;
 use Carbon\CarbonImmutable;
@@ -39,8 +40,6 @@ final class CatalogPriceFloor implements PriceFloor
             return null;
         }
         $id = Cast::int($item->id);
-        // the same instant in UTC: a date is bound to the query without its offset
-        $at = $at->utc();
 
         return match ($item->kind) {
             'feature' => (bool) $item->is_included_everywhere ? null : $this->cost($id, $at),
@@ -69,7 +68,7 @@ final class CatalogPriceFloor implements PriceFloor
                 (select c.cost_vnd from billing_item_costs c where c.item_id = l.item_id and c.effective_from <= ?
                  order by c.effective_from desc, c.id desc limit 1) as cost_vnd
             from lines l',
-            [$planItemId, $planItemId, $at],
+            [$planItemId, $planItemId, Catalog::at($at)],
         );
 
         $known = false;
@@ -92,7 +91,7 @@ final class CatalogPriceFloor implements PriceFloor
 
     private function cost(int $itemId, CarbonImmutable $at): ?int
     {
-        $cost = DB::table('billing_item_costs')->where('item_id', $itemId)->where('effective_from', '<=', $at)
+        $cost = DB::table('billing_item_costs')->where('item_id', $itemId)->where('effective_from', '<=', Catalog::at($at))
             ->orderByDesc('effective_from')->orderByDesc('id')->value('cost_vnd');
 
         return $cost === null ? null : Cast::int($cost);
