@@ -19,7 +19,9 @@ use Illuminate\Support\Facades\DB;
  * (billing-pricing-spec §12.3; #1312 recommendations 4 and 5): a switch on, the pages limit at its widest.
  * The keys default to off (or one page) for everyone else, so without this a customer would lose them the
  * day code starts checking one. Run by the release that adds the keys (`--in-use` with `forms.attachments`),
- * before any code checks one, and again by the release that first checks one, before its code serves. For
+ * before any code checks one (exception: that release already gates adding a new drawing or picture field,
+ * so until its run after the reload finishes a new such field may be refused; existing fields keep
+ * working), and again by the release that first checks one, before its code serves. For
  * `forms.attachments` that is the release turning config('forms.attachments_by_plan') on: it runs
  * `--in-use --key=forms.attachments` twice, before the reload (ONEOFFS_PRE) and again after it, because a
  * website with no plan may have added drawing or picture fields meanwhile under the website pass's value,
@@ -42,7 +44,9 @@ use Illuminate\Support\Facades\DB;
  *    is for the websites using the kinds when a release that names the flag runs (the one adding the key
  *    and the one turning the switch on); a run without it never gives one, so a website that adds such a
  *    field through its plan afterwards keeps the plan's answer. One short transaction per website in its own tenant context, batches of 1,000 ids. The website
- *    pass then leaves the key out for those websites, so none is counted twice.
+ *    pass then leaves the key out for those websites, so none is counted twice. The release turning the switch
+ *    on must fence this pass so a website whose plan granted the key, and that added a field while the switch
+ *    was off, does not get a lasting value it would keep after a downgrade.
  *
  * A value already stored, on a plan or a website, is kept whatever it is (staff may have set it), so a
  * second run writes nothing. `--dry-run` writes nothing and ends with one line: the number of values a real

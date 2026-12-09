@@ -27,7 +27,8 @@ return [
     'file_kinds' => array_values(array_filter(array_map('trim', explode(',', (string) env('FORMS_FILE_KINDS', 'cad,img'))))),
     // Whether drawings and pictures follow the website's plan (`forms.attachments`). Off, every
     // website takes the kinds above, as before the key existed, so a worker that loads this code
-    // mid-deploy changes nothing. Adding a new drawing or picture field in «Biểu mẫu» asks the plan
+    // mid-deploy changes nothing for drawing and collecting (adding a new field may be refused until
+    // the release's keep run has finished; no data is lost). Adding a new drawing or picture field in «Biểu mẫu» asks the plan
     // whatever this says (FormFieldTypes::addableFileKinds); only drawing and collecting wait for it.
     // Turned on by a later code change (not the environment), one release after the step that keeps
     // the kinds for every website using them (billing:keep-existing-features --in-use) has run in
