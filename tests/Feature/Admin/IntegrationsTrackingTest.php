@@ -263,11 +263,13 @@ it('refuses a server-side switch the plan lost between switching it on and savin
     $admin = itrAdmin();
     itrServerSide(true);
     $page = app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($admin)->test(IntegrationsSettings::class)
-        ->call('toggleServerSide')->assertSet('serverSide', true));
+        ->call('toggleServerSide')->assertSet('serverSide', true)
+        ->call('toggle', 'ga4')->set('ids.ga4', 'G-ABC123DEF4')->set('secrets.ga4', 'ga4-api-secret-0123456789'));
 
     itrServerSide(false);
+    // the server-only token field hides with the switch: what was typed into it is forgotten
     app(Tenancy::class)->enter(1, fn () => $page->call('save')
-        ->assertSet('serverSide', false)->assertSet('toastTone', 'error'));
+        ->assertSet('serverSide', false)->assertSet('toastTone', 'error')->assertSet('secrets', []));
     expect(itrTracking()['server_side'] ?? false)->toBeFalse();
 });
 
@@ -292,6 +294,22 @@ it('keeps a fitting id edited on a switched-off tool and never lets a hidden one
     });
     expect(itrRows()['tawk']->public_id)->toBe('64f1a2b3c4d5e6f7a8b9c0d2/1hzzzzz')
         ->and(itrRows()['tawk']->enabled)->toBeFalse();
+
+    // a stored id the rules no longer take does not block switching the tool off: it is cleared
+    DB::connection('pgsql_admin')->table('site_integrations')->where('provider', 'tawk')->update(['public_id' => 'abc', 'enabled' => true]);
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        Livewire::actingAs($admin)->test(IntegrationsSettings::class)
+            ->call('toggle', 'tawk')->assertSet('ids.tawk', '')->call('save')->assertHasNoErrors()->assertSet('toastTone', 'success');
+    });
+    expect(itrRows()['tawk']->public_id)->toBeNull()->and(itrRows()['tawk']->enabled)->toBeFalse();
+    DB::connection('pgsql_admin')->table('site_integrations')->where('provider', 'tawk')->update(['public_id' => '64f1a2b3c4d5e6f7a8b9c0d2/1hzzzzz']);
+
+    // an id emptied before switching the tool off is removed
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        Livewire::actingAs($admin)->test(IntegrationsSettings::class)
+            ->call('toggle', 'tawk')->set('ids.tawk', '')->call('toggle', 'tawk')->call('save')->assertHasNoErrors();
+    });
+    expect(itrRows()['tawk']->public_id)->toBeNull();
 });
 
 it('forgets a token whose field hides, so «Đã lưu» never hides a dropped one', function (): void {
@@ -319,7 +337,7 @@ it('takes a token only for a tool that has one, and a server-only one only with 
             ->call('toggle', 'clarity')->set('ids.clarity', 'abcd123456')->set('secrets.clarity', ITR_TOKEN)
             ->assertSet('secrets', [])
             ->call('toggle', 'ga4')->set('ids.ga4', 'G-ABC123DEF4')->set('secrets.ga4', 'ga4-api-secret-0123456789')
-            ->call('save')->assertHasNoErrors();
+            ->assertSet('secrets', [])->call('save')->assertHasNoErrors();
         expect(SiteIntegration::query()->where('provider', 'ga4')->value('secret_last4'))->toBeNull();
 
         $page->call('toggleServerSide')->set('secrets.ga4', 'ga4-api-secret-0123456789')->call('save')->assertHasNoErrors();

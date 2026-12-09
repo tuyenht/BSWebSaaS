@@ -183,7 +183,8 @@ final class IntegrationsSettings extends Component
             unset($this->secretReplace[$provider], $this->secrets[$provider]);
             $id = trim((string) ($this->ids[$provider] ?? ''));
             if ($id !== '' && ! TrackingProviders::accepts($provider, $id)) {
-                $this->ids[$provider] = (string) (app(SiteIntegrations::class)->all()[$provider]->public_id ?? '');
+                $saved = (string) (app(SiteIntegrations::class)->all()[$provider]->public_id ?? '');
+                $this->ids[$provider] = TrackingProviders::accepts($provider, $saved) ? $saved : '';
             }
         }
     }
@@ -199,12 +200,17 @@ final class IntegrationsSettings extends Component
         }
         $this->serverSide = ! $this->serverSide;
         if (! $this->serverSide) {
-            // the server-only token fields hide with it: forget what was typed into them
-            foreach (self::TOKEN_NAMES as $tool => $token) {
-                if ($token[1]) {
-                    unset($this->secrets[$tool], $this->secretReplace[$tool]);
-                    $this->resetErrorBag('secrets.'.$tool);
-                }
+            $this->forgetServerTokens();
+        }
+    }
+
+    /** The server-only token fields hide with server-side: forget what was typed into them. */
+    private function forgetServerTokens(): void
+    {
+        foreach (self::TOKEN_NAMES as $tool => $token) {
+            if ($token[1]) {
+                unset($this->secrets[$tool], $this->secretReplace[$tool]);
+                $this->resetErrorBag('secrets.'.$tool);
             }
         }
     }
@@ -305,7 +311,8 @@ final class IntegrationsSettings extends Component
             return;
         }
 
-        if (! is_string($value)) {
+        // a token for a field that is not drawn (its tool or server-side is off) is not kept
+        if (! is_string($value) || ! $this->secretShown($tool)) {
             unset($this->secrets[$tool]);
 
             return;
@@ -360,6 +367,7 @@ final class IntegrationsSettings extends Component
         $saved = $this->savedTracking();
         if ($this->serverSide && ! $saved['server_side'] && ! $this->serverSideAllowed()) {
             $this->serverSide = false;
+            $this->forgetServerTokens();
             $this->notify(__('admin.int.server_locked'), 'error');
 
             return false;
@@ -670,8 +678,14 @@ final class IntegrationsSettings extends Component
             $on = (bool) ($this->on[$tool] ?? false);
             $id = trim((string) ($this->ids[$tool] ?? ''));
             $row = $rows[$tool] ?? null;
-            // an off tool's id that does not fit (its field is hidden) leaves the saved id as it was
-            $id = $id !== '' && TrackingProviders::accepts($tool, $id) ? $id : ($on ? null : $row?->public_id);
+            // an emptied field clears the id; an off tool's id that does not fit (its field is hidden)
+            // leaves the saved id as it was
+            $id = match (true) {
+                $id === '' => null,
+                TrackingProviders::accepts($tool, $id) => $id,
+                // a stored id the rules no longer take is not written back: the switch-off clears it
+                default => ! $on && $row !== null && TrackingProviders::accepts($tool, (string) $row->public_id) ? $row->public_id : null,
+            };
             $strategy = $on ? ($this->strategy[$tool] ?? null) : null;
             $scope = $on ? ($this->scope[$tool] ?? null) : null;
             $sample = $on && isset($this->sample[$tool]) ? (int) $this->sample[$tool] : null;
