@@ -18,7 +18,8 @@ namespace App\Modules\Storefront\Tracking;
  *    nothing on the visitor's device until they ask for it);
  *  - `server` says it can also be sent from the server;
  *  - `secret` names the server-only token it takes;
- *  - `csp` lists the hosts its script loads from;
+ *  - `csp` lists the hosts its script loads from, as the page summarises them (the board's list);
+ *    what a storefront page actually allows, per directive, is cspSources();
  *  - `heavy` marks a widget that is best loaded on a click;
  *  - `intl` marks a foreign-market tool;
  *  - `replay` marks session recording with a sampled share;
@@ -65,6 +66,41 @@ final class TrackingProviders
             'snapchat' => $tool('Snap Pixel', 'intl', '/^[a-z0-9-]{8,}$/i', 'marketing', ['sc-static.net'], 18, ['server', 'secret']),
             'reddit' => $tool('Reddit Pixel', 'intl', '/^t2_[a-z0-9]+$/i', 'marketing', ['*.reddit.com'], 16),
         ];
+    }
+
+    /**
+     * The tools a storefront page prints today, and per directive the sources each needs in the
+     * page's Content-Security-Policy, as Google's guide «Use a Content Security Policy» for the Google
+     * tag lists them (developers.google.com/tag-platform/security/guides/csp: Google Analytics with
+     * Ads features, and Google Ads conversions and remarketing; read 09/12/2026). No wildcard on the
+     * right of a host is possible in CSP, so the guide's google.<TLD> is named one by one: Vietnam's
+     * here; one a visitor abroad reaches shows up in the Report-Only round (/_csp-report) before the
+     * list is enforced. A host the guide's `*.google.com` already covers is not listed again.
+     */
+    private const array CSP_SOURCES = [
+        'ga4' => [
+            'script-src' => ['https://www.googletagmanager.com'],
+            'img-src' => ['https://www.googletagmanager.com', 'https://*.google-analytics.com', 'https://*.g.doubleclick.net', 'https://*.google.com', 'https://*.google.com.vn'],
+            'connect-src' => ['https://www.googletagmanager.com', 'https://*.google-analytics.com', 'https://*.g.doubleclick.net', 'https://*.google.com', 'https://*.google.com.vn', 'https://pagead2.googlesyndication.com'],
+            'frame-src' => ['https://www.googletagmanager.com'],
+        ],
+        'gads' => [
+            'script-src' => ['https://www.googletagmanager.com', 'https://www.googleadservices.com', 'https://www.google.com'],
+            'img-src' => ['https://www.googletagmanager.com', 'https://www.googleadservices.com', 'https://googleads.g.doubleclick.net', 'https://pagead2.googlesyndication.com', 'https://www.google.com', 'https://www.google.com.vn'],
+            'connect-src' => ['https://www.googletagmanager.com', 'https://www.googleadservices.com', 'https://googleads.g.doubleclick.net', 'https://pagead2.googlesyndication.com', 'https://www.google.com', 'https://www.google.com.vn', 'https://ad.doubleclick.net'],
+            'frame-src' => ['https://www.googletagmanager.com'],
+        ],
+    ];
+
+    /**
+     * The sources a storefront page that prints the tool adds to its policy, per directive; empty for
+     * a tool the storefront does not print yet.
+     *
+     * @return array<'script-src'|'img-src'|'connect-src'|'frame-src', list<string>>
+     */
+    public static function cspSources(string $key): array
+    {
+        return self::CSP_SOURCES[$key] ?? [];
     }
 
     /** @return Provider|null */

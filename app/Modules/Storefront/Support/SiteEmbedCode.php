@@ -4,9 +4,6 @@ declare(strict_types=1);
 
 namespace App\Modules\Storefront\Support;
 
-use App\Modules\Shared\Support\Cast;
-use App\Modules\Shared\Support\PreviewMode;
-use App\Modules\Tenancy\Context\ResolvedHost;
 use App\Modules\Theme\Theming\StorefrontSettings;
 use Carbon\CarbonImmutable;
 use Throwable;
@@ -19,11 +16,10 @@ use Throwable;
  *   {"on": bool, "code": {"head": "…", "body_top": "…", "body_end": "…", "foot": "…"},
  *    "acknowledged_at": "<UTC ISO 8601>"|null, "acknowledged_by": <user id>|null}
  *
- * The code runs only where it cannot reach a signed-in session: the admin lives on the same host
- * (/admin), so a request that carries a session (a signed-in member, a visitor whose form was just
- * sent: StorefrontSession) gets none of it, and neither does a preview, a request with no resolved
- * website host (a job, a command) or a page the layout does not print it on (the 404, the website's
- * state pages, maintenance). Switched off, the code is kept but never printed: the way back when a
+ * The code runs only where it cannot reach a signed-in session (ThirdPartyCode, the rule the
+ * website's tracking tags share): no request that carries a session, no preview, no request with no
+ * resolved website host, and no page the layout does not print it on (the 404, the website's state
+ * pages, maintenance). Switched off, the code is kept but never printed: the way back when a
  * pasted code breaks the website.
  *
  * Read through the storefront's one settings read (StorefrontSettings): a page pays no query for it.
@@ -131,14 +127,7 @@ final class SiteEmbedCode
      */
     private function decide(): array
     {
-        $request = request();
-        // the cookie as well as the session: a request that brings a session cookie is a member's or
-        // a form sender's even where no session was started for it
-        if ($request->hasSession()
-            || $request->cookies->has(Cast::string(config('session.cookie')))
-            || PreviewMode::on()
-            || ! $request->attributes->get(ResolvedHost::class) instanceof ResolvedHost
-            || ! $request->isMethodCacheable()) {
+        if (! ThirdPartyCode::mayRun(request())) {
             return [];
         }
 

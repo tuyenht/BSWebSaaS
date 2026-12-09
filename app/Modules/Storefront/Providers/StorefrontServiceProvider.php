@@ -18,6 +18,7 @@ use App\Modules\Storefront\EdgeCache\PageEndTime;
 use App\Modules\Storefront\EdgeCache\PurgeOnPublicChange;
 use App\Modules\Storefront\Support\DrawerProducts;
 use App\Modules\Storefront\Support\SiteEmbedCode;
+use App\Modules\Storefront\Tracking\GoogleTag;
 use App\Modules\Tenancy\Events\DomainNeedsAttention;
 use App\Modules\Tenancy\Events\PlanGrantsChanged;
 use App\Modules\Tenancy\Events\PublicSiteChanged;
@@ -52,6 +53,8 @@ final class StorefrontServiceProvider extends ServiceProvider
         $this->app->scoped(DrawerProducts::class);
         // Per request: whether this response printed the site's embed code (its CSP follows it).
         $this->app->scoped(SiteEmbedCode::class);
+        // Per request: whether this response printed the website's Google tags (its CSP follows them).
+        $this->app->scoped(GoogleTag::class);
         // Per request: the end time of the item the page shows, which caps how long the edge keeps it.
         $this->app->scoped(PageEndTime::class);
     }
