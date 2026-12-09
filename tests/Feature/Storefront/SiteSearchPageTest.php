@@ -298,7 +298,7 @@ it('turns the search off everywhere with the header setting: no button, no 404 b
     spSite(2, ['search' => 'yes']);
     $missing = $this->get('http://b.test/khong-co-trang-nay')->assertNotFound()->getContent();
     expect($missing)->toContain('<div class="sf-404__search">')
-        ->toContain('<label class="sf-sform__label" for="sf-404-q">Tìm trên website</label>')
+        ->toContain('<label class="sf-sform__label" for="sf-404-q">Tìm trong website</label>')
         ->toContain('<form class="sf-sform" role="search" action="/tim-kiem" method="get" data-suggest="/tim-kiem/goi-y" data-suggest-js="');
 });
 
@@ -376,9 +376,9 @@ it('draws the header’s magnifier after the menu behind a line, and the panel a
         ->toContain('<span class="sf-tip" aria-hidden="true">Tìm kiếm</span>')
         ->toContain('<div class="sf-spanel" id="sf-search-panel" role="dialog" aria-label="Tìm kiếm" hidden data-search-panel>')
         ->toContain('<form class="sf-sform sf-sform--panel" role="search" action="/tim-kiem" method="get" data-suggest="/tim-kiem/goi-y" data-suggest-js="')
-        ->toContain('placeholder="Tìm sản phẩm, dịch vụ, dự án, tin tức…" aria-label="Tìm trên website"')
+        ->toContain('placeholder="Tìm sản phẩm, dịch vụ, dự án, tin tức…" aria-label="Tìm trong website"')
         ->toContain('maxlength="100"')
-        ->toContain('<button type="submit" class="sf-sfield__go">Tìm</button>')
+        ->toContain('<button type="submit" class="sf-sfield__go">Tìm kiếm</button>')
         ->toContain('aria-label="Đóng tìm kiếm" data-search-close>')
         ->toContain('<p class="sf-spanel__label" id="sf-search-quick" data-search-quick>Gợi ý nhanh</p>')
         ->toContain('<li><a class="sf-schip" href="/san-pham">Sản phẩm</a></li>');
