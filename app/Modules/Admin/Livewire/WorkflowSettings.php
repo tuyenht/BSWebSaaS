@@ -26,6 +26,7 @@ use App\Modules\Workflow\Models\Workflow;
 use App\Modules\Workflow\Registry\WorkflowTemplateRegistry;
 use Closure;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
@@ -368,7 +369,7 @@ final class WorkflowSettings extends Component
     {
         return $this->site ??= Site::query()
             ->where('ulid', $this->siteUlid)
-            ->firstOrFail(['id', 'ulid', 'name', 'tenant_id']);
+            ->firstOrFail(['id', 'ulid', 'name', 'tenant_id', 'plan_id']);
     }
 
     /**
@@ -453,8 +454,8 @@ final class WorkflowSettings extends Component
 
     /**
      * The site being edited (from site(), already read this request), its customer's public key and
-     * the plan it is on — one query for those two (tenants is a platform table, no RLS); the plan
-     * may be missing and the page says so.
+     * the plan it is on (the one it carries, else its customer's, as Entitlement reads it) — one query
+     * for those two (tenants is a platform table, no RLS); the plan may be missing and the page says so.
      *
      * @return array{key: string, name: string, tenant_ulid: string|null, plan: string|null}
      */
@@ -462,7 +463,9 @@ final class WorkflowSettings extends Component
     {
         $site = $this->site();
         $row = DB::table('tenants')
-            ->leftJoin('plans', 'tenants.plan_id', '=', 'plans.id')
+            ->leftJoin('plans', fn (JoinClause $join): JoinClause => $site->plan_id === null
+                ? $join->on('tenants.plan_id', '=', 'plans.id')
+                : $join->where('plans.id', '=', $site->plan_id))
             ->where('tenants.id', $site->tenant_id)
             ->first(['tenants.ulid as tenant_ulid', 'plans.name as plan_name']);
 

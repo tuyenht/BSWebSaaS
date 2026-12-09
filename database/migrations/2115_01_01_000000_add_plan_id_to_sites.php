@@ -6,8 +6,8 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * Every website carries the plan it is on, `sites.plan_id`, next to its customer's (`tenants.plan_id`).
- * This is the expand step only: nothing reads the column yet, so behaviour is unchanged. The customer's
- * plan stays the one source of truth; ChangeCustomerPlan writes both in one transaction (every website
+ * This is the expand step: this file only adds the column (Entitlement reads it from a later change on,
+ * falling back to the customer's plan while it is NULL). The customer's plan stays the one source of truth; ChangeCustomerPlan writes both in one transaction (every website
  * of the customer, trashed ones included), ProvisionSite gives a new website its customer's plan, and
  * `tenancy:backfill-site-plans` fills the websites that existed before (a release one-off). A later
  * change moves the readers over and then drops what is no longer needed (the contract step).
@@ -42,7 +42,9 @@ use Illuminate\Support\Facades\DB;
  * triggers there). down() locks `sites` first, the order every request reads them in (the domain
  * lookup, then the plan): holding `plans` while waiting for `sites` would stop every reader of plans
  * behind it, and a request already reading sites that then asks for plans would close a deadlock that
- * Postgres may settle by failing the request. Its waits are bounded and retried the same way.
+ * Postgres may settle by failing the request. Once it holds `sites`, every request queues behind it,
+ * so it waits for `plans` only $heldLockWait, then lets go and tries again; its other waits are bounded
+ * and retried the same way.
  */
 return new class extends Migration
 {
@@ -53,6 +55,9 @@ return new class extends Migration
 
     /** How long a step waits for its table locks. A test may shorten it. */
     public string $lockWait = '3s';
+
+    /** How long down() waits for `plans` while it already holds `sites` (every request waits meanwhile). */
+    public string $heldLockWait = '500ms';
 
     /** How many times a step that ran out of lock wait is tried in all. */
     public int $attempts = 5;
@@ -84,9 +89,15 @@ return new class extends Migration
         }
 
         $this->briefly('dropping sites.plan_id', function (): void {
-            // sites before plans, the order requests read them in; dropping the key then takes plans
+            // sites before plans, the order requests read them in
             DB::statement('LOCK TABLE sites IN ACCESS EXCLUSIVE MODE');
-            DB::statement('ALTER TABLE sites DROP CONSTRAINT IF EXISTS '.self::FOREIGN_KEY);
+            if ($this->foreignKeyExists()) {
+                // every request now queues behind sites: wait for plans only briefly, then retry
+                DB::select('SELECT set_config(?, ?, true)', ['lock_timeout', $this->heldLockWait]);
+                // what dropping the key takes on plans anyway (it removes the key's triggers there)
+                DB::statement('LOCK TABLE plans IN ACCESS EXCLUSIVE MODE');
+                DB::statement('ALTER TABLE sites DROP CONSTRAINT '.self::FOREIGN_KEY);
+            }
             DB::statement('ALTER TABLE sites DROP COLUMN IF EXISTS plan_id');
         });
     }
@@ -120,7 +131,7 @@ return new class extends Migration
                 }
                 if ($try >= $this->attempts) {
                     throw new RuntimeException(sprintf(
-                        'sites.plan_id: %s (%s) while %s, on try %d of %d: another transaction held sites or plans for more than %s, or took them in the other order. '
+                        'sites.plan_id: %s (%s) while %s, on try %d of %d: another transaction held sites or plans for more than %s (plans, while down() holds sites: %s), or took them in the other order. '
                         .'Nothing was changed by this step. Run the migration again when traffic is quieter; to see what held it: '
                         ."SELECT pid, state, xact_start, left(query, 80) FROM pg_stat_activity WHERE xact_start < now() - interval '3 seconds' ORDER BY xact_start.",
                         self::RETRYABLE[$code],
@@ -129,6 +140,7 @@ return new class extends Migration
                         $try,
                         $this->attempts,
                         $this->lockWait,
+                        $this->heldLockWait,
                     ), 0, $e);
                 }
                 usleep($this->pause);
