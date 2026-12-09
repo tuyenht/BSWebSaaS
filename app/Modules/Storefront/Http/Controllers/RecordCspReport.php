@@ -19,8 +19,17 @@ use Symfony\Component\HttpFoundation\Response;
  * Public like /_view and /_click: no session, no cookie, no CSRF token; the website is the host's.
  * Each report becomes one compact log line — the website, the directive, the blocked origin (never
  * its path or query) and the page's path (never its query) — and nothing is stored: a page address
- * or a blocked address can carry a visitor's data in its query. A body over MAX_BODY answers 413, an
- * address past its limit on that website 429; anything unreadable is dropped with 204.
+ * or a blocked address can carry a visitor's data in its query.
+ *
+ * Limits, in this order: an address past its limit across every website (MAX_ATTEMPTS_PER_ADDRESS)
+ * or on this website (MAX_ATTEMPTS) answers 429; otherwise the report counts against both before its
+ * size is looked at, so an oversized body is not a free try. A body over MAX_BODY answers 413 — by
+ * its Content-Length, and by reading at most MAX_BODY + 1 bytes, so a body sent without a length
+ * (chunked) is never read past the cap here. (A body typed as JSON — the Reporting API shape — is read
+ * whole by the framework as it builds the request, before any route, as for every JSON POST; only a
+ * limit in front of PHP caps that. The report-uri policy browsers send here is application/csp-report.)
+ * A website logs at most MAX_LINES_PER_SITE lines a minute, whoever sends them; past that its
+ * reports are dropped with 204, like anything unreadable.
  */
 final readonly class RecordCspReport
 {
@@ -29,6 +38,12 @@ final readonly class RecordCspReport
 
     /** Reports one address may send to one website in DECAY_SECONDS. */
     public const int MAX_ATTEMPTS = 20;
+
+    /** Reports one address may send across every website in DECAY_SECONDS (one host header per website is free to pick). */
+    public const int MAX_ATTEMPTS_PER_ADDRESS = 60;
+
+    /** Log lines one website may write in DECAY_SECONDS, from every address together. */
+    public const int MAX_LINES_PER_SITE = 120;
 
     private const int DECAY_SECONDS = 60;
 
@@ -44,26 +59,46 @@ final readonly class RecordCspReport
     /** The current site arrives per call, never through the constructor: it is request-scoped (Octane). */
     public function __invoke(Request $request, CurrentSite $site): Response
     {
-        if ((int) $request->headers->get('Content-Length', '0') > self::MAX_BODY) {
+        $address = $request->ip() ?? 'unknown';
+        $throttles = [
+            'csp-report-ip:'.$address => self::MAX_ATTEMPTS_PER_ADDRESS,
+            'csp-report:'.$site->id().':'.$address => self::MAX_ATTEMPTS,
+        ];
+        foreach ($throttles as $key => $max) {
+            if (RateLimiter::tooManyAttempts($key, $max)) {
+                return response()->noContent(Response::HTTP_TOO_MANY_REQUESTS);
+            }
+        }
+        foreach (array_keys($throttles) as $key) {
+            RateLimiter::hit($key, self::DECAY_SECONDS);
+        }
+
+        $body = (int) $request->headers->get('Content-Length', '0') > self::MAX_BODY ? null : $this->read($request);
+        if ($body === null) {
             return response()->noContent(Response::HTTP_REQUEST_ENTITY_TOO_LARGE);
         }
 
-        $throttle = 'csp-report:'.$site->id().':'.($request->ip() ?? 'unknown');
-        if (RateLimiter::tooManyAttempts($throttle, self::MAX_ATTEMPTS)) {
-            return response()->noContent(Response::HTTP_TOO_MANY_REQUESTS);
-        }
-        RateLimiter::hit($throttle, self::DECAY_SECONDS);
-
-        $body = $request->getContent();
-        if (strlen($body) > self::MAX_BODY) {
-            return response()->noContent(Response::HTTP_REQUEST_ENTITY_TOO_LARGE);
-        }
-
+        $lines = 'csp-report-lines:'.$site->id();
         foreach (array_slice($this->violations($body), 0, self::MAX_ENTRIES) as $violation) {
+            if (RateLimiter::tooManyAttempts($lines, self::MAX_LINES_PER_SITE)) {
+                break;
+            }
+            RateLimiter::hit($lines, self::DECAY_SECONDS);
             Log::warning('csp-report', ['site_id' => $site->id(), ...$violation]);
         }
 
         return response()->noContent();
+    }
+
+    /** The body, read from its stream no further than one byte past MAX_BODY; null when it is longer. */
+    private function read(Request $request): ?string
+    {
+        $body = stream_get_contents($request->getContent(true), self::MAX_BODY + 1);
+        if ($body === false) {
+            return '';
+        }
+
+        return strlen($body) <= self::MAX_BODY ? $body : null;
     }
 
     /**
