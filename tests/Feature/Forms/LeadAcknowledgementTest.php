@@ -4,6 +4,9 @@ use App\Modules\Admin\Listeners\SendLeadAcknowledgement;
 use App\Modules\Admin\Notifications\LeadAcknowledgementNotification;
 use App\Modules\Admin\Support\Mail\MailKinds;
 use App\Modules\Admin\Support\Mail\MailTemplateStore;
+use App\Modules\Admin\Support\MailHostGuard;
+use App\Modules\Admin\Support\SecretCipher;
+use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Forms\Events\LeadReceived;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
@@ -189,12 +192,16 @@ it('greets with a plain word when the name reads like an address', function (str
     'too long' => [str_repeat('Ánh ', 20), 'bạn'],
     'a spaced domain with any ending' => ['spam . club', 'bạn'],
     'a letter that imitates a dot' => ['vaytienꓸcom', 'bạn'],
+    'a Latin letter that imitates a dot' => ['vaytienꞏcom', 'bạn'],
+    'a Latin ordinal sign' => ['spamºcom', 'bạn'],
+    'a Korean letter that imitates a dot' => ['vaytienㆍcom', 'bạn'],
     'a word with a dot' => ['Mr. Bình', 'bạn'],
     'a plain name' => ['Nguyễn Văn A. Bình', 'Nguyễn Văn A. Bình'],
     'an apostrophe' => ["O'Neil Trần", "O'Neil Trần"],
     'initials' => ['Nguyễn T. Ly', 'Nguyễn T. Ly'],
     'a short last word' => ['Lê V. To', 'Lê V. To'],
     'Japanese' => ['山田 太郎', '山田 太郎'],
+    'Korean' => ['김민준', '김민준'],
     'one line' => ["Khách\nA", 'Khách A'],
 ]);
 
@@ -266,6 +273,37 @@ it('falls back to the original wording when the template cannot be read', functi
     expect($armed)->toBeFalse()
         ->and($mail)->toContain('Cảm ơn bạn đã liên hệ')
         ->and($mail)->not->toContain('Lời riêng của website');
+});
+
+it('sends at most six a day to one mailbox from the whole platform', function (): void {
+    Queue::fake();
+
+    foreach (range(1, 7) as $n) {
+        // As if each came from another website, hours apart: only the day's count is left in the way.
+        RateLimiter::clear('lead-ack:1:'.hash('sha256', 'victim@example.test'));
+        RateLimiter::clear('lead-ack:any:'.hash('sha256', 'victim@example.test'));
+        RateLimiter::clear('lead-submit:'.app(Tenancy::class)->enter(1, fn () => Form::query()->value('id')).'|127.0.0.1');
+        lackSubmit(['email' => "victim+{$n}@example.test"]);
+    }
+
+    expect(lackQueued())->toHaveCount(6);
+});
+
+it('does not cap a website that sends through its own mail server', function (): void {
+    DB::connection('pgsql_admin')->table('site_features')->insert(['site_id' => 1, 'feature_key' => 'mail.platform_daily', 'value' => '1', 'created_at' => now(), 'updated_at' => now()]);
+    app()->instance(MailHostGuard::class, new MailHostGuard(fn (string $host): array => ['93.184.216.34']));
+    app(Tenancy::class)->enter(1, fn () => app(SettingsRepository::class)->put('email', 'config', [
+        'provider' => 'other', 'method' => 'smtp_password', 'from_address' => 'info@anvinh.test',
+        'smtp' => ['host' => 'smtp.anvinh.test', 'port' => 587, 'encryption' => 'tls', 'username' => 'u', 'password' => SecretCipher::encrypt('own')],
+    ]));
+    Queue::fake();
+
+    foreach ([1, 2, 3] as $n) {
+        RateLimiter::clear('lead-submit:'.app(Tenancy::class)->enter(1, fn () => Form::query()->value('id')).'|127.0.0.1');
+        lackSubmit(['email' => "khach{$n}@example.test"]);
+    }
+
+    expect(lackQueued())->toHaveCount(3);
 });
 
 it('sends a website no more confirmations a day than its daily mail limit', function (): void {
