@@ -3,6 +3,7 @@
     'active' => null,
     'model',
     'label',
+    'trashEnd' => true,
 ])
 @php
     // The status-group row of a record list (canvas .sx-grp, K69), shown from 900px; below that the
@@ -20,6 +21,9 @@
     // the same as the status pill on its rows; the label beside it says what the number is.
     // $active: the chosen group's key. $model: the host Livewire property a click sets.
     // $label: the row's name, e.g. "Nhóm tệp".
+    // $trashEnd: false keeps Trash where $groups puts it, right after the group before it, with no gap and
+    // "Khác" after the last group (board c-chuyen-huong: «Đang dùng · Có cảnh báo · Thùng rác»); Trash stays
+    // pinned in the row and keeps its own colours either way.
     //
     // "Khác" opens with Enter, Space or ↓; ↑ ↓ move through it; Esc closes it and focus returns to it.
     // A screen's guide points at it as data-guide="tabs-more" (a step that drops while it is hidden).
@@ -32,6 +36,7 @@
     x-data="{
         over: [],
         open: false,
+        trashEnd: @js((bool) $trashEnd),
         left: 0,
         stopMorph: null,
         stopSize: null,
@@ -39,7 +44,7 @@
         fits() {
             const row = this.$refs.row, trash = row.querySelector(':scope > [data-trash]');
             if (row.scrollWidth > row.clientWidth) return false;
-            if (! trash) return true;
+            if (! trash || ! this.trashEnd) return true;
             const before = [...row.children].filter((el) => el !== trash && ! el.hidden && el.offsetLeft < trash.offsetLeft);
             const end = Math.max(0, ...before.map((el) => el.offsetLeft + el.offsetWidth));
             return trash.offsetLeft - end >= 2 * parseFloat(getComputedStyle(document.documentElement).fontSize);
@@ -100,7 +105,7 @@
     {{ $attributes->merge(['class' => 'relative hidden min-w-0 border-b border-border min-[900px]:block']) }}
 >
     <div x-ref="row" class="flex min-w-0 flex-nowrap items-end gap-1 overflow-hidden px-3 pt-1">
-        @foreach ([...array_filter($groups, fn (array $g): bool => ! ($g['trash'] ?? false)), null, ...array_filter($groups, fn (array $g): bool => $g['trash'] ?? false)] as $group)
+        @foreach ($trashEnd ? [...array_filter($groups, fn (array $g): bool => ! ($g['trash'] ?? false)), null, ...array_filter($groups, fn (array $g): bool => $g['trash'] ?? false)] : [...$groups, null] as $group)
             @if ($group === null)
                 <div x-ref="more" hidden class="relative shrink-0">
                     <button type="button" x-ref="moreButton" data-guide="tabs-more"
@@ -120,7 +125,7 @@
                     wire:click="{{ $setter($group['key']) }}"
                     @class([
                         '-mb-px inline-flex min-h-control shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-2.5 text-body transition-colors any-pointer-coarse:min-h-hit',
-                        'ms-auto' => $group['trash'] ?? false,
+                        'ms-auto' => $trashEnd && ($group['trash'] ?? false),
                         'border-transparent font-medium text-text-muted hover:text-text-strong' => ! $on,
                         'border-primary-text font-bold text-primary-text' => $on && ! ($group['trash'] ?? false),
                         'border-danger-text font-bold text-danger-text' => $on && ($group['trash'] ?? false),

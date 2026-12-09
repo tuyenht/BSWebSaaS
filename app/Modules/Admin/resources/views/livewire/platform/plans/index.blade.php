@@ -20,6 +20,9 @@
     };
     $empty = 'flex flex-col items-center gap-2 border-t border-border px-4 py-8 text-center text-body text-text-muted';
     $h3 = 'm-0 text-[calc(0.9375rem+var(--user-text-boost))] font-semibold text-text-strong';
+    // drag a plan by its ⠿ handle (board «Gói & tính năng» .gt-grip) while nothing filters the list and there is something to
+    // reorder; the handle is hidden on touch screens, where ⋯ › Chuyển lên / Chuyển xuống does the same
+    $sortable = ! $filtering && count($all) > 1;
 @endphp
 <div class="flex flex-col gap-4">
     @if (! $canPlans && ! $canTypes)
@@ -110,7 +113,7 @@
                 </div>
             </div>
             <p class="m-0 flex items-start gap-2 px-4 pt-3 text-caption text-text-muted">
-                <x-bs-admin::icon name="ri-information" class="mt-0.5 size-4 shrink-0" />
+                <x-bs-admin::icon :name="$sortable ? 'ri-draggable' : 'ri-information'" class="mt-0.5 size-4 shrink-0" />
                 <span>{{ $filtering ? __('admin.plans_order_hint_filtering') : __('admin.plans_order_hint') }}</span>
             </p>
             @if ($filtering)
@@ -127,10 +130,10 @@
             @endif
 
             {{-- one grid on a wide card: the header and every row take its columns (subgrid), so each heading stands over its cells
-                 even though a row's actions (Sửa + ⋯) are wider than the word «Thao tác» --}}
-            <div class="mt-3 @min-[52rem]/pl:grid @min-[52rem]/pl:grid-cols-[minmax(10rem,1.3fr)_minmax(9rem,0.9fr)_minmax(8rem,0.9fr)_minmax(10rem,2fr)_auto] @min-[52rem]/pl:gap-x-3">
+                 even though a row's actions (Sửa + ⋯) are wider than the word «Thao tác»; the first column holds the drag handles --}}
+            <div class="mt-3 @min-[52rem]/pl:grid @min-[52rem]/pl:grid-cols-[auto_minmax(10rem,1.3fr)_minmax(9rem,0.9fr)_minmax(8rem,0.9fr)_minmax(10rem,2fr)_auto] @min-[52rem]/pl:gap-x-3">
                 <div class="hidden gap-3 border-y border-border bg-surface-muted px-4 py-2 text-caption font-semibold text-text-muted @min-[52rem]/pl:col-span-full @min-[52rem]/pl:grid @min-[52rem]/pl:grid-cols-subgrid" aria-hidden="true">
-                    <span>{{ __('admin.plans_col_plan') }}</span><span>{{ __('admin.plans_col_sold') }}</span><span>{{ __('admin.plans_col_customers') }}</span><span>{{ __('admin.plans_col_features') }}</span><span class="text-end">{{ __('admin.plans_col_actions') }}</span>
+                    <span></span><span>{{ __('admin.plans_col_plan') }}</span><span>{{ __('admin.plans_col_sold') }}</span><span>{{ __('admin.plans_col_customers') }}</span><span>{{ __('admin.plans_col_features') }}</span><span class="text-end">{{ __('admin.plans_col_actions') }}</span>
                 </div>
 
                 <div wire:loading.delay wire:target="search,filter,per,page,previousPage,nextPage,clearFilters" class="w-full @min-[52rem]/pl:col-span-full">
@@ -164,54 +167,68 @@
                         </div>
                     @endif
 
-                    @foreach ($rows as $row)
-                        @php
-                            $at = array_search($row['key'], $order, true);
-                            $first = $at === 0;
-                            $last = $at === count($order) - 1;
-                        @endphp
-                        <div wire:key="plan-{{ $row['key'] }}" class="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-2 border-b border-border px-4 py-3 @min-[52rem]/pl:grid-cols-subgrid">
-                            <div class="min-w-0">
-                                <div class="font-semibold text-text-strong [overflow-wrap:anywhere]">{{ $row['name'] }}</div>
-                                <div class="{{ $sub }}">{{ __('admin.plans_position', ['n' => $row['pos']]) }}</div>
+                    {{-- only the rows sit in the sorting list, so the place a row is dropped at is its place on this page. wire:sort
+                         starts when the element is first set up, so the list is a new element (its own wire:key) whenever the
+                         drag turns on or off, rather than the same one gaining or losing the attribute --}}
+                    <div wire:key="plans-sort-{{ $sortable ? 'on' : 'off' }}" class="@min-[52rem]/pl:grid @min-[52rem]/pl:grid-cols-subgrid @min-[52rem]/pl:*:col-span-full" @if ($sortable) wire:sort="sortPlan" @endif>
+                        @foreach ($rows as $row)
+                            @php
+                                $at = array_search($row['key'], $order, true);
+                                $first = $at === 0;
+                                $last = $at === count($order) - 1;
+                            @endphp
+                            <div wire:key="plan-{{ $row['key'] }}" @if ($sortable) wire:sort:item="{{ $row['key'] }}" @endif class="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-2 border-b border-border bg-surface px-4 py-3 @min-[52rem]/pl:grid-cols-subgrid">
+                                {{-- the handle and the name share the first box on a narrow card; on a wide one the box steps aside and each
+                                     takes its own column, the name pinned to the second so it stays there when touch hides the handle --}}
+                                <div class="flex min-w-0 items-center gap-2 @min-[52rem]/pl:contents">
+                                    <span @if ($sortable) wire:sort:handle title="{{ __('admin.fc.drag') }}" @elseif ($filtering) title="{{ __('admin.plans_drag_off') }}" @endif aria-hidden="true"
+                                          @class(['inline-flex h-8 w-6 shrink-0 items-center justify-center text-[calc(1.125rem+var(--user-text-boost))] text-text-muted any-pointer-coarse:hidden',
+                                              'cursor-grab' => $sortable, 'cursor-not-allowed opacity-45' => ! $sortable])>
+                                        <x-bs-admin::icon name="ri-draggable" class="size-[1em]" />
+                                    </span>
+                                    <div class="min-w-0 flex-1 @min-[52rem]/pl:col-start-2">
+                                        <div class="font-semibold text-text-strong [overflow-wrap:anywhere]">{{ $row['name'] }}</div>
+                                        <div class="{{ $sub }}">{{ __('admin.plans_position', ['n' => $row['pos']]) }}</div>
+                                    </div>
+                                </div>
+                                <div class="col-start-2 row-start-1 flex items-center gap-2.5 justify-self-end @min-[52rem]/pl:col-start-auto @min-[52rem]/pl:row-start-auto @min-[52rem]/pl:justify-self-start">
+                                    <button type="button" class="switch hit-area" data-guide="row-switch" role="switch" aria-checked="{{ $row['sold'] ? 'true' : 'false' }}"
+                                            aria-label="{{ __('admin.plans_sold_aria', ['name' => $row['name']]) }}"
+                                            wire:click="toggleSold({{ Js::from($row['key']) }})" wire:loading.attr="disabled" wire:target="toggleSold"></button>
+                                    <x-bs-admin::status-pill :status="$statusPill[$row['status']]">{{ $statusText[$row['status']] }}</x-bs-admin::status-pill>
+                                </div>
+                                <div class="col-span-2 text-body text-text @min-[52rem]/pl:col-span-1">{{ $row['customers'] > 0 ? __('admin.plans_customers_n', ['n' => $num($row['customers'])]) : __('admin.plans_customers_none') }}</div>
+                                <div class="col-span-2 text-caption text-text-muted [overflow-wrap:anywhere] @min-[52rem]/pl:col-span-1">{{ $summary($row) }}</div>
+                                <div class="col-span-2 flex items-center justify-end gap-2 @min-[52rem]/pl:col-span-1">
+                                    <x-bs-admin::button variant="outline" color="secondary" size="sm" :href="route('platform.plans.edit', ['key' => $row['key']])">
+                                        <x-bs-admin::icon name="ri-edit" :class="$glyph" /><span>{{ __('admin.plans_edit') }}</span>
+                                    </x-bs-admin::button>
+                                    <x-bs-admin::dropdown align="end">
+                                        <x-slot:trigger>
+                                            <x-bs-admin::button variant="ghost" color="secondary" size="sm" :icon="true" data-guide="row-more" title="{{ __('admin.plans_more') }}" aria-label="{{ __('admin.plans_more_aria', ['name' => $row['name']]) }}">
+                                                <x-bs-admin::icon name="ri-more-2-fill" class="size-5" />
+                                            </x-bs-admin::button>
+                                        </x-slot:trigger>
+                                        <p class="m-0 px-3 text-caption font-semibold text-text-muted">{{ __('admin.plans_menu_title', ['name' => $row['name']]) }}</p>
+                                        <button type="button" class="gap-2 px-3 text-start text-text hover:bg-surface-hover" wire:click="duplicate({{ Js::from($row['key']) }})" @click="open = false">
+                                            <x-bs-admin::icon name="ri-file-copy" :class="$glyph" />{{ __('admin.plans_duplicate') }}
+                                        </button>
+                                        <button type="button" class="gap-2 border-t border-border px-3 text-start text-text hover:bg-surface-hover aria-disabled:cursor-not-allowed aria-disabled:text-text-muted"
+                                                aria-disabled="{{ $first ? 'true' : 'false' }}" @unless ($first) data-repeat wire:click="move({{ Js::from($row['key']) }}, -1)" @click="open = false" @endunless>
+                                            <x-bs-admin::icon name="ri-arrow-up" :class="$glyph" />{{ __('admin.plans_move_up') }}
+                                        </button>
+                                        @if ($first)<p class="m-0 px-3 pb-1 text-caption text-text-muted">{{ __('admin.plans_move_up_why') }}</p>@endif
+                                        <button type="button" class="gap-2 px-3 text-start text-text hover:bg-surface-hover aria-disabled:cursor-not-allowed aria-disabled:text-text-muted"
+                                                aria-disabled="{{ $last ? 'true' : 'false' }}" @unless ($last) data-repeat wire:click="move({{ Js::from($row['key']) }}, 1)" @click="open = false" @endunless>
+                                            <x-bs-admin::icon name="ri-arrow-down" :class="$glyph" />{{ __('admin.plans_move_down') }}
+                                        </button>
+                                        @if ($last)<p class="m-0 px-3 pb-1 text-caption text-text-muted">{{ __('admin.plans_move_down_why') }}</p>@endif
+                                        <p class="m-0 max-w-72 border-t border-border px-3 py-2 text-caption text-text-muted">{{ __('admin.plans_menu_foot') }}</p>
+                                    </x-bs-admin::dropdown>
+                                </div>
                             </div>
-                            <div class="col-start-2 row-start-1 flex items-center gap-2.5 justify-self-end @min-[52rem]/pl:col-start-auto @min-[52rem]/pl:row-start-auto @min-[52rem]/pl:justify-self-start">
-                                <button type="button" class="switch hit-area" data-guide="row-switch" role="switch" aria-checked="{{ $row['sold'] ? 'true' : 'false' }}"
-                                        aria-label="{{ __('admin.plans_sold_aria', ['name' => $row['name']]) }}"
-                                        wire:click="toggleSold({{ Js::from($row['key']) }})" wire:loading.attr="disabled" wire:target="toggleSold"></button>
-                                <x-bs-admin::status-pill :status="$statusPill[$row['status']]">{{ $statusText[$row['status']] }}</x-bs-admin::status-pill>
-                            </div>
-                            <div class="col-span-2 text-body text-text @min-[52rem]/pl:col-span-1">{{ $row['customers'] > 0 ? __('admin.plans_customers_n', ['n' => $num($row['customers'])]) : __('admin.plans_customers_none') }}</div>
-                            <div class="col-span-2 text-caption text-text-muted [overflow-wrap:anywhere] @min-[52rem]/pl:col-span-1">{{ $summary($row) }}</div>
-                            <div class="col-span-2 flex items-center justify-end gap-2 @min-[52rem]/pl:col-span-1">
-                                <x-bs-admin::button variant="outline" color="secondary" size="sm" :href="route('platform.plans.edit', ['key' => $row['key']])">
-                                    <x-bs-admin::icon name="ri-edit" :class="$glyph" /><span>{{ __('admin.plans_edit') }}</span>
-                                </x-bs-admin::button>
-                                <x-bs-admin::dropdown align="end">
-                                    <x-slot:trigger>
-                                        <x-bs-admin::button variant="ghost" color="secondary" size="sm" :icon="true" data-guide="row-more" title="{{ __('admin.plans_more') }}" aria-label="{{ __('admin.plans_more_aria', ['name' => $row['name']]) }}">
-                                            <x-bs-admin::icon name="ri-more-2-fill" class="size-5" />
-                                        </x-bs-admin::button>
-                                    </x-slot:trigger>
-                                    <p class="m-0 px-3 text-caption font-semibold text-text-muted">{{ __('admin.plans_menu_title', ['name' => $row['name']]) }}</p>
-                                    <button type="button" class="gap-2 px-3 text-start text-text hover:bg-surface-hover" wire:click="duplicate({{ Js::from($row['key']) }})" @click="open = false">
-                                        <x-bs-admin::icon name="ri-file-copy" :class="$glyph" />{{ __('admin.plans_duplicate') }}
-                                    </button>
-                                    <button type="button" class="gap-2 border-t border-border px-3 text-start text-text hover:bg-surface-hover aria-disabled:cursor-not-allowed aria-disabled:text-text-muted"
-                                            aria-disabled="{{ $first ? 'true' : 'false' }}" @unless ($first) data-repeat wire:click="move({{ Js::from($row['key']) }}, -1)" @click="open = false" @endunless>
-                                        <x-bs-admin::icon name="ri-arrow-up" :class="$glyph" />{{ __('admin.plans_move_up') }}
-                                    </button>
-                                    @if ($first)<p class="m-0 px-3 pb-1 text-caption text-text-muted">{{ __('admin.plans_move_up_why') }}</p>@endif
-                                    <button type="button" class="gap-2 px-3 text-start text-text hover:bg-surface-hover aria-disabled:cursor-not-allowed aria-disabled:text-text-muted"
-                                            aria-disabled="{{ $last ? 'true' : 'false' }}" @unless ($last) data-repeat wire:click="move({{ Js::from($row['key']) }}, 1)" @click="open = false" @endunless>
-                                        <x-bs-admin::icon name="ri-arrow-down" :class="$glyph" />{{ __('admin.plans_move_down') }}
-                                    </button>
-                                    @if ($last)<p class="m-0 px-3 pb-1 text-caption text-text-muted">{{ __('admin.plans_move_down_why') }}</p>@endif
-                                    <p class="m-0 max-w-72 border-t border-border px-3 py-2 text-caption text-text-muted">{{ __('admin.plans_menu_foot') }}</p>
-                                </x-bs-admin::dropdown>
-                            </div>
-                        </div>
-                    @endforeach
+                        @endforeach
+                    </div>
 
                     @if ($rows !== [])
                         <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3">

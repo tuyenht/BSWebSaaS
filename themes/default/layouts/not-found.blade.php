@@ -9,7 +9,8 @@
     A website under maintenance adds the reopen time under the line of help ($notice.when) and its
     public phone and email under the button ($notice.contacts); an empty line of help is left out.
     $notice absent = the 404 page. Nothing here names a tenant. On the 404 page, while the site has
-    search ($search, PageChrome), the site search box comes under the line of help, before the buttons.
+    search ($search, PageChrome), the site search box comes under the line of help, before the buttons;
+    the line of help then also points to the search and the links below, but only while both are shown.
 --}}
 @php($sfMissing = ! isset($notice))
 @php($notice ??= [
@@ -44,7 +45,7 @@
 @endif
             <h1 class="sf-404__title">{{ $notice['heading'] }}</h1>
 @if (($notice['text'] ?? '') !== '')
-            <p class="sf-404__text">{{ $notice['text'] }}</p>
+            <p class="sf-404__text">{{ $notice['text'] }}@if ($sfMissing && ! empty($search) && ! empty($suggestions)) {{ __('storefront.not_found.hint') }}@endif</p>
 @endif
 @if (! empty($notice['when']))
             <p class="sf-404__when">{{ $notice['when'] }}</p>

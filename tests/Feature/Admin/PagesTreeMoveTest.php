@@ -233,7 +233,7 @@ it('draws the page tree three levels deep, each level in its own website order',
         ptPage($user, 'b21', $b2, 0);
         ptPage($user, 'a1', $a);
 
-        $html = Livewire::actingAs($user)->test(Index::class)->html();
+        $html = listMenusOpen(Livewire::actingAs($user)->test(Index::class)->html());
         preg_match_all('/data-pk="[^"]+"[^>]*data-lv="(\d)"[^>]*data-name="T ([a-z0-9]+)"/', $html, $m);
 
         expect($m[2])->toBe(['a', 'a1', 'b', 'b1', 'b2', 'b21', 'b22'])
@@ -250,7 +250,7 @@ it('draws the grip and the move items only for who may move a page', function ()
         ptPage($user, 'home');
         ptPage($user, 'a');
 
-        $html = Livewire::actingAs($user)->test(Index::class)->html();
+        $html = listMenusOpen(Livewire::actingAs($user)->test(Index::class)->html());
         // the Home page has no grip and no «Chuyển đến…»; «a» has both
         expect(substr_count($html, 'data-grip'))->toBe(1)
             ->and(substr_count($html, 'data-move="to"'))->toBe(1)
@@ -259,7 +259,7 @@ it('draws the grip and the move items only for who may move a page', function ()
             ->and(substr_count($html, 'wire:click="movePageStep('))->toBeGreaterThan(0)
             ->and(preg_match_all('/<button[^>]*\sdata-repeat[\s=][^>]*wire:click="movePageStep\(/', $html))->toBe(substr_count($html, 'wire:click="movePageStep('));
 
-        $seen = Livewire::actingAs($viewer->fresh())->test(Index::class)->html();
+        $seen = listMenusOpen(Livewire::actingAs($viewer->fresh())->test(Index::class)->html());
         expect($seen)->not->toContain('data-grip')->and($seen)->not->toContain('data-move=');
     });
 });
@@ -360,7 +360,7 @@ it('draws the tree with guide lines and «Thuộc: …», no chevron, and a flat
         ptPage($user, 'b', position: 1);
 
         $tree = Livewire::actingAs($user)->test(Index::class);
-        $html = $tree->html();
+        $html = listMenusOpen($tree->html());
         expect($html)->toContain('class="list-gl" data-d="1" data-k="down"')
             ->and($html)->toContain('class="list-gl" data-d="1" data-k="l"')
             ->and($html)->toContain('class="list-gl" data-d="2" data-k="l"')
@@ -368,7 +368,7 @@ it('draws the tree with guide lines and «Thuộc: …», no chevron, and a flat
             ->and($html)->not->toContain('list-tree')
             ->and($html)->not->toContain('data-flat-note');
 
-        $searched = Livewire::actingAs($user)->test(Index::class)->set('search', 'a11')->html();
+        $searched = listMenusOpen(Livewire::actingAs($user)->test(Index::class)->set('search', 'a11')->html());
         expect($searched)->toContain('data-flat-note')
             ->and($searched)->toContain(e(__('entries.flat_note_filter')))
             ->and($searched)->toContain('<span class="list-anc">T a › T a1 › </span>')

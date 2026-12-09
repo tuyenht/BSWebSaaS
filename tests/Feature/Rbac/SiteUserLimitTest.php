@@ -30,7 +30,7 @@ beforeEach(function (): void {
     seedTenancy();
     $admin = DB::connection('pgsql_admin');
     $admin->statement('truncate invitations, invitation_roles, audit_logs, users restart identity cascade');
-    $admin->statement('delete from plans');
+    deleteAllPlans();
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
     fakePwnedVerifier();
