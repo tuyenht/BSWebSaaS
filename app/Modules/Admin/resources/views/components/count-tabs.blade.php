@@ -21,7 +21,8 @@
     // That line is the strong border, as the other tab rows' (tabs, kind-tabs): app.css tab-rows draws it in
     // --color-border, so the row reads that token as the strong one (no tab or count bubble inside draws it).
     //
-    // $tabs: list<array{key: string, label: string, count?: int|string|null}>; a string count is shown as given ("99+")
+    // $tabs: list<array{key: string, label: string, count?: int|string|null, icon?: string}>; a string count is shown as given ("99+");
+    // `icon` draws that icon before the name (board «Giá & bán hàng» .gb-tab)
     $ids ??= $panel.'-tab';
     $num = fn (int|string|null $n): ?string => is_int($n) ? \Illuminate\Support\Number::format($n, locale: app()->getLocale()) : $n;
     $click = fn (string $key): string => $action !== null
@@ -41,6 +42,9 @@
                     'border-transparent font-medium text-text-muted hover:text-text-strong' => ! $on,
                     'border-primary-text font-semibold text-primary-text' => $on,
                 ])>
+            @isset($tab['icon'])
+                <x-bs-admin::icon :name="$tab['icon']" class="size-[1.15em] shrink-0" />
+            @endisset
             <span>{{ $tab['label'] }}</span>
             @if (($n = $num($tab['count'] ?? null)) !== null)
                 <x-bs-admin::tab-count :on="$on">{{ $n }}</x-bs-admin::tab-count>
