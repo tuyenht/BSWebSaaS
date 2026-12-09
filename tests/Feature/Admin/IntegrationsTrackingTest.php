@@ -71,6 +71,8 @@ function itrServerSide(bool $on, int $siteId = 1): void
 
 const ITR_TOKEN = 'EAAGm0PX4ZCpsBAKZCtoken-9876543210';
 
+const ITR_JSON = JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE;
+
 it('saves a switched-on tool with its id and the recommended choices, and audits it', function (): void {
     $admin = itrAdmin();
 
@@ -187,13 +189,16 @@ it('keeps a token write-only: never in the page, its data or the audit, and show
             ->call('save')->assertHasNoErrors()
             ->assertSet('secrets', [])->assertSet('secretSaved.meta', true);
         expect($page->html())->not->toContain(ITR_TOKEN)->toContain('Không xem lại được.')
-            ->and(json_encode($page->getData()))->not->toContain(ITR_TOKEN);
+            ->and(json_encode($page->getData(), ITR_JSON))->not->toContain(ITR_TOKEN);
 
         $fresh = Livewire::actingAs($admin)->test(IntegrationsSettings::class)->assertSet('secretSaved.meta', true)->assertSet('secrets', []);
         $cipher = (string) SiteIntegration::query()->where('provider', 'meta')->value('secret_enc');
+        // the snapshot in the page is JSON with «/» escaped, and a ciphertext is base64, often with «/» in it:
+        // look in the decoded page and the unescaped data, or the check would pass with the leak present
+        $html = html_entity_decode(str_replace('\\/', '/', $fresh->html()), ENT_QUOTES | ENT_HTML5);
         expect($cipher)->not->toBe('')
-            ->and($fresh->html())->not->toContain(ITR_TOKEN)->not->toContain($cipher)
-            ->and(json_encode($fresh->getData()))->not->toContain(ITR_TOKEN)->not->toContain($cipher);
+            ->and($html)->not->toContain(ITR_TOKEN)->not->toContain($cipher)
+            ->and(json_encode($fresh->getData(), ITR_JSON))->not->toContain(ITR_TOKEN)->not->toContain($cipher);
 
         // «Thay» opens an empty field; leaving it empty keeps the stored token
         $fresh->call('replaceSecret', 'meta')->assertSet('secretReplace.meta', true)->assertSee('Để trống thì giữ khóa đã lưu.')
@@ -252,6 +257,46 @@ it('lets the server-side switch on only while the plan has it', function (): voi
             ->call('toggleServerSide')->assertSet('serverSide', false)
             ->call('toggleServerSide')->assertSet('serverSide', false)->assertSet('toastTone', 'error');
     });
+});
+
+it('refuses a server-side switch the plan lost between switching it on and saving', function (): void {
+    $admin = itrAdmin();
+    itrServerSide(true);
+    $page = app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($admin)->test(IntegrationsSettings::class)
+        ->call('toggleServerSide')->assertSet('serverSide', true));
+
+    itrServerSide(false);
+    app(Tenancy::class)->enter(1, fn () => $page->call('save')
+        ->assertSet('serverSide', false)->assertSet('toastTone', 'error'));
+    expect(itrTracking()['server_side'] ?? false)->toBeFalse();
+});
+
+it('refuses on save an edited id of a switched-off tool instead of dropping it', function (): void {
+    $admin = itrAdmin();
+
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        Livewire::actingAs($admin)->test(IntegrationsSettings::class)
+            ->call('toggle', 'tawk')->set('ids.tawk', '64f1a2b3c4d5e6f7a8b9c0d1/1habcde')->call('save')->assertHasNoErrors()
+            ->call('toggle', 'tawk')->call('save')->assertHasNoErrors()
+            ->set('ids.tawk', 'abc')->assertHasNoErrors()       // not checked while it is off and the field is left
+            ->call('save')->assertHasErrors(['ids.tawk']);
+    });
+    expect(itrRows()['tawk']->public_id)->toBe('64f1a2b3c4d5e6f7a8b9c0d1/1habcde');
+});
+
+it('«Khôi phục» resets the website-wide tracking choices and keeps the tools and their tokens', function (): void {
+    $admin = itrAdmin();
+    itrServerSide(true);
+
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        Livewire::actingAs($admin)->test(IntegrationsSettings::class)
+            ->call('toggle', 'meta')->set('ids.meta', '481920735560284')->set('secrets.meta', ITR_TOKEN)
+            ->set('consentMode', 'strict')->call('toggleServerSide')->call('save')->assertHasNoErrors()
+            ->call('restoreDefaults')->assertSet('consentMode', 'mode')->assertSet('serverSide', false);
+    });
+    expect(itrTracking())->toBeNull()
+        ->and(itrRows()['meta']->public_id)->toBe('481920735560284')
+        ->and(app(Tenancy::class)->enter(1, fn () => app(SiteIntegrations::class)->secret('meta')))->toBe(ITR_TOKEN);
 });
 
 it('stores the consent mode and when «Tắt hỏi» was chosen', function (): void {

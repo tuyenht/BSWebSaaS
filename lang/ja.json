@@ -7213,7 +7213,7 @@
     "admin.int.foreign_msg": "これは「:other」の ID のようです。:name のものではありません。この欄には次の形式の :field が必要です: :example",
     "admin.int.foreign_toast": "これは :other の ID のようです。:name のものではありません",
     "admin.int.need_on": "オンですが未入力です。:field を入力するか、このツールをオフにしてください。",
-    "admin.int.toast_failed": "保存できませんでした。送信できない値があります。ページを再読み込みしてもう一度お試しください。入力内容は残っています。",
+    "admin.int.toast_failed": "保存できませんでした。有効でない値があります。入力欄を確認してもう一度保存してください。入力内容は残っています。",
     "admin.int.consent_title": "許可の取得(同意)",
     "admin.int.consent_aria": "同意の説明",
     "admin.int.consent_about": "「同意」とは、広告目的でトラッキングする前に訪問者の許可を得ることです。ベトナムの個人データ保護法(法律 91/2025/QH15、政令 356/2025/ND-CP)と GDPR がこれを求めています。法令順守と体験のバランスに合うモードを選んでください。",

@@ -7213,7 +7213,7 @@
     "admin.int.foreign_msg": "这看起来是“:other”的代码——不是 :name 的。此栏需要:field,格式如::example",
     "admin.int.foreign_toast": "这看起来是 :other 的 ID——不是 :name 的",
     "admin.int.need_on": "已开启但尚未填写——请填写:field,或关闭此工具。",
-    "admin.int.toast_failed": "未能保存——有无法提交的值。请刷新页面后重试;您输入的内容仍然保留。",
+    "admin.int.toast_failed": "未能保存——有无效的值。请检查各栏后再次保存;您输入的内容仍然保留。",
     "admin.int.consent_title": "征求同意(Consent)",
     "admin.int.consent_aria": "解释同意",
     "admin.int.consent_about": "“Consent”是指在出于广告目的进行跟踪前征求访客同意。越南《个人数据保护法》(第 91/2025/QH15 号法律、第 356/2025/ND-CP 号议定)和 GDPR 都要求这样做。请在合规与体验之间选择合适的模式。",

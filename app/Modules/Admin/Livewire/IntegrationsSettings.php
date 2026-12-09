@@ -403,7 +403,6 @@ final class IntegrationsSettings extends Component
         $view = view('admin::livewire.integrations-settings', [
             'changes' => $this->unsavedCount(),
             'stamp' => $this->stampText(),
-            'serverAllowed' => $this->serverSideAllowed(),
             'board' => $this->board(),
         ]);
         $view->title(__('admin.int.title'));
@@ -538,13 +537,14 @@ final class IntegrationsSettings extends Component
 
     /**
      * Whether a tool's id is fine to save: on a switched-on tool it must fit the tool (another tool's
-     * id is named as such); on save a switched-on tool also needs one. A switched-off tool is not checked.
+     * id is named as such); on save a switched-on tool also needs one. A switched-off tool is checked
+     * only on save and only when its field holds something, so an edited id is never dropped silently.
      */
     private function checkId(string $tool, bool $onSave = false): bool
     {
         $this->resetErrorBag('ids.'.$tool);
         $id = trim((string) ($this->ids[$tool] ?? ''));
-        if (! ($this->on[$tool] ?? false)) {
+        if (! ($this->on[$tool] ?? false) && (! $onSave || $id === '')) {
             return true;
         }
         $field = mb_strtolower((string) __('admin.int.t.'.$tool.'.label'));
@@ -756,6 +756,7 @@ final class IntegrationsSettings extends Component
 
         $box = app(SiteIntegrations::class);
         $rows = $box->all();
+        $readable = $box->readableSecrets();
         $this->strategy = $this->scope = $this->sample = $this->secrets = $this->secretReplace = $this->secretSaved = [];
         foreach (TrackingProviders::all() as $tool => $def) {
             $row = $rows[$tool] ?? null;
@@ -776,7 +777,7 @@ final class IntegrationsSettings extends Component
             }
             if (isset(self::TOKEN_NAMES[$tool])) {
                 // a token that can no longer be decrypted (the key changed) shows as missing, to type again
-                $this->secretSaved[$tool] = $row?->secret_last4 !== null && $box->secret($tool) !== null;
+                $this->secretSaved[$tool] = isset($readable[$tool]);
             }
         }
 

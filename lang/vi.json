@@ -7213,7 +7213,7 @@
     "admin.int.foreign_msg": "Đây có vẻ là mã của \":other\" — không phải :name. Ô này cần :field dạng: :example",
     "admin.int.foreign_toast": "Có vẻ đây là ID của :other — không phải :name",
     "admin.int.need_on": "Đang bật nhưng chưa nhập — nhập :field hoặc tắt công cụ này.",
-    "admin.int.toast_failed": "Chưa lưu được — có giá trị trang không gửi được. Tải lại trang rồi thử lại; chữ bạn đã nhập vẫn còn.",
+    "admin.int.toast_failed": "Chưa lưu được — có giá trị không hợp lệ. Kiểm tra lại các ô rồi bấm Lưu lần nữa; chữ bạn đã nhập vẫn còn.",
     "admin.int.consent_title": "Xin phép (Consent)",
     "admin.int.consent_aria": "Giải thích Consent",
     "admin.int.consent_about": "\"Consent\" là việc xin phép khách trước khi theo dõi cho mục đích quảng cáo. Luật Bảo vệ dữ liệu cá nhân (Luật 91/2025/QH15, Nghị định 356/2025/NĐ-CP) và GDPR yêu cầu điều này. Chọn chế độ phù hợp giữa tuân thủ và trải nghiệm.",

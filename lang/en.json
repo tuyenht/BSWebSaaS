@@ -7213,7 +7213,7 @@
     "admin.int.foreign_msg": "This looks like a \":other\" id, not :name. This field needs the :field, like: :example",
     "admin.int.foreign_toast": "This looks like a :other id, not :name",
     "admin.int.need_on": "Switched on but empty: enter the :field or switch this tool off.",
-    "admin.int.toast_failed": "Not saved: a value could not be sent. Reload the page and try again; what you typed is still there.",
+    "admin.int.toast_failed": "Not saved: a value is not valid. Check the fields and press Save again; what you typed is still there.",
     "admin.int.consent_title": "Asking permission (Consent)",
     "admin.int.consent_aria": "Explain consent",
     "admin.int.consent_about": "\"Consent\" means asking visitors for permission before tracking them for advertising. Vietnam's Personal Data Protection Law (Law 91/2025/QH15, Decree 356/2025/ND-CP) and the GDPR require it. Choose the mode that balances compliance and experience.",

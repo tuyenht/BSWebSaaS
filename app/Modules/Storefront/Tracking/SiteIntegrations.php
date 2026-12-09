@@ -105,6 +105,24 @@ final readonly class SiteIntegrations
         return $row;
     }
 
+    /**
+     * The tools whose stored token can still be decrypted (one query): the page says «saved» only for
+     * those, and asks again for one the key no longer opens.
+     *
+     * @return array<string, true>
+     */
+    public function readableSecrets(): array
+    {
+        $readable = [];
+        foreach (SiteIntegration::query()->whereNotNull('secret_enc')->pluck('secret_enc', 'provider') as $provider => $stored) {
+            if (is_string($stored) && $this->box->decrypt($stored) !== '') {
+                $readable[(string) $provider] = true;
+            }
+        }
+
+        return $readable;
+    }
+
     /** The tool's plain token, or null when none is stored (or it can no longer be decrypted). */
     public function secret(string $provider): ?string
     {
