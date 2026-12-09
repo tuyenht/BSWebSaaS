@@ -564,12 +564,13 @@ it('writes a tab-separated UTF-16LE file that keeps commas, semicolons, tabs, li
     $row = collect($rows)->firstWhere(1, 'Đặng Thị Ánh');
 
     expect(substr($file, 0, 2))->toBe("\xFF\xFE")
-        // every unit after the BOM is two bytes, and a line ends in a line feed unit
+        // every unit after the BOM is two bytes, and a line ends in CR LF
         ->and(strlen($file) % 2)->toBe(0)
         ->and(mb_check_encoding(substr($file, 2), 'UTF-16LE'))->toBeTrue()
         // the header has nine cells split on tabs
         ->and($rows[0])->toHaveCount(9)
         ->and(substr_count(strtok($text, "\n"), "\t"))->toBe(8)
+        ->and(strtok($text, "\n"))->toEndWith("\r")
         ->and($row)->toHaveCount(9)
         ->and($row[1])->toBe('Đặng Thị Ánh')
         ->and($row[2])->toBe('anh@example.test')

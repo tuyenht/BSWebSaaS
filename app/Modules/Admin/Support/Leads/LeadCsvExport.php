@@ -210,8 +210,9 @@ final readonly class LeadCsvExport
     }
 
     /**
-     * One line: tab-separated, a cell with a tab, quote or line break quoted, then converted from
-     * UTF-8 to UTF-16LE (the row is built in memory first, so the response stream needs no filter).
+     * One line: tab-separated and ending in CR LF (as Excel writes its own Unicode text), a cell with a
+     * tab, quote or line break quoted, then converted from UTF-8 to UTF-16LE (the row is built in
+     * memory first, so the response stream needs no filter).
      *
      * @param  resource  $out
      * @param  list<string>  $cells
@@ -222,7 +223,7 @@ final readonly class LeadCsvExport
         if ($buffer === false) {
             throw new \RuntimeException('Cannot open the memory buffer for a lead line.');
         }
-        fputcsv($buffer, array_map(self::cell(...), $cells), "\t", '"', '');
+        fputcsv($buffer, array_map(self::cell(...), $cells), "\t", '"', '', "\r\n");
         rewind($buffer);
         $line = (string) stream_get_contents($buffer);
         fclose($buffer);
