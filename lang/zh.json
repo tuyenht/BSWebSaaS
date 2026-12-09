@@ -3020,6 +3020,8 @@
     "leads.empty_text": "“联系”表单已放在网站的联系页面上。访客提交后：",
     "leads.empty_step_1": "咨询会显示在这里，并附上访客留下的联系方式。",
     "leads.empty_step_2": "通知邮件会发送到表单的通知邮箱。",
+    "leads.empty_view_page": "查看联系页面",
+    "leads.empty_place_form": "把表单放到其他页面",
     "leads.plan_title": "此网站尚未开通",
     "leads.plan_text": "客户咨询功能尚未开通。如需使用，请联系支持部门。",
     "leads.plan_support": "联系支持",

@@ -3020,6 +3020,8 @@
     "leads.empty_text": "Biểu mẫu “Liên hệ” đã có sẵn trên trang Liên hệ của website. Khi khách gửi:",
     "leads.empty_step_1": "Yêu cầu hiện ở đây, kèm cách liên hệ khách để lại.",
     "leads.empty_step_2": "Thư báo gửi tới email nhận thông báo của biểu mẫu.",
+    "leads.empty_view_page": "Xem trang Liên hệ",
+    "leads.empty_place_form": "Đặt biểu mẫu vào trang khác",
     "leads.plan_title": "Chưa bật cho website này",
     "leads.plan_text": "Mục Khách liên hệ chưa được bật. Liên hệ bộ phận hỗ trợ nếu bạn cần dùng.",
     "leads.plan_support": "Liên hệ hỗ trợ",

@@ -3020,6 +3020,8 @@
     "leads.empty_text": "The “Contact” form is already on the website's Contact page. When a visitor sends it:",
     "leads.empty_step_1": "The request shows here, with the contact details the visitor left.",
     "leads.empty_step_2": "A notice email goes to the form's notification address.",
+    "leads.empty_view_page": "View the Contact page",
+    "leads.empty_place_form": "Put the form on another page",
     "leads.plan_title": "Not turned on for this website",
     "leads.plan_text": "Contact requests are not turned on. Contact support if you need them.",
     "leads.plan_support": "Contact support",
