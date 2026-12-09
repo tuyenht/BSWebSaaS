@@ -10,12 +10,16 @@ use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Storefront\Tracking\SiteIntegration;
 use App\Modules\Storefront\Tracking\SiteIntegrations;
+use App\Modules\Storefront\Tracking\TestEvent;
+use App\Modules\Storefront\Tracking\TestEventOutcome;
 use App\Modules\Storefront\Tracking\TrackingProviders;
+use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Chrome\SiteVerification;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\View\View;
 use InvalidArgumentException;
 use Livewire\Attributes\Authorize;
@@ -41,6 +45,9 @@ use Livewire\Component;
  * The page edits a draft and saves it in one step; a field is checked when it is left and again on
  * save. Writes are settings.manage-gated like every site-wide settings tab, and each save that
  * changes something is audited (never a token).
+ *
+ * «Gửi sự kiện thử» on a connected tool checks the SAVED tool through Storefront\Tracking\TestEvent
+ * (nothing is written into the customer's account), a few times a minute per member and website.
  */
 #[Layout('admin::layouts.app')]
 final class IntegrationsSettings extends Component
@@ -53,7 +60,10 @@ final class IntegrationsSettings extends Component
 
     public const string CONSENT_DEFAULT = 'mode';
 
-    public const string FEATURE_SERVER_SIDE = 'tracking.server_side';
+    public const string FEATURE_SERVER_SIDE = SiteIntegrations::FEATURE_SERVER_SIDE;
+
+    /** «Gửi sự kiện thử» each member may press per website and minute (each may call a platform). */
+    public const int TESTS_PER_MINUTE = 5;
 
     /**
      * Per tool that takes a server-side token: the provider's own name for it, and whether its field
@@ -222,6 +232,51 @@ final class IntegrationsSettings extends Component
         if (isset(self::TOKEN_NAMES[$tool]) && ($this->secretSaved[$tool] ?? false)) {
             $this->secretReplace[$tool] = true;
         }
+    }
+
+    /**
+     * «Gửi sự kiện thử»: checks the saved $tool (TestEvent) and says what it found. A tool whose draft
+     * differs from what is saved asks to be saved first, since the check reads the saved one.
+     */
+    #[Authorize('settings.manage')]
+    public function sendTest(string $tool): void
+    {
+        if (! TrackingProviders::exists($tool)) {
+            return;
+        }
+        $name = self::toolName($tool);
+        if (array_intersect($this->unsavedFields(), ['tool.'.$tool, 'secret.'.$tool, 'server_side']) !== []) {
+            $this->notify(__('admin.int.test_save_first', ['name' => $name]), 'error');
+
+            return;
+        }
+
+        $key = 'tracking-test:'.app(CurrentSite::class)->id().':'.(int) auth()->id();
+        if (RateLimiter::tooManyAttempts($key, self::TESTS_PER_MINUTE)) {
+            $this->notify(__('admin.int.test_wait', ['seconds' => max(1, RateLimiter::availableIn($key))]), 'error');
+
+            return;
+        }
+        RateLimiter::hit($key, 60);
+
+        $result = app(TestEvent::class)->run($tool);
+        $outcome = $result['outcome'];
+        $message = match ($outcome) {
+            // what the platform accepted, per tool: nothing is sent into the account, so never «Đã gửi»
+            TestEventOutcome::Accepted => __('admin.int.test_accepted.'.$tool, ['name' => $name]),
+            TestEventOutcome::Invalid => __('admin.int.test_invalid', ['name' => $name, 'problems' => implode('; ', array_map(
+                fn (string $code): string => (string) __('admin.int.test_ga4.'.strtolower($code)),
+                $result['codes'],
+            ))]),
+            TestEventOutcome::BadId => __('admin.int.test_bad_id', ['name' => $name, 'field' => mb_strtolower((string) __('admin.int.t.'.$tool.'.label'))]),
+            default => __('admin.int.test_'.$outcome->value, ['name' => $name]),
+        };
+        $tone = match (true) {
+            in_array($outcome, [TestEventOutcome::NotPrinted, TestEventOutcome::WaitingConsent], true) => 'info',
+            $outcome->passed() => 'success',
+            default => 'error',
+        };
+        $this->notify((string) $message, $tone);
     }
 
     /** A code was typed or pasted: reduce a pasted tag to its code, then check it. */
@@ -470,6 +525,8 @@ final class IntegrationsSettings extends Component
                 'scope' => (string) ($this->scope[$key] ?? TrackingProviders::recommendedScope($key) ?? ''),
                 'sample' => (int) ($this->sample[$key] ?? TrackingProviders::SAMPLE_RATE_RECOMMENDED),
                 'showSecret' => $on && $token !== null && (! $token[1] || $this->serverSide),
+                // «Gửi sự kiện thử», as the board draws it: on every connected tool (none of them is verification-only)
+                'canTest' => $connected,
             ];
             if (! $on) {
                 continue;
