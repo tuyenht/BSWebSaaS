@@ -89,7 +89,7 @@
                                 <span class="inline-flex items-center gap-1.5">
                                     <input type="text" inputmode="numeric" wire:model.live.blur="featPrice.{{ $key }}" @readonly($ro)
                                         aria-label="{{ __('admin.pricing_ft_price_aria', ['name' => $name]) }}" aria-invalid="{{ isset($bad[$code]) ? 'true' : 'false' }}"
-                                        class="{{ $input }} min-h-control w-28 text-right tabular-nums">
+                                        class="field {{ $input }} w-28 text-right tabular-nums">
                                     <span aria-hidden="true">₫</span>
                                 </span>
                             @endif

@@ -43,7 +43,7 @@
                     @foreach (PricingBoard::LOCALES as $l)
                         @php [$ck, $ci, $cl] = $status($code, $l); @endphp
                         <td>
-                            <x-bs-admin::button size="sm" variant="ghost" color="primary" :aria-pressed="Index::k($code) === $trPlan && $l === $trLoc ? 'true' : 'false'" wire:click="pickCell(@js($code), @js($l))"
+                            <x-bs-admin::button size="sm" variant="ghost" color="primary" :aria-pressed="Index::k($code) === $trPlan && $l === $trLoc ? 'true' : 'false'" wire:click="pickCell({{ \Illuminate\Support\Js::from($code) }}, {{ \Illuminate\Support\Js::from($l) }})"
                                 :aria-label="__('admin.pricing_tr_cell_aria', ['plan' => PricingBoard::name($p), 'lang' => $locLabel($l), 'status' => $cl])">
                                 <x-bs-admin::badge soft :color="$tone[$ck]"><x-bs-admin::icon :name="$ci" class="size-3.5" />{{ $cl }}</x-bs-admin::badge>
                             </x-bs-admin::button>
@@ -79,18 +79,18 @@
                     <div class="flex flex-col gap-1.5">
                         <label for="gb-tr-n" class="text-body font-medium text-text-strong">{{ __('admin.pricing_pk_name') }}</label>
                         <input id="gb-tr-n" type="text" lang="{{ $trLoc }}" wire:model.live.blur="tr.{{ $trLoc }}.{{ $trPlan }}.name" maxlength="{{ Index::NAME_MAX }}" @readonly($ro)
-                            aria-describedby="gb-tr-nc" class="{{ $input }} min-h-control">
+                            aria-describedby="gb-tr-nc" class="field {{ $input }}">
                         <span id="gb-tr-nc" class="text-caption text-text-muted tabular-nums">{{ mb_strlen($cur['name']) }}/{{ Index::NAME_MAX }}</span>
                     </div>
                     <div class="flex flex-col gap-1.5">
                         <label for="gb-tr-f" class="text-body font-medium text-text-strong">{{ __('admin.pricing_pk_fit') }}</label>
-                        <input id="gb-tr-f" type="text" lang="{{ $trLoc }}" wire:model.live.blur="tr.{{ $trLoc }}.{{ $trPlan }}.fit" maxlength="{{ Index::FIT_MAX }}" @readonly($ro) class="{{ $input }} min-h-control">
+                        <input id="gb-tr-f" type="text" lang="{{ $trLoc }}" wire:model.live.blur="tr.{{ $trLoc }}.{{ $trPlan }}.fit" maxlength="{{ Index::FIT_MAX }}" @readonly($ro) class="field {{ $input }}">
                     </div>
                     <div class="flex flex-col gap-1.5">
                         <label for="gb-tr-b" class="text-body font-medium text-text-strong">{{ __('admin.pricing_tr_ben_label') }}</label>
                         <textarea id="gb-tr-b" lang="{{ $trLoc }}" rows="4" wire:model.live.blur="tr.{{ $trLoc }}.{{ $trPlan }}.ben" @readonly($ro)
                             aria-invalid="{{ $benBad ? 'true' : 'false' }}" @if ($benBad) aria-describedby="gb-tr-bh" @endif
-                            class="{{ $input }} min-h-22 resize-y py-2"></textarea>
+                            class="field {{ $input }} min-h-22 resize-y py-2"></textarea>
                         @if ($benBad)
                             <p id="gb-tr-bh" class="m-0 flex items-start gap-1.5 text-small text-danger-text"><x-bs-admin::icon name="ri-error-warning" class="mt-0.5 size-4 shrink-0" />{{ __('admin.pricing_tr_ben_err') }}</p>
                         @endif

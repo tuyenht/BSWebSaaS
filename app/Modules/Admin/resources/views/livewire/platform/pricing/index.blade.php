@@ -6,7 +6,7 @@
     $card = 'min-w-0 rounded-md border border-border bg-surface shadow-card';
     $h2 = 'm-0 text-[calc(1rem+var(--user-text-boost))] font-semibold leading-snug text-text-strong [overflow-wrap:anywhere]';
     $sub = 'm-0 text-caption text-text-muted [overflow-wrap:anywhere]';
-    $input = 'field w-full min-w-0 rounded border border-border-input bg-surface px-3 text-text placeholder:text-placeholder read-only:bg-surface-muted aria-invalid:border-danger-text';
+    $input = 'w-full min-w-0 rounded border border-border-input bg-surface px-3 text-text placeholder:text-placeholder read-only:bg-surface-muted aria-invalid:border-danger-text';
     $tone = ['ok' => 'success', 'warn' => 'warning', 'bad' => 'danger', 'info' => 'info', '' => 'secondary'];
     $ro = ! $canEdit;
     $locLabel = fn (string $l): string => (string) config('locales.labels.'.$l, strtoupper($l));
@@ -53,11 +53,11 @@
             @foreach (['w-[35%]', 'w-[90%]', 'w-[80%]', 'w-[85%]', 'w-[60%]'] as $w)
                 <div class="h-3.5 rounded bg-surface-hover {{ $w }}" aria-hidden="true"></div>
             @endforeach
-            <p class="sr-only" role="status">{{ __('admin.pricing_loading') }}</p>
+            <x-bs-admin::alert color="info" role="status" class="sr-only !p-0">{{ __('admin.pricing_loading') }}</x-bs-admin::alert>
         </div>
 
         @if ($failed)
-            <div class="{{ $card }}" role="alert">
+            <x-bs-admin::alert color="danger" class="{{ $card }} !p-0 !text-text">
                 <div class="flex flex-col items-center gap-2.5 px-4 py-10 text-center text-body text-text-muted">
                     <h2 class="{{ $h2 }}">{{ __('admin.pricing_failed_title') }}</h2>
                     <p class="m-0 max-w-[60ch]">{{ __('admin.pricing_failed_text') }}</p>
@@ -65,7 +65,7 @@
                         <x-bs-admin::icon name="ri-refresh" class="size-4" />{{ __('admin.pricing_retry') }}
                     </x-bs-admin::button>
                 </div>
-            </div>
+            </x-bs-admin::alert>
         @else
             <div id="gb-panel" role="tabpanel" aria-labelledby="gb-tab-{{ $tab }}" class="flex flex-col gap-4" wire:loading.remove wire:target="setTab,retry">
                 @include('admin::livewire.platform.pricing.partials.'.$tab)
@@ -74,9 +74,9 @@
             @if ($dirty !== [])
                 <div role="region" aria-label="{{ __('admin.pricing_savebar') }}"
                      class="sticky bottom-0 z-20 -mb-4 flex flex-wrap items-center gap-x-3.5 gap-y-2.5 border-t border-border bg-surface pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] lg:-mb-6">
-                    <span role="status" aria-live="polite" class="min-w-0 flex-auto font-semibold text-warning-text [overflow-wrap:anywhere]">
+                    <x-bs-admin::alert color="warning" role="status" class="min-w-0 flex-auto !bg-transparent !p-0 font-semibold [overflow-wrap:anywhere]">
                         {{ __('admin.pricing_dirty', ['list' => implode(', ', array_map(fn (string $k): string => $dirtyNames[$k], $dirty))]) }}
-                    </span>
+                    </x-bs-admin::alert>
                     <x-bs-admin::button variant="outline" color="neutral" wire:click="resetChanges">{{ __('admin.pricing_discard') }}</x-bs-admin::button>
                     <x-bs-admin::button color="primary" wire:click="save" wire:loading.attr="disabled" wire:target="save"
                         :aria-disabled="$tried && $packErrors !== [] ? 'true' : null">

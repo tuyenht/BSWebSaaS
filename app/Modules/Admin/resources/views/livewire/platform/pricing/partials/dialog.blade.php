@@ -42,33 +42,33 @@
                 <div class="flex flex-col gap-1.5">
                     <label for="gb-d-name" class="text-body font-medium text-text-strong">{{ __('admin.pricing_pk_name') }}</label>
                     <input id="gb-d-name" type="text" wire:model.live.blur="dlgName" maxlength="{{ Index::ADDON_NAME_MAX }}" placeholder="{{ __('admin.pricing_dlg_name_ph') }}"
-                        aria-invalid="{{ $dlgTried && in_array('name', $d['errs'], true) ? 'true' : 'false' }}" class="{{ $input }} min-h-control">
+                        aria-invalid="{{ $dlgTried && in_array('name', $d['errs'], true) ? 'true' : 'false' }}" class="field {{ $input }}">
                 </div>
                 <div class="flex flex-col gap-1.5">
                     <label for="gb-d-n" class="text-body font-medium text-text-strong">{{ __('admin.pricing_ad_col_n') }}</label>
                     <span class="inline-flex items-center gap-1.5"><input id="gb-d-n" type="text" inputmode="numeric" wire:model.live.blur="dlgN"
-                        aria-invalid="{{ $dlgTried && in_array('n', $d['errs'], true) ? 'true' : 'false' }}" class="{{ $input }} min-h-control">
+                        aria-invalid="{{ $dlgTried && in_array('n', $d['errs'], true) ? 'true' : 'false' }}" class="field {{ $input }}">
                         <span class="shrink-0">{{ $dlgBook === 'images' ? __('admin.pricing_dlg_unit_images') : __('admin.pricing_dlg_unit_words') }}</span></span>
                 </div>
             @endif
             <div class="flex flex-col gap-1.5">
                 <label for="gb-d-p" class="text-body font-medium text-text-strong">{{ $isPlan || $dlgRecurrence === 'monthly' ? __('admin.pricing_dlg_price_month') : __('admin.pricing_ad_col_price') }}</label>
                 <span class="inline-flex items-center gap-1.5"><input id="gb-d-p" type="text" inputmode="numeric" wire:model.live.blur="dlgPrice" aria-describedby="gb-d-ph"
-                    aria-invalid="{{ $dlgTried && array_intersect(['price', 'round', 'floor', 'retail'], $d['errs']) !== [] ? 'true' : 'false' }}" class="{{ $input }} min-h-control"><span aria-hidden="true">₫</span></span>
+                    aria-invalid="{{ $dlgTried && array_intersect(['price', 'round', 'floor', 'retail'], $d['errs']) !== [] ? 'true' : 'false' }}" class="field {{ $input }}"><span aria-hidden="true">₫</span></span>
                 <p id="gb-d-ph" class="m-0 text-small text-text-muted">{{ __('admin.pricing_dlg_price_hint') }}</p>
             </div>
             @if ($isPlan)
                 <div class="flex flex-col gap-1.5">
                     <label for="gb-d-y" class="text-body font-medium text-text-strong">{{ __('admin.pricing_dlg_ym') }}</label>
                     <span class="inline-flex items-center gap-1.5"><input id="gb-d-y" type="text" inputmode="numeric" wire:model.live.blur="dlgYm"
-                        aria-invalid="{{ $dlgTried && in_array('ym', $d['errs'], true) ? 'true' : 'false' }}" class="{{ $input }} min-h-control max-w-24"><span>{{ __('admin.pricing_months') }}</span></span>
+                        aria-invalid="{{ $dlgTried && in_array('ym', $d['errs'], true) ? 'true' : 'false' }}" class="field {{ $input }} max-w-24"><span>{{ __('admin.pricing_months') }}</span></span>
                     <p class="m-0 text-small text-text-muted">{{ __('admin.pricing_dlg_ym_hint') }}</p>
                 </div>
             @endif
             <div class="flex flex-col gap-1.5">
                 <label for="gb-d-from" class="text-body font-medium text-text-strong">{{ __('admin.pricing_dlg_from') }}</label>
                 <input id="gb-d-from" type="date" min="{{ $today }}" wire:model.live="dlgFrom" aria-describedby="gb-d-fh"
-                    aria-invalid="{{ $dlgTried && array_intersect(['from', 'notice'], $d['errs']) !== [] ? 'true' : 'false' }}" class="{{ $input }} min-h-control">
+                    aria-invalid="{{ $dlgTried && array_intersect(['from', 'notice'], $d['errs']) !== [] ? 'true' : 'false' }}" class="field {{ $input }}">
                 <p id="gb-d-fh" class="m-0 text-small text-text-muted">{{ $d['up'] && $hasCust && $dlgMode !== 'new_only'
                     ? __('admin.pricing_dlg_from_notice', ['days' => $noticeDays, 'date' => Index::date($d['minFrom'])])
                     : __('admin.pricing_dlg_from_hint') }}</p>
@@ -86,8 +86,8 @@
                     </label>
                 </fieldset>
             @endif
-            <dl role="status" aria-live="polite" aria-label="{{ __('admin.pricing_dlg_calc') }}"
-                class="m-0 flex flex-col gap-2 rounded border border-border bg-surface-muted p-3 text-body min-[600px]:col-span-2 [&>div]:flex [&>div]:justify-between [&>div]:gap-3 [&_dd]:m-0 [&_dd]:font-semibold [&_dd]:tabular-nums">
+            <x-bs-admin::alert color="info" role="status" aria-label="{{ __('admin.pricing_dlg_calc') }}" class="!bg-transparent !p-0 !text-text min-[600px]:col-span-2">
+            <dl class="m-0 w-full flex flex-col gap-2 rounded border border-border bg-surface-muted p-3 text-body [&>div]:flex [&>div]:justify-between [&>div]:gap-3 [&_dd]:m-0 [&_dd]:font-semibold [&_dd]:tabular-nums">
                 <div><dt>{{ __('admin.pricing_dlg_net') }}</dt><dd>{{ $d['price'] === null ? '—' : Index::money($d['price']) }}</dd></div>
                 @if ($isPlan)
                     <div><dt>{{ __('admin.pricing_dlg_year_total') }}</dt><dd>{{ $d['price'] === null || $d['ym'] === null ? '—' : Index::money($d['price'] * $d['ym']) }}</dd></div>
@@ -101,6 +101,7 @@
                         <dd>{{ $dlgMode === 'new_only' ? __('admin.pricing_dlg_keep_old') : ($diff >= 0 ? '+' : '−').Index::money(abs($diff)) }}</dd></div>
                 @endif
             </dl>
+        </x-bs-admin::alert>
         </div>
     @endif
 

@@ -78,11 +78,11 @@
                     <div class="flex flex-col gap-1.5">
                         <label for="gb-pk-n" class="text-body font-medium text-text-strong">{{ __('admin.pricing_pk_name') }}</label>
                         <input id="gb-pk-n" type="text" wire:model.live.blur="packs.{{ $pkSel }}.name" maxlength="{{ Index::NAME_MAX }}" @readonly($ro)
-                            aria-invalid="{{ $showErr && trim($cur['name']) === '' ? 'true' : 'false' }}" class="{{ $input }} min-h-control">
+                            aria-invalid="{{ $showErr && trim($cur['name']) === '' ? 'true' : 'false' }}" class="field {{ $input }}">
                     </div>
                     <div class="flex flex-col gap-1.5">
                         <label for="gb-pk-f" class="text-body font-medium text-text-strong">{{ __('admin.pricing_pk_fit') }}</label>
-                        <input id="gb-pk-f" type="text" wire:model.live.blur="packs.{{ $pkSel }}.fit" maxlength="{{ Index::FIT_MAX }}" @readonly($ro) class="{{ $input }} min-h-control">
+                        <input id="gb-pk-f" type="text" wire:model.live.blur="packs.{{ $pkSel }}.fit" maxlength="{{ Index::FIT_MAX }}" @readonly($ro) class="field {{ $input }}">
                     </div>
                 </div>
                 @if ($freeTxt !== '')
@@ -111,12 +111,12 @@
                             <div><dt>{{ __('admin.pricing_pk_retail', ['n' => $c['n']]) }}</dt><dd><s>{{ Index::money($c['retail']) }}</s></dd></div>
                             @if ($isNew)
                                 <div><dt><label for="gb-pk-p">{{ __('admin.pricing_pk_price') }}</label></dt><dd class="inline-flex items-center gap-1.5">
-                                    <input id="gb-pk-p" type="text" inputmode="numeric" wire:model.live.blur="packs.new.price" @readonly($ro) class="{{ $input }} min-h-control w-28 text-right"
+                                    <input id="gb-pk-p" type="text" inputmode="numeric" wire:model.live.blur="packs.new.price" @readonly($ro) class="field {{ $input }} w-28 text-right"
                                         aria-invalid="{{ $showErr && $c['price'] === null ? 'true' : 'false' }}"><span aria-hidden="true">₫</span></dd></div>
                             @else
                                 <div><dt>{{ __('admin.pricing_pk_price') }}</dt><dd class="inline-flex items-center gap-2">{{ $c['free'] ? __('admin.pricing_free') : ($c['price'] === null ? '—' : Index::money($c['price'])) }}
                                     @if ($canEdit && ! $c['free'])
-                                        <x-bs-admin::button size="sm" variant="outline" color="neutral" wire:click="openPlanPrice(@js(Index::c($pkSel)))" :aria-label="__('admin.pricing_pk_price_aria', ['name' => $cur['name']])">
+                                        <x-bs-admin::button size="sm" variant="outline" color="neutral" wire:click="openPlanPrice({{ \Illuminate\Support\Js::from(Index::c($pkSel)) }})" :aria-label="__('admin.pricing_pk_price_aria', ['name' => $cur['name']])">
                                             <x-bs-admin::icon name="ri-pencil" class="size-4" />{{ __('admin.pricing_change_price') }}
                                         </x-bs-admin::button>
                                     @endif</dd></div>
@@ -132,11 +132,11 @@
                             <legend class="px-1 text-body font-semibold text-text-strong">{{ __('admin.pricing_pk_ai') }}</legend>
                             <div class="flex items-center justify-between gap-3">
                                 <label for="gb-pk-aw" class="text-body">{{ __('admin.pricing_pk_ai_words') }}</label>
-                                <span class="inline-flex items-center gap-1.5"><input id="gb-pk-aw" type="text" inputmode="numeric" wire:model.live.blur="packs.{{ $pkSel }}.aiW" @readonly($ro) class="{{ $input }} min-h-control w-28 text-right"><span>{{ __('admin.pricing_unit_words') }}</span></span>
+                                <span class="inline-flex items-center gap-1.5"><input id="gb-pk-aw" type="text" inputmode="numeric" wire:model.live.blur="packs.{{ $pkSel }}.aiW" @readonly($ro) class="field {{ $input }} w-28 text-right"><span>{{ __('admin.pricing_unit_words') }}</span></span>
                             </div>
                             <div class="flex items-center justify-between gap-3">
                                 <label for="gb-pk-ai" class="text-body">{{ __('admin.pricing_pk_ai_images') }}</label>
-                                <span class="inline-flex items-center gap-1.5"><input id="gb-pk-ai" type="text" inputmode="numeric" wire:model.live.blur="packs.{{ $pkSel }}.aiI" @readonly($ro) class="{{ $input }} min-h-control w-20 text-right"><span>{{ __('admin.pricing_unit_images') }}</span></span>
+                                <span class="inline-flex items-center gap-1.5"><input id="gb-pk-ai" type="text" inputmode="numeric" wire:model.live.blur="packs.{{ $pkSel }}.aiI" @readonly($ro) class="field {{ $input }} w-20 text-right"><span>{{ __('admin.pricing_unit_images') }}</span></span>
                             </div>
                             <p class="{{ $sub }}">{{ __('admin.pricing_pk_ai_cost', ['cost' => Index::money((int) ($item['cost'] ?? 0))]) }}</p>
                         </fieldset>

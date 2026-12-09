@@ -19,7 +19,7 @@
                 <p class="{{ $sub }}">{{ $g['sub'] }}</p>
             </div>
             @if ($canEdit)
-                <x-bs-admin::button size="sm" variant="outline" color="neutral" wire:click="openAddon(null, @js($g['rec']), 'words')">
+                <x-bs-admin::button size="sm" variant="outline" color="neutral" wire:click="openAddon(null, {{ \Illuminate\Support\Js::from($g['rec']) }}, 'words')">
                     <x-bs-admin::icon name="ri-add" class="size-4" />{{ __('admin.pricing_pk_add') }}
                 </x-bs-admin::button>
             @endif
@@ -64,14 +64,14 @@
                             </span>
                         </td>
                         <td>
-                            <x-bs-admin::button size="sm" variant="ghost" color="primary" :aria-pressed="$rec ? 'true' : 'false'" :disabled="$ro" wire:click="toggleAddon(@js($code), 'rec')"
+                            <x-bs-admin::button size="sm" variant="ghost" color="primary" :aria-pressed="$rec ? 'true' : 'false'" :disabled="$ro" wire:click="toggleAddon({{ \Illuminate\Support\Js::from($code) }}, 'rec')"
                                 :aria-label="__($words ? 'admin.pricing_ad_rec_aria_words' : 'admin.pricing_ad_rec_aria_images', ['name' => $name])">
                                 <x-bs-admin::icon :name="$rec ? 'ri-star-fill' : 'ri-star'" class="size-4" />{{ $rec ? __('admin.pricing_pk_pop') : __('admin.pricing_ad_set_rec') }}
                             </x-bs-admin::button>
                         </td>
                         <td>
                             @if ($canEdit)
-                                <x-bs-admin::button size="sm" variant="outline" color="neutral" wire:click="openAddon(@js($code))" :aria-label="__('admin.pricing_ad_edit_aria', ['name' => $name])">
+                                <x-bs-admin::button size="sm" variant="outline" color="neutral" wire:click="openAddon({{ \Illuminate\Support\Js::from($code) }})" :aria-label="__('admin.pricing_ad_edit_aria', ['name' => $name])">
                                     <x-bs-admin::icon name="ri-pencil" class="size-4" />{{ __('admin.pricing_edit') }}
                                 </x-bs-admin::button>
                             @endif

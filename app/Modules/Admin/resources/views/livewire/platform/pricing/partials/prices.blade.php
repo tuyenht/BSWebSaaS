@@ -67,11 +67,11 @@
                     <td>
                         <div class="flex flex-wrap justify-end gap-2">
                             @if ($canEdit && ! $free)
-                                <x-bs-admin::button size="sm" variant="outline" color="neutral" wire:click="openPlanPrice(@js($code))" :aria-label="__('admin.pricing_pk_price_aria', ['name' => $name])">
+                                <x-bs-admin::button size="sm" variant="outline" color="neutral" wire:click="openPlanPrice({{ \Illuminate\Support\Js::from($code) }})" :aria-label="__('admin.pricing_pk_price_aria', ['name' => $name])">
                                     <x-bs-admin::icon name="ri-pencil" class="size-4" />{{ __('admin.pricing_change_price') }}
                                 </x-bs-admin::button>
                             @endif
-                            <x-bs-admin::button size="sm" variant="ghost" color="primary" wire:click="toggleHistory(@js($code))" :aria-expanded="$open ? 'true' : 'false'" :aria-label="__('admin.pricing_pr_hist_aria', ['name' => $name])">
+                            <x-bs-admin::button size="sm" variant="ghost" color="primary" wire:click="toggleHistory({{ \Illuminate\Support\Js::from($code) }})" :aria-expanded="$open ? 'true' : 'false'" :aria-label="__('admin.pricing_pr_hist_aria', ['name' => $name])">
                                 <x-bs-admin::icon name="ri-history" class="size-4" />{{ __('admin.pricing_pr_hist') }}
                             </x-bs-admin::button>
                         </div>
@@ -89,7 +89,7 @@
                                             <small class="{{ $sub }}">· {{ $h['by'] ?? __('admin.pricing_pr_by_system') }}</small></span>
                                         <x-bs-admin::badge soft :color="$h['pending'] ? 'warning' : 'success'">{{ $h['pending'] ? __('admin.pricing_pr_sched') : __('admin.pricing_pr_applied') }}</x-bs-admin::badge>
                                         @if ($h['pending'] && $canEdit)
-                                            <x-bs-admin::button size="sm" variant="ghost" color="danger" wire:click="cancelSchedule(@js($code))">{{ __('admin.pricing_pr_cancel') }}</x-bs-admin::button>
+                                            <x-bs-admin::button size="sm" variant="ghost" color="danger" wire:click="cancelSchedule({{ \Illuminate\Support\Js::from($code) }})">{{ __('admin.pricing_pr_cancel') }}</x-bs-admin::button>
                                         @endif
                                     </li>
                                 @empty
