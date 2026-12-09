@@ -29,7 +29,7 @@ Mỗi phòng chỉ gõ một lệnh; gõ lại sau mỗi lần owner merge hoặ
 | BSWebSaaS-TT | `/bs:phong TT` | #1312 danh mục & bảng giá thật |
 | BSWebSaaS-TT2 | `/bs:phong TT2` | #1387 tích hợp & theo dõi (đề xuất trước) |
 | BSWebSaaS-TT3 | `/bs:phong TT3` | #1388 nghiệm thu An Vinh (xong) → #1393 email qua hàng đợi → thư xác nhận khách → #1394 Excel → #1391 dịch AI sản phẩm → #1392 ảnh 768 → form ứng tuyển → #1381 Văn bản → #1383 dung lượng |
-| BSWebSaaS-Design | `/bs:phong Design` | #1321 (1.22 xong) → 3 mục #1321 cho An Vinh → port Giá & bán hàng + chọn gói → port Tích hợp |
+| BSWebSaaS-Design | `/bs:phong Design` | #1321 (1.22 xong) → dọn 17 PR cũ chờ merge → 3 mục #1321 cho An Vinh → port Giá & bán hàng + chọn gói → port Tích hợp |
 
 - Lệnh tự ghép `chung.md` + file của phòng (đọc trên `origin/main`), tự kiểm điều kiện bắt đầu bằng lệnh git/gh ghi trong file, chọn việc kế tiếp, báo tiến độ bằng comment vào issue. Không việc nào đủ điều kiện thì comment «đang chờ: …» và dừng.
 - Issue mang nhãn `phong:<tên>`: `gh issue list --label phong:TT3`.

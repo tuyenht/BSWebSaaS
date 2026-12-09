@@ -13,7 +13,23 @@ Nhiệm vụ: port 1:1 các bảng canvas của owner thành Blade/Livewire, the
 Phạm vi: các dòng giao diện của #1321.
 ```
 
-## Việc 2. Giao diện 3 mục #1321 có ích cho An Vinh
+## Việc 2. Dọn hàng đợi PR cũ đang chờ merge
+
+- **Issue:** #1321 (báo cáo bằng comment vào đây)
+- **Điều kiện bắt đầu:** ngay.
+- **Xong khi:** mỗi PR trong danh sách dưới đã merge, hoặc có comment ghi rõ vì sao chưa (đỏ CI, xung đột, chờ owner) và việc kế tiếp.
+
+```
+Owner 09/12/2026 cho phòng tự merge PR tầng owner theo CLAUDE.md §8 bước 9 (review Opus độc lập trên đúng head; thêm Fable 5.2 khi có bảng dữ liệu, bảo mật §2 hoặc tiền; CI xanh; cập nhật theo main; phản biện các phương án merge và chỉ merge khi «merge ngay» là khuyến nghị duy nhất còn lại; ghi các review vào thân PR).
+Danh sách, làm lần lượt, mỗi lần một PR (cập nhật theo main → chờ CI → review → merge):
+ 1. #1323 (màu chữ thương hiệu 4.5:1 — đóng #1320; sau đó báo TT3 đo lại trang bài viết)
+ 2. Lô sửa lỗi P0 quản trị: #1330, #1335, #1349, #1351, #1356, #1357, #1360, #1361, #1362, #1363, #1366, #1367 (đối chiếu từng PR với bảng canvas trong review)
+ 3. #1324 (tốc độ danh sách bài, trang), #1274 (thẻ «Tính năng» ở chi tiết website), #1380 (CI chạy 7 phần)
+ 4. #1269 (FrankenPHP 1.13.6 → 1.14.1, bản minor: đọc changelog, chạy cả bộ test + cwv; đây là ảnh runtime nên cần Fable)
+KHÔNG đụng: #1395 (phòng TT), #1400 và #1402 (phòng TT2) — phòng tạo PR tự merge; các PR nháp #1176, #1182, #1194, #1197, #1199.
+```
+
+## Việc 3. Giao diện 3 mục #1321 có ích cho An Vinh
 
 - **Issue:** #1321 (báo cáo bằng comment vào đây)
 - **Điều kiện bắt đầu:** ngay; riêng mục 2.9 (404) khi `gh api repos/tuyenht/BSWebSaaS/pulls/1367 --jq .merged` trả true.
@@ -24,7 +40,7 @@ Nhiệm vụ: port 1:1 các bảng canvas của owner thành Blade/Livewire, the
 Phạm vi (theo báo cáo TT3 ở #1388, phần backend của #1321): 1.24 ô chọn «ảnh chia sẻ» riêng cho từng bài (cột og_image_id đã có, không cần migration); 2.9 trang 404 có ô tìm và gợi ý (đợi #1367); tùy chọn video (lặp, thanh điều khiển, tỷ lệ). Mục 1.22 đã kết luận khớp bảng, không sửa.
 ```
 
-## Việc 3. Port «Giá & bán hàng» và «Tạo website mới · chọn gói»
+## Việc 4. Port «Giá & bán hàng» và «Tạo website mới · chọn gói»
 
 - **Issue:** #1312 (báo cáo bằng comment vào đây)
 - **Điều kiện bắt đầu:** `git grep -lq SavePlanComposition origin/main -- app` thành công (PR 2 backend của #1312 đã merge).
@@ -35,7 +51,7 @@ Nhiệm vụ: port 1:1 các bảng canvas của owner thành Blade/Livewire, the
 Phạm vi: 2 màn nêu ở tiêu đề. Bảng giá công khai (project/c-bang-gia-cong-khai.dc.html) là PR 7 của #1312, làm sau cùng.
 ```
 
-## Việc 4. Port «Tích hợp & Theo dõi»
+## Việc 5. Port «Tích hợp & Theo dõi»
 
 - **Issue:** #1387 (báo cáo bằng comment vào đây)
 - **Điều kiện bắt đầu:** `git grep -lq site_integrations origin/main -- database/migrations` thành công (bảng dữ liệu của TT2 đã merge).
