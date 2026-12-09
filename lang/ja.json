@@ -3510,7 +3510,6 @@
     "catalog.video_controls": "コントロールバーを表示",
     "catalog.video_ratio": "画面比率",
     "catalog.video_recognised": "認識: :name",
-    "catalog.video_note": "エディターにはプレビューカードが表示されます — カードをクリックすると設定を変更できます。動画はページ表示時に実際に再生されます。",
     "catalog.trash_tab": "ゴミ箱",
     "catalog.back_to_list": "← 商品一覧",
     "catalog.restore_action": "復元",

@@ -480,7 +480,9 @@ it('the video dialog draws the board: three switches, the frame shape, cancel, a
             ->toContain('Phát lại liên tục')
             ->toContain('Hiện thanh điều khiển')
             ->toContain('Tỷ lệ khung')
-            ->toContain('Khung soạn thảo hiện thẻ xem trước — bấm vào thẻ để sửa lại thuộc tính. Video phát thật khi xem trang.')
+            // the board's note about the editor's preview card waits for that card
+            ->not->toContain('Khung soạn thảo hiện thẻ xem trước')
+            ->toContain('Đóng')
             ->toContain('Hủy');
 
         $switches = [];

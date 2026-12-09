@@ -36,6 +36,8 @@
                     <h2 id="video-embed-title" class="m-0 text-[calc(0.90625rem+var(--user-text-boost))] font-semibold text-heading">{{ __('catalog.video_title') }}</h2>
                     <span id="video-embed-sub" class="text-[calc(0.75rem+var(--user-text-boost))] text-body-muted">{{ __('catalog.video_subtitle') }}</span>
                 </span>
+                {{-- kept from before the board: the visible way out at the top (the board closes from «Hủy» and Esc only) --}}
+                <x-bs-admin::button size="sm" variant="soft" color="primary" class="ms-auto shrink-0" wire:click="closeVideoDialog">{{ __('admin.dismiss') }}</x-bs-admin::button>
             </div>
 
             <div class="flex flex-col gap-3.5 px-[18px] py-4">
@@ -105,7 +107,8 @@
             </div>
 
             <div class="flex flex-wrap items-center gap-2.5 border-t border-border bg-surface-muted px-[18px] py-[13px]">
-                <p class="m-0 min-w-0 flex-[1_1_170px] text-[calc(0.75rem+var(--user-text-boost))] leading-[1.45] text-body-muted">{{ __('catalog.video_note') }}</p>
+                {{-- the board's note about the editor's preview card waits for that card: until then it keeps the buttons to the right --}}
+                <span class="min-w-0 flex-[1_1_170px]" aria-hidden="true"></span>
                 <x-bs-admin::button variant="outline" color="secondary" wire:click="closeVideoDialog">{{ __('admin.cancel') }}</x-bs-admin::button>
                 <x-bs-admin::button color="primary" wire:click="insertVideo" wire:loading.attr="disabled"
                                     :disabled="\App\Modules\Shared\Support\VideoEmbed::provider($videoUrl) === null" x-bind:disabled="! kind">
