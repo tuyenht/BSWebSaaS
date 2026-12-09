@@ -27,7 +27,9 @@ use stdClass;
  *  - «Đang bán», «Sắp có», «Báo giá riêng», «Gợi ý chọn», «Miễn phí ở mọi gói», the discount group, the
  *    place in the list; a plan's included AI (words and images a month);
  *  - not a plan's «Đang bán»: it follows plans.is_active (SavePlan), the one source (§2.2 a);
- *  - an item «Sắp có» is not on sale (§12.6);
+ *  - an item «Sắp có» is not on sale (§12.6), and «Sắp có» never reaches a plan on sale: a plan item
+ *    cannot become «Sắp có» while its plan is on sale (coming_soon), nor a feature that is a component
+ *    of a plan on sale (in_plans_on_sale, naming the plans);
  *  - «Gợi ý chọn» is held by at most one item of each kind × AI book: setting it clears the others;
  *  - «Miễn phí ở mọi gói» is a feature's;
  *  - the discount group only while the item has no price in force (#1312: a group decides the discount
@@ -38,7 +40,15 @@ use stdClass;
  * fixed value. A feature in a plan cannot also become «Miễn phí ở mọi gói» (it would be counted twice).
  * Every composed plan whose table depends on what changed — its own grants or AI, a component's
  * grants, a feature in every plan — gets it derived again in the same transaction (PlanComposition),
- * so a plan's table never disagrees with its catalog; a key the registry does not know refuses it. A new item needs its Vietnamese source text (SaveItemText rules), gets a
+ * so a plan's table never disagrees with its catalog; a key the registry does not know refuses it.
+ * What customers already on a plan have never shrinks here (billing-pricing-spec §12.10 has no rule for
+ * it yet): a change that would remove or lower a key of a plan with customers is refused
+ * (plan_customers_lose_features), and a plan the catalog did not compose — every plan that existed
+ * before it, kept on its hand-set table (#1312 Q1) — is never derived: giving its item grants of its own
+ * would compose it, which is refused while it has customers (plan_has_customers).
+ *
+ * Locks follow the catalog's one order (Catalog::lockPlans): the plan rows a change can reach first, then
+ * the item. A new item needs its Vietnamese source text (SaveItemText rules), gets a
  * customer counter at 0 and no price: it is bought only once a price is scheduled (SchedulePrice).
  */
 final readonly class SaveItem
@@ -116,6 +126,10 @@ final readonly class SaveItem
 
         try {
             return DB::transaction(function () use ($actor, $data, $row, $code, $text): string {
+                if ($row['kind'] === 'feature' && ($data['is_included_everywhere'] ?? false) === true) {
+                    // a feature in every plan reaches every plan's table
+                    Catalog::lockPlans();
+                }
                 $parent = $data['parent'] ?? null;
                 if ($parent !== null) {
                     $parentRow = is_string($parent) ? Catalog::lockItem($parent) : null;
@@ -159,7 +173,7 @@ final readonly class SaveItem
         $this->access->authorize($actor);
 
         DB::transaction(function () use ($actor, $code, $data): void {
-            $item = Catalog::lockItem($code);
+            $item = self::lockForChange($code, $data);
 
             foreach (self::IDENTITY as $column) {
                 if (! array_key_exists($column, $data)) {
@@ -181,6 +195,31 @@ final readonly class SaveItem
 
             Catalog::audit($actor, 'billing.item.updated', ['item' => $item->code, 'set' => $changes]);
         });
+    }
+
+    /**
+     * Locks the item for a change, after the plan rows that change can reach (the catalog's lock order):
+     * a plan item's own plan; every plan for a change to what a feature grants or whether it is in every
+     * plan or «Sắp có» (the plans it is part of can change until its row is locked, and there are few).
+     * Kind and plan never change, so reading them first, unlocked, is safe.
+     *
+     * @param  array<string, mixed>  $data
+     *
+     * @throws CatalogChangeRejected item_not_found
+     */
+    private static function lockForChange(string $code, array $data): stdClass
+    {
+        $peek = DB::table('billing_items')->where('code', $code)->first(['kind', 'plan_id']);
+        if ($peek === null) {
+            throw new CatalogChangeRejected('item_not_found', ['code' => $code]);
+        }
+        if ($peek->kind === 'plan') {
+            Catalog::lockPlans([Cast::int($peek->plan_id)]);
+        } elseif ($peek->kind === 'feature' && array_intersect_key($data, array_flip(['grants', 'is_included_everywhere', 'is_coming_soon'])) !== []) {
+            Catalog::lockPlans();
+        }
+
+        return Catalog::lockItem($code);
     }
 
     /**
@@ -269,10 +308,25 @@ final readonly class SaveItem
                 throw new CatalogChangeRejected('in_plans', ['field' => 'is_included_everywhere']);
             }
         }
-        $sold = $set['is_sold'] ?? (bool) $item->is_sold;
+        // a plan item is on sale while its plan is (plans.is_active, locked above)
+        $sold = $item->kind === 'plan'
+            ? (bool) DB::table('plans')->where('id', $item->plan_id)->value('is_active')
+            : ($set['is_sold'] ?? (bool) $item->is_sold);
         $soon = $set['is_coming_soon'] ?? (bool) $item->is_coming_soon;
         if ($sold && $soon) {
             throw new CatalogChangeRejected('coming_soon');
+        }
+        if (($set['is_coming_soon'] ?? false) === true && $item->kind === 'feature') {
+            $onSale = DB::table('billing_plan_items as pi')->join('billing_items as p', 'p.id', '=', 'pi.plan_item_id')
+                ->join('plans as pl', 'pl.id', '=', 'p.plan_id')
+                ->where('pi.feature_item_id', $id)->where('pl.is_active', true)->orderBy('p.code')->pluck('p.code')->all();
+            if ($onSale !== []) {
+                throw new CatalogChangeRejected('in_plans_on_sale', ['plans' => $onSale]);
+            }
+        }
+        if ($grants !== null && $item->kind === 'plan' && ! PlanComposition::isComposed($id) && Catalog::hasCustomers($item)) {
+            // own grants would compose a plan kept on its hand-set table, and derive it over its customers' table
+            throw new CatalogChangeRejected('plan_has_customers', ['plan' => $item->code]);
         }
 
         if (($set['is_recommended'] ?? false) === true) {

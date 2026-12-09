@@ -9,6 +9,7 @@ use App\Modules\Audit\Facades\Audit;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Actions\SetPlanFeatures;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Exceptions\FeatureChangeRejectedException;
 use App\Modules\Tenancy\Models\Plan;
 use App\Modules\Tenancy\Models\PlanFeature;
 use App\Modules\Tenancy\Models\SiteFeature;
@@ -24,9 +25,12 @@ use Illuminate\Support\Facades\DB;
  *   platform:ai-words             writes the four plans' values; nothing else
  *
  * Idempotent: a plan that already has its value is left alone (no write, no audit row). The run refuses
- * before writing anything when one of the four plans is missing. Each plan's table is read and written
- * under the plan row lock through SetPlanFeatures, like `platform:plan`, so the plan's other grants are
- * kept, and each change is audited. A per-website value is never touched: the feature is the customer's,
+ * before writing anything when one of the four plans is missing. The four plans are written in ONE
+ * transaction, all or nothing: a plan refused by its rules (a plan composed in the sales catalog takes its
+ * AI from its catalog item, `plan_composed`) is reported with every other refused plan, and nothing is
+ * changed — the run never stops half-way. Each plan's table is read and written under the plan row lock
+ * (plans locked in id order, like every writer of several plans) through SetPlanFeatures, like
+ * `platform:plan`, so the plan's other grants are kept, and each change is audited once committed. A per-website value is never touched: the feature is the customer's,
  * so the entitlement ignores it; it is only listed.
  */
 final class PlatformAiWordsCommand extends Command
@@ -76,30 +80,55 @@ final class PlatformAiWordsCommand extends Command
             return self::FAILURE;
         }
 
-        $changed = 0;
-        foreach ($plans->whereIn('key', array_keys(self::WORDS)) as $plan) {
-            $target = self::WORDS[$plan->key];
-            /** @var array<string, bool|int>|null $grants */
-            $grants = DB::transaction(function () use ($plan, $target, $setFeatures): ?array {
-                // under the plan row lock, like every writer of a plan: a change made meanwhile is kept
-                Plan::query()->whereKey($plan->id)->lockForUpdate()->value('id');
-                /** @var array<string, bool|int> $grants */
-                $grants = PlanFeature::query()->where('plan_id', $plan->id)->pluck('value', 'feature_key')->all();
-                if (($grants[AiWordQuota::FEATURE] ?? null) === $target) {
-                    return null;
+        /** @var array<string, array<string, bool|int>> $written plan key → its table as written */
+        $written = [];
+        /** @var array<string, string> $refused plan key → reason */
+        $refused = [];
+        $targets = $plans->whereIn('key', array_keys(self::WORDS))->sortBy('id');
+        DB::beginTransaction();
+        try {
+            foreach ($targets as $plan) {
+                $target = self::WORDS[$plan->key];
+                try {
+                    // a savepoint per plan: a refused plan leaves nothing, and the others are still checked
+                    DB::transaction(function () use ($plan, $target, $setFeatures, &$written): void {
+                        // under the plan row lock, like every writer of a plan: a change made meanwhile is kept
+                        Plan::query()->whereKey($plan->id)->lockForUpdate()->value('id');
+                        /** @var array<string, bool|int> $grants */
+                        $grants = PlanFeature::query()->where('plan_id', $plan->id)->pluck('value', 'feature_key')->all();
+                        if (($grants[AiWordQuota::FEATURE] ?? null) === $target) {
+                            return;
+                        }
+                        $grants[AiWordQuota::FEATURE] = $target;
+                        $setFeatures->handle($plan, $grants);
+                        $written[$plan->key] = $grants;
+                    });
+                } catch (FeatureChangeRejectedException $e) {
+                    $refused[$plan->key] = $e->reason;
                 }
-                $grants[AiWordQuota::FEATURE] = $target;
-                $setFeatures->handle($plan, $grants);
-
-                return $grants;
-            });
-            if ($grants !== null) {
-                $changed++;
-                Audit::record('provisioning.plan.features_changed', ['actor_label' => 'console', 'meta' => ['plan' => $plan->key, 'features' => $grants]]);
-                $this->line("{$plan->key}: ".AiWordQuota::FEATURE.' = '.self::show($target));
             }
+        } catch (\Throwable $e) {
+            DB::rollBack();
+
+            throw $e;
         }
-        $this->info("Changed: {$changed}");
+
+        if ($refused !== []) {
+            DB::rollBack();
+            foreach ($refused as $key => $reason) {
+                $this->error("{$key}: refused ({$reason}).");
+            }
+            $this->error('Nothing changed.');
+
+            return self::FAILURE;
+        }
+        DB::commit();
+
+        foreach ($written as $key => $grants) {
+            Audit::record('provisioning.plan.features_changed', ['actor_label' => 'console', 'meta' => ['plan' => $key, 'features' => $grants]]);
+            $this->line("{$key}: ".AiWordQuota::FEATURE.' = '.self::show(self::WORDS[$key]));
+        }
+        $this->info('Changed: '.count($written));
 
         return self::SUCCESS;
     }

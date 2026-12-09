@@ -55,10 +55,12 @@ final readonly class SetPlanFeatures
             }
             PlanFeature::query()->where('plan_id', $planId)->whereNotIn('feature_key', array_keys($features))->delete();
 
-            foreach ($features as $key => $value) {
-                PlanFeature::query()->updateOrInsert(
-                    ['plan_id' => $planId, 'feature_key' => $key],
-                    ['value' => json_encode($value, JSON_THROW_ON_ERROR)],
+            // one statement whatever the number of features
+            if ($features !== []) {
+                PlanFeature::query()->upsert(
+                    array_map(static fn (string $key, bool|int $value): array => ['plan_id' => $planId, 'feature_key' => $key, 'value' => json_encode($value, JSON_THROW_ON_ERROR)], array_keys($features), $features),
+                    ['plan_id', 'feature_key'],
+                    ['value'],
                 );
             }
 

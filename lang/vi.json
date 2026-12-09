@@ -8153,6 +8153,8 @@
     "admin.plans_err_num": "Còn ô chưa đúng dạng số — xem dòng báo đỏ bên dưới.",
     "admin.plans_err_unknown_feature": "Một tính năng trong bảng không còn trong hệ thống nên chưa lưu được. Tải lại trang (những gì vừa nhập sẽ mất), nhập lại rồi lưu.",
     "admin.plans_err_wrong_kind": "Một ô nhận sai kiểu giá trị (bật/tắt thay cho số) nên chưa lưu được. Tải lại trang rồi lưu lại.",
+    "admin.plans_err_plan_not_ready": "Gói này chưa mở bán được: gói hoặc một tiện ích trong gói đang ở mục \"Sắp có\", hoặc quyền của gói chưa khớp với danh mục bán hàng. Hoàn tất gói trong danh mục bán hàng rồi mở bán.",
+    "admin.plans_err_plan_composed": "Quyền của gói này lấy từ danh mục bán hàng nên không sửa ở đây được. Hãy đổi các tiện ích tạo nên gói trong danh mục bán hàng.",
     "admin.plans_err_whole_number": "Nhập số nguyên, ví dụ 3. Bỏ trống = theo mặc định.",
     "admin.plans_err_min": "Ít nhất :min :unit. Bỏ trống = theo mặc định.",
     "admin.plans_info_title": "Thông tin gói",

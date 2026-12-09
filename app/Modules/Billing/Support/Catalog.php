@@ -8,6 +8,7 @@ use App\Modules\Audit\Facades\Audit;
 use App\Modules\Billing\Exceptions\CatalogChangeRejected;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use stdClass;
 
@@ -34,9 +35,33 @@ final class Catalog
         return $item;
     }
 
-    public static function priceInForce(int $itemId): ?stdClass
+    /**
+     * Locks plan rows until the caller's transaction ends, in id order: $planIds, or every plan when null.
+     * Every catalog writer that touches a plan takes its locks in one order — the plan row, then the
+     * plan's item, then component items in id order — the order SavePlan already follows (the plan row
+     * is saved, then its item is kept in step), so two writers never wait on each other in a circle.
+     *
+     * @param  list<int>|null  $planIds
+     */
+    public static function lockPlans(?array $planIds = null): void
+    {
+        if ($planIds === []) {
+            return;
+        }
+
+        DB::table('plans')->when($planIds !== null, fn (Builder $q): Builder => $q->whereIn('id', $planIds ?? []))
+            ->orderBy('id')->lockForUpdate()->pluck('id');
+    }
+
+    /**
+     * The price in force: the newest row not cancelled with effective_from ≤ now. With $applyTo
+     * `renewal`, only a row that reaches customers already on the item when they renew (§5): a
+     * `new_only` row never changes what they pay, so it is no base to tell a rise from.
+     */
+    public static function priceInForce(int $itemId, ?string $applyTo = null): ?stdClass
     {
         $row = DB::table('billing_item_prices')->where('item_id', $itemId)->whereNull('cancelled_at')
+            ->when($applyTo !== null, fn (Builder $q): Builder => $q->where('apply_to', $applyTo))
             ->whereRaw('effective_from <= now()')
             ->orderByDesc('effective_from')->orderByDesc('id')->first();
 
@@ -66,12 +91,29 @@ final class Catalog
      */
     public static function hasCustomers(stdClass $item): bool
     {
-        if (self::activeCount(Cast::int($item->id)) > 0) {
-            return true;
+        return self::withCustomers([Cast::int($item->id)]) !== [];
+    }
+
+    /**
+     * Which of $itemIds have someone on them now (hasCustomers), in one query whatever their number.
+     *
+     * @param  list<int>  $itemIds
+     * @return list<int> sorted
+     */
+    public static function withCustomers(array $itemIds): array
+    {
+        if ($itemIds === []) {
+            return [];
         }
 
-        return $item->kind === 'plan' && DB::table('sites as s')->join('tenants as t', 't.id', '=', 's.tenant_id')
-            ->where('t.plan_id', $item->plan_id)->whereNull('t.deleted_at')->whereNull('s.deleted_at')->exists();
+        return array_values(array_map(static fn (mixed $id): int => Cast::int($id), DB::table('billing_items as b')
+            ->leftJoin('billing_item_counters as c', 'c.item_id', '=', 'b.id')
+            ->whereIn('b.id', $itemIds)
+            ->where(fn (Builder $q): Builder => $q->where('c.active_count', '>', 0)
+                ->orWhere(fn (Builder $plan): Builder => $plan->where('b.kind', 'plan')->whereExists(fn (Builder $e): Builder => $e
+                    ->from('sites as s')->join('tenants as t', 't.id', '=', 's.tenant_id')
+                    ->whereColumn('t.plan_id', 'b.plan_id')->whereNull('t.deleted_at')->whereNull('s.deleted_at'))))
+            ->orderBy('b.id')->pluck('b.id')->all()));
     }
 
     /**

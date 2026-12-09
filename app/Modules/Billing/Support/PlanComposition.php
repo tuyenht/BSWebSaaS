@@ -145,11 +145,21 @@ final class PlanComposition
     /**
      * Write again the table of every composed plan among $planItemIds (after a change to what their
      * components or the features in every plan grant), through SetPlanFeatures, in the caller's
-     * transaction. A plan whose table can no longer be derived refuses the whole change.
+     * transaction, which holds those plans' rows (Catalog::lockPlans). A plan the catalog did not compose
+     * (no component and no grant of its own: every plan that existed before the catalog) is never
+     * touched: it keeps the table staff set by hand. A plan whose table is unchanged is not written.
+     *
+     * Refused, nothing written:
+     *  - a plan whose table can no longer be derived (unknown_feature · wrong_kind);
+     *  - a change that would remove a key from, or lower a value of, a plan customers are on
+     *    (plan_customers_lose_features, naming the plans and the keys): what a plan gives the customers
+     *    already on it never shrinks without a rule for it (billing-pricing-spec §12.10).
+     *
+     * Each plan costs the same few queries whatever the number of keys it grants.
      *
      * @param  list<int>  $planItemIds
      *
-     * @throws CatalogChangeRejected unknown_feature · wrong_kind
+     * @throws CatalogChangeRejected unknown_feature · wrong_kind · plan_customers_lose_features
      */
     public static function rederive(array $planItemIds): int
     {
@@ -160,13 +170,70 @@ final class PlanComposition
         $plans = DB::table('billing_items as b')->whereIn('b.id', $planItemIds)->where('b.kind', 'plan')
             ->where(fn (Builder $q): Builder => $q->whereExists(fn (Builder $e): Builder => $e->from('billing_plan_items as pi')->whereColumn('pi.plan_item_id', 'b.id'))
                 ->orWhereExists(fn (Builder $e): Builder => $e->from('billing_item_grants as g')->whereColumn('g.item_id', 'b.id')))
-            ->orderBy('b.id')->pluck('b.plan_id', 'b.id');
+            ->orderBy('b.id')->get(['b.id', 'b.code', 'b.plan_id']);
 
-        foreach ($plans as $itemId => $planId) {
-            app(SetPlanFeatures::class)->handle(Cast::int($planId), self::derive(Cast::int($itemId)));
+        $writes = [];
+        $losses = [];
+        foreach ($plans as $plan) {
+            $itemId = Cast::int($plan->id);
+            $table = self::derive($itemId);
+            $stored = self::stored(Cast::int($plan->plan_id));
+            if ($table === $stored) {
+                continue;
+            }
+            $lost = self::lost($stored, $table);
+            if ($lost !== []) {
+                $losses[$itemId] = ['code' => Cast::string($plan->code), 'keys' => $lost];
+            }
+            $writes[Cast::int($plan->plan_id)] = $table;
         }
 
-        return $plans->count();
+        if ($losses !== []) {
+            $codes = [];
+            $keys = [];
+            foreach (Catalog::withCustomers(array_keys($losses)) as $itemId) {
+                $codes[] = $losses[$itemId]['code'];
+                $keys = [...$keys, ...$losses[$itemId]['keys']];
+            }
+            if ($codes !== []) {
+                $keys = array_values(array_unique($keys));
+                sort($codes);
+                sort($keys);
+
+                throw new CatalogChangeRejected('plan_customers_lose_features', ['plans' => $codes, 'keys' => $keys]);
+            }
+        }
+
+        foreach ($writes as $planId => $table) {
+            app(SetPlanFeatures::class)->handle($planId, $table);
+        }
+
+        return count($writes);
+    }
+
+    /**
+     * The keys of $before that $after removes or lowers: a limit made smaller, a switch turned off, or a
+     * value of another kind.
+     *
+     * @param  array<string, bool|int>  $before
+     * @param  array<string, bool|int>  $after
+     * @return list<string>
+     */
+    public static function lost(array $before, array $after): array
+    {
+        $lost = [];
+        foreach ($before as $key => $was) {
+            $now = $after[$key] ?? null;
+            $kept = match (true) {
+                is_bool($was) => is_bool($now) && ($now || ! $was),
+                default => is_int($now) && $now >= $was,
+            };
+            if (! $kept) {
+                $lost[] = $key;
+            }
+        }
+
+        return $lost;
     }
 
     /**

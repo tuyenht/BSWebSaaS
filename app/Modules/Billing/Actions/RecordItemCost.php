@@ -41,7 +41,8 @@ final readonly class RecordItemCost
             throw new CatalogChangeRejected('invalid', ['field' => 'cost_vnd']);
         }
         $now = CarbonImmutable::now();
-        $at = $from === null ? $now : CarbonImmutable::instance($from);
+        // the same instant in UTC: a date is bound to the query without its offset
+        $at = $from === null ? $now : CarbonImmutable::instance($from)->utc();
         if ($at->lt($now->subSeconds(self::SLACK_SECONDS))) {
             throw new CatalogChangeRejected('past');
         }

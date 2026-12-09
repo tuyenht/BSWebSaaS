@@ -26,7 +26,8 @@ final readonly class ReorderPlans
     public function handle(array $planIds): void
     {
         DB::transaction(function () use ($planIds): void {
-            $existing = Plan::query()->lockForUpdate()->pluck('id')->map(fn (mixed $id): int => Cast::int($id))->sort()->values()->all();
+            // in id order, like every writer that locks several plans: two never wait on each other in a circle
+            $existing = Plan::query()->orderBy('id')->lockForUpdate()->pluck('id')->map(fn (mixed $id): int => Cast::int($id))->sort()->values()->all();
             $given = $planIds;
             sort($given);
 

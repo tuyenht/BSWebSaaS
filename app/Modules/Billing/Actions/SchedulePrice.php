@@ -34,12 +34,13 @@ use Illuminate\Support\Facades\DB;
  *  - a rise for customers already on the item (apply_to `renewal`, «Khách đang dùng» > 0) starts at
  *    least N days ahead (platform setting, 15 by default, §12.7 a), N recorded on the row. A cut, or a
  *    price for new buyers only, may start today (§5). A rise is a higher monthly price, or a higher
- *    yearly price when both rows offer one;
+ *    yearly price when both rows offer one, than the price in force for those customers: the newest
+ *    `renewal` row (a `new_only` row never reaches them, so it is never the base);
  *  - the catalog version moves on (§13.4.4) and the trail gets one line, in the same transaction.
  */
 final readonly class SchedulePrice
 {
-    /** The highest price taken: far above anything sold, low enough that price × 12 fits any check. */
+    /** The highest price taken: far above anything sold; every sum and product checked here stays an int. */
     public const int MAX_PRICE = 1_000_000_000_000;
 
     /** A schedule this far in the past means «now» (the form took a while to send). */
@@ -99,7 +100,7 @@ final readonly class SchedulePrice
 
                 $warnings = $item->kind === 'plan' ? self::retailCheck($itemId, $vnd) : [];
 
-                $current = Catalog::priceInForce($itemId);
+                $current = Catalog::priceInForce($itemId, 'renewal');
                 $rise = $current !== null && ($vnd > Cast::int($current->price_vnd)
                     || ($yearly !== null && $current->yearly_months !== null
                         && $vnd * $yearly > Cast::int($current->price_vnd) * Cast::int($current->yearly_months)));
@@ -143,7 +144,8 @@ final readonly class SchedulePrice
         if (! $given instanceof \DateTimeInterface) {
             throw new CatalogChangeRejected('invalid', ['field' => 'effective_from']);
         }
-        $from = CarbonImmutable::instance($given);
+        // the same instant in UTC: a date is bound to the query without its offset
+        $from = CarbonImmutable::instance($given)->utc();
         if ($from->lt($now->subSeconds(self::SLACK_SECONDS))) {
             throw new CatalogChangeRejected('past');
         }
@@ -192,8 +194,12 @@ final readonly class SchedulePrice
             throw new CatalogChangeRejected('not_below_retail', ['retail_vnd' => $retail]);
         }
 
-        $discountBp = intdiv(($retail - $vnd) * 10_000, $retail);
+        // the discount in whole basis points, floor((retail − price) × 10 000 ÷ retail), is outside 1 000–3 500;
+        // compared without multiplying a sum of up to 60 × 20 × MAX_PRICE by 10 000, which would not fit an int
+        $cut = $retail - $vnd;
+        $below = $cut * 10 < $retail;
+        $above = $cut >= intdiv(3501 * $retail + 9_999, 10_000);
 
-        return $discountBp < 1000 || $discountBp > 3500 ? ['discount_outside_range'] : [];
+        return $below || $above ? ['discount_outside_range'] : [];
     }
 }
