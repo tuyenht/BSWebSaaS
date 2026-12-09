@@ -95,3 +95,18 @@
     margin-top: 0;
     gap: 0;
 }
+
+/* The picker's waiting frame (design 13, «Khi vừa bấm mở hộp»): grey blocks where its content will be,
+   with a soft light running across them, still when the user asks for less motion. */
+@keyframes mp-sk-run {
+    0% { background-position: 100% 0; }
+    100% { background-position: 0 0; }
+}
+.mp-sk {
+    background: linear-gradient(90deg, var(--color-surface-hover) 0%, color-mix(in srgb, var(--color-border) 70%, var(--color-surface)) 50%, var(--color-surface-hover) 100%);
+    background-size: 300% 100%;
+    animation: mp-sk-run 1.4s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+    .mp-sk { animation: none; }
+}

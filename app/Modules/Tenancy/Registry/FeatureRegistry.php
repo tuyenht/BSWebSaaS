@@ -79,6 +79,11 @@ final class FeatureRegistry
             // Whether the website may choose how its pages, posts and products get their addresses
             // («Đường dẫn»). Gates only CHANGING the format: what a website stored keeps serving off.
             'permalinks.custom' => ['name' => 'Tự chọn kiểu đường dẫn', 'kind' => 'boolean', 'default' => true, 'scope' => 'site'],
+            // Whether the website's tracking may also run from the server: a server copy of page views
+            // and clicks, the tools' health and test events, the CRM webhook and offline conversions. A
+            // form's lead is sent from the server either way (the page after a form post prints no tags).
+            // Off by default; a plan or a super_admin turns it on, so it can be free or sold on top.
+            'tracking.server_side' => ['name' => 'Theo dõi gửi từ máy chủ', 'kind' => 'boolean', 'default' => false, 'scope' => 'site'],
         ];
     }
 

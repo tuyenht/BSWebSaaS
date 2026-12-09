@@ -59,6 +59,12 @@ final readonly class SeedMeasurementSite
     /** The first seeded post: its page carries the post-only blocks (a measured URL of its own). */
     public const string POST_PATH = '/khanh-thanh-xuong-moi';
 
+    /** A post in a child category, as most real news posts sit: its side column marks that category current. */
+    public const string CHILD_POST_PATH = '/dao-tao-may-5-truc';
+
+    /** The first seeded product: a product's own page (a measured URL of its own). */
+    public const string PRODUCT_PATH = '/do-ga-kiem-tap-lo';
+
     /** Three pages that together draw every block kind the registry knows (a test pins this). */
     public const string ABOUT_PATH = '/do-kiem-gioi-thieu';
 
@@ -232,7 +238,7 @@ final readonly class SeedMeasurementSite
     }
 
     /**
-     * The blocks that only a slot may hold, put on the `/ban-tin` category (its list and its posts),
+     * The blocks that only a slot may hold, put on the `/ban-tin` branch (its lists and its posts),
      * slot => blocks. Kept off the site default so the other measured pages stay as they are.
      *
      * @return array<string, list<array<string, mixed>>>
@@ -245,6 +251,8 @@ final readonly class SeedMeasurementSite
                 ['type' => 'consult', 'props' => ['eyebrow' => 'Cần hỗ trợ?', 'heading' => 'Tư vấn miễn phí', 'text' => 'Gọi cho kỹ sư của chúng tôi.', 'button_label' => 'Liên hệ', 'button_url' => '/lien-he']],
             ],
             'post_aside' => [
+                // the post's category marked current on the tinted box, as a news post's side column shows it
+                ['type' => 'category_list', 'props' => ['heading' => 'Chuyên mục', 'source' => 'categories', 'counts' => 'show']],
                 ['type' => 'recent_posts', 'props' => ['heading' => 'Bài viết mới']],
                 ['type' => 'file_card', 'props' => ['badge' => 'PDF', 'title' => 'Hồ sơ năng lực', 'text' => 'Tải về tài liệu giới thiệu.', 'url' => '/lien-he']],
             ],
@@ -276,15 +284,18 @@ final readonly class SeedMeasurementSite
 
     private function seedNewsSlots(string $locale): void
     {
-        $id = TaxonomyTranslation::query()->where('locale', $locale)->where('slug', ltrim(self::NEWS_PATH, '/'))->value('taxonomy_id');
-        if (! is_numeric($id)) {
+        // The whole news branch: a category's slots are its own (a child does not inherit them), and a
+        // measured post sits in a child category.
+        $ids = TaxonomyTranslation::query()->where('locale', $locale)
+            ->whereIn('slug', [ltrim(self::NEWS_PATH, '/'), 'tin-cong-ty', 'tin-nganh'])->pluck('taxonomy_id')->all();
+        if ($ids === []) {
             return;
         }
         $layout = [];
         foreach (self::slotBlocks() as $slot => $blocks) {
             $layout[$slot] = [$locale => ['blocks' => $blocks]];
         }
-        Taxonomy::query()->whereKey((int) $id)->update(['meta->'.LayoutSlots::META_KEY => $layout]);
+        Taxonomy::query()->whereKey($ids)->update(['meta->'.LayoutSlots::META_KEY => $layout]);
     }
 
     /**

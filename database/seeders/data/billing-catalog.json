@@ -1,0 +1,1558 @@
+{
+ "canvas": {
+  "artifact": "b61448fc-653a-4911-9029-f9b5d165d8fd",
+  "version": "1796749679-852e",
+  "file": "project/ai-quota.js",
+  "sha256": "92c524a78a16f91f56d302144e17ec1d3d9326973771dba9d4956887d6d5a5a5"
+ },
+ "tax": {
+  "tax_code": "vat",
+  "vat_rate_bp": 1000
+ },
+ "discount_groups": [
+  {
+   "key": "content_updates",
+   "min_order_qty": 3,
+   "rules": [
+    [
+     "quantity",
+     10,
+     500
+    ],
+    [
+     "quantity",
+     30,
+     1000
+    ],
+    [
+     "commitment_months",
+     12,
+     500
+    ],
+    [
+     "cap",
+     0,
+     1500
+    ]
+   ]
+  },
+  {
+   "key": "custom_pack",
+   "min_order_qty": null,
+   "rules": [
+    [
+     "task_count",
+     2,
+     500
+    ],
+    [
+     "task_count",
+     3,
+     800
+    ],
+    [
+     "task_count",
+     5,
+     1200
+    ],
+    [
+     "task_count",
+     7,
+     1500
+    ]
+   ]
+  }
+ ],
+ "trial_overrides": {
+  "media.storage_mb": 300,
+  "users.max": 2,
+  "custom_domains.max": 0,
+  "trial.entries_max": 30,
+  "trial.products_max": 30,
+  "trial.form_submissions_monthly": 50,
+  "trial.ads_after_days": 15,
+  "trial.footer_notice": true,
+  "trial.readonly": true,
+  "seo.indexable": false
+ },
+ "features": [
+  {
+   "code": "feature.lp",
+   "sort": 10,
+   "price": 129000,
+   "cost": 9000,
+   "soon": false,
+   "included": false,
+   "grants": {
+    "site.pages_max": 1,
+    "media.storage_mb": 1000,
+    "users.max": 2
+   },
+   "text": {
+    "vi": {
+     "name": "Website một trang"
+    },
+    "en": {
+     "name": "One-page website"
+    }
+   }
+  },
+  {
+   "code": "feature.intro",
+   "sort": 20,
+   "price": 229000,
+   "cost": 14000,
+   "soon": false,
+   "included": false,
+   "grants": {
+    "site.pages_max": 30,
+    "media.storage_mb": 5000,
+    "users.max": 10
+   },
+   "text": {
+    "vi": {
+     "name": "Website nhiều trang · tới 30 trang riêng"
+    },
+    "en": {
+     "name": "Multi-page website · up to 30 standalone pages"
+    }
+   }
+  },
+  {
+   "code": "feature.float",
+   "sort": 30,
+   "price": 0,
+   "cost": 1000,
+   "soon": false,
+   "included": true,
+   "grants": {
+    "contact.floating": true
+   },
+   "text": {
+    "vi": {
+     "name": "Nút liên hệ nổi & thanh hỗ trợ: 12 kênh"
+    },
+    "en": {
+     "name": "Floating contact & support bar: 12 channels"
+    }
+   }
+  },
+  {
+   "code": "feature.form",
+   "sort": 40,
+   "price": 0,
+   "cost": 2000,
+   "soon": false,
+   "included": true,
+   "grants": {
+    "module.contacts": true
+   },
+   "text": {
+    "vi": {
+     "name": "Biểu mẫu + hộp thư khách"
+    },
+    "en": {
+     "name": "Forms + inbox"
+    }
+   }
+  },
+  {
+   "code": "feature.track",
+   "sort": 50,
+   "price": 0,
+   "cost": 1000,
+   "soon": false,
+   "included": true,
+   "grants": {
+    "tracking.integrations": true
+   },
+   "text": {
+    "vi": {
+     "name": "Tích hợp & theo dõi"
+    },
+    "en": {
+     "name": "Integrations & tracking"
+    }
+   }
+  },
+  {
+   "code": "feature.seo",
+   "sort": 60,
+   "price": 0,
+   "cost": 0,
+   "soon": false,
+   "included": true,
+   "grants": {},
+   "text": {
+    "vi": {
+     "name": "SEO chuẩn và tốc độ cao"
+    },
+    "en": {
+     "name": "SEO and speed built in"
+    }
+   }
+  },
+  {
+   "code": "feature.search",
+   "sort": 70,
+   "price": 0,
+   "cost": 1000,
+   "soon": false,
+   "included": true,
+   "grants": {},
+   "text": {
+    "vi": {
+     "name": "Tìm kiếm trong website"
+    },
+    "en": {
+     "name": "Site search"
+    }
+   }
+  },
+  {
+   "code": "feature.mail",
+   "sort": 80,
+   "price": 0,
+   "cost": 1000,
+   "soon": false,
+   "included": true,
+   "grants": {
+    "mail.platform_daily": 30
+   },
+   "text": {
+    "vi": {
+     "name": "Email thông báo"
+    },
+    "en": {
+     "name": "Notification email"
+    }
+   }
+  },
+  {
+   "code": "feature.secure",
+   "sort": 90,
+   "price": 0,
+   "cost": 0,
+   "soon": false,
+   "included": true,
+   "grants": {},
+   "text": {
+    "vi": {
+     "name": "Bảo mật & sao lưu"
+    },
+    "en": {
+     "name": "Security & backups"
+    }
+   }
+  },
+  {
+   "code": "feature.export",
+   "sort": 100,
+   "price": 0,
+   "cost": 0,
+   "soon": false,
+   "included": true,
+   "grants": {},
+   "text": {
+    "vi": {
+     "name": "Tự xuất dữ liệu khi cần"
+    },
+    "en": {
+     "name": "Export your data any time"
+    }
+   }
+  },
+  {
+   "code": "feature.news",
+   "sort": 110,
+   "price": 99000,
+   "cost": 3000,
+   "soon": false,
+   "included": false,
+   "grants": {
+    "sections.news": true
+   },
+   "text": {
+    "vi": {
+     "name": "Tin tức"
+    },
+    "en": {
+     "name": "News"
+    }
+   }
+  },
+  {
+   "code": "feature.svc",
+   "sort": 120,
+   "price": 49000,
+   "cost": 3000,
+   "soon": false,
+   "included": false,
+   "grants": {
+    "sections.services": true
+   },
+   "text": {
+    "vi": {
+     "name": "Dịch vụ"
+    },
+    "en": {
+     "name": "Services"
+    }
+   }
+  },
+  {
+   "code": "feature.proj",
+   "sort": 130,
+   "price": 49000,
+   "cost": 3000,
+   "soon": false,
+   "included": false,
+   "grants": {
+    "sections.projects": true
+   },
+   "text": {
+    "vi": {
+     "name": "Dự án · công trình"
+    },
+    "en": {
+     "name": "Projects"
+    }
+   }
+  },
+  {
+   "code": "feature.prod",
+   "sort": 140,
+   "price": 99000,
+   "cost": 6000,
+   "soon": false,
+   "included": false,
+   "grants": {
+    "module.catalog": true,
+    "media.storage_mb": 5000
+   },
+   "text": {
+    "vi": {
+     "name": "Sản phẩm"
+    },
+    "en": {
+     "name": "Products"
+    }
+   }
+  },
+  {
+   "code": "feature.jobs",
+   "sort": 150,
+   "price": 39000,
+   "cost": 2000,
+   "soon": false,
+   "included": false,
+   "grants": {
+    "sections.jobs": true,
+    "forms.cv": true
+   },
+   "text": {
+    "vi": {
+     "name": "Tuyển dụng"
+    },
+    "en": {
+     "name": "Careers"
+    }
+   }
+  },
+  {
+   "code": "feature.docs",
+   "sort": 160,
+   "price": 39000,
+   "cost": 4000,
+   "soon": false,
+   "included": false,
+   "grants": {
+    "sections.documents": true
+   },
+   "text": {
+    "vi": {
+     "name": "Thư viện tài liệu"
+    },
+    "en": {
+     "name": "Document library"
+    }
+   }
+  },
+  {
+   "code": "feature.vb",
+   "sort": 170,
+   "price": 199000,
+   "cost": 3000,
+   "soon": true,
+   "included": false,
+   "grants": {
+    "sections.legal_documents": true
+   },
+   "text": {
+    "vi": {
+     "name": "Văn bản, quy định"
+    },
+    "en": {
+     "name": "Official documents"
+    }
+   }
+  },
+  {
+   "code": "feature.rfq",
+   "sort": 180,
+   "price": 99000,
+   "cost": 4000,
+   "soon": false,
+   "included": false,
+   "grants": {
+    "forms.attachments": true
+   },
+   "text": {
+    "vi": {
+     "name": "Nhận yêu cầu báo giá kèm tệp"
+    },
+    "en": {
+     "name": "Quote form with drawings"
+    }
+   }
+  },
+  {
+   "code": "feature.chat",
+   "sort": 190,
+   "price": 99000,
+   "cost": 15000,
+   "soon": true,
+   "included": false,
+   "grants": {
+    "contact.chat": true
+   },
+   "text": {
+    "vi": {
+     "name": "Chat trực tuyến có AI trả lời"
+    },
+    "en": {
+     "name": "Live chat with AI answers"
+    }
+   }
+  },
+  {
+   "code": "feature.cart",
+   "sort": 200,
+   "price": 149000,
+   "cost": 8000,
+   "soon": true,
+   "included": false,
+   "grants": {
+    "module.orders": true
+   },
+   "text": {
+    "vi": {
+     "name": "Đặt hàng & quản lý đơn"
+    },
+    "en": {
+     "name": "Cart & order management"
+    }
+   }
+  },
+  {
+   "code": "feature.promo",
+   "sort": 210,
+   "price": 39000,
+   "cost": 1000,
+   "soon": true,
+   "included": false,
+   "grants": {
+    "orders.coupons": true
+   },
+   "text": {
+    "vi": {
+     "name": "Mã giảm giá"
+    },
+    "en": {
+     "name": "Discount codes"
+    }
+   }
+  },
+  {
+   "code": "feature.flow",
+   "sort": 220,
+   "price": 399000,
+   "cost": 2000,
+   "soon": false,
+   "included": false,
+   "grants": {
+    "workflow.editorial": true
+   },
+   "text": {
+    "vi": {
+     "name": "Duyệt bài nhiều cấp"
+    },
+    "en": {
+     "name": "Multi-step approval"
+    }
+   }
+  },
+  {
+   "code": "feature.roles",
+   "sort": 230,
+   "price": 499000,
+   "cost": 1000,
+   "soon": false,
+   "included": false,
+   "grants": {
+    "rbac.custom_roles": true,
+    "rbac.category_scopes": true
+   },
+   "text": {
+    "vi": {
+     "name": "Nhóm quyền tùy chỉnh"
+    },
+    "en": {
+     "name": "Custom roles"
+    }
+   }
+  },
+  {
+   "code": "feature.lang",
+   "sort": 240,
+   "price": 199000,
+   "cost": 9000,
+   "soon": false,
+   "included": false,
+   "grants": {
+    "locales.extra": 1
+   },
+   "text": {
+    "vi": {
+     "name": "Thêm ngôn ngữ"
+    },
+    "en": {
+     "name": "Extra language"
+    }
+   }
+  },
+  {
+   "code": "feature.pg10",
+   "sort": 250,
+   "price": 29000,
+   "cost": 1000,
+   "soon": false,
+   "included": false,
+   "grants": {
+    "site.pages_max": 10
+   },
+   "text": {
+    "vi": {
+     "name": "Thêm 10 trang riêng"
+    },
+    "en": {
+     "name": "Extra 10 pages"
+    }
+   }
+  },
+  {
+   "code": "feature.dom",
+   "sort": 260,
+   "price": 29000,
+   "cost": 2000,
+   "soon": false,
+   "included": false,
+   "grants": {
+    "custom_domains.max": 1
+   },
+   "text": {
+    "vi": {
+     "name": "Thêm tên miền riêng"
+    },
+    "en": {
+     "name": "Extra custom domain"
+    }
+   }
+  },
+  {
+   "code": "feature.gb",
+   "sort": 270,
+   "price": 19000,
+   "cost": 1000,
+   "soon": false,
+   "included": false,
+   "grants": {
+    "media.storage_mb": 1000
+   },
+   "text": {
+    "vi": {
+     "name": "Thêm dung lượng lưu trữ"
+    },
+    "en": {
+     "name": "Extra storage"
+    }
+   }
+  },
+  {
+   "code": "feature.usr",
+   "sort": 280,
+   "price": 99000,
+   "cost": 1000,
+   "soon": false,
+   "included": false,
+   "grants": {
+    "users.max": 10
+   },
+   "text": {
+    "vi": {
+     "name": "Thêm 10 tài khoản quản trị"
+    },
+    "en": {
+     "name": "Extra 10 admin accounts"
+    }
+   }
+  },
+  {
+   "code": "feature.aistart",
+   "sort": 290,
+   "price": 0,
+   "cost": 0,
+   "soon": false,
+   "included": true,
+   "grants": {},
+   "text": {
+    "vi": {
+     "name": "AI kèm gói"
+    },
+    "en": {
+     "name": "AI included"
+    }
+   }
+  }
+ ],
+ "plans": [
+  {
+   "code": "plan.free",
+   "key": "free",
+   "sort": 10,
+   "price": 0,
+   "yearly_months": null,
+   "free": true,
+   "coming_soon": false,
+   "sold": true,
+   "recommended": false,
+   "ai_words": 2000,
+   "ai_images": 2,
+   "components": {
+    "feature.intro": 1,
+    "feature.news": 1,
+    "feature.svc": 1,
+    "feature.proj": 1,
+    "feature.prod": 1,
+    "feature.docs": 1,
+    "feature.rfq": 1
+   },
+   "text": {
+    "vi": {
+     "name": "Dùng thử miễn phí",
+     "fit": "Cơ bản dùng thật, nâng cao xem trước; tên miền con, chưa lên Google; quảng cáo nền tảng từ ngày 16",
+     "benefits": [
+      "Website nhiều trang · tới 30 trang riêng",
+      "Tin tức",
+      "Dịch vụ",
+      "Dự án · công trình",
+      "Sản phẩm",
+      "Thư viện tài liệu",
+      "Nhận yêu cầu báo giá kèm tệp",
+      "Miễn phí ở mọi gói: 12 kênh liên hệ, biểu mẫu, tìm kiếm, tích hợp & theo dõi, bảo mật",
+      "2.000 từ AI và 2 lượt tạo ảnh mỗi tháng",
+      "Tên miền con miễn phí; 15 ngày đầu không quảng cáo, sau đó có quảng cáo nền tảng; không cần thẻ"
+     ]
+    },
+    "en": {
+     "name": "Try free",
+     "fit": "Core features for real on a free subdomain; advanced features as a preview",
+     "benefits": [
+      "Multi-page website · up to 30 standalone pages",
+      "News",
+      "Services",
+      "Projects",
+      "Products",
+      "Document library",
+      "Quote form with drawings",
+      "Free in every plan: 12 contact channels, forms, site search, integrations, security",
+      "2,000 AI words and 2 image generations a month",
+      "Free subdomain; no ads for 15 days, then platform ads; no card needed"
+     ]
+    }
+   }
+  },
+  {
+   "code": "plan.lpk",
+   "key": "lpk",
+   "sort": 20,
+   "price": 129000,
+   "yearly_months": 10,
+   "free": false,
+   "coming_soon": false,
+   "sold": true,
+   "recommended": false,
+   "ai_words": 5000,
+   "ai_images": 5,
+   "components": {
+    "feature.lp": 1
+   },
+   "text": {
+    "vi": {
+     "name": "Trang giới thiệu sản phẩm, dịch vụ",
+     "fit": "Một sản phẩm, một dịch vụ hoặc một chiến dịch quảng cáo",
+     "benefits": [
+      "Website một trang",
+      "Miễn phí ở mọi gói: 12 kênh liên hệ, biểu mẫu, tìm kiếm, tích hợp & theo dõi, bảo mật",
+      "5.000 từ AI và 5 lượt tạo ảnh mỗi tháng"
+     ]
+    },
+    "en": {
+     "name": "Product or service page",
+     "fit": "One product, one service or one ad campaign",
+     "benefits": [
+      "One-page website",
+      "Free in every plan: 12 contact channels, forms, site search, integrations, security",
+      "5,000 AI words and 5 image generations a month"
+     ]
+    }
+   }
+  },
+  {
+   "code": "plan.biz",
+   "key": "biz",
+   "sort": 30,
+   "price": 299000,
+   "yearly_months": 10,
+   "free": false,
+   "coming_soon": false,
+   "sold": true,
+   "recommended": false,
+   "ai_words": 10000,
+   "ai_images": 10,
+   "components": {
+    "feature.intro": 1,
+    "feature.news": 1,
+    "feature.svc": 1,
+    "feature.proj": 1
+   },
+   "text": {
+    "vi": {
+     "name": "Website doanh nghiệp, tổ chức",
+     "fit": "Mọi doanh nghiệp, hội, quỹ, cơ quan; thêm Sản phẩm, Văn bản, ngôn ngữ khi cần",
+     "benefits": [
+      "Website nhiều trang · tới 30 trang riêng",
+      "Tin tức",
+      "Dịch vụ",
+      "Dự án · công trình",
+      "Miễn phí ở mọi gói: 12 kênh liên hệ, biểu mẫu, tìm kiếm, tích hợp & theo dõi, bảo mật",
+      "10.000 từ AI và 10 lượt tạo ảnh mỗi tháng"
+     ]
+    },
+    "en": {
+     "name": "Company & organisation website",
+     "fit": "Any business, association or agency; add products, documents or languages when needed",
+     "benefits": [
+      "Multi-page website · up to 30 standalone pages",
+      "News",
+      "Services",
+      "Projects",
+      "Free in every plan: 12 contact channels, forms, site search, integrations, security",
+      "10,000 AI words and 10 image generations a month"
+     ]
+    }
+   }
+  },
+  {
+   "code": "plan.ind",
+   "key": "ind",
+   "sort": 40,
+   "price": 499000,
+   "yearly_months": 10,
+   "free": false,
+   "coming_soon": false,
+   "sold": true,
+   "recommended": true,
+   "ai_words": 20000,
+   "ai_images": 15,
+   "components": {
+    "feature.intro": 1,
+    "feature.news": 1,
+    "feature.svc": 1,
+    "feature.proj": 1,
+    "feature.prod": 1,
+    "feature.docs": 1,
+    "feature.rfq": 1
+   },
+   "text": {
+    "vi": {
+     "name": "Website doanh nghiệp + Sản phẩm",
+     "fit": "Nhà sản xuất, phân phối, cơ khí, vật tư, nhà cung cấp cho FDI, xuất khẩu",
+     "benefits": [
+      "Website nhiều trang · tới 30 trang riêng",
+      "Tin tức",
+      "Dịch vụ",
+      "Dự án · công trình",
+      "Sản phẩm",
+      "Thư viện tài liệu",
+      "Nhận yêu cầu báo giá kèm tệp",
+      "Miễn phí ở mọi gói: 12 kênh liên hệ, biểu mẫu, tìm kiếm, tích hợp & theo dõi, bảo mật",
+      "20.000 từ AI và 15 lượt tạo ảnh mỗi tháng"
+     ]
+    },
+    "en": {
+     "name": "Company website + Products",
+     "fit": "Manufacturers, distributors, parts and supplies, FDI suppliers, exporters",
+     "benefits": [
+      "Multi-page website · up to 30 standalone pages",
+      "News",
+      "Services",
+      "Projects",
+      "Products",
+      "Document library",
+      "Quote form with drawings",
+      "Free in every plan: 12 contact channels, forms, site search, integrations, security",
+      "20,000 AI words and 15 image generations a month"
+     ]
+    }
+   }
+  },
+  {
+   "code": "plan.shop",
+   "key": "shop",
+   "sort": 50,
+   "price": 649000,
+   "yearly_months": 10,
+   "free": false,
+   "coming_soon": true,
+   "sold": false,
+   "recommended": false,
+   "ai_words": 20000,
+   "ai_images": 15,
+   "components": {
+    "feature.intro": 1,
+    "feature.news": 1,
+    "feature.svc": 1,
+    "feature.proj": 1,
+    "feature.prod": 1,
+    "feature.docs": 1,
+    "feature.rfq": 1,
+    "feature.cart": 1,
+    "feature.promo": 1
+   },
+   "text": {
+    "vi": {
+     "name": "Website doanh nghiệp + Đặt hàng",
+     "fit": "Bán hàng trong nước; thanh toán thẻ, ví điện tử sẽ có sau",
+     "benefits": [
+      "Website nhiều trang · tới 30 trang riêng",
+      "Tin tức",
+      "Dịch vụ",
+      "Dự án · công trình",
+      "Sản phẩm",
+      "Thư viện tài liệu",
+      "Nhận yêu cầu báo giá kèm tệp",
+      "Đặt hàng & quản lý đơn",
+      "Mã giảm giá",
+      "Miễn phí ở mọi gói: 12 kênh liên hệ, biểu mẫu, tìm kiếm, tích hợp & theo dõi, bảo mật",
+      "20.000 từ AI và 15 lượt tạo ảnh mỗi tháng"
+     ]
+    },
+    "en": {
+     "name": "Company website + Orders",
+     "fit": "Domestic sales; card and e-wallet payment coming later",
+     "benefits": [
+      "Multi-page website · up to 30 standalone pages",
+      "News",
+      "Services",
+      "Projects",
+      "Products",
+      "Document library",
+      "Quote form with drawings",
+      "Cart & order management",
+      "Discount codes",
+      "Free in every plan: 12 contact channels, forms, site search, integrations, security",
+      "20,000 AI words and 15 image generations a month"
+     ]
+    }
+   }
+  }
+ ],
+ "ai_packs": [
+  {
+   "code": "ai.words.ws",
+   "book": "words",
+   "units": 30000,
+   "recurrence": "monthly",
+   "valid_months": null,
+   "price": 149000,
+   "recommended": false,
+   "sort": 100,
+   "text": {
+    "vi": {
+     "name": "Nội dung S"
+    }
+   }
+  },
+  {
+   "code": "ai.words.wm",
+   "book": "words",
+   "units": 100000,
+   "recurrence": "monthly",
+   "valid_months": null,
+   "price": 449000,
+   "recommended": true,
+   "sort": 101,
+   "text": {
+    "vi": {
+     "name": "Nội dung M"
+    }
+   }
+  },
+  {
+   "code": "ai.words.wl",
+   "book": "words",
+   "units": 300000,
+   "recurrence": "monthly",
+   "valid_months": null,
+   "price": 1290000,
+   "recommended": false,
+   "sort": 102,
+   "text": {
+    "vi": {
+     "name": "Nội dung L"
+    }
+   }
+  },
+  {
+   "code": "ai.words.w1",
+   "book": "words",
+   "units": 20000,
+   "recurrence": "once",
+   "valid_months": 12,
+   "price": 149000,
+   "recommended": false,
+   "sort": 300,
+   "text": {
+    "vi": {
+     "name": "20.000 từ AI"
+    }
+   }
+  },
+  {
+   "code": "ai.words.w2",
+   "book": "words",
+   "units": 60000,
+   "recurrence": "once",
+   "valid_months": 12,
+   "price": 390000,
+   "recommended": true,
+   "sort": 301,
+   "text": {
+    "vi": {
+     "name": "60.000 từ AI"
+    }
+   }
+  },
+  {
+   "code": "ai.words.w3",
+   "book": "words",
+   "units": 200000,
+   "recurrence": "once",
+   "valid_months": 12,
+   "price": 1190000,
+   "recommended": false,
+   "sort": 302,
+   "text": {
+    "vi": {
+     "name": "200.000 từ AI"
+    }
+   }
+  },
+  {
+   "code": "ai.images.is",
+   "book": "images",
+   "units": 30,
+   "recurrence": "monthly",
+   "valid_months": null,
+   "price": 209000,
+   "recommended": false,
+   "sort": 200,
+   "text": {
+    "vi": {
+     "name": "Ảnh S"
+    }
+   }
+  },
+  {
+   "code": "ai.images.im",
+   "book": "images",
+   "units": 100,
+   "recurrence": "monthly",
+   "valid_months": null,
+   "price": 669000,
+   "recommended": true,
+   "sort": 201,
+   "text": {
+    "vi": {
+     "name": "Ảnh M"
+    }
+   }
+  },
+  {
+   "code": "ai.images.il",
+   "book": "images",
+   "units": 300,
+   "recurrence": "monthly",
+   "valid_months": null,
+   "price": 1919000,
+   "recommended": false,
+   "sort": 202,
+   "text": {
+    "vi": {
+     "name": "Ảnh L"
+    }
+   }
+  },
+  {
+   "code": "ai.images.i1",
+   "book": "images",
+   "units": 50,
+   "recurrence": "once",
+   "valid_months": 12,
+   "price": 490000,
+   "recommended": false,
+   "sort": 400,
+   "text": {
+    "vi": {
+     "name": "50 lượt tạo ảnh"
+    }
+   }
+  },
+  {
+   "code": "ai.images.i2",
+   "book": "images",
+   "units": 150,
+   "recurrence": "once",
+   "valid_months": 12,
+   "price": 1290000,
+   "recommended": true,
+   "sort": 401,
+   "text": {
+    "vi": {
+     "name": "150 lượt tạo ảnh"
+    }
+   }
+  },
+  {
+   "code": "ai.images.i3",
+   "book": "images",
+   "units": 500,
+   "recurrence": "once",
+   "valid_months": 12,
+   "price": 4269000,
+   "recommended": false,
+   "sort": 402,
+   "text": {
+    "vi": {
+     "name": "500 lượt tạo ảnh"
+    }
+   }
+  }
+ ],
+ "services": [
+  {
+   "code": "service.build",
+   "group": "start",
+   "sort": 10,
+   "price": null,
+   "recurrence": "once",
+   "soon": false,
+   "quote_only": false,
+   "discount_group": null,
+   "tiers": [
+    {
+     "code": "service.build.1",
+     "price": 1990000,
+     "text": {
+      "vi": {
+       "name": "Trang giới thiệu (1 trang)"
+      },
+      "en": {
+       "name": "Landing page (1 page)"
+      }
+     }
+    },
+    {
+     "code": "service.build.2",
+     "price": 4990000,
+     "text": {
+      "vi": {
+       "name": "Website doanh nghiệp: tới 15 trang và 10 bài"
+      },
+      "en": {
+       "name": "Company website: up to 15 pages and 10 posts"
+      }
+     }
+    },
+    {
+     "code": "service.build.3",
+     "price": 7990000,
+     "text": {
+      "vi": {
+       "name": "Website có sản phẩm: thêm tới 50 sản phẩm"
+      },
+      "en": {
+       "name": "Website with products: up to 50 more products"
+      }
+     }
+    }
+   ],
+   "text": {
+    "vi": {
+     "name": "Làm sẵn website, giao tận tay",
+     "fit": "Bạn không có thời gian tự làm: gửi chữ, ảnh và logo, chúng tôi dựng xong rồi hướng dẫn bạn dùng.",
+     "benefits": [
+      "Dựng giao diện theo logo và màu của bạn",
+      "Nhập nội dung bạn gửi: trang, bài, sản phẩm",
+      "Gắn tên miền, kiểm tra trên điện thoại và máy tính",
+      "1 buổi hướng dẫn quản trị qua mạng, khoảng 1 giờ"
+     ]
+    },
+    "en": {
+     "name": "Website built for you",
+     "fit": "No time to do it yourself: send text, photos and logo; we build it and show you how to use it.",
+     "benefits": [
+      "Design styled to your logo and colours",
+      "Your content entered: pages, posts, products",
+      "Domain connected, checked on phone and computer",
+      "One online admin training session, about 1 hour"
+     ]
+    }
+   }
+  },
+  {
+   "code": "service.move",
+   "group": "start",
+   "sort": 20,
+   "price": null,
+   "recurrence": "once",
+   "soon": false,
+   "quote_only": false,
+   "discount_group": null,
+   "tiers": [
+    {
+     "code": "service.move.1",
+     "price": 2990000,
+     "text": {
+      "vi": {
+       "name": "Tới 100 trang, bài và sản phẩm"
+      },
+      "en": {
+       "name": "Up to 100 pages, posts and products"
+      }
+     }
+    },
+    {
+     "code": "service.move.2",
+     "price": null,
+     "text": {
+      "vi": {
+       "name": "Nhiều hơn 100"
+      },
+      "en": {
+       "name": "More than 100"
+      }
+     }
+    }
+   ],
+   "text": {
+    "vi": {
+     "name": "Chuyển website cũ sang",
+     "fit": "Bạn đã có website và muốn chuyển sang đây mà không phải nhập lại từ đầu.",
+     "benefits": [
+      "Chuyển trang, bài, sản phẩm và ảnh",
+      "Giữ liên kết cũ: ai bấm link cũ trên Google hay Facebook vẫn tới đúng trang mới",
+      "Người kiểm lại từng trang trước khi chạy"
+     ]
+    },
+    "en": {
+     "name": "Move your old website",
+     "fit": "You already have a website and want to move without re-entering everything.",
+     "benefits": [
+      "Pages, posts, products and photos moved",
+      "Old links kept: anyone clicking an old link on Google or Facebook lands on the right new page",
+      "A person checks every page before launch"
+     ]
+    }
+   }
+  },
+  {
+   "code": "service.write",
+   "group": "start",
+   "sort": 30,
+   "price": 1490000,
+   "recurrence": "once",
+   "soon": false,
+   "quote_only": false,
+   "discount_group": null,
+   "tiers": [],
+   "text": {
+    "vi": {
+     "name": "Viết 10 bài giới thiệu ban đầu",
+     "fit": "Website mới cần có sẵn bài về công ty, dịch vụ và sản phẩm.",
+     "benefits": [
+      "10 bài, mỗi bài khoảng 800–1.200 chữ",
+      "Bạn gửi thông tin; AI viết nháp, biên tập viên sửa cho đúng và dễ đọc",
+      "Có ảnh minh họa, đăng sẵn lên website"
+     ]
+    },
+    "en": {
+     "name": "10 starter articles",
+     "fit": "A new website needs articles about your company, services and products.",
+     "benefits": [
+      "10 articles of about 800–1,200 words",
+      "You send the facts; AI drafts, an editor makes it right and readable",
+      "With images, published on your website"
+     ]
+    }
+   }
+  },
+  {
+   "code": "service.design",
+   "group": "start",
+   "sort": 40,
+   "price": 4990000,
+   "recurrence": "once",
+   "soon": false,
+   "quote_only": false,
+   "discount_group": null,
+   "tiers": [],
+   "text": {
+    "vi": {
+     "name": "Thiết kế giao diện riêng",
+     "fit": "Bạn muốn website mang đúng phong cách thương hiệu, không dùng mẫu có sẵn.",
+     "benefits": [
+      "Thiết kế trang chủ và các trang chính theo bộ nhận diện của bạn",
+      "Website vẫn nhanh và dễ dùng trên điện thoại như các mẫu chuẩn"
+     ]
+    },
+    "en": {
+     "name": "Custom design",
+     "fit": "You want the website to carry your brand style instead of a ready-made template.",
+     "benefits": [
+      "Home and key pages designed to your brand identity",
+      "Still fast and easy to use on phones, like our standard templates"
+     ]
+    }
+   }
+  },
+  {
+   "code": "service.review",
+   "group": "start",
+   "sort": 50,
+   "price": null,
+   "recurrence": "once",
+   "soon": false,
+   "quote_only": false,
+   "discount_group": null,
+   "tiers": [
+    {
+     "code": "service.review.1",
+     "price": 2990000,
+     "text": {
+      "vi": {
+       "name": "Tiếng Anh, tới 20.000 chữ"
+      },
+      "en": {
+       "name": "English, up to 20,000 words"
+      }
+     }
+    },
+    {
+     "code": "service.review.2",
+     "price": 4990000,
+     "text": {
+      "vi": {
+       "name": "Tiếng Trung, Nhật, Hàn hoặc khác, tới 20.000 chữ"
+      },
+      "en": {
+       "name": "Chinese, Japanese, Korean or other, up to 20,000 words"
+      }
+     }
+    },
+    {
+     "code": "service.review.3",
+     "price": null,
+     "text": {
+      "vi": {
+       "name": "Nhiều hơn 20.000 chữ"
+      },
+      "en": {
+       "name": "More than 20,000 words"
+      }
+     }
+    }
+   ],
+   "text": {
+    "vi": {
+     "name": "Người dịch kiểm lại bản dịch",
+     "fit": "Website nhiều ngôn ngữ cần bản dịch đúng thuật ngữ ngành trước khi đăng.",
+     "benefits": [
+      "AI dịch sẵn, người dịch chuyên ngành đọc và sửa",
+      "Tới 20.000 chữ mỗi ngôn ngữ, khoảng 80 trang A4"
+     ]
+    },
+    "en": {
+     "name": "Human translation check",
+     "fit": "A multilingual website needs translations with the right industry terms before publishing.",
+     "benefits": [
+      "AI translates first; a specialist translator reads and fixes",
+      "Up to 20,000 words per language, about 80 A4 pages"
+     ]
+    }
+   }
+  },
+  {
+   "code": "service.adsetup",
+   "group": "start",
+   "sort": 60,
+   "price": 990000,
+   "recurrence": "once",
+   "soon": true,
+   "quote_only": false,
+   "discount_group": null,
+   "tiers": [],
+   "text": {
+    "vi": {
+     "name": "Cài đo chuyển đổi và quảng cáo bám đuổi",
+     "fit": "Bạn chạy quảng cáo Google, Facebook, TikTok và muốn biết quảng cáo nào ra khách, đồng thời quảng cáo lại cho người đã vào website.",
+     "benefits": [
+      "Kết nối tài khoản quảng cáo bạn cấp quyền: Google, Facebook, TikTok, Zalo",
+      "Khai báo các sự kiện: gửi biểu mẫu, bấm gọi, bấm Zalo, xem sản phẩm",
+      "Kiểm tra số liệu chạy đúng và gửi hướng dẫn đọc báo cáo"
+     ]
+    },
+    "en": {
+     "name": "Conversion tracking and retargeting setup",
+     "fit": "You advertise on Google, Facebook or TikTok and want to know which ads bring customers, and to reach visitors again.",
+     "benefits": [
+      "We connect the ad accounts you grant access to: Google, Facebook, TikTok, Zalo",
+      "Events set up: form sent, call tap, Zalo tap, product viewed",
+      "We check the numbers and send a short guide to the reports"
+     ]
+    }
+   }
+  },
+  {
+   "code": "service.banner",
+   "group": "start",
+   "sort": 70,
+   "price": 290000,
+   "recurrence": "once",
+   "soon": false,
+   "quote_only": false,
+   "discount_group": null,
+   "tiers": [],
+   "text": {
+    "vi": {
+     "name": "Thiết kế banner",
+     "fit": "Cần ảnh bìa đẹp cho trang chủ, chương trình khuyến mãi hoặc mạng xã hội.",
+     "benefits": [
+      "Đúng kích thước cho website, Facebook hoặc Zalo",
+      "Sửa tới 2 lần"
+     ]
+    },
+    "en": {
+     "name": "Banner design",
+     "fit": "A good-looking cover for your home page, a promotion or social media.",
+     "benefits": [
+      "Sized for your website, Facebook or Zalo",
+      "Up to 2 rounds of changes"
+     ]
+    }
+   }
+  },
+  {
+   "code": "service.content",
+   "group": "month",
+   "sort": 80,
+   "price": null,
+   "recurrence": "monthly",
+   "soon": false,
+   "quote_only": false,
+   "discount_group": "content_updates",
+   "tiers": [
+    {
+     "code": "service.content.1",
+     "price": 220000,
+     "text": {
+      "vi": {
+       "name": "Bài viết mới (tiếng Việt)"
+      },
+      "en": {
+       "name": "New article (Vietnamese)"
+      }
+     }
+    },
+    {
+     "code": "service.content.2",
+     "price": 240000,
+     "text": {
+      "vi": {
+       "name": "Sản phẩm mới (tiếng Việt)"
+      },
+      "en": {
+       "name": "New product (Vietnamese)"
+      }
+     }
+    },
+    {
+     "code": "service.content.3",
+     "price": 100000,
+     "text": {
+      "vi": {
+       "name": "Thêm bản tiếng Anh"
+      },
+      "en": {
+       "name": "Add an English version"
+      }
+     }
+    },
+    {
+     "code": "service.content.4",
+     "price": 240000,
+     "text": {
+      "vi": {
+       "name": "Thêm bản tiếng Trung, Nhật, Hàn hoặc khác cho 1 bài"
+      },
+      "en": {
+       "name": "Add a Chinese, Japanese, Korean or other version of an article"
+      }
+     }
+    },
+    {
+     "code": "service.content.5",
+     "price": 150000,
+     "text": {
+      "vi": {
+       "name": "Thêm bản tiếng Trung, Nhật, Hàn hoặc khác cho 1 sản phẩm"
+      },
+      "en": {
+       "name": "Add a Chinese, Japanese, Korean or other version of a product"
+      }
+     }
+    }
+   ],
+   "text": {
+    "vi": {
+     "name": "Đăng bài và sản phẩm mới cho bạn",
+     "fit": "Bạn muốn website luôn có bài, sản phẩm mới mà không phải tự làm. Mỗi tháng làm bao nhiêu tính bấy nhiêu; báo giá cụ thể theo số lượng và số ngôn ngữ.",
+     "benefits": [
+      "Bài viết: tới 1.000 chữ, 1 ảnh minh họa; sản phẩm: tới 5 ảnh bạn gửi (cắt, chỉnh sáng), bảng thông số, mô tả tới 300 chữ",
+      "Có tiêu đề và đoạn mô tả hiện trên Google",
+      "Bản tiếng Việt đăng trong 2 ngày làm việc; bản dịch thêm 1–3 ngày",
+      "Cuối tháng gửi danh sách việc đã làm để đối chiếu"
+     ]
+    },
+    "en": {
+     "name": "New articles and products, posted for you",
+     "fit": "Keep your website fresh without doing it yourself. Each month you pay for what we post; we quote by volume and number of languages.",
+     "benefits": [
+      "Articles: up to 1,000 words with 1 image; products: up to 5 of your photos (cropped, brightened), spec table, description up to 300 words",
+      "With the title and description shown on Google",
+      "Vietnamese version posted within 2 working days; translations 1–3 days more",
+      "A list of work done at the end of each month"
+     ]
+    }
+   }
+  },
+  {
+   "code": "service.domain",
+   "group": "dom",
+   "sort": 90,
+   "price": null,
+   "recurrence": "monthly",
+   "soon": false,
+   "quote_only": true,
+   "discount_group": null,
+   "tiers": [],
+   "text": {
+    "vi": {
+     "name": "Tên miền",
+     "fit": "Địa chỉ website riêng của bạn, ví dụ tencongty.vn.",
+     "benefits": [
+      "Đăng ký .vn, .com.vn, .com và các đuôi khác theo bảng giá chung của Bảo Sơn",
+      "Gắn sẵn vào website"
+     ]
+    },
+    "en": {
+     "name": "Domain name",
+     "fit": "Your own website address, for example yourcompany.vn.",
+     "benefits": [
+      ".vn, .com.vn, .com and other extensions at Bao Son standard prices",
+      "Connected to your website"
+     ]
+    }
+   }
+  },
+  {
+   "code": "service.email",
+   "group": "dom",
+   "sort": 100,
+   "price": 79000,
+   "recurrence": "monthly",
+   "soon": false,
+   "quote_only": true,
+   "discount_group": null,
+   "tiers": [],
+   "text": {
+    "vi": {
+     "name": "Email theo tên công ty (Google)",
+     "fit": "Email dạng ten@tencongty.vn, dùng trên Gmail của Google.",
+     "benefits": [
+      "Gmail, lịch, Drive và họp trực tuyến Meet",
+      "Bảo Sơn cài đặt và hỗ trợ"
+     ]
+    },
+    "en": {
+     "name": "Company email (Google)",
+     "fit": "Email like name@yourcompany.vn on Google Gmail.",
+     "benefits": [
+      "Gmail, Calendar, Drive and Meet video calls",
+      "Set up and supported by Bao Son"
+     ]
+    }
+   }
+  },
+  {
+   "code": "service.eject",
+   "group": "own",
+   "sort": 110,
+   "price": null,
+   "recurrence": "once",
+   "soon": false,
+   "quote_only": true,
+   "discount_group": null,
+   "tiers": [],
+   "text": {
+    "vi": {
+     "name": "Bản chạy riêng ngoài nền tảng",
+     "fit": "Doanh nghiệp lớn cần tự giữ máy chủ và mã nguồn.",
+     "benefits": [
+      "Tách mã nguồn và dữ liệu để chạy trên máy chủ riêng",
+      "Chỉ cần lấy dữ liệu ra? Tự xuất Excel và ảnh miễn phí ở mọi gói, không cần dịch vụ này"
+     ]
+    },
+    "en": {
+     "name": "Standalone copy off the platform",
+     "fit": "For large organisations that must hold their own server and code.",
+     "benefits": [
+      "Code and data separated to run on your own server",
+      "Just need your data? Export Excel and photos yourself for free on any plan"
+     ]
+    }
+   }
+  }
+ ]
+}

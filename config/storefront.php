@@ -41,4 +41,14 @@ return [
         ],
     ],
 
+    // The policy of a page that printed the website's Google tags (Storefront\Support\PageCsp). Off (the
+    // default): the round that proves the tags' host list — the exact list goes as
+    // Content-Security-Policy-Report-Only, reporting to /_csp-report, while the enforced policy lets
+    // images, connections and frames reach any https host. On: that round is over — the enforced policy
+    // names exactly the hosts of the tags that may load, and no Report-Only policy is sent. Switch it
+    // on once /_csp-report stays quiet. Scripts are exact in both.
+    'tracking_csp' => [
+        'enforce_exact' => (bool) env('STOREFRONT_TRACKING_CSP_ENFORCE_EXACT', false),
+    ],
+
 ];

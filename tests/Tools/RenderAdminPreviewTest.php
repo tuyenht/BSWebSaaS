@@ -699,7 +699,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $admin = DB::connection('pgsql_admin');
     $admin->statement('truncate tenant_history restart identity cascade');
     $admin->table('tenants')->update(['plan_id' => null]);
-    $admin->statement('delete from plans');
+    deleteAllPlans();
     $billing = User::factory()->withAuthenticatorApp()->create(['name' => 'Phạm Minh Châu']);
     app(PlatformAccess::class)->onPlatform(fn () => $billing->assignRole('billing'));
     app(PlatformAccess::class)->forgetMemo();

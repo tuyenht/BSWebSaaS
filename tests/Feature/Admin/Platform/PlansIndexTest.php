@@ -14,6 +14,7 @@ use App\Modules\Tenancy\Models\Plan;
 use App\Modules\Tenancy\Models\Tenant;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -32,7 +33,7 @@ beforeEach(function (): void {
     DB::connection('pgsql_admin')->statement('truncate audit_logs restart identity cascade');
     DB::connection('pgsql_admin')->statement('truncate tenant_history restart identity cascade');
     DB::connection('pgsql_admin')->table('tenants')->update(['plan_id' => null]);
-    DB::connection('pgsql_admin')->statement('delete from plans');
+    deleteAllPlans();
     DB::connection('pgsql_admin')->table('platform_settings')->where('group_name', 'plans')->delete();
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
@@ -86,7 +87,7 @@ it('tells a support operator their group cannot open the page, and refuses every
         ->assertDontSee(__('admin.plans_inv_title'))
         ->assertDontSee(__('admin.plans_types_title'));
 
-    foreach ([['toggleSold', [$plan->key]], ['move', [$plan->key, 1]], ['duplicate', [$plan->key]], ['toggleInvitation', []]] as [$method, $args]) {
+    foreach ([['toggleSold', [$plan->key]], ['move', [$plan->key, 1]], ['sortPlan', [$plan->key, 0]], ['duplicate', [$plan->key]], ['toggleInvitation', []]] as [$method, $args]) {
         Livewire::actingAs($support)->test(Index::class)->call($method, ...$args)->assertForbidden();
     }
 
@@ -199,6 +200,133 @@ it('moves a plan up and down with an audit line, refuses past the ends, and Hoà
         ->and(plAudits('tenancy.plan.reordered'))->toBe(2);
 });
 
+it('drops a dragged plan where it lands, with an audit line and Hoàn tác, and ignores a drop it cannot place', function (): void {
+    $a = plPlan('A');
+    $b = plPlan('B');
+    $c = plPlan('C');
+    $order = fn (): array => Plan::query()->orderBy('sort_order')->pluck('key')->all();
+
+    $page = Livewire::actingAs(plStaff('billing'))->test(Index::class)
+        ->call('sortPlan', $c->key, 0)
+        ->assertSet('toast', __('admin.plans_toast_moved_up', ['name' => 'C', 'pos' => 1]));
+    expect($order())->toBe([$c->key, $a->key, $b->key])
+        ->and(plAudits('tenancy.plan.reordered'))->toBe(1);
+
+    $page->call('undo');
+    expect($order())->toBe([$a->key, $b->key, $c->key]);
+
+    $page->call('sortPlan', $a->key, 2)
+        ->assertSet('toast', __('admin.plans_toast_moved_down', ['name' => 'A', 'pos' => 3]));
+    expect($order())->toBe([$b->key, $c->key, $a->key]);
+
+    // dropped where it already was, off either end, or while the list is filtered (the places on screen are not the
+    // plans' places then): nothing changes and nothing is written
+    $audits = plAudits('tenancy.plan.reordered');
+    $page->call('sortPlan', $c->key, 1)->call('sortPlan', $c->key, -1)->call('sortPlan', $c->key, 3)
+        ->set('search', 'A')->call('sortPlan', $a->key, 0)
+        ->set('search', '')->set('filter', 'sold')->call('sortPlan', $a->key, 0);
+    expect($order())->toBe([$b->key, $c->key, $a->key])
+        ->and(plAudits('tenancy.plan.reordered'))->toBe($audits);
+
+    $page->call('sortPlan', 'no-such-plan', 0)->assertNotFound();
+});
+
+it('places a plan dropped on the second page by its place in the whole list', function (): void {
+    $plans = [];
+    foreach (range(1, 12) as $i) {
+        $plans[] = plPlan('Gói '.$i)->key;
+    }
+
+    Livewire::actingAs(plStaff('billing'))->test(Index::class)
+        ->set('page', 2)
+        ->call('sortPlan', $plans[11], 0)
+        ->assertSet('toast', __('admin.plans_toast_moved_up', ['name' => 'Gói 12', 'pos' => 11]));
+
+    expect(Plan::query()->orderBy('sort_order')->pluck('key')->all())
+        ->toBe([...array_slice($plans, 0, 10), $plans[11], $plans[10]]);
+});
+
+it('gives every plan row a ⠿ handle to drag it by, before the name, and switches the drag off while filtering', function (): void {
+    $names = [plPlan('Cơ bản')->key => 'Cơ bản', plPlan('Nâng cao')->key => 'Nâng cao'];
+
+    $xpathOf = function (string $html): DOMXPath {
+        $doc = new DOMDocument;
+        libxml_use_internal_errors(true);
+        $doc->loadHTML('<?xml encoding="utf-8"?>'.$html);
+        libxml_clear_errors();
+
+        return new DOMXPath($doc);
+    };
+    $class = fn (?DOMNode $node): string => (string) $node?->attributes?->getNamedItem('class')?->nodeValue;
+    $attr = fn (?DOMNode $node, string $name): ?string => $node?->attributes?->getNamedItem($name)?->nodeValue;
+    $rowsQ = '//div[starts-with(@*[name()="wire:key"], "plan-")]';
+    // the handle's first cell: the handle, then the name
+    $gripOf = fn (DOMXPath $xpath, DOMNode $row): ?DOMNode => $xpath->query('./div[1]/*[1]', $row)->item(0);
+    preg_match('/ d="([^"]+)"/', Blade::render('<x-bs-admin::icon name="ri-draggable" />'), $m);
+    $draggable = $m[1] ?? 'missing';
+
+    $page = Livewire::actingAs(plStaff('billing'))->test(Index::class);
+    $xpath = $xpathOf($page->html());
+    $rows = $xpath->query($rowsQ);
+    expect($rows->length)->toBe(2);
+
+    // the rows are the only children of the list that sorts, so where a row is dropped is its place on the page
+    $list = $rows->item(0)?->parentNode;
+    expect($attr($list, 'wire:sort'))->toBe('sortPlan')
+        ->and($xpath->query('./*', $list)->length)->toBe(2)
+        ->and($rows->item(1)?->parentNode)->toBe($list);
+
+    foreach ($rows as $row) {
+        $key = Str::after((string) $attr($row, 'wire:key'), 'plan-');
+        $grip = $gripOf($xpath, $row);
+        expect($attr($row, 'wire:sort:item'))->toBe($key)
+            // the handle comes first, beside the name, and is hidden where the screen is touched (⋯ moves the plan there)
+            ->and($grip?->nodeName)->toBe('span')
+            ->and($grip?->attributes?->getNamedItem('wire:sort:handle'))->not->toBeNull()
+            ->and($attr($grip, 'aria-hidden'))->toBe('true')
+            ->and($attr($grip, 'title'))->toBe(__('admin.fc.drag'))
+            ->and($class($grip))->toContain('cursor-grab')->toContain('any-pointer-coarse:hidden')->not->toContain('cursor-not-allowed')
+            ->and($attr($xpath->query('.//*[local-name()="path"]', $grip)->item(0), 'd'))->toBe($draggable)
+            ->and(trim((string) $xpath->query('./div[1]/*[2]/div[1]', $row)->item(0)?->textContent))->toBe($names[$key]);
+    }
+
+    // filtered: the list no longer sorts and the handles are greyed out, pointing to Bỏ lọc or the ⋯ menu
+    $xpath = $xpathOf($page->set('filter', 'sold')->html());
+    $rows = $xpath->query($rowsQ);
+    $grip = $gripOf($xpath, $rows->item(0));
+    expect($rows->length)->toBe(2)
+        ->and($rows->item(0)?->parentNode?->attributes?->getNamedItem('wire:sort'))->toBeNull()
+        ->and($xpath->query('//*[@*[name()="wire:sort:handle"] or @*[name()="wire:sort:item"]]')->length)->toBe(0)
+        ->and($class($grip))->toContain('cursor-not-allowed')->not->toContain('cursor-grab')
+        ->and($attr($grip, 'title'))->toBe('Bỏ lọc để kéo đổi thứ tự — hoặc dùng ⋯ › Chuyển lên')
+        ->and($attr($xpath->query('.//*[local-name()="path"]', $grip)->item(0), 'd'))->toBe($draggable);
+});
+
+it('names the ⠿ handle in the order hint, with the drag icon while the list can be dragged, and says the drag is off while filtering', function (): void {
+    plPlan('Cơ bản');
+    plPlan('Nâng cao');
+    $hint = function (string $html): array {
+        preg_match('~<p class="m-0 flex items-start gap-2 px-4 pt-3[^"]*">(.*?)</p>~s', $html, $m);
+        preg_match('/ d="([^"]+)"/', $m[1] ?? '', $d);
+
+        return [trim(strip_tags($m[1] ?? '')), $d[1] ?? null];
+    };
+    $iconPath = function (string $name): ?string {
+        preg_match('/ d="([^"]+)"/', Blade::render('<x-bs-admin::icon name="'.$name.'" />'), $m);
+
+        return $m[1] ?? null;
+    };
+
+    $page = Livewire::actingAs(plStaff('billing'))->test(Index::class);
+    [$text, $icon] = $hint($page->html());
+    expect($text)->toBe('Thứ tự này là thứ tự khách thấy ở Đổi gói. Kéo biểu tượng ⠿ để đổi, hoặc dùng ⋯ › Chuyển lên / Chuyển xuống.')
+        ->and($icon)->toBe($iconPath('ri-draggable'));
+
+    [$text, $icon] = $hint($page->set('filter', 'sold')->html());
+    expect($text)->toBe('Đang lọc nên kéo sắp xếp tạm tắt — bỏ lọc để kéo, hoặc dùng ⋯ › Chuyển lên / Chuyển xuống.')
+        ->and($icon)->toBe($iconPath('ri-information'));
+});
+
 it('duplicates a plan as a copy not on sale, and Hoàn tác discards the copy with an audit line', function (): void {
     $plan = plPlan('Cơ bản', true, ['sites.max' => 3]);
 
@@ -218,6 +346,25 @@ it('duplicates a plan as a copy not on sale, and Hoàn tác discards the copy wi
         ->and(Plan::query()->whereKey($plan->id)->exists())->toBeTrue()
         ->and(plAudits('tenancy.plan.discarded'))->toBe(1)
         ->and(AuditLog::query()->where('action', 'tenancy.plan.discarded')->value('meta'))->toMatchArray(['plan' => $copy->key]);
+});
+
+it('discards a copy with the bare sales item the catalog gave it, never one whose item has a price', function (): void {
+    $staff = plStaff('billing');
+    $admin = DB::connection('pgsql_admin');
+    $bare = plPlan('Bản sao trơn', false);
+    $priced = plPlan('Bản sao có giá', false);
+    foreach ([$bare, $priced] as $plan) {
+        $admin->table('billing_items')->insert(['code' => 'plan.'.$plan->key, 'kind' => 'plan', 'plan_id' => $plan->id, 'recurrence' => 'monthly', 'scope' => 'site']);
+    }
+    $admin->table('billing_item_prices')->insert(['item_id' => $admin->table('billing_items')->where('plan_id', $priced->id)->value('id'), 'effective_from' => now(), 'price_vnd' => 99_000]);
+
+    app(PlatformPlans::class)->discardCopy($staff, $bare->fresh(), ['name' => $bare->name, 'features' => PlanCatalog::grantsOf($bare)]);
+    expect(fn () => app(PlatformPlans::class)->discardCopy($staff, $priced->fresh(), ['name' => $priced->name, 'features' => PlanCatalog::grantsOf($priced)]))
+        ->toThrow(PlanChangeRejectedException::class, 'plan_in_use');
+
+    expect(Plan::query()->whereKey($bare->id)->exists())->toBeFalse()
+        ->and($admin->table('billing_items')->where('code', 'plan.'.$bare->key)->exists())->toBeFalse()
+        ->and(Plan::query()->whereKey($priced->id)->exists())->toBeTrue();
 });
 
 it('never discards a plan that is or was on sale, that a customer (a removed one too) is on, or that the plan history names', function (): void {
@@ -383,4 +530,63 @@ it('refuses, without an error page, a copy whose key another staffer took at tha
 
     expect($raced)->toBeTrue()
         ->and(Plan::query()->where('name', 'Gói của người khác')->exists())->toBeFalse();
+});
+
+it('lays the plan rows out in the header order on a wide card, and keeps the invitation switch beside its title on a narrow one', function (): void {
+    plPlan('Cơ bản');
+
+    $page = Livewire::actingAs(plStaff('billing'))->test(Index::class);
+
+    $doc = new DOMDocument;
+    libxml_use_internal_errors(true);
+    $doc->loadHTML('<?xml encoding="utf-8"?>'.$page->html());
+    libxml_clear_errors();
+    $xpath = new DOMXPath($doc);
+    $class = fn (?DOMNode $node): string => (string) $node?->attributes?->getNamedItem('class')?->nodeValue;
+    $wide = '@min-[52rem]/pl:';
+    $columns = 'grid-cols-[auto_minmax(10rem,1.3fr)_minmax(9rem,0.9fr)_minmax(8rem,0.9fr)_minmax(10rem,2fr)_auto]';
+
+    // board «Gói & tính năng», the plan table: on a wide card the column grid sits on the table once, and the header
+    // and every plan row take its columns (subgrid). A grid per row sized its own «Thao tác» column (Sửa + ⋯ is wider
+    // than the heading), so «Đang bán», «Khách đang dùng» and «Tính năng chính» stood left of their cells.
+    $head = $xpath->query('//div[@aria-hidden="true"][span[normalize-space()="'.__('admin.plans_col_sold').'"]]')->item(0);
+    $table = $head?->parentNode;
+    expect($class($table))->toContain($wide.'grid')->toContain($wide.$columns)
+        ->and($class($head))->toContain($wide.'grid')->toContain($wide.'col-span-full')->toContain($wide.'grid-cols-subgrid')->not->toContain('grid-cols-[minmax');
+    $rows = $xpath->query('//div[starts-with(@*[name()="wire:key"], "plan-")]');
+    expect($rows->length)->toBe(1);
+    foreach ($rows as $row) {
+        // the rows sit in the sorting list inside the list wrapper; both pass the table's columns down and stretch every
+        // child across them
+        $sortList = $row->parentNode;
+        expect($class($sortList))->toContain($wide.'grid')->toContain($wide.'grid-cols-subgrid')->toContain($wide.'*:col-span-full')
+            ->and($class($sortList?->parentNode))->toContain($wide.'grid')->toContain($wide.'grid-cols-subgrid')->toContain($wide.'*:col-span-full')
+            ->and($sortList?->parentNode?->parentNode)->toBe($table)
+            ->and($class($row))->toContain($wide.'grid-cols-subgrid')->not->toContain($wide.'grid-cols-[')
+            // one cell per header column, in the header's order: the drag handle and the name share a box on a narrow
+            // card, which steps aside on a wide one (display: contents) so each takes its own column
+            ->and($class($xpath->query('./div[1]', $row)->item(0)))->toContain($wide.'contents')
+            ->and($xpath->query('./div[1]/* | ./div[position() > 1]', $row)->length)->toBe($xpath->query('./span', $head)->length)
+            // the name keeps the second column where touch hides the handle, or it would slide under the handle's column
+            ->and($class($xpath->query('./div[1]/div', $row)->item(0)))->toContain($wide.'col-start-2');
+        // on a narrow card the sale switch sits top right of the name (row 1, column 2); on a wide one it must leave
+        // row 1 too, or it is placed first and the name lands under «Đang bán»
+        expect($class($xpath->query('./div', $row)->item(1)))->toContain('col-start-2 row-start-1')
+            ->toContain($wide.'col-start-auto')->toContain($wide.'row-start-auto');
+    }
+
+    $page
+        // the invitation card: the title and the switch share the first line while the card is under the board's
+        // 480px page width (inner 445px or less), the explanation takes the next line; wider, the text and the switch stand side by side
+        ->assertSee('<section class="min-w-0 rounded-md border border-border bg-surface shadow-card @container/inv', false)
+        ->assertSeeInOrder([
+            '@max-[27.875rem]/inv:flex-wrap',
+            '@max-[27.875rem]/inv:contents',
+            '@max-[27.875rem]/inv:flex-[1_1_9em]',
+            __('admin.plans_inv_title'),
+            '@max-[27.875rem]/inv:order-2 @max-[27.875rem]/inv:basis-full',
+            __('admin.plans_inv_sub'),
+            '@max-[27.875rem]/inv:order-1',
+            'role="switch"',
+        ], false);
 });
