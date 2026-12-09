@@ -197,6 +197,28 @@ it('keeps an item what it is: code, kind, plan, book, size, recurrence, term, sc
         ->and(bcFailure($set($service, ['discount_group' => null, 'is_quote_only' => true])))->toBeNull();
 });
 
+it('keeps an item\'s discount group while it has a price in force, in the database itself', function (): void {
+    DB::table('billing_discount_groups')->insert([['key' => 'content_updates'], ['key' => 'custom_pack']]);
+    $priced = bcItem(['code' => 'service.post', 'kind' => 'service', 'discount_group' => 'content_updates']);
+    $scheduled = bcItem(['code' => 'service.page', 'kind' => 'service', 'discount_group' => 'content_updates']);
+    $cancelled = bcItem(['code' => 'service.lang', 'kind' => 'service', 'discount_group' => 'content_updates']);
+    DB::table('billing_item_prices')->insert([
+        ['item_id' => $priced, 'effective_from' => now(), 'price_vnd' => 50_000],
+        ['item_id' => $scheduled, 'effective_from' => now()->addDays(3), 'price_vnd' => 50_000],
+        ['item_id' => $cancelled, 'effective_from' => now()->addDays(3), 'price_vnd' => 50_000],
+    ]);
+    DB::table('billing_item_prices')->where('item_id', $cancelled)->update(['cancelled_at' => now()]);
+    $group = fn (int $id, ?string $key): Closure => fn () => DB::table('billing_items')->where('id', $id)->update(['discount_group' => $key]);
+
+    expect(bcFailure($group($priced, 'custom_pack')))->toBe('23514')
+        ->and(bcFailure($group($priced, null)))->toBe('23514')
+        ->and(bcFailure($group($priced, 'CONTENT_UPDATES')))->toBeNull()                                   // the same group
+        ->and(bcFailure(fn () => DB::table('billing_items')->where('id', $priced)->update(['is_sold' => true, 'sort_order' => 3])))->toBeNull()
+        ->and(bcFailure($group($scheduled, 'custom_pack')))->toBeNull()                                    // not in force yet
+        ->and(bcFailure($group($cancelled, null)))->toBeNull()
+        ->and(bcFailure(fn () => DB::connection('pgsql_admin')->table('billing_items')->where('id', $priced)->update(['discount_group' => null])))->toBe('23514');
+});
+
 it('cannot be fooled by a table the app names pg_roles', function (): void {
     $item = bcItem();
     // a temporary table is searched before the system catalog unless the function pins its path
@@ -279,6 +301,7 @@ it('rolls back and builds again', function (): void {
     $tables = fn (): int => (int) DB::connection('pgsql_admin')->scalar("select count(*) from pg_tables where schemaname = 'public' and tablename like 'billing\\_%'");
 
     try {
+        $run('2114_01_01_000000_lock_billing_item_discount_group_once_priced', 'down');
         $run('2110_01_01_000100_add_billing_items_for_existing_plans', 'down');
         $run('2110_01_01_000000_create_billing_catalog_tables', 'down');
         expect($tables())->toBe(0)
@@ -286,6 +309,7 @@ it('rolls back and builds again', function (): void {
     } finally {
         $run('2110_01_01_000000_create_billing_catalog_tables', 'up');
         $run('2110_01_01_000100_add_billing_items_for_existing_plans', 'up');
+        $run('2114_01_01_000000_lock_billing_item_discount_group_once_priced', 'up');
     }
 
     expect($tables())->toBe(9)
