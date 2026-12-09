@@ -27,19 +27,25 @@ use Illuminate\Support\Facades\DB;
  *
  * The plan is given as its model or its id (a module that may not read Tenancy's models writes a plan's
  * table by id). PlanGrantsSaved runs inside the write, so a listener can still refuse it.
+ *
+ * An internal value (FeatureRegistry::internal(): the AI per-website switch) is written only by the
+ * sales catalog, which passes `$internal`. Any other table keeps what is stored for it when it leaves
+ * it out, and is refused (unknown_feature) when it gives one that differs: a hand-set plan's save, a
+ * copy or a console command never writes or drops it.
  */
 final readonly class SetPlanFeatures
 {
     /**
      * @param  array<string, bool|int>  $features  feature key → value
+     * @param  bool  $internal  the sales catalog's derived table: its internal values are written as given
      *
      * @throws FeatureChangeRejectedException unknown_feature · wrong_kind
      */
-    public function handle(Plan|int $plan, array $features): void
+    public function handle(Plan|int $plan, array $features, bool $internal = false): void
     {
         $planId = $plan instanceof Plan ? $plan->id : $plan;
 
-        DB::transaction(function () use ($planId, $features): void {
+        DB::transaction(function () use ($planId, $features, $internal): void {
             // the plan row is locked first, like every other writer of a plan, so a table written
             // here can never interleave with a discard that is comparing it
             if (Plan::query()->whereKey($planId)->lockForUpdate()->value('id') === null) {
@@ -50,6 +56,15 @@ final readonly class SetPlanFeatures
             // limit wider than 9 digits) never stops the rest of the table from being saved. A copy of
             // the plan is new, so its values are all checked. A refusal rolls back: nothing is written.
             $stored = PlanFeature::query()->where('plan_id', $planId)->pluck('value', 'feature_key')->all();
+            $kept = [];
+            if (! $internal) {
+                foreach ($features as $key => $value) {
+                    if (FeatureRegistry::internal($key) && (! array_key_exists($key, $stored) || $stored[$key] !== $value)) {
+                        throw new FeatureChangeRejectedException('unknown_feature');
+                    }
+                }
+                $kept = array_values(array_filter(array_keys($stored), static fn (string $key): bool => FeatureRegistry::internal($key)));
+            }
             foreach ($features as $key => $value) {
                 if (array_key_exists($key, $stored) && $stored[$key] === $value && ! FeatureRegistry::siteOnly($key) && FeatureRegistry::has($key)) {
                     continue;
@@ -62,7 +77,7 @@ final readonly class SetPlanFeatures
                 }
             }
 
-            PlanFeature::query()->where('plan_id', $planId)->whereNotIn('feature_key', array_keys($features))->delete();
+            PlanFeature::query()->where('plan_id', $planId)->whereNotIn('feature_key', [...array_keys($features), ...$kept])->delete();
 
             // one statement whatever the number of features
             if ($features !== []) {

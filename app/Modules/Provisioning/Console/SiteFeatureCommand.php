@@ -108,7 +108,7 @@ final class SiteFeatureCommand extends Command
         $show = fn (mixed $v): string => is_bool($v) ? ($v ? 'on' : 'off') : (is_int($v) ? (string) $v : '—');
 
         $rows = [];
-        foreach (FeatureRegistry::all() as $key => $feature) {
+        foreach (FeatureRegistry::listed() as $key => $feature) {
             $rows[] = [$key, $show($entitlement->featureValue($key)), $show($own->get($key)), $feature['scope'] === 'site' ? '' : 'customer-wide'];
         }
 

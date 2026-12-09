@@ -116,7 +116,7 @@ it('counts words only while the month stays within its limit, and never passes i
 it('reads the limit from the customer\'s plan, then config, never from one website\'s override', function (): void {
     // adapted (owner 07/12/2026: «quota per purchased plan»): the feature is customer-wide, so a
     // website override is refused and a stray override row is not read
-    expect(FeatureRegistry::all()[AiWordQuota::FEATURE])->toBe(['name' => 'Số từ AI mỗi tháng', 'kind' => 'limit', 'default' => 20000, 'scope' => 'tenant']);
+    expect(FeatureRegistry::all()[AiWordQuota::FEATURE])->toBe(['name' => 'Số từ AI mỗi tháng', 'kind' => 'limit', 'default' => 20000, 'scope' => 'tenant', 'pooled' => FeatureRegistry::AI_PER_WEBSITE]);
     config(['bs-ai.words_monthly' => 1500]);
     expect(FeatureRegistry::default(AiWordQuota::FEATURE))->toBe(1500);
 

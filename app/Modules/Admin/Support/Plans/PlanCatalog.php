@@ -77,7 +77,8 @@ final class PlanCatalog
     }
 
     /**
-     * A feature table handed back from the browser or the session: only switches and numbers.
+     * A feature table handed back from the browser or the session: only switches and numbers, and no
+     * internal value (FeatureRegistry::internal(): the catalog's own, which staff never see or set).
      *
      * @param  array<array-key, mixed>  $table
      * @return array<string, bool|int>
@@ -86,7 +87,7 @@ final class PlanCatalog
     {
         $grants = [];
         foreach ($table as $key => $value) {
-            if (is_bool($value) || is_int($value)) {
+            if ((is_bool($value) || is_int($value)) && ! FeatureRegistry::internal((string) $key)) {
                 $grants[(string) $key] = $value;
             }
         }

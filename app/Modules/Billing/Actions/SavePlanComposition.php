@@ -146,7 +146,7 @@ final readonly class SavePlanComposition
                     throw new CatalogChangeRejected('plan_customers_lose_features', ['plans' => [$plan->code], 'keys' => $lost]);
                 }
             }
-            app(SetPlanFeatures::class)->handle(Cast::int($plan->plan_id), $table);
+            app(SetPlanFeatures::class)->handle(Cast::int($plan->plan_id), $table, internal: true);
 
             Catalog::audit($actor, 'billing.plan.composition_saved', [
                 'plan' => $plan->code, 'from' => $before, 'to' => $components, 'features' => $table,

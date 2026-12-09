@@ -77,12 +77,14 @@ it('reads what one website holds from the plan it carries, and what the whole cu
         'sites.max' => app(Entitlement::class)->tenantFeatureValue(1, 'sites.max'),
     ]);
 
+    // the AI words are the customer's pool from either website: its plan once (through website B, which
+    // carries none), and the other plan website A carries once
     expect($answers(1))->toBe([
         'locales.max' => 4, 'localeLimit' => 4, 'custom roles' => true, 'users.max in SQL' => 7,
-        'ai words' => 1000, 'ai words in SQL' => 1000, 'ai quota' => 1000, 'sites.max' => 3,
+        'ai words' => 10_000, 'ai words in SQL' => 10_000, 'ai quota' => 10_000, 'sites.max' => 3,
     ])->and($answers(2))->toBe([
         'locales.max' => 2, 'localeLimit' => 2, 'custom roles' => false, 'users.max in SQL' => 5,
-        'ai words' => 1000, 'ai words in SQL' => 1000, 'ai quota' => 1000, 'sites.max' => 3,
+        'ai words' => 10_000, 'ai words in SQL' => 10_000, 'ai quota' => 10_000, 'sites.max' => 3,
     ]);
 });
 
@@ -125,8 +127,8 @@ it('answers every feature the same whether a website carries its customer\'s pla
         $grants[$key] = $feature['kind'] === 'limit' ? (int) $feature['default'] + 3 : ! $feature['default'];
     }
     $plan = wspPlan('Đủ', $grants);
-    // and a stray grant of each feature no plan carries
-    foreach (array_diff_key(FeatureRegistry::all(), FeatureRegistry::onPlans()) as $key => $feature) {
+    // and a stray grant of each feature no plan carries (the catalog's internal values are not staff's to grant)
+    foreach (array_filter(FeatureRegistry::all(), fn (array $feature, string $key): bool => FeatureRegistry::siteOnly($key), ARRAY_FILTER_USE_BOTH) as $key => $feature) {
         PlanFeature::query()->create(['plan_id' => $plan, 'feature_key' => $key, 'value' => $feature['kind'] === 'limit' ? 9 : ! $feature['default']]);
     }
     wspPlans($plan, [1 => null, 2 => null]);
@@ -161,7 +163,7 @@ it('answers every feature the same whether a website carries its customer\'s pla
         foreach (FeatureRegistry::all() as $key => $feature) {
             $value = match (true) {
                 $site === 1 && $key === 'users.max' => 42,
-                FeatureRegistry::siteOnly($key) => $feature['default'],
+                FeatureRegistry::siteOnly($key), FeatureRegistry::internal($key) => $feature['default'],
                 default => $grants[$key],
             };
             $out[$key] = [$value, $value];
@@ -193,7 +195,8 @@ it('reads the plan a website carries with no query more than its customer\'s', f
     wspPlans($customer, [1 => $own]);
     $carried = $count();
 
-    // the website's own value, the plan id, the plan's grant; the SQL form is one statement
+    // the website's own value, the plan id, the plan's grant; the SQL form is one statement, and so is
+    // the AI words' pool over the customer's websites
     expect($carried)->toBe($fallback)
-        ->and($fallback)->toBe([3, 3, 1, 2]);
+        ->and($fallback)->toBe([3, 3, 1, 1]);
 });

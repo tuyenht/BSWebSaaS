@@ -87,10 +87,11 @@ final readonly class AuditEntryView
     /** What the action was done to ("nhakhoatamduc.vn", a role's name, a plan feature…), or '' when the row does not say. */
     public function target(AuditLog $row): string
     {
-        // a plan feature is stored by its key; only a known one is named, the key itself is never shown
+        // a plan feature is stored by its key; only a known one staff may see is named (an internal plan
+        // value never is: FeatureRegistry::listed()), the key itself is never shown
         $feature = $row->meta['feature'] ?? null;
-        if (is_string($feature) && FeatureRegistry::has($feature)) {
-            return FeatureRegistry::all()[$feature]['name'];
+        if (is_string($feature) && isset(FeatureRegistry::listed()[$feature])) {
+            return FeatureRegistry::listed()[$feature]['name'];
         }
         // a month of the log removed ('YYYY-MM'), named as the screen writes months
         $month = self::month($row);
