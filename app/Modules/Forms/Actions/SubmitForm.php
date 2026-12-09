@@ -10,7 +10,6 @@ use App\Modules\Forms\Support\FormDraft;
 use App\Modules\Forms\Support\FormFieldTypes;
 use App\Modules\Notifications\Support\Notify;
 use App\Modules\Shared\Contracts\MailFailureRecorder;
-use App\Modules\Shared\Contracts\TenantMailConfigurator;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\TurnstileVerifier;
 use App\Modules\Tenancy\Context\SiteLocale;
@@ -171,12 +170,19 @@ final readonly class SubmitForm
         }
 
         try {
-            app(TenantMailConfigurator::class)->apply();
+            // Queued: the visitor's request never waits on SMTP. The button opens this lead in the
+            // website's admin, addressed by its ulid and built here, on the website's own host (a
+            // worker has no request, so it would build the platform's address).
+            $notice = (new NewLeadNotification(
+                $submission,
+                $form,
+                $submission->files->where('status', FormSubmissionFile::STORED)->count(),
+                route('admin.forms.index', ['lead' => $submission->ulid]),
+            ))->forCurrentSite($recipients);
             // The owner reads the lead in the SITE's language, whatever language the visitor used.
-            Notification::route('mail', $recipients)
-                ->notify((new NewLeadNotification($submission, $form, $submission->files->where('status', FormSubmissionFile::STORED)->count()))->locale(app(SiteLocale::class)->default()));
+            Notification::route('mail', $recipients)->notify($notice->locale(app(SiteLocale::class)->default()));
         } catch (Throwable $e) {
-            // Best-effort: a mail/transport failure must not 500 the storefront or lose the lead.
+            // Best-effort: a queue failure must not 500 the storefront or lose the lead.
             report($e);
             // …and the website's «Thư gần đây» shows the notice that did not leave.
             app(MailFailureRecorder::class)->mailFailed(NewLeadNotification::class, $e, $recipients);

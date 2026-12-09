@@ -2808,6 +2808,7 @@
     "admin.no_domains": "Chưa có tên miền",
     "forms.lead_email_subject": "Liên hệ mới từ :form",
     "forms.lead_email_intro": "Bạn vừa nhận được một liên hệ mới qua biểu mẫu \":form\".",
+    "forms.lead_email_open": "Mở khách này",
     "forms.lead_email_outro": "Đăng nhập trang quản trị để xem và phản hồi.",
     "forms.lead_email_files": ":count tệp đính kèm — mở liên hệ trong trang quản trị để xem và tải về.",
     "forms.lead_default_name": "Biểu mẫu liên hệ",

@@ -2808,6 +2808,7 @@
     "admin.no_domains": "No domains",
     "forms.lead_email_subject": "New lead from :form",
     "forms.lead_email_intro": "You have received a new enquiry via the \":form\" form.",
+    "forms.lead_email_open": "Open this lead",
     "forms.lead_email_outro": "Sign in to the admin to view and reply.",
     "forms.lead_email_files": "{1} :count file attached — open the lead in the admin to see and download it.|[2,*] :count files attached — open the lead in the admin to see and download them.",
     "forms.lead_default_name": "Contact form",
