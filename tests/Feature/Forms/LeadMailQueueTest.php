@@ -7,6 +7,8 @@ use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Notifications\Events\NotificationSent;
 use Illuminate\Notifications\SendQueuedNotifications;
+use Illuminate\Queue\Connectors\ConnectorInterface;
+use Illuminate\Queue\NullQueue;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
@@ -21,7 +23,7 @@ use Illuminate\Support\Facades\Queue;
 beforeEach(function (): void {
     seedTenancy(); // sites 1 (a.test) / 2 (b.test)
     Cache::flush();
-    DB::connection('pgsql_admin')->statement('truncate site_settings, platform_settings restart identity cascade');
+    DB::connection('pgsql_admin')->statement('truncate site_settings, platform_settings, mail_logs restart identity cascade');
     config(['services.turnstile.secret_key' => '']);
 
     app(Tenancy::class)->enter(1, fn () => Form::query()->create([
@@ -61,14 +63,13 @@ function lmqQueuedCopy(): NewLeadNotification
     return $copy;
 }
 
-it('queues the lead mail for after the request has saved the lead, instead of sending it while the visitor waits', function (): void {
+it('queues the lead mail instead of sending it while the visitor waits', function (): void {
     Queue::fake();
 
     lmqSubmit();
 
     Queue::assertPushed(SendQueuedNotifications::class, fn (SendQueuedNotifications $job): bool => $job->notification instanceof NewLeadNotification
         && $job->notification->siteId === 1
-        && $job->notification->afterCommit === true
         && $job->notification->recipients === ['sales@anvinh.test']
         && $job->channels === ['mail']);
     expect(app(Tenancy::class)->enter(1, fn () => FormSubmission::query()->count()))->toBe(1);
@@ -135,4 +136,31 @@ it('delivers the lead mail through the queue once the request has committed', fu
 
     Event::assertDispatched(NotificationSent::class, fn (NotificationSent $sent): bool => $sent->notification instanceof NewLeadNotification
         && $sent->channel === 'mail');
+});
+
+it('keeps the visitor\'s confirmation and the lead when the queue cannot take the mail, and logs the notice that did not leave', function (): void {
+    Queue::extend('unreachable', fn (): ConnectorInterface => new class implements ConnectorInterface
+    {
+        public function connect(array $config): NullQueue
+        {
+            return new class extends NullQueue
+            {
+                public function push($job, $data = '', $queue = null): never
+                {
+                    throw new RuntimeException('queue unreachable');
+                }
+            };
+        }
+    });
+    config(['queue.default' => 'unreachable', 'queue.connections.unreachable' => ['driver' => 'unreachable']]);
+
+    lmqSubmit();
+
+    $logged = DB::connection('pgsql_admin')->table('mail_logs')->get(['site_id', 'kind', 'status', 'to_first']);
+    expect(app(Tenancy::class)->enter(1, fn () => FormSubmission::query()->count()))->toBe(1)
+        ->and($logged)->toHaveCount(1)
+        ->and((int) $logged->first()->site_id)->toBe(1)
+        ->and($logged->first()->kind)->toBe('lead')
+        ->and($logged->first()->status)->toBe('failed')
+        ->and($logged->first()->to_first)->toBe('sales@anvinh.test');
 });

@@ -283,12 +283,10 @@ it('logs the contact-form notice, and its failure without losing the lead', func
         ->and(mlogRows()->last()->to_first)->toBe('sales@anvinh.test');
 
     mlogFailingTransport();
-    // The notice is queued once the lead is saved; the test queue runs it at once and, unlike a
-    // worker (which retries, then logs), hands the transport's exception back after logging it.
-    expect(fn () => mlogSubmit($form))->toThrow(TransportException::class);
+    $submission = mlogSubmit($form);
 
     $last = mlogRows()->last();
-    expect(app(Tenancy::class)->enter(1, fn () => FormSubmission::query()->count()))->toBe(2)
+    expect($submission->exists)->toBeTrue()
         ->and(mlogRows())->toHaveCount(2)
         ->and($last->kind)->toBe('lead')
         ->and($last->status)->toBe('failed')

@@ -30,7 +30,7 @@ use Throwable;
  * and re-applies the website's mailer before it writes the mail. The queued payload carries the
  * lead's and the form's ids only, never what the visitor typed: the worker reads the lead again
  * inside that website, so a lead of another website, or one deleted meanwhile, sends nothing.
- * It is queued after the request's transaction commits, so the worker always finds the lead.
+ * SubmitForm pushes it once the request's transaction has committed, so the worker always finds the lead.
  */
 final class NewLeadNotification extends Notification implements ShouldQueue
 {
@@ -65,7 +65,6 @@ final class NewLeadNotification extends Notification implements ShouldQueue
         $this->form = $form;
         $this->submissionId = $submission->id;
         $this->formId = $form->id;
-        $this->afterCommit();
     }
 
     /**
@@ -107,7 +106,10 @@ final class NewLeadNotification extends Notification implements ShouldQueue
         return $this->lead() !== null && $this->leadForm() !== null;
     }
 
-    /** A mail that failed for good shows in the website's «Thư gần đây», as the request-time failure did. */
+    /**
+     * A mail that failed for good (or could not be queued: SubmitForm calls this) shows in the
+     * website's «Thư gần đây». Runs outside the website's context, so it enters it.
+     */
     public function failed(Throwable $e): void
     {
         if ($this->siteId === null) {
