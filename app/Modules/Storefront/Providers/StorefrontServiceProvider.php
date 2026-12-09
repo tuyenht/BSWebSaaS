@@ -20,6 +20,8 @@ use App\Modules\Storefront\EdgeCache\PurgeOnPublicChange;
 use App\Modules\Storefront\Support\DrawerProducts;
 use App\Modules\Storefront\Support\SiteEmbedCode;
 use App\Modules\Storefront\Tracking\GoogleTag;
+use App\Modules\Storefront\Tracking\Webhook\HostResolver;
+use App\Modules\Storefront\Tracking\Webhook\SystemHostResolver;
 use App\Modules\Tenancy\Events\DomainNeedsAttention;
 use App\Modules\Tenancy\Events\PlanGrantsChanged;
 use App\Modules\Tenancy\Events\PublicSiteChanged;
@@ -58,6 +60,8 @@ final class StorefrontServiceProvider extends ServiceProvider
         $this->app->scoped(GoogleTag::class);
         // Per request: the end time of the item the page shows, which caps how long the edge keeps it.
         $this->app->scoped(PageEndTime::class);
+        // The webhook sender's lookup: stateless, the system resolver (tests swap in a fixed answer).
+        $this->app->bind(HostResolver::class, SystemHostResolver::class);
     }
 
     public function boot(): void

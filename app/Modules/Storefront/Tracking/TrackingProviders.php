@@ -25,9 +25,10 @@ namespace App\Modules\Storefront\Tracking;
  *  - `replay` marks session recording with a sampled share;
  *  - `kb` is the board's size estimate.
  *
- * The board's «send leads to another app» row (a webhook address and its signing secret) comes with
- * the sending itself: the address works like a password, so it will be stored encrypted and checked
- * against private and metadata hosts before anything is sent to it.
+ * The board's «Gửi khách liên hệ sang phần mềm khác» row (`webhook`) has no id: its address works
+ * like a password, so it is stored encrypted with its signing key (SiteIntegrations::saveWebhook())
+ * and never in public_id — its pattern matches nothing, so accepts() never takes it. What an address
+ * must be is Webhook\WebhookAddress; the lead sender is Leads\SendLeadWebhook.
  *
  * @phpstan-type Provider array{name: string, group: 'analytics'|'ads'|'support'|'advanced'|'intl', pattern: non-empty-string, consent: 'analytics'|'marketing'|null, server: bool, secret: bool, csp: list<string>, heavy: bool, intl: bool, replay: bool, kb: int}
  */
@@ -39,6 +40,9 @@ final class TrackingProviders
      * A send with such a token needs that switch on and the website's plan to carry `tracking.server_side`.
      */
     public const array SERVER_SIDE_SECRETS = ['ga4', 'gads'];
+
+    /** The webhook row: leads sent from the server to the website's own address (no id, no script). */
+    public const string WEBHOOK = 'webhook';
 
     /** The shares of sessions a replay tool may record, and the recommended one. */
     public const array SAMPLE_RATES = [10, 25, 50, 100];
@@ -67,6 +71,8 @@ final class TrackingProviders
             'messenger' => $tool('Facebook Messenger Chat', 'support', '/^\d{8,}$/', 'marketing', ['connect.facebook.net'], 55, ['heavy']),
             'tawk' => $tool('Tawk.to Live Chat', 'support', '/^.{6,}$/', null, ['*.tawk.to'], 35, ['heavy']),
             'gtm' => $tool('Google Tag Manager (client)', 'advanced', '/^GTM-[A-Z0-9]{5,}$/i', 'marketing', ['googletagmanager.com'], 45, ['heavy']),
+            // the address is kept with the signing key, never as an id: a pattern that matches nothing
+            'webhook' => $tool('Gửi khách liên hệ sang phần mềm khác', 'advanced', '/(?!)/', null, [], 0, ['server']),
             'pinterest' => $tool('Pinterest Tag', 'intl', '/^\d{6,}$/', 'marketing', ['s.pinimg.com'], 18, ['server', 'secret']),
             'linkedin' => $tool('LinkedIn Insight Tag', 'intl', '/^\d{4,}$/', 'marketing', ['snap.licdn.com'], 20),
             'x_ads' => $tool('X (Twitter) Pixel', 'intl', '/^[a-z0-9]{5,}$/i', 'marketing', ['static.ads-twitter.com'], 18),
@@ -128,7 +134,7 @@ final class TrackingProviders
      * Whether $value (already trimmed) is a well-formed id for the tool: valid UTF-8 with no control
      * character (C0, DEL or C1, as the table's CHECK refuses them), at most ID_MAX characters, and fitting the tool's pattern.
      */
-    public static function accepts(string $key, string $value): bool
+    public static function accepts(string $key, #[\SensitiveParameter] string $value): bool
     {
         $tool = self::get($key);
 
@@ -141,7 +147,7 @@ final class TrackingProviders
      * when $raw is already just the id or holds none the tool would recognise. The page puts the
      * result in the field and says it did.
      */
-    public static function extractId(string $key, string $raw): ?string
+    public static function extractId(string $key, #[\SensitiveParameter] string $raw): ?string
     {
         $text = trim($raw);
         if ($text === '') {
@@ -158,6 +164,8 @@ final class TrackingProviders
                 ?? self::firstMatch('/\bC[A-Z0-9]{10,}\b/', $text),
             'zalo', 'zalo_oa', 'messenger' => preg_match('/\D/', $text) === 1 ? self::firstMatch('/\d{6,}/', $text) : null,
             'tawk' => self::firstMatch('/[a-f0-9]{16,}\/[A-Za-z0-9]+/i', $text),
+            // the board's extractor: the first web address in a pasted sentence
+            'webhook' => self::firstMatch('/https?:\/\/[^\s"\'<>]+/i', $text),
             default => null,
         };
 
@@ -169,7 +177,7 @@ final class TrackingProviders
      * The name of another tool whose distinctive id $value looks like («Có vẻ đây là ID của …»), when
      * it does not fit $key's own pattern; null otherwise.
      */
-    public static function foreignOwner(string $key, string $value): ?string
+    public static function foreignOwner(string $key, #[\SensitiveParameter] string $value): ?string
     {
         $text = trim($value);
         if ($text === '' || self::accepts($key, $text)) {
@@ -239,7 +247,7 @@ final class TrackingProviders
         return ! $tool['heavy'] && in_array($tool['consent'], ['analytics', 'marketing'], true);
     }
 
-    private static function firstMatch(string $pattern, string $text, int $group = 0): ?string
+    private static function firstMatch(string $pattern, #[\SensitiveParameter] string $text, int $group = 0): ?string
     {
         return preg_match($pattern, $text, $match) === 1 ? $match[$group] : null;
     }

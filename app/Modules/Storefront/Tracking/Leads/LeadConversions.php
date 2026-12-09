@@ -18,7 +18,8 @@ use Symfony\Component\Uid\Uuid;
 use Throwable;
 
 /**
- * Turns a lead a visitor really sent from a website's form into one «lead» conversion for the
+ * Hands a lead a visitor really sent from a website's form to the website's webhook (SendLeadWebhook),
+ * and turns it into one «lead» conversion for the
  * website's tracking tools (SendLeadConversion), from the request that posted it. The page is kept at
  * the edge, one copy for every visitor, so the request is the only place that knows this visitor:
  *
@@ -29,9 +30,9 @@ use Throwable;
  *    the email and phone hashed (LeadHashes) and the `_fbp`, `_fbc` and `_ttp` cookies taken. Google
  *    Analytics needs analytics consent and the `_ga` cookie; a website in consent mode «off» grants
  *    analytics alone, which the job reads with the website's tools, so the `_ga` ids ride along here.
- *  - Nothing that could be sent → nothing is queued.
+ *  - Nothing that could be sent → no conversion is queued (the webhook job is, and decides for itself).
  *
- * No query: everything comes from the request and the lead already in memory. The job is pushed once
+ * No query: everything comes from the request and the lead already in memory. Each job is pushed once
  * the request's transaction has committed (a rolled-back lead sends nothing), and a queue that cannot
  * take it is reported, never shown to the visitor or allowed to lose their lead.
  */
@@ -52,17 +53,38 @@ final readonly class LeadConversions
     /** Only the bus is held: the website in context is read per call (a controller outlives its request under Octane). */
     public function __construct(private Dispatcher $bus) {}
 
-    /** Queues the lead's conversion, after the request's transaction commits, when anything may be sent. */
+    /**
+     * Queues, after the request's transaction commits, the lead's handover to the website's webhook
+     * (SendLeadWebhook, which reads whether there is one) and its conversion when anything may be sent.
+     * The webhook is the website's own software receiving its own leads, like the lead email: it does
+     * not wait for the visitor's ads consent, and a browser's do-not-track signal does not stop it.
+     */
     public function capture(Request $request, FormSubmission $lead): void
     {
-        $conversion = $this->from($request, $lead);
-        if ($conversion === null) {
+        $siteId = $this->leadSite($request, $lead);
+        if ($siteId === null) {
             return;
         }
+        $this->afterCommit(new SendLeadWebhook($siteId, $lead->ulid, strtolower($request->getHost()), app()->getLocale()));
 
-        DB::afterCommit(function () use ($conversion): void {
+        $conversion = $this->from($request, $lead);
+        if ($conversion !== null) {
+            $this->afterCommit(new SendLeadConversion($conversion));
+        }
+    }
+
+    /** The event id of a lead: the same lead gives the same id, on every retry and to every receiver. */
+    public static function eventId(string $leadUlid): string
+    {
+        return Uuid::v5(Uuid::fromString(self::EVENT_NAMESPACE), 'form_submission:'.$leadUlid)->toRfc4122();
+    }
+
+    /** Pushes $job once the request's transaction has committed; a queue fault never reaches the visitor. */
+    private function afterCommit(object $job): void
+    {
+        DB::afterCommit(function () use ($job): void {
             try {
-                $this->bus->dispatch(new SendLeadConversion($conversion));
+                $this->bus->dispatch($job);
             } catch (Throwable $e) {
                 // the visitor's lead is stored and their confirmation shown: a queue fault is ours to see
                 report($e);
@@ -70,8 +92,8 @@ final readonly class LeadConversions
         });
     }
 
-    /** The conversion this request's lead may send, or null when nothing may be sent. */
-    public function from(Request $request, FormSubmission $lead): ?LeadConversion
+    /** The website of a stored, non-spam lead posted on one of its own hosts (never a preview); else null. */
+    private function leadSite(Request $request, FormSubmission $lead): ?int
     {
         $host = $request->attributes->get(ResolvedHost::class);
         $current = app(CurrentSite::class);
@@ -79,7 +101,15 @@ final readonly class LeadConversions
             return null;
         }
         $siteId = $current->id();
-        if ($host->siteId !== $siteId || $lead->site_id !== $siteId) {
+
+        return $host->siteId === $siteId && $lead->site_id === $siteId ? $siteId : null;
+    }
+
+    /** The conversion this request's lead may send, or null when nothing may be sent. */
+    public function from(Request $request, FormSubmission $lead): ?LeadConversion
+    {
+        $siteId = $this->leadSite($request, $lead);
+        if ($siteId === null) {
             return null;
         }
         if ($request->headers->get('Sec-GPC') === '1' || $request->headers->get('DNT') === '1') {
@@ -98,7 +128,7 @@ final readonly class LeadConversions
 
         return new LeadConversion(
             siteId: $siteId,
-            eventId: Uuid::v5(Uuid::fromString(self::EVENT_NAMESPACE), 'form_submission:'.$lead->ulid)->toRfc4122(),
+            eventId: self::eventId($lead->ulid),
             eventTime: $stored instanceof DateTimeInterface ? $stored->getTimestamp() : now()->getTimestamp(),
             pageUrl: self::pageUrl($request),
             // only Meta and TikTok use it, and only with ads granted: otherwise it is not kept in the job
