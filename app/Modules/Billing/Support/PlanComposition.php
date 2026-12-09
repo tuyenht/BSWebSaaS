@@ -26,7 +26,9 @@ use Illuminate\Support\Facades\DB;
  *  4. the plan item's included AI (`ai_words_monthly`, `ai_images_monthly`) becomes `ai.words_monthly`
  *     and `ai.images_monthly`;
  *  5. a grant written on the plan item itself is the plan's fixed value and wins over all of the above
- *     (the trial's 300 MB and 2 accounts).
+ *     (the trial's 300 MB and 2 accounts);
+ *  6. its AI quotas add per website (FeatureRegistry::AI_PER_WEBSITE on), except the free trial's, which
+ *     count once per customer however many trial websites it has (off). Set last: no grant changes it.
  *
  * A plan item is «composed» once it has a component or a grant of its own; the plans that existed
  * before the catalog have neither and keep the table staff set by hand. Every key must be one a plan
@@ -35,10 +37,6 @@ use Illuminate\Support\Facades\DB;
  */
 final class PlanComposition
 {
-    /**
-     * Whether the plan item has a component or a grant of its own. Tenancy's Entitlement repeats this rule
-     * in SQL to pool the AI words (a composed plan adds per website, an old one once): change both together.
-     */
     public static function isComposed(int $planItemId): bool
     {
         // one query either way, so a save costs the same whether the plan is composed yet or not
@@ -96,7 +94,8 @@ final class PlanComposition
             $grants['locales.max'] = (is_int($base) ? $base : 1) + $extra;
         }
 
-        $item = DB::table('billing_items')->where('id', $planItemId)->first(['ai_words_monthly', 'ai_images_monthly']);
+        $item = DB::table('billing_items as i')->leftJoin('plans as p', 'p.id', '=', 'i.plan_id')
+            ->where('i.id', $planItemId)->first(['i.ai_words_monthly', 'i.ai_images_monthly', 'p.is_free']);
         if ($item !== null && $item->ai_words_monthly !== null) {
             $grants['ai.words_monthly'] = Cast::int($item->ai_words_monthly);
         }
@@ -112,6 +111,9 @@ final class PlanComposition
                 $grants[Cast::string($key)] = $decoded;
             }
         }
+
+        // the trial counts once per customer, every other plan of the catalog once per website
+        $grants[FeatureRegistry::AI_PER_WEBSITE] = ! (bool) ($item->is_free ?? false);
 
         $unknown = [];
         $wrong = [];

@@ -77,12 +77,14 @@ it('reads what one website holds from the plan it carries, and what the whole cu
         'sites.max' => app(Entitlement::class)->tenantFeatureValue(1, 'sites.max'),
     ]);
 
+    // the AI words are the customer's pool from either website: its own plan once, and the other plan
+    // website A carries once
     expect($answers(1))->toBe([
         'locales.max' => 4, 'localeLimit' => 4, 'custom roles' => true, 'users.max in SQL' => 7,
-        'ai words' => 1000, 'ai words in SQL' => 1000, 'ai quota' => 1000, 'sites.max' => 3,
+        'ai words' => 10_000, 'ai words in SQL' => 10_000, 'ai quota' => 10_000, 'sites.max' => 3,
     ])->and($answers(2))->toBe([
         'locales.max' => 2, 'localeLimit' => 2, 'custom roles' => false, 'users.max in SQL' => 5,
-        'ai words' => 1000, 'ai words in SQL' => 1000, 'ai quota' => 1000, 'sites.max' => 3,
+        'ai words' => 10_000, 'ai words in SQL' => 10_000, 'ai quota' => 10_000, 'sites.max' => 3,
     ]);
 });
 
@@ -162,6 +164,8 @@ it('answers every feature the same whether a website carries its customer\'s pla
             $value = match (true) {
                 $site === 1 && $key === 'users.max' => 42,
                 FeatureRegistry::siteOnly($key) => $feature['default'],
+                // the plan's per-website switch is on: each of the two active websites adds its grant
+                FeatureRegistry::pooled($key) !== null => $grants[$key] * 2,
                 default => $grants[$key],
             };
             $out[$key] = [$value, $value];
@@ -175,7 +179,7 @@ it('answers every feature the same whether a website carries its customer\'s pla
         ->and(array_intersect_key($none[0], FeatureRegistry::all()))->toBe($expected(1))
         ->and(array_intersect_key($none[1], FeatureRegistry::all()))->toBe($expected(2))
         ->and([$none[0]['localeLimit'], $none[0]['ai quota'], $none[0]['customer sites.max']])
-        ->toBe([$grants['locales.max'], $grants['ai.words_monthly'], $grants['sites.max']]);
+        ->toBe([$grants['locales.max'], $grants['ai.words_monthly'] * 2, $grants['sites.max']]);
 });
 
 it('reads the plan a website carries with no query more than its customer\'s', function (): void {

@@ -762,7 +762,8 @@ it('answers what a website may do the same before and after the websites carry t
     Cache::flush();
     $after = $answers();
     // a website carrying a plan its customer is not on: what one website holds follows the website's
-    // plan, what the whole customer holds stays on the customer's
+    // plan, what the whole customer holds stays on the customer's, and the AI words it shares add the
+    // websites' other plan once beside the customer's (neither counts per website)
     DB::connection('pgsql_admin')->table('sites')->update(['plan_id' => spPlan('Khác', ['locales.max' => 9, 'ai.words_monthly' => 1, 'sites.max' => 1])->id]);
     Cache::flush();
     $stray = $answers();
@@ -772,7 +773,7 @@ it('answers what a website may do the same before and after the websites carry t
         ['locales.max' => 3, 'localeLimit' => 3, 'ai words' => 7000, 'sites.max' => 4],
     ])->and($after)->toBe($before)
         ->and($stray)->toBe([
-            ['locales.max' => 9, 'localeLimit' => 9, 'ai words' => 7000, 'sites.max' => 4],
-            ['locales.max' => 9, 'localeLimit' => 9, 'ai words' => 7000, 'sites.max' => 4],
+            ['locales.max' => 9, 'localeLimit' => 9, 'ai words' => 7001, 'sites.max' => 4],
+            ['locales.max' => 9, 'localeLimit' => 9, 'ai words' => 7001, 'sites.max' => 4],
         ]);
 });

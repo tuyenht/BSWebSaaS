@@ -470,26 +470,44 @@ it('derives a plan\'s features from its components, the features in every plan, 
 
     $table = app(SavePlanComposition::class)->handle($staff, $plan, [$users => 3, $lang => 2, $seo => 1]);
 
-    $expected = ['ai.words_monthly' => 5000, 'locales.max' => 3, 'media.storage_mb' => 300, 'tracking.server_side' => true, 'users.max' => 6, 'workflow.editorial' => true];
+    $expected = ['ai.quota_per_website' => true, 'ai.words_monthly' => 5000, 'locales.max' => 3, 'media.storage_mb' => 300, 'tracking.server_side' => true, 'users.max' => 6, 'workflow.editorial' => true];
     expect($table)->toBe($expected)
         ->and(DB::table('plan_features')->where('plan_id', bkPlanOf($plan)->id)->orderBy('feature_key')->pluck('value', 'feature_key')->all())
-        ->toBe(['ai.words_monthly' => '5000', 'locales.max' => '3', 'media.storage_mb' => '300', 'tracking.server_side' => 'true', 'users.max' => '6', 'workflow.editorial' => 'true'])
+        ->toBe(['ai.quota_per_website' => 'true', 'ai.words_monthly' => '5000', 'locales.max' => '3', 'media.storage_mb' => '300', 'tracking.server_side' => 'true', 'users.max' => '6', 'workflow.editorial' => 'true'])
         ->and(AuditLog::query()->where('action', 'billing.plan.composition_saved')->value('meta'))->toMatchArray(['plan' => $plan, 'features' => $expected]);
 
     // a component dropped from the list is no longer part of the plan
     expect(app(SavePlanComposition::class)->handle($staff, $plan, [$users => 1]))
-        ->toBe(['ai.words_monthly' => 5000, 'media.storage_mb' => 300, 'tracking.server_side' => true, 'users.max' => 2, 'workflow.editorial' => true]);
+        ->toBe(['ai.quota_per_website' => true, 'ai.words_monthly' => 5000, 'media.storage_mb' => 300, 'tracking.server_side' => true, 'users.max' => 2, 'workflow.editorial' => true]);
 
     // a change to what a component grants reaches every plan made of it, in the same save
     app(SaveItem::class)->update($staff, $users, ['grants' => ['users.max' => 4]]);
     expect(DB::table('plan_features')->where('plan_id', bkPlanOf($plan)->id)->orderBy('feature_key')->pluck('value', 'feature_key')->all())
-        ->toBe(['ai.words_monthly' => '5000', 'media.storage_mb' => '300', 'tracking.server_side' => 'true', 'users.max' => '4']);
+        ->toBe(['ai.quota_per_website' => 'true', 'ai.words_monthly' => '5000', 'media.storage_mb' => '300', 'tracking.server_side' => 'true', 'users.max' => '4']);
 
     expect(bkRefusal(fn () => app(SavePlanComposition::class)->handle($staff, $plan, ['feature.track' => 1])))->toBe('not_a_feature')   // in every plan already
         ->and(bkRefusal(fn () => app(SavePlanComposition::class)->handle($staff, $plan, ['feature.none' => 1])))->toBe('not_a_feature')
         ->and(bkRefusal(fn () => app(SavePlanComposition::class)->handle($staff, $plan, [$users => 21])))->toBe('invalid')
         ->and(bkRefusal(fn () => app(SavePlanComposition::class)->handle($staff, $users, [$lang => 1])))->toBe('not_a_plan')
         ->and(bkRefusal(fn () => app(SaveItem::class)->update($staff, $users, ['is_included_everywhere' => true])))->toBe('in_plans');
+});
+
+it('makes a plan built from the catalog count its AI per website, and the free trial once per customer', function (): void {
+    $staff = bkStaff();
+    $users = bkFeature($staff, 'feature.users', ['users.max' => 2]);
+    $biz = bkPlan('Doanh nghiệp');
+    $trial = bkPlan('Dùng thử');
+    DB::connection('pgsql_admin')->table('plans')->where('id', bkPlanOf($trial)->id)->update(['is_free' => true]);
+    // a grant on the plan item cannot turn it around: the catalog sets it last
+    app(SaveItem::class)->update($staff, $trial, ['ai_words_monthly' => 2000, 'grants' => ['media.storage_mb' => 300]]);
+
+    $bizTable = app(SavePlanComposition::class)->handle($staff, $biz, [$users => 1]);
+    $trialTable = app(SavePlanComposition::class)->handle($staff, $trial, [$users => 1]);
+
+    expect($bizTable[FeatureRegistry::AI_PER_WEBSITE] ?? null)->toBeTrue()
+        ->and($trialTable[FeatureRegistry::AI_PER_WEBSITE] ?? null)->toBeFalse()
+        ->and(PlanComposition::stored(bkPlanOf($biz)->id)[FeatureRegistry::AI_PER_WEBSITE] ?? null)->toBeTrue()
+        ->and(PlanComposition::stored(bkPlanOf($trial)->id)[FeatureRegistry::AI_PER_WEBSITE] ?? null)->toBeFalse();
 });
 
 it('refuses a composition that grants a key the registry does not know yet, writing nothing', function (): void {
@@ -507,7 +525,7 @@ it('refuses a composition that grants a key the registry does not know yet, writ
     }
 
     expect(DB::table('billing_plan_items')->where('plan_item_id', bkItemId($plan))->count())->toBe(1)
-        ->and(DB::table('plan_features')->where('plan_id', bkPlanOf($plan)->id)->pluck('value', 'feature_key')->all())->toBe(['users.max' => '2'])
+        ->and(DB::table('plan_features')->where('plan_id', bkPlanOf($plan)->id)->pluck('value', 'feature_key')->all())->toBe(['ai.quota_per_website' => 'true', 'users.max' => '2'])
         // a key no plan may carry, given straight on a plan
         ->and(bkRefusal(fn () => app(SaveItem::class)->update($staff, $plan, ['grants' => ['redirects.external' => true]])))->toBe('unknown_feature');
 });
@@ -563,7 +581,7 @@ it('puts a composed plan on sale only once its features are what its components 
     // its table is never edited by hand any more; a plan the catalog did not compose still is
     expect(fn () => app(PlatformPlans::class)->setFeatures($staff, bkPlanOf($code), ['users.max' => 50]))
         ->toThrow(FeatureChangeRejectedException::class, 'plan_composed')
-        ->and(DB::table('plan_features')->where('plan_id', bkPlanOf($code)->id)->pluck('value', 'feature_key')->all())->toBe(['users.max' => '2']);
+        ->and(DB::table('plan_features')->where('plan_id', bkPlanOf($code)->id)->pluck('value', 'feature_key')->all())->toBe(['ai.quota_per_website' => 'true', 'users.max' => '2']);
 
     $plain = app(PlatformPlans::class)->create($staff, 'Thủ công', true);
     app(PlatformPlans::class)->setFeatures($staff, $plain, ['users.max' => 50]);
@@ -612,7 +630,8 @@ it('saves a composition in the same number of queries whatever its number of com
     $one = countQueries(fn () => app(SavePlanComposition::class)->handle($staff, $plan, [$codes[0] => 1]));
     $six = countQueries(fn () => app(SavePlanComposition::class)->handle($staff, $plan, array_fill_keys($codes, 1)));
 
-    expect(DB::table('plan_features')->where('plan_id', bkPlanOf($plan)->id)->count())->toBe(6)
+    // six keys and the plan's AI per-website switch
+    expect(DB::table('plan_features')->where('plan_id', bkPlanOf($plan)->id)->count())->toBe(7)
         ->and($six)->toBe($one)->and($six)->toBeLessThanOrEqual(30);
 
     // so does a plan price checked against its components' retail prices
@@ -635,7 +654,8 @@ it('re-derives the plans made of a feature in the same number of queries whateve
         'users.max' => 3, 'sites.max' => 2, 'media.storage_mb' => 600, 'custom_domains.max' => 2, 'mail.platform_daily' => 40, 'workflow.editorial' => true,
     ]]));
 
-    expect(DB::table('plan_features')->count())->toBe(18)
+    // three plans of six keys and their AI per-website switch
+    expect(DB::table('plan_features')->count())->toBe(21)
         ->and($six)->toBe($one);
 });
 
@@ -833,14 +853,14 @@ it('composes a plan customers are on again when it keeps or raises what they hav
     // the same components again, then one more and a larger quantity: nothing they have shrinks
     expect(bkRefusal(fn () => app(SavePlanComposition::class)->handle($staff, $plan, [$users => 1])))->toBeNull()
         ->and(bkRefusal(fn () => app(SavePlanComposition::class)->handle($staff, $plan, [$users => 2, $domains => 1])))->toBeNull()
-        ->and($table())->toBe(['custom_domains.max' => '2', 'users.max' => '4']);
+        ->and($table())->toBe(['ai.quota_per_website' => 'true', 'custom_domains.max' => '2', 'users.max' => '4']);
 
     $trail = AuditLog::query()->count();
     expect($refusal(fn () => app(SavePlanComposition::class)->handle($staff, $plan, [$users => 2])))
         ->toBe(['plan_customers_lose_features', ['plans' => [$plan], 'keys' => ['custom_domains.max']]])
         ->and($refusal(fn () => app(SavePlanComposition::class)->handle($staff, $plan, [$users => 1, $domains => 1])))
         ->toBe(['plan_customers_lose_features', ['plans' => [$plan], 'keys' => ['users.max']]])
-        ->and($table())->toBe(['custom_domains.max' => '2', 'users.max' => '4'])
+        ->and($table())->toBe(['ai.quota_per_website' => 'true', 'custom_domains.max' => '2', 'users.max' => '4'])
         ->and($lines())->toBe(['feature.domains' => 1, 'feature.users' => 2])
         ->and(AuditLog::query()->count())->toBe($trail);
 });
@@ -883,7 +903,7 @@ it('never takes a key away from, or lowers one of, a composed plan customers are
     // adding or raising reaches them in the same save
     app(SaveItem::class)->update($staff, $users, ['grants' => ['users.max' => 3, 'workflow.editorial' => true, 'sites.max' => 2]]);
     app(SaveItem::class)->update($staff, $plan, ['ai_words_monthly' => 6000]);
-    expect($table($plan))->toBe(['ai.words_monthly' => '6000', 'sites.max' => '2', 'tracking.server_side' => 'true', 'users.max' => '3', 'workflow.editorial' => 'true']);
+    expect($table($plan))->toBe(['ai.quota_per_website' => 'true', 'ai.words_monthly' => '6000', 'sites.max' => '2', 'tracking.server_side' => 'true', 'users.max' => '3', 'workflow.editorial' => 'true']);
 });
 
 it('never derives a plan the catalog did not compose: it keeps its hand-set table', function (): void {
@@ -947,13 +967,13 @@ it('keeps a «Sắp có» feature in every plan out of the plans\' tables until 
     $table = fn (string $code): array => DB::table('plan_features')->where('plan_id', bkPlanOf($code)->id)->orderBy('feature_key')->pluck('value', 'feature_key')->all();
 
     expect(bkPlanOf($plan)->is_active)->toBeTrue()
-        ->and($table($plan))->toBe(['users.max' => '2'])
-        ->and($table($empty))->toBe(['users.max' => '2']);
+        ->and($table($plan))->toBe(['ai.quota_per_website' => 'true', 'users.max' => '2'])
+        ->and($table($empty))->toBe(['ai.quota_per_website' => 'true', 'users.max' => '2']);
 
     // ready: it reaches every composed plan
     app(SaveItem::class)->update($staff, $track, ['is_coming_soon' => false]);
-    expect($table($plan))->toBe(['tracking.server_side' => 'true', 'users.max' => '2'])
-        ->and($table($empty))->toBe(['tracking.server_side' => 'true', 'users.max' => '2']);
+    expect($table($plan))->toBe(['ai.quota_per_website' => 'true', 'tracking.server_side' => 'true', 'users.max' => '2'])
+        ->and($table($empty))->toBe(['ai.quota_per_website' => 'true', 'tracking.server_side' => 'true', 'users.max' => '2']);
 
     // «Sắp có» again would take it from the customers on the plan
     bkCustomers($plan, 3);
@@ -965,14 +985,14 @@ it('keeps a «Sắp có» feature in every plan out of the plans\' tables until 
             ->and($e->details)->toBe(['plans' => [$plan], 'keys' => ['tracking.server_side']]);
     }
     expect(DB::table('billing_items')->where('code', $track)->value('is_coming_soon'))->toBeFalse()
-        ->and($table($plan))->toBe(['tracking.server_side' => 'true', 'users.max' => '2'])
-        ->and($table($empty))->toBe(['tracking.server_side' => 'true', 'users.max' => '2']);
+        ->and($table($plan))->toBe(['ai.quota_per_website' => 'true', 'tracking.server_side' => 'true', 'users.max' => '2'])
+        ->and($table($empty))->toBe(['ai.quota_per_website' => 'true', 'tracking.server_side' => 'true', 'users.max' => '2']);
 
     // with nobody on the plans it goes back to «Sắp có» and leaves their tables
     bkCustomers($plan, 0);
     expect(bkRefusal(fn () => app(SaveItem::class)->update($staff, $track, ['is_coming_soon' => true])))->toBeNull()
-        ->and($table($plan))->toBe(['users.max' => '2'])
-        ->and($table($empty))->toBe(['users.max' => '2']);
+        ->and($table($plan))->toBe(['ai.quota_per_website' => 'true', 'users.max' => '2'])
+        ->and($table($empty))->toBe(['ai.quota_per_website' => 'true', 'users.max' => '2']);
 });
 
 it('flags a plan discount outside 10–35% without overflowing on the largest plan', function (): void {
@@ -1039,7 +1059,7 @@ it('counts a key a composed plan leaves out as the registry\'s default, so a val
         return [];
     };
     $default = Cast::int(FeatureRegistry::default('ai.words_monthly'));
-    expect($table())->toBe(['workflow.editorial' => 'true'])
+    expect($table())->toBe(['ai.quota_per_website' => 'true', 'workflow.editorial' => 'true'])
         ->and($default)->toBeGreaterThan(5000);
 
     // no ai.words_monthly row: its customers get the default words, so 5 000 is a cut
@@ -1051,13 +1071,13 @@ it('counts a key a composed plan leaves out as the registry\'s default, so a val
     $users = bkFeature($staff, 'feature.users', ['users.max' => 2]);
     expect($refusal(fn () => app(SavePlanComposition::class)->handle($staff, $plan, [$seo => 1, $users => 1])))
         ->toBe(['plan_customers_lose_features', ['plans' => [$plan], 'keys' => ['users.max']]])
-        ->and($table())->toBe(['workflow.editorial' => 'true']);
+        ->and($table())->toBe(['ai.quota_per_website' => 'true', 'workflow.editorial' => 'true']);
 
     // above the default both go through
     $more = bkFeature($staff, 'feature.users12', ['users.max' => 12]);
     expect(bkRefusal(fn () => app(SavePlanComposition::class)->handle($staff, $plan, [$seo => 1, $more => 1])))->toBeNull()
         ->and(bkRefusal(fn () => app(SaveItem::class)->update($staff, $plan, ['ai_words_monthly' => $default + 1000])))->toBeNull()
-        ->and($table())->toBe(['ai.words_monthly' => (string) ($default + 1000), 'users.max' => '12', 'workflow.editorial' => 'true']);
+        ->and($table())->toBe(['ai.quota_per_website' => 'true', 'ai.words_monthly' => (string) ($default + 1000), 'users.max' => '12', 'workflow.editorial' => 'true']);
 });
 
 it('asks notice for every discount row customers do not hold already, and none for a step they hold made larger', function (): void {
@@ -1103,7 +1123,7 @@ it('refuses the included AI of a plan the catalog did not compose, words or imag
     // the same plan given its own grants in the same save is composed by them: its AI then counts
     expect(bkRefusal(fn () => app(SaveItem::class)->update($staff, $plan, ['grants' => ['users.max' => 12], 'ai_words_monthly' => 25000])))->toBeNull()
         ->and(DB::table('plan_features')->where('plan_id', bkPlanOf($plan)->id)->orderBy('feature_key')->pluck('value', 'feature_key')->all())
-        ->toBe(['ai.words_monthly' => '25000', 'users.max' => '12']);
+        ->toBe(['ai.quota_per_website' => 'true', 'ai.words_monthly' => '25000', 'users.max' => '12']);
 });
 
 it('never takes every own grant from a plan they alone compose while customers are on it', function (): void {
@@ -1114,7 +1134,7 @@ it('never takes every own grant from a plan they alone compose while customers a
 
     expect(bkRefusal(fn () => app(SaveItem::class)->update($staff, $plan, ['grants' => []])))->toBe('plan_has_customers')
         ->and(DB::table('billing_item_grants')->where('item_id', bkItemId($plan))->count())->toBe(1)
-        ->and(DB::table('plan_features')->where('plan_id', bkPlanOf($plan)->id)->pluck('value', 'feature_key')->all())->toBe(['users.max' => '12']);
+        ->and(DB::table('plan_features')->where('plan_id', bkPlanOf($plan)->id)->pluck('value', 'feature_key')->all())->toBe(['ai.quota_per_website' => 'true', 'users.max' => '12']);
 
     // with nobody on it, the plan goes back to a hand-set table
     bkCustomers($plan, 0);
