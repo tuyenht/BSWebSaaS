@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Admin\Support\Customers\PlanChangePreview;
 use App\Modules\Billing\Console\KeepExistingFeatures;
 use App\Modules\Billing\Support\PlanComposition;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -190,3 +191,60 @@ it('tells a website on the trial plan its limits, while the storefront does not 
     expect(PlanComposition::lost(PlanComposition::stored($biz), PlanComposition::stored($free)))
         ->toContain('seo.indexable', 'trial.ads_after_days', 'trial.entries_max', 'trial.form_submissions_monthly', 'trial.products_max');
 });
+
+it('counts turning the trial\'s read-only mode or footer line on as the loss, and turning it off as given back', function (): void {
+    $this->seed(BillingCatalogSeeder::class);
+    Artisan::call('billing:rederive-plans');
+    $freePlan = (int) tkItem('plan.free')->plan_id;
+    $bizPlan = (int) tkItem('plan.biz')->plan_id;
+    $free = PlanComposition::stored($freePlan);
+    $biz = PlanComposition::stored($bizPlan);
+    $switches = ['trial.footer_notice', 'trial.readonly'];
+
+    foreach ($switches as $key) {
+        expect(FeatureRegistry::restricts($key))->toBeTrue()
+            ->and(PlanComposition::lost([$key => false], [$key => true]))->toBe([$key])
+            ->and(PlanComposition::lost([], [$key => true]))->toBe([$key])
+            ->and(PlanComposition::lost([$key => true], [$key => false]))->toBe([])
+            ->and(PlanComposition::lost([$key => true], []))->toBe([]);
+    }
+    // every other switch keeps its direction: on is more
+    expect(FeatureRegistry::restricts('seo.indexable'))->toBeFalse()
+        ->and(PlanComposition::lost(['seo.indexable' => true], ['seo.indexable' => false]))->toBe(['seo.indexable'])
+        ->and(PlanComposition::lost(['workflow.editorial' => false], ['workflow.editorial' => true]))->toBe([]);
+
+    // down to the trial loses both; up from it loses neither
+    expect(PlanComposition::lost($biz, $free))->toContain(...$switches)
+        ->and(PlanComposition::lost($free, $biz))->not->toContain(...$switches);
+
+    // the plan-change preview says the same with its own tags: the trial's restrictions are «lose» going down, «add» going up
+    $preview = app(PlanChangePreview::class);
+    $values = $preview->values([$freePlan, $bizPlan]);
+    $shown = array_flip([...$switches, 'seo.indexable']);
+    $change = fn (int $from, int $to): array => array_intersect_key(array_column($preview->diff($values[$from], $values[$to]), 'change', 'key'), $shown);
+    expect($change($freePlan, $bizPlan))->toEqualCanonicalizing(['seo.indexable' => 'add', 'trial.footer_notice' => 'add', 'trial.readonly' => 'add'])
+        ->and($change($bizPlan, $freePlan))->toEqualCanonicalizing(['seo.indexable' => 'lose', 'trial.footer_notice' => 'lose', 'trial.readonly' => 'lose']);
+});
+
+it('lets the trial be relaxed while customers are on it, and refuses putting its restriction on a plan customers are on', function (string $key): void {
+    $this->seed(BillingCatalogSeeder::class);
+    Artisan::call('billing:rederive-plans');
+    $free = tkItem('plan.free');
+    $biz = tkItem('plan.biz');
+    $admin = DB::connection('pgsql_admin');
+
+    // a customer with a live website on the trial: dropping the trial's grant gives the switch back to its default, off
+    tkOnPlan(1, (int) $free->plan_id);
+    $admin->table('billing_item_grants')->where('item_id', $free->id)->where('feature_key', $key)->delete();
+    Artisan::call('billing:rederive-plans');
+    expect(Artisan::output())->not->toContain('left as it is')
+        ->and(PlanComposition::stored((int) $free->plan_id))->not->toHaveKey($key)
+        ->and(PlanComposition::inStep((int) $free->id, (int) $free->plan_id))->toBeTrue();
+
+    // the same customer on the paid plan: granting the restriction there would take from them, so it is left as it is
+    tkOnPlan(1, (int) $biz->plan_id);
+    $admin->table('billing_item_grants')->insert(['item_id' => $biz->id, 'feature_key' => $key, 'value' => 'true']);
+    Artisan::call('billing:rederive-plans');
+    expect(Artisan::output())->toContain("plan.biz: left as it is, its customers would lose {$key}.")
+        ->and(PlanComposition::stored((int) $biz->plan_id))->not->toHaveKey($key);
+})->with(['trial.footer_notice', 'trial.readonly']);

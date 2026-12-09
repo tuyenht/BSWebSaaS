@@ -30,6 +30,16 @@ final class PlanFeatureText
         'permalinks.custom' => 'permalinks',
     ];
 
+    /**
+     * Features the plan list's short line leaves out until they have words of their own (owner list row 154):
+     * the free trial's restrictions, whose bare name or 999.999.999 would read as a perk on every plan card.
+     * They still show, under their registry name, where the plan screens list every feature as a row.
+     */
+    private const array NOT_ON_SHORT_LINE = [
+        'seo.indexable', 'trial.entries_max', 'trial.products_max', 'trial.form_submissions_monthly',
+        'trial.ads_after_days', 'trial.footer_notice', 'trial.readonly',
+    ];
+
     /** The smallest value a limit takes on this screen (a plan always lets a customer have one website in one language). */
     private const array MIN = ['sites.max' => 1, 'locales.max' => 1];
 
@@ -83,9 +93,13 @@ final class PlanFeatureText
         return trim(self::number((int) $value).' '.self::unit($key));
     }
 
-    /** The plan list's short line for one feature, or null for a switch that is off. */
+    /** The plan list's short line for one feature, or null for a switch that is off or a feature left off that line. */
     public static function short(string $key, bool|int $value): ?string
     {
+        if (in_array($key, self::NOT_ON_SHORT_LINE, true)) {
+            return null;
+        }
+
         if (! self::isLimit($key)) {
             return $value === true ? (self::word($key, 'short') ?? self::name($key)) : null;
         }

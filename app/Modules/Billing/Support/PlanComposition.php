@@ -226,7 +226,8 @@ final class PlanComposition
 
     /**
      * The keys whose value customers would get lower from $after than from $before: a limit made smaller,
-     * a switch turned off, or a value of another kind. Every key of either table is compared, and a key a
+     * a switch turned off — or turned on, for a switch whose «on» is the restriction
+     * (FeatureRegistry::restricts(): the trial's read-only mode and footer line) — or a value of another kind. Every key of either table is compared, and a key a
      * table leaves out is what a customer then gets, the registry's default (FeatureRegistry::default, the
      * value Entitlement falls back to): a plan without `ai.words_monthly` gives 20 000 words, so setting
      * 5 000 lowers it, and a component granting `users.max` 2 lowers the default of 10.
@@ -242,7 +243,7 @@ final class PlanComposition
             $was = $before[$key] ?? FeatureRegistry::default($key);
             $now = $after[$key] ?? FeatureRegistry::default($key);
             $kept = match (true) {
-                is_bool($was) => is_bool($now) && ($now || ! $was),
+                is_bool($was) => is_bool($now) && (FeatureRegistry::restricts($key) ? ($was || ! $now) : ($now || ! $was)),
                 default => is_int($now) && $now >= $was,
             };
             if (! $kept) {

@@ -2,6 +2,7 @@
 
 use App\Modules\Admin\Livewire\Platform\Plans\Index;
 use App\Modules\Admin\Support\Plans\PlanCatalog;
+use App\Modules\Admin\Support\Plans\PlanFeatureText;
 use App\Modules\Admin\Support\PlatformPlans;
 use App\Modules\Admin\Support\UpgradeInvitation;
 use App\Modules\Audit\Models\AuditLog;
@@ -12,6 +13,7 @@ use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Exceptions\PlanChangeRejectedException;
 use App\Modules\Tenancy\Models\Plan;
 use App\Modules\Tenancy\Models\Tenant;
+use App\Modules\Tenancy\Registry\FeatureRegistry;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\QueryException;
@@ -76,6 +78,24 @@ it('sends a guest to the platform login and refuses a website member', function 
     $member = User::factory()->create();
     app(Tenancy::class)->enter(1, fn () => grantRole($member, 'admin', ['users.manage', 'entries.view']));
     $this->actingAs($member)->get("http://{$host}/plans")->assertForbidden();
+});
+
+it('leaves the free trial\'s restrictions off every plan card\'s short line until they have words of their own', function (): void {
+    $trialKeys = ['seo.indexable', 'trial.entries_max', 'trial.products_max', 'trial.form_submissions_monthly', 'trial.ads_after_days', 'trial.footer_notice', 'trial.readonly'];
+    // a plan granting the trial's values, and one granting none of them (each at its default: indexable, 999.999.999, off)
+    plPlan('Dùng thử', true, ['workflow.editorial' => true, 'seo.indexable' => false, 'trial.entries_max' => 30, 'trial.products_max' => 30,
+        'trial.form_submissions_monthly' => 50, 'trial.ads_after_days' => 15, 'trial.footer_notice' => true, 'trial.readonly' => true]);
+    plPlan('Cơ bản', true, ['sites.max' => 2]);
+
+    $page = Livewire::actingAs(plStaff('billing'))->test(Index::class)
+        ->assertSee('Duyệt nhiều cấp · 1 website')
+        ->assertSee('2 website')
+        ->assertDontSee('999.999.999');
+    foreach ($trialKeys as $key) {
+        $page->assertDontSee(FeatureRegistry::all()[$key]['name']);
+        expect(PlanFeatureText::short($key, FeatureRegistry::default($key)))->toBeNull()
+            ->and(PlanFeatureText::short($key, is_bool(FeatureRegistry::default($key)) ? ! FeatureRegistry::default($key) : 15))->toBeNull();
+    }
 });
 
 it('tells a support operator their group cannot open the page, and refuses every action', function (): void {
