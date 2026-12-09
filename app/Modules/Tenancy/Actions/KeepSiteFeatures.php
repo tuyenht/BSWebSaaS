@@ -10,6 +10,7 @@ use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\SiteFeature;
 use App\Modules\Tenancy\Models\TenantHistory;
+use App\Modules\Tenancy\Registry\FeatureRegistry;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Throwable;
@@ -28,12 +29,17 @@ use Throwable;
  *    update. Takes away each value of the customer's websites (trashed ones too) whose latest history
  *    row is a kept one (REASON) and that still holds the value that row gave, so the plan decides
  *    again; one history row each (CLEARED_REASON). Any other value stays: one staff set by hand, one
- *    set after the kept one, or one changed some other way. Setting the value a website already holds
- *    records nothing (OverrideSiteFeature), so a kept value set again to the same still counts as kept.
+ *    set after the kept one (staff setting the kept value again by hand included: OverrideSiteFeature
+ *    records it), or one changed some other way. A key the FeatureRegistry no longer holds as a
+ *    website's own (removed, or made customer-wide) is left as it is.
  */
 final readonly class KeepSiteFeatures
 {
-    /** The customer's history row says why the website got its own value. */
+    /**
+     * The customer's history row says why the website got its own value. It is also the mark clear() and
+     * OverrideSiteFeature read in the rows already stored: changing this text disables the clear for every
+     * value kept before the change.
+     */
     public const string REASON = 'Giữ quyền đang dùng khi thêm khóa tính năng mới';
 
     /** The customer's history row says why that value went once the customer had a plan. */
@@ -103,7 +109,13 @@ final readonly class KeepSiteFeatures
 
         $kept = [];
         foreach (Site::query()->withTrashed()->where('tenant_id', $customerId)->orderBy('id')->pluck('id', 'ulid') as $ulid => $siteId) {
-            $given = array_filter($last[Cast::string($ulid)] ?? [], static fn (mixed $value): bool => is_bool($value) || is_int($value));
+            // a key no longer one website's own (removed, or made customer-wide) is left: the override refuses it
+            $given = array_filter(
+                $last[Cast::string($ulid)] ?? [],
+                static fn (mixed $value, int|string $key): bool => (is_bool($value) || is_int($value))
+                    && (FeatureRegistry::all()[Cast::string($key)]['scope'] ?? null) === 'site',
+                ARRAY_FILTER_USE_BOTH,
+            );
             if ($given !== []) {
                 ksort($given);
                 $kept[Cast::int($siteId)] = $given;

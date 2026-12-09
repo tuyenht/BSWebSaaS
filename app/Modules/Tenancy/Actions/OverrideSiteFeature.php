@@ -29,7 +29,10 @@ use Illuminate\Support\Facades\DB;
  * A real change leaves a `feature_overridden` row in the website's customer's history
  * (tenant_history) in the same transaction — the tenant context's — naming the website as it is now
  * (ulid and name), the feature and the new value (null: cleared). Setting the value the website
- * already holds, or clearing what it does not hold, changes nothing and records nothing.
+ * already holds, or clearing what it does not hold, changes nothing and records nothing, with one
+ * exception: staff (an actor given) setting by hand the value a release step kept
+ * (KeepSiteFeatures::REASON, the website's latest row for the feature) is recorded, so the value is
+ * theirs from then on and a plan bought later leaves it.
  *
  * Who may grant features is the caller's check. Runs inside the tenant context.
  */
@@ -67,6 +70,10 @@ final readonly class OverrideSiteFeature
         // a clear is a no-op only when there is no row at all: a stored value of an unexpected
         // shape still goes when cleared
         if ($value === null ? $row === null : $was === $value) {
+            if ($value !== null && $actorUserId !== null && $this->lastKept($key)) {
+                $this->recordHistory($key, $value, $actorUserId, $reason);
+            }
+
             return $was;
         }
 
@@ -88,7 +95,30 @@ final readonly class OverrideSiteFeature
      */
     public static function lock(string $key): void
     {
+        // The website's customer first, share-locked as the history row's insert locks it: a plan change
+        // holds that row for update and then takes this lock (KeepSiteFeatures::clear), so every writer
+        // takes the two in that order and none waits on the other in a circle. A caller that already
+        // holds the row (KeepSiteFeatures::fill, ::clear) waits for nothing here.
+        DB::select("select id from tenants where id = (select tenant_id from sites where id = nullif(current_setting('app.current_site_id', true), '')::bigint) for key share");
         DB::select("select pg_advisory_xact_lock(hashtextextended('site_feature:' || current_setting('app.current_site_id', true) || ':' || ?, 0))", [$key]);
+    }
+
+    /**
+     * Whether the website's latest history row for $key is a value a release step kept. The customer's
+     * history is read newest first and picked here: its meta is only ever shown, never queried.
+     */
+    private function lastKept(string $key): bool
+    {
+        $site = Site::query()->withTrashed()->findOrFail(app(CurrentSite::class)->id(), ['id', 'tenant_id', 'ulid']);
+        foreach (TenantHistory::query()->where('tenant_id', $site->tenant_id)->where('kind', TenantHistory::KIND_FEATURE_OVERRIDDEN)
+            ->lazyByIdDesc(200, 'id') as $row) {
+            $meta = $row->meta ?? [];
+            if (($meta['site'] ?? null) === $site->ulid && ($meta['feature'] ?? null) === $key) {
+                return $row->reason === KeepSiteFeatures::REASON;
+            }
+        }
+
+        return false;
     }
 
     private function recordHistory(string $key, bool|int|null $value, ?int $actorUserId, ?string $reason): void

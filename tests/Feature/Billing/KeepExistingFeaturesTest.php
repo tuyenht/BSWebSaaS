@@ -11,6 +11,7 @@ use App\Modules\Tenancy\Actions\ChangeCustomerPlan;
 use App\Modules\Tenancy\Actions\KeepSiteFeatures;
 use App\Modules\Tenancy\Actions\OverrideSiteFeature;
 use App\Modules\Tenancy\Actions\SetPlanFeatures;
+use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Events\PlanGrantsChanged;
@@ -430,7 +431,7 @@ it('lets the plan decide once a customer with no plan is put on one, keeping eac
         ->and($admin->table('tenant_history')->count())->toBe($historyBefore + 19);
 });
 
-it('names a plan refused under the locks and goes on, a plan that stays due still counted by the next preview', function (): void {
+it('names a plan refused when written and goes on, a plan that stays due still counted by the next preview', function (): void {
     $this->seed(BillingCatalogSeeder::class);
     $planOf = fn (string $code): int => (int) DB::table('billing_items')->where('code', $code)->value('plan_id');
     expect(kfCount('billing:rederive-plans', ['--dry-run' => true]))->toBe('2');   // plan.lpk and plan.biz
@@ -448,7 +449,7 @@ it('names a plan refused under the locks and goes on, a plan that stays due stil
     });
     [$code, $lines] = kfRun('billing:rederive-plans');
     expect($code)->toBe(0)
-        ->and($lines)->toContain('plan.lpk: left as it is, refused under the locks (plan_customers_lose_features: ai.words_monthly, users.max).')
+        ->and($lines)->toContain('plan.lpk: left as it is, refused when written (plan_customers_lose_features: ai.words_monthly, users.max).')
         ->and($lines)->toContain('Wrote 1 plan(s); refused 1.')
         ->and(end($lines))->toBe('1')
         ->and(PlanComposition::stored($planOf('plan.lpk')))->toBe([])
@@ -460,11 +461,69 @@ it('names a plan refused under the locks and goes on, a plan that stays due stil
     app()->bind(SetPlanFeatures::class, fn (): never => throw new FeatureChangeRejectedException('unknown_plan'));
     [$code, $lines] = kfRun('billing:rederive-plans');
     expect($code)->toBe(0)
-        ->and($lines)->toContain('plan.lpk: left as it is, refused under the locks (unknown_plan).')
+        ->and($lines)->toContain('plan.lpk: left as it is, refused when written (unknown_plan).')
         ->and(end($lines))->toBe('0')
         ->and(kfCount('billing:rederive-plans', ['--dry-run' => true]))->toBe('1');
 
     app()->offsetUnset(SetPlanFeatures::class);
     expect(kfCount('billing:rederive-plans'))->toBe('1')
         ->and(kfCount('billing:rederive-plans', ['--dry-run' => true]))->toBe('0');
+});
+
+it('leaves a kept value staff then grant again by hand when the plan is bought, the text marking a kept value pinned', function (): void {
+    $admin = DB::connection('pgsql_admin');
+    $plan = kfPlan('bought', ['sections.news' => true], item: false);
+    $customer = kfCustomer(null);
+    $site = kfSite($customer, null);
+    $staff = (int) User::factory()->create()->getKey();
+    $rows = fn () => $admin->table('tenant_history')->where('tenant_id', $customer)->where('kind', 'feature_overridden');
+
+    app(Tenancy::class)->enter($site, fn (): int => app(KeepSiteFeatures::class)->fill(['contact.floating' => true, 'module.catalog' => true, 'sections.jobs' => true], false));
+    // the rows already stored carry this text, and clear() finds a kept value by it: it never changes
+    expect(KeepSiteFeatures::REASON)->toBe('Giữ quyền đang dùng khi thêm khóa tính năng mới')
+        ->and($rows()->pluck('reason')->unique()->values()->all())->toBe(['Giữ quyền đang dùng khi thêm khóa tính năng mới'])
+        ->and($rows()->count())->toBe(3);
+
+    app(Tenancy::class)->enter($site, function () use ($staff): void {
+        $override = app(OverrideSiteFeature::class);
+        $override->handle('module.catalog', true, $staff);   // staff grant the kept value by hand: recorded, theirs now
+        $override->handle('module.catalog', true, $staff);   // again: their own row is the latest, nothing more
+        $override->handle('sections.jobs', true);            // the console (no one named): nothing recorded, still kept
+    });
+    $byStaff = $rows()->where('actor_user_id', $staff)->get(['reason', 'meta']);
+    expect($rows()->count())->toBe(4)
+        ->and($byStaff)->toHaveCount(1)
+        ->and($byStaff[0]->reason)->toBeNull()
+        ->and(json_decode((string) $byStaff[0]->meta, true))->toMatchArray(['feature' => 'module.catalog', 'value' => true]);
+
+    app(ChangeCustomerPlan::class)->handle(Tenant::query()->findOrFail($customer), Plan::query()->findOrFail($plan), 'Khách mua gói', $staff);
+
+    expect(kfOwn($site))->toBe(['module.catalog' => true]);
+});
+
+it('skips a kept key no longer one website\'s own, and gives a caller inside another website its context back', function (): void {
+    $admin = DB::connection('pgsql_admin');
+    $plan = kfPlan('bought', ['sections.news' => true], item: false);
+    $customer = kfCustomer(null);
+    $site = kfSite($customer, null);
+    $ulid = (string) $admin->table('sites')->where('id', $site)->value('ulid');
+    app(Tenancy::class)->enter($site, fn (): int => app(KeepSiteFeatures::class)->fill(['module.catalog' => true], false));
+    // kept values whose key later left the registry, or became customer-wide, stored as the release stored them
+    foreach (['retired.switch' => true, 'sites.max' => 5] as $key => $value) {
+        $admin->table('site_features')->insert(['site_id' => $site, 'feature_key' => $key, 'value' => json_encode($value), 'created_at' => now(), 'updated_at' => now()]);
+        $admin->table('tenant_history')->insert([
+            'tenant_id' => $customer, 'kind' => 'feature_overridden', 'reason' => KeepSiteFeatures::REASON,
+            'meta' => json_encode(['site' => $ulid, 'site_name' => 'KF', 'feature' => $key, 'value' => $value]),
+        ]);
+    }
+
+    // staff change the customer's plan from a page of another website (seedTenancy's first)
+    $other = (int) $admin->table('sites')->where('tenant_id', '!=', $customer)->orderBy('id')->value('id');
+    app(Tenancy::class)->enter($other, function () use ($customer, $plan, $other): void {
+        app(ChangeCustomerPlan::class)->handle(Tenant::query()->findOrFail($customer), Plan::query()->findOrFail($plan), 'Khách mua gói');
+        expect(app(CurrentSite::class)->id())->toBe($other)
+            ->and(DB::scalar("select current_setting('app.current_site_id', true)"))->toBe((string) $other);
+    });
+
+    expect(kfOwn($site))->toBe(['retired.switch' => true, 'sites.max' => 5]);
 });

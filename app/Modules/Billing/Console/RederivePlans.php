@@ -26,7 +26,7 @@ use Illuminate\Support\Facades\DB;
  * One short transaction per plan, locked as a catalog save locks it (the plan row, then its item), the
  * derivation read again under the locks. `--dry-run` writes nothing and ends with one line: the number of
  * plans a real run would write (0 after a real run). A real run ends with the number it wrote. A plan
- * counted before but refused under the locks (a customer moved onto it meanwhile, or the plan writer
+ * counted before but refused when written (a customer moved onto it meanwhile, or the plan writer
  * refused the table) is left as it is and named on its own line; the run goes on and succeeds. Nothing
  * is hidden: a plan that still needs writing is still counted by the next `--dry-run`, which the release
  * compares with 0. Any other error stops the run.
@@ -95,10 +95,10 @@ final class RederivePlans extends Command
                 }));
             } catch (CatalogChangeRejected $e) {
                 $refused++;
-                $this->line(sprintf('%s: left as it is, refused under the locks (%s).', $plan['code'], self::why($e->reason, self::keys($e->details))));
+                $this->line(sprintf('%s: left as it is, refused when written (%s).', $plan['code'], self::why($e->reason, self::keys($e->details))));
             } catch (FeatureChangeRejectedException $e) {
                 $refused++;
-                $this->line(sprintf('%s: left as it is, refused under the locks (%s).', $plan['code'], $e->reason));
+                $this->line(sprintf('%s: left as it is, refused when written (%s).', $plan['code'], $e->reason));
             }
         }
 
