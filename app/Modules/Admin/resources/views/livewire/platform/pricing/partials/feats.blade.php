@@ -92,7 +92,7 @@
                                     <input type="text" inputmode="numeric" wire:model.live.blur="featPrice.{{ $key }}" @readonly($ro)
                                         aria-label="{{ __('admin.pricing_ft_price_aria', ['name' => $name]) }}" aria-invalid="{{ isset($bad[$code]) || $shape !== null ? 'true' : 'false' }}"
                                         @if ($shape !== null) aria-describedby="gb-ft-e-{{ $key }}" @endif
-                                        class="field {{ str_replace('w-full min-w-0 ', '', $input) }} w-[8.5rem] shrink-0 text-right tabular-nums">
+                                        class="field {{ $inputBox }} w-[8.5rem] shrink-0 text-right tabular-nums">
                                     <span aria-hidden="true">₫</span>
                                 </span>
                                 @if ($shape !== null)

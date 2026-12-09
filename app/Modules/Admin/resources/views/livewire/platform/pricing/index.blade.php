@@ -6,7 +6,9 @@
     $card = 'min-w-0 rounded-md border border-border bg-surface shadow-card';
     $h2 = 'm-0 text-[calc(1rem+var(--user-text-boost))] font-semibold leading-snug text-text-strong [overflow-wrap:anywhere]';
     $sub = 'm-0 text-caption text-text-muted [overflow-wrap:anywhere]';
-    $input = 'w-full min-w-0 rounded border border-border-input bg-surface px-3 text-text placeholder:text-placeholder read-only:bg-surface-muted aria-invalid:border-danger-text';
+    // a field's look; $input also fills its row, a box with a width of its own takes $inputBox
+    $inputBox = 'rounded border border-border-input bg-surface px-3 text-text placeholder:text-placeholder read-only:bg-surface-muted aria-invalid:border-danger-text';
+    $input = 'w-full min-w-0 '.$inputBox;
     $tone = ['ok' => 'success', 'warn' => 'warning', 'bad' => 'danger', 'info' => 'info', '' => 'secondary'];
     $ro = ! $canEdit;
     $locLabel = fn (string $l): string => (string) config('locales.labels.'.$l, strtoupper($l));
