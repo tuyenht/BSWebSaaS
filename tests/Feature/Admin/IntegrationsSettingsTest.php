@@ -195,7 +195,7 @@ it('shows the board’s placeholder and icons, not stand-ins', function (): void
     app(Tenancy::class)->enter(1, function () use ($admin): void {
         $html = Livewire::actingAs($admin)->test(IntegrationsSettings::class)->call('toggle', 'google')->call('toggle', 'facebook')->html();
         expect($html)->toContain('placeholder="abc123… (không cần cả thẻ)"')->toContain('placeholder="abc123def456…"')
-            ->and($html)->toContain('Cách lấy mã?')->toContain('Xác minh &amp; Công cụ');
+            ->and($html)->toContain('Cách lấy mã xác minh (chỉ phần mã)?')->toContain('Cách lấy mã xác minh tên miền?')->toContain('Xác minh &amp; Công cụ');
     });
 
     $meta = file_get_contents(base_path('app/Modules/Admin/resources/views/components/icon.blade.php'));
@@ -314,4 +314,18 @@ it('accepts a pasted tag that names its own provider', function (): void {
         ->and(SiteVerification::foreign('bing', 'ABCDEF1234567890'))->toBeFalse()
         ->and(SiteVerification::foreign('google', '<meta name="msvalidate.01" content="x">'))->toBeTrue()
         ->and(SiteVerification::foreign('google', '<meta data-name="google-site-verification" name="msvalidate.01" content="x">'))->toBeTrue();
+});
+
+it('opens one explanation and one guide at a time across the page, as the board does', function (): void {
+    $admin = intAdmin();
+
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        $html = Livewire::actingAs($admin)->test(IntegrationsSettings::class)->call('toggle', 'google')->html();
+
+        // the page keeps the one open key; every row and card names itself
+        expect($html)->toContain('x-data="{ open: null, info: null, guide: null }"')
+            ->toContain("x-data=\"{ me: 'v-google' }\"")->toContain("x-data=\"{ me: 'ev' }\"")
+            ->toContain('x-on:click="info = info === me ? null : me"')->toContain('x-show="guide === me"')
+            ->not->toContain('info = ! info')->not->toContain('guide = ! guide')->not->toContain('info: false');
+    });
 });

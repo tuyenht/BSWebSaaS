@@ -7152,7 +7152,6 @@
     "admin.int.switch_aria": ":state :name",
     "admin.int.field_aria": ":field for :name",
     "admin.int.valid": "Valid",
-    "admin.int.how": "Where do I find the code?",
     "admin.int.open_page": "Open the right page",
     "admin.int.create_new": "No account yet? Create one",
     "admin.int.status_added": "Verification tag added",
