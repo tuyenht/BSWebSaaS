@@ -5,7 +5,7 @@ Nguồn: `PRICING.TRACE` trong canvas `project/ai-quota.js` (artifact b61448fc�
 | Tính năng | Giá bán | Trạng thái | Thiết kế (canvas) | Mã trên main | Khóa tính tiền | Còn thiếu |
 |---|---|---|---|---|---|---|
 | Nút liên hệ nổi & thanh hỗ trợ: 12 kênh | mọi gói | ✅ đã chạy | c-floating-contact-panel | Admin FloatingContactSettings; Storefront ContactClickCounter (đếm lượt bấm 30 ngày theo kênh) | contact.floating (đề xuất) |  |
-| Biểu mẫu + hộp thư khách | mọi gói | ✅ đã chạy | 15-bieu-mau, 16-khach-lien-he | Forms SubmitForm (ô đồng ý), Admin Forms Inbox, LeadCsvExport (xác nhận lại mật khẩu), lọc thư rác | module contacts (ModuleCatalog) | Tự xóa theo thời hạn: chờ owner chốt thời hạn |
+| Biểu mẫu + hộp thư khách | mọi gói | ✅ đã chạy | 15-bieu-mau, 16-khach-lien-he | Forms SubmitForm (ô đồng ý), Admin Forms Inbox, LeadCsvExport (xác nhận lại mật khẩu), lọc thư rác; email báo khách mới gửi qua hàng đợi (NewLeadNotification, nút «Mở khách này») | module contacts (ModuleCatalog) | Tự xóa theo thời hạn: chờ owner chốt thời hạn |
 | Tích hợp & theo dõi | mọi gói | 🟡 một phần | c-integrations-panel | Admin IntegrationsSettings: chỉ xác minh Google Search Console, Bing, Facebook | tracking.integrations (đề xuất) | Chưa có mã: GA4, Tag Manager, Google Ads, Clarity, Pixel Meta/TikTok/Zalo/LinkedIn, gửi sự kiện từ máy chủ, tệp đối tượng bám đuổi, tên miền theo dõi riêng, xin phép cookie, danh sách nguồn mã (CSP), webhook sang CRM, khung chat nhúng |
 | SEO chuẩn và tốc độ cao | mọi gói | ✅ đã chạy | — | Admin SeoSettings, Settings/Permalinks, Settings/Redirects; sitemap; JSON-LD | permalinks.custom, redirects.external |  |
 | Tìm kiếm trong website | mọi gói | ✅ đã chạy | c-ket-qua-tim-kiem | Storefront SiteSearch + entry_search_words | — |  |
