@@ -4,11 +4,10 @@ declare(strict_types=1);
 
 namespace App\Http\Middleware;
 
-use App\Modules\Storefront\Support\SiteEmbedCode;
+use App\Modules\Storefront\Support\PageCsp;
 use App\Modules\Tenancy\Context\ResolvedHost;
 use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Domains\DomainName;
-use App\Modules\Theme\Chrome\StorefrontCsp;
 use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -21,8 +20,10 @@ use Symfony\Component\HttpFoundation\Response;
  *   Referrer-Policy, Permissions-Policy.
  *
  * Content-Security-Policy is plane-specific:
- *   Storefront (pure Blade SSR, known origins) — strict allow-list CSP applied (StorefrontCsp);
- *   loosened (StorefrontCsp::withEmbedCode) only on a page that printed the website's embed code.
+ *   Storefront (pure Blade SSR, known origins) — strict allow-list CSP applied (StorefrontCsp),
+ *   as Storefront\Support\PageCsp decides it: loosened (StorefrontCsp::withEmbedCode) only on a page
+ *   that printed the website's embed code; widened by the website's Google tags on a page that
+ *   printed them, with their exact list sent as Content-Security-Policy-Report-Only.
  *   Admin + platform (Livewire 4 / Alpine.js) — CSP omitted entirely.
  *   Livewire hydration and Alpine reactivity require 'unsafe-eval'; shipping a
  *   strict CSP on those planes would break the admin UI. Omitting CSP there is
@@ -61,9 +62,13 @@ final readonly class AddSecurityHeaders
         // a website whose owner switched it on) and was answered as drawn (200, or its 304) gets the
         // one loosened policy; every other response — an error raised after the code was printed
         // included — keeps the strict one.
+        // A page that printed the website's Google tags adds their sources, with the exact list sent
+        // Report-Only while it is proved (PageCsp).
         if ($this->isStorefrontPlane($request)) {
-            $loose = app(SiteEmbedCode::class)->printed() && in_array($response->getStatusCode(), [200, 304], true);
-            $response->headers->set('Content-Security-Policy', $loose ? StorefrontCsp::withEmbedCode() : StorefrontCsp::header());
+            $response->headers->remove(PageCsp::REPORT_ONLY_HEADER);
+            foreach (app(PageCsp::class)->headers($response->getStatusCode()) as $name => $value) {
+                $response->headers->set($name, $value);
+            }
         }
 
         return $response;
