@@ -29,7 +29,7 @@ beforeEach(function (): void {
     seedTenancy(); // customer T1 (id 1) with websites A (id 1, a.test) and B (id 2, b.test)
     $admin = DB::connection('pgsql_admin');
     $admin->statement('truncate audit_logs restart identity cascade');
-    $admin->statement('delete from plans');
+    deleteAllPlans();
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
     app(PlatformAccess::class)->forgetMemo();
