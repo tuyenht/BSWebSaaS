@@ -62,6 +62,9 @@
                 <x-bs-admin::badge soft :color="$tone[$stK]">{{ $stL }}</x-bs-admin::badge>
             </div>
             <div class="flex flex-col gap-4 p-4">
+                @if ($pkFail !== '')
+                    <x-bs-admin::alert color="danger" icon="ri-error-warning" role="alert">{{ $pkFail }}</x-bs-admin::alert>
+                @endif
                 @if ($showErr)
                     <x-bs-admin::alert color="danger" icon="ri-error-warning">
                         <b>{{ __('admin.pricing_pk_err_title') }}</b>

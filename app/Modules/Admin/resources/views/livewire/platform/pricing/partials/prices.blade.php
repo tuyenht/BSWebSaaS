@@ -48,7 +48,7 @@
                     $open = in_array($code, $histOpen, true);
                 @endphp
                 <tr wire:key="pr-{{ $code }}">
-                    <th scope="row" class="font-medium text-text-strong">{{ $name }}
+                    <th scope="row" class="border-b border-border px-3 py-3 text-left align-middle font-medium text-text-strong [tr:last-child>&]:border-0">{{ $name }}
                         @unless ($p['plan_sold'])<x-bs-admin::badge soft color="secondary">{{ __('admin.pricing_off_sale') }}</x-bs-admin::badge>@endunless</th>
                     <td class="text-right tabular-nums">{{ $free ? __('admin.pricing_free') : ($p['price'] === null ? '—' : Index::money($price)) }}</td>
                     <td class="text-right tabular-nums">{{ $free || $p['price'] === null ? '—' : Index::money($price * $ym) }}

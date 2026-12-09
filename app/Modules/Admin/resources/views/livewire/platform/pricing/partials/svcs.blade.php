@@ -35,7 +35,7 @@
                             : ($v['price'] === null ? '—' : Index::money($v['price'])));
                     @endphp
                     <tr wire:key="sv-{{ $code }}">
-                        <th scope="row"><b class="text-text-strong">{{ PricingBoard::name($v) }}</b>
+                        <th scope="row" class="border-b border-border px-3 py-3 text-left align-middle font-normal [tr:last-child>&]:border-0"><b class="text-text-strong">{{ PricingBoard::name($v) }}</b>
                             @if ($v['soon'])<x-bs-admin::badge soft color="warning">{{ __('admin.pricing_soon') }}</x-bs-admin::badge>@endif
                             @if (($v['texts']['vi']['fit'] ?? null) !== null)<br><small class="{{ $sub }} font-normal">{{ $v['texts']['vi']['fit'] }}</small>@endif</th>
                         <td class="whitespace-nowrap text-right tabular-nums">{{ $priceT }}<br><small class="{{ $sub }}">{{ $v['recurrence'] === 'once' ? __('admin.pricing_sv_once') : __('admin.pricing_sv_monthly') }}</small></td>

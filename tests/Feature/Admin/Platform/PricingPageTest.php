@@ -318,3 +318,25 @@ it('reads the board in the same number of queries whatever the size of the catal
 
     expect(['feats' => $count('feats'), 'prices' => $count('prices'), 'langs' => $count('langs')])->toBe($few);
 });
+
+it('shows on the plan, in «Dựng gói», why its features cannot shrink while customers are on it', function (): void {
+    $staff = prStaff();
+    $users = app(SaveItem::class)->create($staff, ['code' => 'feature.users.pr', 'kind' => 'feature', 'text' => ['name' => 'Thành viên'], 'grants' => ['users.max' => 2]]);
+    $c = prCatalog($staff);
+    app(SavePlanComposition::class)->handle($staff, $c['plan'], [$c['feature'] => 1, $users => 1]);
+    DB::connection('pgsql_admin')->table('billing_item_counters')->where('item_id', prItemId($c['plan']))->update(['active_count' => 4]);
+    $message = __('admin.pricing_err_lose_features', ['list' => 'Cơ bản']);
+
+    Livewire::actingAs($staff)->test(Index::class)
+        ->call('setTab', 'feats')
+        ->call('pickPack', $c['plan'])
+        ->call('toggleComponent', $users)
+        ->call('save')
+        ->assertSet('toast', $message)
+        ->assertSet('tab', 'packs')
+        ->assertSet('pkSel', Index::k($c['plan']))
+        ->assertSet('pkFail', $message)
+        ->assertSee($message);
+
+    expect(DB::table('billing_plan_items')->where('plan_item_id', prItemId($c['plan']))->count())->toBe(2);
+});

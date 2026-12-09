@@ -110,6 +110,10 @@ final class Index extends Component
     /** Whether «Lưu» was pressed with an error left (the board shows a plan's errors from then on). */
     public bool $tried = false;
 
+    /** Why the catalog refused a plan's features at the last «Lưu», shown on that plan in «Dựng gói». */
+    #[Locked]
+    public string $pkFail = '';
+
     // ---- the «Đổi giá» / AI pack dialog ----
     public bool $dlgOpen = false;
 
@@ -311,6 +315,7 @@ final class Index extends Component
         $actor = $this->operator();
         $board = $this->board();
         $parts = $this->dirtyParts();
+        $this->pkFail = '';
         if (array_filter($parts) === []) {
             return;
         }
@@ -341,7 +346,18 @@ final class Index extends Component
                 }
             });
         } catch (CatalogChangeRejected $e) {
-            $this->say($this->refusal($e, $board), 'error');
+            $text = $this->refusal($e, $board);
+            if (in_array($e->reason, ['plan_customers_lose_features', 'plan_has_customers', 'component_coming_soon'], true)) {
+                // a refusal of a plan's features: shown on the plan as well, in «Dựng gói»
+                $plans = Cast::strings($e->details['plans'] ?? [$e->details['plan'] ?? '']);
+                $key = self::k($plans[0] ?? '');
+                $this->pkFail = $text;
+                $this->tab = 'packs';
+                if (isset($this->packs[$key])) {
+                    $this->pkSel = $key;
+                }
+            }
+            $this->say($text, 'error');
 
             return;
         } catch (PlanChangeRejectedException|FeatureChangeRejectedException) {

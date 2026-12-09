@@ -540,7 +540,7 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         $html = $this->actingAs($top)->get($platform.'/pricing'.($tab === 'feats' ? '' : '?tab='.$tab))->assertOk()->getContent();
         file_put_contents($dir.'/pricing-'.$tab.'.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
     }
-    $planCode = (string) DB::connection('pgsql_admin')->table('billing_items')->where('kind', 'plan')->where('is_sold', true)
+    $planCode = (string) DB::connection('pgsql_admin')->table('billing_items')->where('kind', 'plan')
         ->whereExists(fn ($q) => $q->from('billing_item_prices')->whereColumn('billing_item_prices.item_id', 'billing_items.id')->where('price_vnd', '>', 0))
         ->orderBy('sort_order')->value('code');
     $packCode = (string) DB::connection('pgsql_admin')->table('billing_items')->where('kind', 'ai_pack')->orderBy('sort_order')->value('code');
@@ -551,7 +551,13 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     foreach ($open as $name => [$tab, $component]) {
         $page = HTMLDocument::createFromString((string) file_get_contents($dir.'/pricing-'.$tab.'.html'), LIBXML_NOERROR);
         $part = HTMLDocument::createFromString('<!doctype html><body>'.$component->html(), LIBXML_NOERROR);
-        $was = $page->querySelector('[wire\:name="admin.platform.pricing.index"]');
+        $was = null;
+        foreach ($page->getElementsByTagName('div') as $div) {
+            if (str_contains((string) $div->getAttribute('wire:snapshot'), '"name":"admin.platform.pricing.index"')) {
+                $was = $div;
+                break;
+            }
+        }
         $now = $part->body?->firstElementChild;
         expect($was)->not->toBeNull()->and($now)->not->toBeNull();
         $was?->replaceWith($page->importNode($now, true));
@@ -2131,5 +2137,5 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect(file_get_contents($dir.'/lead-trashed-toast.html'))->toContain(e(__('leads.toast_trashed')), 'undoLast')
         ->and(file_get_contents($dir.'/leads-trash.html'))->toContain('Lê Văn Tùng', e(__('leads.trash_days_left', ['n' => LeadTrash::daysLeft(now()->subDays(12), now())])))
         ->and(file_get_contents($dir.'/lead-trash-detail.html'))->toContain('data-state="in-trash"', 'restoreLead(');
-    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 198);
+    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 206);
 });

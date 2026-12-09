@@ -39,7 +39,7 @@
         <tbody>
             @foreach ($plans as $code => $p)
                 <tr wire:key="tr-{{ $code }}">
-                    <th scope="row" class="font-medium text-text-strong">{{ PricingBoard::name($p) }}</th>
+                    <th scope="row" class="border-b border-border px-3 py-3 text-left align-middle font-medium text-text-strong [tr:last-child>&]:border-0">{{ PricingBoard::name($p) }}</th>
                     @foreach (PricingBoard::LOCALES as $l)
                         @php [$ck, $ci, $cl] = $status($code, $l); @endphp
                         <td>

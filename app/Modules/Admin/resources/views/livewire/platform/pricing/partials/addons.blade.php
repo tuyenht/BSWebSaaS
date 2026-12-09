@@ -50,7 +50,7 @@
                         $rec = $addRec[Index::k($code)] ?? false;
                     @endphp
                     <tr wire:key="ad-{{ $code }}" @class(['text-text-muted' => ! $sold])>
-                        <th scope="row" class="font-medium text-text-strong">{{ $name }}<br>
+                        <th scope="row" class="border-b border-border px-3 py-3 text-left align-middle font-medium text-text-strong [tr:last-child>&]:border-0">{{ $name }}<br>
                             <small class="{{ $sub }} font-normal">{{ $words ? __('admin.pricing_ad_book_words') : __('admin.pricing_ad_book_images') }}@if ($g['rec'] === 'monthly' && $a['customers'] > 0) · {{ __('admin.pricing_ad_subs', ['n' => $num($a['customers'])]) }}@endif</small></th>
                         <td class="text-right tabular-nums">{{ $num($units) }} {{ $words ? __('admin.pricing_unit_words') : __('admin.pricing_unit_images') }}</td>
                         <td class="text-right tabular-nums">{{ $a['price'] === null ? '—' : Index::money($price).($g['rec'] === 'monthly' ? __('admin.pricing_per_month') : '') }}</td>

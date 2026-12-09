@@ -79,7 +79,7 @@
                         $off = ! $f['soon'] && ! $f['everywhere'] && ! ($featSold[$key] ?? false);
                     @endphp
                     <tr wire:key="ft-{{ $code }}" @class(['text-text-muted' => $off])>
-                        <th scope="row" class="font-medium text-text-strong">{{ $name }}
+                        <th scope="row" class="border-b border-border px-3 py-3 text-left align-middle font-medium text-text-strong [tr:last-child>&]:border-0">{{ $name }}
                             @if (($f['texts']['vi']['fit'] ?? null) !== null)<br><small class="{{ $sub }} font-normal">{{ $f['texts']['vi']['fit'] }}</small>@endif
                         </th>
                         <td class="text-right">
