@@ -124,10 +124,11 @@ final class FeatureRegistry
             // The tracking and marketing tool integrations («Tích hợp & theo dõi»).
             'tracking.integrations' => ['name' => 'Tích hợp và theo dõi', 'kind' => 'boolean', 'default' => false, 'scope' => 'site'],
             // Whether a form's file field may take drawings and pictures (the `cad` and `img` kinds). Read by
-            // the Forms module (FormFieldTypes::fileKinds): off, such a field is neither offered in «Biểu mẫu»
+            // the Forms module (FormFieldTypes::fileKinds) once config('forms.attachments_by_plan') is on (until
+            // then every website takes them, as before the key): off, such a field is neither offered in «Biểu mẫu»
             // nor drawn or collected on the website, and one already there is kept as it is. CVs are not
             // under it: the platform's own setting decides them. A website that used the kinds before the
-            // key existed keeps them as its own value (billing:keep-existing-features).
+            // key existed keeps them as its own value (billing:keep-existing-features --in-use).
             'forms.attachments' => ['name' => 'Nhận yêu cầu báo giá kèm tệp', 'kind' => 'boolean', 'default' => false, 'scope' => 'site'],
         ];
     }

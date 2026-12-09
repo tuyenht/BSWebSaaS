@@ -22,6 +22,13 @@ return [
     // default: a recruiting site must delete the CV of anyone it does not hire (personal data
     // protection law 91/2025, art. 25), and that shorter keeping period is not built yet. Adding
     // `cv` here (`cad,cv,img`) turns them on. Drawings and pictures (`cad`, `img`) also need the
-    // website's plan to take them (`forms.attachments`); CVs depend on this setting alone.
+    // website's plan to take them (`forms.attachments`) once attachments_by_plan is on; CVs depend
+    // on this setting alone.
     'file_kinds' => array_values(array_filter(array_map('trim', explode(',', (string) env('FORMS_FILE_KINDS', 'cad,img'))))),
+    // Whether drawings and pictures follow the website's plan (`forms.attachments`). Off, every
+    // website takes the kinds above, as before the key existed, so a worker that loads this code
+    // mid-deploy changes nothing. Turned on by a later code change (not the environment), one
+    // release after the step that keeps the kinds for every website using them
+    // (billing:keep-existing-features --in-use) has run in production.
+    'attachments_by_plan' => false,
 ];

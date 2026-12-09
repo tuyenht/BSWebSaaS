@@ -109,9 +109,9 @@ final class FormFieldTypes
 
     /**
      * The kinds a file field may take on the current website, in the board's order: LeadFileKinds::KINDS
-     * less any that config('forms.file_kinds') leaves out, and less the drawings and pictures
-     * (FormAttachments::GATED) while the website's plan does not take them (`forms.attachments`).
-     * A CV is the platform's setting alone.
+     * less any that config('forms.file_kinds') leaves out, and, once the plans decide them
+     * (FormAttachments::enforced), less the drawings and pictures (FormAttachments::GATED) while the
+     * website's plan does not take them (`forms.attachments`). A CV is the platform's setting alone.
      *
      * @return list<string>
      */
@@ -119,7 +119,7 @@ final class FormFieldTypes
     {
         $on = Cast::strings(config('forms.file_kinds'));
         $kinds = array_values(array_filter(array_keys(LeadFileKinds::KINDS), fn (string $kind): bool => in_array($kind, $on, true)));
-        if (array_intersect($kinds, FormAttachments::GATED) === [] || app(FormAttachments::class)->allowed()) {
+        if (! FormAttachments::enforced() || array_intersect($kinds, FormAttachments::GATED) === [] || app(FormAttachments::class)->allowed()) {
             return $kinds;
         }
 

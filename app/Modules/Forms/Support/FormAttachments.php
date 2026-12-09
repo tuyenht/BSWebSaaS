@@ -7,15 +7,20 @@ namespace App\Modules\Forms\Support;
 use App\Modules\Forms\Models\FormField;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Entitlement\Entitlement;
+use Illuminate\Support\Facades\DB;
 
 /**
  * The plan side of a form's file field: the drawings and pictures kinds (GATED) are the website's only
  * while it holds FEATURE; a CV is not under it (the platform's own setting, config('forms.file_kinds'),
- * decides CVs alone). FormFieldTypes::fileKinds() asks allowed(), so every place that offers, draws,
- * validates or keeps a file field follows it.
+ * decides CVs alone). FormFieldTypes::fileKinds() asks allowed() while enforced(), so every place that
+ * offers, draws, validates or keeps a file field follows it.
+ *
+ * enforced() is config('forms.attachments_by_plan'): off, the plan is never asked and every website takes
+ * what the platform takes, as before the key existed.
  *
  * A SCOPED binding: the answer is read once per website for one request or job (a lead's request asks
- * for its fields six times) and forgotten with it under Octane. No website → the feature's default (off).
+ * for its fields six times) and forgotten with it under Octane. One query, the website's own value and
+ * its plan's together. No website → the feature's default (off).
  */
 final class FormAttachments
 {
@@ -29,6 +34,12 @@ final class FormAttachments
 
     public function __construct(private readonly Entitlement $entitlement, private readonly CurrentSite $current) {}
 
+    /** Whether the plans decide the GATED kinds yet; off, every website takes what the platform takes. */
+    public static function enforced(): bool
+    {
+        return config('forms.attachments_by_plan') === true;
+    }
+
     /** Whether the current website may take the GATED kinds. */
     public function allowed(): bool
     {
@@ -36,7 +47,15 @@ final class FormAttachments
             return $this->entitlement->featureEnabled(self::FEATURE);
         }
 
-        return $this->allowed[$this->current->id()] ??= $this->entitlement->featureEnabled(self::FEATURE);
+        return $this->allowed[$this->current->id()] ??= $this->read();
+    }
+
+    /** Entitlement::featureValue's answer (own value, else the plan's, else the default) in one statement. */
+    private function read(): bool
+    {
+        [$sql, $bindings] = $this->entitlement->featureValueExpression(self::FEATURE);
+
+        return (bool) $this->entitlement->valueFrom(DB::scalar("select {$sql}", $bindings), self::FEATURE);
     }
 
     /**

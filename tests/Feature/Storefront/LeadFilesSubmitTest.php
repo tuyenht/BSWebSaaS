@@ -31,7 +31,6 @@ beforeEach(function (): void {
     DB::connection('pgsql_admin')->statement('truncate site_settings, platform_settings, audit_logs restart identity cascade');
     config(['services.turnstile.secret_key' => '', 'services.turnstile.site_key' => '', 'forms.file_kinds' => ['cad', 'cv', 'img']]);
     Storage::fake('leads');
-    enableFormAttachments(1); // the website's plan takes drawings and pictures
 });
 
 /** The quote form of site 1: name, phone, and a drawings field taking up to $max files of $kind. */

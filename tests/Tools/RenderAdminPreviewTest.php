@@ -421,8 +421,6 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
 
         return $form;
     });
-    enableFormAttachments(1); // a plan that takes drawings and pictures: the editor offers every kind
-    app()->forgetScopedInstances(); // the next pages read the website's plan again
     foreach (['form-builder' => '/admin/form-builder', 'form-builder-edit' => '/admin/form-builder/'.$quote->ulid.'/edit', 'form-builder-new' => '/admin/form-builder/create/consult'] as $name => $path) {
         $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.$path)->assertOk()->getContent();
         file_put_contents($dir.'/'.$name.'.html', $html);

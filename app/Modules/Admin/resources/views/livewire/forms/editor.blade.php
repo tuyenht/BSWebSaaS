@@ -93,7 +93,7 @@
                                     <div class="flex min-w-0 flex-[1_1_200px] flex-col">
                                         <b class="font-semibold text-text-strong [overflow-wrap:anywhere]">{{ $label }}</b>
                                         <span class="flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-text-muted">
-                                            <span class="inline-flex items-center gap-1"><x-bs-admin::icon :name="$kinds[$f['type']] ?? 'ri-text'" class="size-4" /> {{ __('form_builder.type.'.$f['type']) }}</span>
+                                            <span class="inline-flex items-center gap-1"><x-bs-admin::icon :name="$icons[$f['type']] ?? 'ri-text'" class="size-4" /> {{ __('form_builder.type.'.$f['type']) }}</span>
                                             @if ($f['required'])<span class="font-semibold text-danger-text">* {{ __('form_builder.required') }}</span>@endif
                                             @if ($missing)<span class="inline-flex items-center gap-1 text-warning-text"><span class="lb-dot" data-k="partial" aria-hidden="true"></span>{{ __('form_builder.field_missing_lang', ['lang' => $langName]) }}</span>@endif
                                             @if ($fe !== null && ! $open)<span class="inline-flex items-center gap-1 text-danger-text"><x-bs-admin::icon name="ri-error-warning" class="size-4" />{{ $fe }}</span>@endif
@@ -130,7 +130,8 @@
                                             <div>
                                                 <label for="bm-t-{{ $key }}" class="{{ $lab }}">{{ __('form_builder.field_type') }}@if ($translating)<x-bs-admin::shared-chip :why="$sharedWhy" class="ms-auto" />@endif</label>
                                                 <select id="bm-t-{{ $key }}" class="field {{ $in }} disabled:opacity-60" wire:model.live="fields.{{ $i }}.type" @disabled($translating)>
-                                                    @foreach ($kinds as $kind => $icon)
+                                                    @foreach ($icons as $kind => $icon)
+                                                        @continue(! isset($kinds[$kind]) && ! ($kind === 'file' && isset($fileRows[$key])))
                                                         <option value="{{ $kind }}">{{ __('form_builder.type.'.$kind) }}</option>
                                                     @endforeach
                                                 </select>

@@ -18,8 +18,8 @@ use Illuminate\Support\Facades\DB;
  * Give the customers from before the sales catalog what they used freely before its feature keys existed
  * (billing-pricing-spec §12.3; #1312 recommendations 4 and 5): a switch on, the pages limit at its widest.
  * The keys default to off (or one page) for everyone else, so without this a customer would lose them the
- * day code starts checking one. Run by the release that adds the keys, and again (`--key=` those keys) by
- * the release that first checks one, before its code serves.
+ * day code starts checking one. Run by the release that adds the keys (`--in-use` with `forms.attachments`),
+ * before any code checks one.
  *
  *  - every plan the catalog did not compose (its sales item has no component and no grant of its own, or
  *    it has no item: the plans from before the catalog), customers on it or not, gets each key it does not
@@ -31,16 +31,20 @@ use Illuminate\Support\Facades\DB;
  *    which marks it in the customer's history; a plan change later takes such values away again, so the
  *    plan bought decides). One short transaction per website in its own tenant context, websites read in
  *    batches of 1,000 ids.
- *  - before both, for `forms.attachments`: every website, trashed ones too, whose forms have a file field of
- *    the kinds it gates (drawings, pictures; FormAttachments::inUse) gets the key on as its own value
- *    whatever plan it is on (KeepSiteFeatures::keepInUse), a value no plan change takes away: what a website
- *    uses keeps working. One short transaction per website in its own tenant context, batches of 1,000 ids.
- *    The website pass then leaves the key out for those websites, so none is counted twice.
+ *  - with `--in-use` only, before both, for `forms.attachments`: every website, trashed ones too, whose forms
+ *    have a file field of the kinds it gates (drawings, pictures; FormAttachments::inUse) gets the key on as
+ *    its own value whatever plan it is on (KeepSiteFeatures::keepInUse; a value the website pass gave it
+ *    earlier included), a value no plan change takes away: what a website uses keeps working. Such a value
+ *    is for the websites using the kinds when the release that names the flag runs; a later run without it
+ *    never gives one, so a website that adds such a field through its plan afterwards keeps the plan's
+ *    answer. One short transaction per website in its own tenant context, batches of 1,000 ids. The website
+ *    pass then leaves the key out for those websites, so none is counted twice.
  *
  * A value already stored, on a plan or a website, is kept whatever it is (staff may have set it), so a
  * second run writes nothing. `--dry-run` writes nothing and ends with one line: the number of values a real
  * run would add, plans and websites together (what the release step compares; 0 after a real run). A real
- * run ends with the number it added. `--key` limits the run to some of the keys.
+ * run ends with the number it added. `--key` limits the run to some of the keys; `--in-use` needs
+ * `forms.attachments` among them.
  *
  * The AI images (`ai.images_monthly`) are not written: nothing uses them yet, and a plan from before the
  * catalog keeps its 0.
@@ -74,7 +78,8 @@ final class KeepExistingFeatures extends Command
     #[\Override]
     protected $signature = 'billing:keep-existing-features
         {--dry-run : Count what would be written and write nothing}
-        {--key=* : Only these keys (default: every kept key)}';
+        {--key=* : Only these keys (default: every kept key)}
+        {--in-use : Also give the websites whose forms take drawings or pictures a value of their own no plan takes away}';
 
     #[\Override]
     protected $description = 'Give plans from before the catalog and websites with no plan the new feature keys they used freely (safe to re-run)';
@@ -87,7 +92,14 @@ final class KeepExistingFeatures extends Command
         }
         $dry = (bool) $this->option('dry-run');
 
-        $using = array_key_exists(FormAttachments::FEATURE, $kept) ? $this->usingAttachments($tenancy, $dry) : [];
+        $inUse = (bool) $this->option('in-use');
+        if ($inUse && ! array_key_exists(FormAttachments::FEATURE, $kept)) {
+            $this->error('--in-use keeps '.FormAttachments::FEATURE.': name it with --key, or name no key.');
+
+            return self::FAILURE;
+        }
+
+        $using = $inUse ? $this->usingAttachments($tenancy, $dry) : [];
         [$planValues, $plans] = $dry ? $this->planGaps($kept) : $this->fillPlans($kept);
         [$siteValues, $sites] = $this->websites($tenancy, $kept, $dry, $using);
 
@@ -178,7 +190,8 @@ final class KeepExistingFeatures extends Command
 
     /**
      * Count (dry) or give `forms.attachments` to every website (trashed ones too) whose forms use a kind it
-     * gates and that holds no value of it yet, batch by batch. The ids of those websites, as keys.
+     * gates and that holds no value of it yet, or holds only the one the website pass gave it, batch by
+     * batch. The ids of those websites, as keys.
      *
      * @return array<int, true>
      */

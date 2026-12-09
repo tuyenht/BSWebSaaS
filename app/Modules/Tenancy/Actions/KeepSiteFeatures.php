@@ -28,6 +28,8 @@ use Throwable;
  *  - keepInUse(): the same for a website that already uses what a key now gates (the caller has read
  *    that it does), whatever plan it is on, marked IN_USE_REASON: clear() never takes such a value away,
  *    so a plan bought later cannot take back what the website was using; staff may clear it by hand.
+ *    A value fill() gave it earlier (its latest row REASON) is made such a value too, by one more
+ *    IN_USE_REASON row (OverrideSiteFeature::adopt).
  *  - clear(): called by a plan change in its own transaction, the customer row already locked for
  *    update. Takes away each value of the customer's websites (trashed ones too) whose latest history
  *    row is a kept one (REASON) and that still holds the value that row gave, so the plan decides
@@ -78,27 +80,37 @@ final readonly class KeepSiteFeatures
             }
         }
 
-        return $this->give($kept, $dry, self::REASON);
+        return $this->give($kept, $dry, self::REASON)[0];
     }
 
     /**
-     * Inside the website's context: how many of $kept it holds no value of, each written unless $dry, as a
-     * value the website keeps whatever plan it is on (IN_USE_REASON). The caller has read that the website
-     * uses what these keys gate.
+     * Inside the website's context: how many of $kept it holds no value of, or holds only as fill() gave
+     * it (its latest history row REASON), each written unless $dry as a value the website keeps whatever
+     * plan it is on (IN_USE_REASON). The caller has read that the website uses what these keys gate.
      *
      * @param  array<string, bool|int>  $kept  feature key → the value it keeps
      */
     public function keepInUse(array $kept, bool $dry): int
     {
-        return $this->give($kept, $dry, self::IN_USE_REASON);
+        [$given, $held] = $this->give($kept, $dry, self::IN_USE_REASON);
+        foreach ($held as $key) {
+            // a value kept only while the customer had no plan: from now on the website's own
+            if ($this->override->adopt($key, self::IN_USE_REASON, $dry)) {
+                $given++;
+            }
+        }
+
+        return $given;
     }
 
     /**
-     * Each of $kept the current website holds no value of, written with $reason unless $dry; how many.
+     * Each of $kept the current website holds no value of, written with $reason unless $dry: how many,
+     * and the keys of $kept it already held (sorted).
      *
      * @param  array<string, bool|int>  $kept
+     * @return array{int, list<string>}
      */
-    private function give(array $kept, bool $dry, string $reason): int
+    private function give(array $kept, bool $dry, string $reason): array
     {
         if (! $dry) {
             // in key order, so two writers of one website's keys never wait on each other in a circle
@@ -112,15 +124,17 @@ final readonly class KeepSiteFeatures
         // BelongsToSite: the current website's own values
         $held = SiteFeature::query()->whereIn('feature_key', array_keys($kept))->pluck('feature_key')->all();
         $missing = array_diff_key($kept, array_flip(array_map(static fn (mixed $key): string => Cast::string($key), $held)));
+        $heldKeys = array_values(array_diff(array_keys($kept), array_keys($missing)));
+        sort($heldKeys);
         if ($dry) {
-            return count($missing);
+            return [count($missing), $heldKeys];
         }
 
         foreach ($missing as $key => $value) {
             $this->override->handle($key, $value, null, $reason);
         }
 
-        return count($missing);
+        return [count($missing), $heldKeys];
     }
 
     /**

@@ -253,8 +253,8 @@ function enableCatalog(int $siteId = 1): void
 
 /**
  * Gives website $siteId `forms.attachments` as its own value (written on the privileged connection), so
- * its forms may take drawings and pictures: the switch defaults to off for a website with no plan, as
- * seedTenancy's websites are.
+ * its forms may take drawings and pictures once config('forms.attachments_by_plan') is on: the switch
+ * defaults to off for a website with no plan, as seedTenancy's websites are.
  */
 function enableFormAttachments(int $siteId = 1): void
 {

@@ -11,8 +11,17 @@ use App\Modules\Forms\Support\FormFieldTypes;
 use App\Modules\Forms\Support\FormTemplates;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Storefront\EdgeCache\PurgePlanEdgeCache;
+use App\Modules\Storefront\EdgeCache\PurgeSiteEdgeCache;
+use App\Modules\Tenancy\Actions\ChangeCustomerPlan;
+use App\Modules\Tenancy\Actions\SetPlanFeatures;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\Plan;
+use App\Modules\Tenancy\Models\Tenant;
+use Dom\Element;
+use Dom\HTMLDocument;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
@@ -24,7 +33,8 @@ use Livewire\Livewire;
  * `forms.attachments` decides whether a website's forms take drawings and pictures (the `cad` and `img`
  * kinds of «Tệp đính kèm»); CVs stay the platform's own setting. Off, such a field is neither offered in
  * «Biểu mẫu» nor drawn or kept on the website, a field already there is kept as it is, and the lead is
- * always kept.
+ * always kept. The plans decide only once config('forms.attachments_by_plan') is on (shipped off: every
+ * website then takes what the platform takes, as before the key existed); these tests switch it on.
  */
 
 beforeEach(function (): void {
@@ -33,10 +43,12 @@ beforeEach(function (): void {
     Notification::fake();
     Cache::flush(); // the per-IP rate limiter
     Storage::fake('leads');
-    config(['services.turnstile.secret_key' => '', 'services.turnstile.site_key' => '', 'forms.file_kinds' => ['cad', 'img']]);
+    config(['services.turnstile.secret_key' => '', 'services.turnstile.site_key' => '', 'forms.file_kinds' => ['cad', 'img'], 'forms.attachments_by_plan' => true]);
 });
 
 afterEach(function (): void {
+    // a plan change's history row holds its plans (ON DELETE RESTRICT)
+    DB::connection('pgsql_admin')->statement('delete from tenant_history where from_plan_id is not null or to_plan_id is not null');
     deleteAllPlans();
 });
 
@@ -231,4 +243,79 @@ it('offers no drawings or pictures in «Biểu mẫu» while the plan does not t
         expect($page->get("fields.{$i}"))->toMatchArray(['type' => 'file', 'accept' => 'cad'])
             ->and(array_column(FormTemplates::fields('quote', 'vi'), 'key'))->toContain('drawing');
     });
+});
+
+it('ships with the plans not deciding yet: every website takes what the platform takes, the plan never read', function (): void {
+    expect((require base_path('config/forms.php'))['attachments_by_plan'])->toBeFalse();
+    config(['forms.attachments_by_plan' => false]);
+    $manager = fapManager();
+    fapComposedPlan(['users.max' => 10]); // a plan the catalog composed, without «Nhận yêu cầu báo giá kèm tệp»
+    $form = fapForm('cad');
+    app()->forgetScopedInstances();
+
+    $kinds = [];
+    $queries = app(Tenancy::class)->enter(1, function () use (&$kinds): int {
+        return countQueries(function () use (&$kinds): void {
+            $kinds = FormFieldTypes::fileKinds();
+        });
+    });
+    expect($kinds)->toBe(['cad', 'img'])
+        ->and($queries)->toBe(0)
+        ->and(fapSend(fapStep()))->toBe([['name', 'drawing'], 1, 1]);
+
+    app(Tenancy::class)->enter(1, function () use ($manager, $form): void {
+        expect(array_column(FormTemplates::fields('quote', 'vi'), 'key'))->toContain('drawing');
+        $page = Livewire::actingAs($manager)->test(FormEditor::class, ['ulid' => $form->ulid])
+            ->assertSee(__('form_builder.fields_hint_rest', ['n' => 11]))
+            ->call('addField', 'file');
+        $i = count($page->get('fields')) - 1;
+        expect($page->get("fields.{$i}"))->toMatchArray(['type' => 'file', 'accept' => 'cad']);
+        $page->set("fields.{$i}.accept", 'img')->assertSet("fields.{$i}.accept", 'img');
+    });
+});
+
+it('keeps the file type on a kept field\'s own type list while no kind may be added, and lets it be chosen again', function (): void {
+    $manager = fapManager();
+    fapComposedPlan(['users.max' => 10]);
+    $form = fapForm('img');
+    app()->forgetScopedInstances();
+
+    app(Tenancy::class)->enter(1, function () use ($manager, $form): void {
+        $options = function (string $html, string $key): array {
+            $dom = HTMLDocument::createFromString($html, LIBXML_NOERROR);
+
+            return array_map(fn (Element $o): string => (string) $o->getAttribute('value'), iterator_to_array($dom->querySelectorAll("#bm-t-{$key} option")));
+        };
+        $page = Livewire::actingAs($manager)->test(FormEditor::class, ['ulid' => $form->ulid]);
+        $page->call('toggleField', 'drawing');
+        expect($options($page->html(), 'drawing'))->toContain('file')
+            ->and($page->get('fields.1'))->toMatchArray(['key' => 'drawing', 'type' => 'file', 'accept' => 'img']);
+        $page->call('toggleField', 'name');
+        expect($options($page->html(), 'name'))->not->toContain('file');
+
+        // switched to text and back: the kept field takes its kind again; another row may not become one
+        $page->set('fields.1.type', 'text')->set('fields.1.type', 'file')->assertOk();
+        expect($page->get('fields.1'))->toMatchArray(['type' => 'file', 'accept' => 'img']);
+        $page->call('save')->assertSet('toastMsg', __('form_builder.toast_saved'));
+        expect(FormField::query()->where('form_id', $form->id)->where('key', 'drawing')->first(['type', 'options'])?->only(['type', 'options']))
+            ->toBe(['type' => 'file', 'options' => ['accept' => 'img']]);
+        $page->set('fields.0.type', 'file')->assertForbidden();
+    });
+});
+
+it('drops the websites\' cached pages when the plan they are on starts or stops taking drawings', function (): void {
+    edgeCacheRecorder();
+    Bus::fake([PurgeSiteEdgeCache::class, PurgePlanEdgeCache::class]);
+    $without = fapComposedPlan(['users.max' => 10]);   // customer 1 and its websites on it
+    // a plan staff set by hand that takes them
+    $with = (int) DB::connection('pgsql_admin')->table('plans')->insertGetId(['key' => 'fap-hand', 'name' => 'Gói tay', 'is_active' => true, 'sort_order' => 0, 'created_at' => now(), 'updated_at' => now()]);
+    DB::connection('pgsql_admin')->table('plan_features')->insert(['plan_id' => $with, 'feature_key' => 'forms.attachments', 'value' => 'true']);
+
+    app(ChangeCustomerPlan::class)->handle(Tenant::query()->findOrFail(1), Plan::query()->findOrFail($with), 'Khách mua gói kèm tệp');
+    expect(Bus::dispatched(PurgeSiteEdgeCache::class)->map(fn (PurgeSiteEdgeCache $job): int => $job->siteId)->sort()->values()->all())->toBe([1, 2]);
+
+    // staff take the switch off the plan
+    app(SetPlanFeatures::class)->handle($with, []);
+    Bus::assertDispatched(PurgePlanEdgeCache::class, fn (PurgePlanEdgeCache $job): bool => $job->planId === $with);
+    Bus::assertNotDispatched(PurgePlanEdgeCache::class, fn (PurgePlanEdgeCache $job): bool => $job->planId === $without);
 });

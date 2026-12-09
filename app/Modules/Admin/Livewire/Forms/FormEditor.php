@@ -215,7 +215,7 @@ final class FormEditor extends Component
             // only a row the draft has, with a value of the column's own kind
             $scalar = isset($this->fields[(int) $m[1]]) && match ($m[2]) {
                 'required' => is_bool($value),
-                'type' => is_string($value) && array_key_exists($value, $this->kinds()),
+                'type' => is_string($value) && (array_key_exists($value, $this->kinds()) || ($value === FormFieldTypes::FILE && $this->keepsFile($this->fields[(int) $m[1]]))),
                 'accept' => is_string($value) && (in_array($value, FormFieldTypes::fileKinds(), true) || $value === ($this->savedKind($this->fields[(int) $m[1]]['key']) ?? '')),
                 'max_files' => (is_int($value) || (is_string($value) && ctype_digit($value))) && (int) $value >= 1 && (int) $value <= FormFieldTypes::MAX_FILES,
                 default => is_string($value),
@@ -495,6 +495,9 @@ final class FormEditor extends Component
             'shown' => $shown,
             'firstError' => $firstError,
             'kinds' => $this->kinds(),
+            'icons' => self::KINDS,
+            // the rows whose type list keeps «Tệp đính kèm» although no kind of file may be added now
+            'fileRows' => array_flip(array_column(array_filter($this->fields, $this->keepsFile(...)), 'key')),
             'fileKinds' => FormFieldTypes::fileKinds(),
             'fileMaxMb' => LeadFileStorage::maxBytes() / (1024 * 1024),
             'sendLabel' => __('forms.submit_button', [], $this->locale),
@@ -592,14 +595,26 @@ final class FormEditor extends Component
     }
 
     /**
-     * The kinds of field offered here: every one, the file type only while the platform takes some
-     * kind of file.
+     * The kinds of field offered here: every one, the file type only while the website may take some
+     * kind of file (a row that is or was a file field keeps it in its own type list: keepsFile).
      *
      * @return array<string, string>
      */
     private function kinds(): array
     {
         return FormFieldTypes::fileKinds() === [] ? array_diff_key(self::KINDS, [FormFieldTypes::FILE => true]) : self::KINDS;
+    }
+
+    /**
+     * Whether $field is, or was when last saved, a file field: its type list keeps the file type even
+     * while the website may take no kind of file (a field kept with its kind, shown as it is; choosing
+     * the type again for it is allowed).
+     *
+     * @param  DraftField  $field
+     */
+    private function keepsFile(array $field): bool
+    {
+        return $field['type'] === FormFieldTypes::FILE || $this->savedKind($field['key']) !== null;
     }
 
     /** The kind the field of $key had when last saved, if it was a file field. */
@@ -615,8 +630,9 @@ final class FormEditor extends Component
     }
 
     /**
-     * $field with its file settings made whole: a file field gets a kind it may have (the first the
-     * platform takes, unless it has one) and 1 to 5 files (3 unless set); any other field '' and 0.
+     * $field with its file settings made whole: a file field gets a kind it may have (unless it has one,
+     * the kind it was saved with, else the first the website takes) and 1 to 5 files (3 unless set); any
+     * other field '' and 0.
      *
      * @param  DraftField  $field
      * @return DraftField
@@ -627,9 +643,10 @@ final class FormEditor extends Component
             return [...$field, 'accept' => '', 'max_files' => 0];
         }
         $kinds = FormFieldTypes::fileKinds();
-        $accept = in_array($field['accept'], $kinds, true) || $field['accept'] === $this->savedKind($field['key'])
+        $saved = $this->savedKind($field['key']);
+        $accept = in_array($field['accept'], $kinds, true) || $field['accept'] === $saved
             ? $field['accept']
-            : ($kinds[0] ?? FormFieldTypes::DEFAULT_KIND);
+            : ($saved ?? $kinds[0] ?? FormFieldTypes::DEFAULT_KIND);
         $max = (int) $field['max_files'];
 
         return [...$field, 'accept' => $accept, 'max_files' => $max >= 1 && $max <= FormFieldTypes::MAX_FILES ? $max : FormFieldTypes::DEFAULT_MAX_FILES];
