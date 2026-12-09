@@ -8,6 +8,7 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Models\Domain;
 use App\Modules\Tenancy\Models\Site;
 use Closure;
+use Illuminate\Database\Eloquent\Builder as SiteQuery;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -133,8 +134,9 @@ final readonly class SiteDirectory
     }
 
     /**
-     * Every host name of the platform — or only of the websites whose customer is on $planId — handed
-     * to $each $size at a time, walked by id (never the whole table at once).
+     * Every host name of the platform — or only of the websites on $planId — handed to $each $size at
+     * a time, walked by id (never the whole table at once). A website on the plan is one that carries
+     * it or whose customer is on it: what Entitlement reads from it, whichever of the two it reads.
      *
      * @param  Closure(list<string>): void  $each
      */
@@ -144,7 +146,7 @@ final readonly class SiteDirectory
         if ($planId !== null) {
             $query->whereIn('site_id', Site::query()->select('sites.id')
                 ->join('tenants', 'tenants.id', '=', 'sites.tenant_id')
-                ->where('tenants.plan_id', $planId));
+                ->where(fn (SiteQuery $on): SiteQuery => $on->where('sites.plan_id', $planId)->orWhere('tenants.plan_id', $planId)));
         }
 
         $query->chunkById($size, static function (Collection $rows) use ($each): void {

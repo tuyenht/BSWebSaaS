@@ -156,6 +156,23 @@ it('purges every website on a plan whose grants change, 30 host names a call, an
     expect(Bus::dispatched(PurgeEdgeHosts::class)->map(fn (PurgeEdgeHosts $job): array => $job->hosts)->all())->toBe([['a.test', 'b.test']]);
 });
 
+it('purges a website carrying the plan whose grants change, and one whose customer is on it', function (): void {
+    $plan = app(SavePlan::class)->handle(null, 'Gói Cơ bản', true);
+    $other = app(SavePlan::class)->handle(null, 'Gói Khác', true);
+    $admin = DB::connection('pgsql_admin');
+    // website A carries the plan while its customer is on another; website B carries none yet
+    $admin->table('tenants')->where('id', 1)->update(['plan_id' => $other->id]);
+    $admin->table('sites')->where('id', 1)->update(['plan_id' => $plan->id]);
+    // a customer on the plan whose website carries none yet
+    $admin->table('tenants')->insert(['ulid' => 'TENANT0000000000000000002', 'name' => 'T2', 'settings' => '{}', 'plan_id' => $plan->id, 'created_at' => now(), 'updated_at' => now()]);
+    $admin->table('sites')->insert(['ulid' => 'SITEC000000000000000000001', 'tenant_id' => 2, 'name' => 'C', 'status' => 'active', 'created_at' => now(), 'updated_at' => now()]);
+    $admin->table('domains')->insert(['site_id' => 3, 'hostname' => 'c.test', 'kind' => 'subdomain', 'is_primary' => true, 'verified_at' => now(), 'created_at' => now(), 'updated_at' => now()]);
+
+    (new PurgePlanEdgeCache($plan->id))->handle(app(SiteDirectory::class));
+
+    expect(Bus::dispatched(PurgeEdgeHosts::class)->map(fn (PurgeEdgeHosts $job): array => $job->hosts)->all())->toBe([['a.test', 'c.test']]);
+});
+
 it('purges a new website once it opens', function (): void {
     DB::connection('pgsql_admin')->statement('truncate users, tenant_users restart identity cascade');
     truncateRbac();

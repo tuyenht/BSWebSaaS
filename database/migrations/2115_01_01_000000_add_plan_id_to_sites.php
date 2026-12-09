@@ -6,8 +6,8 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * Every website carries the plan it is on, `sites.plan_id`, next to its customer's (`tenants.plan_id`).
- * This is the expand step only: nothing reads the column yet, so behaviour is unchanged. The customer's
- * plan stays the one source of truth; ChangeCustomerPlan writes both in one transaction (every website
+ * This is the expand step: this file only adds the column (Entitlement reads it from a later change on,
+ * falling back to the customer's plan while it is NULL). The customer's plan stays the one source of truth; ChangeCustomerPlan writes both in one transaction (every website
  * of the customer, trashed ones included), ProvisionSite gives a new website its customer's plan, and
  * `tenancy:backfill-site-plans` fills the websites that existed before (a release one-off). A later
  * change moves the readers over and then drops what is no longer needed (the contract step).

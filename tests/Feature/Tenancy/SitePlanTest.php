@@ -21,11 +21,12 @@ use Illuminate\Support\Str;
 use PgSql\Connection;
 
 /*
- * A website carries a copy of its customer's plan, sites.plan_id (the expand step: nothing reads it
- * yet). The customer's plan (tenants.plan_id) stays the source: ChangeCustomerPlan writes both in one
- * transaction, ProvisionSite gives a new website its customer's plan, and tenancy:backfill-site-plans
- * fills the websites made before the column. Deleting a plan a website is on is refused (RESTRICT).
- * What a website may do (Entitlement, the AI word quota) is read from the customer's plan as before.
+ * A website carries a copy of its customer's plan, sites.plan_id. The customer's plan (tenants.plan_id)
+ * stays the source: ChangeCustomerPlan writes both in one transaction, ProvisionSite gives a new website
+ * its customer's plan, and tenancy:backfill-site-plans fills the websites made before the column.
+ * Deleting a plan a website is on is refused (RESTRICT). What one website may do (Entitlement) is read
+ * from the plan it carries, its customer's while it carries none; what the whole customer may do (the
+ * AI word quota, how many websites) from the customer's plan (tests/Feature/Tenancy/WebsitePlanEntitlementTest.php).
  */
 
 const SP_ADD = 'migrations/2115_01_01_000000_add_plan_id_to_sites.php';
@@ -577,7 +578,7 @@ it('lets a plan change that commits while a backfill batch runs win', function (
     'a resync' => [['--resync' => true]],
 ]);
 
-it('answers what a website may do from its customer\'s plan, the same before and after the websites carry it', function (): void {
+it('answers what a website may do the same before and after the websites carry their customer\'s plan', function (): void {
     resetAiLedger();
     $plan = spPlan('Pro', ['locales.max' => 3, 'ai.words_monthly' => 7000, 'sites.max' => 4]);
     DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->update(['plan_id' => $plan->id]);
@@ -592,8 +593,9 @@ it('answers what a website may do from its customer\'s plan, the same before and
     $this->artisan('tenancy:backfill-site-plans')->assertSuccessful();
     Cache::flush();
     $after = $answers();
-    // a website carrying a plan its customer is not on changes nothing either: the customer's is read
-    DB::connection('pgsql_admin')->table('sites')->update(['plan_id' => spPlan('Khác', ['locales.max' => 9])->id]);
+    // a website carrying a plan its customer is not on: what one website holds follows the website's
+    // plan, what the whole customer holds stays on the customer's
+    DB::connection('pgsql_admin')->table('sites')->update(['plan_id' => spPlan('Khác', ['locales.max' => 9, 'ai.words_monthly' => 1, 'sites.max' => 1])->id]);
     Cache::flush();
     $stray = $answers();
 
@@ -601,5 +603,8 @@ it('answers what a website may do from its customer\'s plan, the same before and
         ['locales.max' => 3, 'localeLimit' => 3, 'ai words' => 7000, 'sites.max' => 4],
         ['locales.max' => 3, 'localeLimit' => 3, 'ai words' => 7000, 'sites.max' => 4],
     ])->and($after)->toBe($before)
-        ->and($stray)->toBe($before);
+        ->and($stray)->toBe([
+            ['locales.max' => 9, 'localeLimit' => 9, 'ai words' => 7000, 'sites.max' => 4],
+            ['locales.max' => 9, 'localeLimit' => 9, 'ai words' => 7000, 'sites.max' => 4],
+        ]);
 });
