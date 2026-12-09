@@ -1,0 +1,196 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Storefront\Http\Controllers;
+
+use App\Modules\Storefront\Tracking\Consent\ConsentNotices;
+use App\Modules\Storefront\Tracking\Consent\ConsentRecord;
+use App\Modules\Tenancy\Context\CurrentSite;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\RateLimiter;
+use Symfony\Component\HttpFoundation\Response;
+
+/**
+ * One consent choice of a website's visitor, sent by the website's own script: a JSON body
+ *
+ *     {"visitor_key": "…", "locale": "vi", "version": "2026-12-09", "source": "banner", "gpc": false,
+ *      "choices": {"analytics": true, "ads": false, "functional": true}}
+ *
+ * stored as one consent_records row of the host's website (never one named in the body). Public like
+ * /_click: no session, no cookie, no CSRF token. Answers, in this order:
+ *  - 429 for an address past its limit across every website (MAX_ATTEMPTS_PER_ADDRESS) or on this
+ *    website (MAX_ATTEMPTS); otherwise the request counts against both before anything else is
+ *    looked at, so a refused or oversized body is not a free try;
+ *  - 403 for a request the browser marks as sent from another site (Sec-Fetch-Site). A request
+ *    bringing the session cookie is taken like any other: nothing of the session is read, and a
+ *    visitor who has just sent a form must still be able to change or withdraw a choice at once;
+ *  - 413 for a body over MAX_BODY, by its Content-Length and by reading no further than one byte
+ *    past it;
+ *  - 422 for a body that is not exactly the shape above: visitor_key a random base64url string of
+ *    22–64 characters, the three groups each a boolean, gpc a boolean, source one of
+ *    ConsentRecord::SOURCES, no other field — or whose (locale, version) is not the website's
+ *    current notice for that locale (ConsentNotices::current());
+ *  - 204 otherwise. A choice equal to the visitor's latest one (same notice, choices and gpc) made
+ *    within DEDUPE_SECONDS stores nothing; any other is one new row.
+ * The address is a rate-limit key only: no IP, no user agent is stored. The platform console's host
+ * resolves to no website and answers 404 (SetCurrentSite) before this runs.
+ */
+final readonly class RecordConsent
+{
+    /** Where the website's script sends a choice. */
+    public const string PATH = '/_consent';
+
+    /** Choices one address may send to one website in DECAY_SECONDS (mobile carriers put many visitors behind one address). */
+    public const int MAX_ATTEMPTS = 30;
+
+    /** Choices one address may send across every website in DECAY_SECONDS (one host header per website is free to pick). */
+    public const int MAX_ATTEMPTS_PER_ADDRESS = 90;
+
+    private const int DECAY_SECONDS = 60;
+
+    /** Longest body read: the fields above with room to spare. */
+    public const int MAX_BODY = 1024;
+
+    /** A choice equal to the visitor's latest one within this many seconds is not stored again. */
+    public const int DEDUPE_SECONDS = 600;
+
+    private const string VISITOR_KEY = '/\A[A-Za-z0-9_-]{22,64}\z/';
+
+    private const array FIELDS = ['choices', 'gpc', 'locale', 'source', 'version', 'visitor_key'];
+
+    /** The current site arrives per call, never through the constructor: it is request-scoped (Octane). */
+    public function __invoke(Request $request, CurrentSite $site, ConsentNotices $notices): Response
+    {
+        $address = $request->ip() ?? 'unknown';
+        $throttles = [
+            'consent-ip:'.$address => self::MAX_ATTEMPTS_PER_ADDRESS,
+            'consent:'.$site->id().':'.$address => self::MAX_ATTEMPTS,
+        ];
+        foreach ($throttles as $key => $max) {
+            if (RateLimiter::tooManyAttempts($key, $max)) {
+                return response()->noContent(Response::HTTP_TOO_MANY_REQUESTS);
+            }
+        }
+        foreach (array_keys($throttles) as $key) {
+            RateLimiter::hit($key, self::DECAY_SECONDS);
+        }
+
+        $fetchSite = $request->headers->get('Sec-Fetch-Site');
+        if ($fetchSite !== null && $fetchSite !== 'same-origin') {
+            return response()->noContent(Response::HTTP_FORBIDDEN);
+        }
+
+        $body = (int) $request->headers->get('Content-Length', '0') > self::MAX_BODY ? null : $this->read($request);
+        if ($body === null) {
+            return response()->noContent(Response::HTTP_REQUEST_ENTITY_TOO_LARGE);
+        }
+
+        $choice = $this->parse($body);
+        $notice = $choice === null ? null : $notices->current($choice['locale']);
+        if ($choice === null || $notice === null || $notice->version !== $choice['version']) {
+            return response()->noContent(Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
+        // one visitor's choices are taken one at a time, so two equal requests sent together store once
+        DB::select('select pg_advisory_xact_lock(hashtextextended(?, 0))', ['consent:'.$site->id().':'.$choice['visitor_key']]);
+        if (! $this->repeatsLatest($choice, $notice->id)) {
+            ConsentRecord::query()->create([
+                'visitor_key' => $choice['visitor_key'],
+                'notice_id' => $notice->id,
+                'choices' => $choice['choices'],
+                'gpc' => $choice['gpc'],
+                'source' => $choice['source'],
+            ]);
+        }
+
+        return response()->noContent();
+    }
+
+    /** The body, read from its stream no further than one byte past MAX_BODY; null when it is longer. */
+    private function read(Request $request): ?string
+    {
+        $body = stream_get_contents($request->getContent(true), self::MAX_BODY + 1);
+        if ($body === false) {
+            return '';
+        }
+
+        return strlen($body) <= self::MAX_BODY ? $body : null;
+    }
+
+    /**
+     * The choice in $body when it has exactly the expected fields, each of the expected type.
+     *
+     * @return array{visitor_key: string, locale: string, version: string, choices: array{analytics: bool, ads: bool, functional: bool}, gpc: bool, source: string}|null
+     */
+    private function parse(string $body): ?array
+    {
+        $json = json_decode($body, true, 4);
+        if (! is_array($json) || array_is_list($json)) {
+            return null;
+        }
+        $fields = array_keys($json);
+        sort($fields);
+        if ($fields !== self::FIELDS) {
+            return null;
+        }
+
+        ['visitor_key' => $key, 'locale' => $locale, 'version' => $version, 'choices' => $choices, 'gpc' => $gpc, 'source' => $source] = $json;
+        if (! is_string($key) || preg_match(self::VISITOR_KEY, $key) !== 1
+            || ! is_string($locale) || preg_match(ConsentNotices::LOCALE, $locale) !== 1
+            || ! is_string($version) || preg_match(ConsentNotices::VERSION, $version) !== 1
+            || ! is_bool($gpc)
+            || ! is_string($source) || ! in_array($source, ConsentRecord::SOURCES, true)
+            || ! is_array($choices)) {
+            return null;
+        }
+        $groups = array_keys($choices);
+        sort($groups);
+        $known = ConsentRecord::GROUPS;
+        sort($known);
+        if ($groups !== $known) {
+            return null;
+        }
+        $canonical = [];
+        foreach (ConsentRecord::GROUPS as $group) {
+            if (! is_bool($choices[$group])) {
+                return null;
+            }
+            $canonical[$group] = $choices[$group];
+        }
+
+        /** @var array{analytics: bool, ads: bool, functional: bool} $canonical */
+        return ['visitor_key' => $key, 'locale' => $locale, 'version' => $version, 'choices' => $canonical, 'gpc' => $gpc, 'source' => $source];
+    }
+
+    /**
+     * Whether the visitor's latest record, made within DEDUPE_SECONDS, already says this: same
+     * notice, same choices, same gpc (the source may differ: the state is what is kept). Only the
+     * latest counts, so going back to an earlier choice is always stored.
+     *
+     * @param  array{visitor_key: string, choices: array{analytics: bool, ads: bool, functional: bool}, gpc: bool}  $choice
+     */
+    private function repeatsLatest(array $choice, int $noticeId): bool
+    {
+        // the database's clock, the one that wrote created_at; the site_id comes from the model's scope
+        /** @var ConsentRecord|null $latest */
+        $latest = ConsentRecord::query()
+            ->select(['notice_id', 'choices', 'gpc'])
+            ->where('visitor_key', $choice['visitor_key'])
+            ->whereRaw('created_at > now() - make_interval(secs => ?)', [self::DEDUPE_SECONDS])
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->first();
+        if ($latest === null) {
+            return false;
+        }
+
+        $stored = [];
+        foreach (ConsentRecord::GROUPS as $group) {
+            $stored[$group] = $latest->choices[$group] ?? null;
+        }
+
+        return $latest->notice_id === $noticeId && $latest->gpc === $choice['gpc'] && $stored === $choice['choices'];
+    }
+}

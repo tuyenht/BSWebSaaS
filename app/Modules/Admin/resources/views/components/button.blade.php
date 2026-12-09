@@ -24,7 +24,7 @@
     // inline (36 → 44). The touch area stays 44 through hit-area. A long label wraps instead of
     // running out of the button; `icon` makes a square button for a lone icon with an aria-label.
     // A link opens in place through wire:navigate; `:navigate="false"` keeps it a plain link (a
-    // page on the public website in a new tab).
+    // page on the public website in a new tab). A mailto: or tel: link is always left to the browser.
     // `label` draws the words after the slot (the icon); with `short` too, below 768px the button shows only
     // the short word ("+ Thêm") while its name stays the full label (in a span read by screen readers only),
     // and the short word contains in every language a word of that name (label in name). When the label does
@@ -111,7 +111,7 @@
     };
 @endphp
 @if ($href)
-    <a href="{{ $href }}" @if ($navigate) wire:navigate @endif {{ $attributes->merge(['class' => $classes]) }}>{{ $slot }}{!! $words !!}{{ $end ?? '' }}</a>
+    <a href="{{ $href }}" @if ($navigate && ! preg_match('/^(mailto|tel):/i', (string) $href)) wire:navigate @endif {{ $attributes->merge(['class' => $classes]) }}>{{ $slot }}{!! $words !!}{{ $end ?? '' }}</a>
 @else
     <button type="{{ $type }}" {{ $attributes->merge(['class' => $classes]) }}>{{ $slot }}{!! $words !!}{{ $end ?? '' }}</button>
 @endif

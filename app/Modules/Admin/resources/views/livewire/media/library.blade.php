@@ -559,7 +559,12 @@
     @if ($canUpload)
         <x-bs-admin::modal model="moveOpen" dismiss="cancelMove" :title="__('media.lib.move_title', ['n' => $num($targetN)])" :close-label="__('media.lib.cancel')">
             <fieldset class="m-0 flex flex-col gap-1 border-0 p-0">
-                <legend class="sr-only">{{ __('media.lib.move_title', ['n' => $num($targetN)]) }}</legend>
+                <legend class="sr-only">{{ __('media.lib.move_dest') }}</legend>
+                <label class="flex min-h-hit cursor-pointer items-center gap-3 rounded-md px-2 text-body text-text hover:bg-surface-muted">
+                    <input type="radio" name="media-move" value="-" wire:model.live="moveTo" class="size-5 accent-primary">
+                    <x-bs-admin::icon name="ri-inbox" class="size-4 text-text-muted" />
+                    <span class="flex min-w-0 flex-col"><span class="[overflow-wrap:anywhere]">{{ __('media.lib.unfiled') }}</span><span class="text-small text-text-muted">{{ __('media.lib.move_unfiled_hint') }}</span></span>
+                </label>
                 @foreach ($folders as $f)
                     <label wire:key="mv-{{ $f->slug }}" @class(['flex min-h-hit cursor-pointer items-center gap-3 rounded-md px-2 text-body text-text hover:bg-surface-muted', 'ml-7' => $f->parent_id !== null])>
                         <input type="radio" name="media-move" value="{{ $f->slug }}" wire:model.live="moveTo" class="size-5 accent-primary">
@@ -567,10 +572,6 @@
                         <span class="flex min-w-0 flex-col"><span class="[overflow-wrap:anywhere]">{{ $f->name }}</span><span class="text-small text-text-muted">{{ __('media.lib.folder_files', ['n' => $num($treeN[$f->id] ?? 0)]) }}</span></span>
                     </label>
                 @endforeach
-                <label class="flex min-h-hit cursor-pointer items-center gap-3 rounded-md px-2 text-body text-text hover:bg-surface-muted">
-                    <input type="radio" name="media-move" value="-" wire:model.live="moveTo" class="size-5 accent-primary">
-                    <x-bs-admin::icon name="ri-inbox" class="size-4 text-text-muted" /><span>{{ __('media.lib.unfiled') }}</span>
-                </label>
             </fieldset>
             <x-slot:footer>
                 <x-bs-admin::button variant="outline" color="secondary" x-on:click="hide()">{{ __('media.lib.cancel') }}</x-bs-admin::button>
