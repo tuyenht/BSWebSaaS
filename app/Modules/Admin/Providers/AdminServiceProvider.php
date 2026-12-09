@@ -24,6 +24,7 @@ use App\Modules\Admin\Http\Middleware\RestrictAdminAddress;
 use App\Modules\Admin\Http\Middleware\TrackSignedInDevice;
 use App\Modules\Admin\Listeners\RecordTenantMail;
 use App\Modules\Admin\Listeners\ReserveMailQuota;
+use App\Modules\Admin\Listeners\SendLeadAcknowledgement;
 use App\Modules\Admin\Listeners\SetTenantReplyTo;
 use App\Modules\Admin\Listeners\TellSiteAboutDomain;
 use App\Modules\Admin\Livewire\Account;
@@ -72,6 +73,7 @@ use App\Modules\Admin\Support\AdminAddressLimit;
 use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\Ai\AiQuotaBook;
 use App\Modules\Admin\Support\Builder\CategoryPicker;
+use App\Modules\Admin\Support\CompactListHtml;
 use App\Modules\Admin\Support\Mail\MailLogWriter;
 use App\Modules\Admin\Support\Mail\MailSendContext;
 use App\Modules\Admin\Support\Mail\MailTemplateMail;
@@ -84,6 +86,7 @@ use App\Modules\Admin\Support\TenantMailer;
 use App\Modules\Admin\Theme\AdminBrandColor;
 use App\Modules\Admin\Theme\AdminChromeResolver;
 use App\Modules\Cms\Support\BlockMediaUsage;
+use App\Modules\Forms\Events\LeadReceived;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Contracts\AiUsageBook;
@@ -115,6 +118,8 @@ use Livewire\Blaze\Blaze;
 use Livewire\Livewire;
 use Symfony\Component\Mailer\Transport\Smtp\Auth\XOAuth2Authenticator;
 use Symfony\Component\Mailer\Transport\Smtp\EsmtpTransport;
+
+use function Livewire\on;
 
 /**
  * Tenant admin shell (Livewire). Registers the admin view namespace + Livewire
@@ -246,6 +251,10 @@ final class AdminServiceProvider extends ServiceProvider
         Livewire::component('admin.catalog.editor', CatalogEditor::class);
         Livewire::component('admin.catalog-settings', CatalogSettings::class);
         Livewire::component('admin.entries.index', EntriesIndex::class);
+        // the posts and pages list is sent again on every click: the same page in fewer bytes
+        on('render', static fn (object $component): ?\Closure => $component instanceof EntriesIndex
+            ? static fn (string $html): string => CompactListHtml::apply($html)
+            : null);
         Livewire::component('admin.entries.editor', Editor::class);
         Livewire::component('admin.entries.review-changes', ReviewChanges::class);
         Livewire::component('admin.users.index', UsersIndex::class);
@@ -326,6 +335,8 @@ final class AdminServiceProvider extends ServiceProvider
 
         // A website's own domain needs its managers (design.md §28): bell + mail.
         Event::listen(DomainNeedsAttention::class, TellSiteAboutDomain::class);
+        // A visitor's form reached the website: their «Xác nhận đã nhận liên hệ» mail (template `contact`).
+        Event::listen(LeadReceived::class, SendLeadAcknowledgement::class);
 
         // When each session signed in: an ended session the index may have forgotten is told apart by it.
         Event::listen(SignedIn::class, TrackSignedInDevice::signedIn(...));

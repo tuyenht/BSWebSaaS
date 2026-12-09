@@ -2,7 +2,7 @@
      tiles activate per phase (device+camera → Phase 3, clouds/Unsplash → Phase 5 behind their
      OAuth keys). Until wired, a tile is visibly inert (muted + tooltip) — never a silent no-op. --}}
 @php($sources = [
-    ['key' => 'device',   'icon' => 'ri-computer',      'label' => __('media.picker_source_device'), 'color' => 'var(--color-admin-primary)'],
+    ['key' => 'device',   'icon' => 'ri-image',         'label' => __('media.picker_source_device'), 'color' => 'var(--color-primary)'],
     ['key' => 'camera',   'icon' => 'ri-camera',        'label' => __('media.picker_source_camera'), 'color' => '#0ab39c'],
     ['key' => 'dropbox',  'icon' => 'ri-dropbox',       'label' => 'Dropbox',       'color' => '#0061FF'],
     ['key' => 'gdrive',   'icon' => 'ri-drive',         'label' => 'Google Drive',  'color' => '#1a73e8'],

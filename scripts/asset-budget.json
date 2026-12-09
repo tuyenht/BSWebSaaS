@@ -66,7 +66,7 @@
     },
     "resources/css/sf-form.css": {
       "js": 0,
-      "css": 2817
+      "css": 2913
     },
     "resources/css/sf-media.css": {
       "js": 0,
@@ -93,7 +93,7 @@
       "css": 1073
     },
     "resources/js/app.js": {
-      "js": 25173,
+      "js": 26130,
       "css": 0
     },
     "resources/js/sections.js": {
@@ -144,6 +144,10 @@
       "js": 655,
       "css": 0
     },
+    "resources/js/sf-lead-form.js": {
+      "js": 233,
+      "css": 0
+    },
     "resources/js/sf-viewer.js": {
       "js": 919,
       "css": 0
@@ -171,11 +175,11 @@
   },
   "lazy": {
     "npm:sweetalert2/dist/sweetalert2.all.js": {
-      "js": 45063,
+      "js": 46525,
       "css": 0
     },
     "resources/js/admin-categories.js": {
-      "js": 32622,
+      "js": 33636,
       "css": 0
     },
     "resources/js/admin-picker-wait-frame.js": {
@@ -207,7 +211,7 @@
       "css": 920
     },
     "resources/js/media-uppy.js": {
-      "js": 106668,
+      "js": 109996,
       "css": 10606
     },
     "resources/js/admin-lang-bar.js": {
@@ -231,7 +235,7 @@
       "css": 0
     },
     "resources/js/admin-menus.js": {
-      "js": 34361,
+      "js": 35825,
       "css": 0
     },
     "resources/js/admin-bell.js": {

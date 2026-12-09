@@ -808,6 +808,13 @@
                                     @endforeach
                                 </div>
                                 <p class="ac-nt-zm"><x-bs-admin::icon name="ri-chat-3" class="{{ $small }}" />{{ $t('ntf_zalo_later') }}</p>
+                                <p class="ac-hint m-0">{{ $t('ntf_mail_now') }}</p>
+                                <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+                                    <span class="ac-hint m-0 min-w-0 flex-[1_1_13.75rem]">{{ $t('ntf_kept') }}</span>
+                                    <x-bs-admin::button variant="ghost" :href="route('admin.notifications')">
+                                        <x-bs-admin::icon name="ri-notification-3" class="{{ $small }}" />{{ $t('ntf_open_page') }}
+                                    </x-bs-admin::button>
+                                </div>
                                 @endif
                             </div>
                         </section>

@@ -97,7 +97,7 @@ it('offers «Thêm trang con» on every page but the Home page and the last leve
             ->and((string) $items['a'])->not->toContain('='.$a->id.'&')->not->toEndWith('='.$a->id);
 
         // the menu draws it, in tree and flat mode alike
-        Livewire::actingAs($writer)->test(Index::class)->assertSee(__('entries.row_add_child'));
+        Livewire::actingAs($writer)->test(Index::class)->assertMenusSeeHtml(e(__('entries.row_add_child')));
         $flat = Livewire::actingAs($writer)->test(Index::class)->set('search', 'T')->viewData('rowCan');
         expect($flat[$a11->ulid]['child'])->toBeNull()->and($flat[$a1->ulid]['child'])->not->toBeNull();
     });
@@ -140,7 +140,7 @@ it('offers «Thêm trang con» to whoever may add a page, without a right on the
         expect($locked)->toStartWith('lock: ')->not->toEndWith('.');
         // drawn locked, with its reason, in the menu of a row the member may not touch
         Livewire::actingAs($limited)->test(Index::class)->set('creatorF', [])
-            ->assertSeeHtml('data-child')->assertSee(__('entries.row_add_child'))->assertSee(substr($locked, 6))->assertDontSeeHtml('href="'.route('admin.entries.create', ['parent' => $theirs->ulid]).'"');
+            ->assertSeeHtml('data-child')->assertMenusSeeHtml(e(__('entries.row_add_child')))->assertMenusSeeHtml(e(substr($locked, 6)))->assertMenusDontSeeHtml('href="'.route('admin.entries.create', ['parent' => $theirs->ulid]).'"');
     });
 });
 

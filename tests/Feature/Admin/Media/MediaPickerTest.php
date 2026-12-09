@@ -14,6 +14,7 @@ use App\Modules\Media\Services\MediaUrlResolver;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Tenancy\Context\Tenancy;
+use Dom\HTMLDocument;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
@@ -1243,5 +1244,26 @@ it('names a use with no name in the asked language in plain words, never by its 
 
         expect($labels)->toBe(['post' => __('entries.untitled'), 'category' => __('catalog.untitled')])
             ->and(implode(' ', $labels))->not->toContain('#');
+    });
+});
+
+it('names the two own sources as board 13 does: «Ảnh trong máy» and «Chụp ảnh», the device pane titled the same', function (): void {
+    $user = pickerManager(['media.upload']);
+    app()->setLocale('vi');
+    $label = fn (string $html, string $key): string => trim((string) HTMLDocument::createFromString($html, LIBXML_NOERROR)
+        ->querySelector('button[wire\\:key="mp-src-'.$key.'"] > span:last-child')?->textContent);
+
+    app(Tenancy::class)->enter(1, function () use ($user, $label): void {
+        $page = Livewire::actingAs($user)->test(Editor::class)
+            ->call('openImagePicker', 'editor')
+            ->call('setPickerTab', 'upload')
+            ->assertSet('pickerTab', 'upload');
+        $sources = $page->html();
+        expect($label($sources, 'device'))->toBe('Ảnh trong máy')
+            ->and($label($sources, 'camera'))->toBe('Chụp ảnh');
+
+        $pane = $page->call('openPickerSource', 'device')->html();
+        expect(HTMLDocument::createFromString($pane, LIBXML_NOERROR)->querySelector('[data-picker-root]')?->textContent)->toContain('Ảnh trong máy')
+            ->not->toContain('Thiết bị của tôi');
     });
 });

@@ -80,7 +80,7 @@ it('offers the board\'s columns in its order, Bước duyệt only while the sec
             ->assertSet('cols', ['path', 'langs', 'views', 'creator'])
             ->assertDontSee(__('entries.col_step'));
         // the menu's own choices, in its order
-        $menu = Str::after($pages->html(), 'id="entries-cols"');
+        $menu = Str::after(listMenusOpen($pages->html()), 'id="entries-cols"');
         expect(Str::before($menu, 'role="separator"'))->toContain(__('entries.title_label'));
         $opts = Str::after($menu, __('admin.list.cols_optional'));
         $at = array_map(fn (string $label): int|false => strpos($opts, e($label)), [__('entries.col_path'), __('entries.col_desc'), __('entries.filter_template'), __('entries.col_views'), __('entries.col_creator')]);
@@ -154,7 +154,7 @@ it('puts the row\'s Xem in its own span and offers «Xem» in the ⋮ for the wi
         $section = cmSection();
         cmPost($user, 'Bài một', $section);
 
-        $html = Livewire::actingAs($user->fresh())->test(Index::class, ['section' => 'tin-tuc'])->html();
+        $html = listMenusOpen(Livewire::actingAs($user->fresh())->test(Index::class, ['section' => 'tin-tuc'])->html());
         $menu = Str::between($html, 'class="list-menu', '</div>');
         expect($html)->toContain('<span class="list-x" data-x="xv">')
             ->and($menu)->toContain('data-xm="xv"')->toContain('target="_blank"')->toContain('>'.__('entries.view_on_site').'<');
@@ -173,7 +173,7 @@ it('names the languages column «Bản dịch» in Cột and on the cards while 
         $section = cmSection();
         cmPost($user, 'Bài một', $section);
 
-        $html = Livewire::actingAs($user->fresh())->test(Index::class, ['section' => 'tin-tuc'])->html();
+        $html = listMenusOpen(Livewire::actingAs($user->fresh())->test(Index::class, ['section' => 'tin-tuc'])->html());
         $opts = Str::after(Str::after($html, 'id="entries-cols"'), __('admin.list.cols_optional'));
         expect($opts)->toContain(e(__('entries.col_translations')))
             ->and(Str::before($opts, e(__('entries.col_views'))))->not->toContain(e(__('entries.col_language')))
@@ -266,7 +266,7 @@ it('leaves only the copy item in the ⋮ of another author\'s post for a member 
         cmPost($author, 'Bài người khác', $section);
 
         // an own-only member opens on «Của tôi»: everyone's rows, to see the colleague's
-        $html = Livewire::actingAs($member->fresh())->test(Index::class, ['section' => 'tin-tuc'])->call('resetFilterGroup', 'creator')->set('xbtn', true)->html();
+        $html = listMenusOpen(Livewire::actingAs($member->fresh())->test(Index::class, ['section' => 'tin-tuc'])->call('resetFilterGroup', 'creator')->set('xbtn', true)->html());
         $menu = Str::after($html, 'class="list-more"');
         // Xem and Nhân bản are covered by the row's own buttons; «Sao chép đường dẫn» has no row button, so the ⋮ stays
         // (the fourth item is the phone sheet's «Đóng»)
@@ -397,7 +397,7 @@ it('draws a creator\'s initials only when the post names one, a plain «—» ot
         cmPost($user, 'Có người tạo', $section);
         cmPost($user, 'Không người tạo', $section)->forceFill(['author_id' => null])->save();
 
-        $html = Livewire::actingAs($user->fresh())->test(Index::class, ['section' => 'tin-tuc'])->html();
+        $html = listMenusOpen(Livewire::actingAs($user->fresh())->test(Index::class, ['section' => 'tin-tuc'])->html());
 
         expect(substr_count($html, 'class="list-avi"'))->toBe(1)
             ->and($html)->toContain('>LA</span>');
@@ -414,7 +414,7 @@ it('takes a creator\'s disc from the last two words of the name, one letter for 
         cmPost($user, 'Ba chữ', $section);
         cmPost($solo, 'Một chữ', $section);
 
-        $html = Livewire::actingAs($user->fresh())->test(Index::class, ['section' => 'tin-tuc'])->html();
+        $html = listMenusOpen(Livewire::actingAs($user->fresh())->test(Index::class, ['section' => 'tin-tuc'])->html());
 
         expect($html)->toContain('>VB</span>')
             ->not->toContain('>LB</span>')
