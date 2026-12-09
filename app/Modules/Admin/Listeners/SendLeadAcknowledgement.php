@@ -29,9 +29,9 @@ use Throwable;
  *    held mail older than a day and a half is dropped (LeadAcknowledgementNotification).
  * A website that turned the template off on its «Mẫu thư» tab sends nothing.
  *
- * Runs in the visitor's request, inside the website's transaction: the switch is read there, in a
- * savepoint so a failed read never spoils the lead's transaction. The mail is queued after the
- * commit, so the worker always finds the website as the request left it; a queue that cannot be
+ * Runs in the visitor's request, inside the website's transaction, and reads nothing from the
+ * database there (only cache counts): the website's settings are read by the worker. The mail is
+ * queued after the commit, so the worker always finds the website as the request left it; a queue that cannot be
  * reached costs the visitor nothing and is logged as a failed mail.
  */
 final class SendLeadAcknowledgement

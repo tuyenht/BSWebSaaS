@@ -15,6 +15,7 @@ use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
 use RuntimeException;
@@ -49,9 +50,6 @@ final class LeadAcknowledgementNotification extends Notification implements Shou
         $this->sentAt = now()->getTimestamp();
     }
 
-    /** Whether this mail already took its place in the website's daily count (a held copy keeps it). */
-    private bool $counted = false;
-
     /**
      * Checked by the worker inside the website (WithinSite), so the form post pays no query for it: sent
      * only while the website has the contacts module (the «Mẫu thư» tab shows the switch only then) and
@@ -79,10 +77,10 @@ final class LeadAcknowledgementNotification extends Notification implements Shou
         if ($off) {
             return false;
         }
-        if ($limit === null || $this->counted) {
+        // One place in the day per mail, by its id: a retry or a held copy (same id) does not take another.
+        if ($limit === null || ! Cache::add('lead-ack:counted:'.$this->id, true, self::MAX_AGE_SECONDS)) {
             return true;
         }
-        $this->counted = true;
 
         return RateLimiter::hit('lead-ack:site-day:'.app(CurrentSite::class)->id(), 86_400) <= $limit;
     }

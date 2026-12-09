@@ -335,18 +335,19 @@ it('sends a website no more confirmations a day than its daily mail limit', func
     expect(lackWillSend())->toBe([true, true, false]);
 });
 
-it('counts a held copy once in the website\'s day', function (): void {
+it('counts a mail once in the website\'s day, however often the worker tries it', function (): void {
     DB::connection('pgsql_admin')->table('site_features')->insert(['site_id' => 1, 'feature_key' => 'mail.platform_daily', 'value' => '1', 'created_at' => now(), 'updated_at' => now()]);
     Queue::fake();
     lackSubmit();
     $job = lackQueued()[0];
-    $copy = unserialize(serialize($job->notification));
     $to = $job->notifiables->first();
 
-    expect(app(Tenancy::class)->enter(1, fn (): bool => $copy->shouldSend($to, 'mail')))->toBeTrue();
-    // MailQuota queues the same object again for the next day: it keeps the place it took
-    $held = unserialize(serialize($copy));
-    expect(app(Tenancy::class)->enter(1, fn (): bool => $held->shouldSend($to, 'mail')))->toBeTrue();
+    // A retry or a held copy starts again from the queued payload (the worker's clones never reach it):
+    // two copies of the same mail, each read fresh, keep the one place the first took.
+    foreach ([1, 2] as $attempt) {
+        $copy = unserialize(serialize($job->notification));
+        expect(app(Tenancy::class)->enter(1, fn (): bool => $copy->shouldSend($to, 'mail')))->toBeTrue();
+    }
 });
 
 it('sends nothing, and keeps the lead, when the website\'s checks cannot be read', function (): void {
