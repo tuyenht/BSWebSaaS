@@ -21,6 +21,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
  * @property string $name
  * @property string $status
  * @property int|null $site_type_id
+ * @property int|null $plan_id a copy of its customer's plan (tenants.plan_id), kept by ChangeCustomerPlan and ProvisionSite; nothing reads it yet
  */
 final class Site extends Model
 {
@@ -59,6 +60,12 @@ final class Site extends Model
     public function siteType(): BelongsTo
     {
         return $this->belongsTo(SiteType::class);
+    }
+
+    /** @return BelongsTo<Plan, $this> */
+    public function plan(): BelongsTo
+    {
+        return $this->belongsTo(Plan::class);
     }
 
     /** @return BelongsTo<Tenant, $this> */
