@@ -91,7 +91,7 @@ it('renders the form chrome in the site locale even when app.locale differs', fu
 
     expect($this->get('http://a.test/lien-he')->getContent())
         ->toContain('Gửi liên hệ')        // vi submit button (forms.submit_button)
-        ->not->toContain('Send your question');  // not the English string
+        ->not->toContain('Send message');  // not the English string
 });
 
 it('names the send «Gửi liên hệ» and keeps a hidden line for a send made offline, with its own «Gửi lại»', function (): void {
