@@ -18,7 +18,9 @@ use Illuminate\Support\Facades\DB;
  *  1. every component (billing_plan_items) grants value × qty of its billing_item_grants: limits add
  *     up, switches OR;
  *  2. so does, once, every feature sold in all plans (`is_included_everywhere`: tracking, the contact
- *     form, the floating contact buttons…, §12.6);
+ *     form, the floating contact buttons…, §12.6), except one «Sắp có»: what is coming never reaches a
+ *     plan on sale (§12.6). Turning «Sắp có» on takes its keys out of every composed plan (refused for
+ *     a plan customers are on, see rederive); turning it off gives them back;
  *  3. a bought language (`locales.extra`, a key no plan may carry) becomes the plan's `locales.max`:
  *     the registry's default (the website's own language) plus the languages it includes;
  *  4. the plan item's included AI (`ai_words_monthly`, `ai_images_monthly`) becomes `ai.words_monthly`
@@ -54,7 +56,7 @@ final class PlanComposition
             union all
             select g.feature_key, g.value::text, 1
             from billing_items f join billing_item_grants g on g.item_id = f.id
-            where f.kind = 'feature' and f.is_included_everywhere",
+            where f.kind = 'feature' and f.is_included_everywhere and not f.is_coming_soon",
             [$planItemId],
         );
 

@@ -21,10 +21,14 @@ use Illuminate\Support\Facades\DB;
  * left out is no longer part of the plan.
  *
  *  - only platform staff with `platform.billing.manage`;
- *  - only a plan nobody is on yet (Catalog::hasCustomers, the live check included): a composition
- *    rewrites the plan's table, and what customers already on a plan have never changes without a rule
- *    for it (billing-pricing-spec §12.10; #1312 Q1: plans that existed before the catalog keep their
- *    hand-set table) — plan_has_customers, nothing written;
+ *  - on a plan customers are on (Catalog::hasCustomers, the live check included), what they have never
+ *    shrinks without a rule for it (billing-pricing-spec §12.10), the same rule as SaveItem's:
+ *      - a plan the catalog did not compose keeps its hand-set table (#1312 Q1): composing it is
+ *        refused — plan_has_customers;
+ *      - a composed plan may be saved again when the new table keeps or raises every key it has now;
+ *        a key removed or lowered is refused — plan_customers_lose_features, naming the plan and the
+ *        keys;
+ *    nothing is written when refused;
  *  - a component «Sắp có» is refused while the plan is on sale (plans.is_active; §12.6) —
  *    component_coming_soon, naming the components;
  *  - a component is a feature item (not a service level, not a plan) that is not already in every plan
@@ -52,7 +56,7 @@ final readonly class SavePlanComposition
      * @return array<string, bool|int> the plan's table as written
      *
      * @throws AuthorizationException
-     * @throws CatalogChangeRejected item_not_found · not_a_plan · plan_has_customers · not_a_feature · component_coming_soon · invalid · unknown_feature · wrong_kind
+     * @throws CatalogChangeRejected item_not_found · not_a_plan · plan_has_customers · plan_customers_lose_features · not_a_feature · component_coming_soon · invalid · unknown_feature · wrong_kind
      */
     public function handle(User $actor, string $planCode, array $components): array
     {
@@ -83,7 +87,9 @@ final readonly class SavePlanComposition
             $onSale = (bool) DB::table('plans')->where('id', $peek->plan_id)->value('is_active');
             $plan = Catalog::lockItem($planCode);
             $planItemId = Cast::int($plan->id);
-            if (Catalog::hasCustomers($plan)) {
+            $customers = Catalog::hasCustomers($plan);
+            if ($customers && ! PlanComposition::isComposed($planItemId)) {
+                // a composition would replace the hand-set table its customers are on
                 throw new CatalogChangeRejected('plan_has_customers', ['plan' => $plan->code]);
             }
 
@@ -125,6 +131,13 @@ final readonly class SavePlanComposition
             }
 
             $table = PlanComposition::derive($planItemId);
+            if ($customers) {
+                $lost = PlanComposition::lost(PlanComposition::stored(Cast::int($plan->plan_id)), $table);
+                if ($lost !== []) {
+                    // thrown inside the transaction: the components written above are rolled back
+                    throw new CatalogChangeRejected('plan_customers_lose_features', ['plans' => [$plan->code], 'keys' => $lost]);
+                }
+            }
             app(SetPlanFeatures::class)->handle(Cast::int($plan->plan_id), $table);
 
             Catalog::audit($actor, 'billing.plan.composition_saved', [

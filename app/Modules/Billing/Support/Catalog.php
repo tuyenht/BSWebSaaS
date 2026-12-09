@@ -55,8 +55,8 @@ final class Catalog
 
     /**
      * The price in force: the newest row not cancelled with effective_from ≤ now. With $applyTo
-     * `renewal`, only a row that reaches customers already on the item when they renew (§5): a
-     * `new_only` row never changes what they pay, so it is no base to tell a rise from.
+     * `renewal`, only a row that reaches customers already on the item when they renew (§5). Not the
+     * base of a rise: a customer may hold any earlier price (SchedulePrice).
      */
     public static function priceInForce(int $itemId, ?string $applyTo = null): ?stdClass
     {

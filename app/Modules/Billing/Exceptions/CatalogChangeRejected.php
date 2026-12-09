@@ -16,8 +16,9 @@ use DomainException;
  * not_a_service · name_required · name_too_long · fit_too_long · benefits_count · past · schedule_pending ·
  * no_schedule · has_levels · yearly_plan_only · below_floor · not_below_retail · components_unpriced ·
  * notice · cost_exists · in_plans · not_a_plan · not_a_feature · unknown_feature · wrong_kind ·
- * plan_has_customers (a plan customers are on cannot be composed) · plan_customers_lose_features (the
- * change would take a key away from, or lower one of, a plan customers are on: `plans`, `keys`) ·
+ * plan_has_customers (a plan customers are on that the catalog did not compose cannot become composed) ·
+ * plan_customers_lose_features (the change would take a key away from, or lower one of, a plan
+ * customers are on: `plans`, `keys`) ·
  * component_coming_soon (a «Sắp có» component for a plan on sale: `codes`) · in_plans_on_sale (a
  * component of a plan on sale cannot become «Sắp có»: `plans`).
  */

@@ -39,7 +39,8 @@ use stdClass;
  * §2.2 a2) is given whole: keys left out are no longer granted. On a plan item a grant is the plan's
  * fixed value. A feature in a plan cannot also become «Miễn phí ở mọi gói» (it would be counted twice).
  * Every composed plan whose table depends on what changed — its own grants or AI, a component's
- * grants, a feature in every plan — gets it derived again in the same transaction (PlanComposition),
+ * grants, a feature in every plan, or that feature's «Sắp có» (a feature in every plan that is «Sắp
+ * có» grants nothing yet) — gets it derived again in the same transaction (PlanComposition),
  * so a plan's table never disagrees with its catalog; a key the registry does not know refuses it.
  * What customers already on a plan have never shrinks here (billing-pricing-spec §12.10 has no rule for
  * it yet): a change that would remove or lower a key of a plan with customers is refused
@@ -350,12 +351,15 @@ final readonly class SaveItem
             $set['grants'] = $grants;
         }
 
+        $everywhere = (bool) $item->is_included_everywhere || ($set['is_included_everywhere'] ?? false);
+        // a feature in every plan reaches the plans only while it is not «Sắp có» (PlanComposition::derive)
         $affectsPlans = $grants !== null || array_key_exists('is_included_everywhere', $set)
+            || ($everywhere && $item->kind === 'feature' && array_key_exists('is_coming_soon', $set))
             || array_key_exists('ai_words_monthly', $set) || array_key_exists('ai_images_monthly', $set);
         if ($affectsPlans) {
             PlanComposition::rederive($item->kind === 'plan'
                 ? [$id]
-                : PlanComposition::plansUsing($id, (bool) $item->is_included_everywhere || ($set['is_included_everywhere'] ?? false)));
+                : PlanComposition::plansUsing($id, $everywhere));
         }
 
         return $set;

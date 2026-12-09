@@ -24,8 +24,10 @@ use stdClass;
  * force from its date. The rules are dated like prices, so they follow the price rules:
  *
  *  - from now or later (a minute of slack), one schedule at a time per step;
- *  - a smaller discount than the step in force for the group's customers (the newest `renewal` row of
- *    the step) is a price rise for them: with `apply_to` `renewal` and
+ *  - a smaller discount than one some customer of the group may hold is a price rise for them. A
+ *    customer may hold any earlier row of the step, one under `new_only` included, and a new `renewal`
+ *    row reaches them all at renewal (§5), so the base is the largest discount of every row of the step
+ *    not cancelled that is or was in force, of any apply_to. With `apply_to` `renewal` and
  *    customers on any item of the group, it starts at least N days ahead (the platform's notice, §12.7 a;
  *    «đổi bậc qua lịch đổi giá có báo trước 15 ngày», §13.4 item 4). A new step, a larger discount, or
  *    a step for new buyers only may start today;
@@ -83,12 +85,14 @@ final readonly class ScheduleDiscountRule
                 if ((clone $step)->whereRaw('effective_from > now()')->exists()) {
                     throw new CatalogChangeRejected('schedule_pending', ['group' => $groupKey]);
                 }
-                // the step in force for customers already in the group: a `new_only` step never reaches them
+                // the step in force for those who renew now, for the trail
                 $current = (clone $step)->where('apply_to', 'renewal')->whereRaw('effective_from <= now()')
                     ->orderByDesc('effective_from')->orderByDesc('id')->first();
+                // the largest discount any customer may hold: every row that is or was in force, new_only included
+                $held = (clone $step)->whereRaw('effective_from <= now()')->max('discount_bp');
 
                 $notice = null;
-                if ($current instanceof stdClass && $discountBp < Cast::int($current->discount_bp) && $applyTo === 'renewal'
+                if ($held !== null && $discountBp < Cast::int($held) && $applyTo === 'renewal'
                     && self::customers(Cast::string($groupKey)) > 0) {
                     $notice = CatalogSettings::noticeDays();
                     $earliest = CarbonImmutable::now()->addDays($notice);
