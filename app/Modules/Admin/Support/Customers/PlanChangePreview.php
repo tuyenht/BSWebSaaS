@@ -53,7 +53,7 @@ final readonly class PlanChangePreview
             $own = $planId === null ? [] : Cast::arr($grants->get($planId)?->pluck('value', 'feature_key')->all());
             $values = [];
             foreach (FeatureRegistry::onPlans() as $key => $feature) {
-                $values[$key] = array_key_exists($key, $own) ? self::coerce($own[$key], $feature['kind']) : $feature['default'];
+                $values[$key] = array_key_exists($key, $own) ? FeatureRegistry::read($own[$key], $key) : $feature['default'];
             }
             $out[$planId ?? ''] = $values;
         }
@@ -182,10 +182,5 @@ final readonly class PlanChangePreview
     private static function num(int $n): string
     {
         return (string) Number::format($n, locale: app()->getLocale());
-    }
-
-    private static function coerce(mixed $value, string $kind): bool|int
-    {
-        return $kind === 'limit' ? (is_numeric($value) ? (int) $value : 0) : (bool) $value;
     }
 }

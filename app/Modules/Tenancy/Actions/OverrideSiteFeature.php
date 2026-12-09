@@ -37,11 +37,12 @@ final readonly class OverrideSiteFeature
 {
     /**
      * @param  int|null  $actorUserId  who made the change, for the customer's history; null from the console
+     * @param  string|null  $reason  why, for the customer's history row (a release step names its rule); null: none
      * @return bool|int|null the override this replaced or removed; null when there was none
      *
      * @throws FeatureChangeRejectedException unknown_feature · wrong_kind · customer_wide
      */
-    public function handle(string $key, bool|int|null $value, ?int $actorUserId = null): bool|int|null
+    public function handle(string $key, bool|int|null $value, ?int $actorUserId = null, ?string $reason = null): bool|int|null
     {
         $feature = FeatureRegistry::all()[$key] ?? null;
 
@@ -75,7 +76,7 @@ final readonly class OverrideSiteFeature
             SiteFeature::query()->updateOrCreate(['feature_key' => $key], ['value' => $value]);
         }
 
-        $this->recordHistory($key, $value, $actorUserId);
+        $this->recordHistory($key, $value, $actorUserId, $reason);
 
         return $was;
     }
@@ -90,7 +91,7 @@ final readonly class OverrideSiteFeature
         DB::select("select pg_advisory_xact_lock(hashtextextended('site_feature:' || current_setting('app.current_site_id', true) || ':' || ?, 0))", [$key]);
     }
 
-    private function recordHistory(string $key, bool|int|null $value, ?int $actorUserId): void
+    private function recordHistory(string $key, bool|int|null $value, ?int $actorUserId, ?string $reason): void
     {
         // sites is platform-wide (D6): read as is, the current website's own row.
         $site = Site::query()->withTrashed()->findOrFail(app(CurrentSite::class)->id(), ['id', 'tenant_id', 'ulid', 'name']);
@@ -99,6 +100,7 @@ final readonly class OverrideSiteFeature
             'tenant_id' => $site->tenant_id,
             'kind' => TenantHistory::KIND_FEATURE_OVERRIDDEN,
             'actor_user_id' => $actorUserId,
+            'reason' => $reason,
             'meta' => ['site' => $site->ulid, 'site_name' => $site->name, 'feature' => $key, 'value' => $value],
         ]);
     }

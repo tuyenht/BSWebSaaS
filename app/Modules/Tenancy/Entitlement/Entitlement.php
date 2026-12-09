@@ -384,20 +384,12 @@ final class Entitlement
     }
 
     /**
-     * Coerce a stored jsonb value to the feature's declared kind (boolean grant vs numeric limit). A limit
-     * is a number or a numeric string, read as PHP reads it (through a double unless it is a whole
-     * number), held within 0…LIMIT_MAX and cut to a whole number; anything else 0. limitSql() is this
-     * rule in SQL.
+     * Coerce a stored jsonb value to the feature's declared kind (FeatureRegistry::read(): a limit held
+     * within 0…LIMIT_MAX, a switch its truth value). limitSql() is this rule in SQL.
      */
     private function coerce(mixed $value, string $key): bool|int
     {
-        $kind = FeatureRegistry::all()[$key]['kind'] ?? 'boolean';
-
-        if ($kind === 'limit') {
-            return is_numeric($value) ? (int) max(0, min(FeatureRegistry::LIMIT_MAX, $value + 0)) : 0;
-        }
-
-        return (bool) $value;
+        return FeatureRegistry::read($value, $key);
     }
 
     public function siteIsActive(): bool

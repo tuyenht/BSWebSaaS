@@ -15,7 +15,8 @@ use Illuminate\Support\Facades\DB;
 /**
  * Set what a plan grants, as ONE whole table (design.md §15.2): a feature in the table is granted
  * with that value, a feature left out is no longer granted and falls back to its default. The
- * single write path to `plan_features`.
+ * write path to `plan_features`; the only other one, AddPlanFeatures, adds features a plan does not
+ * hold yet and never changes or removes one.
  *
  * Every entry is checked before anything is written — the feature exists, a switch takes
  * true/false, a limit a whole number from 0 to 999,999,999 — so a refused table changes nothing.

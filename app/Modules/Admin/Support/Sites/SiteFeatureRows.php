@@ -97,7 +97,7 @@ final readonly class SiteFeatureRows
 
         // Languages bought for this website add to the language limit (Entitlement::localeLimit), so
         // its usage is over only past both together.
-        $extra = array_key_exists('locales.extra', $own) ? (int) self::coerce($own['locales.extra'], 'limit') : (int) FeatureRegistry::default('locales.extra');
+        $extra = array_key_exists('locales.extra', $own) ? (int) FeatureRegistry::read($own['locales.extra'], 'locales.extra') : (int) FeatureRegistry::default('locales.extra');
 
         $rows = [];
         foreach (FeatureRegistry::listed() as $key => $feature) {
@@ -109,7 +109,7 @@ final readonly class SiteFeatureRows
                 array_key_exists($key, $pool) => $pool[$key],
                 default => ($wide ? $customerValues : $planValues)[$key] ?? $feature['default'],
             };
-            $mine = ! $wide && array_key_exists($key, $own) ? self::coerce($own[$key], $feature['kind']) : null;
+            $mine = ! $wide && array_key_exists($key, $own) ? FeatureRegistry::read($own[$key], $key) : null;
             $value = $mine ?? $plan;
             $n = $used[$key] ?? null;
             $limit = $key === 'locales.max' ? Entitlement::localeLimitOf((int) $value, $extra) : (int) $value;
@@ -169,10 +169,5 @@ final readonly class SiteFeatureRows
                 ->where('workflows.is_active', true)
                 ->whereIn('workflows.template', WorkflowTemplateRegistry::keys()))
             ->selectRaw('count(*)');
-    }
-
-    private static function coerce(mixed $value, string $kind): bool|int
-    {
-        return $kind === 'limit' ? (is_numeric($value) ? (int) $value : 0) : (bool) $value;
     }
 }

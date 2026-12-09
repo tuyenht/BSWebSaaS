@@ -99,6 +99,30 @@ final class FeatureRegistry
             // form's lead is sent from the server either way (the page after a form post prints no tags).
             // Off by default; a plan or a super_admin turns it on, so it can be free or sold on top.
             'tracking.server_side' => ['name' => 'Theo dõi gửi từ máy chủ', 'kind' => 'boolean', 'default' => false, 'scope' => 'site'],
+            // AI image generations per calendar month, pooled over the customer's websites as the AI words
+            // are. Nothing generates or charges an image yet, so 0 by default takes nothing from anyone; a
+            // plan built from the sales catalog carries its included images (PlanComposition).
+            'ai.images_monthly' => ['name' => 'Số ảnh AI mỗi tháng', 'kind' => 'limit', 'default' => 0, 'scope' => 'tenant', 'pooled' => self::AI_PER_WEBSITE],
+            // The features below are sold through the sales catalog (billing-catalog.json) and declared
+            // only: no code reads them yet. Customers from before them keep what they used freely
+            // (billing:keep-existing-features writes it for their plans and for websites with no plan)
+            // before any code starts checking one.
+            // Pages of its own a website may have (the one-page site: 1; the multi-page site: 30).
+            'site.pages_max' => ['name' => 'Số trang riêng tối đa', 'kind' => 'limit', 'default' => 1, 'scope' => 'site'],
+            // The content sections a website may run.
+            'sections.news' => ['name' => 'Mục Tin tức', 'kind' => 'boolean', 'default' => false, 'scope' => 'site'],
+            'sections.services' => ['name' => 'Mục Dịch vụ', 'kind' => 'boolean', 'default' => false, 'scope' => 'site'],
+            'sections.projects' => ['name' => 'Mục Dự án, công trình', 'kind' => 'boolean', 'default' => false, 'scope' => 'site'],
+            'sections.jobs' => ['name' => 'Mục Tuyển dụng', 'kind' => 'boolean', 'default' => false, 'scope' => 'site'],
+            'sections.documents' => ['name' => 'Mục Thư viện tài liệu', 'kind' => 'boolean', 'default' => false, 'scope' => 'site'],
+            // The products module and the contact forms with their inbox, as sold (the modules' own keys in
+            // ModuleCatalog still decide what the admin shows).
+            'module.catalog' => ['name' => 'Sản phẩm', 'kind' => 'boolean', 'default' => false, 'scope' => 'site'],
+            'module.contacts' => ['name' => 'Biểu mẫu và hộp thư khách', 'kind' => 'boolean', 'default' => false, 'scope' => 'site'],
+            // The floating contact buttons and support bar.
+            'contact.floating' => ['name' => 'Nút liên hệ nổi', 'kind' => 'boolean', 'default' => false, 'scope' => 'site'],
+            // The tracking and marketing tool integrations («Tích hợp & theo dõi»).
+            'tracking.integrations' => ['name' => 'Tích hợp và theo dõi', 'kind' => 'boolean', 'default' => false, 'scope' => 'site'],
         ];
     }
 
@@ -181,6 +205,22 @@ final class FeatureRegistry
         }
 
         return is_numeric($value) && (int) $value >= 0 ? (int) $value : 20_000;
+    }
+
+    /**
+     * A stored value (plan_features / site_features `value`, decoded) read as the kind $key declares: a
+     * limit is a number or a numeric string, read as PHP reads it (through a double unless it is a whole
+     * number), held within 0…LIMIT_MAX and cut to a whole number, anything else 0; a switch is its truth
+     * value. An unknown key reads as a switch. Entitlement and the screens that show a stored value read
+     * it through this, so the two never differ.
+     */
+    public static function read(mixed $value, string $key): bool|int
+    {
+        if ((self::all()[$key]['kind'] ?? 'boolean') === 'limit') {
+            return is_numeric($value) ? (int) max(0, min(self::LIMIT_MAX, $value + 0)) : 0;
+        }
+
+        return (bool) $value;
     }
 
     /** The fail-closed default for a feature, or false for an unknown key. */

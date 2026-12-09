@@ -331,6 +331,7 @@ Cột: `item_id` PK FK, `active_count` int CHECK ≥ 0, `updated_at`.
 - **Tính năng mua thêm theo website** (+1 ngôn ngữ, +1 tên miền, +5 GB) ghi vào các khóa `*.extra` của `site_features`. Đây đúng là mẫu `locales.extra` đã có (`Entitlement.php:125`: phần mua cộng vào gói, không thay). `ApplyPaidCheckout` và lệnh gia hạn là người ghi duy nhất của các khóa `*.extra`; giá trị = tổng số lượng các thuê bao tính năng đang chạy.
 - **`sites.max`:** với «1 gói = 1 website», số website do số gói quyết định. Khóa này chỉ còn dùng cho gói Đại lý. Thêm khóa tài khoản `sites.free_max` (mặc định 1) để chặn lạm dụng gói Miễn phí. Mặc định này cần owner chốt.
 - **Hạn mức AI tài khoản:** đổi khóa `ai.words_monthly` và `ai.images_monthly` sang kiểu «cộng dồn». Giá trị = tổng giá trị gói của mọi website `active` của khách + tổng gói AI tháng đang chạy (§3).
+  - **Đã làm (PR 3, bước 3c–3d, theo khuyến nghị 1–3 trên #1312):** hai khóa là `pooled` trong FeatureRegistry, Entitlement đọc bằng một câu SQL gộp theo khách (`Entitlement::poolExpression`). Website `active`, không trong thùng rác, được nhóm theo gói nó mang (`sites.plan_id`, không có thì gói của khách). Gói có công tắc nội bộ `ai.quota_per_website` bật (mọi gói dựng từ danh mục, trừ Dùng thử) cộng giá trị **một lần cho mỗi website active**. Gói khác (gói cũ chưa dựng từ danh mục, gói Dùng thử, hoặc không có gói: mặc định) cộng **một lần cho mỗi khách**, dù bao nhiêu website mang nó. Khách không có website active nào: tính gói của khách một lần. Không có ghi đè theo website. Mặc định: từ AI = `bs-ai.words_monthly` (20.000), ảnh AI = 0 (chưa có chỗ nào tiêu lượt ảnh). Phần «gói AI tháng đang chạy» chưa có: vào PR6.
 
 ---
 
@@ -343,7 +344,7 @@ Hiện trạng đã kiểm:
 - Chưa có bảng lô và chưa có thứ tự trừ.
 
 Đề xuất:
-1. **Hạn mức tháng** (truyền làm `p_limit`) = Σ giá trị AI của gói ở mọi website đang hoạt động + Σ (units × quantity) của các gói AI tháng `active` trong tháng đó. Tính bằng một truy vấn gộp theo `tenant_id`.
+1. **Hạn mức tháng** (truyền làm `p_limit`) = Σ giá trị AI của gói ở mọi website đang hoạt động + Σ (units × quantity) của các gói AI tháng `active` trong tháng đó. Tính bằng một truy vấn gộp theo `tenant_id`. Phần gói đã làm theo §2.4 (gói cũ và Dùng thử tính một lần cho mỗi khách); phần gói AI tháng vào PR6.
 2. **Lô mua một lần không bao giờ do bên gọi truyền vào.** `ai_usage_monthly` thêm hai cột `words_from_lots`, `images_from_lots` (bigint, CHECK ≥ 0, mặc định 0): phần đã dùng trong tháng được trả bằng lô. Đây là thay đổi trên bảng sổ đã có, đi cùng PR6.
    - **Phần đã dùng trong hạn mức tháng** = `used − from_lots`.
    - **Còn được dùng** = `max(0, hạn_mức_tháng − (used − from_lots))` + `Σ units_left` của lô còn hạn.
@@ -716,6 +717,7 @@ Ký hiệu bảng canvas dùng trong văn bản này:
 - Chi phí biên theo tính năng lưu ở `billing_item_costs` như §4 đã đề xuất.
 
 **12.3 Khóa FeatureRegistry.** Dùng lại `locales.extra` (mua thêm ngôn ngữ), `ai.words_monthly`, `module.catalog`, `module.contacts`. Khóa mới đề xuất: `site.pages_max`, `sections.{news,services,projects,jobs,documents}`, `forms.attachments`, `contact.floating`, `contact.chat`, `tracking.integrations`. **`forms.attachments` khóa một tính năng đã chạy** (ô tệp trong biểu mẫu, 23/11): migration phải đặt `site_features` = true cho mọi website đang có biểu mẫu chứa ô tệp trước khi khóa có hiệu lực (giữ quyền cho khách cũ).
+- **Đã thêm ở PR 3 bước 3d (khuyến nghị 4–5 trên #1312):** `ai.images_monthly` (limit, khách, cộng dồn, mặc định 0); `site.pages_max` (limit, website, mặc định 1); `sections.{news,services,projects,jobs,documents}`, `module.catalog`, `module.contacts`, `contact.floating`, `tracking.integrations` (công tắc, website, mặc định tắt). Chỉ khai báo: chưa mã nào đọc. Khách cũ giữ quyền đang dùng: lệnh một lần `billing:keep-existing-features` ghi bật / `site.pages_max` = 999.999.999 cho mọi gói chưa dựng từ danh mục và ghi đè website cho website không có gói (lý do trong lịch sử khách). Lệnh `billing:rederive-plans` dựng lại bảng các gói đã dựng từ danh mục. Chưa thêm: `sections.legal_documents` (sắp có, COUNCIL riêng), `forms.attachments` (bước 3e), `forms.cv` (COUNCIL riêng), `trial.*` và `seo.indexable` (bước 3f). Vì vậy gói «Doanh nghiệp + Sản phẩm» và «Dùng thử» vẫn bị từ chối khi dựng (`forms.attachments`, các khóa `trial.*`) cho tới 3e–3f.
 
 **12.4 Mục §10 đã xử lý trên canvas (1796716836 → 1796718731).**
 - Mỗi gói một website: `sites.max = 1` cho 6 gói ngành; bảng 30 và «Hạn ngạch AI» đổi chữ «gói thuộc khách hàng» thành «mỗi website một gói»; nút «Tạo website mới» báo cần chọn gói riêng.
@@ -840,7 +842,7 @@ Hội đồng: DBA · Laravel · Thanh toán/kế toán · Bảo mật. Mỗi m�
    - tên bảng cha là `subscriptions`;
    - bảng cha đã miễn RLS (owner ký), nên bảng con có RLS thì console nền tảng đọc thành phần sẽ bị chặn (fail-closed khi không có ngữ cảnh website).
    → **`subscription_items (id, subscription_id FK CASCADE, feature_item_id FK RESTRICT, qty smallint CHECK 1..20)`**, UNIQUE `(subscription_id, feature_item_id)` (index này dẫn đầu bằng `subscription_id` cho đường xóa CASCADE, §3.1) và index `(feature_item_id)` cho kiểm RESTRICT; **không có `site_id`** (website suy từ bảng cha). Đây là bảng D6 thường như `plan_features`, nên không cần mở rộng ngoại lệ RLS đã ký.
-3. AI kèm gói (§12.1): hai cột `ai_words_monthly`/`ai_images_monthly` trên `billing_items` là **đầu vào**; `plan_features` là đầu ra do `SavePlanComposition` sinh, nên chỉ có một nguồn. Khóa `ai.images_monthly` **chưa có** trong FeatureRegistry (trên main chỉ có `ai.words_monthly`): thêm ở PR Entitlement.
+3. AI kèm gói (§12.1): hai cột `ai_words_monthly`/`ai_images_monthly` trên `billing_items` là **đầu vào**; `plan_features` là đầu ra do `SavePlanComposition` sinh, nên chỉ có một nguồn. Khóa `ai.images_monthly` **chưa có** trong FeatureRegistry (trên main chỉ có `ai.words_monthly`): thêm ở PR Entitlement. (Đã thêm ở PR 3 bước 3d.)
 4. Bậc giảm giá dùng một bảng chung thay cho cấu hình `billing.custom_tiers` của §12.8. Lý do: owner muốn đổi bậc qua lịch đổi giá có báo trước 15 ngày, mà cấu hình thì không có ngày hiệu lực hay lịch sử.
    - **`billing_discount_groups`** (D6, nhỏ): `key` citext PK (`custom_pack`, `content_updates`…), `min_order_qty` smallint NULL CHECK ≥ 1 («đặt tối thiểu 3 mục/lần», tính chung mọi mặt hàng trong nhóm), `created_at`.
    - `billing_items` thêm `discount_group` citext NULL FK `billing_discount_groups` RESTRICT: bài, sản phẩm và các phụ phí ngôn ngữ cùng nhóm `content_updates` nên «từ 10 mục» đếm chung.
