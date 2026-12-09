@@ -6,6 +6,7 @@ namespace App\Modules\Tenancy\Models;
 
 use App\Modules\Shared\Concerns\HasUlidColumn;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Concerns\RefusesMassAssignedPlan;
 use App\Modules\Tenancy\Support\ContactPhone;
 use App\Modules\Tenancy\Support\CustomerCode;
 use Illuminate\Database\Eloquent\Casts\Attribute;
@@ -24,7 +25,7 @@ use Illuminate\Validation\ValidationException;
  * @property string $ulid
  * @property string $name
  * @property string $status
- * @property int|null $plan_id
+ * @property int|null $plan_id written only by ChangeCustomerPlan; never mass assigned (RefusesMassAssignedPlan)
  * @property int $customer_no
  * @property string|null $contact_phone stored as +84901234567; set it in any typed form (ContactPhone)
  * @property-read string|null $customer_code null when customer_no was not selected
@@ -32,6 +33,7 @@ use Illuminate\Validation\ValidationException;
 final class Tenant extends Model
 {
     use HasUlidColumn;
+    use RefusesMassAssignedPlan;
     use SoftDeletes;
 
     #[\Override]

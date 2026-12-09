@@ -14,6 +14,7 @@ use App\Modules\Tenancy\Models\Plan;
 use App\Modules\Tenancy\Models\Tenant;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -402,6 +403,34 @@ it('never discards a plan that is or was on sale, that a customer (a removed one
         ->assertSet('toastTone', 'error');
     expect(Plan::query()->whereKey($copy->id)->exists())->toBeTrue()
         ->and(plAudits('tenancy.plan.discarded'))->toBe(0);
+});
+
+it('never discards a plan a website is on (a removed one too), and the database refuses deleting it any other way', function (): void {
+    $staff = plStaff('billing');
+    $admin = DB::connection('pgsql_admin');
+    $live = plPlan('Website đang dùng', false);
+    $trashed = plPlan('Website đã xóa dùng', false);
+    // only the websites carry these plans here (their customer is on none), to show the website check alone
+    $admin->table('sites')->where('id', 1)->update(['plan_id' => $live->id]);
+    $admin->table('sites')->where('id', 2)->update(['plan_id' => $trashed->id, 'deleted_at' => now()]);
+
+    foreach ([$live, $trashed] as $plan) {
+        expect(fn () => app(PlatformPlans::class)->discardCopy($staff, $plan->fresh(), ['name' => $plan->name, 'features' => PlanCatalog::grantsOf($plan)]))
+            ->toThrow(PlanChangeRejectedException::class, 'plan_in_use');
+    }
+    expect(Plan::query()->whereKey([$live->id, $trashed->id])->count())->toBe(2)
+        ->and(plAudits('tenancy.plan.discarded'))->toBe(0);
+
+    // past the app, the key refuses the delete (RESTRICT, 23503) rather than strip the website of its plan
+    $admin->table('billing_items')->whereIn('plan_id', [$live->id, $trashed->id])->delete();
+    $code = null;
+    try {
+        $admin->transaction(fn () => $admin->table('plans')->where('id', $live->id)->delete());
+    } catch (QueryException $e) {
+        $code = $e->getCode();
+    }
+    expect($code)->toBe('23503')
+        ->and($admin->table('sites')->where('id', 1)->value('plan_id'))->toBe($live->id);
 });
 
 it('keeps a copy someone renamed or gave other features to before Hoàn tác', function (): void {
