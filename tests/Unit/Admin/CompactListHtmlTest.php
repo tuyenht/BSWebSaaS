@@ -25,9 +25,11 @@ it('makes a run of white space between two tags one character, a line break when
     expect($out)->toBe("<div wire:id=\"x\"><ul>\n<li>a</li> <li>b</li>\n</ul></div>");
 });
 
-it('leaves text with words, <pre>, <textarea>, <script>, <style> and comments as they are', function () {
-    $keep = "<p>two  words   here</p><pre>\n  a    b\n</pre><textarea>  x\n\n  y</textarea>"
-        ."<script>if (a  &&  b) {\n    go()\n}</script><style>.a  >  .b { color:  red }</style><!--  a\n\n  note  -->";
+it('leaves text with words, <pre>, <textarea>, <script>, <style>, comments and a quoted value as they are', function () {
+    // each holds tags or white space between tags that the rules would change anywhere else
+    $keep = "<p>two  words   here</p><pre><b>a</b>   <i>b</i>\n\n</pre><textarea>  <b>x</b>\n\n  <i>y</i></textarea>"
+        ."<script>if (a  <  b) {\n    go()\n}</script><style>.a  <  .b { color:  red }</style><!--  <b>a</b>\n\n  <i>note</i>  -->"
+        .'<p data-class="a  b">x</p>';
     $out = CompactListHtml::apply('<div wire:id="x">'.$keep.'</div>');
 
     expect($out)->toBe('<div wire:id="x">'.$keep.'</div>');
@@ -69,4 +71,15 @@ it('sends a list holding another Livewire component as it is, since that one is 
     $html = "<div wire:id=\"x\">\n    <div wire:id=\"y\">  <svg><path d=\"M1 1\"/></svg><svg><path d=\"M1 1\"/></svg></div>\n</div>";
 
     expect(CompactListHtml::apply($html))->toBe($html);
+});
+
+it('keeps the shared icon paths in a hidden <svg> that screen readers skip and Livewire keys by its content', function () {
+    $out = CompactListHtml::apply('<div wire:id="x"><svg><path d="M1 1"/></svg><svg><path d="M1 1"/></svg></div>');
+    $defs = '<path id="lmi-'.substr(md5('M1 1'), 0, 10).'" d="M1 1"/>';
+
+    expect($out)->toContain('<svg aria-hidden="true" focusable="false" width="0" height="0" style="position:absolute" wire:key="lmi-'.md5($defs).'"><defs>'.$defs.'</defs></svg></div>');
+});
+
+it('sends text with no closing tag as it is', function () {
+    expect(CompactListHtml::apply("<div wire:id=\"x\">\n   <br>\n   <br>"))->toBe("<div wire:id=\"x\">\n   <br>\n   <br>");
 });
