@@ -19,8 +19,8 @@ use Illuminate\Support\Facades\DB;
  * spec §2.2 b, §4, §12.2): integer VND, before tax, per month for a monthly item, per purchase for a
  * one-off. It is the price floor's input (PriceFloor). A cost is never edited or cancelled: a new row
  * from a later date replaces it. A date in the past would change the floor of prices already saved, so
- * it is refused (a minute of slack for the time the form took). "Now" is the database's, taken after the
- * item's lock and stored to the microsecond (Catalog::now), like a price's.
+ * it is refused (a minute of slack for the time the form took). "Now" is the database's clock read after
+ * the item's lock (clock_timestamp(), Catalog::now) and stored to the microsecond, like a price's.
  */
 final readonly class RecordItemCost
 {
@@ -59,7 +59,7 @@ final readonly class RecordItemCost
             ]);
 
             Catalog::audit($actor, 'billing.cost.recorded', [
-                'item' => $item->code, 'cost_vnd' => $costVnd, 'effective_from' => $at->toIso8601String(),
+                'item' => $item->code, 'cost_vnd' => $costVnd, 'effective_from' => Catalog::at($at),
             ]);
         });
     }

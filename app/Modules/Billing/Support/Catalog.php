@@ -16,8 +16,8 @@ use stdClass;
 
 /**
  * Reads shared by the catalog's Actions (billing-pricing-spec §2.2 b): an item by its code, the price in
- * force (the newest row not cancelled with effective_from ≤ now) and the schedule (the one future row
- * not cancelled). Small, indexed lookups: UNIQUE code, (item_id, effective_from DESC, id DESC).
+ * force (the newest row not cancelled with effective_from ≤ the database's clock) and the schedule (the
+ * one later row not cancelled). "Now" is clock_timestamp() (see now()). Small, indexed lookups: UNIQUE code, (item_id, effective_from DESC, id DESC).
  */
 final class Catalog
 {
@@ -38,15 +38,19 @@ final class Catalog
     }
 
     /**
-     * "Now" for a catalog write: the database's clock for the caller's transaction (now(), its start), to
-     * the microsecond. Every read of what is in force compares with that same now(), so a row written from
-     * it is in force for the rest of the transaction (a feature priced and a plan checked against it in
-     * one save), and two transactions never take the same instant. PHP's clock is never used: it runs
-     * apart from the transaction's, and a bound date loses its microseconds (at()).
+     * "Now" for a catalog write: the database's clock when it is read (clock_timestamp()), to the
+     * microsecond. Callers read it after their lock, and every check of what is in force or still pending
+     * compares with clock_timestamp() too, never with now() (the transaction's start): a row that a save
+     * begun later committed before this lock is then in force here, not pending. A row written from it is
+     * in force for the rest of the transaction (a feature priced and a plan checked against it in one
+     * save), and two writes of one item read two instants. PHP's clock is never used: it runs apart from
+     * the database's, and a bound date loses its microseconds (at()). The database's own guard
+     * (billing_dated_row_guard) refuses an insert more than five minutes before now(), which this clock
+     * never is.
      */
     public static function now(): CarbonImmutable
     {
-        return CarbonImmutable::parse(Cast::string(DB::scalar('select now()')))->utc();
+        return CarbonImmutable::parse(Cast::string(DB::scalar('select clock_timestamp()')))->utc();
     }
 
     /**
@@ -77,7 +81,40 @@ final class Catalog
     }
 
     /**
-     * The price in force: the newest row not cancelled with effective_from ≤ now. With $applyTo
+     * Locks items until the caller's transaction ends, in one pass in id order: those of $update for
+     * update, the others of $share shared (an id in both is locked for update). One statement for each
+     * run of ids taken the same way, so the rows are still taken in id order and two writers locking
+     * overlapping items never wait on each other in a circle.
+     *
+     * @param  list<int>  $update
+     * @param  list<int>  $share
+     */
+    public static function lockItemIds(array $update, array $share = []): void
+    {
+        $mode = array_fill_keys($share, false);
+        foreach ($update as $id) {
+            $mode[$id] = true;
+        }
+        ksort($mode);
+
+        /** @var list<array{0: bool, 1: list<int>}> $runs */
+        $runs = [];
+        foreach ($mode as $id => $forUpdate) {
+            $last = count($runs) - 1;
+            if ($last >= 0 && $runs[$last][0] === $forUpdate) {
+                $runs[$last][1][] = $id;
+            } else {
+                $runs[] = [$forUpdate, [$id]];
+            }
+        }
+        foreach ($runs as [$forUpdate, $ids]) {
+            $query = DB::table('billing_items')->whereIn('id', $ids)->orderBy('id');
+            ($forUpdate ? $query->lockForUpdate() : $query->sharedLock())->pluck('id');
+        }
+    }
+
+    /**
+     * The price in force: the newest row not cancelled with effective_from ≤ clock_timestamp(). With $applyTo
      * `renewal`, only a row that reaches customers already on the item when they renew (§5). Not the
      * base of a rise: a customer may hold any earlier price (SchedulePrice).
      */
@@ -85,16 +122,17 @@ final class Catalog
     {
         $row = DB::table('billing_item_prices')->where('item_id', $itemId)->whereNull('cancelled_at')
             ->when($applyTo !== null, fn (Builder $q): Builder => $q->where('apply_to', $applyTo))
-            ->whereRaw('effective_from <= now()')
+            ->whereRaw('effective_from <= clock_timestamp()')
             ->orderByDesc('effective_from')->orderByDesc('id')->first();
 
         return $row instanceof stdClass ? $row : null;
     }
 
+    /** The schedule waiting: the row not cancelled with effective_from > clock_timestamp(). */
     public static function pendingPrice(int $itemId): ?stdClass
     {
         $row = DB::table('billing_item_prices')->where('item_id', $itemId)->whereNull('cancelled_at')
-            ->whereRaw('effective_from > now()')
+            ->whereRaw('effective_from > clock_timestamp()')
             ->orderBy('effective_from')->first();
 
         return $row instanceof stdClass ? $row : null;

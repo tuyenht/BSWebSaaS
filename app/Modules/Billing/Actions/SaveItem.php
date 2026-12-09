@@ -46,10 +46,13 @@ use stdClass;
  * it yet): a change that would remove or lower a key of a plan with customers is refused
  * (plan_customers_lose_features), and a plan the catalog did not compose — every plan that existed
  * before it, kept on its hand-set table (#1312 Q1) — is never derived: giving its item grants of its own
- * would compose it, which is refused while it has customers (plan_has_customers).
+ * would compose it, and taking every grant from a plan composed by them alone would leave it out of
+ * every derivation, so both are refused while it has customers (plan_has_customers). Its included AI is
+ * refused too (plan_not_composed): only a derivation puts it in the plan's table, so the value would be
+ * stored and never reach the plan.
  *
  * Locks follow the catalog's one order (Catalog::lockPlans): the plan rows a change can reach first, then
- * the item. A new item needs its Vietnamese source text (SaveItemText rules), gets a
+ * the item, with the items whose «Gợi ý chọn» it clears, in id order. A new item needs its Vietnamese source text (SaveItemText rules), gets a
  * customer counter at 0 and no price: it is bought only once a price is scheduled (SchedulePrice).
  */
 final readonly class SaveItem
@@ -132,6 +135,15 @@ final readonly class SaveItem
                     Catalog::lockPlans();
                 }
                 $parent = $data['parent'] ?? null;
+                if (($data['is_recommended'] ?? null) === true) {
+                    // the items whose «Gợi ý chọn» this clears, with the parent service, in one pass in id order
+                    $book = $row['book'];
+                    $ids = DB::table('billing_items')->where('kind', $row['kind'])->where('is_recommended', true)
+                        ->where(fn (Builder $q): Builder => $book === null ? $q->whereNull('book') : $q->where('book', $book))
+                        ->when(is_string($parent), fn (Builder $q): Builder => $q->orWhere('code', $parent))
+                        ->pluck('id')->map(fn (mixed $id): int => Cast::int($id))->all();
+                    Catalog::lockItemIds(array_values($ids));
+                }
                 if ($parent !== null) {
                     $parentRow = is_string($parent) ? Catalog::lockItem($parent) : null;
                     if ($parentRow === null || $row['kind'] !== 'service' || $parentRow->kind !== 'service' || $parentRow->parent_item_id !== null) {
@@ -202,7 +214,9 @@ final readonly class SaveItem
      * Locks the item for a change, after the plan rows that change can reach (the catalog's lock order):
      * a plan item's own plan; every plan for a change to what a feature grants or whether it is in every
      * plan or «Sắp có» (the plans it is part of can change until its row is locked, and there are few).
-     * Kind and plan never change, so reading them first, unlocked, is safe.
+     * Setting «Gợi ý chọn» also locks the items of its kind × AI book that hold it now (it clears them),
+     * with the item in one pass in id order, after their plan rows. Kind, plan and book never change, so
+     * reading them first, unlocked, is safe.
      *
      * @param  array<string, mixed>  $data
      *
@@ -210,14 +224,28 @@ final readonly class SaveItem
      */
     private static function lockForChange(string $code, array $data): stdClass
     {
-        $peek = DB::table('billing_items')->where('code', $code)->first(['kind', 'plan_id']);
+        $peek = DB::table('billing_items')->where('code', $code)->first(['id', 'kind', 'plan_id', 'book']);
         if ($peek === null) {
             throw new CatalogChangeRejected('item_not_found', ['code' => $code]);
         }
+        $siblings = ($data['is_recommended'] ?? null) === true
+            ? DB::table('billing_items')->where('kind', $peek->kind)->where('is_recommended', true)->where('id', '<>', $peek->id)
+                ->where(fn (Builder $q): Builder => $peek->book === null ? $q->whereNull('book') : $q->where('book', $peek->book))
+                ->get(['id', 'plan_id'])->all()
+            : [];
         if ($peek->kind === 'plan') {
-            Catalog::lockPlans([Cast::int($peek->plan_id)]);
+            $plans = [Cast::int($peek->plan_id)];
+            foreach ($siblings as $sibling) {
+                $plans[] = Cast::int($sibling->plan_id);
+            }
+            $plans = array_values(array_unique($plans));
+            sort($plans);
+            Catalog::lockPlans($plans);
         } elseif ($peek->kind === 'feature' && array_intersect_key($data, array_flip(['grants', 'is_included_everywhere', 'is_coming_soon'])) !== []) {
             Catalog::lockPlans();
+        }
+        if ($siblings !== []) {
+            Catalog::lockItemIds([Cast::int($peek->id), ...array_map(static fn (stdClass $s): int => Cast::int($s->id), $siblings)]);
         }
 
         return Catalog::lockItem($code);
@@ -266,6 +294,7 @@ final readonly class SaveItem
             }
         }
         $grants = null;
+        $hadGrants = false;
         if (array_key_exists('grants', $data)) {
             $grants = self::grants($data['grants']);
             $was = [];
@@ -273,6 +302,7 @@ final readonly class SaveItem
                 $was[Cast::string($key)] = json_decode(Cast::string($value), false, 4, JSON_THROW_ON_ERROR);
             }
             ksort($was);
+            $hadGrants = $was !== [];
             if ($grants === $was) {
                 $grants = null;
             }
@@ -325,9 +355,19 @@ final readonly class SaveItem
                 throw new CatalogChangeRejected('in_plans_on_sale', ['plans' => $onSale]);
             }
         }
-        if ($grants !== null && $item->kind === 'plan' && ! PlanComposition::isComposed($id) && Catalog::hasCustomers($item)) {
-            // own grants would compose a plan kept on its hand-set table, and derive it over its customers' table
-            throw new CatalogChangeRejected('plan_has_customers', ['plan' => $item->code]);
+        if ($item->kind === 'plan') {
+            $components = DB::table('billing_plan_items')->where('plan_item_id', $id)->exists();
+            $composed = $components || ($grants === null ? DB::table('billing_item_grants')->where('item_id', $id)->exists() : $grants !== []);
+            if ($grants !== null && ($components || $hadGrants) !== $composed && Catalog::hasCustomers($item)) {
+                // own grants would compose a plan kept on its hand-set table, and derive it over its customers'
+                // table; taking them all from a plan composed by them alone would leave it out of every derivation
+                throw new CatalogChangeRejected('plan_has_customers', ['plan' => $item->code]);
+            }
+            if (! $composed && (array_key_exists('ai_words_monthly', $set) || array_key_exists('ai_images_monthly', $set))) {
+                // only a derivation writes the included AI into the plan's table: on a plan kept on its
+                // hand-set table it would be stored and never reach the customers
+                throw new CatalogChangeRejected('plan_not_composed', ['plan' => $item->code]);
+            }
         }
 
         if (($set['is_recommended'] ?? false) === true) {

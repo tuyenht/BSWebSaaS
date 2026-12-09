@@ -24,18 +24,24 @@ use stdClass;
  * force from its date. The rules are dated like prices, so they follow the price rules:
  *
  *  - from now or later (a minute of slack), one schedule at a time per step;
- *  - a smaller discount than one some customer of the group may hold is a price rise for them. A
- *    customer may hold any earlier row of the step, one under `new_only` included, and a new `renewal`
- *    row reaches them all at renewal (§5), so the base is the largest discount of every row of the step
- *    not cancelled that is or was in force, of any apply_to. With `apply_to` `renewal` and
- *    customers on any item of the group, it starts at least N days ahead (the platform's notice, §12.7 a;
- *    «đổi bậc qua lịch đổi giá có báo trước 15 ngày», §13.4 item 4). A new step, a larger discount, or
- *    a step for new buyers only may start today;
- *  - the catalog version moves on and the trail gets one line, in the same transaction.
+ *  - a renewal row (`apply_to` `renewal`) in a group someone is on (any item of it, by the live check
+ *    of Catalog::withCustomers, not the nightly counters alone) can make their next renewal dearer, so
+ *    it starts at least N days ahead (the platform's notice, §12.7 a; «đổi bậc qua lịch đổi giá có báo
+ *    trước 15 ngày», §13.4 item 4), unless it is a step that customers
+ *    already hold and it keeps or raises their discount. A customer may hold any earlier row of the
+ *    step, one under `new_only` included, and a new `renewal` row reaches them all at renewal (§5), so
+ *    the base is the largest discount of the rows of the step not cancelled that are or were in force
+ *    from the newest renewal row on, of any apply_to. A step new to the group needs the notice: a
+ *    threshold above the others with a smaller discount lowers what those who reach it get, as the
+ *    discounts within a basis are not added (the highest step reached applies). So does every new or
+ *    changed `cap` row: the cap bounds the whole group's discount. A row for new buyers only, a larger
+ *    discount on a step held, and any row in a group nobody is on may start today;
+ *  - the catalog version moves on and the trail gets one line, in the same transaction; the version row
+ *    is the last row this locks.
  *
  * The group row is locked from the checks to the insert, so two staff never schedule the same step at once.
- * "Now" is the database's, taken after that lock and stored to the microsecond (Catalog::now), like a
- * price's.
+ * "Now" is the database's clock read after that lock (clock_timestamp(), Catalog::now) and stored to the
+ * microsecond, and the step's rows in force or pending are read against that clock, like a price's.
  */
 final readonly class ScheduleDiscountRule
 {
@@ -82,23 +88,24 @@ final readonly class ScheduleDiscountRule
 
                 $step = DB::table('billing_discount_rules')->where('group_key', $groupKey)->where('basis', $basis)
                     ->where('min_value', $minValue)->whereNull('cancelled_at');
-                if ((clone $step)->whereRaw('effective_from > now()')->exists()) {
+                if ((clone $step)->whereRaw('effective_from > clock_timestamp()')->exists()) {
                     throw new CatalogChangeRejected('schedule_pending', ['group' => $groupKey]);
                 }
                 // the step in force for those who renew now, for the trail
-                $current = (clone $step)->where('apply_to', 'renewal')->whereRaw('effective_from <= now()')
+                $current = (clone $step)->where('apply_to', 'renewal')->whereRaw('effective_from <= clock_timestamp()')
                     ->orderByDesc('effective_from')->orderByDesc('id')->first();
                 // the largest discount a customer may hold: customers renew onto the newest renewal step, so they
                 // hold it or a step in force after it (new_only included), never an older one
                 $held = $current === null
-                    ? (clone $step)->whereRaw('effective_from <= now()')->max('discount_bp')
-                    : (clone $step)->whereRaw('effective_from <= now()')
+                    ? (clone $step)->whereRaw('effective_from <= clock_timestamp()')->max('discount_bp')
+                    : (clone $step)->whereRaw('effective_from <= clock_timestamp()')
                         ->whereRaw('(effective_from, id) >= (?::timestamptz, ?)', [$current->effective_from, $current->id])
                         ->max('discount_bp');
 
+                // only a step customers already hold, kept or raised, never makes a renewal dearer
+                $kept = $basis !== 'cap' && $held !== null && $discountBp >= Cast::int($held);
                 $notice = null;
-                if ($held !== null && $discountBp < Cast::int($held) && $applyTo === 'renewal'
-                    && self::customers(Cast::string($groupKey)) > 0) {
+                if (! $kept && $applyTo === 'renewal' && self::hasCustomers(Cast::string($groupKey))) {
                     $notice = CatalogSettings::noticeDays();
                     $earliest = $now->addDays($notice);
                     if ($at->lt($earliest)) {
@@ -115,7 +122,7 @@ final readonly class ScheduleDiscountRule
                 Catalog::audit($actor, 'billing.discount.scheduled', [
                     'group' => $groupKey, 'basis' => $basis, 'min_value' => $minValue, 'discount_bp' => $discountBp,
                     'was_bp' => $current instanceof stdClass ? Cast::int($current->discount_bp) : null, 'apply_to' => $applyTo,
-                    'effective_from' => $at->toIso8601String(), 'notice_days' => $notice, 'catalog_version' => $version,
+                    'effective_from' => Catalog::at($at), 'notice_days' => $notice, 'catalog_version' => $version,
                 ]);
 
                 return ['effective_from' => $at, 'notice_days' => $notice];
@@ -127,10 +134,12 @@ final readonly class ScheduleDiscountRule
         }
     }
 
-    /** Customers on any item of the group (billing_item_counters). */
-    public static function customers(string $groupKey): int
+    /** Whether anyone is on an item of the group now (Catalog::withCustomers: the counters and the live check). */
+    public static function hasCustomers(string $groupKey): bool
     {
-        return Cast::int(DB::table('billing_item_counters as c')->join('billing_items as b', 'b.id', '=', 'c.item_id')
-            ->where('b.discount_group', $groupKey)->sum('c.active_count'));
+        $items = array_values(array_map(static fn (mixed $id): int => Cast::int($id),
+            DB::table('billing_items')->where('discount_group', $groupKey)->orderBy('id')->pluck('id')->all()));
+
+        return Catalog::withCustomers($items) !== [];
     }
 }

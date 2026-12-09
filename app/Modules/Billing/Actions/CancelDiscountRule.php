@@ -36,7 +36,7 @@ final readonly class CancelDiscountRule
                 throw new CatalogChangeRejected('unknown_group', ['group' => $group]);
             }
             $pending = DB::table('billing_discount_rules')->where('group_key', $groupKey)->where('basis', $basis)
-                ->where('min_value', $minValue)->whereNull('cancelled_at')->whereRaw('effective_from > now()')->first();
+                ->where('min_value', $minValue)->whereNull('cancelled_at')->whereRaw('effective_from > clock_timestamp()')->first();
             if ($pending === null) {
                 throw new CatalogChangeRejected('no_schedule', ['group' => $groupKey]);
             }

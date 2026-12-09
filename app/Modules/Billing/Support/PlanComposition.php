@@ -37,8 +37,11 @@ final class PlanComposition
 {
     public static function isComposed(int $planItemId): bool
     {
-        return DB::table('billing_plan_items')->where('plan_item_id', $planItemId)->exists()
-            || DB::table('billing_item_grants')->where('item_id', $planItemId)->exists();
+        // one query either way, so a save costs the same whether the plan is composed yet or not
+        return (bool) DB::scalar(
+            'select exists (select 1 from billing_plan_items where plan_item_id = ?) or exists (select 1 from billing_item_grants where item_id = ?)',
+            [$planItemId, $planItemId],
+        );
     }
 
     /**
@@ -153,8 +156,8 @@ final class PlanComposition
      *
      * Refused, nothing written:
      *  - a plan whose table can no longer be derived (unknown_feature · wrong_kind);
-     *  - a change that would remove a key from, or lower a value of, a plan customers are on
-     *    (plan_customers_lose_features, naming the plans and the keys): what a plan gives the customers
+     *  - a change that would lower what a plan customers are on gives them, a key left out counting as
+     *    the registry's default (lost(); plan_customers_lose_features, naming the plans and the keys): what a plan gives the customers
      *    already on it never shrinks without a rule for it (billing-pricing-spec §12.10).
      *
      * Each plan costs the same few queries whatever the number of keys it grants.
@@ -214,18 +217,22 @@ final class PlanComposition
     }
 
     /**
-     * The keys of $before that $after removes or lowers: a limit made smaller, a switch turned off, or a
-     * value of another kind.
+     * The keys whose value customers would get lower from $after than from $before: a limit made smaller,
+     * a switch turned off, or a value of another kind. Every key of either table is compared, and a key a
+     * table leaves out is what a customer then gets, the registry's default (FeatureRegistry::default, the
+     * value Entitlement falls back to): a plan without `ai.words_monthly` gives 20 000 words, so setting
+     * 5 000 lowers it, and a component granting `users.max` 2 lowers the default of 10.
      *
      * @param  array<string, bool|int>  $before
      * @param  array<string, bool|int>  $after
-     * @return list<string>
+     * @return list<string> sorted
      */
     public static function lost(array $before, array $after): array
     {
         $lost = [];
-        foreach ($before as $key => $was) {
-            $now = $after[$key] ?? null;
+        foreach (array_keys($before + $after) as $key) {
+            $was = $before[$key] ?? FeatureRegistry::default($key);
+            $now = $after[$key] ?? FeatureRegistry::default($key);
             $kept = match (true) {
                 is_bool($was) => is_bool($now) && ($now || ! $was),
                 default => is_int($now) && $now >= $was,
@@ -234,6 +241,7 @@ final class PlanComposition
                 $lost[] = $key;
             }
         }
+        sort($lost);
 
         return $lost;
     }

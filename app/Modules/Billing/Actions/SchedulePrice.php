@@ -24,9 +24,11 @@ use stdClass;
  * row. The item's row is locked from the checks to the insert.
  *
  *  - from now or later: a date in the past would rewrite what customers were charged (a minute of
- *    slack for the time the form took; the database refuses more than five). "Now" is the database's,
- *    taken after the item's lock and stored to the microsecond (Catalog::now), so a price saved without
- *    a date is in force for the rest of its transaction and two saves never start at the same instant;
+ *    slack for the time the form took; the database refuses more than five). "Now" is the database's
+ *    clock read after the item's lock (clock_timestamp(), Catalog::now), stored to the microsecond, and
+ *    what is in force or still pending is read against that clock too: a price saved without a date is
+ *    in force for the rest of its transaction, and a price another save committed before this lock is in
+ *    force here, never mistaken for a schedule waiting;
  *  - one schedule at a time per item (G:665-677): cancel the pending one first;
  *  - a service with price levels has no price of its own («Từ» is its cheapest level, §13.10 item 2);
  *  - «Trả trước 12 tháng chỉ tính» (yearly_months, 9–12) only on a plan (§2.2 a);
@@ -40,9 +42,12 @@ use stdClass;
  *    price for new buyers only, may start today (§5). A customer may hold any earlier price, one bought
  *    under a `new_only` row included, and a new `renewal` row moves every holder of an older price at
  *    renewal (§5): so a rise is a higher monthly price than the lowest price any customer could hold
- *    (every row not cancelled that is or was in force, of any apply_to), or a higher yearly price than
- *    the lowest yearly price of those rows that offer one;
- *  - the catalog version moves on (§13.4.4) and the trail gets one line, in the same transaction.
+ *    (every row not cancelled that is or was in force, of any apply_to), or a higher yearly price
+ *    (price × months, a row without «Trả trước 12 tháng chỉ tính» counted as 12 months) than the lowest
+ *    yearly price of those rows;
+ *  - the catalog version moves on (§13.4.4) and the trail gets one line, in the same transaction. The
+ *    version row is the last row this locks, so a save of several items that locked them all first
+ *    never waits on another save while holding it.
  */
 final readonly class SchedulePrice
 {
@@ -131,7 +136,7 @@ final readonly class SchedulePrice
 
                 Catalog::audit($actor, 'billing.price.scheduled', [
                     'item' => $item->code, 'price_vnd' => $vnd, 'yearly_months' => $yearly, 'tax_code' => $taxCode, 'vat_rate_bp' => $rate,
-                    'apply_to' => $applyTo, 'effective_from' => $from->toIso8601String(), 'floor_vnd' => $floor, 'notice_days' => $notice,
+                    'apply_to' => $applyTo, 'effective_from' => Catalog::at($from), 'floor_vnd' => $floor, 'notice_days' => $notice,
                     'was_vnd' => $current === null ? null : Cast::int($current->price_vnd), 'catalog_version' => $version,
                 ]);
 
@@ -149,8 +154,8 @@ final readonly class SchedulePrice
      * newest `renewal` row, so they hold that row or a newer one: a row in force after it (one bought
      * under a `new_only` row included), never one older (billing-pricing-spec §5,
      * docs/notes/billing-pricing-spec.md:404). The subscriptions are not recorded yet, so the base is the
-     * lowest of those rows, not cancelled and in force: monthly, and yearly (price × months) among the rows
-     * that offer a yearly price. With no `renewal` row in force yet, every row in force counts.
+     * lowest of those rows, not cancelled and in force: monthly, and yearly (price × months, 12 when a row
+     * has no yearly_months, on both sides). With no `renewal` row in force yet, every row in force counts.
      *
      * An item with no such row has no price anyone holds, so nothing is a rise yet: §5 moves a customer
      * only to a `renewal` row newer than the price they hold, and without one there is none to move from.
@@ -159,9 +164,9 @@ final readonly class SchedulePrice
     {
         $held = DB::selectOne(
             'with held as (select id, effective_from, price_vnd, yearly_months, apply_to from billing_item_prices
-                where item_id = ? and cancelled_at is null and effective_from <= now()),
+                where item_id = ? and cancelled_at is null and effective_from <= clock_timestamp()),
             renewal as (select effective_from, id from held where apply_to = \'renewal\' order by effective_from desc, id desc limit 1)
-            select min(price_vnd) as monthly, min(price_vnd * yearly_months) filter (where yearly_months is not null) as yearly
+            select min(price_vnd) as monthly, min(price_vnd * coalesce(yearly_months, 12)) as yearly
             from held where not exists (select 1 from renewal) or (effective_from, id) >= (select effective_from, id from renewal)',
             [$itemId],
         );
@@ -169,8 +174,7 @@ final readonly class SchedulePrice
             return false;
         }
 
-        return $vnd > Cast::int($held->monthly)
-            || ($yearly !== null && $held->yearly !== null && $vnd * $yearly > Cast::int($held->yearly));
+        return $vnd > Cast::int($held->monthly) || $vnd * ($yearly ?? 12) > Cast::int($held->yearly);
     }
 
     /**
@@ -205,7 +209,7 @@ final readonly class SchedulePrice
         $lines = DB::select(
             'select f.code, pi.qty,
                 (select p.price_vnd from billing_item_prices p
-                 where p.item_id = f.id and p.cancelled_at is null and p.effective_from <= now()
+                 where p.item_id = f.id and p.cancelled_at is null and p.effective_from <= clock_timestamp()
                  order by p.effective_from desc, p.id desc limit 1) as price_vnd
             from billing_plan_items pi join billing_items f on f.id = pi.feature_item_id
             where pi.plan_item_id = ?',

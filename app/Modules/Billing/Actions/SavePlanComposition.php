@@ -25,10 +25,12 @@ use Illuminate\Support\Facades\DB;
  *    shrinks without a rule for it (billing-pricing-spec §12.10), the same rule as SaveItem's:
  *      - a plan the catalog did not compose keeps its hand-set table (#1312 Q1): composing it is
  *        refused — plan_has_customers;
- *      - a composed plan may be saved again when the new table keeps or raises every key it has now;
- *        a key removed or lowered is refused — plan_customers_lose_features, naming the plan and the
- *        keys;
+ *      - a composed plan may be saved again when the new table keeps or raises what every key gives
+ *        them now, a key left out counting as the registry's default (PlanComposition::lost); a key
+ *        lowered is refused — plan_customers_lose_features, naming the plan and the keys;
  *    nothing is written when refused;
+ *  - an empty composition of a plan the catalog did not compose changes nothing: it keeps its hand-set
+ *    table, and nothing is written (no table, no trail line);
  *  - a component «Sắp có» is refused while the plan is on sale (plans.is_active; §12.6) —
  *    component_coming_soon, naming the components;
  *  - a component is a feature item (not a service level, not a plan) that is not already in every plan
@@ -88,10 +90,15 @@ final readonly class SavePlanComposition
             $plan = Catalog::lockItem($planCode);
             $planItemId = Cast::int($plan->id);
             $customers = Catalog::hasCustomers($plan);
-            if ($customers && ($components === [] || ! PlanComposition::isComposed($planItemId))) {
+            $composed = PlanComposition::isComposed($planItemId);
+            if ($customers && ($components === [] || ! $composed)) {
                 // an empty composition would leave a plan customers are on uncomposed, out of every re-derive;
                 // a composition would replace the hand-set table its customers are on
                 throw new CatalogChangeRejected('plan_has_customers', ['plan' => $plan->code]);
+            }
+            if ($components === [] && ! $composed) {
+                // nothing to compose: the plan keeps the table staff set by hand, and nothing is written
+                return PlanComposition::stored(Cast::int($plan->plan_id));
             }
 
             $features = [];

@@ -30,7 +30,12 @@ final class CatalogSettings
         return is_int($days) && $days >= 0 && $days <= 365 ? $days : self::DEFAULT_NOTICE_DAYS;
     }
 
-    /** Raise the catalog version by one inside the caller's transaction; returns the new version. */
+    /**
+     * Raise the catalog version by one inside the caller's transaction; returns the new version. Its row
+     * stays locked until the transaction ends and every catalog writer takes it, so it is the LAST row a
+     * writer locks: called after the writer's own rows, and a save of several items locks all of them
+     * first (the price board's «Lưu»), so no writer waits on another while holding it.
+     */
     public static function bumpVersion(): int
     {
         $row = DB::selectOne(
