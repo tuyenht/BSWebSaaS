@@ -1,0 +1,202 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Tenancy\Console;
+
+use App\Modules\Shared\Support\Cast;
+use Illuminate\Console\Command;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * Give every website that has no plan of its own yet its customer's plan (`sites.plan_id` from
+ * `tenants.plan_id`). Run once by the release that adds the column; from then on ChangeCustomerPlan
+ * and ProvisionSite keep the two in step.
+ *
+ * Websites in batches of 1,000 ids, each batch its own short transaction (a plan change running
+ * meanwhile waits for at most one batch, or the batch for it). Trashed websites and those of removed
+ * customers are filled too. Only an empty value is written, so a value already set is kept and a
+ * second run fills 0. Each batch first takes a share lock on the batch's customers, in id order, so a
+ * plan change running meanwhile either committed before (the batch reads its plan) or waits for the
+ * batch (and then writes its own); without it the batch could write the plan the customer had before
+ * a change to «no plan» it waited for. The order, customer then website, is the plan change's.
+ *
+ * Prints how many websites were filled, how many already had a plan, how many have none (their
+ * customer has none), and the drift: websites whose plan is not their customer's after the run. A
+ * real run that leaves drift exits non-zero. `--dry-run` writes nothing and ends with one line, the
+ * number of websites a real run would fill (what the release step compares).
+ *
+ * `--resync` repairs drift instead: every website whose plan is not its customer's (a stale plan, a
+ * plan its customer no longer has, or none) is put on its customer's, trashed ones included, in the
+ * same batches. For a website left behind while plan changes did not write websites (a rollback to
+ * code from before the column, then a redeploy). Each batch takes the same share lock as a fill. A
+ * second run changes 0. With `--dry-run` it only counts, ending with that number.
+ */
+final class BackfillSitePlans extends Command
+{
+    private const int BATCH = 1000;
+
+    #[\Override]
+    protected $signature = 'tenancy:backfill-site-plans
+        {--dry-run : Count what would be written and write nothing}
+        {--resync : Put every website whose plan is not its customer\'s on its customer\'s, not only empty ones}';
+
+    #[\Override]
+    protected $description = "Give every website without a plan its customer's plan (safe to re-run)";
+
+    public function handle(): int
+    {
+        $dry = (bool) $this->option('dry-run');
+        if ((bool) $this->option('resync')) {
+            return $this->resync($dry);
+        }
+
+        $filled = $dry ? $this->fillable() : $this->fill();
+        $counts = $this->counts();
+        // before a real run, the websites it would fill are drift too; the report counts what remains after it
+        $drift = $dry ? $counts['drift'] - $filled : $counts['drift'];
+        $already = $dry ? $counts['set'] : $counts['set'] - $filled;
+
+        $this->line(sprintf(
+            '%s %d website(s); already set %d; no plan %d; drift %d.',
+            $dry ? 'Would fill' : 'Filled',
+            $filled,
+            $already,
+            $counts['none'],
+            $drift,
+        ));
+
+        if ($dry) {
+            $this->line((string) $filled);
+
+            return self::SUCCESS;
+        }
+
+        if ($drift > 0) {
+            $this->error("{$drift} website(s) are on a plan that is not their customer's.");
+
+            return self::FAILURE;
+        }
+
+        return self::SUCCESS;
+    }
+
+    /** Fill the empty values batch by batch; how many were written. */
+    private function fill(): int
+    {
+        $filled = 0;
+        foreach ($this->batches() as [$from, $to]) {
+            $filled += DB::transaction(static function () use ($from, $to): int {
+                self::lockCustomers($from, $to);
+
+                return DB::update(
+                    'update sites s set plan_id = t.plan_id from tenants t
+                     where t.id = s.tenant_id and s.plan_id is null and t.plan_id is not null and s.id between ? and ?',
+                    [$from, $to],
+                );
+            });
+        }
+
+        return $filled;
+    }
+
+    /** Put every website whose plan is not its customer's on its customer's, batch by batch. */
+    private function resync(bool $dry): int
+    {
+        if ($dry) {
+            $drift = $this->counts()['drift'];
+            $this->line(sprintf("Would resync %d website(s) to their customer's plan.", $drift));
+            $this->line((string) $drift);
+
+            return self::SUCCESS;
+        }
+
+        $resynced = 0;
+        foreach ($this->batches() as [$from, $to]) {
+            $resynced += DB::transaction(static function () use ($from, $to): int {
+                self::lockCustomers($from, $to);
+
+                return DB::update(
+                    'update sites s set plan_id = t.plan_id from tenants t
+                     where t.id = s.tenant_id and s.plan_id is distinct from t.plan_id and s.id between ? and ?',
+                    [$from, $to],
+                );
+            });
+        }
+
+        $drift = $this->counts()['drift'];
+        $this->line(sprintf("Resynced %d website(s) to their customer's plan; drift %d.", $resynced, $drift));
+        if ($drift > 0) {
+            $this->error("{$drift} website(s) are on a plan that is not their customer's.");
+
+            return self::FAILURE;
+        }
+
+        return self::SUCCESS;
+    }
+
+    /**
+     * Share-lock the customers of one batch's websites, in id order, before the batch writes: a plan
+     * change holds the customer first too, so the two queue in the same order and never deadlock, and
+     * the batch's write (a new statement, so a new snapshot) reads the plan the change committed.
+     */
+    private static function lockCustomers(int $from, int $to): void
+    {
+        DB::select(
+            'select id from tenants where id in (select tenant_id from sites where id between ? and ?) order by id for share',
+            [$from, $to],
+        );
+    }
+
+    /**
+     * Every website id range of one batch, from the lowest id to the highest.
+     *
+     * @return list<array{int, int}>
+     */
+    private function batches(): array
+    {
+        $low = Cast::int(DB::scalar('select coalesce(min(id), 0) from sites'));
+        $high = Cast::int(DB::scalar('select coalesce(max(id), 0) from sites'));
+        if ($high === 0) {
+            return [];
+        }
+
+        $batches = [];
+        for ($from = $low; $from <= $high; $from += self::BATCH) {
+            $batches[] = [$from, $from + self::BATCH - 1];
+        }
+
+        return $batches;
+    }
+
+    /** How many websites a real run would fill now. */
+    private function fillable(): int
+    {
+        return Cast::int(DB::scalar(
+            'select count(*) from sites s join tenants t on t.id = s.tenant_id where s.plan_id is null and t.plan_id is not null',
+        ));
+    }
+
+    /**
+     * Every website (trashed ones too): with a plan of its own, with none (and neither has its
+     * customer), and whose plan is not its customer's.
+     *
+     * @return array{set: int, none: int, drift: int}
+     */
+    private function counts(): array
+    {
+        $row = DB::selectOne(
+            'select count(*) filter (where s.plan_id is not null) as with_plan,
+                    count(*) filter (where s.plan_id is null and t.plan_id is null) as without_plan,
+                    count(*) filter (where s.plan_id is distinct from t.plan_id) as drift
+             from sites s join tenants t on t.id = s.tenant_id',
+        );
+        $fields = is_object($row) ? get_object_vars($row) : [];
+
+        return [
+            'set' => Cast::int($fields['with_plan'] ?? 0),
+            'none' => Cast::int($fields['without_plan'] ?? 0),
+            'drift' => Cast::int($fields['drift'] ?? 0),
+        ];
+    }
+}

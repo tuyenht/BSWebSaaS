@@ -126,7 +126,9 @@ final readonly class ProvisionSite
 
                 // Serialize a customer's new websites: two concurrent provisions must not both pass
                 // the limit. Lock first, then count (a soft-deleted website frees its slot).
-                Tenant::query()->whereKey($tenant->id)->lockForUpdate()->firstOrFail(['id']);
+                // The plan is read under that lock too: a plan change waits for this transaction, or
+                // this one for it, so the new website never starts on a plan its customer just left.
+                $locked = Tenant::query()->whereKey($tenant->id)->lockForUpdate()->firstOrFail(['id', 'plan_id']);
 
                 // A run for the same hostname may have finished while this one waited on the lock:
                 // that makes this a re-run, never refused by the limit — but only of this
@@ -148,8 +150,11 @@ final readonly class ProvisionSite
                     throw new SiteLimitReachedException($count, $limit);
                 }
 
-                $site = Site::query()->create([
+                // forceCreate: plan_id is never mass assigned (Site refuses it); this is one of its writers
+                $site = Site::query()->forceCreate([
                     'tenant_id' => $tenant->id,
+                    // the customer's plan, which every website of theirs carries (ChangeCustomerPlan keeps it)
+                    'plan_id' => $locked->plan_id,
                     'name' => $data->siteName,
                     'status' => 'provisioning',
                 ]);
