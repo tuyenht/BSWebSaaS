@@ -3020,6 +3020,8 @@
     "leads.empty_text": "「お問い合わせ」フォームはウェブサイトのお問い合わせページに設置済みです。送信されると：",
     "leads.empty_step_1": "お問い合わせがここに表示され、残された連絡先も見られます。",
     "leads.empty_step_2": "フォームの通知先メールアドレスに通知が届きます。",
+    "leads.empty_view_page": "お問い合わせページを見る",
+    "leads.empty_place_form": "フォームを別のページに設置する",
     "leads.plan_title": "このウェブサイトでは未設定です",
     "leads.plan_text": "お問い合わせ機能はまだ有効になっていません。必要な場合はサポートへご連絡ください。",
     "leads.plan_support": "サポートに連絡",
