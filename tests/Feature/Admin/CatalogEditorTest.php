@@ -317,6 +317,9 @@ it('the video dialog builds the canonical embed server-side and rejects junk', f
             ->call('insertVideo')
             ->assertHasErrors('videoUrl')
             ->assertNotDispatched('admin-editor-insert-html')
+            // a full address from a host it cannot play says which hosts it can, not «start with https://»
+            ->assertSeeHtml(e(__('catalog.video_unsupported')))
+            ->assertDontSeeHtml(e(__('catalog.video_invalid')))
             ->set('videoUrl', 'https://www.youtube.com/watch?v=SxwkhMy4Ywo')
             ->set('videoAutoplay', true)
             ->call('insertVideo')
