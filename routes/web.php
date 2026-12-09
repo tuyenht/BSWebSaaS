@@ -82,6 +82,7 @@ use App\Modules\Storefront\Http\Controllers\FormSubmissionController;
 use App\Modules\Storefront\Http\Controllers\MaintenancePreviewController;
 use App\Modules\Storefront\Http\Controllers\ProductPreviewController;
 use App\Modules\Storefront\Http\Controllers\RecordContactClick;
+use App\Modules\Storefront\Http\Controllers\RecordCspReport;
 use App\Modules\Storefront\Http\Controllers\RecordEntryView;
 use App\Modules\Storefront\Http\Controllers\SearchController;
 use App\Modules\Storefront\Http\Controllers\SearchSuggestController;
@@ -548,6 +549,15 @@ Route::post('/_click', RecordContactClick::class)
     ->withoutMiddleware([StartSession::class, ShareErrorsFromSession::class, PreventRequestForgery::class])
     ->middleware([SetCurrentSite::class, 'site.active'])
     ->name('storefront.contact-clicks.record');
+
+// ── Storefront policy reports — POST /_csp-report, sent by the visitor's browser when the page's
+//    Content-Security-Policy-Report-Only (the tracking tags' exact hosts, Storefront\Support\PageCsp)
+//    would have blocked something. Public like the taps: no session, no cookie, no CSRF token; per-IP
+//    rate limit, body capped; logged as one compact line, never stored. ──
+Route::post(RecordCspReport::PATH, RecordCspReport::class)
+    ->withoutMiddleware([StartSession::class, ShareErrorsFromSession::class, PreventRequestForgery::class])
+    ->middleware([SetCurrentSite::class, 'site.active'])
+    ->name('storefront.csp-reports.record');
 
 // ── Public pages (sitemap, robots, the storefront) — no session for a visitor who brings no
 //    session cookie, so the edge may keep the page (StorefrontSession, EdgeCacheHeaders); the web
