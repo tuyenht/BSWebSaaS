@@ -101,7 +101,8 @@ final readonly class LeadConversions
             eventId: Uuid::v5(Uuid::fromString(self::EVENT_NAMESPACE), 'form_submission:'.$lead->ulid)->toRfc4122(),
             eventTime: $stored instanceof DateTimeInterface ? $stored->getTimestamp() : now()->getTimestamp(),
             pageUrl: self::pageUrl($request),
-            userAgent: self::userAgent($request),
+            // only Meta and TikTok use it, and only with ads granted: otherwise it is not kept in the job
+            userAgent: $ads ? self::userAgent($request) : null,
             analytics: $consent->analytics,
             ads: $ads,
             gaClientId: $gaClientId,

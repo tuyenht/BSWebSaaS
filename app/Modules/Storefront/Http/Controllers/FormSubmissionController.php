@@ -14,6 +14,7 @@ use App\Modules\Storefront\Http\Requests\StoreLeadRequest;
 use App\Modules\Storefront\Tracking\Leads\LeadConversions;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\RateLimiter;
+use Throwable;
 
 /**
  * Public storefront lead capture: POST /forms/{key}. CSRF-exempt (see bootstrap/app.php) — a
@@ -67,7 +68,12 @@ final readonly class FormSubmissionController
 
         // The website's tracking tools learn of a real lead from here only (the page is kept at the
         // edge, the page after a post prints no tag): queued once the lead is saved, if consent allows.
-        $this->conversions->capture($request, $lead);
+        // A fault here must never cost the visitor their saved lead or their confirmation.
+        try {
+            $this->conversions->capture($request, $lead);
+        } catch (Throwable $e) {
+            report($e);
+        }
 
         $thankYou = $this->thankYouPath($form);
         if ($thankYou !== null) {

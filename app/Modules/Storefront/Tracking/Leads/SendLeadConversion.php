@@ -126,9 +126,9 @@ final class SendLeadConversion implements ShouldQueue
     /** Sends the lead to one tool; false when it did not take it (logged without the token or the hashes). */
     private function send(string $provider, string $publicId, #[\SensitiveParameter] string $token): bool
     {
-        $request = LeadDestinations::request($provider, $this->lead, $publicId, $token);
-
         try {
+            // built inside the try: a request that cannot be built is a failed send, so its key is released
+            $request = LeadDestinations::request($provider, $this->lead, $publicId, $token);
             $response = Http::timeout(5)
                 ->connectTimeout(3)
                 ->withOptions(['allow_redirects' => false])

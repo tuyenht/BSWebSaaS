@@ -365,7 +365,7 @@ it('hashes no email or phone and takes no ad cookie without ads consent', functi
     lcvPost('bs_consent=v1.100; '.LCV_GA.'; '.LCV_ADS);
 
     $lead = lcvQueued()[0]->lead;
-    expect([$lead->emailHash, $lead->phoneHash, $lead->phoneHashPlus, $lead->fbp, $lead->fbc, $lead->ttp])->toBe([null, null, null, null, null, null])
+    expect([$lead->emailHash, $lead->phoneHash, $lead->phoneHashPlus, $lead->fbp, $lead->fbc, $lead->ttp, $lead->userAgent])->toBe([null, null, null, null, null, null, null])
         ->and($lead->analytics)->toBeTrue()->and($lead->ads)->toBeFalse();
 });
 
@@ -550,6 +550,20 @@ it('still sends to the other tools when one fails, lets the retry send only that
     app()->call([$job, 'handle']);
     expect(lcvHit())->toBe(['ga4', 'meta', 'meta', 'tiktok'])
         ->and(Cache::has(SendLeadConversion::dedupeKey(1, 'meta', $job->lead->eventId)))->toBeTrue();
+});
+
+it('releases a tool’s once-only mark when its request cannot even be built, and still sends to the others', function (): void {
+    Queue::fake();
+    lcvTools();
+    lcvFakeTools();
+    config(['services.meta.graph_version' => 'not-a-version']);
+
+    lcvPost('bs_consent=v1.111; '.LCV_GA.'; '.LCV_ADS);
+    $job = lcvQueued()[0];
+
+    expect(fn () => app()->call([$job, 'handle']))->toThrow(LeadConversionNotSent::class, 'meta');
+    expect(lcvHit())->toBe(['ga4', 'tiktok'])
+        ->and(Cache::has(SendLeadConversion::dedupeKey(1, 'meta', $job->lead->eventId)))->toBeFalse();
 });
 
 it('counts a TikTok refusal sent with HTTP 200 as a failure, and an unreachable tool as one too', function (): void {
