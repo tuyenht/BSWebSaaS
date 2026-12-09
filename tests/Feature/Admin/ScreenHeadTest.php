@@ -167,6 +167,7 @@ it('points every guide step at a mark its screen draws, counting a shared part\'
         'members' => ['livewire/users/index.blade.php'],
         'audit' => ['livewire/platform/audit/index.blade.php'],
         'plans' => ['livewire/platform/plans/index.blade.php'],
+        'pricing' => ['livewire/platform/pricing/index.blade.php'],
         'settings.domains' => ['livewire/settings/domains.blade.php', 'livewire/settings/domains-body.blade.php'],
         'settings.redirects' => ['livewire/settings/redirects.blade.php'],
     ];
@@ -376,6 +377,7 @@ it('draws the shared head with «Hướng dẫn» on the console screens moved o
     'Website' => ['/sites', 'admin.platform_sites'],
     'Nhật ký hệ thống' => ['/audit', 'admin.platform_audit'],
     'Gói & tính năng' => ['/plans', 'admin.platform_plans'],
+    'Giá & bán hàng' => ['/pricing', 'admin.platform_pricing'],
 ]);
 
 it('leaves no screen on the retired page header', function (): void {

@@ -9,6 +9,10 @@
     cms.map_hosts like the contact block) that puts the form in a card beside the map, or `map_source: branches`,
     which puts the site's branches there instead (partials.branch-map; one map per page is enough).
 
+    One script of its own (sf-lead-form.js, a few hundred bytes): a send made while the device is offline stays on
+    the page, keeps what was typed and shows the hidden offline line with its «Gửi lại»; without the script the
+    form sends as before.
+
     States, all server-side: after a send the form gives way to a thank-you card with a link back to
     an empty form; after a failed send one alert sits above the button (tied to it when the button is
     what takes the focus), each bad field carries its own
@@ -287,6 +291,16 @@
                 <button type="submit" class="lead-form__submit" @if ($sfPreview)disabled @elseif ($sfAlert !== '' && $sfFirstBad === null) aria-describedby="{{ $sfFormId }}--alert" autofocus @endif>{{ __('forms.submit_button') }}</button>
                 <p class="lead-form__note">{{ $sfNoteBefore }}<span class="lead-form__required">*</span>{{ $sfNoteAfter }}</p>
             </div>
+            @if (! $sfPreview)
+                {{-- Shown by sf-lead-form.js when the device is offline at the send: the page stays, with what was
+                     typed, and «Gửi lại» sends again. After the main button, which stays the one Enter presses. The
+                     script makes it an alert as it shows it, so the page's one alert stays the failed send's. --}}
+                <div class="lead-form__alert" id="{{ $sfFormId }}--offline" hidden>
+                    <p>{{ __('forms.offline') }}</p>
+                    <button type="submit" class="lead-form__retry">{{ __('forms.retry') }}</button>
+                </div>
+                @vite(['resources/js/sf-lead-form.js'])
+            @endif
         </form>
         @endif
 @if ($sfCard)

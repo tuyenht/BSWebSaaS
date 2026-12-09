@@ -13,6 +13,7 @@ use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Exceptions\FeatureChangeRejectedException;
 use App\Modules\Tenancy\Models\Site;
+use App\Modules\Tenancy\Models\SiteFeature;
 use App\Modules\Tenancy\Registry\FeatureRegistry;
 use Illuminate\Auth\Access\AuthorizationException;
 
@@ -24,7 +25,8 @@ use Illuminate\Auth\Access\AuthorizationException;
  *
  * The rules of the change itself live in OverrideSiteFeature, which also writes the customer's
  * history row naming this person; a refused change throws its FeatureChangeRejectedException and
- * leaves no trail.
+ * leaves no trail. The reason the person gives (the console's «Lý do ghi đè») goes into the audit
+ * entry only: no table keeps it beside the value.
  */
 final readonly class SiteFeatures
 {
@@ -34,26 +36,40 @@ final readonly class SiteFeatures
     ) {}
 
     /**
+     * @return bool|int|null the website's own value this replaced; null when it had none
+     *
      * @throws AuthorizationException
      * @throws FeatureChangeRejectedException unknown_feature · wrong_kind · customer_wide
      */
-    public function override(User $actor, Site $site, string $key, bool|int $value): void
+    public function override(User $actor, Site $site, string $key, bool|int $value, string $reason = ''): bool|int|null
     {
-        $this->change($actor, $site, $key, $value, 'tenancy.site.feature_overridden');
+        return $this->change($actor, $site, $key, $value, 'tenancy.site.feature_overridden', $reason);
     }
 
     /**
      * Take the website's own value away: its customer's plan decides again.
      *
+     * @return bool|int|null the website's own value this removed; null when it had none
+     *
      * @throws AuthorizationException
      * @throws FeatureChangeRejectedException unknown_feature · customer_wide
      */
-    public function clear(User $actor, Site $site, string $key): void
+    public function clear(User $actor, Site $site, string $key): bool|int|null
     {
-        $this->change($actor, $site, $key, null, 'tenancy.site.feature_override_cleared');
+        return $this->change($actor, $site, $key, null, 'tenancy.site.feature_override_cleared');
     }
 
-    private function change(User $actor, Site $site, string $key, bool|int|null $value, string $action): void
+    /**
+     * «Hoàn tác» after «Bỏ ghi đè»: gives the website its own value back only while it still has none,
+     * checked in the same transaction as the write, so a value another member set since then stays.
+     * Whether the value went back.
+     */
+    public function restore(User $actor, Site $site, string $key, bool|int $value): bool
+    {
+        return $this->change($actor, $site, $key, $value, 'tenancy.site.feature_overridden', '', onlyIfNone: true) === true;
+    }
+
+    private function change(User $actor, Site $site, string $key, bool|int|null $value, string $action, string $reason = '', bool $onlyIfNone = false): bool|int|null
     {
         if (! $this->platform->isSuperAdmin($actor) && ! $this->platform->can($actor, 'platform.entitlements.manage')) {
             throw new AuthorizationException;
@@ -65,18 +81,29 @@ final readonly class SiteFeatures
 
         $siteId = Cast::int($site->getKey());
 
-        $this->tenancy->enter($siteId, function () use ($actor, $siteId, $key, $value, $action): void {
+        $reason = trim($reason);
+
+        return $this->tenancy->enter($siteId, function () use ($actor, $siteId, $key, $value, $action, $reason, $onlyIfNone): bool|int|null {
+            // one change of this website's feature at a time, so «Hoàn tác» never lands on a value
+            // another member is writing (a row lock cannot hold a row that is not there yet)
+            OverrideSiteFeature::lock($key);
+            if ($onlyIfNone && SiteFeature::query()->where('feature_key', $key)->exists()) {
+                return false;
+            }
+
             // What the website had before the change — its override, or what its plan gave it.
             $was = app(Entitlement::class)->featureValue($key);
 
-            app(OverrideSiteFeature::class)->handle($key, $value, Cast::int($actor->getKey()));
+            $own = app(OverrideSiteFeature::class)->handle($key, $value, Cast::int($actor->getKey()));
 
             Audit::record($action, [
                 'site_id' => $siteId,
                 'actor_id' => Cast::int($actor->getKey()),
                 'actor_label' => $actor->email,
-                'meta' => array_filter(['feature' => $key, 'value' => $value, 'was' => $was], fn (mixed $v): bool => $v !== null),
+                'meta' => array_filter(['feature' => $key, 'value' => $value, 'was' => $was, 'reason' => $reason === '' ? null : $reason], fn (mixed $v): bool => $v !== null),
             ]);
+
+            return $onlyIfNone ? true : $own;
         });
     }
 }

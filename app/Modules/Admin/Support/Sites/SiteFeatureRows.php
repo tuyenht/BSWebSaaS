@@ -1,0 +1,154 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Admin\Support\Sites;
+
+use App\Modules\Admin\Support\Customers\PlanChangePreview;
+use App\Modules\Admin\Support\Plans\PlanFeatureText;
+use App\Modules\Media\Support\MediaStorage;
+use App\Modules\Rbac\Models\Role;
+use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Domains\DomainName;
+use App\Modules\Tenancy\Entitlement\Entitlement;
+use App\Modules\Tenancy\Models\ContentSection;
+use App\Modules\Tenancy\Models\Site;
+use App\Modules\Tenancy\Models\SiteFeature;
+use App\Modules\Tenancy\Models\SiteLocale;
+use App\Modules\Tenancy\Registry\FeatureRegistry;
+use App\Modules\Workflow\Registry\WorkflowTemplateRegistry;
+use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * What one website gets of each feature (design 04, «Tính năng»), read-only: what its customer's plan
+ * gives, the website's own value when it has one, the value that holds, and how much of it the
+ * website already uses. The change itself is SiteFeatures (the console) over OverrideSiteFeature.
+ *
+ * The value that holds is Entitlement's: the website's own value for a feature one website can hold,
+ * else the plan's grant, else the registry default; a switch no plan carries is the website's own
+ * value or its default. Usage is counted where the database already knows it, as the board names it:
+ * the customer's websites (`sites.max`, every website not deleted, as ProvisionSite counts them), the
+ * website's own domain names (a name and its www. spelling count once, as AttachDomain does),
+ * switched-on languages, the media library's stored size, the content types with approval switched
+ * on, and the roles the website made itself. Any other feature has no usage figure (null).
+ *
+ * `sites`, `domains`, `plans` and `plan_features` are platform-wide (D6); the website's own values,
+ * languages, media counters, content types and workflows live in tenant tables (RLS), read in one
+ * statement inside the website's own tenant context, plus the media counters' one.
+ */
+final readonly class SiteFeatureRows
+{
+    private const int MB = 1048576;
+
+    public function __construct(private Tenancy $tenancy, private PlanChangePreview $plans) {}
+
+    /**
+     * @return list<array{key: string, name: string, kind: 'boolean'|'limit', wide: bool, siteOnly: bool, plan: bool|int, own: bool|int|null, value: bool|int, used: int|null, over: bool, extra: int}>
+     */
+    public function rows(Site $site, ?int $planId): array
+    {
+        $siteId = Cast::int($site->getKey());
+        $planValues = $this->plans->values([$planId])[$planId ?? ''] ?? [];
+
+        [$read, $bytes] = $this->tenancy->enter($siteId, fn (): array => [
+            DB::query()
+                ->selectSub(SiteFeature::query()->selectRaw("coalesce(json_object_agg(feature_key, value), '{}'::json)"), 'own')
+                ->selectSub(SiteLocale::query()->where('enabled', true)->selectRaw('count(*)'), 'locales')
+                ->selectSub($this->approvalTypes(), 'workflows')
+                ->selectSub(Role::query()->where('site_id', $siteId)->where('is_system', false)->selectRaw('count(*)'), 'roles')
+                ->first(),
+            app(MediaStorage::class)->usage()['used'],
+        ]);
+
+        $own = json_decode(Cast::string($read->own ?? null, '{}'), true);
+        $own = is_array($own) ? $own : [];
+        $hosts = $site->domains()->where('kind', 'custom')->pluck('hostname')->all();
+
+        $used = [
+            'sites.max' => Site::query()->where('tenant_id', $site->tenant_id)->count(),
+            'custom_domains.max' => count(array_unique(array_map(fn (mixed $host): string => DomainName::pairKey(Cast::string($host)), $hosts))),
+            'locales.max' => Cast::int($read->locales ?? null),
+            'media.storage_mb' => (int) round(max(0, $bytes) / self::MB),
+            'workflow.editorial' => Cast::int($read->workflows ?? null),
+            'rbac.custom_roles' => Cast::int($read->roles ?? null),
+        ];
+
+        // Languages bought for this website add to the language limit (Entitlement::localeLimit), so
+        // its usage is over only past both together.
+        $extra = array_key_exists('locales.extra', $own) ? (int) self::coerce($own['locales.extra'], 'limit') : (int) FeatureRegistry::default('locales.extra');
+
+        $rows = [];
+        foreach (FeatureRegistry::all() as $key => $feature) {
+            $wide = $feature['scope'] !== 'site';
+            $siteOnly = FeatureRegistry::siteOnly($key);
+            $plan = $siteOnly ? $feature['default'] : ($planValues[$key] ?? $feature['default']);
+            $mine = ! $wide && array_key_exists($key, $own) ? self::coerce($own[$key], $feature['kind']) : null;
+            $value = $mine ?? $plan;
+            $n = $used[$key] ?? null;
+            $limit = $key === 'locales.max' ? Entitlement::localeLimitOf((int) $value, $extra) : (int) $value;
+            $over = $n !== null && ($feature['kind'] === 'limit' ? $n > $limit : ($value === false && $n > 0));
+
+            $rows[] = [
+                'key' => $key, 'name' => PlanFeatureText::name($key), 'kind' => $feature['kind'], 'wide' => $wide, 'siteOnly' => $siteOnly,
+                'plan' => $plan, 'own' => $mine, 'value' => $value, 'used' => $n, 'over' => $over,
+                // the languages bought on top of this row's limit (the language row only)
+                'extra' => $key === 'locales.max' ? $extra : 0,
+            ];
+        }
+
+        return $rows;
+    }
+
+    /**
+     * How much of a row's feature the website uses, in the board's words; null when it is not counted.
+     *
+     * @param  array{key: string, used: int|null}  $row
+     */
+    public static function usedText(array $row): ?string
+    {
+        $n = $row['used'];
+        if ($n === null) {
+            return null;
+        }
+        $num = PlanFeatureText::number($n);
+
+        return match ($row['key']) {
+            'sites.max' => __('admin.psites.feat_usage_sites', ['n' => $num]),
+            'locales.max' => __('admin.customers_usage_locales', ['n' => $num]),
+            'custom_domains.max' => __('admin.customers_usage_domains', ['n' => $num]),
+            'media.storage_mb' => __('admin.customers_value_mb', ['n' => $num]),
+            'workflow.editorial' => $n > 0 ? __('admin.psites.feat_usage_workflows', ['n' => $num]) : __('admin.psites.feat_usage_none'),
+            'rbac.custom_roles' => $n > 0 ? __('admin.psites.feat_usage_roles', ['n' => $num]) : __('admin.psites.feat_usage_none'),
+            default => $num,
+        };
+    }
+
+    /**
+     * The website's content types whose approval is switched on, as «Quy trình duyệt» counts them: a
+     * post section with its category (products excepted) whose workflow is on, with a template this
+     * build offers.
+     *
+     * @return EloquentBuilder<ContentSection>
+     */
+    private function approvalTypes(): EloquentBuilder
+    {
+        return ContentSection::query()
+            ->where('entry_type', 'post')
+            ->whereNotNull('taxonomy_id')
+            ->where('key', '!=', 'products')
+            ->whereExists(fn (Builder $q): Builder => $q->selectRaw('1')->from('workflows')
+                ->whereColumn('workflows.site_id', 'content_sections.site_id')
+                ->whereColumn('workflows.applies_to_type', 'content_sections.key')
+                ->where('workflows.is_active', true)
+                ->whereIn('workflows.template', WorkflowTemplateRegistry::keys()))
+            ->selectRaw('count(*)');
+    }
+
+    private static function coerce(mixed $value, string $kind): bool|int
+    {
+        return $kind === 'limit' ? (is_numeric($value) ? (int) $value : 0) : (bool) $value;
+    }
+}

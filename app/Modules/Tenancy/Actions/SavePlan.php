@@ -6,9 +6,11 @@ namespace App\Modules\Tenancy\Actions;
 
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\Slugger;
+use App\Modules\Tenancy\Events\PlanSaved;
 use App\Modules\Tenancy\Exceptions\PlanChangeRejectedException;
 use App\Modules\Tenancy\Models\Plan;
 use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 /**
@@ -23,7 +25,10 @@ use Illuminate\Support\Str;
  *  - a new plan goes last in the list;
  *  - a plan that is no longer sold keeps its customers: it only cannot be given to a new one;
  *  - a plan put on sale once is marked so for good (`meta.sold_once`): "no longer sold" is then told
- *    apart from "not sold yet". Plans taken off sale before the mark existed read "not sold yet".
+ *    apart from "not sold yet". Plans taken off sale before the mark existed read "not sold yet";
+ *  - the save and PlanSaved are one transaction: what keeps step with the plan (its sales item) is
+ *    written with it, and a listener that refuses the save (a plan whose catalog says it may not be
+ *    sold yet) leaves nothing behind.
  *
  * Who may edit the catalog is the caller's check.
  */
@@ -39,7 +44,8 @@ final readonly class SavePlan
     private const int SUFFIX = 5;
 
     /**
-     * @throws PlanChangeRejectedException name_required, or plan_changed when another staffer took the same key at that moment
+     * @throws PlanChangeRejectedException name_required, plan_changed when another staffer took the same key at that moment, or
+     *                                     plan_not_ready when its sales catalog says it may not go on sale yet
      */
     public function handle(?Plan $plan, string $name, bool $isActive): Plan
     {
@@ -57,8 +63,12 @@ final readonly class SavePlan
         if ($isActive) {
             $plan->forceFill(['meta' => ['sold_once' => true] + Cast::arr($plan->meta)]);
         }
+        $created = ! $plan->exists;
         try {
-            $plan->save();
+            DB::transaction(function () use ($plan, $created): void {
+                $plan->save();
+                event(new PlanSaved($plan->id, $plan->key, $plan->name, $plan->is_active, Cast::int($plan->sort_order), $created));
+            });
         } catch (UniqueConstraintViolationException) {
             // Another staffer took the same free key between the check and this insert.
             throw new PlanChangeRejectedException('plan_changed');

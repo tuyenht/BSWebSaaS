@@ -9,6 +9,7 @@ use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Identity\TwoFactor\TwoFactorService;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\Tenancy;
+use Dom\HTMLDocument;
 use Illuminate\Contracts\Hashing\Hasher;
 use Illuminate\Foundation\Vite;
 use Illuminate\Http\Request;
@@ -531,6 +532,21 @@ it('changes only the notifications the member receives, never a locked one or an
         ->call('setNotification', 'made.up', 'in_app', false));
 
     expect($user->fresh()->preferences['notifications'] ?? null)->toBe(['workflow.pending_review' => ['in_app' => false]]);
+});
+
+it('says how long notifications are kept, opens the notifications page and that security e-mails never wait', function (): void {
+    $user = accountMember(['entries.view', 'entries.review']);
+
+    $html = (string) $this->actingAs($user)->get('http://a.test/admin/account?tab=prefs')->assertOk()->getContent();
+    $dom = HTMLDocument::createFromString($html, LIBXML_NOERROR);
+    $card = $dom->querySelector('section[aria-labelledby="ac-h-ntf"]');
+    $text = preg_replace('/\s+/u', ' ', (string) $card?->textContent);
+    $open = $card?->querySelector('a[href="'.route('admin.notifications').'"]');
+
+    expect($text)->toContain('Thông báo trong ứng dụng được giữ 90 ngày, sau đó tự xóa.')
+        ->and($text)->toContain('Thư bảo mật và tên miền vẫn gửi ngay, không chờ gom.')
+        ->and(trim(preg_replace('/\s+/u', ' ', (string) $open?->textContent)))->toBe('Mở trang Thông báo')
+        ->and($open?->querySelector('svg'))->not->toBeNull();
 });
 
 it('lets a member who manages domains turn the domain e-mail off', function (): void {

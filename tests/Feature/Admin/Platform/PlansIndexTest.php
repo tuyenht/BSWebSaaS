@@ -14,6 +14,7 @@ use App\Modules\Tenancy\Models\Plan;
 use App\Modules\Tenancy\Models\Tenant;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -353,9 +354,8 @@ it('discards a copy with the bare sales item the catalog gave it, never one whos
     $admin = DB::connection('pgsql_admin');
     $bare = plPlan('Bản sao trơn', false);
     $priced = plPlan('Bản sao có giá', false);
-    foreach ([$bare, $priced] as $plan) {
-        $admin->table('billing_items')->insert(['code' => 'plan.'.$plan->key, 'kind' => 'plan', 'plan_id' => $plan->id, 'recurrence' => 'monthly', 'scope' => 'site']);
-    }
+    // the catalog gave each new plan its bare sales item when the plan was made
+    expect($admin->table('billing_items')->whereIn('code', ['plan.'.$bare->key, 'plan.'.$priced->key])->count())->toBe(2);
     $admin->table('billing_item_prices')->insert(['item_id' => $admin->table('billing_items')->where('plan_id', $priced->id)->value('id'), 'effective_from' => now(), 'price_vnd' => 99_000]);
 
     app(PlatformPlans::class)->discardCopy($staff, $bare->fresh(), ['name' => $bare->name, 'features' => PlanCatalog::grantsOf($bare)]);
@@ -403,6 +403,34 @@ it('never discards a plan that is or was on sale, that a customer (a removed one
         ->assertSet('toastTone', 'error');
     expect(Plan::query()->whereKey($copy->id)->exists())->toBeTrue()
         ->and(plAudits('tenancy.plan.discarded'))->toBe(0);
+});
+
+it('never discards a plan a website is on (a removed one too), and the database refuses deleting it any other way', function (): void {
+    $staff = plStaff('billing');
+    $admin = DB::connection('pgsql_admin');
+    $live = plPlan('Website đang dùng', false);
+    $trashed = plPlan('Website đã xóa dùng', false);
+    // only the websites carry these plans here (their customer is on none), to show the website check alone
+    $admin->table('sites')->where('id', 1)->update(['plan_id' => $live->id]);
+    $admin->table('sites')->where('id', 2)->update(['plan_id' => $trashed->id, 'deleted_at' => now()]);
+
+    foreach ([$live, $trashed] as $plan) {
+        expect(fn () => app(PlatformPlans::class)->discardCopy($staff, $plan->fresh(), ['name' => $plan->name, 'features' => PlanCatalog::grantsOf($plan)]))
+            ->toThrow(PlanChangeRejectedException::class, 'plan_in_use');
+    }
+    expect(Plan::query()->whereKey([$live->id, $trashed->id])->count())->toBe(2)
+        ->and(plAudits('tenancy.plan.discarded'))->toBe(0);
+
+    // past the app, the key refuses the delete (RESTRICT, 23503) rather than strip the website of its plan
+    $admin->table('billing_items')->whereIn('plan_id', [$live->id, $trashed->id])->delete();
+    $code = null;
+    try {
+        $admin->transaction(fn () => $admin->table('plans')->where('id', $live->id)->delete());
+    } catch (QueryException $e) {
+        $code = $e->getCode();
+    }
+    expect($code)->toBe('23503')
+        ->and($admin->table('sites')->where('id', 1)->value('plan_id'))->toBe($live->id);
 });
 
 it('keeps a copy someone renamed or gave other features to before Hoàn tác', function (): void {
@@ -589,4 +617,16 @@ it('lays the plan rows out in the header order on a wide card, and keeps the inv
             '@max-[27.875rem]/inv:order-1',
             'role="switch"',
         ], false);
+});
+
+it('says in plain words why a plan its sales catalog does not allow yet cannot go on sale', function (): void {
+    $plan = plPlan('Sắp mở', false);
+    DB::connection('pgsql_admin')->table('billing_items')->where('plan_id', $plan->id)->update(['is_coming_soon' => true]);
+
+    Livewire::actingAs(plStaff('billing'))->test(Index::class)
+        ->call('toggleSold', $plan->key)
+        ->assertSet('toast', __('admin.plans_err_plan_not_ready'))
+        ->assertSet('toastTone', 'error');
+
+    expect($plan->fresh()->is_active)->toBeFalse();
 });

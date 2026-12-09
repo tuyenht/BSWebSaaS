@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Admin\Support\ListMenuKit;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
@@ -22,6 +23,8 @@ use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Str;
+use Livewire\Features\SupportTesting\Testable;
+use PHPUnit\Framework\Assert;
 use PragmaRX\Google2FA\Google2FA;
 use Spatie\Permission\PermissionRegistrar;
 use Symfony\Component\Mailer\SentMessage;
@@ -120,11 +123,14 @@ function seedTenancy(): void
 
 /**
  * Removes every plan with the sales items made for it (a plan's item holds the plan, RESTRICT): the
- * items' prices, texts, grants and components go with them. Written on the privileged connection.
+ * items' prices, texts, grants and components go with them. Websites come off their plan first
+ * (sites.plan_id holds the plan, RESTRICT), as customers do (tenants.plan_id, SET NULL). Written on
+ * the privileged connection.
  */
 function deleteAllPlans(): void
 {
     $admin = DB::connection('pgsql_admin');
+    $admin->statement('update sites set plan_id = null where plan_id is not null');
     $admin->statement('truncate billing_items restart identity cascade');
     $admin->statement('delete from plans');
 }
@@ -155,6 +161,8 @@ function aiWordsPlan(int $words, int $tenant = 1): void
     ]);
     $admin->table('plan_features')->insert(['plan_id' => $plan, 'feature_key' => 'ai.words_monthly', 'value' => (string) $words]);
     $admin->table('tenants')->where('id', $tenant)->update(['plan_id' => $plan]);
+    // every website of the customer carries its plan, as ChangeCustomerPlan keeps it
+    $admin->table('sites')->where('tenant_id', $tenant)->update(['plan_id' => $plan]);
 }
 
 /** The permanent code of a site, the first folder of its media keys (read on the privileged connection). */
@@ -606,3 +614,45 @@ function totpFits(string $secret, string $code): bool
 {
     return (new Google2FA)->verifyKey($secret, $code, 2) !== false;
 }
+
+/**
+ * A long list as the browser shows it with every row menu opened: each row's empty menu template
+ * (`data-lm`, App\Modules\Admin\Support\ListMenuKit) holds the panel and the parts the server listed
+ * for that row, filled with the row's words as resources/js/admin-list-menu.js builds it, and the
+ * list's kit of parts is left out, so what a row may do is read from the row alone.
+ */
+function listMenusOpen(string $html): string
+{
+    $kits = [];
+    $html = preg_replace_callback('/<template data-lm-kit="([^"]*)"[^>]*>((?:<template data-lmp="[^"]*">.*?<\/template>)*)<\/template>/s',
+        function (array $m) use (&$kits): string {
+            preg_match_all('/<template data-lmp="([^"]*)">(.*?)<\/template>/s', $m[2], $parts, PREG_SET_ORDER);
+            $kits[html_entity_decode($m[1])] = array_column($parts, 2, 1);
+
+            return '';
+        }, $html) ?? throw new RuntimeException('the row menus could not be read: '.preg_last_error_msg());
+
+    return preg_replace_callback('/(<template x-if="[^"]*" wire:key="[^"]*" data-lm=\'([^\']*)\'>)<\/template>/',
+        function (array $m) use ($kits): string {
+            [$name, $panel, $ids, $words] = json_decode($m[2], true, 512, JSON_THROW_ON_ERROR);
+            $kit = $kits[$name] ?? throw new RuntimeException("no kit {$name} for a row menu");
+            $items = implode('', array_map(fn (string $id): string => $kit[$id], $ids));
+
+            return $m[1].ListMenuKit::fill(str_replace(ListMenuKit::MARK, $items, $kit[$panel]), $words).'</template>';
+        }, $html) ?? throw new RuntimeException('the row menus could not be filled: '.preg_last_error_msg());
+}
+
+// assertSeeHtml / assertDontSeeHtml on a long list with its row menus opened (listMenusOpen), for a
+// chain that goes on to call the component
+Testable::macro('assertMenusSeeHtml', function (string $value): Testable {
+    /** @var Testable $this */
+    Assert::assertStringContainsString($value, listMenusOpen($this->html()));
+
+    return $this;
+});
+Testable::macro('assertMenusDontSeeHtml', function (string $value): Testable {
+    /** @var Testable $this */
+    Assert::assertStringNotContainsString($value, listMenusOpen($this->html()));
+
+    return $this;
+});

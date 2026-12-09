@@ -2833,9 +2833,9 @@
             --list-w-badge: 7.75rem;
         }
 
-        /* the price track takes the widest price the page shows (never below its floor), so "1.090.000.000 ₫" never spills into the stock; the other side columns shrink to their content, up to their default width */
+        /* the price track takes the widest price the page shows (never below its floor), so "1.090.000.000 ₫" never spills into the stock; the other side columns shrink to their content, up to their default width; the status track grows to its widest pill, so «Đã gỡ khỏi website» stays on one line (its date line under it does not widen the track) */
         .list-rows[data-kind='catalog'][data-kind] .list-g {
-            grid-template-columns: [chk] 3.5rem [main] minmax(0, 1fr) [cat] fit-content(var(--list-w-cat)) [price] minmax(var(--list-w-price), max-content) [stock] fit-content(var(--list-w-stock)) [badge] fit-content(var(--list-w-badge)) [st] 11.5rem [act] auto [end];
+            grid-template-columns: [chk] 3.5rem [main] minmax(0, 1fr) [cat] fit-content(var(--list-w-cat)) [price] minmax(var(--list-w-price), max-content) [stock] fit-content(var(--list-w-stock)) [badge] fit-content(var(--list-w-badge)) [st] minmax(11.5rem, max-content) [act] auto [end];
         }
 
         .list-rows[data-kind='catalog'] .list-c-cat {
@@ -2949,6 +2949,11 @@
         .list-rows[data-kind='catalog'][data-fold~='stock'] .list-m[data-for='stock'],
         .list-rows[data-kind='catalog'][data-fold~='price'] .list-m[data-for='price'] {
             display: inline;
+        }
+
+        /* folded in, the price takes a line of its own right under the SKU and path */
+        .list-rows[data-kind='catalog'][data-fold~='price'] .list-m[data-for='price'] {
+            flex: 0 0 100%;
         }
     }
 

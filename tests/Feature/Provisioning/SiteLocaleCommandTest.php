@@ -112,6 +112,7 @@ it('refuses an unknown host, a limit below one and contradictory flags', functio
     'unknown host' => [['host' => 'nowhere.test', 'locale' => 'en']],
     'limit zero' => [['host' => 'grant.platform.test', '--limit' => '0']],
     'limit not a number' => [['host' => 'grant.platform.test', '--limit' => 'many']],
+    'limit wider than 9 digits' => [['host' => 'grant.platform.test', '--limit' => '1000000000']],
     'public and hide' => [['host' => 'grant.platform.test', 'locale' => 'en', '--public' => true, '--hide' => true]],
     'flag without a language' => [['host' => 'grant.platform.test', '--public' => true]],
 ]);
