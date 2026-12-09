@@ -11,15 +11,21 @@ use Illuminate\Contracts\View\Factory as ViewFactory;
  * Turns the video frames stored in rich text — VideoEmbed's `<div class="video-embed"><iframe>` as
  * the editor inserts it, or a bare youtube/vimeo iframe — into the click-to-load façade
  * (partials.sf-video) at render time, so stored data never changes and nothing loads from the video
- * host before the visitor presses play. A youtube.com embed plays through youtube-nocookie. A frame
+ * host before the visitor presses play (or, for a video the editor set to play on its own, before
+ * the box scrolls into view). The frame shape (the wrapper's modifier class) and the player options
+ * in the stored address (VideoEmbed::flags: autoplay, mute, loop, controls) carry over; the player
+ * address itself is always rebuilt from the video id and those options, never copied. A youtube.com embed plays through youtube-nocookie. A frame
  * whose address VideoEmbed does not recognise is dropped: the sanitizer already strips those on
  * save, this is the second net for older data, so no iframe from rich text ever reaches the page.
  * The input is sanitized HTML (RichTextSanitizer), so its markup shape is known. Pure: no query.
  */
 final readonly class VideoFacades
 {
-    /** The editor's wrapper around one empty frame (HTMLPurifier prints it exactly so). */
-    private const string WRAPPED = '~<div class="video-embed">\s*<iframe\b([^>]*)>\s*</iframe>\s*</div>~i';
+    /**
+     * The editor's wrapper around one empty frame (HTMLPurifier prints it exactly so), with or without
+     * the frame-shape class (VideoEmbed::RATIOS).
+     */
+    private const string WRAPPED = '~<div class="(?<class>video-embed(?:--4x3|--1x1)?(?: video-embed(?:--4x3|--1x1)?)*)">\s*<iframe\b(?<attributes>[^>]*)>\s*</iframe>\s*</div>~i';
 
     /** A paragraph holding nothing but one frame: the façade is a block, so the paragraph goes. */
     // possessive filler: a paragraph of thousands of spaces must not exhaust the regex stack; the
@@ -27,7 +33,7 @@ final readonly class VideoFacades
     private const string IN_PARAGRAPH = '~<p\b[^>]*>(?:\s++|&nbsp;|\xC2\xA0|<br\s*/?>)*+(<iframe\b[^>]*>\s*</iframe>)(?:\s++|&nbsp;|\xC2\xA0|<br\s*/?>)*+</p>~i';
 
     /** Any other frame's opening tag, with its closing tag when nothing but space sits between. */
-    private const string BARE = '~<iframe\b([^>]*)>(?:\s*</iframe>)?~i';
+    private const string BARE = '~<iframe\b(?<attributes>[^>]*)>(?:\s*</iframe>)?~i';
 
     public function __construct(private ViewFactory $views) {}
 
@@ -46,7 +52,9 @@ final readonly class VideoFacades
         preg_match_all('~<iframe\b([^>]*)>~i', $html, $frames);
         $several = count(array_filter($frames[1], fn (string $attributes): bool => VideoEmbed::player(self::src($attributes)) !== null)) > 1;
         $swap = function (array $match) use (&$videos, $several): string {
-            $video = VideoEmbed::player(self::src(is_string($match[1] ?? null) ? $match[1] : ''));
+            // the options the editor stored in the frame's address, read by a strict list (flags())
+            $src = self::src(is_string($match['attributes'] ?? null) ? $match['attributes'] : '');
+            $video = VideoEmbed::player($src, VideoEmbed::flags($src));
             if ($video === null) {
                 return '';
             }
@@ -58,6 +66,7 @@ final readonly class VideoFacades
                 'title' => __('storefront.video_frame_'.$video['provider']).($several ? ' '.$videos : ''),
                 'poster' => null,
                 'srcset' => null,
+                'ratio' => self::ratio(is_string($match['class'] ?? null) ? $match['class'] : ''),
             ])->render();
         };
 
@@ -87,6 +96,18 @@ final readonly class VideoFacades
         preg_match_all('~<iframe\b([^>]*)>~i', $html, $frames);
 
         return array_any($frames[1], fn (string $attributes): bool => VideoEmbed::player(self::src($attributes)) !== null);
+    }
+
+    /** The frame shape the wrapper's classes name: 4x3, 1x1, or null for the 16:9 default. */
+    private static function ratio(string $class): ?string
+    {
+        $classes = explode(' ', $class);
+
+        return match (true) {
+            in_array('video-embed--4x3', $classes, true) => '4x3',
+            in_array('video-embed--1x1', $classes, true) => '1x1',
+            default => null,
+        };
     }
 
     /** The frame's src (entities decoded, a protocol-relative address made https), or ''. */

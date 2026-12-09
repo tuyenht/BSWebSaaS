@@ -12,6 +12,7 @@ use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Identity\Models\User;
 use App\Modules\Media\Models\Media;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Shared\Support\VideoEmbed;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Support\Facades\DB;
 use Livewire\Livewire;
@@ -390,6 +391,119 @@ it('the video dialog shows no leftover warning after close and reopen, or after 
             ->assertHasNoErrors('videoUrl')
             ->call('openVideoDialog')
             ->assertHasNoErrors('videoUrl');
+    });
+});
+
+it('the video dialog sends the switches and the frame shape with the address, then starts over', function (): void {
+    $editor = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($editor): void {
+        grantRole($editor, 'cat-manager', ['catalog.view', 'catalog.manage', 'media.view']);
+
+        Livewire::actingAs($editor->fresh())
+            ->test(Editor::class)
+            ->call('openVideoDialog')
+            ->assertSet('videoAutoplay', false)->assertSet('videoLoop', false)->assertSet('videoControls', true)->assertSet('videoRatio', '16/9')
+            ->set('videoUrl', 'https://vimeo.com/123456789')
+            ->set('videoAutoplay', true)
+            ->set('videoLoop', true)
+            ->set('videoControls', false)
+            ->set('videoRatio', '4/3')
+            ->call('insertVideo')
+            ->assertHasNoErrors()
+            ->assertDispatched('admin-editor-insert-html', html: VideoEmbed::html('https://vimeo.com/123456789', true, true, false, '4/3'))
+            ->assertSet('showVideoDialog', false)
+            ->assertSet('videoAutoplay', false)->assertSet('videoLoop', false)->assertSet('videoControls', true)->assertSet('videoRatio', '16/9')
+            // a dialog opened again starts from the defaults
+            ->call('openVideoDialog')
+            ->set('videoLoop', true)->set('videoRatio', '1/1')
+            ->call('closeVideoDialog')
+            ->call('openVideoDialog')
+            ->assertSet('videoLoop', false)->assertSet('videoRatio', '16/9');
+
+        expect(VideoEmbed::html('https://vimeo.com/123456789', true, true, false, '4/3'))
+            ->toStartWith('<div class="video-embed video-embed--4x3"><iframe src="https://player.vimeo.com/video/123456789?autoplay=1&amp;muted=1&amp;loop=1&amp;controls=0"');
+    });
+});
+
+it('the video dialog refuses a frame shape it does not offer', function (string $ratio): void {
+    $editor = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($editor, $ratio): void {
+        grantRole($editor, 'cat-manager', ['catalog.view', 'catalog.manage', 'media.view']);
+
+        Livewire::actingAs($editor->fresh())
+            ->test(Editor::class)
+            ->call('openVideoDialog')
+            ->set('videoUrl', 'https://www.youtube.com/watch?v=SxwkhMy4Ywo')
+            ->set('videoRatio', $ratio)
+            ->call('insertVideo')
+            ->assertHasErrors('videoRatio')
+            ->assertNotDispatched('admin-editor-insert-html')
+            ->assertSet('showVideoDialog', true);
+    });
+})->with(['21/9', '', '16/9 video-embed--x', '4x3']);
+
+it('the video dialog needs the media right to insert, as before', function (): void {
+    $editor = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($editor): void {
+        grantRole($editor, 'cat-writer', ['catalog.view', 'catalog.manage']);
+
+        Livewire::actingAs($editor->fresh())->test(Editor::class)
+            ->set('videoUrl', 'https://www.youtube.com/watch?v=SxwkhMy4Ywo')
+            ->set('videoLoop', true)
+            ->call('insertVideo')
+            ->assertForbidden();
+    });
+});
+
+it('the video dialog draws the board: three switches, the frame shape, cancel, and insert waiting for a playable link', function (): void {
+    $editor = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($editor): void {
+        grantRole($editor, 'cat-manager', ['catalog.view', 'catalog.manage', 'media.view']);
+        app()->setLocale('vi');
+
+        $dialog = Livewire::actingAs($editor->fresh())->test(Editor::class)->call('openVideoDialog');
+        $xp = new DOMXPath(videoDialogDom($dialog->html()));
+        $box = $xp->query('//*[@role="dialog"][@aria-labelledby="video-embed-title"]')?->item(0);
+        expect($box)->toBeInstanceOf(DOMElement::class);
+        /** @var DOMElement $box */
+        $text = preg_replace('/\s+/u', ' ', $box->textContent);
+
+        expect($text)->toContain('Chèn video')
+            ->toContain('Dán liên kết YouTube hoặc Vimeo')
+            ->toContain('Liên kết video')
+            ->toContain('Tự động phát khi mở trang')
+            ->toContain('Trình duyệt chỉ cho tự phát khi video tắt tiếng — nền tảng tự bật tắt tiếng giúp bạn.')
+            ->toContain('Phát lại liên tục')
+            ->toContain('Hiện thanh điều khiển')
+            ->toContain('Tỷ lệ khung')
+            ->toContain('Khung soạn thảo hiện thẻ xem trước — bấm vào thẻ để sửa lại thuộc tính. Video phát thật khi xem trang.')
+            ->toContain('Hủy');
+
+        $switches = [];
+        foreach ($xp->query('.//button[@role="switch"]', $box) ?? [] as $switch) {
+            /** @var DOMElement $switch */
+            $label = $xp->query('//*[@id="'.$switch->getAttribute('aria-labelledby').'"]')?->item(0);
+            $switches[trim((string) $label?->textContent)] = $switch->getAttribute('aria-checked');
+            expect($switch->getAttribute('class'))->toBe('switch hit-area');
+        }
+        expect($switches)->toBe(['Tự động phát khi mở trang' => 'false', 'Phát lại liên tục' => 'false', 'Hiện thanh điều khiển' => 'true'])
+            ->and($xp->query('.//b[.="tắt tiếng"]', $box)?->length)->toBe(1);
+
+        $ratios = [];
+        foreach ($xp->query('.//*[@aria-labelledby="video-ratio-l"]//button', $box) ?? [] as $button) {
+            /** @var DOMElement $button */
+            $ratios[trim($button->textContent)] = $button->getAttribute('aria-pressed');
+        }
+        expect($ratios)->toBe(['16:9' => 'true', '4:3' => 'false', '1:1' => 'false']);
+
+        // the insert button waits for a link the server can play
+        $insert = fn (string $html): ?DOMElement => (new DOMXPath(videoDialogDom($html)))->query('(//*[@role="dialog"][@aria-labelledby="video-embed-title"]//button)[last()]')?->item(0);
+        expect($insert($dialog->html())?->hasAttribute('disabled'))->toBeTrue()
+            ->and($insert($dialog->set('videoUrl', 'https://youtu.be/SxwkhMy4Ywo')->html())?->hasAttribute('disabled'))->toBeFalse();
     });
 });
 

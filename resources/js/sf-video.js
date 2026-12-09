@@ -3,7 +3,38 @@
 // nothing is requested from YouTube or Vimeo until the visitor presses play. This file turns each
 // link into a real button (Enter and Space press it) and, on the press, puts the player in the box
 // (with autoplay, so one press plays) and moves focus to it, so a keyboard user stays in place.
+// A video the editor set to play on its own (data-autoplay, its muted player) is put in the box once
+// half of it scrolls into view, without taking focus; with reduced motion it waits for the press.
 const PLAYER = /^https:\/\/(?:www\.youtube-nocookie\.com\/embed\/|player\.vimeo\.com\/video\/)/;
+
+const play = (box, src, focus) => {
+    const frame = document.createElement('iframe');
+    frame.className = 'sf-video__frame';
+    frame.src = src;
+    frame.title = box.dataset.title || '';
+    frame.setAttribute('allow', 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen');
+    frame.setAttribute('allowfullscreen', '');
+    frame.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+    // a keyboard user on the button when it goes keeps their place on the player
+    const keep = focus || box.contains(document.activeElement);
+    box.replaceChildren(frame);
+    box.classList.add('sf-video--playing');
+    if (keep) {
+        frame.focus();
+    }
+};
+
+const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const seen = !still && 'IntersectionObserver' in window
+    ? new IntersectionObserver((entries) => {
+        for (const entry of entries) {
+            if (entry.isIntersecting && !entry.target.classList.contains('sf-video--playing')) {
+                seen.unobserve(entry.target);
+                play(entry.target, entry.target.dataset.autoplay, false);
+            }
+        }
+    }, { threshold: 0.5 })
+    : null;
 
 for (const box of document.querySelectorAll('[data-sf-video]')) {
     const link = box.querySelector('a.sf-video__play');
@@ -19,15 +50,11 @@ for (const box of document.querySelectorAll('[data-sf-video]')) {
     link.replaceWith(button);
 
     button.addEventListener('click', () => {
-        const frame = document.createElement('iframe');
-        frame.className = 'sf-video__frame';
-        frame.src = src;
-        frame.title = box.dataset.title || '';
-        frame.setAttribute('allow', 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen');
-        frame.setAttribute('allowfullscreen', '');
-        frame.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
-        box.replaceChildren(frame);
-        box.classList.add('sf-video--playing');
-        frame.focus();
+        seen?.unobserve(box);
+        play(box, src, true);
     }, { once: true });
+
+    if (seen && PLAYER.test(box.dataset.autoplay || '')) {
+        seen.observe(box);
+    }
 }
