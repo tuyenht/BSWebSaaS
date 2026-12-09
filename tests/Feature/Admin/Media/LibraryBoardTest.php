@@ -8,6 +8,8 @@ use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Shared\Support\Bytes;
 use App\Modules\Tenancy\Context\Tenancy;
+use Dom\HTMLDocument;
+use Dom\Node;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -566,4 +568,33 @@ it('lets the author touch only their own files: someone else\'s stays put and ou
         expect(Media::query()->whereKey($live->id)->exists())->toBeTrue()
             ->and(Media::onlyTrashed()->whereKey($gone->id)->exists())->toBeTrue();
     });
+});
+
+it('names the move dialog\'s choices «Thư mục đích» and offers «Chưa phân loại» first, with its hint', function (): void {
+    app()->setLocale('vi');
+    $user = libUser(['media.view', 'media.upload']);
+    $file = libFile(1, 'a.png');
+    libFolder(1, 'Ảnh xưởng', 'anh-xuong');
+
+    $html = app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($user)->test(Library::class)
+        ->call('togglePick', $file->ulid)
+        ->call('openMove')
+        ->assertSet('moveOpen', true)
+        ->html());
+
+    $dom = HTMLDocument::createFromString($html, LIBXML_NOERROR);
+    $radios = $dom->querySelectorAll('input[type="radio"][name="media-move"]');
+    $group = $radios->item(0)?->closest('fieldset');
+    $legend = $group?->querySelector('legend');
+    $text = fn (?Node $node): string => trim((string) preg_replace('/\s+/u', ' ', (string) $node?->textContent));
+
+    // the group is named for screen readers only, apart from the dialog title
+    expect($text($legend))->toBe('Thư mục đích')
+        ->and(preg_split('/\s+/', (string) $legend?->getAttribute('class')))->toContain('sr-only');
+
+    // «Chưa phân loại» comes first, its hint under the name; the folders follow
+    expect(array_map(fn ($r) => $r->getAttribute('value'), iterator_to_array($radios)))->toBe(['-', 'anh-xuong']);
+    $first = $radios->item(0)->closest('label');
+    $lines = array_map($text, iterator_to_array($first->querySelectorAll('span > span')));
+    expect($lines)->toBe(['Chưa phân loại', 'Không thuộc thư mục nào — vẫn hiện ở Tất cả ảnh']);
 });

@@ -8491,6 +8491,8 @@
     "media.lib.prev": "Previous page",
     "media.lib.next": "Next page",
     "media.lib.move_title": "Move :n files to…",
+    "media.lib.move_dest": "Destination folder",
+    "media.lib.move_unfiled_hint": "Not in any folder — still shown in All images",
     "media.lib.move_pick": "Choose a folder",
     "media.lib.move_ok": "Move :n files to :folder",
     "media.lib.moved": "Moved :n files to :folder.",

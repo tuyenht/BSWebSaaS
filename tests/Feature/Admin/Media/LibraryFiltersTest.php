@@ -412,10 +412,18 @@ it('lays each list row out on two lines while the folder column sits beside a fi
     libxml_clear_errors();
     $xpath = new DOMXPath($doc);
 
+    // one column grid on the table that the head and every row share (subgrid), so the column heads stand over
+    // their cells: a grid per row sized «Nơi dùng» and the fluid columns row by row and the heads drifted off
+    expect((string) $xpath->query('//table')->item(0)?->attributes?->getNamedItem('class')?->nodeValue)->toContain($band.'grid')
+        ->toContain($band.'grid-cols-[2.75rem_2.75rem_repeat(3,minmax(0,1fr))_max-content_minmax(0,1fr)_auto]');
+    foreach (['//thead', '//tbody'] as $part) {
+        expect((string) $xpath->query($part)->item(0)?->attributes?->getNamedItem('class')?->nodeValue)->toContain($band.'grid-cols-subgrid')->toContain($band.'col-span-full');
+    }
     foreach (['//thead/tr/th', '//tbody/tr/td'] as $cells) {
         $row = $xpath->query($cells.'/..')->item(0);
         expect($row?->attributes?->getNamedItem('class')?->nodeValue)->toContain($band.'grid')
-            ->toContain($band.'grid-cols-[2.75rem_2.75rem_repeat(3,minmax(0,1fr))_max-content_minmax(0,1fr)_auto]');
+            ->toContain($band.'grid-cols-subgrid')->toContain($band.'col-span-full')
+            ->not->toContain('grid-cols-[2.75rem');
         $areas = [];
         foreach ($xpath->query($cells) as $cell) {
             preg_match('#'.preg_quote($band, '#').'\[grid-area:([0-9/]+)\]#', (string) $cell->attributes?->getNamedItem('class')?->nodeValue, $m);
@@ -428,6 +436,37 @@ it('lays each list row out on two lines while the folder column sits beside a fi
     $dims = $xpath->query('//tbody/tr/td')->item(4);
     expect((string) $dims?->attributes?->getNamedItem('class')?->nodeValue)->toContain($band.'block')
         ->and($html)->toContain('@min-[56.25rem]/tvm:hidden '.$band.'hidden!');
+});
+
+it('gives the select-all and every row\'s tick box of the list a 44px box to tap without widening the tick column', function (): void {
+    $me = mfMember('admin', 'Bảo Ngọc');
+    mfFile(1, 'anh.png');
+    mfFile(1, 'anh-2.png');
+
+    $html = app(Tenancy::class)->enter(1, fn (): string => Livewire::actingAs($me)->test(Library::class)->call('setView', 'list')->html());
+    $doc = new DOMDocument;
+    libxml_use_internal_errors(true);
+    $doc->loadHTML('<?xml encoding="utf-8"?>'.$html);
+    libxml_clear_errors();
+    $xpath = new DOMXPath($doc);
+
+    $ticks = $xpath->query('//table//input[@type="checkbox"]');
+    expect($ticks->length)->toBe(3); // select-all + two rows
+    foreach ($ticks as $tick) {
+        // the label wraps the box, so a tap anywhere on it ticks; it is 44 tall and as wide as the box, and the shared
+        // hit-area grows the touch target sideways to 44 — a 44-wide label pushed the picture right and cut the name short
+        $box = $tick->parentNode;
+        $classes = preg_split('/\s+/', (string) $box?->attributes?->getNamedItem('class')?->nodeValue) ?: [];
+        expect($box?->nodeName)->toBe('label')
+            ->and($box?->childNodes->length)->toBe(1)
+            ->and($classes)->toContain('hit-area')->toContain('h-hit')->toContain('w-5')
+            ->not->toContain('size-hit')->not->toContain('w-hit')->not->toContain('w-11');
+        $cell = $box?->parentNode;
+        expect($cell?->nodeName)->toBeIn(['th', 'td'])
+            ->and($xpath->query('preceding-sibling::*', $cell)->length)->toBe(0); // the first column
+    }
+    // the tick column stays 44 wide, as before the tap area grew
+    expect(preg_split('/\s+/', (string) $xpath->query('//thead/tr/th')->item(0)?->attributes?->getNamedItem('class')?->nodeValue))->toContain('w-11');
 });
 
 it('counts each «Loại tệp», «Định dạng» and «Tình trạng» choice with every other condition on, only while the filters are open', function (): void {

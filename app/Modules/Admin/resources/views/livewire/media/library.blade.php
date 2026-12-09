@@ -471,15 +471,19 @@
                              dimensions · where used»; from 600 the type, size and «Nơi dùng» columns show and the name carries the
                              dimensions and upload day; from 900 every column shows. With the folder column beside it (screen from
                              48rem) and the files area 600–899, each row is two lines: the name across line 1, the five columns
-                             (type, dimensions, size, where used, upload day) on line 2, the tick, picture and «Chi tiết» beside both --}}
+                             (type, dimensions, size, where used, upload day) on line 2, the tick, picture and «Chi tiết» beside both. The
+                             columns are one grid on the table that the head and every row take up (subgrid), so each column
+                             head stands over its cells. Each tick box sits in a label drawn as wide as the box
+                             (h-hit w-5): hit-area grows its touch target to 44×44 without taking 44px of the row, so the picture and
+                             the name keep their place --}}
                         <div class="@container/tvm overflow-x-auto px-4 pb-3">
-                            <table class="w-full border-collapse text-body text-text @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:block">
+                            <table class="w-full border-collapse text-body text-text @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:grid @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:grid-cols-[2.75rem_2.75rem_repeat(3,minmax(0,1fr))_max-content_minmax(0,1fr)_auto] @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:gap-x-3">
                                 <caption class="sr-only">{{ $placeName }}</caption>
-                                <thead class="@min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:block">
-                                    <tr class="border-b border-border text-start text-small whitespace-nowrap text-text-muted @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:grid @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:grid-cols-[2.75rem_2.75rem_repeat(3,minmax(0,1fr))_max-content_minmax(0,1fr)_auto] @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:items-center @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:gap-x-3 @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:gap-y-1 @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:whitespace-normal">
+                                <thead class="@min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:grid @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:grid-cols-subgrid @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:col-span-full">
+                                    <tr class="border-b border-border text-start text-small whitespace-nowrap text-text-muted @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:grid @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:grid-cols-subgrid @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:col-span-full @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:items-center @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:gap-x-3 @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:gap-y-1 @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:whitespace-normal">
                                         <th scope="col" class="w-11 py-2 @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:[grid-area:1/1/3/2]">
                                             @if ($canPick && $pageUlids !== [])
-                                                <input type="checkbox" class="size-5 rounded border-border-strong accent-primary" @checked($allOn) wire:click="{{ $selectCall }}" aria-label="{{ __('media.lib.sel_all_aria') }}">
+                                                <label class="hit-area flex h-hit w-5 cursor-pointer items-center justify-center"><input type="checkbox" class="size-5 rounded border-border-strong accent-primary" @checked($allOn) wire:click="{{ $selectCall }}" aria-label="{{ __('media.lib.sel_all_aria') }}"></label>
                                             @endif
                                         </th>
                                         <th scope="col" class="w-14 py-2 @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:[grid-area:1/2/3/3] @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:w-auto"><span class="sr-only">{{ __('media.lib.col_thumb') }}</span></th>
@@ -492,15 +496,15 @@
                                         <th scope="col" class="py-2 @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:[grid-area:1/8/3/9]"><span class="sr-only">{{ __('admin.actions') }}</span></th>
                                     </tr>
                                 </thead>
-                                <tbody class="@min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:block">
+                                <tbody class="@min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:grid @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:grid-cols-subgrid @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:col-span-full">
                                     @foreach ($rows as $m)
                                         @php $on = in_array($m->ulid, $picked, true); @endphp
                                         @php $name = $m->original_filename ?: $m->slug ?: $extOf($m); @endphp
                                         @php $chip = $useChip($m); @endphp
-                                        <tr wire:key="ml-{{ $m->ulid }}" @class(['border-b border-border @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:grid @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:grid-cols-[2.75rem_2.75rem_repeat(3,minmax(0,1fr))_max-content_minmax(0,1fr)_auto] @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:items-center @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:gap-x-3 @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:gap-y-1', 'bg-primary/7' => $on])>
+                                        <tr wire:key="ml-{{ $m->ulid }}" @class(['border-b border-border @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:grid @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:grid-cols-subgrid @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:col-span-full @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:items-center @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:gap-x-3 @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:gap-y-1', 'bg-primary/7' => $on])>
                                             <td class="py-1.5 pe-3 @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:[grid-area:1/1/3/2] @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:pe-0">
                                                 @if ($canPick)
-                                                    <input type="checkbox" class="size-5 rounded border-border-strong accent-primary" @checked($on) wire:click="togglePick({{ Js::from($m->ulid) }})" aria-label="{{ __($on ? 'media.lib.unpick_one' : 'media.lib.pick_one', ['name' => $name]) }}">
+                                                    <label class="hit-area flex h-hit w-5 cursor-pointer items-center justify-center"><input type="checkbox" class="size-5 rounded border-border-strong accent-primary" @checked($on) wire:click="togglePick({{ Js::from($m->ulid) }})" aria-label="{{ __($on ? 'media.lib.unpick_one' : 'media.lib.pick_one', ['name' => $name]) }}"></label>
                                                 @endif
                                             </td>
                                             <td class="py-1.5 pe-3 @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:[grid-area:1/2/3/3] @min-[48rem]/tv:@min-[37.5rem]/tvm:@max-[56.25rem]/tvm:pe-0">
@@ -555,7 +559,12 @@
     @if ($canUpload)
         <x-bs-admin::modal model="moveOpen" dismiss="cancelMove" :title="__('media.lib.move_title', ['n' => $num($targetN)])" :close-label="__('media.lib.cancel')">
             <fieldset class="m-0 flex flex-col gap-1 border-0 p-0">
-                <legend class="sr-only">{{ __('media.lib.move_title', ['n' => $num($targetN)]) }}</legend>
+                <legend class="sr-only">{{ __('media.lib.move_dest') }}</legend>
+                <label class="flex min-h-hit cursor-pointer items-center gap-3 rounded-md px-2 text-body text-text hover:bg-surface-muted">
+                    <input type="radio" name="media-move" value="-" wire:model.live="moveTo" class="size-5 accent-primary">
+                    <x-bs-admin::icon name="ri-inbox" class="size-4 text-text-muted" />
+                    <span class="flex min-w-0 flex-col"><span class="[overflow-wrap:anywhere]">{{ __('media.lib.unfiled') }}</span><span class="text-small text-text-muted">{{ __('media.lib.move_unfiled_hint') }}</span></span>
+                </label>
                 @foreach ($folders as $f)
                     <label wire:key="mv-{{ $f->slug }}" @class(['flex min-h-hit cursor-pointer items-center gap-3 rounded-md px-2 text-body text-text hover:bg-surface-muted', 'ml-7' => $f->parent_id !== null])>
                         <input type="radio" name="media-move" value="{{ $f->slug }}" wire:model.live="moveTo" class="size-5 accent-primary">
@@ -563,10 +572,6 @@
                         <span class="flex min-w-0 flex-col"><span class="[overflow-wrap:anywhere]">{{ $f->name }}</span><span class="text-small text-text-muted">{{ __('media.lib.folder_files', ['n' => $num($treeN[$f->id] ?? 0)]) }}</span></span>
                     </label>
                 @endforeach
-                <label class="flex min-h-hit cursor-pointer items-center gap-3 rounded-md px-2 text-body text-text hover:bg-surface-muted">
-                    <input type="radio" name="media-move" value="-" wire:model.live="moveTo" class="size-5 accent-primary">
-                    <x-bs-admin::icon name="ri-inbox" class="size-4 text-text-muted" /><span>{{ __('media.lib.unfiled') }}</span>
-                </label>
             </fieldset>
             <x-slot:footer>
                 <x-bs-admin::button variant="outline" color="secondary" x-on:click="hide()">{{ __('media.lib.cancel') }}</x-bs-admin::button>

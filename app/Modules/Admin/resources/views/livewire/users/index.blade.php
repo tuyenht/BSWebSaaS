@@ -160,7 +160,7 @@
             <div role="note" class="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-border bg-surface-muted px-3 py-2 text-small text-text min-[600px]:mx-4">
                 <x-bs-admin::icon name="ri-information" class="size-4 shrink-0 text-info-text" />
                 <span class="min-w-0 flex-[1_1_16rem] [overflow-wrap:anywhere]">{{ __('admin.members.you_hint') }}</span>
-                <x-bs-admin::hint-ok :key="FirstHints::MEMBERS_YOU" />
+                <x-bs-admin::hint-ok :key="FirstHints::MEMBERS_YOU" variant="link" class="ms-auto" />
             </div>
         @endif
 
