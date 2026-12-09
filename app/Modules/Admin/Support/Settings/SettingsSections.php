@@ -56,7 +56,8 @@ final class SettingsSections
         'general_region' => ['settings' => [['general', 'timezone'], ['general', 'date_format']]],
         'seo_rules' => ['keys' => [['seo', 'config', ['template', 'indexable', 'sitemap', 'robots']]]],
         'floating_contact' => ['settings' => [['storefront', 'floating_contact']]],
-        'verification' => ['settings' => [['storefront', 'verification']]],
+        // the ownership codes and the website-wide tracking choices; the tools (site_integrations) hold tokens, so a reset keeps them
+        'verification' => ['settings' => [['storefront', 'verification'], ['tracking', 'config']]],
         // The mode, and the phone menu's products tab (one key of the header setting) saved on the same page.
         'catalog' => ['settings' => [['catalog', 'mode']], 'keys' => [['storefront', 'header', ['drawer_products']]]],
         'admin_theme' => ['settings' => [['admin_theme', 'config']]],
