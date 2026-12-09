@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace App\Modules\Storefront\Tracking\Leads;
 
 use App\Modules\Shared\Support\Cast;
+use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
+use Illuminate\Support\Facades\Http;
 
 /**
  * Where a lead goes and what it carries, per tool that takes one from the server. Endpoints are fixed
@@ -26,6 +28,12 @@ use Illuminate\Http\Client\Response;
  *
  * Who may receive a lead (allows()) depends on consent and on an id to match the visitor by: without
  * one the platform could not attribute it, so nothing goes.
+ *
+ * «Gửi sự kiện thử» (Tracking\TestEvent) checks a tool through the same addresses and client without
+ * writing anything into the customer's account: the sample lead goes to GA4's validation server
+ * (GA4_DEBUG_ENDPOINT, which records nothing), and a Meta token is checked by reading its pixel
+ * (metaPixel(), a Graph GET). developers.google.com/analytics/devguides/collection/protocol/ga4/
+ * validating-events; developers.facebook.com/docs/marketing-api/reference/ads-pixel.
  */
 final class LeadDestinations
 {
@@ -34,7 +42,13 @@ final class LeadDestinations
 
     public const string GA4_ENDPOINT = 'https://www.google-analytics.com/mp/collect';
 
+    /** GA4's validation server: it checks an event and records nothing. */
+    public const string GA4_DEBUG_ENDPOINT = 'https://www.google-analytics.com/debug/mp/collect';
+
     public const string META_ENDPOINT = 'https://graph.facebook.com/%s/%s/events';
+
+    /** A Meta pixel as its token reads it (Graph GET, writes nothing). */
+    public const string META_PIXEL_ENDPOINT = 'https://graph.facebook.com/%s/%s';
 
     public const string TIKTOK_ENDPOINT = 'https://business-api.tiktok.com/open_api/v1.3/event/track/';
 
@@ -46,6 +60,18 @@ final class LeadDestinations
 
     /** A Graph API version as Meta names them (v25.0). */
     private const string GRAPH_VERSION = '/\Av\d{2,3}\.\d\z/';
+
+    /**
+     * The HTTP client every call to a tool goes through: short timeouts (a slow platform never holds a
+     * worker or an admin request for long), no redirects (the address stays the fixed one), JSON back.
+     */
+    public static function client(): PendingRequest
+    {
+        return Http::timeout(5)
+            ->connectTimeout(3)
+            ->withOptions(['allow_redirects' => false])
+            ->acceptJson();
+    }
 
     /**
      * Whether this lead may go to $provider: the consent it needs, and an id to match the visitor by.
@@ -78,6 +104,31 @@ final class LeadDestinations
         };
     }
 
+    /**
+     * The GA4 request for $lead sent to the validation server instead (records nothing).
+     *
+     * @return array{url: string, query: array<string, string>, headers: array<string, string>, json: array<string, mixed>}
+     */
+    public static function ga4Debug(LeadConversion $lead, string $measurementId, #[\SensitiveParameter] string $secret): array
+    {
+        return ['url' => self::GA4_DEBUG_ENDPOINT] + self::ga4($lead, $measurementId, $secret);
+    }
+
+    /**
+     * The read of $pixelId with $token: only its id is asked for; the token travels in the
+     * Authorization header, never in the address.
+     *
+     * @return array{url: string, query: array<string, string>, headers: array<string, string>}
+     */
+    public static function metaPixel(string $pixelId, #[\SensitiveParameter] string $token): array
+    {
+        return [
+            'url' => sprintf(self::META_PIXEL_ENDPOINT, self::graphVersion(), $pixelId),
+            'query' => ['fields' => 'id'],
+            'headers' => ['Authorization' => 'Bearer '.$token],
+        ];
+    }
+
     /** Whether $provider took the lead. */
     public static function accepted(string $provider, Response $response): bool
     {
@@ -101,7 +152,7 @@ final class LeadDestinations
     }
 
     /** @return array{url: string, query: array<string, string>, headers: array<string, string>, json: array<string, mixed>} */
-    private static function ga4(LeadConversion $lead, string $measurementId, string $secret): array
+    private static function ga4(LeadConversion $lead, string $measurementId, #[\SensitiveParameter] string $secret): array
     {
         $params = ['page_location' => $lead->pageUrl, 'engagement_time_msec' => 1];
         $session = $lead->gaSessions[strtoupper(substr($measurementId, 2))] ?? null;
@@ -124,7 +175,7 @@ final class LeadDestinations
     }
 
     /** @return array{url: string, query: array<string, string>, headers: array<string, string>, json: array<string, mixed>} */
-    private static function meta(LeadConversion $lead, string $pixelId, string $token): array
+    private static function meta(LeadConversion $lead, string $pixelId, #[\SensitiveParameter] string $token): array
     {
         $user = array_filter([
             'em' => $lead->emailHash === null ? null : [$lead->emailHash],
@@ -153,7 +204,7 @@ final class LeadDestinations
     }
 
     /** @return array{url: string, query: array<string, string>, headers: array<string, string>, json: array<string, mixed>} */
-    private static function tiktok(LeadConversion $lead, string $pixelCode, string $token): array
+    private static function tiktok(LeadConversion $lead, string $pixelCode, #[\SensitiveParameter] string $token): array
     {
         $user = array_filter([
             'email' => $lead->emailHash,

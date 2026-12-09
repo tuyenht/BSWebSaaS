@@ -141,10 +141,40 @@ final class GoogleTag
         return $sources;
     }
 
+    /**
+     * What a visitor of the website in context gets for $tool (one of TOOLS) on a public page where
+     * outside code may run, decided by the same rules as the page (tagsFor()): `printed`, `held`
+     * (written into the page, loaded only once a consent update grants it — HELD) or `absent`. Read
+     * through a fresh instance, so the response's own take() and printed() are untouched. Null for a
+     * tool this printer does not handle.
+     */
+    public static function visitorStatus(string $tool, StorefrontSettings $settings): ?string
+    {
+        if (! in_array($tool, self::TOOLS, true)) {
+            return null;
+        }
+        $tags = (new self($settings))->tagsFor($settings->get(self::SETTINGS_GROUP, self::SETTINGS_KEY));
+        if ($tags === false || ! isset($tags[$tool === 'ga4' ? 'ga4' : 'ads'])) {
+            return 'absent';
+        }
+
+        return in_array($tool, self::HELD, true) ? 'held' : 'printed';
+    }
+
     /** @return array{ga4?: string, ads?: string, a: bool, now: bool}|false */
     private function decide(): array|false
     {
-        $stored = ThirdPartyCode::mayRun(request()) ? $this->settings->get(self::SETTINGS_GROUP, self::SETTINGS_KEY) : null;
+        return $this->tagsFor(ThirdPartyCode::mayRun(request()) ? $this->settings->get(self::SETTINGS_GROUP, self::SETTINGS_KEY) : null);
+    }
+
+    /**
+     * The tags for a page of a website whose tracking setting is $stored (null = none was ever saved,
+     * or this request may not run outside code).
+     *
+     * @return array{ga4?: string, ads?: string, a: bool, now: bool}|false
+     */
+    private function tagsFor(mixed $stored): array|false
+    {
         if (! is_array($stored)) {
             return false;
         }
