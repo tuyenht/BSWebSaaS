@@ -150,7 +150,8 @@ final readonly class ProvisionSite
                     throw new SiteLimitReachedException($count, $limit);
                 }
 
-                $site = Site::query()->create([
+                // forceCreate: plan_id is never mass assigned (Site refuses it); this is one of its writers
+                $site = Site::query()->forceCreate([
                     'tenant_id' => $tenant->id,
                     // the customer's plan, which every website of theirs carries (ChangeCustomerPlan keeps it)
                     'plan_id' => $locked->plan_id,

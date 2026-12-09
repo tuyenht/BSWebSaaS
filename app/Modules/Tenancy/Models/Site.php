@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Tenancy\Models;
 
 use App\Modules\Shared\Concerns\HasUlidColumn;
+use App\Modules\Tenancy\Concerns\RefusesMassAssignedPlan;
 use App\Modules\Tenancy\Exceptions\SiteCodeIsPermanentException;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -21,11 +22,12 @@ use Illuminate\Database\Eloquent\SoftDeletes;
  * @property string $name
  * @property string $status
  * @property int|null $site_type_id
- * @property int|null $plan_id a copy of its customer's plan (tenants.plan_id), kept by ChangeCustomerPlan and ProvisionSite; nothing reads it yet
+ * @property int|null $plan_id a copy of its customer's plan (tenants.plan_id), kept by ChangeCustomerPlan and ProvisionSite; never mass assigned (RefusesMassAssignedPlan); nothing reads it yet
  */
 final class Site extends Model
 {
     use HasUlidColumn;
+    use RefusesMassAssignedPlan;
     use SoftDeletes;
 
     #[\Override]

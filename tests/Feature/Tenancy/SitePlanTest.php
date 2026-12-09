@@ -11,11 +11,14 @@ use App\Modules\Tenancy\Models\PlanFeature;
 use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\Tenant;
 use App\Modules\Tenancy\Models\TenantHistory;
+use Illuminate\Database\Eloquent\MassAssignmentException;
 use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Str;
+use PgSql\Connection;
 
 /*
  * A website carries a copy of its customer's plan, sites.plan_id (the expand step: nothing reads it
@@ -151,7 +154,7 @@ it('goes down and up again cleanly, each twice, and waits for a lock only briefl
         $app->beginTransaction();
         try {
             $app->statement('LOCK TABLE sites IN ACCESS SHARE MODE');
-            spAsAdmin(fn () => expect(fn () => $add->up())->toThrow(RuntimeException::class, 'lock timeout (55P03) while adding sites.plan_id, 2 time(s) in a row'));
+            spAsAdmin(fn () => expect(fn () => $add->up())->toThrow(RuntimeException::class, 'lock timeout (55P03) while adding sites.plan_id, on try 2 of 2'));
         } finally {
             $app->rollBack();
         }
@@ -184,6 +187,108 @@ it('goes down and up again cleanly, each twice, and waits for a lock only briefl
     // the lock wait was the steps' own: the session's is as it was
     expect($admin->scalar('SHOW lock_timeout'))->toBe($sessionWait);
 })->skip(getenv('CI') !== 'true', 'drops and re-adds a column of sites: runs on CI\'s own database only');
+
+/**
+ * Another session that reads sites in an open transaction and, a moment later, asks for plans: what a
+ * transaction taking the two tables the other way round from the migration does. With the migration
+ * holding plans and waiting on sites, that is a deadlock, and Postgres picks the migration (it has
+ * waited longer) to fail with 40P01. The session lets go of both tables $idle after it has them.
+ */
+function spDeadlockHolder(string $idle): Connection
+{
+    /** @var array{host: string, port: int|string, database: string, username: string, password: string} $c */
+    $c = config('database.connections.pgsql_admin');
+    $quote = fn (int|string $v): string => "'".addcslashes((string) $v, "'\\")."'";
+    $conn = pg_connect(sprintf('host=%s port=%s dbname=%s user=%s password=%s', $quote($c['host']), $quote($c['port']), $quote($c['database']), $quote($c['username']), $quote($c['password'])), PGSQL_CONNECT_FORCE_NEW);
+    expect($conn)->toBeInstanceOf(Connection::class);
+    assert($conn instanceof Connection);
+
+    pg_query($conn, "SET idle_in_transaction_session_timeout = '{$idle}'");
+    pg_query($conn, 'BEGIN');
+    pg_query($conn, 'LOCK TABLE sites IN ACCESS SHARE MODE');
+    // sent without waiting for it: by the time it asks for plans, the migration holds plans and waits on sites
+    pg_send_query($conn, 'SELECT pg_sleep(0.5); LOCK TABLE plans IN SHARE MODE');
+
+    return $conn;
+}
+
+it('retries a step a deadlock rolled back, and stops after the last try with what happened', function (): void {
+    /** @var Migration $add */
+    $add = require database_path(SP_ADD);
+    /** @var Migration $index */
+    $index = require database_path(SP_INDEX);
+    $holder = null;
+
+    try {
+        spAsAdmin(function () use ($add, $index): void {
+            $index->down();
+            $add->down();
+        });
+        // longer than the deadlock check (deadlock_timeout, 1s), so the deadlock is what ends a wait
+        $add->lockWait = '5s';
+        $add->pause = 100_000;
+
+        // one try only: the deadlock stops the run, and nothing was changed
+        $add->attempts = 1;
+        $holder = spDeadlockHolder('10s');
+        spAsAdmin(fn () => expect(fn () => $add->up())->toThrow(RuntimeException::class, 'deadlock (40P01) while adding sites.plan_id, on try 1 of 1'));
+        expect(spSchema()['column'])->toBeNull();
+        // the other session got both tables: it was not the one Postgres failed
+        while (($result = pg_get_result($holder)) !== false) {
+            expect(pg_result_status($result))->toBeIn([PGSQL_TUPLES_OK, PGSQL_COMMAND_OK]);
+        }
+        pg_query($holder, 'ROLLBACK');
+        pg_close($holder);
+        $holder = null;
+
+        // more tries: the first is the deadlock again, a later one gets through once the other session lets go
+        $add->attempts = 4;
+        $holder = spDeadlockHolder('1s');
+        spAsAdmin(function () use ($add, $index): void {
+            $add->up();
+            $index->up();
+        });
+        expect(spSchema())->toBe(SP_SCHEMA);
+    } finally {
+        if ($holder !== null) {
+            @pg_close($holder);
+        }
+        $add->lockWait = '3s';
+        spAsAdmin(function () use ($add, $index): void {
+            $add->up();
+            $index->up();
+        });
+    }
+})->skip(getenv('CI') !== 'true', 'drops and re-adds a column of sites: runs on CI\'s own database only');
+
+it('drops an index an interrupted build left INVALID, then builds it again', function (): void {
+    /** @var Migration $index */
+    $index = require database_path(SP_INDEX);
+    $admin = DB::connection('pgsql_admin');
+    $app = DB::connection();
+
+    try {
+        spAsAdmin(fn () => $index->down());
+
+        // a write on sites still open: a CONCURRENTLY build waits for it, gives up and leaves its index INVALID
+        $app->beginTransaction();
+        try {
+            $app->statement('LOCK TABLE sites IN ROW EXCLUSIVE MODE');
+            $admin->statement("SET lock_timeout = '300ms'");
+            expect(fn () => $admin->statement('CREATE INDEX CONCURRENTLY sites_plan_id_index ON sites (plan_id) WHERE plan_id IS NOT NULL'))
+                ->toThrow(QueryException::class, '55P03');
+        } finally {
+            $admin->statement('RESET lock_timeout');
+            $app->rollBack();
+        }
+        expect(spSchema()['index']['indisvalid'] ?? null)->toBeFalse();
+
+        spAsAdmin(fn () => $index->up());
+        expect(spSchema())->toBe(SP_SCHEMA);
+    } finally {
+        spAsAdmin(fn () => $index->up());
+    }
+})->skip(getenv('CI') !== 'true', 'drops and builds an index on sites: runs on CI\'s own database only');
 
 it('puts every website of the customer, trashed ones too, on the plan in the same transaction, and no other customer\'s', function (): void {
     $plan = spPlan('Pro');
@@ -228,6 +333,28 @@ function spProvision(?int $tenantId, string $host, ?string $newTenant = null): S
         tenantId: $tenantId,
     ));
 }
+
+it('refuses a plan by mass assignment on a website or a customer, and lets the writers force it', function (): void {
+    $plan = spPlan('Pro');
+    $before = spSitePlans();
+
+    foreach ([
+        'a new website' => fn () => Site::query()->create(['tenant_id' => 1, 'name' => 'X', 'status' => 'active', 'plan_id' => $plan->id]),
+        'a website updated' => fn () => Site::query()->findOrFail(1)->update(['name' => 'A2', 'plan_id' => $plan->id]),
+        'a customer filled' => fn () => Tenant::query()->findOrFail(1)->fill(['plan_id' => $plan->id]),
+        'a customer found or made' => fn () => Tenant::query()->firstOrCreate(['name' => 'Khách mới'], ['plan_id' => $plan->id]),
+    ] as $write) {
+        expect($write)->toThrow(MassAssignmentException::class, '[plan_id] on [');
+    }
+
+    expect((new Site)->forceFill(['plan_id' => $plan->id])->plan_id)->toBe($plan->id)
+        ->and(Tenant::query()->findOrFail(1)->forceFill(['plan_id' => $plan->id])->plan_id)->toBe($plan->id)
+        ->and(Site::query()->findOrFail(1)->fill(['name' => 'A2'])->name)->toBe('A2')
+        // nothing reached the database
+        ->and(spSitePlans())->toBe($before)
+        ->and(Tenant::query()->where('name', 'Khách mới')->exists())->toBeFalse()
+        ->and(DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->value('plan_id'))->toBeNull();
+});
 
 it('gives a new website its customer\'s plan, and none to the website of a customer on none', function (): void {
     $plan = spPlan('Pro', ['sites.max' => 5]);
@@ -274,7 +401,7 @@ it('fills the websites made before the column from their customer, batch by batc
     $admin->table('sites')->where('id', 2)->update(['deleted_at' => now()]);
     // a website past the first batch of ids, and a customer on no plan
     $far = (int) $admin->table('sites')->insertGetId([
-        'id' => 2500, 'ulid' => (string) Str::ulid(), 'tenant_id' => 1, 'name' => 'Xa', 'status' => 'active', 'created_at' => now(), 'updated_at' => now(),
+        'id' => (int) $admin->scalar('select max(id) from sites') + 1000, 'ulid' => (string) Str::ulid(), 'tenant_id' => 1, 'name' => 'Xa', 'status' => 'active', 'created_at' => now(), 'updated_at' => now(),
     ]);
     [, $other] = spOtherCustomer();
 
@@ -312,6 +439,46 @@ it('keeps a plan a website already has, and fails when it is not its customer\'s
         ->assertFailed();
 
     expect(spSitePlans())->toBe([1 => $stray->id, 2 => $plan->id]);
+});
+
+it('puts a website left on a stale plan back on its customer\'s with --resync, trashed ones too, and only then', function (): void {
+    $old = spPlan('Cũ');
+    $now = spPlan('Mới');
+    $admin = DB::connection('pgsql_admin');
+    // as after a rollback and a redeploy: the customer moved on while its websites kept the old plan
+    $admin->table('tenants')->where('id', 1)->update(['plan_id' => $now->id]);
+    $admin->table('sites')->where('id', 1)->update(['plan_id' => $old->id]);
+    $admin->table('sites')->where('id', 2)->update(['plan_id' => $old->id, 'deleted_at' => now()]);
+    // a customer on no plan whose website still carries one, and one already in step
+    [, $stale] = spOtherCustomer();
+    $admin->table('sites')->where('id', $stale)->update(['plan_id' => $old->id]);
+    [, $inStep] = spOtherCustomer($now->id);
+    $admin->table('sites')->where('id', $inStep)->update(['plan_id' => $now->id]);
+    $before = spSitePlans();
+
+    // the plain run fills only empty values: it leaves the stale ones, says so and fails
+    $this->artisan('tenancy:backfill-site-plans')
+        ->expectsOutput('Filled 0 website(s); already set 4; no plan 0; drift 3.')
+        ->expectsOutputToContain('3 website(s) are on a plan that is not their customer\'s.')
+        ->assertFailed();
+    expect(spSitePlans())->toBe($before);
+
+    $this->artisan('tenancy:backfill-site-plans', ['--resync' => true, '--dry-run' => true])
+        ->expectsOutput("Would resync 3 website(s) to their customer's plan.")
+        ->expectsOutput('3')
+        ->assertSuccessful();
+    expect(spSitePlans())->toBe($before);
+
+    $this->artisan('tenancy:backfill-site-plans', ['--resync' => true])
+        ->expectsOutput("Resynced 3 website(s) to their customer's plan; drift 0.")
+        ->assertSuccessful();
+    expect(spSitePlans())->toBe([1 => $now->id, 2 => $now->id, $stale => null, $inStep => $now->id])
+        ->and(spDrift())->toBe(0);
+
+    $this->artisan('tenancy:backfill-site-plans', ['--resync' => true])
+        ->expectsOutput("Resynced 0 website(s) to their customer's plan; drift 0.")
+        ->assertSuccessful();
+    $this->artisan('tenancy:backfill-site-plans')->assertSuccessful();
 });
 
 it('answers what a website may do from its customer\'s plan, the same before and after the websites carry it', function (): void {

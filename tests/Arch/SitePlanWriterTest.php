@@ -8,24 +8,37 @@ use Illuminate\Support\Facades\File;
  * customer's plan and, in the same transaction, every website's), ProvisionSite (a new website gets its
  * customer's plan, read under the customer's lock) and `tenancy:backfill-site-plans` (fills the empty
  * ones from the customer's). `sites` and `tenants` are platform-wide tables with no row security, so
- * nothing in the database stops another writer: this scan does. It reads app/, the seeders, routes/
- * and the migrations after the column's own, statement by statement from PHP tokens, and counts a
- * write of `plan_id` where the statement names a website or a customer (the models, the tables, the
- * usual variables): an array key `'plan_id' =>` (create, update, fill, forceFill…), an assignment to
- * `->plan_id`, setAttribute('plan_id', …), the plan relation's associate/dissociate, and raw SQL that
- * updates or inserts into sites or tenants and names plan_id. A coarse tripwire: it sees the literal
- * spellings only, and proves below that it catches each of them.
+ * nothing in the database stops another writer: this scan does, next to the models refusing plan_id
+ * by mass assignment (RefusesMassAssignedPlan). It reads app/, the seeders, routes/ and the
+ * migrations after the column's own, statement by statement from PHP tokens, and counts as a write of
+ * `plan_id`:
+ *   - an array key `'plan_id' =>` or compact('plan_id') in a statement that names a website or a
+ *     customer (the models, the tables, the usual variables), or that calls a writing method
+ *     (update, fill, forceFill, create, insert, upsert…) on anything else, whatever its name;
+ *   - an assignment to `->plan_id`, setAttribute('plan_id', …) or the plan relation's
+ *     associate/dissociate, on any object;
+ *   - raw SQL that updates or inserts into sites or tenants and names plan_id.
+ * A statement that names another table whose rows carry a plan_id of their own (plan grants, sales
+ * items, AI economics) is left out of the first two. A coarse tripwire: it sees the literal spellings
+ * only (an array built in an earlier statement and passed by name is the model guard's), and proves
+ * below that it catches each of them.
  */
 
 /** @var array<string, int> file => how many plan writes it may make */
 const SITE_PLAN_WRITERS = [
     'app/Modules/Provisioning/Actions/ProvisionSite.php' => 1,
     'app/Modules/Tenancy/Actions/ChangeCustomerPlan.php' => 3,
-    'app/Modules/Tenancy/Console/BackfillSitePlans.php' => 1,
+    'app/Modules/Tenancy/Console/BackfillSitePlans.php' => 2,
 ];
 
 /** Names a website or a customer: the models, the tables, the usual variables and relations. */
 const SITE_PLAN_OWNER = '~\b(?:Site|Tenant)\b|\$(?:site|sites|tenant|tenants|customer|customers|locked)\b|[\'"](?:public\.)?(?:sites|tenants)[\'"]|->(?:site|sites|tenant|tenants|customer)\b~';
+
+/** A call that writes the array (or compact()) it is given: Eloquent and the query builder. */
+const SITE_PLAN_WRITE_CALL = '~(?:->|::)\s*(?:update|updateQuietly|fill|forceFill|create|createQuietly|forceCreate|forceCreateQuietly|make|firstOrCreate|firstOrNew|updateOrCreate|createOrFirst|insert|insertGetId|insertOrIgnore|upsert|updateOrInsert)\s*\(~i';
+
+/** Names another table whose rows carry a plan_id of their own: plan grants, sales items, AI economics. */
+const SITE_PLAN_OTHER = '~\b(?:PlanFeature|AiPlanEconomics)\b|[\'"](?:plan_features|billing_items|ai_plan_economics)[\'"]~';
 
 /** Raw SQL that writes plan_id into sites or tenants. */
 const SITE_PLAN_SQL = '~\b(?:update|insert\s+into|merge\s+into)\s+(?:only\s+)?(?:"?public"?\.)?"?(?:sites|tenants)\b[\s\S]*\bplan_id\b~i';
@@ -60,6 +73,9 @@ function sitePlanWrites(string $code): array
     foreach ($statements as $statement) {
         $text = implode(' ', array_map(fn (PhpToken $t): string => $t->text, $statement));
         $owned = preg_match(SITE_PLAN_OWNER, $text) === 1;
+        // a write on any object counts, unless the statement is about another plan-keyed table
+        $anyObject = $owned || preg_match(SITE_PLAN_OTHER, $text) !== 1;
+        $writes = $owned || ($anyObject && preg_match(SITE_PLAN_WRITE_CALL, $text) === 1);
 
         foreach ($statement as $i => $token) {
             $next = $statement[$i + 1] ?? null;
@@ -71,11 +87,19 @@ function sitePlanWrites(string $code): array
 
                 continue;
             }
-            if (! $owned) {
+            if (! $anyObject) {
                 continue;
             }
             if ($token->is(T_CONSTANT_ENCAPSED_STRING) && trim($token->text, '\'"') === 'plan_id' && $next !== null && $next->is(T_DOUBLE_ARROW)) {
-                $hits[] = "array key @ {$token->line}";
+                if ($writes) {
+                    $hits[] = "array key @ {$token->line}";
+                }
+            } elseif ($token->is(T_STRING) && strtolower($token->text) === 'compact' && ($next->text ?? '') === '(') {
+                for ($j = $i + 2; isset($statement[$j]) && $statement[$j]->text !== ')'; $j++) {
+                    if ($writes && $statement[$j]->is(T_CONSTANT_ENCAPSED_STRING) && trim($statement[$j]->text, '\'"') === 'plan_id') {
+                        $hits[] = "compact @ {$token->line}";
+                    }
+                }
             } elseif ($token->is(T_STRING) && $token->text === 'plan_id' && $prev !== null && $prev->is([T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR])
                 && $next !== null && ($next->text === '=' || $next->is(T_COALESCE_EQUAL))) {
                 $hits[] = "assignment @ {$token->line}";
@@ -141,6 +165,15 @@ it('catches each way of writing the plan', function (string $source): void {
     'raw SQL on websites' => ["DB::update('update sites set plan_id = ? where tenant_id = ?', [\$p, \$t]);"],
     'raw SQL on customers' => ["DB::statement('UPDATE public.tenants SET plan_id = NULL');"],
     'raw SQL in a heredoc' => ["DB::statement(<<<'SQL'\n    insert into sites (tenant_id, plan_id) values (1, 2)\n    SQL);"],
+    'an instance update under any name' => ["\$website->update(['plan_id' => \$plan]);"],
+    'a quiet update under any name' => ["\$row->updateQuietly(['name' => \$n, 'plan_id' => \$plan]);"],
+    'fill under any name' => ["\$row->fill(['plan_id' => \$plan])->save();"],
+    'forceFill under any name' => ["\$row->forceFill(['plan_id' => \$plan])->save();"],
+    'firstOrCreate under any name' => ["\$query->firstOrCreate(['name' => \$n], ['plan_id' => \$plan]);"],
+    'compact' => ["\$row->update(compact('name', 'plan_id'));"],
+    'an assignment under any name' => ['$row->plan_id = $plan;'],
+    'setAttribute under any name' => ["\$row->setAttribute('plan_id', \$plan);"],
+    'the relation under any name' => ['$row->plan()->dissociate();'],
     'inside a closure' => ["DB::transaction(function () use (\$id): void {\n    Site::withTrashed()->where('tenant_id', \$id)->toBase()->update(['plan_id' => null]);\n});"],
 ]);
 
@@ -155,5 +188,7 @@ it('lets reads and other tables\' plan columns through', function (string $sourc
     'a sales item' => ["DB::table('billing_items')->insert(['code' => \$c, 'kind' => 'plan', 'plan_id' => \$id]);"],
     'a plan grant' => ["PlanFeature::query()->create(['plan_id' => \$id, 'feature_key' => \$k, 'value' => \$v]);"],
     'a raw read' => ["DB::select('select s.plan_id from sites s join tenants t on t.id = s.tenant_id');"],
+    'a filter given as an array' => ["\$query->where(['plan_id' => \$id])->get();"],
+    'a helper building a sales item' => ["\$id = \$this->item(\$code, ['kind' => 'plan', 'plan_id' => \$planId]);"],
     'history rows' => ["TenantHistory::query()->create(['tenant_id' => \$customer->id, 'from_plan_id' => \$was, 'to_plan_id' => \$to]);"],
 ]);

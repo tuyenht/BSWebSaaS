@@ -28,13 +28,18 @@ use Illuminate\Support\Facades\DB;
  * Locks: every request reads `sites` (the domain lookup), and ADD COLUMN takes its ACCESS EXCLUSIVE
  * lock. The column (nullable, no default: metadata only on PG17, no rewrite) and the key (NOT VALID:
  * no scan, it checks every write from now on) go in one short transaction that waits at most
- * $lockWait for its locks, so it never queues requests behind a long query for more than that; a wait
- * that runs out is retried ($attempts in all, $pause apart) and then stops the run, re-runnable (both
- * steps are guarded). The index on the column and VALIDATE come in 2115_01_01_000100, outside any
- * transaction, so no `select *` on sites fails on a cached plan while they run.
+ * $lockWait for each lock. `plans` is locked first (SHARE ROW EXCLUSIVE, what adding the key takes on
+ * it anyway), so the wait for a plan being written happens before `sites` is held, never while every
+ * request's read of `sites` queues behind it. A wait that runs out (55P03), or a deadlock with a
+ * transaction that took the two tables the other way round (40P01), rolls the step back whole and is
+ * retried ($attempts in all, $pause apart); then the run stops, re-runnable (both steps are guarded).
+ * The key sits in the same transaction as the column, so no `select *` sees the column before the key
+ * exists. The index on the column and VALIDATE come in 2115_01_01_000100, outside any transaction, so
+ * no `select *` on sites fails on a cached plan while they run.
  *
  * Expand-only; down() drops the key, then the column (the values are copies of tenants.plan_id, so
- * nothing is lost).
+ * nothing is lost). Dropping the key takes ACCESS EXCLUSIVE on `plans` as well (it removes the key's
+ * triggers there), so down() takes that lock first, in the same order as up().
  */
 return new class extends Migration
 {
@@ -59,6 +64,8 @@ return new class extends Migration
         }
 
         $this->briefly('adding sites.plan_id', function (): void {
+            // plans before sites: a wait on plans never holds every reader of sites behind it
+            DB::statement('LOCK TABLE plans IN SHARE ROW EXCLUSIVE MODE');
             DB::statement('ALTER TABLE sites ADD COLUMN IF NOT EXISTS plan_id bigint NULL');
 
             if (! $this->foreignKeyExists()) {
@@ -74,6 +81,8 @@ return new class extends Migration
         }
 
         $this->briefly('dropping sites.plan_id', function (): void {
+            // the same order as up(): dropping the key takes ACCESS EXCLUSIVE on plans too
+            DB::statement('LOCK TABLE plans IN ACCESS EXCLUSIVE MODE');
             DB::statement('ALTER TABLE sites DROP CONSTRAINT IF EXISTS '.self::FOREIGN_KEY);
             DB::statement('ALTER TABLE sites DROP COLUMN IF EXISTS plan_id');
         });
@@ -84,8 +93,11 @@ return new class extends Migration
         return DB::selectOne("SELECT 1 FROM pg_constraint WHERE conrelid = 'sites'::regclass AND conname = ?", [self::FOREIGN_KEY]) !== null;
     }
 
+    /** SQLSTATEs that roll a step back whole and are worth another try: lock timeout, deadlock. */
+    private const array RETRYABLE = ['55P03' => 'lock timeout', '40P01' => 'deadlock'];
+
     /**
-     * One step in its own transaction with a short lock wait. A wait that runs out (SQLSTATE 55P03)
+     * One step in its own transaction with a short lock wait. A wait that runs out, or a deadlock,
      * rolls the step back whole and tries again; after the last try the run stops with what to do.
      */
     private function briefly(string $step, Closure $work): void
@@ -99,16 +111,20 @@ return new class extends Migration
 
                 return;
             } catch (QueryException $e) {
-                if ($e->getCode() !== '55P03') {
+                $code = (string) $e->getCode();
+                if (! array_key_exists($code, self::RETRYABLE)) {
                     throw $e;
                 }
                 if ($try >= $this->attempts) {
                     throw new RuntimeException(sprintf(
-                        'sites.plan_id: lock timeout (55P03) while %s, %d time(s) in a row: another transaction held sites or plans for more than %s each time. '
+                        'sites.plan_id: %s (%s) while %s, on try %d of %d: another transaction held sites or plans for more than %s, or took them in the other order. '
                         .'Nothing was changed by this step. Run the migration again when traffic is quieter; to see what held it: '
                         ."SELECT pid, state, xact_start, left(query, 80) FROM pg_stat_activity WHERE xact_start < now() - interval '3 seconds' ORDER BY xact_start.",
+                        self::RETRYABLE[$code],
+                        $code,
                         $step,
                         $try,
+                        $this->attempts,
                         $this->lockWait,
                     ), 0, $e);
                 }
