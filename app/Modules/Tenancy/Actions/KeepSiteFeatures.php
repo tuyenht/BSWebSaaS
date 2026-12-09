@@ -1,0 +1,161 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Tenancy\Actions;
+
+use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\Site;
+use App\Modules\Tenancy\Models\SiteFeature;
+use App\Modules\Tenancy\Models\TenantHistory;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
+use Throwable;
+
+/**
+ * The values a website with no plan is given so it keeps what it used before a feature key existed (a
+ * release step names the keys and their values), and their removal once its customer is put on a plan.
+ * Each value is a website's own value (OverrideSiteFeature, the single write path to `site_features`),
+ * marked by REASON in the customer's history row; that row is how a kept value is told apart from one
+ * staff set by hand.
+ *
+ *  - fill(): inside the website's context, gives it each value it holds none of yet. The customer row is
+ *    share-locked first (a plan change holds it first too), then «no plan» is read again, then the
+ *    website's keys are locked in key order. A value already stored is kept whatever it is.
+ *  - clear(): called by a plan change in its own transaction, the customer row already locked for
+ *    update. Takes away each value of the customer's websites (trashed ones too) whose latest history
+ *    row is a kept one (REASON) and that still holds the value that row gave, so the plan decides
+ *    again; one history row each (CLEARED_REASON). Any other value stays: one staff set by hand, one
+ *    set after the kept one, or one changed some other way. Setting the value a website already holds
+ *    records nothing (OverrideSiteFeature), so a kept value set again to the same still counts as kept.
+ */
+final readonly class KeepSiteFeatures
+{
+    /** The customer's history row says why the website got its own value. */
+    public const string REASON = 'Giữ quyền đang dùng khi thêm khóa tính năng mới';
+
+    /** The customer's history row says why that value went once the customer had a plan. */
+    public const string CLEARED_REASON = 'Khách đã có gói: bỏ quyền giữ khi thêm khóa tính năng mới';
+
+    public function __construct(
+        private OverrideSiteFeature $override,
+        private Tenancy $tenancy,
+        private CurrentSite $current,
+    ) {}
+
+    /**
+     * Inside the website's context: how many of $kept it holds no value of, each written unless $dry
+     * (and none when it has a plan by then).
+     *
+     * @param  array<string, bool|int>  $kept  feature key → the value it keeps
+     */
+    public function fill(array $kept, bool $dry): int
+    {
+        if (! $dry) {
+            // the customer first, as a plan change takes it; the next statement then reads the plan it committed
+            DB::select('select id from tenants where id = (select tenant_id from sites where id = ?) for share', [$this->current->id()]);
+            $planless = DB::table('sites as s')->join('tenants as t', 't.id', '=', 's.tenant_id')
+                ->where('s.id', $this->current->id())->whereNull('s.plan_id')->whereNull('t.plan_id')->exists();
+            if (! $planless) {
+                return 0;
+            }
+            // in key order, so two writers of one website's keys never wait on each other in a circle
+            $keys = array_keys($kept);
+            sort($keys);
+            foreach ($keys as $key) {
+                OverrideSiteFeature::lock($key);
+            }
+        }
+
+        // BelongsToSite: the current website's own values
+        $held = SiteFeature::query()->whereIn('feature_key', array_keys($kept))->pluck('feature_key')->all();
+        $missing = array_diff_key($kept, array_flip(array_map(static fn (mixed $key): string => Cast::string($key), $held)));
+        if ($dry) {
+            return count($missing);
+        }
+
+        foreach ($missing as $key => $value) {
+            $this->override->handle($key, $value, null, self::REASON);
+        }
+
+        return count($missing);
+    }
+
+    /**
+     * Take away the kept values of customer $customerId's websites, in the caller's transaction (which
+     * holds the customer row for update, so no value of theirs changes meanwhile: every change writes the
+     * customer's history, which waits for that row). Each website is entered in turn; the database
+     * session is left in the context it had before. How many values went.
+     */
+    public function clear(int $customerId, ?int $actorUserId = null): int
+    {
+        // the customer's history is read whole and picked here: its meta is only ever shown, never queried
+        $last = [];
+        foreach (TenantHistory::query()->where('tenant_id', $customerId)->where('kind', TenantHistory::KIND_FEATURE_OVERRIDDEN)
+            ->lazyById(500, 'id') as $row) {
+            $meta = $row->meta ?? [];
+            if (isset($meta['site'], $meta['feature'])) {
+                $last[$meta['site']][$meta['feature']] = $row->reason === self::REASON ? ($meta['value'] ?? null) : null;
+            }
+        }
+
+        $kept = [];
+        foreach (Site::query()->withTrashed()->where('tenant_id', $customerId)->orderBy('id')->pluck('id', 'ulid') as $ulid => $siteId) {
+            $given = array_filter($last[Cast::string($ulid)] ?? [], static fn (mixed $value): bool => is_bool($value) || is_int($value));
+            if ($given !== []) {
+                ksort($given);
+                $kept[Cast::int($siteId)] = $given;
+            }
+        }
+        if ($kept === []) {
+            return 0;
+        }
+
+        $before = $this->current->hasId() ? $this->current->id() : null;
+        $setting = Cast::string(DB::scalar("select coalesce(current_setting('app.current_site_id', true), '')"));
+        $cleared = 0;
+        try {
+            foreach ($kept as $siteId => $given) {
+                $cleared += $this->tenancy->enter($siteId, function () use ($given, $actorUserId): int {
+                    $n = 0;
+                    foreach ($given as $key => $value) {
+                        OverrideSiteFeature::lock($key);
+                        $row = SiteFeature::query()->firstWhere('feature_key', $key);
+                        if ($row === null || $row->getAttribute('value') !== $value) {
+                            continue;
+                        }
+                        $this->override->handle($key, null, $actorUserId, self::CLEARED_REASON);
+                        $n++;
+                    }
+
+                    return $n;
+                });
+            }
+        } catch (Throwable $e) {
+            try {
+                $this->leave($setting, $before);
+            } catch (QueryException) {
+                // the transaction was aborted: it rolls back whole, the setting with it
+            }
+
+            throw $e;
+        }
+        $this->leave($setting, $before);
+
+        return $cleared;
+    }
+
+    /**
+     * Back to the context the caller had: each website was entered inside the caller's transaction, where
+     * its setting outlives the call.
+     */
+    private function leave(string $setting, ?int $siteId): void
+    {
+        if ($siteId !== null) {
+            $this->current->setId($siteId);
+        }
+        DB::select('select set_config(?, ?, true)', ['app.current_site_id', $setting]);
+    }
+}

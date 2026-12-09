@@ -7,7 +7,7 @@ namespace App\Modules\Billing\Console;
 use App\Modules\Billing\Support\Catalog;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Actions\AddPlanFeatures;
-use App\Modules\Tenancy\Actions\OverrideSiteFeature;
+use App\Modules\Tenancy\Actions\KeepSiteFeatures;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Registry\FeatureRegistry;
 use Illuminate\Console\Command;
@@ -25,10 +25,10 @@ use Illuminate\Support\Facades\DB;
  *    order), its «not composed» checked again under that lock. A plan the catalog composed is never
  *    touched: its table is what its components derive.
  *  - every website with no plan (neither its own nor its customer's), trashed ones too so a restore keeps
- *    them, gets each key it holds no value of yet as its own value (OverrideSiteFeature, which writes the
- *    customer's history row, here with REASON). One short transaction per website in its own tenant
- *    context, websites read in batches of 1,000 ids: the customer is share-locked first (a plan change
- *    holds it first too), then «no plan» is read again, then the website's keys are locked in key order.
+ *    them, gets each key it holds no value of yet as its own value (Tenancy's KeepSiteFeatures::fill,
+ *    which marks it in the customer's history; a plan change later takes such values away again, so the
+ *    plan bought decides). One short transaction per website in its own tenant context, websites read in
+ *    batches of 1,000 ids.
  *
  * A value already stored, on a plan or a website, is kept whatever it is (staff may have set it), so a
  * second run writes nothing. `--dry-run` writes nothing and ends with one line: the number of values a real
@@ -41,9 +41,6 @@ use Illuminate\Support\Facades\DB;
 final class KeepExistingFeatures extends Command
 {
     private const int BATCH = 1000;
-
-    /** The customer's history row says why the website got its own value. */
-    public const string REASON = 'Giữ quyền đang dùng khi thêm khóa tính năng mới';
 
     /** Each key and what a customer from before it had: no limit on it. */
     public const array KEPT = [
@@ -186,7 +183,7 @@ final class KeepExistingFeatures extends Command
                 ->orderBy('s.id')->limit(self::BATCH)->pluck('s.id')->all());
 
             foreach ($ids as $siteId) {
-                $n = Cast::int($tenancy->enter($siteId, fn (): int => $this->website($siteId, $kept, $dry)));
+                $n = Cast::int($tenancy->enter($siteId, static fn (): int => app(KeepSiteFeatures::class)->fill($kept, $dry)));
                 $values += $n;
                 $sites += $n > 0 ? 1 : 0;
                 $after = $siteId;
@@ -194,43 +191,6 @@ final class KeepExistingFeatures extends Command
         } while (count($ids) === self::BATCH);
 
         return [$values, $sites];
-    }
-
-    /**
-     * Inside website $siteId's tenant context: how many of the kept values it lacks, written unless $dry.
-     *
-     * @param  array<string, bool|int>  $kept
-     */
-    private function website(int $siteId, array $kept, bool $dry): int
-    {
-        if (! $dry) {
-            // the customer first, as a plan change takes it; the next statement then reads the plan it committed
-            DB::select('select id from tenants where id = (select tenant_id from sites where id = ?) for share', [$siteId]);
-            $planless = DB::table('sites as s')->join('tenants as t', 't.id', '=', 's.tenant_id')
-                ->where('s.id', $siteId)->whereNull('s.plan_id')->whereNull('t.plan_id')->exists();
-            if (! $planless) {
-                return 0;
-            }
-            // in key order, so two writers of one website's keys never wait on each other in a circle
-            $keys = array_keys($kept);
-            sort($keys);
-            foreach ($keys as $key) {
-                OverrideSiteFeature::lock($key);
-            }
-        }
-
-        // the website's own values (row security agrees: this runs in its tenant context)
-        $held = DB::table('site_features')->where('site_id', $siteId)->whereIn('feature_key', array_keys($kept))->pluck('feature_key')->all();
-        $missing = array_diff_key($kept, array_flip(array_map(static fn (mixed $key): string => Cast::string($key), $held)));
-        if ($dry) {
-            return count($missing);
-        }
-
-        foreach ($missing as $key => $value) {
-            app(OverrideSiteFeature::class)->handle($key, $value, null, self::REASON);
-        }
-
-        return count($missing);
     }
 
     /**

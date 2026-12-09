@@ -118,7 +118,11 @@ it('compares a limit wider than an int, as the pool of a customer with many webs
         $quota = app(AiWordQuota::class);
         expect($quota->charge(5, 3_000_000_000))->toBe(5)
             ->and($quota->charge(7, 3_000_000_000))->toBe(12)
-            ->and($quota->charge(1, 12))->toBeNull();
+            ->and($quota->charge(1, 12))->toBeNull()
+            // the month's count is an int: past it, a wider limit refuses instead of failing the statement
+            ->and($quota->charge(2_147_483_000, 3_000_000_000))->toBe(2_147_483_012)
+            ->and($quota->charge(1_000, 3_000_000_000))->toBeNull()
+            ->and($quota->charge(635, 3_000_000_000))->toBe(2_147_483_647);
     });
 });
 

@@ -5,14 +5,22 @@ use App\Modules\Admin\Support\Sites\SiteFeatureRows;
 use App\Modules\Billing\Console\KeepExistingFeatures;
 use App\Modules\Billing\Exceptions\CatalogChangeRejected;
 use App\Modules\Billing\Support\PlanComposition;
+use App\Modules\Identity\Models\User;
 use App\Modules\Tenancy\Actions\AddPlanFeatures;
+use App\Modules\Tenancy\Actions\ChangeCustomerPlan;
+use App\Modules\Tenancy\Actions\KeepSiteFeatures;
+use App\Modules\Tenancy\Actions\OverrideSiteFeature;
+use App\Modules\Tenancy\Actions\SetPlanFeatures;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Events\PlanGrantsChanged;
 use App\Modules\Tenancy\Exceptions\FeatureChangeRejectedException;
+use App\Modules\Tenancy\Models\Plan;
 use App\Modules\Tenancy\Models\Site;
+use App\Modules\Tenancy\Models\Tenant;
 use App\Modules\Tenancy\Registry\FeatureRegistry;
 use Database\Seeders\BillingCatalogSeeder;
+use Illuminate\Database\Events\TransactionBeginning;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -36,6 +44,8 @@ beforeEach(function (): void {
 });
 
 afterEach(function (): void {
+    // a plan change's history row holds its plans (ON DELETE RESTRICT)
+    DB::connection('pgsql_admin')->statement('delete from tenant_history where from_plan_id is not null or to_plan_id is not null');
     deleteAllPlans();
     DB::connection('pgsql_admin')->statement('truncate billing_discount_groups restart identity cascade');
 });
@@ -220,7 +230,7 @@ it('changes no existing customer\'s answer for any key, keeps what staff set and
     $history = $admin->table('tenant_history')->where('kind', 'feature_overridden')->get(['tenant_id', 'actor_user_id', 'reason']);
     expect($history)->toHaveCount(28)
         ->and($history->pluck('tenant_id')->unique()->values()->all())->toBe([$none])
-        ->and($history->pluck('reason')->unique()->values()->all())->toBe([KeepExistingFeatures::REASON])
+        ->and($history->pluck('reason')->unique()->values()->all())->toBe([KeepSiteFeatures::REASON])
         ->and($history->pluck('actor_user_id')->filter()->all())->toBe([]);
 });
 
@@ -352,4 +362,109 @@ it('reads a stored value on the plan screens as Entitlement reads it', function 
         ->and(FeatureRegistry::read('7', 'sections.news'))->toBeTrue()
         ->and(FeatureRegistry::read(0, 'sections.news'))->toBeFalse()
         ->and(FeatureRegistry::read('abc', 'site.pages_max'))->toBe(0);
+});
+
+/**
+ * The website's own values, key → value, read on the privileged connection.
+ *
+ * @return array<string, mixed>
+ */
+function kfOwn(int $site): array
+{
+    return DB::connection('pgsql_admin')->table('site_features')->where('site_id', $site)->orderBy('feature_key')
+        ->pluck('value', 'feature_key')->map(fn (mixed $v): mixed => json_decode((string) $v, true))->all();
+}
+
+it('lets the plan decide once a customer with no plan is put on one, keeping each value set another way', function (): void {
+    $admin = DB::connection('pgsql_admin');
+    // a plan the catalog composed (the release leaves it alone): its table is all it grants
+    $plan = kfPlan('bought', ['site.pages_max' => 30, 'sections.news' => true], ownItemGrants: ['site.pages_max' => 30]);
+    $customer = kfCustomer(null);
+    $a = kfSite($customer, null);
+    $b = kfSite($customer, null, trashed: true);
+    // before the release, staff gave website a one value by hand, the same as the release would give
+    app(Tenancy::class)->enter($a, fn () => app(OverrideSiteFeature::class)->handle('module.catalog', true, null, 'Khách mua thêm Sản phẩm'));
+    expect(kfCount('billing:keep-existing-features'))->toBe('39');   // 10 for each website with no plan (seedTenancy's two, a and b) but that one
+
+    // after the release, staff set two more of website a's values by hand (one turned off, then on again),
+    // and someone changed one of website b's stored values without going through the override (no history row)
+    app(Tenancy::class)->enter($a, function (): void {
+        app(OverrideSiteFeature::class)->handle('site.pages_max', 3);
+        app(OverrideSiteFeature::class)->handle('contact.floating', false);
+        app(OverrideSiteFeature::class)->handle('contact.floating', true);
+    });
+    $admin->table('site_features')->where('site_id', $b)->where('feature_key', 'sections.jobs')->update(['value' => 'false']);
+    $staff = User::factory()->create();
+    $historyBefore = $admin->table('tenant_history')->count();
+
+    DB::transaction(function () use ($customer, $plan, $staff): void {
+        app(ChangeCustomerPlan::class)->handle(Tenant::query()->findOrFail($customer), Plan::query()->findOrFail($plan), 'Khách mua gói', (int) $staff->getKey());
+        // no website's context is left behind in the transaction
+        expect(DB::scalar("select coalesce(current_setting('app.current_site_id', true), '')"))->toBe('');
+    });
+
+    expect(kfOwn($a))->toBe(['contact.floating' => true, 'module.catalog' => true, 'site.pages_max' => 3])
+        ->and(kfOwn($b))->toBe(['sections.jobs' => false])
+        // another customer with no plan keeps every value
+        ->and(array_keys(kfOwn(1)))->toEqualCanonicalizing(array_keys(KeepExistingFeatures::KEPT));
+    $answers = kfAnswers([$a])[$a];
+    expect($answers['sections.news'])->toBeTrue()            // the plan's
+        ->and($answers['sections.jobs'])->toBeFalse()        // the plan leaves it at the default
+        ->and($answers['tracking.integrations'])->toBeFalse()
+        ->and($answers['contact.floating'])->toBeTrue()      // staff's
+        ->and($answers['module.catalog'])->toBeTrue()
+        ->and($answers['site.pages_max'])->toBe(3);
+
+    // one history row for each value taken away, by the staff member, saying why; nothing else written
+    $cleared = $admin->table('tenant_history')->where('tenant_id', $customer)->where('kind', 'feature_overridden')->where('reason', KeepSiteFeatures::CLEARED_REASON)->get(['actor_user_id', 'meta']);
+    expect($cleared)->toHaveCount(16)
+        ->and($cleared->pluck('actor_user_id')->unique()->values()->all())->toBe([(int) $staff->getKey()])
+        ->and($cleared->map(fn (object $h): mixed => json_decode((string) $h->meta, true)['value'])->unique()->values()->all())->toBe([null])
+        ->and($admin->table('tenant_history')->count())->toBe($historyBefore + 17);   // 16 + the plan change
+
+    // a later change of plan, or back to none, takes nothing more
+    app(ChangeCustomerPlan::class)->handle(Tenant::query()->findOrFail($customer), null, 'Khách ngừng gói');
+    app(ChangeCustomerPlan::class)->handle(Tenant::query()->findOrFail($customer), Plan::query()->findOrFail($plan), 'Khách mua lại');
+    expect(kfOwn($a))->toBe(['contact.floating' => true, 'module.catalog' => true, 'site.pages_max' => 3])
+        ->and(kfOwn($b))->toBe(['sections.jobs' => false])
+        ->and($admin->table('tenant_history')->count())->toBe($historyBefore + 19);
+});
+
+it('names a plan refused under the locks and goes on, a plan that stays due still counted by the next preview', function (): void {
+    $this->seed(BillingCatalogSeeder::class);
+    $planOf = fn (string $code): int => (int) DB::table('billing_items')->where('code', $code)->value('plan_id');
+    expect(kfCount('billing:rederive-plans', ['--dry-run' => true]))->toBe('2');   // plan.lpk and plan.biz
+
+    // a customer moves onto the one-page plan after the preview read it, before its lock: deriving it now
+    // would take away what they have, so it is left as the preview would now leave it
+    $joined = false;
+    Event::listen(TransactionBeginning::class, function () use (&$joined, $planOf): void {
+        if ($joined) {
+            return;
+        }
+        $joined = true;
+        DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->update(['plan_id' => $planOf('plan.lpk')]);
+        DB::connection('pgsql_admin')->table('sites')->whereIn('id', [1, 2])->update(['plan_id' => $planOf('plan.lpk')]);
+    });
+    [$code, $lines] = kfRun('billing:rederive-plans');
+    expect($code)->toBe(0)
+        ->and($lines)->toContain('plan.lpk: left as it is, refused under the locks (plan_customers_lose_features: ai.words_monthly, users.max).')
+        ->and($lines)->toContain('Wrote 1 plan(s); refused 1.')
+        ->and(end($lines))->toBe('1')
+        ->and(PlanComposition::stored($planOf('plan.lpk')))->toBe([])
+        ->and(kfCount('billing:rederive-plans', ['--dry-run' => true]))->toBe('0');
+
+    // a refusal from the plan writer is named too, and the plan stays due: the next preview still counts it
+    DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->update(['plan_id' => null]);
+    DB::connection('pgsql_admin')->table('sites')->whereIn('id', [1, 2])->update(['plan_id' => null]);
+    app()->bind(SetPlanFeatures::class, fn (): never => throw new FeatureChangeRejectedException('unknown_plan'));
+    [$code, $lines] = kfRun('billing:rederive-plans');
+    expect($code)->toBe(0)
+        ->and($lines)->toContain('plan.lpk: left as it is, refused under the locks (unknown_plan).')
+        ->and(end($lines))->toBe('0')
+        ->and(kfCount('billing:rederive-plans', ['--dry-run' => true]))->toBe('1');
+
+    app()->offsetUnset(SetPlanFeatures::class);
+    expect(kfCount('billing:rederive-plans'))->toBe('1')
+        ->and(kfCount('billing:rederive-plans', ['--dry-run' => true]))->toBe('0');
 });
