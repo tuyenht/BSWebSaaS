@@ -317,6 +317,9 @@ it('the video dialog builds the canonical embed server-side and rejects junk', f
             ->call('insertVideo')
             ->assertHasErrors('videoUrl')
             ->assertNotDispatched('admin-editor-insert-html')
+            // a full address from a host it cannot play says which hosts it can, not «start with https://»
+            ->assertSeeHtml(e(__('catalog.video_unsupported')))
+            ->assertDontSeeHtml(e(__('catalog.video_invalid')))
             ->set('videoUrl', 'https://www.youtube.com/watch?v=SxwkhMy4Ywo')
             ->set('videoAutoplay', true)
             ->call('insertVideo')
@@ -325,6 +328,78 @@ it('the video dialog builds the canonical embed server-side and rejects junk', f
             ->assertSet('videoUrl', ''); // form resets for the next embed
     });
 });
+
+it('the video dialog says under the field, in the warning tone, that a link was not recognised', function (): void {
+    $editor = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($editor): void {
+        grantRole($editor, 'cat-manager', ['catalog.view', 'catalog.manage', 'media.view']);
+        app()->setLocale('vi');
+
+        $dialog = Livewire::actingAs($editor->fresh())->test(Editor::class)->call('openVideoDialog');
+        $clean = new DOMXPath(videoDialogDom($dialog->html()));
+        expect($clean->query('//input[@id="video-embed-url"][@aria-invalid]')?->length)->toBe(0)
+            ->and($clean->query('//*[@id="video-embed-url-error"]')?->length)->toBe(0);
+
+        $xp = new DOMXPath(videoDialogDom($dialog->set('videoUrl', 'youtube.com/watch?v=SxwkhMy4Ywo')->call('insertVideo')->assertHasErrors('videoUrl')->html()));
+        $input = $xp->query('//input[@id="video-embed-url"]')?->item(0);
+        $line = $xp->query('//*[@id="video-embed-url-error"]')?->item(0);
+        expect($input)->toBeInstanceOf(DOMElement::class)
+            ->and($line)->toBeInstanceOf(DOMElement::class);
+        /** @var DOMElement $input */
+        /** @var DOMElement $line */
+        $classes = preg_split('/\s+/', trim($line->getAttribute('class'))) ?: [];
+
+        expect(trim($line->textContent))->toBe('Chưa nhận ra liên kết — dán địa chỉ đầy đủ bắt đầu bằng https://')
+            ->and($classes)->toContain('text-warning-text')->toContain('text-caption')->toContain('items-center')
+            ->not->toContain('text-admin-danger-text')
+            // the board's ri-error-warning-line before the words
+            ->and($xp->query('./*[1][local-name()="svg"]', $line)?->length)->toBe(1)
+            // the field says it is wrong and where the reason is
+            ->and($input->getAttribute('aria-invalid'))->toBe('true')
+            ->and($input->getAttribute('aria-describedby'))->toBe('video-embed-url-error')
+            // a screen reader is told when the line appears
+            ->and($line->getAttribute('role'))->toBe('alert')
+            // the line sits right under the field, in the same block
+            ->and($input->parentNode?->getNodePath())->toBe($line->parentNode?->getNodePath());
+    });
+});
+
+it('the video dialog shows no leftover warning after close and reopen, or after a later valid insert', function (): void {
+    $editor = User::factory()->create();
+
+    app(Tenancy::class)->enter(1, function () use ($editor): void {
+        grantRole($editor, 'cat-manager', ['catalog.view', 'catalog.manage', 'media.view']);
+
+        $dialog = Livewire::actingAs($editor->fresh())->test(Editor::class)
+            ->call('openVideoDialog')
+            ->set('videoUrl', 'not a link')
+            ->call('insertVideo')
+            ->assertHasErrors('videoUrl')
+            ->call('closeVideoDialog')
+            ->assertHasNoErrors('videoUrl')
+            ->call('openVideoDialog')
+            ->assertHasNoErrors('videoUrl');
+        $xp = new DOMXPath(videoDialogDom($dialog->html()));
+        expect($xp->query('//input[@id="video-embed-url"][@aria-invalid]')?->length)->toBe(0)
+            ->and($xp->query('//*[@id="video-embed-url-error"]')?->length)->toBe(0);
+
+        $dialog->set('videoUrl', 'not a link')->call('insertVideo')->assertHasErrors('videoUrl')
+            ->set('videoUrl', 'https://www.youtube.com/watch?v=SxwkhMy4Ywo')
+            ->call('insertVideo')
+            ->assertHasNoErrors('videoUrl')
+            ->call('openVideoDialog')
+            ->assertHasNoErrors('videoUrl');
+    });
+});
+
+function videoDialogDom(string $html): DOMDocument
+{
+    $dom = new DOMDocument;
+    @$dom->loadHTML('<?xml encoding="utf-8"?>'.$html, LIBXML_NOERROR);
+
+    return $dom;
+}
 
 it('persists and reloads the summary and SEO meta fields', function (): void {
     $editor = User::factory()->create();

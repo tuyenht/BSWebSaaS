@@ -380,6 +380,24 @@ it('names a page outside the menu by its title, and the account by its own title
     }
 });
 
+it('lights no menu entry on the member\'s own account page, which belongs to no menu', function (): void {
+    $owner = User::query()->firstWhere('email', 'owner@anvinh.test');
+
+    $html = (string) $this->actingAs($owner)->withSession(['locale' => 'vi'])->get('http://anvinh.platform.test/admin/account')->assertOk()->getContent();
+    $dom = HTMLDocument::createFromString($html, LIBXML_NOERROR);
+    $nav = $dom->querySelector('#admin-sidebar nav');
+
+    expect($nav)->not->toBeNull()
+        ->and($nav?->querySelectorAll('[aria-current="page"]'))->toHaveCount(0)
+        ->and($nav?->getAttribute('data-active-group'))->toBe('')
+        ->and($nav?->querySelector('a[aria-label="'.__('admin.settings').'"]')?->hasAttribute('aria-current'))->toBeFalse();
+
+    // A settings page still lights «Cài đặt».
+    $html = (string) $this->actingAs($owner)->withSession(['locale' => 'vi'])->get('http://anvinh.platform.test/admin/settings/general')->assertOk()->getContent();
+    $settings = HTMLDocument::createFromString($html, LIBXML_NOERROR)->querySelector('#admin-sidebar nav a[aria-label="'.__('admin.settings').'"]');
+    expect($settings?->getAttribute('aria-current'))->toBe('page');
+});
+
 it('draws the open group on the server as Alpine will, so the sidebar does not move when Alpine starts', function (): void {
     $owner = User::query()->firstWhere('email', 'owner@anvinh.test');
 
