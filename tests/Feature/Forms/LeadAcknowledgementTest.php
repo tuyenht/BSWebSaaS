@@ -64,6 +64,21 @@ function lackQueued(): array
     return Queue::pushed(SendQueuedNotifications::class, fn (SendQueuedNotifications $job): bool => $job->notification instanceof LeadAcknowledgementNotification)->values()->all();
 }
 
+/**
+ * Whether the worker sends the queued mail: its checks run as they do there, on the copy that went
+ * through the queue, inside the website.
+ *
+ * @return list<bool>
+ */
+function lackWillSend(): array
+{
+    return array_map(function (SendQueuedNotifications $job): bool {
+        $copy = unserialize(serialize($job->notification));
+
+        return app(Tenancy::class)->enter(1, fn (): bool => $copy->shouldSend($job->notifiables->first(), 'mail'));
+    }, lackQueued());
+}
+
 /** The queued mail as the worker writes it: through serialize, inside the website, in its own language. */
 function lackMail(SendQueuedNotifications $job): string
 {
@@ -138,12 +153,14 @@ it('uses the website\'s own wording of the template', function (): void {
 });
 
 it('sends nothing when the website turned the template off', function (): void {
-    app(Tenancy::class)->enter(1, fn () => app(MailTemplateStore::class)->setOff('contact', true));
     Queue::fake();
-
     lackSubmit();
+    expect(lackWillSend())->toBe([true]);
 
-    expect(lackQueued())->toBe([]);
+    // turned off after the form was sent: the worker checks again at send time
+    app(Tenancy::class)->enter(1, fn () => app(MailTemplateStore::class)->setOff('contact', true));
+
+    expect(lackWillSend())->toBe([false]);
     Queue::assertPushed(SendQueuedNotifications::class, fn (SendQueuedNotifications $job): bool => $job->notification instanceof NewLeadNotification);
 });
 
@@ -239,7 +256,7 @@ it('sends nothing on a website without the contacts module', function (): void {
 
     lackSubmit();
 
-    expect(lackQueued())->toBe([]);
+    expect(lackWillSend())->toBe([false]);
 });
 
 it('drops a confirmation held back for more than a day and a half', function (): void {
@@ -249,9 +266,9 @@ it('drops a confirmation held back for more than a day and a half', function ():
     $to = lackQueued()[0]->notifiables->first();
 
     $this->travel(35)->hours();
-    expect($copy->shouldSend($to, 'mail'))->toBeTrue();
+    expect(app(Tenancy::class)->enter(1, fn (): bool => $copy->shouldSend($to, 'mail')))->toBeTrue();
     $this->travel(2)->hours();
-    expect($copy->shouldSend($to, 'mail'))->toBeFalse();
+    expect(app(Tenancy::class)->enter(1, fn (): bool => $copy->shouldSend($to, 'mail')))->toBeFalse();
 });
 
 it('falls back to the original wording when the template cannot be read', function (): void {
@@ -303,7 +320,7 @@ it('does not cap a website that sends through its own mail server', function ():
         lackSubmit(['email' => "khach{$n}@example.test"]);
     }
 
-    expect(lackQueued())->toHaveCount(3);
+    expect(lackWillSend())->toBe([true, true, true]);
 });
 
 it('sends a website no more confirmations a day than its daily mail limit', function (): void {
@@ -315,7 +332,37 @@ it('sends a website no more confirmations a day than its daily mail limit', func
         lackSubmit(['email' => "khach{$n}@example.test"]);
     }
 
-    expect(lackQueued())->toHaveCount(2);
+    expect(lackWillSend())->toBe([true, true, false]);
+});
+
+it('counts a held copy once in the website\'s day', function (): void {
+    DB::connection('pgsql_admin')->table('site_features')->insert(['site_id' => 1, 'feature_key' => 'mail.platform_daily', 'value' => '1', 'created_at' => now(), 'updated_at' => now()]);
+    Queue::fake();
+    lackSubmit();
+    $job = lackQueued()[0];
+    $copy = unserialize(serialize($job->notification));
+    $to = $job->notifiables->first();
+
+    expect(app(Tenancy::class)->enter(1, fn (): bool => $copy->shouldSend($to, 'mail')))->toBeTrue();
+    // MailQuota queues the same object again for the next day: it keeps the place it took
+    $held = unserialize(serialize($copy));
+    expect(app(Tenancy::class)->enter(1, fn (): bool => $held->shouldSend($to, 'mail')))->toBeTrue();
+});
+
+it('sends nothing, and keeps the lead, when the website\'s checks cannot be read', function (): void {
+    Queue::fake();
+    lackSubmit();
+    $armed = true;
+    DB::beforeExecuting(function (string $query) use (&$armed): void {
+        if ($armed && str_contains($query, 'site_settings')) {
+            $armed = false;
+            DB::select('select 1 / 0');
+        }
+    });
+
+    expect(lackWillSend())->toBe([false])
+        ->and($armed)->toBeFalse()
+        ->and(app(Tenancy::class)->enter(1, fn () => FormSubmission::query()->count()))->toBe(1);
 });
 
 it('keeps the lead and logs the confirmation that could not be queued', function (): void {

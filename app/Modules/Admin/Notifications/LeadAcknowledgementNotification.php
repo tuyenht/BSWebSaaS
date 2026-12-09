@@ -5,11 +5,18 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Notifications;
 
 use App\Modules\Admin\Notifications\Concerns\QueuesTenantMail;
+use App\Modules\Admin\Support\Mail\MailQuotaGate;
 use App\Modules\Admin\Support\Mail\MailTemplateMail;
+use App\Modules\Admin\Support\Mail\MailTemplates;
+use App\Modules\Admin\Support\TenantMailer;
+use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Entitlement\Entitlement;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\RateLimiter;
 use RuntimeException;
 use Throwable;
 
@@ -42,9 +49,42 @@ final class LeadAcknowledgementNotification extends Notification implements Shou
         $this->sentAt = now()->getTimestamp();
     }
 
+    /** Whether this mail already took its place in the website's daily count (a held copy keeps it). */
+    private bool $counted = false;
+
+    /**
+     * Checked by the worker inside the website (WithinSite), so the form post pays no query for it: sent
+     * only while the website has the contacts module (the «Mẫu thư» tab shows the switch only then) and
+     * the template switched on, and through the shared outbox no more a day than the website's daily
+     * mail limit, far below the ceiling where MailQuota starts holding its invitations and notices. A
+     * check that cannot be read sends nothing.
+     */
     public function shouldSend(object $notifiable, string $channel): bool
     {
-        return now()->getTimestamp() - $this->sentAt <= self::MAX_AGE_SECONDS;
+        if (now()->getTimestamp() - $this->sentAt > self::MAX_AGE_SECONDS) {
+            return false;
+        }
+
+        try {
+            [$off, $limit] = DB::transaction(fn (): array => [
+                ! in_array('contacts', app(Entitlement::class)->entitledModuleKeys(), true) || app(MailTemplates::class)->isOff('contact'),
+                // The daily cap guards the platform's shared outbox only: a website's own server is its own.
+                app(TenantMailer::class)->outbox() === 'own' ? null : app(MailQuotaGate::class)->limit(),
+            ]);
+        } catch (Throwable $e) {
+            report($e);
+
+            return false;
+        }
+        if ($off) {
+            return false;
+        }
+        if ($limit === null || $this->counted) {
+            return true;
+        }
+        $this->counted = true;
+
+        return RateLimiter::hit('lead-ack:site-day:'.app(CurrentSite::class)->id(), 86_400) <= $limit;
     }
 
     /**

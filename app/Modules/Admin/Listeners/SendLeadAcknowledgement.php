@@ -5,13 +5,9 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Listeners;
 
 use App\Modules\Admin\Notifications\LeadAcknowledgementNotification;
-use App\Modules\Admin\Support\Mail\MailQuotaGate;
-use App\Modules\Admin\Support\Mail\MailTemplates;
-use App\Modules\Admin\Support\TenantMailer;
 use App\Modules\Forms\Events\LeadReceived;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
-use App\Modules\Tenancy\Entitlement\Entitlement;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\RateLimiter;
@@ -23,8 +19,10 @@ use Throwable;
  * A website's form can be made to mail any address, so the mail is kept useless to a spammer:
  *  - SubmitForm fires the event only for a lead that passed the honeypot and Turnstile;
  *  - one mailbox (lower case, `+tag` and Gmail dots ignored) gets at most one per website every 10
- *    minutes, and three an hour and six a day from the whole platform; one website sends no more a
- *    day through the shared outbox than its daily mail limit;
+ *    minutes, and three an hour and six a day from the whole platform;
+ *  - the worker sends it only for a website with the contacts module and the template switched on,
+ *    and through the shared outbox no more a day than the website's daily mail limit
+ *    (LeadAcknowledgementNotification::shouldSend);
  *  - it carries nothing the visitor wrote but a short name made of words and initials only; any
  *    other name (digits, symbols, a link or a domain) is replaced by a plain word («bạn»);
  *  - MailQuota holds it to the next day once the shared outbox reaches the website's limit, and a
@@ -53,32 +51,16 @@ final class SendLeadAcknowledgement
             return;
         }
 
-        try {
-            // The «Mẫu thư» tab shows the switch only to a website with the contacts module: one without it never sends.
-            [$off, $limit] = DB::transaction(fn (): array => [
-                ! in_array('contacts', app(Entitlement::class)->entitledModuleKeys(), true) || app(MailTemplates::class)->isOff('contact'),
-                // The daily cap below guards the platform's shared outbox only: a website's own server is its own.
-                app(TenantMailer::class)->outbox() === 'own' ? null : app(MailQuotaGate::class)->limit(),
-            ]);
-        } catch (Throwable $e) {
-            report($e);
-
-            return;
-        }
-        if ($off) {
-            return;
-        }
-
-        // Each count is taken in one step (hit returns the new count), so posts arriving together cannot
-        // all pass. One mailbox, however it is spelled: once per website every 10 minutes, and from the
-        // whole platform three an hour and six a day. One website: no more confirmations a day than its
-        // daily mail limit, far below the ceiling where MailQuota starts holding its invitations and notices.
+        // Only cache counts here, so a form post costs no extra query: the website's own checks (module,
+        // switch, daily cap) run in the worker (LeadAcknowledgementNotification::shouldSend). Each count is
+        // taken in one step (hit returns the new count), so posts arriving together cannot all pass. One
+        // mailbox, however it is spelled: once per website every 10 minutes, and from the whole platform
+        // three an hour and six a day.
         $mailbox = hash('sha256', self::mailbox($event->email));
         $siteId = $current->id();
         if (RateLimiter::hit('lead-ack:'.$siteId.':'.$mailbox, self::EVERY_SECONDS) > 1
             || RateLimiter::hit('lead-ack:any:'.$mailbox, 3600) > self::PLATFORM_PER_HOUR
-            || RateLimiter::hit('lead-ack:any-day:'.$mailbox, 86_400) > self::PLATFORM_PER_DAY
-            || ($limit !== null && RateLimiter::hit('lead-ack:site-day:'.$siteId, 86_400) > $limit)) {
+            || RateLimiter::hit('lead-ack:any-day:'.$mailbox, 86_400) > self::PLATFORM_PER_DAY) {
             return;
         }
 
