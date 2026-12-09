@@ -8,7 +8,6 @@ use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Models\Domain;
 use App\Modules\Tenancy\Models\Site;
 use Closure;
-use Illuminate\Database\Eloquent\Builder as SiteQuery;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -144,9 +143,13 @@ final readonly class SiteDirectory
     {
         $query = Domain::query()->select(['id', 'hostname']);
         if ($planId !== null) {
-            $query->whereIn('site_id', Site::query()->select('sites.id')
-                ->join('tenants', 'tenants.id', '=', 'sites.tenant_id')
-                ->where(fn (SiteQuery $on): SiteQuery => $on->where('sites.plan_id', $planId)->orWhere('tenants.plan_id', $planId)));
+            // Two selects joined by UNION, not one OR across sites and tenants: each half is driven by
+            // its own plan index (sites_plan_id_index, tenants_plan_id_index), where the OR would read
+            // every website. Both halves keep the soft-delete scope.
+            $query->whereIn('site_id', Site::query()->select('sites.id')->where('sites.plan_id', $planId)
+                ->union(Site::query()->select('sites.id')
+                    ->join('tenants', 'tenants.id', '=', 'sites.tenant_id')
+                    ->where('tenants.plan_id', $planId)));
         }
 
         $query->chunkById($size, static function (Collection $rows) use ($each): void {

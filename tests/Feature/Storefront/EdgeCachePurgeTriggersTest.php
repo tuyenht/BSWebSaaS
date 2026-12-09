@@ -167,6 +167,15 @@ it('purges a website carrying the plan whose grants change, and one whose custom
     $admin->table('tenants')->insert(['ulid' => 'TENANT0000000000000000002', 'name' => 'T2', 'settings' => '{}', 'plan_id' => $plan->id, 'created_at' => now(), 'updated_at' => now()]);
     $admin->table('sites')->insert(['ulid' => 'SITEC000000000000000000001', 'tenant_id' => 2, 'name' => 'C', 'status' => 'active', 'created_at' => now(), 'updated_at' => now()]);
     $admin->table('domains')->insert(['site_id' => 3, 'hostname' => 'c.test', 'kind' => 'subdomain', 'is_primary' => true, 'verified_at' => now(), 'created_at' => now(), 'updated_at' => now()]);
+    // trashed websites, one carrying the plan and one whose customer is on it: neither is purged
+    $admin->table('sites')->insert([
+        ['ulid' => 'SITED000000000000000000001', 'tenant_id' => 1, 'name' => 'D', 'status' => 'active', 'plan_id' => $plan->id, 'deleted_at' => now(), 'created_at' => now(), 'updated_at' => now()],
+        ['ulid' => 'SITEE000000000000000000001', 'tenant_id' => 2, 'name' => 'E', 'status' => 'active', 'plan_id' => null, 'deleted_at' => now(), 'created_at' => now(), 'updated_at' => now()],
+    ]);
+    $admin->table('domains')->insert([
+        ['site_id' => 4, 'hostname' => 'd.test', 'kind' => 'subdomain', 'is_primary' => true, 'verified_at' => now(), 'created_at' => now(), 'updated_at' => now()],
+        ['site_id' => 5, 'hostname' => 'e.test', 'kind' => 'subdomain', 'is_primary' => true, 'verified_at' => now(), 'created_at' => now(), 'updated_at' => now()],
+    ]);
 
     (new PurgePlanEdgeCache($plan->id))->handle(app(SiteDirectory::class));
 

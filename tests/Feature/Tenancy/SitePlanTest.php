@@ -178,7 +178,7 @@ it('goes down and up again cleanly, each twice, and waits for a lock only briefl
         expect(spSchema())->toBe(SP_SCHEMA);
     } finally {
         DB::purge('sp_holder');
-        $add->lockWait = '3s';
+        $add = require database_path(SP_ADD); // a fresh copy: every wait, try count and pause back at its default
         spAsAdmin(function () use ($add, $index): void {
             $add->up();
             $index->up();
@@ -355,7 +355,7 @@ it('retries a step a deadlock rolled back, and stops after the last try with wha
         }
         $admin->disableQueryLog();
         $admin->statement('RESET deadlock_timeout');
-        $add->lockWait = '3s';
+        $add = require database_path(SP_ADD); // a fresh copy: every wait, try count and pause back at its default
         spAsAdmin(function () use ($add, $index): void {
             $add->up();
             $index->up();
@@ -443,7 +443,7 @@ it('drops the column taking sites before plans, and holding sites waits for plan
             @pg_close($holder);
         }
         $admin->statement('RESET deadlock_timeout');
-        $add->lockWait = '3s';
+        $add = require database_path(SP_ADD); // a fresh copy: every wait, try count and pause back at its default
         spAsAdmin(function () use ($add, $index): void {
             $add->up();
             $index->up();
@@ -701,7 +701,7 @@ it('puts a website left on a stale plan back on its customer\'s with --resync, t
     $this->artisan('tenancy:backfill-site-plans')->assertSuccessful();
 });
 
-it('lets a plan change that commits while a backfill batch runs win', function (array $options): void {
+it('lets a plan change that commits while a backfill batch runs win', function (array $options, bool $ownTransactions): void {
     $plan = spPlan('Pro');
     $admin = DB::connection('pgsql_admin');
     // as before the column: the customer is on a plan, its websites carry none
@@ -717,12 +717,19 @@ it('lets a plan change that commits while a backfill batch runs win', function (
     pg_query($change, 'UPDATE tenants SET plan_id = NULL WHERE id = 1');
     pg_query($change, 'UPDATE sites SET plan_id = NULL WHERE tenant_id = 1');
 
+    $backfill = fn () => $this->artisan('tenancy:backfill-site-plans', $options)->assertSuccessful()->run();
     try {
-        // the change commits once the backfill's own backend waits for it, not any other
-        spOnOneBackend(
-            fn (int $backfill) => spCommitOnceWaitedFor($change, "l.pid = {$backfill}"),
-            fn () => $this->artisan('tenancy:backfill-site-plans', $options)->assertSuccessful()->run(),
-        );
+        if ($ownTransactions) {
+            // as in a release: each batch is its own transaction and commits. PgBouncer gives each a
+            // backend of its own, so the change commits once any session waits for it; nothing else
+            // in this test touches the customer or its websites
+            spCommitOnceWaitedFor($change, 'NOT l.granted');
+            $backfill();
+        } else {
+            // the change commits once the backfill's own backend waits for it, not any other; its
+            // batches become savepoints of the one transaction that pins that backend
+            spOnOneBackend(fn (int $pid) => spCommitOnceWaitedFor($change, "l.pid = {$pid}"), $backfill);
+        }
     } finally {
         $committed = spFinish($change);
     }
@@ -734,6 +741,9 @@ it('lets a plan change that commits while a backfill batch runs win', function (
 })->with([
     'a fill' => [[]],
     'a resync' => [['--resync' => true]],
+])->with([
+    'each batch committing' => [true],
+    'in one outer transaction' => [false],
 ]);
 
 it('answers what a website may do the same before and after the websites carry their customer\'s plan', function (): void {
