@@ -33,5 +33,5 @@ Mỗi phòng chỉ gõ một lệnh; gõ lại sau mỗi lần owner merge hoặ
 
 - Lệnh tự ghép `chung.md` + file của phòng (đọc trên `origin/main`), tự kiểm điều kiện bắt đầu bằng lệnh git/gh ghi trong file, chọn việc kế tiếp, báo tiến độ bằng comment vào issue. Không việc nào đủ điều kiện thì comment «đang chờ: …» và dừng.
 - Issue mang nhãn `phong:<tên>`: `gh issue list --label phong:TT3`.
-- Owner chỉ cần: trả lời câu hỏi trong issue, merge PR «Merge tier: owner», rồi gõ lại lệnh của phòng.
+- Owner chỉ cần: trả lời câu hỏi trong issue, OK lệnh deploy prod từng bản, rồi gõ lại lệnh của phòng. PR tầng owner do phòng tự merge khi đủ điều kiện ở CLAUDE.md §8 bước 9 (CI xanh + review Opus, thêm Fable với bảng dữ liệu, bảo mật, tiền).
 - Phiên điều phối (claude.ai) sửa các file này khi giao việc mới; không phòng nào tự sửa file của phòng khác.
