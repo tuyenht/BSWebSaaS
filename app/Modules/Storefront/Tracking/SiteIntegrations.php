@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Storefront\Tracking;
 
 use App\Modules\Shared\Contracts\SecretBox;
+use Closure;
 use Illuminate\Support\Facades\Gate;
 use InvalidArgumentException;
 
@@ -23,6 +24,9 @@ final readonly class SiteIntegrations
     public const int TOKEN_MIN = 16;
 
     public const int TOKEN_MAX = 2048;
+
+    /** The plan feature a token only the server copy uses needs (with the website's `server_side` switch). */
+    public const string FEATURE_SERVER_SIDE = 'tracking.server_side';
 
     public function __construct(private SecretBox $box) {}
 
@@ -147,6 +151,37 @@ final readonly class SiteIntegrations
         }
 
         return $tools;
+    }
+
+    /**
+     * The tools among $providers whose token can be used from the server now: switched on, with an id
+     * TrackingProviders accepts and a token that can still be read; a token only the server copy uses
+     * (TrackingProviders::SERVER_SIDE_SECRETS) also needs $serverSide — the website's `server_side`
+     * switch and its plan's FEATURE_SERVER_SIDE — asked only when such a tool is among them. The one
+     * rule for a lead (Leads\SendLeadConversion) and for «Gửi sự kiện thử» (TestEvent).
+     *
+     * @param  list<string>  $providers
+     * @param  Closure(): bool  $serverSide
+     * @return array<string, array{public_id: string, token: string}>
+     */
+    public function usableCredentials(array $providers, Closure $serverSide): array
+    {
+        $allowed = null;
+        $usable = [];
+        foreach ($this->serverCredentials($providers) as $provider => $tool) {
+            if ($tool['token'] === null || ! TrackingProviders::accepts($provider, $tool['public_id'])) {
+                continue;
+            }
+            if (in_array($provider, TrackingProviders::SERVER_SIDE_SECRETS, true)) {
+                $allowed ??= $serverSide();
+                if (! $allowed) {
+                    continue;
+                }
+            }
+            $usable[$provider] = ['public_id' => $tool['public_id'], 'token' => $tool['token']];
+        }
+
+        return $usable;
     }
 
     /** The tool's plain token, or null when none is stored (or it can no longer be decrypted). */

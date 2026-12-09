@@ -1,0 +1,222 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Storefront\Tracking;
+
+use App\Modules\Shared\Support\Cast;
+use App\Modules\Storefront\Tracking\Leads\LeadConversion;
+use App\Modules\Storefront\Tracking\Leads\LeadDestinations;
+use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Entitlement\Entitlement;
+use App\Modules\Theme\Theming\StorefrontSettings;
+use Illuminate\Http\Client\Response;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
+use Throwable;
+
+/**
+ * «Gửi sự kiện thử» for one tool of the website in context: it never writes data into the customer's
+ * analytics or ads account.
+ *
+ *  - The tool must be saved switched on with an id TrackingProviders accepts (read here, never taken
+ *    from the page).
+ *  - Tag check, every tool: what a visitor who never consented gets on a public page, decided by the
+ *    printer the storefront itself uses (GoogleTag::visitorStatus()) — printed, held until the visitor
+ *    allows ads, or absent. A tool the storefront does not print yet says so. The page is not rendered:
+ *    a second request through the kernel inside this admin request would share its scoped state
+ *    (current site, preview flag, the page's tag and policy collectors) under Octane, and a fetch of
+ *    the website's own address would read the edge's cached copy.
+ *  - Server check, only for a token usable from the server under the lead sender's rule
+ *    (SiteIntegrations::usableCredentials(), which adds the website's `server_side` switch and its plan
+ *    for a server-only token):
+ *    - GA4: the sample `generate_lead` the lead sender would build, to the validation server
+ *      (LeadDestinations::GA4_DEBUG_ENDPOINT), which records nothing; its validationMessages are the
+ *      answer. Google does not check the api_secret there.
+ *    - Meta: a Graph GET of the pixel with the token (LeadDestinations::metaPixel()), which must answer
+ *      the pixel's id. A Conversions API call would count as a real lead unless it carried the
+ *      member's own test_event_code, which the screen has no field for.
+ *    - TikTok: no server check. Its only no-write channel is the Events API's test_event_code, a code
+ *      shown in the pixel's Test Events tab that the screen has no field for, and no documented read
+ *      accepts the Events API token; so only the tag check runs.
+ *  - One call at most, through LeadDestinations::client() (5 s, no redirects, fixed HTTPS addresses).
+ *    The token lives in this call only; logs name the tool, the HTTP status and the platform's error
+ *    code — never the token, the address or the reply.
+ */
+final readonly class TestEvent
+{
+    /** The tools whose server check is confirmed not to write anything. */
+    public const array SERVER_CHECKS = ['ga4', 'meta'];
+
+    /** The validation codes GA4's validation server answers with (anything else is reported as OTHER). */
+    public const array GA4_CODES = ['VALUE_INVALID', 'VALUE_REQUIRED', 'NAME_INVALID', 'NAME_RESERVED', 'VALUE_OUT_OF_BOUNDS', 'EXCEEDED_MAX_ENTITIES', 'NAME_DUPLICATED'];
+
+    /** Meta Graph error codes: a token that is no longer (or never was) valid, an unknown id, no access. */
+    private const array META_BAD_TOKEN = [102, 104, 190];
+
+    /** Meta Graph throttling codes (app, user, page and API-method limits): try again later. */
+    private const array META_THROTTLED = [4, 17, 32, 613];
+
+    private const array META_BAD_ID = [100, 803];
+
+    public function __construct(
+        private SiteIntegrations $integrations,
+        private StorefrontSettings $settings,
+        private Entitlement $entitlement,
+    ) {}
+
+    /** @return array{outcome: TestEventOutcome, codes: list<string>} $codes: GA4's validation codes, for Invalid */
+    public function run(string $tool): array
+    {
+        $row = $this->integrations->all()[$tool] ?? null;
+        if (! $row instanceof SiteIntegration || ! $row->enabled || ! TrackingProviders::accepts($tool, (string) $row->public_id)) {
+            return self::result(TestEventOutcome::NotConnected);
+        }
+
+        // Every database read (the tag's setting, the token, the plan) happens before the platform call
+        // and none after it: the admin request's tenant transaction, opened by its middleware, stays
+        // open during the call, so its pooled connection waits idle in it for at most the client's 5 s
+        // timeout, at most 5 tests a minute per member and website (IntegrationsSettings::sendTest()).
+        $tag = GoogleTag::visitorStatus($tool, $this->settings);
+        $credentials = $this->credentials($tool);
+        $server = $credentials === null ? null : $this->serverCheck($tool, $credentials);
+        if ($server !== null && ! $server['outcome']->passed()) {
+            return $server;
+        }
+
+        return match (true) {
+            $tag === 'absent' => self::result(TestEventOutcome::TagMissing),
+            $server !== null => $server,
+            $tag === 'printed' => self::result(TestEventOutcome::TagPrinted),
+            $tag === 'held' => self::result(TestEventOutcome::WaitingConsent),
+            default => self::result(TestEventOutcome::NotPrinted),
+        };
+    }
+
+    /** @return array{public_id: string, token: string}|null null = no server check for this tool now */
+    private function credentials(string $tool): ?array
+    {
+        if (! in_array($tool, self::SERVER_CHECKS, true)) {
+            return null;
+        }
+        $config = $this->settings->get(GoogleTag::SETTINGS_GROUP, GoogleTag::SETTINGS_KEY);
+
+        return $this->integrations->usableCredentials(
+            [$tool],
+            fn (): bool => is_array($config) && ($config['server_side'] ?? false) === true
+                && $this->entitlement->featureEnabled(SiteIntegrations::FEATURE_SERVER_SIDE),
+        )[$tool] ?? null;
+    }
+
+    /**
+     * The platform call and what its answer means; it reads nothing from the database.
+     *
+     * @param  array{public_id: string, token: string}  $credentials
+     * @return array{outcome: TestEventOutcome, codes: list<string>}
+     */
+    private function serverCheck(string $tool, #[\SensitiveParameter] array $credentials): array
+    {
+        try {
+            $response = $tool === 'ga4'
+                ? $this->ga4($credentials['public_id'], $credentials['token'])
+                : $this->meta($credentials['public_id'], $credentials['token']);
+        } catch (Throwable $e) {
+            // the exception's message may hold the address, and GA4's address holds its api_secret
+            Log::warning('A tracking tool could not be reached for a test.', ['provider' => $tool, 'error' => $e::class]);
+
+            return self::result(TestEventOutcome::Unreachable);
+        }
+
+        $result = $tool === 'ga4' ? self::ga4Result($response) : self::metaResult($response, $credentials['public_id']);
+        if (! $result['outcome']->passed()) {
+            Log::info('A tracking tool refused a test.', [
+                'provider' => $tool, 'status' => $response->status(), 'outcome' => $result['outcome']->value,
+                'code' => LeadDestinations::errorCode($tool, $response), 'validation' => $result['codes'],
+            ]);
+        }
+
+        return $result;
+    }
+
+    private function ga4(string $measurementId, #[\SensitiveParameter] string $secret): Response
+    {
+        $sample = new LeadConversion(
+            siteId: app(CurrentSite::class)->id(),
+            eventId: (string) Str::ulid(),
+            eventTime: now()->getTimestamp(),
+            pageUrl: url('/'),
+            userAgent: null,
+            analytics: true,
+            ads: false,
+            gaClientId: random_int(1_000_000_000, 2_147_483_647).'.'.now()->getTimestamp(),
+        );
+        $request = LeadDestinations::ga4Debug($sample, $measurementId, $secret);
+
+        return LeadDestinations::client()
+            ->withQueryParameters($request['query'])
+            ->post($request['url'], $request['json']);
+    }
+
+    private function meta(string $pixelId, #[\SensitiveParameter] string $token): Response
+    {
+        $request = LeadDestinations::metaPixel($pixelId, $token);
+
+        return LeadDestinations::client()
+            ->withHeaders($request['headers'])
+            ->get($request['url'], $request['query']);
+    }
+
+    /** @return array{outcome: TestEventOutcome, codes: list<string>} */
+    private static function ga4Result(Response $response): array
+    {
+        if (! $response->successful()) {
+            return self::result($response->clientError() && $response->status() !== 429 ? TestEventOutcome::Refused : TestEventOutcome::Unreachable);
+        }
+        $messages = $response->json('validationMessages');
+        if (! is_array($messages)) {
+            return self::result(TestEventOutcome::Unreachable);
+        }
+        if ($messages === []) {
+            return self::result(TestEventOutcome::Accepted);
+        }
+
+        $codes = [];
+        foreach ($messages as $message) {
+            if (str_contains(Cast::string(is_array($message) ? ($message['fieldPath'] ?? '') : ''), 'measurement_id')) {
+                return self::result(TestEventOutcome::BadId);
+            }
+            $code = is_array($message) ? ($message['validationCode'] ?? null) : null;
+            $codes[] = is_string($code) && in_array($code, self::GA4_CODES, true) ? $code : 'OTHER';
+        }
+
+        return self::result(TestEventOutcome::Invalid, array_values(array_unique($codes)));
+    }
+
+    /** @return array{outcome: TestEventOutcome, codes: list<string>} */
+    private static function metaResult(Response $response, string $pixelId): array
+    {
+        if ($response->successful()) {
+            return self::result(Cast::string($response->json('id')) === $pixelId ? TestEventOutcome::Accepted : TestEventOutcome::BadId);
+        }
+        $code = LeadDestinations::errorCode('meta', $response);
+        if ($response->serverError() || $response->status() === 429 || in_array($code, self::META_THROTTLED, true)) {
+            return self::result(TestEventOutcome::Unreachable);
+        }
+
+        return self::result(match (true) {
+            in_array($code, self::META_BAD_TOKEN, true), $response->status() === 401 => TestEventOutcome::BadToken,
+            in_array($code, self::META_BAD_ID, true), $response->status() === 404 => TestEventOutcome::BadId,
+            $code === 10, $code !== null && $code >= 200 && $code <= 299 => TestEventOutcome::NoAccess,
+            default => TestEventOutcome::Refused,
+        });
+    }
+
+    /**
+     * @param  list<string>  $codes
+     * @return array{outcome: TestEventOutcome, codes: list<string>}
+     */
+    private static function result(TestEventOutcome $outcome, array $codes = []): array
+    {
+        return ['outcome' => $outcome, 'codes' => $codes];
+    }
+}
