@@ -993,3 +993,16 @@ it('locks the components of a plan it composes before its first write', function
         ->and(prPrices($c['feature']))->toBe([50000, 52000])
         ->and(DB::table('billing_plan_items')->where('plan_item_id', prItemId($c['plan']))->count())->toBe(2);
 });
+
+it('lists the features every plan has by their short name, and gives a price box the board\'s width', function (): void {
+    $staff = prStaff();
+    prCatalog($staff);
+    app(SaveItem::class)->create($staff, ['code' => 'feature.prsocial', 'kind' => 'feature', 'is_included_everywhere' => true, 'text' => ['name' => 'Mạng xã hội: 12 kênh']]);
+
+    $page = Livewire::actingAs($staff)->test(Index::class)->call('setTab', 'packs');
+    expect($page->html())->toContain(__('admin.pricing_pk_free_all').'</b> ')->toContain('Mạng xã hội.')->not->toContain('Mạng xã hội: 12 kênh.');
+
+    $feats = $page->call('setTab', 'feats')->html();
+    // the price box keeps 8.5rem on a phone (the table scrolls in its own frame), never squeezed to its padding
+    expect($feats)->toContain('w-[8.5rem] shrink-0 text-right')->not->toMatch('/class="field w-full min-w-0[^"]*w-\[8\.5rem\]/');
+});

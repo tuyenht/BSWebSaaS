@@ -28,11 +28,11 @@
 <section class="{{ $card }} flex flex-col gap-3 p-4" aria-labelledby="gb-rule-h">
     <h2 id="gb-rule-h" class="{{ $h2 }}">{{ __('admin.pricing_rule_title') }}</h2>
     <div class="grid gap-3 min-[720px]:grid-cols-2">
-        <div class="flex flex-col gap-1 rounded border border-border p-3">
+        <div class="flex flex-col gap-1 rounded border border-border bg-surface-muted px-3.5 py-3">
             <b class="flex items-center gap-1.5 text-body text-text-strong"><x-bs-admin::icon name="ri-tools" class="size-4 shrink-0" />{{ __('admin.pricing_rule_own') }}</b>
             <span class="{{ $sub }}">{{ __('admin.pricing_rule_own_text') }}</span>
         </div>
-        <div class="flex flex-col gap-1 rounded border border-border p-3">
+        <div class="flex flex-col gap-1 rounded border border-border bg-surface-muted px-3.5 py-3">
             <b class="flex items-center gap-1.5 text-body text-text-strong"><x-bs-admin::icon name="ri-robot-2" class="size-4 shrink-0" />{{ __('admin.pricing_rule_ai') }}</b>
             <span class="{{ $sub }}">{{ __('admin.pricing_rule_ai_text', ['min' => $comma(Index::AI_MIN), 'pct' => (int) round((Index::AI_MIN - 1) * 100).'%', 'goal' => $comma(Index::AI_GOAL)]) }}</span>
         </div>
@@ -92,7 +92,7 @@
                                     <input type="text" inputmode="numeric" wire:model.live.blur="featPrice.{{ $key }}" @readonly($ro)
                                         aria-label="{{ __('admin.pricing_ft_price_aria', ['name' => $name]) }}" aria-invalid="{{ isset($bad[$code]) || $shape !== null ? 'true' : 'false' }}"
                                         @if ($shape !== null) aria-describedby="gb-ft-e-{{ $key }}" @endif
-                                        class="field {{ $input }} w-28 text-right tabular-nums">
+                                        class="field {{ str_replace('w-full min-w-0 ', '', $input) }} w-[8.5rem] shrink-0 text-right tabular-nums">
                                     <span aria-hidden="true">₫</span>
                                 </span>
                                 @if ($shape !== null)
