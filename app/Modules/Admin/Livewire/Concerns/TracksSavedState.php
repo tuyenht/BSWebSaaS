@@ -9,8 +9,9 @@ use Livewire\Attributes\Locked;
 /**
  * The saved state of a settings section, for the shared save bar: the section names the fields
  * the bar compares (trackedState), remembers them once loaded and once saved (rememberSaved), and
- * passes unsavedCount() to the settings shell. Only a fingerprint of each field is kept, so a
- * secret typed into a field never travels back to the browser, and the browser cannot change it.
+ * passes unsavedCount() to the settings shell. Only a fingerprint of each field is kept, so this
+ * record never carries a typed secret to the browser, and the browser cannot change it (the field
+ * itself is the component's to clear once saved or hidden).
  * A list (the rows of a table) counts each row on its own; an empty field or list leaves no key.
  */
 trait TracksSavedState
