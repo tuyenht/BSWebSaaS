@@ -106,8 +106,6 @@ it('copies the canvas it names', function (): void {
         // keys the catalog grants that FeatureRegistry does not know yet: registered with the switches that use them
         ->and($grantKeys->reject(fn (string $k): bool => FeatureRegistry::has($k))->sort()->values()->all())->toBe([
             'contact.chat', 'forms.cv', 'module.orders', 'orders.coupons', 'sections.legal_documents',
-            'seo.indexable', 'trial.ads_after_days', 'trial.entries_max', 'trial.footer_notice', 'trial.form_submissions_monthly',
-            'trial.products_max', 'trial.readonly',
         ]);
 });
 

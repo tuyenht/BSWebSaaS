@@ -1,0 +1,192 @@
+<?php
+
+use App\Modules\Billing\Console\KeepExistingFeatures;
+use App\Modules\Billing\Support\PlanComposition;
+use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Entitlement\Entitlement;
+use App\Modules\Tenancy\Registry\FeatureRegistry;
+use Database\Seeders\BillingCatalogSeeder;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+
+/*
+ * The keys the free trial («Dùng thử») holds back — `seo.indexable` and the `trial.*` limits and switches
+ * (billing-pricing-spec §12.9, §12.12) — are declared so the trial plan can be composed from the sales
+ * catalog. Only the trial grants them, so every other website keeps today's answer with nothing written:
+ * found by search engines, no cap, no ad, no notice, nothing read-only. Nothing reads them yet: a website on
+ * the trial plan is told noindex by Entitlement, and the storefront does not hide it until the step that
+ * reads the key.
+ */
+
+beforeEach(function (): void {
+    seedTenancy();
+    deleteAllPlans();
+    DB::connection('pgsql_admin')->statement('truncate billing_discount_groups restart identity cascade');
+    seedHomepage(1, 'Trang chủ A');
+    seedHomepage(2, 'Trang chủ B');
+    Cache::flush();
+});
+
+afterEach(function (): void {
+    // a plan change's history row holds its plans (ON DELETE RESTRICT)
+    DB::connection('pgsql_admin')->statement('delete from tenant_history where from_plan_id is not null or to_plan_id is not null');
+    deleteAllPlans();
+    DB::connection('pgsql_admin')->statement('truncate billing_discount_groups restart identity cascade');
+});
+
+/**
+ * Each key the trial holds back and what every website has today.
+ *
+ * @return array<string, bool|int>
+ */
+function tkToday(): array
+{
+    return [
+        'seo.indexable' => true,
+        'trial.ads_after_days' => FeatureRegistry::LIMIT_MAX,
+        'trial.entries_max' => FeatureRegistry::LIMIT_MAX,
+        'trial.footer_notice' => false,
+        'trial.form_submissions_monthly' => FeatureRegistry::LIMIT_MAX,
+        'trial.products_max' => FeatureRegistry::LIMIT_MAX,
+        'trial.readonly' => false,
+    ];
+}
+
+/**
+ * What the catalog gives the trial for them (billing-catalog.json `trial_overrides`).
+ *
+ * @return array<string, bool|int>
+ */
+function tkOnTrial(): array
+{
+    return [
+        'seo.indexable' => false,
+        'trial.ads_after_days' => 15,
+        'trial.entries_max' => 30,
+        'trial.footer_notice' => true,
+        'trial.form_submissions_monthly' => 50,
+        'trial.products_max' => 30,
+        'trial.readonly' => true,
+    ];
+}
+
+/** Puts the customer and website $site on plan $planId (null: no plan), on the privileged connection. */
+function tkOnPlan(int $site, ?int $planId): void
+{
+    $admin = DB::connection('pgsql_admin');
+    $admin->table('tenants')->where('id', 1)->update(['plan_id' => $planId]);
+    $admin->table('sites')->where('id', $site)->update(['plan_id' => $planId]);
+    Cache::flush();
+}
+
+/**
+ * What Entitlement answers website $site for the trial's keys.
+ *
+ * @return array<string, bool|int>
+ */
+function tkAnswers(int $site): array
+{
+    return app(Tenancy::class)->enter($site, fn (): array => array_map(
+        fn (string $key): bool|int => app(Entitlement::class)->featureValue($key),
+        array_combine(array_keys(tkToday()), array_keys(tkToday())),
+    ));
+}
+
+/** What search engines are told for $host: the home page's meta robots and header, robots.txt, the sitemap. */
+function tkSearchOutput(string $host): array
+{
+    $home = test()->get("http://{$host}/")->assertOk();
+
+    return [
+        'meta' => str_contains((string) $home->getContent(), 'name="robots"'),
+        'header' => $home->headers->get('X-Robots-Tag'),
+        'robots' => test()->get("http://{$host}/robots.txt")->assertOk()->getContent(),
+        'sitemap' => test()->get("http://{$host}/sitemap.xml")->status(),
+    ];
+}
+
+function tkIndexable(string $host): array
+{
+    return ['meta' => false, 'header' => null, 'robots' => "User-agent: *\nDisallow:\nSitemap: http://{$host}/sitemap.xml", 'sitemap' => 200];
+}
+
+function tkItem(string $code): object
+{
+    $item = DB::table('billing_items')->where('code', $code)->first(['id', 'plan_id']);
+    assert($item !== null);
+
+    return $item;
+}
+
+it('declares the trial\'s keys, each defaulting to what every website has today, so no customer needs a kept value', function (): void {
+    foreach (tkToday() as $key => $today) {
+        expect(FeatureRegistry::all()[$key] ?? null)->toMatchArray(['kind' => is_bool($today) ? 'boolean' : 'limit', 'default' => $today, 'scope' => 'site'])
+            ->and(FeatureRegistry::onPlans())->toHaveKey($key)
+            ->and(FeatureRegistry::refusal($key, tkOnTrial()[$key]))->toBeNull()
+            ->and(KeepExistingFeatures::KEPT)->not->toHaveKey($key);
+    }
+    // the catalog grants each one, and nothing else it grants is new here
+    expect(array_intersect_key(BillingCatalogSeeder::data()['trial_overrides'], tkOnTrial()))->toEqualCanonicalizing(tkOnTrial());
+});
+
+it('keeps every existing website found by search engines and unlimited, whatever plan it is on', function (): void {
+    $this->seed(BillingCatalogSeeder::class);
+    $admin = DB::connection('pgsql_admin');
+    // a plan staff set by hand before the catalog, and one with a sales item the catalog did not compose
+    $handMade = (int) $admin->table('plans')->insertGetId(['key' => 'old', 'name' => 'Gói cũ', 'is_active' => true, 'sort_order' => 0, 'created_at' => now(), 'updated_at' => now()]);
+    $admin->table('plan_features')->insert([['plan_id' => $handMade, 'feature_key' => 'users.max', 'value' => '5'], ['plan_id' => $handMade, 'feature_key' => 'workflow.editorial', 'value' => 'true']]);
+    $uncomposed = (int) $admin->table('plans')->insertGetId(['key' => 'old-item', 'name' => 'Gói cũ có mặt hàng', 'is_active' => true, 'sort_order' => 0, 'created_at' => now(), 'updated_at' => now()]);
+    $admin->table('billing_items')->insert(['code' => 'plan.old-item', 'kind' => 'plan', 'plan_id' => $uncomposed, 'recurrence' => 'monthly', 'scope' => 'site', 'is_sold' => false, 'sort_order' => 0]);
+    // the composed plans are derived as the release step derives them
+    Artisan::call('billing:rederive-plans');
+    $biz = (int) tkItem('plan.biz')->plan_id;
+    expect(PlanComposition::stored($biz))->not->toBeEmpty()
+        ->and(array_intersect_key(PlanComposition::stored($biz), tkToday()))->toBe([])
+        ->and(PlanComposition::stored($handMade))->toBe(['users.max' => 5, 'workflow.editorial' => true])
+        ->and(PlanComposition::stored($uncomposed))->toBe([]);
+
+    foreach (['none' => null, 'hand-made' => $handMade, 'uncomposed' => $uncomposed, 'composed' => $biz] as $shape => $planId) {
+        tkOnPlan(1, $planId);
+
+        expect(tkAnswers(1))->toBe(tkToday(), $shape)
+            ->and(tkSearchOutput('a.test'))->toBe(tkIndexable('a.test'), $shape);
+    }
+});
+
+it('composes the trial plan from the catalog, and the release step derives it once', function (): void {
+    $this->seed(BillingCatalogSeeder::class);
+    $free = tkItem('plan.free');
+
+    expect(PlanComposition::derive((int) $free->id))->toMatchArray([
+        ...tkOnTrial(), 'media.storage_mb' => 300, 'users.max' => 2, 'custom_domains.max' => 0, FeatureRegistry::AI_PER_WEBSITE => false,
+    ]);
+
+    Artisan::call('billing:rederive-plans', ['--dry-run' => true]);
+    expect(Artisan::output())->toContain('plan.free')->not->toContain('plan.free: cannot be derived yet');
+
+    Artisan::call('billing:rederive-plans');
+    expect(PlanComposition::inStep((int) $free->id, (int) $free->plan_id))->toBeTrue();
+});
+
+it('tells a website on the trial plan its limits, while the storefront does not read them yet', function (): void {
+    $this->seed(BillingCatalogSeeder::class);
+    Artisan::call('billing:rederive-plans');
+    $free = (int) tkItem('plan.free')->plan_id;
+    $biz = (int) tkItem('plan.biz')->plan_id;
+
+    tkOnPlan(1, $free);
+    // the customer's other website is on a paid plan of its own
+    DB::connection('pgsql_admin')->table('sites')->where('id', 2)->update(['plan_id' => $biz]);
+    Cache::flush();
+
+    expect(tkAnswers(1))->toBe(tkOnTrial())
+        // declared only: the page, robots.txt and sitemap stay as the website's own SEO setting says
+        ->and(tkSearchOutput('a.test'))->toBe(tkIndexable('a.test'))
+        ->and(tkAnswers(2))->toBe(tkToday())
+        ->and(tkSearchOutput('b.test'))->toBe(tkIndexable('b.test'));
+
+    // moving a customer from a paid plan down to the trial is a loss on each key
+    expect(PlanComposition::lost(PlanComposition::stored($biz), PlanComposition::stored($free)))
+        ->toContain('seo.indexable', 'trial.ads_after_days', 'trial.entries_max', 'trial.form_submissions_monthly', 'trial.products_max');
+});
