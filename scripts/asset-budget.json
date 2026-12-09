@@ -66,7 +66,7 @@
     },
     "resources/css/sf-form.css": {
       "js": 0,
-      "css": 2817
+      "css": 2913
     },
     "resources/css/sf-media.css": {
       "js": 0,
@@ -142,6 +142,10 @@
     },
     "resources/js/sf-turnstile.js": {
       "js": 655,
+      "css": 0
+    },
+    "resources/js/sf-lead-form.js": {
+      "js": 233,
       "css": 0
     },
     "resources/js/sf-viewer.js": {

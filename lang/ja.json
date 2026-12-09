@@ -3036,6 +3036,8 @@
     "forms.send_another": "別のお問い合わせを送る",
     "forms.select_placeholder": "— 選択してください —",
     "forms.required_note": ":mark の付いた項目は必須です。",
+    "forms.offline": "通信が不安定です。入力した内容は残っています。接続が戻ったら「再送信」を押してください",
+    "forms.retry": "再送信",
     "forms.required_sr": "（必須）",
     "forms.privacy_link": "プライバシーポリシーを見る",
     "forms.opens_in_new_tab": "（新しいタブで開きます）",
