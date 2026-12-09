@@ -53,6 +53,8 @@
     $choice = 'inline-flex min-h-control cursor-pointer items-center gap-1.5 rounded-md border border-border-strong bg-surface px-3 text-caption font-semibold text-text-muted transition-colors hover:border-primary-text has-[:checked]:border-primary-text/40 has-[:checked]:bg-primary-soft has-[:checked]:text-primary-text has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-primary-text';
     $infoBtn = 'hit-area inline-flex items-center justify-center rounded text-text-muted hover:text-primary-text';
     $guideLink = 'hit-area inline-flex items-center gap-1.5 rounded text-caption font-semibold text-primary-text underline underline-offset-2';
+    // the board's «Gửi sự kiện thử»: the strong rule as its edge, the card fill, accent ink, a faint accent on hover
+    $testBtn = 'hit-area inline-flex min-h-control-row items-center gap-1.5 rounded-[5px] border border-border-strong bg-surface px-3 py-1 text-caption font-semibold text-primary-text transition-colors hover:bg-primary-soft disabled:opacity-60';
     $strategyIcons = ['facade' => 'ri-cursor', 'idle' => 'ri-time', 'now' => 'ri-flashlight'];
     $sampleRates = TrackingProviders::SAMPLE_RATES;
 @endphp

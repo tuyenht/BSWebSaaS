@@ -149,10 +149,19 @@
                     @endif
                 </div>
             </div>
-            <p class="flex items-center gap-1.5 text-caption {{ $t['connected'] ? 'text-success-text' : 'text-text-muted' }}">
-                <x-bs-admin::icon :name="$t['connected'] ? 'ri-checkbox-circle-fill' : 'ri-time'" class="{{ $glyph }}" />
-                {{ $t['connected'] ? ($t['serverRun'] ? __('admin.int.conn_server') : __('admin.int.conn_browser')) : __('admin.int.status_wait') }}
-            </p>
+            <div class="flex flex-wrap items-center justify-between gap-2.5">
+                <p class="flex items-center gap-1.5 text-caption {{ $t['connected'] ? 'text-success-text' : 'text-text-muted' }}">
+                    <x-bs-admin::icon :name="$t['connected'] ? 'ri-checkbox-circle-fill' : 'ri-time'" class="{{ $glyph }}" />
+                    {{ $t['connected'] ? ($t['serverRun'] ? __('admin.int.conn_server') : __('admin.int.conn_browser')) : __('admin.int.status_wait') }}
+                </p>
+                @if ($t['canTest'])
+                    {{-- «Gửi sự kiện thử»: checks the saved tool on the server (IntegrationsSettings::sendTest) --}}
+                    <button type="button" class="{{ $testBtn }}" wire:click="sendTest('{{ $key }}')" wire:loading.attr="disabled" wire:target="sendTest('{{ $key }}')"
+                            aria-label="{{ __('admin.int.test_btn_aria', ['name' => $name]) }}">
+                        <x-bs-admin::icon name="ri-flask" class="{{ $chipIcon }}" />{{ __('admin.int.test_btn') }}
+                    </button>
+                @endif
+            </div>
         </div>
     @endif
 </div>
