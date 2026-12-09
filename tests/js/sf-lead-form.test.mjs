@@ -8,7 +8,7 @@ import { JSDOM } from 'jsdom';
 
 const page = `<section class="lead-form" id="lf-contact"><form class="lead-form__form" method="POST" action="/forms/contact" novalidate>
     <input id="name" name="name" value="Lan">
-    <div class="lead-form__actions"><button type="submit" id="send" class="lead-form__submit">Gửi câu hỏi</button></div>
+    <div class="lead-form__actions"><button type="submit" id="send" class="lead-form__submit">Gửi liên hệ</button></div>
     <div class="lead-form__alert" id="lf-contact--offline" hidden><p>Mạng đang chập chờn</p><button type="submit" id="again" class="lead-form__retry">Gửi lại</button></div>
 </form>
 <form id="other"><button type="submit" id="other-send">Gửi</button></form></section>`;

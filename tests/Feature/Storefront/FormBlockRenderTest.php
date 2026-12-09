@@ -90,11 +90,11 @@ it('renders the form chrome in the site locale even when app.locale differs', fu
     seedContactPageWithForm();
 
     expect($this->get('http://a.test/lien-he')->getContent())
-        ->toContain('Gửi câu hỏi')        // vi submit button (forms.submit_button)
+        ->toContain('Gửi liên hệ')        // vi submit button (forms.submit_button)
         ->not->toContain('Send your question');  // not the English string
 });
 
-it('names the send «Gửi câu hỏi» and keeps a hidden line for a send made offline, with its own «Gửi lại»', function (): void {
+it('names the send «Gửi liên hệ» and keeps a hidden line for a send made offline, with its own «Gửi lại»', function (): void {
     seedContactPageWithForm();
     // A Vite that prints the entry it was asked for, so the test sees the offline script is wired in.
     Vite::clearResolvedInstance();
@@ -111,7 +111,7 @@ it('names the send «Gửi câu hỏi» and keeps a hidden line for a send made 
     $offline = $form?->querySelector('#lf-contact--offline');
     $buttons = iterator_to_array($form?->querySelectorAll('button[type="submit"]') ?? []);
 
-    expect(trim((string) $form?->querySelector('.lead-form__submit')?->textContent))->toBe('Gửi câu hỏi')
+    expect(trim((string) $form?->querySelector('.lead-form__submit')?->textContent))->toBe('Gửi liên hệ')
         // Hidden until sf-lead-form.js finds the device offline at send; the script makes it an alert then.
         ->and($offline?->hasAttribute('hidden'))->toBeTrue()
         ->and($offline?->hasAttribute('role'))->toBeFalse()
@@ -300,9 +300,9 @@ it('replaces the form with the thank-you card and a way back to an empty form af
 
     expect($html)
         ->toContain('<div class="lead-form__sent" role="status" tabindex="-1" autofocus>')
-        ->toContain('<p class="lead-form__sent-title">Đã nhận câu hỏi của bạn</p>')
+        ->toContain('<p class="lead-form__sent-title">Đã gửi thành công</p>')
         ->toContain('<p class="lead-form__sent-text">Đã nhận yêu cầu của bạn, xin cảm ơn ạ</p>')
-        ->toContain('<a class="lead-form__again" href="/lien-he#lf-contact">Gửi câu hỏi khác</a>')
+        ->toContain('<a class="lead-form__again" href="/lien-he#lf-contact">Gửi liên hệ khác</a>')
         ->not->toContain('<form class="lead-form__form"');
 
     expect($this->flushSession()->get('http://a.test/lien-he')->getContent())
