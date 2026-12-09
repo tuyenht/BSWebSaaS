@@ -91,15 +91,15 @@ final readonly class PricingBoard
 
         $inForce = self::byItem(DB::select(
             'select distinct on (item_id) item_id, price_vnd, yearly_months, vat_rate_bp from billing_item_prices
-             where item_id = any(?::bigint[]) and cancelled_at is null and effective_from <= now()
+             where item_id = any(?::bigint[]) and cancelled_at is null and effective_from <= clock_timestamp()
              order by item_id, effective_from desc, id desc', [$list]));
         $pending = self::byItem(DB::select(
             'select distinct on (item_id) item_id, price_vnd, yearly_months, effective_from, apply_to from billing_item_prices
-             where item_id = any(?::bigint[]) and cancelled_at is null and effective_from > now()
+             where item_id = any(?::bigint[]) and cancelled_at is null and effective_from > clock_timestamp()
              order by item_id, effective_from, id', [$list]));
         $costs = self::byItem(DB::select(
             'select distinct on (item_id) item_id, cost_vnd from billing_item_costs
-             where item_id = any(?::bigint[]) and effective_from <= now()
+             where item_id = any(?::bigint[]) and effective_from <= clock_timestamp()
              order by item_id, effective_from desc, id desc', [$list]));
 
         $codeOf = [];
@@ -181,7 +181,7 @@ final readonly class PricingBoard
             ->where('pr.rn', '<=', self::HISTORY_MAX)
             ->orderBy('pr.item_id')->orderBy('pr.rn')
             ->get(['pr.id', 'pr.item_id', 'pr.effective_from', 'pr.price_vnd', 'pr.yearly_months', 'pr.apply_to', 'u.name as by', 'pr.cancelled_at',
-                DB::raw('(pr.effective_from > now()) as is_pending')]);
+                DB::raw('(pr.effective_from > clock_timestamp()) as is_pending')]);
 
         $out = [];
         foreach ($rows as $r) {

@@ -25,6 +25,8 @@ use App\Modules\Tenancy\Exceptions\PlanChangeRejectedException;
 use App\Modules\Tenancy\Models\Plan;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\DeadlockException;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Number;
@@ -34,6 +36,7 @@ use Livewire\Attributes\Layout;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\Url;
 use Livewire\Component;
+use PDOException;
 use Throwable;
 
 /**
@@ -418,7 +421,7 @@ final class Index extends Component
             });
         } catch (CatalogChangeRejected $e) {
             $text = $this->refusal($e, $this->board());
-            if (in_array($e->reason, ['plan_customers_lose_features', 'plan_has_customers', 'component_coming_soon'], true)) {
+            if (in_array($e->reason, ['plan_customers_lose_features', 'plan_has_customers', 'plan_not_composed', 'component_coming_soon'], true)) {
                 // a refusal of a plan's features: shown on the plan as well, in «Dựng gói»
                 $plans = Cast::strings($e->details['plans'] ?? [$e->details['plan'] ?? $this->writing]);
                 $this->failOnPlan($text, $plans[0] ?? $this->writing);
@@ -436,6 +439,11 @@ final class Index extends Component
             return;
         } catch (FeatureChangeRejectedException) {
             $this->say(Cast::string(__('admin.pricing_err_other')), 'error');
+
+            return;
+        } catch (QueryException|DeadlockException $e) {
+            // another save took the same rows at the same moment: nothing was written, what was typed stays
+            $this->say(self::busy($e), 'error');
 
             return;
         }
@@ -494,6 +502,10 @@ final class Index extends Component
             $this->say($this->refusal($e, $this->board()), 'error');
 
             return;
+        } catch (QueryException|DeadlockException $e) {
+            $this->say(self::busy($e), 'error');
+
+            return;
         }
         $this->memo = null;
         if (! $done) {
@@ -515,7 +527,7 @@ final class Index extends Component
         $this->dlgWas = ['price' => $item['price'], 'ym' => $item['yearly']];
         $this->dlgPrice = $item['price'] === null ? '' : (string) $item['price'];
         $this->dlgYm = (string) ($item['yearly'] ?? 12);
-        $this->dlgFrom = $this->firstNextMonth();
+        $this->dlgFrom = $this->firstFrom($item['customers']);
     }
 
     /** «Sửa» of an AI pack, or «Thêm gói» of a group (monthly / once). */
@@ -540,7 +552,7 @@ final class Index extends Component
         $this->dlgWas = ['name' => $this->dlgName, 'price' => $item['price']];
         $this->dlgN = $item['units'] === null ? '' : (string) $item['units'];
         $this->dlgPrice = $item['price'] === null ? '' : (string) $item['price'];
-        $this->dlgFrom = $this->firstNextMonth();
+        $this->dlgFrom = $this->firstFrom($item['customers']);
     }
 
     /**
@@ -583,6 +595,11 @@ final class Index extends Component
         } catch (CatalogChangeRejected $e) {
             $this->dlgTried = true;
             $this->dlgFail = $this->refusal($e, $this->board());
+
+            return;
+        } catch (QueryException|DeadlockException $e) {
+            $this->dlgTried = true;
+            $this->dlgFail = self::busy($e);
 
             return;
         }
@@ -879,25 +896,44 @@ final class Index extends Component
     }
 
     /**
-     * Locks the catalog rows this «Lưu» changes, in the catalog's lock order (Catalog::lockPlans): the
-     * plan rows first, then the plans' items, then the other items, each in id order.
+     * Locks, before any write, every catalog row this «Lưu» changes or its writers lock, in the catalog's
+     * lock order (Catalog::lockPlans): the plan rows first, then the plans' items, then the other items in
+     * one pass in id order. The other items are those changed (for update) and, shared, the components
+     * (as typed and as saved) of every plan changed here, which SavePlanComposition and a plan going on
+     * sale read under a shared lock. A «Gợi ý chọn» switched on also locks the items of its kind × book
+     * that hold it now (SaveItem clears them), with their plan rows. So no writer of the batch waits on
+     * a row it did not lock up front, and the catalog version's row (CatalogSettings::bumpVersion) is the
+     * last row it locks.
      */
     private function lockChanged(): void
     {
         $codes = [];
+        $shared = [];
+        $recOn = [];
         foreach (['featPrice', 'featSold', 'addSold', 'addRec'] as $part) {
             $was = $this->savedOf($part);
             foreach (Cast::arr($this->{$part}) as $key => $value) {
                 if (! array_key_exists($key, $was) || $was[$key] !== $value) {
                     $codes[] = self::c($key);
+                    if ($part === 'addRec' && $value === true) {
+                        $recOn[] = self::c($key);
+                    }
                 }
             }
         }
         $was = $this->savedOf('packs');
         foreach ($this->packs as $key => $pack) {
-            if ($key !== 'new' && ($was[$key] ?? null) != $pack) {
-                $codes[] = self::c($key);
+            $before = Cast::arr($was[$key] ?? null);
+            if ($key !== 'new' && $before == $pack) {
+                continue;
             }
+            if ($key !== 'new') {
+                $codes[] = self::c($key);
+                if ($pack['rec'] && ! Cast::bool($before['rec'] ?? null)) {
+                    $recOn[] = self::c($key);
+                }
+            }
+            $shared = [...$shared, ...array_keys(array_filter($pack['comps'], fn (int $q): bool => $q > 0)), ...array_keys(Cast::arr($before['comps'] ?? null))];
         }
         $was = $this->savedOf('tr');
         foreach ($this->tr as $locale => $plans) {
@@ -907,14 +943,35 @@ final class Index extends Component
                 }
             }
         }
-        if ($codes === []) {
+        if ($codes === [] && $shared === []) {
             return;
         }
+        if ($recOn !== []) {
+            $codes = [...$codes, ...DB::table('billing_items as s')->where('s.is_recommended', true)
+                ->whereExists(fn (Builder $q): Builder => $q->from('billing_items as o')->whereIn('o.code', $recOn)
+                    ->whereColumn('o.kind', 's.kind')->whereRaw('o.book is not distinct from s.book'))
+                ->pluck('s.code')->map(fn (mixed $code): string => Cast::string($code))->all()];
+        }
         $codes = array_values(array_unique($codes));
-        $plans = DB::table('billing_items')->whereIn('code', $codes)->whereNotNull('plan_id')->orderBy('plan_id')->pluck('plan_id')
-            ->map(fn (mixed $id): int => Cast::int($id))->all();
-        Catalog::lockPlans(array_values($plans));
-        DB::table('billing_items')->whereIn('code', $codes)->orderByRaw('plan_id is null')->orderBy('id')->lockForUpdate()->pluck('id');
+        // kind and plan never change: read unlocked, to lock in order
+        $rows = DB::table('billing_items')->whereIn('code', array_values(array_unique([...$codes, ...$shared])))->get(['id', 'code', 'plan_id']);
+        $changed = array_flip(array_map(fn (string $code): string => mb_strtolower($code), $codes));
+        $plans = $planItems = $update = $share = [];
+        foreach ($rows as $row) {
+            $id = Cast::int($row->id);
+            if (! isset($changed[mb_strtolower(Cast::string($row->code))])) {
+                $share[] = $id;
+            } elseif ($row->plan_id !== null) {
+                $plans[] = Cast::int($row->plan_id);
+                $planItems[] = $id;
+            } else {
+                $update[] = $id;
+            }
+        }
+        sort($plans);
+        Catalog::lockPlans($plans);
+        Catalog::lockItemIds($planItems);
+        Catalog::lockItemIds($update, $share);
     }
 
     /** @return array<string, mixed> */
@@ -1114,7 +1171,7 @@ final class Index extends Component
         }
         $up = $price !== null && $price > $old;
         $minFrom = $up && $cust > 0 && $this->dlgMode !== 'new_only'
-            ? CarbonImmutable::now(self::TIMEZONE)->addDays(CatalogSettings::noticeDays())->format('Y-m-d')
+            ? self::earliestNotice(CatalogSettings::noticeDays())
             : $this->today();
         if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $this->dlgFrom) !== 1 || $this->dlgFrom < $this->today()) {
             $errs[] = 'from';
@@ -1468,14 +1525,15 @@ final class Index extends Component
             'below_floor' => __($plan ? 'admin.pricing_err_floor_plan' : 'admin.pricing_err_floor', ['floor' => self::money(Cast::int($d['floor_vnd'] ?? 0))]),
             'not_below_retail' => __('admin.pricing_err_retail', ['retail' => self::money(Cast::int($d['retail_vnd'] ?? 0))]),
             'notice' => __('admin.pricing_err_notice', ['days' => Cast::int($d['days'] ?? CatalogSettings::noticeDays()),
-                'date' => self::date(Cast::string($d['earliest'] ?? ''))]),
+                'date' => self::noticeDate(Cast::string($d['earliest'] ?? ''))]),
             'past' => __('admin.pricing_err_from'),
             'name_required' => __('admin.pricing_pk_err_name'),
             'name_too_long', 'fit_too_long' => __('admin.pricing_err_too_long', ['max' => Cast::int($d['max'] ?? self::NAME_MAX)]),
             'benefits_count' => __('admin.pricing_tr_ben_err'),
             'schedule_pending' => __('admin.pricing_err_schedule_pending'),
             // another price of the item starting at that very instant: someone saved it meanwhile
-            'same_moment' => __('admin.pricing_err_conflict', ['list' => $names([$this->writing])]),
+            'same_moment' => __('admin.pricing_err_same_moment', ['list' => $names([$this->writing])]),
+            'plan_not_composed' => __('admin.pricing_err_not_composed', ['plan' => $names([$d['plan'] ?? $this->writing])]),
             'components_unpriced' => __('admin.pricing_err_unpriced', ['list' => $names($d['codes'] ?? [])]),
             'coming_soon' => __('admin.pricing_err_coming_soon'),
             'identity_fixed' => __('admin.pricing_err_identity_fixed'),
@@ -1590,9 +1648,67 @@ final class Index extends Component
         return CarbonImmutable::now(self::TIMEZONE)->startOfMonth()->addMonth()->format('Y-m-d');
     }
 
+    /**
+     * The date the dialog starts with: the first of next month, or for an item customers are on the
+     * earliest a rise for them may start when that is later, so the date offered never trips the notice.
+     */
+    private function firstFrom(int $customers): string
+    {
+        $first = $this->firstNextMonth();
+
+        return $customers > 0 ? max($first, self::earliestNotice(CatalogSettings::noticeDays())) : $first;
+    }
+
+    /**
+     * The earliest day a rise for customers may start, by the calendar of Vietnam: the first day whose
+     * 00:00 there is at least $days days from now (the day after today + $days). A date picked in the
+     * dialog starts at that 00:00, and the catalog refuses a start before now + $days (SchedulePrice).
+     */
+    public static function earliestNotice(int $days): string
+    {
+        return self::firstDayFrom(CarbonImmutable::now()->addDays($days));
+    }
+
+    /** The first day, by the calendar of Vietnam, whose 00:00 there is not before $at ('Y-m-d'). */
+    private static function firstDayFrom(CarbonImmutable $at): string
+    {
+        $at = $at->setTimezone(self::TIMEZONE);
+        $day = $at->startOfDay();
+
+        return ($day->lt($at) ? $day->addDay() : $day)->format('Y-m-d');
+    }
+
+    /**
+     * The words for a save that met another one on the same rows (SQLSTATE 40P01, a deadlock, or 40001,
+     * a serialization failure): the database undid this one whole, so «Lưu» again goes through. Any
+     * other database error is not this page's to explain and is thrown on.
+     *
+     * @throws QueryException|DeadlockException
+     */
+    private static function busy(QueryException|DeadlockException $e): string
+    {
+        for ($x = $e; $x !== null; $x = $x->getPrevious()) {
+            if ($x instanceof PDOException && in_array((string) $x->getCode(), ['40P01', '40001'], true)) {
+                return Cast::string(__('admin.pricing_err_busy'));
+            }
+        }
+
+        throw $e;
+    }
+
     public static function money(int|float $vnd): string
     {
         return Number::format((int) round($vnd), locale: app()->getLocale()).' ₫';
+    }
+
+    /** The earliest instant the catalog named for a rise, as the first day a date picked here may be. */
+    private static function noticeDate(string $earliest): string
+    {
+        try {
+            return (string) CarbonImmutable::createFromFormat('!Y-m-d', self::firstDayFrom(CarbonImmutable::parse($earliest)), self::TIMEZONE)?->format('d/m/Y');
+        } catch (Throwable) {
+            return '';
+        }
     }
 
     public static function date(string $at): string

@@ -15,6 +15,7 @@ use App\Modules\Tenancy\Models\Plan;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\Events\TransactionBeginning;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
@@ -350,7 +351,8 @@ it('reads every tab, the open price histories and a change within a fixed query 
 
 it('shows on the plan, in «Dựng gói», why its features cannot shrink while customers are on it', function (): void {
     $staff = prStaff();
-    $users = app(SaveItem::class)->create($staff, ['code' => 'feature.users.pr', 'kind' => 'feature', 'text' => ['name' => 'Thành viên'], 'grants' => ['users.max' => 2]]);
+    // 12 accounts, above the 10 a plan gives without it: taking it away lowers what customers have
+    $users = app(SaveItem::class)->create($staff, ['code' => 'feature.users.pr', 'kind' => 'feature', 'text' => ['name' => 'Thành viên'], 'grants' => ['users.max' => 12]]);
     $c = prCatalog($staff);
     app(SavePlanComposition::class)->handle($staff, $c['plan'], [$c['feature'] => 1, $users => 1]);
     DB::connection('pgsql_admin')->table('billing_item_counters')->where('item_id', prItemId($c['plan']))->update(['active_count' => 4]);
@@ -861,4 +863,133 @@ it('checks a new plan against the feature prices saved in the same «Lưu»', fu
     expect($armed)->toBeFalse()
         ->and(prPrices($other))->toBe([30000])
         ->and(DB::table('billing_items')->where('kind', 'plan')->count())->toBe($plans);
+});
+
+it('sees a price another save committed after «Lưu» began as the price in force, never as a schedule waiting', function (): void {
+    $staff = prStaff();
+    $c = prCatalog($staff);
+    $key = 'featPrice.'.Index::k($c['feature']);
+    $id = prItemId($c['feature']);
+    $page = Livewire::actingAs($staff)->test(Index::class)->set($key, '70000');
+
+    // the other save starts after this one's transaction and commits its price from its own instant,
+    // later than this transaction's now()
+    $armed = true;
+    Event::listen(TransactionBeginning::class, function () use (&$armed, $id): void {
+        if ($armed) {
+            $armed = false;
+            DB::connection('pgsql_admin')->table('billing_item_prices')->insert(['item_id' => $id, 'effective_from' => DB::raw('clock_timestamp()'), 'price_vnd' => 60000]);
+        }
+    });
+    $page->call('save')
+        ->assertSet('toast', __('admin.pricing_err_conflict', ['list' => 'Trang tin tức']))
+        ->assertSet($key, '70000');
+    expect($armed)->toBeFalse()
+        ->and(prPrices($c['feature']))->toBe([50000, 60000]);
+});
+
+it('refuses the included AI of a plan the catalog did not compose in words, and never shows it as saved', function (): void {
+    $staff = prStaff();
+    $plan = 'plan.'.app(SavePlan::class)->handle(null, 'Gói cũ', false)->key;
+    prPriceInForce($plan, 39000);
+    $field = 'packs.'.Index::k($plan).'.aiW';
+    $message = __('admin.pricing_err_not_composed', ['plan' => 'Gói cũ']);
+
+    Livewire::actingAs($staff)->test(Index::class)
+        ->call('setTab', 'packs')
+        ->call('pickPack', $plan)
+        ->set($field, '5000')
+        ->call('save')
+        ->assertSet('toast', $message)
+        ->assertSet('toastTone', 'error')
+        ->assertSet('pkFail', $message)
+        ->assertSet($field, '5000')
+        ->assertSet('saved.packs.'.Index::k($plan).'.aiW', '')
+        ->assertSee($message);
+    expect(DB::table('billing_items')->where('code', $plan)->value('ai_words_monthly'))->toBeNull();
+});
+
+it('offers, and starts with, the first day a rise for customers may start, and that day goes through', function (): void {
+    $staff = prStaff();
+    $c = prCatalog($staff);
+    DB::connection('pgsql_admin')->table('billing_item_counters')->where('item_id', prItemId($c['plan']))->update(['active_count' => 4]);
+    // 15 days of notice: the first day whose 00:00 in Việt Nam is at least 15 days from now
+    $now = CarbonImmutable::now(Index::TIMEZONE);
+    $offered = $now->addDays(15)->startOfDay()->lt($now->addDays(15)) ? $now->addDays(15)->startOfDay()->addDay() : $now->addDays(15)->startOfDay();
+    $first = $now->startOfMonth()->addMonth();
+
+    Livewire::actingAs($staff)->test(Index::class)
+        ->call('openPlanPrice', $c['plan'])
+        ->assertSet('dlgFrom', max($first, $offered)->format('Y-m-d'))
+        ->set('dlgPrice', '45000')
+        ->set('dlgFrom', $offered->format('Y-m-d'))
+        ->assertSee(__('admin.pricing_dlg_from_notice', ['days' => 15, 'date' => $offered->format('d/m/Y')]))
+        ->call('saveDialog')
+        ->assertSet('dlgFail', '')
+        ->assertSet('dlgOpen', false);
+
+    $at = DB::table('billing_item_prices')->where('item_id', prItemId($c['plan']))->where('price_vnd', 45000)->value('effective_from');
+    expect(CarbonImmutable::parse((string) $at)->setTimezone(Index::TIMEZONE)->format('Y-m-d H:i'))->toBe($offered->format('Y-m-d').' 00:00');
+});
+
+it('says another save met this one when the database undoes it, keeping what was typed and writing nothing', function (): void {
+    $staff = prStaff();
+    $c = prCatalog($staff);
+    $key = 'featPrice.'.Index::k($c['feature']);
+
+    // the database ends this save as one half of a deadlock, after its first write
+    $armed = true;
+    DB::listen(function (QueryExecuted $q) use (&$armed): void {
+        if ($armed && str_starts_with($q->sql, 'insert into "billing_item_prices"')) {
+            $armed = false;
+            $deadlock = new class('SQLSTATE[40P01]: Deadlock detected: 7 ERROR:  deadlock detected') extends PDOException
+            {
+                /** @var string */
+                protected $code = '40P01';
+            };
+
+            throw new QueryException((string) $q->connectionName, $q->sql, [], $deadlock);
+        }
+    });
+
+    Livewire::actingAs($staff)->test(Index::class)
+        ->set($key, '70000')
+        ->call('save')
+        ->assertSet('toast', __('admin.pricing_err_busy'))
+        ->assertSet('toastTone', 'error')
+        ->assertSet($key, '70000')
+        ->assertSee(__('admin.pricing_err_busy'));
+    expect($armed)->toBeFalse()
+        ->and(prPrices($c['feature']))->toBe([50000]);
+});
+
+it('locks the components of a plan it composes before its first write', function (): void {
+    $staff = prStaff();
+    $c = prCatalog($staff);
+    $other = app(SaveItem::class)->create($staff, ['code' => 'feature.pr2', 'kind' => 'feature', 'text' => ['name' => 'Biểu mẫu']]);
+    prPriceInForce($other, 30000);
+
+    $sql = [];
+    DB::listen(function (QueryExecuted $q) use (&$sql): void {
+        $sql[] = $q->sql;
+    });
+    // a feature price and a plan made of it in one «Lưu»: the plan's components are read under a shared
+    // lock, so they are locked up front, with the rest, before the price takes the catalog version's row
+    Livewire::actingAs($staff)->test(Index::class)
+        ->call('setTab', 'packs')
+        ->call('pickPack', $c['plan'])
+        ->call('toggleComponent', $other)
+        ->set('featPrice.'.Index::k($c['feature']), '52000')
+        ->call('save')
+        ->assertSet('toast', __('admin.pricing_toast_saved'));
+
+    $first = fn (Closure $match): ?int => array_key_first(array_filter($sql, $match));
+    $share = $first(fn (string $q): bool => str_contains($q, 'from "billing_items"') && str_contains($q, 'for share'));
+    $write = $first(fn (string $q): bool => str_starts_with($q, 'insert into "billing_item_prices"'));
+    $version = $first(fn (string $q): bool => str_contains($q, 'catalog_version'));
+    expect($share)->not->toBeNull()
+        ->and($share)->toBeLessThan($write)
+        ->and($write)->toBeLessThan($version)
+        ->and(prPrices($c['feature']))->toBe([50000, 52000])
+        ->and(DB::table('billing_plan_items')->where('plan_item_id', prItemId($c['plan']))->count())->toBe(2);
 });
