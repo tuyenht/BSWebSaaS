@@ -193,7 +193,8 @@ it('reads the plan a website carries with no query more than its customer\'s', f
     wspPlans($customer, [1 => $own]);
     $carried = $count();
 
-    // the website's own value, the plan id, the plan's grant; the SQL form is one statement
+    // the website's own value, the plan id, the plan's grant; the SQL form is one statement, and so is
+    // the AI words' pool over the customer's websites
     expect($carried)->toBe($fallback)
-        ->and($fallback)->toBe([3, 3, 1, 2]);
+        ->and($fallback)->toBe([3, 3, 1, 1]);
 });

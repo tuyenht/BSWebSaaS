@@ -27,9 +27,10 @@ final class FeatureRegistry
      * given its own value; `tenant` — it belongs to the customer across all their websites, so only
      * the plan sets it. `plans` false marks a feature no plan carries: it keeps its default (a switch
      * off, a limit at its default) until a super_admin sets it for one website (SiteFeatures), and a
-     * plan grant for it is never stored or read.
+     * plan grant for it is never stored or read. `pooled` marks a limit of the whole customer that its
+     * websites add up (Entitlement reads it as one sum over the customer's websites, never from one plan).
      *
-     * @return array<string, array{name: string, kind: 'boolean'|'limit', default: bool|int, scope: 'site'|'tenant', plans?: false}>
+     * @return array<string, array{name: string, kind: 'boolean'|'limit', default: bool|int, scope: 'site'|'tenant', plans?: false, pooled?: true}>
      */
     public static function all(): array
     {
@@ -67,12 +68,14 @@ final class FeatureRegistry
             // (config mail.quota.abuse_multiplier); security mails and contact-form notices are never
             // held, and mail through the website's own outbox is counted, never limited (MailQuotaGate).
             'mail.platform_daily' => ['name' => 'Số thư qua hộp thư chung mỗi ngày', 'kind' => 'limit', 'default' => 30, 'scope' => 'site'],
-            // AI words per calendar month (Asia/Ho_Chi_Minh) of the plan the customer bought, one pool
-            // shared by all its websites (ai_usage_monthly; owner 07/12/2026: «quota per purchased
-            // plan»), so only the plan sets it — no website override. «Dịch sang N ngôn ngữ» counts the
-            // source words it sends (Admin\Support\Ai\AiWordQuota) and refuses a translation that would
-            // take the pool past it, charging nothing. The default is config bs-ai.words_monthly (20,000).
-            'ai.words_monthly' => ['name' => 'Số từ AI mỗi tháng', 'kind' => 'limit', 'default' => self::aiWordsDefault(), 'scope' => 'tenant'],
+            // AI words per calendar month (Asia/Ho_Chi_Minh), one pool shared by all the customer's
+            // websites (ai_usage_monthly). A plan's value is what one purchased plan brings (owner
+            // 07/12/2026: «quota per purchased plan»), so the customer's pool adds up its active websites
+            // (Entitlement: plans built from the sales catalog add per website, a plan from before it and
+            // the trial count once) — no website override. «Dịch sang N ngôn ngữ» counts the source words
+            // it sends (Admin\Support\Ai\AiWordQuota) and refuses a translation that would take the pool
+            // past it, charging nothing. The default is config bs-ai.words_monthly (20,000).
+            'ai.words_monthly' => ['name' => 'Số từ AI mỗi tháng', 'kind' => 'limit', 'default' => self::aiWordsDefault(), 'scope' => 'tenant', 'pooled' => true],
             // Whether the website's «Chuyển hướng» may send a visitor to another website (an https
             // address). Off: the screen does not offer it and the storefront ignores such rows.
             'redirects.external' => ['name' => 'Chuyển hướng sang website khác', 'kind' => 'boolean', 'default' => false, 'scope' => 'site', 'plans' => false],
@@ -91,7 +94,7 @@ final class FeatureRegistry
      * The features a plan may carry: every one but those only a website's own value sets (a
      * super_admin's switch or limit for that one website). What the plan screens list, edit and compare.
      *
-     * @return array<string, array{name: string, kind: 'boolean'|'limit', default: bool|int, scope: 'site'|'tenant', plans?: false}>
+     * @return array<string, array{name: string, kind: 'boolean'|'limit', default: bool|int, scope: 'site'|'tenant', plans?: false, pooled?: true}>
      */
     public static function onPlans(): array
     {
@@ -102,6 +105,12 @@ final class FeatureRegistry
     public static function siteOnly(string $key): bool
     {
         return self::has($key) && ! array_key_exists($key, self::onPlans());
+    }
+
+    /** Whether $key is a limit of the whole customer that its websites add up (see all(): `pooled`). */
+    public static function pooled(string $key): bool
+    {
+        return (self::all()[$key]['pooled'] ?? false) === true;
     }
 
     public static function has(string $key): bool

@@ -35,6 +35,10 @@ use Illuminate\Support\Facades\DB;
  */
 final class PlanComposition
 {
+    /**
+     * Whether the plan item has a component or a grant of its own. Tenancy's Entitlement repeats this rule
+     * in SQL to pool the AI words (a composed plan adds per website, an old one once): change both together.
+     */
     public static function isComposed(int $planItemId): bool
     {
         // one query either way, so a save costs the same whether the plan is composed yet or not

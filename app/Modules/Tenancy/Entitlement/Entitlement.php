@@ -10,6 +10,7 @@ use App\Modules\Tenancy\Models\SiteModule;
 use App\Modules\Tenancy\Models\Tenant;
 use App\Modules\Tenancy\Registry\FeatureRegistry;
 use App\Modules\Tenancy\Registry\ModuleCatalog;
+use Illuminate\Support\Facades\DB;
 use LogicException;
 
 /**
@@ -23,6 +24,13 @@ use LogicException;
  * feature of the whole customer (`scope` tenant: the AI words, how many websites) is read from the
  * customer's plan alone. ChangeCustomerPlan and ProvisionSite keep every website on its customer's
  * plan, so the two agree; the fallback covers a website the release backfill has not reached.
+ *
+ * A pooled feature (FeatureRegistry `pooled`: the AI words) is the customer's sum over its websites,
+ * read in one statement (poolExpression()): each active website on a plan built from the sales catalog
+ * adds its plan's value; a plan from before the catalog, a website on no plan, or a customer on such a
+ * plan or none adds what the customer had before the pool (its own plan's value, else the default)
+ * once; the trial plan adds once, however many trial websites. A customer on old plans alone keeps
+ * exactly its number.
  */
 final class Entitlement
 {
@@ -106,6 +114,10 @@ final class Entitlement
 
         if (! $current->hasId()) {
             return FeatureRegistry::default($key);
+        }
+
+        if (FeatureRegistry::pooled($key)) {
+            return $this->pooledValue($key, false, $current->id());
         }
 
         // A per-site override wins over the plan (BelongsToSite scopes it to the current site) —
@@ -192,6 +204,10 @@ final class Entitlement
      */
     public function tenantFeatureValue(int $tenantId, string $key): bool|int
     {
+        if (FeatureRegistry::pooled($key)) {
+            return $this->pooledValue($key, true, $tenantId);
+        }
+
         return $this->planValue(Tenant::query()->whereKey($tenantId)->value('plan_id'), $key);
     }
 
@@ -216,6 +232,10 @@ final class Entitlement
             throw new LogicException('A feature value is read in SQL only inside a site context.');
         }
         $siteId = $current->id();
+
+        if (FeatureRegistry::pooled($key)) {
+            return self::poolExpression($key, false, $siteId);
+        }
 
         $customerWide = self::customerWide($key);
         $planOf = $customerWide ? 't.plan_id' : 'coalesce(s.plan_id, t.plan_id)';
@@ -248,6 +268,62 @@ final class Entitlement
         }
 
         return $this->coerce(is_string($stored) ? json_decode($stored, true) : $stored, $key);
+    }
+
+    /** A pooled feature's value for the customer of website $id (or of customer $id when $byCustomer): one statement. */
+    private function pooledValue(string $key, bool $byCustomer, int $id): bool|int
+    {
+        [$sql, $bindings] = self::poolExpression($key, $byCustomer, $id);
+
+        return $this->valueFrom(DB::scalar("select {$sql}", $bindings), $key);
+    }
+
+    /**
+     * A pooled feature (FeatureRegistry `pooled`) as one scalar SQL expression: the customer's sum, a
+     * bigint, or NULL (the registry default) when there is no such customer — or, read through website
+     * $id, when that website is in the trash, as featureValue() reads a trashed website.
+     *
+     *  - each active website (status `active`, not in the trash) on a plan built from the sales catalog
+     *    adds its plan's value (its grant, else the default);
+     *  - of those, the plans marked free (the trial) add only their largest value, once;
+     *  - a plan from before the catalog (on the customer, or on an active website), a website on no
+     *    plan, or a customer on no plan add the customer's own plan's value (else the default) once:
+     *    what it had before the pool. With only such plans the sum is exactly that number.
+     *
+     * «Built from the catalog» is PlanComposition::isComposed() of the plan's sales item (it has a
+     * component or a grant of its own), the same rule in SQL. sites, tenants, plans, plan_features and
+     * the billing catalog are platform-wide (D6): the customer is the only key, bound here, and its
+     * websites are read through sites_tenant_id_live_index. A stored value that is not a number counts
+     * 0, as coerce() reads it.
+     *
+     * @return array{0: string, 1: list<int|string>} the SQL and its bindings
+     */
+    private static function poolExpression(string $key, bool $byCustomer, int $id): array
+    {
+        $value = static fn (string $plan): string => "(select case when jsonb_typeof(pf.value) = 'number' then trunc(pf.value::numeric)::bigint else 0 end
+            from plan_features pf where pf.plan_id = {$plan} and pf.feature_key = ?)";
+        $composed = static fn (string $plan): string => "({$plan} is not null and exists (select 1 from billing_items bi where bi.plan_id = {$plan}
+            and (exists (select 1 from billing_plan_items bpi where bpi.plan_item_id = bi.id)
+                or exists (select 1 from billing_item_grants g where g.item_id = bi.id))))";
+        $customer = $byCustomer ? '?' : '(select cur.tenant_id from sites cur where cur.id = ? and cur.deleted_at is null)';
+        $default = (int) FeatureRegistry::default($key);
+
+        $sql = "(select (coalesce(sum(m.amount) filter (where m.share = 'site'), 0)
+                + coalesce(max(m.amount) filter (where m.share = 'trial'), 0)
+                + case when bool_or(m.share = 'legacy') then coalesce({$value('t.plan_id')}, ?::bigint) else 0 end)::bigint
+            from tenants t
+            left join lateral (
+                select 'legacy'::text as share, 0::bigint as amount where not {$composed('t.plan_id')}
+                union all
+                select case when not {$composed('s.plan_id')} then 'legacy' when p.is_free then 'trial' else 'site' end,
+                    coalesce({$value('s.plan_id')}, ?::bigint)
+                from sites s left join plans p on p.id = s.plan_id
+                where s.tenant_id = t.id and s.status = 'active' and s.deleted_at is null
+            ) m on true
+            where t.id = {$customer}
+            group by t.id)";
+
+        return [$sql, [$key, $default, $key, $default, $id]];
     }
 
     /** What plan $planId grants for $key, or the registry default when no plan or no grant. */
