@@ -702,17 +702,19 @@ final readonly class StorefrontController
         $paths = [$selfLocale => $selfPath];
 
         if ($otherLocales !== []) {
-            $routes = SiteRoute::query()
+            $query = SiteRoute::query()
                 ->where($routeColumn, $routableId)
-                ->whereIn('locale', $otherLocales)
+                ->whereIn('locale', $otherLocales);
+            if ($withProductTranslation) {
                 // a product opens only where it has a translation (else 404): no alternate without one
-                ->when($withProductTranslation, fn ($query) => $query->whereExists(fn ($sub) => $sub
+                $query->whereExists(fn (QueryBuilder $sub) => $sub
                     ->selectRaw('1')
                     ->from('product_translations')
                     ->whereColumn('product_translations.site_id', 'routes.site_id')
                     ->whereColumn('product_translations.product_id', 'routes.product_id')
-                    ->whereColumn('product_translations.locale', 'routes.locale')))
-                ->get(['locale', 'path']);
+                    ->whereColumn('product_translations.locale', 'routes.locale'));
+            }
+            $routes = $query->get(['locale', 'path']);
 
             foreach ($routes as $route) {
                 $paths[$route->locale] = $route->path;
