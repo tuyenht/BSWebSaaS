@@ -208,10 +208,10 @@ it('refuses a body over the cap, by its length and by reading no further than th
     expect(rcRows())->toHaveCount(1);
 });
 
-it('refuses a request bringing the session cookie: a signed-in member, the admin’s preview', function (): void {
-    rcPost($this, rcJson(), cookies: [(string) config('session.cookie') => 'anything'])->assertForbidden();
+it('takes a choice from a visitor who brings the session cookie, such as one who has just sent a form', function (): void {
+    rcPost($this, rcJson(), cookies: [(string) config('session.cookie') => 'anything'])->assertNoContent();
 
-    expect(rcRows())->toBe([]);
+    expect(rcRows())->toHaveCount(1);
 });
 
 it('refuses a request the browser marks as sent from another site', function (string $fetchSite): void {

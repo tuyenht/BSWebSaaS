@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace App\Modules\Storefront\Http\Controllers;
 
-use App\Modules\Shared\Support\Cast;
 use App\Modules\Storefront\Tracking\Consent\ConsentNotices;
 use App\Modules\Storefront\Tracking\Consent\ConsentRecord;
 use App\Modules\Tenancy\Context\CurrentSite;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -23,10 +23,9 @@ use Symfony\Component\HttpFoundation\Response;
  *  - 429 for an address past its limit across every website (MAX_ATTEMPTS_PER_ADDRESS) or on this
  *    website (MAX_ATTEMPTS); otherwise the request counts against both before anything else is
  *    looked at, so a refused or oversized body is not a free try;
- *  - 403 for a request that is not a visitor's own page talking to its website: one bringing the
- *    session cookie (a signed-in member — the admin and its previews live on this host — or a form
- *    sender; no tracking code runs for them either, ThirdPartyCode) or one the browser marks as sent
- *    from another site (Sec-Fetch-Site);
+ *  - 403 for a request the browser marks as sent from another site (Sec-Fetch-Site). A request
+ *    bringing the session cookie is taken like any other: nothing of the session is read, and a
+ *    visitor who has just sent a form must still be able to change or withdraw a choice at once;
  *  - 413 for a body over MAX_BODY, by its Content-Length and by reading no further than one byte
  *    past it;
  *  - 422 for a body that is not exactly the shape above: visitor_key a random base64url string of
@@ -79,7 +78,7 @@ final readonly class RecordConsent
         }
 
         $fetchSite = $request->headers->get('Sec-Fetch-Site');
-        if ($request->cookies->has(Cast::string(config('session.cookie'))) || ($fetchSite !== null && $fetchSite !== 'same-origin')) {
+        if ($fetchSite !== null && $fetchSite !== 'same-origin') {
             return response()->noContent(Response::HTTP_FORBIDDEN);
         }
 
@@ -94,6 +93,8 @@ final readonly class RecordConsent
             return response()->noContent(Response::HTTP_UNPROCESSABLE_ENTITY);
         }
 
+        // one visitor's choices are taken one at a time, so two equal requests sent together store once
+        DB::select('select pg_advisory_xact_lock(hashtextextended(?, 0))', ['consent:'.app(CurrentSite::class)->id().':'.$choice['visitor_key']]);
         if (! $this->repeatsLatest($choice, $notice->id)) {
             ConsentRecord::query()->create([
                 'visitor_key' => $choice['visitor_key'],

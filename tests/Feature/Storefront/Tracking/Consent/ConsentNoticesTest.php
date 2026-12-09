@@ -53,6 +53,15 @@ it('records a banner text once per version, and the newest version is the curren
         ->and(cnsAs(1, fn (ConsentNotices $n) => $n->current('not a locale')))->toBeNull();
 });
 
+it('refuses to publish again a version older than the newest, whose choices would all be refused', function (): void {
+    cnsAs(1, fn (ConsentNotices $n) => $n->publish('vi', 'v1', ['title' => 'A']));
+    cnsAs(1, fn (ConsentNotices $n) => $n->publish('vi', 'v2', ['title' => 'B']));
+
+    expect(fn () => cnsAs(1, fn (ConsentNotices $n) => $n->publish('vi', 'v1', ['title' => 'A'])))
+        ->toThrow(InvalidArgumentException::class, 'not the newest')
+        ->and(cnsAs(1, fn (ConsentNotices $n) => $n->publish('vi', 'v2', ['title' => 'B'])->version))->toBe('v2');
+});
+
 it('refuses another text under a version already published', function (): void {
     cnsAs(1, fn (ConsentNotices $n) => $n->publish('vi', 'v1', ['title' => 'A']));
 

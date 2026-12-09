@@ -33,8 +33,8 @@ final class ConsentNotices
      *
      * @param  array<mixed>  $text  the banner as shown, by named part (title, body, button labels…)
      *
-     * @throws InvalidArgumentException a malformed locale, version or text, or a version already
-     *                                  published with another text
+     * @throws InvalidArgumentException a malformed locale, version or text, a version already
+     *                                  published with another text, or one older than the newest
      */
     public function publish(string $locale, string $version, array $text): ConsentNotice
     {
@@ -71,6 +71,10 @@ final class ConsentNotices
             throw new InvalidArgumentException("Consent notice version [{$version}] of [{$locale}] already holds another text; publish a new version.");
         }
         $notice->offsetUnset('same_text');
+        // only the newest version is current; going back to older words takes a new version label
+        if ($this->current($locale)?->id !== $notice->id) {
+            throw new InvalidArgumentException("Consent notice version [{$version}] of [{$locale}] is not the newest; publish the words again under a new version.");
+        }
 
         return $notice;
     }
