@@ -11,8 +11,8 @@ namespace App\Modules\Forms\Support;
  * (SaveForm), which is why the count shown with each purpose adds one.
  *
  * The quote and application purposes also bring an attachment field («Tệp đính kèm»): a drawing
- * (up to 3 files) and a CV (one). One whose kind the platform holds back (forms.file_kinds) is
- * left out.
+ * (up to 3 files) and a CV (one). One whose kind the website may not take (FormFieldTypes::fileKinds:
+ * held back by the platform, or a drawing its plan does not take) is left out.
  *
  * @phpstan-import-type DraftField from FormDraft
  */

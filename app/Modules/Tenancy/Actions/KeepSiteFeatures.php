@@ -25,6 +25,9 @@ use Throwable;
  *  - fill(): inside the website's context, gives it each value it holds none of yet. The customer row is
  *    share-locked first (a plan change holds it first too), then «no plan» is read again, then the
  *    website's keys are locked in key order. A value already stored is kept whatever it is.
+ *  - keepInUse(): the same for a website that already uses what a key now gates (the caller has read
+ *    that it does), whatever plan it is on, marked IN_USE_REASON: clear() never takes such a value away,
+ *    so a plan bought later cannot take back what the website was using; staff may clear it by hand.
  *  - clear(): called by a plan change in its own transaction, the customer row already locked for
  *    update. Takes away each value of the customer's websites (trashed ones too) whose latest history
  *    row is a kept one (REASON) and that still holds the value that row gave, so the plan decides
@@ -44,6 +47,12 @@ final readonly class KeepSiteFeatures
 
     /** The customer's history row says why that value went once the customer had a plan. */
     public const string CLEARED_REASON = 'Khách đã có gói: bỏ quyền giữ khi thêm khóa tính năng mới';
+
+    /**
+     * The customer's history row says why a website that used what a new key gates keeps it (keepInUse()).
+     * Nothing reads this text back.
+     */
+    public const string IN_USE_REASON = 'Giữ tính năng website đang dùng khi thêm khóa tính năng mới';
 
     public function __construct(
         private OverrideSiteFeature $override,
@@ -67,6 +76,31 @@ final readonly class KeepSiteFeatures
             if (! $planless) {
                 return 0;
             }
+        }
+
+        return $this->give($kept, $dry, self::REASON);
+    }
+
+    /**
+     * Inside the website's context: how many of $kept it holds no value of, each written unless $dry, as a
+     * value the website keeps whatever plan it is on (IN_USE_REASON). The caller has read that the website
+     * uses what these keys gate.
+     *
+     * @param  array<string, bool|int>  $kept  feature key → the value it keeps
+     */
+    public function keepInUse(array $kept, bool $dry): int
+    {
+        return $this->give($kept, $dry, self::IN_USE_REASON);
+    }
+
+    /**
+     * Each of $kept the current website holds no value of, written with $reason unless $dry; how many.
+     *
+     * @param  array<string, bool|int>  $kept
+     */
+    private function give(array $kept, bool $dry, string $reason): int
+    {
+        if (! $dry) {
             // in key order, so two writers of one website's keys never wait on each other in a circle
             $keys = array_keys($kept);
             sort($keys);
@@ -83,7 +117,7 @@ final readonly class KeepSiteFeatures
         }
 
         foreach ($missing as $key => $value) {
-            $this->override->handle($key, $value, null, self::REASON);
+            $this->override->handle($key, $value, null, $reason);
         }
 
         return count($missing);

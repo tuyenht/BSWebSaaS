@@ -103,10 +103,10 @@ final class FeatureRegistry
             // are. Nothing generates or charges an image yet, so 0 by default takes nothing from anyone; a
             // plan built from the sales catalog carries its included images (PlanComposition).
             'ai.images_monthly' => ['name' => 'Số ảnh AI mỗi tháng', 'kind' => 'limit', 'default' => 0, 'scope' => 'tenant', 'pooled' => self::AI_PER_WEBSITE],
-            // The features below are sold through the sales catalog (billing-catalog.json) and declared
-            // only: no code reads them yet. Customers from before them keep what they used freely
-            // (billing:keep-existing-features writes it for their plans and for websites with no plan)
-            // before any code starts checking one.
+            // The features below are sold through the sales catalog (billing-catalog.json) and, all but
+            // the last (forms.attachments), declared only: no code reads them yet. Customers from before
+            // them keep what they used freely (billing:keep-existing-features writes it for their plans
+            // and for websites with no plan) before any code starts checking one.
             // Pages of its own a website may have (the one-page site: 1; the multi-page site: 30).
             'site.pages_max' => ['name' => 'Số trang riêng tối đa', 'kind' => 'limit', 'default' => 1, 'scope' => 'site'],
             // The content sections a website may run.
@@ -123,6 +123,12 @@ final class FeatureRegistry
             'contact.floating' => ['name' => 'Nút liên hệ nổi', 'kind' => 'boolean', 'default' => false, 'scope' => 'site'],
             // The tracking and marketing tool integrations («Tích hợp & theo dõi»).
             'tracking.integrations' => ['name' => 'Tích hợp và theo dõi', 'kind' => 'boolean', 'default' => false, 'scope' => 'site'],
+            // Whether a form's file field may take drawings and pictures (the `cad` and `img` kinds). Read by
+            // the Forms module (FormFieldTypes::fileKinds): off, such a field is neither offered in «Biểu mẫu»
+            // nor drawn or collected on the website, and one already there is kept as it is. CVs are not
+            // under it: the platform's own setting decides them. A website that used the kinds before the
+            // key existed keeps them as its own value (billing:keep-existing-features).
+            'forms.attachments' => ['name' => 'Nhận yêu cầu báo giá kèm tệp', 'kind' => 'boolean', 'default' => false, 'scope' => 'site'],
         ];
     }
 

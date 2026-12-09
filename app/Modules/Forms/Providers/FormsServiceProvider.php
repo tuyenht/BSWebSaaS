@@ -15,6 +15,7 @@ use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
 use App\Modules\Forms\Policies\FormPolicy;
 use App\Modules\Forms\Policies\LeadPolicy;
+use App\Modules\Forms\Support\FormAttachments;
 use App\Modules\Theme\Components\ComponentRegistry;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\ServiceProvider;
@@ -27,6 +28,13 @@ use Illuminate\Support\ServiceProvider;
  */
 final class FormsServiceProvider extends ServiceProvider
 {
+    #[\Override]
+    public function register(): void
+    {
+        // remembers the website's answer for one request or job; scoped so it never outlives either
+        $this->app->scoped(FormAttachments::class);
+    }
+
     public function boot(): void
     {
         $this->app->make(ComponentRegistry::class)->register('form', new FormComponent);

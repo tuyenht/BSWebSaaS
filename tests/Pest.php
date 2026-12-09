@@ -251,6 +251,20 @@ function enableCatalog(int $siteId = 1): void
     ]);
 }
 
+/**
+ * Gives website $siteId `forms.attachments` as its own value (written on the privileged connection), so
+ * its forms may take drawings and pictures: the switch defaults to off for a website with no plan, as
+ * seedTenancy's websites are.
+ */
+function enableFormAttachments(int $siteId = 1): void
+{
+    DB::connection('pgsql_admin')->table('site_features')->upsert(
+        [['site_id' => $siteId, 'feature_key' => 'forms.attachments', 'value' => 'true', 'created_at' => now(), 'updated_at' => now()]],
+        ['site_id', 'feature_key'],
+        ['value', 'updated_at'],
+    );
+}
+
 /*
 |--------------------------------------------------------------------------
 | RBAC reset helper (P0.3)

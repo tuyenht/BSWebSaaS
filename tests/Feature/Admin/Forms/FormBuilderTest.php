@@ -32,6 +32,9 @@ beforeEach(function (): void {
         ['site_id' => 1, 'module_key' => 'contacts', 'enabled' => true, 'created_at' => now(), 'updated_at' => now()],
         ['site_id' => 2, 'module_key' => 'contacts', 'enabled' => true, 'created_at' => now(), 'updated_at' => now()],
     ]);
+    // both websites' plans take drawings and pictures
+    enableFormAttachments(1);
+    enableFormAttachments(2);
 });
 
 /**
@@ -186,7 +189,8 @@ it('lists forms on a flat query budget (lead counts in one statement)', function
 
     $count = countQueries(fn () => $this->actingAs($manager)->get('http://a.test/admin/form-builder')->assertOk()->assertSee('Biểu mẫu 8'));
 
-    expect($count)->toBeLessThanOrEqual(20);
+    // 21: the starting points ask once per request whether the plan takes drawings and pictures
+    expect($count)->toBeLessThanOrEqual(21);
 });
 
 it('creates a form from a starting point, with the consent box last and a key from its name', function (): void {

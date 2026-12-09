@@ -3,13 +3,15 @@
 use App\Modules\Forms\Models\FormField;
 use App\Modules\Forms\Support\FormFieldTypes;
 use App\Modules\Tenancy\Context\SiteTime;
+use App\Modules\Tenancy\Context\Tenancy;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Validator;
 
 /*
  * The rules of each field type a visitor answers, number, date, one choice (radio) and several
- * choices (checkboxes) among them. Fields are built in memory: the rules never read the database.
+ * choices (checkboxes) among them. Fields are built in memory: the rules never read the database (whether
+ * a file field is drawn reads the website's plan).
  */
 
 /**
@@ -122,17 +124,22 @@ it('shows every type the storefront form block can draw, and a choice field only
 });
 
 it('draws a file field only while the platform takes its kind of file', function (): void {
-    config(['forms.file_kinds' => ['cad', 'cv', 'img']]);
-    $cv = typedField('file', ['options' => ['accept' => 'cv']]);
-    expect(FormFieldTypes::isCollectable($cv))->toBeTrue()
-        ->and(FormFieldTypes::isCollectable(typedField('file')))->toBeTrue(); // no kind reads as drawings
+    // a website whose plan takes drawings and pictures (forms.attachments): only the platform's setting is left
+    seedTenancy();
+    enableFormAttachments(1);
+    app(Tenancy::class)->enter(1, function (): void {
+        config(['forms.file_kinds' => ['cad', 'cv', 'img']]);
+        $cv = typedField('file', ['options' => ['accept' => 'cv']]);
+        expect(FormFieldTypes::isCollectable($cv))->toBeTrue()
+            ->and(FormFieldTypes::isCollectable(typedField('file')))->toBeTrue(); // no kind reads as drawings
 
-    config(['forms.file_kinds' => ['cad', 'img']]);
-    expect(FormFieldTypes::isCollectable($cv))->toBeFalse()
-        ->and(FormFieldTypes::fileKinds())->toBe(['cad', 'img']);
+        config(['forms.file_kinds' => ['cad', 'img']]);
+        expect(FormFieldTypes::isCollectable($cv))->toBeFalse()
+            ->and(FormFieldTypes::fileKinds())->toBe(['cad', 'img']);
 
-    config(['forms.file_kinds' => ['img', 'nope', 'cad']]); // the platform's order never changes the builder's
-    expect(FormFieldTypes::fileKinds())->toBe(['cad', 'img']);
+        config(['forms.file_kinds' => ['img', 'nope', 'cad']]); // the platform's order never changes the builder's
+        expect(FormFieldTypes::fileKinds())->toBe(['cad', 'img']);
+    });
 });
 
 it('reads a file field\'s number of files between 1 and 5, else 3, and its kind, else drawings', function (): void {

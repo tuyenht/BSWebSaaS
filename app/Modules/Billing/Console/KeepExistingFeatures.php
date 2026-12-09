@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Billing\Console;
 
 use App\Modules\Billing\Support\Catalog;
+use App\Modules\Forms\Support\FormAttachments;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Actions\AddPlanFeatures;
 use App\Modules\Tenancy\Actions\KeepSiteFeatures;
@@ -17,7 +18,8 @@ use Illuminate\Support\Facades\DB;
  * Give the customers from before the sales catalog what they used freely before its feature keys existed
  * (billing-pricing-spec §12.3; #1312 recommendations 4 and 5): a switch on, the pages limit at its widest.
  * The keys default to off (or one page) for everyone else, so without this a customer would lose them the
- * day code starts checking one. Run once by the release that adds the keys, before any code reads them.
+ * day code starts checking one. Run by the release that adds the keys, and again (`--key=` those keys) by
+ * the release that first checks one, before its code serves.
  *
  *  - every plan the catalog did not compose (its sales item has no component and no grant of its own, or
  *    it has no item: the plans from before the catalog), customers on it or not, gets each key it does not
@@ -29,6 +31,11 @@ use Illuminate\Support\Facades\DB;
  *    which marks it in the customer's history; a plan change later takes such values away again, so the
  *    plan bought decides). One short transaction per website in its own tenant context, websites read in
  *    batches of 1,000 ids.
+ *  - before both, for `forms.attachments`: every website, trashed ones too, whose forms have a file field of
+ *    the kinds it gates (drawings, pictures; FormAttachments::inUse) gets the key on as its own value
+ *    whatever plan it is on (KeepSiteFeatures::keepInUse), a value no plan change takes away: what a website
+ *    uses keeps working. One short transaction per website in its own tenant context, batches of 1,000 ids.
+ *    The website pass then leaves the key out for those websites, so none is counted twice.
  *
  * A value already stored, on a plan or a website, is kept whatever it is (staff may have set it), so a
  * second run writes nothing. `--dry-run` writes nothing and ends with one line: the number of values a real
@@ -45,6 +52,7 @@ final class KeepExistingFeatures extends Command
     /** Each key and what a customer from before it had: no limit on it. */
     public const array KEPT = [
         'contact.floating' => true,
+        'forms.attachments' => true,
         'module.catalog' => true,
         'module.contacts' => true,
         'sections.documents' => true,
@@ -79,18 +87,20 @@ final class KeepExistingFeatures extends Command
         }
         $dry = (bool) $this->option('dry-run');
 
+        $using = array_key_exists(FormAttachments::FEATURE, $kept) ? $this->usingAttachments($tenancy, $dry) : [];
         [$planValues, $plans] = $dry ? $this->planGaps($kept) : $this->fillPlans($kept);
-        [$siteValues, $sites] = $this->websites($tenancy, $kept, $dry);
+        [$siteValues, $sites] = $this->websites($tenancy, $kept, $dry, $using);
 
         $this->line(sprintf(
-            '%s %d value(s) to %d plan(s) from before the catalog and %d value(s) to %d website(s) with no plan.',
+            '%s %d value(s) to %d plan(s) from before the catalog and %d value(s) to %d website(s) with no plan; %d website(s) keep the file kinds their forms use.',
             $dry ? 'Would add' : 'Added',
             $planValues,
             $plans,
             $siteValues,
             $sites,
+            count($using),
         ));
-        $this->line((string) ($planValues + $siteValues));
+        $this->line((string) ($planValues + $siteValues + count($using)));
 
         return self::SUCCESS;
     }
@@ -167,12 +177,42 @@ final class KeepExistingFeatures extends Command
     }
 
     /**
-     * Count (dry) or add the missing values of every website with no plan, batch by batch.
+     * Count (dry) or give `forms.attachments` to every website (trashed ones too) whose forms use a kind it
+     * gates and that holds no value of it yet, batch by batch. The ids of those websites, as keys.
+     *
+     * @return array<int, true>
+     */
+    private function usingAttachments(Tenancy $tenancy, bool $dry): array
+    {
+        $given = [];
+        $after = 0;
+        do {
+            $ids = array_map(static fn (mixed $id): int => Cast::int($id), DB::table('sites')->where('id', '>', $after)
+                ->orderBy('id')->limit(self::BATCH)->pluck('id')->all());
+
+            foreach ($ids as $siteId) {
+                $n = Cast::int($tenancy->enter($siteId, static fn (): int => FormAttachments::inUse()
+                    ? app(KeepSiteFeatures::class)->keepInUse([FormAttachments::FEATURE => true], $dry)
+                    : 0));
+                if ($n > 0) {
+                    $given[$siteId] = true;
+                }
+                $after = $siteId;
+            }
+        } while (count($ids) === self::BATCH);
+
+        return $given;
+    }
+
+    /**
+     * Count (dry) or add the missing values of every website with no plan, batch by batch. A website in
+     * $using was given `forms.attachments` already (or would be, in a dry run): left out of it here.
      *
      * @param  array<string, bool|int>  $kept
+     * @param  array<int, true>  $using
      * @return array{int, int} values, websites with any
      */
-    private function websites(Tenancy $tenancy, array $kept, bool $dry): array
+    private function websites(Tenancy $tenancy, array $kept, bool $dry, array $using): array
     {
         $values = 0;
         $sites = 0;
@@ -183,7 +223,8 @@ final class KeepExistingFeatures extends Command
                 ->orderBy('s.id')->limit(self::BATCH)->pluck('s.id')->all());
 
             foreach ($ids as $siteId) {
-                $n = Cast::int($tenancy->enter($siteId, static fn (): int => app(KeepSiteFeatures::class)->fill($kept, $dry)));
+                $keys = isset($using[$siteId]) ? array_diff_key($kept, [FormAttachments::FEATURE => true]) : $kept;
+                $n = $keys === [] ? 0 : Cast::int($tenancy->enter($siteId, static fn (): int => app(KeepSiteFeatures::class)->fill($keys, $dry)));
                 $values += $n;
                 $sites += $n > 0 ? 1 : 0;
                 $after = $siteId;

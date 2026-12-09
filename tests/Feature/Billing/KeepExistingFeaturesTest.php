@@ -5,6 +5,8 @@ use App\Modules\Admin\Support\Sites\SiteFeatureRows;
 use App\Modules\Billing\Console\KeepExistingFeatures;
 use App\Modules\Billing\Exceptions\CatalogChangeRejected;
 use App\Modules\Billing\Support\PlanComposition;
+use App\Modules\Forms\Models\Form;
+use App\Modules\Forms\Models\FormSubmissionFile;
 use App\Modules\Identity\Models\User;
 use App\Modules\Tenancy\Actions\AddPlanFeatures;
 use App\Modules\Tenancy\Actions\ChangeCustomerPlan;
@@ -22,10 +24,13 @@ use App\Modules\Tenancy\Models\Tenant;
 use App\Modules\Tenancy\Registry\FeatureRegistry;
 use Database\Seeders\BillingCatalogSeeder;
 use Illuminate\Database\Events\TransactionBeginning;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 
 /*
@@ -156,7 +161,7 @@ it('declares the catalog\'s keys: switches off, one page, no AI image, and the i
         ->and(FeatureRegistry::all()['ai.images_monthly'])->toMatchArray(['kind' => 'limit', 'default' => 0, 'scope' => 'tenant', 'pooled' => FeatureRegistry::AI_PER_WEBSITE])
         ->and(FeatureRegistry::onPlans())->toHaveKeys(['site.pages_max', 'ai.images_monthly'])
         // still waiting for their own decision or step
-        ->and(array_filter(['sections.legal_documents', 'forms.attachments', 'forms.cv', 'seo.indexable', 'trial.readonly'], FeatureRegistry::has(...)))->toBe([])
+        ->and(array_filter(['sections.legal_documents', 'forms.cv', 'seo.indexable', 'trial.readonly'], FeatureRegistry::has(...)))->toBe([])
         // every kept key is one a plan and a website may hold
         ->and(array_filter(array_keys(KeepExistingFeatures::KEPT), fn (string $k): bool => FeatureRegistry::refusal($k, KeepExistingFeatures::KEPT[$k]) !== null || FeatureRegistry::siteOnly($k) || FeatureRegistry::all()[$k]['scope'] !== 'site'))->toBe([]);
 });
@@ -191,11 +196,11 @@ it('changes no existing customer\'s answer for any key, keeps what staff set and
     $before = kfAnswers($live);
     $composedTable = PlanComposition::stored($composed);
 
-    // 10 + 8 + 10 plan values (the composed plan none); 10 + 10 + 8 website values
-    expect(kfCount('billing:keep-existing-features', ['--dry-run' => true]))->toBe('56');
+    // 11 + 9 + 11 plan values (the composed plan none); 11 + 11 + 9 website values; no form takes files
+    expect(kfCount('billing:keep-existing-features', ['--dry-run' => true]))->toBe('62');
     [$code, $lines] = kfRun('billing:keep-existing-features');
     expect($code)->toBe(0)
-        ->and($lines)->toBe(['Added 28 value(s) to 3 plan(s) from before the catalog and 28 value(s) to 3 website(s) with no plan.', '56'])
+        ->and($lines)->toBe(['Added 31 value(s) to 3 plan(s) from before the catalog and 31 value(s) to 3 website(s) with no plan; 0 website(s) keep the file kinds their forms use.', '62'])
         ->and(kfCount('billing:keep-existing-features', ['--dry-run' => true]))->toBe('0')
         ->and(kfCount('billing:keep-existing-features'))->toBe('0');
 
@@ -229,7 +234,7 @@ it('changes no existing customer\'s answer for any key, keeps what staff set and
 
     // each value a website was given is in its customer's history, with the reason, by no one
     $history = $admin->table('tenant_history')->where('kind', 'feature_overridden')->get(['tenant_id', 'actor_user_id', 'reason']);
-    expect($history)->toHaveCount(28)
+    expect($history)->toHaveCount(31)
         ->and($history->pluck('tenant_id')->unique()->values()->all())->toBe([$none])
         ->and($history->pluck('reason')->unique()->values()->all())->toBe([KeepSiteFeatures::REASON])
         ->and($history->pluck('actor_user_id')->filter()->all())->toBe([]);
@@ -243,11 +248,11 @@ it('runs only the keys named, and refuses a key it does not keep', function (): 
     expect(kfCount('billing:keep-existing-features', ['--dry-run' => true, '--key' => ['sections.news', 'site.pages_max']]))->toBe('8')
         ->and(kfCount('billing:keep-existing-features', ['--key' => ['sections.news', 'site.pages_max']]))->toBe('8')
         ->and(PlanComposition::stored($old))->toBe(['sections.news' => true, 'site.pages_max' => FeatureRegistry::LIMIT_MAX])
-        ->and(kfCount('billing:keep-existing-features', ['--dry-run' => true]))->toBe('32');
+        ->and(kfCount('billing:keep-existing-features', ['--dry-run' => true]))->toBe('36');
 
     [$code, $lines] = kfRun('billing:keep-existing-features', ['--key' => ['ai.images_monthly']]);
     expect($code)->toBe(1)->and($lines[0])->toStartWith('Not a kept key: ai.images_monthly.')
-        ->and(kfCount('billing:keep-existing-features', ['--dry-run' => true]))->toBe('32');
+        ->and(kfCount('billing:keep-existing-features', ['--dry-run' => true]))->toBe('36');
 });
 
 it('adds only the features a plan lacks, refusing what a plan may not carry', function (): void {
@@ -301,10 +306,12 @@ it('builds the catalog plans its keys now cover, and names what the others still
 
         return [];
     };
-    expect($waiting('plan.ind'))->toBe(['unknown_feature', ['forms.attachments']]);
+    // the industry plan's quote-with-files item now grants a key the registry knows
+    expect($waiting('plan.ind'))->toBe([])
+        ->and(PlanComposition::derive($item('plan.ind'))['forms.attachments'])->toBeTrue();
     [$reason, $keys] = $waiting('plan.free');
     expect($reason)->toBe('unknown_feature')
-        ->and($keys)->toEqualCanonicalizing(['forms.attachments', 'seo.indexable', 'trial.ads_after_days', 'trial.entries_max', 'trial.footer_notice',
+        ->and($keys)->toEqualCanonicalizing(['seo.indexable', 'trial.ads_after_days', 'trial.entries_max', 'trial.footer_notice',
             'trial.form_submissions_monthly', 'trial.products_max', 'trial.readonly']);
 });
 
@@ -320,13 +327,14 @@ it('derives the composed plans again in the release step, never one whose custom
     [$code, $lines] = kfRun('billing:rederive-plans', ['--dry-run' => true]);
     expect($code)->toBe(0)
         ->and($lines)->toContain('plan.lpk: left as it is, its customers would lose ai.words_monthly, users.max.')
-        ->and($lines)->toContain('Would write 1 plan(s): plan.biz.')
-        ->and(collect($lines)->filter(fn (string $l): bool => str_contains($l, 'cannot be derived yet'))->count())->toBe(3) // free, ind, shop
-        ->and(end($lines))->toBe('1')
+        ->and($lines)->toContain('Would write 2 plan(s): plan.biz, plan.ind.')
+        ->and(collect($lines)->filter(fn (string $l): bool => str_contains($l, 'cannot be derived yet'))->count())->toBe(2) // free, shop
+        ->and(end($lines))->toBe('2')
         ->and(PlanComposition::stored($planOf('plan.biz')))->toBe([]);
 
-    expect(kfCount('billing:rederive-plans'))->toBe('1')
+    expect(kfCount('billing:rederive-plans'))->toBe('2')
         ->and(PlanComposition::inStep($itemOf('plan.biz'), $planOf('plan.biz')))->toBeTrue()
+        ->and(PlanComposition::inStep($itemOf('plan.ind'), $planOf('plan.ind')))->toBeTrue()
         ->and(PlanComposition::stored($planOf('plan.lpk')))->toBe([])
         ->and(kfCount('billing:rederive-plans', ['--dry-run' => true]))->toBe('0');
 
@@ -385,7 +393,7 @@ it('lets the plan decide once a customer with no plan is put on one, keeping eac
     $b = kfSite($customer, null, trashed: true);
     // before the release, staff gave website a one value by hand, the same as the release would give
     app(Tenancy::class)->enter($a, fn () => app(OverrideSiteFeature::class)->handle('module.catalog', true, null, 'Khách mua thêm Sản phẩm'));
-    expect(kfCount('billing:keep-existing-features'))->toBe('39');   // 10 for each website with no plan (seedTenancy's two, a and b) but that one
+    expect(kfCount('billing:keep-existing-features'))->toBe('43');   // 11 for each website with no plan (seedTenancy's two, a and b) but that one
 
     // after the release, staff set two more of website a's values by hand (one turned off, then on again),
     // and someone changed one of website b's stored values without going through the override (no history row)
@@ -418,23 +426,23 @@ it('lets the plan decide once a customer with no plan is put on one, keeping eac
 
     // one history row for each value taken away, by the staff member, saying why; nothing else written
     $cleared = $admin->table('tenant_history')->where('tenant_id', $customer)->where('kind', 'feature_overridden')->where('reason', KeepSiteFeatures::CLEARED_REASON)->get(['actor_user_id', 'meta']);
-    expect($cleared)->toHaveCount(16)
+    expect($cleared)->toHaveCount(18)
         ->and($cleared->pluck('actor_user_id')->unique()->values()->all())->toBe([(int) $staff->getKey()])
         ->and($cleared->map(fn (object $h): mixed => json_decode((string) $h->meta, true)['value'])->unique()->values()->all())->toBe([null])
-        ->and($admin->table('tenant_history')->count())->toBe($historyBefore + 17);   // 16 + the plan change
+        ->and($admin->table('tenant_history')->count())->toBe($historyBefore + 19);   // 18 + the plan change
 
     // a later change of plan, or back to none, takes nothing more
     app(ChangeCustomerPlan::class)->handle(Tenant::query()->findOrFail($customer), null, 'Khách ngừng gói');
     app(ChangeCustomerPlan::class)->handle(Tenant::query()->findOrFail($customer), Plan::query()->findOrFail($plan), 'Khách mua lại');
     expect(kfOwn($a))->toBe(['contact.floating' => true, 'module.catalog' => true, 'site.pages_max' => 3])
         ->and(kfOwn($b))->toBe(['sections.jobs' => false])
-        ->and($admin->table('tenant_history')->count())->toBe($historyBefore + 19);
+        ->and($admin->table('tenant_history')->count())->toBe($historyBefore + 21);
 });
 
 it('names a plan refused when written and goes on, a plan that stays due still counted by the next preview', function (): void {
     $this->seed(BillingCatalogSeeder::class);
     $planOf = fn (string $code): int => (int) DB::table('billing_items')->where('code', $code)->value('plan_id');
-    expect(kfCount('billing:rederive-plans', ['--dry-run' => true]))->toBe('2');   // plan.lpk and plan.biz
+    expect(kfCount('billing:rederive-plans', ['--dry-run' => true]))->toBe('3');   // plan.lpk, plan.biz and plan.ind
 
     // a customer moves onto the one-page plan after the preview read it, before its lock: deriving it now
     // would take away what they have, so it is left as the preview would now leave it
@@ -450,8 +458,8 @@ it('names a plan refused when written and goes on, a plan that stays due still c
     [$code, $lines] = kfRun('billing:rederive-plans');
     expect($code)->toBe(0)
         ->and($lines)->toContain('plan.lpk: left as it is, refused when written (plan_customers_lose_features: ai.words_monthly, users.max).')
-        ->and($lines)->toContain('Wrote 1 plan(s); refused 1.')
-        ->and(end($lines))->toBe('1')
+        ->and($lines)->toContain('Wrote 2 plan(s); refused 1.')
+        ->and(end($lines))->toBe('2')
         ->and(PlanComposition::stored($planOf('plan.lpk')))->toBe([])
         ->and(kfCount('billing:rederive-plans', ['--dry-run' => true]))->toBe('0');
 
@@ -526,4 +534,97 @@ it('skips a kept key no longer one website\'s own, and gives a caller inside ano
     });
 
     expect(kfOwn($site))->toBe(['retired.switch' => true, 'sites.max' => 5]);
+});
+
+/** Gives website $site the address $host (its default language Vietnamese), so a visitor can reach it. */
+function kfDomain(int $site, string $host): void
+{
+    $admin = DB::connection('pgsql_admin');
+    $admin->table('domains')->insert(['site_id' => $site, 'hostname' => $host, 'kind' => 'subdomain', 'is_primary' => true, 'verified_at' => now(), 'created_at' => now(), 'updated_at' => now()]);
+    $admin->table('site_locales')->insert(['site_id' => $site, 'locale' => 'vi', 'is_default' => true, 'enabled' => true, 'created_at' => now(), 'updated_at' => now()]);
+}
+
+/** A quote form on website $site whose file field takes $kind ('' names none: it reads as a drawing), or none. */
+function kfQuoteForm(int $site, ?string $kind): void
+{
+    app(Tenancy::class)->enter($site, function () use ($kind): void {
+        $form = Form::query()->create(['key' => 'quote', 'name' => ['vi' => 'Báo giá'], 'status' => 'active', 'notify_emails' => []]);
+        $form->fields()->create(['key' => 'name', 'type' => 'text', 'label' => ['vi' => 'Họ tên'], 'is_required' => true, 'sort_order' => 1]);
+        if ($kind !== null) {
+            $form->fields()->create(['key' => 'drawing', 'type' => 'file', 'label' => ['vi' => 'Tệp'], 'is_required' => false, 'sort_order' => 2,
+                'options' => $kind === '' ? [] : ['accept' => $kind], 'validation' => ['max_files' => 2]]);
+        }
+    });
+}
+
+/** Sends one lead with $file to the quote form at $host; how many files website $site has kept in all. */
+function kfSendFile(string $host, int $site, UploadedFile $file): int
+{
+    app()->forgetScopedInstances(); // a new request: the plan is read again
+    Cache::flush();                  // the per-IP rate limiter
+    test()->from("http://{$host}/bao-gia")->post("http://{$host}/forms/quote", ['name' => 'Bình', 'drawing' => [$file]])->assertSessionHasNoErrors();
+
+    return app(Tenancy::class)->enter($site, fn (): int => FormSubmissionFile::query()->where('status', FormSubmissionFile::STORED)->count());
+}
+
+it('keeps drawings and pictures for every website whose forms take them, whatever its plan, and no plan bought later takes them back', function (): void {
+    $admin = DB::connection('pgsql_admin');
+    Notification::fake();
+    Storage::fake('leads');
+    config(['services.turnstile.secret_key' => '', 'services.turnstile.site_key' => '', 'forms.file_kinds' => ['cad', 'img']]);
+    $step = fn (): UploadedFile => UploadedFile::fake()->createWithContent('banh-rang.step', "ISO-10303-21;\nHEADER;\n".str_repeat('x', 64));
+    $png = fn (): UploadedFile => UploadedFile::fake()->createWithContent('anh.png', "\x89PNG\r\n\x1A\n".str_repeat('x', 64));
+
+    // a plan the catalog composed without «Nhận yêu cầu báo giá kèm tệp», and a plan from before the catalog
+    $composed = kfPlan('composed', ['users.max' => 10], ownItemGrants: ['users.max' => 10]);
+    $old = kfPlan('old', []);
+    // customer 1 (seedTenancy) on the composed plan: website 1 takes drawings, website 2 only names
+    $admin->table('tenants')->where('id', 1)->update(['plan_id' => $composed]);
+    $admin->table('sites')->whereIn('id', [1, 2])->update(['plan_id' => $composed]);
+    kfQuoteForm(1, 'cad');
+    kfQuoteForm(2, null);
+    $onOld = kfSite(kfCustomer($old), $old);
+    kfDomain($onOld, 'c.test');
+    kfQuoteForm($onOld, 'img');
+    $none = kfCustomer(null);
+    $planlessUsing = kfSite($none, null);
+    kfDomain($planlessUsing, 'd.test');
+    kfQuoteForm($planlessUsing, '');                 // a field naming no kind: a drawing
+    $planlessIdle = kfSite($none, null);
+    $trashedUsing = kfSite(kfCustomer($composed), $composed, trashed: true);
+    kfQuoteForm($trashedUsing, 'img');
+
+    // the code checks the key before the release step has run: nobody's file box is drawn
+    expect(kfSendFile('a.test', 1, $step()))->toBe(0);
+
+    // the websites using the kinds (1, the old plan's, the planless one, the trashed one) one value each;
+    // the old plan the 11 kept keys; the planless websites 10 (the key given already) + 11
+    expect(kfCount('billing:keep-existing-features', ['--dry-run' => true]))->toBe('36')
+        // the key alone: the four websites, the old plan, the planless website using none
+        ->and(kfCount('billing:keep-existing-features', ['--dry-run' => true, '--key' => ['forms.attachments']]))->toBe('6');
+    [$code, $lines] = kfRun('billing:keep-existing-features');
+    expect($code)->toBe(0)
+        ->and($lines)->toBe(['Added 11 value(s) to 1 plan(s) from before the catalog and 21 value(s) to 2 website(s) with no plan; 4 website(s) keep the file kinds their forms use.', '36'])
+        ->and(kfCount('billing:keep-existing-features', ['--dry-run' => true]))->toBe('0')
+        ->and(kfCount('billing:keep-existing-features'))->toBe('0');
+
+    expect(kfSendFile('a.test', 1, $step()))->toBe(1)
+        ->and(kfSendFile('c.test', $onOld, $png()))->toBe(1)
+        ->and(kfSendFile('d.test', $planlessUsing, $step()))->toBe(1)
+        ->and(kfOwn(1))->toBe(['forms.attachments' => true])
+        ->and(kfOwn(2))->toBe([])                     // on a composed plan, using none: the catalog's answer
+        ->and(kfOwn($onOld))->toBe(['forms.attachments' => true])
+        ->and(kfOwn($trashedUsing))->toBe(['forms.attachments' => true])
+        ->and(PlanComposition::stored($old)['forms.attachments'])->toBeTrue()
+        ->and(PlanComposition::stored($composed))->not->toHaveKey('forms.attachments');
+    $reasons = $admin->table('tenant_history')->where('kind', 'feature_overridden')->whereRaw("meta->>'feature' = 'forms.attachments'")
+        ->pluck('reason')->countBy()->all();
+    expect($reasons)->toBe([KeepSiteFeatures::IN_USE_REASON => 4, KeepSiteFeatures::REASON => 1]);
+
+    // the customer with no plan buys the composed one: the website using drawings keeps them, the other
+    // website's kept value goes, the plan decides
+    app(ChangeCustomerPlan::class)->handle(Tenant::query()->findOrFail($none), Plan::query()->findOrFail($composed), 'Khách mua gói');
+    expect(kfOwn($planlessUsing))->toBe(['forms.attachments' => true])
+        ->and(kfOwn($planlessIdle))->not->toHaveKey('forms.attachments')
+        ->and(kfSendFile('d.test', $planlessUsing, $step()))->toBe(2);
 });

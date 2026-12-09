@@ -21,6 +21,7 @@ return [
     // field already set to it is neither shown on the website nor collected. CVs are held back by
     // default: a recruiting site must delete the CV of anyone it does not hire (personal data
     // protection law 91/2025, art. 25), and that shorter keeping period is not built yet. Adding
-    // `cv` here (`cad,cv,img`) turns them on.
+    // `cv` here (`cad,cv,img`) turns them on. Drawings and pictures (`cad`, `img`) also need the
+    // website's plan to take them (`forms.attachments`); CVs depend on this setting alone.
     'file_kinds' => array_values(array_filter(array_map('trim', explode(',', (string) env('FORMS_FILE_KINDS', 'cad,img'))))),
 ];

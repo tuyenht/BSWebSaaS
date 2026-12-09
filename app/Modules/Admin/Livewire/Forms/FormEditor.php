@@ -43,8 +43,9 @@ use Livewire\Component;
  * with the main language's words as the examples, and what every language shares (switch, emails,
  * fields, their kinds, order and settings) shown locked with «Chung» (SaveForm::translate).
  * A file field («Tệp đính kèm») picks one of the platform's kinds of file and how many (1 to 5);
- * the kind is offered only while the platform takes it (forms.file_kinds), and the type not at all
- * when it takes none. A field keeps a kind the platform has since held back, shown as picked.
+ * the kind is offered only while the website may take it (FormFieldTypes::fileKinds: the platform's
+ * forms.file_kinds, and for drawings and pictures the plan's forms.attachments), and the type not at
+ * all when it takes none. A field keeps a kind it may no longer take, shown as picked.
  *
  * @phpstan-import-type Draft from FormDraft
  * @phpstan-import-type DraftField from FormDraft
