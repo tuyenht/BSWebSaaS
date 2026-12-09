@@ -8,6 +8,7 @@
     'navigate' => true,
     'label' => null,
     'short' => null,
+    'framedNarrow' => false,
 ])
 @php
     // Mirrors Velzon .btn / .btn-soft-* / .btn-outline-* / .btn-ghost-*.
@@ -23,7 +24,7 @@
     // inline (36 → 44). The touch area stays 44 through hit-area. A long label wraps instead of
     // running out of the button; `icon` makes a square button for a lone icon with an aria-label.
     // A link opens in place through wire:navigate; `:navigate="false"` keeps it a plain link (a
-    // page on the public website in a new tab).
+    // page on the public website in a new tab). A mailto: or tel: link is always left to the browser.
     // `label` draws the words after the slot (the icon); with `short` too, below 768px the button shows only
     // the short word ("+ Thêm") while its name stays the full label (in a span read by screen readers only),
     // and the short word contains in every language a word of that name (label in name). When the label does
@@ -38,6 +39,9 @@
     // `variant="outline" color="secondary"` is the same button: every board draws a bordered button
     // beside a main one, or on a list row (board 10's «Sửa» / «Mục con»), as the plain `.sx-btn` (field
     // edge, card fill, body ink, its icon 6px from its words), never in the secondary hue.
+    // `framed-narrow` gives a ghost button the field edge on the card fill where its container is
+    // narrower than 900px (56.25rem), as board 10 draws «Thu gọn» beside «Lọc» on one tools row;
+    // wider, it stays the plain ghost button. Off by default: every other ghost button is unchanged.
     // A button marked `aria-disabled="true"` (kept focusable so a tap can say why it is off) looks off
     // as the boards draw it (`.sx-btn[aria-disabled="true"]`): faded, with the not-allowed cursor.
     $neutral = $variant === 'outline' && in_array($color, ['neutral', 'secondary'], true);
@@ -90,7 +94,7 @@
     $tone = match ($variant) {
         'soft' => $soft[$color] ?? $soft['primary'],
         'outline' => $outline[$color] ?? $outline['primary'],
-        'ghost' => $ghost[$color] ?? $ghost['primary'],
+        'ghost' => ($ghost[$color] ?? $ghost['primary']).($framedNarrow ? ' @max-[56.24rem]:border @max-[56.24rem]:border-border-input @max-[56.24rem]:bg-surface' : ''),
         default => $solid[$color] ?? $solid['primary'],
     };
 
@@ -107,7 +111,7 @@
     };
 @endphp
 @if ($href)
-    <a href="{{ $href }}" @if ($navigate) wire:navigate @endif {{ $attributes->merge(['class' => $classes]) }}>{{ $slot }}{!! $words !!}{{ $end ?? '' }}</a>
+    <a href="{{ $href }}" @if ($navigate && ! preg_match('/^(mailto|tel):/i', (string) $href)) wire:navigate @endif {{ $attributes->merge(['class' => $classes]) }}>{{ $slot }}{!! $words !!}{{ $end ?? '' }}</a>
 @else
     <button type="{{ $type }}" {{ $attributes->merge(['class' => $classes]) }}>{{ $slot }}{!! $words !!}{{ $end ?? '' }}</button>
 @endif

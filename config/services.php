@@ -60,4 +60,13 @@ return [
         'purge_token' => env('CLOUDFLARE_PURGE_TOKEN'),
     ],
 
+    // Meta's Graph API, for a website's leads sent to the Conversions API (Storefront Tracking\Leads).
+    // A version works for about two years: developers.facebook.com/docs/graph-api/changelog/versions
+    // (read 09/12/2026) gives v25.0 «available until» 29/07/2028. Fixed here, not in .env, so the
+    // address stays the one in code; a test fails 90 days before the expiry.
+    'meta' => [
+        'graph_version' => 'v25.0',
+        'graph_version_expires' => '2028-07-29',
+    ],
+
 ];

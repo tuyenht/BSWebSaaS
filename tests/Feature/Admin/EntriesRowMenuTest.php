@@ -122,7 +122,7 @@ describe('the row ⋮', function (): void {
             $live = rmEntry($owner, 'Giới thiệu', 'published', slug: 'gioi-thieu');
 
             $list = Livewire::actingAs($owner)->test(Index::class)->assertOk();
-            $html = $list->html();
+            $html = listMenusOpen($list->html());
             $origin = $list->viewData('publicOrigin');
 
             expect($html)->toContain(e(route('admin.entries.preview', ['ulid' => $draft->ulid])))
@@ -177,7 +177,7 @@ describe('the row ⋮', function (): void {
                 $list = Livewire::actingAs($reviewer)->test(Index::class, ['section' => 'tin-tuc'])->call('resetFilterGroup', 'creator');
             });
 
-            $html = $list->html();
+            $html = listMenusOpen($list->html());
             foreach ($waiting as $ulid) {
                 expect(rmRowHtml($html, $ulid))->toContain(e(route('admin.entries.preview', ['ulid' => $ulid])));
             }
@@ -193,7 +193,7 @@ describe('the row ⋮', function (): void {
             $home = rmEntry($owner, 'Trang chủ', 'published', slug: 'home');
             $contact = rmEntry($owner, 'Liên hệ', 'published', slug: 'lien-he');
 
-            $html = Livewire::actingAs($owner)->test(Index::class)->html();
+            $html = listMenusOpen(Livewire::actingAs($owner)->test(Index::class)->html());
 
             expect(rmRowHtml($html, $contact->ulid))->toContain('data-path-edit')->toContain('x-show="! vPath"')
                 ->and(rmRowHtml($html, $home->ulid))->not->toContain('data-path-edit')
@@ -207,7 +207,7 @@ describe('the row ⋮', function (): void {
         app(Tenancy::class)->enter(1, function () use ($owner): void {
             rmEntry($owner, 'Trang chủ', 'published', slug: 'home');
 
-            $html = Livewire::actingAs($owner)->test(Index::class)->set('xbtn', true)->html();
+            $html = listMenusOpen(Livewire::actingAs($owner)->test(Index::class)->set('xbtn', true)->html());
 
             expect($html)->toContain(e(__('entries.home_trash_why')))
                 ->toContain('class="list-lkw"')
@@ -228,7 +228,7 @@ describe('the row ⋮', function (): void {
 
             // (they open on «Của tôi»: everyone's rows first)
             $list = Livewire::actingAs($own)->test(Index::class)->set('xbtn', true)->call('resetFilterGroup', 'creator');
-            $html = $list->html();
+            $html = listMenusOpen($list->html());
             expect($html)->toContain(e($why))
                 ->toContain("wire:click=\"trash('{$mine->ulid}')\"")
                 ->not->toContain("wire:click=\"trash('{$theirs->ulid}')\"")
@@ -238,7 +238,7 @@ describe('the row ⋮', function (): void {
             $list->call('trash', $theirs->ulid, true);
             expect(Entry::query()->whereKey($theirs->id)->exists())->toBeTrue();
 
-            $plain = Livewire::actingAs($viewer)->test(Index::class)->set('xbtn', true)->html();
+            $plain = listMenusOpen(Livewire::actingAs($viewer)->test(Index::class)->set('xbtn', true)->html());
             expect($plain)->not->toContain(e($why))->not->toContain('data-locked');
         });
     });
@@ -248,7 +248,7 @@ describe('the row ⋮', function (): void {
 
         app(Tenancy::class)->enter(1, function () use ($owner): void {
             rmEntry($owner, 'Một trang');
-            $html = Livewire::actingAs($owner)->test(Index::class)->html();
+            $html = listMenusOpen(Livewire::actingAs($owner)->test(Index::class)->html());
 
             expect($html)->toContain('<nav aria-label="'.e(__('admin.pagination.nav')).'" data-guide="pager"')
                 ->not->toContain('aria-label="Pagination"');
@@ -278,7 +278,7 @@ describe('the filters', function (): void {
             $list->set('catF', [Index::CAT_SCOPE]);
             expect(rmTitles($list))->toBe(['Hội chợ máy'])
                 ->and($list->get('catF'))->toBe([Index::CAT_SCOPE])
-                ->and($list->html())->toContain(e(__('entries.f_scope')));
+                ->and(listMenusOpen($list->html()))->toContain(e(__('entries.f_scope')));
 
             // a member with no limits never gets it, and cannot keep it from the address
             $free = Livewire::actingAs($owner)->test(Index::class, ['section' => 'tin-tuc'])->set('catF', [Index::CAT_SCOPE]);
@@ -373,7 +373,7 @@ describe('quick title edit', function (): void {
 
         app(Tenancy::class)->enter(1, function () use ($owner): void {
             rmEntry($owner, 'Tiêu đề hiện tại');
-            $html = Livewire::actingAs($owner)->test(Index::class)->html();
+            $html = listMenusOpen(Livewire::actingAs($owner)->test(Index::class)->html());
 
             expect($html)->toContain('data-t="Tiêu đề hiện tại"')
                 ->toContain('@keydown.escape="cancel = true; value = orig; $el.blur()"');
@@ -392,7 +392,7 @@ describe('scheduling', function (): void {
             $list = Livewire::actingAs($owner)->test(Index::class);
 
             expect($list->viewData('schedDefault'))->toBe('2026-11-20T08:00')
-                ->and($list->html())->toContain(e(__('entries.sched_title')))->toContain('2026-11-20T08:00');
+                ->and(listMenusOpen($list->html()))->toContain(e(__('entries.sched_title')))->toContain('2026-11-20T08:00');
         });
     });
 
@@ -424,7 +424,7 @@ describe('scheduling', function (): void {
             $page->forceFill(['status' => 'scheduled', 'published_at' => now()->addHour()])->save();
 
             $list = Livewire::actingAs($owner)->test(Index::class);
-            expect($list->html())->toContain('data-unsched')->toContain(e(__('entries.unsched_title')));
+            expect(listMenusOpen($list->html()))->toContain('data-unsched')->toContain(e(__('entries.unsched_title')));
 
             $list->call('unschedule', $page->ulid)
                 ->assertDispatched('bs-toast', fn (string $name, array $p): bool => $p['text'] === __('entries.unsched_done', ['noun' => __('entries.noun_page'), 'step' => __('entries.status_draft')]));
@@ -468,7 +468,7 @@ describe('scheduling', function (): void {
             $home = rmEntry($owner, 'Trang chủ', 'published', slug: 'home');
             $other = rmEntry($owner, 'Liên hệ', 'published');
             $list = Livewire::actingAs($owner)->test(Index::class);
-            $html = $list->html();
+            $html = listMenusOpen($list->html());
 
             expect(rmRowHtml($html, $home->ulid))->not->toContain('data-sched x-on:click')
                 ->toContain('data-home-locked="scheduled" x-on:click="$bsToast(')
@@ -491,7 +491,7 @@ describe('scheduling', function (): void {
             SiteRoute::query()->create(['locale' => 'vi', 'path' => '/', 'entry_id' => $home->id]);
             $other = rmEntry($owner, 'Liên hệ', 'published');
             $list = Livewire::actingAs($owner)->test(Index::class);
-            $html = $list->html();
+            $html = listMenusOpen($list->html());
 
             $homeRow = rmRowHtml($html, $home->ulid);
             expect($homeRow)->not->toContain($menuItem($home, 'published'))
@@ -536,7 +536,7 @@ describe('scheduling', function (): void {
             $draft = rmEntry($owner, 'Bản nháp');
             $later = rmEntry($owner, 'Hẹn giờ');
             $later->forceFill(['status' => 'scheduled', 'published_at' => now()->addDay()])->save();
-            $html = Livewire::actingAs($owner)->test(Index::class)->html();
+            $html = listMenusOpen(Livewire::actingAs($owner)->test(Index::class)->html());
 
             // the status menu's items of a row, in the order drawn: a move to a status, «Hẹn giờ đăng», «Hủy hẹn giờ»
             $items = static function (string $row, Entry $entry): array {
@@ -561,7 +561,7 @@ describe('scheduling', function (): void {
             $home = rmEntry($owner, 'Trang chủ', 'draft', slug: 'home');
             $list = Livewire::actingAs($owner)->test(Index::class);
 
-            $row = rmRowHtml($list->html(), $home->ulid);
+            $row = rmRowHtml(listMenusOpen($list->html()), $home->ulid);
             expect($row)->toContain('$wire.changeStatus('.Js::from($home->ulid).', '.Js::from('published').')')
                 ->toContain('data-sched x-on:click')
                 ->not->toContain('data-home-locked')

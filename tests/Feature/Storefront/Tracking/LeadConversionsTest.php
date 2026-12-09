@@ -1,0 +1,631 @@
+<?php
+
+use App\Modules\Admin\Livewire\IntegrationsSettings;
+use App\Modules\Forms\Events\LeadReceived;
+use App\Modules\Forms\Models\Form;
+use App\Modules\Forms\Models\FormSubmission;
+use App\Modules\Shared\Contracts\SecretBox;
+use App\Modules\Shared\Support\PreviewMode;
+use App\Modules\Storefront\Tracking\Consent\ConsentCookie;
+use App\Modules\Storefront\Tracking\Leads\LeadConversion;
+use App\Modules\Storefront\Tracking\Leads\LeadConversionNotSent;
+use App\Modules\Storefront\Tracking\Leads\LeadConversions;
+use App\Modules\Storefront\Tracking\Leads\LeadDestinations;
+use App\Modules\Storefront\Tracking\Leads\LeadHashes;
+use App\Modules\Storefront\Tracking\Leads\SendLeadConversion;
+use App\Modules\Storefront\Tracking\SiteIntegration;
+use App\Modules\Storefront\Tracking\TrackingProviders;
+use App\Modules\Tenancy\Context\ResolvedHost;
+use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\SiteFeature;
+use App\Modules\Tenancy\Models\SiteSetting;
+use Carbon\CarbonImmutable;
+use Illuminate\Contracts\Bus\Dispatcher;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Request as HttpRequest;
+use Illuminate\Http\Request;
+use Illuminate\Log\Events\MessageLogged;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
+
+/*
+ * A lead a visitor really sent from a website's form goes, as one «lead» conversion, to each of the
+ * website's switched-on tools that can take one from the server (Google Analytics 4 Measurement
+ * Protocol, Meta Conversions API, TikTok Events API), through the queue, as far as the visitor's
+ * consent (read from the form's request) allows; hashed before it is queued, the token read in the
+ * job inside the website, each tool once per lead.
+ */
+
+const LCV_GA4 = 'G-ABC123XYZ';
+const LCV_META = '123456789012345';
+const LCV_TIKTOK = 'CABCDEFGHIJK12345';
+const LCV_TOKENS = ['ga4' => 'ga4-api-secret-0001', 'meta' => 'EAAG-meta-access-token-0001', 'tiktok' => 'tiktok-access-token-0001'];
+const LCV_GA = '_ga=GA1.1.1234567890.1700000000; _ga_ABC123XYZ=GS2.1.s1765270000$o3$g1$t1765270100$j0$l0$h0';
+const LCV_ADS = '_fbp=fb.1.1765270000123.987654321; _fbc=fb.1.1765270000123.IwAR2F4-dbP0l7Mn1Iaw_QQ; _ttp=2Kq1Z6abcDEF-ghi_jkl';
+const LCV_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) PestLead';
+
+beforeEach(function (): void {
+    seedTenancy(); // sites 1 (a.test) / 2 (b.test); their settings, tools and features go with them
+    Cache::flush();
+    DB::connection('pgsql_admin')->statement('truncate platform_settings restart identity cascade');
+    config(['services.turnstile.secret_key' => '']);
+    Http::preventStrayRequests();
+
+    foreach ([1, 2] as $site) {
+        app(Tenancy::class)->enter($site, fn () => Form::query()->create([
+            'key' => 'contact', 'name' => ['vi' => 'Liên hệ'], 'notify_emails' => [], 'status' => 'active',
+        ]));
+    }
+});
+
+/** Switches all three tools on for $siteId with their ids and tokens, server copy allowed by the setting and the plan. */
+function lcvTools(int $siteId = 1, array $tokens = LCV_TOKENS, string $mode = 'mode', bool $serverSide = true, bool $plan = true): void
+{
+    app(Tenancy::class)->enter($siteId, function () use ($tokens, $mode, $serverSide, $plan): void {
+        foreach (['ga4' => LCV_GA4, 'meta' => LCV_META, 'tiktok' => LCV_TIKTOK] as $provider => $id) {
+            $token = $tokens[$provider] ?? null;
+            SiteIntegration::query()->updateOrCreate(['provider' => $provider], [
+                'enabled' => true, 'public_id' => $id,
+                'secret_enc' => $token === null ? null : app(SecretBox::class)->encrypt($token),
+                'secret_last4' => $token === null ? null : substr($token, -4),
+            ]);
+        }
+        SiteSetting::query()->updateOrCreate(['group_name' => 'tracking', 'key' => 'config'], ['value' => ['consent_mode' => $mode, 'server_side' => $serverSide, 'consent_off_at' => null]]);
+        SiteFeature::query()->updateOrCreate(['feature_key' => 'tracking.server_side'], ['value' => $plan]);
+    });
+}
+
+function lcvFakeTools(int $metaStatus = 200): void
+{
+    Http::fake([
+        'https://www.google-analytics.com/*' => Http::response('', 204),
+        'https://graph.facebook.com/*' => Http::response($metaStatus === 200 ? ['events_received' => 1] : ['error' => ['code' => 190, 'message' => 'bad token']], $metaStatus),
+        'https://business-api.tiktok.com/*' => Http::response(['code' => 0, 'message' => 'OK']),
+    ]);
+}
+
+/** Posts the contact form of $host with the cookies and headers given, as a visitor's browser would. */
+function lcvPost(string $cookies = '', array $headers = [], string $host = 'a.test', array $extra = []): void
+{
+    test()->withHeaders(array_filter([
+        'Cookie' => $cookies,
+        'User-Agent' => LCV_UA,
+        'Referer' => "http://{$host}/lien-he?email=khach%40example.test#form",
+        ...$headers,
+    ], fn (string $value): bool => $value !== ''))->post("http://{$host}/forms/contact", [
+        'name' => 'Khách Lead Riêng',
+        'email' => '  Khach.Rieng@Example.TEST ',
+        'phone' => '0912 345 678',
+        'message' => 'Tin nhắn bí mật về đồ gá',
+        ...$extra,
+    ])->assertRedirect();
+}
+
+/** The lead jobs pushed so far, each as the worker receives it (through serialize, as the queue stores it). */
+function lcvQueued(): array
+{
+    return Queue::pushed(SendLeadConversion::class)->map(fn (SendLeadConversion $job) => unserialize(serialize($job)))->values()->all();
+}
+
+/** Runs every queued lead job as a worker would (a fresh scope per job); returns the tools that received a request. */
+function lcvRun(): array
+{
+    foreach (lcvQueued() as $job) {
+        app()->forgetScopedInstances();
+        app()->call([$job, 'handle']);
+    }
+
+    return lcvHit();
+}
+
+/** @return list<string> the tools that received a request, sorted */
+function lcvHit(): array
+{
+    $hit = collect(Http::recorded())->map(fn (array $pair): string => match (parse_url($pair[0]->url(), PHP_URL_HOST)) {
+        'www.google-analytics.com' => 'ga4',
+        'graph.facebook.com' => 'meta',
+        'business-api.tiktok.com' => 'tiktok',
+        default => 'other',
+    })->sort()->values()->all();
+
+    return $hit;
+}
+
+function lcvRequest(string $cookies, array $server = []): Request
+{
+    $request = Request::create('http://a.test/forms/contact', 'POST', server: ['HTTP_COOKIE' => $cookies, 'HTTP_USER_AGENT' => LCV_UA, ...$server]);
+    $request->attributes->set(ResolvedHost::class, new ResolvedHost(1, true, false, 'a.test'));
+    app()->instance('request', $request);
+
+    return $request;
+}
+
+function lcvLead(int $siteId = 1, bool $spam = false): FormSubmission
+{
+    return app(Tenancy::class)->enter($siteId, fn () => Form::query()->where('key', 'contact')->firstOrFail()->submissions()->create([
+        'data' => ['name' => 'Khách'], 'name' => 'Khách', 'email' => 'khach@example.test', 'phone' => '0912345678',
+        'status' => $spam ? 'spam' : 'new', 'is_spam' => $spam,
+    ]));
+}
+
+// ── Consent, from the form's request ────────────────────────────────────────────────────────────
+
+it('sends to each tool only what the visitor consented to', function (string $cookies, array $headers, string $mode, array $expected): void {
+    Queue::fake();
+    lcvTools(mode: $mode);
+    lcvFakeTools();
+
+    lcvPost($cookies, $headers);
+
+    expect(lcvRun())->toBe($expected);
+})->with([
+    'GPC refuses all, whatever the cookie says' => ['bs_consent=v1.111; '.LCV_GA.'; '.LCV_ADS, ['Sec-GPC' => '1'], 'mode', []],
+    'DNT refuses all, whatever the cookie says' => ['bs_consent=v1.111; '.LCV_GA.'; '.LCV_ADS, ['DNT' => '1'], 'mode', []],
+    'no consent cookie: nothing' => [LCV_GA.'; '.LCV_ADS, [], 'mode', []],
+    'analytics only: Google Analytics alone' => ['bs_consent=v1.100; '.LCV_GA.'; '.LCV_ADS, [], 'mode', ['ga4']],
+    'ads only: Meta and TikTok, no Analytics' => ['bs_consent=v1.010; '.LCV_GA.'; '.LCV_ADS, [], 'mode', ['meta', 'tiktok']],
+    'everything granted: all three' => ['bs_consent=v1.111; '.LCV_GA.'; '.LCV_ADS, [], 'mode', ['ga4', 'meta', 'tiktok']],
+    'mode off grants analytics only' => [LCV_GA.'; '.LCV_ADS, [], 'off', ['ga4']],
+    'mode off still needs the cookie for ads' => ['bs_consent=v1.000; '.LCV_GA.'; '.LCV_ADS, [], 'off', ['ga4']],
+    'analytics granted but no _ga cookie: nothing' => ['bs_consent=v1.100; '.LCV_ADS, [], 'mode', []],
+    'a cookie of another shape grants nothing' => ['bs_consent=v1.11; '.LCV_GA.'; '.LCV_ADS, [], 'mode', []],
+    'a cookie of another version grants nothing' => ['bs_consent=v2.111; '.LCV_GA.'; '.LCV_ADS, [], 'mode', []],
+    'an upper-case cookie grants nothing' => ['bs_consent=V1.111; '.LCV_GA.'; '.LCV_ADS, [], 'mode', []],
+]);
+
+it('reads the consent cookie only in the contract’s exact shape', function (): void {
+    expect(ConsentCookie::parse('v1.110'))->toEqual(ConsentCookie::parse('v1.110'))
+        ->and([ConsentCookie::parse('v1.110')->analytics, ConsentCookie::parse('v1.110')->ads, ConsentCookie::parse('v1.110')->functional])->toBe([true, true, false])
+        ->and([ConsentCookie::parse('v1.001')->analytics, ConsentCookie::parse('v1.001')->ads, ConsentCookie::parse('v1.001')->functional])->toBe([false, false, true]);
+    foreach ([null, '', 'v1.111 ', ' v1.111', 'v1.1111', 'v1.112', 'v1%2E111', 'v1.111\n', "v1.111\n"] as $bad) {
+        $consent = ConsentCookie::parse($bad);
+        expect([$consent->analytics, $consent->ads, $consent->functional])->toBe([false, false, false]);
+    }
+});
+
+it('queues nothing when nothing could be sent, and adds no query to the form post', function (): void {
+    Queue::fake();
+    Event::fake([LeadReceived::class]); // the visitor's own confirmation mail is not a conversion (LeadAcknowledgementTest)
+    lcvTools();
+    lcvPost(); // warm the request path once
+
+    $count = function (string $cookies): int {
+        Cache::flush(); // the per-address limit, not the queries
+        app()->forgetScopedInstances();
+        $queries = 0;
+        // each call counts with its own listener, from its own start
+        DB::listen(function () use (&$queries): void {
+            $queries++;
+        });
+        lcvPost($cookies);
+        DB::flushQueryLog();
+
+        return $queries;
+    };
+    $none = $count('');
+    Queue::assertNothingPushed();
+    $all = $count('bs_consent=v1.111; '.LCV_GA.'; '.LCV_ADS);
+
+    Queue::assertPushed(SendLeadConversion::class, 1);
+    expect($all)->toBe($none);
+});
+
+it('runs no query of its own while it reads the request and queues the lead', function (): void {
+    Queue::fake();
+    $lead = lcvLead();
+    $request = lcvRequest('bs_consent=v1.111; '.LCV_GA.'; '.LCV_ADS);
+
+    $queries = app(Tenancy::class)->enter(1, function () use ($request, $lead): int {
+        $queries = 0;
+        DB::listen(function () use (&$queries): void {
+            $queries++;
+        });
+        app(LeadConversions::class)->capture($request, $lead);
+
+        return $queries;
+    });
+
+    expect($queries)->toBe(0);
+    Queue::assertPushed(SendLeadConversion::class, 1);
+});
+
+it('sends to an ad platform only with ads consent, whatever ids a lead carries', function (): void {
+    $lead = fn (bool $ads) => new LeadConversion(1, 'e', 1, 'http://a.test/', LCV_UA, true, $ads, emailHash: str_repeat('a', 64), phoneHash: str_repeat('b', 64), phoneHashPlus: str_repeat('c', 64), fbp: 'fb.1.1.1', ttp: 'x');
+
+    expect(LeadDestinations::allows('meta', $lead(false), true))->toBeFalse()
+        ->and(LeadDestinations::allows('tiktok', $lead(false), true))->toBeFalse()
+        ->and(LeadDestinations::allows('meta', $lead(true), true))->toBeTrue()
+        ->and(LeadDestinations::allows('tiktok', $lead(true), true))->toBeTrue();
+});
+
+// ── Which tools ──────────────────────────────────────────────────────────────────────────────────
+
+it('sends only to a tool that is switched on, with an id it accepts and its token', function (Closure $change, array $expected): void {
+    Queue::fake();
+    lcvTools();
+    app(Tenancy::class)->enter(1, $change);
+    lcvFakeTools();
+
+    lcvPost('bs_consent=v1.111; '.LCV_GA.'; '.LCV_ADS);
+
+    expect(lcvRun())->toBe($expected);
+})->with([
+    'Meta switched off' => [fn () => SiteIntegration::query()->where('provider', 'meta')->update(['enabled' => false]), ['ga4', 'tiktok']],
+    'TikTok without its token' => [fn () => SiteIntegration::query()->where('provider', 'tiktok')->update(['secret_enc' => null, 'secret_last4' => null]), ['ga4', 'meta']],
+    'a token the key no longer opens' => [fn () => SiteIntegration::query()->where('provider', 'meta')->update(['secret_enc' => 'not-a-ciphertext']), ['ga4', 'tiktok']],
+    'a hand-edited id the tool would not accept' => [fn () => SiteIntegration::query()->where('provider', 'tiktok')->update(['public_id' => 'ttq.load("x")']), ['ga4', 'meta']],
+    'Google Analytics without the website’s server switch' => [fn () => SiteSetting::query()->where('group_name', 'tracking')->update(['value' => ['consent_mode' => 'mode', 'server_side' => false, 'consent_off_at' => null]]), ['meta', 'tiktok']],
+    'Google Analytics without the plan’s server-side feature' => [fn () => SiteFeature::query()->where('feature_key', 'tracking.server_side')->update(['value' => false]), ['meta', 'tiktok']],
+    'no tracking setting: the tools were never saved' => [fn () => SiteSetting::query()->where('group_name', 'tracking')->delete(), []],
+]);
+
+it('takes the server-only tokens from the same list the integrations page uses', function (): void {
+    $pageServerOnly = array_keys(array_filter(IntegrationsSettings::TOKEN_NAMES, fn (array $token): bool => $token[1]));
+
+    expect(TrackingProviders::SERVER_SIDE_SECRETS)->toBe($pageServerOnly);
+});
+
+// ── Which leads ──────────────────────────────────────────────────────────────────────────────────
+
+it('sends nothing for a spam lead', function (): void {
+    Queue::fake();
+    lcvTools();
+
+    lcvPost('bs_consent=v1.111; '.LCV_GA.'; '.LCV_ADS, extra: ['company_website' => 'http://bot.example']);
+
+    Queue::assertNothingPushed();
+    expect(app(Tenancy::class)->enter(1, fn () => FormSubmission::query()->where('is_spam', true)->count()))->toBe(1);
+});
+
+it('sends nothing from a preview or from a request on no website host', function (): void {
+    $cookies = 'bs_consent=v1.111; '.LCV_GA.'; '.LCV_ADS;
+    $lead = lcvLead();
+    $from = fn (Request $request) => app(Tenancy::class)->enter(1, fn () => app(LeadConversions::class)->from($request, $lead));
+
+    expect($from(lcvRequest($cookies)))->toBeInstanceOf(LeadConversion::class);
+
+    $preview = lcvRequest($cookies);
+    PreviewMode::enable($preview);
+    expect($from($preview))->toBeNull();
+
+    $noHost = lcvRequest($cookies);
+    $noHost->attributes->remove(ResolvedHost::class);
+    expect($from($noHost))->toBeNull()
+        ->and($from(lcvRequest($cookies)))->not->toBeNull()
+        ->and(app(Tenancy::class)->enter(1, fn () => app(LeadConversions::class)->from(lcvRequest($cookies), lcvLead(spam: true))))->toBeNull();
+});
+
+it('queues the conversion only once the lead’s transaction commits, and never for one rolled back', function (): void {
+    Queue::fake();
+    $cookies = 'bs_consent=v1.111; '.LCV_GA.'; '.LCV_ADS;
+
+    DB::transaction(function () use ($cookies): void {
+        $lead = lcvLead();
+        app(Tenancy::class)->enter(1, fn () => app(LeadConversions::class)->capture(lcvRequest($cookies), $lead));
+        Queue::assertNothingPushed();
+    });
+    Queue::assertPushed(SendLeadConversion::class, 1);
+
+    try {
+        DB::transaction(function () use ($cookies): void {
+            $lead = lcvLead();
+            app(Tenancy::class)->enter(1, fn () => app(LeadConversions::class)->capture(lcvRequest($cookies), $lead));
+
+            throw new RuntimeException('the request failed after the lead was written');
+        });
+    } catch (RuntimeException) {
+    }
+    Queue::assertPushed(SendLeadConversion::class, 1);
+});
+
+it('keeps the visitor’s lead and confirmation when the queue cannot take the conversion', function (): void {
+    $bus = Mockery::mock(Dispatcher::class);
+    $bus->shouldReceive('dispatch')->once()->andThrow(new RuntimeException('queue unreachable'));
+    app()->bind(LeadConversions::class, fn () => new LeadConversions($bus));
+
+    test()->withHeaders(['Cookie' => 'bs_consent=v1.111; '.LCV_GA, 'User-Agent' => LCV_UA])
+        ->post('http://a.test/forms/contact', ['name' => 'Khách', 'email' => 'khach@example.test', 'message' => 'Báo giá'])
+        ->assertRedirect()->assertSessionHas('form_success');
+
+    expect(app(Tenancy::class)->enter(1, fn () => FormSubmission::query()->count()))->toBe(1);
+});
+
+// ── What is queued ───────────────────────────────────────────────────────────────────────────────
+
+it('queues hashes and cookie ids, never what the visitor typed, their address or a token', function (): void {
+    Queue::fake();
+    lcvTools();
+
+    lcvPost('bs_consent=v1.111; '.LCV_GA.'; '.LCV_ADS);
+
+    $jobs = lcvQueued();
+    expect($jobs)->toHaveCount(1);
+    $payload = serialize($jobs[0]);
+    foreach (['Khách Lead Riêng', 'Khach.Rieng', 'khach.rieng@example.test', '0912 345 678', '0912345678', '84912345678', 'Tin nhắn bí mật', '127.0.0.1', 'lien-he?', 'khach%40example', ...array_values(LCV_TOKENS)] as $secret) {
+        expect($payload)->not->toContain($secret);
+    }
+    $lead = $jobs[0]->lead;
+    expect($lead->siteId)->toBe(1)
+        ->and($lead->emailHash)->toBe(hash('sha256', 'khach.rieng@example.test'))
+        ->and($lead->phoneHash)->toBe(hash('sha256', '84912345678'))
+        ->and($lead->phoneHashPlus)->toBe(hash('sha256', '+84912345678'))
+        ->and($lead->gaClientId)->toBe('1234567890.1700000000')
+        ->and($lead->gaSessions)->toBe(['ABC123XYZ' => '1765270000'])
+        ->and($lead->fbp)->toBe('fb.1.1765270000123.987654321')
+        ->and($lead->ttp)->toBe('2Kq1Z6abcDEF-ghi_jkl')
+        ->and($lead->pageUrl)->toBe('http://a.test/lien-he')
+        ->and($lead->userAgent)->toBe(LCV_UA)
+        ->and($jobs[0]->queue)->toBe('tracking');
+});
+
+it('hashes no email or phone and takes no ad cookie without ads consent', function (): void {
+    Queue::fake();
+
+    lcvPost('bs_consent=v1.100; '.LCV_GA.'; '.LCV_ADS);
+
+    $lead = lcvQueued()[0]->lead;
+    expect([$lead->emailHash, $lead->phoneHash, $lead->phoneHashPlus, $lead->fbp, $lead->fbc, $lead->ttp, $lead->userAgent])->toBe([null, null, null, null, null, null, null])
+        ->and($lead->analytics)->toBeTrue()->and($lead->ads)->toBeFalse();
+});
+
+it('reads the Analytics session among cookies whose names are numbers', function (): void {
+    Queue::fake();
+
+    lcvPost('1=x; 2=y; bs_consent=v1.100; '.LCV_GA);
+
+    expect(lcvQueued()[0]->lead->gaSessions)->toBe(['ABC123XYZ' => '1765270000']);
+});
+
+it('gives the same lead the same event id, and two leads different ones', function (): void {
+    $lead = lcvLead();
+    $from = fn (FormSubmission $lead) => app(Tenancy::class)->enter(1, fn () => app(LeadConversions::class)->from(lcvRequest('bs_consent=v1.010'), $lead))->eventId;
+
+    expect($from($lead))->toBe($from($lead))
+        ->and($from($lead))->toMatch('/\A[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/')
+        ->and($from(lcvLead()))->not->toBe($from($lead));
+});
+
+it('normalises email and phone before hashing them', function (?string $input, ?string $digits): void {
+    expect(LeadHashes::phoneDigits($input))->toBe($digits)
+        ->and(LeadHashes::phone($input))->toBe($digits === null ? null : hash('sha256', $digits))
+        ->and(LeadHashes::phoneWithPlus($input))->toBe($digits === null ? null : hash('sha256', '+'.$digits));
+})->with([
+    'a Vietnamese mobile' => ['0912 345 678', '84912345678'],
+    'with dots and dashes' => ['0912.345-678', '84912345678'],
+    'already with +84' => ['+84 912 345 678', '84912345678'],
+    '+84 with the national 0' => ['+84 (0)912 345 678', '84912345678'],
+    'with 0084' => ['0084912345678', '84912345678'],
+    '84 without the plus' => ['84912345678', '84912345678'],
+    'a Hà Nội landline' => ['024 3825 1234', '842438251234'],
+    'another country' => ['+1 (650) 555-1212', '16505551212'],
+    'no country, no national prefix' => ['912345678', null],
+    'too short' => ['0123', null],
+    'letters only' => ['không có', null],
+    'empty' => ['', null],
+    'none' => [null, null],
+]);
+
+it('hashes a trimmed, lower-case email and nothing that is not one', function (): void {
+    expect(LeadHashes::email('  Khach.Rieng@Example.TEST '))->toBe(hash('sha256', 'khach.rieng@example.test'))
+        ->and(LeadHashes::email('not an email'))->toBeNull()
+        ->and(LeadHashes::email(''))->toBeNull()
+        ->and(LeadHashes::email(null))->toBeNull();
+});
+
+// ── What each tool receives ─────────────────────────────────────────────────────────────────────
+
+it('sends each tool its own payload, with the token read in the job', function (): void {
+    Queue::fake();
+    lcvTools();
+    lcvFakeTools();
+    $this->freezeSecond();
+
+    lcvPost('bs_consent=v1.111; '.LCV_GA.'; '.LCV_ADS);
+    $eventId = lcvQueued()[0]->lead->eventId;
+    $time = app(Tenancy::class)->enter(1, fn () => FormSubmission::query()->firstOrFail()->created_at->getTimestamp());
+    expect(lcvRun())->toBe(['ga4', 'meta', 'tiktok']);
+
+    Http::assertSent(function (HttpRequest $request) use ($time): bool {
+        if (! str_starts_with($request->url(), 'https://www.google-analytics.com/mp/collect?')) {
+            return false;
+        }
+        parse_str((string) parse_url($request->url(), PHP_URL_QUERY), $query);
+        $body = $request->data();
+
+        return $query === ['measurement_id' => LCV_GA4, 'api_secret' => LCV_TOKENS['ga4']]
+            && $request->method() === 'POST'
+            && $body === [
+                'client_id' => '1234567890.1700000000',
+                'timestamp_micros' => $time * 1_000_000,
+                'consent' => ['ad_user_data' => 'GRANTED', 'ad_personalization' => 'GRANTED'],
+                'events' => [['name' => 'generate_lead', 'params' => ['page_location' => 'http://a.test/lien-he', 'engagement_time_msec' => 1, 'session_id' => '1765270000']]],
+            ];
+    });
+
+    Http::assertSent(function (HttpRequest $request) use ($time, $eventId): bool {
+        return $request->url() === 'https://graph.facebook.com/'.config('services.meta.graph_version').'/'.LCV_META.'/events'
+            && $request->data() === [
+                'data' => [[
+                    'event_name' => 'Lead',
+                    'event_time' => $time,
+                    'event_id' => $eventId,
+                    'action_source' => 'website',
+                    'event_source_url' => 'http://a.test/lien-he',
+                    'user_data' => [
+                        'em' => [hash('sha256', 'khach.rieng@example.test')],
+                        'ph' => [hash('sha256', '84912345678')],
+                        'fbp' => 'fb.1.1765270000123.987654321',
+                        'fbc' => 'fb.1.1765270000123.IwAR2F4-dbP0l7Mn1Iaw_QQ',
+                        'client_user_agent' => LCV_UA,
+                    ],
+                ]],
+                'access_token' => LCV_TOKENS['meta'],
+            ];
+    });
+
+    Http::assertSent(function (HttpRequest $request) use ($time, $eventId): bool {
+        return $request->url() === 'https://business-api.tiktok.com/open_api/v1.3/event/track/'
+            && $request->header('Access-Token') === [LCV_TOKENS['tiktok']]
+            && $request->data() === [
+                'event_source' => 'web',
+                'event_source_id' => LCV_TIKTOK,
+                'data' => [[
+                    'event' => 'SubmitForm',
+                    'event_time' => $time,
+                    'event_id' => $eventId,
+                    'user' => [
+                        'email' => hash('sha256', 'khach.rieng@example.test'),
+                        'phone' => hash('sha256', '+84912345678'),
+                        'ttp' => '2Kq1Z6abcDEF-ghi_jkl',
+                        'user_agent' => LCV_UA,
+                    ],
+                    'page' => ['url' => 'http://a.test/lien-he'],
+                ]],
+            ];
+    });
+
+    // no address of the visitor goes anywhere
+    Http::assertNotSent(fn (HttpRequest $request): bool => str_contains($request->body().$request->url(), '127.0.0.1'));
+});
+
+it('tells Analytics the ad signals are denied when the visitor granted analytics only', function (): void {
+    Queue::fake();
+    lcvTools();
+    lcvFakeTools();
+
+    lcvPost('bs_consent=v1.100; '.LCV_GA);
+
+    expect(lcvRun())->toBe(['ga4']);
+    Http::assertSent(fn (HttpRequest $request): bool => ($request->data()['consent'] ?? null) === ['ad_user_data' => 'DENIED', 'ad_personalization' => 'DENIED']);
+});
+
+it('keeps the Graph API version one Meta still serves, well before it expires', function (): void {
+    expect(config('services.meta.graph_version'))->toMatch('/\Av\d{2,3}\.\d\z/')
+        ->and(now()->addDays(90)->isBefore(CarbonImmutable::parse((string) config('services.meta.graph_version_expires'))))->toBeTrue();
+});
+
+// ── Once per tool, failures apart ───────────────────────────────────────────────────────────────
+
+it('sends each tool once per lead, however often the job runs', function (): void {
+    Queue::fake();
+    lcvTools();
+    lcvFakeTools();
+
+    lcvPost('bs_consent=v1.111; '.LCV_GA.'; '.LCV_ADS);
+    lcvRun();
+    lcvRun();
+
+    expect(lcvHit())->toBe(['ga4', 'meta', 'tiktok']);
+    $eventId = lcvQueued()[0]->lead->eventId;
+    foreach (['ga4', 'meta', 'tiktok'] as $provider) {
+        expect(Cache::has(SendLeadConversion::dedupeKey(1, $provider, $eventId)))->toBeTrue();
+    }
+});
+
+it('still sends to the other tools when one fails, lets the retry send only that one, and logs no token or hash', function (): void {
+    Queue::fake();
+    lcvTools();
+    $logged = [];
+    Event::listen(MessageLogged::class, function (MessageLogged $log) use (&$logged): void {
+        if (str_contains($log->message, 'tracking tool')) {
+            $logged[] = $log->message.json_encode($log->context);
+        }
+    });
+    Http::fake([
+        'https://www.google-analytics.com/*' => Http::response('', 204),
+        'https://graph.facebook.com/*' => Http::sequence()
+            ->push(['error' => ['code' => 190, 'message' => 'bad token']], 500)
+            ->push(['events_received' => 1]),
+        'https://business-api.tiktok.com/*' => Http::response(['code' => 0, 'message' => 'OK']),
+    ]);
+
+    lcvPost('bs_consent=v1.111; '.LCV_GA.'; '.LCV_ADS);
+    $job = lcvQueued()[0];
+
+    expect(fn () => app()->call([$job, 'handle']))->toThrow(LeadConversionNotSent::class, 'meta');
+    expect(lcvHit())->toBe(['ga4', 'meta', 'tiktok'])
+        ->and(Cache::has(SendLeadConversion::dedupeKey(1, 'meta', $job->lead->eventId)))->toBeFalse()
+        ->and(Cache::has(SendLeadConversion::dedupeKey(1, 'ga4', $job->lead->eventId)))->toBeTrue()
+        ->and($logged)->toHaveCount(1)
+        ->and($logged[0])->toContain('meta')->toContain('500')->toContain('190');
+    foreach ([...array_values(LCV_TOKENS), $job->lead->emailHash, $job->lead->phoneHash, 'bad token'] as $secret) {
+        expect($logged[0])->not->toContain((string) $secret);
+    }
+
+    // the retry: Meta takes it now, the others are not sent twice
+    app()->forgetScopedInstances();
+    app()->call([$job, 'handle']);
+    expect(lcvHit())->toBe(['ga4', 'meta', 'meta', 'tiktok'])
+        ->and(Cache::has(SendLeadConversion::dedupeKey(1, 'meta', $job->lead->eventId)))->toBeTrue();
+});
+
+it('releases a tool’s once-only mark when its request cannot even be built, and still sends to the others', function (): void {
+    Queue::fake();
+    lcvTools();
+    lcvFakeTools();
+    config(['services.meta.graph_version' => 'not-a-version']);
+
+    lcvPost('bs_consent=v1.111; '.LCV_GA.'; '.LCV_ADS);
+    $job = lcvQueued()[0];
+
+    expect(fn () => app()->call([$job, 'handle']))->toThrow(LeadConversionNotSent::class, 'meta');
+    expect(lcvHit())->toBe(['ga4', 'tiktok'])
+        ->and(Cache::has(SendLeadConversion::dedupeKey(1, 'meta', $job->lead->eventId)))->toBeFalse();
+});
+
+it('counts a TikTok refusal sent with HTTP 200 as a failure, and an unreachable tool as one too', function (): void {
+    Queue::fake();
+    lcvTools();
+    Http::fake([
+        'https://www.google-analytics.com/*' => fn () => throw new ConnectionException('cURL error 28: timed out for https://www.google-analytics.com/mp/collect?api_secret='.LCV_TOKENS['ga4']),
+        'https://graph.facebook.com/*' => Http::response(['events_received' => 1]),
+        'https://business-api.tiktok.com/*' => Http::response(['code' => 40001, 'message' => 'no permission']),
+    ]);
+    $logged = [];
+    Event::listen(MessageLogged::class, function (MessageLogged $log) use (&$logged): void {
+        if (str_contains($log->message, 'tracking tool')) {
+            $logged[] = $log->message.json_encode($log->context);
+        }
+    });
+
+    lcvPost('bs_consent=v1.111; '.LCV_GA.'; '.LCV_ADS);
+    $job = lcvQueued()[0];
+
+    expect(fn () => app()->call([$job, 'handle']))->toThrow(LeadConversionNotSent::class, 'A lead was not taken by: ga4, tiktok.');
+    expect(Cache::has(SendLeadConversion::dedupeKey(1, 'meta', $job->lead->eventId)))->toBeTrue()
+        ->and(Cache::has(SendLeadConversion::dedupeKey(1, 'tiktok', $job->lead->eventId)))->toBeFalse()
+        ->and(implode("\n", $logged))->not->toContain(LCV_TOKENS['ga4'])->toContain('40001');
+});
+
+it('retries with growing pauses on the tracking queue before the job fails for good', function (): void {
+    $job = new SendLeadConversion(new LeadConversion(1, 'e', 1, 'http://a.test/', null, true, false));
+
+    expect($job->tries)->toBeGreaterThan(1)
+        ->and($job->backoff())->toBe([10, 60, 300, 900])
+        ->and($job->queue)->toBe('tracking')
+        ->and(config('horizon.defaults.supervisor-1.queue'))->toContain('tracking');
+});
+
+// ── Each website's own ──────────────────────────────────────────────────────────────────────────
+
+it('reads only the lead’s own website’s tools and tokens', function (): void {
+    Queue::fake();
+    lcvTools(2, ['ga4' => 'site-b-ga4-secret-0002', 'meta' => 'site-b-meta-token-0002', 'tiktok' => 'site-b-tiktok-token-0002']);
+    lcvFakeTools();
+
+    // site A has no tool: its lead sends nothing, though site B has all three with tokens
+    lcvPost('bs_consent=v1.111; '.LCV_GA.'; '.LCV_ADS);
+    expect(lcvQueued()[0]->lead->siteId)->toBe(1)
+        ->and(lcvRun())->toBe([]);
+
+    // site A with its own tokens: only those are used
+    lcvTools(1);
+    Cache::flush();
+    lcvRun();
+    $sent = collect(Http::recorded())->map(fn (array $pair): string => $pair[0]->url().$pair[0]->body().json_encode($pair[0]->headers()))->implode("\n");
+    expect($sent)->toContain(LCV_TOKENS['meta'])->toContain(LCV_TOKENS['tiktok'])->toContain(LCV_TOKENS['ga4'])
+        ->not->toContain('site-b-');
+});

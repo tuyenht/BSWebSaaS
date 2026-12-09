@@ -14,7 +14,8 @@ use Illuminate\Support\Facades\Gate;
 /**
  * "Khôi phục mặc định" for one settings section (SettingsSections), and its "Hoàn tác".
  *
- * reset() deletes the section's site_settings rows (the defaults apply), writes each profile field
+ * reset() deletes the section's site_settings rows (the defaults apply) — or, for a row the section
+ * names a default for, writes that default into it, so a row that was there stays there — writes each profile field
  * its default (empty), empties the section's per-language profile text and removes the keys the
  * older general.brand setting still held for it. It returns the undo payload: what was there
  * before, keyed by setting, column, language and brand key. Media ids travel as media keys, never
@@ -55,7 +56,13 @@ final class ResetSettingsSection
             foreach ($definition['settings'] as [$group, $key]) {
                 $row = SiteSetting::query()->where('group_name', $group)->where('key', $key)->first();
                 $undo['settings']["{$group}.{$key}"] = $row?->value;
-                $row?->delete();
+                $default = $definition['defaults']["{$group}.{$key}"] ?? null;
+                if ($row !== null && $default !== null) {
+                    $row->value = $default;
+                    $row->save();
+                } else {
+                    $row?->delete();
+                }
             }
 
             // Single keys of a shared row: only those names go, the rest of the row stays.

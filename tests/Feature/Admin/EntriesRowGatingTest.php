@@ -141,8 +141,8 @@ it('offers a full-access owner every row action on every row', function (): void
         $list->assertSee(route('admin.entries.edit', ['ulid' => $theirs->ulid]), false)
             ->assertSee(__('entries.add_post'))
             ->assertSee(__('entries.status_menu_label'));
-        expect($list->html())->toContain("changeStatus('{$theirs->ulid}', 'published')")
-            ->and($list->html())->not->toContain("'pending')");
+        expect(listMenusOpen($list->html()))->toContain("changeStatus('{$theirs->ulid}', 'published')")
+            ->and(listMenusOpen($list->html()))->not->toContain("'pending')");
 
         $list->call('trash', $theirs->ulid)->assertOk()->assertSet('toastMsg', __('entries.trashed_one', ['name' => 'Bài của đồng nghiệp']));
     });
@@ -164,7 +164,7 @@ it('gives an own-only member their own rows and only a look at a colleague\'s', 
             ->and($list->viewData('rowEditable')[$theirs->ulid])->toBeFalse();
 
         // the colleague's row: no link into the editor (it would refuse), no Sửa, no status menu
-        $html = $list->html();
+        $html = listMenusOpen($list->html());
         expect($html)->toContain(route('admin.entries.edit', ['ulid' => $mine->ulid]))
             ->and($html)->not->toContain(route('admin.entries.edit', ['ulid' => $theirs->ulid]))
             ->and($html)->toContain("trash('{$mine->ulid}')")
@@ -199,7 +199,7 @@ it('locks the rows outside a limited member\'s categories with the reason, and r
             ->and($list->viewData('rowCan')[$outside->ulid])->toMatchArray(['publish' => false, 'delete' => false, 'duplicate' => false, 'out' => $why, 'deleteRole' => true]);
 
         // «🔒 Xem» with the reason instead of «Sửa»; the reason under the status; the items locked under it
-        $html = $list->html();
+        $html = listMenusOpen($list->html());
         expect(substr_count($html, 'data-guide="row-edit"'))->toBe(1)
             ->and(substr_count($html, 'data-guide="row-lock"'))->toBe(1)
             ->and($html)->toContain(e(__('entries.locked_view_live', ['why' => 'Bạn chỉ được viết bài trong: Sự kiện'])))
@@ -227,7 +227,7 @@ it('gives a limited member a locked «Thêm trang» and every page as «🔒 Xem
         $list = Livewire::actingAs($lan)->test(Index::class)->assertOk();
         expect($list->viewData('addLock'))->toBe($why)
             ->and($list->viewData('rowCan')[$page->ulid]['out'])->toBe($why);
-        $html = $list->html();
+        $html = listMenusOpen($list->html());
         expect($html)->not->toContain(route('admin.entries.create'))
             ->and($html)->toContain('aria-disabled="true"')
             ->and($html)->not->toContain('data-guide="row-edit"');
@@ -243,7 +243,7 @@ it('shows no «Thêm» to a member without the right to create', function (): vo
     rgSection();
 
     app(Tenancy::class)->enter(1, function () use ($viewer): void {
-        $html = rgPosts($viewer)->assertOk()->html();
+        $html = listMenusOpen(rgPosts($viewer)->assertOk()->html());
         expect($html)->not->toContain(route('admin.entries.create', ['section' => 'tin-tuc']))
             ->and($html)->not->toContain('data-guide="add"');
     });
@@ -263,7 +263,7 @@ it('gives a submit-only member «Gửi duyệt» on their draft, in the status m
         expect($can[$draft->ulid])->toMatchArray(['publish' => false, 'send' => true, 'delete' => false])
             ->and($can[$waiting->ulid]['send'])->toBeFalse()
             ->and($can[$theirs->ulid])->toMatchArray(['send' => false, 'delete' => false]);
-        $html = $list->html();
+        $html = listMenusOpen($list->html());
         expect($html)->toContain("changeStatus('{$draft->ulid}', 'pending')")
             ->and($html)->not->toContain("changeStatus('{$waiting->ulid}'")
             ->and($html)->not->toContain("changeStatus('{$theirs->ulid}'");

@@ -517,7 +517,7 @@ it('offers «Hủy hẹn giờ» on a post approved for later in the list and th
         expect($inEditor->fresh()->status)->toBe('pending');
 
         $list = Livewire::actingAs($editor)->test(Index::class, ['section' => 'posts']);
-        $list->assertSeeHtml('data-unsched data-row="'.$inList->ulid.'"')
+        $list->assertMenusSeeHtml('data-unsched data-row="'.$inList->ulid.'"')
             ->call('unschedule', (string) $inList->ulid)
             ->assertDispatched('bs-toast', fn (string $name, array $params): bool => str_contains((string) $params['text'], '«Chờ duyệt»')
                 && ! str_contains((string) $params['text'], '«'.__('entries.status_draft').'»'));

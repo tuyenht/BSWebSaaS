@@ -209,13 +209,44 @@ it('measures the brand text against the site’s own page colour when it sets on
     });
 });
 
+it('makes brand text readable on the tinted band too, as a side box\'s current category needs', function (array $tokens, string $tint): void {
+    app(Tenancy::class)->enter(1, function () use ($tokens, $tint): void {
+        SiteSetting::query()->updateOrCreate(['group_name' => 'theme', 'key' => 'tokens'], ['value' => $tokens]);
+
+        $variables = app(ThemeResolver::class)->cssVariables();
+        $tint = $tint !== '' ? $tint : (string) ReadableColor::mix($variables['surface'], $variables['ink'], ThemeResolver::TINT_SURFACE_SHARE);
+
+        $page = $variables['page'] ?? (string) ReadableColor::mix($variables['surface'], $variables['ink'], ThemeResolver::PAGE_SURFACE_SHARE);
+        foreach ([$variables['surface'], $page, $tint] as $background) {
+            expect(ReadableColor::ratio($variables['color-primary-text'], $background))->toBeGreaterThanOrEqual(ReadableColor::AA_NORMAL_TEXT);
+        }
+        expect($variables['primary-text'])->toBe($variables['color-primary-text']);
+    });
+})->with([
+    // An Vinh's tokens: the amber brand read 4.21:1 on the derived tint (#f1f1f2) as #9f6707 (PageSpeed 97, 08/12)
+    'an amber brand on a light page, as on An Vinh' => [['primary' => '#f59e0b', 'ink' => '#0f172a', 'page' => '#f8fafc'], ''],
+    'the default blue brand' => [['primary' => '#3b82f6'], ''],
+    'a tint the site set itself' => [['primary' => '#f59e0b', 'ink' => '#0f172a', 'color-surface-tint' => '#e2e8f0'], '#e2e8f0'],
+]);
+
+it('keeps brand text off a tint it cannot read, rather than failing', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        SiteSetting::query()->updateOrCreate(['group_name' => 'theme', 'key' => 'tokens'], ['value' => ['primary' => '#f59e0b', 'color-surface-tint' => 'whitesmoke']]);
+
+        $variables = app(ThemeResolver::class)->cssVariables();
+
+        expect($variables['primary-text'])->toMatch('/^#[0-9a-f]{6}$/')
+            ->and(ReadableColor::ratio($variables['primary-text'], $variables['surface']))->toBeGreaterThanOrEqual(ReadableColor::AA_NORMAL_TEXT);
+    });
+});
+
 it('prints exactly the same variables as before for a site with no settings', function (): void {
     $variables = app(Tenancy::class)->enter(1, fn (): array => app(ThemeResolver::class)->cssVariables());
 
     $expected = [
         'primary' => '#3b82f6', 'surface' => '#ffffff', 'font' => 'system-ui, sans-serif',
-        'ink' => '#111111', 'body' => '#333333', 'primary-text' => '#326fd1', 'primary-on-ink' => '#5895f7',
-        'color-primary' => '#3b82f6', 'color-on-primary' => '#031c44', 'color-primary-hover' => '#5895f7', 'color-primary-text' => '#326fd1',
+        'ink' => '#111111', 'body' => '#333333', 'primary-text' => '#2f68c5', 'primary-on-ink' => '#5895f7',
+        'color-primary' => '#3b82f6', 'color-on-primary' => '#031c44', 'color-primary-hover' => '#5895f7', 'color-primary-text' => '#2f68c5',
         'color-primary-on-dark' => '#5895f7', 'color-surface' => '#ffffff', 'color-text' => '#333333', 'color-text-secondary' => '#5c5c5c',
         'color-text-strong' => '#111111', 'color-dark' => '#111111', 'font-body' => 'system-ui, sans-serif',
     ];

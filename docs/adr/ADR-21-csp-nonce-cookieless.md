@@ -35,5 +35,12 @@
 - `CspReportOnlyRolloutTest` — Report‑Only phát `report-uri`, không chặn khi roll‑out.
 - `PageViewsCookielessTest` — đếm lượt xem không set cookie theo dõi; cách ly per site_id + RLS.
 
+## Chốt 09/12/2026 (hội đồng #1387)
+- **Không thêm `spatie/laravel-csp`, không nonce trên storefront.** Trang storefront được cache ở edge (`s-maxage`, EdgeCacheHeaders) và trả 304 theo ETag (ConditionalGet): nonce mỗi request sẽ phát cùng một nonce cho mọi khách hoặc làm ETag không bao giờ khớp. Mở rộng `StorefrontCsp` có sẵn: mỗi công cụ trong registry khai đủ host (không `strict-dynamic`), đoạn khởi tạo cố định dùng sha256.
+- **Header CSP vào phép tính ETag**, để đổi danh sách nguồn không bị giữ CSP cũ ở edge; lưu cấu hình theo dõi thì xóa cache edge của website.
+- Khi «Mã nhúng thêm» được in: giữ nguyên `withEmbedCode()` (thêm hash sẽ làm `unsafe-inline` mất tác dụng). GTM đi theo chính sách nới đó.
+- Report-Only một vòng với endpoint `/_csp-report` có giới hạn tốc độ, rồi siết.
+- Quyết định 4 và gạch đầu dòng «Thêm `spatie/laravel-csp`» ở trên: **bỏ**.
+
 ## Phụ thuộc
 Cơ chế độc lập, hiện thực khi bật tracking. Danh mục origin/tag lấy từ ADR‑22 (`site_integrations`). Sửa middleware gộp với speculationrules‑L2.
