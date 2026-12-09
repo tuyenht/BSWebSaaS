@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Forms\Actions\SubmitForm;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
 use App\Modules\Forms\Notifications\NewLeadNotification;
@@ -145,9 +146,12 @@ it('keeps the visitor\'s confirmation and the lead when the queue cannot take th
         {
             return new class extends NullQueue
             {
-                public function push($job, $data = '', $queue = null): never
+                // Through enqueueUsing, as a real queue pushes (it is where a push may wait for a commit).
+                public function push($job, $data = '', $queue = null): mixed
                 {
-                    throw new RuntimeException('queue unreachable');
+                    return $this->enqueueUsing($job, '', $queue, null, function (): never {
+                        throw new RuntimeException('queue unreachable');
+                    });
                 }
             };
         }
@@ -163,4 +167,27 @@ it('keeps the visitor\'s confirmation and the lead when the queue cannot take th
         ->and($logged->first()->kind)->toBe('lead')
         ->and($logged->first()->status)->toBe('failed')
         ->and($logged->first()->to_first)->toBe('sales@anvinh.test');
+});
+
+it('queues nothing for a lead whose request was rolled back', function (): void {
+    Queue::fake();
+    $form = app(Tenancy::class)->enter(1, fn () => Form::query()->where('key', 'contact')->firstOrFail());
+
+    try {
+        DB::transaction(function () use ($form): void {
+            app(Tenancy::class)->enter(1, fn () => app(SubmitForm::class)->handle(
+                $form,
+                ['name' => 'Khách A', 'email' => 'khach-a@example.test', 'message' => 'Báo giá'],
+                honeypot: null,
+                turnstileToken: null,
+                meta: ['ip' => '203.0.113.7', 'user_agent' => 'PestUA', 'source_url' => 'https://a.test/lien-he'],
+            ));
+
+            throw new RuntimeException('the request failed after the lead was written');
+        });
+    } catch (RuntimeException) {
+    }
+
+    Queue::assertNothingPushed();
+    expect(app(Tenancy::class)->enter(1, fn () => FormSubmission::query()->count()))->toBe(0);
 });
