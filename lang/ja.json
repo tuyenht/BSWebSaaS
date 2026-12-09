@@ -7146,7 +7146,6 @@
     "admin.int.switch_aria": ":name を:state",
     "admin.int.field_aria": ":name の:field",
     "admin.int.valid": "有効",
-    "admin.int.how": "コードの調べ方",
     "admin.int.open_page": "該当ページを開く",
     "admin.int.create_new": "まだお持ちでない場合は作成",
     "admin.int.status_added": "確認タグを追加しました",

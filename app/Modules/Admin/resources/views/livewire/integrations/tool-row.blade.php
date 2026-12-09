@@ -18,7 +18,7 @@
     $steps = array_values(array_filter([1, 2, 3, 4], fn (int $n): bool => \Illuminate\Support\Facades\Lang::has('admin.int.t.'.$key.'.step'.$n)));
 @endphp
 <div @class(['rounded-lg border px-3.5 py-3', 'border-primary-text/25 bg-surface-muted' => $isOn, 'border-border bg-surface' => ! $isOn])
-     x-data="{ info: false, guide: false }" wire:key="int-tool-{{ $key }}">
+     x-data="{ me: 't-{{ $key }}' }" wire:key="int-tool-{{ $key }}">
     <div class="flex items-start gap-3">
         <span class="inline-flex size-[2.375rem] shrink-0 items-center justify-center rounded-lg" style="color: {{ $markColor }}; background: color-mix(in srgb, {{ $markColor }} 8%, transparent)">
             <x-bs-admin::icon :name="$mark" class="size-[min(1.5rem,calc(1.25rem+var(--user-text-boost)))]" />
@@ -26,7 +26,7 @@
         <div class="min-w-0 flex-1">
             <div class="flex flex-wrap items-center gap-2">
                 <h3 class="text-[calc(0.84375rem+var(--user-text-boost))] font-semibold text-text-strong">{{ $name }}</h3>
-                <button type="button" class="{{ $infoBtn }}" x-on:click="info = ! info" x-bind:aria-expanded="info.toString()"
+                <button type="button" class="{{ $infoBtn }}" x-on:click="info = info === me ? null : me" x-bind:aria-expanded="(info === me).toString()"
                         title="{{ __('admin.int.info_btn') }}" aria-label="{{ __('admin.int.info_aria', ['name' => $name]) }}">
                     <x-bs-admin::icon name="ri-information" class="{{ $glyph }}" />
                 </button>
@@ -50,7 +50,7 @@
                 @endif
             </div>
             <p class="mt-0.5 text-caption leading-normal break-words text-text-muted">{{ __('admin.int.t.'.$key.'.note') }}</p>
-            <div x-show="info" x-cloak class="{{ $callout }} mt-2">
+            <div x-show="info === me" x-cloak class="{{ $callout }} mt-2">
                 {{ __('admin.int.t.'.$key.'.about') }}
                 <a href="{{ $learn }}" target="_blank" rel="noopener" class="ml-1.5 inline-flex items-center gap-1 font-semibold text-primary-text">{{ __('admin.int.learn') }}<x-bs-admin::icon name="ri-external-link" class="{{ $small }}" /></a>
             </div>
@@ -128,11 +128,11 @@
                 @if ($t['connected'])
                     <span class="{{ $badge }} bg-success-soft font-semibold text-success-text"><x-bs-admin::icon name="ri-checkbox-circle-fill" class="{{ $small }}" />{{ __('admin.int.valid') }}</span>
                 @endif
-                <button type="button" class="{{ $guideLink }}" x-on:click="guide = ! guide" x-bind:aria-expanded="guide.toString()">
+                <button type="button" class="{{ $guideLink }}" x-on:click="guide = guide === me ? null : me" x-bind:aria-expanded="(guide === me).toString()">
                     <x-bs-admin::icon name="ri-questionnaire-line" class="{{ $small }}" />{{ __('admin.int.how_field', ['field' => mb_strtolower($fieldLabel)]) }}
                 </button>
             </div>
-            <div x-show="guide" x-cloak class="rounded-md border border-border bg-surface-muted px-3 py-2.5">
+            <div x-show="guide === me" x-cloak class="rounded-md border border-border bg-surface-muted px-3 py-2.5">
                 <ol class="m-0 flex list-decimal flex-col gap-1.5 pl-5 text-caption leading-relaxed text-text">
                     @foreach ($steps as $step)
                         <li>{{ __('admin.int.t.'.$key.'.step'.$step) }}</li>
