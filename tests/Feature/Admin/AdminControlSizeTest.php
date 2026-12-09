@@ -246,8 +246,9 @@ it('draws every on/off switch of the admin with the one shared switch', function
     // form in a loop, and its twin on the phone card's button row, board «Biểu mẫu»), the form editor 1 (Đang bật), the site languages page 2 (Bật and Khách thấy,
     // one per language row in a loop), Bảo mật & Nâng cao 4 (maintenance, the admin address limit, extra embed code, support sign-in),
     // quick sign-in 1 (one per provider, in a loop), «Mẫu thư» 3 (one per template row in a loop;
-    // the editor's switch, and its locked one for a «Bắt buộc» mail)
-    expect($found)->toBe(40);
+    // the editor's switch, and its locked one for a «Bắt buộc» mail), «Giá & bán hàng» 4 (Sắp có, one per feature
+    // row in a loop; Gợi ý chọn and Đang bán of the plan being built; Đang bán, one per add-on row in a loop)
+    expect($found)->toBe(44);
 });
 
 it('sizes the image picker and theme panel buttons by the shared control tokens', function (string $view, string $marker, string $size): void {

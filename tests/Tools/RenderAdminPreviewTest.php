@@ -35,6 +35,7 @@ use App\Modules\Admin\Livewire\LanguageSettings;
 use App\Modules\Admin\Livewire\Media\Library;
 use App\Modules\Admin\Livewire\NotificationBell;
 use App\Modules\Admin\Livewire\Platform\Audit\CleanupDialog;
+use App\Modules\Admin\Livewire\Platform\Pricing\Index as PricingIndex;
 use App\Modules\Admin\Livewire\Platform\Sites\Features as SiteFeaturesTab;
 use App\Modules\Admin\Livewire\Platform\Support\StartDialog;
 use App\Modules\Admin\Livewire\Roles\Index as RolesIndex;
@@ -110,6 +111,7 @@ use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Tenancy\Services\SiteCounters;
 use App\Modules\Theme\Components\BlockReference;
 use App\Modules\Theme\Theming\AiCrawlerCheck;
+use Database\Seeders\BillingCatalogSeeder;
 use Dom\HTMLDocument;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Client\Request;
@@ -530,6 +532,38 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     $this->flushSession();
     $auditHtml = $this->actingAs($top)->get($platform.'/audit')->assertOk()->getContent();
     file_put_contents($dir.'/audit-cleanup.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $auditHtml));
+
+    // «Giá & bán hàng» on the starting catalog: each tab, then the page with the plan price dialog and
+    // the AI pack dialog open (the component, rendered with its dialog open, swapped into the page)
+    $this->seed(BillingCatalogSeeder::class);
+    foreach (PricingIndex::TABS as $tab) {
+        $this->flushSession();
+        $html = $this->actingAs($top)->get($platform.'/pricing'.($tab === 'feats' ? '' : '?tab='.$tab))->assertOk()->getContent();
+        file_put_contents($dir.'/pricing-'.$tab.'.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
+    }
+    $planCode = (string) DB::connection('pgsql_admin')->table('billing_items')->where('kind', 'plan')
+        ->whereExists(fn ($q) => $q->from('billing_item_prices')->whereColumn('billing_item_prices.item_id', 'billing_items.id')->where('price_vnd', '>', 0))
+        ->orderBy('sort_order')->value('code');
+    $packCode = (string) DB::connection('pgsql_admin')->table('billing_items')->where('kind', 'ai_pack')->orderBy('sort_order')->value('code');
+    $open = [
+        'pricing-dialog-plan' => ['prices', Livewire::actingAs($top)->withQueryParams(['tab' => 'prices'])->test(PricingIndex::class)->call('openPlanPrice', $planCode)],
+        'pricing-dialog-addon' => ['addons', Livewire::actingAs($top)->withQueryParams(['tab' => 'addons'])->test(PricingIndex::class)->call('openAddon', $packCode)],
+    ];
+    foreach ($open as $name => [$tab, $component]) {
+        $page = HTMLDocument::createFromString((string) file_get_contents($dir.'/pricing-'.$tab.'.html'), LIBXML_NOERROR);
+        $part = HTMLDocument::createFromString('<!doctype html><body>'.$component->html(), LIBXML_NOERROR);
+        $was = null;
+        foreach ($page->getElementsByTagName('div') as $div) {
+            if (str_contains((string) $div->getAttribute('wire:snapshot'), '"name":"admin.platform.pricing.index"')) {
+                $was = $div;
+                break;
+            }
+        }
+        $now = $part->body?->firstElementChild;
+        expect($was)->not->toBeNull()->and($now)->not->toBeNull();
+        $was?->replaceWith($page->importNode($now, true));
+        file_put_contents($dir.'/'.$name.'.html', $page->saveHtml());
+    }
 
     // «Website nền tảng»: the list, one website's overview, its «Tên miền» tab (the console's domain screen inside it)
     // and its «Tính năng» tab
@@ -2128,5 +2162,5 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect(file_get_contents($dir.'/lead-trashed-toast.html'))->toContain(e(__('leads.toast_trashed')), 'undoLast')
         ->and(file_get_contents($dir.'/leads-trash.html'))->toContain('Lê Văn Tùng', e(__('leads.trash_days_left', ['n' => LeadTrash::daysLeft(now()->subDays(12), now())])))
         ->and(file_get_contents($dir.'/lead-trash-detail.html'))->toContain('data-state="in-trash"', 'restoreLead(');
-    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 200);
+    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 208);
 });

@@ -2,6 +2,7 @@
 
 use App\Modules\Admin\Providers\AdminServiceProvider;
 use App\Modules\Audit\Providers\AuditServiceProvider;
+use App\Modules\Billing\Providers\BillingServiceProvider;
 use App\Modules\Catalog\Providers\CatalogServiceProvider;
 use App\Modules\Cms\Providers\CmsServiceProvider;
 use App\Modules\Forms\Providers\FormsServiceProvider;
@@ -26,6 +27,7 @@ return [
     TenancyServiceProvider::class,
     RbacServiceProvider::class,
     AuditServiceProvider::class,
+    BillingServiceProvider::class,
     NotificationsServiceProvider::class,
     ProvisioningServiceProvider::class,
     ThemeServiceProvider::class,

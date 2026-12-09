@@ -55,6 +55,7 @@ use App\Modules\Admin\Livewire\Platform\Audit\CleanupDialog as PlatformAuditClea
 use App\Modules\Admin\Livewire\Platform\Audit\Index as PlatformAuditIndex;
 use App\Modules\Admin\Livewire\Platform\Plans\Edit as PlatformPlansEdit;
 use App\Modules\Admin\Livewire\Platform\Plans\Index as PlatformPlansIndex;
+use App\Modules\Admin\Livewire\Platform\Pricing\Index as PlatformPricingIndex;
 use App\Modules\Admin\Livewire\Platform\Sites\Detail as PlatformSitesDetail;
 use App\Modules\Admin\Livewire\Platform\Sites\Index as PlatformSitesIndex;
 use App\Modules\Admin\Livewire\Platform\Support\Index as PlatformSupportIndex;
@@ -72,6 +73,7 @@ use App\Modules\Admin\Navigation\PlatformNav;
 use App\Modules\Admin\Support\AdminAddressLimit;
 use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\Ai\AiQuotaBook;
+use App\Modules\Admin\Support\Ai\CatalogPriceFloor;
 use App\Modules\Admin\Support\Builder\CategoryPicker;
 use App\Modules\Admin\Support\CompactListHtml;
 use App\Modules\Admin\Support\Mail\MailLogWriter;
@@ -91,6 +93,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Contracts\AiUsageBook;
 use App\Modules\Shared\Contracts\MailFailureRecorder;
+use App\Modules\Shared\Contracts\PriceFloor;
 use App\Modules\Shared\Contracts\SecretBox;
 use App\Modules\Shared\Contracts\TenantMailConfigurator;
 use App\Modules\Shared\Support\Cast;
@@ -159,6 +162,8 @@ final class AdminServiceProvider extends ServiceProvider
         // Shared\Ai\AiGateway holds, settles and releases AI units through Shared; the pooled
         // ledger behind it (ai_usage_monthly / ai_usage_holds) stays here.
         $this->app->bind(AiUsageBook::class, AiQuotaBook::class);
+        // Billing's SchedulePrice refuses a price under the floor; the costs behind it are read here.
+        $this->app->bind(PriceFloor::class, CatalogPriceFloor::class);
     }
 
     public function boot(): void
@@ -274,6 +279,7 @@ final class AdminServiceProvider extends ServiceProvider
         Livewire::component('admin.platform.support.start-dialog', PlatformSupportStartDialog::class);
         Livewire::component('admin.platform.plans.index', PlatformPlansIndex::class);
         Livewire::component('admin.platform.plans.edit', PlatformPlansEdit::class);
+        Livewire::component('admin.platform.pricing.index', PlatformPricingIndex::class);
 
         // Password-reset mail is NOT the framework default notification: ForgotPassword dispatches
         // the queued ResetPasswordLinkNotification with a request-built URL (plane + host resolve
