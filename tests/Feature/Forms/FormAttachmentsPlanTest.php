@@ -33,8 +33,9 @@ use Livewire\Livewire;
  * `forms.attachments` decides whether a website's forms take drawings and pictures (the `cad` and `img`
  * kinds of «Tệp đính kèm»); CVs stay the platform's own setting. Off, such a field is neither offered in
  * «Biểu mẫu» nor drawn or kept on the website, a field already there is kept as it is, and the lead is
- * always kept. The plans decide only once config('forms.attachments_by_plan') is on (shipped off: every
- * website then takes what the platform takes, as before the key existed); these tests switch it on.
+ * always kept. The plans decide drawing and collecting only once config('forms.attachments_by_plan') is on
+ * (shipped off: every website's fields then take what the platform takes, as before the key existed);
+ * adding a new such field asks the plan either way. These tests switch it on unless they say otherwise.
  */
 
 beforeEach(function (): void {
@@ -245,7 +246,7 @@ it('offers no drawings or pictures in «Biểu mẫu» while the plan does not t
     });
 });
 
-it('ships with the plans not deciding yet: every website takes what the platform takes, the plan never read', function (): void {
+it('ships with the plans not deciding yet: a website\'s fields are drawn and kept as the platform takes them, while a new one asks the plan', function (): void {
     expect((require base_path('config/forms.php'))['attachments_by_plan'])->toBeFalse();
     config(['forms.attachments_by_plan' => false]);
     $manager = fapManager();
@@ -253,6 +254,7 @@ it('ships with the plans not deciding yet: every website takes what the platform
     $form = fapForm('cad');
     app()->forgetScopedInstances();
 
+    // drawing and collecting: the platform's kinds, the plan never read
     $kinds = [];
     $queries = app(Tenancy::class)->enter(1, function () use (&$kinds): int {
         return countQueries(function () use (&$kinds): void {
@@ -263,16 +265,67 @@ it('ships with the plans not deciding yet: every website takes what the platform
         ->and($queries)->toBe(0)
         ->and(fapSend(fapStep()))->toBe([['name', 'drawing'], 1, 1]);
 
+    // adding: the plan decides even with the switch off
+    app()->forgetScopedInstances();
     app(Tenancy::class)->enter(1, function () use ($manager, $form): void {
-        expect(array_column(FormTemplates::fields('quote', 'vi'), 'key'))->toContain('drawing');
+        expect(FormFieldTypes::addableFileKinds())->toBe([])
+            ->and(array_column(FormTemplates::fields('quote', 'vi'), 'key'))->not->toContain('drawing');
         $page = Livewire::actingAs($manager)->test(FormEditor::class, ['ulid' => $form->ulid])
-            ->assertSee(__('form_builder.fields_hint_rest', ['n' => 11]))
-            ->call('addField', 'file');
+            ->assertSee(__('form_builder.fields_hint_rest', ['n' => 10]));
+        // the drawing field already there keeps its kind and is saved as it is
+        $page->set('fields.0.label', 'Tên')->call('save')->assertSet('toastMsg', __('form_builder.toast_saved'));
+        expect(FormField::query()->where('form_id', $form->id)->where('key', 'drawing')->value('options'))->toBe(['accept' => 'cad']);
+
+        $count = count($page->get('fields'));
+        $page->call('addField', 'file');
+        expect($page->get('fields'))->toHaveCount($count);
+        $page->set('fields.0.type', 'file')->assertForbidden();
+    });
+    expect(fn () => app(Tenancy::class)->enter(1, fn () => app(SaveForm::class)->handle(null, [
+        'name' => 'Mới', 'success' => '', 'active' => true, 'emails' => [],
+        'fields' => [['key' => 'drawing', 'type' => 'file', 'label' => 'Bản vẽ', 'required' => false, 'choices' => '', 'accept' => 'cad', 'max_files' => 1]],
+    ], 'vi')))->toThrow(InvalidArgumentException::class);
+
+    // the existing field is still drawn after the save (the save added the consent box, so no send here)
+    app()->forgetScopedInstances();
+    expect(array_column(app(Tenancy::class)->enter(1, fn () => app(FormComponent::class)->data(['form_key' => 'quote']))['fields'], 'key'))
+        ->toContain('drawing');
+});
+
+it('lets a website on a plan from before the catalog, or with no plan, keep adding drawings with the switch off once the keep run gave it the key', function (bool $onOldPlan): void {
+    config(['forms.attachments_by_plan' => false]);
+    $manager = fapManager();
+    $admin = DB::connection('pgsql_admin');
+    if ($onOldPlan) {
+        // a plan staff made by hand before the catalog: no sales item, the key not held yet
+        $plan = (int) $admin->table('plans')->insertGetId(['key' => 'fap-old', 'name' => 'Gói cũ', 'is_active' => true, 'sort_order' => 0, 'created_at' => now(), 'updated_at' => now()]);
+        $admin->table('tenants')->where('id', 1)->update(['plan_id' => $plan]);
+    }
+    app()->forgetScopedInstances();
+    expect(app(Tenancy::class)->enter(1, fn (): array => FormFieldTypes::addableFileKinds()))->toBe([]);
+
+    test()->artisan('billing:keep-existing-features', ['--key' => ['forms.attachments']])->assertSuccessful();
+    app()->forgetScopedInstances();
+
+    app(Tenancy::class)->enter(1, function () use ($manager): void {
+        expect(FormFieldTypes::addableFileKinds())->toBe(['cad', 'img'])
+            ->and(array_column(FormTemplates::fields('quote', 'vi'), 'key'))->toContain('drawing');
+        $page = Livewire::actingAs($manager)->test(FormEditor::class, ['purpose' => 'quote'])->call('addField', 'file');
         $i = count($page->get('fields')) - 1;
         expect($page->get("fields.{$i}"))->toMatchArray(['type' => 'file', 'accept' => 'cad']);
-        $page->set("fields.{$i}.accept", 'img')->assertSet("fields.{$i}.accept", 'img');
+        $page->set("fields.{$i}.accept", 'img')->assertSet("fields.{$i}.accept", 'img')
+            ->set("fields.{$i}.label", 'Ảnh mẫu')->set('name', 'Báo giá mới')->call('save')->assertSet('toastMsg', __('form_builder.toast_saved'));
+        expect(FormField::query()->where('type', 'file')->orderBy('id')->get()->map(fn (FormField $f): string => FormFieldTypes::fileKind($f))->all())
+            ->toBe(['cad', 'img']);
     });
-});
+
+    if ($onOldPlan) {
+        $admin->table('tenants')->where('id', 1)->update(['plan_id' => null]);
+    }
+})->with([
+    'a plan from before the catalog' => [true],
+    'no plan' => [false],
+]);
 
 it('keeps the file type on a kept field\'s own type list while no kind may be added, and lets it be chosen again', function (): void {
     $manager = fapManager();

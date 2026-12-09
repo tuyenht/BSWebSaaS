@@ -43,9 +43,10 @@ use Livewire\Component;
  * with the main language's words as the examples, and what every language shares (switch, emails,
  * fields, their kinds, order and settings) shown locked with «Chung» (SaveForm::translate).
  * A file field («Tệp đính kèm») picks one of the platform's kinds of file and how many (1 to 5);
- * the kind is offered only while the website may take it (FormFieldTypes::fileKinds: the platform's
- * forms.file_kinds, and for drawings and pictures the plan's forms.attachments), and the type not at
- * all when it takes none. A field keeps a kind it may no longer take, shown as picked.
+ * the kind is offered only while the website may newly add it (FormFieldTypes::addableFileKinds: the
+ * platform's forms.file_kinds, and for drawings and pictures the plan's forms.attachments, asked even
+ * while config('forms.attachments_by_plan') is off), and the type not at all when it may add none. A
+ * field keeps a kind it may no longer add, shown as picked.
  *
  * @phpstan-import-type Draft from FormDraft
  * @phpstan-import-type DraftField from FormDraft
@@ -216,7 +217,7 @@ final class FormEditor extends Component
             $scalar = isset($this->fields[(int) $m[1]]) && match ($m[2]) {
                 'required' => is_bool($value),
                 'type' => is_string($value) && (array_key_exists($value, $this->kinds()) || ($value === FormFieldTypes::FILE && $this->keepsFile($this->fields[(int) $m[1]]))),
-                'accept' => is_string($value) && (in_array($value, FormFieldTypes::fileKinds(), true) || $value === ($this->savedKind($this->fields[(int) $m[1]]['key']) ?? '')),
+                'accept' => is_string($value) && (in_array($value, FormFieldTypes::addableFileKinds(), true) || $value === ($this->savedKind($this->fields[(int) $m[1]]['key']) ?? '')),
                 'max_files' => (is_int($value) || (is_string($value) && ctype_digit($value))) && (int) $value >= 1 && (int) $value <= FormFieldTypes::MAX_FILES,
                 default => is_string($value),
             };
@@ -498,7 +499,7 @@ final class FormEditor extends Component
             'icons' => self::KINDS,
             // the rows whose type list keeps «Tệp đính kèm» although no kind of file may be added now
             'fileRows' => array_flip(array_column(array_filter($this->fields, $this->keepsFile(...)), 'key')),
-            'fileKinds' => FormFieldTypes::fileKinds(),
+            'fileKinds' => FormFieldTypes::addableFileKinds(),
             'fileMaxMb' => LeadFileStorage::maxBytes() / (1024 * 1024),
             'sendLabel' => __('forms.submit_button', [], $this->locale),
             'privacyLabel' => __('forms.privacy_link', [], $this->locale),
@@ -595,20 +596,21 @@ final class FormEditor extends Component
     }
 
     /**
-     * The kinds of field offered here: every one, the file type only while the website may take some
-     * kind of file (a row that is or was a file field keeps it in its own type list: keepsFile).
+     * The kinds of field offered here: every one, the file type only while the website may newly add
+     * some kind of file (a row that is or was a file field keeps it in its own type list: keepsFile).
      *
      * @return array<string, string>
      */
     private function kinds(): array
     {
-        return FormFieldTypes::fileKinds() === [] ? array_diff_key(self::KINDS, [FormFieldTypes::FILE => true]) : self::KINDS;
+        return FormFieldTypes::addableFileKinds() === [] ? array_diff_key(self::KINDS, [FormFieldTypes::FILE => true]) : self::KINDS;
     }
 
     /**
      * Whether $field is, or was when last saved, a file field: its type list keeps the file type even
      * while the website may take no kind of file (a field kept with its kind, shown as it is; choosing
-     * the type again for it is allowed).
+     * the type again for it is allowed). Not behind config('forms.attachments_by_plan') on purpose: keeping
+     * a field's own kind is a fix that holds with the switch either way.
      *
      * @param  DraftField  $field
      */
@@ -642,7 +644,7 @@ final class FormEditor extends Component
         if ($field['type'] !== FormFieldTypes::FILE) {
             return [...$field, 'accept' => '', 'max_files' => 0];
         }
-        $kinds = FormFieldTypes::fileKinds();
+        $kinds = FormFieldTypes::addableFileKinds();
         $saved = $this->savedKind($field['key']);
         $accept = in_array($field['accept'], $kinds, true) || $field['accept'] === $saved
             ? $field['accept']

@@ -13,10 +13,11 @@ use Illuminate\Support\Facades\DB;
  * The plan side of a form's file field: the drawings and pictures kinds (GATED) are the website's only
  * while it holds FEATURE; a CV is not under it (the platform's own setting, config('forms.file_kinds'),
  * decides CVs alone). FormFieldTypes::fileKinds() asks allowed() while enforced(), so every place that
- * offers, draws, validates or keeps a file field follows it.
+ * draws, validates or keeps a file field follows it; FormFieldTypes::addableFileKinds() asks it always,
+ * so a new drawing or picture field is added in «Biểu mẫu» only while the plan takes them.
  *
- * enforced() is config('forms.attachments_by_plan'): off, the plan is never asked and every website takes
- * what the platform takes, as before the key existed.
+ * enforced() is config('forms.attachments_by_plan'): off, the plan is not asked for drawing and collecting,
+ * and every website's existing fields take what the platform takes, as before the key existed.
  *
  * A SCOPED binding: the answer is read once per website for one request or job (a lead's request asks
  * for its fields six times) and forgotten with it under Octane. One query, the website's own value and
