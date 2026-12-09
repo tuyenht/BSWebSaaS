@@ -152,7 +152,7 @@ final class LeadDestinations
     }
 
     /** @return array{url: string, query: array<string, string>, headers: array<string, string>, json: array<string, mixed>} */
-    private static function ga4(LeadConversion $lead, string $measurementId, string $secret): array
+    private static function ga4(LeadConversion $lead, string $measurementId, #[\SensitiveParameter] string $secret): array
     {
         $params = ['page_location' => $lead->pageUrl, 'engagement_time_msec' => 1];
         $session = $lead->gaSessions[strtoupper(substr($measurementId, 2))] ?? null;
@@ -175,7 +175,7 @@ final class LeadDestinations
     }
 
     /** @return array{url: string, query: array<string, string>, headers: array<string, string>, json: array<string, mixed>} */
-    private static function meta(LeadConversion $lead, string $pixelId, string $token): array
+    private static function meta(LeadConversion $lead, string $pixelId, #[\SensitiveParameter] string $token): array
     {
         $user = array_filter([
             'em' => $lead->emailHash === null ? null : [$lead->emailHash],
@@ -204,7 +204,7 @@ final class LeadDestinations
     }
 
     /** @return array{url: string, query: array<string, string>, headers: array<string, string>, json: array<string, mixed>} */
-    private static function tiktok(LeadConversion $lead, string $pixelCode, string $token): array
+    private static function tiktok(LeadConversion $lead, string $pixelCode, #[\SensitiveParameter] string $token): array
     {
         $user = array_filter([
             'email' => $lead->emailHash,

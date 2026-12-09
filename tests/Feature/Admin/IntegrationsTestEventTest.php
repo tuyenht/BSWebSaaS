@@ -4,12 +4,16 @@ use App\Modules\Admin\Livewire\IntegrationsSettings;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Shared\Contracts\SecretBox;
+use App\Modules\Storefront\Tracking\GoogleTag;
 use App\Modules\Storefront\Tracking\Leads\LeadDestinations;
 use App\Modules\Storefront\Tracking\SiteIntegration;
+use App\Modules\Storefront\Tracking\TestEvent;
+use App\Modules\Storefront\Tracking\TestEventOutcome;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteFeature;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Theming\StorefrontSettings;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request as HttpRequest;
 use Illuminate\Log\Events\MessageLogged;
@@ -38,6 +42,9 @@ const ITE_SECRET = 'ga4-api-secret-ite-0001';
 const ITE_TIKTOK_TOKEN = 'tiktok-access-token-ite-0001';
 const ITE_DEBUG = 'https://www.google-analytics.com/debug/mp/collect';
 const ITE_PIXEL = 'https://graph.facebook.com/v25.0/'.ITE_META;
+// what each server check really proves: GA4's validation server never checks the api_secret
+const ITE_GA4_OK = 'Google Analytics 4 đã nhận đúng mã đo lượt xem và dạng sự kiện. Lần thử này không kiểm tra khóa gửi từ máy chủ (API Secret): nếu khóa sai, bạn chỉ nhận ra khi có khách thật để lại thông tin mà số liệu không về Google Analytics 4.';
+const ITE_META_OK = 'Meta Pixel (Facebook) đã nhận khóa gửi từ máy chủ và mã theo dõi quảng cáo đã lưu.';
 
 beforeEach(function (): void {
     truncateRbac();
@@ -167,13 +174,13 @@ it('allows five tests a minute per member and website', function (): void {
         ->call('sendTest', 'meta')->call('sendTest', 'meta')->get('toast'), $admin);
     [$toast, $tone] = itePage(fn (Testable $page) => [$page->call('sendTest', 'meta')->get('toast'), $page->get('toastTone')], $admin);
 
-    expect($first)->toBe('Đã gửi sự kiện thử tới Meta Pixel (Facebook)')
+    expect($first)->toBe(ITE_META_OK)
         ->and($toast)->toMatch('/^Bạn vừa gửi thử nhiều lần\. Hãy đợi \d+ giây rồi thử lại\.$/')
         ->and($tone)->toBe('error');
     Http::assertSentCount(5);
 
     // another member of the website has their own minute
-    expect(itePage(fn (Testable $page) => $page->call('sendTest', 'meta')->get('toast')))->toBe('Đã gửi sự kiện thử tới Meta Pixel (Facebook)');
+    expect(itePage(fn (Testable $page) => $page->call('sendTest', 'meta')->get('toast')))->toBe(ITE_META_OK);
     Http::assertSentCount(6);
 });
 
@@ -182,7 +189,7 @@ it('checks a GA4 tool with its api_secret on the validation server, never the co
     iteServer(true, true);
     Http::fake([ITE_DEBUG.'*' => Http::response(['validationMessages' => []])]);
 
-    expect(iteTest('ga4'))->toBe(['Đã gửi sự kiện thử tới Google Analytics 4', 'success']);
+    expect(iteTest('ga4'))->toBe([ITE_GA4_OK, 'success']);
 
     Http::assertSentCount(1);
     Http::assertSent(function (HttpRequest $request): bool {
@@ -230,11 +237,24 @@ it('says when a platform cannot be reached', function (string $tool, Closure $an
     'Meta server error' => ['meta', fn () => Http::response(['error' => ['code' => 2]], 500)],
 ]);
 
+it('says GA4 refused the test on a client error, and to try later when it is too busy', function (int $status, string $toast): void {
+    iteTool('ga4', ITE_GA4, ITE_SECRET);
+    iteServer(true, true);
+    Http::fake([ITE_DEBUG.'*' => Http::response('', $status)]);
+
+    expect(iteTest('ga4'))->toBe([$toast, 'error']);
+})->with([
+    'bad request' => [400, 'Google Analytics 4 từ chối yêu cầu thử. Hãy kiểm tra lại mã và khóa đã lưu rồi gửi thử lại.'],
+    'forbidden' => [403, 'Google Analytics 4 từ chối yêu cầu thử. Hãy kiểm tra lại mã và khóa đã lưu rồi gửi thử lại.'],
+    'not found' => [404, 'Google Analytics 4 từ chối yêu cầu thử. Hãy kiểm tra lại mã và khóa đã lưu rồi gửi thử lại.'],
+    'too many requests' => [429, 'Chưa kết nối được tới Google Analytics 4. Hãy thử lại sau ít phút.'],
+]);
+
 it('checks a Meta token by reading its pixel, with the token in the header only', function (): void {
     iteTool('meta', ITE_META, ITE_TOKEN);
     Http::fake([ITE_PIXEL.'*' => Http::response(['id' => ITE_META])]);
 
-    expect(iteTest('meta'))->toBe(['Đã gửi sự kiện thử tới Meta Pixel (Facebook)', 'success']);
+    expect(iteTest('meta'))->toBe([ITE_META_OK, 'success']);
 
     Http::assertSentCount(1);
     Http::assertSent(fn (HttpRequest $request): bool => $request->method() === 'GET'
@@ -260,6 +280,19 @@ it('says what is wrong with a Meta token or pixel', function (int $status, array
         'Meta Pixel (Facebook) từ chối yêu cầu thử. Hãy kiểm tra lại mã và khóa đã lưu rồi gửi thử lại.'],
 ]);
 
+it('asks to try later when Meta is throttling, never to check the id and key', function (int $status, int $code): void {
+    iteTool('meta', ITE_META, ITE_TOKEN);
+    Http::fake([ITE_PIXEL.'*' => Http::response(['error' => ['code' => $code, 'message' => 'limit reached']], $status)]);
+
+    expect(iteTest('meta'))->toBe(['Chưa kết nối được tới Meta Pixel (Facebook). Hãy thử lại sau ít phút.', 'error']);
+})->with([
+    'app limit' => [400, 4],
+    'user limit' => [400, 17],
+    'page limit' => [403, 32],
+    'method limit' => [400, 613],
+    'HTTP 429, whatever the code' => [429, 190],
+]);
+
 it('sends nothing to TikTok and says its tag is not on the website yet', function (): void {
     iteTool('tiktok', ITE_TIKTOK, ITE_TIKTOK_TOKEN);
     iteServer(true, true);
@@ -268,12 +301,13 @@ it('sends nothing to TikTok and says its tag is not on the website yet', functio
     Http::assertNothingSent();
 });
 
-it('checks the tag a visitor who never consented gets: printed, held for consent, or missing', function (): void {
+it('checks the tag a visitor who never consented gets: printed, waiting for a consent notice, or missing', function (): void {
     iteTool('ga4', ITE_GA4);
     iteTool('gads', ITE_GADS);
 
     expect(iteTest('ga4'))->toBe(['Mã Google Analytics 4 đã có trên website. Số liệu sẽ về khi có khách vào trang.', 'success'])
-        ->and(iteTest('gads'))->toBe(['Mã Google Ads đã sẵn sàng trên website và sẽ chạy khi khách đồng ý cho quảng cáo.', 'success']);
+        // no consent notice is shown yet, so nothing can grant ads: an info, not a success
+        ->and(iteTest('gads'))->toBe(['Mã Google Ads đã có trên website nhưng đang chờ khách đồng ý qua thông báo xin phép. Website chưa hiển thị thông báo này, nên hiện mã chưa chạy.', 'info']);
 
     // the tracking setting is what the page's printer reads first: without it no tag is printed
     app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->where('group_name', 'tracking')->delete());
@@ -290,7 +324,7 @@ it('runs the server check of a server-only token only with the server switch and
     $toast = iteTest('ga4')[0];
 
     Http::assertSentCount($calls);
-    expect($toast)->toBe($calls === 1 ? 'Đã gửi sự kiện thử tới Google Analytics 4' : 'Mã Google Analytics 4 đã có trên website. Số liệu sẽ về khi có khách vào trang.');
+    expect($toast)->toBe($calls === 1 ? ITE_GA4_OK : 'Mã Google Analytics 4 đã có trên website. Số liệu sẽ về khi có khách vào trang.');
 })->with([
     'switch and plan' => [true, true, 1],
     'switch, no plan' => [true, false, 0],
@@ -302,7 +336,7 @@ it('checks a Meta token without the server switch, as a lead is sent', function 
     iteServer(false, false);
     Http::fake([ITE_PIXEL.'*' => Http::response(['id' => ITE_META])]);
 
-    expect(iteTest('meta')[0])->toBe('Đã gửi sự kiện thử tới Meta Pixel (Facebook)');
+    expect(iteTest('meta')[0])->toBe(ITE_META_OK);
     Http::assertSentCount(1);
 });
 
@@ -342,4 +376,72 @@ it('shows «Gửi sự kiện thử» on a connected tool only, as the board doe
         $html = $page->set('ids.meta', ITE_META)->call('toggle', 'clarity')->set('ids.ga4', 'bad')->html();
         expect($html)->toContain($button('meta'))->toContain($button('clarity'))->not->toContain($button('ga4'));
     });
+});
+
+it('leaves the request\'s own tag printer untouched: it still prints nothing', function (string $tool): void {
+    iteTool('ga4', ITE_GA4, ITE_SECRET);
+    iteTool('gads', ITE_GADS);
+    iteServer(true, true);
+    Http::fake([ITE_DEBUG.'*' => Http::response(['validationMessages' => []])]);
+
+    itePage(function (Testable $page) use ($tool): void {
+        expect($page->call('sendTest', $tool)->get('toastTone'))->not->toBe('error');
+
+        $printer = app(GoogleTag::class);
+        expect($printer->printed())->toBeFalse()
+            ->and($printer->sources())->toBe([])
+            ->and($printer->sources(enforced: true))->toBe([]);
+    });
+})->with(['ga4', 'gads']);
+
+it('reads the database only before it calls the platform, never while or after', function (string $tool, string $url, array $body): void {
+    iteTool($tool, $tool === 'ga4' ? ITE_GA4 : ITE_META, $tool === 'ga4' ? ITE_SECRET : ITE_TOKEN);
+    iteServer(true, true);
+    $running = false;
+    $called = false;
+    $before = 0;
+    $after = [];
+    Http::fake([$url.'*' => function () use (&$called, $body) {
+        $called = true;
+
+        return Http::response($body);
+    }]);
+    DB::listen(function (QueryExecuted $query) use (&$running, &$called, &$before, &$after): void {
+        if ($running) {
+            $called ? $after[] = $query->sql : $before++;
+        }
+    });
+
+    $outcome = app(Tenancy::class)->enter(1, function () use ($tool, &$running): TestEventOutcome {
+        $running = true;
+        $outcome = app(TestEvent::class)->run($tool)['outcome'];
+        $running = false;
+
+        return $outcome;
+    });
+
+    expect($outcome)->toBe(TestEventOutcome::Accepted)
+        ->and($called)->toBeTrue()
+        ->and($before)->toBeGreaterThan(0)
+        ->and($after)->toBe([]);
+})->with([
+    'GA4' => ['ga4', ITE_DEBUG, ['validationMessages' => []]],
+    'Meta' => ['meta', ITE_PIXEL, ['id' => ITE_META]],
+]);
+
+it('keeps every token argument out of stack traces', function (): void {
+    $checked = 0;
+    foreach ([LeadDestinations::class, TestEvent::class] as $class) {
+        foreach ((new ReflectionClass($class))->getMethods() as $method) {
+            foreach ($method->getParameters() as $parameter) {
+                if (in_array($parameter->getName(), ['token', 'secret', 'credentials'], true)) {
+                    $checked++;
+                    expect($parameter->getAttributes(SensitiveParameter::class))
+                        ->toHaveCount(1, "{$class}::{$method->getName()}(\${$parameter->getName()})");
+                }
+            }
+        }
+    }
+
+    expect($checked)->toBeGreaterThanOrEqual(9);
 });

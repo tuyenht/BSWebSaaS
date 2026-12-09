@@ -7,13 +7,20 @@ namespace App\Modules\Storefront\Tracking;
 /** What «Gửi sự kiện thử» found for one tool (TestEvent). */
 enum TestEventOutcome: string
 {
-    /** The platform's own test channel accepted the check (GA4 validation server, Meta pixel read). */
-    case Sent = 'sent';
+    /**
+     * The platform's own test channel accepted what it checks — nothing is sent into the account:
+     * GA4's validation server accepts the event and the measurement id (it never checks the
+     * api_secret); a Meta pixel read accepts the token and the pixel id.
+     */
+    case Accepted = 'accepted';
 
     /** No server check ran; the tool's tag is printed for a visitor who never consented. */
     case TagPrinted = 'tag_printed';
 
-    /** No server check ran; the tool's tag is written into the page and loads once the visitor allows ads. */
+    /**
+     * No server check ran; the tool's tag is written into the page but loads only once the visitor
+     * allows ads, and the website shows no consent notice yet to ask them.
+     */
     case WaitingConsent = 'waiting_consent';
 
     /** No server check ran, and the website does not print this tool's tag yet (not the member's doing). */
@@ -45,6 +52,6 @@ enum TestEventOutcome: string
 
     public function passed(): bool
     {
-        return in_array($this, [self::Sent, self::TagPrinted, self::WaitingConsent], true);
+        return in_array($this, [self::Accepted, self::TagPrinted, self::WaitingConsent], true);
     }
 }

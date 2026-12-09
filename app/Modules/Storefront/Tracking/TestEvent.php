@@ -54,6 +54,9 @@ final readonly class TestEvent
     /** Meta Graph error codes: a token that is no longer (or never was) valid, an unknown id, no access. */
     private const array META_BAD_TOKEN = [102, 104, 190];
 
+    /** Meta Graph throttling codes (app, user, page and API-method limits): try again later. */
+    private const array META_THROTTLED = [4, 17, 32, 613];
+
     private const array META_BAD_ID = [100, 803];
 
     public function __construct(
@@ -70,8 +73,13 @@ final readonly class TestEvent
             return self::result(TestEventOutcome::NotConnected);
         }
 
+        // Every database read (the tag's setting, the token, the plan) happens before the platform call
+        // and none after it: the admin request's tenant transaction, opened by its middleware, stays
+        // open during the call, so its pooled connection waits idle in it for at most the client's 5 s
+        // timeout, at most 5 tests a minute per member and website (IntegrationsSettings::sendTest()).
         $tag = GoogleTag::visitorStatus($tool, $this->settings);
-        $server = $this->serverCheck($tool);
+        $credentials = $this->credentials($tool);
+        $server = $credentials === null ? null : $this->serverCheck($tool, $credentials);
         if ($server !== null && ! $server['outcome']->passed()) {
             return $server;
         }
@@ -85,22 +93,29 @@ final readonly class TestEvent
         };
     }
 
-    /** @return array{outcome: TestEventOutcome, codes: list<string>}|null null = no server check for this tool now */
-    private function serverCheck(string $tool): ?array
+    /** @return array{public_id: string, token: string}|null null = no server check for this tool now */
+    private function credentials(string $tool): ?array
     {
         if (! in_array($tool, self::SERVER_CHECKS, true)) {
             return null;
         }
         $config = $this->settings->get(GoogleTag::SETTINGS_GROUP, GoogleTag::SETTINGS_KEY);
-        $credentials = $this->integrations->usableCredentials(
+
+        return $this->integrations->usableCredentials(
             [$tool],
             fn (): bool => is_array($config) && ($config['server_side'] ?? false) === true
                 && $this->entitlement->featureEnabled(SiteIntegrations::FEATURE_SERVER_SIDE),
         )[$tool] ?? null;
-        if ($credentials === null) {
-            return null;
-        }
+    }
 
+    /**
+     * The platform call and what its answer means; it reads nothing from the database.
+     *
+     * @param  array{public_id: string, token: string}  $credentials
+     * @return array{outcome: TestEventOutcome, codes: list<string>}
+     */
+    private function serverCheck(string $tool, #[\SensitiveParameter] array $credentials): array
+    {
         try {
             $response = $tool === 'ga4'
                 ? $this->ga4($credentials['public_id'], $credentials['token'])
@@ -162,7 +177,7 @@ final readonly class TestEvent
             return self::result(TestEventOutcome::Unreachable);
         }
         if ($messages === []) {
-            return self::result(TestEventOutcome::Sent);
+            return self::result(TestEventOutcome::Accepted);
         }
 
         $codes = [];
@@ -181,12 +196,12 @@ final readonly class TestEvent
     private static function metaResult(Response $response, string $pixelId): array
     {
         if ($response->successful()) {
-            return self::result(Cast::string($response->json('id')) === $pixelId ? TestEventOutcome::Sent : TestEventOutcome::BadId);
-        }
-        if ($response->serverError() || $response->status() === 429) {
-            return self::result(TestEventOutcome::Unreachable);
+            return self::result(Cast::string($response->json('id')) === $pixelId ? TestEventOutcome::Accepted : TestEventOutcome::BadId);
         }
         $code = LeadDestinations::errorCode('meta', $response);
+        if ($response->serverError() || $response->status() === 429 || in_array($code, self::META_THROTTLED, true)) {
+            return self::result(TestEventOutcome::Unreachable);
+        }
 
         return self::result(match (true) {
             in_array($code, self::META_BAD_TOKEN, true), $response->status() === 401 => TestEventOutcome::BadToken,

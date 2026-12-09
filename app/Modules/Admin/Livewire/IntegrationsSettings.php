@@ -262,7 +262,8 @@ final class IntegrationsSettings extends Component
         $result = app(TestEvent::class)->run($tool);
         $outcome = $result['outcome'];
         $message = match ($outcome) {
-            TestEventOutcome::Sent => __('admin.int.test_sent', ['name' => $name]),
+            // what the platform accepted, per tool: nothing is sent into the account, so never «Đã gửi»
+            TestEventOutcome::Accepted => __('admin.int.test_accepted.'.$tool, ['name' => $name]),
             TestEventOutcome::Invalid => __('admin.int.test_invalid', ['name' => $name, 'problems' => implode('; ', array_map(
                 fn (string $code): string => (string) __('admin.int.test_ga4.'.strtolower($code)),
                 $result['codes'],
@@ -271,8 +272,8 @@ final class IntegrationsSettings extends Component
             default => __('admin.int.test_'.$outcome->value, ['name' => $name]),
         };
         $tone = match (true) {
+            in_array($outcome, [TestEventOutcome::NotPrinted, TestEventOutcome::WaitingConsent], true) => 'info',
             $outcome->passed() => 'success',
-            $outcome === TestEventOutcome::NotPrinted => 'info',
             default => 'error',
         };
         $this->notify((string) $message, $tone);
