@@ -2808,6 +2808,7 @@
     "admin.no_domains": "无域名",
     "forms.lead_email_subject": "来自 :form 的新咨询",
     "forms.lead_email_intro": "您通过“:form”表单收到一条新咨询。",
+    "forms.lead_email_open": "打开此客户",
     "forms.lead_email_outro": "请登录后台查看并回复。",
     "forms.lead_email_files": ":count 个附件 — 请在后台打开该留言查看和下载。",
     "forms.lead_default_name": "联系表单",
