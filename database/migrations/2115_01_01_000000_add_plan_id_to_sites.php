@@ -39,7 +39,10 @@ use Illuminate\Support\Facades\DB;
  *
  * Expand-only; down() drops the key, then the column (the values are copies of tenants.plan_id, so
  * nothing is lost). Dropping the key takes ACCESS EXCLUSIVE on `plans` as well (it removes the key's
- * triggers there), so down() takes that lock first, in the same order as up().
+ * triggers there). down() locks `sites` first, the order every request reads them in (the domain
+ * lookup, then the plan): holding `plans` while waiting for `sites` would stop every reader of plans
+ * behind it, and a request already reading sites that then asks for plans would close a deadlock that
+ * Postgres may settle by failing the request. Its waits are bounded and retried the same way.
  */
 return new class extends Migration
 {
@@ -81,8 +84,8 @@ return new class extends Migration
         }
 
         $this->briefly('dropping sites.plan_id', function (): void {
-            // the same order as up(): dropping the key takes ACCESS EXCLUSIVE on plans too
-            DB::statement('LOCK TABLE plans IN ACCESS EXCLUSIVE MODE');
+            // sites before plans, the order requests read them in; dropping the key then takes plans
+            DB::statement('LOCK TABLE sites IN ACCESS EXCLUSIVE MODE');
             DB::statement('ALTER TABLE sites DROP CONSTRAINT IF EXISTS '.self::FOREIGN_KEY);
             DB::statement('ALTER TABLE sites DROP COLUMN IF EXISTS plan_id');
         });

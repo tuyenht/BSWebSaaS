@@ -16,8 +16,10 @@ use Illuminate\Support\Facades\DB;
  * Websites in batches of 1,000 ids, each batch its own short transaction (a plan change running
  * meanwhile waits for at most one batch, or the batch for it). Trashed websites and those of removed
  * customers are filled too. Only an empty value is written, so a value already set is kept and a
- * second run fills 0; a plan change that commits during the run wins (its row is no longer empty when
- * the batch reaches it).
+ * second run fills 0. Each batch first takes a share lock on the batch's customers, in id order, so a
+ * plan change running meanwhile either committed before (the batch reads its plan) or waits for the
+ * batch (and then writes its own); without it the batch could write the plan the customer had before
+ * a change to «no plan» it waited for. The order, customer then website, is the plan change's.
  *
  * Prints how many websites were filled, how many already had a plan, how many have none (their
  * customer has none), and the drift: websites whose plan is not their customer's after the run. A
@@ -27,10 +29,8 @@ use Illuminate\Support\Facades\DB;
  * `--resync` repairs drift instead: every website whose plan is not its customer's (a stale plan, a
  * plan its customer no longer has, or none) is put on its customer's, trashed ones included, in the
  * same batches. For a website left behind while plan changes did not write websites (a rollback to
- * code from before the column, then a redeploy). Each batch first takes a share lock on the batch's
- * customers, so a plan change running meanwhile either committed before (the batch reads its plan) or
- * waits for the batch (and then writes its own); the order, customer then website, is the plan
- * change's. A second run changes 0. With `--dry-run` it only counts, ending with that number.
+ * code from before the column, then a redeploy). Each batch takes the same share lock as a fill. A
+ * second run changes 0. With `--dry-run` it only counts, ending with that number.
  */
 final class BackfillSitePlans extends Command
 {
@@ -86,11 +86,15 @@ final class BackfillSitePlans extends Command
     {
         $filled = 0;
         foreach ($this->batches() as [$from, $to]) {
-            $filled += DB::transaction(static fn (): int => DB::update(
-                'update sites s set plan_id = t.plan_id from tenants t
-                 where t.id = s.tenant_id and s.plan_id is null and t.plan_id is not null and s.id between ? and ?',
-                [$from, $to],
-            ));
+            $filled += DB::transaction(static function () use ($from, $to): int {
+                self::lockCustomers($from, $to);
+
+                return DB::update(
+                    'update sites s set plan_id = t.plan_id from tenants t
+                     where t.id = s.tenant_id and s.plan_id is null and t.plan_id is not null and s.id between ? and ?',
+                    [$from, $to],
+                );
+            });
         }
 
         return $filled;
@@ -110,10 +114,7 @@ final class BackfillSitePlans extends Command
         $resynced = 0;
         foreach ($this->batches() as [$from, $to]) {
             $resynced += DB::transaction(static function () use ($from, $to): int {
-                DB::select(
-                    'select id from tenants where id in (select tenant_id from sites where id between ? and ?) order by id for share',
-                    [$from, $to],
-                );
+                self::lockCustomers($from, $to);
 
                 return DB::update(
                     'update sites s set plan_id = t.plan_id from tenants t
@@ -132,6 +133,19 @@ final class BackfillSitePlans extends Command
         }
 
         return self::SUCCESS;
+    }
+
+    /**
+     * Share-lock the customers of one batch's websites, in id order, before the batch writes: a plan
+     * change holds the customer first too, so the two queue in the same order and never deadlock, and
+     * the batch's write (a new statement, so a new snapshot) reads the plan the change committed.
+     */
+    private static function lockCustomers(int $from, int $to): void
+    {
+        DB::select(
+            'select id from tenants where id in (select tenant_id from sites where id between ? and ?) order by id for share',
+            [$from, $to],
+        );
     }
 
     /**

@@ -189,12 +189,10 @@ it('goes down and up again cleanly, each twice, and waits for a lock only briefl
 })->skip(getenv('CI') !== 'true', 'drops and re-adds a column of sites: runs on CI\'s own database only');
 
 /**
- * Another session that reads sites in an open transaction and, a moment later, asks for plans: what a
- * transaction taking the two tables the other way round from the migration does. With the migration
- * holding plans and waiting on sites, that is a deadlock, and Postgres picks the migration (it has
- * waited longer) to fail with 40P01. The session lets go of both tables $idle after it has them.
+ * A second session of the privileged role, outside Laravel, that can send a query without waiting for
+ * it. It is ended $idle after it last did something inside an open transaction.
  */
-function spDeadlockHolder(string $idle): Connection
+function spSession(string $idle): Connection
 {
     /** @var array{host: string, port: int|string, database: string, username: string, password: string} $c */
     $c = config('database.connections.pgsql_admin');
@@ -202,12 +200,51 @@ function spDeadlockHolder(string $idle): Connection
     $conn = pg_connect(sprintf('host=%s port=%s dbname=%s user=%s password=%s', $quote($c['host']), $quote($c['port']), $quote($c['database']), $quote($c['username']), $quote($c['password'])), PGSQL_CONNECT_FORCE_NEW);
     expect($conn)->toBeInstanceOf(Connection::class);
     assert($conn instanceof Connection);
-
     pg_query($conn, "SET idle_in_transaction_session_timeout = '{$idle}'");
+
+    return $conn;
+}
+
+/** Every result of what $conn sent last, then the session closed; true when none failed. */
+function spFinish(Connection $conn): bool
+{
+    $ok = true;
+    while (($result = pg_get_result($conn)) !== false) {
+        $ok = $ok && in_array(pg_result_status($result), [PGSQL_TUPLES_OK, PGSQL_COMMAND_OK], true);
+    }
+    pg_close($conn);
+
+    return $ok;
+}
+
+/**
+ * Another session that reads sites in an open transaction and asks for plans as soon as the migration
+ * (the backend $migration) holds plans and waits on sites: what a transaction taking the two tables the
+ * other way round from the migration does. That is a deadlock. Postgres fails the session that finds
+ * it, and only the migration looks: this session's own check is a minute away, the migration's
+ * (deadlock_timeout, set by the caller) comes after the cycle has formed, since this session asks
+ * within a poll (10ms) of the migration starting to wait. No sleep decides the order. The session lets
+ * go of both tables $idle after it has them; it gives up after 20s if the migration never waits.
+ */
+function spDeadlockHolder(int $migration, string $idle): Connection
+{
+    $conn = spSession($idle);
+    pg_query($conn, "SET deadlock_timeout = '1min'");
     pg_query($conn, 'BEGIN');
     pg_query($conn, 'LOCK TABLE sites IN ACCESS SHARE MODE');
-    // sent without waiting for it: by the time it asks for plans, the migration holds plans and waits on sites
-    pg_send_query($conn, 'SELECT pg_sleep(0.5); LOCK TABLE plans IN SHARE MODE');
+    pg_send_query($conn, sprintf(<<<'SQL'
+        DO $$
+        BEGIN
+            FOR i IN 1..2000 LOOP
+                IF EXISTS (SELECT 1 FROM pg_locks WHERE pid = %d AND NOT granted AND locktype = 'relation' AND relation = 'sites'::regclass) THEN
+                    RETURN;
+                END IF;
+                PERFORM pg_sleep(0.01);
+            END LOOP;
+            RAISE EXCEPTION 'the migration never waited on sites';
+        END $$;
+        LOCK TABLE plans IN SHARE MODE
+        SQL, $migration));
 
     return $conn;
 }
@@ -217,6 +254,8 @@ it('retries a step a deadlock rolled back, and stops after the last try with wha
     $add = require database_path(SP_ADD);
     /** @var Migration $index */
     $index = require database_path(SP_INDEX);
+    $admin = DB::connection('pgsql_admin');
+    $migration = (int) $admin->scalar('select pg_backend_pid()');
     $holder = null;
 
     try {
@@ -224,35 +263,48 @@ it('retries a step a deadlock rolled back, and stops after the last try with wha
             $index->down();
             $add->down();
         });
-        // longer than the deadlock check (deadlock_timeout, 1s), so the deadlock is what ends a wait
-        $add->lockWait = '5s';
+        // the migration's deadlock check: set here, not left to the server's setting
+        $admin->statement("SET deadlock_timeout = '2s'");
+        // longer than the deadlock check, so the deadlock is what ends a wait
+        $add->lockWait = '10s';
         $add->pause = 100_000;
 
         // one try only: the deadlock stops the run, and nothing was changed
         $add->attempts = 1;
-        $holder = spDeadlockHolder('10s');
+        $holder = spDeadlockHolder($migration, '10s');
         spAsAdmin(fn () => expect(fn () => $add->up())->toThrow(RuntimeException::class, 'deadlock (40P01) while adding sites.plan_id, on try 1 of 1'));
         expect(spSchema()['column'])->toBeNull();
         // the other session got both tables: it was not the one Postgres failed
+        $got = true;
         while (($result = pg_get_result($holder)) !== false) {
-            expect(pg_result_status($result))->toBeIn([PGSQL_TUPLES_OK, PGSQL_COMMAND_OK]);
+            $got = $got && in_array(pg_result_status($result), [PGSQL_TUPLES_OK, PGSQL_COMMAND_OK], true);
         }
+        expect($got)->toBeTrue();
         pg_query($holder, 'ROLLBACK');
         pg_close($holder);
         $holder = null;
 
-        // more tries: the first is the deadlock again, a later one gets through once the other session lets go
+        // more tries: the first is the deadlock again, the second gets through once the other session
+        // lets go. No lock wait limit here, so a deadlock is the only failure a try can be retried for:
+        // two tries that each took plans prove the retry ran
         $add->attempts = 4;
-        $holder = spDeadlockHolder('1s');
-        spAsAdmin(function () use ($add, $index): void {
-            $add->up();
-            $index->up();
-        });
+        $add->lockWait = '0';
+        $holder = spDeadlockHolder($migration, '1s');
+        $admin->flushQueryLog();
+        $admin->enableQueryLog();
+        spAsAdmin(fn () => $add->up());
+        $admin->disableQueryLog();
+        $tries = count(array_filter($admin->getQueryLog(), fn (array $q): bool => str_starts_with((string) $q['query'], 'LOCK TABLE plans')));
+        $admin->flushQueryLog();
+        expect($tries)->toBe(2);
+        spAsAdmin(fn () => $index->up());
         expect(spSchema())->toBe(SP_SCHEMA);
     } finally {
         if ($holder !== null) {
             @pg_close($holder);
         }
+        $admin->disableQueryLog();
+        $admin->statement('RESET deadlock_timeout');
         $add->lockWait = '3s';
         spAsAdmin(function () use ($add, $index): void {
             $add->up();
@@ -480,6 +532,50 @@ it('puts a website left on a stale plan back on its customer\'s with --resync, t
         ->assertSuccessful();
     $this->artisan('tenancy:backfill-site-plans')->assertSuccessful();
 });
+
+it('lets a plan change that commits while a backfill batch runs win', function (array $options): void {
+    $plan = spPlan('Pro');
+    $admin = DB::connection('pgsql_admin');
+    // as before the column: the customer is on a plan, its websites carry none
+    $admin->table('tenants')->where('id', 1)->update(['plan_id' => $plan->id]);
+
+    // a change of the customer to «no plan», written as ChangeCustomerPlan writes it (the customer
+    // locked, then its websites) and not committed yet. It commits as soon as another session waits
+    // for it: the batch, which without its lock on the customer would then write the plan it read
+    // before the change (its update re-reads the website row, not the customer's)
+    $change = spSession('30s');
+    pg_query($change, 'BEGIN');
+    pg_query($change, 'SELECT id FROM tenants WHERE id = 1 FOR UPDATE');
+    pg_query($change, 'UPDATE tenants SET plan_id = NULL WHERE id = 1');
+    pg_query($change, 'UPDATE sites SET plan_id = NULL WHERE tenant_id = 1');
+    pg_send_query($change, <<<'SQL'
+        DO $$
+        BEGIN
+            FOR i IN 1..2000 LOOP
+                IF EXISTS (SELECT 1 FROM pg_locks l WHERE NOT l.granted AND pg_backend_pid() = ANY (pg_blocking_pids(l.pid))) THEN
+                    RETURN;
+                END IF;
+                PERFORM pg_sleep(0.01);
+            END LOOP;
+            RAISE EXCEPTION 'the backfill never waited for the plan change';
+        END $$;
+        COMMIT
+        SQL);
+
+    try {
+        $this->artisan('tenancy:backfill-site-plans', $options)->assertSuccessful();
+    } finally {
+        $committed = spFinish($change);
+    }
+
+    expect($committed)->toBeTrue()
+        ->and($admin->table('tenants')->where('id', 1)->value('plan_id'))->toBeNull()
+        ->and(spSitePlans())->toBe([1 => null, 2 => null])
+        ->and(spDrift())->toBe(0);
+})->with([
+    'a fill' => [[]],
+    'a resync' => [['--resync' => true]],
+]);
 
 it('answers what a website may do from its customer\'s plan, the same before and after the websites carry it', function (): void {
     resetAiLedger();

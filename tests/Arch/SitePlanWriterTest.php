@@ -10,13 +10,14 @@ use Illuminate\Support\Facades\File;
  * ones from the customer's). `sites` and `tenants` are platform-wide tables with no row security, so
  * nothing in the database stops another writer: this scan does, next to the models refusing plan_id
  * by mass assignment (RefusesMassAssignedPlan). It reads app/, the seeders, routes/ and the
- * migrations after the column's own, statement by statement from PHP tokens, and counts as a write of
+ * migrations after the column's own, statement by statement from PHP tokens (a statement ends at `;`
+ * or at a block's brace, never at the braces of `"{$x}"` or `$o->{'x'}`), and counts as a write of
  * `plan_id`:
  *   - an array key `'plan_id' =>` or compact('plan_id') in a statement that names a website or a
  *     customer (the models, the tables, the usual variables), or that calls a writing method
  *     (update, fill, forceFill, create, insert, upsert…) on anything else, whatever its name;
- *   - an assignment to `->plan_id`, setAttribute('plan_id', …) or the plan relation's
- *     associate/dissociate, on any object;
+ *   - an assignment to `->plan_id` or to `['plan_id']` (a model's array access), setAttribute or
+ *     offsetSet('plan_id', …), or the plan relation's associate/dissociate, on any object;
  *   - raw SQL that updates or inserts into sites or tenants and names plan_id.
  * A statement that names another table whose rows carry a plan_id of their own (plan grants, sales
  * items, AI economics) is left out of the first two. A coarse tripwire: it sees the literal spellings
@@ -37,8 +38,8 @@ const SITE_PLAN_OWNER = '~\b(?:Site|Tenant)\b|\$(?:site|sites|tenant|tenants|cus
 /** A call that writes the array (or compact()) it is given: Eloquent and the query builder. */
 const SITE_PLAN_WRITE_CALL = '~(?:->|::)\s*(?:update|updateQuietly|fill|forceFill|create|createQuietly|forceCreate|forceCreateQuietly|make|firstOrCreate|firstOrNew|updateOrCreate|createOrFirst|insert|insertGetId|insertOrIgnore|upsert|updateOrInsert)\s*\(~i';
 
-/** Names another table whose rows carry a plan_id of their own: plan grants, sales items, AI economics. */
-const SITE_PLAN_OTHER = '~\b(?:PlanFeature|AiPlanEconomics)\b|[\'"](?:plan_features|billing_items|ai_plan_economics)[\'"]~';
+/** Names another table whose rows carry a plan_id of their own: plan grants, sales items, AI economics and usage. */
+const SITE_PLAN_OTHER = '~\b(?:PlanFeature|AiPlanEconomics|AiUsageEvent|AiTaskRoute|AiUsageDaily)\b|[\'"](?:plan_features|billing_items|ai_plan_economics|ai_usage_events|ai_task_routes|ai_usage_daily)[\'"]~';
 
 /** Raw SQL that writes plan_id into sites or tenants. */
 const SITE_PLAN_SQL = '~\b(?:update|insert\s+into|merge\s+into)\s+(?:only\s+)?(?:"?public"?\.)?"?(?:sites|tenants)\b[\s\S]*\bplan_id\b~i';
@@ -55,17 +56,33 @@ function sitePlanWrites(string $code): array
         fn (PhpToken $t): bool => ! $t->is([T_WHITESPACE, T_COMMENT, T_DOC_COMMENT, T_OPEN_TAG]),
     ));
 
-    // statements: split at ; { } so a closure's body is read statement by statement
+    // statements: split at ; and at a block's { } (so a closure's body is read statement by statement),
+    // but not at an expression's braces: "{$x}" and "${x}" in a string, $o->{'x'}, ${'x'}, A::{'x'}
     $statements = [];
     $current = [];
+    $braces = []; // for each open brace: whether it opened a block
+    $prev = null;
     foreach ($tokens as $token) {
-        if (in_array($token->text, [';', '{', '}'], true)) {
+        $inExpression = $braces !== [] && end($braces) === false;
+        $afterAccess = $prev !== null && ($prev->is([T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR, T_DOUBLE_COLON]) || $prev->text === '$');
+        if ($token->is([T_CURLY_OPEN, T_DOLLAR_OPEN_CURLY_BRACES]) || ($token->text === '{' && ($inExpression || $afterAccess))) {
+            $braces[] = false;
+            $current[] = $token;
+        } elseif ($token->text === '}' && $inExpression) {
+            array_pop($braces);
+            $current[] = $token;
+        } elseif (in_array($token->text, [';', '{', '}'], true)) {
+            if ($token->text === '{') {
+                $braces[] = true;
+            } elseif ($token->text === '}') {
+                array_pop($braces);
+            }
             $statements[] = $current;
             $current = [];
-
-            continue;
+        } else {
+            $current[] = $token;
         }
-        $current[] = $token;
+        $prev = $token;
     }
     $statements[] = $current;
 
@@ -103,9 +120,12 @@ function sitePlanWrites(string $code): array
             } elseif ($token->is(T_STRING) && $token->text === 'plan_id' && $prev !== null && $prev->is([T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR])
                 && $next !== null && ($next->text === '=' || $next->is(T_COALESCE_EQUAL))) {
                 $hits[] = "assignment @ {$token->line}";
-            } elseif ($token->is(T_STRING) && strtolower($token->text) === 'setattribute' && ($statement[$i + 1]->text ?? '') === '('
+            } elseif ($token->is(T_CONSTANT_ENCAPSED_STRING) && trim($token->text, '\'"') === 'plan_id' && ($prev->text ?? '') === '['
+                && ($next->text ?? '') === ']' && (($statement[$i + 2]->text ?? '') === '=' || ($statement[$i + 2] ?? null)?->is(T_COALESCE_EQUAL))) {
+                $hits[] = "array access @ {$token->line}";
+            } elseif ($token->is(T_STRING) && in_array(strtolower($token->text), ['setattribute', 'offsetset'], true) && ($statement[$i + 1]->text ?? '') === '('
                 && ($statement[$i + 2] ?? null)?->is(T_CONSTANT_ENCAPSED_STRING) && trim($statement[$i + 2]->text, '\'"') === 'plan_id') {
-                $hits[] = "setAttribute @ {$token->line}";
+                $hits[] = "{$token->text} @ {$token->line}";
             } elseif ($token->is(T_STRING) && $token->text === 'plan' && $prev !== null && $prev->is(T_OBJECT_OPERATOR)
                 && ($statement[$i + 1]->text ?? '') === '(' && ($statement[$i + 2]->text ?? '') === ')'
                 && in_array(strtolower($statement[$i + 4]->text ?? ''), ['associate', 'dissociate'], true)) {
@@ -175,6 +195,13 @@ it('catches each way of writing the plan', function (string $source): void {
     'setAttribute under any name' => ["\$row->setAttribute('plan_id', \$plan);"],
     'the relation under any name' => ['$row->plan()->dissociate();'],
     'inside a closure' => ["DB::transaction(function () use (\$id): void {\n    Site::withTrashed()->where('tenant_id', \$id)->toBase()->update(['plan_id' => null]);\n});"],
+    'after a string with {$…} in it' => ["DB::table('sites')->insert(['name' => \"Web {\$n}\", 'plan_id' => \$p]);"],
+    'after a string with ${…} in it' => ["\$row->update(['name' => \"Web \${n}\", 'plan_id' => \$p]);"],
+    'after a dynamic property' => ["\$row->update(['name' => \$o->{\$k}, 'plan_id' => \$p]);"],
+    'in a closure, after a string with {$…}' => ["DB::transaction(function () use (\$n, \$p): void {\n    DB::table('sites')->insert(['name' => \"Web {\$n->name}\", 'plan_id' => \$p]);\n});"],
+    'array access' => ["\$site['plan_id'] = \$p;\n\$site->save();"],
+    'array access under any name' => ["\$row['plan_id'] ??= \$p;"],
+    'offsetSet' => ["\$row->offsetSet('plan_id', \$p);"],
 ]);
 
 it('lets reads and other tables\' plan columns through', function (string $source): void {
@@ -190,5 +217,9 @@ it('lets reads and other tables\' plan columns through', function (string $sourc
     'a raw read' => ["DB::select('select s.plan_id from sites s join tenants t on t.id = s.tenant_id');"],
     'a filter given as an array' => ["\$query->where(['plan_id' => \$id])->get();"],
     'a helper building a sales item' => ["\$id = \$this->item(\$code, ['kind' => 'plan', 'plan_id' => \$planId]);"],
+    'a read by array access' => ["\$plan = \$site['plan_id'];"],
+    'a comparison by array access' => ["if (\$row['plan_id'] === \$id) { return; }"],
+    'an AI usage row' => ["AiUsageDaily::query()->upsert([['site_id' => \$s, 'plan_id' => \$p, 'words' => \$w]], ['site_id'], ['words']);"],
+    'an AI task route' => ["DB::table('ai_task_routes')->insert(['task' => \$t, 'plan_id' => \$p]);"],
     'history rows' => ["TenantHistory::query()->create(['tenant_id' => \$customer->id, 'from_plan_id' => \$was, 'to_plan_id' => \$to]);"],
 ]);
