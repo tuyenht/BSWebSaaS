@@ -1,9 +1,12 @@
 <?php
 
 use App\Modules\Cms\Models\EntryTranslation;
+use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Support\EntryShareImage;
 use App\Modules\Media\Models\Media;
+use App\Modules\Tenancy\Context\SiteLocale;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\SiteLocale as SiteLocaleRow;
 use App\Modules\Tenancy\Models\SiteProfile;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\QueryException;
@@ -11,10 +14,11 @@ use Illuminate\Support\Facades\DB;
 use Tests\Fixtures\StorefrontCards;
 
 /*
- * The share picture an editor picks for one language of a post (entry_translations.og_image_id) is the
- * og:image of that page; without one the cover stands in, then the site's brand share image. A picked
- * file in the Trash (or another website's) is ignored. It rides the read of the translations, so the
- * page costs no extra query.
+ * The share picture an editor picks for a post (entry_translations.og_image_id) is the og:image of that
+ * page; the editor sets it on the default language for every language, so another language without its
+ * own takes the default language's (its own still wins). Without one the cover stands in, then the site's
+ * brand share image. A picked file in the Trash (or another website's) is ignored. It rides the read of
+ * the translations, so the page costs no extra query.
  */
 
 beforeEach(function (): void {
@@ -181,4 +185,81 @@ it('costs no more queries with a share image picked than without', function (): 
     $with = $queries();
 
     expect($without)->toBe(17)->and($with)->toBe(17);
+});
+
+/** The post in English too (a public language), at /en/tin-tuc/share-post. */
+function shareInEnglish(int $siteId, int $postId): void
+{
+    app(Tenancy::class)->enter($siteId, function () use ($postId): void {
+        SiteLocaleRow::query()->create(['locale' => 'en', 'is_default' => false, 'enabled' => true, 'is_public' => true]);
+        EntryTranslation::query()->create(['entry_id' => $postId, 'locale' => 'en', 'title' => 'Share post', 'slug' => 'share-post', 'status' => 'published', 'body' => ['blocks' => []]]);
+        SiteRoute::query()->create(['locale' => 'en', 'path' => '/tin-tuc/share-post', 'entry_id' => $postId]);
+    });
+}
+
+function pickShareIn(int $siteId, int $postId, string $locale, ?int $mediaId): void
+{
+    app(Tenancy::class)->enter($siteId, fn () => DB::table('entry_translations')->where('entry_id', $postId)->where('locale', $locale)->update(['og_image_id' => $mediaId]));
+}
+
+/** The image the sitemap lists for one address, or null. */
+function sitemapImageFor(string $loc): ?string
+{
+    $xml = (string) test()->get('http://mau.platform.test/sitemap.xml')->assertOk()->getContent();
+
+    return preg_match('#<loc>'.preg_quote($loc, '#').'</loc>(?:(?!</url>).)*?<image:loc>([^<]+)</image:loc>#s', $xml, $m) === 1 ? $m[1] : null;
+}
+
+it('shows the default language\'s share image in another language without its own, and a language\'s own wins', function (): void {
+    ['site' => $site, 'post' => $post] = shareSite();
+    shareInEnglish($site, $post);
+    [$shared, $own] = app(Tenancy::class)->enter($site, fn (): array => [StorefrontCards::media('anh-dung-chung', 1600, 900), StorefrontCards::media('anh-tieng-anh', 1600, 900)]);
+    pickShareIn($site, $post, 'vi', $shared->id);
+
+    $english = fn (): string => (string) test()->get('http://mau.platform.test/en/tin-tuc/share-post')->assertOk()->getContent();
+    expect($english())->toMatch('/property="og:image" content="[^"]*anh-dung-chung[^"]*w=1280/')
+        ->not->toMatch('/property="og:image" content="[^"]*anh-bia/');
+    expect(sitemapImageFor('http://mau.platform.test/en/tin-tuc/share-post'))->toContain('anh-dung-chung');
+
+    pickShareIn($site, $post, 'en', $own->id);
+    expect($english())->toMatch('/property="og:image" content="[^"]*anh-tieng-anh[^"]*w=1280/');
+    expect(shareHead())->toMatch('/property="og:image" content="[^"]*anh-dung-chung/');
+    expect(sitemapImageFor('http://mau.platform.test/en/tin-tuc/share-post'))->toContain('anh-tieng-anh')
+        ->and(sitemapImageFor('http://mau.platform.test/tin-tuc/bai-chia-se'))->toContain('anh-dung-chung');
+});
+
+it('falls back to the cover in another language when the default language\'s share image is in the Trash', function (): void {
+    ['site' => $site, 'post' => $post] = shareSite();
+    shareInEnglish($site, $post);
+    $trashed = app(Tenancy::class)->enter($site, function (): Media {
+        $media = StorefrontCards::media('anh-da-bo', 1600, 900);
+        $media->delete();
+
+        return $media;
+    });
+    pickShareIn($site, $post, 'vi', $trashed->id);
+
+    expect((string) test()->get('http://mau.platform.test/en/tin-tuc/share-post')->assertOk()->getContent())
+        ->not->toContain('anh-da-bo')->toMatch('/property="og:image" content="[^"]*anh-bia/');
+    expect(sitemapImageFor('http://mau.platform.test/en/tin-tuc/share-post'))->toContain('anh-bia');
+});
+
+it('reads the default language\'s share image for a translation read without the subselect, in one query', function (): void {
+    ['site' => $site, 'post' => $post] = shareSite();
+    shareInEnglish($site, $post);
+    $shared = app(Tenancy::class)->enter($site, fn (): Media => StorefrontCards::media('anh-dung-chung', 1600, 900));
+    pickShareIn($site, $post, 'vi', $shared->id);
+
+    app(Tenancy::class)->enter($site, function () use ($post, $shared): void {
+        $english = EntryTranslation::query()->where('entry_id', $post)->where('locale', 'en')->firstOrFail();
+        $vietnamese = EntryTranslation::query()->where('entry_id', $post)->where('locale', 'vi')->firstOrFail();
+        app(SiteLocale::class)->default();   // the site's languages are read once per request, before any page
+        $count = 0;
+        DB::listen(function () use (&$count): void {
+            $count++;
+        });
+        expect(EntryShareImage::key($english))->toBe($shared->storage_key)
+            ->and(EntryShareImage::key($vietnamese))->toBe($shared->storage_key)
+            ->and($count)->toBe(2);
+    });
 });

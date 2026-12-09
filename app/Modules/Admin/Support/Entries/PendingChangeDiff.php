@@ -22,7 +22,7 @@ use Illuminate\Support\Str;
 /**
  * What differs between a live entry's pending change and what visitors see (boards 07 and 17 «So
  * sánh»): per language the seven text fields (the body as plain text; the focus keyword too, which
- * the website never shows but a publisher puts live with the rest), then the picture and the main
+ * the website never shows but a publisher puts live with the rest) and the share picture, then the picture and the main
  * category, shared by every language; and the languages the change would put live for the first time
  * (still a draft). One definition for the editor and the review inbox, so «N chỗ sửa» is the same
  * number on both.
@@ -69,6 +69,16 @@ final readonly class PendingChangeDiff
                 $was = $seen instanceof EntryTranslation ? Cast::stringOrNull($seen->getAttribute($field)) : null;
                 if ((string) $now !== (string) $was) {
                     $rows[] = ['code' => $code, 'label' => Cast::string(__('entries.chg.f_'.$field)), 'now' => $clip($now), 'seen' => $clip($was)];
+                }
+            }
+            // «Ảnh chia sẻ»: the picture a shared link shows, compared by the file it names (a change saved
+            // before it was held leaves the live one, so no row)
+            if (array_key_exists('og_image_id', $text)) {
+                $share = MediaRefs::id($text['og_image_id']);
+                $liveShare = $seen instanceof EntryTranslation ? MediaRefs::id($seen->getAttribute('og_image_id')) : null;
+                if ($share !== $liveShare) {
+                    $rows[] = ['code' => $code, 'label' => Cast::string(__('entries.ed.share.label')),
+                        'now' => $share !== null ? Cast::string(__('entries.chg.cover_other')) : $empty, 'seen' => $liveShare !== null ? Cast::string(__('entries.chg.cover_other')) : $empty];
                 }
             }
             $body = $text['body'] ?? null;
