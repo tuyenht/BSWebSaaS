@@ -93,7 +93,7 @@ final readonly class ThemeResolver
     /**
      * What the storefront prints into :root — the seeds plus the roles CSS cannot derive by itself
      * (docs/notes/section-style-system.md §1). `primary-text` is the brand color made readable
-     * (WCAG AA) on `surface` AND on the page background, for brand-colored TEXT on light surfaces;
+     * (WCAG AA) on `surface`, on the page background AND on the tinted band, for brand-colored TEXT on light surfaces;
      * fills and borders keep `primary` exactly as the site chose it. The page background is the
      * site's `page` token when it sets one, else the surface/ink mix storefront.css paints by
      * default. Always derived, never read from settings; a seed that is not a hex color (a name,
@@ -117,7 +117,11 @@ final readonly class ThemeResolver
         $variables = $this->tokens();
         $page = $variables['page'] ?? ReadableColor::mix($variables['surface'], $variables['ink'], self::PAGE_SURFACE_SHARE);
         $backgrounds = $page === null ? [$variables['surface']] : [$variables['surface'], $page];
-        $primaryText = ReadableColor::onAll($variables['primary'], $backgrounds);
+        // Brand text also sits on the tinted band (a side box's current category, a card's link): it
+        // must read 4.5:1 there too, as the secondary text does. A tint that is not a hex color is left out.
+        $tint = $variables['color-surface-tint'] ?? ReadableColor::mix($variables['surface'], $variables['ink'], self::TINT_SURFACE_SHARE);
+        $textBackgrounds = $tint !== null && ReadableColor::oklch($tint) !== null ? [...$backgrounds, $tint] : $backgrounds;
+        $primaryText = ReadableColor::onAll($variables['primary'], $textBackgrounds);
         $variables['primary-text'] = $primaryText ?? 'var(--ink)';
         // Brand color made readable as TEXT on the dark surfaces (--ink and the footer's raised card):
         // footer links + hover, factory card area and map hover, sub-menu, secondary hero

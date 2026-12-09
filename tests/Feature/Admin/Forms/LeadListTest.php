@@ -3,6 +3,8 @@
 use App\Modules\Admin\Livewire\Forms\Inbox;
 use App\Modules\Admin\Support\Leads\LeadListQuery;
 use App\Modules\Admin\Support\SettingsRepository;
+use App\Modules\Cms\Models\Entry;
+use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
 use App\Modules\Identity\Models\User;
@@ -10,6 +12,8 @@ use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Tenancy\Context\SiteTime;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\Entitlement;
+use Dom\Element;
+use Dom\HTMLDocument;
 use Illuminate\Support\Facades\DB;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Livewire;
@@ -224,6 +228,95 @@ it('says so when the site has no lead yet', function (): void {
         ->assertOk()
         ->assertSee('data-state="empty"', false)
         ->assertSee(__('leads.empty_title'));
+});
+
+/** A published page of site 1 at /$slug showing the contact form (a «Biểu mẫu» block with no key), with its route. */
+function leadsContactPage(string $slug, string $status = 'published'): void
+{
+    app(Tenancy::class)->enter(1, function () use ($slug, $status): void {
+        Form::query()->firstOrCreate(['key' => Form::SYSTEM_KEY], ['name' => ['vi' => 'Liên hệ'], 'status' => 'active']);
+        $entry = Entry::query()->create(['type' => 'page', 'status' => $status, 'meta' => []]);
+        $entry->translations()->create(['locale' => 'vi', 'title' => 'Liên hệ', 'slug' => $slug, 'status' => $status,
+            'body' => ['blocks' => [['type' => 'form', 'props' => []]]]]);
+        SiteRoute::query()->create(['locale' => 'vi', 'path' => '/'.$slug, 'entry_id' => $entry->id]);
+    });
+}
+
+/** @return list<Element> the empty card's buttons, in order */
+function leadsEmptyButtons(string $html): array
+{
+    $card = HTMLDocument::createFromString($html, LIBXML_NOERROR)->querySelector('[data-state="empty"]');
+    expect($card)->toBeInstanceOf(Element::class);
+    $row = $card?->querySelector('[data-empty-actions]');
+
+    return $row === null ? [] : array_values(iterator_to_array($row->children));
+}
+
+it('offers «Xem trang Liên hệ» (a new tab) and «Đặt biểu mẫu vào trang khác» side by side on the empty card', function (): void {
+    $manager = leadManager();
+    leadsContactPage('lien-he');
+
+    $buttons = leadsEmptyButtons($this->actingAs($manager)->get('http://a.test/admin/forms')->assertOk()->getContent());
+
+    expect($buttons)->toHaveCount(2);
+    [$view, $place] = $buttons;
+    expect($view->tagName)->toBe('A')
+        ->and($view->getAttribute('href'))->toBe('/lien-he')
+        ->and($view->getAttribute('target'))->toBe('_blank')
+        ->and((string) $view->getAttribute('rel'))->toContain('noopener')
+        ->and($view->textContent)->toContain(__('leads.empty_view_page'))
+        ->and($view->querySelector('svg'))->toBeInstanceOf(Element::class)
+        ->and($place->tagName)->toBe('A')
+        ->and($place->getAttribute('href'))->toBe(route('admin.form-builder.index'))
+        ->and($place->textContent)->toContain(__('leads.empty_place_form'));
+});
+
+it('leaves «Xem trang Liên hệ» out while no page visitors can open shows the contact form', function (): void {
+    $manager = leadManager();
+    leadsContactPage('lien-he', 'draft');
+
+    $buttons = leadsEmptyButtons($this->actingAs($manager)->get('http://a.test/admin/forms')->assertOk()->getContent());
+
+    expect($buttons)->toHaveCount(1)
+        ->and($buttons[0]->textContent)->toContain(__('leads.empty_place_form'));
+});
+
+it('gives a member who only reads leads no way to the forms screen from the empty card', function (): void {
+    $viewer = User::factory()->create();
+    app(Tenancy::class)->enter(1, fn () => grantRole($viewer, 'editor', ['forms.view']));
+    leadsContactPage('lien-he');
+
+    $html = $this->actingAs($viewer->fresh())->get('http://a.test/admin/forms')->assertOk()->getContent();
+    $buttons = leadsEmptyButtons($html);
+
+    expect($buttons)->toHaveCount(1)
+        ->and($buttons[0]->getAttribute('href'))->toBe('/lien-he')
+        ->and($html)->not->toContain(e(__('leads.empty_place_form')));
+});
+
+it('names how many leads «Chọn tất cả» picks where it has a row of its own, and keeps the short words beside the search', function (): void {
+    $manager = leadManager();
+    listLead('contact', ['name' => 'Đặng Thu Hà']);
+    listLead('contact', ['name' => 'Bùi Quốc Việt']);
+
+    $dom = HTMLDocument::createFromString($this->actingAs($manager)->get('http://a.test/admin/forms')->assertOk()->getContent(), LIBXML_NOERROR);
+    $row = $dom->querySelector('[data-lead-pick-all]');
+    $box = $row?->querySelector('[role="checkbox"]');
+    $long = __('leads.select_all_aria', ['n' => '2']);
+
+    expect($box)->toBeInstanceOf(Element::class)
+        // the row of its own begins where the list becomes the column beside the lead
+        ->and($row?->classList->contains('@min-[58.75rem]/kl:basis-full'))->toBeTrue()
+        ->and($box?->getAttribute('aria-label'))->toBe($long);
+    $words = array_values(iterator_to_array($box?->querySelector('.list-ck-label')?->children ?? []));
+    expect($words)->toHaveCount(2);
+    [$short, $full] = $words;
+    expect(trim($short->textContent))->toBe(__('leads.select_all'))
+        ->and($short->classList->contains('@min-[58.75rem]/kl:hidden'))->toBeTrue()
+        ->and($short->classList->contains('hidden'))->toBeFalse()
+        ->and(trim($full->textContent))->toBe($long)
+        ->and($full->classList->contains('hidden'))->toBeTrue()
+        ->and($full->classList->contains('@min-[58.75rem]/kl:inline'))->toBeTrue();
 });
 
 it('shows the plan card, and reads no lead, when the site has no contacts module', function (): void {

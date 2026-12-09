@@ -18,7 +18,7 @@ beforeEach(function (): void {
     // plans is GLOBAL — seedTenancy's site/tenant cascade never touches it, and the suite's
     // no-rollback DB would carry a plan across cases. DELETE (not TRUNCATE) so the plan_id
     // FK's nullOnDelete + plan_features cascade fire; site_features rides the sites cascade.
-    DB::connection('pgsql_admin')->statement('delete from plans');
+    deleteAllPlans();
 });
 
 /** Give tenant 1 a plan granting the passed feature values, and return it. */
