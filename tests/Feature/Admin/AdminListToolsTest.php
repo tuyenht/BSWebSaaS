@@ -380,4 +380,8 @@ it('names the order in force on the Sort button itself with named, and drops the
     // the button keeps its name with the words hidden (aria-label carries the order)
     expect(preg_split('/\s+/', (string) $named?->getAttribute('class')))->toContain('@max-[37.5rem]:hidden')
         ->and(preg_split('/\s+/', (string) $plain?->getAttribute('class')))->not->toContain('@max-[37.5rem]:hidden');
+    // with only its icon left, the button is a square of the control size (44 on touch), not a padded pill
+    $square = ['@max-[37.5rem]:w-control', '@max-[37.5rem]:px-0', '@max-[37.5rem]:any-pointer-coarse:w-hit'];
+    expect(preg_split('/\s+/', (string) $named?->parentNode?->getAttribute('class')))->toContain(...$square)
+        ->and(preg_split('/\s+/', (string) $plain?->parentNode?->getAttribute('class')))->not->toContain(...$square);
 });
