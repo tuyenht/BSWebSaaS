@@ -159,11 +159,12 @@
                     <div class="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
                         <span class="text-small font-semibold text-text-strong whitespace-nowrap @max-[56.24rem]:hidden" x-text="fill({{ $j($u('total')) }}, { n: counts.total })">{{ $u('total', ['n' => $total]) }}</span>
                         {{-- below 900px the field, «Lọc» and «Thu gọn» share one row (board 10, K69): the field
-                             may narrow to 6rem, and its hint shortens to what fits («Tìm chuyên mục», «Tìm») --}}
+                             may narrow to 6rem, and its hint shortens to what fits («Tìm chuyên mục», «Tìm»). The hint is an
+                             Alpine binding, not a write to the input, so a Livewire re-render does not put the long one back. --}}
                         <div class="min-w-48 flex-[1_1_16rem] @max-[56.24rem]:min-w-24 @max-[56.24rem]:basis-24" data-cm-qbox
-                            x-data="{ hints: @js([$u('search_ph', ['n' => $total]), $u('search_ph_mid'), $u('search_ph_short')]) }"
-                            x-init="const i = $el.querySelector('input'), c = document.createElement('canvas').getContext('2d'), fit = () => { const s = getComputedStyle(i); c.font = s.fontWeight + ' ' + s.fontSize + ' ' + s.fontFamily; i.placeholder = hints.find((h) => c.measureText(h).width <= i.clientWidth - 2) ?? hints[2] }; new ResizeObserver(fit).observe(i); fit()">
-                            <x-bs-admin::search :label="$u('search_label')" :placeholder="$u('search_ph', ['n' => $total])" x-model="q" data-cm-q data-guide="search" />
+                            x-data="{ hints: @js([$u('search_ph', ['n' => $total]), $u('search_ph_mid'), $u('search_ph_short')]), ph: @js($u('search_ph', ['n' => $total])) }"
+                            x-init="const i = $el.querySelector('input'), c = document.createElement('canvas').getContext('2d'), fit = () => { const s = getComputedStyle(i); c.font = s.fontWeight + ' ' + s.fontSize + ' ' + s.fontFamily; ph = hints.find((h) => c.measureText(h).width <= i.clientWidth - 2) ?? hints[2] }; new ResizeObserver(fit).observe(i); fit()">
+                            <x-bs-admin::search :label="$u('search_label')" :placeholder="$u('search_ph', ['n' => $total])" x-model="q" x-bind:placeholder="ph" data-cm-q data-guide="search" />
                         </div>
                         <x-bs-admin::button size="sm" variant="outline" color="secondary" x-on:click="toggleChips()" data-guide="chips" x-bind:aria-expanded="(fOpen || chip !== 'all').toString()">
                             <x-bs-admin::icon name="ri-filter-3" class="size-4" /> <span x-text="fOpen || chip !== 'all' ? {{ $j($u('chips_off')) }} : {{ $j($u('chips')) }}">{{ $u('chips') }}</span>

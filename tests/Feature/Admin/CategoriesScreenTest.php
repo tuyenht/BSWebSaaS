@@ -1134,7 +1134,10 @@ it('keeps the search, «Lọc» and an edged «Thu gọn» on one tools row belo
     expect($filter->parentNode?->getNodePath())->toBe($box->parentNode?->getNodePath())->and($fold->parentNode?->getNodePath())->toBe($box->parentNode?->getNodePath());
     // the field may narrow to 6rem below 900px (16rem and up stays as it was), its hint shortening to what fits
     expect(cxClassesAt($html, '//div[@data-cm-qbox]'))->toContain('@max-[56.24rem]:basis-24')->toContain('@max-[56.24rem]:min-w-24')->toContain('min-w-48')
-        ->and($box->getAttribute('x-data'))->toContain('Tìm chuyên mục')->toContain('\u0022Tìm\u0022]');
+        ->and($box->getAttribute('x-data'))->toContain('Tìm chuyên mục')->toContain('\u0022Tìm\u0022]')
+        // the short hint is bound, not written, so a re-render of the screen keeps it
+        ->and($box->getAttribute('x-init'))->toContain('ph = hints.find(')->not->toContain('.placeholder =')
+        ->and(cxNodeAt($html, '//div[@data-cm-qbox]//input[@data-cm-q]')->getAttribute('x-bind:placeholder'))->toBe('ph');
     // «Thu gọn» wears the field edge on the card fill below 900px, and stays the plain ghost button wider
     $foldClasses = cxClassesAt($html, '//button[@data-cm-fold]');
     expect($foldClasses)->toContain('@max-[56.24rem]:border')->toContain('@max-[56.24rem]:border-border-input')->toContain('@max-[56.24rem]:bg-surface')
