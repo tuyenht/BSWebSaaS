@@ -32,7 +32,7 @@ beforeEach(function (): void {
     DB::connection('pgsql_admin')->statement('truncate audit_logs restart identity cascade');
     DB::connection('pgsql_admin')->statement('truncate tenant_history restart identity cascade');
     DB::connection('pgsql_admin')->table('tenants')->update(['plan_id' => null]);
-    DB::connection('pgsql_admin')->statement('delete from plans');
+    deleteAllPlans();
     DB::connection('pgsql_admin')->table('platform_settings')->where('group_name', 'plans')->delete();
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
@@ -220,6 +220,25 @@ it('duplicates a plan as a copy not on sale, and Hoàn tác discards the copy wi
         ->and(AuditLog::query()->where('action', 'tenancy.plan.discarded')->value('meta'))->toMatchArray(['plan' => $copy->key]);
 });
 
+it('discards a copy with the bare sales item the catalog gave it, never one whose item has a price', function (): void {
+    $staff = plStaff('billing');
+    $admin = DB::connection('pgsql_admin');
+    $bare = plPlan('Bản sao trơn', false);
+    $priced = plPlan('Bản sao có giá', false);
+    foreach ([$bare, $priced] as $plan) {
+        $admin->table('billing_items')->insert(['code' => 'plan.'.$plan->key, 'kind' => 'plan', 'plan_id' => $plan->id, 'recurrence' => 'monthly', 'scope' => 'site']);
+    }
+    $admin->table('billing_item_prices')->insert(['item_id' => $admin->table('billing_items')->where('plan_id', $priced->id)->value('id'), 'effective_from' => now(), 'price_vnd' => 99_000]);
+
+    app(PlatformPlans::class)->discardCopy($staff, $bare->fresh(), ['name' => $bare->name, 'features' => PlanCatalog::grantsOf($bare)]);
+    expect(fn () => app(PlatformPlans::class)->discardCopy($staff, $priced->fresh(), ['name' => $priced->name, 'features' => PlanCatalog::grantsOf($priced)]))
+        ->toThrow(PlanChangeRejectedException::class, 'plan_in_use');
+
+    expect(Plan::query()->whereKey($bare->id)->exists())->toBeFalse()
+        ->and($admin->table('billing_items')->where('code', 'plan.'.$bare->key)->exists())->toBeFalse()
+        ->and(Plan::query()->whereKey($priced->id)->exists())->toBeTrue();
+});
+
 it('never discards a plan that is or was on sale, that a customer (a removed one too) is on, or that the plan history names', function (): void {
     $staff = plStaff('billing');
     $admin = DB::connection('pgsql_admin');
@@ -383,4 +402,56 @@ it('refuses, without an error page, a copy whose key another staffer took at tha
 
     expect($raced)->toBeTrue()
         ->and(Plan::query()->where('name', 'Gói của người khác')->exists())->toBeFalse();
+});
+
+it('lays the plan rows out in the header order on a wide card, and keeps the invitation switch beside its title on a narrow one', function (): void {
+    plPlan('Cơ bản');
+
+    $page = Livewire::actingAs(plStaff('billing'))->test(Index::class);
+
+    $doc = new DOMDocument;
+    libxml_use_internal_errors(true);
+    $doc->loadHTML('<?xml encoding="utf-8"?>'.$page->html());
+    libxml_clear_errors();
+    $xpath = new DOMXPath($doc);
+    $class = fn (?DOMNode $node): string => (string) $node?->attributes?->getNamedItem('class')?->nodeValue;
+    $wide = '@min-[52rem]/pl:';
+    $columns = 'grid-cols-[minmax(10rem,1.3fr)_minmax(9rem,0.9fr)_minmax(8rem,0.9fr)_minmax(10rem,2fr)_auto]';
+
+    // board «Gói & tính năng», the plan table: on a wide card the column grid sits on the table once, and the header
+    // and every plan row take its columns (subgrid). A grid per row sized its own «Thao tác» column (Sửa + ⋯ is wider
+    // than the heading), so «Đang bán», «Khách đang dùng» and «Tính năng chính» stood left of their cells.
+    $head = $xpath->query('//div[@aria-hidden="true"][span[normalize-space()="'.__('admin.plans_col_sold').'"]]')->item(0);
+    $table = $head?->parentNode;
+    expect($class($table))->toContain($wide.'grid')->toContain($wide.$columns)
+        ->and($class($head))->toContain($wide.'grid')->toContain($wide.'col-span-full')->toContain($wide.'grid-cols-subgrid')->not->toContain('grid-cols-[minmax');
+    $rows = $xpath->query('//div[starts-with(@*[name()="wire:key"], "plan-")]');
+    expect($rows->length)->toBe(1);
+    foreach ($rows as $row) {
+        // the rows sit inside the list wrapper, which passes the table's columns down and stretches every child across them
+        expect($class($row->parentNode))->toContain($wide.'grid')->toContain($wide.'grid-cols-subgrid')->toContain($wide.'*:col-span-full')
+            ->and($row->parentNode?->parentNode)->toBe($table)
+            ->and($class($row))->toContain($wide.'grid-cols-subgrid')->not->toContain($wide.'grid-cols-[')
+            // one cell per header column, in the header's order
+            ->and($xpath->query('./div', $row)->length)->toBe($xpath->query('./span', $head)->length);
+        // on a narrow card the sale switch sits top right of the name (row 1, column 2); on a wide one it must leave
+        // row 1 too, or it is placed first and the name lands under «Đang bán»
+        expect($class($xpath->query('./div', $row)->item(1)))->toContain('col-start-2 row-start-1')
+            ->toContain($wide.'col-start-auto')->toContain($wide.'row-start-auto');
+    }
+
+    $page
+        // the invitation card: the title and the switch share the first line while the card is under the board's
+        // 480px page width (inner 445px or less), the explanation takes the next line; wider, the text and the switch stand side by side
+        ->assertSee('<section class="min-w-0 rounded-md border border-border bg-surface shadow-card @container/inv', false)
+        ->assertSeeInOrder([
+            '@max-[27.875rem]/inv:flex-wrap',
+            '@max-[27.875rem]/inv:contents',
+            '@max-[27.875rem]/inv:flex-[1_1_9em]',
+            __('admin.plans_inv_title'),
+            '@max-[27.875rem]/inv:order-2 @max-[27.875rem]/inv:basis-full',
+            __('admin.plans_inv_sub'),
+            '@max-[27.875rem]/inv:order-1',
+            'role="switch"',
+        ], false);
 });

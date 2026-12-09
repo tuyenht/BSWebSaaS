@@ -17,7 +17,7 @@ use Illuminate\Support\Facades\DB;
 beforeEach(function (): void {
     seedTenancy(); // tenant 1 owns sites 1 (a.test) and 2 (b.test)
     DB::connection('pgsql_admin')->statement('truncate audit_logs restart identity');
-    DB::connection('pgsql_admin')->statement('delete from plans');
+    deleteAllPlans();
     Cache::flush();
 });
 

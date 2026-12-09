@@ -27,7 +27,7 @@ beforeEach(function (): void {
          site_locales, site_modules, site_features, content_sections, domains, sites, tenants,
          tenant_users, users restart identity cascade'
     );
-    DB::connection('pgsql_admin')->statement('delete from plans');
+    deleteAllPlans();
     truncateRbac();
 });
 

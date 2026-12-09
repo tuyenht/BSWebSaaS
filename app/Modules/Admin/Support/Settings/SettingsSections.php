@@ -10,6 +10,8 @@ use App\Modules\Admin\Support\GeneralSettingsStore;
  * Which stored values belong to which settings section: what its "Cập nhật lần cuối" line reads
  * and what "Khôi phục mặc định" clears. A section holds any of
  *   settings     — site_settings rows [group, key]; a reset deletes them, so the defaults apply;
+ *   defaults     — "group.key" of a `settings` row → the value a reset writes into it instead of
+ *                  deleting it, where the row exists (one whose mere presence the storefront reads);
  *   profile      — site_profiles columns → the value a reset writes (the column's default);
  *   translations — site_profile_translations columns a reset empties in every language;
  *   keys         — single keys of a site_settings row [group, key, [names]]; a reset removes just those
@@ -22,7 +24,7 @@ use App\Modules\Admin\Support\GeneralSettingsStore;
  */
 final class SettingsSections
 {
-    /** @var array<string, array{settings?: list<array{0: string, 1: string}>, profile?: array<string, mixed>, translations?: list<string>, keys?: list<array{0: string, 1: string, 2: list<string>}>, brand_keys?: list<string>}> */
+    /** @var array<string, array{settings?: list<array{0: string, 1: string}>, defaults?: array<string, array<string, mixed>>, profile?: array<string, mixed>, translations?: list<string>, keys?: list<array{0: string, 1: string, 2: list<string>}>, brand_keys?: list<string>}> */
     public const array SECTIONS = [
         'general' => [
             'settings' => [['general', 'timezone'], ['general', 'date_format']],
@@ -56,7 +58,13 @@ final class SettingsSections
         'general_region' => ['settings' => [['general', 'timezone'], ['general', 'date_format']]],
         'seo_rules' => ['keys' => [['seo', 'config', ['template', 'indexable', 'sitemap', 'robots']]]],
         'floating_contact' => ['settings' => [['storefront', 'floating_contact']]],
-        'verification' => ['settings' => [['storefront', 'verification']]],
+        // the ownership codes and the website-wide tracking choices; the tools (site_integrations) hold tokens, so a reset keeps them.
+        // The tracking choices go back to their defaults rather than away: a page reads the website's Google tools only where
+        // that row exists (Storefront\Tracking\GoogleTag), so deleting it would silence every tag of a tool still switched on.
+        'verification' => [
+            'settings' => [['storefront', 'verification'], ['tracking', 'config']],
+            'defaults' => ['tracking.config' => ['consent_mode' => 'mode', 'server_side' => false, 'consent_off_at' => null]],
+        ],
         // The mode, and the phone menu's products tab (one key of the header setting) saved on the same page.
         'catalog' => ['settings' => [['catalog', 'mode']], 'keys' => [['storefront', 'header', ['drawer_products']]]],
         'admin_theme' => ['settings' => [['admin_theme', 'config']]],
@@ -66,7 +74,7 @@ final class SettingsSections
     public const array MEDIA_COLUMNS = ['logo_media_id', 'logo_dark_media_id', 'favicon_media_id', 'og_image_media_id'];
 
     /**
-     * @return array{settings: list<array{0: string, 1: string}>, profile: array<string, mixed>, translations: list<string>, keys: list<array{0: string, 1: string, 2: list<string>}>, brand_keys: list<string>}
+     * @return array{settings: list<array{0: string, 1: string}>, defaults: array<string, array<string, mixed>>, profile: array<string, mixed>, translations: list<string>, keys: list<array{0: string, 1: string, 2: list<string>}>, brand_keys: list<string>}
      *
      * @throws SettingsChangeRejected
      */
@@ -76,6 +84,7 @@ final class SettingsSections
 
         return [
             'settings' => $definition['settings'] ?? [],
+            'defaults' => $definition['defaults'] ?? [],
             'profile' => $definition['profile'] ?? [],
             'translations' => $definition['translations'] ?? [],
             'keys' => $definition['keys'] ?? [],

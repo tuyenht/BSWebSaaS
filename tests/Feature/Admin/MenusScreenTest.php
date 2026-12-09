@@ -715,3 +715,13 @@ it('changes menus as before when no support session is open, and the screen show
         ->assertDontSee(__('menus.ui_support_banner'))
         ->assertViewHas('support', false));
 });
+
+it('keeps the words on the language list button at every width, as the board draws it', function (): void {
+    $html = (string) $this->actingAs($this->editor->fresh())->get('http://a.test/admin/menus')->assertOk()->getContent();
+
+    $tip = e(__('menus.ui_langs_tip'));
+    expect(preg_match('/aria-label="'.preg_quote($tip, '/').'"[^>]*>(.*?)<\/button>/s', $html, $button))->toBe(1)
+        // The words wrap inside the button when it is narrow; no width hides them.
+        ->and(preg_match('/<span class="([^"]*)">'.preg_quote(e(__('menus.ui_langs')), '/').'<\/span>/', $button[1], $words))->toBe(1)
+        ->and($words[1])->not->toContain('hidden');
+});
