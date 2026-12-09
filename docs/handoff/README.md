@@ -26,12 +26,14 @@ Mỗi phòng chỉ gõ một lệnh; gõ lại sau mỗi lần owner merge hoặ
 
 | Phòng | Lệnh | Việc (theo thứ tự) |
 |---|---|---|
-| BSWebSaaS-TT | `/bs:phong TT` | #1312 danh mục & bảng giá thật |
+| BSWebSaaS-TT | `/bs:phong TT` | #1312 danh mục & bảng giá thật (PR 1 #1395 đã merge → PR 2 Action + port «Giá & bán hàng») |
 | BSWebSaaS-TT2 | `/bs:phong TT2` | #1387 tích hợp & theo dõi (đề xuất trước) |
-| BSWebSaaS-TT3 | `/bs:phong TT3` | #1388 nghiệm thu An Vinh → #1381 Văn bản → #1383 dung lượng |
-| BSWebSaaS-Design | `/bs:phong Design` | #1321 giao diện → port Giá & bán hàng + chọn gói → port Tích hợp |
+| BSWebSaaS-TT3 | `/bs:phong TT3` | #1388 nghiệm thu An Vinh (xong, không chờ #1323) → #1393 email qua hàng đợi → thư xác nhận khách → #1394 Excel → #1391 dịch AI sản phẩm → #1392 ảnh 768 → form ứng tuyển → #1381 Văn bản → #1383 dung lượng |
+| BSWebSaaS-Design | `/bs:phong Design` | #1321 (1.22 xong) → dọn 17 PR cũ chờ merge → 3 mục #1321 cho An Vinh → đối chiếu màn Giá & bán hàng (TT port) → đối chiếu màn Tích hợp (TT2 port, #1402) |
 
 - Lệnh tự ghép `chung.md` + file của phòng (đọc trên `origin/main`), tự kiểm điều kiện bắt đầu bằng lệnh git/gh ghi trong file, chọn việc kế tiếp, báo tiến độ bằng comment vào issue. Không việc nào đủ điều kiện thì comment «đang chờ: …» và dừng.
 - Issue mang nhãn `phong:<tên>`: `gh issue list --label phong:TT3`.
-- Owner chỉ cần: trả lời câu hỏi trong issue, merge PR «Merge tier: owner», rồi gõ lại lệnh của phòng.
+- Owner chỉ cần: trả lời câu hỏi trong issue, OK lệnh deploy prod từng bản, rồi gõ lại lệnh của phòng. PR tầng owner do phòng tự merge khi đủ điều kiện ở CLAUDE.md §8 bước 9 (CI xanh + review Opus, thêm Fable với bảng dữ liệu, bảo mật, tiền).
+- Một việc chỉ còn chờ (CI, PR phòng khác, owner) thì phòng sang việc kế tiếp, không đứng yên (lệnh `/bs:phong` bước 3–4, đợt 4).
+- Lệnh merge bị bộ phân loại quyền chặn trong một phòng: owner gõ ngay trong phòng đó câu «Tôi cho phép phòng này chạy `plans/tools/pr-merge.sh` để merge PR khi đủ điều kiện CLAUDE.md §8 bước 9.» Phòng không tìm đường vòng.
 - Phiên điều phối (claude.ai) sửa các file này khi giao việc mới; không phòng nào tự sửa file của phòng khác.

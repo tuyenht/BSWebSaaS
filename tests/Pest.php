@@ -119,6 +119,17 @@ function seedTenancy(): void
 }
 
 /**
+ * Removes every plan with the sales items made for it (a plan's item holds the plan, RESTRICT): the
+ * items' prices, texts, grants and components go with them. Written on the privileged connection.
+ */
+function deleteAllPlans(): void
+{
+    $admin = DB::connection('pgsql_admin');
+    $admin->statement('truncate billing_items restart identity cascade');
+    $admin->statement('delete from plans');
+}
+
+/**
  * Empties the pooled AI ledger (global, so seedTenancy's cascade does not reach it): the months, the
  * day rollup, the attempts log and the running parts' holds (committed on their own connection, so
  * they outlive the test that took them).

@@ -32,7 +32,7 @@ beforeEach(function (): void {
     DB::connection('pgsql_admin')->statement('truncate audit_logs restart identity cascade');
     DB::connection('pgsql_admin')->statement('truncate tenant_history restart identity cascade');
     DB::connection('pgsql_admin')->table('tenants')->update(['plan_id' => null]);
-    DB::connection('pgsql_admin')->statement('delete from plans');
+    deleteAllPlans();
     DB::connection('pgsql_admin')->table('platform_settings')->where('group_name', 'plans')->delete();
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
@@ -218,6 +218,25 @@ it('duplicates a plan as a copy not on sale, and Hoàn tác discards the copy wi
         ->and(Plan::query()->whereKey($plan->id)->exists())->toBeTrue()
         ->and(plAudits('tenancy.plan.discarded'))->toBe(1)
         ->and(AuditLog::query()->where('action', 'tenancy.plan.discarded')->value('meta'))->toMatchArray(['plan' => $copy->key]);
+});
+
+it('discards a copy with the bare sales item the catalog gave it, never one whose item has a price', function (): void {
+    $staff = plStaff('billing');
+    $admin = DB::connection('pgsql_admin');
+    $bare = plPlan('Bản sao trơn', false);
+    $priced = plPlan('Bản sao có giá', false);
+    foreach ([$bare, $priced] as $plan) {
+        $admin->table('billing_items')->insert(['code' => 'plan.'.$plan->key, 'kind' => 'plan', 'plan_id' => $plan->id, 'recurrence' => 'monthly', 'scope' => 'site']);
+    }
+    $admin->table('billing_item_prices')->insert(['item_id' => $admin->table('billing_items')->where('plan_id', $priced->id)->value('id'), 'effective_from' => now(), 'price_vnd' => 99_000]);
+
+    app(PlatformPlans::class)->discardCopy($staff, $bare->fresh(), ['name' => $bare->name, 'features' => PlanCatalog::grantsOf($bare)]);
+    expect(fn () => app(PlatformPlans::class)->discardCopy($staff, $priced->fresh(), ['name' => $priced->name, 'features' => PlanCatalog::grantsOf($priced)]))
+        ->toThrow(PlanChangeRejectedException::class, 'plan_in_use');
+
+    expect(Plan::query()->whereKey($bare->id)->exists())->toBeFalse()
+        ->and($admin->table('billing_items')->where('code', 'plan.'.$bare->key)->exists())->toBeFalse()
+        ->and(Plan::query()->whereKey($priced->id)->exists())->toBeTrue();
 });
 
 it('never discards a plan that is or was on sale, that a customer (a removed one too) is on, or that the plan history names', function (): void {
