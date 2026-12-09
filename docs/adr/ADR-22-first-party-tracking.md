@@ -1,7 +1,7 @@
 # ADR‑22 — First‑party collector + fan‑out server‑side + Consent Mode v2 + `site_integrations`
 
-- **Trạng thái:** **Đề xuất (Draft)** — ĐÃ LAND design.md dòng 22 + v2.14 (khớp staging, không lệch) · **Deferred** cho An Vinh (brochure không bật). **Chạm schema + hạ tầng** → COUNCIL.
-- **Hiện thực:** pha thương mại (Wave 4). tracking‑domain suy từ `config('tenancy.base_domains')` (zero hardcode).
+- **Trạng thái:** **Chấp nhận (Accepted) 09/12/2026 cho website thu khách liên hệ (brochure)** — owner 08/12 23:54 ưu tiên theo dõi chuyển đổi; hội đồng và kế hoạch PR ở issue #1387. Phần thương mại (Quyết định 6) vẫn dự phòng, không dựng. Các điểm chốt khi hiện thực: mục «Chốt 09/12/2026» bên dưới; chỗ nào khác các Quyết định 1–5 thì mục đó thắng.
+- **Hiện thực:** từ 09/12/2026 theo kế hoạch PR ở #1387. tracking‑domain suy từ `config('tenancy.base_domains')` (zero hardcode).
 - **Liên quan:** ADR‑04 · ADR‑21 (CSP/nonce) · Forms/Turnstile · RLS đa tenant. **Nguồn spec:** `docs/tracking_integrations_spec.md`, `docs/tracking_storefront_impl.md`.
 
 ## Bối cảnh
@@ -34,5 +34,16 @@
 - `CollectorHardeningTest` — rate‑limit/size/schema/CORS; re‑validate config server (id regex, webhook scheme, provider allow‑list).
 - `PreviewNoTrackingTest` — admin preview không bắn event.
 
+## Chốt 09/12/2026 (hội đồng #1387, bản 3)
+1. **Không sGTM.** Collector là route `POST /_e` trên chính tên miền của website (kiểu `/_view`, `/_click`: không phiên, không CSRF) → hàng đợi Valkey/Horizon → job gửi Meta CAPI / GA4 MP / TikTok Events API. Không có tên miền theo dõi riêng (CNAME); bảng thiết kế có ô này, khi port bỏ và ghi là chỗ lệch.
+2. **Không kho sự kiện.** Sự kiện không ghi Postgres. Sức khỏe đếm trong Valkey; mỗi ngày gộp một dòng `tracking_daily_stats(site_id, provider, day, sent, failed)`.
+3. **Collector chỉ nhận lượt xem/bấm.** Từ chối tên sự kiện khách liên hệ/chuyển đổi và mọi trường dữ liệu cá nhân. Origin đúng host, ≤ 4 KB, danh sách tên sự kiện, giới hạn tốc độ theo IP + website, trả 204.
+4. **Sự kiện khách liên hệ chỉ gửi từ máy chủ** (FormSubmissionController). Lý do: trang sau khi gửi biểu mẫu mang cookie phiên nên không in thẻ trình duyệt (SiteEmbedCode). Nguồn gắn từ cookie first-party mà request mang theo (`_ga`/`_ga_<id>`, `_fbp`/`_fbc`, `_ttp`) và trạng thái đồng ý; không có thì không gửi nền tảng đó. `event_id` chung cho pixel và API (Meta, TikTok tự gộp); máy chủ chặn gửi lại bằng `SETNX` 48 giờ. Dữ liệu cá nhân băm SHA-256 trước khi vào hàng đợi; job gọi API ngoài transaction.
+5. **Đồng ý:** nhóm cần thiết / đo lường / quảng cáo / chức năng. Thẻ đo lường Google chạy Consent Mode v2 mặc định `denied`; thẻ quảng cáo chế độ cơ bản (không tải trước khi đồng ý). Kiểm đồng ý và GPC trong trình duyệt (trang được cache ở edge). Bản ghi kiểm chứng: `consent_notices` (bản chụp nội dung banner theo locale, version) + `consent_records` (lựa chọn, GPC, nguồn, thời điểm); thu quyền UPDATE, DELETE chỉ cho dòng quá 36 tháng (policy RLS restrictive). «Tắt hỏi» chỉ miễn hỏi cho đo lường không định danh, có xác nhận + nhật ký kiểm toán. Banner trên website khách: chờ owner thiết kế.
+6. **`site_integrations`:** `secret_enc` mã hóa bằng `SecretCipher`, `secret_last4`; `position/strategy/consent_category` lấy từ registry công cụ trong mã, không lưu theo dòng. Thiết lập cấp website ở `site_settings` nhóm `tracking`. Khóa bí mật không vào thuộc tính Livewire, cache hay payload job.
+7. **Khóa gói:** `tracking.integrations` (mọi gói; gồm gửi sự kiện khách liên hệ từ máy chủ) và **`tracking.server_side`** (bản sao máy chủ cho lượt xem/bấm, sức khỏe + gửi thử, webhook CRM, báo chuyển đổi offline) — miễn phí hay bán thêm do cấu hình gói.
+8. **Attribution:** bảng `lead_attributions` (cột thật cho click-id, first/last touch JSONB, đồng ý quảng cáo lúc gửi), không nhét vào `form_submissions.data`. Báo «khách đã chốt» lên nền tảng để sau: cần trạng thái mới cho khách liên hệ (bảng thiết kế chưa có) và OAuth Google Ads.
+9. **Webhook CRM:** HMAC-SHA256 + mốc thời gian, thử lại, chặn SSRF (https, ghim IP đã phân giải, chặn dải nội bộ/link-local/metadata, không theo chuyển hướng, giới hạn thời gian/kích thước); gửi `ulid`, không gửi id số.
+
 ## Phụ thuộc
-ADR‑21 (CSP/nonce). Deferred đến Wave 4; An Vinh GĐ1 không bật (chỉ giữ Draft + schema dự phòng nếu gộp Wave 0).
+ADR‑21 (CSP; nonce và `spatie/laravel-csp` đã bỏ — xem ADR-21 mục «Chốt 09/12/2026»).
