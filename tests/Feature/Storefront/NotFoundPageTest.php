@@ -79,7 +79,7 @@ it('shows each site its own header, footer and menus on a 404, never the other s
             ->toContain('class="site-footer"')
             ->toContain('<p class="sf-404__code">404</p>')
             ->toContain('<h1 class="sf-404__title">Không tìm thấy trang này</h1>')
-            ->toContain('<p class="sf-404__text">Trang bạn tìm có thể đã đổi địa chỉ hoặc không còn.</p>')
+            ->toContain('<p class="sf-404__text">Trang bạn tìm có thể đã đổi địa chỉ hoặc không còn. Thử tìm trong website, hoặc xem các mục bên dưới.</p>')
             ->toContain('<a class="sf-404__btn sf-404__btn--home" href="/">Về Trang Chủ</a>');
         expect(substr_count($html, '<h1'))->toBe(1);
         foreach ($own as $text) {
@@ -108,6 +108,8 @@ it('leaves out the suggestions when the main menu has no links and the contact b
     $html = $this->get('http://b.test/khong-co-trang-nay')->assertNotFound()->getContent();
 
     expect($html)->toContain('Không tìm thấy trang này')
+        ->toContain('<p class="sf-404__text">Trang bạn tìm có thể đã đổi địa chỉ hoặc không còn.</p>')
+        ->not->toContain('xem các mục bên dưới')
         ->not->toContain('sf-404__more')
         ->toContain('Về Trang Chủ')
         ->not->toContain('sf-404__btn--contact');
@@ -142,6 +144,7 @@ it('suggests at most five links next to the home and contact buttons, under the 
         ->and($list[1] ?? '')->toContain('Ấn phẩm hè')->toContain('Ba')->not->toContain('Bốn')
         ->and(substr_count($html, 'class="sf-404__btn'))->toBe(2)
         ->and($html)->toContain('Liên hệ Ánh Kim Hà</a>')
+        ->toContain('<p class="sf-404__text">Trang bạn tìm có thể đã đổi địa chỉ hoặc không còn. Thử tìm trong website, hoặc xem các mục bên dưới.</p>')
         ->toMatch('~<div class="sf-404__search">\s*<form class="sf-sform" role="search" action="/tim-kiem" method="get" data-suggest="/tim-kiem/goi-y" data-suggest-js="~')
         ->and(strpos($html, 'class="sf-404__search"'))->toBeLessThan(strpos($html, 'sf-404__btn--home'));
 });

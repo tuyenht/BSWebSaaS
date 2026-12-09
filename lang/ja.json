@@ -5553,6 +5553,7 @@
     "storefront.not_found.title": "ページが見つかりません",
     "storefront.not_found.heading": "このページが見つかりません",
     "storefront.not_found.message": "お探しのページは移動したか、削除された可能性があります。",
+    "storefront.not_found.hint": "サイト内を検索するか、下の項目からお選びください。",
     "storefront.not_found.home": "ホームに戻る",
     "storefront.not_found.contact": ":nameへのお問い合わせ",
     "storefront.not_found.suggest": "お探しのページはこちらかもしれません",

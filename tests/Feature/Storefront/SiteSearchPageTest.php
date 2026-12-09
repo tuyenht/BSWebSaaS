@@ -378,7 +378,7 @@ it('draws the header’s magnifier after the menu behind a line, and the panel a
         ->toContain('<form class="sf-sform sf-sform--panel" role="search" action="/tim-kiem" method="get" data-suggest="/tim-kiem/goi-y" data-suggest-js="')
         ->toContain('placeholder="Tìm sản phẩm, dịch vụ, dự án, tin tức…" aria-label="Tìm trong website"')
         ->toContain('maxlength="100"')
-        ->toContain('<button type="submit" class="sf-sfield__go">Tìm</button>')
+        ->toContain('<button type="submit" class="sf-sfield__go">Tìm kiếm</button>')
         ->toContain('aria-label="Đóng tìm kiếm" data-search-close>')
         ->toContain('<p class="sf-spanel__label" id="sf-search-quick" data-search-quick>Gợi ý nhanh</p>')
         ->toContain('<li><a class="sf-schip" href="/san-pham">Sản phẩm</a></li>');

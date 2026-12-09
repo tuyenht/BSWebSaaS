@@ -5553,6 +5553,7 @@
     "storefront.not_found.title": "找不到页面",
     "storefront.not_found.heading": "找不到此页面",
     "storefront.not_found.message": "该页面可能已更改地址或已不存在。",
+    "storefront.not_found.hint": "试试在网站内搜索，或查看下方的栏目。",
     "storefront.not_found.home": "返回首页",
     "storefront.not_found.contact": "联系:name",
     "storefront.not_found.suggest": "您可能在找",

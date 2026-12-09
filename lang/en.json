@@ -5553,6 +5553,7 @@
     "storefront.not_found.title": "Page not found",
     "storefront.not_found.heading": "We can’t find this page",
     "storefront.not_found.message": "The page may have moved or no longer exists.",
+    "storefront.not_found.hint": "Try searching this website, or pick a section below.",
     "storefront.not_found.home": "Back to the home page",
     "storefront.not_found.contact": "Contact :name",
     "storefront.not_found.suggest": "You might be looking for",
