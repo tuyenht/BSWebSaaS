@@ -7152,7 +7152,6 @@
     "admin.int.switch_aria": ":state:name",
     "admin.int.field_aria": ":name 的:field",
     "admin.int.valid": "有效",
-    "admin.int.how": "在哪里获取验证码？",
     "admin.int.open_page": "打开对应页面",
     "admin.int.create_new": "还没有账号？去创建",
     "admin.int.status_added": "已添加验证标签",

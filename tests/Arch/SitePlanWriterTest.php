@@ -16,8 +16,8 @@ use Illuminate\Support\Facades\File;
  *   - an array key `'plan_id' =>` or compact('plan_id') in a statement that names a website or a
  *     customer (the models, the tables, the usual variables), or that calls a writing method
  *     (update, fill, forceFill, create, insert, upsert…) on anything else, whatever its name;
- *   - an assignment to `->plan_id` or to `['plan_id']` (a model's array access), setAttribute or
- *     offsetSet('plan_id', …), or the plan relation's associate/dissociate, on any object;
+ *   - an assignment to `->plan_id`, to `->{'plan_id'}` or to `['plan_id']` (a model's array access),
+ *     setAttribute or offsetSet('plan_id', …), or the plan relation's associate/dissociate, on any object;
  *   - raw SQL that updates or inserts into sites or tenants and names plan_id.
  * A statement that names another table whose rows carry a plan_id of their own (plan grants, sales
  * items, AI economics) is left out of the first two. A coarse tripwire: it sees the literal spellings
@@ -120,6 +120,10 @@ function sitePlanWrites(string $code): array
             } elseif ($token->is(T_STRING) && $token->text === 'plan_id' && $prev !== null && $prev->is([T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR])
                 && $next !== null && ($next->text === '=' || $next->is(T_COALESCE_EQUAL))) {
                 $hits[] = "assignment @ {$token->line}";
+            } elseif ($token->is(T_CONSTANT_ENCAPSED_STRING) && trim($token->text, '\'"') === 'plan_id' && ($prev->text ?? '') === '{'
+                && ($statement[$i - 2] ?? null)?->is([T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR])
+                && ($next->text ?? '') === '}' && (($statement[$i + 2]->text ?? '') === '=' || ($statement[$i + 2] ?? null)?->is(T_COALESCE_EQUAL))) {
+                $hits[] = "dynamic property @ {$token->line}";
             } elseif ($token->is(T_CONSTANT_ENCAPSED_STRING) && trim($token->text, '\'"') === 'plan_id' && ($prev->text ?? '') === '['
                 && ($next->text ?? '') === ']' && (($statement[$i + 2]->text ?? '') === '=' || ($statement[$i + 2] ?? null)?->is(T_COALESCE_EQUAL))) {
                 $hits[] = "array access @ {$token->line}";
@@ -202,6 +206,9 @@ it('catches each way of writing the plan', function (string $source): void {
     'array access' => ["\$site['plan_id'] = \$p;\n\$site->save();"],
     'array access under any name' => ["\$row['plan_id'] ??= \$p;"],
     'offsetSet' => ["\$row->offsetSet('plan_id', \$p);"],
+    'a dynamic property' => ["\$site->{'plan_id'} = \$p;\n\$site->save();"],
+    'a dynamic property in double quotes, by ??=' => ['$row->{"plan_id"} ??= $p;'],
+    'a dynamic property through ?->' => ["\$row?->{'plan_id'} = \$p;"],
 ]);
 
 it('lets reads and other tables\' plan columns through', function (string $source): void {
@@ -219,6 +226,8 @@ it('lets reads and other tables\' plan columns through', function (string $sourc
     'a helper building a sales item' => ["\$id = \$this->item(\$code, ['kind' => 'plan', 'plan_id' => \$planId]);"],
     'a read by array access' => ["\$plan = \$site['plan_id'];"],
     'a comparison by array access' => ["if (\$row['plan_id'] === \$id) { return; }"],
+    'a read by dynamic property' => ["\$plan = \$site->{'plan_id'};"],
+    'a comparison by dynamic property' => ["if (\$row->{'plan_id'} === \$id) { return; }"],
     'an AI usage row' => ["AiUsageDaily::query()->upsert([['site_id' => \$s, 'plan_id' => \$p, 'words' => \$w]], ['site_id'], ['words']);"],
     'an AI task route' => ["DB::table('ai_task_routes')->insert(['task' => \$t, 'plan_id' => \$p]);"],
     'history rows' => ["TenantHistory::query()->create(['tenant_id' => \$customer->id, 'from_plan_id' => \$was, 'to_plan_id' => \$to]);"],

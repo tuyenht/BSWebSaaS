@@ -326,6 +326,28 @@ it('counts the languages bought when the dialog says whether a lower language li
         ->assertSee(__('admin.psites.feat_low_used_keep_limit', ['used' => $used, 'n' => '2']), false);
 });
 
+it('reads a website\'s features from the plan it carries, and the whole customer\'s from the customer\'s plan', function (): void {
+    $admin = DB::connection('pgsql_admin');
+    $customer = (int) $admin->table('tenants')->where('id', 1)->value('plan_id');
+    $admin->table('plan_features')->insert(['plan_id' => $customer, 'feature_key' => 'sites.max', 'value' => json_encode(4)]);
+    // website A carries a plan its customer is not on
+    $own = (int) $admin->table('plans')->insertGetId(['key' => 'rieng', 'name' => 'Gói riêng', 'is_active' => true, 'sort_order' => 1, 'created_at' => now(), 'updated_at' => now()]);
+    $admin->table('plan_features')->insert([
+        ['plan_id' => $own, 'feature_key' => 'locales.max', 'value' => json_encode(5)],
+        ['plan_id' => $own, 'feature_key' => 'sites.max', 'value' => json_encode(9)],
+    ]);
+    $admin->table('sites')->where('id', 1)->update(['plan_id' => $own]);
+    $staff = sftStaff('super_admin');
+
+    $rows = collect(Livewire::actingAs($staff)->test(Features::class, ['ulid' => $this->ulid])->viewData('rows'))->keyBy('key');
+
+    expect($rows['locales.max']['plan'])->toBe(5)
+        ->and($rows['locales.max']['value'])->toBe(5)
+        ->and($rows['sites.max']['plan'])->toBe(4)
+        ->and(sftState('locales.max'))->toBe([5, null]);
+    $this->actingAs($staff)->get(sftHost().'/sites/'.$this->ulid)->assertOk()->assertSee('Gói riêng');
+});
+
 it('answers an unknown website with not found', function (): void {
     Livewire::actingAs(sftStaff('super_admin'))->test(Features::class, ['ulid' => (string) Str::ulid()])->assertNotFound();
 });

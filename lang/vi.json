@@ -7152,7 +7152,6 @@
     "admin.int.switch_aria": ":state :name",
     "admin.int.field_aria": ":field của :name",
     "admin.int.valid": "Hợp lệ",
-    "admin.int.how": "Cách lấy mã?",
     "admin.int.open_page": "Mở đúng trang",
     "admin.int.create_new": "Chưa có? Tạo mới",
     "admin.int.status_added": "Đã thêm thẻ xác minh",

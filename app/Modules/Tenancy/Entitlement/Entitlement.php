@@ -17,6 +17,12 @@ use LogicException;
  * checked BEFORE RBAC + RLS. Fail-closed — CurrentSite is resolved fresh each call, and no
  * context means no entitlement. A SCOPED binding: the module keys are remembered per site for one
  * request/job (the admin nav and the page ask the same question) and flushed with it under Octane.
+ *
+ * Which plan: a feature one website holds is read from the plan the website carries
+ * (`sites.plan_id`), else, while it carries none yet, from its customer's (`tenants.plan_id`). A
+ * feature of the whole customer (`scope` tenant: the AI words, how many websites) is read from the
+ * customer's plan alone. ChangeCustomerPlan and ProvisionSite keep every website on its customer's
+ * plan, so the two agree; the fallback covers a website the release backfill has not reached.
  */
 final class Entitlement
 {
@@ -80,7 +86,7 @@ final class Entitlement
 
     /**
      * Is a boolean feature granted to the current site? Resolves a per-site override first, then
-     * the tenant's plan grant, then the registry default (fail-closed: unknown/ungranted → false).
+     * its plan's grant, then the registry default (fail-closed: unknown/ungranted → false).
      */
     public function featureEnabled(string $key): bool
     {
@@ -90,8 +96,9 @@ final class Entitlement
     /**
      * The resolved value of a feature for the current site — a boolean grant or a numeric limit,
      * coerced to the kind the FeatureRegistry declares. Resolution order:
-     *   per-site override (site_features, RLS-scoped) → tenant's plan grant (plan_features)
-     *   → registry default. No site context → the registry default (fail-closed baseline).
+     *   per-site override (site_features, RLS-scoped) → the plan's grant (plan_features: the
+     *   website's plan, or the customer's for a customer-wide feature) → registry default.
+     *   No site context → the registry default (fail-closed baseline).
      */
     public function featureValue(string $key): bool|int
     {
@@ -104,7 +111,7 @@ final class Entitlement
         // A per-site override wins over the plan (BelongsToSite scopes it to the current site) —
         // for a feature one website can hold. A customer-wide one is the plan's alone, whatever a
         // stray override row says.
-        if ((FeatureRegistry::all()[$key]['scope'] ?? 'site') === 'site') {
+        if (! self::customerWide($key)) {
             $override = SiteFeature::query()->where('feature_key', $key)->first();
             if ($override !== null) {
                 return $this->coerce($override->value, $key);
@@ -116,7 +123,7 @@ final class Entitlement
             return FeatureRegistry::default($key);
         }
 
-        return $this->planValue($this->planIdOf($current->id()), $key);
+        return $this->planValue($this->planIdOf($current->id(), $key), $key);
     }
 
     /**
@@ -139,7 +146,7 @@ final class Entitlement
 
         $max = $own->has(self::LOCALES_MAX)
             ? $this->coerce($own->get(self::LOCALES_MAX)?->value, self::LOCALES_MAX)
-            : $this->planValue($this->planIdOf($current->id()), self::LOCALES_MAX);
+            : $this->planValue($this->planIdOf($current->id(), self::LOCALES_MAX), self::LOCALES_MAX);
         $extra = $own->has(self::LOCALES_EXTRA)
             ? $this->coerce($own->get(self::LOCALES_EXTRA)?->value, self::LOCALES_EXTRA)
             : FeatureRegistry::default(self::LOCALES_EXTRA);
@@ -156,13 +163,25 @@ final class Entitlement
         return max(1, $max) + max(0, $extra);
     }
 
-    /** The plan of the site's customer, or null. sites/tenants are global (D6) so this join is context-free. */
-    private function planIdOf(int $siteId): mixed
+    /**
+     * The plan $key is read from for the site, or null: the one the website carries, else its
+     * customer's (customerWide(): the customer's alone). One query, as before the website carried a
+     * plan. sites/tenants are global (D6) so this join is context-free; a website in the trash
+     * answers null (Site's soft-delete scope).
+     */
+    private function planIdOf(int $siteId, string $key): mixed
     {
         return Site::query()
             ->whereKey($siteId)
             ->join('tenants', 'sites.tenant_id', '=', 'tenants.id')
-            ->value('tenants.plan_id');
+            ->selectRaw(self::customerWide($key) ? 'tenants.plan_id' : 'coalesce(sites.plan_id, tenants.plan_id) as plan_id')
+            ->value('plan_id');
+    }
+
+    /** Whether $key belongs to the whole customer (`scope` tenant) rather than to one website. */
+    private static function customerWide(string $key): bool
+    {
+        return (FeatureRegistry::all()[$key]['scope'] ?? 'site') !== 'site';
     }
 
     /**
@@ -180,7 +199,8 @@ final class Entitlement
      * featureValue() as one SQL expression, for a caller that reads a limit in the same statement as
      * its own counts (users.max, read with the website's headcount under one lock). The resolution
      * order is featureValue()'s: the current site's override (a feature one website can hold), else
-     * its customer's plan grant — a scalar jsonb subquery, NULL when neither holds a value (and for a
+     * its plan's grant (the website's, else its customer's; the customer's for a customer-wide
+     * feature) — a scalar jsonb subquery, NULL when neither holds a value (and for a
      * website in the trash, as Site's soft-delete scope makes featureValue() fall back to the
      * default). Pass what it yields to valueFrom(). The current site's id is bound explicitly; the
      * override's table is RLS-scoped to it as well.
@@ -197,11 +217,13 @@ final class Entitlement
         }
         $siteId = $current->id();
 
-        $plan = 'select pf.value from sites s join tenants t on t.id = s.tenant_id
-            join plan_features pf on pf.plan_id = t.plan_id and pf.feature_key = ?
-            where s.id = ? and s.deleted_at is null';
+        $customerWide = self::customerWide($key);
+        $planOf = $customerWide ? 't.plan_id' : 'coalesce(s.plan_id, t.plan_id)';
+        $plan = "select pf.value from sites s join tenants t on t.id = s.tenant_id
+            join plan_features pf on pf.plan_id = {$planOf} and pf.feature_key = ?
+            where s.id = ? and s.deleted_at is null";
 
-        if ((FeatureRegistry::all()[$key]['scope'] ?? 'site') !== 'site') {
+        if ($customerWide) {
             return ["({$plan})", [$key, $siteId]];
         }
 
