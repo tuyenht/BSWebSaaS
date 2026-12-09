@@ -65,7 +65,7 @@ final class Edit extends Component
 
     public bool $tried = false;
 
-    /** The refusal shown above the form: name_required · num · unknown_feature · wrong_kind · changed */
+    /** The refusal shown above the form: name_required · num · unknown_feature · wrong_kind · plan_not_ready · plan_composed · changed */
     #[Locked]
     public string $error = '';
 
@@ -228,9 +228,10 @@ final class Edit extends Component
             abort(403);
         } catch (PlanChangeRejectedException|FeatureChangeRejectedException $e) {
             $this->error = match (true) {
-                $e->reason === 'plan_changed' => 'changed',
-                in_array($e->reason, ['name_required', 'unknown_feature', 'wrong_kind'], true) => $e->reason,
-                default => 'wrong_kind',
+                // a plan removed meanwhile reads as one changed elsewhere: reload and see
+                in_array($e->reason, ['plan_changed', 'unknown_plan'], true) => 'changed',
+                in_array($e->reason, ['name_required', 'unknown_feature', 'wrong_kind', 'plan_not_ready', 'plan_composed'], true) => $e->reason,
+                default => 'changed',
             };
 
             return false;

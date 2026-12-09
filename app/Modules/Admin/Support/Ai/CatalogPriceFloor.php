@@ -13,7 +13,8 @@ use Illuminate\Support\Facades\DB;
  * The price floor of a sales item from the costs staff record (billing_item_costs, the cost row in force
  * at the date asked), before tax (billing-pricing-spec §4, §12.2, §12.6, §12.11):
  *
- *  - a feature: its marginal cost;
+ *  - a feature: its marginal cost; none for a feature included in every plan («Miễn phí ở mọi gói»): it is
+ *    sold at 0 (§12.6), and its cost counts in the floor of every plan instead;
  *  - an AI pack: its worst-case cost × 1.5;
  *  - a plan: Σ its components' marginal cost × qty, plus the cost of every feature included in all
  *    plans (§12.6: «có tính vào giá sàn qua chi phí biên»), plus the cost of the AI it includes × 1.5.
@@ -33,14 +34,16 @@ final class CatalogPriceFloor implements PriceFloor
 
     public function floorFor(string $itemCode, CarbonImmutable $at): ?int
     {
-        $item = DB::table('billing_items')->where('code', $itemCode)->first(['id', 'kind', 'plan_id']);
+        $item = DB::table('billing_items')->where('code', $itemCode)->first(['id', 'kind', 'plan_id', 'is_included_everywhere']);
         if ($item === null) {
             return null;
         }
         $id = Cast::int($item->id);
+        // the same instant in UTC: a date is bound to the query without its offset
+        $at = $at->utc();
 
         return match ($item->kind) {
-            'feature' => $this->cost($id, $at),
+            'feature' => (bool) $item->is_included_everywhere ? null : $this->cost($id, $at),
             'ai_pack' => self::aiMarkup($this->cost($id, $at)),
             'plan' => $this->planFloor($id, Cast::int($item->plan_id), $at),
             default => null,

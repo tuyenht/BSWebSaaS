@@ -11,6 +11,7 @@ use App\Modules\Tenancy\Events\PlanSaved;
 use App\Modules\Tenancy\Events\PlansReordered;
 use App\Modules\Tenancy\Exceptions\FeatureChangeRejectedException;
 use App\Modules\Tenancy\Exceptions\PlanChangeRejectedException;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -96,9 +97,11 @@ final class KeepPlanItemInStep
             return false;
         }
 
-        $componentSoon = DB::table('billing_plan_items as pi')
-            ->join('billing_items as f', 'f.id', '=', 'pi.feature_item_id')
-            ->where('pi.plan_item_id', $itemId)->where('f.is_coming_soon', true)->exists();
+        // the components read under a shared lock, in id order (after the plan row and its item: the
+        // catalog's lock order), so none becomes «Sắp có» between this check and the commit
+        $componentSoon = DB::table('billing_items')
+            ->whereIn('id', fn (Builder $q): Builder => $q->select('feature_item_id')->from('billing_plan_items')->where('plan_item_id', $itemId))
+            ->orderBy('id')->sharedLock()->pluck('is_coming_soon')->contains(fn (mixed $soon): bool => (bool) $soon);
         if ($componentSoon) {
             return false;
         }

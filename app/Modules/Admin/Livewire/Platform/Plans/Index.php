@@ -447,8 +447,13 @@ final class Index extends Component
             return true;
         } catch (AuthorizationException) {
             abort(403);
-        } catch (PlanChangeRejectedException|FeatureChangeRejectedException) {
-            $this->say(Cast::string(__($refused)), null, 'error');
+        } catch (PlanChangeRejectedException|FeatureChangeRejectedException $e) {
+            // what the plan's sales catalog refuses has its own words; any other refusal is the caller's
+            $text = match ($e->reason) {
+                'plan_not_ready', 'plan_composed' => 'admin.plans_err_'.$e->reason,
+                default => $refused,
+            };
+            $this->say(Cast::string(__($text)), null, 'error');
 
             return false;
         }

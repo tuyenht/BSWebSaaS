@@ -589,3 +589,15 @@ it('lays the plan rows out in the header order on a wide card, and keeps the inv
             'role="switch"',
         ], false);
 });
+
+it('says in plain words why a plan its sales catalog does not allow yet cannot go on sale', function (): void {
+    $plan = plPlan('Sắp mở', false);
+    DB::connection('pgsql_admin')->table('billing_items')->where('plan_id', $plan->id)->update(['is_coming_soon' => true]);
+
+    Livewire::actingAs(plStaff('billing'))->test(Index::class)
+        ->call('toggleSold', $plan->key)
+        ->assertSet('toast', __('admin.plans_err_plan_not_ready'))
+        ->assertSet('toastTone', 'error');
+
+    expect($plan->fresh()->is_active)->toBeFalse();
+});

@@ -24,7 +24,8 @@ use stdClass;
  * force from its date. The rules are dated like prices, so they follow the price rules:
  *
  *  - from now or later (a minute of slack), one schedule at a time per step;
- *  - a smaller discount is a price rise for the group's customers: with `apply_to` `renewal` and
+ *  - a smaller discount than the step in force for the group's customers (the newest `renewal` row of
+ *    the step) is a price rise for them: with `apply_to` `renewal` and
  *    customers on any item of the group, it starts at least N days ahead (the platform's notice, §12.7 a;
  *    «đổi bậc qua lịch đổi giá có báo trước 15 ngày», §13.4 item 4). A new step, a larger discount, or
  *    a step for new buyers only may start today;
@@ -63,7 +64,8 @@ final readonly class ScheduleDiscountRule
             throw new CatalogChangeRejected('invalid', ['field' => 'apply_to']);
         }
         $now = CarbonImmutable::now();
-        $at = $from === null ? $now : CarbonImmutable::instance($from);
+        // the same instant in UTC: a date is bound to the query without its offset
+        $at = $from === null ? $now : CarbonImmutable::instance($from)->utc();
         if ($at->lt($now->subSeconds(self::SLACK_SECONDS))) {
             throw new CatalogChangeRejected('past');
         }
@@ -81,7 +83,9 @@ final readonly class ScheduleDiscountRule
                 if ((clone $step)->whereRaw('effective_from > now()')->exists()) {
                     throw new CatalogChangeRejected('schedule_pending', ['group' => $groupKey]);
                 }
-                $current = (clone $step)->whereRaw('effective_from <= now()')->orderByDesc('effective_from')->orderByDesc('id')->first();
+                // the step in force for customers already in the group: a `new_only` step never reaches them
+                $current = (clone $step)->where('apply_to', 'renewal')->whereRaw('effective_from <= now()')
+                    ->orderByDesc('effective_from')->orderByDesc('id')->first();
 
                 $notice = null;
                 if ($current instanceof stdClass && $discountBp < Cast::int($current->discount_bp) && $applyTo === 'renewal'

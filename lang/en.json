@@ -8153,6 +8153,8 @@
     "admin.plans_err_num": "Some boxes are not valid numbers — see the red lines below.",
     "admin.plans_err_unknown_feature": "A feature in the table no longer exists, so nothing was saved. Reload the page (what you typed will be lost), enter it again and save.",
     "admin.plans_err_wrong_kind": "A box got the wrong kind of value (on/off instead of a number), so nothing was saved. Reload the page and save again.",
+    "admin.plans_err_plan_not_ready": "This plan cannot go on sale yet: the plan or one of its features is marked \"Coming soon\", or its features are not yet what its sales catalog lists. Finish the plan in the sales catalog, then put it on sale.",
+    "admin.plans_err_plan_composed": "This plan's features come from its sales catalog, so they cannot be changed here. Change the features the plan is made of in the sales catalog.",
     "admin.plans_err_whole_number": "Enter a whole number, for example 3. Leave empty = the default.",
     "admin.plans_err_min": "At least :min :unit. Leave empty = the default.",
     "admin.plans_info_title": "Plan details",
