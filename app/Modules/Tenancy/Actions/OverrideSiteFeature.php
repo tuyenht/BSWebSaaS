@@ -89,6 +89,29 @@ final readonly class OverrideSiteFeature
     }
 
     /**
+     * Make a value a release step kept for the current website (its latest history row for $key is
+     * KeepSiteFeatures::REASON) the website's own, the value unchanged: one history row with $reason and
+     * no actor, so a plan bought later leaves it (KeepSiteFeatures::clear reads only the latest row).
+     * Whether the website held such a value; $dry only reads.
+     */
+    public function adopt(string $key, string $reason, bool $dry = false): bool
+    {
+        if (! $dry) {
+            self::lock($key);
+        }
+        // BelongsToSite scopes the read to the current website.
+        $stored = SiteFeature::query()->firstWhere('feature_key', $key)?->getAttribute('value');
+        if ((! is_bool($stored) && ! is_int($stored)) || ! $this->lastKept($key)) {
+            return false;
+        }
+        if (! $dry) {
+            $this->recordHistory($key, $stored, null, $reason);
+        }
+
+        return true;
+    }
+
+    /**
      * One change of a website's feature at a time, every caller included (the admin screens, the
      * console commands): a transaction-scoped lock on (current website, feature), taken before the
      * value is read. A row lock cannot do this, as it cannot hold a row that is not there yet.

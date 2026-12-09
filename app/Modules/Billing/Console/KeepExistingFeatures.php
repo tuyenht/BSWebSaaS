@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Billing\Console;
 
 use App\Modules\Billing\Support\Catalog;
+use App\Modules\Forms\Support\FormAttachments;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Actions\AddPlanFeatures;
 use App\Modules\Tenancy\Actions\KeepSiteFeatures;
@@ -17,7 +18,14 @@ use Illuminate\Support\Facades\DB;
  * Give the customers from before the sales catalog what they used freely before its feature keys existed
  * (billing-pricing-spec §12.3; #1312 recommendations 4 and 5): a switch on, the pages limit at its widest.
  * The keys default to off (or one page) for everyone else, so without this a customer would lose them the
- * day code starts checking one. Run once by the release that adds the keys, before any code reads them.
+ * day code starts checking one. Run by the release that adds the keys (`--in-use` with `forms.attachments`),
+ * before any code checks one (exception: that release already gates adding a new drawing or picture field,
+ * so until its run after the reload finishes a new such field may be refused; existing fields keep
+ * working), and again by the release that first checks one, before its code serves. For
+ * `forms.attachments` that is the release turning config('forms.attachments_by_plan') on: it runs
+ * `--in-use --key=forms.attachments` twice, before the reload (ONEOFFS_PRE) and again after it, because a
+ * website with no plan may have added drawing or picture fields meanwhile under the website pass's value,
+ * which a plan bought later takes away until `--in-use` makes it the website's own.
  *
  *  - every plan the catalog did not compose (its sales item has no component and no grant of its own, or
  *    it has no item: the plans from before the catalog), customers on it or not, gets each key it does not
@@ -29,11 +37,22 @@ use Illuminate\Support\Facades\DB;
  *    which marks it in the customer's history; a plan change later takes such values away again, so the
  *    plan bought decides). One short transaction per website in its own tenant context, websites read in
  *    batches of 1,000 ids.
+ *  - with `--in-use` only, before both, for `forms.attachments`: every website, trashed ones too, whose forms
+ *    have a file field of the kinds it gates (drawings, pictures; FormAttachments::inUse) gets the key on as
+ *    its own value whatever plan it is on (KeepSiteFeatures::keepInUse; a value the website pass gave it
+ *    earlier included), a value no plan change takes away: what a website uses keeps working. Such a value
+ *    is for the websites using the kinds when a release that names the flag runs (the one adding the key
+ *    and the one turning the switch on); a run without it never gives one, so a website that adds such a
+ *    field through its plan afterwards keeps the plan's answer. One short transaction per website in its own tenant context, batches of 1,000 ids. The website
+ *    pass then leaves the key out for those websites, so none is counted twice. The release turning the switch
+ *    on must fence this pass so a website whose plan granted the key, and that added a field while the switch
+ *    was off, does not get a lasting value it would keep after a downgrade.
  *
  * A value already stored, on a plan or a website, is kept whatever it is (staff may have set it), so a
  * second run writes nothing. `--dry-run` writes nothing and ends with one line: the number of values a real
  * run would add, plans and websites together (what the release step compares; 0 after a real run). A real
- * run ends with the number it added. `--key` limits the run to some of the keys.
+ * run ends with the number it added. `--key` limits the run to some of the keys; `--in-use` needs
+ * `forms.attachments` among them.
  *
  * The AI images (`ai.images_monthly`) are not written: nothing uses them yet, and a plan from before the
  * catalog keeps its 0.
@@ -45,6 +64,7 @@ final class KeepExistingFeatures extends Command
     /** Each key and what a customer from before it had: no limit on it. */
     public const array KEPT = [
         'contact.floating' => true,
+        'forms.attachments' => true,
         'module.catalog' => true,
         'module.contacts' => true,
         'sections.documents' => true,
@@ -66,7 +86,8 @@ final class KeepExistingFeatures extends Command
     #[\Override]
     protected $signature = 'billing:keep-existing-features
         {--dry-run : Count what would be written and write nothing}
-        {--key=* : Only these keys (default: every kept key)}';
+        {--key=* : Only these keys (default: every kept key)}
+        {--in-use : Also give the websites whose forms take drawings or pictures a value of their own no plan takes away}';
 
     #[\Override]
     protected $description = 'Give plans from before the catalog and websites with no plan the new feature keys they used freely (safe to re-run)';
@@ -79,18 +100,27 @@ final class KeepExistingFeatures extends Command
         }
         $dry = (bool) $this->option('dry-run');
 
+        $inUse = (bool) $this->option('in-use');
+        if ($inUse && ! array_key_exists(FormAttachments::FEATURE, $kept)) {
+            $this->error('--in-use keeps '.FormAttachments::FEATURE.': name it with --key, or name no key.');
+
+            return self::FAILURE;
+        }
+
+        $using = $inUse ? $this->usingAttachments($tenancy, $dry) : [];
         [$planValues, $plans] = $dry ? $this->planGaps($kept) : $this->fillPlans($kept);
-        [$siteValues, $sites] = $this->websites($tenancy, $kept, $dry);
+        [$siteValues, $sites] = $this->websites($tenancy, $kept, $dry, $using);
 
         $this->line(sprintf(
-            '%s %d value(s) to %d plan(s) from before the catalog and %d value(s) to %d website(s) with no plan.',
+            '%s %d value(s) to %d plan(s) from before the catalog and %d value(s) to %d website(s) with no plan; %d website(s) keep the file kinds their forms use.',
             $dry ? 'Would add' : 'Added',
             $planValues,
             $plans,
             $siteValues,
             $sites,
+            count($using),
         ));
-        $this->line((string) ($planValues + $siteValues));
+        $this->line((string) ($planValues + $siteValues + count($using)));
 
         return self::SUCCESS;
     }
@@ -167,12 +197,43 @@ final class KeepExistingFeatures extends Command
     }
 
     /**
-     * Count (dry) or add the missing values of every website with no plan, batch by batch.
+     * Count (dry) or give `forms.attachments` to every website (trashed ones too) whose forms use a kind it
+     * gates and that holds no value of it yet, or holds only the one the website pass gave it, batch by
+     * batch. The ids of those websites, as keys.
+     *
+     * @return array<int, true>
+     */
+    private function usingAttachments(Tenancy $tenancy, bool $dry): array
+    {
+        $given = [];
+        $after = 0;
+        do {
+            $ids = array_map(static fn (mixed $id): int => Cast::int($id), DB::table('sites')->where('id', '>', $after)
+                ->orderBy('id')->limit(self::BATCH)->pluck('id')->all());
+
+            foreach ($ids as $siteId) {
+                $n = Cast::int($tenancy->enter($siteId, static fn (): int => FormAttachments::inUse()
+                    ? app(KeepSiteFeatures::class)->keepInUse([FormAttachments::FEATURE => true], $dry)
+                    : 0));
+                if ($n > 0) {
+                    $given[$siteId] = true;
+                }
+                $after = $siteId;
+            }
+        } while (count($ids) === self::BATCH);
+
+        return $given;
+    }
+
+    /**
+     * Count (dry) or add the missing values of every website with no plan, batch by batch. A website in
+     * $using was given `forms.attachments` already (or would be, in a dry run): left out of it here.
      *
      * @param  array<string, bool|int>  $kept
+     * @param  array<int, true>  $using
      * @return array{int, int} values, websites with any
      */
-    private function websites(Tenancy $tenancy, array $kept, bool $dry): array
+    private function websites(Tenancy $tenancy, array $kept, bool $dry, array $using): array
     {
         $values = 0;
         $sites = 0;
@@ -183,7 +244,8 @@ final class KeepExistingFeatures extends Command
                 ->orderBy('s.id')->limit(self::BATCH)->pluck('s.id')->all());
 
             foreach ($ids as $siteId) {
-                $n = Cast::int($tenancy->enter($siteId, static fn (): int => app(KeepSiteFeatures::class)->fill($kept, $dry)));
+                $keys = isset($using[$siteId]) ? array_diff_key($kept, [FormAttachments::FEATURE => true]) : $kept;
+                $n = $keys === [] ? 0 : Cast::int($tenancy->enter($siteId, static fn (): int => app(KeepSiteFeatures::class)->fill($keys, $dry)));
                 $values += $n;
                 $sites += $n > 0 ? 1 : 0;
                 $after = $siteId;

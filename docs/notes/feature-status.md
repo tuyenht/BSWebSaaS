@@ -19,7 +19,7 @@ Nguồn: `PRICING.TRACE` trong canvas `project/ai-quota.js` (artifact b61448fc�
 | Tuyển dụng | 39.000 ₫ | 🟡 một phần | — | Mục bài viết tạo qua gói nội dung + biểu mẫu nhận hồ sơ (LeadFileKinds cv) | sections.jobs, forms.cv (đề xuất) | Trường riêng cho tin tuyển dụng (hạn nộp, mức lương); màn hình chưa thiết kế. Nhận CV đang tắt (`config/forms.php` `file_kinds`): chưa có thời hạn giữ CV ngắn theo Luật 91/2025 điều 25 |
 | Thư viện tài liệu | 39.000 ₫ | 🟡 một phần | — | Tệp tải về đặt trong khối trang (document slots) | sections.documents (đề xuất) | Trang danh sách tài liệu riêng |
 | Văn bản, quy định | 199.000 ₫ | ⬜ chưa có mã | — (chờ owner thiết kế) | Chưa có; issue #1381 đã duyệt | sections.legal_documents (đề xuất) |  |
-| Nhận yêu cầu báo giá kèm tệp | 99.000 ₫ | ✅ đã chạy | 15-bieu-mau, 16-khach-lien-he | Biểu mẫu nhận tệp CAD/PDF/ảnh (LeadFileKinds), tải tệp có quyền riêng, hạn 60 giây | forms.attachments (đề xuất) |  |
+| Nhận yêu cầu báo giá kèm tệp | 99.000 ₫ | ✅ đã chạy | 15-bieu-mau, 16-khach-lien-he | Biểu mẫu nhận tệp CAD/PDF/ảnh (LeadFileKinds), tải tệp có quyền riêng, hạn 60 giây | forms.attachments (bản vẽ, ảnh; CV theo cấu hình nền tảng) |  |
 | Chat trực tuyến có AI trả lời | 99.000 ₫ | ⬜ chưa có mã | c-integrations-panel (khung chat nhúng) | Chưa có | contact.chat (đề xuất) |  |
 | Đặt hàng & quản lý đơn | 149.000 ₫ | ⬜ chưa có mã | — | Chưa có | module.orders (đề xuất) |  |
 | Mã giảm giá | 39.000 ₫ | ⬜ chưa có mã | — | Chưa có | orders.coupons (đề xuất) |  |

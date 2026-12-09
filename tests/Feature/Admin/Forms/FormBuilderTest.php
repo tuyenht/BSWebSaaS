@@ -32,6 +32,9 @@ beforeEach(function (): void {
         ['site_id' => 1, 'module_key' => 'contacts', 'enabled' => true, 'created_at' => now(), 'updated_at' => now()],
         ['site_id' => 2, 'module_key' => 'contacts', 'enabled' => true, 'created_at' => now(), 'updated_at' => now()],
     ]);
+    // both websites may add drawings and pictures (a new such field asks the plan whatever the switch says)
+    enableFormAttachments(1);
+    enableFormAttachments(2);
 });
 
 /**
@@ -177,17 +180,34 @@ it('filters by group, by a search that ignores Vietnamese marks, and by leads re
     });
 });
 
-it('lists forms on a flat query budget (lead counts in one statement)', function (): void {
+it('lists forms on a flat query budget (lead counts in one statement)', function (bool $byPlan, int $budget): void {
     $manager = builderManager();
     foreach (range(1, 8) as $i) {
         $form = seedBuilderForm(1, 'form-'.$i, 'Biểu mẫu '.$i, $i % 2 === 0 ? 'active' : 'disabled', ['x'.$i.'@congty.vn']);
         app(Tenancy::class)->enter(1, fn () => FormSubmission::query()->create(['form_id' => $form->id, 'data' => [], 'status' => 'new']));
     }
+    config(['forms.attachments_by_plan' => $byPlan]);
+    // the dearest way to answer whether drawings and pictures may be added (the starting points ask with
+    // the switch either way): no value of the website's own, its customer's plan grants the key
+    deleteAllPlans();
+    $admin = DB::connection('pgsql_admin');
+    $admin->table('site_features')->where('site_id', 1)->where('feature_key', 'forms.attachments')->delete();
+    $plan = (int) $admin->table('plans')->insertGetId(['key' => 'fb-files', 'name' => 'Gói tệp', 'is_active' => true, 'sort_order' => 0, 'created_at' => now(), 'updated_at' => now()]);
+    $admin->table('plan_features')->insert(['plan_id' => $plan, 'feature_key' => 'forms.attachments', 'value' => 'true']);
+    $admin->table('tenants')->where('id', 1)->update(['plan_id' => $plan]);
 
-    $count = countQueries(fn () => $this->actingAs($manager)->get('http://a.test/admin/form-builder')->assertOk()->assertSee('Biểu mẫu 8'));
+    $count = countQueries(fn () => $this->actingAs($manager)->get('http://a.test/admin/form-builder')->assertOk()->assertSee('Biểu mẫu 8')
+        ->assertSee(__('form_builder.purpose_desc.quote_file')));
 
-    expect($count)->toBeLessThanOrEqual(20);
-});
+    $admin->table('tenants')->where('id', 1)->update(['plan_id' => null]);
+    deleteAllPlans();
+    expect($count)->toBeLessThanOrEqual($budget);
+})->with([
+    // 21 either way: the starting points ask once per request whether a drawing may be added, the
+    // website's own value and its plan's in one statement (measured on the dearest way above)
+    'the switch off' => [false, 21],
+    'the plans decide drawings and pictures' => [true, 21],
+]);
 
 it('creates a form from a starting point, with the consent box last and a key from its name', function (): void {
     $manager = builderManager();
