@@ -24,9 +24,9 @@ const play = (box, src, focus) => {
     }
 };
 
-const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
 const seen = !still && 'IntersectionObserver' in window
-    ? new IntersectionObserver((entries) => {
+    ? new window.IntersectionObserver((entries) => {
         for (const entry of entries) {
             if (entry.isIntersecting && !entry.target.classList.contains('sf-video--playing')) {
                 seen.unobserve(entry.target);

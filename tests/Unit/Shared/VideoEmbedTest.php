@@ -105,7 +105,7 @@ it('puts the editor\'s player options in the youtube address, looping through it
         ->and(VideoEmbed::html('https://youtu.be/SxwkhMy4Ywo', controls: false))
         ->toContain('src="https://www.youtube-nocookie.com/embed/SxwkhMy4Ywo?rel=0&amp;controls=0"')
         ->and(VideoEmbed::html('https://youtu.be/SxwkhMy4Ywo', autoplay: true, loop: true, controls: false))
-        ->toContain('src="https://www.youtube-nocookie.com/embed/SxwkhMy4Ywo?rel=0&amp;autoplay=1&amp;mute=1&amp;loop=1&amp;playlist=SxwkhMy4Ywo&amp;controls=0"');
+        ->toContain('src="https://www.youtube-nocookie.com/embed/SxwkhMy4Ywo?rel=0&amp;autoplay=1&amp;mute=1&amp;loop=1&amp;playlist=SxwkhMy4Ywo"');
 });
 
 it('puts the editor\'s player options in the vimeo address', function (): void {
@@ -114,7 +114,7 @@ it('puts the editor\'s player options in the vimeo address', function (): void {
         ->and(VideoEmbed::html('https://vimeo.com/123456789', controls: false))
         ->toContain('src="https://player.vimeo.com/video/123456789?controls=0"')
         ->and(VideoEmbed::html('https://vimeo.com/123456789', autoplay: true, loop: true, controls: false))
-        ->toContain('src="https://player.vimeo.com/video/123456789?autoplay=1&amp;muted=1&amp;loop=1&amp;controls=0"');
+        ->toContain('src="https://player.vimeo.com/video/123456789?autoplay=1&amp;muted=1&amp;loop=1"');
 });
 
 it('writes the frame shape as the wrapper\'s modifier class, none for 16:9', function (string $ratio, string $wrapper): void {
@@ -195,4 +195,21 @@ it('keeps a mute chosen without autoplay on the press', function (): void {
         'src' => 'https://player.vimeo.com/video/123456789?autoplay=1&muted=1',
         'watch' => 'https://vimeo.com/123456789',
     ]);
+});
+
+it('keeps the bar of a video that starts on its own, so a visitor can always pause it', function (): void {
+    // chosen together in the dialog: the bar stays
+    expect(VideoEmbed::html('https://youtu.be/SxwkhMy4Ywo', autoplay: true, controls: false))->not->toContain('controls=0')
+        ->and(VideoEmbed::html('https://vimeo.com/123456789', autoplay: true, controls: false))->not->toContain('controls=0');
+
+    // a frame stored with both before: both the press and the in-view player show the bar
+    $youtube = VideoEmbed::player('https://www.youtube-nocookie.com/embed/SxwkhMy4Ywo', ['autoplay' => true, 'controls' => false]);
+    $vimeo = VideoEmbed::player('https://player.vimeo.com/video/123456789', ['autoplay' => true, 'controls' => false]);
+    expect($youtube['src'])->not->toContain('controls=0')
+        ->and($youtube['autoplay'] ?? '')->not->toContain('controls=0')->toContain('mute=1')
+        ->and($vimeo['src'])->not->toContain('controls=0')
+        ->and($vimeo['autoplay'] ?? '')->not->toContain('controls=0')->toContain('muted=1');
+
+    // without autoplay the editor's choice holds
+    expect(VideoEmbed::player('https://www.youtube-nocookie.com/embed/SxwkhMy4Ywo', ['controls' => false])['src'] ?? '')->toContain('controls=0');
 });

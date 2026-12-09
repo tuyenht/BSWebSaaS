@@ -74,7 +74,8 @@ it('hands a video set to play on its own its muted player, still loading nothing
     'youtube' => ['<div class="video-embed video-embed--4x3"><iframe src="https://www.youtube-nocookie.com/embed/SxwkhMy4Ywo?rel=0&amp;autoplay=1&amp;mute=1&amp;loop=1&amp;playlist=SxwkhMy4Ywo"></iframe></div>',
         'https://www.youtube-nocookie.com/embed/SxwkhMy4Ywo?rel=0&amp;autoplay=1&amp;mute=1&amp;loop=1&amp;playlist=SxwkhMy4Ywo'],
     'vimeo, a bare frame' => ['<iframe src="https://player.vimeo.com/video/123456789?autoplay=1&amp;muted=1&amp;controls=0"></iframe>',
-        'https://player.vimeo.com/video/123456789?autoplay=1&amp;muted=1&amp;controls=0'],
+        // stored with a hidden bar: one that starts on its own keeps it
+        'https://player.vimeo.com/video/123456789?autoplay=1&amp;muted=1'],
 ]);
 
 it('leaves a wrapper with a class off the list to the bare-frame path', function (): void {

@@ -422,7 +422,7 @@ it('the video dialog sends the switches and the frame shape with the address, th
             ->assertSet('videoLoop', false)->assertSet('videoRatio', '16/9');
 
         expect(VideoEmbed::html('https://vimeo.com/123456789', true, true, false, '4/3'))
-            ->toStartWith('<div class="video-embed video-embed--4x3"><iframe src="https://player.vimeo.com/video/123456789?autoplay=1&amp;muted=1&amp;loop=1&amp;controls=0"');
+            ->toStartWith('<div class="video-embed video-embed--4x3"><iframe src="https://player.vimeo.com/video/123456789?autoplay=1&amp;muted=1&amp;loop=1"');
     });
 });
 

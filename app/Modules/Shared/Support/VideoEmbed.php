@@ -29,7 +29,8 @@ final class VideoEmbed
      */
     public static function html(string $url, bool $autoplay = false, bool $loop = false, bool $controls = true, string $ratio = '16/9'): ?string
     {
-        $src = self::embedSrc(trim($url), $autoplay, $loop, $controls);
+        // a video that starts on its own keeps its bar, so a visitor can always pause it
+        $src = self::embedSrc(trim($url), $autoplay, $loop, $controls || $autoplay);
         if ($src === null) {
             return null;
         }
@@ -95,7 +96,8 @@ final class VideoEmbed
         }
         ['provider' => $provider, 'id' => $id, 'start' => $start, 'hash' => $hash] = $video;
         $loop = ($flags['loop'] ?? false) === true;
-        $controls = ($flags['controls'] ?? true) !== false;
+        // a video that starts on its own keeps its bar, so a visitor can always pause it
+        $controls = ($flags['controls'] ?? true) !== false || ($flags['autoplay'] ?? false) === true;
         // the press is the visitor's own gesture, so it plays with sound: a stored mute is kept only
         // when it was chosen on its own, not as the pair autoplay needs
         $muted = ($flags['muted'] ?? false) === true && ($flags['autoplay'] ?? false) !== true;
