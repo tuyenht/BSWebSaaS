@@ -7,7 +7,11 @@ namespace App\Modules\Storefront\Tracking;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Storefront\Tracking\Leads\LeadConversion;
 use App\Modules\Storefront\Tracking\Leads\LeadDestinations;
+use App\Modules\Storefront\Tracking\Webhook\LeadWebhookPayload;
+use App\Modules\Storefront\Tracking\Webhook\WebhookOutcome;
+use App\Modules\Storefront\Tracking\Webhook\WebhookSender;
 use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Theme\Theming\StorefrontSettings;
 use Illuminate\Http\Client\Response;
@@ -42,6 +46,10 @@ use Throwable;
  *  - One call at most, through LeadDestinations::client() (5 s, no redirects, fixed HTTPS addresses).
  *    The token lives in this call only; logs name the tool, the HTTP status and the platform's error
  *    code — never the token, the address or the reply.
+ *  - The webhook is the member's own address, so its test is a real send: one sample lead marked
+ *    `"test": true` (LeadWebhookPayload::test()), signed and guarded like a lead (WebhookSender), only
+ *    when the webhook is saved switched on and the website's server switch and plan allow sending it.
+ *    Logs name its host only.
  */
 final readonly class TestEvent
 {
@@ -63,11 +71,18 @@ final readonly class TestEvent
         private SiteIntegrations $integrations,
         private StorefrontSettings $settings,
         private Entitlement $entitlement,
+        private WebhookSender $webhooks,
     ) {}
 
-    /** @return array{outcome: TestEventOutcome, codes: list<string>} $codes: GA4's validation codes, for Invalid */
+    /**
+     * @return array{outcome: TestEventOutcome, codes: list<string>} $codes: GA4's validation codes, for
+     *                                                               Invalid; the webhook's HTTP status, for Refused
+     */
     public function run(string $tool): array
     {
+        if ($tool === TrackingProviders::WEBHOOK) {
+            return $this->webhook();
+        }
         $row = $this->integrations->all()[$tool] ?? null;
         if (! $row instanceof SiteIntegration || ! $row->enabled || ! TrackingProviders::accepts($tool, (string) $row->public_id)) {
             return self::result(TestEventOutcome::NotConnected);
@@ -93,19 +108,53 @@ final readonly class TestEvent
         };
     }
 
+    /**
+     * Sends the sample lead to the saved webhook. Every database read comes first (see run()).
+     *
+     * @return array{outcome: TestEventOutcome, codes: list<string>}
+     */
+    private function webhook(): array
+    {
+        $hook = $this->integrations->webhook();
+        if ($hook === null || ! $hook['enabled']) {
+            return self::result(TestEventOutcome::NotConnected);
+        }
+        if (! $this->serverSideOn()) {
+            return self::result(TestEventOutcome::ServerOff);
+        }
+        $siteId = app(CurrentSite::class)->id();
+        $body = LeadWebhookPayload::test((string) Str::ulid(), now(), (string) app(SiteResolver::class)->primaryHostFor($siteId));
+
+        $delivery = $this->webhooks->send($hook['url'], $hook['key'], $body, (string) Str::uuid());
+        if ($delivery->outcome !== WebhookOutcome::Delivered) {
+            Log::info('A webhook test was not taken.', ['site_id' => $siteId] + $delivery->logContext());
+        }
+
+        return match ($delivery->outcome) {
+            WebhookOutcome::Delivered => self::result(TestEventOutcome::Accepted),
+            WebhookOutcome::Blocked => self::result(TestEventOutcome::Blocked),
+            WebhookOutcome::Refused => self::result(TestEventOutcome::Refused, $delivery->status === null ? [] : [(string) $delivery->status]),
+            WebhookOutcome::Failed => self::result(TestEventOutcome::Unreachable, $delivery->status === null ? [] : [(string) $delivery->status]),
+        };
+    }
+
+    /** The website's server switch and its plan's `tracking.server_side`, as the lead sender reads them. */
+    private function serverSideOn(): bool
+    {
+        $config = $this->settings->get(GoogleTag::SETTINGS_GROUP, GoogleTag::SETTINGS_KEY);
+
+        return is_array($config) && ($config['server_side'] ?? false) === true
+            && $this->entitlement->featureEnabled(SiteIntegrations::FEATURE_SERVER_SIDE);
+    }
+
     /** @return array{public_id: string, token: string}|null null = no server check for this tool now */
     private function credentials(string $tool): ?array
     {
         if (! in_array($tool, self::SERVER_CHECKS, true)) {
             return null;
         }
-        $config = $this->settings->get(GoogleTag::SETTINGS_GROUP, GoogleTag::SETTINGS_KEY);
 
-        return $this->integrations->usableCredentials(
-            [$tool],
-            fn (): bool => is_array($config) && ($config['server_side'] ?? false) === true
-                && $this->entitlement->featureEnabled(SiteIntegrations::FEATURE_SERVER_SIDE),
-        )[$tool] ?? null;
+        return $this->integrations->usableCredentials([$tool], fn (): bool => $this->serverSideOn())[$tool] ?? null;
     }
 
     /**

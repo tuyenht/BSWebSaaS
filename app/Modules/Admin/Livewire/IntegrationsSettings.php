@@ -13,6 +13,7 @@ use App\Modules\Storefront\Tracking\SiteIntegrations;
 use App\Modules\Storefront\Tracking\TestEvent;
 use App\Modules\Storefront\Tracking\TestEventOutcome;
 use App\Modules\Storefront\Tracking\TrackingProviders;
+use App\Modules\Storefront\Tracking\Webhook\WebhookAddress;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Models\SiteSetting;
@@ -48,6 +49,12 @@ use Livewire\Component;
  *
  * «Gửi sự kiện thử» on a connected tool checks the SAVED tool through Storefront\Tracking\TestEvent
  * (nothing is written into the customer's account), a few times a minute per member and website.
+ *
+ * The webhook («Gửi khách liên hệ sang phần mềm khác») takes an address instead of an id. The address
+ * works like a password: it is typed into `ids.webhook` and checked there (WebhookAddress), saved
+ * encrypted with its signing key (SiteIntegrations::saveWebhook()), and never read back into the page:
+ * once saved the field is emptied and the row shows «Đã lưu» with «Thay», as a stored token does.
+ * Its test sends a sample lead marked as a test to the member's own address.
  */
 #[Layout('admin::layouts.app')]
 final class IntegrationsSettings extends Component
@@ -93,6 +100,7 @@ final class IntegrationsSettings extends Component
         'messenger' => ['100000000000000', 'https://developers.facebook.com/docs/messenger-platform/discovery/facebook-chat-plugin', 'https://business.facebook.com/settings/pages', ''],
         'tawk' => ['xxxxxxxx/1abcde', 'https://help.tawk.to', 'https://dashboard.tawk.to/', 'https://www.tawk.to/'],
         'gtm' => ['GTM-XXXXXXX', 'https://support.google.com/tagmanager/answer/6103696', 'https://tagmanager.google.com/', 'https://tagmanager.google.com/'],
+        'webhook' => ['https://hooks.zapier.com/…', 'https://zapier.com/apps/webhook/integrations', '', 'https://zapier.com/apps/webhook/integrations'],
         'pinterest' => ['2612345678901', 'https://help.pinterest.com/en/business/article/install-the-pinterest-tag', 'https://ads.pinterest.com/', 'https://ads.pinterest.com/'],
         'linkedin' => ['1234567', 'https://www.linkedin.com/help/lms/answer/a418880', 'https://www.linkedin.com/campaignmanager/', 'https://www.linkedin.com/campaignmanager/'],
         'x_ads' => ['o1abc', 'https://business.x.com/en/help/campaign-measurement-and-analytics/conversion-tracking-for-websites', 'https://ads.x.com/', 'https://ads.x.com/'],
@@ -107,13 +115,13 @@ final class IntegrationsSettings extends Component
     /** @var array<string, string> ownership provider → the code as typed */
     public array $tokens = [];
 
-    /** @var array<string, string> tool → the id as typed */
+    /** @var array<string, string> tool → the id as typed (the webhook: a new address being typed, never the stored one) */
     public array $ids = [];
 
     /** @var array<string, string> tool → a token being typed (never a stored one) */
     public array $secrets = [];
 
-    /** @var array<string, bool> tool → a token is stored and can still be read on the server */
+    /** @var array<string, bool> tool → a token (the webhook: an address) is stored and can still be read on the server */
     #[Locked]
     public array $secretSaved = [];
 
@@ -229,7 +237,7 @@ final class IntegrationsSettings extends Component
     #[Authorize('settings.manage')]
     public function replaceSecret(string $tool): void
     {
-        if (isset(self::TOKEN_NAMES[$tool]) && ($this->secretSaved[$tool] ?? false)) {
+        if ((isset(self::TOKEN_NAMES[$tool]) || $tool === TrackingProviders::WEBHOOK) && ($this->secretSaved[$tool] ?? false)) {
             $this->secretReplace[$tool] = true;
         }
     }
@@ -261,6 +269,12 @@ final class IntegrationsSettings extends Component
 
         $result = app(TestEvent::class)->run($tool);
         $outcome = $result['outcome'];
+        if ($tool === TrackingProviders::WEBHOOK) {
+            // the member's own address took (or refused) a real, marked sample: its own words
+            $this->notify((string) __('admin.int.test_wh.'.$outcome->value, ['status' => $result['codes'][0] ?? '']), $outcome->passed() ? 'success' : 'error');
+
+            return;
+        }
         $message = match ($outcome) {
             // what the platform accepted, per tool: nothing is sent into the account, so never «Đã gửi»
             TestEventOutcome::Accepted => __('admin.int.test_accepted.'.$tool, ['name' => $name]),
@@ -514,12 +528,20 @@ final class IntegrationsSettings extends Component
             $on = (bool) ($this->on[$key] ?? false);
             $id = trim((string) ($this->ids[$key] ?? ''));
             $connected = $on && $id !== '' && TrackingProviders::accepts($key, $id);
+            // an id the switched-on tool still needs; the webhook's saved address counts though the field is empty
+            $needsInput = $on && $id === '';
+            if ($key === TrackingProviders::WEBHOOK) {
+                $saved = (bool) ($this->secretSaved[$key] ?? false);
+                $connected = $on && ($id === '' ? $saved : WebhookAddress::problem($id) === null);
+                $needsInput = $on && $id === '' && ! $saved;
+            }
             $serverRun = $this->serverSide && $tool['server'];
             $strategy = (string) ($this->strategy[$key] ?? TrackingProviders::recommendedStrategy($key) ?? '');
             $token = self::TOKEN_NAMES[$key] ?? null;
             $tools[$key] = [
                 'on' => $on,
                 'connected' => $connected,
+                'needsInput' => $needsInput,
                 'serverRun' => $serverRun,
                 'strategy' => $strategy,
                 'scope' => (string) ($this->scope[$key] ?? TrackingProviders::recommendedScope($key) ?? ''),
@@ -630,6 +652,9 @@ final class IntegrationsSettings extends Component
             return true;
         }
         $field = mb_strtolower((string) __('admin.int.t.'.$tool.'.label'));
+        if ($tool === TrackingProviders::WEBHOOK) {
+            return $this->checkWebhook($id, $field, $onSave);
+        }
         if ($id === '') {
             if ($onSave) {
                 $this->addError('ids.'.$tool, __('admin.int.need_on', ['field' => $field]));
@@ -648,6 +673,32 @@ final class IntegrationsSettings extends Component
         $this->addError('ids.'.$tool, $other !== null
             ? __('admin.int.foreign_msg', ['other' => $other, 'name' => self::toolName($tool), 'field' => $field, 'example' => $example])
             : __('admin.int.bad_format', ['field' => $field, 'example' => $example]));
+
+        return false;
+    }
+
+    /**
+     * The webhook's address on its switched-on row: an empty field keeps the saved address (on save,
+     * with none saved, one is needed); a typed one must meet WebhookAddress, each refusal in its words.
+     */
+    private function checkWebhook(string $url, string $field, bool $onSave): bool
+    {
+        if ($url === '') {
+            if ($onSave && ! ($this->secretSaved[TrackingProviders::WEBHOOK] ?? false)) {
+                $this->addError('ids.'.TrackingProviders::WEBHOOK, __('admin.int.need_on', ['field' => $field]));
+
+                return false;
+            }
+
+            return true;
+        }
+        $problem = WebhookAddress::problem($url);
+        if ($problem === null) {
+            return true;
+        }
+        $this->addError('ids.'.TrackingProviders::WEBHOOK, $problem === 'format'
+            ? __('admin.int.bad_format', ['field' => $field, 'example' => self::LINKS[TrackingProviders::WEBHOOK][0]])
+            : __('admin.int.wh_'.$problem, ['max' => WebhookAddress::MAX]));
 
         return false;
     }
@@ -732,8 +783,11 @@ final class IntegrationsSettings extends Component
     {
         $box = app(SiteIntegrations::class);
         $rows = $box->all();
-        $changed = [];
+        $changed = $this->writeWebhook($box, $rows[TrackingProviders::WEBHOOK] ?? null);
         foreach (array_keys(TrackingProviders::all()) as $tool) {
+            if ($tool === TrackingProviders::WEBHOOK) {
+                continue;
+            }
             $on = (bool) ($this->on[$tool] ?? false);
             $id = trim((string) ($this->ids[$tool] ?? ''));
             $row = $rows[$tool] ?? null;
@@ -771,6 +825,27 @@ final class IntegrationsSettings extends Component
         }
 
         return $changed;
+    }
+
+    /**
+     * Writes the webhook when its switch changed or a new address that meets the rules was typed (an
+     * address typed on a switched-off row that does not meet them is not kept). For the audit: the
+     * switch and whether an address was set, never the address.
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    private function writeWebhook(SiteIntegrations $box, ?SiteIntegration $row): array
+    {
+        $tool = TrackingProviders::WEBHOOK;
+        $on = (bool) ($this->on[$tool] ?? false);
+        $typed = trim((string) ($this->ids[$tool] ?? ''));
+        $url = $typed !== '' && WebhookAddress::problem($typed) === null ? $typed : null;
+        if ($url === null && ($row instanceof SiteIntegration ? $row->enabled === $on : ! $on)) {
+            return [];
+        }
+        $box->saveWebhook($on, $url);
+
+        return [$tool => ['enabled' => $on, 'address_set' => $url !== null]];
     }
 
     /**
@@ -870,6 +945,9 @@ final class IntegrationsSettings extends Component
                 $this->secretSaved[$tool] = isset($readable[$tool]);
             }
         }
+        // the webhook's address is never read back into the page: only whether one is stored and readable
+        $this->ids[TrackingProviders::WEBHOOK] = '';
+        $this->secretSaved[TrackingProviders::WEBHOOK] = isset($rows[TrackingProviders::WEBHOOK]) && $box->webhook() !== null;
 
         $tracking = $this->savedTracking();
         $this->consentMode = $tracking['consent_mode'];
@@ -905,8 +983,13 @@ final class IntegrationsSettings extends Component
         return $draft;
     }
 
-    private static function toolName(string $tool): string
+    /** The tool's name as the page shows it: a brand name, or for the webhook its words in the page's language. */
+    public static function toolName(string $tool): string
     {
+        if ($tool === TrackingProviders::WEBHOOK) {
+            return (string) __('admin.int.t.webhook.name');
+        }
+
         return TrackingProviders::get($tool)['name'] ?? $tool;
     }
 

@@ -25,7 +25,7 @@
         'ga4' => ['ri-google-fill', '#e37400'], 'clarity' => ['ri-cursor-fill', 'var(--color-primary-text)'],
         'meta' => ['ri-meta-fill', '#0866ff'], 'gads' => ['ri-google-fill', '#4285f4'], 'tiktok' => ['ri-tiktok-fill', 'var(--color-text-strong)'],
         'zalo' => ['ri-chat-3-fill', '#0068ff'], 'zalo_oa' => ['ri-chat-3-fill', '#0068ff'], 'messenger' => ['ri-messenger-fill', '#0866ff'],
-        'tawk' => ['ri-customer-service-2-fill', '#03a84e'], 'gtm' => ['ri-code-box', '#4285f4'], 'pinterest' => ['ri-pinterest-fill', '#e60023'],
+        'tawk' => ['ri-customer-service-2-fill', '#03a84e'], 'gtm' => ['ri-code-box', '#4285f4'], 'webhook' => ['ri-webhook', 'var(--color-warning-text)'], 'pinterest' => ['ri-pinterest-fill', '#e60023'],
         'linkedin' => ['ri-linkedin-box-fill', '#0a66c2'], 'x_ads' => ['ri-twitter-x-fill', 'var(--color-text-strong)'], 'snapchat' => ['ri-snapchat-fill', '#c9a800'],
         'reddit' => ['ri-reddit-fill', '#ff4500'],
     ];
@@ -124,7 +124,7 @@
                     @php
                         $keys = $group === 'verify' ? array_keys($providers) : array_keys(array_filter(TrackingProviders::all(), fn (array $t): bool => $t['group'] === $group));
                         $onCount = count(array_filter($keys, fn (string $k): bool => (bool) ($on[$k] ?? false)));
-                        $needCount = count(array_filter($keys, fn (string $k): bool => ($on[$k] ?? false) && trim((string) ($group === 'verify' ? ($tokens[$k] ?? '') : ($ids[$k] ?? ''))) === ''));
+                        $needCount = count(array_filter($keys, fn (string $k): bool => $group === 'verify' ? ($on[$k] ?? false) && trim((string) ($tokens[$k] ?? '')) === '' : $tools[$k]['needsInput']));
                         if ($group === 'advanced' && $serverSide) {
                             $onCount++;
                         }
@@ -242,11 +242,13 @@
                                         </div>
                                     @endforeach
                                 @else
-                                    @foreach ($keys as $key)
+                                    {{-- the board's order in «Nâng cao»: tag manager, the server row, then the webhook --}}
+                                    @foreach (array_diff($keys, [TrackingProviders::WEBHOOK]) as $key)
                                         @include('admin::livewire.integrations.tool-row', ['key' => $key, 't' => $tools[$key], 'def' => TrackingProviders::get($key)])
                                     @endforeach
                                     @if ($group === 'advanced')
                                         @include('admin::livewire.integrations.server-row')
+                                        @include('admin::livewire.integrations.tool-row', ['key' => TrackingProviders::WEBHOOK, 't' => $tools[TrackingProviders::WEBHOOK], 'def' => TrackingProviders::get(TrackingProviders::WEBHOOK)])
                                     @endif
                                 @endif
                             </div>
@@ -411,6 +413,7 @@
                         </div>
 
                         <p class="text-caption leading-normal text-text-muted"><b class="text-text">{{ __('admin.int.rls_term') }}</b> {{ __('admin.int.rls_desc') }}</p>
+                        <p class="text-caption leading-normal text-text-muted"><b class="text-text">{{ __('admin.int.webhook_term') }}</b> {{ __('admin.int.webhook_desc') }}</p>
                     </div>
                 </details>
 

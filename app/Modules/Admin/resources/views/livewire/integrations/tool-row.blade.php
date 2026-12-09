@@ -5,8 +5,12 @@
     // One tracking tool's row (board c-integrations-panel, rows of the tool groups): switch, badges and
     // explanation; when on, its id, the load strategy / tag scope / sample share it offers, its guide
     // and whether it is connected. $t is the page's view of the tool, $def the catalog row.
+    // The webhook's field takes an address that, once saved, is never shown again: «Đã lưu» with «Thay».
     $isOn = $t['on'];
-    $name = $def['name'];
+    $name = IntegrationsSettings::toolName($key);
+    $isWebhook = $key === TrackingProviders::WEBHOOK;
+    $addressSaved = $isWebhook && ($secretSaved[$key] ?? false);
+    $addressHidden = $addressSaved && ! ($secretReplace[$key] ?? false);
     $id = trim((string) ($ids[$key] ?? ''));
     $fieldLabel = __('admin.int.t.'.$key.'.label');
     $state = $isOn ? __('admin.int.off') : __('admin.int.on');
@@ -30,7 +34,7 @@
                         title="{{ __('admin.int.info_btn') }}" aria-label="{{ __('admin.int.info_aria', ['name' => $name]) }}">
                     <x-bs-admin::icon name="ri-information" class="{{ $glyph }}" />
                 </button>
-                @if ($isOn && $id === '')
+                @if ($t['needsInput'])
                     <span class="{{ $badge }} bg-danger-soft text-danger-text" title="{{ __('admin.int.need_badge_title') }}"><x-bs-admin::icon name="ri-error-warning" class="{{ $small }}" />{{ __('admin.int.need_badge') }}</span>
                 @endif
                 @if ($t['serverRun'])
@@ -68,10 +72,23 @@
     @if ($isOn)
         <div class="mt-3 flex flex-col gap-2.5 border-t border-dashed border-border pt-3">
             <div class="max-w-xl">
-                <label for="int-id-{{ $key }}" class="mb-1 block text-[calc(0.78125rem+var(--user-text-boost))] font-semibold text-text">{{ $fieldLabel }}</label>
-                <span id="int-id-{{ $key }}-hint" class="mb-1.5 block text-caption leading-snug text-text-muted">{{ __('admin.int.t.'.$key.'.hint') }}</span>
-                <x-bs-admin::input id="int-id-{{ $key }}" wire:model.live.blur="ids.{{ $key }}" autocomplete="off" autocapitalize="off" spellcheck="false"
-                                   placeholder="{{ $example }}" aria-describedby="int-id-{{ $key }}-hint" aria-label="{{ __('admin.int.field_aria', ['field' => $fieldLabel, 'name' => $name]) }}" />
+                @if ($addressHidden)
+                    <span class="mb-1 block text-[calc(0.78125rem+var(--user-text-boost))] font-semibold text-text">{{ $fieldLabel }}</span>
+                    <span class="mb-1.5 block text-caption leading-snug text-text-muted">{{ __('admin.int.t.'.$key.'.hint') }}</span>
+                    <div class="flex min-h-control flex-wrap items-center gap-2">
+                        <span class="{{ $badge }} bg-success-soft font-semibold text-success-text"><x-bs-admin::icon name="ri-lock" class="{{ $small }}" />{{ __('admin.int.secret_saved') }}</span>
+                        <span class="text-caption text-text-muted">{{ __('admin.int.secret_hidden') }}</span>
+                        <x-bs-admin::button size="sm" variant="outline" color="secondary" wire:click="replaceSecret('{{ $key }}')">{{ __('admin.int.secret_replace') }}</x-bs-admin::button>
+                    </div>
+                @else
+                    <label for="int-id-{{ $key }}" class="mb-1 block text-[calc(0.78125rem+var(--user-text-boost))] font-semibold text-text">{{ $fieldLabel }}</label>
+                    <span id="int-id-{{ $key }}-hint" class="mb-1.5 block text-caption leading-snug text-text-muted">{{ __('admin.int.t.'.$key.'.hint') }}</span>
+                    <x-bs-admin::input id="int-id-{{ $key }}" wire:model.live.blur="ids.{{ $key }}" autocomplete="off" autocapitalize="off" spellcheck="false"
+                                       placeholder="{{ $example }}" aria-describedby="int-id-{{ $key }}-hint" aria-label="{{ __('admin.int.field_aria', ['field' => $fieldLabel, 'name' => $name]) }}" />
+                    @if ($addressSaved)
+                        <span class="mt-1 block text-caption text-text-muted">{{ __('admin.int.wh_keep') }}</span>
+                    @endif
+                @endif
             </div>
 
             @if ($strategies !== [])
@@ -139,9 +156,11 @@
                     @endforeach
                 </ol>
                 <div class="mt-2.5 flex flex-wrap gap-2">
-                    <x-bs-admin::button size="sm" variant="outline" color="secondary" :href="$openUrl" :navigate="false" target="_blank" rel="noopener">
-                        <x-bs-admin::icon name="ri-external-link" class="{{ $small }}" />{{ __('admin.int.open_page') }}
-                    </x-bs-admin::button>
+                    @if ($openUrl !== '')
+                        <x-bs-admin::button size="sm" variant="outline" color="secondary" :href="$openUrl" :navigate="false" target="_blank" rel="noopener">
+                            <x-bs-admin::icon name="ri-external-link" class="{{ $small }}" />{{ __('admin.int.open_page') }}
+                        </x-bs-admin::button>
+                    @endif
                     @if ($createUrl !== '')
                         <x-bs-admin::button size="sm" variant="ghost" color="secondary" :href="$createUrl" :navigate="false" target="_blank" rel="noopener">
                             <x-bs-admin::icon name="ri-add" class="{{ $small }}" />{{ __('admin.int.create_new') }}
@@ -152,7 +171,7 @@
             <div class="flex flex-wrap items-center justify-between gap-2.5">
                 <p class="flex items-center gap-1.5 text-caption {{ $t['connected'] ? 'text-success-text' : 'text-text-muted' }}">
                     <x-bs-admin::icon :name="$t['connected'] ? 'ri-checkbox-circle-fill' : 'ri-time'" class="{{ $glyph }}" />
-                    {{ $t['connected'] ? ($t['serverRun'] ? __('admin.int.conn_server') : __('admin.int.conn_browser')) : __('admin.int.status_wait') }}
+                    {{ $t['connected'] ? ($t['serverRun'] || $isWebhook ? __('admin.int.conn_server') : __('admin.int.conn_browser')) : __('admin.int.status_wait') }}
                 </p>
                 @if ($t['canTest'])
                     {{-- «Gửi sự kiện thử»: checks the saved tool on the server (IntegrationsSettings::sendTest) --}}

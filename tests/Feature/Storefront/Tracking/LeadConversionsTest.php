@@ -206,7 +206,7 @@ it('queues nothing when nothing could be sent, and adds no query to the form pos
         return $queries;
     };
     $none = $count('');
-    Queue::assertNothingPushed();
+    Queue::assertNotPushed(SendLeadConversion::class);
     $all = $count('bs_consent=v1.111; '.LCV_GA.'; '.LCV_ADS);
 
     Queue::assertPushed(SendLeadConversion::class, 1);
@@ -323,7 +323,8 @@ it('queues the conversion only once the lead’s transaction commits, and never 
 
 it('keeps the visitor’s lead and confirmation when the queue cannot take the conversion', function (): void {
     $bus = Mockery::mock(Dispatcher::class);
-    $bus->shouldReceive('dispatch')->once()->andThrow(new RuntimeException('queue unreachable'));
+    // the webhook's handover and the conversion: each push fails on its own
+    $bus->shouldReceive('dispatch')->twice()->andThrow(new RuntimeException('queue unreachable'));
     app()->bind(LeadConversions::class, fn () => new LeadConversions($bus));
 
     test()->withHeaders(['Cookie' => 'bs_consent=v1.111; '.LCV_GA, 'User-Agent' => LCV_UA])
