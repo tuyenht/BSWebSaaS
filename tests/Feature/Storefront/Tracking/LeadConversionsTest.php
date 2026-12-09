@@ -664,15 +664,18 @@ it('writes a tool\'s once-only key only after the tool took the lead, holding a 
         ->and(Cache::lock(SendLeadWebhook::lockKey(SendLeadConversion::dedupeKey(1, 'meta', $eventId)), 5)->get())->toBeTrue();
 });
 
-it('skips a tool while another worker holds its send lock for the same lead', function (): void {
+it('leaves a tool to the retry while another worker holds its send lock for the same lead, and sends the others', function (): void {
     Queue::fake();
     lcvTools();
     lcvFakeTools();
 
     lcvPost('bs_consent=v1.111; '.LCV_GA.'; '.LCV_ADS);
-    $eventId = lcvQueued()[0]->lead->eventId;
+    $job = lcvQueued()[0];
+    $eventId = $job->lead->eventId;
     Cache::lock(SendLeadWebhook::lockKey(SendLeadConversion::dedupeKey(1, 'meta', $eventId)), 30)->get();
 
-    expect(lcvRun())->toBe(['ga4', 'tiktok'])
-        ->and(Cache::has(SendLeadConversion::dedupeKey(1, 'meta', $eventId)))->toBeFalse();
+    expect(fn () => app()->call([$job, 'handle']))->toThrow(LeadConversionNotSent::class, 'A lead was not taken by: meta.');
+    expect(lcvHit())->toBe(['ga4', 'tiktok'])
+        ->and(Cache::has(SendLeadConversion::dedupeKey(1, 'meta', $eventId)))->toBeFalse()
+        ->and(Cache::has(SendLeadConversion::dedupeKey(1, 'ga4', $eventId)))->toBeTrue();
 });

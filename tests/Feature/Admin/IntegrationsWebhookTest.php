@@ -7,6 +7,7 @@ use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Shared\Contracts\SecretBox;
 use App\Modules\Storefront\Tracking\SiteIntegration;
 use App\Modules\Storefront\Tracking\SiteIntegrations;
+use App\Modules\Storefront\Tracking\TestEvent;
 use App\Modules\Storefront\Tracking\Webhook\HostResolver;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteFeature;
@@ -14,6 +15,7 @@ use App\Modules\Tenancy\Models\SiteSetting;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request as HttpRequest;
 use Illuminate\Log\Events\MessageLogged;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
@@ -300,6 +302,48 @@ it('says plainly what the test found', function (Closure $setup, string $toast, 
     'the plan without it' => [fn () => iwhServer(plan: false), 'Chưa gửi thử: công cụ này gửi từ máy chủ, nên cần bật “Thu thập phía máy chủ” và gói của website có tính năng này. Hãy bật, bấm Lưu rồi gửi thử lại.', 'error'],
     'switched off' => [fn () => app(Tenancy::class)->enter(1, fn () => SiteIntegration::query()->where('provider', 'webhook')->update(['enabled' => false])), 'Chưa có địa chỉ nhận dữ liệu được bật và lưu. Hãy bật, dán địa chỉ, bấm Lưu rồi gửi thử lại.', 'error'],
 ]);
+
+it('allows five webhook tests a minute per website, whoever presses, and leaves the other tools to each member', function (): void {
+    iwhSave();
+    iwhServer();
+    Http::fake(['*' => Http::response('', 200)]);
+    $other = iwhAdmin();
+
+    $first = iwhPage(fn (Testable $page) => $page->call('sendTest', 'webhook')->call('sendTest', 'webhook')->call('sendTest', 'webhook')
+        ->call('sendTest', 'webhook')->call('sendTest', 'webhook')->get('toast'));
+    [$toast, $tone] = iwhPage(fn (Testable $page) => [$page->call('sendTest', 'webhook')->get('toast'), $page->get('toastTone')], $other);
+
+    expect($first)->toBe('Đã gửi một khách liên hệ mẫu (đánh dấu là gửi thử) tới địa chỉ nhận dữ liệu, và địa chỉ đó đã nhận. Hãy mở Zapier, Make hoặc phần mềm của bạn để xem.')
+        ->and($toast)->toMatch('/^Bạn vừa gửi thử nhiều lần\. Hãy đợi \d+ giây rồi thử lại\.$/')
+        ->and($tone)->toBe('error');
+    Http::assertSentCount(5);
+
+    // the same member still has their own minute for another tool
+    expect(iwhPage(fn (Testable $page) => $page->call('sendTest', 'tiktok')->get('toast'), $other))
+        ->toBe('TikTok Pixel chưa được bật và lưu với mã hợp lệ. Hãy bật, nhập mã, bấm Lưu rồi gửi thử lại.');
+});
+
+it('lets at most two webhook tests wait on a receiver at once across the platform, and frees its slot after a test', function (): void {
+    iwhSave();
+    iwhServer();
+    Http::fake(['*' => Http::response('', 200)]);
+    $held = [Cache::lock(TestEvent::WEBHOOK_SLOT_KEY.'0', 30), Cache::lock(TestEvent::WEBHOOK_SLOT_KEY.'1', 30)];
+    expect($held[0]->get())->toBeTrue()->and($held[1]->get())->toBeTrue();
+
+    // both slots taken (tests of other websites): nothing is sent, try again later
+    expect(iwhPage(fn (Testable $page) => [$page->call('sendTest', 'webhook')->get('toast'), $page->get('toastTone')]))
+        ->toBe(['Chưa gửi được tới địa chỉ nhận dữ liệu (không trả lời kịp hoặc đang lỗi). Hãy thử lại sau ít phút.', 'error']);
+    Http::assertNothingSent();
+
+    // one slot free: the test sends, then gives the slot back
+    $held[1]->release();
+    expect(iwhPage(fn (Testable $page) => $page->call('sendTest', 'webhook')->get('toast')))
+        ->toBe('Đã gửi một khách liên hệ mẫu (đánh dấu là gửi thử) tới địa chỉ nhận dữ liệu, và địa chỉ đó đã nhận. Hãy mở Zapier, Make hoặc phần mềm của bạn để xem.');
+    Http::assertSentCount(1);
+    $held[0]->release();
+    expect(Cache::lock(TestEvent::WEBHOOK_SLOT_KEY.'0', 1)->get())->toBeTrue()
+        ->and(Cache::lock(TestEvent::WEBHOOK_SLOT_KEY.'1', 1)->get())->toBeTrue();
+});
 
 it('asks to save a new address before testing it', function (): void {
     iwhSave();

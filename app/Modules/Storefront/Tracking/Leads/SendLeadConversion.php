@@ -72,7 +72,11 @@ final class SendLeadConversion implements ShouldQueue
             $key = self::dedupeKey($this->lead->siteId, $provider, $this->lead->eventId);
             $lock = Cache::lock(SendLeadWebhook::lockKey($key), $this->timeout);
             if (! $lock->get()) {
-                continue;    // another worker is sending this lead to this tool right now
+                // another worker is sending this lead to this tool right now: not done yet, so the job
+                // fails for this tool and its retry finds the mark, or sends if that worker never wrote it
+                $failed[] = $provider;
+
+                continue;
             }
             try {
                 if (Cache::has($key)) {

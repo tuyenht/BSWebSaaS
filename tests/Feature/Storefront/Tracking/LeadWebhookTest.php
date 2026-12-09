@@ -359,6 +359,21 @@ it('sends again after a worker stopped in the middle of a send, once its lock ha
     Http::assertSentCount(1);
 });
 
+it('comes back later, not done, while another worker is sending the same lead', function (): void {
+    lwhHook();
+    Http::fake(['hooks.example.com/*' => Http::response('', 200)]);
+    $lead = lwhLead();
+    $mark = SendLeadConversion::dedupeKey(1, 'webhook', LeadConversions::eventId($lead->ulid));
+    expect(Cache::lock(SendLeadWebhook::lockKey($mark), 30)->get())->toBeTrue();
+    $job = (new SendLeadWebhook(1, $lead->ulid, 'a.test', 'vi'))->withFakeQueueInteractions();
+
+    lwhRun($job);
+
+    $job->assertReleased(15);
+    Http::assertNothingSent();
+    expect(Cache::has($mark))->toBeFalse();
+});
+
 it('gives the tracking queue its own small supervisor, whose timeout covers a try and ends before the queue hands the job out again', function (): void {
     $supervisor = config('horizon.defaults.supervisor-tracking');
     $webhook = new SendLeadWebhook(1, 'u', 'a.test', 'vi');

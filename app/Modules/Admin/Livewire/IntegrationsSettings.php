@@ -69,7 +69,10 @@ final class IntegrationsSettings extends Component
 
     public const string FEATURE_SERVER_SIDE = SiteIntegrations::FEATURE_SERVER_SIDE;
 
-    /** «Gửi sự kiện thử» each member may press per website and minute (each may call a platform). */
+    /**
+     * «Gửi sự kiện thử» each member may press per website and minute (each may call a platform); for the
+     * webhook, the whole website shares this many, as its test waits on the member's own address.
+     */
     public const int TESTS_PER_MINUTE = 5;
 
     /**
@@ -259,7 +262,9 @@ final class IntegrationsSettings extends Component
             return;
         }
 
-        $key = 'tracking-test:'.app(CurrentSite::class)->id().':'.(int) auth()->id();
+        // the webhook's test holds a server worker while the member's own address is looked up and
+        // answers (TestEvent): its minute is the website's, so more members never mean more waiting
+        $key = 'tracking-test:'.app(CurrentSite::class)->id().':'.($tool === TrackingProviders::WEBHOOK ? 'webhook' : (int) auth()->id());
         if (RateLimiter::tooManyAttempts($key, self::TESTS_PER_MINUTE)) {
             $this->notify(__('admin.int.test_wait', ['seconds' => max(1, RateLimiter::availableIn($key))]), 'error');
 

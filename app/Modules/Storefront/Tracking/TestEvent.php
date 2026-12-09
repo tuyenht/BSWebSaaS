@@ -14,7 +14,9 @@ use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Theme\Theming\StorefrontSettings;
+use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Http\Client\Response;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Throwable;
@@ -67,6 +69,19 @@ final readonly class TestEvent
 
     private const array META_BAD_ID = [100, 803];
 
+    /** How many webhook tests may wait on a receiver at once, across the platform (each holds a server worker). */
+    public const int WEBHOOK_SLOTS = 2;
+
+    /** The lock key of each slot, followed by its number. */
+    public const string WEBHOOK_SLOT_KEY = 'tracking-test:webhook:slot:';
+
+    /**
+     * How long a slot is held at most, also when the request is killed before it frees it: longer than a
+     * test's worst case, the lookup's 20 s (SystemHostResolver) plus the POST's 5 s
+     * (WebhookSender::TIMEOUT), 25 s < 30 s.
+     */
+    public const int WEBHOOK_SLOT_SECONDS = 30;
+
     public function __construct(
         private SiteIntegrations $integrations,
         private StorefrontSettings $settings,
@@ -111,9 +126,11 @@ final readonly class TestEvent
     /**
      * Sends the sample lead to the saved webhook. Every database read comes first (see run()).
      * The send runs inside the admin's request, its lookup included: the system resolver's bound
-     * (SystemHostResolver, about 20 s) plus the 5 s POST, about 25 s at worst for a receiver with a
-     * slow nameserver. IntegrationsSettings::TESTS_PER_MINUTE (5 a minute per member and website)
-     * limits how often a member can make the server wait like that.
+     * (SystemHostResolver, about 10 s, 20 s for a host with no IPv4 answer) plus the 5 s POST, about
+     * 25 s at worst for a receiver with a slow nameserver. IntegrationsSettings::TESTS_PER_MINUTE
+     * (5 a minute per website) limits how often a website can make the server wait like that, and
+     * at most WEBHOOK_SLOTS tests wait at once across the platform: when every slot is taken, nothing
+     * is sent and the member is asked to try again in a few minutes.
      *
      * @return array{outcome: TestEventOutcome, codes: list<string>}
      */
@@ -129,7 +146,17 @@ final readonly class TestEvent
         $siteId = app(CurrentSite::class)->id();
         $body = LeadWebhookPayload::test((string) Str::ulid(), now(), (string) app(SiteResolver::class)->primaryHostFor($siteId));
 
-        $delivery = $this->webhooks->send($hook['url'], $hook['key'], $body, (string) Str::uuid());
+        $slot = self::webhookSlot();
+        if ($slot === null) {
+            Log::info('A webhook test waited: every test slot was taken.', ['site_id' => $siteId]);
+
+            return self::result(TestEventOutcome::Unreachable);
+        }
+        try {
+            $delivery = $this->webhooks->send($hook['url'], $hook['key'], $body, (string) Str::uuid());
+        } finally {
+            $slot->release();
+        }
         if ($delivery->outcome !== WebhookOutcome::Delivered) {
             Log::info('A webhook test was not taken.', ['site_id' => $siteId] + $delivery->logContext());
         }
@@ -140,6 +167,19 @@ final readonly class TestEvent
             WebhookOutcome::Refused => self::result(TestEventOutcome::Refused, $delivery->status === null ? [] : [(string) $delivery->status]),
             WebhookOutcome::Failed => self::result(TestEventOutcome::Unreachable, $delivery->status === null ? [] : [(string) $delivery->status]),
         };
+    }
+
+    /** A free slot for one webhook test, held until released; null when all WEBHOOK_SLOTS are taken. */
+    private static function webhookSlot(): ?Lock
+    {
+        for ($i = 0; $i < self::WEBHOOK_SLOTS; $i++) {
+            $lock = Cache::lock(self::WEBHOOK_SLOT_KEY.$i, self::WEBHOOK_SLOT_SECONDS);
+            if ($lock->get()) {
+                return $lock;
+            }
+        }
+
+        return null;
     }
 
     /** The website's server switch and its plan's `tracking.server_side`, as the lead sender reads them. */

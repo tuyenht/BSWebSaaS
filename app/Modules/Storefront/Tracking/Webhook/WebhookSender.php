@@ -26,8 +26,9 @@ use Throwable;
  *    is known; none is asked for compressed).
  *
  * Time. The lookup comes before the 5 s and is bounded by the system resolver (SystemHostResolver):
- * at most about 20 s, so one send takes at most about 25 s. The lead job's own timeout covers that;
- * «Gửi sự kiện thử» runs it inside the admin's request (TestEvent).
+ * about 10 s, at most about 20 s for a host with no IPv4 answer, so one send takes at most about 25 s.
+ * The lead job's own timeout covers that; «Gửi sự kiện thử» runs it inside the admin's request
+ * (TestEvent).
  *
  * Signing. Every POST carries:
  *  - `X-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>">`, keyed with the website's
