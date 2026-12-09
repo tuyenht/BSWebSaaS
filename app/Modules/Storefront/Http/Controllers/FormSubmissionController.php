@@ -11,8 +11,10 @@ use App\Modules\Shared\Contracts\PageLinks;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\SafeLink;
 use App\Modules\Storefront\Http\Requests\StoreLeadRequest;
+use App\Modules\Storefront\Tracking\Leads\LeadConversions;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\RateLimiter;
+use Throwable;
 
 /**
  * Public storefront lead capture: POST /forms/{key}. CSRF-exempt (see bootstrap/app.php) — a
@@ -23,7 +25,8 @@ use Illuminate\Support\Facades\RateLimiter;
  * when the form names a thank-you page (`settings.redirect_entry`, the page's ulid) that a visitor
  * can open on this site in their language, sent there with a 303. Files sent with the lead are
  * passed to SubmitForm apart from the answers; how many did not come through is told on the
- * thank-you card. Too many attempts from one IP
+ * thank-you card. A clean lead is also queued as one conversion for the website's tracking tools,
+ * as far as the visitor's consent allows (Tracking\Leads\LeadConversions). Too many attempts from one IP
  * are throttled with a plain-language message (no 429 dead end) and never leave the page.
  */
 final readonly class FormSubmissionController
@@ -32,7 +35,7 @@ final readonly class FormSubmissionController
 
     private const int DECAY_SECONDS = 60;
 
-    public function __construct(private SubmitForm $submit, private PageLinks $pages) {}
+    public function __construct(private SubmitForm $submit, private PageLinks $pages, private LeadConversions $conversions) {}
 
     public function __invoke(StoreLeadRequest $request, string $key): RedirectResponse
     {
@@ -62,6 +65,15 @@ final readonly class FormSubmissionController
             ],
             files: $files,
         );
+
+        // The website's tracking tools learn of a real lead from here only (the page is kept at the
+        // edge, the page after a post prints no tag): queued once the lead is saved, if consent allows.
+        // A fault here must never cost the visitor their saved lead or their confirmation.
+        try {
+            $this->conversions->capture($request, $lead);
+        } catch (Throwable $e) {
+            report($e);
+        }
 
         $thankYou = $this->thankYouPath($form);
         if ($thankYou !== null) {
