@@ -42,6 +42,9 @@ final class EdgeCachePurges
         'ai_usage_events', 'ai_usage_holds', 'ai_word_usage',
         // where a library block is placed: written with the page that places it, read by the admin
         'block_usages',
+        // visitors' consent choices and the banner texts they answered: written by visitors and the
+        // banner settings, read as proof; the banner a page prints carries no stored choice
+        'consent_notices', 'consent_records',
         // the contact-button click tally: written by visitors, read by the admin's statistics
         'contact_click_daily',
         // which pages show which form: written with the page that shows it, read by the admin

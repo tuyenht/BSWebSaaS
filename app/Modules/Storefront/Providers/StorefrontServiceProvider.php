@@ -8,6 +8,7 @@ use App\Modules\Shared\Contracts\EdgeCache;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\EdgeCachePause;
 use App\Modules\Storefront\Console\FlushContactClicks;
+use App\Modules\Storefront\Console\PruneConsentRecords;
 use App\Modules\Storefront\Console\PruneContactClicks;
 use App\Modules\Storefront\Console\PurgeEdgeCache;
 use App\Modules\Storefront\Console\RebuildSiteSearchWords;
@@ -62,7 +63,7 @@ final class StorefrontServiceProvider extends ServiceProvider
     public function boot(): void
     {
         if ($this->app->runningInConsole()) {
-            $this->commands([FlushContactClicks::class, PruneContactClicks::class, PurgeEdgeCache::class, RebuildSiteSearchWords::class]);
+            $this->commands([FlushContactClicks::class, PruneConsentRecords::class, PruneContactClicks::class, PurgeEdgeCache::class, RebuildSiteSearchWords::class]);
         }
 
         // app(), not $this->app: under Octane each request runs in a clone of the booted app.
