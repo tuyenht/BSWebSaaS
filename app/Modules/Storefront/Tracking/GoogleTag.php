@@ -16,8 +16,12 @@ use App\Modules\Theme\Theming\StorefrontSettings;
  * The edge keeps one page for every visitor, so consent is decided in the browser, by INIT: a fixed
  * script (the same bytes for every website and setting, allowed by its sha256 hash in the page's
  * policy, never a nonce) that reads the ids from its own data-sf-gtag attribute and
- *  - sets Google Consent Mode v2 to `denied` for all four signals before any tag runs, waiting
- *    500 ms for an update; a visitor whose browser sends Global Privacy Control stays denied;
+ *  - for a visitor whose browser asks not to be tracked — Global Privacy Control
+ *    (navigator.globalPrivacyControl) or Do Not Track (navigator.doNotTrack / window.doNotTrack
+ *    '1') — loads nothing and configures nothing, and drops any later consent update that grants a
+ *    signal, so no consent banner can switch tracking on for them;
+ *  - for everyone else, sets Google Consent Mode v2 to `denied` for all four signals before any tag
+ *    runs, waiting 500 ms for an update;
  *  - grants `analytics_storage` only where the website chose «Tắt hỏi» (consent_mode off), which
  *    exempts non-identifying measurement alone; the ad signals stay denied there too;
  *  - configures Google Analytics at once, and loads gtag.js with the page (`now`) or once the page
@@ -29,7 +33,8 @@ use App\Modules\Theme\Theming\StorefrontSettings;
  * asks and only for a website whose «Tích hợp» screen was ever saved: that save writes the tools and
  * the `tracking`/`config` setting in one transaction, and the setting rides the page's one settings
  * read, so most websites never pay a query for tags they do not have. A writer of site_integrations
- * other than that screen must write the setting too.
+ * other than that screen must write the setting too; that screen's «Khôi phục mặc định» puts the
+ * setting back to its defaults and never removes it (Admin SettingsSections).
  *
  * Registered scoped (StorefrontServiceProvider): take() remembers that this response printed a tag,
  * which adds the tags' sources to its Content-Security-Policy (Support\PageCsp) and keeps a browser
@@ -53,15 +58,22 @@ final class GoogleTag
      * (initHash()); its input is the data-sf-gtag JSON: {"ga4"?: id, "ads"?: id, "a": analytics
      * granted by default, "now": load gtag.js with the page}.
      */
-    public const string INIT = "(function(w,d){var s=d.currentScript,c=JSON.parse(s.getAttribute('data-sf-gtag')),g=w.navigator.globalPrivacyControl===true,l=0,a=0,q=w.dataLayer=w.dataLayer||[];"
-        ."function gtag(){q.push(arguments);if(arguments[0]==='consent'&&arguments[1]==='update'&&arguments[2]&&arguments[2].ad_storage==='granted')ads()}"
-        ."function load(){if(l)return;l=1;var e=d.createElement('script');e.async=true;e.src='https://www.googletagmanager.com/gtag/js?id='+encodeURIComponent(c.ga4||c.ads);d.head.appendChild(e)}"
+    public const string INIT = "(function(w,d){var s=d.currentScript,c=JSON.parse(s.getAttribute('data-sf-gtag')),n=w.navigator,g=n.globalPrivacyControl===true||n.doNotTrack==='1'||w.doNotTrack==='1',l=0,a=0,q=w.dataLayer=w.dataLayer||[];"
+        ."function gtag(){var u=arguments[0]==='consent'&&arguments[1]==='update'&&arguments[2];if(u&&g)for(var k in u)if(u[k]==='granted')return;q.push(arguments);if(u&&u.ad_storage==='granted')ads()}"
+        ."function load(){if(l||g)return;l=1;var e=d.createElement('script');e.async=true;e.src='https://www.googletagmanager.com/gtag/js?id='+encodeURIComponent(c.ga4||c.ads);d.head.appendChild(e)}"
         ."function ads(){if(a||g||!c.ads)return;a=1;gtag('config',c.ads);load()}"
         .'w.gtag=gtag;'
         ."gtag('consent','default',{ad_storage:'denied',ad_user_data:'denied',ad_personalization:'denied',analytics_storage:c.a&&!g?'granted':'denied',wait_for_update:500});"
         ."gtag('set','ads_data_redaction',true);gtag('js',new Date());"
-        ."if(c.ga4){gtag('config',c.ga4);if(c.now)load();else w.addEventListener('load',function(){'requestIdleCallback' in w?w.requestIdleCallback(load,{timeout:5000}):setTimeout(load,1)})}"
+        ."if(c.ga4&&!g){gtag('config',c.ga4);if(c.now)load();else w.addEventListener('load',function(){'requestIdleCallback' in w?w.requestIdleCallback(load,{timeout:5000}):setTimeout(load,1)})}"
         .'})(window,document);';
+
+    /**
+     * The tools INIT never loads until a consent update grants them (Google Ads, basic mode). Nothing
+     * sends that update yet, so their sources are named only in the Report-Only policy, never in the
+     * enforced one: no script host is allowed for code that cannot run.
+     */
+    private const array HELD = ['gads'];
 
     private bool $printed = false;
 
@@ -105,11 +117,12 @@ final class GoogleTag
 
     /**
      * The sources the printed tags need in the page's policy, per directive (the tools' hosts plus
-     * INIT's hash); empty when none was printed.
+     * INIT's hash); empty when none was printed. $enforced leaves out the tools held back until a
+     * consent update (HELD): what the enforced policy may allow, where the Report-Only one names all.
      *
      * @return array<string, list<string>>
      */
-    public function sources(): array
+    public function sources(bool $enforced = false): array
     {
         if (! $this->printed) {
             return [];
@@ -117,6 +130,9 @@ final class GoogleTag
 
         $sources = ['script-src' => [self::initHash()]];
         foreach ($this->tools as $tool) {
+            if ($enforced && in_array($tool, self::HELD, true)) {
+                continue;
+            }
             foreach (TrackingProviders::cspSources($tool) as $directive => $hosts) {
                 $sources[$directive] = array_values(array_unique([...$sources[$directive] ?? [], ...$hosts]));
             }

@@ -70,16 +70,18 @@ final class TrackingProviders
 
     /**
      * The tools a storefront page prints today, and per directive the sources each needs in the
-     * page's Content-Security-Policy, as Google's guide for the Google tag lists them (Google
-     * Analytics and Google Ads sections, read 09/12/2026). No wildcard on the right of a host is
-     * possible in CSP, so a regional Google domain is named one by one: Vietnam's here; one a visitor
-     * abroad reaches shows up in the Report-Only round (/_csp-report) before the list is enforced.
+     * page's Content-Security-Policy, as Google's guide «Use a Content Security Policy» for the Google
+     * tag lists them (developers.google.com/tag-platform/security/guides/csp: Google Analytics with
+     * Ads features, and Google Ads conversions and remarketing; read 09/12/2026). No wildcard on the
+     * right of a host is possible in CSP, so the guide's google.<TLD> is named one by one: Vietnam's
+     * here; one a visitor abroad reaches shows up in the Report-Only round (/_csp-report) before the
+     * list is enforced. A host the guide's `*.google.com` already covers is not listed again.
      */
     private const array CSP_SOURCES = [
         'ga4' => [
             'script-src' => ['https://www.googletagmanager.com'],
             'img-src' => ['https://www.googletagmanager.com', 'https://*.google-analytics.com', 'https://*.g.doubleclick.net', 'https://*.google.com', 'https://*.google.com.vn'],
-            'connect-src' => ['https://www.googletagmanager.com', 'https://*.google-analytics.com', 'https://*.analytics.google.com', 'https://*.g.doubleclick.net', 'https://*.google.com', 'https://*.google.com.vn', 'https://pagead2.googlesyndication.com'],
+            'connect-src' => ['https://www.googletagmanager.com', 'https://*.google-analytics.com', 'https://*.g.doubleclick.net', 'https://*.google.com', 'https://*.google.com.vn', 'https://pagead2.googlesyndication.com'],
             'frame-src' => ['https://www.googletagmanager.com'],
         ],
         'gads' => [

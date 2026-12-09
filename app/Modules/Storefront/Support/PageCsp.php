@@ -16,10 +16,14 @@ use App\Modules\Theme\Chrome\StorefrontCsp;
  *
  *  - The page printed the website's extra embed code: StorefrontCsp::withEmbedCode(), as it is — a
  *    hash would make the browser ignore its 'unsafe-inline' — and no Report-Only policy.
- *  - It printed Google tags (GoogleTag): while their list of hosts is proved, the exact policy (the
- *    tools' hosts and the init script's hash) goes as Content-Security-Policy-Report-Only, reporting
- *    to REPORT_PATH, and the enforced one allows the same scripts but lets images, connections and
- *    frames reach any https host, so a host the list missed breaks nothing while it is reported.
+ *  - It printed Google tags (GoogleTag): while their list of hosts is proved (the default), the
+ *    exact policy (every printed tool's hosts and the init script's hash) goes as
+ *    Content-Security-Policy-Report-Only, reporting to REPORT_PATH, and the enforced one allows the
+ *    scripts of the tools that may load now but lets images, connections and frames reach any https
+ *    host, so a host the list missed breaks nothing while it is reported. Once
+ *    storefront.tracking_csp.enforce_exact ends that round, the enforced policy is the exact list of
+ *    the tools that may load now, and no Report-Only policy is sent. A tool held back until a consent
+ *    update (Google Ads) is named only in the Report-Only policy.
  *  - Anything else, and any answer that is not the page as drawn (200, or its 304): the strict policy.
  */
 final readonly class PageCsp
@@ -44,12 +48,15 @@ final readonly class PageCsp
             return [self::HEADER => StorefrontCsp::withEmbedCode()];
         }
         if ($drawn && $this->google->printed()) {
-            $exact = $this->google->sources();
-            $open = ['script-src' => $exact['script-src'] ?? [], 'img-src' => ['https:'], 'connect-src' => ['https:'], 'frame-src' => ['https:']];
+            $allowed = $this->google->sources(enforced: true);
+            if (config('storefront.tracking_csp.enforce_exact') === true) {
+                return [self::HEADER => StorefrontCsp::header($allowed)];
+            }
+            $open = ['script-src' => $allowed['script-src'] ?? [], 'img-src' => ['https:'], 'connect-src' => ['https:'], 'frame-src' => ['https:']];
 
             return [
                 self::HEADER => StorefrontCsp::header($open),
-                self::REPORT_ONLY_HEADER => StorefrontCsp::reporting(StorefrontCsp::header($exact), self::REPORT_PATH),
+                self::REPORT_ONLY_HEADER => StorefrontCsp::reporting(StorefrontCsp::header($this->google->sources()), self::REPORT_PATH),
             ];
         }
 

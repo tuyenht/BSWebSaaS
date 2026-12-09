@@ -1,6 +1,8 @@
 <?php
 
 use App\Http\Middleware\AddSecurityHeaders;
+use App\Modules\Admin\Support\Settings\ResetSettingsSection;
+use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Shared\Support\PreviewMode;
 use App\Modules\Storefront\EdgeCache\PurgeSiteEdgeCache;
@@ -115,10 +117,13 @@ it('prints Google Analytics and Google Ads through one gtag.js load, in the head
         // all four signals start denied, before any config, and the tags wait for an update
         ->and(GoogleTag::INIT)->toContain("gtag('consent','default',{ad_storage:'denied',ad_user_data:'denied',ad_personalization:'denied',analytics_storage:c.a&&!g?'granted':'denied',wait_for_update:500})")
         ->and(strpos(GoogleTag::INIT, "gtag('consent','default'"))->toBeLessThan(strpos(GoogleTag::INIT, "gtag('config',c.ga4)"))
-        // Global Privacy Control keeps everything denied and Ads unloaded
-        ->and(GoogleTag::INIT)->toContain('g=w.navigator.globalPrivacyControl===true')->toContain('if(a||g||!c.ads)return')
+        // Global Privacy Control or Do Not Track: nothing loads, nothing is configured, no grant passes
+        // (the behaviour itself runs in tests/js/sf-gtag-init.test.mjs)
+        ->and(GoogleTag::INIT)->toContain("g=n.globalPrivacyControl===true||n.doNotTrack==='1'||w.doNotTrack==='1'")
+        ->toContain('function load(){if(l||g)return')->toContain('if(a||g||!c.ads)return')->toContain("if(c.ga4&&!g){gtag('config',c.ga4)")
+        ->toContain("if(u&&g)for(var k in u)if(u[k]==='granted')return;")
         // Ads (basic mode) is configured only once a consent update grants ad_storage
-        ->and(GoogleTag::INIT)->toContain("arguments[1]==='update'&&arguments[2]&&arguments[2].ad_storage==='granted')ads()");
+        ->and(GoogleTag::INIT)->toContain("if(u&&u.ad_storage==='granted')ads()");
 });
 
 it('loads gtag.js with the page only for the «now» strategy, and names Ads alone when Analytics is off', function (): void {
@@ -198,18 +203,20 @@ it('adds the tags’ hosts and the init hash only where a tag was printed, with 
     $enforced = gtCsp($response);
     $report = (string) $response->headers->get(PageCsp::REPORT_ONLY_HEADER);
 
-    // enforced: the scripts exactly (the boot hash, the init hash, the tags' script hosts), the rest open to https
+    // enforced: the scripts exactly (the boot hash, the init hash, Analytics' loader; never the Ads hosts,
+    // whose code cannot run before a consent update), the rest open to https
     expect($enforced)->toBe(StorefrontCsp::header([
-        'script-src' => [GoogleTag::initHash(), 'https://www.googletagmanager.com', 'https://www.googleadservices.com', 'https://www.google.com'],
+        'script-src' => [GoogleTag::initHash(), 'https://www.googletagmanager.com'],
         'img-src' => ['https:'], 'connect-src' => ['https:'], 'frame-src' => ['https:'],
     ]))
         ->toContain(StorefrontChrome::textSizeBootHash())
+        ->not->toContain('googleadservices')->not->toContain("script-src 'self' ".StorefrontChrome::textSizeBootHash().' https://challenges.cloudflare.com https://static.cloudflareinsights.com '.GoogleTag::initHash().' https://www.googletagmanager.com https://www.google.com')
         ->not->toContain("'unsafe-inline' https:")->not->toContain('unsafe-eval')->not->toContain('strict-dynamic')->not->toContain('nonce-');
 
-    // Report-Only: every host named, regional Google domains one by one, reported to /_csp-report
+    // Report-Only: every host Google's guide names, regional Google domains one by one, reported to /_csp-report
     expect($report)->toStartWith("default-src 'self'")
         ->toContain("script-src 'self' ".StorefrontChrome::textSizeBootHash().' https://challenges.cloudflare.com https://static.cloudflareinsights.com '.GoogleTag::initHash().' https://www.googletagmanager.com https://www.googleadservices.com https://www.google.com;')
-        ->toContain('https://*.google-analytics.com')->toContain('https://*.analytics.google.com')->toContain('https://www.google.com.vn')
+        ->toContain("connect-src 'self' https://cloudflareinsights.com https://www.googletagmanager.com https://*.google-analytics.com https://*.g.doubleclick.net https://*.google.com https://*.google.com.vn https://pagead2.googlesyndication.com https://www.googleadservices.com https://googleads.g.doubleclick.net https://www.google.com https://www.google.com.vn https://ad.doubleclick.net;")
         ->toContain('https://googleads.g.doubleclick.net')
         ->toEndWith('; report-uri '.PageCsp::REPORT_PATH)
         ->not->toContain('https:;')->not->toContain('https: ')->not->toContain('strict-dynamic');
@@ -221,6 +228,64 @@ it('adds the tags’ hosts and the init hash only where a tag was printed, with 
     $other = gtGet($this, 'http://b.test/')->assertOk();
     expect(gtCsp($other))->toBe(StorefrontCsp::header())
         ->and($other->headers->has(PageCsp::REPORT_ONLY_HEADER))->toBeFalse();
+});
+
+it('allows no Ads script host in the enforced policy of a website with Ads alone, and names them Report-Only', function (): void {
+    gtOn(1, 'gads', 'AW-123456789');
+
+    $response = gtGet($this, 'http://a.test/')->assertOk();
+
+    expect(gtCsp($response))->toBe(StorefrontCsp::header(['script-src' => [GoogleTag::initHash()], 'img-src' => ['https:'], 'connect-src' => ['https:'], 'frame-src' => ['https:']]))
+        ->and((string) $response->headers->get(PageCsp::REPORT_ONLY_HEADER))->toContain(GoogleTag::initHash().' https://www.googletagmanager.com https://www.googleadservices.com https://www.google.com;');
+});
+
+it('ends the Report-Only round when the switch says so: the exact list enforced, no Report-Only, a new ETag', function (): void {
+    gtOn(1, 'ga4', 'G-AAAA1111');
+    gtOn(1, 'gads', 'AW-123456789');
+
+    $round = gtGet($this, 'http://a.test/')->assertOk();
+    config(['storefront.tracking_csp.enforce_exact' => true]);
+    $exact = gtGet($this, 'http://a.test/')->assertOk();
+
+    expect($round->headers->has(PageCsp::REPORT_ONLY_HEADER))->toBeTrue()
+        ->and(gtCsp($round))->toContain(' https:;')
+        ->and($exact->headers->has(PageCsp::REPORT_ONLY_HEADER))->toBeFalse()
+        // Analytics' hosts exactly, per directive; nothing open to any https host; the held Ads hosts nowhere
+        ->and(gtCsp($exact))->toBe(StorefrontCsp::header([
+            'script-src' => [GoogleTag::initHash(), 'https://www.googletagmanager.com'],
+            ...array_diff_key(TrackingProviders::cspSources('ga4'), ['script-src' => true]),
+        ]))
+        ->toContain("img-src 'self' ")->toContain('https://*.google-analytics.com')
+        ->not->toContain('https:;')->not->toContain('https: ')->not->toContain('googleadservices')
+        ->and($exact->getContent())->toBe($round->getContent())
+        ->and($exact->headers->get('ETag'))->not->toBe($round->headers->get('ETag'));
+
+    // the round's ETag no longer earns a 304 that would keep its policies
+    app()->forgetScopedInstances();
+    $this->get('http://a.test/', ['If-None-Match' => (string) $round->headers->get('ETag')])->assertOk();
+
+    config(['storefront.tracking_csp.enforce_exact' => false]);
+    expect(gtGet($this, 'http://a.test/')->headers->get('ETag'))->toBe($round->headers->get('ETag'));
+});
+
+it('keeps printing the tags after «Khôi phục mặc định» on the integrations page, with the choices back to their defaults', function (): void {
+    gtOn(1, 'ga4', 'G-AAAA1111');
+    gtConsent(1, 'off');
+    $admin = User::factory()->create();
+    app(Tenancy::class)->enter(1, fn () => grantRole($admin, 'site-admin', ['settings.manage']));
+    $this->actingAs($admin);
+
+    $undo = app(Tenancy::class)->enter(1, fn () => app(ResetSettingsSection::class)->reset('verification'));
+    $tracking = fn () => app(Tenancy::class)->enter(1, fn () => SiteSetting::query()->where('group_name', 'tracking')->where('key', 'config')->first()?->value);
+    expect($tracking())->toEqual(['consent_mode' => 'mode', 'server_side' => false, 'consent_off_at' => null]);
+
+    app('auth')->forgetGuards();
+    expect(gtConfig((string) gtGet($this, 'http://a.test/')->assertOk()->getContent()))->toBe(['ga4' => 'G-AAAA1111', 'a' => false, 'now' => false]);
+
+    // «Hoàn tác» brings the website's own choice back
+    $this->actingAs($admin);
+    app(Tenancy::class)->enter(1, fn () => app(ResetSettingsSection::class)->undo($undo));
+    expect($tracking()['consent_mode'])->toBe('off');
 });
 
 it('keeps the embed code’s loosened policy as it is, with no hash and no Report-Only, when both print', function (): void {
