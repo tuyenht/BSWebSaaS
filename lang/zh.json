@@ -10318,5 +10318,6 @@
     "entries.ai.cancel_some": "已取消 — 保留 :done 个已翻译完成的版本，只扣除这部分的 :words 个 AI 字词。",
     "entries.ai.cancel_none": "已取消翻译 — 未扣除任何 AI 字词。",
     "entries.ai.done_many": "已翻译 :count 个版本 — 用了 :words 个 AI 字词，剩余 :left 个。",
-    "entries.ai.err_held": "本网站的其他翻译正在使用本月最后的 AI 字词 — 未扣除任何字词。请在它们完成后再试。"
+    "entries.ai.err_held": "本网站的其他翻译正在使用本月最后的 AI 字词 — 未扣除任何字词。请在它们完成后再试。",
+    "admin.mt_customer_fallback": "尊敬的客户"
 }

@@ -10318,5 +10318,6 @@
     "entries.ai.cancel_some": "Cancelled — kept the :done finished versions; only their :words AI words were used.",
     "entries.ai.cancel_none": "Translation cancelled — no AI words were used.",
     "entries.ai.done_many": "Translated :count versions — :words AI words used, :left left.",
-    "entries.ai.err_held": "Other translations of this website are using the month's last AI words right now — no AI words were used. Try again when they finish."
+    "entries.ai.err_held": "Other translations of this website are using the month's last AI words right now — no AI words were used. Try again when they finish.",
+    "admin.mt_customer_fallback": "there"
 }

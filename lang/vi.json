@@ -10318,5 +10318,6 @@
     "entries.ai.cancel_some": "Đã hủy — giữ :done bản đã dịch xong, chỉ trừ :words từ AI cho phần đó.",
     "entries.ai.cancel_none": "Đã hủy dịch — không trừ từ AI nào.",
     "entries.ai.done_many": "Đã dịch :count bản — dùng :words từ AI, còn :left từ.",
-    "entries.ai.err_held": "Các bản dịch khác của website đang dùng những từ AI cuối cùng của tháng — chưa trừ từ AI nào. Thử lại khi chúng xong."
+    "entries.ai.err_held": "Các bản dịch khác của website đang dùng những từ AI cuối cùng của tháng — chưa trừ từ AI nào. Thử lại khi chúng xong.",
+    "admin.mt_customer_fallback": "bạn"
 }
