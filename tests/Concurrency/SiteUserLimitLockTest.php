@@ -31,7 +31,7 @@ beforeEach(function (): void {
     seedTenancy(); // sites 1 (a.test) / 2 (b.test)
     $admin = DB::connection('pgsql_admin');
     $admin->statement('truncate invitations, invitation_roles, audit_logs, users restart identity cascade');
-    $admin->statement('delete from plans');
+    deleteAllPlans();
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
     fakePwnedVerifier();

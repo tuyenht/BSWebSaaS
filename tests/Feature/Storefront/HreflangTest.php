@@ -1,7 +1,9 @@
 <?php
 
+use App\Modules\Catalog\Models\Product;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\SiteRoute;
+use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Provisioning\Actions\ProvisionSite;
 use App\Modules\Provisioning\Data\ProvisionSiteData;
 use App\Modules\Tenancy\Context\Tenancy;
@@ -18,7 +20,7 @@ use Illuminate\Support\Facades\DB;
 
 beforeEach(function (): void {
     DB::connection('pgsql_admin')->statement(
-        'truncate tenant_probes, routes, entry_translations, entries,
+        'truncate tenant_probes, routes, entry_translations, entries, product_translations, products,
          site_profile_translations, site_profiles, site_settings, site_locales,
          site_modules, content_sections, domains, sites, tenants, tenant_users, users
          restart identity cascade'
@@ -121,4 +123,62 @@ it('self-references hreflang on a single-locale page', function (): void {
     expect($html)->toContain('<html lang="vi">')
         ->toContain('hreflang="vi"')
         ->toContain('hreflang="x-default"');
+});
+
+/** A published product in vi (/do-ga-kiem) and, when asked, in en (/en/inspection-jig). */
+function seedJigProduct(int $site, bool $withEnglish): void
+{
+    app(Tenancy::class)->enter($site, function () use ($withEnglish): void {
+        $product = Product::query()->create(['status' => 'published', 'published_at' => now()]);
+        $product->translations()->create(['locale' => 'vi', 'name' => 'Đồ gá kiểm', 'slug' => 'do-ga-kiem', 'description' => '<p>Đồ gá.</p>']);
+        app(RouteSync::class)->syncProduct($product->id, null, 'vi', 'do-ga-kiem');
+        if ($withEnglish) {
+            $product->translations()->create(['locale' => 'en', 'name' => 'Inspection jig', 'slug' => 'inspection-jig', 'description' => '<p>Jig.</p>']);
+            app(RouteSync::class)->syncProduct($product->id, null, 'en', 'inspection-jig');
+        }
+    });
+}
+
+it('gives a product page its hreflang alternates in both directions, as a post has', function (): void {
+    $site = provisionBilingual();
+    seedJigProduct($site->id, withEnglish: true);
+
+    $vi = $this->get('http://anvinh.platform.test/do-ga-kiem')->assertOk()->getContent();
+    $en = $this->get('http://anvinh.platform.test/en/inspection-jig')->assertOk()->getContent();
+
+    foreach ([$vi, $en] as $html) {
+        expect($html)
+            ->toContain('<link rel="alternate" hreflang="vi" href="http://anvinh.platform.test/do-ga-kiem">')
+            ->toContain('<link rel="alternate" hreflang="en" href="http://anvinh.platform.test/en/inspection-jig">')
+            ->toContain('<link rel="alternate" hreflang="x-default" href="http://anvinh.platform.test/do-ga-kiem">');
+    }
+});
+
+it('points a product page at no language it has no translation in', function (): void {
+    $site = provisionBilingual();   // 'en' is public site-wide
+    seedJigProduct($site->id, withEnglish: false);
+
+    expect($this->get('http://anvinh.platform.test/do-ga-kiem')->assertOk()->getContent())
+        ->toContain('hreflang="vi" href="http://anvinh.platform.test/do-ga-kiem"')
+        ->toContain('hreflang="x-default"')
+        ->not->toContain('hreflang="en"');
+});
+
+it('self-references hreflang on a single-language product page', function (): void {
+    $site = provisionAnVinhSite();
+    seedJigProduct($site->id, withEnglish: false);
+
+    expect($this->get('http://anvinh.platform.test/do-ga-kiem')->assertOk()->getContent())
+        ->toContain('<link rel="alternate" hreflang="vi" href="http://anvinh.platform.test/do-ga-kiem">')
+        ->toContain('<link rel="alternate" hreflang="x-default" href="http://anvinh.platform.test/do-ga-kiem">');
+});
+
+it('leaves out a product translation in a language visitors cannot open yet', function (): void {
+    $site = provisionBilingual();
+    seedJigProduct($site->id, withEnglish: true);
+    app(Tenancy::class)->enter($site->id, fn () => SiteLocale::query()->where('locale', 'en')->update(['is_public' => false]));
+
+    expect($this->get('http://anvinh.platform.test/do-ga-kiem')->assertOk()->getContent())
+        ->toContain('hreflang="vi" href="http://anvinh.platform.test/do-ga-kiem"')
+        ->not->toContain('hreflang="en"');
 });

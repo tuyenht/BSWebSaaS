@@ -25,7 +25,7 @@ beforeEach(function (): void {
     truncateRbac();
     seedTenancy(); // customer T1 (id 1) with websites A and B
     DB::connection('pgsql_admin')->statement('truncate audit_logs restart identity cascade');
-    DB::connection('pgsql_admin')->statement('delete from plans');
+    deleteAllPlans();
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
     app(PlatformAccess::class)->forgetMemo();

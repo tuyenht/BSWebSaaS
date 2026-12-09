@@ -34,6 +34,9 @@ it('gives every foreign key an index that its parent-delete lookup can use', fun
             // who made an AI platform row (a staff account; the audit log holds the same)
             'ai_eval_runs.approved_by', 'ai_eval_runs.run_by', 'ai_fx_rates.created_by',
             'ai_model_prices.created_by', 'ai_plan_economics.created_by', 'ai_providers.second_org_ack_by',
+            // who set or cancelled a catalog price, cost or discount, or approved a catalog text (staff)
+            'billing_discount_rules.cancelled_by', 'billing_discount_rules.created_by', 'billing_item_costs.created_by',
+            'billing_item_prices.cancelled_by', 'billing_item_prices.created_by', 'billing_item_translations.approved_by',
         ],
         // Soft-deleted only.
         'sites' => ['form_fields.site_id', 'form_submission_files.site_id', 'mediables.site_id', 'site_profile_translations.site_id'],
