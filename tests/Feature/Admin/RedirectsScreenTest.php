@@ -368,3 +368,26 @@ it('lists a page of redirects on a flat query budget, whatever they lead to', fu
     // plus the settings menu's read of whether Email and Tích hợp are set up (its «Chưa cấu hình» dot; measured +1 here)
     expect($many)->toBe($few)->and($many)->toBeLessThanOrEqual(11);
 });
+
+it('draws the groups and the Sort button as the board does: Trash right after «Có cảnh báo», «Sắp xếp: Mới nhất»', function (): void {
+    $admin = blockLibraryUser(1, 'admin');
+    rdRow(1, '/cu', '/moi');
+
+    $read = function (string $html): array {
+        $dom = HTMLDocument::createFromString($html, LIBXML_NOERROR);
+        $groups = array_map(fn ($b): string => (string) $b->getAttribute('data-g'), iterator_to_array($dom->querySelectorAll('nav[data-guide="tabs"] [data-g]')));
+        $trash = preg_split('/\s+/', (string) $dom->querySelector('nav[data-guide="tabs"] [data-g="trash"]')?->getAttribute('class')) ?: [];
+
+        return [$groups, $trash, trim((string) $dom->querySelector('button[data-sort] [data-sort-text]')?->textContent)];
+    };
+
+    rdIn(function () use ($admin, $read): void {
+        $page = rdScreen($admin);
+        [$groups, $trash, $sort] = $read($page->html());
+        expect($groups)->toBe(['live', 'warn', 'trash'])
+            ->and($trash)->not->toContain('ms-auto')
+            ->and($sort)->toBe('Sắp xếp: Mới nhất');
+
+        expect($read($page->call('setSort', 'old')->html())[2])->toBe('Sắp xếp: Cũ nhất');
+    });
+});

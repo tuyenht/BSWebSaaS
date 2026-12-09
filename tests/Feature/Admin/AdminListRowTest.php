@@ -252,8 +252,11 @@ it('shows the quick-edit pencil in the table only, so below 900 no 44px box reac
         ->toMatch('/\\.list-qe\\s*\\{\\s*display: none;\\s*\\}/')
         ->and(listCssBand('@container list (width < 37.5rem)', '@container list (width < 56.25rem)'))->not->toContain('.list-qe');
 
+    // the row menu's quick-edit item is one part of the list's kit and dispatches list-quick-edit; the row asks for it only while $quickEdit holds
+    $part = (string) file_get_contents(app_path('Modules/Admin/resources/views/livewire/entries/partials/row-menu-part.blade.php'));
+    expect($part)->toMatch('/@case\(\'quick\'\)\s*<x-bs-admin::list\.menu-item icon="ri-pencil" x-on:click="\$dispatch\(\'list-quick-edit\'\)">/');
     $source = (string) file_get_contents(app_path('Modules/Admin/resources/views/livewire/entries/index.blade.php'));
-    expect($source)->toMatch('/@if \\(\\$quickEdit\\)\\s*<x-bs-admin::list\\.menu-item icon="ri-pencil" x-on:click="\\$dispatch\\(\'list-quick-edit\'\\)">/');
+    expect($source)->toMatch('/if \(\$quickEdit\) \{\s*\$rowKinds\[\] = \'quick\';/');
 });
 
 it('draws the author column whenever it fits, folding it into the line under the name only by measure', function (): void {
@@ -379,7 +382,7 @@ describe('the posts and pages list on the shared row', function (): void {
                 ->assertSeeHtml('aria-label="'.e(__('admin.list.more_for', ['name' => 'Giới thiệu công ty'])).'"')
                 ->assertSeeHtml('aria-label="'.e(__('entries.quick_edit_named', ['title' => 'Giới thiệu công ty'])).'"')
                 ->assertSeeHtml('href="'.route('admin.entries.edit', ['ulid' => $entry->ulid]).'"')
-                ->assertSeeHtml(e(__('entries.action_duplicate')))
+                ->assertMenusSeeHtml(e(__('entries.action_duplicate')))
                 ->assertSeeHtml('class="list-c list-c-act">'.e(__('admin.actions')).'</div>')
                 ->assertDontSeeHtml('data-for="views"')
                 ->assertDontSeeHtml(e(__('entries.views_count', ['count' => 0])));
@@ -438,7 +441,7 @@ describe('the posts and pages list on the shared row', function (): void {
             Livewire::actingAs($user->fresh())->test(Index::class)
                 ->call('setTab', 'trash')
                 ->assertSeeHtml('wire:click="restore(\''.$gone->ulid.'\')"')
-                ->assertSeeHtml('$wire.forceDelete(')
+                ->assertMenusSeeHtml('$wire.forceDelete(')
                 ->assertSeeHtml('<span class="list-name">Bài đã bỏ</span>')
                 ->assertDontSeeHtml('href="'.route('admin.entries.edit', ['ulid' => $gone->ulid]).'"')
                 ->assertDontSeeHtml(e(__('entries.quick_edit_named', ['title' => 'Bài đã bỏ'])));

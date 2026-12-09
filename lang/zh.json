@@ -3036,6 +3036,8 @@
     "forms.send_another": "再发送一条留言",
     "forms.select_placeholder": "— 请选择 —",
     "forms.required_note": "带 :mark 的为必填项。",
+    "forms.offline": "网络不稳定，您填写的内容仍在。恢复网络后请点击“重新发送”",
+    "forms.retry": "重新发送",
     "forms.required_sr": "（必填）",
     "forms.privacy_link": "查看隐私政策",
     "forms.opens_in_new_tab": "（在新标签页中打开）",

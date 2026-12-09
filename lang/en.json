@@ -3036,6 +3036,8 @@
     "forms.send_another": "Send another message",
     "forms.select_placeholder": "— Choose —",
     "forms.required_note": "Fields marked :mark are required.",
+    "forms.offline": "The connection is unstable; what you typed is still here. Press Send again once you are back online",
+    "forms.retry": "Send again",
     "forms.required_sr": "(required)",
     "forms.privacy_link": "Read the privacy policy",
     "forms.opens_in_new_tab": "(opens in a new tab)",

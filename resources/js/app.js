@@ -36,6 +36,9 @@ import './admin-list-state.js';
 // Where the focus goes back to after a row's ⋮ pick or status change (window.bsListFocus).
 import './admin-list-focus.js';
 
+// A long list's row menus, sent once per list and built on their first opening (window.bsListMenu).
+import './admin-list-menu.js';
+
 // A wire:click is sent once: a second click on the same element while the first is on its way is dropped,
 // and the element is aria-busy meanwhile ([data-repeat] buttons may be pressed again). Before the picker's.
 import './admin-click-guard.js';

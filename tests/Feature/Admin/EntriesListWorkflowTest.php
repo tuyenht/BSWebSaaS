@@ -105,7 +105,7 @@ it('offers on each row the moves this member may make from its stage', function 
         // a publisher without the review rights gets no move at all, and no direct publish
         Livewire::actingAs($m['publisher'])->test(Index::class, ['section' => 'posts'])
             ->assertDontSeeHtml('data-wf=')
-            ->assertDontSeeHtml("changeStatus('".$draft->ulid."'");
+            ->assertMenusDontSeeHtml("changeStatus('".$draft->ulid."'");
     });
 });
 
@@ -182,8 +182,8 @@ it('takes a live post off the website from the pill, keeping its content, only f
         $draft = elwPost($cat, $m['sender'], 'nhap');
 
         Livewire::actingAs($m['publisher'])->test(Index::class, ['section' => 'posts'])
-            ->assertSeeHtml("changeStatus('".$live->ulid."', 'archived')")
-            ->assertDontSeeHtml("changeStatus('".$draft->ulid."', 'archived')")
+            ->assertMenusSeeHtml("changeStatus('".$live->ulid."', 'archived')")
+            ->assertMenusDontSeeHtml("changeStatus('".$draft->ulid."', 'archived')")
             ->assertSee(__('entries.status_menu_archived'))
             ->call('changeStatus', $live->ulid, 'archived')
             ->assertDispatched('bs-toast', text: __('entries.status_changed'));
@@ -193,7 +193,7 @@ it('takes a live post off the website from the pill, keeping its content, only f
         // the sender may not publish: refused with the reason, the post stays live
         $other = elwPost($cat, $m['sender'], 'live-2', 'published');
         Livewire::actingAs($m['sender'])->test(Index::class, ['section' => 'posts'])
-            ->assertDontSeeHtml("changeStatus('".$other->ulid."', 'archived')")
+            ->assertMenusDontSeeHtml("changeStatus('".$other->ulid."', 'archived')")
             ->call('changeStatus', $other->ulid, 'archived')
             ->assertDispatched('bs-toast', text: __('entries.refused_status'));
         expect($other->fresh()->status)->toBe('published');
@@ -209,7 +209,7 @@ it('takes a governed live post off the website through the workflow\'s own move'
 
         Livewire::actingAs($m['approver'])->test(Index::class, ['section' => 'posts'])
             ->assertSeeHtml('data-wf="archive" data-row="'.$live->ulid.'"')
-            ->assertDontSeeHtml("changeStatus('".$live->ulid."', 'archived')")
+            ->assertMenusDontSeeHtml("changeStatus('".$live->ulid."', 'archived')")
             ->call('applyTransition', $live->ulid, 'archive');
 
         $live->refresh();
@@ -227,7 +227,7 @@ it('keeps the direct moves where no workflow runs', function (): void {
 
         $list = Livewire::actingAs($m['publisher'])->test(Index::class, ['section' => 'posts'])
             ->assertDontSeeHtml('data-wf=')
-            ->assertSeeHtml("changeStatus('".$a->ulid."', 'published')");
+            ->assertMenusSeeHtml("changeStatus('".$a->ulid."', 'published')");
         $list->call('changeStatus', $a->ulid, 'published');
         expect($a->fresh()->status)->toBe('published');
 
