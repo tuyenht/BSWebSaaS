@@ -58,3 +58,47 @@ test('the posts list holds its rows unseen until its first fold, which releases 
     assert.match(src, /x-ref="rows" data-fold-wait/);
     assert.match(src, /removeAttribute\('data-fold-wait'\)/);
 });
+
+test('from a 1366px window up, the side columns stand only within what the table gained over 1366', () => {
+    const cols = [['badge', 124], ['cat', 150], ['stock', 140], ['price', 156]];
+    // at 1366 itself every side column folds into the line under the name, price included
+    assert.deepEqual(fold.wideFold(0, cols), ['badge', 'cat', 'stock', 'price']);
+    // 1920: 554px gained, the four take 570, so the label folds first and the rest fit
+    assert.deepEqual(fold.wideFold(554, cols), ['badge']);
+    assert.deepEqual(fold.wideFold(1000, cols), []);
+    // below 1366 the rule does not apply
+    assert.deepEqual(fold.wideFold(null, cols), []);
+});
+
+test('a column already folded by the name rule, or not drawn, neither counts nor folds again', () => {
+    const cols = [['badge', 0], ['cat', 150], ['stock', 140], ['price', 156]];
+    assert.deepEqual(fold.wideFold(160, cols, ['cat']), ['stock']);
+    assert.deepEqual(fold.wideFold(0, cols, ['cat', 'stock']), ['price']);
+});
+
+test('the room gained over 1366: none below it, the window past it when nothing caps the page', () => {
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    assert.equal(fold.wideSpare(el, 1280), null);
+    assert.equal(fold.wideSpare(el, 1366), 0);
+    assert.equal(fold.wideSpare(el, 1920), 554);
+    // a percentage cap is no cap
+    el.style.maxWidth = '100%';
+    assert.equal(fold.wideSpare(el, 1920), 554);
+    el.remove();
+});
+
+test('a page capped at a max width gains only what the cap leaves over its width at 1366', () => {
+    const outer = document.createElement('div');
+    const cap = document.createElement('div');
+    const el = document.createElement('div');
+    outer.appendChild(cap);
+    cap.appendChild(el);
+    document.body.appendChild(outer);
+    cap.style.maxWidth = '1600px';
+    cap.getBoundingClientRect = () => ({ width: 1600 });
+    Object.defineProperty(outer, 'clientWidth', { value: 2310 });
+    // 2560 window, a 250px side bar: at 1366 the cap's box would be 1116, so the table gained 484
+    assert.equal(fold.wideSpare(el, 2560), 484);
+    outer.remove();
+});
