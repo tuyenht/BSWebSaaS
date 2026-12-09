@@ -96,6 +96,7 @@ use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Http\SafeHttp;
 use App\Modules\Storefront\Models\ContactClickDaily;
+use App\Modules\Storefront\Tracking\SiteIntegration;
 use App\Modules\Tenancy\Context\PermalinkConfig;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\Entitlement;
@@ -839,9 +840,14 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         'bing' => ['on' => true, 'token' => ''],
         'facebook' => ['on' => false, 'token' => ''],
     ]]));
+    // and Google Analytics 4 connected, so its «Gửi sự kiện thử» is drawn
+    app(Tenancy::class)->enter(1, function (): void {
+        SiteIntegration::query()->updateOrCreate(['provider' => 'ga4'], ['enabled' => true, 'public_id' => 'G-8XY2AVML7Q', 'load_strategy' => 'idle']);
+        SiteSetting::query()->updateOrCreate(['group_name' => 'tracking', 'key' => 'config'], ['value' => ['consent_mode' => 'mode', 'server_side' => false, 'consent_off_at' => null]]);
+    });
     $this->flushSession();
     $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/integrations')->assertOk()->getContent();
-    expect($html)->toContain('Xác minh &amp; Công cụ', 'wire:model.live.blur="tokens.google"');
+    expect($html)->toContain('Xác minh &amp; Công cụ', 'wire:model.live.blur="tokens.google"', 'wire:click="sendTest(\'ga4\')"');
     file_put_contents($dir.'/integrations.html', $html);
 
     // "Bảo mật & Nâng cao": maintenance on with words in both languages and a reopen time ahead, as
