@@ -10614,7 +10614,7 @@
     "admin.pricing_err_other": "Chưa lưu được thay đổi. Thử lại sau vài giây; nếu vẫn lỗi, báo Quản trị nền tảng.",
     "admin.pricing_err_conflict": "Chưa lưu: người khác vừa đổi :list sau khi trang này mở. Những gì đã nhập vẫn còn; bấm «Bỏ thay đổi» để xem bản mới rồi nhập lại.",
     "admin.pricing_err_busy": "Chưa lưu: có người vừa lưu cùng lúc. Những gì đã nhập vẫn còn; bấm lưu lại là được.",
-    "admin.pricing_err_not_composed": "Chưa lưu: gói «:plan» chưa dựng từ tính năng nào, nên số từ và số ảnh AI kèm gói sẽ không đến được khách. Chọn tính năng cho gói trước rồi đặt lại AI.",
+    "admin.pricing_err_not_composed": "Chưa lưu: gói «:plan» đang dùng bảng tính năng riêng, chưa dựng từ danh mục, nên số từ và số ảnh AI kèm gói sẽ không đến được khách. Gói chưa có khách: chọn tính năng cho gói trước rồi đặt lại AI. Gói đã có khách giữ nguyên AI như hiện tại.",
     "admin.pricing_err_same_moment": "Chưa lưu: :list có hai thay đổi bắt đầu cùng một lúc. Đợi vài giây rồi bấm lưu lại.",
     "admin.pricing_err_money_shape": "Nhập số tiền nguyên, ví dụ 1.200.000",
     "admin.pricing_err_money_max": "Số tiền quá lớn: tối đa :max.",

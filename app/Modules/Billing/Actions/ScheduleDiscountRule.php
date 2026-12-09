@@ -102,8 +102,9 @@ final readonly class ScheduleDiscountRule
                         ->whereRaw('(effective_from, id) >= (?::timestamptz, ?)', [$current->effective_from, $current->id])
                         ->max('discount_bp');
 
-                // only a step customers already hold, kept or raised, never makes a renewal dearer
-                $kept = $basis !== 'cap' && $held !== null && $discountBp >= Cast::int($held);
+                // only a step customers already renew onto, kept or raised, never makes a renewal dearer; a step offered
+                // to new buyers alone is not held by those who renew, so extending it to them needs notice
+                $kept = $basis !== 'cap' && $current !== null && $held !== null && $discountBp >= Cast::int($held);
                 $notice = null;
                 if (! $kept && $applyTo === 'renewal' && self::hasCustomers(Cast::string($groupKey))) {
                     $notice = CatalogSettings::noticeDays();

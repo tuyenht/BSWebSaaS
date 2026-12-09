@@ -932,6 +932,10 @@ final class Index extends Component
                 if ($pack['rec'] && ! Cast::bool($before['rec'] ?? null)) {
                     $recOn[] = self::c($key);
                 }
+            } elseif ($pack['rec']) {
+                // the new plan takes «Gợi ý chọn» from the plan holding it now: lock that one up front too
+                $codes = [...$codes, ...DB::table('billing_items')->where('kind', 'plan')->where('is_recommended', true)
+                    ->pluck('code')->map(fn (mixed $code): string => Cast::string($code))->all()];
             }
             $shared = [...$shared, ...array_keys(array_filter($pack['comps'], fn (int $q): bool => $q > 0)), ...array_keys(Cast::arr($before['comps'] ?? null))];
         }

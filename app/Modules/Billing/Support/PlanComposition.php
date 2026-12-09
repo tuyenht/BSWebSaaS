@@ -96,7 +96,8 @@ final class PlanComposition
         if ($item !== null && $item->ai_words_monthly !== null) {
             $grants['ai.words_monthly'] = Cast::int($item->ai_words_monthly);
         }
-        if ($item !== null && $item->ai_images_monthly !== null) {
+        // the images key joins the registry with account-wide AI limits; until then the column is kept as input only
+        if ($item !== null && $item->ai_images_monthly !== null && FeatureRegistry::has('ai.images_monthly')) {
             $grants['ai.images_monthly'] = Cast::int($item->ai_images_monthly);
         }
 

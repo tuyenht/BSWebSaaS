@@ -465,7 +465,8 @@ it('derives a plan\'s features from its components, the features in every plan, 
     $seo = bkFeature($staff, 'feature.seo');                                                     // sold as a line, grants nothing
     bkFeature($staff, 'feature.track', ['tracking.server_side' => true], ['is_included_everywhere' => true]);
     $plan = bkPlan('Doanh nghiệp');
-    app(SaveItem::class)->update($staff, $plan, ['ai_words_monthly' => 5000, 'grants' => ['media.storage_mb' => 300]]);
+    // AI images are kept on the plan item as input; their key joins the registry later, so no table carries it yet
+    app(SaveItem::class)->update($staff, $plan, ['ai_words_monthly' => 5000, 'ai_images_monthly' => 8, 'grants' => ['media.storage_mb' => 300]]);
 
     $table = app(SavePlanComposition::class)->handle($staff, $plan, [$users => 3, $lang => 2, $seo => 1]);
 
@@ -665,6 +666,20 @@ it('tells a smaller discount from the step customers renew with, never from a st
 
     expect(bkRefusal(fn () => app(ScheduleDiscountRule::class)->handle($staff, 'content_updates', 'quantity', 10, 500)))->toBe('notice')
         ->and(bkRefusal(fn () => app(ScheduleDiscountRule::class)->handle($staff, 'content_updates', 'quantity', 10, 500, now()->addDays(15)->addMinute())))->toBeNull();
+});
+
+it('asks notice when a step offered to new buyers only is extended to those who renew', function (): void {
+    $staff = bkStaff();
+    DB::table('billing_discount_groups')->insert(['key' => 'content_updates']);
+    $post = app(SaveItem::class)->create($staff, ['code' => 'service.post', 'kind' => 'service', 'discount_group' => 'content_updates', 'text' => ['name' => 'Đăng bài']]);
+    bkCustomers($post, 2);
+    $admin = DB::connection('pgsql_admin')->table('billing_discount_rules');
+    $admin->insert(['group_key' => 'content_updates', 'basis' => 'quantity', 'min_value' => 10, 'discount_bp' => 500, 'effective_from' => now()->subDay()]);
+    $admin->insert(['group_key' => 'content_updates', 'basis' => 'quantity', 'min_value' => 30, 'discount_bp' => 300, 'effective_from' => now()->subHour(), 'apply_to' => 'new_only']);
+
+    // those who renew at 30 or more hold 5% from the step at 10; a 3% step at 30 for them is a cut, though new buyers have it
+    expect(bkRefusal(fn () => app(ScheduleDiscountRule::class)->handle($staff, 'content_updates', 'quantity', 30, 300)))->toBe('notice')
+        ->and(bkRefusal(fn () => app(ScheduleDiscountRule::class)->handle($staff, 'content_updates', 'quantity', 30, 300, now()->addDays(15)->addMinute())))->toBeNull();
 });
 
 it('tells a rise from the lowest price a customer may hold, one bought for new buyers only included', function (): void {
