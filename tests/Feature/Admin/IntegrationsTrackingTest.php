@@ -346,6 +346,37 @@ it('takes a token only for a tool that has one, and a server-only one only with 
         ->and(itrRows()['clarity']->secret_last4)->toBeNull();
 });
 
+it('leaves an untouched switched-off tool as stored, even an id the rules no longer take', function (): void {
+    $admin = itrAdmin();
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        Livewire::actingAs($admin)->test(IntegrationsSettings::class)
+            ->call('toggle', 'tawk')->set('ids.tawk', '64f1a2b3c4d5e6f7a8b9c0d1/1habcde')->call('toggle', 'tawk')->call('save')->assertHasNoErrors();
+    });
+    DB::connection('pgsql_admin')->table('site_integrations')->where('provider', 'tawk')->update(['public_id' => 'abc']);
+    $before = count(itrAudits());
+
+    // a save that changes something else writes nothing to that tool
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        Livewire::actingAs($admin)->test(IntegrationsSettings::class)
+            ->set('consentMode', 'strict')->call('save')->assertHasNoErrors();
+    });
+    $audits = itrAudits();
+    expect(itrRows()['tawk']->public_id)->toBe('abc')
+        ->and($audits)->toHaveCount($before + 1)
+        ->and($audits[$before]['meta']['tools'] ?? null)->toBe([]);
+});
+
+it('keeps no token sent in a whole list for a field that is not drawn', function (): void {
+    $admin = itrAdmin();
+    itrServerSide(true);
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        Livewire::actingAs($admin)->test(IntegrationsSettings::class)
+            ->call('toggle', 'meta')->call('toggle', 'ga4')
+            ->set('secrets', ['ga4' => 'ga4-api-secret-0123456789', 'meta' => ITR_TOKEN, 'clarity' => ITR_TOKEN])
+            ->assertSet('secrets', ['meta' => ITR_TOKEN]);
+    });
+});
+
 it('«Khôi phục» resets the website-wide tracking choices and keeps the tools and their tokens', function (): void {
     $admin = itrAdmin();
     itrServerSide(true);

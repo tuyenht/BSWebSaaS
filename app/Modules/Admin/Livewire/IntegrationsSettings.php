@@ -307,6 +307,8 @@ final class IntegrationsSettings extends Component
     {
         if ($tool === null || str_contains($tool, '.') || ! isset(self::TOKEN_NAMES[$tool])) {
             $this->secrets = self::strings($this->secrets, array_keys(self::TOKEN_NAMES), keepEmpty: false);
+            // only the fields that are drawn keep what was sent
+            $this->secrets = array_filter($this->secrets, fn (string $tool): bool => $this->secretShown($tool), ARRAY_FILTER_USE_KEY);
 
             return;
         }
@@ -388,7 +390,7 @@ final class IntegrationsSettings extends Component
             return false;
         }
 
-        if ($changed) {
+        if ($changed || $tools !== []) {
             Audit::record('settings.integrations.changed', ['meta' => [
                 'verification' => array_intersect_key($this->on, SiteVerification::PROVIDERS),
                 'tools' => $tools,
@@ -683,8 +685,9 @@ final class IntegrationsSettings extends Component
             $id = match (true) {
                 $id === '' => null,
                 TrackingProviders::accepts($tool, $id) => $id,
-                // a stored id the rules no longer take is not written back: the switch-off clears it
-                default => ! $on && $row !== null && TrackingProviders::accepts($tool, (string) $row->public_id) ? $row->public_id : null,
+                // an untouched off tool keeps even a stored id the rules no longer take (nothing is written);
+                // one the switch-off emptied, or one replaced by an id that does not fit, is not written back
+                default => ! $on && $row !== null && ($row->public_id === $id || TrackingProviders::accepts($tool, (string) $row->public_id)) ? $row->public_id : null,
             };
             $strategy = $on ? ($this->strategy[$tool] ?? null) : null;
             $scope = $on ? ($this->scope[$tool] ?? null) : null;
