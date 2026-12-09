@@ -298,8 +298,33 @@ it('gives every plan row a ⠿ handle to drag it by, before the name, and switch
         ->and($rows->item(0)?->parentNode?->attributes?->getNamedItem('wire:sort'))->toBeNull()
         ->and($xpath->query('//*[@*[name()="wire:sort:handle"] or @*[name()="wire:sort:item"]]')->length)->toBe(0)
         ->and($class($grip))->toContain('cursor-not-allowed')->not->toContain('cursor-grab')
-        ->and($attr($grip, 'title'))->toBe(__('admin.plans_order_hint_filtering'))
+        ->and($attr($grip, 'title'))->toBe('Bỏ lọc để kéo đổi thứ tự — hoặc dùng ⋯ › Chuyển lên')
         ->and($attr($xpath->query('.//*[local-name()="path"]', $grip)->item(0), 'd'))->toBe($draggable);
+});
+
+it('names the ⠿ handle in the order hint, with the drag icon while the list can be dragged, and says the drag is off while filtering', function (): void {
+    plPlan('Cơ bản');
+    plPlan('Nâng cao');
+    $hint = function (string $html): array {
+        preg_match('~<p class="m-0 flex items-start gap-2 px-4 pt-3[^"]*">(.*?)</p>~s', $html, $m);
+        preg_match('/ d="([^"]+)"/', $m[1] ?? '', $d);
+
+        return [trim(strip_tags($m[1] ?? '')), $d[1] ?? null];
+    };
+    $iconPath = function (string $name): ?string {
+        preg_match('/ d="([^"]+)"/', Blade::render('<x-bs-admin::icon name="'.$name.'" />'), $m);
+
+        return $m[1] ?? null;
+    };
+
+    $page = Livewire::actingAs(plStaff('billing'))->test(Index::class);
+    [$text, $icon] = $hint($page->html());
+    expect($text)->toBe('Thứ tự này là thứ tự khách thấy ở Đổi gói. Kéo biểu tượng ⠿ để đổi, hoặc dùng ⋯ › Chuyển lên / Chuyển xuống.')
+        ->and($icon)->toBe($iconPath('ri-draggable'));
+
+    [$text, $icon] = $hint($page->set('filter', 'sold')->html());
+    expect($text)->toBe('Đang lọc nên kéo sắp xếp tạm tắt — bỏ lọc để kéo, hoặc dùng ⋯ › Chuyển lên / Chuyển xuống.')
+        ->and($icon)->toBe($iconPath('ri-information'));
 });
 
 it('duplicates a plan as a copy not on sale, and Hoàn tác discards the copy with an audit line', function (): void {

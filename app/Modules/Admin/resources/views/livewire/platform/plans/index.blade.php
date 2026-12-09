@@ -113,7 +113,7 @@
                 </div>
             </div>
             <p class="m-0 flex items-start gap-2 px-4 pt-3 text-caption text-text-muted">
-                <x-bs-admin::icon name="ri-information" class="mt-0.5 size-4 shrink-0" />
+                <x-bs-admin::icon :name="$sortable ? 'ri-draggable' : 'ri-information'" class="mt-0.5 size-4 shrink-0" />
                 <span>{{ $filtering ? __('admin.plans_order_hint_filtering') : __('admin.plans_order_hint') }}</span>
             </p>
             @if ($filtering)
@@ -181,7 +181,7 @@
                                 {{-- the handle and the name share the first box on a narrow card; on a wide one the box steps aside and each
                                      takes its own column, the name pinned to the second so it stays there when touch hides the handle --}}
                                 <div class="flex min-w-0 items-center gap-2 @min-[52rem]/pl:contents">
-                                    <span @if ($sortable) wire:sort:handle title="{{ __('admin.fc.drag') }}" @elseif ($filtering) title="{{ __('admin.plans_order_hint_filtering') }}" @endif aria-hidden="true"
+                                    <span @if ($sortable) wire:sort:handle title="{{ __('admin.fc.drag') }}" @elseif ($filtering) title="{{ __('admin.plans_drag_off') }}" @endif aria-hidden="true"
                                           @class(['inline-flex h-8 w-6 shrink-0 items-center justify-center text-[calc(1.125rem+var(--user-text-boost))] text-text-muted any-pointer-coarse:hidden',
                                               'cursor-grab' => $sortable, 'cursor-not-allowed opacity-45' => ! $sortable])>
                                         <x-bs-admin::icon name="ri-draggable" class="size-[1em]" />
