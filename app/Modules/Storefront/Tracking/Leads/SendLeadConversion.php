@@ -5,14 +5,12 @@ declare(strict_types=1);
 namespace App\Modules\Storefront\Tracking\Leads;
 
 use App\Modules\Storefront\Tracking\SiteIntegrations;
-use App\Modules\Storefront\Tracking\TrackingProviders;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Theme\Theming\StorefrontSettings;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
@@ -105,22 +103,10 @@ final class SendLeadConversion implements ShouldQueue
             return [];
         }
 
-        $serverSide = null;
-        $targets = [];
-        foreach ($integrations->serverCredentials($candidates) as $provider => $tool) {
-            if ($tool['token'] === null || ! TrackingProviders::accepts($provider, $tool['public_id'])) {
-                continue;
-            }
-            if (in_array($provider, TrackingProviders::SERVER_SIDE_SECRETS, true)) {
-                $serverSide ??= ($config['server_side'] ?? false) === true && $entitlement->featureEnabled('tracking.server_side');
-                if (! $serverSide) {
-                    continue;
-                }
-            }
-            $targets[$provider] = ['public_id' => $tool['public_id'], 'token' => $tool['token']];
-        }
-
-        return $targets;
+        return $integrations->usableCredentials(
+            $candidates,
+            fn (): bool => ($config['server_side'] ?? false) === true && $entitlement->featureEnabled(SiteIntegrations::FEATURE_SERVER_SIDE),
+        );
     }
 
     /** Sends the lead to one tool; false when it did not take it (logged without the token or the hashes). */
@@ -129,10 +115,7 @@ final class SendLeadConversion implements ShouldQueue
         try {
             // built inside the try: a request that cannot be built is a failed send, so its key is released
             $request = LeadDestinations::request($provider, $this->lead, $publicId, $token);
-            $response = Http::timeout(5)
-                ->connectTimeout(3)
-                ->withOptions(['allow_redirects' => false])
-                ->acceptJson()
+            $response = LeadDestinations::client()
                 ->withHeaders($request['headers'])
                 ->withQueryParameters($request['query'])
                 ->post($request['url'], $request['json']);
