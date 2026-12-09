@@ -16,7 +16,8 @@ it('saves only a public https address with a domain name', function (string $url
 })->with([
     'Zapier' => ['https://hooks.zapier.com/hooks/catch/123456/abcdef/', null],
     'Make, upper-case scheme' => ['HTTPS://hook.eu1.make.com/abc123', null],
-    'a port and a query' => ['https://crm.example.vn:8443/api/leads?token=abc', null],
+    'a query' => ['https://crm.example.vn/api/leads?token=abc', null],
+    'https\'s own port written out' => ['https://crm.example.vn:443/api/leads?token=abc', null],
     'a punycode domain' => ['https://xn--bcher-kva.example/hook', null],
     'empty' => ['', 'format'],
     'http' => ['http://hooks.zapier.com/x', 'format'],
@@ -29,7 +30,12 @@ it('saves only a public https address with a domain name', function (string $url
     'a control character' => ["https://hooks.zapier.com/\x01", 'format'],
     'non-ASCII host' => ['https://bücher.example/hook', 'format'],
     'no host' => ['https:///path', 'format'],
-    'a port out of range' => ['https://hooks.zapier.com:70000/', 'format'],
+    'another port' => ['https://crm.example.vn:8443/api/leads?token=abc', 'port'],
+    'port 80' => ['https://hooks.zapier.com:80/x', 'port'],
+    'port 0' => ['https://hooks.zapier.com:0/x', 'port'],
+    'a port out of range' => ['https://hooks.zapier.com:70000/', 'port'],
+    'a dot at the end of the host' => ['https://h.example.com./', 'dot'],
+    'a dot at the end of the host, with the port' => ['https://h.example.com.:443/x', 'dot'],
     'a numeric top-level domain' => ['https://hooks.zapier.123/', 'ip'],
     'user and password' => ['https://user:pass@hooks.zapier.com/x', 'userinfo'],
     'a user alone' => ['https://user@hooks.zapier.com/x', 'userinfo'],
@@ -119,4 +125,40 @@ it('tries again only on a timeout-like answer', function (int $status, WebhookOu
     [200, WebhookOutcome::Delivered], [204, WebhookOutcome::Delivered],
     [301, WebhookOutcome::Refused], [400, WebhookOutcome::Refused], [401, WebhookOutcome::Refused], [404, WebhookOutcome::Refused], [410, WebhookOutcome::Refused],
     [408, WebhookOutcome::Failed], [429, WebhookOutcome::Failed], [500, WebhookOutcome::Failed], [503, WebhookOutcome::Failed],
+]);
+
+it('pins the connection to https\'s port on the one address looked up', function (string $ip, string $entry): void {
+    expect(WebhookSender::resolveEntry('hooks.example.com', $ip))->toBe($entry);
+})->with([
+    'IPv4' => ['93.184.216.34', 'hooks.example.com:443:93.184.216.34'],
+    'IPv6, in brackets' => ['2606:4700:4700::1111', 'hooks.example.com:443:[2606:4700:4700::1111]'],
+]);
+
+it('lets the connection go on only with the pinned peer', function (string $peer, string $pinned, bool $same): void {
+    expect(WebhookSender::samePeer($peer, $pinned))->toBe($same);
+})->with([
+    'the pinned IPv4 address' => ['93.184.216.34', '93.184.216.34', true],
+    'the pinned IPv6 address written longer' => ['2606:4700:4700:0:0:0:0:1111', '2606:4700:4700::1111', true],
+    'another public address' => ['93.184.216.35', '93.184.216.34', false],
+    'a private address' => ['10.0.0.7', '93.184.216.34', false],
+    'loopback' => ['127.0.0.1', '93.184.216.34', false],
+    'the IPv4-mapped form of the pinned address' => ['::ffff:93.184.216.34', '93.184.216.34', false],
+    'no address (a proxy name)' => ['proxy.internal', '93.184.216.34', false],
+    'empty' => ['', '93.184.216.34', false],
+]);
+
+it('reads an answer\'s body only when it announces at most BODY_MAX bytes', function (string $length, bool $read): void {
+    expect(WebhookSender::bodyReadable($length))->toBe($read);
+})->with([
+    'none' => ['0', true],
+    'small' => ['120', true],
+    'exactly the cap' => [(string) WebhookSender::BODY_MAX, true],
+    'one byte over' => [(string) (WebhookSender::BODY_MAX + 1), false],
+    'large' => ['104857600', false],
+    'not announced (chunked)' => ['', false],
+    'negative' => ['-1', false],
+    'not a number' => ['4e3', false],
+    'blank before it' => [' 120', false],
+    'two values' => ['120, 120', false],
+    'too many digits' => ['0000000000120', false],
 ]);

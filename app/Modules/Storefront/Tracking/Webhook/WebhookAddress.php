@@ -15,9 +15,11 @@ namespace App\Modules\Storefront\Tracking\Webhook;
  *  - one line of printable ASCII, at most MAX bytes;
  *  - the part after https:// up to the first «/», «?» or «#» is exactly a host name and an optional
  *    port: no «user:pass@», no backslash, nothing a URL parser could read as another host;
- *  - the host is a domain name (at least two labels, a letter top-level domain), never an IP address
- *    written out (dotted, decimal or hex) and never a name that only means a private network
- *    (localhost, *.local, *.internal…).
+ *  - the port is https's own, 443, left out or written as «:443»: any other port is refused, so a
+ *    website cannot use «Gửi sự kiện thử» to learn which services answer on a host's other ports;
+ *  - the host is a domain name (at least two labels, a letter top-level domain) with no dot at its
+ *    end, never an IP address written out (dotted, decimal or hex) and never a name that only means a
+ *    private network (localhost, *.local, *.internal…).
  *
  * When sent (publicIp()): every address the host resolves to must be public unicast. Refused:
  * IPv4 0/8, 10/8, 100.64/10, 127/8, 169.254/16 (169.254.169.254, the cloud metadata address, among
@@ -31,6 +33,9 @@ final class WebhookAddress
 {
     /** The longest address kept, in bytes. */
     public const int MAX = 2048;
+
+    /** The one port a webhook address may name: https's own. */
+    public const int PORT = 443;
 
     /** Names that only ever mean a machine on a private network, as a whole host or its last labels. */
     private const array PRIVATE_NAMES = ['localhost', 'local', 'localdomain', 'internal', 'intranet', 'lan', 'home.arpa', 'corp', 'private'];
@@ -48,9 +53,9 @@ final class WebhookAddress
     /**
      * What is wrong with $url (already trimmed) as a webhook address, or null when it may be saved.
      *
-     * @return 'format'|'userinfo'|'long'|'ip'|'private'|null
+     * @return 'format'|'userinfo'|'long'|'port'|'dot'|'ip'|'private'|null
      */
-    public static function problem(string $url): ?string
+    public static function problem(#[\SensitiveParameter] string $url): ?string
     {
         if ($url === '') {
             return 'format';
@@ -78,10 +83,13 @@ final class WebhookAddress
         if (preg_match('/\A([^:]+)(?::(\d{1,5}))?\z/', $authority, $m) !== 1) {
             return 'format';
         }
-        if (isset($m[2]) && ((int) $m[2] < 1 || (int) $m[2] > 65535)) {
-            return 'format';
+        if (isset($m[2]) && (int) $m[2] !== self::PORT) {
+            return 'port';
         }
-        $host = strtolower(rtrim($m[1], '.'));
+        if (str_ends_with($m[1], '.')) {
+            return 'dot';  // «h.example.com.» names the same host, but the connection's pin is made for the name without it
+        }
+        $host = strtolower($m[1]);
         $parsed = parse_url($url);
         // the parser the framework uses must read the same host and no credentials
         if (! is_array($parsed) || strtolower(rtrim((string) ($parsed['host'] ?? ''), '.')) !== $host || isset($parsed['user']) || isset($parsed['pass'])) {
@@ -113,13 +121,13 @@ final class WebhookAddress
     }
 
     /** The host of a saved address (lower case, no trailing dot): the one part of it that may be logged. */
-    public static function host(string $url): string
+    public static function host(#[\SensitiveParameter] string $url): string
     {
         return strtolower(rtrim((string) parse_url($url, PHP_URL_HOST), '.'));
     }
 
-    /** The port a saved address is sent to. */
-    public static function port(string $url): int
+    /** The port a saved address names (PORT when it names none); a send refuses any other. */
+    public static function port(#[\SensitiveParameter] string $url): int
     {
         $port = parse_url($url, PHP_URL_PORT);
 

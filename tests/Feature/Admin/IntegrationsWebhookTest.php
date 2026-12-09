@@ -119,7 +119,8 @@ it('stores the address encrypted with a signing key the server makes, never as a
         ->and($row->secret_enc)->not->toContain('hooks.zapier.com')->not->toContain('zx81yq')
         ->and($stored['url'])->toBe(IWH_URL)
         ->and($stored['key'])->toMatch('/\A[0-9a-f]{64}\z/')
-        ->and($row->secret_last4)->toBe(substr($stored['key'], -4))
+        // the table wants four characters beside the ciphertext: the host's, never the key's
+        ->and($row->secret_last4)->toBe('.com')
         ->and(strlen($row->secret_enc))->toBeLessThan(8000);
 
     // a 2048-byte address fits the column too
@@ -128,14 +129,21 @@ it('stores the address encrypted with a signing key the server makes, never as a
     expect(iwhStored()[1]['url'])->toBe($long);
 });
 
-it('keeps the signing key when the address is replaced, and the address when the field is left empty', function (): void {
+it('makes a new signing key with a new address, and keeps both when the field is left empty', function (): void {
     iwhSave();
-    $key = iwhStored()[1]['key'];
+    $first = iwhStored()[1]['key'];
 
+    // a new address: a new key, so the former receiver cannot sign for the new one
     iwhPage(fn (Testable $page) => $page->call('replaceSecret', 'webhook')->set('ids.webhook', IWH_URL_2)->call('save')->assertHasNoErrors());
-    expect(iwhStored()[1])->toBe(['url' => IWH_URL_2, 'key' => $key]);
+    $key = iwhStored()[1]['key'];
+    expect(iwhStored()[1]['url'])->toBe(IWH_URL_2)
+        ->and($key)->toMatch('/\A[0-9a-f]{64}\z/')->not->toBe($first)
+        ->and(iwhStored()[0]->secret_last4)->toBe('.com');
 
+    // the field left empty, or the same address saved again: the key stays
     iwhPage(fn (Testable $page) => $page->call('replaceSecret', 'webhook')->call('save')->assertHasNoErrors());
+    expect(iwhStored()[1])->toBe(['url' => IWH_URL_2, 'key' => $key]);
+    iwhPage(fn (Testable $page) => $page->call('replaceSecret', 'webhook')->set('ids.webhook', IWH_URL_2)->call('save')->assertHasNoErrors());
     expect(iwhStored()[1])->toBe(['url' => IWH_URL_2, 'key' => $key]);
 
     // switched off and on again: the address and its key stay
@@ -196,7 +204,15 @@ it('refuses an address that may not be saved, in plain words, and stores nothing
     'an IP address' => ['https://169.254.169.254/latest', 'Địa chỉ phải là một tên miền (ví dụ hooks.zapier.com), không dùng địa chỉ IP dạng số.'],
     'a private name' => ['https://crm.internal/in', 'Địa chỉ này chỉ dùng được trong mạng nội bộ nên máy chủ không gửi tới được. Hãy dùng địa chỉ công khai trên Internet do Zapier, Make hoặc phần mềm của bạn cấp.'],
     'localhost' => ['https://localhost/in', 'Địa chỉ này chỉ dùng được trong mạng nội bộ nên máy chủ không gửi tới được. Hãy dùng địa chỉ công khai trên Internet do Zapier, Make hoặc phần mềm của bạn cấp.'],
+    'another port' => ['https://hooks.zapier.com:8443/hooks/catch/1/', 'Địa chỉ không được kèm số cổng khác (như :8443 sau tên miền): máy chủ chỉ gửi tới cổng https thông thường (443). Hãy bỏ phần «:số» hoặc dán đúng địa chỉ Zapier, Make hoặc phần mềm của bạn cấp.'],
+    'a dot at the end of the host' => ['https://hooks.zapier.com./hooks/catch/1/', 'Tên miền trong địa chỉ có dấu chấm thừa ở cuối (ví dụ hooks.zapier.com./). Hãy xoá dấu chấm đó rồi lưu lại.'],
 ]);
+
+it('takes https’s own port written out', function (): void {
+    iwhSave('https://hooks.zapier.com:443/hooks/catch/1/');
+
+    expect(iwhStored()[1]['url'])->toBe('https://hooks.zapier.com:443/hooks/catch/1/');
+});
 
 it('needs an address before the webhook can be switched on', function (): void {
     iwhPage(fn (Testable $page) => expect($page->call('toggle', 'webhook')->call('save')->errors()->get('ids.webhook'))

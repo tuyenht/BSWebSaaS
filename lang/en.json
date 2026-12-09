@@ -7268,6 +7268,8 @@
     "admin.int.wh_long": "The address is longer than :max characters. Check it, then paste the address you were given.",
     "admin.int.wh_ip": "The address must use a domain name (for example hooks.zapier.com), not a numeric IP address.",
     "admin.int.wh_private": "This address only works inside a private network, so the server cannot send to it. Use a public internet address from Zapier, Make or your software.",
+    "admin.int.wh_port": "The address must not name another port (like :8443 after the domain name): the server only sends to the usual https port (443). Remove the «:number» part, or paste the address exactly as Zapier, Make or your software gives it.",
+    "admin.int.wh_dot": "The domain name in the address ends with an extra dot (for example hooks.zapier.com./). Delete that dot, then save again.",
     "admin.int.toast_failed": "Not saved: a value is not valid. Check the fields and press Save again; what you typed is still there.",
     "admin.int.consent_title": "Asking permission (Consent)",
     "admin.int.consent_aria": "Explain consent",

@@ -7268,6 +7268,8 @@
     "admin.int.wh_long": "Địa chỉ dài quá :max ký tự. Hãy kiểm tra lại rồi dán đúng địa chỉ được cấp.",
     "admin.int.wh_ip": "Địa chỉ phải là một tên miền (ví dụ hooks.zapier.com), không dùng địa chỉ IP dạng số.",
     "admin.int.wh_private": "Địa chỉ này chỉ dùng được trong mạng nội bộ nên máy chủ không gửi tới được. Hãy dùng địa chỉ công khai trên Internet do Zapier, Make hoặc phần mềm của bạn cấp.",
+    "admin.int.wh_port": "Địa chỉ không được kèm số cổng khác (như :8443 sau tên miền): máy chủ chỉ gửi tới cổng https thông thường (443). Hãy bỏ phần «:số» hoặc dán đúng địa chỉ Zapier, Make hoặc phần mềm của bạn cấp.",
+    "admin.int.wh_dot": "Tên miền trong địa chỉ có dấu chấm thừa ở cuối (ví dụ hooks.zapier.com./). Hãy xoá dấu chấm đó rồi lưu lại.",
     "admin.int.toast_failed": "Chưa lưu được — có giá trị không hợp lệ. Kiểm tra lại các ô rồi bấm Lưu lần nữa; chữ bạn đã nhập vẫn còn.",
     "admin.int.consent_title": "Xin phép (Consent)",
     "admin.int.consent_aria": "Giải thích Consent",

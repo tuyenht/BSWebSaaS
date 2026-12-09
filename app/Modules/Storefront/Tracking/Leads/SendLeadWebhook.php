@@ -34,10 +34,17 @@ use Illuminate\Support\Facades\Log;
  *    that website, and its site_id is checked again.
  *  - Not gated by the visitor's ads consent: the webhook hands the website's own leads to the
  *    website's own software (its processor), as the lead email does; it is not advertising.
- *  - Once per lead: a 48-hour key (`tracking:lead:{site}:webhook:{event id}`) is taken with an atomic
- *    add before the send and dropped when the send fails. A timeout, a lost connection, 408, 429 or
- *    5xx is tried again (TRIES in all, after BACKOFF seconds); any other answer, and an address that
- *    resolves to a private or reserved network, is final and only logged.
+ *  - Delivered at least once; the X-Event-Id header (the same on every try of a lead) lets the
+ *    receiver drop a duplicate. While it sends, the job holds a short lock on the lead's event id
+ *    (`…:sending`, kept no longer than the job's timeout), so a second job for the same lead does not
+ *    send at the same time. Once the receiver has answered 2xx or a final status (a 3xx or a 4xx but
+ *    408/429), or the address resolves to a private or reserved network, the 48-hour mark
+ *    (`tracking:lead:{site}:webhook:{event id}`) is written and any later job for the lead stops
+ *    there. A timeout, a lost connection, 408, 429 or 5xx frees the lock, writes no mark and is tried
+ *    again ($tries in all, after backoff() seconds). A worker stopped in the middle of a send (its
+ *    timeout, a deploy, out of memory) writes no mark either: its lock runs out after $timeout
+ *    seconds, before the queue hands the job out again (retry_after, config/queue.php), and the retry
+ *    sends, even if the receiver had already taken the lead.
  *  - Logs name the receiver's host, the HTTP status and an exception's class: never the address (its
  *    path or query may hold the receiver's own secret), the key or the payload.
  */
@@ -49,6 +56,11 @@ final class SendLeadWebhook implements ShouldQueue
 
     public int $tries = 3;
 
+    /**
+     * One try's longest run: the lookup (at most about 20 s, SystemHostResolver) and the POST (5 s,
+     * WebhookSender::TIMEOUT), about 25 s. Below the `tracking` supervisor's timeout and the queue's
+     * retry_after (config/horizon.php, config/queue.php); also how long the sending lock is held at most.
+     */
     public int $timeout = 30;
 
     public function __construct(
@@ -74,21 +86,36 @@ final class SendLeadWebhook implements ShouldQueue
         }
 
         $eventId = LeadConversions::eventId($this->leadUlid);
-        $key = SendLeadConversion::dedupeKey($this->siteId, self::PROVIDER, $eventId);
-        if (! Cache::add($key, 1, now()->addHours(SendLeadConversion::DEDUPE_HOURS))) {
-            return;
+        $mark = SendLeadConversion::dedupeKey($this->siteId, self::PROVIDER, $eventId);
+        $lock = Cache::lock(self::lockKey($mark), $this->timeout);
+        if (! $lock->get()) {
+            return;    // another worker is sending this lead right now
+        }
+        try {
+            if (Cache::has($mark)) {
+                return;    // already answered
+            }
+            $delivery = $sender->send($send['url'], $send['key'], $send['body'], $eventId);
+            if ($delivery->outcome !== WebhookOutcome::Failed) {
+                Cache::put($mark, 1, now()->addHours(SendLeadConversion::DEDUPE_HOURS));
+            }
+        } finally {
+            $lock->release();
         }
 
-        $delivery = $sender->send($send['url'], $send['key'], $send['body'], $eventId);
         if ($delivery->outcome === WebhookOutcome::Delivered) {
             return;
         }
         Log::warning('A lead did not reach the website’s webhook.', ['site_id' => $this->siteId, 'attempt' => $this->attempts()] + $delivery->logContext());
         if ($delivery->outcome === WebhookOutcome::Failed) {
-            Cache::forget($key);
-
             throw LeadConversionNotSent::to([self::PROVIDER]);
         }
+    }
+
+    /** The lock held while a lead is being sent, next to its 48-hour mark $mark. */
+    public static function lockKey(string $mark): string
+    {
+        return $mark.':sending';
     }
 
     /**

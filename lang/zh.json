@@ -7268,6 +7268,8 @@
     "admin.int.wh_long": "地址超过 :max 个字符。请检查后粘贴所提供的地址。",
     "admin.int.wh_ip": "地址必须使用域名(例如 hooks.zapier.com),不能使用数字 IP 地址。",
     "admin.int.wh_private": "此地址只能在内部网络中使用，服务器无法发送到该地址。请使用 Zapier、Make 或您的软件提供的公开互联网地址。",
+    "admin.int.wh_port": "地址不能带有其他端口号(如域名后的 :8443):服务器只发送到常用的 https 端口(443)。请删除“:数字”部分，或原样粘贴 Zapier、Make 或您的软件提供的地址。",
+    "admin.int.wh_dot": "地址中的域名末尾多了一个点(例如 hooks.zapier.com./)。请删除这个点后重新保存。",
     "admin.int.toast_failed": "未能保存——有无效的值。请检查各栏后再次保存;您输入的内容仍然保留。",
     "admin.int.consent_title": "征求同意(Consent)",
     "admin.int.consent_aria": "解释同意",

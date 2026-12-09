@@ -147,7 +147,7 @@ final class TrackingProviders
      * when $raw is already just the id or holds none the tool would recognise. The page puts the
      * result in the field and says it did.
      */
-    public static function extractId(string $key, string $raw): ?string
+    public static function extractId(string $key, #[\SensitiveParameter] string $raw): ?string
     {
         $text = trim($raw);
         if ($text === '') {
@@ -247,7 +247,7 @@ final class TrackingProviders
         return ! $tool['heavy'] && in_array($tool['consent'], ['analytics', 'marketing'], true);
     }
 
-    private static function firstMatch(string $pattern, string $text, int $group = 0): ?string
+    private static function firstMatch(string $pattern, #[\SensitiveParameter] string $text, int $group = 0): ?string
     {
         return preg_match($pattern, $text, $match) === 1 ? $match[$group] : null;
     }

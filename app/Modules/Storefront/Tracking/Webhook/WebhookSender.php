@@ -13,16 +13,21 @@ use Throwable;
  * POSTs one signed JSON body to a website's webhook address, guarded against reaching anything but
  * a public host on the internet (server-side request forgery):
  *
- *  - the stored address must still meet WebhookAddress::problem() (a row edited by hand is not sent);
+ *  - the stored address must still meet WebhookAddress::problem() (a row edited by hand is not sent),
+ *    port 443 included: the connection is made to that port only;
  *  - its host is resolved once (HostResolver) and every address it gives must be public
  *    (WebhookAddress::publicIp()), else nothing is sent (Blocked);
- *  - the connection is pinned to that one address: cURL's CURLOPT_RESOLVE maps host:port to it, so
- *    no second lookup can swap it (DNS rebinding), and CURLOPT_PREREQFUNCTION aborts before the
- *    request is written if the peer cURL connected to is any other address (a proxy, a parser that
- *    read another host);
+ *  - the connection is pinned to that one address: cURL's CURLOPT_RESOLVE maps host:443 to it
+ *    (resolveEntry()), so no second lookup can swap it (DNS rebinding), and CURLOPT_PREREQFUNCTION
+ *    aborts before the request is written if the peer cURL connected to is any other address
+ *    (samePeer(): a proxy, a parser that read another host);
  *  - no redirect is followed, 5 s in all and 3 s to connect, and the answer's body is not read past
- *    BODY_MAX bytes (a longer or unannounced body stops the transfer once its status is known; none
- *    is asked for compressed).
+ *    BODY_MAX bytes (bodyReadable(): a longer or unannounced body stops the transfer once its status
+ *    is known; none is asked for compressed).
+ *
+ * Time. The lookup comes before the 5 s and is bounded by the system resolver (SystemHostResolver):
+ * at most about 20 s, so one send takes at most about 25 s. The lead job's own timeout covers that;
+ * «Gửi sự kiện thử» runs it inside the admin's request (TestEvent).
  *
  * Signing. Every POST carries:
  *  - `X-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>">`, keyed with the website's
@@ -49,15 +54,15 @@ final readonly class WebhookSender
     public function __construct(private HostResolver $resolver) {}
 
     /** The X-Signature value for $body sent at $time. */
-    public static function signature(#[\SensitiveParameter] string $key, string $body, int $time): string
+    public static function signature(#[\SensitiveParameter] string $key, #[\SensitiveParameter] string $body, int $time): string
     {
         return 't='.$time.',v1='.hash_hmac('sha256', $time.'.'.$body, $key);
     }
 
-    public function send(string $url, #[\SensitiveParameter] string $key, string $body, string $eventId): WebhookDelivery
+    public function send(#[\SensitiveParameter] string $url, #[\SensitiveParameter] string $key, #[\SensitiveParameter] string $body, string $eventId): WebhookDelivery
     {
         $host = WebhookAddress::host($url);
-        if (WebhookAddress::problem($url) !== null) {
+        if (WebhookAddress::problem($url) !== null || WebhookAddress::port($url) !== WebhookAddress::PORT) {
             return new WebhookDelivery(WebhookOutcome::Blocked, $host);
         }
 
@@ -76,7 +81,7 @@ final readonly class WebhookSender
         try {
             $response = Http::timeout(self::TIMEOUT)
                 ->connectTimeout(self::CONNECT_TIMEOUT)
-                ->withOptions(self::options($host, WebhookAddress::port($url), $pinned, $status))
+                ->withOptions(self::options($host, $pinned, $status))
                 ->withHeaders([self::SIGNATURE_HEADER => self::signature($key, $body, now()->getTimestamp()), self::EVENT_HEADER => $eventId])
                 ->withBody($body, 'application/json')
                 ->post($url);
@@ -106,25 +111,36 @@ final readonly class WebhookSender
      *
      * @return array<string, mixed>
      */
-    private static function options(string $host, int $port, string $ip, ?int &$status): array
+    private static function options(string $host, string $ip, ?int &$status): array
     {
         return [
             'allow_redirects' => false,
             // the answer is taken as sent: no compressed body is asked for or unpacked
             'decode_content' => false,
             'curl' => [
-                CURLOPT_RESOLVE => [$host.':'.$port.':'.(str_contains($ip, ':') ? '['.$ip.']' : $ip)],
+                CURLOPT_RESOLVE => [self::resolveEntry($host, $ip)],
                 // called once connected, before the request is written: any other peer is refused
-                CURLOPT_PREREQFUNCTION => static fn (mixed $handle, string $peer): int => self::same($peer, $ip) ? CURL_PREREQFUNC_OK : CURL_PREREQFUNC_ABORT,
+                CURLOPT_PREREQFUNCTION => static fn (mixed $handle, string $peer): int => self::samePeer($peer, $ip) ? CURL_PREREQFUNC_OK : CURL_PREREQFUNC_ABORT,
             ],
             'on_headers' => static function (ResponseInterface $response) use (&$status): void {
                 $status = $response->getStatusCode();
-                $length = $response->getHeaderLine('Content-Length');
-                if (preg_match('/\A\d{1,9}\z/', $length) !== 1 || (int) $length > self::BODY_MAX) {
+                if (! self::bodyReadable($response->getHeaderLine('Content-Length'))) {
                     throw new RuntimeException('The answer is not read past its status.');
                 }
             },
         ];
+    }
+
+    /** The CURLOPT_RESOLVE entry that sends $host's port 443 to $ip (an IPv6 address in brackets). */
+    public static function resolveEntry(string $host, string $ip): string
+    {
+        return $host.':'.WebhookAddress::PORT.':'.(str_contains($ip, ':') ? '['.$ip.']' : $ip);
+    }
+
+    /** Whether an answer's body may be read: it announced a Content-Length of at most BODY_MAX bytes. */
+    public static function bodyReadable(string $contentLength): bool
+    {
+        return preg_match('/\A\d{1,9}\z/', $contentLength) === 1 && (int) $contentLength <= self::BODY_MAX;
     }
 
     /** @param non-empty-list<string> $addresses an IPv4 address first, as most receivers answer on it */
@@ -139,7 +155,8 @@ final readonly class WebhookSender
         return $addresses[0];
     }
 
-    private static function same(string $peer, string $ip): bool
+    /** Whether the peer cURL connected to is the pinned address (the same address however it is written). */
+    public static function samePeer(string $peer, string $ip): bool
     {
         if (filter_var($peer, FILTER_VALIDATE_IP) === false || filter_var($ip, FILTER_VALIDATE_IP) === false) {
             return false;

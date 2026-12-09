@@ -204,12 +204,9 @@ return [
     // permission change or the shared catalog's expiry (config/permission.php). An hour costs one
     // cold boot per worker per hour.
     'defaults' => [
-        // `tracking`: a website's leads sent to its tracking tools. With balance=auto each queue gets its
-        // own share of the processes, so `tracking` is not ranked below `default`. What keeps it from
-        // holding up the mail is that its jobs are short (5 s per tool, 3 s to connect, 30 s in all).
         'supervisor-1' => [
             'connection' => 'redis',
-            'queue' => ['default', 'tracking'],
+            'queue' => ['default'],
             'balance' => 'auto',
             'autoScalingStrategy' => 'time',
             'maxProcesses' => 1,
@@ -237,6 +234,27 @@ return [
             'timeout' => 30,
             'nice' => 0,
         ],
+
+        // `tracking`: a website's leads sent to its tracking tools (SendLeadConversion) and to its own
+        // webhook (SendLeadWebhook), on a supervisor of their own, so a receiver or a nameserver a
+        // website chose that answers slowly only holds these workers, never the mail on `default`. Few
+        // processes, as the host is short of memory (a worker holds about 90 MB). The timeout covers
+        // the longest try of either job (30 s each: the webhook's lookup, about 20 s, and its 5 s POST)
+        // and stays below the queue's retry_after (90 s, config/queue.php), so a job is never handed
+        // out again while its first try still runs. Retries come from the jobs' own $tries.
+        'supervisor-tracking' => [
+            'connection' => 'redis',
+            'queue' => ['tracking'],
+            'balance' => 'auto',
+            'autoScalingStrategy' => 'time',
+            'maxProcesses' => 1,
+            'maxTime' => 3600,
+            'maxJobs' => 0,
+            'memory' => 128,
+            'tries' => 1,
+            'timeout' => 40,
+            'nice' => 0,
+        ],
     ],
 
     'environments' => [
@@ -246,11 +264,17 @@ return [
                 'balanceMaxShift' => 1,
                 'balanceCooldown' => 3,
             ],
+            'supervisor-tracking' => [
+                'maxProcesses' => 2,
+            ],
         ],
 
         'local' => [
             'supervisor-1' => [
                 'maxProcesses' => 3,
+            ],
+            'supervisor-tracking' => [
+                'maxProcesses' => 1,
             ],
         ],
     ],

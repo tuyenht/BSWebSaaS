@@ -13,6 +13,7 @@ use App\Modules\Storefront\Tracking\Leads\LeadConversions;
 use App\Modules\Storefront\Tracking\Leads\LeadDestinations;
 use App\Modules\Storefront\Tracking\Leads\LeadHashes;
 use App\Modules\Storefront\Tracking\Leads\SendLeadConversion;
+use App\Modules\Storefront\Tracking\Leads\SendLeadWebhook;
 use App\Modules\Storefront\Tracking\SiteIntegration;
 use App\Modules\Storefront\Tracking\TrackingProviders;
 use App\Modules\Tenancy\Context\ResolvedHost;
@@ -207,9 +208,13 @@ it('queues nothing when nothing could be sent, and adds no query to the form pos
     };
     $none = $count('');
     Queue::assertNotPushed(SendLeadConversion::class);
+    // the webhook's handover is queued exactly once per real lead (it decides for itself whether to
+    // send): the warm-up's lead and this one's
+    Queue::assertPushed(SendLeadWebhook::class, 2);
     $all = $count('bs_consent=v1.111; '.LCV_GA.'; '.LCV_ADS);
 
     Queue::assertPushed(SendLeadConversion::class, 1);
+    Queue::assertPushed(SendLeadWebhook::class, 3);
     expect($all)->toBe($none);
 });
 
@@ -607,7 +612,7 @@ it('retries with growing pauses on the tracking queue before the job fails for g
     expect($job->tries)->toBeGreaterThan(1)
         ->and($job->backoff())->toBe([10, 60, 300, 900])
         ->and($job->queue)->toBe('tracking')
-        ->and(config('horizon.defaults.supervisor-1.queue'))->toContain('tracking');
+        ->and(config('horizon.defaults.supervisor-tracking.queue'))->toBe(['tracking']);
 });
 
 // ── Each website's own ──────────────────────────────────────────────────────────────────────────

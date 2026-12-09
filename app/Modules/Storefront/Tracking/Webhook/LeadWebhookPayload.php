@@ -28,7 +28,7 @@ final class LeadWebhookPayload
     private const int FLAGS = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR;
 
     /** @param array<array-key, mixed> $fields */
-    public static function lead(string $leadUlid, string $formName, array $fields, DateTimeInterface $createdAt, string $domain): string
+    public static function lead(string $leadUlid, string $formName, #[\SensitiveParameter] array $fields, DateTimeInterface $createdAt, string $domain): string
     {
         return self::encode(false, $leadUlid, $formName, $fields, $createdAt, $domain);
     }
@@ -45,7 +45,7 @@ final class LeadWebhookPayload
     }
 
     /** @param array<array-key, mixed> $fields */
-    private static function encode(bool $test, string $leadUlid, string $formName, array $fields, DateTimeInterface $createdAt, string $domain): string
+    private static function encode(bool $test, string $leadUlid, string $formName, #[\SensitiveParameter] array $fields, DateTimeInterface $createdAt, string $domain): string
     {
         return json_encode([
             'event' => self::EVENT,

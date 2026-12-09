@@ -110,6 +110,10 @@ final readonly class TestEvent
 
     /**
      * Sends the sample lead to the saved webhook. Every database read comes first (see run()).
+     * The send runs inside the admin's request, its lookup included: the system resolver's bound
+     * (SystemHostResolver, about 20 s) plus the 5 s POST, about 25 s at worst for a receiver with a
+     * slow nameserver. IntegrationsSettings::TESTS_PER_MINUTE (5 a minute per member and website)
+     * limits how often a member can make the server wait like that.
      *
      * @return array{outcome: TestEventOutcome, codes: list<string>}
      */

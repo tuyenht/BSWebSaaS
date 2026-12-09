@@ -20,9 +20,12 @@ use InvalidArgumentException;
  * webhook()): its address works like a password, so it never goes in public_id. Its secret_enc holds
  * one encrypted JSON value, {"url": the address, "key": the signing key} — one ciphertext, so the
  * address and its key can never be half-written or come from two different saves; secret_last4 holds
- * the key's last four characters (the table wants it whenever secret_enc is set; the address shows
- * none of itself). The key is made here, 32 random bytes as 64 hexadecimal characters, when an
- * address is first saved, and kept when the address is replaced, so a receiver's check keeps working.
+ * the last four characters of the address's host (the table wants a value whenever secret_enc is set;
+ * the page reads none of it, it only says an address is saved, and the host is the one part of the
+ * address the logs carry too), never any of the key. The key is made here, 32 random bytes as 64
+ * hexadecimal characters, with every new address saved, so a receiver the website stopped sending to
+ * cannot sign for the next one; it is kept while the address stays the same (the field left empty,
+ * the switch flipped, the same address saved again).
  */
 final readonly class SiteIntegrations
 {
@@ -198,8 +201,8 @@ final readonly class SiteIntegrations
 
     /**
      * Saves the webhook: switched on or off, and $url, when given, as its new address (null keeps the
-     * stored one). Switching it on needs an address, given or stored. The signing key is made with the
-     * first address and kept after that.
+     * stored one). Switching it on needs an address, given or stored. A new signing key is made with
+     * every address that differs from the stored one; the same address keeps its key.
      */
     public function saveWebhook(bool $enabled, #[\SensitiveParameter] ?string $url = null): SiteIntegration
     {
@@ -221,9 +224,9 @@ final readonly class SiteIntegrations
         $row->load_strategy = $row->tag_scope = null;
         $row->sample_rate = null;
         if ($url !== null) {
-            $key = $stored['key'] ?? bin2hex(random_bytes(32));
+            $key = $stored !== null && $stored['url'] === $url ? $stored['key'] : bin2hex(random_bytes(32));
             $row->secret_enc = $this->box->encrypt(json_encode(['url' => $url, 'key' => $key], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
-            $row->secret_last4 = substr($key, -4);
+            $row->secret_last4 = substr(WebhookAddress::host($url), -4);
         }
         $row->save();
 

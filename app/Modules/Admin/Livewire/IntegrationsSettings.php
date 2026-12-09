@@ -344,7 +344,7 @@ final class IntegrationsSettings extends Component
     }
 
     /** A tool's id was typed or pasted: a pasted snippet becomes the id (with a notice), then it is checked. */
-    public function updatedIds(mixed $value, ?string $tool = null): void
+    public function updatedIds(#[\SensitiveParameter] mixed $value, ?string $tool = null): void
     {
         if ($tool === null || str_contains($tool, '.') || ! TrackingProviders::exists($tool)) {
             $this->ids = self::strings($this->ids, array_keys(TrackingProviders::all()));
@@ -681,7 +681,7 @@ final class IntegrationsSettings extends Component
      * The webhook's address on its switched-on row: an empty field keeps the saved address (on save,
      * with none saved, one is needed); a typed one must meet WebhookAddress, each refusal in its words.
      */
-    private function checkWebhook(string $url, string $field, bool $onSave): bool
+    private function checkWebhook(#[\SensitiveParameter] string $url, string $field, bool $onSave): bool
     {
         if ($url === '') {
             if ($onSave && ! ($this->secretSaved[TrackingProviders::WEBHOOK] ?? false)) {
