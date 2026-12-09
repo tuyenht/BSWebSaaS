@@ -1,14 +1,18 @@
 <?php
 
+use App\Modules\Admin\Livewire\Platform\Audit\Index as AuditIndex;
 use App\Modules\Admin\Livewire\Platform\Plans\Edit;
+use App\Modules\Admin\Support\AuditEntryView;
 use App\Modules\Admin\Support\Customers\PlanChangePreview;
 use App\Modules\Admin\Support\Plans\PlanCatalog;
 use App\Modules\Admin\Support\PlatformPlans;
 use App\Modules\Admin\Support\SiteFeatures;
 use App\Modules\Admin\Support\Sites\SiteFeatureRows;
+use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Shared\Support\VietnameseFold;
 use App\Modules\Tenancy\Exceptions\FeatureChangeRejectedException;
 use App\Modules\Tenancy\Models\Plan;
 use App\Modules\Tenancy\Models\Site;
@@ -21,8 +25,9 @@ use Livewire\Livewire;
 /*
  * The AI per-website switch (FeatureRegistry::AI_PER_WEBSITE) is a plan value only the sales catalog
  * writes (Billing's plan derivation). Staff never see it — no plan screen, customer or website page,
- * preview or report lists it — and nothing they do writes or drops it: a hand-set plan's save keeps
- * what is stored, a copy does not carry it, and no website holds its own.
+ * preview, report or audit entry lists or names it — and nothing they do writes or drops it: a hand-set
+ * plan's save keeps what is stored, a copy does not carry it, the console refuses it, and no website
+ * holds its own.
  */
 
 beforeEach(function (): void {
@@ -140,4 +145,40 @@ it('refuses a website its own value of the switch, and the console a plan\'s', f
     $this->artisan('platform:plan', ['plan' => Plan::query()->value('key'), 'feature' => FeatureRegistry::AI_PER_WEBSITE, 'value' => 'off'])->assertFailed();
 
     expect(DB::connection('pgsql_admin')->table('site_features')->where('feature_key', FeatureRegistry::AI_PER_WEBSITE)->count())->toBe(0);
+});
+
+it('leaves the switch out of the console\'s plan list, and refuses to set or clear it there without an audit row', function (array $args): void {
+    $plan = ipvPlan(true);
+    $key = FeatureRegistry::AI_PER_WEBSITE;
+
+    $this->artisan('platform:plan')->expectsOutputToContain($plan->key)->doesntExpectOutputToContain($key)->assertSuccessful();
+    $this->artisan('platform:plan', ['plan' => $plan->key, 'feature' => $key, ...$args])
+        ->expectsOutputToContain('internal_feature')
+        ->assertFailed();
+
+    expect(ipvStored($plan->id))->toBe([$key => 'true', 'sites.max' => '2'])
+        ->and(DB::connection('pgsql_admin')->table('audit_logs')->count())->toBe(0);
+})->with([
+    'set off' => [['value' => 'off']],
+    'set on (what it holds)' => [['value' => 'on']],
+    'cleared' => [['--clear' => true]],
+]);
+
+it('never names the switch in the audit log, nor finds a row by its name', function (): void {
+    $key = FeatureRegistry::AI_PER_WEBSITE;
+    $name = FeatureRegistry::all()[$key]['name'];
+    AuditLog::query()->create(['action' => 'tenancy.site.feature_overridden', 'actor_label' => 'x@example.test', 'site_id' => 1, 'meta' => ['feature' => $key, 'value' => true]]);
+    AuditLog::query()->create(['action' => 'tenancy.site.feature_overridden', 'actor_label' => 'x@example.test', 'site_id' => 1, 'meta' => ['feature' => 'locales.max', 'value' => 3]]);
+    $rows = AuditLog::query()->orderBy('id')->get();
+
+    expect((new AuditEntryView([], 'BS'))->target($rows[0]))->toBe('')
+        ->and((new AuditEntryView([], 'BS'))->target($rows[1]))->toBe(FeatureRegistry::all()['locales.max']['name']);
+
+    $page = Livewire::actingAs(ipvStaff('support'))->test(AuditIndex::class)
+        ->assertDontSee($name)->assertDontSee($key)
+        ->call('openDetail', $rows[0]->ulid)
+        ->assertDontSee($name)->assertDontSee($key)
+        ->call('closeDetail')
+        ->set('q', VietnameseFold::text($name));
+    expect(collect($page->viewData('rows'))->pluck('id')->all())->not->toContain($rows[0]->id);
 });

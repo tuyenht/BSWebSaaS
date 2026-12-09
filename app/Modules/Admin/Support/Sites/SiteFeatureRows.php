@@ -30,11 +30,13 @@ use Illuminate\Support\Facades\DB;
  * The value that holds is Entitlement's: the website's own value for a feature one website can hold,
  * else the plan's grant (the plan the website carries, $planId; the customer's, $customerPlanId, for a
  * feature of the whole customer), else the registry default; a switch no plan carries is the website's own
- * value or its default. Usage is counted where the database already knows it, as the board names it:
- * the customer's websites (`sites.max`, every website not deleted, as ProvisionSite counts them), the
- * website's own domain names (a name and its www. spelling count once, as AttachDomain does),
- * switched-on languages, the media library's stored size, the content types with approval switched
- * on, and the roles the website made itself. Any other feature has no usage figure (null).
+ * value or its default; a limit the customer's websites add up (FeatureRegistry `pooled`: the AI words)
+ * is the customer's pool as Entitlement reads it for this website, read in the same statement. Usage is
+ * counted where the database already knows it, as the board names it: the customer's websites
+ * (`sites.max`, every website not deleted, as ProvisionSite counts them), the website's own domain
+ * names (a name and its www. spelling count once, as AttachDomain does), switched-on languages, the
+ * media library's stored size, the content types with approval switched on, and the roles the website
+ * made itself. Any other feature has no usage figure (null).
  *
  * `sites`, `domains`, `plans` and `plan_features` are platform-wide (D6); the website's own values,
  * languages, media counters, content types and workflows live in tenant tables (RLS), read in one
@@ -57,15 +59,28 @@ final readonly class SiteFeatureRows
         $planValues = $values[$planId ?? ''] ?? [];
         $customerValues = $values[$customerPlanId ?? ''] ?? [];
 
-        [$read, $bytes] = $this->tenancy->enter($siteId, fn (): array => [
-            DB::query()
+        // the pooled limits, by position: the customer's sum, in the same statement as the website's own values
+        $pooled = array_values(array_filter(array_keys(FeatureRegistry::listed()), fn (string $key): bool => FeatureRegistry::pooled($key) !== null));
+
+        [$read, $bytes] = $this->tenancy->enter($siteId, function () use ($siteId, $pooled): array {
+            $query = DB::query()
                 ->selectSub(SiteFeature::query()->selectRaw("coalesce(json_object_agg(feature_key, value), '{}'::json)"), 'own')
                 ->selectSub(SiteLocale::query()->where('enabled', true)->selectRaw('count(*)'), 'locales')
                 ->selectSub($this->approvalTypes(), 'workflows')
-                ->selectSub(Role::query()->where('site_id', $siteId)->where('is_system', false)->selectRaw('count(*)'), 'roles')
-                ->first(),
-            app(MediaStorage::class)->usage()['used'],
-        ]);
+                ->selectSub(Role::query()->where('site_id', $siteId)->where('is_system', false)->selectRaw('count(*)'), 'roles');
+            foreach ($pooled as $i => $key) {
+                [$sql, $bindings] = app(Entitlement::class)->featureValueExpression($key);
+                /** @var literal-string $select Entitlement's own SQL, every value in it bound */
+                $select = "({$sql}) as pooled_{$i}";
+                $query->selectRaw($select, $bindings);
+            }
+
+            return [$query->first(), app(MediaStorage::class)->usage()['used']];
+        });
+        $pool = [];
+        foreach ($pooled as $i => $key) {
+            $pool[$key] = app(Entitlement::class)->valueFrom($read->{'pooled_'.$i} ?? null, $key);
+        }
 
         $own = json_decode(Cast::string($read->own ?? null, '{}'), true);
         $own = is_array($own) ? $own : [];
@@ -88,7 +103,12 @@ final readonly class SiteFeatureRows
         foreach (FeatureRegistry::listed() as $key => $feature) {
             $wide = $feature['scope'] !== 'site';
             $siteOnly = FeatureRegistry::siteOnly($key);
-            $plan = $siteOnly ? $feature['default'] : (($wide ? $customerValues : $planValues)[$key] ?? $feature['default']);
+            $plan = match (true) {
+                $siteOnly => $feature['default'],
+                // the customer's pool is what holds for every one of its websites, not one plan's grant
+                array_key_exists($key, $pool) => $pool[$key],
+                default => ($wide ? $customerValues : $planValues)[$key] ?? $feature['default'],
+            };
             $mine = ! $wide && array_key_exists($key, $own) ? self::coerce($own[$key], $feature['kind']) : null;
             $value = $mine ?? $plan;
             $n = $used[$key] ?? null;

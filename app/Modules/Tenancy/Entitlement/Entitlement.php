@@ -25,11 +25,12 @@ use LogicException;
  * customer's plan alone. ChangeCustomerPlan and ProvisionSite keep every website on its customer's
  * plan, so the two agree; the fallback covers a website the release backfill has not reached.
  *
- * A pooled feature (FeatureRegistry `pooled`: the AI words) is the customer's sum over its websites,
- * read in one statement (poolExpression()): a plan whose switch (FeatureRegistry::AI_PER_WEBSITE) is on
- * adds its value for each active website on it; every other plan adds its value once, however many
- * websites carry it (the plans from before the catalog, the trial). A customer whose websites all carry
- * its own plan from before the catalog keeps exactly its number.
+ * A pooled feature (FeatureRegistry `pooled`: the AI words) is the customer's sum over its active
+ * websites, read in one statement (poolExpression()): a plan whose switch (FeatureRegistry::AI_PER_WEBSITE)
+ * is on adds its value for each active website on it; every other plan adds its value once, however many
+ * websites carry it (the plans from before the catalog, the trial). With no active website, the customer's
+ * own plan counts once. A customer whose websites all carry its own plan from before the catalog keeps
+ * exactly its number.
  */
 final class Entitlement
 {
@@ -265,8 +266,15 @@ final class Entitlement
         if ($stored === null) {
             return FeatureRegistry::default($key);
         }
+        $value = is_string($stored) ? json_decode($stored, true) : $stored;
 
-        return $this->coerce(is_string($stored) ? json_decode($stored, true) : $stored, $key);
+        // a pooled feature's expression is already the customer's sum of values each read as coerce()
+        // reads them: it may pass LIMIT_MAX (several websites), so it is not held to it again
+        if (FeatureRegistry::pooled($key) !== null && is_int($value)) {
+            return $value;
+        }
+
+        return $this->coerce($value, $key);
     }
 
     /** A pooled feature's value for the customer of website $id (or of customer $id when $byCustomer): one statement. */
@@ -282,55 +290,84 @@ final class Entitlement
      * bigint, or NULL (the registry default) when there is no such customer — or, read through website
      * $id, when that website is in the trash, as featureValue() reads a trashed website.
      *
-     * A website's plan is the one it carries, else its customer's (as featureValue() reads it). Of the
-     * customer's active websites (status `active`, not in the trash):
-     *  - each on a plan whose per-website switch (the key `pooled` names, true in plan_features) is on
-     *    adds that plan's value (its grant, else the default);
-     *  - every other plan among them, and the customer's own plan even with no active website on it,
-     *    adds its value ONCE, however many websites carry it (no plan at all: the default, once).
+     * A website's plan is the one it carries, else its customer's (as featureValue() reads it); a plan's
+     * value is its grant, else the default. The customer's active websites (status `active`, not in the
+     * trash) are grouped by that plan, so each distinct plan is looked up once, and:
+     *  - a plan whose per-website switch (the key `pooled` names) is exactly true adds its value once
+     *    for each active website on it;
+     *  - any other plan adds its value ONCE, however many websites carry it (no plan: the default, once).
+     * With no active website at all (every one being made, suspended or archived), the customer's own
+     * plan counts once, as before the pool. Otherwise the customer's own plan adds nothing of its own: it
+     * counts only through the websites that carry it.
      * Billing switches it on for every plan it builds from the sales catalog except the trial; a plan
      * from before the catalog leaves it off, so a customer whose websites all carry its own such plan
      * gets exactly what that plan gave before the pool.
      *
      * Reads only Tenancy's own platform-wide (D6) tables: sites, tenants, plan_features. The customer is
-     * the only key, bound here; its websites are read through sites_tenant_id_live_index. A stored
-     * value that is not a number counts 0, as coerce() reads it; a switch counts as on only when it is
-     * exactly true (fail-safe: anything else counts once).
+     * the only key, bound here; its websites are read through sites_tenant_id_live_index, each distinct
+     * plan's two values in one plan_features_pkey probe. Each stored value is read as coerce() reads it
+     * (limitSql()); the sum is taken in numeric and held within bigint.
      *
      * @return array{0: string, 1: list<int|string>} the SQL and its bindings
      */
     private static function poolExpression(string $key, bool $byCustomer, int $id): array
     {
-        $value = static fn (string $plan): string => "coalesce((select case when jsonb_typeof(pf.value) = 'number' then trunc(pf.value::numeric)::bigint else 0 end
-            from plan_features pf where pf.plan_id = {$plan} and pf.feature_key = ?), ?::bigint)";
-        $perWebsite = static fn (string $plan): string => "coalesce((select pf.value = 'true'::jsonb
-            from plan_features pf where pf.plan_id = {$plan} and pf.feature_key = ?), false)";
         $customer = $byCustomer ? '?' : '(select cur.tenant_id from sites cur where cur.id = ? and cur.deleted_at is null)';
         $default = (int) FeatureRegistry::default($key);
         $switch = (string) FeatureRegistry::pooled($key);
+        $value = self::limitSql('pf.value');
 
-        $sql = "(select coalesce(sum(m.amount), 0)::bigint
+        $sql = "(select case
+                when sum(g.websites) is null then coalesce(
+                    (select {$value} from plan_features pf where pf.plan_id = t.plan_id and pf.feature_key = ?), ?::bigint)
+                else least(sum(case when g.per_website then g.amount::numeric * g.websites else g.amount end), 9223372036854775807)::bigint
+            end
             from tenants t
             left join lateral (
-                select {$value('coalesce(s.plan_id, t.plan_id)')} as amount
-                from sites s
-                where s.tenant_id = t.id and s.status = 'active' and s.deleted_at is null
-                    and {$perWebsite('coalesce(s.plan_id, t.plan_id)')}
-                union all
-                select {$value('o.plan_id')}
+                select p.websites, coalesce(f.amount, ?::bigint) as amount, coalesce(f.per_website, false) as per_website
                 from (
-                    select coalesce(s.plan_id, t.plan_id) as plan_id
+                    select coalesce(s.plan_id, t.plan_id) as plan_id, count(*) as websites
                     from sites s
                     where s.tenant_id = t.id and s.status = 'active' and s.deleted_at is null
-                    union
-                    select t.plan_id
-                ) o
-                where not {$perWebsite('o.plan_id')}
-            ) m on true
+                    group by 1
+                ) p
+                cross join lateral (
+                    select max({$value}) filter (where pf.feature_key = ?) as amount,
+                        bool_or(pf.value = 'true'::jsonb) filter (where pf.feature_key = ?) as per_website
+                    from plan_features pf
+                    where pf.plan_id = p.plan_id and pf.feature_key in (?, ?)
+                ) f
+            ) g on true
             where t.id = {$customer}
             group by t.id)";
 
-        return [$sql, [$key, $default, $switch, $key, $default, $switch, $id]];
+        return [$sql, [$key, $default, $default, $key, $switch, $key, $switch, $id]];
+    }
+
+    /**
+     * A stored limit (the jsonb $json) read in SQL exactly as coerce() reads it, a bigint: a JSON number,
+     * or a string PHP takes as a number (is_numeric: optional spaces, sign, digits, a point, an exponent),
+     * taken through a double as PHP takes it and held within 0…LIMIT_MAX; anything else 0. A value below
+     * one half is 0 (no double can underflow), and a string past numeric's exponent range is LIMIT_MAX
+     * when it is a positive number, else 0. Every pattern avoids `?`, which would read as a binding.
+     */
+    private static function limitSql(string $json): string
+    {
+        $max = FeatureRegistry::LIMIT_MAX;
+        $space = '[ \t\n\r\v\f]*';
+        $numeric = "^{$space}[+-]{0,1}([0-9]+(\\.[0-9]*){0,1}|\\.[0-9]+)([eE][+-]{0,1}[0-9]+){0,1}{$space}\$";
+        $huge = "^{$space}[+]{0,1}[0-9.]*[1-9][0-9.]*[eE][+]{0,1}[0-9]";
+        $held = static fn (string $n): string => "case when {$n} < 0.5 then 0 else trunc(least(least({$n}, {$max} + 1)::float8, {$max}))::bigint end";
+        $text = "({$json} #>> '{}')";
+
+        return "case jsonb_typeof({$json})
+            when 'number' then {$held("({$json})::numeric")}
+            when 'string' then case
+                when {$text} !~ '{$numeric}' then 0
+                when pg_input_is_valid({$text}, 'numeric') then {$held("{$text}::numeric")}
+                when {$text} ~ '{$huge}' then {$max}
+                else 0 end
+            else 0 end";
     }
 
     /** What plan $planId grants for $key, or the registry default when no plan or no grant. */
@@ -346,13 +383,18 @@ final class Entitlement
         return FeatureRegistry::default($key);
     }
 
-    /** Coerce a stored jsonb value to the feature's declared kind (boolean grant vs numeric limit). */
+    /**
+     * Coerce a stored jsonb value to the feature's declared kind (boolean grant vs numeric limit). A limit
+     * is a number or a numeric string, read as PHP reads it (through a double unless it is a whole
+     * number), held within 0…LIMIT_MAX and cut to a whole number; anything else 0. limitSql() is this
+     * rule in SQL.
+     */
     private function coerce(mixed $value, string $key): bool|int
     {
         $kind = FeatureRegistry::all()[$key]['kind'] ?? 'boolean';
 
         if ($kind === 'limit') {
-            return is_numeric($value) ? (int) $value : 0;
+            return is_numeric($value) ? (int) max(0, min(FeatureRegistry::LIMIT_MAX, $value + 0)) : 0;
         }
 
         return (bool) $value;

@@ -1,10 +1,12 @@
 <?php
 
 use App\Modules\Admin\Support\Ai\AiWordQuota;
+use App\Modules\Admin\Support\Sites\SiteFeatureRows;
 use App\Modules\Tenancy\Actions\OverrideSiteFeature;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Exceptions\FeatureChangeRejectedException;
+use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Registry\FeatureRegistry;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -13,10 +15,13 @@ use Illuminate\Support\Str;
 /*
  * The monthly AI words a customer's websites share (`ai.words_monthly`, pooled). A website's plan is
  * the one it carries, else its customer's. Of the customer's active websites:
- *  - each on a plan whose per-website switch (FeatureRegistry::AI_PER_WEBSITE) is on adds its plan's words;
- *  - every other plan among them, and the customer's own plan, adds its words once (no plan: the default).
- * Suspended, archived, provisioning and trashed websites add nothing. A customer whose websites all carry
- * its own plan from before the catalog keeps exactly the number it had.
+ *  - each on a plan whose per-website switch (FeatureRegistry::AI_PER_WEBSITE) is exactly on adds its
+ *    plan's words;
+ *  - every other plan among them adds its words once (no plan: the default, once).
+ * The customer's own plan adds nothing of its own while it has an active website; with none, it counts
+ * once. Suspended, archived, provisioning and trashed websites add nothing. A customer whose websites all
+ * carry its own plan from before the catalog keeps exactly the number it had. A stored value is read as
+ * Entitlement reads any limit: a number or a numeric string, held within 0…LIMIT_MAX.
  */
 
 beforeEach(function (): void {
@@ -28,10 +33,11 @@ beforeEach(function (): void {
 });
 
 /**
- * A plan granting $words AI words a month (null: no grant row) with its per-website switch $perWebsite
- * (null: no row, as on every plan from before the catalog). Written on the privileged connection.
+ * A plan granting $words AI words a month (null: no grant row; a string: that raw jsonb) with its
+ * per-website switch $perWebsite (null: no row, as on every plan from before the catalog). Written on
+ * the privileged connection.
  */
-function apPlan(?int $words, ?bool $perWebsite = null): int
+function apPlan(int|string|null $words, ?bool $perWebsite = null): int
 {
     $admin = DB::connection('pgsql_admin');
     $plan = (int) $admin->table('plans')->insertGetId([
@@ -39,7 +45,7 @@ function apPlan(?int $words, ?bool $perWebsite = null): int
         'created_at' => now(), 'updated_at' => now(),
     ]);
     if ($words !== null) {
-        $admin->table('plan_features')->insert(['plan_id' => $plan, 'feature_key' => 'ai.words_monthly', 'value' => (string) $words]);
+        $admin->table('plan_features')->insert(['plan_id' => $plan, 'feature_key' => 'ai.words_monthly', 'value' => is_string($words) ? $words : json_encode($words)]);
     }
     if ($perWebsite !== null) {
         $admin->table('plan_features')->insert(['plan_id' => $plan, 'feature_key' => FeatureRegistry::AI_PER_WEBSITE, 'value' => $perWebsite ? 'true' : 'false']);
@@ -164,12 +170,92 @@ it('gives a customer whose websites all carry its own old plan exactly the numbe
     }, 5000],
 ]);
 
-it('keeps an old-plan customer\'s number even while no website of it is active', function (): void {
-    $plan = apPlan(5000);
+it('counts the customer\'s own plan once while no website of it is active', function (?int $words, ?bool $perWebsite, int $once): void {
+    $plan = $words === null && $perWebsite === null ? null : apPlan($words, $perWebsite);
     apPlans($plan, [1 => $plan, 2 => $plan]);
-    DB::connection('pgsql_admin')->table('sites')->update(['status' => 'suspended']);
+    DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['status' => 'suspended']);
+    DB::connection('pgsql_admin')->table('sites')->where('id', 2)->update(['status' => 'provisioning']);
+    apSite($plan, 'archived');
+    apSite($plan, trashed: true);
 
-    expect(apPool(1))->toBe(5000);
+    // read from a website that is not active, and for the customer with no website
+    expect(apPool(1))->toBe($once)
+        ->and(apPool(2))->toBe($once);
+})->with([
+    'an old plan, as before the pool' => [5000, null, 5000],
+    'a per-website plan: once, never 0' => [3000, true, 3000],
+    'the trial' => [2000, false, 2000],
+    'no plan: the default' => [null, null, 1500],
+]);
+
+it('adds the customer\'s own plan nothing of its own once a website is active', function (Closure $arrange, int $pool): void {
+    $arrange();
+
+    expect(apPool(1))->toBe($pool);
+})->with([
+    // a customer on no plan whose websites carry a per-website plan: that plan per website, no default
+    'no plan, every website on a per-website plan' => [function (): void {
+        $biz = apPlan(3000, true);
+        apPlans(null, [1 => $biz, 2 => $biz]);
+        apSite($biz);
+    }, 3 * 3000],
+    // a customer still on an old plan no website carries: the websites' plans alone
+    'a stale old plan, every website on a per-website plan' => [function (): void {
+        $old = apPlan(5000);
+        $biz = apPlan(3000, true);
+        apPlans($old, [1 => $biz, 2 => $biz]);
+    }, 2 * 3000],
+    'a stale per-website plan, every website on the trial' => [function (): void {
+        $biz = apPlan(3000, true);
+        $trial = apPlan(2000, false);
+        apPlans($biz, [1 => $trial, 2 => $trial]);
+    }, 2000],
+]);
+
+it('reads each stored value as every other limit is read, held within 0…LIMIT_MAX', function (string $stored, int $value): void {
+    $plan = apPlan($stored);
+    apPlans($plan, [1 => $plan, 2 => $plan]);
+    DB::connection('pgsql_admin')->table('plan_features')->insert(['plan_id' => $plan, 'feature_key' => 'media.storage_mb', 'value' => $stored]);
+    $perWebsite = apPlan($stored, true);
+    $third = apSite($perWebsite);
+
+    // the same stored value under a limit Entitlement reads in PHP (coerce()), in PHP and through SQL
+    $other = app(Tenancy::class)->enter(1, function (): array {
+        $entitlement = app(Entitlement::class);
+        [$sql, $bindings] = $entitlement->featureValueExpression('media.storage_mb');
+
+        return [$entitlement->featureValue('media.storage_mb'), $entitlement->valueFrom(DB::selectOne("select {$sql} as v", $bindings)->v, 'media.storage_mb')];
+    });
+
+    expect($other)->toBe([$value, $value])
+        // counted once for the old plan, and once for the one website on the per-website plan
+        ->and(apPool($third))->toBe(2 * $value);
+})->with([
+    'a number' => ['5000', 5000],
+    'a fraction' => ['5000.9', 5000],
+    'a numeric string' => ['"5000"', 5000],
+    'a numeric string in spaces' => ['" 5000\\t"', 5000],
+    'an exponent in a string' => ['"5e3"', 5000],
+    'a signed string' => ['"+50"', 50],
+    'a point and nothing after' => ['"7."', 7],
+    'a negative number' => ['-5000', 0],
+    'a negative string' => ['"-5000"', 0],
+    'past the widest limit' => ['10000000000000000000000', FeatureRegistry::LIMIT_MAX],
+    'past numeric\'s range in a string' => ['"1e5000"', FeatureRegistry::LIMIT_MAX],
+    'below numeric\'s range in a string' => ['"1e-5000"', 0],
+    'text' => ['"many"', 0],
+    'hexadecimal' => ['"0x1A"', 0],
+    'a switch' => ['true', 0],
+    'null' => ['null', 0],
+    'an empty string' => ['""', 0],
+]);
+
+it('adds up past the widest limit and past an int, every reader agreeing', function (): void {
+    $plan = apPlan(FeatureRegistry::LIMIT_MAX, true);
+    apPlans($plan, [1 => $plan, 2 => $plan]);
+    apSite($plan);
+
+    expect(apPool(1))->toBe(3 * FeatureRegistry::LIMIT_MAX);
 });
 
 it('adds up the plans of every active website on a per-website plan', function (): void {
@@ -313,4 +399,26 @@ it('reads the pool in one statement, however many websites the customer has', fu
     expect($few)->toBe([1, 1])
         ->and($many)->toBe($few)
         ->and(apPool(1))->toBe(5000 + 3000 * 3 + 2000);
+});
+
+it('shows the pool on a website\'s features, in the same number of statements however many websites', function (): void {
+    $biz = apPlan(3000, true);
+    $old = apPlan(5000);
+    apPlans($old, [1 => $biz, 2 => $biz]);
+    $row = function (): array {
+        $rows = app(SiteFeatureRows::class)->rows(Site::query()->findOrFail(1), null, null);
+
+        return array_values(array_filter($rows, fn (array $r): bool => $r['key'] === AiWordQuota::FEATURE))[0];
+    };
+
+    $few = countQueries(fn () => $row());
+    expect($row())->toMatchArray(['plan' => 6000, 'value' => 6000, 'own' => null, 'wide' => true]);
+
+    foreach (range(1, 6) as $i) {
+        apSite([$biz, $old][$i % 2]);
+    }
+
+    expect(countQueries(fn () => $row()))->toBe($few)
+        ->and($row())->toMatchArray(['plan' => 5 * 3000 + 5000, 'value' => 5 * 3000 + 5000])
+        ->and(apPool(1))->toBe(5 * 3000 + 5000);
 });

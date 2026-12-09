@@ -77,8 +77,8 @@ it('reads what one website holds from the plan it carries, and what the whole cu
         'sites.max' => app(Entitlement::class)->tenantFeatureValue(1, 'sites.max'),
     ]);
 
-    // the AI words are the customer's pool from either website: its own plan once, and the other plan
-    // website A carries once
+    // the AI words are the customer's pool from either website: its plan once (through website B, which
+    // carries none), and the other plan website A carries once
     expect($answers(1))->toBe([
         'locales.max' => 4, 'localeLimit' => 4, 'custom roles' => true, 'users.max in SQL' => 7,
         'ai words' => 10_000, 'ai words in SQL' => 10_000, 'ai quota' => 10_000, 'sites.max' => 3,
