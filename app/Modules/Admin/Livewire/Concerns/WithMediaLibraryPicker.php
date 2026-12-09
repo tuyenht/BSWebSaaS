@@ -147,11 +147,13 @@ trait WithMediaLibraryPicker
     {
         abort_unless(Gate::allows('media.view'), 403);
         $this->reset('videoUrl', 'videoAutoplay');
+        $this->resetErrorBag('videoUrl');
         $this->showVideoDialog = true;
     }
 
     public function closeVideoDialog(): void
     {
+        $this->resetErrorBag('videoUrl');
         $this->showVideoDialog = false;
     }
 
@@ -162,13 +164,16 @@ trait WithMediaLibraryPicker
 
         $html = VideoEmbed::html($this->videoUrl, $this->videoAutoplay);
         if ($html === null) {
-            $this->addError('videoUrl', __('catalog.video_invalid'));
+            // A full web address the embedder cannot play names what it can play; anything else is not an address yet.
+            $isAddress = preg_match('~^https?://~i', trim($this->videoUrl)) === 1;
+            $this->addError('videoUrl', __($isAddress ? 'catalog.video_unsupported' : 'catalog.video_invalid'));
 
             return;
         }
 
         $this->dispatch('admin-editor-insert-html', html: $html);
         $this->reset('videoUrl', 'videoAutoplay');
+        $this->resetErrorBag('videoUrl');
         $this->showVideoDialog = false;
     }
 
