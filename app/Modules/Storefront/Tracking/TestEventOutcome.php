@@ -50,6 +50,12 @@ enum TestEventOutcome: string
     /** The platform could not be reached in time, or answered with a server error. */
     case Unreachable = 'unreachable';
 
+    /** The tool sends from the server, and the website's server switch or its plan does not allow it now. */
+    case ServerOff = 'server_off';
+
+    /** The saved address leads to a private or reserved network: nothing was sent. */
+    case Blocked = 'blocked';
+
     public function passed(): bool
     {
         return in_array($this, [self::Accepted, self::TagPrinted, self::WaitingConsent], true);
