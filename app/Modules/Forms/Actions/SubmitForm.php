@@ -2,6 +2,7 @@
 
 namespace App\Modules\Forms\Actions;
 
+use App\Modules\Forms\Events\LeadReceived;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
 use App\Modules\Forms\Models\FormSubmissionFile;
@@ -82,6 +83,16 @@ final readonly class SubmitForm
                 // Who to call back — the name, else the phone, else the email the visitor left.
                 'name' => $submission->name ?: ($submission->phone ?: ($submission->email ?: '—')),
             ]);
+
+            // The visitor's own confirmation («Xác nhận đã nhận liên hệ») is the website's mail
+            // template, so it is sent where the templates live; a fault there never costs the lead.
+            if (is_string($submission->email) && $submission->email !== '') {
+                try {
+                    event(new LeadReceived($submission, $submission->email, app()->getLocale()));
+                } catch (Throwable $e) {
+                    report($e);
+                }
+            }
         }
 
         return $submission;

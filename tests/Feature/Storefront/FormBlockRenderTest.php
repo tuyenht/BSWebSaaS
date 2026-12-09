@@ -2,11 +2,14 @@
 
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\SiteRoute;
+use App\Modules\Forms\Components\FormComponent;
 use App\Modules\Forms\Models\Form;
+use App\Modules\Shared\Support\PreviewMode;
 use App\Modules\Storefront\Support\PrivacyPolicyLink;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteLocale;
 use App\Modules\Theme\Components\ComponentRegistry;
+use Dom\HTMLDocument;
 use Illuminate\Foundation\Vite as FoundationVite;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -89,6 +92,50 @@ it('renders the form chrome in the site locale even when app.locale differs', fu
     expect($this->get('http://a.test/lien-he')->getContent())
         ->toContain('Gửi liên hệ')        // vi submit button (forms.submit_button)
         ->not->toContain('Send message');  // not the English string
+});
+
+it('names the send «Gửi liên hệ» and keeps a hidden line for a send made offline, with its own «Gửi lại»', function (): void {
+    seedContactPageWithForm();
+    // A Vite that prints the entry it was asked for, so the test sees the offline script is wired in.
+    Vite::clearResolvedInstance();
+    $this->swap(FoundationVite::class, new class extends FoundationVite
+    {
+        public function __invoke($entrypoints, $buildDirectory = null)
+        {
+            return new HtmlString('<script data-vite-entry="'.implode(',', (array) $entrypoints).'"></script>');
+        }
+    });
+
+    $html = $this->get('http://a.test/lien-he')->assertOk()->getContent();
+    $form = HTMLDocument::createFromString($html, LIBXML_NOERROR)->querySelector('form.lead-form__form');
+    $offline = $form?->querySelector('#lf-contact--offline');
+    $buttons = iterator_to_array($form?->querySelectorAll('button[type="submit"]') ?? []);
+
+    expect(trim((string) $form?->querySelector('.lead-form__submit')?->textContent))->toBe('Gửi liên hệ')
+        // Hidden until sf-lead-form.js finds the device offline at send; the script makes it an alert then.
+        ->and($offline?->hasAttribute('hidden'))->toBeTrue()
+        ->and($offline?->hasAttribute('role'))->toBeFalse()
+        ->and(substr_count($html, 'role="alert"'))->toBe(0)
+        ->and(trim((string) $offline?->querySelector('p')?->textContent))->toBe('Mạng đang chập chờn, nội dung bạn gõ vẫn còn. Bấm Gửi lại khi có mạng')
+        ->and(trim((string) $offline?->querySelector('button[type="submit"]')?->textContent))->toBe('Gửi lại')
+        ->and($buttons)->toHaveCount(2)
+        ->and($html)->toContain('data-vite-entry="resources/js/sf-lead-form.js"');
+});
+
+it('draws no offline line and loads no script in the admin\'s preview of the form', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        Form::query()->create(['key' => 'contact', 'name' => ['vi' => 'Liên hệ'], 'status' => 'active'])
+            ->fields()->create(['key' => 'name', 'type' => 'text', 'label' => ['vi' => 'Họ tên'], 'is_required' => true, 'sort_order' => 1]);
+    });
+    $html = app(Tenancy::class)->enter(1, function (): string {
+        PreviewMode::enable(request());
+
+        return (string) view('theme::sections.form', (new FormComponent)->data(['form_key' => 'contact']));
+    });
+
+    expect($html)->toContain('lead-form__submit')
+        ->and($html)->not->toContain('--offline')
+        ->and($html)->not->toContain('sf-lead-form');
 });
 
 it('omits the Turnstile widget when no site_key is configured (dev)', function (): void {
@@ -284,7 +331,7 @@ it('keeps what was typed after a failed send, says what is wrong and focuses the
         ->toContain('<p class="lead-form__alert" id="lf-contact--alert" role="alert"><a href="#lf-contact__name">Vui lòng nhập họ tên.</a></p>')
         ->and(substr_count($section, 'role="alert"'))->toBe(1)
         ->and($section)
-        ->toContain('Trường có dấu <span class="lead-form__required">*</span> là bắt buộc.')
+        ->toContain('Ô có dấu <span class="lead-form__required">*</span> là bắt buộc.')
         ->and(substr_count($section, 'autofocus'))->toBe(1);
 });
 
