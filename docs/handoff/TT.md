@@ -6,7 +6,7 @@ Chạy bằng `/bs:phong TT`. Lệnh đó đọc `docs/handoff/chung.md` + file 
 
 - **Issue:** #1312 (báo cáo bằng comment vào đây)
 - **Điều kiện bắt đầu:** ngay.
-- **Xong khi:** từng PR theo bảng §13.6 của `docs/notes/billing-pricing-spec.md` đã merge; PR nào đang mở chờ owner merge thì comment danh sách vào #1312 rồi dừng (không mở PR kế khi PR trước chưa merge).
+- **Xong khi:** từng PR theo bảng §13.6 của `docs/notes/billing-pricing-spec.md` đã merge. Mỗi PR: review Opus độc lập + Fable 5.2 (bảng dữ liệu/tiền) trên đúng head, CI xanh, phản biện các phương án merge (CLAUDE.md §8 bước 9) rồi phòng tự merge; không mở PR kế khi PR trước chưa merge.
 
 ```
 Nhiệm vụ: hiện thực danh mục bán hàng theo docs/notes/billing-pricing-spec.md (PR #1333 đã merge; owner duyệt lược đồ ở §13.8 mục 1 và §12.13). Làm đúng **kế hoạch PR §13.6, mỗi PR một việc, bắt đầu PR 1**; phiên này dừng ở cuối PR đang làm và báo các PR tiếp theo. Nội dung: billing_items / billing_item_prices (giá TRƯỚC thuế, tax_code + vat_rate_bp theo dòng giá) / bản dịch / chi phí / gói = loại website + tính năng × số lượng, lịch đổi giá có ngày hiệu lực, giá sàn, lần thu lưu net_vnd + vat_vnd = amount_vnd.
