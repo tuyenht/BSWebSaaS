@@ -178,7 +178,14 @@ final class IntegrationsSettings extends Component
             $this->checkId($provider);
         } else {
             $this->resetErrorBag(['ids.'.$provider, 'secrets.'.$provider]);
-            unset($this->secretReplace[$provider]);
+            // the fields hide: a token typed into them is forgotten, and an id that does not fit goes back
+            // to the saved one, so nothing hidden can hold up the save or be dropped behind «Đã lưu»
+            unset($this->secretReplace[$provider], $this->secrets[$provider]);
+            $id = trim((string) ($this->ids[$provider] ?? ''));
+            if ($id !== '' && ! TrackingProviders::accepts($provider, $id)) {
+                $saved = (string) (app(SiteIntegrations::class)->all()[$provider]->public_id ?? '');
+                $this->ids[$provider] = TrackingProviders::accepts($provider, $saved) ? $saved : '';
+            }
         }
     }
 
@@ -192,6 +199,20 @@ final class IntegrationsSettings extends Component
             return;
         }
         $this->serverSide = ! $this->serverSide;
+        if (! $this->serverSide) {
+            $this->forgetServerTokens();
+        }
+    }
+
+    /** The server-only token fields hide with server-side: forget what was typed into them. */
+    private function forgetServerTokens(): void
+    {
+        foreach (self::TOKEN_NAMES as $tool => $token) {
+            if ($token[1]) {
+                unset($this->secrets[$tool], $this->secretReplace[$tool]);
+                $this->resetErrorBag('secrets.'.$tool);
+            }
+        }
     }
 
     /** «Thay»: open the field for a new token in place of the stored one. */
@@ -290,7 +311,8 @@ final class IntegrationsSettings extends Component
             return;
         }
 
-        if (! is_string($value)) {
+        // a token for a field that is not drawn (its tool or server-side is off) is not kept
+        if (! is_string($value) || ! $this->secretShown($tool)) {
             unset($this->secrets[$tool]);
 
             return;
@@ -345,6 +367,7 @@ final class IntegrationsSettings extends Component
         $saved = $this->savedTracking();
         if ($this->serverSide && ! $saved['server_side'] && ! $this->serverSideAllowed()) {
             $this->serverSide = false;
+            $this->forgetServerTokens();
             $this->notify(__('admin.int.server_locked'), 'error');
 
             return false;
@@ -537,14 +560,14 @@ final class IntegrationsSettings extends Component
 
     /**
      * Whether a tool's id is fine to save: on a switched-on tool it must fit the tool (another tool's
-     * id is named as such); on save a switched-on tool also needs one. A switched-off tool is checked
-     * only on save and only when its field holds something, so an edited id is never dropped silently.
+     * id is named as such); on save a switched-on tool also needs one. A switched-off tool draws no
+     * field, so it is never refused: an id that fits is kept, one that does not leaves the saved id as it was.
      */
     private function checkId(string $tool, bool $onSave = false): bool
     {
         $this->resetErrorBag('ids.'.$tool);
         $id = trim((string) ($this->ids[$tool] ?? ''));
-        if (! ($this->on[$tool] ?? false) && (! $onSave || $id === '')) {
+        if (! ($this->on[$tool] ?? false)) {
             return true;
         }
         $field = mb_strtolower((string) __('admin.int.t.'.$tool.'.label'));
@@ -654,13 +677,20 @@ final class IntegrationsSettings extends Component
         foreach (array_keys(TrackingProviders::all()) as $tool) {
             $on = (bool) ($this->on[$tool] ?? false);
             $id = trim((string) ($this->ids[$tool] ?? ''));
-            $id = $id !== '' && TrackingProviders::accepts($tool, $id) ? $id : null;
+            $row = $rows[$tool] ?? null;
+            // an emptied field clears the id; an off tool's id that does not fit (its field is hidden)
+            // leaves the saved id as it was
+            $id = match (true) {
+                $id === '' => null,
+                TrackingProviders::accepts($tool, $id) => $id,
+                // a stored id the rules no longer take is not written back: the switch-off clears it
+                default => ! $on && $row !== null && TrackingProviders::accepts($tool, (string) $row->public_id) ? $row->public_id : null,
+            };
             $strategy = $on ? ($this->strategy[$tool] ?? null) : null;
             $scope = $on ? ($this->scope[$tool] ?? null) : null;
             $sample = $on && isset($this->sample[$tool]) ? (int) $this->sample[$tool] : null;
             $typed = trim((string) ($this->secrets[$tool] ?? ''));
             $secret = $typed !== '' && $this->secretShown($tool) ? $typed : null;
-            $row = $rows[$tool] ?? null;
 
             $same = $row instanceof SiteIntegration
                 ? $row->enabled === $on && $row->public_id === $id && $row->load_strategy === $strategy && $row->tag_scope === $scope && $row->sample_rate === $sample

@@ -651,13 +651,14 @@ final readonly class StorefrontController
      */
     private function hreflangFor(ResolvedContent|ResolvedCategory|ResolvedProduct $resolved, string $locale, string $default, string $path): array
     {
-        if ($resolved instanceof ResolvedProduct) {
-            return [];   // product hreflang alternates are a later step (An Vinh products are single-locale)
-        }
-
         $public = $this->locale->public();
 
-        if ($resolved instanceof ResolvedContent) {
+        if ($resolved instanceof ResolvedProduct) {
+            // A product has no per-language status: it opens in a public language where it has a
+            // translation, so the other languages are the public ones whose route leads to one.
+            $others = array_values(array_diff($public, [$locale]));
+            $paths = $this->publishedPaths($locale, $path, 'product_id', $resolved->productId, $others, withProductTranslation: true);
+        } elseif ($resolved instanceof ResolvedContent) {
             $entry = $resolved->entry;
             $others = [];
             foreach ($entry->translations as $translation) {
@@ -696,15 +697,24 @@ final readonly class StorefrontController
      * @param  list<string>  $otherLocales
      * @return array<string, string>
      */
-    private function publishedPaths(string $selfLocale, string $selfPath, string $routeColumn, int $routableId, array $otherLocales): array
+    private function publishedPaths(string $selfLocale, string $selfPath, string $routeColumn, int $routableId, array $otherLocales, bool $withProductTranslation = false): array
     {
         $paths = [$selfLocale => $selfPath];
 
         if ($otherLocales !== []) {
-            $routes = SiteRoute::query()
+            $query = SiteRoute::query()
                 ->where($routeColumn, $routableId)
-                ->whereIn('locale', $otherLocales)
-                ->get(['locale', 'path']);
+                ->whereIn('locale', $otherLocales);
+            if ($withProductTranslation) {
+                // a product opens only where it has a translation (else 404): no alternate without one
+                $query->whereExists(fn (QueryBuilder $sub) => $sub
+                    ->selectRaw('1')
+                    ->from('product_translations')
+                    ->whereColumn('product_translations.site_id', 'routes.site_id')
+                    ->whereColumn('product_translations.product_id', 'routes.product_id')
+                    ->whereColumn('product_translations.locale', 'routes.locale'));
+            }
+            $routes = $query->get(['locale', 'path']);
 
             foreach ($routes as $route) {
                 $paths[$route->locale] = $route->path;

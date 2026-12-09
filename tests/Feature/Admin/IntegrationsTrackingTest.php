@@ -263,25 +263,87 @@ it('refuses a server-side switch the plan lost between switching it on and savin
     $admin = itrAdmin();
     itrServerSide(true);
     $page = app(Tenancy::class)->enter(1, fn () => Livewire::actingAs($admin)->test(IntegrationsSettings::class)
-        ->call('toggleServerSide')->assertSet('serverSide', true));
+        ->call('toggleServerSide')->assertSet('serverSide', true)
+        ->call('toggle', 'ga4')->set('ids.ga4', 'G-ABC123DEF4')->set('secrets.ga4', 'ga4-api-secret-0123456789'));
 
     itrServerSide(false);
+    // the server-only token field hides with the switch: what was typed into it is forgotten
     app(Tenancy::class)->enter(1, fn () => $page->call('save')
-        ->assertSet('serverSide', false)->assertSet('toastTone', 'error'));
+        ->assertSet('serverSide', false)->assertSet('toastTone', 'error')->assertSet('secrets', []));
     expect(itrTracking()['server_side'] ?? false)->toBeFalse();
 });
 
-it('refuses on save an edited id of a switched-off tool instead of dropping it', function (): void {
+it('keeps a fitting id edited on a switched-off tool and never lets a hidden one hold up the save', function (): void {
     $admin = itrAdmin();
 
     app(Tenancy::class)->enter(1, function () use ($admin): void {
-        Livewire::actingAs($admin)->test(IntegrationsSettings::class)
+        $page = Livewire::actingAs($admin)->test(IntegrationsSettings::class)
             ->call('toggle', 'tawk')->set('ids.tawk', '64f1a2b3c4d5e6f7a8b9c0d1/1habcde')->call('save')->assertHasNoErrors()
-            ->call('toggle', 'tawk')->call('save')->assertHasNoErrors()
-            ->set('ids.tawk', 'abc')->assertHasNoErrors()       // not checked while it is off and the field is left
-            ->call('save')->assertHasErrors(['ids.tawk']);
+            // a wrong id typed while on, then the tool switched off: its field hides and the saved id comes back
+            ->set('ids.tawk', 'abc')->assertHasErrors(['ids.tawk'])
+            ->call('toggle', 'tawk')->assertHasNoErrors()->assertSet('ids.tawk', '64f1a2b3c4d5e6f7a8b9c0d1/1habcde')
+            ->call('save')->assertHasNoErrors();
+        expect(SiteIntegration::query()->where('provider', 'tawk')->value('public_id'))->toBe('64f1a2b3c4d5e6f7a8b9c0d1/1habcde');
+
+        // a hidden field that still holds a wrong id (no field to show it on) leaves the saved id as it was
+        $page->set('ids.tawk', 'abc')->call('save')->assertHasNoErrors();
+        expect(SiteIntegration::query()->where('provider', 'tawk')->value('public_id'))->toBe('64f1a2b3c4d5e6f7a8b9c0d1/1habcde');
+
+        // one that fits is kept, not dropped
+        $page->set('ids.tawk', '64f1a2b3c4d5e6f7a8b9c0d2/1hzzzzz')->call('save')->assertHasNoErrors();
     });
-    expect(itrRows()['tawk']->public_id)->toBe('64f1a2b3c4d5e6f7a8b9c0d1/1habcde');
+    expect(itrRows()['tawk']->public_id)->toBe('64f1a2b3c4d5e6f7a8b9c0d2/1hzzzzz')
+        ->and(itrRows()['tawk']->enabled)->toBeFalse();
+
+    // a stored id the rules no longer take does not block switching the tool off: it is cleared
+    DB::connection('pgsql_admin')->table('site_integrations')->where('provider', 'tawk')->update(['public_id' => 'abc', 'enabled' => true]);
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        Livewire::actingAs($admin)->test(IntegrationsSettings::class)
+            ->call('toggle', 'tawk')->assertSet('ids.tawk', '')->call('save')->assertHasNoErrors()->assertSet('toastTone', 'success');
+    });
+    expect(itrRows()['tawk']->public_id)->toBeNull()->and(itrRows()['tawk']->enabled)->toBeFalse();
+    DB::connection('pgsql_admin')->table('site_integrations')->where('provider', 'tawk')->update(['public_id' => '64f1a2b3c4d5e6f7a8b9c0d2/1hzzzzz']);
+
+    // an id emptied before switching the tool off is removed
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        Livewire::actingAs($admin)->test(IntegrationsSettings::class)
+            ->call('toggle', 'tawk')->set('ids.tawk', '')->call('toggle', 'tawk')->call('save')->assertHasNoErrors();
+    });
+    expect(itrRows()['tawk']->public_id)->toBeNull();
+});
+
+it('forgets a token whose field hides, so «Đã lưu» never hides a dropped one', function (): void {
+    $admin = itrAdmin();
+    itrServerSide(true);
+
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        Livewire::actingAs($admin)->test(IntegrationsSettings::class)
+            ->call('toggle', 'meta')->set('ids.meta', '481920735560284')->call('save')->assertHasNoErrors()
+            ->set('secrets.meta', ITR_TOKEN)->call('toggle', 'meta')->assertSet('secrets', [])
+            ->call('toggle', 'meta')->call('save')->assertHasNoErrors()->call('toggleServerSide')
+            ->call('toggle', 'ga4')->set('ids.ga4', 'G-ABC123DEF4')->set('secrets.ga4', 'ga4-api-secret-0123456789')
+            ->call('toggleServerSide')->assertSet('secrets', []);
+    });
+    // switching meta off and back on with its token forgotten changes nothing: only the first save is audited
+    expect(itrAudits())->toHaveCount(1);
+});
+
+it('takes a token only for a tool that has one, and a server-only one only with server-side on', function (): void {
+    $admin = itrAdmin();
+    itrServerSide(true);
+
+    app(Tenancy::class)->enter(1, function () use ($admin): void {
+        $page = Livewire::actingAs($admin)->test(IntegrationsSettings::class)
+            ->call('toggle', 'clarity')->set('ids.clarity', 'abcd123456')->set('secrets.clarity', ITR_TOKEN)
+            ->assertSet('secrets', [])
+            ->call('toggle', 'ga4')->set('ids.ga4', 'G-ABC123DEF4')->set('secrets.ga4', 'ga4-api-secret-0123456789')
+            ->assertSet('secrets', [])->call('save')->assertHasNoErrors();
+        expect(SiteIntegration::query()->where('provider', 'ga4')->value('secret_last4'))->toBeNull();
+
+        $page->call('toggleServerSide')->set('secrets.ga4', 'ga4-api-secret-0123456789')->call('save')->assertHasNoErrors();
+    });
+    expect(itrRows()['ga4']->secret_last4)->toBe('6789')
+        ->and(itrRows()['clarity']->secret_last4)->toBeNull();
 });
 
 it('«Khôi phục» resets the website-wide tracking choices and keeps the tools and their tokens', function (): void {
