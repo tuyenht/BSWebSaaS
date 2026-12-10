@@ -15,18 +15,26 @@
 #     both CASCADE; app_user may SELECT, INSERT, DELETE only). It fills only for a real lead whose page carried
 #     utm tags; click ids only with ads consent (no consent banner exists yet). No test lead is posted on prod.
 #   - two runs of billing:keep-existing-features --in-use --key=forms.attachments: before the reload (new code,
-#     old workers still serving; a value it writes is ignored by the old code) and after it (a website with no
+#     old workers still serving; it writes only «on» values, which the old code reads the same way) and after it (a website with no
 #     plan may add a drawing field in between). Each gives a website with no plan that uses drawings or
 #     pictures a value of its own that no plan change takes away; a website on a plan gets nothing (its plan
 #     decides). A plan from before the catalog missing the key gets it too (a second run writes nothing).
 #   - no schedule, no env key.
-# Gates (a stop before step 4 changes nothing; the dump is already taken):
-#   - release_check: no website would lose its drawing fields when the switch turns on (ATTACH_AT_RISK = 0),
-#     and no website the runs would adopt sits under a customer that has had a plan (the runs' known gap:
-#     staff moving a customer to «không gói» after its website added a drawing field would otherwise hand it a
-#     lasting value; such a website is decided by a person, not by this file).
-#   - after each run: no website with no plan is left without a lasting value (one rerun first, a website
-#     may legitimately add a field between the run and the check); after the second, ATTACH_AT_RISK = 0 again.
+# Gates (a stop before step 4 changes nothing; the dump is already taken). Each lists the websites or plans it
+# counts; a person then decides for each and runs the deploy line again:
+#   - release_check:
+#     · no website would lose its drawing fields when the switch turns on, except one whose value a person set
+#       off (that hiding is the person's decision): ATTACH_AT_RISK_UNDECIDED = 0. ATTACH_AT_RISK itself (the
+#       #1448 spec count) is printed beside it.
+#     · no website the runs would adopt has a drawing field older than its customer's last move to «không gói»
+#       (the runs' known gap: staff moving a customer off its plan after the field existed would otherwise
+#       hand it a lasting value): ATTACH_GAP = 0. Way through: set the website's forms.attachments by hand in
+#       the admin, off to refuse or on to grant; a value a person set is never counted again.
+#     · no plan from before the catalog lacks the key (the run would switch drawings on for all its websites;
+#       staff unticking it is the only way one lacks it since release 32 filled them): ATTACH_PLAN_FILL = 0.
+#   - after each run: no website with no plan is left without a lasting value (one rerun first; a field added
+#     between the run and the engine's own re-preview already stops at that re-preview, which a resume from
+#     step 7 repeats safely, the run being idempotent and unmarked); ATTACH_AT_RISK_UNDECIDED = 0 again.
 # PgBouncer: 2119 creates a table, so PgBouncer restarts after it (not in PGB_SKIP).
 # Rollback: code only. The old code (8d0c2b1d):
 #   - has the switch off: every drawing field is drawn again, whatever the plan; the values the runs wrote stay
@@ -63,15 +71,23 @@ ONEOFFS_PRE=(attach_keep_pre_261210)
 ONEOFFS=(attach_keep_post_261210)
 
 # read-only checks (q); CI runs every *_SQL of a release file on a migrated PostgreSQL (DeployEngineSqlTest)
-# The three counts below are the #1448 spec's (§6), checked by KeepExistingFeaturesTest.
+# The three counts below are the #1448 spec's (§6), checked by KeepExistingFeaturesTest; the gates add one
+# condition each (never a looser count) and list what they count.
 # websites whose drawing or picture fields the switch would hide: neither their own value nor their plan takes the key
 ATTACH_AT_RISK_SQL="select count(*) from sites s join tenants t on t.id = s.tenant_id where exists (select 1 from form_fields f where f.site_id = s.id and f.type = 'file' and coalesce(f.options->>'accept', '') <> 'cv') and coalesce((select sf.value from site_features sf where sf.site_id = s.id and sf.feature_key = 'forms.attachments'), (select pf.value from plan_features pf where pf.plan_id = coalesce(s.plan_id, t.plan_id) and pf.feature_key = 'forms.attachments')) is distinct from 'true'::jsonb"
+# the same, less the websites whose own value a person set off (latest history row for the key has an actor)
+ATTACH_DECIDED_OFF="exists (select 1 from site_features sx where sx.site_id = s.id and sx.feature_key = 'forms.attachments' and sx.value = 'false'::jsonb) and (select h.actor_user_id is not null from tenant_history h where h.tenant_id = s.tenant_id and h.kind = 'feature_overridden' and h.meta->>'site' = s.ulid and h.meta->>'feature' = 'forms.attachments' order by h.id desc limit 1) is true"
+ATTACH_AT_RISK_UNDECIDED_SQL="${ATTACH_AT_RISK_SQL} and not (${ATTACH_DECIDED_OFF})"
+ATTACH_AT_RISK_UNDECIDED_LIST_SQL="select coalesce(string_agg(s.ulid, ', ' order by s.id), 'không có')${ATTACH_AT_RISK_UNDECIDED_SQL#select count(*)}"
 # websites with no plan using drawings or pictures that hold no lasting value yet (what --in-use adopts); 0 after each run
 ATTACH_PLANLESS_NOT_LASTING_SQL="select count(*) from sites s join tenants t on t.id = s.tenant_id where s.plan_id is null and t.plan_id is null and exists (select 1 from form_fields f where f.site_id = s.id and f.type = 'file' and coalesce(f.options->>'accept', '') <> 'cv') and (not exists (select 1 from site_features sf where sf.site_id = s.id and sf.feature_key = 'forms.attachments') or (select h.reason = 'Giữ quyền đang dùng khi thêm khóa tính năng mới' and h.actor_user_id is null from tenant_history h where h.tenant_id = s.tenant_id and h.kind = 'feature_overridden' and h.meta->>'site' = s.ulid and h.meta->>'feature' = 'forms.attachments' order by h.id desc limit 1) is true)"
-# the same websites, listed (ulid, customer id, whether the customer ever had a plan)
-ATTACH_PLANLESS_LIST_SQL="select coalesce(string_agg(s.ulid || ' khách ' || t.id || case when exists (select 1 from tenant_history h where h.tenant_id = t.id and h.kind = 'plan_changed' and h.from_plan_id is not null) then ' (từng có gói)' else '' end, ', ' order by s.id), 'không có') from sites s join tenants t on t.id = s.tenant_id where s.plan_id is null and t.plan_id is null and exists (select 1 from form_fields f where f.site_id = s.id and f.type = 'file' and coalesce(f.options->>'accept', '') <> 'cv') and (not exists (select 1 from site_features sf where sf.site_id = s.id and sf.feature_key = 'forms.attachments') or (select h.reason = 'Giữ quyền đang dùng khi thêm khóa tính năng mới' and h.actor_user_id is null from tenant_history h where h.tenant_id = s.tenant_id and h.kind = 'feature_overridden' and h.meta->>'site' = s.ulid and h.meta->>'feature' = 'forms.attachments' order by h.id desc limit 1) is true)"
-# of those, the ones whose customer was moved off a plan at some point (the runs' known gap: a person decides)
-ATTACH_PLANLESS_WAS_PLANNED_SQL="select count(*) from sites s join tenants t on t.id = s.tenant_id where s.plan_id is null and t.plan_id is null and exists (select 1 from form_fields f where f.site_id = s.id and f.type = 'file' and coalesce(f.options->>'accept', '') <> 'cv') and (not exists (select 1 from site_features sf where sf.site_id = s.id and sf.feature_key = 'forms.attachments') or (select h.reason = 'Giữ quyền đang dùng khi thêm khóa tính năng mới' and h.actor_user_id is null from tenant_history h where h.tenant_id = s.tenant_id and h.kind = 'feature_overridden' and h.meta->>'site' = s.ulid and h.meta->>'feature' = 'forms.attachments' order by h.id desc limit 1) is true) and exists (select 1 from tenant_history h where h.tenant_id = t.id and h.kind = 'plan_changed' and h.from_plan_id is not null)"
+ATTACH_PLANLESS_LIST_SQL="select coalesce(string_agg(s.ulid, ', ' order by s.id), 'không có')${ATTACH_PLANLESS_NOT_LASTING_SQL#select count(*)}"
+# of those, the ones with a drawing field older than their customer's last move to «không gói» (the known gap)
+ATTACH_GAP_SQL="${ATTACH_PLANLESS_NOT_LASTING_SQL} and exists (select 1 from form_fields f where f.site_id = s.id and f.type = 'file' and coalesce(f.options->>'accept', '') <> 'cv' and f.created_at < (select max(h.created_at) from tenant_history h where h.tenant_id = t.id and h.kind = 'plan_changed' and h.from_plan_id is not null and h.to_plan_id is null))"
+ATTACH_GAP_LIST_SQL="select coalesce(string_agg(s.ulid, ', ' order by s.id), 'không có')${ATTACH_GAP_SQL#select count(*)}"
+# plans the catalog did not compose that hold no forms.attachments row: the run would give them the key (on)
+ATTACH_PLAN_FILL_SQL="select count(*) from plans p where not exists (select 1 from billing_items i where i.plan_id = p.id and i.kind = 'plan' and (exists (select 1 from billing_plan_items c where c.plan_item_id = i.id) or exists (select 1 from billing_item_grants g where g.item_id = i.id))) and not exists (select 1 from plan_features f where f.plan_id = p.id and f.feature_key = 'forms.attachments')"
+ATTACH_PLAN_FILL_LIST_SQL="select coalesce(string_agg(p.name, ', ' order by p.id), 'không có')${ATTACH_PLAN_FILL_SQL#select count(*)}"
 # informational: websites on a plan that use drawings or pictures through the plan only (the runs leave them to it)
 ATTACH_BY_PLAN_ONLY_SQL="select count(*) from sites s join tenants t on t.id = s.tenant_id where coalesce(s.plan_id, t.plan_id) is not null and exists (select 1 from form_fields f where f.site_id = s.id and f.type = 'file' and coalesce(f.options->>'accept', '') <> 'cv') and not exists (select 1 from site_features sf where sf.site_id = s.id and sf.feature_key = 'forms.attachments')"
 LEAD_ATTRIBUTIONS_RLS_SQL="select count(*) from pg_class where relname = 'lead_attributions' and relrowsecurity and relforcerowsecurity"
@@ -81,11 +97,16 @@ release_before() { # read-only, before any migration (old code serving)
     note "website có gói dùng ô bản vẽ/ảnh nhờ gói (để gói quyết định): $(q "$ATTACH_BY_PLAN_ONLY_SQL")"
 }
 
-release_check() { # read-only, step 3 (after the dump, before migrate): the one-time gate of turning the switch on
-    expect "website sẽ mất ô bản vẽ/ảnh khi bật công tắc theo gói" "$(q "$ATTACH_AT_RISK_SQL")" "0"
-    # non-zero: a customer was moved to «không gói» after its website added a drawing field; a person decides
-    # (set the website's forms.attachments off to refuse it, or leave it to the runs) before this release runs
-    expect "website không gói sẽ được giữ quyền nhưng khách từng có gói" "$(q "$ATTACH_PLANLESS_WAS_PLANNED_SQL")" "0"
+release_check() { # read-only, step 3 (after the dump, before migrate): the one-time gates of turning the switch on
+    # a stop here changes nothing: a person sets forms.attachments by hand on each listed website (off to refuse,
+    # on to grant) or the key on each listed plan, then runs the deploy line again
+    note "website sẽ ẩn ô bản vẽ/ảnh (số theo đặc tả #1448, kể cả website người đã tắt): $(q "$ATTACH_AT_RISK_SQL")"
+    note "trong đó chưa ai quyết: $(q "$ATTACH_AT_RISK_UNDECIDED_LIST_SQL")"
+    expect "website sẽ mất ô bản vẽ/ảnh khi bật công tắc theo gói, chưa ai quyết" "$(q "$ATTACH_AT_RISK_UNDECIDED_SQL")" "0"
+    note "website không gói có ô bản vẽ/ảnh từ trước khi khách bị chuyển sang «không gói»: $(q "$ATTACH_GAP_LIST_SQL")"
+    expect "website sẽ được giữ quyền dù ô có từ lúc khách còn gói" "$(q "$ATTACH_GAP_SQL")" "0"
+    note "gói cũ thiếu khóa forms.attachments (lần chạy sẽ bật cho mọi website của gói): $(q "$ATTACH_PLAN_FILL_LIST_SQL")"
+    expect "gói cũ thiếu khóa forms.attachments" "$(q "$ATTACH_PLAN_FILL_SQL")" "0"
     note "website có gói dùng ô bản vẽ/ảnh nhờ gói: $(q "$ATTACH_BY_PLAN_ONLY_SQL")"
 }
 
@@ -104,12 +125,10 @@ attach_keep() { # attach_keep <preview|apply|verify> [post]: one run of the keep
                 attach_keep apply
             fi
             expect "website không gói dùng ô bản vẽ/ảnh chưa giữ hẳn quyền" "$(q "$ATTACH_PLANLESS_NOT_LASTING_SQL")" "0"
-            if [ "${2:-}" = post ]; then
-                expect "website sẽ mất ô bản vẽ/ảnh (công tắc đã bật)" "$(q "$ATTACH_AT_RISK_SQL")" "0"
-            fi ;;
+            expect "website sẽ mất ô bản vẽ/ảnh, chưa ai quyết${2:+ (công tắc đã bật)}" "$(q "$ATTACH_AT_RISK_UNDECIDED_SQL")" "0" ;;
     esac
 }
-oneoff_attach_keep_pre_261210() { attach_keep "$@"; }        # before the reload: new code, old workers serve
+oneoff_attach_keep_pre_261210() { attach_keep "$1"; }       # before the reload: new code, old workers serve
 oneoff_attach_keep_post_261210() { attach_keep "$1" post; }  # after the reload: the switch is on
 
 release_smoke() {
