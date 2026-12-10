@@ -122,7 +122,8 @@ it('shows every type the storefront form block can draw, and a choice field only
 });
 
 it('draws a file field only while the platform takes its kind of file', function (): void {
-    config(['forms.file_kinds' => ['cad', 'cv', 'img']]);
+    // the platform's side alone: the plan's side of drawings and pictures is FormAttachmentsPlanTest's
+    config(['forms.file_kinds' => ['cad', 'cv', 'img'], 'forms.attachments_by_plan' => false]);
     $cv = typedField('file', ['options' => ['accept' => 'cv']]);
     expect(FormFieldTypes::isCollectable($cv))->toBeTrue()
         ->and(FormFieldTypes::isCollectable(typedField('file')))->toBeTrue(); // no kind reads as drawings

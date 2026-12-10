@@ -25,15 +25,14 @@ return [
     // website's plan to take them (`forms.attachments`) once attachments_by_plan is on; CVs depend
     // on this setting alone.
     'file_kinds' => array_values(array_filter(array_map('trim', explode(',', (string) env('FORMS_FILE_KINDS', 'cad,img'))))),
-    // Whether drawings and pictures follow the website's plan (`forms.attachments`). Off, every
-    // website takes the kinds above, as before the key existed, so a worker that loads this code
-    // mid-deploy changes nothing for drawing and collecting (adding a new field may be refused until
-    // the release's keep run has finished; no data is lost). Adding a new drawing or picture field in «Biểu mẫu» asks the plan
-    // whatever this says (FormFieldTypes::addableFileKinds); only drawing and collecting wait for it.
-    // Turned on by a later code change (not the environment), one release after the step that keeps
-    // the kinds for every website using them (billing:keep-existing-features --in-use) has run in
-    // production. That release runs `billing:keep-existing-features --in-use --key=forms.attachments`
-    // again, both before the reload (ONEOFFS_PRE) and after it: a website with no plan may have added
-    // such fields meanwhile under its kept value, which a plan bought later would take away.
-    'attachments_by_plan' => false,
+    // Whether drawings and pictures follow the website's plan (`forms.attachments`): on, a website's
+    // existing drawing or picture field is drawn and collected only while its plan (or a value of its own)
+    // takes them; otherwise it is hidden and not collected, never deleted, and the lead is kept. Adding a
+    // new such field in «Biểu mẫu» asks the plan whatever this says (FormFieldTypes::addableFileKinds).
+    // A code setting, not the environment. Off, every website's fields take the kinds above, as before the
+    // key existed. The release turning it on runs `billing:keep-existing-features --in-use
+    // --key=forms.attachments` before the reload (ONEOFFS_PRE) and again after it: a website with no plan
+    // that added such fields under its kept value gets a value of its own no plan bought later takes away;
+    // a website on a plan gets nothing from it, so what it added through its plan stays the plan's.
+    'attachments_by_plan' => true,
 ];
