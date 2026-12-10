@@ -34,6 +34,7 @@ final class RawAddresses
      */
     public const array PLACES = [
         'product_translations' => ['description', 'summary'],
+        'product_translation_drafts' => ['description', 'summary'],
         'products' => ['meta'],
         'entry_translations' => ['body', 'excerpt'],
         'entries' => ['meta'],

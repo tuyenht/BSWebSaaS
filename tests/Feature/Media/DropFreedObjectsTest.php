@@ -162,6 +162,8 @@ it('keeps an object while a text of the website holds its address', function (Cl
 })->with([
     'a product description' => [fn (string $a) => dfoInsert('product_translations', ['product_id' => dfoInsert('products', ['ulid' => '01hzzzzzzzzzzzzzzzzzzzzzz1', 'status' => 'draft', 'deleted_at' => now()]),
         'locale' => 'vi', 'name' => 'Máy', 'slug' => 'may', 'description' => '<img src="'.$a.'">'])],
+    'a product translation waiting to be taken' => [fn (string $a) => dfoInsert('product_translation_drafts', ['product_id' => dfoInsert('products', ['ulid' => '01hzzzzzzzzzzzzzzzzzzzzzz8', 'status' => 'draft']),
+        'locale' => 'en', 'name' => 'Machine', 'summary' => '<img src="'.$a.'">'])],
     'a menu link' => [fn (string $a) => dfoInsert('menu_items', ['menu_id' => dfoInsert('menus', ['ulid' => '01hzzzzzzzzzzzzzzzzzzzzzz3', 'handle' => 'm', 'name' => 'M']),
         'ulid' => '01hzzzzzzzzzzzzzzzzzzzzzz4', 'link_type' => 'url', 'url' => $a])],
     'a setting, slashes escaped' => [fn (string $a) => dfoInsert('site_settings', ['group_name' => 'mail', 'key' => 'signature', 'value' => json_encode(['html' => '<a href="'.$a.'">x</a>'])])],
@@ -405,10 +407,11 @@ it('searches every column that can hold a file’s address, or says why not', fu
         'mediables' => $words, 'media_folders' => $words, 'model_has_permissions' => $words, 'model_has_roles' => $words, 'roles' => $words,
         'site_locales' => $words, 'workflow_states' => $words, 'workflow_transitions' => $words, 'workflows' => $words, 'tenant_probes' => $words,
         'domains' => 'host names', 'reserved_site_codes' => 'website codes', 'site_features' => 'limits and switches the platform sets',
+        'site_integrations' => 'tag ids, codes and sealed keys', 'consent_notices' => $derived, 'consent_records' => $sent, 'lead_attributions' => $sent,
         'media' => 'the rows themselves, asked by key (storage_key, moved_from, seed_source); the rest is plain words',
         'content_sections.*' => $words, 'entries.*' => $words, 'entry_drafts.*' => $words, 'entry_revisions.*' => $words, 'entry_translations.*' => $words,
         'content_block_translations.*' => $words, 'forms.*' => $words, 'form_fields.*' => $words, 'mail_templates.*' => $words, 'menu_items.*' => $words,
-        'menus.*' => $words, 'product_translations.*' => $words, 'products.*' => $words, 'redirects.*' => $words, 'site_modules.*' => $words,
+        'menus.*' => $words, 'product_translations.*' => $words, 'product_translation_drafts.*' => $words, 'products.*' => $words, 'redirects.*' => $words, 'site_modules.*' => $words,
         'site_profiles.*' => $words, 'site_profile_translations.*' => $words, 'site_settings.*' => $words, 'taxonomies.*' => $words, 'taxonomy_translations.*' => $words,
     ];
     $searched = RawAddresses::PLACES + RawAddresses::HISTORY;
