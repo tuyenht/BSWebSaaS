@@ -40,10 +40,10 @@ beforeEach(function (): void {
     }
 });
 
-/** Posts the contact form of $host from the page $referer (none when null), as a visitor's browser would. */
 /** The headers of a visitor who granted ads consent. */
 const LAT_ADS = ['Cookie' => 'bs_consent=v1.010'];
 
+/** Posts the contact form of $host from the page $referer (none when null), as a visitor's browser would. */
 function latPost(?string $referer, array $headers = [], string $host = 'a.test', array $extra = []): void
 {
     test()->withHeaders(array_filter([
@@ -136,6 +136,8 @@ it('keeps no ad click id without the visitor’s ads consent, and no row when a 
     'no consent cookie' => [[]],
     'analytics only' => [['Cookie' => 'bs_consent=v1.100']],
     'granted, but the browser sends GPC' => [['Cookie' => 'bs_consent=v1.111', 'Sec-GPC' => '1']],
+    'granted, but the browser sends DNT' => [['Cookie' => 'bs_consent=v1.111', 'DNT' => '1']],
+    'a cookie of another shape' => [['Cookie' => 'bs_consent=v1.11']],
 ]);
 
 it('keeps no row for spam, even from a page with a source', function (): void {

@@ -15,8 +15,8 @@ use Illuminate\Support\Facades\DB;
  *    form_submission_files: form_submissions has no (site_id, id) key, and adding one to that big
  *    table is a decision of its own; the writer takes the lead under the site's RLS and the policy
  *    below refuses a row of another site.
- *  - site_id CASCADE (D4), with the website's index (site_id, created_at): a website's sources by
- *    time, newest first, the shape of the lead list and of a later export, and the site's own key.
+ *  - site_id CASCADE (D4), with the website's index (site_id, created_at, id): a website's sources by
+ *    time, newest first with the id as tie-break for a keyset page, the shape of the lead list and of a later export, and the site's own key.
  *    The click ids are real columns (not jsonb) so that a screen or upload that filters on one gets
  *    its (site_id, <id>) index when that query exists.
  *  - gclid / fbclid / ttclid: an ad platform's click id, 1–255 characters of letters, digits, `_`,
@@ -65,7 +65,7 @@ return new class extends Migration
                 CONSTRAINT lead_attributions_last_touch_check CHECK (last_touch IS NULL OR (jsonb_typeof(last_touch) = 'object' AND octet_length(last_touch::text) <= 8192))
             )
             SQL);
-        DB::statement('CREATE INDEX IF NOT EXISTS lead_attributions_site_created_idx ON lead_attributions (site_id, created_at)');
+        DB::statement('CREATE INDEX IF NOT EXISTS lead_attributions_site_created_idx ON lead_attributions (site_id, created_at, id)');
         DB::statement('ALTER TABLE lead_attributions ENABLE ROW LEVEL SECURITY');
         DB::statement('ALTER TABLE lead_attributions FORCE ROW LEVEL SECURITY');
         DB::statement('DROP POLICY IF EXISTS lead_attributions_site_isolation ON lead_attributions');

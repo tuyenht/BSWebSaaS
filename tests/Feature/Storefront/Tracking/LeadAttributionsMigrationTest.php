@@ -73,7 +73,7 @@ it('has the shape it was designed with, and rolls back and forward twice on a re
             ->and($shape['indexes'])->toBe([
                 'CREATE UNIQUE INDEX lead_attributions_form_submission_unique ON public.lead_attributions USING btree (form_submission_id)',
                 'CREATE UNIQUE INDEX lead_attributions_pkey ON public.lead_attributions USING btree (id)',
-                'CREATE INDEX lead_attributions_site_created_idx ON public.lead_attributions USING btree (site_id, created_at)',
+                'CREATE INDEX lead_attributions_site_created_idx ON public.lead_attributions USING btree (site_id, created_at, id)',
             ])
             ->and($shape['columns'])->toBe([
                 'id:bigint:NO:', 'site_id:bigint:NO:', 'form_submission_id:bigint:NO:',
