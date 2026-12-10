@@ -94,7 +94,8 @@ case "$1" in
     inspect) echo true ;;
     ps) exit 0 ;;
     restart) [ ! -e "$FAKE/fail-restart" ] || exit 1; exit 0 ;;
-    stop|start) exit 0 ;;
+    stop) exit 0 ;;
+    start) [ ! -e "$FAKE/fail-start" ] || exit 1; exit 0 ;;
     logs) n=${*: -1}; [ ! -e "$FAKE/logs-fail" ] || { echo "error from daemon"; exit 1; }; cat "$FAKE/logs-$n" 2>/dev/null; cat "$FAKE/logs-err-$n" >&2 2>/dev/null; exit 0 ;;
     compose) shift; compose_migrate "$@" ;;
     exec)
