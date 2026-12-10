@@ -167,6 +167,18 @@ it('gives a website its own limit, warning that a lower one keeps what is there'
         ->and(AuditLog::query()->where('site_id', 1)->sole()->meta)->toMatchArray(['feature' => 'locales.max', 'value' => 5, 'was' => 2]);
 });
 
+it('never warns that taking a trial restriction off a website keeps what is there, since nothing is lowered', function (string $key): void {
+    $plan = (int) DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->value('plan_id');
+    DB::connection('pgsql_admin')->table('plan_features')->insert(['plan_id' => $plan, 'feature_key' => $key, 'value' => json_encode(true)]);
+    Cache::flush();
+
+    Livewire::actingAs(sftStaff('super_admin'))->test(Features::class, ['ulid' => $this->ulid])
+        ->call('edit', $key)->assertSet('value', 'on')
+        ->set('value', 'off')
+        ->assertDontSee(__('admin.psites.feat_dlg_save_low'))
+        ->assertSee(__('admin.psites.feat_dlg_save'));
+})->with(['trial.footer_notice', 'trial.readonly']);
+
 it('says in plain words what is wrong, keeps what was typed and writes nothing', function (string $value, bool $reasonGiven): void {
     $tab = Livewire::actingAs(sftStaff('super_admin'))->test(Features::class, ['ulid' => $this->ulid])
         ->call('edit', 'locales.max')

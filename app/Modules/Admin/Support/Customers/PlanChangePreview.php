@@ -62,7 +62,9 @@ final readonly class PlanChangePreview
     }
 
     /**
-     * Each feature with its value under $from and $to and how it changes.
+     * Each feature with its value under $from and $to and how it changes. A switch turned on is «add» and
+     * turned off «lose», the other way round for a switch whose «on» is the restriction
+     * (FeatureRegistry::restricts()): putting a website in read-only mode is what it loses.
      *
      * @param  array<string, bool|int>  $from
      * @param  array<string, bool|int>  $to
@@ -76,7 +78,7 @@ final readonly class PlanChangePreview
             $b = $to[$key] ?? $feature['default'];
             $change = match (true) {
                 $a === $b => 'same',
-                $feature['kind'] === 'boolean' => $b ? 'add' : 'lose',
+                $feature['kind'] === 'boolean' => $b === FeatureRegistry::restricts($key) ? 'lose' : 'add',
                 default => (int) $b > (int) $a ? 'up' : 'down',
             };
             $rows[] = ['key' => $key, 'name' => $feature['name'], 'from' => self::format($key, $a), 'to' => self::format($key, $b), 'change' => $change];

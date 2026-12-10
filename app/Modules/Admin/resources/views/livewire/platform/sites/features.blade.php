@@ -4,6 +4,7 @@
     use App\Modules\Admin\Support\Plans\PlanFeatureText;
     use App\Modules\Admin\Support\Sites\SiteFeatureRows;
     use App\Modules\Tenancy\Entitlement\Entitlement;
+    use App\Modules\Tenancy\Registry\FeatureRegistry;
     use Illuminate\Support\Js;
 
     $why = 'm-0 flex items-start gap-1.5 text-small text-text-muted';
@@ -16,8 +17,12 @@
     $editUsed = $editing === null ? null : SiteFeatureRows::usedText($editing);
     $valueBad = $tried && $editing !== null && $typed === null;
     $reasonMissing = $tried && trim($reason) === '';
-    // lower than what holds now: the warning that nothing already there goes, and the softer save label
-    $low = $editing !== null && $typed !== null && ($isSwitch ? ($editing['value'] === true && $typed === false) : (int) $typed < (int) $editing['value']);
+    // lower than what holds now: the warning that nothing already there goes, and the softer save label. A switch
+    // whose «on» is the restriction (read-only mode) is never lower when turned off; turned on it has no words of
+    // its own yet («Tắt …» would say the opposite), so it shows neither
+    $low = $editing !== null && $typed !== null && ($isSwitch
+        ? (! FeatureRegistry::restricts($editing['key']) && $editing['value'] === true && $typed === false)
+        : (int) $typed < (int) $editing['value']);
     $lowText = null;
     if ($low) {
         $used = (int) ($editing['used'] ?? 0);
