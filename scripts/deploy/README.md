@@ -56,6 +56,7 @@ reason and its full `git diff OLD TARGET`. An accepted edit only lifts the stop:
 goes in `MIGRATIONS`, and is never staged or run again. **Prefer a new migration.** `MIG_EDIT_OK` is only for a
 file that already shipped whose edit does not change what `up()` does (`down()`, comments, message text); check
 that in the printed diff before signing the release.
+
 `PGB_SKIP` may only narrow the restart, with a reason; step 4 snapshots the columns around every file run
 without a restart and stops (restarting PgBouncer) when a `col|` line changed. New `env('X')` names in config, and new keys in `.env.example`, are
 compared with the key names of prod `.env` (values are never read). A missing key stops unless it is listed

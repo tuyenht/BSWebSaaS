@@ -311,7 +311,7 @@ analyse() {
         [ -n "$m" ] || continue
         [[ "${MIG_EDIT_OK[$m]}" =~ $MIG_EDIT_RE ]]
         note "migration sửa $m (đã chạy trên prod, không chạy lại): sha256 ở ${TARGET:0:8} khớp MIG_EDIT_OK; lý do: ${BASH_REMATCH[2]}"
-        git -C "$g" -c core.quotePath=false diff --no-ext-diff --no-color "$OLD" "$TARGET" -- "database/migrations/$m.php" | sed 's/^/       | /'
+        git -C "$g" -c core.quotePath=false diff --no-ext-diff --no-color --text --no-textconv "$OLD" "$TARGET" -- "database/migrations/$m.php" | sed 's/^/       | /'
     done <<< "$(printf '%s\n' "${!EDITS[@]}" | LC_ALL=C sort)"
     NEW_ENV=$(comm -13 <(env_names "$g" "$OLD") <(env_names "$g" "$TARGET") | joinw)
     note "khóa .env mới mà code đọc: ${NEW_ENV:-không có}"
