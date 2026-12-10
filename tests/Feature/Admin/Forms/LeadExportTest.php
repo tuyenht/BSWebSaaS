@@ -579,6 +579,29 @@ it('writes a tab-separated UTF-16LE file that keeps commas, semicolons, tabs, li
         ->and($row[8])->toContain('Giá, số lượng; giao hàng'."\t".'gấp'."\n".'Xin gọi lại "sớm"');
 });
 
+it('starts the file with the byte-order mark even when its first read fails', function (): void {
+    $out = fopen('php://memory', 'w+b');
+    $filter = ['tab' => 'all', 'search' => '', 'forms' => [], 'when' => '', 'from' => '', 'to' => ''];
+    // the database refuses the export's very first statement (Tenancy is final: fail below it)
+    $down = true;
+    DB::connection()->beforeExecuting(function () use (&$down): void {
+        if ($down) {
+            throw new RuntimeException('database away');
+        }
+    });
+
+    try {
+        expect(fn () => app(LeadCsvExport::class)->write(1, $filter, 'vi', $out))->toThrow(RuntimeException::class);
+    } finally {
+        $down = false;
+    }
+    app(LeadCsvExport::class)->unfinished($out);
+    rewind($out);
+    $file = (string) stream_get_contents($out);
+
+    expect(exportRows($file))->toBe([[__('leads.csv_unfinished')]]);
+});
+
 it('ends an unfinished file with its warning line in the same UTF-16LE encoding', function (): void {
     $out = fopen('php://memory', 'w+b');
     fwrite($out, "\xFF\xFE");
