@@ -20,7 +20,6 @@
         'facebook' => ['icon' => 'ri-meta-fill', 'color' => '#0866ff', 'open' => 'https://business.facebook.com/settings/owned-domains', 'create' => '',
             'learn' => 'https://www.facebook.com/business/help/286768115176155'],
     ];
-    $platform = (string) config('admin.brand.name');
     // per tool: the board's brand mark and its colour
     $marks = [
         'ga4' => ['ri-google-fill', '#e37400'], 'clarity' => ['ri-cursor-fill', 'var(--color-primary-text)'],
@@ -258,7 +257,7 @@
                 @endforeach
 
                 {{-- «Nhờ cài giúp»: the support team sets tracking up (a mail to the platform's support mailbox) --}}
-                <div class="flex flex-wrap items-center justify-between gap-3.5 rounded-md border border-success-base/22 bg-[linear-gradient(120deg,color-mix(in_srgb,var(--color-success-base)_13%,transparent),var(--color-surface-hover))] px-4.5 py-3.75">
+                <div class="flex flex-wrap items-center justify-between gap-3.5 rounded-lg border border-success-base/22 bg-[linear-gradient(120deg,color-mix(in_srgb,var(--color-success-base)_13%,transparent),var(--color-surface-hover))] px-4.5 py-3.75">
                     <div class="flex min-w-0 items-center gap-3">
                         <span class="inline-flex size-9.5 shrink-0 items-center justify-center rounded-[0.5625rem] bg-surface shadow-sm">
                             <x-bs-admin::icon name="ri-customer-service-2" class="size-[min(1.5rem,calc(1.25rem+var(--user-text-boost)))] text-success-text" />

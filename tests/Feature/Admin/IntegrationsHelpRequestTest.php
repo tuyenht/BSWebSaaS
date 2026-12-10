@@ -9,6 +9,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Http\Request;
 use Illuminate\Notifications\AnonymousNotifiable;
@@ -80,6 +81,8 @@ it('sends the support mailbox a request naming the website and the member, and n
     Notification::assertSentTo(new AnonymousNotifiable, TrackingHelpRequestNotification::class,
         fn (TrackingHelpRequestNotification $n, array $channels, AnonymousNotifiable $to): bool => $to->routes['mail'] === 'support@platform.test'
             && $n->site === 'A' && $n->memberName === 'Chị Lan' && $n->memberEmail === $admin->email
+            // the website's address, so support knows which one (seeded: the platform subdomain)
+            && $n->address !== '' && $n->address === app(SiteResolver::class)->primaryHostFor(1)
             // the platform's own mail account: never the customer's outbox
             && $n->tenantSiteId === null);
     expect(ihrTrail())->toBe(['settings.integrations.help_requested']);

@@ -304,7 +304,6 @@ final class IntegrationsSettings extends Component
         $this->notify((string) $message, $tone);
     }
 
-    /** A code was typed or pasted: reduce a pasted tag to its code, then check it. */
     /**
      * «Nhờ cài giúp»: ask the platform's support team to set up tracking for this website. A mail to
      * the support mailbox (blank = the platform's sender address) on the platform's own mail account,
@@ -337,6 +336,7 @@ final class IntegrationsSettings extends Component
         $this->notify(__('admin.int.help_sent', ['platform' => Cast::string(config('admin.brand.name'))]));
     }
 
+    /** A code was typed or pasted: reduce a pasted tag to its code, then check it. */
     public function updatedTokens(mixed $value, ?string $provider = null): void
     {
         if ($provider === null) {
