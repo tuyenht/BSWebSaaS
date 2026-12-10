@@ -21,8 +21,9 @@
 # Locks:
 #   - 2120 takes ACCESS EXCLUSIVE on mail_logs and every monthly partition while ADD CHECK scans the rows.
 #   - 2121 takes a brief SHARE ROW EXCLUSIVE on tenants, sites, billing_items and billing_item_prices (writers wait).
-#   - Both set lock_timeout 5 s; the engine retries a lock timeout 3 times, 20 s apart. After that, or after a
-#     deadlock (2121 locks four parents in one transaction; not retried), nothing is applied: re-run step 4.
+#   - Both set lock_timeout 5 s; on a lock timeout the engine tries a file 3 times in all, 20 s apart. After the
+#     third, or after a deadlock (2121 locks four parents in one transaction; not retried), that file applies
+#     nothing (2120 stays applied if it already ran): re-run step 4.
 #   - lock_timeout bounds only the wait for the lock, not 2120's row scan under it: step 0 logs mail_logs' rows.
 # PgBouncer: 2120 changes no column (PGB_SKIP); 2121 adds tables, so PgBouncer restarts after it (no PGB_SKIP).
 # RLS: no policy is added. subscriptions is listed as an RLS-exempt site_id table (site_id is nullable for
@@ -41,8 +42,8 @@
 #     none exists.
 #   - DropFreedObjects jobs queued by the new code wait 15 minutes to 3 days, so they cannot be drained before a
 #     rollback: on the old code they fail (class missing) and their R2 objects are kept, never deleted.
-#   - A «Nhờ cài giúp» mail still queued or held by the daily mail limit fails on the old code (class missing)
-#     and is lost: the customer asks again.
+#   - A «Nhờ cài giúp» mail still queued fails on the old code (class missing); unless the failed job is retried
+#     after rolling forward, it is lost and the customer asks again.
 # shellcheck shell=bash disable=SC2034
 OLD=f451e513f36aaed4624be0562b0c1df27774cf18
 TARGET=0aa94fa5ea1e35ee0066032b82e05d50248a6244
