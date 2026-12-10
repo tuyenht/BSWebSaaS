@@ -21,12 +21,15 @@
 # Locks:
 #   - 2120 takes ACCESS EXCLUSIVE on mail_logs and every monthly partition while ADD CHECK scans the rows.
 #   - 2121 takes a brief SHARE ROW EXCLUSIVE on tenants, sites, billing_items and billing_item_prices (writers wait).
-#   - Both set lock_timeout 5 s: a timeout applies nothing, so re-run step 4.
+#   - Both set lock_timeout 5 s; the engine retries a lock timeout 3 times, 20 s apart. After that, or after a
+#     deadlock (2121 locks four parents in one transaction; not retried), nothing is applied: re-run step 4.
+#   - lock_timeout bounds only the wait for the lock, not 2120's row scan under it: step 0 logs mail_logs' rows.
 # PgBouncer: 2120 changes no column (PGB_SKIP); 2121 adds tables, so PgBouncer restarts after it (no PGB_SKIP).
 # RLS: no policy is added. subscriptions is listed as an RLS-exempt site_id table (site_id is nullable for
 #   account-level packs); billing_accounts and subscription_items carry no site_id (platform-wide tables).
 # Smoke for #1182 is manual, after the deploy: on av1, upload one image to the media library and open its drawer;
-#   it shows «Thay tệp». Never replace a real file on prod (pages that cached the old address would break).
+#   it shows «Thay tệp»; then delete that test image for good. Never replace a real file on prod (pages that
+#   cached the old address would break).
 # Watch after the deploy:
 #   - the prod app log file for MediaRejectedException other than the plain-language refusals;
 #   - Horizon failed jobs named DropFreedObjects;
@@ -36,8 +39,10 @@
 #   - It writes only the old mail kinds; a tracking_help row would show under its raw text key on «Thư gần đây».
 #   - The trigger on billing_item_prices only refuses changing cancelled_at on a price a subscription holds;
 #     none exists.
-#   - DropFreedObjects jobs queued by the new code fail on the old code (class missing). The old R2 object is kept,
-#     never deleted. Let «default» drain before a rollback when time allows.
+#   - DropFreedObjects jobs queued by the new code wait 15 minutes to 3 days, so they cannot be drained before a
+#     rollback: on the old code they fail (class missing) and their R2 objects are kept, never deleted.
+#   - A «Nhờ cài giúp» mail still queued or held by the daily mail limit fails on the old code (class missing)
+#     and is lost: the customer asks again.
 # shellcheck shell=bash disable=SC2034
 OLD=f451e513f36aaed4624be0562b0c1df27774cf18
 TARGET=0aa94fa5ea1e35ee0066032b82e05d50248a6244
@@ -75,7 +80,7 @@ BILLING_GRANTS_SQL="select concat_ws(',', has_table_privilege('app_user', 'publi
 ONE_PLAN_INDEX_SQL="select count(*) from pg_index where indexrelid = to_regclass('public.subscriptions_one_plan_per_site') and indisvalid and indisunique"
 
 release_before() { # read-only, before any migration
-    note "mail_logs có $(q "$MAIL_LOGS_ROWS_SQL") dòng (2120 khoá bảng này trong lúc kiểm lại các dòng; quá 5 giây thì chạy lại bước 4)"
+    note "mail_logs có $(q "$MAIL_LOGS_ROWS_SQL") dòng (2120 khoá bảng này trong lúc kiểm lại các dòng)"
 }
 
 release_smoke() {
@@ -93,5 +98,5 @@ release_smoke() {
 }
 
 release_rollback() { # data the old code (f451e513) cannot read
-    echo "     Code cũ không đọc 3 bảng gói thuê bao mới: bảng ở lại, đang trống. Dòng thư tracking_help (nếu có) hiện ở «Thư gần đây» bằng mã chữ thô (không lỗi). Việc DropFreedObjects đang chờ sẽ lỗi trên code cũ (thiếu lớp): tệp cũ trên R2 được giữ, không bị xoá. Chờ hàng «default» chạy hết trước khi quay lại nếu kịp."
+    echo "     Code cũ không đọc 3 bảng gói thuê bao mới: bảng ở lại, đang trống. Dòng thư tracking_help (nếu có) hiện ở «Thư gần đây» bằng mã chữ thô (không lỗi). Việc DropFreedObjects đang chờ (15 phút tới 3 ngày) sẽ lỗi trên code cũ (thiếu lớp): tệp cũ trên R2 được giữ, không bị xoá. Thư «Nhờ cài giúp» còn trong hàng sẽ lỗi và mất: khách gửi lại."
 }
