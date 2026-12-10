@@ -22,8 +22,9 @@ use PgSql\Result;
 
 const CA_APPLY = <<<'SQL'
     update billing_checkouts
-    set status = 'paid', gateway_ref = %s, received_vnd = %s, paid_at = now(), applied_at = now(), updated_at = now()
-    where ulid = %s and status in ('open', 'expired') and applied_at is null
+    set status = 'paid', gateway_ref = %1$s, received_vnd = %2$s, paid_at = now(), applied_at = now(), updated_at = now(),
+        attention = case when %2$s > amount_vnd then 'overpaid' end
+    where ulid = %3$s and status in ('open', 'expired') and applied_at is null
     SQL;
 
 beforeEach(function (): void {
@@ -82,7 +83,7 @@ function caRace(string $ulid, string $ref, string $rival): array
     $app = DB::connection();
     $app->beginTransaction();
     try {
-        $first = $app->update(sprintf(CA_APPLY, '?', '?', '?'), [$ref, 110_000, $ulid]);
+        $first = $app->update(sprintf(CA_APPLY, '?', '?', '?'), [$ref, 110_000, 110_000, $ulid]);
         $pid = (int) $app->scalar('select pg_backend_pid()');
         // its own transaction, so the lock timeout stays with it (the session goes through PgBouncer)
         expect(pg_send_query($other, "BEGIN; SET LOCAL lock_timeout = '10s'; {$rival}; COMMIT"))->toBeTrue();
@@ -135,4 +136,71 @@ it('lets one transfer pay one checkout when it is confirmed on two at the same m
     expect($race['first'])->toBe(1)
         ->and(pg_result_error_field($race['second'], PGSQL_DIAG_SQLSTATE))->toBe('23505')    // it waited, then was refused
         ->and(DB::table('billing_checkouts')->where('ulid', $second)->value('status'))->toBe('open');
+});
+
+it('takes the item before the price, so cancelling a price and adding a line that names it never deadlock', function (): void {
+    // the catalog's CancelScheduledPrice locks the item FOR UPDATE, then cancels the price; a checkout
+    // being opened meanwhile with a line on that price waits on the item before it touches the price,
+    // so the cancellation goes through and the line then finds the price cancelled. Taking the price
+    // first would deadlock (40P01); taking neither would let the line slip onto a cancelled price.
+    $item = (int) DB::table('billing_items')->insertGetId([
+        'code' => 'ca.'.Str::lower(Str::random(10)), 'kind' => 'service', 'recurrence' => 'once', 'scope' => 'site',
+    ]);
+    $price = (int) DB::table('billing_item_prices')->insertGetId(['item_id' => $item, 'effective_from' => now()->addDays(2), 'price_vnd' => 100_000]);
+    $ulid = (string) Str::ulid();
+    $open = sprintf(<<<'SQL'
+        BEGIN; SET LOCAL lock_timeout = '10s';
+        INSERT INTO billing_checkouts (ulid, code, tenant_id, site_id, purpose, net_vnd, vat_vnd, amount_vnd, pricing_version, status, gateway, expires_at)
+        VALUES ('%1$s', '%2$s', 1, 1, 'service', 100000, 10000, 110000, 1, 'open', 'self', now() + interval '3 days');
+        INSERT INTO billing_checkout_lines (checkout_id, item_id, price_id, label, quantity, unit_price_vnd, net_vnd, tax_code, vat_rate_bp)
+        SELECT c.id, %3$d, %4$d, 'Dich vu', 1, 100000, 100000, 'vat', 1000 FROM billing_checkouts c WHERE c.ulid = '%1$s';
+        COMMIT
+        SQL, $ulid, Str::upper(Str::random(10)), $item, $price);
+
+    $other = caSession();
+    $admin = DB::connection('pgsql_admin');
+    $cancel = null;
+    $admin->beginTransaction();
+    try {
+        $admin->statement("SET LOCAL lock_timeout = '10s'");
+        $admin->select('select id from billing_items where id = ? for update', [$item]);
+        $pid = (int) $admin->scalar('select pg_backend_pid()');
+        expect(pg_send_query($other, $open))->toBeTrue();
+        $admin->statement(sprintf(<<<'SQL'
+            DO $$
+            BEGIN
+                FOR i IN 1..2000 LOOP
+                    IF EXISTS (SELECT 1 FROM pg_locks l WHERE NOT l.granted AND %d = ANY (pg_blocking_pids(l.pid))) THEN
+                        RETURN;
+                    END IF;
+                    PERFORM pg_sleep(0.01);
+                END LOOP;
+                RAISE EXCEPTION 'the line never waited on the item';
+            END $$
+            SQL, $pid));
+        try {
+            $admin->update('update billing_item_prices set cancelled_at = now() where id = ?', [$price]);
+            $admin->commit();
+        } catch (PDOException $e) {
+            $cancel = $e->errorInfo[0] ?? 'unknown';
+        }
+    } finally {
+        while ($admin->transactionLevel() > 0) {
+            $admin->rollBack();
+        }
+    }
+
+    $refused = null;
+    while (($result = pg_get_result($other)) !== false) {
+        $refused ??= pg_result_error_field($result, PGSQL_DIAG_SQLSTATE) ? $result : null;
+    }
+    pg_close($other);
+
+    expect($cancel)->toBeNull()                                                              // no deadlock, no wait
+        ->and($refused)->toBeInstanceOf(Result::class);
+    assert($refused instanceof Result);
+    expect(pg_result_error_field($refused, PGSQL_DIAG_SQLSTATE))->toBe('23514')
+        ->and((string) pg_result_error_field($refused, PGSQL_DIAG_MESSAGE_PRIMARY))->toContain("price {$price} is cancelled")
+        ->and(DB::table('billing_checkouts')->where('ulid', $ulid)->exists())->toBeFalse()
+        ->and(DB::table('billing_item_prices')->where('id', $price)->whereNotNull('cancelled_at')->exists())->toBeTrue();
 });

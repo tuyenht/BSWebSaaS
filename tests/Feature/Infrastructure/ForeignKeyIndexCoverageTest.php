@@ -45,7 +45,7 @@ it('gives every foreign key an index that its parent-delete lookup can use', fun
         'tenants' => ['sites.tenant_id'],
         // Dated prices are append-only: app_user has no DELETE on billing_item_prices, no code in app/
         // deletes one (checked 11/12), and their item cannot be deleted while it has one (RESTRICT).
-        'billing_item_prices' => ['billing_checkout_lines.price_id', 'subscriptions.price_id'],
+        'billing_item_prices' => ['subscriptions.price_id'],
         // Reference catalogs: synced or imported, never deleted.
         'permissions' => ['model_has_permissions.permission_id'],
         'provinces' => ['site_profiles.province_id'],

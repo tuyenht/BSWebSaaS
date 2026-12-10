@@ -151,14 +151,31 @@ function coOpen(array $c, array $with = [], ?array $lines = null): Closure
     };
 }
 
-/** The spec's conditional apply (§2.2 e, §13.2): the number of rows it applied. */
+/** The spec's conditional apply (§2.2 e, §13.2), an over-payment queued: the number of rows it applied. */
 function coApply(int $id, string $ref, int $received): int
 {
     return DB::update(<<<'SQL'
         update billing_checkouts
-        set status = 'paid', gateway_ref = ?, received_vnd = ?, paid_at = now(), applied_at = now(), updated_at = now()
+        set status = 'paid', gateway_ref = ?, received_vnd = ?, paid_at = now(), applied_at = now(), updated_at = now(),
+            attention = case when ? > amount_vnd then 'overpaid' end
         where id = ? and status in ('open', 'expired') and applied_at is null
-        SQL, [$ref, $received, $id]);
+        SQL, [$ref, $received, $received, $id]);
+}
+
+/**
+ * A price of $item from $from (the default tax: 10 %), added as the app; returns its id.
+ *
+ * @param  array<string, mixed>  $with
+ */
+function coPrice(int $item, DateTimeInterface $from, array $with = []): int
+{
+    return (int) DB::table('billing_item_prices')->insertGetId(['item_id' => $item, 'effective_from' => $from, 'price_vnd' => 100_000, ...$with]);
+}
+
+/** Cancels a price as the app (a price not yet in force: 2110). */
+function coCancelPrice(int $price): Closure
+{
+    return fn () => DB::table('billing_item_prices')->where('id', $price)->update(['cancelled_at' => now()]);
 }
 
 function coUpdate(int $id, array $values, bool $admin = false): Closure
@@ -194,7 +211,8 @@ it('keeps a checkout\'s money in whole VND', function (): void {
 
 it('keeps a checkout\'s totals equal to its lines, with the tax worked out once per rate, half up', function (): void {
     $c = coCatalog();
-    $line = fn (int $net, string $tax = 'vat', int $rate = 1000): array => coLine($c, ['unit_price_vnd' => $net, 'tax_code' => $tax, 'vat_rate_bp' => $rate]);
+    // quote-only lines, so each may carry any rate (a line with a price carries that price's)
+    $line = fn (int $net, string $tax = 'vat', int $rate = 1000): array => coLine($c, ['unit_price_vnd' => $net, 'tax_code' => $tax, 'vat_rate_bp' => $rate, 'price_id' => null]);
     $open = fn (array $lines, int $net, int $vat): Closure => coOpen($c, ['net_vnd' => $net, 'vat_vnd' => $vat, 'amount_vnd' => $net + $vat], $lines);
 
     expect(DB::scalar('select current_user'))->toBe('app_user')
@@ -235,7 +253,7 @@ it('checks each line\'s net and tax', function (): void {
         ->and(coFailure($one(['unit_price_vnd' => -1, 'net_vnd' => -1])))->toBe('23514')
         ->and(coFailure($one(['discount_vnd' => -1])))->toBe('23514')
         ->and(coFailure($one(['tax_code' => 'none', 'vat_rate_bp' => 1000])))->toBe('23514')           // no tax code, no rate
-        ->and(coFailure($one(['tax_code' => 'none', 'vat_rate_bp' => 0])))->toBeNull()
+        ->and(coFailure($one(['tax_code' => 'none', 'vat_rate_bp' => 0, 'price_id' => null])))->toBeNull()
         ->and(coFailure($one(['tax_code' => 'gst'])))->toBe('23514')
         ->and(coFailure($one(['vat_rate_bp' => 2001])))->toBe('23514')
         ->and(coFailure($one(['price_id' => null])))->toBeNull()                                         // a quote-only line
@@ -264,7 +282,7 @@ it('is born open and moves only forward; paid and cancelled are final', function
     $c = coCatalog();
     $paid = coOpen($c)();
     $cancelled = coOpen($c)();
-    $late = coOpen($c, ['expires_at' => now()->subMinute()])();
+    $late = coOpen($c, ['created_at' => now()->subDays(3), 'expires_at' => now()->subMinute()])();
 
     expect(coMessage(coOpen($c, [...coPaid(), 'expires_at' => now()->addDay()])))->toContain('is born open')   // even consistent
         ->and(coFailure(coUpdate($late, ['status' => 'expired'])))->toBeNull()
@@ -288,7 +306,7 @@ it('is born open and moves only forward; paid and cancelled are final', function
 it('expires an open checkout only once its deadline has passed', function (): void {
     $c = coCatalog();
     $open = coOpen($c, ['expires_at' => now()->addMinute()])();
-    $due = coOpen($c, ['expires_at' => now()->subSecond()])();
+    $due = coOpen($c, ['created_at' => now()->subDays(3), 'expires_at' => now()->subSecond()])();
 
     expect(coMessage(coUpdate($open, ['status' => 'expired'])))->toContain('is open until')
         ->and(coFailure(coUpdate($open, ['status' => 'cancelled'])))->toBeNull()                    // staff may cancel it sooner
@@ -485,6 +503,148 @@ it('locks the checkout a new line relies on', function (): void {
         ->and(coFailure(coUpdate($id, ['status' => 'cancelled'])))->toBeNull();
 });
 
+it('ties a line to a live price of its item, taxed as that price is', function (): void {
+    $c = coCatalog();
+    $exempt = (int) DB::table('billing_items')->insertGetId(['code' => 'co.exempt', 'kind' => 'service', 'recurrence' => 'once', 'scope' => 'site']);
+    $exemptPrice = coPrice($exempt, now(), ['tax_code' => 'exempt', 'vat_rate_bp' => 0]);
+    $scheduled = coPrice($c['service'], now()->addDays(2));
+    $withdrawn = coPrice($c['service'], now()->addDays(3));
+    coCancelPrice($withdrawn)();
+    $one = fn (array $with): Closure => coOpen($c, [], [coLine($c, $with)]);
+
+    expect(DB::scalar('select current_user'))->toBe('app_user')
+        ->and(coMessage($one(['tax_code' => 'none', 'vat_rate_bp' => 0])))->toContain('is taxed as that price (vat, 1000 bp)')  // a 10 % price
+        ->and(coMessage($one(['vat_rate_bp' => 800])))->toContain('is taxed as that price')
+        ->and(coMessage($one(['tax_code' => 'exempt', 'vat_rate_bp' => 0])))->toContain('is taxed as that price')
+        ->and(coFailure($one(['item_id' => $exempt, 'price_id' => $exemptPrice, 'tax_code' => 'exempt', 'vat_rate_bp' => 0])))->toBeNull()
+        ->and(coMessage($one(['item_id' => $exempt, 'price_id' => $exemptPrice])))->toContain('is taxed as that price (exempt, 0 bp)')
+        ->and(coFailure($one(['price_id' => $scheduled])))->toBeNull()                              // a renewal paid early
+        ->and(coMessage($one(['price_id' => $withdrawn])))->toContain("price {$withdrawn} is cancelled")
+        ->and(coFailure($one(['price_id' => null, 'tax_code' => 'exempt', 'vat_rate_bp' => 0])))->toBeNull() // a quote-only line
+        ->and(DB::table('billing_checkouts')->count())->toBe(3);
+});
+
+it('never cancels a price a checkout that is not cancelled names', function (): void {
+    $c = coCatalog();
+    $open = coPrice($c['service'], now()->addDays(2));
+    $expired = coPrice($c['service'], now()->addDays(3));
+    $paid = coPrice($c['service'], now()->addDays(4));
+    $dropped = coPrice($c['service'], now()->addDays(5));
+    $free = coPrice($c['service'], now()->addDays(6));
+    $with = fn (int $price, array $header = []): int => coOpen($c, $header, [coLine($c, ['price_id' => $price])])();
+    $with($open);
+    $late = $with($expired, ['created_at' => now()->subDays(3), 'expires_at' => now()->subMinute()]);
+    coUpdate($late, ['status' => 'expired'])();
+    coApply($with($paid), 'FT0001', 110_000);
+    coUpdate($with($dropped), ['status' => 'cancelled'])();
+
+    expect(DB::scalar('select current_user'))->toBe('app_user')
+        ->and(coMessage(coCancelPrice($open)))->toContain("price {$open} is held by a checkout")
+        ->and(coMessage(coCancelPrice($expired)))->toContain('is held by a checkout')             // a late transfer is still applied
+        ->and(coMessage(coCancelPrice($paid)))->toContain('is held by a checkout')                // paid at that price
+        ->and(coFailure(coCancelPrice($dropped)))->toBeNull()                                     // its checkout is cancelled
+        ->and(coFailure(coCancelPrice($free)))->toBeNull();
+
+    coUpdate($late, ['status' => 'cancelled'])();
+    expect(coFailure(coCancelPrice($expired)))->toBeNull()
+        ->and(DB::table('billing_item_prices')->whereNotNull('cancelled_at')->orderBy('id')->pluck('id')->all())->toBe([$expired, $dropped, $free]);
+});
+
+it('locks the price a new line names, so its cancellation waits for the line', function (): void {
+    $c = coCatalog();
+    $scheduled = coPrice($c['service'], now()->addDays(2));
+    $admin = DB::connection('pgsql_admin');
+
+    DB::beginTransaction();
+    try {
+        coOpen($c, [], [coLine($c, ['price_id' => $scheduled])])();
+        $waited = coFailure(fn () => $admin->transaction(function () use ($admin, $scheduled): void {
+            $admin->statement("SET LOCAL lock_timeout = '300ms'");
+            $admin->table('billing_item_prices')->where('id', $scheduled)->update(['cancelled_at' => now()]);
+        }));
+    } finally {
+        DB::rollBack();
+    }
+
+    expect($waited)->toBe('55P03')
+        ->and(coFailure(coCancelPrice($scheduled)))->toBeNull();                              // no checkout holds it any more
+});
+
+it('opens no checkout for a subscription that has ended, and holds the subscription while one opens', function (): void {
+    $c = coCatalog();
+    $renew = fn (int $subscription, int $site = 1): Closure => coOpen($c, ['purpose' => 'renew', 'subscription_id' => $subscription, 'site_id' => $site, 'cycle' => 'monthly']);
+    DB::table('subscriptions')->where('id', $c['sub'])->update(['status' => 'cancelled', 'updated_at' => now()]);
+    DB::table('subscriptions')->where('id', $c['sub_b'])->update(['status' => 'expired', 'updated_at' => now()]);
+    $admin = DB::connection('pgsql_admin');
+
+    expect(DB::scalar('select current_user'))->toBe('app_user')
+        ->and(coMessage($renew($c['sub'])))->toContain("subscription {$c['sub']} is cancelled, no checkout opens for it")
+        ->and(coMessage($renew($c['sub_b'], 2)))->toContain('is expired, no checkout opens for it')
+        ->and(DB::table('billing_checkouts')->count())->toBe(0);
+
+    // a checkout being opened for the account's pack (pending): its cancellation waits for it, never
+    // slips past it
+    $pack = coOpen($c, ['purpose' => 'renew', 'subscription_id' => $c['pack_sub'], 'site_id' => null, 'cycle' => 'monthly']);
+    DB::beginTransaction();
+    try {
+        $pack();
+        $waited = coFailure(fn () => $admin->transaction(function () use ($admin, $c): void {
+            $admin->statement("SET LOCAL lock_timeout = '300ms'");
+            $admin->table('subscriptions')->where('id', $c['pack_sub'])->update(['status' => 'cancelled']);
+        }));
+    } finally {
+        DB::rollBack();
+    }
+
+    expect($waited)->toBe('55P03')
+        ->and(coFailure($pack))->toBeNull();
+});
+
+it('keeps the queue of money to handle by hand once written', function (): void {
+    $staff = coUser('Kế toán A');
+    $other = coUser('Kế toán B');
+    $c = coCatalog();
+    $over = coOpen($c)();
+    $cancelled = coOpen($c)();
+    coUpdate($cancelled, ['status' => 'cancelled', 'attention' => 'paid_cancelled'])();
+    $silent = coOpen($c)();
+    $anonymous = coOpen($c)();
+    coUpdate($anonymous, ['status' => 'cancelled', 'attention' => 'paid_cancelled', 'attention_resolved_at' => now()])();
+
+    expect(DB::scalar('select current_user'))->toBe('app_user')
+        ->and(coMessage(coUpdate($silent, coPaid(received: 120_000, ref: 'FT0009'))))->toContain('billing_checkouts_attention_check') // overpaid, not queued
+        ->and(coApply($over, 'FT0001', 120_000))->toBe(1)
+        ->and(DB::table('billing_checkouts')->where('id', $over)->value('attention'))->toBe('overpaid')
+        ->and(coMessage(coUpdate($cancelled, ['attention' => null])))->toContain('keeps its attention')           // never cleared
+        ->and(coFailure(coUpdate($over, ['attention' => 'paid_cancelled'])))->toBe('23514')                      // nor changed
+        ->and(coFailure(coUpdate($cancelled, ['attention_resolved_at' => now(), 'attention_resolved_by' => $staff])))->toBeNull()
+        ->and(coMessage(coUpdate($cancelled, ['attention_resolved_at' => now()->addMinute()])))->toContain('keeps its attention and when it was resolved')
+        ->and(coMessage(coUpdate($cancelled, ['attention_resolved_at' => null, 'attention_resolved_by' => null])))->toContain('keeps its attention and when it was resolved')
+        ->and(coMessage(coUpdate($cancelled, ['attention_resolved_by' => $other])))->toContain('keeps who resolved its attention')
+        ->and(coMessage(coUpdate($cancelled, ['attention_resolved_by' => null])))->toContain('keeps who resolved its attention')
+        ->and(coMessage(coUpdate($anonymous, ['attention_resolved_by' => $other])))->toContain('keeps who resolved its attention') // written with the time only
+        ->and(coMessage(coUpdate($cancelled, ['attention' => null], admin: true)))->toContain('keeps its attention');     // any writer
+
+    DB::connection('pgsql_admin')->table('users')->where('id', $staff)->delete();                   // the foreign key's SET NULL
+    expect((array) DB::table('billing_checkouts')->where('id', $cancelled)->first(['attention', 'attention_resolved_by']))
+        ->toBe(['attention' => 'paid_cancelled', 'attention_resolved_by' => null]);
+});
+
+it('takes only a printable ASCII reference and a deadline after the checkout opens', function (): void {
+    $c = coCatalog();
+    $id = coOpen($c)();
+    $at = now();
+
+    expect(coFailure(fn () => coApply($id, "FT\u{00A0}0001", 110_000)))->toBe('23514')            // a no-break space
+        ->and(coFailure(fn () => coApply($id, "FT\u{200B}0001", 110_000)))->toBe('23514')        // a zero-width space
+        ->and(coFailure(fn () => coApply($id, 'ＦＴ0001', 110_000)))->toBe('23514')                // full-width letters
+        ->and(coFailure(fn () => coApply($id, "FT0001\u{3000}", 110_000)))->toBe('23514')        // an ideographic space
+        ->and(coFailure(fn () => coApply($id, 'FT-0001/A.B', 110_000)))->toBeNull()
+        ->and(coFailure(coOpen($c, ['created_at' => $at, 'expires_at' => $at])))->toBe('23514')
+        ->and(coMessage(coOpen($c, ['created_at' => now()->subDay(), 'expires_at' => now()->subDays(2)])))->toContain('billing_checkouts_expiry_check')
+        ->and(coFailure(coOpen($c, ['created_at' => now()->subDays(2), 'expires_at' => now()->subDay()])))->toBeNull();
+});
+
 it('keeps a customer, website, subscription and item while a checkout holds them', function (): void {
     $c = coCatalog();
     $bare = (int) DB::table('billing_items')->insertGetId(['code' => 'co.bare', 'kind' => 'service', 'recurrence' => 'once', 'scope' => 'site']);
@@ -552,13 +712,14 @@ it('lets the app add checkouts and lines and change a checkout\'s payment column
 
 it('pins the guards to the system catalog', function (): void {
     $config = DB::connection('pgsql_admin')->table('pg_proc')
-        ->whereIn('proname', ['billing_checkout_guard', 'billing_checkout_line_guard', 'billing_checkout_totals_guard'])
+        ->whereIn('proname', ['billing_checkout_guard', 'billing_checkout_line_guard', 'billing_checkout_totals_guard', 'billing_held_price_guard'])
         ->orderBy('proname')->pluck('proconfig', 'proname')->all();
 
     expect($config)->toBe([
         'billing_checkout_guard' => '{"search_path=pg_catalog, pg_temp"}',
         'billing_checkout_line_guard' => '{"search_path=pg_catalog, pg_temp"}',
         'billing_checkout_totals_guard' => '{"search_path=pg_catalog, pg_temp"}',
+        'billing_held_price_guard' => '{"search_path=pg_catalog, pg_temp"}',
     ])
         ->and(DB::connection('pgsql_admin')->table('pg_trigger')
             ->whereIn('tgname', ['billing_checkouts_totals_guard', 'billing_checkout_lines_totals_guard'])
@@ -581,6 +742,11 @@ it('rolls back and builds again', function (): void {
         (int) $admin->scalar("select count(*) from pg_tables where schemaname = 'public' and tablename in ('billing_checkouts', 'billing_checkout_lines')"),
         (int) $admin->scalar("select count(*) from pg_proc where proname in ('billing_checkout_guard', 'billing_checkout_line_guard', 'billing_checkout_totals_guard')"),
     ];
+    $heldGuard = fn (): string => (string) $admin->scalar("select prosrc from pg_proc where proname = 'billing_held_price_guard'");
+    // the body 2121 defines, as Postgres keeps it (the heredoc's 12-space indent removed)
+    $source = (string) file_get_contents(database_path('migrations/2121_01_01_000000_create_billing_accounts_and_subscriptions.php'));
+    expect(preg_match('/FUNCTION public\.billing_held_price_guard\(\) RETURNS trigger\n\s+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS \$fn\$(.*?)\$fn\$;/s', $source, $m))->toBe(1);
+    $body2121 = (string) preg_replace('/^ {12}/m', '', $m[1]);
 
     // down() waits at most 5 s for its locks (dropping takes the foreign keys' parents): read inside its
     // transaction, which is then rolled back
@@ -598,13 +764,16 @@ it('rolls back and builds again', function (): void {
 
     try {
         $run('down');
-        expect($objects())->toBe([0, 0]);
+        expect($objects())->toBe([0, 0])
+            ->and($heldGuard())->toBe($body2121);                                            // 2121's guard, word for word
     } finally {
         $run('up');
     }
 
     $c = coCatalog();
     expect($objects())->toBe([2, 3])
+        ->and($heldGuard())->toContain('billing_checkout_lines')
+        ->and($heldGuard())->not->toBe($body2121)
         ->and(coFailure(coOpen($c, [], [])))->toBe('23514')                                          // the totals guard is back
         ->and(coFailure(coOpen($c, ['status' => 'cancelled'])))->toBe('23514')                      // and the row guard
         ->and(coFailure(fn () => DB::table('billing_checkouts')->delete()))->toBe('42501');          // and the grants
