@@ -37,7 +37,8 @@ use Illuminate\Support\Facades\Log;
  *  - Delivered at least once; the X-Event-Id header (the same on every try of a lead) lets the
  *    receiver drop a duplicate. While it sends, the job holds a short lock on the lead's event id
  *    (`…:sending`, kept no longer than the job's timeout), so a second job for the same lead does not
- *    send at the same time: it goes back on the queue for 15 s instead. Once the receiver has
+ *    send at the same time: it goes back on the queue for $timeout seconds, the lock's longest life,
+ *    instead. Once the receiver has
  *    answered 2xx or a final status (a 3xx or a 4xx but 408/429), or the address resolves to a
  *    private or reserved network, the 48-hour mark
  *    (`tracking:lead:{site}:webhook:{event id}`) is written and any later job for the lead stops
