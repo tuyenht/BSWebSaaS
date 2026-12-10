@@ -9,6 +9,7 @@ use App\Modules\Media\Services\PdfPages;
 use App\Modules\Media\Support\MediaKey;
 use App\Modules\Media\Support\MediaKeyPrefix;
 use App\Modules\Media\Support\MediaStorage;
+use App\Modules\Media\Support\ObjectClaims;
 use App\Modules\Shared\Support\Cast;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\UploadedFile;
@@ -107,6 +108,8 @@ final readonly class UploadMedia
         // website (MediaKey extends the hash suffix only on a collision), never shared with another.
         $slug = MediaKey::slugFromFilename($file->getClientOriginalName());
         $key = MediaKey::unique($this->prefix->forNewObject($collection), $slug, $hash, $ext);
+
+        ObjectClaims::claim($key); // until the row is committed, nobody deletes what is stored there
 
         // 6) Store the single master (private; the public URL is derived, never stored).
         // Laravel's filesystem does NOT throw by default — put() returns false on failure. Guard it,

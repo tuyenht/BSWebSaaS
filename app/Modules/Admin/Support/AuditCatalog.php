@@ -43,6 +43,7 @@ final class AuditCatalog
             'forms.lead.trashed', 'forms.lead.restored', 'forms.leads.trash_purged',
             'forms.leads.retention_changed', 'forms.leads.retention_purged', 'forms.leads.spam_purged',
             'forms.lead.file_downloaded', 'forms.lead_files.swept', 'forms.lead_files.reconciled',
+            'media.file.replaced',
         ],
         'menus' => [
             'cms.menu.saved', 'cms.menu.assigned', 'cms.menu.followed', 'cms.menu.deleted', 'cms.menu_item.saved', 'cms.menu_item.moved',

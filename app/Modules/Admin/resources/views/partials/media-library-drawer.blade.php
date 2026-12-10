@@ -44,7 +44,7 @@
     @endif
 </div>
 <x-bs-admin::drawer wide :title="$d['title']" close="closeDetail" :return-to="'mopen-'.$m->ulid" :close-label="__('admin.close')"
-    busy="saveDetail" guard="media-detail-guard" wire:key="mdrw-{{ $m->ulid }}">
+    busy="saveDetail, replaceDetail" guard="media-detail-guard" wire:key="mdrw-{{ $m->ulid }}">
     @if (! $d['trashed'] || $d['canPurge'])
         <x-slot:actions>
             <x-bs-admin::list.actions head :name="__('media.drw.this_file')" :title="__('media.drw.menu')">
@@ -258,6 +258,27 @@
             @endforeach
             <p class="m-0 flex items-start gap-1.5 text-small text-text-muted"><x-bs-admin::icon name="ri-information" class="mt-0.5 size-4 shrink-0" /><span>{{ __('media.drw.inline_note') }}</span></p>
         </section>
+
+        @if ($d['mayReplace'])
+            <section class="flex flex-col gap-2 border-t border-border pt-3" aria-labelledby="mdrw-replace" x-data="{ busy: false }" x-on:mdrw-replacing.window="busy = $event.detail">
+                <h3 id="mdrw-replace" class="m-0 flex items-center gap-2 text-body font-semibold text-text-strong">
+                    <x-bs-admin::icon name="ri-image-edit" class="size-4 text-text-muted" />{{ __('media.drw.replace') }}
+                </h3>
+                <p class="m-0 text-small text-text-muted">{{ __('media.drw.replace_hint') }}</p>
+                @if ($d['support'])
+                    <x-bs-admin::button variant="outline" color="secondary" class="self-start" aria-disabled="true" aria-describedby="mdrw-replace-why"><x-bs-admin::icon name="ri-upload-2" class="size-4" /><span>{{ __('media.drw.replace_btn') }}</span></x-bs-admin::button>
+                    <p id="mdrw-replace-why" class="m-0 text-small text-text-muted">{{ __('admin.support.locked') }}</p>
+                @else
+                    <x-bs-admin::button variant="outline" color="secondary" class="self-start" x-bind:aria-disabled="busy.toString()" :data-ask="__('media.drw.replace_ask', ['name' => $d['name']])" x-on:click="busy || $dispatch('mdrw-replace-ask', $el.dataset.ask)">
+                        <span class="inline-flex" x-show="! busy"><x-bs-admin::icon name="ri-upload-2" class="size-4" /></span>
+                        <span class="inline-flex" x-show="busy" x-cloak><x-bs-admin::icon name="ri-loader-4" class="size-4 animate-spin motion-reduce:animate-none" /></span>
+                        <span x-show="! busy">{{ __('media.drw.replace_btn') }}</span>
+                        <span x-show="busy" x-cloak>{{ __('media.drw.replace_busy') }}</span>
+                    </x-bs-admin::button>
+                    <span role="status" class="sr-only" x-text="busy ? @js(__('media.drw.replace_busy')) : ''"></span>
+                @endif
+            </section>
+        @endif
     </div>
 
     <x-slot:footer>
@@ -294,3 +315,23 @@
         </div>
     </x-slot:footer>
 </x-bs-admin::drawer>
+{{-- «Thay tệp»: its question, its file field and the upload (Alpine part bsMediaReplace, admin-media-drawer.js), after
+     the panel and outside it (a size container would trap the dialog's layer), so the key that closes the question finds the
+     drawer below it still waiting; the section's button in the panel asks for it through the window event --}}
+@if ($d['mayReplace'] && ! $d['support'])
+    @php
+        $group = array_values(array_filter(array_keys(\App\Modules\Media\Actions\UploadMedia::MIME_EXT), fn (string $t): bool => $d['image'] ? str_starts_with($t, 'image/') : $t === $m->mime));
+    @endphp
+    <div wire:key="mrep-{{ $m->ulid }}" x-ignore wire:ignore.self data-bs-lazy="bsMediaReplace"
+         x-data="bsMediaReplace(@js(['ulid' => $m->ulid, 'presign' => route('admin.media.presign'), 'types' => $group, 'max' => \App\Modules\Media\Actions\UploadMedia::MAX_KB * 1024, 'ok' => __('media.drw.replace_ok'), 'held' => __('media.drw.replace_held')]))"
+         x-on:mdrw-replace-ask.window="show($event.detail)" x-on:media-detail-replaced.window="ended()">
+        <x-bs-admin::confirm-dialog state="ask" confirm="choose()" cancel="close()" icon="ri-image-edit" warning change-icon="ri-upload-2">
+            @if ($d['useN'] > 0)
+                <x-bs-admin::confirm-line icon="ri-links">{{ __($d['image'] ? 'media.drw.replace_used' : 'media.drw.replace_used_file', ['n' => $d['useN']]) }}</x-bs-admin::confirm-line>
+            @endif
+            <div role="status"><div x-show="held" x-cloak><x-bs-admin::confirm-line icon="ri-error-warning"><span x-text="held"></span></x-bs-admin::confirm-line></div></div>
+            <x-bs-admin::confirm-line icon="ri-information">{{ __('media.drw.replace_address') }}</x-bs-admin::confirm-line>
+        </x-bs-admin::confirm-dialog>
+        <input type="file" x-ref="file" class="hidden" tabindex="-1" aria-label="{{ __('media.drw.replace_ok') }}" accept="{{ implode(',', $group) }}" x-on:change="send($event.target.files[0])">
+    </div>
+@endif

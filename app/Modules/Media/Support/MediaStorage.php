@@ -22,7 +22,7 @@ use App\Modules\Tenancy\Services\SiteCounters;
  *
  * Changed only by explicit calls in the actions that change the rows, in their transaction, as
  * their last write: a new row (UploadMedia, RegisterMediaUpload, EnsureMediaFromKey), the Trash and
- * back (TrashMedia), deleting for good (PurgeMedia). `counters:reconcile` recounts both nightly
+ * back (TrashMedia), deleting for good (PurgeMedia), a new file in an old one's place (ReplaceMedia). `counters:reconcile` recounts both nightly
  * (MediaStorageReconciler).
  *
  * The plan's ceiling is the `media.storage_mb` limit (a website's own override wins). Refusing an
@@ -75,15 +75,39 @@ final readonly class MediaStorage
         $this->counters->add(self::BYTES, max(0, $media->size));
     }
 
+    /**
+     * A row's file of $old bytes became one of $new bytes: the total moves by the difference. When
+     * enforcing, refuses (storage_full) a difference that does not fit; a file no larger than the
+     * old one is always taken, even on a website past its ceiling.
+     */
+    public function replaced(int $old, int $new): void
+    {
+        $more = max(0, $new) - max(0, $old);
+        if ($more === 0) {
+            return;
+        }
+        if ($more < 0 || ! self::enforcing()) {
+            $this->counters->add(self::BYTES, $more);
+
+            return;
+        }
+        if (! $this->counters->tryAdd(self::BYTES, $more, $this->limitBytes())) {
+            throw new MediaRejectedException('storage_full');
+        }
+    }
+
     /** Whether $bytes more would still fit, for the early answer before an upload (always true while not enforcing). */
     public function fits(int $bytes): bool
     {
         if (! self::enforcing()) {
             return true;
         }
+        if ($bytes <= 0) {
+            return true; // a replacement no larger than the file it takes the place of
+        }
         $usage = $this->usage();
 
-        return $usage['limit'] >= $usage['used'] + max(0, $bytes);
+        return $usage['limit'] >= $usage['used'] + $bytes;
     }
 
     /** $bytes went into the Trash. */
