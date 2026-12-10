@@ -53,11 +53,7 @@ die() { # to stderr, so a stop inside "$(…)" shows; the main shell prints the 
     trap '' INT TERM HUP; trap - ERR
     tick_stop
     printf '\n!!!!! DỪNG (bước %s): %s\n' "$CUR" "$*" >&2
-    # the reload stopped the scheduler: start it again, so a resume finds every container running
-    if [ -n "$SCHED_DOWN" ]; then
-        docker start "${PREFIX}scheduler" >/dev/null 2>&1 || printf '!!!!! Lịch chạy nền (%sscheduler) đang dừng và chưa bật lại được: nhắn AI.\n' "$PREFIX" >&2
-        SCHED_DOWN=
-    fi
+    sched_up   # the reload stopped the scheduler: start it again, so a resume finds every container running
     if [ "$MODE" = run ]; then
         printf '!!!!! Chưa làm các bước sau. Nhắn AI: "xem log %s"\n' "$LOG" >&2
         [ -z "$LATE" ] || printf '!!!!! Bản mới đã nằm trên đĩa từ bước 5 và lịch chạy nền đã dùng nó: chạy "rollback" NGAY (dòng tmux, thêm "rollback" ở cuối), rồi nhắn AI.\n' >&2
@@ -67,6 +63,13 @@ die() { # to stderr, so a stop inside "$(…)" shows; the main shell prints the 
         if [ -n "$SCHEMA" ]; then set +e; schema_stop; fi
     fi
     exit 1
+}
+sched_up() { # start the scheduler the reload stopped, once (die, or an exit that skips die); a failed start is
+    # said, never silent: nothing else would notice that scheduled work stopped until the next deploy
+    [ -n "$SCHED_DOWN" ] || return 0
+    SCHED_DOWN=
+    docker start "${PREFIX}scheduler" >/dev/null 2>&1 \
+        || printf '!!!!! Lịch chạy nền (%sscheduler) đang dừng và chưa bật lại được: việc hẹn giờ không chạy. Nhắn AI ngay.\n' "$PREFIX" >&2
 }
 schema_stop() { # a stop while a flagged migration may have committed part of its change: drop the stale plans first
     local i c=
@@ -936,9 +939,9 @@ mode_run() {
     MODE=run
     exec > >(trap '' INT TERM HUP; exec tee -a "$LOG") 2>&1
     TEE=$!
-    # an exit that skips die (an unset variable, a kill of a step) must not leave the scheduler stopped: a
-    # stopped container stays down even across a reboot (restart: unless-stopped)
-    trap 'if [ -n "$SCHED_DOWN" ]; then docker start "${PREFIX}scheduler" >/dev/null 2>&1 || true; fi; tick_stop; exec >&- 2>&-; wait "$TEE"' EXIT
+    # an exit that skips die (an unset variable, an exit inside a release one-off) must not leave the scheduler
+    # stopped: a stopped container stays down even across a reboot (restart: unless-stopped)
+    trap 'sched_up; tick_stop; exec >&- 2>&-; wait "$TEE"' EXIT
     trap 'die "lệnh ở dòng $LINENO lỗi (mã $?)"' ERR
     trap 'die "bị ngắt bằng Ctrl-C (INT)"' INT
     trap 'die "bị dừng từ bên ngoài (TERM)"' TERM

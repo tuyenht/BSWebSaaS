@@ -311,7 +311,8 @@ esac; }
 ONEOFFS_PRE=(early)
 oneoff_early() { case "$1" in
     preview) q "SELECT FAKE_PRE" ;;
-    apply) [ "$2" = 2 ] || die "early apply got '$2', not the preview count"; art fake:pre; echo 0 > "$FAKE/pre-count" ;;
+    apply) [ ! -e "$FAKE/exit-in-pre" ] || exit 3   # an exit that skips die
+        [ "$2" = 2 ] || die "early apply got '$2', not the preview count"; art fake:pre; echo 0 > "$FAKE/pre-count" ;;
     verify) touch "$FAKE/pre-verified" ;;
 esac; }
 release_guard() { [ ! -e "$FAKE/past-deadline" ] || die "hạn của bản thử đã qua"; }
@@ -581,6 +582,15 @@ ok '[ "$RC" = 1 ] && says "DỪNG (bước 7)" && [ "$(calls "artisan fake:pre")
 ok '[ "$(calls "docker stop fake_deploy_scheduler")" = 1 ] && [ "$(calls "docker start fake_deploy_scheduler")" = 1 ] && [ "$(line_of "docker stop fake_deploy_scheduler")" -lt "$(line_of "docker start fake_deploy_scheduler")" ]' "a stop between the scheduler's stop and its restart starts it again"
 launch 7
 ok '[ "$RC" = 0 ] && says "Bỏ qua early: đã chạy" && [ "$(calls "artisan fake:pre")" = 1 ] && [ "$(calls "artisan fake:oneoff")" = 1 ]' "resume at 7 skips the marked pre-reload one-off and finishes"
+
+echo "== the scheduler after an exit that skips die"
+fresh "$FULL"; touch "$FAKE/exit-in-pre"; launch
+ok '[ "$RC" = 3 ] && [ "$(calls "docker stop fake_deploy_scheduler")" = 1 ] && [ "$(calls "docker start fake_deploy_scheduler")" = 1 ] && [ "$(line_of "docker stop fake_deploy_scheduler")" -lt "$(line_of "docker start fake_deploy_scheduler")" ] && ! says "chưa bật lại được"' "an exit inside a pre-reload one-off starts the scheduler again, once (rc $RC)"
+fresh "$FULL"; touch "$FAKE/exit-in-pre" "$FAKE/fail-start"; launch
+ok '[ "$RC" = 3 ] && says "Lịch chạy nền (fake_deploy_scheduler) đang dừng và chưa bật lại được"' "a failed start on that exit is said in the log"
+fresh "$FULL"; touch "$FAKE/fail-reload-once" "$FAKE/fail-start"; launch
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 7)" && says "chưa bật lại được" && [ "$(calls "docker start fake_deploy_scheduler")" = 1 ]' "a failed start after a stop through die is said, and not tried twice"
+rm -f "$FAKE/exit-in-pre" "$FAKE/fail-start"
 
 echo "== release guard before every step, a resume included"
 fresh "$FULL"; touch "$FAKE/past-deadline"; launch
