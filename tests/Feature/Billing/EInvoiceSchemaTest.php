@@ -7,8 +7,10 @@ use Illuminate\Support\Str;
  * The e-invoices of paid checkouts and, in phase 1, the staff queue of invoices to issue by hand on Bkav
  * (billing-pricing-spec §2.2 e, §13.3 «hàng đợi hóa đơn»; issue #1312). The database itself keeps one
  * original per paid checkout and none for a checkout not paid; a replacement or an adjustment pointing
- * to an issued invoice of the same checkout; a typed number never entered twice nor typed again over an
- * issued invoice; what an invoice is for, its buyer data and its amounts frozen. app_user changes only
+ * to an issued original or replacement of the same checkout, never both of one invoice at once; the
+ * adjustments never taking the checkout's invoiced amount below zero; a typed number never entered
+ * twice, and on an issued invoice corrected at most once, recorded by the guard; what an invoice is for
+ * and its amounts frozen, its buyer data frozen once issued. app_user changes only
  * the columns the issuing Actions change and can never delete. einvoices has no site_id: platform-wide
  * (D6), readable with no website context, and only the Billing module names it
  * (tests/Arch/BillingMoneyTablesChokepointTest.php).
@@ -87,6 +89,20 @@ function eiCheckout(string $status = 'paid'): int
 }
 
 /**
+ * A company buyer's invoice data, under billing_accounts' keys, unless $with says otherwise.
+ *
+ * @param  array<string, mixed>  $with
+ * @return array<string, mixed>
+ */
+function eiBuyer(array $with = []): array
+{
+    return [
+        'buyer_kind' => 'company', 'buyer_name' => 'Công ty TNHH An Vinh', 'tax_code' => '0101234567', 'address' => 'Hà Nội',
+        'invoice_email' => 'ketoan@example.test', ...$with,
+    ];
+}
+
+/**
  * Requests an invoice of $checkout, as the app unless $admin: an original for the buyer's invoice data
  * unless $with says otherwise. Returns its id.
  *
@@ -96,7 +112,7 @@ function eiRequest(int $checkout, array $with = [], bool $admin = false): Closur
 {
     return fn (): int => (int) DB::connection($admin ? 'pgsql_admin' : null)->table('einvoices')->insertGetId([
         'ulid' => (string) Str::ulid(), 'checkout_id' => $checkout, 'kind' => 'original', 'provider' => 'bkav', 'status' => 'requested',
-        'buyer_snapshot' => json_encode(['name' => 'Công ty TNHH An Vinh', 'tax_code' => '0101234567', 'address' => 'Hà Nội', 'email' => 'ketoan@example.test']),
+        'buyer_snapshot' => json_encode(eiBuyer()),
         ...$with,
     ]);
 }
@@ -185,7 +201,6 @@ it('replaces or adjusts only an issued invoice of the same checkout, and a repla
     expect(eiMessage(eiRequest($b, ['replaces_id' => $otherOriginal])))->toContain('einvoices_replaces_check')   // an original replaces nothing
         ->and(eiMessage(eiRequest($a, ['kind' => 'replacement'])))->toContain('einvoices_replaces_check');      // a replacement replaces one
 
-    $adjustment = eiRequest($a, eiAdjustment($original))();
     $replacement = eiRequest($a, ['kind' => 'replacement', 'replaces_id' => $original])();
     eiUpdate($replacement, eiIssued(3))();
 
@@ -193,15 +208,75 @@ it('replaces or adjusts only an issued invoice of the same checkout, and a repla
         ->and(eiMessage(eiRequest($a, ['kind' => 'replacement', 'replaces_id' => $original])))->toContain('einvoices_one_replacement')
         ->and(eiMessage(eiRequest($a, eiAdjustment($original))))->toContain('has been replaced')            // adjust the replacement
         ->and(eiFailure(eiRequest($a, eiAdjustment($replacement))))->toBeNull()
-        ->and(eiMessage(eiRequest($a, eiAdjustment($adjustment))))->toContain('only an issued invoice')
-        ->and(DB::table('einvoices')->where('checkout_id', $a)->count())->toBe(4);
+        ->and(eiFailure(eiRequest($a, ['kind' => 'replacement', 'replaces_id' => $replacement])))->toBe('23514')  // it has an adjustment now
+        ->and(DB::table('einvoices')->where('checkout_id', $a)->count())->toBe(3);
 });
 
-it('issues an invoice with its series, number and time, and never takes a number again once issued', function (): void {
+it('never replaces or adjusts an adjustment: the invoice it adjusts is', function (): void {
+    $paid = eiCheckout();
+    $original = eiRequest($paid)();
+    eiUpdate($original, eiIssued(1))();
+    $adjustment = eiRequest($paid, eiAdjustment($original))();
+    eiUpdate($adjustment, eiIssued(2))();
+
+    expect(DB::scalar('select current_user'))->toBe('app_user')
+        ->and(eiMessage(eiRequest($paid, ['kind' => 'replacement', 'replaces_id' => $adjustment])))->toContain('is an adjustment, adjust the invoice it adjusts')
+        ->and(eiMessage(eiRequest($paid, eiAdjustment($adjustment))))->toContain('is an adjustment, adjust the invoice it adjusts')
+        ->and(eiFailure(eiRequest($paid, eiAdjustment($original))))->toBeNull()                                 // a wrong adjustment: adjust again
+        ->and(DB::table('einvoices')->where('kind', 'replacement')->count())->toBe(0);
+});
+
+it('never replaces and adjusts one invoice at once, in either order, a failed one counting for nothing', function (): void {
+    // adjusted first: no replacement while the adjustment is requested or issued
+    $a = eiCheckout();
+    $original = eiRequest($a)();
+    eiUpdate($original, eiIssued(1))();
+    $adjustment = eiRequest($a, eiAdjustment($original))();
+
+    expect(DB::scalar('select current_user'))->toBe('app_user')
+        ->and(eiMessage(eiRequest($a, ['kind' => 'replacement', 'replaces_id' => $original])))->toContain('has an adjustment')
+        ->and(eiFailure(eiUpdate($adjustment, eiIssued(2))))->toBeNull()
+        ->and(eiMessage(eiRequest($a, ['kind' => 'replacement', 'replaces_id' => $original])))->toContain('has an adjustment');
+
+    // replaced first: no adjustment while the replacement is requested or issued, and none asked again
+    // or issued past it; a failed one gives way
+    $b = eiCheckout();
+    $other = eiRequest($b)();
+    eiUpdate($other, eiIssued(3))();
+    $replacement = eiRequest($b, ['kind' => 'replacement', 'replaces_id' => $other])();
+    expect(eiMessage(eiRequest($b, eiAdjustment($other))))->toContain('has been replaced');
+
+    eiUpdate($replacement, ['status' => 'failed'])();
+    $late = eiRequest($b, eiAdjustment($other))();                                                          // the failed one gives way
+    expect(eiMessage(eiUpdate($replacement, ['status' => 'requested'])))->toContain('has an adjustment')     // asked again
+        ->and(eiMessage(eiUpdate($replacement, eiIssued(4))))->toContain('has an adjustment');              // failed → issued
+
+    eiUpdate($late, ['status' => 'failed'])();
+    expect(eiFailure(eiUpdate($replacement, ['status' => 'requested'])))->toBeNull()
+        ->and(eiMessage(eiUpdate($late, ['status' => 'requested'])))->toContain('has been replaced')         // asked again
+        ->and(eiMessage(eiUpdate($late, eiIssued(5))))->toContain('has been replaced')                       // never issued past it
+        ->and(DB::table('einvoices')->where('id', $late)->value('status'))->toBe('failed');
+});
+
+it('lets a failed replacement give way to another, and never asks it again beside that one', function (): void {
+    $paid = eiCheckout();
+    $original = eiRequest($paid)();
+    eiUpdate($original, eiIssued(1))();
+    $first = eiRequest($paid, ['kind' => 'replacement', 'replaces_id' => $original])();
+    eiUpdate($first, ['status' => 'failed'])();
+
+    expect(DB::scalar('select current_user'))->toBe('app_user')
+        ->and(eiFailure(eiRequest($paid, ['kind' => 'replacement', 'replaces_id' => $original])))->toBeNull()
+        ->and(eiMessage(eiUpdate($first, ['status' => 'requested'])))->toContain('einvoices_one_replacement')
+        ->and(DB::table('einvoices')->where('kind', 'replacement')->orderBy('id')->pluck('status')->all())->toBe(['failed', 'requested']);
+});
+
+it('issues an invoice with its series, number and time, and keeps them once issued', function (): void {
     $id = eiRequest(eiCheckout())();
     $staff = eiUser('Kế toán');
 
-    expect(eiMessage(eiUpdate($id, eiIssued(7, ['series' => null]))))->toContain('einvoices_issued_check')
+    expect(eiMessage(eiUpdate($id, eiIssued(7, ['issued_at' => now()->addDay()]))))->toContain('cannot be issued in the future')
+        ->and(eiMessage(eiUpdate($id, eiIssued(7, ['series' => null]))))->toContain('einvoices_issued_check')
         ->and(eiMessage(eiUpdate($id, eiIssued(7, ['number' => null]))))->toContain('einvoices_issued_check')
         ->and(eiMessage(eiUpdate($id, eiIssued(7, ['issued_at' => null]))))->toContain('einvoices_issued_at_check')
         ->and(eiMessage(eiUpdate($id, ['issued_at' => now()])))->toContain('einvoices_issued_at_check')        // a time only when issued
@@ -209,10 +284,13 @@ it('issues an invoice with its series, number and time, and never takes a number
         ->and(eiFailure(eiUpdate($id, eiIssued(7, ['issued_by' => $staff]))))->toBeNull();
 
     foreach ([
-        'number' => 8, 'series' => '1C26TBB', 'lookup_code' => 'ZZ99', 'lookup_url' => 'https://other.example.test/',
-        'issued_at' => now()->subDay(), 'provider_ref' => 'BKAV-1',
+        'lookup_url' => 'https://other.example.test/', 'issued_at' => now()->subDay(), 'provider_ref' => 'BKAV-1',
+        'buyer_snapshot' => json_encode(eiBuyer(['buyer_name' => 'Công ty khác'])),
     ] as $column => $value) {
         expect(str_contains(eiMessage(eiUpdate($id, [$column => $value])), 'issued for good'))->toBeTrue("{$column} typed again");
+    }
+    foreach (['number' => 8, 'series' => '1C26TBB', 'lookup_code' => 'ZZ99'] as $column => $value) {          // only as a correction
+        expect(str_contains(eiMessage(eiUpdate($id, [$column => $value])), 'names who made it'))->toBeTrue("{$column} typed again");
     }
 
     expect(eiMessage(eiUpdate($id, ['status' => 'failed'])))->toContain('cannot move from issued to failed')
@@ -222,6 +300,59 @@ it('issues an invoice with its series, number and time, and never takes a number
         ->and(eiMessage(eiUpdate($id, ['xml_key' => null])))->toContain('its XML once set')
         ->and((array) DB::table('einvoices')->where('id', $id)->first(['number', 'series', 'status']))
         ->toBe(['number' => 7, 'series' => '1C26TAA', 'status' => 'issued']);
+});
+
+it('corrects an issued invoice\'s series, number and lookup code once, naming who did it, and records what it replaced', function (): void {
+    $paid = eiCheckout();
+    $id = eiRequest($paid)();
+    $staff = eiUser('Kế toán');
+    $other = eiUser('Kế toán B');
+    eiUpdate($id, eiIssued(8, ['issued_by' => $staff]))();                                                  // typed 8, Bkav says 7
+    $before = DB::scalar('select clock_timestamp()');
+
+    expect(DB::scalar('select current_user'))->toBe('app_user')
+        ->and(eiMessage(eiUpdate($id, ['number' => 7])))->toContain('names who made it')
+        ->and(eiMessage(eiUpdate($id, ['number' => 7, 'issued_at' => now()->subDay(), 'corrected_by' => $staff])))->toContain('issued for good')
+        ->and(eiFailure(eiUpdate($id, ['number' => 7, 'lookup_code' => 'XY98ZW', 'corrected_by' => $staff, 'updated_at' => now()])))->toBeNull();
+
+    $row = DB::table('einvoices')->where('id', $id)->first(['series', 'number', 'lookup_code', 'corrected_by', 'corrected_from', 'corrected_at']);
+    expect([$row->series, $row->number, $row->lookup_code, $row->corrected_by])->toBe(['1C26TAA', 7, 'XY98ZW', $staff])
+        ->and(json_decode((string) $row->corrected_from, true))->toBe(['number' => 8, 'series' => '1C26TAA', 'lookup_code' => 'AB12CD34EF'])
+        ->and((bool) DB::scalar('select ?::timestamptz >= ?::timestamptz', [$row->corrected_at, $before]))->toBeTrue()
+        ->and(eiMessage(eiUpdate($id, ['number' => 9, 'corrected_by' => $staff])))->toContain('corrected once, it is not corrected again')
+        ->and(eiMessage(eiUpdate($id, ['corrected_by' => $other])))->toContain('keeps who corrected it')
+        ->and(eiMessage(eiUpdate($id, ['corrected_by' => null])))->toContain('keeps who corrected it')
+        ->and(eiFailure(eiUpdate($id, ['corrected_at' => now()])))->toBe('42501')                             // the guard's to write
+        ->and(eiFailure(eiUpdate($id, ['corrected_from' => '{}'])))->toBe('42501');
+
+    $next = eiRequest(eiCheckout())();                                                                       // Bkav's real No. 8
+    expect(eiFailure(eiUpdate($next, eiIssued(8))))->toBeNull();
+
+    DB::connection('pgsql_admin')->table('users')->where('id', $staff)->delete();                             // the foreign key's SET NULL
+    expect((array) DB::table('einvoices')->where('id', $id)->first(['corrected_by', 'issued_by', 'number']))
+        ->toBe(['corrected_by' => null, 'issued_by' => null, 'number' => 7]);
+});
+
+it('records a correction only through the guard, for every writer', function (): void {
+    $paid = eiCheckout();
+    $staff = eiUser('Kế toán');
+    $forged = ['corrected_from' => json_encode(['series' => 'X', 'number' => 1, 'lookup_code' => 'X']), 'corrected_at' => now()->subYear()];
+
+    expect(eiMessage(eiRequest($paid, ['corrected_by' => $staff])))->toContain('born uncorrected')
+        ->and(eiMessage(eiRequest($paid, $forged, admin: true)))->toContain('born uncorrected');
+
+    $id = eiRequest($paid)();
+    expect(eiMessage(eiUpdate($id, ['corrected_by' => $staff])))->toContain('keeps who corrected it')
+        ->and(eiMessage(eiUpdate($id, $forged, admin: true)))->toContain('records a correction only when one is made')
+        ->and(eiMessage(eiUpdate($id, eiIssued(1, $forged), admin: true)))->toContain('records a correction only when one is made');
+
+    eiUpdate($id, eiIssued(1))();
+    expect(eiMessage(eiUpdate($id, $forged, admin: true)))->toContain('issued for good')
+        ->and(eiFailure(eiUpdate($id, ['number' => 2, 'corrected_by' => $staff, ...$forged], admin: true)))->toBeNull();
+
+    $row = DB::table('einvoices')->where('id', $id)->first(['corrected_from', 'corrected_at']);
+    expect(json_decode((string) $row->corrected_from, true))->toBe(['number' => 1, 'series' => '1C26TAA', 'lookup_code' => 'AB12CD34EF'])
+        ->and((bool) DB::scalar("select ?::timestamptz > now() - interval '1 minute'", [$row->corrected_at]))->toBeTrue();
 });
 
 it('moves a request only forward: asked again after a failure, issued for good', function (): void {
@@ -267,7 +398,40 @@ it('asks for the amounts of an adjustment, and of nothing else', function (): vo
         ->toContain('einvoices_adjust_check')
         ->and(eiFailure(eiRequest($paid, eiAdjustment($original))))->toBeNull()                                // a reduction
         ->and(eiFailure(eiRequest($paid, eiAdjustment($original, ['adjust_net_vnd' => 20_000, 'adjust_vat_vnd' => 2_000]))))->toBeNull()
-        ->and(eiFailure(eiRequest($paid, eiAdjustment($original, ['adjust_net_vnd' => 0, 'adjust_vat_vnd' => 0]))))->toBeNull(); // the buyer's details only
+        ->and(eiMessage(eiRequest($paid, eiAdjustment($original, ['adjust_net_vnd' => 0, 'adjust_vat_vnd' => 0]))))->toContain('einvoices_adjust_amount_check')
+        ->and(eiFailure(eiRequest($paid, eiAdjustment($original, ['adjust_net_vnd' => 0, 'adjust_vat_vnd' => -1_000]))))->toBeNull();  // tax only
+});
+
+it('never lets the adjustments take a checkout\'s invoiced amount below zero, before tax or of tax', function (): void {
+    // 100 000 ₫ + 10 000 ₫ tax: reduced to zero at most, counting what may still be issued
+    $paid = eiCheckout();
+    $original = eiRequest($paid)();
+    eiUpdate($original, eiIssued(1))();
+
+    expect(DB::scalar('select current_user'))->toBe('app_user')
+        ->and(eiMessage(eiRequest($paid, eiAdjustment($original, ['adjust_net_vnd' => -100_001, 'adjust_vat_vnd' => 0]))))->toContain('below zero')
+        ->and(eiMessage(eiRequest($paid, eiAdjustment($original, ['adjust_net_vnd' => -1, 'adjust_vat_vnd' => -10_001]))))->toContain('below zero');
+
+    $first = eiRequest($paid, eiAdjustment($original, ['adjust_net_vnd' => -60_000, 'adjust_vat_vnd' => -6_000]))();
+    expect(eiMessage(eiRequest($paid, eiAdjustment($original, ['adjust_net_vnd' => -50_000, 'adjust_vat_vnd' => -4_000]))))->toContain('below zero')
+        ->and(eiMessage(eiRequest($paid, eiAdjustment($original, ['adjust_net_vnd' => -40_000, 'adjust_vat_vnd' => -5_000]))))->toContain('below zero');
+
+    eiUpdate($first, ['status' => 'failed'])();                                                             // a failed one counts for nothing
+    $second = eiRequest($paid, eiAdjustment($original, ['adjust_net_vnd' => -50_000, 'adjust_vat_vnd' => -5_000]))();
+    expect(eiMessage(eiUpdate($first, ['status' => 'requested'])))->toContain('below zero')                  // asked again
+        ->and(eiMessage(eiUpdate($first, eiIssued(2))))->toContain('below zero')
+        ->and(eiFailure(eiRequest($paid, eiAdjustment($original, ['adjust_net_vnd' => -50_000, 'adjust_vat_vnd' => -5_000]))))->toBeNull()  // to zero
+        ->and(eiFailure(eiUpdate($second, eiIssued(3))))->toBeNull();
+
+    // an increase that may still fail does not cover a reduction being issued: only what is issued does
+    $other = eiCheckout();
+    $invoice = eiRequest($other)();
+    eiUpdate($invoice, eiIssued(4))();
+    $increase = eiRequest($other, eiAdjustment($invoice, ['adjust_net_vnd' => 50_000, 'adjust_vat_vnd' => 5_000]))();
+    $reduction = eiRequest($other, eiAdjustment($invoice, ['adjust_net_vnd' => -140_000, 'adjust_vat_vnd' => -14_000]))();
+    expect(eiMessage(eiUpdate($reduction, eiIssued(5))))->toContain('issued adjustments of checkout')
+        ->and(eiFailure(eiUpdate($increase, eiIssued(6))))->toBeNull()
+        ->and(eiFailure(eiUpdate($reduction, eiIssued(7))))->toBeNull();
 });
 
 it('keeps the buyer\'s invoice data as a small object', function (): void {
@@ -275,11 +439,53 @@ it('keeps the buyer\'s invoice data as a small object', function (): void {
 
     expect(eiMessage(eiRequest($paid, ['buyer_snapshot' => '[]'])))->toContain('einvoices_buyer_snapshot_check')
         ->and(eiMessage(eiRequest($paid, ['buyer_snapshot' => '"Công ty"'])))->toContain('einvoices_buyer_snapshot_check')
-        ->and(eiMessage(eiRequest($paid, ['buyer_snapshot' => json_encode(['name' => str_repeat('a', 4100)])])))->toContain('einvoices_buyer_snapshot_check')
-        ->and(eiFailure(eiRequest($paid, ['buyer_snapshot' => json_encode(['name' => str_repeat('a', 4000)])])))->toBeNull();
+        ->and(eiMessage(eiRequest($paid, ['buyer_snapshot' => json_encode(eiBuyer(['address' => str_repeat('a', 4000)]))])))->toContain('einvoices_buyer_snapshot_check')
+        ->and(eiFailure(eiRequest($paid, ['buyer_snapshot' => json_encode(eiBuyer(['address' => str_repeat('a', 3900)]))])))->toBeNull();
 });
 
-it('never changes what an invoice is for, its buyer or its amounts', function (): void {
+it('asks the buyer\'s data under billing_accounts\' keys: who, by name, where the invoice goes, and a company\'s tax code and address', function (): void {
+    $buyer = fn (array $with, array $without = []): array => ['buyer_snapshot' => json_encode(array_diff_key(eiBuyer($with), array_flip($without)))];
+    $refused = [
+        'empty' => ['buyer_snapshot' => '{}'],
+        'no kind' => $buyer([], ['buyer_kind']),
+        'another kind' => $buyer(['buyer_kind' => 'shop']),
+        'no name' => $buyer([], ['buyer_name']),
+        'a blank name' => $buyer(['buyer_name' => " \t "]),
+        'a name not text' => $buyer(['buyer_name' => 5]),
+        'no e-mail' => $buyer([], ['invoice_email']),
+        'a blank e-mail' => $buyer(['invoice_email' => '']),
+        'an e-mail not text' => $buyer(['invoice_email' => ['a@example.test']]),
+        'a company with no tax code' => $buyer([], ['tax_code']),
+        'a company with a blank tax code' => $buyer(['tax_code' => ' ']),
+        'a company with no address' => $buyer([], ['address']),
+        'a company with an address not text' => $buyer(['address' => true]),
+    ];
+
+    expect(DB::scalar('select current_user'))->toBe('app_user');
+    foreach ($refused as $case => $with) {
+        expect(str_contains(eiMessage(eiRequest(eiCheckout(), $with)), 'einvoices_buyer_snapshot_keys_check'))->toBeTrue($case);
+    }
+    expect(eiFailure(eiRequest(eiCheckout(), $buyer(['buyer_kind' => 'person', 'buyer_name' => 'Nguyễn Văn A'], ['tax_code', 'address']))))->toBeNull()
+        ->and(eiFailure(eiRequest(eiCheckout())))->toBeNull();
+});
+
+it('lets the buyer\'s data be put right until the invoice is issued, never after', function (): void {
+    $id = eiRequest(eiCheckout())();
+    $fixed = fn (string $name): array => ['buyer_snapshot' => json_encode(eiBuyer(['buyer_name' => $name])), 'updated_at' => now()];
+
+    expect(DB::scalar('select current_user'))->toBe('app_user')
+        ->and(eiFailure(eiUpdate($id, $fixed('Công ty TNHH An Vinh Hà Nội'))))->toBeNull()                    // requested
+        ->and(eiMessage(eiUpdate($id, ['buyer_snapshot' => '{}'])))->toContain('einvoices_buyer_snapshot_keys_check');
+
+    eiUpdate($id, ['status' => 'failed'])();
+    expect(eiFailure(eiUpdate($id, $fixed('Công ty TNHH An Vinh'))))->toBeNull();                            // failed: fixed, asked again
+
+    eiUpdate($id, eiIssued(1))();
+    expect(eiMessage(eiUpdate($id, $fixed('Công ty khác'))))->toContain('issued for good')
+        ->and(json_decode((string) DB::table('einvoices')->where('id', $id)->value('buyer_snapshot'), true)['buyer_name'])->toBe('Công ty TNHH An Vinh');
+});
+
+it('never changes what an invoice is for or its amounts', function (): void {
     $paid = eiCheckout();
     $original = eiRequest($paid)();
     eiUpdate($original, eiIssued(1))();
@@ -287,7 +493,7 @@ it('never changes what an invoice is for, its buyer or its amounts', function ()
     $otherPaid = eiCheckout();
     $fixed = [
         'id' => 999_999, 'ulid' => (string) Str::ulid(), 'checkout_id' => $otherPaid, 'kind' => 'replacement', 'replaces_id' => $id,
-        'provider' => 'viettel', 'buyer_snapshot' => json_encode(['name' => 'Công ty khác']), 'adjust_net_vnd' => -20_000,
+        'provider' => 'viettel', 'adjust_net_vnd' => -20_000,
         'adjust_vat_vnd' => -2_000, 'created_at' => now()->subYear(),
     ];
 
@@ -353,26 +559,56 @@ it('adds the invoices of one checkout one after the other', function (): void {
 
     expect($waited)->toBe('55P03')
         ->and(eiFailure(eiRequest($paid, ['kind' => 'replacement', 'replaces_id' => $original])))->toBeNull();
+
+    // a replacement being requested: a failed adjustment of the same invoice asked again waits for it
+    // (then sees it), even though it locked its own row first
+    $other = eiCheckout();
+    $invoice = eiRequest($other)();
+    eiUpdate($invoice, eiIssued(2))();
+    $adjustment = eiRequest($other, eiAdjustment($invoice))();
+    eiUpdate($adjustment, ['status' => 'failed'])();
+    DB::beginTransaction();
+    try {
+        eiRequest($other, ['kind' => 'replacement', 'replaces_id' => $invoice])();
+        $waitedAgain = eiFailure(fn () => $admin->transaction(function () use ($admin, $adjustment): void {
+            $admin->statement("SET LOCAL lock_timeout = '300ms'");
+            eiUpdate($adjustment, ['status' => 'requested'], admin: true)();
+        }));
+    } finally {
+        DB::rollBack();
+    }
+
+    expect($waitedAgain)->toBe('55P03')
+        ->and(eiFailure(eiUpdate($adjustment, ['status' => 'requested'])))->toBeNull();
 });
 
-it('lists the invoices to issue, oldest first', function (): void {
+it('lists the invoices to issue, requested then failed, oldest first, in index order', function (): void {
     $issued = eiRequest(eiCheckout())();
     eiUpdate($issued, eiIssued(1))();
-    $requested = eiRequest(eiCheckout())();
     $failed = eiRequest(eiCheckout())();
     eiUpdate($failed, ['status' => 'failed'])();
+    $requested = eiRequest(eiCheckout())();
+    $newer = eiRequest(eiCheckout())();
     $admin = DB::connection('pgsql_admin');
+    $queue = "select id from einvoices where status in ('requested', 'failed') order by status desc, created_at, id";
+    $plan = DB::transaction(function () use ($queue): string {
+        DB::statement('SET LOCAL enable_seqscan = off');
+        DB::statement('SET LOCAL enable_bitmapscan = off');
 
-    expect(DB::table('einvoices')->whereIn('status', ['requested', 'failed'])->orderBy('created_at')->orderBy('id')->pluck('id')->all())
-        ->toBe([$requested, $failed])
+        return collect(DB::select("explain (costs off) {$queue}"))->pluck('QUERY PLAN')->implode("\n");
+    });
+
+    expect(collect(DB::select($queue))->pluck('id')->all())->toBe([$requested, $newer, $failed])
+        ->and($plan)->toContain('einvoices_queue_index')
+        ->and($plan)->not->toContain('Sort')                                                              // read in index order
         ->and($admin->table('pg_indexes')->where('tablename', 'einvoices')->orderBy('indexname')->pluck('indexdef', 'indexname')->all())->toBe([
             'einvoices_checkout_index' => 'CREATE INDEX einvoices_checkout_index ON public.einvoices USING btree (checkout_id, id)',
             'einvoices_number_unique' => 'CREATE UNIQUE INDEX einvoices_number_unique ON public.einvoices USING btree (provider, series, number)',
             'einvoices_one_original' => "CREATE UNIQUE INDEX einvoices_one_original ON public.einvoices USING btree (checkout_id) WHERE ((kind)::text = 'original'::text)",
-            'einvoices_one_replacement' => "CREATE UNIQUE INDEX einvoices_one_replacement ON public.einvoices USING btree (replaces_id) WHERE ((kind)::text = 'replacement'::text)",
+            'einvoices_one_replacement' => "CREATE UNIQUE INDEX einvoices_one_replacement ON public.einvoices USING btree (replaces_id) WHERE (((kind)::text = 'replacement'::text) AND ((status)::text <> 'failed'::text))",
             'einvoices_pkey' => 'CREATE UNIQUE INDEX einvoices_pkey ON public.einvoices USING btree (id)',
             'einvoices_provider_ref_unique' => 'CREATE UNIQUE INDEX einvoices_provider_ref_unique ON public.einvoices USING btree (provider, provider_ref)',
-            'einvoices_queue_index' => "CREATE INDEX einvoices_queue_index ON public.einvoices USING btree (status, created_at, id) WHERE ((status)::text = ANY ((ARRAY['requested'::character varying, 'failed'::character varying])::text[]))",
+            'einvoices_queue_index' => "CREATE INDEX einvoices_queue_index ON public.einvoices USING btree (status DESC, created_at, id) WHERE ((status)::text = ANY ((ARRAY['requested'::character varying, 'failed'::character varying])::text[]))",
             'einvoices_replaces_index' => 'CREATE INDEX einvoices_replaces_index ON public.einvoices USING btree (replaces_id) WHERE (replaces_id IS NOT NULL)',
             'einvoices_ulid_unique' => 'CREATE UNIQUE INDEX einvoices_ulid_unique ON public.einvoices USING btree (ulid)',
         ]);
@@ -397,6 +633,7 @@ it('keeps a checkout while it has an invoice, and an invoice while another repla
 
     expect($actions)->toBe([                                                                         // r = RESTRICT, n = SET NULL
         'checkout_id -> billing_checkouts' => 'r',
+        'corrected_by -> users' => 'n',
         'issued_by -> users' => 'n',
         'replaces_id -> einvoices' => 'r',
     ])
@@ -423,7 +660,8 @@ it('lets the app request and issue invoices, never delete one', function (): voi
             select column_name from information_schema.column_privileges
             where grantee = 'app_user' and table_name = 'einvoices' and privilege_type = 'UPDATE' order by column_name
             SQL))->pluck('column_name')->all())->toBe([
-            'issued_at', 'issued_by', 'lookup_code', 'lookup_url', 'number', 'provider_ref', 'series', 'status', 'updated_at', 'xml_key',
+            'buyer_snapshot', 'corrected_by', 'issued_at', 'issued_by', 'lookup_code', 'lookup_url', 'number', 'provider_ref', 'series',
+            'status', 'updated_at', 'xml_key',
         ])
         ->and(collect($admin->select(<<<'SQL'
             select privilege_type from information_schema.table_privileges
