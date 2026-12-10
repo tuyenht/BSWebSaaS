@@ -31,9 +31,13 @@ use Throwable;
  *    Analytics needs analytics consent and the `_ga` cookie; a website in consent mode «off» grants
  *    analytics alone, which the job reads with the website's tools, so the `_ga` ids ride along here.
  *  - Nothing that could be sent → no conversion is queued (the webhook job is, and decides for itself).
+ *  - Where the lead came from (the click ids and campaign tags of the page it was sent from) is kept
+ *    by LeadAttributions, with the ads consent read the same way; a browser's do-not-track signal
+ *    means no ads consent there too.
  *
- * No query: everything comes from the request and the lead already in memory. Each job is pushed once
- * the request's transaction has committed (a rolled-back lead sends nothing), and a queue that cannot
+ * No query to read anything: everything comes from the request and the lead already in memory; the
+ * one write is LeadAttributions' row, only when the page had a source. Each job is pushed once the
+ * request's transaction has committed (a rolled-back lead sends nothing), and a queue that cannot
  * take it is reported, never shown to the visitor or allowed to lose their lead.
  */
 final readonly class LeadConversions
@@ -50,14 +54,18 @@ final readonly class LeadConversions
 
     private const int PAGE_URL_MAX = 1024;
 
-    /** Only the bus is held: the website in context is read per call (a controller outlives its request under Octane). */
-    public function __construct(private Dispatcher $bus) {}
+    /** A longer Referer is not read for the page's path or campaign. */
+    private const int REFERER_MAX = 8192;
+
+    /** Only services are held: the website in context is read per call (a controller outlives its request under Octane). */
+    public function __construct(private Dispatcher $bus, private LeadAttributions $attributions) {}
 
     /**
      * Queues, after the request's transaction commits, the lead's handover to the website's webhook
      * (SendLeadWebhook, which reads whether there is one) and its conversion when anything may be sent.
      * The webhook is the website's own software receiving its own leads, like the lead email: it does
      * not wait for the visitor's ads consent, and a browser's do-not-track signal does not stop it.
+     * Then keeps where the lead came from, when its page had a click id or a campaign tag.
      */
     public function capture(Request $request, FormSubmission $lead): void
     {
@@ -71,6 +79,8 @@ final readonly class LeadConversions
         if ($conversion !== null) {
             $this->afterCommit(new SendLeadConversion($conversion));
         }
+
+        $this->attributions->record($siteId, $lead, self::ownPage($request), self::adsConsent($request));
     }
 
     /** The event id of a lead: the same lead gives the same id, on every retry and to every receiver. */
@@ -112,7 +122,7 @@ final readonly class LeadConversions
         if ($siteId === null) {
             return null;
         }
-        if ($request->headers->get('Sec-GPC') === '1' || $request->headers->get('DNT') === '1') {
+        if (self::doNotTrack($request)) {
             return null;
         }
 
@@ -144,6 +154,18 @@ final readonly class LeadConversions
             fbc: $ads ? self::match('/\Afb\.\d\.\d{1,13}\.[A-Za-z0-9_.\-]{1,500}\z/', $cookies['_fbc'] ?? null) : null,
             ttp: $ads ? self::match('/\A[A-Za-z0-9_.\-]{1,128}\z/', $cookies['_ttp'] ?? null) : null,
         );
+    }
+
+    /** The browser asks not to be tracked (`Sec-GPC: 1` or `DNT: 1`): no consent counts, whatever its cookie says. */
+    private static function doNotTrack(Request $request): bool
+    {
+        return $request->headers->get('Sec-GPC') === '1' || $request->headers->get('DNT') === '1';
+    }
+
+    /** Whether the visitor granted ads consent, as the lead's conversion reads it. */
+    private static function adsConsent(Request $request): bool
+    {
+        return ! self::doNotTrack($request) && ConsentCookie::parse(self::cookies($request)[ConsentCookie::NAME] ?? null)->ads;
     }
 
     /**
@@ -209,19 +231,35 @@ final readonly class LeadConversions
     private static function pageUrl(Request $request): string
     {
         $home = $request->getSchemeAndHttpHost().'/';
-        $referer = $request->headers->get('referer');
-        if (! is_string($referer)) {
+        $page = self::ownPage($request);
+        if ($page === null) {
             return $home;
+        }
+        $url = $request->getSchemeAndHttpHost().$page['path'];
+
+        return strlen($url) <= self::PAGE_URL_MAX && preg_match('/[\x00-\x20\x7F]/', $url) === 0 ? $url : $home;
+    }
+
+    /**
+     * The path and raw query of the Referer when it is a page of this same host (http or https, no
+     * user or password, at most 8 KB), else null. The fragment is never read.
+     *
+     * @return array{path: string, query: string}|null
+     */
+    private static function ownPage(Request $request): ?array
+    {
+        $referer = $request->headers->get('referer');
+        if (! is_string($referer) || strlen($referer) > self::REFERER_MAX) {
+            return null;
         }
         $parts = parse_url($referer);
         if (! is_array($parts) || ! in_array($parts['scheme'] ?? '', ['http', 'https'], true)
             || strcasecmp($parts['host'] ?? '', $request->getHost()) !== 0 || isset($parts['user']) || isset($parts['pass'])) {
-            return $home;
+            return null;
         }
         $path = $parts['path'] ?? '/';
-        $url = $request->getSchemeAndHttpHost().(str_starts_with($path, '/') ? $path : '/'.$path);
 
-        return strlen($url) <= self::PAGE_URL_MAX && preg_match('/[\x00-\x20\x7F]/', $url) === 0 ? $url : $home;
+        return ['path' => str_starts_with($path, '/') ? $path : '/'.$path, 'query' => $parts['query'] ?? ''];
     }
 
     private static function userAgent(Request $request): ?string
