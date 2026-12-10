@@ -380,6 +380,7 @@ it('never changes what a checkout is for, its totals or its deadline', function 
         'net_vnd' => [100_001, 'amount_vnd' => 110_001], 'vat_vnd' => [10_001, 'amount_vnd' => 110_001],
         'pricing_version' => [8], 'composition' => ['{"seo": 1}'], 'gateway' => ['whmcs'],
         'expires_at' => [now()->addDays(9)], 'created_at' => [now()->subYear()],
+        'opened_xact' => [DB::raw('pg_current_xact_id()')],                                 // the line guard reads it
     ];
 
     foreach ($fixed as $column => $values) {
@@ -684,6 +685,8 @@ it('takes only a printable ASCII reference and a deadline after the checkout ope
         ->and(coFailure(fn () => coApply($id, "FT0001\u{3000}", 110_000)))->toBe('23514')        // an ideographic space
         ->and(coFailure(fn () => coApply($id, 'FT-0001/A.B', 110_000)))->toBeNull()
         ->and(coFailure(coOpen($c, ['created_at' => $at, 'expires_at' => $at])))->toBe('23514')
+        // the edge: a deadline at the very moment the checkout opens (created_at is the transaction's start)
+        ->and(coMessage(coOpen($c, ['expires_at' => DB::raw('now()')])))->toContain('billing_checkouts_expiry_check')
         ->and(coMessage(coOpen($c, ['created_at' => now()->subDay(), 'expires_at' => now()->subDays(2)])))->toContain('billing_checkouts_expiry_check')
         // created_at is the opening transaction's start whatever is sent, so a deadline in the past is refused
         ->and(coMessage(coOpen($c, ['created_at' => now()->subDays(2), 'expires_at' => now()->subDay()])))->toContain('billing_checkouts_expiry_check')

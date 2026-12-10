@@ -7,7 +7,7 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * Tighter billing guards (docs/notes/billing-pricing-spec.md §13.8; issue #1312), before the Billing
- * Actions start writing: no table and no column is added.
+ * Actions start writing: no table is added, one column is (billing_checkouts.opened_xact).
  *
  *  - billing_accounts: the buyer's name and invoice e-mail, and a company's address, are never blank
  *    (empty, or only spaces, tabs or line breaks), the rule einvoices_buyer_snapshot_keys_check (2123)
@@ -18,26 +18,32 @@ use Illuminate\Support\Facades\DB;
  *    clock_timestamp() has reached its start), instead of the start of the transaction, now(). A
  *    transaction that began before a price started and writes after it no longer sees a price the
  *    catalog already holds in force as scheduled.
- *  - billing_checkout_guard (2122's, replaced): a new checkout's created_at is set to now(), the start
- *    of the transaction that opens it, whatever the writer sent (the guard already keeps it after that).
+ *  - billing_checkouts.opened_xact (new, xid8): the transaction that opened the checkout. The checkout
+ *    guard (2122's, replaced) sets it on insert to pg_current_xact_id(), and created_at to now(), the
+ *    start of that transaction, whatever the writer sent, and keeps both after that.
  *  - billing_checkout_line_guard (2122's, replaced): a line is added only in the transaction that opened
  *    its checkout, at any amount. Before, a line added later was refused only by the totals at commit,
  *    so a 0 ₫ line slipped through and held the price it named against cancellation.
  *
- * How a line knows its checkout's transaction. now() is the start of the top-level transaction, the
- * same in each of its savepoints (Laravel's nested transactions), and the checkout guard keeps created_at
- * for every writer, so an UPDATE of the checkout in a later transaction does not move it. The guard
- * compares the two. Rejected: the checkout row's xmin (a savepoint has its own transaction id, and any
- * UPDATE gives the row a new xmin); a transaction-local setting listing the new checkouts (any session
- * can set it); a new column holding pg_current_xact_id() (exact, but one more column on a money table
- * whose values mean nothing after a dump is restored into a new cluster, where a new transaction can
- * reuse an old id). Two transactions can start in the same microsecond, the one case the comparison
- * does not tell apart. For the second to add a line, the first must already have committed (until then
- * its checkout is invisible to the second, which finds no open checkout) and the second must name that
- * checkout's id: a writer adding lines to a checkout that exists already, which no writer may be (the
- * rules below). Even then a priced line breaks the frozen totals at its commit
- * (billing_checkout_totals_guard); only a 0 ₫ line stays, and the price it holds is let go when staff
- * cancel that checkout. The line guard still locks the checkout (FOR SHARE) for that case.
+ * How a line knows its checkout's transaction. The line guard takes it only when the checkout's
+ * opened_xact is pg_current_xact_id() and its created_at is now(). pg_current_xact_id() is the id of
+ * the top-level transaction, the same in each of its savepoints (Laravel's nested transactions); it is
+ * 64 bits wide, so within one cluster no later transaction gets it again. now() alone is not enough: it
+ * is the time the client message that began the transaction arrived, so two transactions sent in one
+ * message (BEGIN … COMMIT; BEGIN … COMMIT, as a script run through DB::unprepared or psql -c sends)
+ * share it however long the first one runs, and the second could add a 0 ₫ line to the checkout the
+ * first committed. The id alone is not enough either: after a dump is restored into a new cluster, the
+ * transaction counter starts again and a new transaction can get the id an old checkout keeps. Together
+ * they hold: a later transaction never starts at the same moment as one restored from the past. A writer
+ * cannot set either: both are set on insert for every writer, app_user may update neither (no grant),
+ * and the guard refuses a change from any role. Rejected: the checkout row's xmin (a savepoint has its
+ * own transaction id, and any UPDATE gives the row a new xmin); a transaction-local setting listing the
+ * new checkouts (any session can set it).
+ *
+ * The line guard no longer locks the checkout (2122 took it FOR SHARE). A line goes in only while the
+ * transaction that opened the checkout is still running, and until it commits no other transaction sees
+ * the checkout, so none can change its status in between; once it has committed, no line goes in. The
+ * lock guarded nothing left, and it cost a row lock on every line.
  *
  * What this changes in the headers of 2121–2123. Those files stay as they are (a migration already on
  * main or in a release is never edited); each point below replaces the line it names:
@@ -47,7 +53,7 @@ use Illuminate\Support\Facades\DB;
  *    moving into active or changing its price while active or past due; in force by clock_timestamp().
  *  - 2122, lines 61–63 (the line guard locks the checkout «so that a change of status … and a line
  *    being added run one after the other»): a line is added only in its checkout's opening transaction,
- *    where no other transaction sees the checkout yet; the lock matters only in the case above.
+ *    where no other transaction sees the checkout yet, so the line guard takes no lock on it.
  *  - 2122, lines 78–79 («so a line added in a later transaction breaks the sum and is refused»): a line
  *    added after the opening transaction is refused by the line guard, whatever its amount, a 0 ₫ line
  *    included.
@@ -59,15 +65,23 @@ use Illuminate\Support\Facades\DB;
  *
  * Rules for the Billing Actions that will write these tables:
  *  - open a checkout and add all its lines in one transaction (savepoints inside it are fine); never
- *    count on a created_at of your own: the database sets it;
+ *    count on a created_at or an opened_xact of your own: the database sets both, so read the row back
+ *    (an Eloquent model keeps the value it sent until refresh());
  *  - tidy and check the buyer data before writing billing_accounts (BillingCustomer::forEntry()), and
  *    turn a refusal by these CHECKs (23514) into a plain reason.
  *
- * Locks and release. Adding the CHECKs takes ACCESS EXCLUSIVE on billing_accounts for a moment, and
- * validating them reads it in the same transaction (nothing writes the table before the Billing Actions:
- * empty on production); replacing a function takes no table lock. lock_timeout 5 s, in down() too. The
- * release file's release_check counts the billing_accounts rows that would break a CHECK and expects 0.
- * down() drops the three CHECKs and puts back, word for word, the bodies 2121 and 2122 wrote.
+ * Locks and release. Adding the CHECKs takes ACCESS EXCLUSIVE on billing_accounts, and validating them
+ * in the same transaction scans the table while that lock is still held: NOT VALID then VALIDATE buys
+ * nothing here over a plain ADD (same lock, same scan). That is safe because nothing writes
+ * billing_accounts before the Billing Actions (empty on production); on a table with rows, add the
+ * CHECKs NOT VALID in one migration and validate them in the next. Adding opened_xact takes ACCESS
+ * EXCLUSIVE on billing_checkouts for a moment: a constant default, dropped at once, so no row is
+ * rewritten; a checkout already there keeps 0, an id no transaction has, so it takes no line.
+ * Replacing a function takes no table lock. lock_timeout 5 s, in down() too. Release file: the
+ * release_check counts the billing_accounts rows that would break a CHECK and expects 0; the new column
+ * changes what select * on billing_checkouts returns, so PGB_SKIP stays empty (PgBouncer restart).
+ * down() drops the three CHECKs and opened_xact, and puts back, word for word, the bodies 2121 and 2122
+ * wrote.
  */
 return new class extends Migration
 {
@@ -86,6 +100,11 @@ return new class extends Migration
             ALTER TABLE public.billing_accounts VALIDATE CONSTRAINT billing_accounts_buyer_name_not_blank_check;
             ALTER TABLE public.billing_accounts VALIDATE CONSTRAINT billing_accounts_invoice_email_not_blank_check;
             ALTER TABLE public.billing_accounts VALIDATE CONSTRAINT billing_accounts_company_address_not_blank_check;
+
+            -- the transaction that opened the checkout, set by the checkout guard; 0 (no transaction has
+            -- it) only for a checkout written before this column, which then takes no line
+            ALTER TABLE public.billing_checkouts ADD COLUMN opened_xact xid8 NOT NULL DEFAULT '0';
+            ALTER TABLE public.billing_checkouts ALTER COLUMN opened_xact DROP DEFAULT;
 
             -- 2121's guard, with «in force» read from the database clock at the row.
             CREATE OR REPLACE FUNCTION public.billing_subscription_guard() RETURNS trigger
@@ -181,7 +200,7 @@ return new class extends Migration
             END
             $fn$;
 
-            -- 2122's guard, with created_at set to the start of the opening transaction.
+            -- 2122's guard, with created_at and opened_xact set by the opening transaction.
             CREATE OR REPLACE FUNCTION public.billing_checkout_guard() RETURNS trigger
                 LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $fn$
             DECLARE
@@ -189,9 +208,10 @@ return new class extends Migration
                 subscription_status text;
             BEGIN
                 IF TG_OP = 'INSERT' THEN
-                    -- opened at the start of this transaction, whatever the writer sent: the line guard
-                    -- takes a line only while now() is still this value (then frozen, below)
+                    -- opened by this transaction, at its start, whatever the writer sent: the line guard
+                    -- takes a line only in this transaction (both then frozen, below)
                     NEW.created_at := now();
+                    NEW.opened_xact := pg_current_xact_id();
                     -- the CHECKs then keep an open checkout unpaid, unapplied and out of the queue
                     IF NEW.status <> 'open' THEN
                         RAISE EXCEPTION 'billing: a checkout is born open, not %', NEW.status USING ERRCODE = 'check_violation';
@@ -219,10 +239,10 @@ return new class extends Migration
 
                 IF (NEW.id, NEW.ulid, NEW.code, NEW.tenant_id, NEW.site_id, NEW.subscription_id, NEW.purpose, NEW.cycle,
                     NEW.net_vnd, NEW.vat_vnd, NEW.amount_vnd, NEW.pricing_version, NEW.composition, NEW.gateway,
-                    NEW.expires_at, NEW.created_at)
+                    NEW.expires_at, NEW.created_at, NEW.opened_xact)
                     IS DISTINCT FROM (OLD.id, OLD.ulid, OLD.code, OLD.tenant_id, OLD.site_id, OLD.subscription_id, OLD.purpose, OLD.cycle,
                     OLD.net_vnd, OLD.vat_vnd, OLD.amount_vnd, OLD.pricing_version, OLD.composition, OLD.gateway,
-                    OLD.expires_at, OLD.created_at) THEN
+                    OLD.expires_at, OLD.created_at, OLD.opened_xact) THEN
                     RAISE EXCEPTION 'billing: checkout % keeps what it is for, its totals and its deadline', OLD.id USING ERRCODE = 'check_violation';
                 END IF;
                 -- only for an account that is gone: the app cannot hide who opened a checkout
@@ -279,6 +299,7 @@ return new class extends Migration
                 price_tax text;
                 price_rate smallint;
                 checkout_opened timestamptz;
+                checkout_xact xid8;
             BEGIN
                 IF TG_OP = 'UPDATE' THEN
                     RAISE EXCEPTION 'billing: checkout line % is never changed', OLD.id USING ERRCODE = 'check_violation';
@@ -289,16 +310,18 @@ return new class extends Migration
                     END IF;
                     RETURN OLD;
                 END IF;
-                SELECT c.created_at INTO checkout_opened FROM public.billing_checkouts c
-                WHERE c.id = NEW.checkout_id AND c.status = 'open'
-                FOR SHARE;
+                -- no lock: only the opening transaction, which no other one sees yet, gets past the check below
+                SELECT c.created_at, c.opened_xact INTO checkout_opened, checkout_xact FROM public.billing_checkouts c
+                WHERE c.id = NEW.checkout_id AND c.status = 'open';
                 IF NOT FOUND THEN
                     RAISE EXCEPTION 'billing: checkout % is not open, its lines are fixed', NEW.checkout_id USING ERRCODE = 'check_violation';
                 END IF;
                 -- only in the transaction that opened the checkout, savepoints included: the checkout
-                -- guard set its created_at to that transaction's start, now(), and keeps it. Whatever the
-                -- amount: a 0 ₫ line leaves the totals as they are, yet holds the price it names.
-                IF checkout_opened <> now() THEN
+                -- guard set its opened_xact to that transaction's id and its created_at to its start, and
+                -- keeps both (the id, as a second transaction sent in the same message shares now(); the
+                -- start, as a cluster restored from a dump can give an old id to a new transaction).
+                -- Whatever the amount: a 0 ₫ line leaves the totals as they are, yet holds the price it names.
+                IF checkout_xact <> pg_current_xact_id() OR checkout_opened <> now() THEN
                     RAISE EXCEPTION 'billing: checkout % was opened by an earlier transaction, its lines are fixed', NEW.checkout_id
                         USING ERRCODE = 'check_violation';
                 END IF;
@@ -562,6 +585,9 @@ return new class extends Migration
                 RETURN NEW;
             END
             $fn$;
+
+            -- read by no guard any more
+            ALTER TABLE public.billing_checkouts DROP COLUMN IF EXISTS opened_xact;
             SQL);
     }
 };

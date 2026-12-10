@@ -7,7 +7,8 @@ use Illuminate\Support\Str;
  * Tighter billing guards (billing-pricing-spec §13.8; issue #1312): a billing account's buyer name,
  * invoice e-mail and a company's address are never blank; a subscription's price is «in force» by the
  * database clock, as the catalog decides it; a checkout's lines go in only in the transaction that opened
- * it, whatever their amount, and its created_at is that transaction's start whatever the writer sends.
+ * it, whatever their amount, and its created_at and opened_xact are that transaction's start and id
+ * whatever the writer sends.
  */
 
 beforeEach(function (): void {
@@ -47,10 +48,10 @@ function bhMessage(Closure $run): string
     return '';
 }
 
-/** Waits (at most 3 s) until $ready answers true. */
+/** Waits (at most 5 s) until $ready answers true. */
 function bhWaitFor(Closure $ready): void
 {
-    for ($i = 0; $i < 300 && ! $ready(); $i++) {
+    for ($i = 0; $i < 500 && ! $ready(); $i++) {
         usleep(10_000);
     }
 }
@@ -181,9 +182,9 @@ it('refuses a blank buyer name, invoice e-mail or company address on a billing a
 
 it('runs a subscription on a price that came into force while its transaction was open', function (): void {
     $c = bhCatalog();
-    // a price of the plan starting in a moment, by the database clock
+    // a price of the plan starting in a moment, by the database clock (2 s: room for a slow runner)
     $price = (int) DB::table('billing_item_prices')->insertGetId([
-        'item_id' => $c['plan'], 'effective_from' => DB::raw("clock_timestamp() + interval '300 milliseconds'"), 'price_vnd' => 120_000,
+        'item_id' => $c['plan'], 'effective_from' => DB::raw("clock_timestamp() + interval '2 seconds'"), 'price_vnd' => 120_000,
     ]);
     $born = fn (): int => (int) DB::table('subscriptions')->insertGetId([
         'ulid' => (string) Str::ulid(), 'tenant_id' => 1, 'site_id' => 1, 'item_id' => $c['plan'], 'kind' => 'plan', 'quantity' => 1,
@@ -241,6 +242,46 @@ it('refuses a line added after the transaction that opened its checkout, whateve
         ->and(bhFailure(fn () => DB::table('billing_item_prices')->where('id', $scheduled)->update(['cancelled_at' => now()])))->toBeNull();
 });
 
+it('refuses a line from a second transaction sent in the same message, which shares the first one\'s now()', function (): void {
+    $c = bhCatalog();
+    $scheduled = (int) DB::table('billing_item_prices')->insertGetId(['item_id' => $c['service'], 'effective_from' => now()->addDays(2), 'price_vnd' => 100_000]);
+    $ulid = (string) Str::ulid();
+    // one simple-query message: the first transaction opens a checkout with its line and commits; the
+    // second checks it shares the first one's now() (so created_at alone would let it in), then adds a
+    // 0 ₫ line naming the scheduled price, which would hold that price against cancellation
+    $script = sprintf(<<<'SQL'
+        BEGIN;
+        INSERT INTO billing_checkouts (ulid, code, tenant_id, site_id, purpose, net_vnd, vat_vnd, amount_vnd, pricing_version, status, gateway, expires_at)
+        VALUES ('%1$s', '%2$s', 1, 1, 'service', 100000, 10000, 110000, 1, 'open', 'self', now() + interval '3 days');
+        INSERT INTO billing_checkout_lines (checkout_id, item_id, price_id, label, quantity, unit_price_vnd, net_vnd, tax_code, vat_rate_bp)
+        SELECT c.id, %3$d, %4$d, 'Dich vu', 1, 100000, 100000, 'vat', 1000 FROM billing_checkouts c WHERE c.ulid = '%1$s';
+        COMMIT;
+        BEGIN;
+        DO $$ BEGIN
+            IF (SELECT c.created_at FROM billing_checkouts c WHERE c.ulid = '%1$s') <> now() THEN
+                RAISE EXCEPTION 'bh: the second transaction has a now() of its own';
+            END IF;
+        END $$;
+        INSERT INTO billing_checkout_lines (checkout_id, item_id, price_id, label, quantity, unit_price_vnd, discount_vnd, net_vnd, tax_code, vat_rate_bp)
+        SELECT c.id, %3$d, %5$d, 'Gia hen', 1, 100000, 100000, 0, 'vat', 1000 FROM billing_checkouts c WHERE c.ulid = '%1$s';
+        COMMIT;
+        SQL, $ulid, Str::upper(Str::random(10)), $c['service'], $c['service_price'], $scheduled);
+
+    try {
+        $refused = bhMessage(fn () => DB::unprepared($script));
+    } finally {
+        DB::unprepared('ROLLBACK');                                                    // the failed second transaction, if any
+    }
+    $id = (int) DB::table('billing_checkouts')->where('ulid', $ulid)->value('id');
+
+    expect(DB::scalar('select current_user'))->toBe('app_user')
+        ->and($refused)->toContain("checkout {$id} was opened by an earlier transaction, its lines are fixed")
+        ->and($id)->toBeGreaterThan(0)                                                 // the first transaction committed
+        ->and(DB::table('billing_checkout_lines')->where('checkout_id', $id)->pluck('net_vnd')->all())->toBe([100_000])
+        // no late line holds the scheduled price: it can still be cancelled
+        ->and(bhFailure(fn () => DB::table('billing_item_prices')->where('id', $scheduled)->update(['cancelled_at' => now()])))->toBeNull();
+});
+
 it('takes the lines in the transaction that opens the checkout, savepoints included', function (): void {
     $c = bhCatalog();
     $quote = fn (int $net): array => bhLine($c, ['unit_price_vnd' => $net, 'price_id' => null]);
@@ -270,25 +311,29 @@ it('takes the lines in the transaction that opens the checkout, savepoints inclu
         ->and(DB::table('billing_checkouts')->where('id', $id)->value('status'))->toBe('open');
 });
 
-it('sets a checkout\'s created_at to the start of the transaction that opens it', function (): void {
+it('sets a checkout\'s created_at and opened_xact to the start and id of the transaction that opens it', function (): void {
     $c = bhCatalog();
-    $atStart = fn (int $id): bool => (bool) DB::scalar('select created_at = now() from billing_checkouts where id = ?', [$id]);
+    $atStart = fn (int $id): bool => (bool) DB::scalar(
+        'select created_at = now() and opened_xact = pg_current_xact_id() from billing_checkouts where id = ?', [$id],
+    );
 
     [$past, $pastAtStart] = DB::transaction(function () use ($c, $atStart): array {
-        $id = bhOpen($c, ['created_at' => now()->subDay()])();                       // a savepoint of this transaction
+        $id = bhOpen($c, ['created_at' => now()->subDay(), 'opened_xact' => '1'])();   // a savepoint of this transaction
 
         return [$id, $atStart($id)];
     });
     $future = bhOpen($c, ['created_at' => now()->addYear(), 'expires_at' => now()->addYears(2)])();
-    $admin = bhOpen($c, ['created_at' => now()->subYear()], 'pgsql_admin')();       // the privileged role too
+    $admin = bhOpen($c, ['created_at' => now()->subYear(), 'opened_xact' => '1'], 'pgsql_admin')();   // the privileged role too
     $recent = fn (int $id): bool => (bool) DB::scalar(
-        "select created_at between now() - interval '1 minute' and now() from billing_checkouts where id = ?", [$id],
+        "select created_at between now() - interval '1 minute' and now() and opened_xact <> '1' from billing_checkouts where id = ?", [$id],
     );
+    $openedBy = fn (int $id): string => (string) DB::table('billing_checkouts')->where('id', $id)->value(DB::raw('opened_xact::text'));
 
     expect($pastAtStart)->toBeTrue()
         ->and($recent($past))->toBeTrue()
         ->and($recent($future))->toBeTrue()
         ->and($recent($admin))->toBeTrue()
+        ->and(count(array_unique([$openedBy($past), $openedBy($future), $openedBy($admin)])))->toBe(3)    // one per opening transaction
         // and so a deadline is after the real opening, whatever created_at the writer sent
         ->and(bhMessage(bhOpen($c, ['created_at' => now()->subDays(2), 'expires_at' => now()->subDay()])))->toContain('billing_checkouts_expiry_check');
 });
@@ -331,6 +376,7 @@ it('rolls back to the guards 2121 and 2122 wrote, and builds again', function ()
         'billing_subscription_guard' => $written('2121_01_01_000000_create_billing_accounts_and_subscriptions.php', 'billing_subscription_guard'),
     ];
     $bodies = fn (): array => $admin->table('pg_proc')->whereIn('proname', array_keys($earlier))->orderBy('proname')->pluck('prosrc', 'proname')->all();
+    $column = fn (): int => (int) $admin->scalar("select count(*) from pg_attribute where attrelid = 'public.billing_checkouts'::regclass and attname = 'opened_xact' and not attisdropped");
     $checks = fn (): array => $admin->table('pg_constraint')->whereRaw("conrelid = 'public.billing_accounts'::regclass")
         ->where('conname', 'like', '%not_blank%')->orderBy('conname')->pluck('convalidated', 'conname')->all();
 
@@ -352,7 +398,7 @@ it('rolls back to the guards 2121 and 2122 wrote, and builds again', function ()
 
     try {
         $run('down');
-        $down = [$bodies(), $checks()];
+        $down = [$bodies(), $checks(), $column()];
         // a row the CHECKs refuse, written while they are gone: up() validates them and stops on it
         $admin->table('billing_accounts')->insert([
             'tenant_id' => 1, 'gateway' => 'self', 'gateway_client_ref' => 'TENANT0000000000000000001',
@@ -364,16 +410,17 @@ it('rolls back to the guards 2121 and 2122 wrote, and builds again', function ()
         $run('up');
     }
 
-    expect($down)->toBe([$earlier, []])                                                // word for word, and no CHECK left
+    expect($down)->toBe([$earlier, [], 0])                                             // word for word, no CHECK and no opened_xact left
         ->and($blocked)->toContain('billing_accounts_buyer_name_not_blank_check')
         ->and($checks())->toBe([
             'billing_accounts_buyer_name_not_blank_check' => true,
             'billing_accounts_company_address_not_blank_check' => true,
             'billing_accounts_invoice_email_not_blank_check' => true,
         ])
+        ->and($column())->toBe(1)
         ->and($bodies()['billing_subscription_guard'])->toContain('price_from > clock_timestamp()')
-        ->and($bodies()['billing_checkout_guard'])->toContain('NEW.created_at := now();')
-        ->and($bodies()['billing_checkout_line_guard'])->toContain('checkout_opened <> now()');
+        ->and($bodies()['billing_checkout_guard'])->toContain('NEW.opened_xact := pg_current_xact_id();')
+        ->and($bodies()['billing_checkout_line_guard'])->toContain('checkout_xact <> pg_current_xact_id() OR checkout_opened <> now()');
 
     $c = bhCatalog();
     $id = bhOpen($c)();
