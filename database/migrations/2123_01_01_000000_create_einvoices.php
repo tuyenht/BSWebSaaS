@@ -16,16 +16,17 @@ use Illuminate\Support\Facades\DB;
  *    app). The provider is Bkav (a CHECK: phase 1 issues by hand, phase 2 by API, the same provider); its
  *    own reference comes later (NULL until the provider gives one, then unique per provider). The status
  *    moves requested → issued or failed, and failed → requested (asked again) or issued; issued is final.
- *    An issued invoice has its series (ký hiệu), number and issue time (not in the future); who issued it
- *    is written with that time (NULL when the API issued it). The series is upper-case printable ASCII
+ *    An issued invoice has its series (ký hiệu), number and issue time (at most 5 minutes ahead of the
+ *    database's clock, for a provider's clock that runs fast); who issued it is written with that time (NULL when the API issued it). The series is upper-case printable ASCII
  *    (its full format is not checked until ND 254/2026, which replaced ND 123/2020, is read: spec §12.5),
  *    the number 1..99 999 999, and a typed (provider, series, number) is never entered twice; the
  *    provider's reference and the lookup code are printable ASCII, the lookup link https. The buyer's
  *    invoice data (a JSON object of at most 4 KB, with the keys of billing_accounts: buyer_kind person or
  *    company, buyer_name and invoice_email not blank, and for a company tax_code and address) can be put
  *    right while the invoice is requested or failed, and is frozen once it is issued. An adjustment
- *    carries its signed amounts before tax and of tax, not both zero; an original or a replacement
- *    carries neither (it bills the checkout's totals).
+ *    carries its signed amounts before tax and of tax, both zero when it puts right information only
+ *    (the buyer's tax code or address, a description); an original or a replacement carries neither (it
+ *    bills the checkout's totals).
  *    No site_id (the checkout's): platform-wide (D6), like billing_checkout_lines, so no row-level
  *    security and nothing to except in tests/Feature/Tenancy/RlsCoverageTest.php. Only the Billing
  *    module names this table (tests/Arch/BillingMoneyTablesChokepointTest.php).
@@ -44,15 +45,18 @@ use Illuminate\Support\Facades\DB;
  *    adjustment amounts and created_at. The provider's reference and the stored XML are set once. Status
  *    moves only as above. An issued invoice is final except its XML key (set once), who issued it and who
  *    corrected it (each cleared only once that account is gone: the foreign key's SET NULL, the 2110
- *    rule), and one correction: its series, number and lookup code can be typed again once, naming who
- *    did it; the guard itself records the values it replaced (corrected_from) and when (corrected_at), so
- *    neither can be written by hand, and a second correction is refused.
+ *    rule), a lookup code or link left out at issue (filled in once each, not a correction; once given,
+ *    never cleared), and one correction: its series, number, lookup code and lookup link can be typed
+ *    again once, naming who did it; the guard itself records the values it replaced (corrected_from) and
+ *    when (corrected_at), so neither can be written by hand, and a second correction is refused.
  *
  * Rules for the Billing Actions that will write this table:
  *  - lock the checkout (FOR UPDATE or FOR NO KEY UPDATE) before any invoice of it, never an invoice
  *    first: the guard takes the checkout when an invoice is added or a replacement or an adjustment moves
  *    to requested or issued, after the invoice row an UPDATE has already locked, so an Action that took
- *    the invoice first deadlocks (40P01) against one that took the checkout first;
+ *    the invoice first deadlocks (40P01) against one that took the checkout first. One shared helper
+ *    locks the checkout, then the invoice, and every invoice UPDATE goes through it, one invoice per
+ *    statement; a bulk «ask again» locks all its checkouts first, in id order; a 40P01 is retried;
  *  - run at READ COMMITTED (never REPEATABLE READ or SERIALIZABLE): the guard's checks after the lock
  *    wait must see what the other writer committed;
  *  - request the original invoice in the transaction that applies the payment (ApplyPaidCheckout), so
@@ -64,9 +68,12 @@ use Illuminate\Support\Facades\DB;
  *  - normalize what staff type before writing it (series upper case, no space; reference and lookup
  *    code trimmed, printable ASCII) and turn the refusals (23505 on a number already entered, 23514 with
  *    the guard's message) into plain reasons for staff;
- *  - have staff check the series, number and lookup code against Bkav before marking an invoice issued:
- *    once issued they can be put right only once (the correction), and a wrong legal invoice is
- *    corrected by a replacement or an adjustment invoice, as the law has it;
+ *  - have staff check the series, number, lookup code and link against Bkav before marking an invoice
+ *    issued: once issued they can be put right only once (the correction), and a wrong legal invoice is
+ *    corrected by a replacement or an adjustment invoice (an adjustment of zero amounts for information
+ *    only), as the law has it. Two invoices typed with each other's numbers cannot be swapped by the
+ *    correction (the UNIQUE is checked per row, and a stop-gap number would use the one correction up):
+ *    that case goes to the admin runbook;
  *  - write the Audit log when staff type a number or a lookup code, and when they correct one (spec
  *    §13.3), and e-mail the customer only after the transaction commits;
  *  - read invoices on the website side («Thanh toán & hóa đơn») only through billing_checkouts, filtered
@@ -75,15 +82,17 @@ use Illuminate\Support\Facades\DB;
  *    up only inside that filter.
  *
  * Departures from the step plan, each reported on the PR: the adjustment CHECK checks each amount on
- * its own (the plan's form lets an original carry one adjustment amount) and refuses two zero amounts;
+ * its own (the plan's form lets an original carry one adjustment amount), and an adjustment may be zero
+ * (information only);
  * replacements and adjustments only of an original or a replacement; one live replacement per invoice
  * (a failed one does not count) and never a live replacement and a live adjustment of one invoice; the
  * adjustments never take the checkout's invoiced amount below zero; the guard locks the checkout; the
  * provider's reference set once; printable ASCII on the reference, series and lookup code, and an
- * upper-case series; who issued an invoice only on an issued one; no issue time in the future; the
- * buyer's data keyed as in billing_accounts and editable until issued; one recorded correction of an
- * issued invoice's series, number and lookup code (the spec says an issued number is never typed
- * again); the id frozen and UPDATE granted per column, not on the table.
+ * upper-case series; who issued an invoice only on an issued one; no issue time more than 5 minutes
+ * ahead; the buyer's data keyed as in billing_accounts and editable until issued; one recorded
+ * correction of an issued invoice's series, number, lookup code and link, and a lookup code or link
+ * left out at issue filled in once (the spec says an issued number is never typed again); the id frozen
+ * and UPDATE granted per column, not on the table.
  *
  * Keys and indexes: the checkout key is served by (checkout_id, id) (the partial UNIQUE of originals
  * does not serve a key: its predicate leaves rows out), the self key by (replaces_id) for the rows that
@@ -170,12 +179,11 @@ return new class extends Migration
                 CONSTRAINT einvoices_issued_check CHECK (status <> 'issued' OR (series IS NOT NULL AND number IS NOT NULL)),
                 CONSTRAINT einvoices_issued_at_check CHECK ((status = 'issued') = (issued_at IS NOT NULL) AND (issued_by IS NULL OR issued_at IS NOT NULL)),
                 -- each amount on its own: an original or a replacement carries neither
+                -- (both zero: an adjustment of information only, the way left once an invoice is adjusted)
                 CONSTRAINT einvoices_adjust_check CHECK (
                     (kind = 'adjustment') = (adjust_net_vnd IS NOT NULL)
                     AND (kind = 'adjustment') = (adjust_vat_vnd IS NOT NULL)
-                ),
-                -- an adjustment changes some money (a change of the buyer's data is a replacement)
-                CONSTRAINT einvoices_adjust_amount_check CHECK (adjust_net_vnd <> 0 OR adjust_vat_vnd <> 0)
+                )
             );
             CREATE UNIQUE INDEX einvoices_one_original ON public.einvoices (checkout_id) WHERE kind = 'original';
             -- a failed replacement does not stand in the way of another (asking it again then hits this)
@@ -190,8 +198,9 @@ return new class extends Migration
             -- while one is added or a replacement or an adjustment moves to requested or issued, and then one
             -- invoice is never replaced and adjusted at once and the adjustments never take the checkout's
             -- invoiced amount below zero; what it is never changes; its reference and XML are set once; it
-            -- moves only forward, never issued in the future, and once issued changes only its XML key, who
-            -- issued or corrected it, and once its series, number and lookup code (the correction).
+            -- moves only forward, never issued more than 5 minutes ahead, and once issued changes only its
+            -- XML key, who issued or corrected it, a lookup code or link left out (filled in once), and once
+            -- its series, number, lookup code and link (the correction).
             CREATE FUNCTION public.billing_einvoice_guard() RETURNS trigger
                 LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $fn$
             DECLARE
@@ -235,8 +244,21 @@ return new class extends Migration
                         RAISE EXCEPTION 'billing: invoice % cannot move from % to %', OLD.id, OLD.status, NEW.status USING ERRCODE = 'check_violation';
                     END IF;
                     IF OLD.status = 'issued' THEN
+                        -- a lookup code or link left out at issue is filled in once, which is no correction;
+                        -- once given it is never cleared (so filled in once only)
+                        IF (OLD.lookup_code IS NOT NULL AND NEW.lookup_code IS NULL) OR (OLD.lookup_url IS NOT NULL AND NEW.lookup_url IS NULL) THEN
+                            RAISE EXCEPTION 'billing: invoice % keeps its lookup code and link once given', OLD.id USING ERRCODE = 'check_violation';
+                        END IF;
+                        IF OLD.lookup_code IS NULL THEN
+                            kept := kept || ARRAY['lookup_code'];
+                        END IF;
+                        IF OLD.lookup_url IS NULL THEN
+                            kept := kept || ARRAY['lookup_url'];
+                        END IF;
                         -- one correction of what staff typed, recorded by the guard (never by the writer)
-                        correcting := (NEW.series, NEW.number, NEW.lookup_code) IS DISTINCT FROM (OLD.series, OLD.number, OLD.lookup_code);
+                        correcting := (NEW.series, NEW.number) IS DISTINCT FROM (OLD.series, OLD.number)
+                            OR (OLD.lookup_code IS NOT NULL AND NEW.lookup_code IS DISTINCT FROM OLD.lookup_code)
+                            OR (OLD.lookup_url IS NOT NULL AND NEW.lookup_url IS DISTINCT FROM OLD.lookup_url);
                         IF correcting THEN
                             IF OLD.corrected_at IS NOT NULL THEN
                                 RAISE EXCEPTION 'billing: invoice % has been corrected once, it is not corrected again', OLD.id USING ERRCODE = 'check_violation';
@@ -244,11 +266,12 @@ return new class extends Migration
                             IF NEW.corrected_by IS NULL THEN
                                 RAISE EXCEPTION 'billing: the correction of invoice % names who made it', OLD.id USING ERRCODE = 'check_violation';
                             END IF;
-                            NEW.corrected_from := jsonb_build_object('series', OLD.series, 'number', OLD.number, 'lookup_code', OLD.lookup_code);
+                            NEW.corrected_from := jsonb_build_object('series', OLD.series, 'number', OLD.number, 'lookup_code', OLD.lookup_code,
+                                'lookup_url', OLD.lookup_url);
                             NEW.corrected_at := clock_timestamp();
-                            kept := kept || ARRAY['series', 'number', 'lookup_code', 'corrected_at', 'corrected_from'];
+                            kept := kept || ARRAY['series', 'number', 'lookup_code', 'lookup_url', 'corrected_at', 'corrected_from'];
                         END IF;
-                        -- the issue time, lookup link, buyer data and the rest are never typed again
+                        -- the issue time, buyer data and the rest are never typed again
                         IF (to_jsonb(NEW) - kept) IS DISTINCT FROM (to_jsonb(OLD) - kept) THEN
                             RAISE EXCEPTION 'billing: invoice % is issued for good, only its XML can be added', OLD.id USING ERRCODE = 'check_violation';
                         END IF;
@@ -266,7 +289,8 @@ return new class extends Migration
                         AND (NEW.corrected_by IS NOT NULL OR EXISTS (SELECT 1 FROM public.users u WHERE u.id = OLD.corrected_by)) THEN
                         RAISE EXCEPTION 'billing: invoice % keeps who corrected it', OLD.id USING ERRCODE = 'check_violation';
                     END IF;
-                    IF goes_issued AND NEW.issued_at > clock_timestamp() THEN
+                    -- 5 minutes for a provider's clock that runs fast; a wrong day or time zone is still refused
+                    IF goes_issued AND NEW.issued_at > clock_timestamp() + interval '5 minutes' THEN
                         RAISE EXCEPTION 'billing: invoice % cannot be issued in the future', OLD.id USING ERRCODE = 'check_violation';
                     END IF;
                 END IF;
