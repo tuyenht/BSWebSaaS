@@ -70,6 +70,18 @@
              this.aiPending = [];
          },
      }" @endif>
+    @if ($aiBar['locked'] ?? false)
+        {{-- board 09 #spe-ai-lock: above the bar while the plan gives no AI words, what the assistant does and that the
+             plan has none; «Xem gói nâng cấp» for a member who manages the website (the platform's support mailbox, as
+             every plan lock leads today) --}}
+        <div id="spe-ai-lock" role="note" class="flex flex-wrap items-center gap-2 rounded-md border border-border bg-surface-muted px-3 py-2 text-small leading-normal text-text" data-ai-lock-band>
+            <x-bs-admin::icon name="ri-sparkling-2" :class="$glyph.' text-text-muted'" />
+            <span class="min-w-0 flex-[1_1_200px]">{{ __('catalog.ai.lock_banner') }}</span>
+            @if ($planOn)
+                <x-bs-admin::plan-lock icon="ri-vip-crown" data-ai-lock-plan />
+            @endif
+        </div>
+    @endif
     @if ($aiRuns)
         {{-- the run's job card (board 07 «.jb»): what runs, how far, «Hủy»; gone once the run ends or is cancelled --}}
         <x-bs-admin::job-card tone="wait" icon="ri-loader-4" :spin="true" x-show="aiBusy && ! aiStop" x-cloak data-ai-job>
@@ -91,12 +103,13 @@
     @if ($aiBar['locked'] ?? false)
         {{-- board 09 «Dịch — đang khóa»: the plan gives no AI words; the line under it says so, with «Xem gói
              nâng cấp» for a member who manages the website (where a website asks for a higher plan today: the
-             platform's support mailbox, as every plan lock does) --}}
+             platform's support mailbox, as every plan lock does). Pressed, it says why in a message that stays
+             until it is closed, with the lock (board 09 SG16) --}}
         <x-slot:actions>
             <span class="inline-flex min-w-0 max-w-full flex-col items-end gap-1 has-[a]:mb-2">
                 <x-bs-admin::button variant="soft" color="primary" size="sm" class="whitespace-nowrap" data-ai-locked
                                     aria-label="{{ __('catalog.ai.lock_aria') }}" title="{{ $aiWhy }}" aria-describedby="lb-ai-lk" aria-disabled="true"
-                                    x-on:click="$dispatch('bs-toast', { text: {{ Js::from(__($planOn ? 'catalog.ai.lock_toast' : 'catalog.ai.lock_note')) }} })">
+                                    x-on:click="$dispatch('bs-toast', { text: {{ Js::from(__($planOn ? 'catalog.ai.lock_toast' : 'catalog.ai.lock_note')) }}, icon: {{ Js::from(\Illuminate\Support\Facades\Blade::render('<x-bs-admin::icon name="ri-lock-2" class="size-4" />')) }}, stay: true, close: {{ Js::from(__('admin.close')) }} })">
                     <x-bs-admin::icon name="ri-lock-2" :class="$glyph" />{{ __('catalog.ai.short') }}
                 </x-bs-admin::button>
                 <span class="flex flex-col items-end text-end text-caption leading-normal text-text-muted [overflow-wrap:anywhere]" id="lb-ai-lk">

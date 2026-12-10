@@ -4,14 +4,18 @@ use App\Modules\Admin\Livewire\Catalog\Editor;
 use App\Modules\Admin\Support\Ai\AiWordQuota;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Models\ProductTranslation;
+use App\Modules\Catalog\Models\ProductTranslationDraft;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Cms\Models\Taxonomy;
+use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Shared\Ai\TextTranslationAgent;
 use App\Modules\Tenancy\Context\SiteLocale as SiteLanguages;
 use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Models\SiteLocale;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -20,10 +24,15 @@ use Livewire\Livewire;
 
 /*
  * «Dịch sang N ngôn ngữ» / «Dịch bản X» of the product editor (board 09): the SAVED default-language
- * version translated by AI (laravel/ai, faked here — never a real call) into an EMPTY version, the
- * month's AI words charged exactly as the post editor's, behind the same gate as a save (the catalog
- * module, update on the stored product). While the plan gives no AI words the bar draws the board's
- * «Dịch — đang khóa». The AI is on only with the provider's key (phpunit.xml forces it empty).
+ * version translated by AI (laravel/ai, faked here — never a real call) into a DRAFT of an empty
+ * language (product_translation_drafts), never the version visitors see and never an address; the
+ * month's AI words charged exactly as the post editor's, once, when the draft is written. The editor
+ * opens that language on its draft («Bản nháp»), «Lưu nháp» keeps it a draft and «Đăng» copies it into
+ * the visible version (with its address while the product is published) and deletes it; a link taken
+ * in that language stops it and keeps the draft. Every endpoint sits behind the gate of a save (the
+ * catalog module, update on the stored product, the member's category limits). While the plan gives no
+ * AI words the editor draws the board's lock. The AI is on only with the provider's key (phpunit.xml
+ * forces it empty).
  */
 
 beforeEach(function (): void {
@@ -99,7 +108,11 @@ function paitReturned(Testable $c): mixed
     return $c->effects['returns'][0] ?? null;
 }
 
-/** A JSON action that threw answers no result, only a status the browser reads as a failure. */
+/**
+ * A JSON action that threw answers no result, only a status the browser reads as a failure: the code of
+ * an HTTP refusal (abort 403/404), 500 for any other exception (the policy's AuthorizationException, a
+ * product not found) — Livewire's SupportJson.
+ */
 function paitThrew(Testable $c): ?int
 {
     return paitReturned($c) === null ? ($c->effects['returnsMeta'][0]['status'] ?? null) : null;
@@ -110,25 +123,43 @@ function paitVersion(Product $product, string $locale): ?ProductTranslation
     return ProductTranslation::query()->where('product_id', $product->id)->where('locale', $locale)->first();
 }
 
+function paitDraft(Product $product, string $locale): ?ProductTranslationDraft
+{
+    return ProductTranslationDraft::query()->where('product_id', $product->id)->where('locale', $locale)->first();
+}
+
+/** A draft of $locale as AI leaves one (inside the current site). */
+function paitMakeDraft(Product $product, string $locale, string $slug = 'alloy-drill-bit'): ProductTranslationDraft
+{
+    return ProductTranslationDraft::query()->create(['product_id' => $product->id, 'locale' => $locale, 'name' => 'Alloy drill bit', 'slug' => $slug,
+        'summary' => 'Fast steel drilling', 'description' => '<p>Durable bit</p>', 'seo_title' => 'Drill bit', 'seo_description' => 'Buy drill bits']);
+}
+
+function paitRoutes(Product $product, string $locale): int
+{
+    return SiteRoute::query()->where('product_id', $product->id)->where('locale', $locale)->count();
+}
+
 /** The AI words of the current site's customer (tenant 1), read in the test's own transaction. */
 function paitUsed(): int
 {
     return (int) DB::table('ai_usage_monthly')->where('tenant_id', 1)->sum('words_used');
 }
 
-it('translates the saved source into one empty version, charging the words sent as the post editor does', function (): void {
+it('writes the AI translation as a draft of the empty language, charging once, never the visible version or an address', function (): void {
     paitOn();
     paitFake();
     $member = paitMember();
 
     $product = app(Tenancy::class)->enter(1, function () use ($member): Product {
         paitLanguages('en', 'ja');
-        $product = paitProduct();
+        $product = paitProduct('published');
 
         $c = paitOpen($member, $product);
         expect($c->get('aiBar')['targets'])->toBe(['en', 'ja'])
             ->and($c->get('aiBar')['label'])->toBe('Dịch sang 2 ngôn ngữ')
-            ->and($c->get('aiBar')['locked'])->toBeFalse();
+            ->and($c->get('aiBar')['locked'])->toBeFalse()
+            ->and($c->get('aiBar')['tip'])->toBe(__('catalog.ai.tip', ['source' => 'Tiếng Việt']));
 
         $c = paitOpen($member, $product, 'en');
         expect($c->get('aiBar')['targets'])->toBe(['en'])
@@ -139,37 +170,61 @@ it('translates the saved source into one empty version, charging the words sent 
             ->and($result['message'])->toStartWith('Đã dịch bản Tiếng Anh — dùng ')
             ->and($result['lines'][0])->toBe('Bản Tiếng Anh: dịch 5 đoạn chữ');
 
-        $en = paitVersion($product, 'en');
-        expect($en)->not->toBeNull()
-            ->and($en->name)->toBe('EN: Mũi khoan hợp kim')
-            ->and($en->summary)->toBe('EN: Khoan thép nhanh')
-            ->and($en->seo_title)->toBe('EN: Mũi khoan giá tốt')
-            ->and($en->seo_description)->toBe('EN: Mua mũi khoan chính hãng')
-            ->and($en->description)->toBe('<p>EN: Mũi khoan <strong>EN: bền</strong></p>')
-            ->and($en->slug)->toStartWith('en-mui-khoan-hop-kim');
+        $draft = paitDraft($product, 'en');
+        expect($draft)->not->toBeNull()
+            ->and($draft->name)->toBe('EN: Mũi khoan hợp kim')
+            ->and($draft->summary)->toBe('EN: Khoan thép nhanh')
+            ->and($draft->seo_title)->toBe('EN: Mũi khoan giá tốt')
+            ->and($draft->seo_description)->toBe('EN: Mua mũi khoan chính hãng')
+            ->and($draft->description)->toBe('<p>EN: Mũi khoan <strong>EN: bền</strong></p>')
+            ->and($draft->slug)->toStartWith('en-mui-khoan-hop-kim')
+            // nothing visitors could reach: no visible version, no address, though the product is published
+            ->and(paitVersion($product, 'en'))->toBeNull()
+            ->and(paitRoutes($product, 'en'))->toBe(0);
 
-        // one call; the words of the texts sent are charged, as AiWordQuota counts them for every editor
+        // one call; the words of the texts sent are charged once, as AiWordQuota counts them for every editor
         TextTranslationAgent::assertPromptedTimes(1);
         expect(paitUsed())->toBe(AiWordQuota::words(paitSent()))
-            ->and(paitVersion($product, 'ja'))->toBeNull()
+            ->and(paitDraft($product, 'ja'))->toBeNull()
             ->and(paitVersion($product, 'vi')->name)->toBe('Mũi khoan hợp kim');
+
+        // a language with a draft is not empty: asked again, nothing is called or charged
+        $again = paitOpen($member, $product, 'en')->call('aiTranslate', 'en');
+        expect(paitReturned($again)['ok'])->toBeFalse()
+            ->and(paitReturned($again)['message'])->toBe(__('entries.ai.err_filled', ['lang' => 'Tiếng Anh']))
+            ->and(paitUsed())->toBe(AiWordQuota::words(paitSent()));
+        TextTranslationAgent::assertPromptedTimes(1);
 
         return $product;
     });
 
-    // marked «AI vừa dịch — chưa kiểm» (written once the request's transaction commits) until a save there
+    // the language opens on its draft, marked «Bản nháp» and «AI vừa dịch — chưa kiểm» until a save there,
+    // which keeps it a draft
     app(Tenancy::class)->enter(1, function () use ($member, $product): void {
         $c = paitOpen($member, $product, 'en');
-        expect(array_keys($c->get('aiMarks')))->toBe(['en'])
-            ->and(collect($c->get('langBar'))->firstWhere('code', 'en')['kind'])->toBe('ai');
-        $c->set('name', 'Alloy drill bit')->call('save')->assertHasNoErrors();
+        expect($c->get('langDraft'))->toBeTrue()
+            ->and($c->get('name'))->toBe('EN: Mũi khoan hợp kim')
+            ->and($c->get('liveUrl'))->toBeNull()
+            ->and($c->viewData('publishCard')['status'])->toBe('draft')
+            ->and($c->viewData('publishCard')['chip'])->toBe(__('catalog.ed.chip_draft'))
+            ->and($c->viewData('publishCard')['seen'])->toBe(__('catalog.ed.seen_lang_draft', ['lang' => 'Tiếng Anh']))
+            ->and($c->viewData('actions'))->toBe(['secondary' => __('catalog.ed.save_draft'), 'primary' => __('catalog.ed.publish'), 'primaryAction' => 'publishDraft', 'primaryIcon' => 'ri-global'])
+            ->and(array_keys($c->get('aiMarks')))->toBe(['en'])
+            ->and(collect($c->get('langBar'))->firstWhere('code', 'en')['kind'])->toBe('ai')
+            ->and(collect($c->get('langBar'))->firstWhere('code', 'en')['live'])->toBeFalse();
+        $c->set('name', 'Alloy drill bit')->call('save')->assertHasNoErrors()
+            ->assertDispatched('bs-toast', fn (string $name, array $params): bool => str_starts_with((string) $params['text'], 'Đã lưu nháp lúc'));
+
+        expect(paitDraft($product, 'en')->name)->toBe('Alloy drill bit')
+            ->and(paitVersion($product, 'en'))->toBeNull()
+            ->and(paitRoutes($product, 'en'))->toBe(0);
     });
     app(Tenancy::class)->enter(1, function () use ($member, $product): void {
         expect(paitOpen($member, $product, 'en')->get('aiMarks'))->toBe([]);
     });
 });
 
-it('translates every empty language in parts, each charged the same words, and gives a published product its address', function (): void {
+it('translates every empty language in parts into drafts, each charged the same words, with no address', function (): void {
     paitOn();
     paitFake();
     // a part's slot is let go when its request commits: two parts in one test transaction need two
@@ -193,11 +248,132 @@ it('translates every empty language in parts, each charged the same words, and g
             expect($part['ok'] ? 'ok' : $part['message'])->toBe('ok')->and($part['words'])->toBe(AiWordQuota::words(paitSent()));
         }
 
-        expect(paitVersion($product, 'en')->name)->toBe('EN: Mũi khoan hợp kim')
-            ->and(paitVersion($product, 'ja')->name)->toBe('EN: Mũi khoan hợp kim')
+        expect(paitDraft($product, 'en')->name)->toBe('EN: Mũi khoan hợp kim')
+            ->and(paitDraft($product, 'ja')->name)->toBe('EN: Mũi khoan hợp kim')
             ->and(paitUsed())->toBe(2 * AiWordQuota::words(paitSent()))
-            ->and(SiteRoute::query()->where('product_id', $product->id)->whereIn('locale', ['en', 'ja'])->count())->toBe(2);
+            ->and(ProductTranslation::query()->where('product_id', $product->id)->whereIn('locale', ['en', 'ja'])->count())->toBe(0)
+            ->and(SiteRoute::query()->where('product_id', $product->id)->whereIn('locale', ['en', 'ja'])->count())->toBe(0);
         TextTranslationAgent::assertPromptedTimes(2);
+    });
+});
+
+it('publishes a draft with «Đăng»: the visible version and its address on a published product, then no draft', function (): void {
+    $member = paitMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        paitLanguages('en');
+        $product = paitProduct('published');
+        paitMakeDraft($product, 'en');
+
+        $c = paitOpen($member, $product, 'en')->set('summary', 'Fast steel drilling, checked')->call('publishDraft')->assertHasNoErrors();
+
+        $en = paitVersion($product, 'en');
+        $route = SiteRoute::query()->where('product_id', $product->id)->where('locale', 'en')->first();
+        expect($en)->not->toBeNull()
+            ->and($en->name)->toBe('Alloy drill bit')
+            ->and($en->slug)->toBe('alloy-drill-bit')
+            ->and($en->summary)->toBe('Fast steel drilling, checked')
+            ->and($en->description)->toBe('<p>Durable bit</p>')
+            ->and($en->seo_title)->toBe('Drill bit')
+            ->and($route)->not->toBeNull()
+            ->and($route->path)->toBe('/alloy-drill-bit')
+            ->and(paitDraft($product, 'en'))->toBeNull()
+            ->and($c->get('langDraft'))->toBeFalse()
+            ->and($c->get('liveUrl'))->toEndWith('alloy-drill-bit')
+            ->and($c->viewData('actions')['primaryAction'])->toBe('save');
+        $c->assertDispatched('bs-toast', fn (string $name, array $params): bool => $params['text'] === __('catalog.ed.toast_lang_published', ['lang' => 'Tiếng Anh', 'url' => $c->get('liveUrl')]));
+        // the source version is untouched
+        expect(paitVersion($product, 'vi')->name)->toBe('Mũi khoan hợp kim');
+    });
+});
+
+it('publishes a draft of a product still in draft without any address, and says visitors do not see it yet', function (): void {
+    $member = paitMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        paitLanguages('en');
+        $product = paitProduct('draft');
+        paitMakeDraft($product, 'en');
+
+        $c = paitOpen($member, $product, 'en')->call('publishDraft')->assertHasNoErrors()
+            ->assertDispatched('bs-toast', fn (string $name, array $params): bool => $params['text'] === __('catalog.ed.toast_lang_published_hidden', ['lang' => 'Tiếng Anh']));
+
+        expect(paitVersion($product, 'en')?->name)->toBe('Alloy drill bit')
+            ->and(paitRoutes($product, 'en'))->toBe(0)
+            ->and(paitDraft($product, 'en'))->toBeNull()
+            ->and($c->get('liveUrl'))->toBeNull()
+            ->and(Product::query()->whereKey($product->id)->value('status'))->toBe('draft');
+    });
+});
+
+it('keeps the draft and says so on the link when «Đăng» finds the link taken in that language', function (): void {
+    $member = paitMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        paitLanguages('en');
+        $other = paitProduct('published');
+        $other->translations()->create(['locale' => 'en', 'name' => 'Other bit', 'slug' => 'alloy-drill-bit']);
+        $product = paitProduct('published');
+        paitMakeDraft($product, 'en');
+
+        $c = paitOpen($member, $product, 'en')->call('publishDraft')->assertHasErrors(['slug']);
+        expect($c->errors()->first('slug'))->toBe(__('catalog.slug_taken'))
+            ->and($c->get('langDraft'))->toBeTrue()
+            ->and(paitVersion($product, 'en'))->toBeNull()
+            ->and(paitRoutes($product, 'en'))->toBe(0)
+            ->and(paitDraft($product, 'en')?->slug)->toBe('alloy-drill-bit')
+            ->and(paitDraft($product, 'en')?->name)->toBe('Alloy drill bit')
+            ->and(paitVersion($other, 'en')->name)->toBe('Other bit');
+
+        // a free link and it goes through
+        $c->set('slug', 'alloy-drill-bit-2')->call('publishDraft')->assertHasNoErrors();
+        expect(paitVersion($product, 'en')?->slug)->toBe('alloy-drill-bit-2')->and(paitDraft($product, 'en'))->toBeNull();
+    });
+});
+
+it('keeps the draft of a language the website turned off and refuses to publish it', function (): void {
+    $member = paitMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        paitLanguages('en');
+        $product = paitProduct('published');
+        paitMakeDraft($product, 'en');
+        $c = paitOpen($member, $product, 'en');
+
+        SiteLocale::query()->where('locale', 'en')->update(['enabled' => false, 'is_public' => false]);
+        app(SiteLanguages::class)->forget();
+
+        $c->call('publishDraft')->assertHasNoErrors()
+            ->assertDispatched('bs-toast', fn (string $name, array $params): bool => $params['text'] === __('catalog.ed.draft_lang_off', ['lang' => 'Tiếng Anh']) && $params['stay'] === true);
+        expect(paitVersion($product, 'en'))->toBeNull()
+            ->and(paitRoutes($product, 'en'))->toBe(0)
+            ->and(paitDraft($product, 'en')?->name)->toBe('Alloy drill bit');
+    });
+});
+
+it('never touches a version a member wrote: a filled language is refused before the AI is called', function (): void {
+    paitOn();
+    paitFake();
+    $member = paitMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        paitLanguages('en', 'ja');
+        $product = paitProduct('published');
+        // a version written by hand that fills only its Google title: not empty
+        $product->translations()->create(['locale' => 'en', 'name' => '', 'slug' => '', 'seo_title' => 'Hand-written title']);
+
+        expect(paitOpen($member, $product)->get('aiBar')['targets'])->toBe(['ja']);
+        $c = paitOpen($member, $product, 'en')->call('aiTranslate', 'en');
+        expect(paitReturned($c)['ok'])->toBeFalse()
+            ->and(paitReturned($c)['message'])->toBe(__('entries.ai.err_filled', ['lang' => 'Tiếng Anh']));
+        $part = paitReturned(paitOpen($member, $product)->call('aiTranslatePart', 'en'));
+        expect($part['ok'])->toBeFalse()
+            ->and($part['message'])->toBe(__('entries.ai.err_filled', ['lang' => 'Tiếng Anh']))
+            ->and(paitVersion($product, 'en')->seo_title)->toBe('Hand-written title')
+            ->and(paitVersion($product, 'en')->name)->toBe('')
+            ->and(paitDraft($product, 'en'))->toBeNull()
+            ->and(paitUsed())->toBe(0);
+        TextTranslationAgent::assertNeverPrompted();
     });
 });
 
@@ -217,16 +393,19 @@ it('refuses past the month\'s AI words in plain words, calling nothing, writing 
         expect(paitReturned($c)['ok'])->toBeFalse()
             ->and(paitReturned($c)['message'])->toStartWith('Cần ')
             ->and(paitReturned($c)['message'])->toContain('chỉ còn 5 từ')
+            ->and(paitDraft($product, 'en'))->toBeNull()
             ->and(paitVersion($product, 'en'))->toBeNull()
             ->and(paitUsed())->toBe(0);
-        expect(paitReturned(paitOpen($member, $product)->call('aiTranslatePart', 'en'))['ok'])->toBeFalse()
-            ->and(paitVersion($product, 'en'))->toBeNull()
+        $part = paitReturned(paitOpen($member, $product)->call('aiTranslatePart', 'en'));
+        expect($part['ok'])->toBeFalse()
+            ->and($part['message'])->toContain('chỉ còn 5 từ')
+            ->and(paitDraft($product, 'en'))->toBeNull()
             ->and(paitUsed())->toBe(0);
         TextTranslationAgent::assertNeverPrompted();
     });
 });
 
-it('draws «Dịch — đang khóa» while the plan gives no AI words, and refuses, calling and charging nothing', function (): void {
+it('draws the board\'s lock while the plan gives no AI words, and refuses, calling and charging nothing', function (): void {
     paitOn();
     paitFake();
     $member = paitMember();
@@ -244,17 +423,22 @@ it('draws «Dịch — đang khóa» while the plan gives no AI words, and refus
         expect($html)->toContain('data-ai-locked')
             ->and($html)->toContain(__('catalog.ai.lock_aria'))
             ->and($html)->toContain(__('catalog.ai.lock_note'))
+            // board 09 #spe-ai-lock above the bar
+            ->and($html)->toContain('id="spe-ai-lock"')
+            ->and($html)->toContain(e(__('catalog.ai.lock_banner')))
             ->and($html)->not->toContain('data-ai-translate')
             // «Xem gói nâng cấp» only for who manages the website
-            ->and($html)->not->toContain('data-ai-plan');
-        expect(paitOpen($owner, $product)->html())->toContain('data-ai-plan');
+            ->and($html)->not->toContain('data-ai-plan')
+            ->and($html)->not->toContain('data-ai-lock-plan');
+        $ownerHtml = paitOpen($owner, $product)->html();
+        expect($ownerHtml)->toContain('data-ai-plan')->toContain('data-ai-lock-plan');
 
         $c->call('aiTranslate', 'en');
         expect(paitReturned($c)['ok'])->toBeFalse()
             ->and(paitReturned($c)['message'])->toBe(__('catalog.ai.locked'));
         expect(paitReturned(paitOpen($member, $product)->call('aiTranslatePlan', ['en']))['message'])->toBe(__('catalog.ai.locked'))
-            ->and(paitReturned(paitOpen($member, $product)->call('aiTranslatePart', 'en'))['ok'])->toBeFalse()
-            ->and(paitVersion($product, 'en'))->toBeNull()
+            ->and(paitReturned(paitOpen($member, $product)->call('aiTranslatePart', 'en'))['message'])->toBe(__('catalog.ai.locked'))
+            ->and(paitDraft($product, 'en'))->toBeNull()
             ->and(paitUsed())->toBe(0);
         TextTranslationAgent::assertNeverPrompted();
     });
@@ -268,14 +452,83 @@ it('refuses a member who may only read the product, and draws no button for them
     app(Tenancy::class)->enter(1, function () use ($reader): void {
         paitLanguages('en');
         $product = paitProduct();
+        paitMakeDraft($product, 'ja');
 
         $c = paitOpen($reader, $product);
         expect($c->get('aiBar'))->toBe([]);
         $c->call('aiTranslate', 'en')->assertForbidden();
-        // a JSON action answers the refusal as a failed status, never a result
-        expect(paitThrew(paitOpen($reader, $product)->call('aiTranslatePart', 'en')))->not->toBeNull()
-            ->and(paitThrew(paitOpen($reader, $product)->call('aiTranslatePlan', ['en'])))->not->toBeNull();
-        expect(paitVersion($product, 'en'))->toBeNull()->and(paitUsed())->toBe(0);
+        // the JSON actions: the policy's refusal (an AuthorizationException) answered as a failed status, never a result
+        expect(paitThrew(paitOpen($reader, $product)->call('aiTranslatePart', 'en')))->toBe(500)
+            ->and(paitThrew(paitOpen($reader, $product)->call('aiTranslatePlan', ['en'])))->toBe(500);
+        paitOpen($reader, $product, 'en')->call('publishDraft')->assertForbidden();
+        expect(paitDraft($product, 'en'))->toBeNull()->and(paitVersion($product, 'en'))->toBeNull()->and(paitUsed())->toBe(0);
+        TextTranslationAgent::assertNeverPrompted();
+    });
+});
+
+it('refuses a member whose category limits the product left after the form opened', function (): void {
+    paitOn();
+    paitFake();
+    $member = paitMember();
+
+    $product = app(Tenancy::class)->enter(1, function (): Product {
+        paitLanguages('en', 'ja');
+        $product = paitProduct();
+        paitMakeDraft($product, 'en');
+
+        return $product;
+    });
+    $category = (int) DB::connection('pgsql_admin')->table('product_taxonomies')->where('product_id', $product->id)->where('position', 0)->value('taxonomy_id');
+    DB::connection('pgsql_admin')->table('member_category_scopes')->insert(['site_id' => 1, 'user_id' => $member->id, 'taxonomy_id' => $category]);
+    app(TeamContext::class)->forget();
+
+    app(Tenancy::class)->enter(1, function () use ($member, $product): void {
+        app(CategoryScopes::class)->forget();
+        [$a, $b, $d, $e] = [paitOpen($member, $product)->assertOk(), paitOpen($member, $product)->assertOk(),
+            paitOpen($member, $product, 'en')->assertOk(), paitOpen($member, $product, 'en')->assertOk()];
+        expect($d->get('langDraft'))->toBeTrue();
+
+        // another member moves the product under a category outside the limits
+        $elsewhere = Taxonomy::query()->create(['vocabulary' => 'product_cat', 'position' => 1]);
+        $elsewhere->translations()->create(['locale' => 'vi', 'name' => 'Khác', 'slug' => 'khac-'.Str::lower(Str::random(6))]);
+        $product->assignCategories([$elsewhere->id]);
+        app(CategoryScopes::class)->forget();
+
+        $a->call('aiTranslate', 'ja')->assertForbidden();
+        expect(paitThrew($b->call('aiTranslatePart', 'ja')))->toBe(500);
+        $d->call('publishDraft')->assertForbidden();
+        $e->call('save')->assertForbidden();
+        expect(paitVersion($product, 'en'))->toBeNull()
+            ->and(paitDraft($product, 'en')?->name)->toBe('Alloy drill bit')
+            ->and(paitDraft($product, 'ja'))->toBeNull()
+            ->and(paitUsed())->toBe(0);
+        TextTranslationAgent::assertNeverPrompted();
+    });
+});
+
+it('refuses every write once the website no longer has the catalog', function (): void {
+    paitOn();
+    paitFake();
+    $member = paitMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        paitLanguages('en', 'ja');
+        $product = paitProduct();
+        paitMakeDraft($product, 'en');
+        [$a, $b, $c, $draft] = [paitOpen($member, $product)->assertOk(), paitOpen($member, $product)->assertOk(),
+            paitOpen($member, $product)->assertOk(), paitOpen($member, $product, 'en')->assertOk()];
+
+        DB::connection('pgsql_admin')->table('site_modules')->where('site_id', 1)->update(['enabled' => false]);
+        app()->forgetInstance(Entitlement::class);
+
+        $a->call('aiTranslate', 'ja')->assertForbidden();
+        expect(paitThrew($b->call('aiTranslatePart', 'ja')))->toBe(403)
+            ->and(paitThrew($c->call('aiTranslatePlan', ['ja'])))->toBe(403);
+        $draft->call('publishDraft')->assertForbidden();
+        expect(paitVersion($product, 'en'))->toBeNull()
+            ->and(paitDraft($product, 'en'))->not->toBeNull()
+            ->and(paitDraft($product, 'ja'))->toBeNull()
+            ->and(paitUsed())->toBe(0);
         TextTranslationAgent::assertNeverPrompted();
     });
 });
@@ -289,24 +542,59 @@ it('never reaches another website\'s product', function (): void {
     $member = $member->fresh() ?? $member;
 
     $product = app(Tenancy::class)->enter(1, function (): Product {
-        paitLanguages('en');
+        paitLanguages('en', 'ja');
+        $product = paitProduct();
+        paitMakeDraft($product, 'ja');
 
-        return paitProduct();
+        return $product;
     });
-    [$c, $d] = app(Tenancy::class)->enter(1, fn (): array => [paitOpen($member, $product), paitOpen($member, $product)]);
+    [$c, $d, $e] = app(Tenancy::class)->enter(1, fn (): array => [paitOpen($member, $product), paitOpen($member, $product), paitOpen($member, $product, 'ja')]);
 
     // the same form sent while the member works in the other website: its product is not there
-    app(Tenancy::class)->enter(2, function () use ($c, $d): void {
+    app(Tenancy::class)->enter(2, function () use ($c, $d, $e): void {
         paitLanguages('en');
         app(TeamContext::class)->forget();
         $c->call('aiTranslate', 'en')->assertNotFound();
-        expect(paitThrew($d->call('aiTranslatePart', 'en')))->not->toBeNull();
+        // the JSON action: the product not found (ModelNotFoundException) answered as a failed status
+        expect(paitThrew($d->call('aiTranslatePart', 'en')))->toBe(500);
+        $e->call('publishDraft')->assertNotFound();
     });
 
     app(Tenancy::class)->enter(1, function () use ($product): void {
-        expect(paitVersion($product, 'en'))->toBeNull()->and(paitUsed())->toBe(0);
+        expect(paitDraft($product, 'en'))->toBeNull()->and(paitVersion($product, 'en'))->toBeNull()
+            ->and(paitDraft($product, 'ja')?->name)->toBe('Alloy drill bit')->and(paitVersion($product, 'ja'))->toBeNull()
+            ->and(paitUsed())->toBe(0);
     });
     TextTranslationAgent::assertNeverPrompted();
+});
+
+it('keeps each website\'s drafts to itself in the database, for the app\'s role too', function (): void {
+    $product = app(Tenancy::class)->enter(1, function (): Product {
+        $product = paitProduct();
+        paitMakeDraft($product, 'en');
+
+        return $product;
+    });
+
+    // the app's role cannot step around row security
+    $role = DB::selectOne('select rolsuper::int as super, rolbypassrls::int as bypass from pg_roles where rolname = current_user');
+    expect((int) $role->super)->toBe(0)->and((int) $role->bypass)->toBe(0);
+
+    // outside any website nothing shows (fail closed), even to a raw query
+    expect(DB::table('product_translation_drafts')->count())->toBe(0);
+
+    app(Tenancy::class)->enter(2, function () use ($product): void {
+        expect(DB::table('product_translation_drafts')->count())->toBe(0)
+            ->and(ProductTranslationDraft::query()->count())->toBe(0);
+        // nor can website 2 write a row of website 1
+        expect(fn () => DB::transaction(fn () => DB::table('product_translation_drafts')->insert(['site_id' => 1, 'product_id' => $product->id, 'locale' => 'ja', 'name' => 'x'])))
+            ->toThrow(QueryException::class, 'row-level security');
+    });
+
+    app(Tenancy::class)->enter(1, function () use ($product): void {
+        expect(DB::table('product_translation_drafts')->count())->toBe(1)
+            ->and(paitDraft($product, 'ja'))->toBeNull();
+    });
 });
 
 it('refuses while the form holds unsaved changes: AI translates the saved version', function (): void {
@@ -320,7 +608,7 @@ it('refuses while the form holds unsaved changes: AI translates the saved versio
 
         $c = paitOpen($member, $product)->set('name', 'Chưa lưu')->call('aiTranslatePlan', ['en']);
         expect(paitReturned($c)['message'])->toBe(__('entries.ai.err_unsaved'))
-            ->and(paitVersion($product, 'en'))->toBeNull()
+            ->and(paitDraft($product, 'en'))->toBeNull()
             ->and(paitUsed())->toBe(0);
         TextTranslationAgent::assertNeverPrompted();
     });

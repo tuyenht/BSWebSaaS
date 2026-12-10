@@ -11,8 +11,8 @@ use App\Modules\Catalog\Actions\ChangeProductSlug;
 use App\Modules\Catalog\Actions\RenameProduct;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Models\ProductTranslation;
+use App\Modules\Catalog\Models\ProductTranslationDraft;
 use App\Modules\Catalog\Support\ProductSearchWords;
-use App\Modules\Cms\Routing\RouteSync;
 use App\Modules\Shared\Ai\TranslationContext;
 use App\Modules\Shared\Ai\TranslationRole;
 use App\Modules\Shared\Support\Cast;
@@ -24,12 +24,14 @@ use App\Modules\Tenancy\Context\SiteIdentity;
  * the short description, the Google title and description, and the description (formatted text, sent
  * whole as one text and sanitized like the editor's own save).
  *
- * The version is written the way a member's save in that language writes it (Catalog\Editor::
- * persistTranslation): the product row locked first (ProductSearchWords::lock), then its version, and,
- * when the product is published, its address in that language (RouteSync). A product has no draft
- * per language: it is published as a whole, so the version of a published product is on the website at
- * once, marked «AI vừa dịch — chưa kiểm» in the editor until it is saved. The link is made from the
- * translated name and made free for the language (ChangeProductSlug::fromName), an existing one kept.
+ * The version is written as a DRAFT (ProductTranslationDraft), never into the version visitors see and
+ * never with an address: the product row locked first (ProductSearchWords::lock, as every writer of a
+ * product's words takes it), then the draft. Nothing on the website reads a draft; a member publishes
+ * it from the editor with «Đăng» (Catalog\Editor::publishDraft), which takes the link's lock, makes
+ * sure the link is free and writes the address. Until it is saved the draft is marked «AI vừa dịch —
+ * chưa kiểm». A language counts as filled when its visible version or its draft holds anything
+ * (ProductLangStates::filled), so a member's own version is never written over. The link proposed is
+ * made from the translated name (ChangeProductSlug::fromName); it is checked again on publishing.
  *
  * @phpstan-import-type Saved from AiTranslatable
  * @phpstan-import-type Written from AiTranslatable
@@ -83,7 +85,7 @@ final readonly class ProductAiItem implements AiTranslatable
 
     public function filled(): array
     {
-        return array_map(static fn (array $state): int => $state['done'], ProductLangStates::read($this->product->id, false));
+        return ProductLangStates::filled($this->product->id);
     }
 
     public function partKey(string $to): string
@@ -122,30 +124,23 @@ final readonly class ProductAiItem implements AiTranslatable
             // not translated (or nothing left once sanitized): the source's description, as it is stored
             $description = $source ?? '';
         }
-        $name = Cast::string($values['name'] ?? null);
+        $name = RenameProduct::tidy(Cast::string($values['name'] ?? null));
 
-        $target = $this->product->translations()->where('locale', $to)->first()
-            ?? new ProductTranslation(['product_id' => $this->product->id, 'locale' => $to]);
-        $slug = Cast::string($target->getAttribute('slug'));
-        if (trim($slug) === '') {
-            $category = $this->product->primaryCategory();
-            $slug = app(ChangeProductSlug::class)->fromName($name, $to, $this->product->id, $category);
-            if ($slug === '') {
-                // a name that leaves no usable letter: the link of the source's name, made free the same way
-                $slug = app(ChangeProductSlug::class)->fromName(Cast::string($saved['fields']['name'] ?? null), $to, $this->product->id, $category);
-            }
+        // the language holds nothing (checked under the product row lock just before): the link is made
+        // from the translated name, else from the source's, and checked again when the draft is published
+        $category = $this->product->primaryCategory();
+        $slug = app(ChangeProductSlug::class)->fromName($name, $to, $this->product->id, $category);
+        if ($slug === '') {
+            $slug = app(ChangeProductSlug::class)->fromName(Cast::string($saved['fields']['name'] ?? null), $to, $this->product->id, $category);
         }
-        $target->fill([
+        ProductTranslationDraft::query()->updateOrCreate(['product_id' => $this->product->id, 'locale' => $to], [
             'name' => $name,
             'slug' => $slug,
             'description' => $description !== '' ? $description : null,
             'summary' => $values['summary'] ?? null,
             'seo_title' => $values['seo_title'] ?? null,
             'seo_description' => $values['seo_description'] ?? null,
-        ])->save();
-        if ($this->product->status === 'published') {
-            app(RouteSync::class)->syncProduct($this->product->id, $this->product->primaryCategory(), $to, $slug);
-        }
+        ]);
 
         return [
             'head' => Cast::string(__('entries.ai.r_prose', ['lang' => LangBar::name($to), 'texts' => $fieldsDone + ($translated ? 1 : 0)])),

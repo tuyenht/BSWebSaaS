@@ -32,7 +32,10 @@ const MEDIA_LIFECYCLE_CHOKEPOINTS = [
  * call" => what it is, with "×N" at the end when that function makes the call N times.
  */
 const MEDIA_LIFECYCLE_OTHER_MODELS = [
-    'app/Modules/Admin/Livewire/Catalog/Editor.php' => ['bringBack: $product->restore' => 'a product', 'trash: $live->delete' => 'a product draft’s live copy'],
+    'app/Modules/Admin/Livewire/Catalog/Editor.php' => [
+        'bringBack: $product->restore' => 'a product', 'trash: $live->delete' => 'a product draft’s live copy',
+        'persistTranslation: ProductTranslationDraft->delete' => 'a language’s draft once published',
+    ],
     'app/Modules/Admin/Livewire/Catalog/Index.php' => [
         'trash: $product->delete' => 'a product', 'restore: $product->restore' => 'a product',
         'undoLast: $product->restore' => 'a product', 'undoLast: $product->delete' => 'a product',
