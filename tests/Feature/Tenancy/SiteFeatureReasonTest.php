@@ -306,6 +306,26 @@ it('puts a kept value back through «Hoàn tác» as the platform kept it, its r
     expect(sfrRow(1, 'module.catalog'))->toBeNull();
 });
 
+it('keeps a value staff gave as theirs when an old «Hoàn tác» puts it back after a release step gave and lost the same value', function (): void {
+    $setter = sfrSuperAdmin();
+    $undoer = sfrSuperAdmin();
+    $other = sfrSuperAdmin();
+    $site = Site::query()->findOrFail(1);
+    app(SiteFeatures::class)->override($setter, $site, 'module.catalog', true, 'Khách mua thêm danh mục');
+    $cleared = app(SiteFeatures::class)->clear($undoer, $site, 'module.catalog');
+
+    // while the undo is still on offer, a release step keeps the same value and someone else takes it away
+    app(Tenancy::class)->enter(1, fn (): int => app(KeepSiteFeatures::class)->fill(['module.catalog' => true], false));
+    app(SiteFeatures::class)->clear($other, $site, 'module.catalog');
+
+    expect(app(SiteFeatures::class)->restore($undoer, $site, 'module.catalog', true, $cleared['putBack']))->toBeTrue()
+        ->and(sfrRow(1, 'module.catalog'))->toMatchArray(['value' => true, 'reason' => 'Khách mua thêm danh mục', 'set_by' => $setter->id])
+        ->and(last(sfrHistory(1, 'module.catalog')))->toBe(['actor' => $undoer->id, 'reason' => 'Khách mua thêm danh mục', 'value' => true]);
+
+    sfrBuyPlan($undoer->id);
+    expect(sfrRow(1, 'module.catalog'))->toMatchArray(['value' => true, 'set_by' => $setter->id]);
+});
+
 it('puts a value staff gave back through «Hoàn tác» with its reason in the history too, under who put it back', function (): void {
     $setter = sfrSuperAdmin();
     $undoer = sfrSuperAdmin();

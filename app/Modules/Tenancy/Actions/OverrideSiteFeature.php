@@ -122,8 +122,9 @@ final readonly class OverrideSiteFeature
 
         if ($putBack === null) {
             $this->recordHistory($key, $value, $actorUserId, $reason);
-        } elseif ($this->keptBeforeClear($key, $value)) {
-            // a value a release step kept, taken away and put straight back: the release step's again
+        } elseif ($putBack['set_by'] === null && $putBack['reason'] === KeepSiteFeatures::REASON && $this->keptBeforeClear($key, $value)) {
+            // a value a release step kept, taken away and put straight back: the release step's again. Only the
+            // kept row itself counts: a staff value put back after a release step gave and lost the same value stays staff's
             $this->recordHistory($key, $value, null, KeepSiteFeatures::REASON);
         } else {
             $this->recordHistory($key, $value, $actorUserId, $putBack['reason']);
