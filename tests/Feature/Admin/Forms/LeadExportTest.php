@@ -334,7 +334,7 @@ it('sends no file when its audit row cannot be written', function (): void {
     {
         public function recordOrFail(): never
         {
-            throw new \RuntimeException('audit down');
+            throw new RuntimeException('audit down');
         }
 
         /** @param  array<int, mixed>  $args */
@@ -586,12 +586,12 @@ it('starts the file with the byte-order mark even when its first read fails', fu
     $down = true;
     DB::connection()->beforeExecuting(function () use (&$down): void {
         if ($down) {
-            throw new \RuntimeException('database away');
+            throw new RuntimeException('database away');
         }
     });
 
     try {
-        expect(fn () => app(LeadCsvExport::class)->write(1, $filter, 'vi', $out))->toThrow(\RuntimeException::class);
+        expect(fn () => app(LeadCsvExport::class)->write(1, $filter, 'vi', $out))->toThrow(RuntimeException::class);
     } finally {
         $down = false;
     }
