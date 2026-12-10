@@ -74,7 +74,7 @@ final readonly class RegisterMediaUpload
                 $upload->drop();
                 throw new MediaRejectedException('in_trash');
             }
-            if (! $disk->exists($existing->storage_key) && ! $upload->copyTo($existing->storage_key)) {
+            if (! $disk->exists($existing->storage_key) && ! $upload->storeAt($existing->storage_key)) {
                 throw new MediaRejectedException('storage_failed');
             }
             $upload->drop();
@@ -85,14 +85,14 @@ final readonly class RegisterMediaUpload
             return $existing;
         }
 
-        // 7) Final opaque content-hash key under the website's code (unique within the website) + R2-internal copy with the
-        // server's own headers (the client chose the temp object's Content-Type), drop temp.
+        // 7) Final opaque content-hash key under the website's code (unique within the website); the checked bytes are
+        // written there with the server's own headers (the client chose the temp object's Content-Type), drop temp.
         $slug = MediaKey::slugFromFilename($filename);
         $finalKey = MediaKey::unique($this->prefix->forNewObject($collection), $slug, $hash, $upload->ext);
         ObjectClaims::claim($finalKey); // until the row is committed, nobody deletes what is stored there
-        // copy() returns bool on this disk ('throw' => false) — unchecked failure would persist
+        // put() returns bool on this disk ('throw' => false) — unchecked failure would persist
         // a row whose object never existed: an unrenderable orphan the picker shows as broken.
-        if (! $upload->copyTo($finalKey)) {
+        if (! $upload->storeAt($finalKey)) {
             throw new MediaRejectedException('storage_failed');
         }
         $upload->drop();
