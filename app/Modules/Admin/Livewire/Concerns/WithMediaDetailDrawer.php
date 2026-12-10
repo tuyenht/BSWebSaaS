@@ -7,9 +7,14 @@ use App\Modules\Admin\Support\MediaDeleteRights;
 use App\Modules\Admin\Support\MediaUsageLocator;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
+use App\Modules\Media\Actions\ReplaceMedia;
 use App\Modules\Media\Actions\TrashMedia;
+use App\Modules\Media\Actions\UploadMedia;
+use App\Modules\Media\Exceptions\MediaRejectedException;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Services\MediaUrlResolver;
+use App\Modules\Media\Support\MediaKey;
+use App\Modules\Media\Support\RawAddresses;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteLocale;
 use Carbon\CarbonInterface;
@@ -19,6 +24,8 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
 use Livewire\Attributes\Locked;
+use Livewire\Attributes\Renderless;
+use RuntimeException;
 
 /**
  * The media library's file detail drawer (design board 12 «Thư viện ảnh & tệp»): a picture or a
@@ -28,7 +35,8 @@ use Livewire\Attributes\Locked;
  * comes back out with «Khôi phục». Every endpoint re-checks its right: reading is media.view,
  * changing the words or the folder media.upload, the Trash the delete rights (MediaDeleteRights:
  * «own» = only this person's own unused uploads) and deleting for good media.purge (never by
- * support staff signed in for a member). The open file's ulid is the locked pointer the shared
+ * support staff signed in for a member). «Thay tệp» takes media.upload and the delete right on that
+ * file, as the file it replaces goes for good (ReplaceMedia). The open file's ulid is the locked pointer the shared
  * picker already keeps ($pickerDetailUlid), set only after a site-scoped lookup.
  *
  * «Lưu» writes only the languages whose words differ from what was stored when the drawer opened
@@ -194,6 +202,92 @@ trait WithMediaDetailDrawer
         $this->askTrash();
     }
 
+    /**
+     * «Thay tệp» for the open file, after the browser uploaded the new one under $tempKey. The old
+     * file goes for good, so it takes both the upload right and the right to delete this file
+     * (MediaDeleteRights: «own» = only this person's own unused uploads), and support staff signed in
+     * for a member never do it. $ulid is the file the browser was uploading for: when another one is
+     * open by now, nothing is replaced. With «own», a file whose address a text of the website holds
+     * counts as used here too (a product's description names no row, so the list of uses misses it).
+     */
+    public function replaceDetail(string $ulid, string $tempKey): void
+    {
+        abort_unless(Gate::allows('media.upload') && MediaDeleteRights::some(), 403);
+        app(SupportSession::class)->forbid();
+
+        $file = $ulid !== '' && $ulid === $this->pickerDetailUlid ? Media::query()->where('ulid', $ulid)->first() : null;
+        if ($file === null) {
+            $this->replaceEnded(new MediaRejectedException('replace_gone'));
+
+            return;
+        }
+        $allowed = app(MediaDeleteRights::class)->trashable(Media::query()->where('ulid', $ulid));
+        abort_unless((clone $allowed)->exists(), 403);
+
+        try {
+            $media = app(ReplaceMedia::class)->handle($allowed, $tempKey, onlyUnheld: ! MediaDeleteRights::any());
+        } catch (MediaRejectedException $e) {
+            $this->replaceEnded($e);
+
+            return;
+        } catch (RuntimeException $e) {
+            report($e);
+            $this->replaceEnded(null);
+
+            return;
+        }
+
+        $used = count(app(MediaUsageLocator::class)->usagesFor($media, app(SiteLocale::class)->default()));
+        $this->say(match (true) {
+            $used === 0 => __('media.drw.replaced'),
+            str_starts_with($media->mime, 'image/') => __('media.drw.replaced_used', ['n' => $used]),
+            default => __('media.drw.replaced_used_file', ['n' => $used]),
+        });
+        $this->dispatch('media-detail-replaced', ok: true);
+    }
+
+    /**
+     * How many places of the website hold the open file's address as plain text, for the question of
+     * «Thay tệp» (those places do not follow the row): up to RawAddresses::LIMIT, 0 also when it
+     * cannot be told in time; -1 when this person may therefore not replace it. Asked when the
+     * question opens, never at a draw of the drawer.
+     */
+    #[Renderless]
+    public function replaceHeld(string $ulid): int
+    {
+        abort_unless(Gate::allows('media.upload') && MediaDeleteRights::some(), 403);
+
+        $file = $ulid !== '' && $ulid === $this->pickerDetailUlid ? Media::query()->where('ulid', $ulid)->first(['id', 'storage_key', 'meta']) : null;
+        if ($file === null) {
+            return 0;
+        }
+        $addresses = RawAddresses::addressesOf($file->storage_key, $file->meta);
+        if (! MediaDeleteRights::any() && RawAddresses::held($addresses, ReplaceMedia::SEARCH_MS) !== false) {
+            return -1;
+        }
+
+        return RawAddresses::count($addresses, ReplaceMedia::SEARCH_MS) ?? 0;
+    }
+
+    /**
+     * The browser could not send the new file: the toast says why. $reason is one of the upload's
+     * own reason codes; anything else reads as the plain "try again".
+     */
+    public function replaceFailed(string $reason): void
+    {
+        abort_unless(Gate::allows('media.upload'), 403);
+
+        // the sentence of a copy needs the other file's name, which only the server knows
+        $known = in_array($reason, MediaRejectedException::REASONS, true) && $reason !== 'replace_duplicate' && $reason !== 'fetch_failed';
+        $this->replaceEnded($known ? new MediaRejectedException($reason) : null);
+    }
+
+    private function replaceEnded(?MediaRejectedException $why): void
+    {
+        $this->say($why?->userMessage() ?? __('media.err_unexpected'), 'error');
+        $this->dispatch('media-detail-replaced', ok: false);
+    }
+
     /** «Xóa vĩnh viễn» for the open trashed file (media.purge; never by support staff signed in for a member). */
     public function purgeDetail(): void
     {
@@ -310,6 +404,9 @@ trait WithMediaDetailDrawer
             // the places of each group beyond the ones listed (products, or any place for cover and content)
             'more' => ['product' => $more['gallery'], 'description' => $more['description'], 'cover' => $more['cover'], 'content' => $more['content']],
             'mayTrash' => $mayTrash && MediaDeleteRights::some(),
+            // «Thay tệp»: the old file goes for good, so it takes the delete right too; nothing can be
+            // chosen in the place of a file of a type no upload takes
+            'mayReplace' => $mayTrash && ($image || isset(UploadMedia::MIME_EXT[$media->mime])) && Gate::allows('media.upload') && MediaKey::disk() !== 'local',
             'mayRestore' => $mayRestore,
             'why' => $why,
             'left' => $left,

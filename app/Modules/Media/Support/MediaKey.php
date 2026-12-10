@@ -3,12 +3,13 @@
 namespace App\Modules\Media\Support;
 
 use App\Modules\Media\Exceptions\MediaKeyRejectedException;
+use App\Modules\Media\Jobs\DropFreedObjects;
 use App\Modules\Media\Models\Media;
 use App\Modules\Shared\Support\Slugger;
+use App\Modules\Tenancy\Context\CurrentSite;
 use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
 use League\Flysystem\FilesystemException;
 use LogicException;
 use RuntimeException;
@@ -77,6 +78,13 @@ final class MediaKey
      */
     public const string CLEAN_PATH_PATTERN = '#^[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)+$#D';
 
+    /**
+     * `meta` field of a row whose file was replaced: the keys it held before and when it gave each up
+     * (`[{key, at}]`, Unix time, the latest last). Not `moved_from`: these objects are no longer the
+     * row's, and naming a key here keeps no object.
+     */
+    public const string PREVIOUS_KEYS = 'previous_keys';
+
     /** A link-path slug: lowercase ASCII words joined by single dashes — never a dot or a slash. */
     public const string SLUG_PATTERN = '/^[a-z0-9]+(?:-[a-z0-9]+)*$/D';
 
@@ -126,11 +134,12 @@ final class MediaKey
     }
 
     /**
-     * Deletes the object at $key if the transaction now open rolls back (a savepoint included), and
-     * only then: for an object just stored for a row this transaction created, so a row that never
-     * commits leaves no object behind and one that commits keeps it. Outside a transaction nothing is
-     * registered (the row is already written). The delete runs after the rollback, so it makes no
-     * query; a re-upload of the same bytes puts the object back (UploadMedia's self-heal).
+     * Hands the object at $key to DropFreedObjects if the transaction now open rolls back (a savepoint
+     * included), and only then: for an object just stored for a row this transaction wrote, so a row
+     * that never commits leaves no object behind and one that commits keeps it. Nothing is deleted
+     * here: another transaction that stored the same bytes under the same key may be about to commit a
+     * row that names it, which nobody can see yet. Outside a transaction nothing is registered (the
+     * row is already written).
      */
     public static function dropOnRollBack(string $key): void
     {
@@ -138,9 +147,8 @@ final class MediaKey
             return;
         }
         $disk = self::disk();
-        DB::afterRollBack(static function () use ($disk, $key): void {
-            Storage::disk($disk)->delete($key);
-        });
+        $siteId = app(CurrentSite::class)->id();
+        DB::afterRollBack(static fn () => DropFreedObjects::later($siteId, $disk, [$key]));
     }
 
     /**

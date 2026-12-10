@@ -6,6 +6,7 @@ use App\Modules\Media\Actions\RegisterMediaUpload;
 use App\Modules\Media\Actions\TrashMedia;
 use App\Modules\Media\Actions\UploadMedia;
 use App\Modules\Media\Console\PurgeTrashedMedia;
+use App\Modules\Media\Jobs\DropFreedObjects;
 use App\Modules\Media\Models\Media;
 use App\Modules\Media\Services\EnsureMediaFromKey;
 use App\Modules\Media\Support\MediaStorage;
@@ -17,6 +18,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 
 /*
@@ -387,6 +389,7 @@ it('keeps a website’s Trash and its files when its purge cannot count, and sti
 
 it('keeps no stored copy of a new file whose count cannot be written', function (string $path, bool $enforce): void {
     Storage::fake('r2');
+    Queue::fake([DropFreedObjects::class]);
     config(['media.storage_enforce' => $enforce]);
     scrAttempt(1, fn (SiteCounters $c) => $c->add(MediaStorage::BYTES, 100)); // the total's row exists
 
@@ -399,10 +402,18 @@ it('keeps no stored copy of a new file whose count cannot be written', function 
         ? app(UploadMedia::class)->handle(UploadedFile::fake()->createWithContent('new.png', scrPng('new')))
         : app(RegisterMediaUpload::class)->handle($tempKey, 'new.png')));
 
+    // The copy waits for the one delayed look every freed object gets (DropFreedObjects), which
+    // deletes it once nothing names it: never a copy kept for good, nor a row without its file.
+    $job = Queue::pushed(DropFreedObjects::class)->sole();
     expect($failed)->toBe('55P03')
         ->and(app(Tenancy::class)->enter(1, fn () => Media::withTrashed()->count()))->toBe(0)
-        ->and(Storage::disk('r2')->allFiles())->toBe([])
+        ->and(Storage::disk('r2')->allFiles())->toBe($job->keys)
+        ->and($job->siteId)->toBe(1)
         ->and(scrValue(1))->toBe(100);
+
+    $this->travel(DropFreedObjects::DELAYS[0] + 1)->minutes();
+    app()->call([$job, 'handle']);
+    expect(Storage::disk('r2')->allFiles())->toBe([]);
 })->with([
     'an upload, switch off' => ['upload', false],
     'an upload, switch on' => ['upload', true],

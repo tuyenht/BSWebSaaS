@@ -10,6 +10,7 @@
     'cancel',
     'cancelLabel' => null,
     'okIcon' => 'ri-delete-bin',
+    'changeIcon' => null,
 ])
 @php
     // A question before a change (design 21 .tm-dlg.sm, role=alertdialog): an icon box, the
@@ -27,7 +28,8 @@
     // A screen that keeps its state in the browser passes `state` instead of `model`: an Alpine
     // expression for its question object { title, ok, danger } — the dialog is open while it is set
     // and draws its title, its change button and its danger look from it; `confirm` and `cancel`
-    // are then Alpine calls ("askOk()"). Focus goes back to where it was when the dialog closes.
+    // are then Alpine calls ("askOk()"); `warning` tints its icon box, and `change-icon` draws an icon
+    // on the change's plain button ("Chọn tệp thay thế": ri-upload-2). Focus goes back to where it was when the dialog closes.
     $alpine = $state !== null;
     $seed = substr(md5((string) ($model ?? $state)), 0, 8);
     $tid = 'confirm-title-'.$seed;
@@ -56,7 +58,7 @@
                 <div class="flex items-center gap-3">
                     @if ($alpine)
                         <span class="inline-flex size-9 shrink-0 items-center justify-center rounded-lg"
-                              x-bind:class="({{ $state }})?.danger ? 'bg-danger-soft text-danger-text' : 'bg-primary-soft text-primary-text'">
+                              x-bind:class="({{ $state }})?.danger ? 'bg-danger-soft text-danger-text' : '{{ $warning ? 'bg-warning-soft text-warning-text' : 'bg-primary-soft text-primary-text' }}'">
                             <x-bs-admin::icon :name="$icon" class="size-[min(1.5rem,calc(1.125rem+var(--user-text-boost)))]" />
                         </span>
                         <h2 id="{{ $tid }}" class="m-0 text-[calc(1rem+var(--user-text-boost))] font-semibold leading-snug text-text-strong [overflow-wrap:anywhere]" x-text="({{ $state }})?.title"></h2>
@@ -80,6 +82,7 @@
                     {{ $alt ?? '' }}
                     {{-- two buttons, so a danger confirm keeps the danger colours for hover and press too --}}
                     <x-bs-admin::button x-show="!({{ $state }})?.danger" x-on:click="{{ $confirm }}">
+                        @if ($changeIcon)<x-bs-admin::icon :name="$changeIcon" class="size-[calc(1rem+var(--user-text-boost))]" />@endif
                         <span x-text="({{ $state }})?.ok || @js(__('admin.confirm'))">{{ __('admin.confirm') }}</span>
                     </x-bs-admin::button>
                     <x-bs-admin::button color="danger" x-show="({{ $state }})?.danger" x-cloak x-on:click="{{ $confirm }}">
