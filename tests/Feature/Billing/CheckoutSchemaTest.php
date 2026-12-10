@@ -151,6 +151,25 @@ function coOpen(array $c, array $with = [], ?array $lines = null): Closure
     };
 }
 
+/**
+ * Opens a checkout as coOpen does, with a deadline 1 ms after it opens, and returns its id once that
+ * deadline has passed by the database clock. A checkout's created_at is the start of the transaction
+ * that opens it, whatever the writer sends (2124), so a deadline already past cannot be written.
+ *
+ * @param  array<string, int>  $c
+ * @param  array<string, mixed>  $with
+ * @param  list<array<string, mixed>>|null  $lines
+ */
+function coOpenLapsed(array $c, array $with = [], ?array $lines = null): int
+{
+    $id = coOpen($c, ['expires_at' => DB::raw("now() + interval '1 millisecond'"), ...$with], $lines)();
+    for ($i = 0; $i < 100 && ! DB::scalar('select expires_at < clock_timestamp() from billing_checkouts where id = ?', [$id]); $i++) {
+        usleep(2_000);
+    }
+
+    return $id;
+}
+
 /** The spec's conditional apply (§2.2 e, §13.2), an over-payment queued: the number of rows it applied. */
 function coApply(int $id, string $ref, int $received): int
 {
@@ -235,7 +254,7 @@ it('keeps a checkout\'s totals equal to its lines, with the tax worked out once 
         ->and(coFailure(coOpen($c, ['amount_vnd' => 110_001])))->toBe('23514')                        // amount = net + tax
         ->and(DB::table('billing_checkouts')->count())->toBe(8);
 
-    // a line added in a later transaction breaks the frozen totals
+    // a line added in a later transaction is refused (the line guard of 2124; the frozen totals would too)
     $id = coOpen($c)();
     expect(coFailure(fn () => DB::transaction(fn () => DB::table('billing_checkout_lines')->insert(['checkout_id' => $id, ...$line(1_000)]))))->toBe('23514')
         ->and(DB::table('billing_checkout_lines')->where('checkout_id', $id)->count())->toBe(1);
@@ -282,7 +301,7 @@ it('is born open and moves only forward; paid and cancelled are final', function
     $c = coCatalog();
     $paid = coOpen($c)();
     $cancelled = coOpen($c)();
-    $late = coOpen($c, ['created_at' => now()->subDays(3), 'expires_at' => now()->subMinute()])();
+    $late = coOpenLapsed($c);
 
     expect(coMessage(coOpen($c, [...coPaid(), 'expires_at' => now()->addDay()])))->toContain('is born open')   // even consistent
         ->and(coFailure(coUpdate($late, ['status' => 'expired'])))->toBeNull()
@@ -306,7 +325,7 @@ it('is born open and moves only forward; paid and cancelled are final', function
 it('expires an open checkout only once its deadline has passed', function (): void {
     $c = coCatalog();
     $open = coOpen($c, ['expires_at' => now()->addMinute()])();
-    $due = coOpen($c, ['created_at' => now()->subDays(3), 'expires_at' => now()->subSecond()])();
+    $due = coOpenLapsed($c);
 
     expect(coMessage(coUpdate($open, ['status' => 'expired'])))->toContain('is open until')
         ->and(coFailure(coUpdate($open, ['status' => 'cancelled'])))->toBeNull()                    // staff may cancel it sooner
@@ -480,26 +499,26 @@ it('adds lines only to an open checkout, and never changes or removes one', func
     expect(DB::table('billing_checkout_lines')->count())->toBe(0);
 });
 
-it('locks the checkout a new line relies on', function (): void {
+it('adds a line only in the transaction that opens its checkout, which no other transaction sees until it commits', function (): void {
     $c = coCatalog();
-    $id = coOpen($c)();
     $admin = DB::connection('pgsql_admin');
 
-    // a line being added to an open checkout: a cancellation (or an expiry) waits for it, never slips
-    // past it. A payment waits anyway: it writes the reference, a column of a unique key, which the
-    // foreign key's own lock already holds off; a change of status alone needs the guard's lock.
+    // a line goes in with its checkout: until that transaction commits, no other one sees the checkout,
+    // so a cancellation (or an expiry) cannot come between them; once it has, a new line is refused
+    // (2124), so there is no later line for a change of status to slip past.
     DB::beginTransaction();
     try {
-        DB::table('billing_checkout_lines')->insert(['checkout_id' => $id, ...coLine($c, ['unit_price_vnd' => 0])]);
-        $waited = coFailure(fn () => $admin->transaction(function () use ($admin, $id): void {
-            $admin->statement("SET LOCAL lock_timeout = '300ms'");
-            $admin->table('billing_checkouts')->where('id', $id)->update(['status' => 'cancelled']);
-        }));
+        $opening = coOpen($c)();
+        DB::table('billing_checkout_lines')->insert(['checkout_id' => $opening, ...coLine($c, ['unit_price_vnd' => 0])]);
+        $cancelledMeanwhile = $admin->table('billing_checkouts')->where('id', $opening)->update(['status' => 'cancelled']);
     } finally {
         DB::rollBack();
     }
+    $id = coOpen($c)();
 
-    expect($waited)->toBe('55P03')
+    expect($cancelledMeanwhile)->toBe(0)
+        ->and(coMessage(fn () => DB::transaction(fn () => DB::table('billing_checkout_lines')->insert(['checkout_id' => $id, ...coLine($c, ['unit_price_vnd' => 0])]))))
+        ->toContain('was opened by an earlier transaction')
         ->and(coFailure(coUpdate($id, ['status' => 'cancelled'])))->toBeNull();
 });
 
@@ -533,7 +552,7 @@ it('never cancels a price a checkout that is not cancelled names', function (): 
     $free = coPrice($c['service'], now()->addDays(6));
     $with = fn (int $price, array $header = []): int => coOpen($c, $header, [coLine($c, ['price_id' => $price])])();
     $with($open);
-    $late = $with($expired, ['created_at' => now()->subDays(3), 'expires_at' => now()->subMinute()]);
+    $late = coOpenLapsed($c, [], [coLine($c, ['price_id' => $expired])]);
     coUpdate($late, ['status' => 'expired'])();
     coApply($with($paid), 'FT0001', 110_000);
     coUpdate($with($dropped), ['status' => 'cancelled'])();
@@ -666,7 +685,9 @@ it('takes only a printable ASCII reference and a deadline after the checkout ope
         ->and(coFailure(fn () => coApply($id, 'FT-0001/A.B', 110_000)))->toBeNull()
         ->and(coFailure(coOpen($c, ['created_at' => $at, 'expires_at' => $at])))->toBe('23514')
         ->and(coMessage(coOpen($c, ['created_at' => now()->subDay(), 'expires_at' => now()->subDays(2)])))->toContain('billing_checkouts_expiry_check')
-        ->and(coFailure(coOpen($c, ['created_at' => now()->subDays(2), 'expires_at' => now()->subDay()])))->toBeNull();
+        // created_at is the opening transaction's start whatever is sent, so a deadline in the past is refused
+        ->and(coMessage(coOpen($c, ['created_at' => now()->subDays(2), 'expires_at' => now()->subDay()])))->toContain('billing_checkouts_expiry_check')
+        ->and(coFailure(coOpen($c, ['expires_at' => DB::raw("now() + interval '1 millisecond'")])))->toBeNull();
 });
 
 it('keeps a customer, website, subscription and item while a checkout holds them', function (): void {
@@ -752,19 +773,22 @@ it('pins the guards to the system catalog', function (): void {
 
 it('rolls back and builds again', function (): void {
     $migration = require database_path('migrations/2122_01_01_000000_create_billing_checkouts.php');
-    // the invoices hold checkouts: they go first and come back last
+    // the invoices hold checkouts, and 2124 replaces two of these guards: they go first and come back last
     $invoices = require database_path('migrations/2123_01_01_000000_create_einvoices.php');
-    $run = function (string $method) use ($migration, $invoices): void {
+    $hardening = require database_path('migrations/2124_01_01_000000_harden_billing_guards.php');
+    $run = function (string $method) use ($migration, $invoices, $hardening): void {
         $default = DB::getDefaultConnection();
         DB::setDefaultConnection('pgsql_admin');
         try {
-            DB::transaction(function () use ($method, $migration, $invoices): void {
+            DB::transaction(function () use ($method, $migration, $invoices, $hardening): void {
                 if ($method === 'down') {
+                    $hardening->down();
                     $invoices->down();
                     $migration->down();
                 } else {
                     $migration->up();
                     $invoices->up();
+                    $hardening->up();
                 }
             });
         } finally {
@@ -788,6 +812,7 @@ it('rolls back and builds again', function (): void {
     DB::setDefaultConnection('pgsql_admin');
     $admin->beginTransaction();
     try {
+        $hardening->down();
         $invoices->down();
         $migration->down();
         $timeout = $admin->scalar("select current_setting('lock_timeout')");
