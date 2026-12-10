@@ -1,6 +1,6 @@
-# Release file: prod 6fe0e652 → 4776dcb9 (main on 10/12, release 32). Data and one-off commands only; the engine
+# Release file: prod 6fe0e652 → ea5d75f3 (main on 10/12, release 32). Data and one-off commands only; the engine
 # (scripts/deploy/deploy.sh) does every generic step. Review this file and the printed plan:
-#     bash scripts/deploy/deploy.sh plan scripts/deploy/releases/6fe0e652-4776dcb9.sh
+#     bash scripts/deploy/deploy.sh plan scripts/deploy/releases/6fe0e652-ea5d75f3.sh
 # Runs after 24423d1f-32b25c71.sh (release 30) and 32b25c71-6fe0e652.sh (release 31): step 0 stops unless prod is at
 # 6fe0e652.
 # Range (the rest is docs, CI and the release 31 file):
@@ -66,7 +66,7 @@
 #     the body again at render (RichHtml.php:116 at 6fe0e652), so it draws at 16:9; no error.
 # shellcheck shell=bash disable=SC2034
 OLD=6fe0e652e9f594579c7c513ad21f476970faa79f
-TARGET=4776dcb96a19516124ea7bb024c47e612358be51
+TARGET=ea5d75f3331ad8d004951494d66fcd6baae4f2dd
 HOST=av1.baoson.net
 PAGES=(/ /gioi-thieu /nha-xuong-may-moc /chung-chi-thanh-tuu /san-pham /jig-kiem-tap-lo-vf7 /du-an /tin-tuc /khanh-thanh-nha-may-so-3 /doi-tac /lien-he /cam-on /chinh-sach-bao-mat /nang-luc /ho-so-nang-luc /thiet-ke-lap-trinh /tuyen-dung /admin/login)
 
@@ -83,6 +83,7 @@ declare -gA MIG_OK=(
 )
 declare -gA MIG_NOTX_OK=()
 declare -gA PGB_SKIP=()
+declare -gA MIG_EDIT_OK=([2115_01_01_000000_add_plan_id_to_sites]="eaf214307d815c49a05710b813efde6906d6875ee7d3125f7f82f41353cef865 · PR #1430: down() hardening, docblock and message text; up() unchanged (prod ran it in release 31)")
 SCHEDULE_ADDED=()
 SCHEDULE_REMOVED=()
 ENV_DEFAULT_OK=()
