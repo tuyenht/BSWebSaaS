@@ -9,6 +9,7 @@ use App\Modules\Admin\Support\Settings\HeadingDecorInput;
 use App\Modules\Catalog\Actions\ForceDeleteProducts;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Models\ProductTranslation;
+use App\Modules\Catalog\Models\ProductTranslationDraft;
 use App\Modules\Cms\Models\ContentBlock;
 use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\Taxonomy;
@@ -583,5 +584,75 @@ it('lists every kind of content place with few of them, a category under both it
             ->and(array_column(array_slice($content, 0, 5), 'kind'))->toBe(['site', 'site', 'site', 'site', 'category'])
             ->and($content)->toHaveCount($max)
             ->and(array_column($blocks, 'label'))->toBe(array_map(fn (int $i): string => __('media.usage_block', ['name' => sprintf('Khối %03d', $i)]), range(1, $max - 5)));
+    });
+});
+
+it('counts a picture placed only in a language’s draft as in use, until the draft drops it', function (): void {
+    $me = dulUser('admin');
+    $author = dulUser('author');
+    $file = dulFile('chi-trong-nhap', $author);
+
+    app(Tenancy::class)->enter(1, function () use ($me, $author, $file): void {
+        SiteLocale::query()->updateOrCreate(['locale' => 'en'], ['is_default' => false, 'enabled' => true, 'is_public' => true]);
+        app(SiteLanguages::class)->forget();
+        $product = Product::query()->create(['status' => 'draft', 'sku' => 'AV-2']);
+        $product->translations()->create(['locale' => 'vi', 'name' => 'Máy', 'slug' => 'may']);
+        // what «Dịch bằng AI» leaves: a draft of the language, waiting for «Đăng»
+        ProductTranslationDraft::query()->create(['product_id' => $product->id, 'locale' => 'en', 'name' => 'Machine', 'slug' => 'machine']);
+        $img = '<p><img src="https://files.test/'.$file->storage_key.'?w=1280" alt="" /></p>';
+        $editor = fn () => Livewire::actingAs($me)->test(Editor::class, ['ulid' => $product->ulid, 'locale' => 'en']);
+
+        // «Lưu nháp» with the picture: in use, though no visible version shows it
+        $editor()->set('description', $img)->call('save')->assertHasNoErrors();
+        expect(ProductTranslation::query()->where('product_id', $product->id)->where('locale', 'en')->exists())->toBeFalse()
+            ->and(dulSays($file)['count'])->toBe(1)
+            ->and(dulSays($file)['kept'])->toBeTrue();
+        Livewire::actingAs($author)->test(Library::class)->call('togglePick', $file->ulid)->call('trashPicked')->assertSet('toastTone', 'error');
+        expect(Media::onlyTrashed()->count())->toBe(0);
+
+        // published: the visible version shows it now, still in use
+        $editor()->call('publishDraft')->assertHasNoErrors();
+        expect(ProductTranslationDraft::query()->where('product_id', $product->id)->exists())->toBeFalse()
+            ->and(dulSays($file)['count'])->toBe(1);
+
+        // a draft that drops the picture lets it go once no version shows it
+        $product->translations()->where('locale', 'en')->firstOrFail()->update(['description' => '<p>Không còn ảnh</p>']);
+        expect(dulSays($file)['count'])->toBe(0);
+        $draft = ProductTranslationDraft::query()->create(['product_id' => $product->id, 'locale' => 'en', 'name' => 'Machine', 'slug' => 'machine', 'description' => $img]);
+        expect(dulSays($file)['count'])->toBe(1);
+        $draft->update(['description' => '<p>Không còn ảnh</p>']);
+        expect(dulSays($file)['count'])->toBe(0);
+        $draft->update(['description' => $img]);
+        $draft->delete();
+        expect(dulSays($file)['count'])->toBe(0);
+    });
+});
+
+it('lets a picture go once «Đăng» publishes a draft the member took it out of', function (): void {
+    $me = dulUser('admin');
+    $author = dulUser('author');
+    $file = dulFile('bo-khoi-nhap', $author);
+
+    app(Tenancy::class)->enter(1, function () use ($me, $author, $file): void {
+        SiteLocale::query()->updateOrCreate(['locale' => 'en'], ['is_default' => false, 'enabled' => true, 'is_public' => true]);
+        app(SiteLanguages::class)->forget();
+        $product = Product::query()->create(['status' => 'draft', 'sku' => 'AV-3']);
+        $product->translations()->create(['locale' => 'vi', 'name' => 'Máy', 'slug' => 'may']);
+        ProductTranslationDraft::query()->create(['product_id' => $product->id, 'locale' => 'en', 'name' => 'Machine', 'slug' => 'machine']);
+        $img = '<p><img src="https://files.test/'.$file->storage_key.'?w=1280" alt="" /></p>';
+        $editor = fn () => Livewire::actingAs($me)->test(Editor::class, ['ulid' => $product->ulid, 'locale' => 'en']);
+
+        // the draft shows the picture: in use
+        $editor()->set('description', $img)->call('save')->assertHasNoErrors();
+        expect(dulSays($file)['count'])->toBe(1);
+
+        // the member takes it out and publishes: neither the version nor any draft shows it
+        $editor()->set('description', '<p>Không còn ảnh</p>')->call('publishDraft')->assertHasNoErrors();
+        expect(ProductTranslation::query()->where('product_id', $product->id)->where('locale', 'en')->value('description'))->toBe('<p>Không còn ảnh</p>')
+            ->and(ProductTranslationDraft::query()->where('product_id', $product->id)->exists())->toBeFalse()
+            ->and(dulSays($file)['count'])->toBe(0)
+            ->and(dulSays($file)['kept'])->toBeFalse();
+        Livewire::actingAs($author)->test(Library::class)->call('togglePick', $file->ulid)->call('trashPicked')->assertSet('toastTone', 'success');
+        expect(Media::onlyTrashed()->count())->toBe(1);
     });
 });

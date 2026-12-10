@@ -203,7 +203,8 @@ it('locks the product row, reads every language’s description after it and cha
         };
         $save = $at('/^update "product_translations"/');
         $lock = $at('/^select sku from products .* for no key update$/s');
-        $read = $at('/^select product_id, description from product_translations/');
+        // the visible versions and the drafts in one statement
+        $read = $at('/^select product_id, locale, description from product_translations .* union all select product_id, locale, description from product_translation_drafts /s');
         $insert = $at('/^insert into mediables\s.*\sfor key share of m\s/s');
         $delete = $at('/^delete from mediables/');
         expect($save)->toBeGreaterThan(-1)

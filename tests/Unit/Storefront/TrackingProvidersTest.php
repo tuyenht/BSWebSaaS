@@ -21,6 +21,11 @@ it('accepts each tool’s own id and refuses another’s', function (string $too
     ['tawk', '64f1a2b3c4d5e6f7a8b9c0d1/1habcde', str_repeat('a', 2049)],
     ['tawk', '64f1a2b3c4d5e6f7a8b9c0d1/1habcde', "64f1a2b3c4d5e6f7a8b9c0d1/1h\u{0085}abc"],   // a C1 control character, refused by the table too
     ['tawk', '64f1a2b3c4d5e6f7a8b9c0d1/1habcde', "64f1a2b3c4d5e6f7a8b9c0d1/1h\xffabc"],       // not UTF-8
+    ['tawk', '64f1a2b3c4d5e6f7a8b9c0d1/default', '64f1a2b3c4d5e6f7a8b9c0d1/1h"><script>'],   // a quote or < could break out when printed
+    ['tawk', '64F1A2B3C4D5E6F7A8B9C0D1/1HABCDE', "64f1a2b3c4d5e6f7a8b9c0d1/1h'abc"],
+    ['tawk', '64f1a2b3c4d5e6f7a8b9c0d1/1habcde', 'a1b2c3d4e5f6a7b8/1habcde'],                 // property id shorter than 24 hex
+    ['tawk', '64f1a2b3c4d5e6f7a8b9c0d1/1habcde', 'property/widget'],
+    ['tawk', '64f1a2b3c4d5e6f7a8b9c0d1/'.str_repeat('a', 32), '64f1a2b3c4d5e6f7a8b9c0d1/'.str_repeat('a', 33)],
     ['reddit', 't2_abc123', 'abc123'],
 ]);
 
@@ -37,6 +42,8 @@ it('takes the id out of a pasted snippet and leaves a bare id alone', function (
     'TikTok code' => ['tiktok', "ttq.load('CABCDEFGHIJK12');", 'CABCDEFGHIJK12'],
     'Zalo OA widget' => ['zalo_oa', '<div class="zalo-chat-widget" data-oaid="3388776655"></div>', '3388776655'],
     'Tawk property link' => ['tawk', 'https://embed.tawk.to/64f1a2b3c4d5e6f7a8b9c0d1/1habcde', '64f1a2b3c4d5e6f7a8b9c0d1/1habcde'],
+    'Tawk link with a longer hex run' => ['tawk', 'https://embed.tawk.to/ff64f1a2b3c4d5e6f7a8b9c0d1/1habcde', null],
+    'Tawk link with a widget id cut short' => ['tawk', 'https://embed.tawk.to/64f1a2b3c4d5e6f7a8b9c0d1/1h-abcde', null],
     'TikTok full base code' => ['tiktok', "!function (w, d, t) { var o=d.createElement(t); ttq.load('CABCDEFGHIJK12'); ttq.page(); }(window, document, 'ttq');", 'CABCDEFGHIJK12'],
     'TikTok id in a sentence' => ['tiktok', 'Pixel ID: CABCDEFGHIJK12 nhé', 'CABCDEFGHIJK12'],
     'nothing to find' => ['ga4', 'xin chào', null],
