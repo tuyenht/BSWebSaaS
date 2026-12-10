@@ -369,7 +369,7 @@ it('comes back later, not done, while another worker is sending the same lead', 
 
     lwhRun($job);
 
-    $job->assertReleased(15);
+    $job->assertReleased($job->timeout);
     Http::assertNothingSent();
     expect(Cache::has($mark))->toBeFalse();
 });

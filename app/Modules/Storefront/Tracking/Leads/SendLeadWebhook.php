@@ -90,9 +90,9 @@ final class SendLeadWebhook implements ShouldQueue
         $mark = SendLeadConversion::dedupeKey($this->siteId, self::PROVIDER, $eventId);
         $lock = Cache::lock(self::lockKey($mark), $this->timeout);
         if (! $lock->get()) {
-            // another worker is sending this lead right now: not done yet, so come back once it has
-            // answered, to find its mark, or to send if that worker stopped before writing it
-            $this->release(15);
+            // another worker is sending this lead right now: not done yet, so come back once its lock
+            // has surely ended (it answered and marked, or it stopped before marking), spending one try
+            $this->release($this->timeout);
 
             return;
         }
