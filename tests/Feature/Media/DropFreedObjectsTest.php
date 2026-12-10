@@ -409,6 +409,7 @@ it('searches every column that can hold a file’s address, or says why not', fu
         'domains' => 'host names', 'reserved_site_codes' => 'website codes', 'site_features' => 'limits and switches the platform sets',
         'site_integrations' => 'tag ids, codes and sealed keys', 'consent_notices' => $derived, 'consent_records' => $sent, 'lead_attributions' => $sent,
         'subscriptions' => 'codes and states of what a website pays for',
+        'billing_checkouts' => 'codes, states and the payment gateway\'s own pay link for one payment: never a file of the media library',
         'media' => 'the rows themselves, asked by key (storage_key, moved_from, seed_source); the rest is plain words',
         'content_sections.*' => $words, 'entries.*' => $words, 'entry_drafts.*' => $words, 'entry_revisions.*' => $words, 'entry_translations.*' => $words,
         'content_block_translations.*' => $words, 'forms.*' => $words, 'form_fields.*' => $words, 'mail_templates.*' => $words, 'menu_items.*' => $words,
