@@ -14,6 +14,7 @@ use App\Modules\Admin\Notifications\MemberInvitationNotification;
 use App\Modules\Admin\Notifications\OwnerRecoveredNotification;
 use App\Modules\Admin\Notifications\ResetPasswordLinkNotification;
 use App\Modules\Admin\Notifications\SupportSignInNotification;
+use App\Modules\Admin\Notifications\TrackingHelpRequestNotification;
 use App\Modules\Admin\Notifications\TwoFactorDisabledNotification;
 use App\Modules\Forms\Notifications\NewLeadNotification;
 use Illuminate\Auth\Notifications\VerifyEmail;
@@ -43,10 +44,11 @@ final class MailKinds
         MemberInvitationNotification::class => 'invitation',
         DomainNoticeNotification::class => 'domain_notice',
         DomainHelpRequestNotification::class => 'domain_help',
+        TrackingHelpRequestNotification::class => 'tracking_help',
     ];
 
     /** The kinds the daily limit may hold back to the next day. */
-    public const array HOLDABLE = ['invitation', 'domain_notice', 'domain_help', 'lead_ack'];
+    public const array HOLDABLE = ['invitation', 'domain_notice', 'domain_help', 'lead_ack', 'tracking_help'];
 
     public const string OTHER = 'other';
 
