@@ -12,15 +12,18 @@ use InvalidArgumentException;
  * 2121), and, frozen on each invoice, its buyer_snapshot (migration 2123) under the same keys. Only what
  * an invoice requires (spec §2.2 e, §13.3).
  *
- * Built from a billing_accounts row (when a payment is applied) or from a stored snapshot (when the
- * invoice is issued), it puts the text in one spelling instead of refusing it: each run of control
- * characters (a line break, a tab) becomes one space, spaces at either end go, and a blank tax code or
- * address becomes null. It then refuses only what an invoice cannot be made out to, the rules of the
- * buyer_snapshot CHECK (2123), the looser of the two tables, so no stored account and no stored snapshot
- * fails to load: a blank name or invoice e-mail, a company without a tax code and an address, and buyer
- * data that toSnapshot() would write in more than the 4 096 bytes the column keeps. The shape of a tax code
- * and the column lengths of billing_accounts are that table's CHECKs and its writer's; a snapshot is
- * written only from toSnapshot().
+ * Two ways in. forEntry() is for buyer data a person types (the account form, and staff putting the buyer
+ * right on a requested or failed invoice): it also refuses what billing_accounts refuses (2121's tax-code
+ * shape and column lengths), and typed data must reach billing_accounts, a gateway or a snapshot only
+ * through it (a rule for those writers: nothing here can enforce it). The constructor and fromSnapshot() are for loading what is stored: they put the text in one
+ * spelling instead of refusing it (each run of control characters, a line break or a tab, becomes one
+ * space, spaces at either end go, and a blank tax code or address becomes null), then refuse only what an
+ * invoice cannot be made out to, the rules of the buyer_snapshot CHECK (2123): a blank name or invoice
+ * e-mail, a company without a tax code and an address, and buyer data that toSnapshot() would write in
+ * more than the 4 096 bytes the column keeps. So every snapshot the CHECK keeps loads, and so does every
+ * billing_accounts row written from forEntry(); a row written another way may not, as 2121 has no
+ * not-blank CHECK on the name, the e-mail or a company's address. A snapshot is written only from
+ * toSnapshot().
  */
 final readonly class BillingCustomer
 {
@@ -29,6 +32,9 @@ final readonly class BillingCustomer
 
     /** json_encode's form of a snapshot that is jsonb's text form but for the ": " and ", " jsonb puts between entries. */
     private const int JSON = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_LINE_TERMINATORS | JSON_THROW_ON_ERROR;
+
+    /** billing_accounts_tax_code_check (2121): 10 digits, 10-3 for a branch, or 12. */
+    private const string TAX_CODE = '/\A(?:[0-9]{10}(?:-[0-9]{3})?|[0-9]{12})\z/';
 
     public string $tenantUlid;
 
@@ -69,6 +75,35 @@ final readonly class BillingCustomer
         if ($bytes > self::SNAPSHOT_BYTES) {
             throw new InvalidArgumentException("The buyer data takes {$bytes} bytes, more than the 4096 an invoice keeps.");
         }
+    }
+
+    /**
+     * A buyer as a person enters them: put in one spelling and refused as the constructor does, and also
+     * refused unless billing_accounts (2121) keeps it as it is — a tax code of 10 digits, 10-3 for a branch
+     * or 12, a name of at most 255 characters, an address of at most 400 and an invoice e-mail of at most
+     * 254. The account form, the caller of BillingGateway::ensureCustomer() and staff correcting an
+     * invoice's buyer build the buyer here, and write the values it holds, not what was typed.
+     */
+    public static function forEntry(
+        string $tenantUlid,
+        BuyerKind $buyerKind,
+        string $buyerName,
+        ?string $taxCode,
+        ?string $address,
+        string $invoiceEmail,
+    ): self {
+        $customer = new self($tenantUlid, $buyerKind, $buyerName, $taxCode, $address, $invoiceEmail);
+
+        Checks::text($customer->buyerName, 'The buyer name', 255);
+        if ($customer->taxCode !== null && preg_match(self::TAX_CODE, $customer->taxCode) !== 1) {
+            throw new InvalidArgumentException('The tax code must be 10 digits, 10 digits then - and 3 for a branch, or 12 digits.');
+        }
+        if ($customer->address !== null) {
+            Checks::text($customer->address, 'The address', 400);
+        }
+        Checks::text($customer->invoiceEmail, 'The invoice e-mail', 254);
+
+        return $customer;
     }
 
     /**

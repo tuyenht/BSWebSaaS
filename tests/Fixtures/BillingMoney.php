@@ -60,11 +60,53 @@ final class BillingMoney
             '20 %, near 9 × 10¹²: …998.2 → …998' => [
                 'lines' => [[999_999_999_999, 9, 0, 'vat', 2000]], 'net' => 8_999_999_999_991, 'vat' => 1_799_999_999_998,
             ],
+            '10 %, near 9 × 10¹², half rounds up: …999.5 → 900 000 000 000' => [
+                'lines' => [[1_799_999_999_999, 5, 0, 'vat', 1000]], 'net' => 8_999_999_999_995, 'vat' => 900_000_000_000,
+            ],
             '5 %, half rounds up: 0.5 → 1' => ['lines' => [[10, 1, 0, 'vat', 500]], 'net' => 10, 'vat' => 1],
             '5.25 %, half rounds up: 10.5 → 11' => ['lines' => [[200, 1, 0, 'vat', 525]], 'net' => 200, 'vat' => 11],
             '0.01 %, half rounds up: 0.5 → 1' => ['lines' => [[5_000, 1, 0, 'vat', 1]], 'net' => 5_000, 'vat' => 1],
             '19.99 %, half rounds up: 999.5 → 1000' => ['lines' => [[5_000, 1, 0, 'vat', 1999]], 'net' => 5_000, 'vat' => 1_000],
             'the largest quantity the column holds' => ['lines' => [[1, 2_147_483_647, 0, 'none', 0]], 'net' => 2_147_483_647, 'vat' => 0],
+        ];
+    }
+
+    /**
+     * Buyers as a person types them, each with what billing_accounts (migration 2121) does with the row as
+     * typed — the SQLSTATE it refuses it with, or null when it keeps it — and the reason
+     * BillingCustomer::forEntry() gives for refusing it (null: it takes it). Run through forEntry()
+     * (tests/Unit/Billing/EInvoiceRequestTest.php) and through the table (tests/Feature/Billing/VatMathDatabaseTest.php).
+     *
+     * @return array<string, array{kind: string, name: string, taxCode: ?string, address: ?string, email: string, state: ?string, message: ?string}>
+     */
+    public static function accountCases(): array
+    {
+        $company = fn (array $with): array => [
+            'kind' => 'company', 'name' => 'Công ty TNHH An Bình', 'taxCode' => '0101234567', 'address' => '12 Lê Lợi, Hà Nội',
+            'email' => 'ketoan@example.test', 'state' => null, 'message' => null, ...$with,
+        ];
+        $badTaxCode = 'The tax code must be';
+
+        return [
+            'a company, each column at its length' => $company([
+                'name' => str_repeat('ơ', 255), 'taxCode' => '0101234567-001', 'address' => str_repeat('ơ', 400), 'email' => str_repeat('a', 243).'@example.vn',
+            ]),
+            'a 10-digit tax code' => $company([]),
+            'a 12-digit tax code' => $company(['taxCode' => '001234567890']),
+            'a person with no tax code or address' => $company(['kind' => 'person', 'taxCode' => null, 'address' => null]),
+            'a tax code of 9 digits' => $company(['taxCode' => '010123456', 'state' => '23514', 'message' => $badTaxCode]),
+            'a tax code of 11 digits' => $company(['taxCode' => '01012345678', 'state' => '23514', 'message' => $badTaxCode]),
+            'a tax code of 13 digits' => $company(['taxCode' => '0012345678901', 'state' => '23514', 'message' => $badTaxCode]),
+            'a branch of 2 digits' => $company(['taxCode' => '0101234567-01', 'state' => '23514', 'message' => $badTaxCode]),
+            'a tax code with letters' => $company(['taxCode' => 'MST0101234', 'state' => '23514', 'message' => $badTaxCode]),
+            'a tax code with a space inside' => $company(['taxCode' => '0101 234567', 'state' => '23514', 'message' => $badTaxCode]),
+            'a tax code longer than the column' => $company(['taxCode' => '0101234567-0012', 'state' => '22001', 'message' => $badTaxCode]),
+            'a person\'s tax code that is not one' => $company(['kind' => 'person', 'taxCode' => 'abc', 'address' => null, 'state' => '23514', 'message' => $badTaxCode]),
+            'a name of 256 characters' => $company(['name' => str_repeat('ơ', 256), 'state' => '22001', 'message' => 'longer than 255']),
+            'an address of 401 characters' => $company(['address' => str_repeat('ơ', 401), 'state' => '22001', 'message' => 'longer than 400']),
+            'an e-mail of 255 characters' => $company(['email' => str_repeat('a', 244).'@example.vn', 'state' => '23514', 'message' => 'longer than 254']),
+            'a company without a tax code' => $company(['taxCode' => null, 'state' => '23514', 'message' => 'tax code and an address']),
+            'a company without an address' => $company(['address' => null, 'state' => '23514', 'message' => 'tax code and an address']),
         ];
     }
 

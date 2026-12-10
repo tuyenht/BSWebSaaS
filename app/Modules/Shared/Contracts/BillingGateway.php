@@ -25,7 +25,8 @@ interface BillingGateway
 
     /**
      * The gateway's client reference for the customer (at most 64 characters), the same for the same
-     * customer ulid every time.
+     * customer ulid every time. A new or changed customer is built with BillingCustomer::forEntry(), so
+     * the gateway never holds a client that billing_accounts then refuses to keep.
      *
      * @throws GatewayUnavailable when the gateway cannot be reached (an automatic gateway asks its API): try again later
      */

@@ -130,6 +130,35 @@ it('takes a branch and a 12-digit tax code', function (): void {
     expect($branch->taxCode)->toBe('0101234567-001')->and($twelve->taxCode)->toBe('001234567890');
 });
 
+it('takes a buyer typed in only as billing_accounts keeps it', function (string $kind, string $name, ?string $taxCode, ?string $address, string $email, ?string $state, ?string $message): void {
+    $entry = fn (): BillingCustomer => BillingCustomer::forEntry('T1', BuyerKind::from($kind), $name, $taxCode, $address, $email);
+
+    if ($message === null) {
+        expect([$entry()->buyerName, $entry()->taxCode, $entry()->address, $entry()->invoiceEmail])->toBe([$name, $taxCode, $address, $email]);
+    } else {
+        expect($entry)->toThrow(InvalidArgumentException::class, $message);
+    }
+    if ($state !== null && $message !== 'tax code and an address') {
+        // the loading way in still takes it: what is stored is never refused for a shape only billing_accounts holds
+        expect(new BillingCustomer('T1', BuyerKind::from($kind), $name, $taxCode, $address, $email)->toSnapshot())
+            ->toMatchArray(['buyer_name' => $name, 'invoice_email' => $email]);
+    }
+})->with(BillingMoney::accountCases());
+
+it('refuses a typed-in buyer with a blank name, e-mail or company address, which billing_accounts would keep', function (): void {
+    $entry = fn (string $name = 'An', string $email = 'a@b.vn', ?string $address = '12 Lê Lợi'): BillingCustomer => BillingCustomer::forEntry(
+        'T1', BuyerKind::Company, $name, '0101234567', $address, $email,
+    );
+
+    expect(fn () => $entry(name: ' '))->toThrow(InvalidArgumentException::class, 'cannot be blank')
+        ->and(fn () => $entry(name: "\u{00A0}\t"))->toThrow(InvalidArgumentException::class, 'cannot be blank')
+        ->and(fn () => $entry(email: ''))->toThrow(InvalidArgumentException::class, 'cannot be blank')
+        ->and(fn () => $entry(address: ' '))->toThrow(InvalidArgumentException::class, 'tax code and an address')
+        // typed with stray spaces or a line break: held, and written, in one spelling
+        ->and(BillingCustomer::forEntry('T1', BuyerKind::Person, " An\nBình ", "0101234567\n", ' ', 'a@b.vn ')->toSnapshot())
+        ->toBe(['buyer_kind' => 'person', 'buyer_name' => 'An Bình', 'tax_code' => '0101234567', 'invoice_email' => 'a@b.vn']);
+});
+
 it('answers requested, issued with its series, number and time, or failed with its error', function (): void {
     $at = CarbonImmutable::now();
 
@@ -160,8 +189,15 @@ it('refuses an answer the table refuses', function (EInvoiceStatus $status, arra
     'a blank error code' => [EInvoiceStatus::Failed, ['errorCode' => ' '], 'cannot be blank'],
     'an error code with a line break' => [EInvoiceStatus::Failed, ['errorCode' => "MST\nINVALID"], 'control character'],
     'a lookup link with a NUL' => [EInvoiceStatus::Requested, ['lookupUrl' => "https://tracuu.example.test/\u{0000}"], 'https'],
-    'issued more than 5 minutes ahead' => [EInvoiceStatus::Issued, ['series' => 'C26TAB', 'number' => 42, 'issuedAt' => CarbonImmutable::now()->addMinutes(6)], '5 minutes ahead'],
-    'issued in the wrong time zone' => [EInvoiceStatus::Issued, ['series' => 'C26TAB', 'number' => 42, 'issuedAt' => CarbonImmutable::now()->addHours(7)], '5 minutes ahead'],
+]);
+
+it('refuses an issue time more than 5 minutes ahead', function (int $seconds): void {
+    $at = CarbonImmutable::now()->addSeconds($seconds);    // worked out when the test runs, not when the file is read
+
+    expect(fn () => new EInvoiceResult(EInvoiceStatus::Issued, null, 'C26TAB', 42, issuedAt: $at))->toThrow(InvalidArgumentException::class, '5 minutes ahead');
+})->with([
+    'more than 5 minutes ahead' => [6 * 60],
+    'in the wrong time zone' => [7 * 3600],
 ]);
 
 it('takes an issue time up to 5 minutes ahead, for a provider\'s clock that runs fast', function (): void {

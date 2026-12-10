@@ -18,16 +18,17 @@ use Tests\Fixtures\BillingMoney;
  * not; a buyer as BillingCustomer keeps it is a buyer an invoice can be made out to (migration 2123), one
  * it refuses the table refuses too, every snapshot the table keeps loads into one, and its 4 096-byte limit
  * is the table's to the byte; an adjustment the table takes, counting the checkout's other adjustments, an
- * EInvoiceRequest carries.
+ * EInvoiceRequest carries; and a buyer BillingCustomer::forEntry() takes, billing_accounts keeps (migration
+ * 2121), one it refuses for that table's shapes and lengths the table refuses.
  */
 
 beforeEach(function (): void {
     seedTenancy();
-    DB::connection('pgsql_admin')->statement('truncate billing_checkouts, subscriptions, billing_discount_groups, billing_items restart identity cascade');
+    DB::connection('pgsql_admin')->statement('truncate billing_checkouts, subscriptions, billing_accounts, billing_discount_groups, billing_items restart identity cascade');
 });
 
 afterEach(function (): void {
-    DB::connection('pgsql_admin')->statement('truncate billing_checkouts, subscriptions, billing_discount_groups, billing_items restart identity cascade');
+    DB::connection('pgsql_admin')->statement('truncate billing_checkouts, subscriptions, billing_accounts, billing_discount_groups, billing_items restart identity cascade');
 });
 
 /** The SQLSTATE $run fails with (at a statement or at commit), or null when it does not fail. */
@@ -193,3 +194,30 @@ it('loads every buyer snapshot the table keeps, and holds its 4 096 bytes to the
         ->and(fn () => $fill(4096 - $base + 1))->toThrow(InvalidArgumentException::class, 'more than the 4096')
         ->and(vmAdjust($checkout, $original, 0, 0, [...$fits->toSnapshot(), 'buyer_name' => $fits->buyerName.'A']))->toBe('23514');
 });
+
+it('keeps every buyer forEntry takes in billing_accounts, which refuses each one forEntry refuses', function (string $kind, string $name, ?string $taxCode, ?string $address, string $email, ?string $state, ?string $message): void {
+    $row = fn (string $name, ?string $taxCode, ?string $address, string $email): array => [
+        'tenant_id' => 1, 'gateway' => 'self', 'gateway_client_ref' => 'self-T1', 'buyer_kind' => $kind,
+        'buyer_name' => $name, 'tax_code' => $taxCode, 'address' => $address, 'invoice_email' => $email,
+    ];
+
+    DB::beginTransaction();    // rolled back: one account per tenant and gateway, and app_user may not delete one
+    try {
+        expect(DB::scalar('select current_user'))->toBe('app_user');
+        if ($message !== null) {
+            expect(fn () => BillingCustomer::forEntry('T1', BuyerKind::from($kind), $name, $taxCode, $address, $email))->toThrow(InvalidArgumentException::class, $message)
+                ->and(vmFailure(fn () => DB::table('billing_accounts')->insert($row($name, $taxCode, $address, $email))))->toBe($state);
+        } else {
+            $entry = BillingCustomer::forEntry('T1', BuyerKind::from($kind), $name, $taxCode, $address, $email);
+            expect($state)->toBeNull()
+                ->and(vmFailure(fn () => DB::table('billing_accounts')->insert($row($entry->buyerName, $entry->taxCode, $entry->address, $entry->invoiceEmail))))->toBeNull();
+
+            // and the stored row loads back as the same buyer
+            $stored = DB::table('billing_accounts')->first(['buyer_kind', 'buyer_name', 'tax_code', 'address', 'invoice_email']);
+            expect(new BillingCustomer('T1', BuyerKind::from((string) $stored?->buyer_kind), (string) $stored?->buyer_name, $stored?->tax_code, $stored?->address, (string) $stored?->invoice_email))
+                ->toEqual($entry);
+        }
+    } finally {
+        DB::rollBack();
+    }
+})->with(BillingMoney::accountCases());
