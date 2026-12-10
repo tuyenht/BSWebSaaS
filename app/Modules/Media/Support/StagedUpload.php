@@ -63,8 +63,13 @@ final readonly class StagedUpload
             throw new MediaRejectedException('too_large');
         }
 
-        // 3) Now safe to read the object (≤ cap) — sniff + hash come from the same bytes.
+        // 3) Now safe to read the object (≤ cap) — sniff + hash come from the same bytes. The address
+        // is still open, so what is read is measured again: a second PUT after the HEAD may be larger.
         $contents = (string) $disk->get($tempKey);
+        if (strlen($contents) > UploadMedia::MAX_KB * 1024) {
+            $disk->delete($tempKey);
+            throw new MediaRejectedException('too_large');
+        }
 
         // 4) Real MIME from magic bytes — NEVER trust the client header/extension.
         $mime = (string) new finfo(FILEINFO_MIME_TYPE)->buffer($contents);

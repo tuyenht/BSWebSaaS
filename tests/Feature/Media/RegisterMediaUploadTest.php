@@ -252,6 +252,22 @@ it('stores the bytes it checked, never what the upload address holds a moment la
         ->and($media->hash)->toBe(hash('sha256', pngContent()));
 });
 
+it('measures the bytes it read, not only the size the address gave a moment before', function (): void {
+    $tempKey = '_incoming/a/01grow.png';
+    stageUpload(1, $tempKey, pngContent().str_repeat("\0", UploadMedia::MAX_KB * 1024));
+
+    // the HEAD saw a small file; a second PUT made it larger before the read
+    $fake = Storage::disk('r2');
+    $driver = Mockery::mock(Filesystem::class, [$fake->getAdapter()])->makePartial();
+    $driver->shouldReceive('fileSize')->andReturn(strlen(pngContent()));
+    Storage::set('r2', new FilesystemAdapter($driver, $fake->getAdapter(), ['throw' => false]));
+
+    expect(fn () => app(Tenancy::class)->enter(1, fn () => app(RegisterMediaUpload::class)->handle($tempKey, 'lon.png')))
+        ->toThrow(MediaRejectedException::class, 'too_large');
+    Storage::disk('r2')->assertMissing($tempKey);
+    expect(app(Tenancy::class)->enter(1, fn () => Media::query()->count()))->toBe(0);
+});
+
 it('marks a stored pdf as a download', function (): void {
     expect(MediaKey::objectOptions('application/pdf'))
         ->toMatchArray(['ContentType' => 'application/pdf', 'ContentDisposition' => 'attachment'])
