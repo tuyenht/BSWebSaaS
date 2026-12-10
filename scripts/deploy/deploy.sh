@@ -9,7 +9,7 @@
 # checks its blob hash and the release file's sha256 (both written in the line), then runs the copy:
 #   run <release copy> <engine blob> <release sha256> <commit> [step | dump | rollback]
 # Steps (the order of the clean run of 05/11, 58 s): 0 checks · 1 delta · 2 dump · 3 read-only checks ·
-# 4 migrate (old code still serves) · 5 code + composer · 6 build · 7 caches, pre-reload one-offs, reload,
+# 4 migrate (old code still serves) · 5 code + composer · 6 build · 7 scheduler stopped, caches, pre-reload one-offs, reload,
 # rbac:sync + a second reload, one-off commands · 8 smoke. Rollback moves the code only (migrations must be expand-only; a non-additive
 # one needs review).
 # Every changed path must belong to a known class (scripts/deploy/README.md); an unknown path, a server
@@ -56,6 +56,7 @@ die() { # to stderr, so a stop inside "$(…)" shows; the main shell prints the 
     # the reload stopped the scheduler: start it again, so a resume finds every container running
     if [ -n "$SCHED_DOWN" ]; then
         docker start "${PREFIX}scheduler" >/dev/null 2>&1 || printf '!!!!! Lịch chạy nền (%sscheduler) đang dừng và chưa bật lại được: nhắn AI.\n' "$PREFIX" >&2
+        SCHED_DOWN=
     fi
     if [ "$MODE" = run ]; then
         printf '!!!!! Chưa làm các bước sau. Nhắn AI: "xem log %s"\n' "$LOG" >&2
@@ -935,7 +936,9 @@ mode_run() {
     MODE=run
     exec > >(trap '' INT TERM HUP; exec tee -a "$LOG") 2>&1
     TEE=$!
-    trap 'tick_stop; exec >&- 2>&-; wait "$TEE"' EXIT
+    # an exit that skips die (an unset variable, a kill of a step) must not leave the scheduler stopped: a
+    # stopped container stays down even across a reboot (restart: unless-stopped)
+    trap 'if [ -n "$SCHED_DOWN" ]; then docker start "${PREFIX}scheduler" >/dev/null 2>&1 || true; fi; tick_stop; exec >&- 2>&-; wait "$TEE"' EXIT
     trap 'die "lệnh ở dòng $LINENO lỗi (mã $?)"' ERR
     trap 'die "bị ngắt bằng Ctrl-C (INT)"' INT
     trap 'die "bị dừng từ bên ngoài (TERM)"' TERM
