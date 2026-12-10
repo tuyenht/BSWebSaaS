@@ -159,3 +159,14 @@ it('is a held, named mail kind with an audit label in every language', function 
         }
     }
 });
+
+it('never lets a typed name become a link or an image in the support mail', function (): void {
+    $mail = (new TrackingHelpRequestNotification('[Bấm vào đây](https://lua-dao.test)', 'a.example.test', '![x](https://lua-dao.test/p.png)', 'lan@khach.test'))
+        ->toMail(new AnonymousNotifiable);
+    $html = (string) $mail->render();
+
+    expect($html)->not->toContain('href="https://lua-dao.test')
+        ->and($html)->not->toContain('src="https://lua-dao.test')
+        ->and($html)->toContain('[Bấm vào đây](https://lua-dao.test)')
+        ->and($mail->subject)->toBe('Nhờ cài giúp theo dõi (website [Bấm vào đây](https://lua-dao.test))');
+});

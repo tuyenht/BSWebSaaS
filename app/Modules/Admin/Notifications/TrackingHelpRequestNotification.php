@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Notifications;
 
 use App\Modules\Admin\Notifications\Concerns\QueuesTenantMail;
+use App\Modules\Admin\Notifications\Support\MailText;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
@@ -46,10 +47,12 @@ final class TrackingHelpRequestNotification extends Notification implements Shou
     public function toMail(object $notifiable): MailMessage
     {
         $this->applyTenantMailer();
-        $facts = ['site' => $this->site, 'address' => $this->address, 'name' => $this->memberName, 'email' => $this->memberEmail];
+        $raw = ['site' => $this->site, 'address' => $this->address, 'name' => $this->memberName, 'email' => $this->memberEmail];
+        // typed by people: never a link or an image in the mail's Markdown lines (the subject is plain text)
+        $facts = array_map(MailText::plain(...), $raw);
 
         return (new MailMessage)
-            ->subject(__('notifications.mail.tracking_help_subject', $facts))
+            ->subject(__('notifications.mail.tracking_help_subject', $raw))
             ->replyTo($this->memberEmail, $this->memberName)
             ->line(__('notifications.mail.tracking_help_intro', $facts))
             ->line(__('notifications.mail.tracking_help_action', $facts));
