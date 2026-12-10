@@ -1006,3 +1006,18 @@ it('lists the features every plan has by their short name, and gives a price box
     // the price box keeps 8.5rem on a phone (the table scrolls in its own frame), never squeezed to its padding
     expect($feats)->toContain('w-[8.5rem] shrink-0 text-right')->not->toMatch('/class="field [^"]*w-full[^"]*w-\[8\.5rem\]/');
 });
+
+it('keeps a table\'s hidden column names inside its own scroll frame, so a phone never scrolls the whole page', function (): void {
+    $staff = prStaff();
+    prCatalog($staff);
+
+    $page = Livewire::actingAs($staff)->test(Index::class);
+    foreach (['prices', 'addons'] as $tab) {
+        $html = $page->call('setTab', $tab)->html();
+        // the frame places the absolutely positioned sr-only header label; a frame without it let the label
+        // escape the scroll and widen the page (561 px of page on a 375 px phone, measured)
+        expect($html)->toContain('<span class="sr-only">'.__('admin.pricing_actions').'</span>')
+            ->toMatch('/<div class="relative overflow-x-auto">\s*<table/')
+            ->not->toMatch('/<div class="overflow-x-auto">\s*<table/');
+    }
+});
