@@ -30,7 +30,7 @@
     // a website's own value: why, who («Hệ thống» for the platform itself or an account that is gone) and the day
     $siteTime = app(SiteTime::class);
     $noteText = fn (array $note): string => __('admin.psites.feat_own_reason', [
-        'reason' => $note['reason'],
+        'reason' => SiteFeatureRows::reasonText($note['reason']),
         'by' => $note['by'] ?? __('admin.customers_history_system'),
         'at' => $note['at'] === '' ? '—' : ($siteTime->forDisplay(CarbonImmutable::parse($note['at']))?->locale(app()->getLocale())->isoFormat('L') ?? '—'),
     ]);

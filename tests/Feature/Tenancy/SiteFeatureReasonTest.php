@@ -5,16 +5,20 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Provisioning\Console\SiteFeatureCommand;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Tenancy\Actions\ChangeCustomerPlan;
 use App\Modules\Tenancy\Actions\KeepSiteFeatures;
 use App\Modules\Tenancy\Actions\OverrideSiteFeature;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Exceptions\FeatureChangeRejectedException;
+use App\Modules\Tenancy\Models\Plan;
 use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\SiteFeature;
+use App\Modules\Tenancy\Models\Tenant;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /*
  * A website's own value for a feature keeps why it was given (`reason`, at most 500 characters) and who
@@ -23,6 +27,12 @@ use Illuminate\Support\Facades\DB;
  */
 
 const SFR_MIGRATION = 'migrations/2117_01_01_000000_add_reason_and_set_by_to_site_features.php';
+
+afterEach(function (): void {
+    // a plan change's history row holds its plans (ON DELETE RESTRICT)
+    DB::connection('pgsql_admin')->statement('delete from tenant_history where from_plan_id is not null or to_plan_id is not null');
+    deleteAllPlans();
+});
 
 beforeEach(function (): void {
     truncateRbac();
@@ -130,14 +140,14 @@ it('puts a value taken away back with the reason, who and when it had', function
     $undoer = sfrSuperAdmin();
     $site = Site::query()->findOrFail(1);
 
-    expect(app(SiteFeatures::class)->restore($undoer, $site, 'locales.max', 4, ['reason' => 'Khách cần thêm ngôn ngữ', 'set_by' => $setter->id, 'at' => '2026-10-02T03:00:00+00:00']))->toBeTrue();
+    expect(app(SiteFeatures::class)->restore($undoer, $site, 'locales.max', 4, ['reason' => 'Khách cần thêm ngôn ngữ', 'by' => $setter->ulid, 'at' => '2026-10-02T03:00:00+00:00']))->toBeTrue();
     $row = sfrRow(1, 'locales.max');
     expect($row)->toMatchArray(['value' => 4, 'reason' => 'Khách cần thêm ngôn ngữ', 'set_by' => $setter->id])
         ->and(CarbonImmutable::parse($row['updated_at'])->equalTo(CarbonImmutable::parse('2026-10-02T03:00:00+00:00')))->toBeTrue();
 
     // a value written before reasons were kept comes back without one
     app(SiteFeatures::class)->clear($undoer, $site, 'locales.max');
-    expect(app(SiteFeatures::class)->restore($undoer, $site, 'locales.max', 4, ['reason' => null, 'set_by' => null, 'at' => '2026-10-02T03:00:00+00:00']))->toBeTrue()
+    expect(app(SiteFeatures::class)->restore($undoer, $site, 'locales.max', 4, ['reason' => null, 'by' => null, 'at' => '2026-10-02T03:00:00+00:00']))->toBeTrue()
         ->and(sfrRow(1, 'locales.max'))->toMatchArray(['value' => 4, 'reason' => null, 'set_by' => null]);
 });
 
@@ -195,3 +205,116 @@ it('adds the two columns and the key, and takes them away again, leaving row sec
     expect($shape())->toBe($after)
         ->and(sfrRow(1, 'locales.max'))->toMatchArray(['value' => 4, 'reason' => null, 'set_by' => null]);
 })->skip(getenv('CI') !== 'true', 'drops and re-adds columns of site_features: runs on CI\'s own database only');
+
+/** Customer 1 (websites 1 and 2) buys a plan granting nothing of its own, as staff member $actor. */
+function sfrBuyPlan(?int $actor): void
+{
+    $plan = (int) DB::connection('pgsql_admin')->table('plans')->insertGetId(['key' => 'bought', 'name' => 'Gói mua', 'is_active' => true, 'sort_order' => 0, 'created_at' => now(), 'updated_at' => now()]);
+    app(ChangeCustomerPlan::class)->handle(Tenant::query()->findOrFail(1), Plan::query()->findOrFail($plan), 'Khách mua gói', $actor);
+}
+
+/**
+ * Customer 1's history rows for website $siteId's $key, oldest first: who, why and the value.
+ *
+ * @return list<array{actor: int|null, reason: string|null, value: mixed}>
+ */
+function sfrHistory(int $siteId, string $key): array
+{
+    $ulid = (string) DB::connection('pgsql_admin')->table('sites')->where('id', $siteId)->value('ulid');
+
+    return DB::connection('pgsql_admin')->table('tenant_history')->where('kind', 'feature_overridden')->orderBy('id')->get(['actor_user_id', 'reason', 'meta'])
+        ->map(fn (object $h): array => ['actor' => $h->actor_user_id === null ? null : (int) $h->actor_user_id, 'reason' => $h->reason, 'meta' => json_decode((string) $h->meta, true)])
+        ->filter(fn (array $h): bool => ($h['meta']['site'] ?? null) === $ulid && ($h['meta']['feature'] ?? null) === $key)
+        ->map(fn (array $h): array => ['actor' => $h['actor'], 'reason' => $h['reason'], 'value' => $h['meta']['value'] ?? null])->values()->all();
+}
+
+it('takes a kept value away when a plan is bought, never one staff gave with the kept value\'s words as their reason', function (): void {
+    $staff = sfrSuperAdmin();
+    app(Tenancy::class)->enter(1, fn (): int => app(KeepSiteFeatures::class)->fill(['module.catalog' => true, 'contact.floating' => true], false));
+    // staff give website 2 its own value, and grant website 1's kept switch again by hand, both typing the kept value's words
+    app(SiteFeatures::class)->override($staff, Site::query()->findOrFail(2), 'module.catalog', true, KeepSiteFeatures::REASON);
+    app(SiteFeatures::class)->override($staff, Site::query()->findOrFail(1), 'contact.floating', true, KeepSiteFeatures::REASON);
+
+    sfrBuyPlan($staff->id);
+
+    expect(sfrRow(1, 'module.catalog'))->toBeNull()
+        ->and(sfrRow(1, 'contact.floating'))->toMatchArray(['value' => true, 'reason' => KeepSiteFeatures::REASON, 'set_by' => $staff->id])
+        ->and(sfrRow(2, 'module.catalog'))->toMatchArray(['value' => true, 'reason' => KeepSiteFeatures::REASON, 'set_by' => $staff->id]);
+});
+
+it('makes only a value the platform kept one the website keeps for good, never one staff gave with the kept value\'s words', function (): void {
+    $staff = sfrSuperAdmin();
+    app(Tenancy::class)->enter(1, fn (): int => app(KeepSiteFeatures::class)->fill(['module.catalog' => true], false));
+    app(SiteFeatures::class)->override($staff, Site::query()->findOrFail(2), 'module.catalog', true, KeepSiteFeatures::REASON);
+
+    expect(app(Tenancy::class)->enter(1, fn (): int => app(KeepSiteFeatures::class)->keepInUse(['module.catalog' => true], false)))->toBe(1)
+        ->and(app(Tenancy::class)->enter(2, fn (): int => app(KeepSiteFeatures::class)->keepInUse(['module.catalog' => true], false)))->toBe(0);
+
+    expect(sfrRow(1, 'module.catalog'))->toMatchArray(['reason' => KeepSiteFeatures::IN_USE_REASON, 'set_by' => null])
+        ->and(sfrRow(2, 'module.catalog'))->toMatchArray(['reason' => KeepSiteFeatures::REASON, 'set_by' => $staff->id])
+        ->and(array_column(sfrHistory(2, 'module.catalog'), 'actor'))->toBe([$staff->id]);
+});
+
+it('leaves who gave a value and why when an operator command sets the same value again', function (): void {
+    $staff = sfrSuperAdmin();
+    app(SiteFeatures::class)->override($staff, Site::query()->findOrFail(1), 'locales.max', 4, 'Khách cần thêm tiếng Hàn');
+    $history = DB::connection('pgsql_admin')->table('tenant_history')->count();
+
+    $this->artisan('site:locale', ['host' => 'a.test', '--limit' => '4'])->assertSuccessful();
+    $this->artisan('site:feature', ['host' => 'a.test', 'feature' => 'locales.max', 'value' => '4'])->assertSuccessful();
+
+    expect(sfrRow(1, 'locales.max'))->toMatchArray(['value' => 4, 'reason' => 'Khách cần thêm tiếng Hàn', 'set_by' => $staff->id])
+        ->and(DB::connection('pgsql_admin')->table('tenant_history')->count())->toBe($history);
+});
+
+it('hands back the row it takes away as it stands then, naming who by their ulid, and puts nothing back for an account not there', function (): void {
+    $first = sfrSuperAdmin();
+    $second = sfrSuperAdmin();
+    $site = Site::query()->findOrFail(1);
+    app(SiteFeatures::class)->override($first, $site, 'locales.max', 4, 'Khách cần 4 ngôn ngữ');
+    app(SiteFeatures::class)->override($second, $site, 'locales.max', 4, 'Khách gia hạn hợp đồng');
+    $at = (string) DB::connection('pgsql_admin')->table('site_features')->where('site_id', 1)->value('updated_at');
+
+    $cleared = app(SiteFeatures::class)->clear($first, $site, 'locales.max');
+
+    expect($cleared['was'])->toBe(4)
+        ->and($cleared['putBack'])->toMatchArray(['reason' => 'Khách gia hạn hợp đồng', 'by' => $second->ulid])
+        ->and(CarbonImmutable::parse($cleared['putBack']['at'])->equalTo(CarbonImmutable::parse($at)))->toBeTrue()
+        ->and(app(SiteFeatures::class)->clear($first, $site, 'locales.max'))->toBe(['was' => null, 'putBack' => null]);
+
+    expect(app(SiteFeatures::class)->restore($first, $site, 'locales.max', 4, ['by' => (string) Str::ulid()] + $cleared['putBack']))->toBeFalse()
+        ->and(sfrRow(1, 'locales.max'))->toBeNull();
+});
+
+it('puts a kept value back through «Hoàn tác» as the platform kept it, its row and history agreeing, so a plan bought later still takes it', function (): void {
+    $staff = sfrSuperAdmin();
+    $site = Site::query()->findOrFail(1);
+    app(Tenancy::class)->enter(1, fn (): int => app(KeepSiteFeatures::class)->fill(['module.catalog' => true], false));
+
+    $cleared = app(SiteFeatures::class)->clear($staff, $site, 'module.catalog');
+    expect($cleared['putBack'])->toMatchArray(['reason' => KeepSiteFeatures::REASON, 'by' => null])
+        ->and(app(SiteFeatures::class)->restore($staff, $site, 'module.catalog', true, $cleared['putBack']))->toBeTrue();
+
+    expect(sfrRow(1, 'module.catalog'))->toMatchArray(['value' => true, 'reason' => KeepSiteFeatures::REASON, 'set_by' => null])
+        ->and(sfrHistory(1, 'module.catalog'))->toBe([
+            ['actor' => null, 'reason' => KeepSiteFeatures::REASON, 'value' => true],
+            ['actor' => $staff->id, 'reason' => null, 'value' => null],
+            ['actor' => null, 'reason' => KeepSiteFeatures::REASON, 'value' => true],
+        ]);
+
+    sfrBuyPlan($staff->id);
+    expect(sfrRow(1, 'module.catalog'))->toBeNull();
+});
+
+it('puts a value staff gave back through «Hoàn tác» with its reason in the history too, under who put it back', function (): void {
+    $setter = sfrSuperAdmin();
+    $undoer = sfrSuperAdmin();
+    $site = Site::query()->findOrFail(1);
+    app(SiteFeatures::class)->override($setter, $site, 'locales.max', 4, KeepSiteFeatures::REASON);
+
+    $cleared = app(SiteFeatures::class)->clear($undoer, $site, 'locales.max');
+    app(SiteFeatures::class)->restore($undoer, $site, 'locales.max', 4, $cleared['putBack']);
+
+    expect(sfrRow(1, 'locales.max'))->toMatchArray(['value' => 4, 'reason' => KeepSiteFeatures::REASON, 'set_by' => $setter->id])
+        ->and(sfrHistory(1, 'locales.max')[2])->toBe(['actor' => $undoer->id, 'reason' => KeepSiteFeatures::REASON, 'value' => 4]);
+});

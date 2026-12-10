@@ -72,10 +72,10 @@ final class Features extends Component
     public int $toastSeq = 0;
 
     /**
-     * The website's own value «Hoàn tác» puts back after «Bỏ ghi đè», with its reason, who and when;
-     * null = nothing to undo.
+     * The website's own value «Hoàn tác» puts back after «Bỏ ghi đè», with its reason, who (their ulid,
+     * never an account id) and when, as «Bỏ ghi đè» read them in its own transaction; null = nothing to undo.
      *
-     * @var array{key: string, value: bool|int, was: array{reason: string|null, set_by: int|null, at: string}}|null
+     * @var array{key: string, value: bool|int, was: array{reason: string|null, by: string|null, at: string}}|null
      */
     #[Locked]
     public ?array $undo = null;
@@ -86,7 +86,7 @@ final class Features extends Component
     /**
      * The feature rows read once per request; a change empties it, so the page shows what was written.
      *
-     * @var list<array{key: string, name: string, kind: 'boolean'|'limit', wide: bool, siteOnly: bool, plan: bool|int, own: bool|int|null, note: array{reason: string|null, set_by: int|null, by: string|null, at: string}|null, value: bool|int, used: int|null, over: bool, extra: int}>|null
+     * @var list<array{key: string, name: string, kind: 'boolean'|'limit', wide: bool, siteOnly: bool, plan: bool|int, own: bool|int|null, note: array{reason: string|null, by: string|null, at: string}|null, value: bool|int, used: int|null, over: bool, extra: int}>|null
      */
     private ?array $rowsRead = null;
 
@@ -174,7 +174,7 @@ final class Features extends Component
         }
 
         try {
-            $was = app(SiteFeatures::class)->clear($this->member(), $this->site(), $key);
+            ['was' => $was, 'putBack' => $putBack] = app(SiteFeatures::class)->clear($this->member(), $this->site(), $key);
             $this->rowsRead = null;
         } catch (AuthorizationException) {
             abort(403);
@@ -183,10 +183,7 @@ final class Features extends Component
         }
 
         $this->flash(__('admin.psites.feat_cleared', ['name' => $row['name'], 'plan' => PlanChangePreview::format($key, $row['plan'])]));
-        $note = $row['note'] ?? null;
-        $this->undo = $was === null ? null : ['key' => $key, 'value' => $was, 'was' => [
-            'reason' => $note['reason'] ?? null, 'set_by' => $note['set_by'] ?? null, 'at' => $note['at'] ?? now()->toIso8601String(),
-        ]];
+        $this->undo = $was === null || $putBack === null ? null : ['key' => $key, 'value' => $was, 'was' => $putBack];
         // the pressed button goes with the website's own value: focus stays on the same line, on «Sửa»
         $this->js('document.querySelector('.json_encode('[data-sf-edit="'.$key.'"]').')?.focus()');
     }
@@ -282,7 +279,7 @@ final class Features extends Component
     }
 
     /**
-     * @return array{key: string, name: string, kind: 'boolean'|'limit', wide: bool, siteOnly: bool, plan: bool|int, own: bool|int|null, note: array{reason: string|null, set_by: int|null, by: string|null, at: string}|null, value: bool|int, used: int|null, over: bool, extra: int}|null
+     * @return array{key: string, name: string, kind: 'boolean'|'limit', wide: bool, siteOnly: bool, plan: bool|int, own: bool|int|null, note: array{reason: string|null, by: string|null, at: string}|null, value: bool|int, used: int|null, over: bool, extra: int}|null
      */
     private function row(string $key): ?array
     {
@@ -299,7 +296,7 @@ final class Features extends Component
     }
 
     /**
-     * @return list<array{key: string, name: string, kind: 'boolean'|'limit', wide: bool, siteOnly: bool, plan: bool|int, own: bool|int|null, note: array{reason: string|null, set_by: int|null, by: string|null, at: string}|null, value: bool|int, used: int|null, over: bool, extra: int}>
+     * @return list<array{key: string, name: string, kind: 'boolean'|'limit', wide: bool, siteOnly: bool, plan: bool|int, own: bool|int|null, note: array{reason: string|null, by: string|null, at: string}|null, value: bool|int, used: int|null, over: bool, extra: int}>
      */
     private function rows(): array
     {

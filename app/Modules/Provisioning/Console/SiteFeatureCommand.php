@@ -29,7 +29,7 @@ use Illuminate\Console\Command;
 final class SiteFeatureCommand extends Command
 {
     /** The reason kept with a value an operator command sets (shown beside it on the console's «Tính năng» tab). */
-    public const string CONSOLE_REASON = 'Đặt bằng lệnh vận hành trên máy chủ';
+    public const string CONSOLE_REASON = OverrideSiteFeature::CONSOLE_REASON;
 
     #[\Override]
     protected $signature = 'site:feature

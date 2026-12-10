@@ -98,10 +98,10 @@ it('puts a website’s own value back only while it has none, and says whether i
     $staff = sfStaff('super_admin');
     $site = Site::query()->findOrFail(1);
 
-    expect(app(SiteFeatures::class)->restore($staff, $site, 'locales.max', 4, ['reason' => 'Khách cần thêm ngôn ngữ', 'set_by' => $staff->id, 'at' => '2026-12-01T03:00:00+00:00']))->toBeTrue()
+    expect(app(SiteFeatures::class)->restore($staff, $site, 'locales.max', 4, ['reason' => 'Khách cần thêm ngôn ngữ', 'by' => $staff->ulid, 'at' => '2026-12-01T03:00:00+00:00']))->toBeTrue()
         ->and(sfState(1, 'locales.max'))->toBe([4, 4]);
 
-    expect(app(SiteFeatures::class)->restore($staff, $site, 'locales.max', 7, ['reason' => null, 'set_by' => null, 'at' => '2026-12-01T03:00:00+00:00']))->toBeFalse()
+    expect(app(SiteFeatures::class)->restore($staff, $site, 'locales.max', 7, ['reason' => null, 'by' => null, 'at' => '2026-12-01T03:00:00+00:00']))->toBeFalse()
         ->and(sfState(1, 'locales.max'))->toBe([4, 4])
         ->and(AuditLog::query()->where('site_id', 1)->count())->toBe(1);
 });

@@ -9,6 +9,8 @@ use App\Modules\Admin\Support\Plans\PlanFeatureText;
 use App\Modules\Media\Support\MediaStorage;
 use App\Modules\Rbac\Models\Role;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Actions\KeepSiteFeatures;
+use App\Modules\Tenancy\Actions\OverrideSiteFeature;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Domains\DomainName;
 use App\Modules\Tenancy\Entitlement\Entitlement;
@@ -52,7 +54,7 @@ final readonly class SiteFeatureRows
     public function __construct(private Tenancy $tenancy, private PlanChangePreview $plans) {}
 
     /**
-     * @return list<array{key: string, name: string, kind: 'boolean'|'limit', wide: bool, siteOnly: bool, plan: bool|int, own: bool|int|null, note: array{reason: string|null, set_by: int|null, by: string|null, at: string}|null, value: bool|int, used: int|null, over: bool, extra: int}>
+     * @return list<array{key: string, name: string, kind: 'boolean'|'limit', wide: bool, siteOnly: bool, plan: bool|int, own: bool|int|null, note: array{reason: string|null, by: string|null, at: string}|null, value: bool|int, used: int|null, over: bool, extra: int}>
      */
     public function rows(Site $site, ?int $planId, ?int $customerPlanId): array
     {
@@ -69,7 +71,7 @@ final readonly class SiteFeatureRows
             $query = DB::query()
                 ->selectSub(SiteFeature::query()->selectRaw("coalesce(json_object_agg(feature_key, value), '{}'::json)"), 'own')
                 ->selectSub(SiteFeature::query()->leftJoin('users as u', 'u.id', '=', 'site_features.set_by')->selectRaw(
-                    "coalesce(json_object_agg(site_features.feature_key, json_build_object('reason', site_features.reason, 'set_by', site_features.set_by, 'by', u.name, 'at', site_features.updated_at)), '{}'::json)"
+                    "coalesce(json_object_agg(site_features.feature_key, json_build_object('reason', site_features.reason, 'by', u.name, 'at', site_features.updated_at)), '{}'::json)"
                 ), 'notes')
                 ->selectSub(SiteLocale::query()->where('enabled', true)->selectRaw('count(*)'), 'locales')
                 ->selectSub($this->approvalTypes(), 'workflows')
@@ -139,7 +141,7 @@ final readonly class SiteFeatureRows
      * A website's own value's note as read from the database.
      *
      * @param  array<mixed>  $raw
-     * @return array{reason: string|null, set_by: int|null, by: string|null, at: string}
+     * @return array{reason: string|null, by: string|null, at: string}
      */
     private static function note(array $raw): array
     {
@@ -147,10 +149,23 @@ final readonly class SiteFeatureRows
 
         return [
             'reason' => $reason,
-            'set_by' => is_int($raw['set_by'] ?? null) ? $raw['set_by'] : null,
             'by' => is_string($raw['by'] ?? null) ? $raw['by'] : null,
             'at' => Cast::string($raw['at'] ?? null),
         ];
+    }
+
+    /**
+     * A website's own value's reason as the console shows it: a reason the platform itself writes in the
+     * reader's language (stored in Vietnamese, as a mark the release steps read back), anything else as typed.
+     */
+    public static function reasonText(string $reason): string
+    {
+        return match ($reason) {
+            KeepSiteFeatures::REASON => __('admin.psites.feat_reason_kept'),
+            KeepSiteFeatures::IN_USE_REASON => __('admin.psites.feat_reason_in_use'),
+            OverrideSiteFeature::CONSOLE_REASON => __('admin.psites.feat_reason_console'),
+            default => $reason,
+        };
     }
 
     /**

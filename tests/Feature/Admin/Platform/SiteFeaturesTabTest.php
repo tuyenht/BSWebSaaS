@@ -7,6 +7,7 @@ use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Tenancy\Actions\KeepSiteFeatures;
 use App\Modules\Tenancy\Actions\OverrideSiteFeature;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\Entitlement;
@@ -428,12 +429,41 @@ it('puts a value back with its reason, who and when through «Hoàn tác»', fun
     app(Tenancy::class)->enter(1, fn () => app(OverrideSiteFeature::class)->handle('locales.max', 4, $setter->id, 'Khách cần thêm ngôn ngữ'));
     DB::connection('pgsql_admin')->table('site_features')->where('site_id', 1)->update(['updated_at' => '2026-10-02 03:00:00+00']);
 
-    Livewire::actingAs(sftStaff('super_admin'))->test(Features::class, ['ulid' => $this->ulid])
+    $component = Livewire::actingAs(sftStaff('super_admin'))->test(Features::class, ['ulid' => $this->ulid])
         ->call('clear', 'locales.max')
-        ->assertSet('undo.was.reason', 'Khách cần thêm ngôn ngữ')->assertSet('undo.was.set_by', $setter->id)
-        ->call('undoClear')->assertSet('undo', null);
+        ->assertSet('undo.was.reason', 'Khách cần thêm ngôn ngữ')->assertSet('undo.was.by', $setter->ulid);
+    // who set it travels to the browser as their ulid only: the page and its state carry no account id
+    expect(array_keys($component->get('undo')['was']))->toBe(['reason', 'by', 'at'])
+        ->and(json_encode($component->snapshot))->toContain($setter->ulid)->not->toContain('set_by')
+        ->and($component->html())->not->toContain('set_by');
+    $component->call('undoClear')->assertSet('undo', null);
 
     $row = DB::connection('pgsql_admin')->table('site_features')->where('site_id', 1)->sole();
     expect([$row->reason, (int) $row->set_by, CarbonImmutable::parse($row->updated_at)->utc()->format('Y-m-d H:i')])
         ->toBe(['Khách cần thêm ngôn ngữ', $setter->id, '2026-10-02 03:00']);
+});
+
+it('shows a reason the platform itself wrote in the reader\'s language, keeping the stored words', function (): void {
+    app(Tenancy::class)->enter(1, function (): void {
+        $override = app(OverrideSiteFeature::class);
+        $override->handle('rbac.custom_roles', true, null, KeepSiteFeatures::REASON);
+        $override->handle('users.max', 20, null, KeepSiteFeatures::IN_USE_REASON);
+        $override->handle('locales.max', 4, null, OverrideSiteFeature::CONSOLE_REASON);
+    });
+    $staff = sftStaff('super_admin');
+
+    Livewire::actingAs($staff)->test(Features::class, ['ulid' => $this->ulid])
+        ->assertSeeText('Lý do: Giữ quyền đang dùng khi thêm khóa tính năng mới (Hệ thống,')
+        ->assertSeeText('Lý do: Giữ tính năng website đang dùng khi thêm khóa tính năng mới (Hệ thống,')
+        ->assertSeeText('Lý do: Đặt bằng lệnh vận hành trên máy chủ (Hệ thống,');
+
+    app()->setLocale('en');
+    Livewire::actingAs($staff)->test(Features::class, ['ulid' => $this->ulid])
+        ->assertSeeText('Reason: Keep the access in use when adding a new feature key (System,')
+        ->assertSeeText('Reason: Keep the feature the website is using when adding a new feature key (System,')
+        ->assertSeeText('Reason: Set with an operations command on the server (System,')
+        ->assertDontSeeText(KeepSiteFeatures::REASON);
+
+    expect(DB::connection('pgsql_admin')->table('site_features')->where('site_id', 1)->orderBy('feature_key')->pluck('reason')->all())
+        ->toBe([OverrideSiteFeature::CONSOLE_REASON, KeepSiteFeatures::REASON, KeepSiteFeatures::IN_USE_REASON]);
 });
