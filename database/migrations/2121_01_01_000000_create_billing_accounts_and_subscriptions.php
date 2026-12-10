@@ -31,16 +31,31 @@ use Illuminate\Support\Facades\DB;
  * a subscription's item is a monthly item of its own kind, for a website exactly when the item is sold
  * per website, its price is a live price of that item (with a yearly figure when billed yearly), the
  * item it moves to next period is of the same kind and scope, and its website belongs to its customer;
- * it becomes active only on a price already in force; id, reference, customer, website, kind and start
- * never change, and a period once set is never cleared; cancelled and expired are final; status moves
- * only forward (pending → active, cancelled or expired; active ↔ past due; either → cancelled or
- * expired). An item of a subscription is a monthly website feature, under a plan subscription that has
- * not ended; the items of an ended plan are neither changed nor removed (only with the subscription).
+ * it runs (active or past due) only on a price already in force: one born running, moving into active,
+ * or changing its price while running is checked, and only a pending one may hold a scheduled price;
+ * id, reference, customer, website, kind and start never change, and a period once set is never
+ * cleared; cancelled and expired are final; status moves only forward (pending → active, cancelled or
+ * expired; active ↔ past due; either → cancelled or expired). An item of a subscription is a monthly
+ * website feature, under a plan subscription that has not ended, and stays under that subscription and
+ * that feature; the items of an ended plan are neither changed nor removed (only with the subscription).
  * A price a running subscription (pending, active or past due) holds is never cancelled: a new trigger
- * on billing_item_prices, beside the catalog's own guard of 2110. Each guard locks the row it relies
- * on (FOR SHARE: the price; for an item, its subscription), so a cancellation, a status change and a
- * write that depends on them run one after the other. Items keep their kind, scope and recurrence for
- * good (2110's identity guard) and the app never changes a website's customer, so neither is locked.
+ * on billing_item_prices, beside the catalog's own guard of 2110. Each guard locks the rows it relies
+ * on, so a cancellation, a status change and a write that depends on them run one after the other: a
+ * subscription's write locks its item (FOR KEY SHARE) and then its price (FOR SHARE), the order the
+ * catalog's writers take them (CancelScheduledPrice: the item FOR UPDATE, then the price), so the two
+ * never wait on each other in a circle; an item of a subscription locks its subscription (FOR SHARE).
+ * Items keep their kind, scope and recurrence for good (2110's identity guard) and the app never
+ * changes a website's customer, so the checks on them need no other lock.
+ *
+ * Rules for the Billing Actions that will write these tables:
+ *  - lock the subscription FOR UPDATE before writing its items: the item guard takes it FOR SHARE, and
+ *    two transactions that each share-lock it and then update it deadlock (40P01);
+ *  - lock an item before its prices, like the catalog's Actions and this guard;
+ *  - expire pending subscriptions that were never paid: a pending one holds its price, and a held
+ *    price cannot be cancelled;
+ *  - turn the refusal to cancel a held price (SQLSTATE 23514 from billing_item_prices_held_guard) into
+ *    a plain reason for the person cancelling, never a raw database error;
+ *  - never set the next period's price ahead: renewal reads the price in force at current_period_end.
  *
  * Keys and indexes: the tenant, site, item and next-item foreign keys are each served by an index led by
  * the column (items are hard-deleted when a plan copy is undone; RESTRICT then finds the subscriptions).
@@ -153,7 +168,7 @@ return new class extends Migration
 
             -- A subscription's item, price and next item agree with each other and with its website and
             -- customer; what it is never changes; a period once set stays set; it ends for good; its
-            -- status moves only forward; it becomes active only on a price already in force.
+            -- status moves only forward; it runs (active or past due) only on a price already in force.
             CREATE FUNCTION public.billing_subscription_guard() RETURNS trigger
                 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $fn$
             DECLARE
@@ -164,6 +179,7 @@ return new class extends Migration
                 price_from timestamptz;
                 price_cancelled timestamptz;
                 price_yearly smallint;
+                price_in_force boolean;
             BEGIN
                 IF TG_OP = 'UPDATE' THEN
                     IF (NEW.id, NEW.ulid, NEW.tenant_id, NEW.site_id, NEW.kind, NEW.created_at)
@@ -202,9 +218,22 @@ return new class extends Migration
                     END IF;
                 END IF;
 
-                -- the price row is locked: a cancellation of it waits for this write, or this write sees it
+                -- a running subscription bills on a price already in force: it is born running, moves
+                -- into active, or changes its price while active or past due. Only a pending one may wait
+                -- on a scheduled price; the next period's price is read when the period ends, never set ahead.
+                IF TG_OP = 'INSERT' THEN
+                    price_in_force := NEW.status <> 'pending';
+                ELSE
+                    price_in_force := (NEW.status = 'active' AND OLD.status <> 'active')
+                        OR (NEW.status IN ('active', 'past_due') AND NEW.price_id IS DISTINCT FROM OLD.price_id);
+                END IF;
+
+                -- the item row, then the price row, are locked in the order the catalog's writers take
+                -- them (an item first, then its prices), so a cancellation of the price and this write wait
+                -- for each other one after the other, never in a circle; this write then sees the outcome
                 IF TG_OP = 'INSERT' OR (NEW.item_id, NEW.price_id, NEW.cycle) IS DISTINCT FROM (OLD.item_id, OLD.price_id, OLD.cycle)
-                    OR (NEW.status = 'active' AND OLD.status IS DISTINCT FROM 'active') THEN
+                    OR price_in_force THEN
+                    PERFORM 1 FROM public.billing_items i WHERE i.id = NEW.item_id FOR KEY SHARE;
                     SELECT p.item_id, p.effective_from, p.cancelled_at, p.yearly_months
                     INTO price_item, price_from, price_cancelled, price_yearly
                     FROM public.billing_item_prices p WHERE p.id = NEW.price_id
@@ -215,7 +244,7 @@ return new class extends Migration
                     IF NEW.cycle = 'yearly' AND price_yearly IS NULL THEN
                         RAISE EXCEPTION 'billing: price % has no yearly figure', NEW.price_id USING ERRCODE = 'check_violation';
                     END IF;
-                    IF NEW.status = 'active' AND OLD.status IS DISTINCT FROM 'active' AND price_from > now() THEN
+                    IF price_in_force AND price_from > now() THEN
                         RAISE EXCEPTION 'billing: price % is not in force before %', NEW.price_id, price_from USING ERRCODE = 'check_violation';
                     END IF;
                 END IF;
@@ -232,15 +261,20 @@ return new class extends Migration
                 FOR EACH ROW EXECUTE FUNCTION public.billing_subscription_guard();
 
             -- An item of a subscription is a monthly website feature, under a plan subscription that has
-            -- not ended; the items of an ended plan stay as they were. The subscription row is locked: a
-            -- status change waits for this write, or this write sees it. When the subscription itself is
-            -- deleted (its CASCADE), it is gone already and its items go with it.
+            -- not ended; it stays under that subscription and that feature (a change is a new row); the
+            -- items of an ended plan stay as they were. The subscription row is locked: a status change
+            -- waits for this write, or this write sees it. When the subscription itself is deleted (its
+            -- CASCADE), it is gone already and its items go with it.
             CREATE FUNCTION public.billing_subscription_item_guard() RETURNS trigger
                 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $fn$
             DECLARE
                 parent_kind text;
                 parent_status text;
             BEGIN
+                IF TG_OP = 'UPDATE' AND (NEW.id, NEW.subscription_id, NEW.feature_item_id, NEW.created_at)
+                    IS DISTINCT FROM (OLD.id, OLD.subscription_id, OLD.feature_item_id, OLD.created_at) THEN
+                    RAISE EXCEPTION 'billing: item % keeps its subscription and feature', OLD.id USING ERRCODE = 'check_violation';
+                END IF;
                 SELECT s.kind, s.status INTO parent_kind, parent_status FROM public.subscriptions s
                 WHERE s.id = CASE WHEN TG_OP = 'DELETE' THEN OLD.subscription_id ELSE NEW.subscription_id END
                 FOR SHARE;

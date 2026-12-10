@@ -295,8 +295,16 @@ it('keeps a subscription\'s items to website features under a running plan', fun
         ->and(ssFailure($item($ended, $c['feature2'])))->toBe('23514')                               // the plan has ended
         ->and(ssFailure(fn () => DB::table('subscription_items')->where('subscription_id', $plan)->update(['qty' => 3, 'updated_at' => now()])))->toBeNull();
 
+    // an item stays under its subscription and its feature, for every writer
+    $other = ssSubscription($c, ['site_id' => $c['site_b'], 'item_id' => $c['plan2'], 'price_id' => $c['plan2_price'], 'status' => 'active', ...ssPeriod()])();
+    $move = fn (array $values): Closure => fn () => DB::connection('pgsql_admin')->table('subscription_items')->where('subscription_id', $plan)->update($values);
+    expect(ssFailure($move(['subscription_id' => $other])))->toBe('23514')
+        ->and(ssFailure($move(['feature_item_id' => $c['feature2']])))->toBe('23514');
+
     ssUpdate($plan, ['status' => 'cancelled'])();
-    expect(ssFailure(fn () => DB::table('subscription_items')->where('subscription_id', $plan)->update(['qty' => 4])))->toBe('23514')
+    expect(ssFailure($move(['subscription_id' => $other])))->toBe('23514')                          // nor leaves an ended plan
+        ->and(DB::table('subscription_items')->where('subscription_id', $other)->count())->toBe(0)
+        ->and(ssFailure(fn () => DB::table('subscription_items')->where('subscription_id', $plan)->update(['qty' => 4])))->toBe('23514')
         ->and(ssFailure(fn () => DB::table('subscription_items')->where('subscription_id', $plan)->delete()))->toBe('23514') // an ended plan keeps its items
         ->and(DB::table('subscription_items')->where('subscription_id', $plan)->count())->toBe(1);
 
@@ -437,9 +445,28 @@ it('never cancels a price a running subscription holds, and starts a subscriptio
         ->and(ssFailure($cancel()))->toBeNull();                                                      // nobody holds it now
 
     $later = (int) DB::table('billing_item_prices')->insertGetId(['item_id' => $c['plan2'], 'effective_from' => now()->addDays(4), 'price_vnd' => 130_000]);
-    $ended = ssSubscription($c, ['site_id' => $c['site_b'], 'item_id' => $c['plan2'], 'price_id' => $later, 'status' => 'cancelled'])();
-    expect($ended)->toBeGreaterThan(0)
+    DB::table('subscriptions')->where('id', $id)->update(['status' => 'cancelled']);
+    $ended = ssSubscription($c, ['site_id' => $c['site_b'], 'item_id' => $c['plan2'], 'price_id' => $later])();
+    expect(ssFailure(ssUpdate($ended, ['status' => 'cancelled'])))->toBeNull()                    // never started
         ->and(ssFailure(fn () => DB::table('billing_item_prices')->where('id', $later)->update(['cancelled_at' => now()])))->toBeNull(); // an ended one does not hold it
+});
+
+it('runs a subscription only on a price in force, born running or changing price while running', function (): void {
+    $c = ssCatalog();
+    $soon = (int) DB::table('billing_item_prices')->insertGetId(['item_id' => $c['plan2'], 'effective_from' => now()->addDays(3), 'price_vnd' => 120_000]);
+    $id = ssSubscription($c, ['site_id' => $c['site_b'], 'item_id' => $c['plan2'], 'price_id' => $c['plan2_price'], 'status' => 'active', ...ssPeriod()])();
+    $born = fn (string $status, int $price): Closure => ssSubscription($c, ['item_id' => $c['plan2'], 'price_id' => $price, 'status' => $status, ...ssPeriod()]);
+
+    expect(ssFailure(ssUpdate($id, ['price_id' => $soon])))->toBe('23514')                        // active: the next price is read at period end
+        ->and(ssFailure(ssUpdate($id, ['status' => 'past_due'])))->toBeNull()
+        ->and(ssFailure(ssUpdate($id, ['price_id' => $soon])))->toBe('23514')                     // past due: the same
+        ->and(DB::table('subscriptions')->where('id', $id)->value('price_id'))->toBe($c['plan2_price'])
+        ->and(ssFailure($born('past_due', $soon)))->toBe('23514')                                  // born running on a scheduled price
+        ->and(ssFailure($born('active', $soon)))->toBe('23514')
+        ->and(ssFailure($born('expired', $soon)))->toBe('23514')
+        ->and(ssFailure($born('past_due', $c['plan2_price'])))->toBeNull()                         // on the price in force
+        ->and(ssFailure(ssSubscription($c, ['site_id' => $c['other_site'], 'tenant_id' => $c['other_tenant'], 'item_id' => $c['plan2'], 'price_id' => $soon])))
+        ->toBeNull();                                                                               // a pending one may wait on it
 });
 
 it('bills by the year only on a price that has a yearly figure', function (): void {
@@ -484,6 +511,37 @@ it('locks the price and the subscription a write relies on', function (): void {
             fn () => $admin->table('subscriptions')->where('id', $plan)->update(['status' => 'cancelled']),
         ))->toBe('55P03')
         ->and(ssFailure(fn () => $admin->table('billing_item_prices')->where('id', $soon)->update(['cancelled_at' => now()])))->toBeNull();
+});
+
+it('locks an item before its price, the order a price cancellation takes them', function (): void {
+    $c = ssCatalog();
+    $admin = DB::connection('pgsql_admin');
+
+    // a price cancellation holds the item (CancelScheduledPrice locks it FOR UPDATE) and is about to
+    // change the price: a subscription write must wait on the item, never hold the price meanwhile
+    DB::beginTransaction();
+    try {
+        DB::table('billing_items')->where('id', $c['plan2'])->lockForUpdate()->first();
+        DB::table('billing_item_prices')->where('id', $c['plan2_price'])->lockForUpdate()->first();
+        $waitedOn = null;
+        try {
+            $admin->transaction(function () use ($admin, $c): void {
+                $admin->statement("SET LOCAL lock_timeout = '300ms'");
+                $admin->table('subscriptions')->insert([
+                    'ulid' => (string) Str::ulid(), 'tenant_id' => $c['tenant'], 'site_id' => $c['site_b'], 'item_id' => $c['plan2'],
+                    'kind' => 'plan', 'quantity' => 1, 'cycle' => 'monthly', 'price_id' => $c['plan2_price'], 'status' => 'pending',
+                ]);
+            });
+        } catch (QueryException $e) {
+            $waitedOn = $e->getMessage();
+        }
+    } finally {
+        DB::rollBack();
+    }
+
+    expect($waitedOn)->toContain('lock timeout')
+        ->and($waitedOn)->toContain('in relation "billing_items"')
+        ->and($waitedOn)->not->toContain('in relation "billing_item_prices"');
 });
 
 it('serves the renewal scan by period end', function (): void {
