@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Modules\Admin\Notifications;
 
 use App\Modules\Admin\Notifications\Concerns\QueuesTenantMail;
-use App\Modules\Admin\Notifications\Support\MailText;
+use App\Modules\Shared\Support\MailText;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
