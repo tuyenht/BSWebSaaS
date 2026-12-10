@@ -121,10 +121,11 @@ it('lets a website\'s own value win over the plan it carries, and never reads a 
 });
 
 it('answers every feature the same whether a website carries its customer\'s plan or none yet', function (): void {
-    // a plan that grants every feature a plan may carry, each away from its default
+    // a plan that grants every feature a plan may carry, each away from its default (below a default at the widest limit)
     $grants = [];
     foreach (FeatureRegistry::onPlans() as $key => $feature) {
-        $grants[$key] = $feature['kind'] === 'limit' ? (int) $feature['default'] + 3 : ! $feature['default'];
+        $limit = (int) $feature['default'];
+        $grants[$key] = $feature['kind'] === 'limit' ? ($limit + 3 <= FeatureRegistry::LIMIT_MAX ? $limit + 3 : $limit - 3) : ! $feature['default'];
     }
     $plan = wspPlan('Đủ', $grants);
     // and a stray grant of each feature no plan carries (the catalog's internal values are not staff's to grant)

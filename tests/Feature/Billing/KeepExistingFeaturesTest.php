@@ -163,7 +163,7 @@ it('declares the catalog\'s keys: switches off, one page, no AI image, and the i
         ->and(FeatureRegistry::all()['ai.images_monthly'])->toMatchArray(['kind' => 'limit', 'default' => 0, 'scope' => 'tenant', 'pooled' => FeatureRegistry::AI_PER_WEBSITE])
         ->and(FeatureRegistry::onPlans())->toHaveKeys(['site.pages_max', 'ai.images_monthly'])
         // still waiting for their own decision or step
-        ->and(array_filter(['sections.legal_documents', 'forms.cv', 'seo.indexable', 'trial.readonly'], FeatureRegistry::has(...)))->toBe([])
+        ->and(array_filter(['sections.legal_documents', 'forms.cv'], FeatureRegistry::has(...)))->toBe([])
         // every kept key is one a plan and a website may hold
         ->and(array_filter(array_keys(KeepExistingFeatures::KEPT), fn (string $k): bool => FeatureRegistry::refusal($k, KeepExistingFeatures::KEPT[$k]) !== null || FeatureRegistry::siteOnly($k) || FeatureRegistry::all()[$k]['scope'] !== 'site'))->toBe([]);
 });
@@ -311,10 +311,8 @@ it('builds the catalog plans its keys now cover, and names what the others still
     // the industry plan's quote-with-files item now grants a key the registry knows
     expect($waiting('plan.ind'))->toBe([])
         ->and(PlanComposition::derive($item('plan.ind'))['forms.attachments'])->toBeTrue();
-    [$reason, $keys] = $waiting('plan.free');
-    expect($reason)->toBe('unknown_feature')
-        ->and($keys)->toEqualCanonicalizing(['seo.indexable', 'trial.ads_after_days', 'trial.entries_max', 'trial.footer_notice',
-            'trial.form_submissions_monthly', 'trial.products_max', 'trial.readonly']);
+    // and so does the trial, whose own limits are registry keys too
+    expect($waiting('plan.free'))->toBe([]);
 });
 
 it('derives the composed plans again in the release step, never one whose customers would lose', function (): void {
@@ -329,17 +327,17 @@ it('derives the composed plans again in the release step, never one whose custom
     [$code, $lines] = kfRun('billing:rederive-plans', ['--dry-run' => true]);
     expect($code)->toBe(0)
         ->and($lines)->toContain('plan.lpk: left as it is, its customers would lose ai.words_monthly, users.max.')
-        ->and($lines)->toContain('Would write 2 plan(s): plan.biz, plan.ind.')
-        ->and(collect($lines)->filter(fn (string $l): bool => str_contains($l, 'cannot be derived yet'))->count())->toBe(2) // free, shop
-        ->and(end($lines))->toBe('2')
+        ->and($lines)->toContain('Would write 3 plan(s): plan.free, plan.biz, plan.ind.')
+        ->and(collect($lines)->filter(fn (string $l): bool => str_contains($l, 'cannot be derived yet'))->count())->toBe(1) // shop
+        ->and(end($lines))->toBe('3')
         ->and(PlanComposition::stored($planOf('plan.biz')))->toBe([]);
 
     // what a written plan grants changes what its websites show: their edge-cached pages are dropped
     edgeCacheRecorder();
     Bus::fake([PurgePlanEdgeCache::class]);
-    expect(kfCount('billing:rederive-plans'))->toBe('2')
+    expect(kfCount('billing:rederive-plans'))->toBe('3')
         ->and(Bus::dispatched(PurgePlanEdgeCache::class)->map(fn (PurgePlanEdgeCache $job): int => $job->planId)->sort()->values()->all())
-        ->toBe(collect([$planOf('plan.biz'), $planOf('plan.ind')])->sort()->values()->all())
+        ->toBe(collect([$planOf('plan.free'), $planOf('plan.biz'), $planOf('plan.ind')])->sort()->values()->all())
         ->and(PlanComposition::inStep($itemOf('plan.biz'), $planOf('plan.biz')))->toBeTrue()
         ->and(PlanComposition::inStep($itemOf('plan.ind'), $planOf('plan.ind')))->toBeTrue()
         ->and(PlanComposition::stored($planOf('plan.lpk')))->toBe([])
@@ -449,7 +447,7 @@ it('lets the plan decide once a customer with no plan is put on one, keeping eac
 it('names a plan refused when written and goes on, a plan that stays due still counted by the next preview', function (): void {
     $this->seed(BillingCatalogSeeder::class);
     $planOf = fn (string $code): int => (int) DB::table('billing_items')->where('code', $code)->value('plan_id');
-    expect(kfCount('billing:rederive-plans', ['--dry-run' => true]))->toBe('3');   // plan.lpk, plan.biz and plan.ind
+    expect(kfCount('billing:rederive-plans', ['--dry-run' => true]))->toBe('4');   // plan.free, plan.lpk, plan.biz and plan.ind
 
     // a customer moves onto the one-page plan after the preview read it, before its lock: deriving it now
     // would take away what they have, so it is left as the preview would now leave it
@@ -465,8 +463,8 @@ it('names a plan refused when written and goes on, a plan that stays due still c
     [$code, $lines] = kfRun('billing:rederive-plans');
     expect($code)->toBe(0)
         ->and($lines)->toContain('plan.lpk: left as it is, refused when written (plan_customers_lose_features: ai.words_monthly, users.max).')
-        ->and($lines)->toContain('Wrote 2 plan(s); refused 1.')
-        ->and(end($lines))->toBe('2')
+        ->and($lines)->toContain('Wrote 3 plan(s); refused 1.')
+        ->and(end($lines))->toBe('3')
         ->and(PlanComposition::stored($planOf('plan.lpk')))->toBe([])
         ->and(kfCount('billing:rederive-plans', ['--dry-run' => true]))->toBe('0');
 

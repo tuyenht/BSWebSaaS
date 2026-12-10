@@ -10,8 +10,10 @@ use Throwable;
  * The code-defined catalog of plan features (design.md §15.2), the peer of ModuleCatalog for the
  * finer-grained grants a plan carries. A feature is a capability or a limit; feature_key is the
  * stable handle plan_features/site_features store, and `default` is what a site with no plan and
- * no override gets. A boolean feature defaults off (fail-closed); a limit defaults to the level a
- * customer with no plan is given (1 website, 500 MB, 1 language, 1 domain, 10 people per website).
+ * no override gets: the level a customer with no plan is given. A switch a plan sells defaults off
+ * (fail-closed); one every website has always had defaults on (`permalinks.custom`, `seo.indexable`); a
+ * limit defaults to 1 website, 500 MB, 1 language, 1 domain, 10 people per website, or to the widest limit
+ * where websites have never had a cap (the trial's limits).
  *
  * Adding a capability = adding a row here; no schema change. Nothing enforces a feature until the
  * code that owns it reads Entitlement::featureValue() — this registry only says a feature EXISTS
@@ -35,9 +37,12 @@ final class FeatureRegistry
      * the plan switch that says a plan adds its value per website rather than once. `internal` marks a
      * value of a plan that only the sales catalog writes (Billing, through SetPlanFeatures with
      * `internal`): no screen, preview or report lists it (listed(), onPlans()), a hand-written plan table
-     * keeps what is stored for it, and no website holds its own.
+     * keeps what is stored for it, and no website holds its own. `restricts` marks a switch whose «on» is
+     * the restriction (the trial's read-only mode and footer line): turning it on is what takes from the
+     * customer, turning it off gives back, so every comparison of more or less reads it the other way
+     * (PlanComposition::lost(), the plan-change preview, restricts()).
      *
-     * @return array<string, array{name: string, kind: 'boolean'|'limit', default: bool|int, scope: 'site'|'tenant', plans?: false, pooled?: string, internal?: true}>
+     * @return array<string, array{name: string, kind: 'boolean'|'limit', default: bool|int, scope: 'site'|'tenant', plans?: false, pooled?: string, internal?: true, restricts?: true}>
      */
     public static function all(): array
     {
@@ -104,7 +109,7 @@ final class FeatureRegistry
             // plan built from the sales catalog carries its included images (PlanComposition).
             'ai.images_monthly' => ['name' => 'Số ảnh AI mỗi tháng', 'kind' => 'limit', 'default' => 0, 'scope' => 'tenant', 'pooled' => self::AI_PER_WEBSITE],
             // The features below are sold through the sales catalog (billing-catalog.json) and, all but
-            // the last (forms.attachments), declared only: no code reads them yet. Customers from before
+            // forms.attachments, declared only: no code reads them yet. Customers from before
             // them keep what they used freely (billing:keep-existing-features writes it for their plans
             // and for websites with no plan) before any code starts checking one.
             // Pages of its own a website may have (the one-page site: 1; the multi-page site: 30).
@@ -131,13 +136,32 @@ final class FeatureRegistry
             // under it: the platform's own setting decides them. A website that used the kinds before the
             // key existed keeps them as its own value (billing:keep-existing-features --in-use).
             'forms.attachments' => ['name' => 'Nhận yêu cầu báo giá kèm tệp', 'kind' => 'boolean', 'default' => false, 'scope' => 'site'],
+            // What the free trial («Dùng thử») holds back, declared only: no code reads them yet. Only the trial
+            // grants them, so each default is what every other website has today — found by search engines, no
+            // cap on pages, posts, products or form submissions, no platform ad, no trial notice, nothing
+            // read-only — and a plan or website that holds none of them keeps that answer with nothing written.
+            // Whether search engines may find the website. Off: every page says noindex and there is no
+            // sitemap (to be read with the website's own «Cho Google tìm thấy website», which stays as it is).
+            'seo.indexable' => ['name' => 'Cho công cụ tìm kiếm tìm thấy website', 'kind' => 'boolean', 'default' => true, 'scope' => 'site'],
+            // Pages and posts a website may hold, its products, and the form submissions it takes in a month.
+            'trial.entries_max' => ['name' => 'Số trang và bài viết tối đa', 'kind' => 'limit', 'default' => self::LIMIT_MAX, 'scope' => 'site'],
+            'trial.products_max' => ['name' => 'Số sản phẩm tối đa', 'kind' => 'limit', 'default' => self::LIMIT_MAX, 'scope' => 'site'],
+            'trial.form_submissions_monthly' => ['name' => 'Số lượt gửi biểu mẫu mỗi tháng', 'kind' => 'limit', 'default' => self::LIMIT_MAX, 'scope' => 'site'],
+            // Days from the website's creation before the platform's ad block shows on it; the widest limit means
+            // never, so a smaller value is less for the customer, as with every limit. Its reader must take
+            // LIMIT_MAX as «never», not add it to created_at as days (999.999.999 days overflows a date).
+            'trial.ads_after_days' => ['name' => 'Hiện quảng cáo nền tảng sau số ngày', 'kind' => 'limit', 'default' => self::LIMIT_MAX, 'scope' => 'site'],
+            // The trial's line in the website's footer, and its advanced settings shown but not saved.
+            // Both restrict when on (`restricts`): on is less for the customer, off is what every other website has.
+            'trial.footer_notice' => ['name' => 'Dòng báo dùng thử ở chân trang', 'kind' => 'boolean', 'default' => false, 'scope' => 'site', 'restricts' => true],
+            'trial.readonly' => ['name' => 'Phần nâng cao chỉ xem, không lưu', 'kind' => 'boolean', 'default' => false, 'scope' => 'site', 'restricts' => true],
         ];
     }
 
     /**
      * The features screens, previews and reports list: every one but the internal ones (see all()).
      *
-     * @return array<string, array{name: string, kind: 'boolean'|'limit', default: bool|int, scope: 'site'|'tenant', plans?: false, pooled?: string, internal?: true}>
+     * @return array<string, array{name: string, kind: 'boolean'|'limit', default: bool|int, scope: 'site'|'tenant', plans?: false, pooled?: string, internal?: true, restricts?: true}>
      */
     public static function listed(): array
     {
@@ -149,7 +173,7 @@ final class FeatureRegistry
      * value sets (a super_admin's switch or limit for that one website). What the plan screens list,
      * edit and compare. An internal value a plan carries is not among them (see all()).
      *
-     * @return array<string, array{name: string, kind: 'boolean'|'limit', default: bool|int, scope: 'site'|'tenant', plans?: false, pooled?: string, internal?: true}>
+     * @return array<string, array{name: string, kind: 'boolean'|'limit', default: bool|int, scope: 'site'|'tenant', plans?: false, pooled?: string, internal?: true, restricts?: true}>
      */
     public static function onPlans(): array
     {
@@ -166,6 +190,12 @@ final class FeatureRegistry
     public static function internal(string $key): bool
     {
         return (self::all()[$key]['internal'] ?? false) === true;
+    }
+
+    /** Whether $key is a switch whose «on» takes from the customer (see all(): `restricts`), so off is the more generous value. */
+    public static function restricts(string $key): bool
+    {
+        return (self::all()[$key]['restricts'] ?? false) === true;
     }
 
     /**
