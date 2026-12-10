@@ -7,6 +7,7 @@ use App\Modules\Forms\Models\FormSubmission;
 use App\Modules\Shared\Contracts\SecretBox;
 use App\Modules\Shared\Support\PreviewMode;
 use App\Modules\Storefront\Tracking\Consent\ConsentCookie;
+use App\Modules\Storefront\Tracking\Leads\LeadAttributions;
 use App\Modules\Storefront\Tracking\Leads\LeadConversion;
 use App\Modules\Storefront\Tracking\Leads\LeadConversionNotSent;
 use App\Modules\Storefront\Tracking\Leads\LeadConversions;
@@ -330,7 +331,7 @@ it('keeps the visitor’s lead and confirmation when the queue cannot take the c
     $bus = Mockery::mock(Dispatcher::class);
     // the webhook's handover and the conversion: each push fails on its own
     $bus->shouldReceive('dispatch')->twice()->andThrow(new RuntimeException('queue unreachable'));
-    app()->bind(LeadConversions::class, fn () => new LeadConversions($bus));
+    app()->bind(LeadConversions::class, fn () => new LeadConversions($bus, app(LeadAttributions::class)));
 
     test()->withHeaders(['Cookie' => 'bs_consent=v1.111; '.LCV_GA, 'User-Agent' => LCV_UA])
         ->post('http://a.test/forms/contact', ['name' => 'Khách', 'email' => 'khach@example.test', 'message' => 'Báo giá'])
