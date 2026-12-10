@@ -30,8 +30,9 @@
 #       (the runs' known gap: staff moving a customer off its plan after the field existed would otherwise
 #       hand it a lasting value): ATTACH_GAP = 0. Way through: set the website's forms.attachments by hand in
 #       the admin, off to refuse or on to grant; a value a person set is never counted again.
-#     · no plan from before the catalog lacks the key (the run would switch drawings on for all its websites;
-#       staff unticking it is the only way one lacks it since release 32 filled them): ATTACH_PLAN_FILL = 0.
+#     · no plan the catalog did not compose lacks the key (the run would switch drawings on for all its
+#       websites; one lacks it when staff left it unset, on an old plan or a new one): ATTACH_PLAN_FILL = 0.
+#     ATTACH_GAP and ATTACH_PLAN_FILL are read again before each run (a plan change during the deploy).
 #   - after each run: no website with no plan is left without a lasting value (one rerun first; a field added
 #     between the run and the engine's own re-preview already stops at that re-preview, which a resume from
 #     step 7 repeats safely, the run being idempotent and unmarked); ATTACH_AT_RISK_UNDECIDED = 0 again.
@@ -71,12 +72,15 @@ ONEOFFS_PRE=(attach_keep_pre_261210)
 ONEOFFS=(attach_keep_post_261210)
 
 # read-only checks (q); CI runs every *_SQL of a release file on a migrated PostgreSQL (DeployEngineSqlTest)
-# The three counts below are the #1448 spec's (§6), checked by KeepExistingFeaturesTest; the gates add one
-# condition each (never a looser count) and list what they count.
+# ATTACH_AT_RISK, ATTACH_PLANLESS_NOT_LASTING and ATTACH_BY_PLAN_ONLY are the #1448 spec's (§6), checked by
+# KeepExistingFeaturesTest. The gate ATTACH_AT_RISK_UNDECIDED leaves out of AT_RISK the websites a person set
+# off; ATTACH_GAP narrows NOT_LASTING; ATTACH_PLAN_FILL is a count of its own. Each gate has a list beside it.
 # websites whose drawing or picture fields the switch would hide: neither their own value nor their plan takes the key
 ATTACH_AT_RISK_SQL="select count(*) from sites s join tenants t on t.id = s.tenant_id where exists (select 1 from form_fields f where f.site_id = s.id and f.type = 'file' and coalesce(f.options->>'accept', '') <> 'cv') and coalesce((select sf.value from site_features sf where sf.site_id = s.id and sf.feature_key = 'forms.attachments'), (select pf.value from plan_features pf where pf.plan_id = coalesce(s.plan_id, t.plan_id) and pf.feature_key = 'forms.attachments')) is distinct from 'true'::jsonb"
-# the same, less the websites whose own value a person set off (latest history row for the key has an actor)
-ATTACH_DECIDED_OFF="exists (select 1 from site_features sx where sx.site_id = s.id and sx.feature_key = 'forms.attachments' and sx.value = 'false'::jsonb) and (select h.actor_user_id is not null from tenant_history h where h.tenant_id = s.tenant_id and h.kind = 'feature_overridden' and h.meta->>'site' = s.ulid and h.meta->>'feature' = 'forms.attachments' order by h.id desc limit 1) is true"
+# the same, less the websites whose own value a person set off in the admin: the row names who set it (set_by,
+# also written when the same value is set again) or the latest history row for that website and key has an
+# actor. A value set off from the console has neither and stays counted: set it off again in the admin.
+ATTACH_DECIDED_OFF="exists (select 1 from site_features sx where sx.site_id = s.id and sx.feature_key = 'forms.attachments' and sx.value = 'false'::jsonb) and (exists (select 1 from site_features sy where sy.site_id = s.id and sy.feature_key = 'forms.attachments' and sy.set_by is not null) or (select h.actor_user_id is not null from tenant_history h where h.tenant_id = s.tenant_id and h.kind = 'feature_overridden' and h.meta->>'site' = s.ulid and h.meta->>'feature' = 'forms.attachments' order by h.id desc limit 1) is true)"
 ATTACH_AT_RISK_UNDECIDED_SQL="${ATTACH_AT_RISK_SQL} and not (${ATTACH_DECIDED_OFF})"
 ATTACH_AT_RISK_UNDECIDED_LIST_SQL="select coalesce(string_agg(s.ulid, ', ' order by s.id), 'không có')${ATTACH_AT_RISK_UNDECIDED_SQL#select count(*)}"
 # websites with no plan using drawings or pictures that hold no lasting value yet (what --in-use adopts); 0 after each run
@@ -113,7 +117,11 @@ release_check() { # read-only, step 3 (after the dump, before migrate): the one-
 attach_keep() { # attach_keep <preview|apply|verify> [post]: one run of the keep for drawings and pictures
     local out
     case "$1" in
-        preview) out=$(art billing:keep-existing-features --dry-run --in-use --key=forms.attachments 2>&1) || die "billing:keep-existing-features --dry-run --in-use --key=forms.attachments thất bại: $(tail -2 <<< "$out")"
+        preview) # the step-3 gates again, in case a plan changed since; inside the engine's capture a mismatch
+            # ends the preview with no count, which stops the deploy before the run writes anything
+            expect "website sẽ được giữ quyền dù ô có từ lúc khách còn gói" "$(q "$ATTACH_GAP_SQL")" "0" >&2
+            expect "gói cũ thiếu khóa forms.attachments" "$(q "$ATTACH_PLAN_FILL_SQL")" "0" >&2
+            out=$(art billing:keep-existing-features --dry-run --in-use --key=forms.attachments 2>&1) || die "billing:keep-existing-features --dry-run --in-use --key=forms.attachments thất bại: $(tail -2 <<< "$out")"
             tail -2 <<< "$out" | head -1 | sed 's/^/     /' >&2
             tail -1 <<< "$out" ;;
         apply) out=$(art billing:keep-existing-features --in-use --key=forms.attachments 2>&1) || die "billing:keep-existing-features --in-use --key=forms.attachments thất bại: $(tail -2 <<< "$out")"
