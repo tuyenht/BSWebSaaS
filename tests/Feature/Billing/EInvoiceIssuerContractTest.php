@@ -71,3 +71,12 @@ it('refuses the same invoice asked again for other money', function (): void {
     expect(fn () => $issuer->issue(BillingMoney::invoiceRequest($request->einvoiceUlid, lines: [BillingMoney::line(2)])))
         ->toThrow(LogicException::class, 'other money');
 });
+
+it('tells two order codes apart that only compare equal as numbers', function (): void {
+    $issuer = new FakeEInvoiceIssuer;
+    $request = BillingMoney::invoiceRequest(code: '0001E3');    // '0001E3' == '001000' in PHP: both read as 1000
+    $issuer->issue($request);
+
+    expect(fn () => $issuer->issue(BillingMoney::invoiceRequest($request->einvoiceUlid, code: '001000')))
+        ->toThrow(LogicException::class, 'other money');
+});

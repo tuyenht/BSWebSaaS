@@ -10,8 +10,9 @@ use InvalidArgumentException;
  * One line of a bill (billing_checkout_lines), as a gateway or an invoice is told it: the sales item by
  * its code (never an id), its name in the buyer's language at the time, quantity × unit price less a
  * discount (an upgrade's credit included) = the amount before tax, and the tax code and rate of its price.
- * Integer VND. The constructor refuses what the database's line CHECKs refuse: money below zero, a net
- * that is not unit × quantity − discount, a rate the tax code does not carry.
+ * Integer VND. The constructor refuses what the database's line columns refuse: money below zero, a net
+ * that is not unit × quantity − discount, a rate the tax code does not carry, a quantity above what the
+ * `integer` column holds (2 147 483 647; the rate's `smallint` is held by the 0..2000 rule).
  */
 final readonly class CheckoutLine
 {
@@ -27,8 +28,8 @@ final readonly class CheckoutLine
     ) {
         Checks::text($itemCode, 'The item code', 255);
         Checks::text($label, 'The line text', 200);
-        if ($quantity < 1) {
-            throw new InvalidArgumentException("A line has a quantity of at least 1, got {$quantity}.");
+        if ($quantity < 1 || $quantity > Checks::INT4_MAX) {
+            throw new InvalidArgumentException("A line has a quantity of at least 1 and at most 2 147 483 647, got {$quantity}.");
         }
         Checks::money($unitPriceVnd, 'The unit price');
         Checks::money($discountVnd, 'The discount');

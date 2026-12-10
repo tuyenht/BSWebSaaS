@@ -23,7 +23,12 @@ interface BillingGateway
     /** 'self' or 'whmcs': the value stored in billing_accounts.gateway and billing_checkouts.gateway. */
     public function key(): string;
 
-    /** The gateway's client reference for the customer (at most 64 characters), the same for the same customer ulid every time. */
+    /**
+     * The gateway's client reference for the customer (at most 64 characters), the same for the same
+     * customer ulid every time.
+     *
+     * @throws GatewayUnavailable when the gateway cannot be reached (an automatic gateway asks its API): try again later
+     */
     public function ensureCustomer(BillingCustomer $customer): string;
 
     /**

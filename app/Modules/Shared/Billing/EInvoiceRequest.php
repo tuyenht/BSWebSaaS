@@ -17,9 +17,15 @@ use InvalidArgumentException;
  * address, a description). Integer VND.
  *
  * The constructor refuses what the database refuses: a replacement or adjustment that names no issued
- * invoice, an original that names one, adjustment amounts on anything but an adjustment, an adjustment
- * that alone takes the checkout's amount before tax or its tax below zero (the database also counts the
- * checkout's other adjustments), and a bill VatMath does not agree with.
+ * invoice, an original that names one, adjustment amounts on anything but an adjustment, and a bill
+ * VatMath does not agree with. How far an adjustment may take the checkout's invoiced amount down is the
+ * database's alone: 2123's guard weighs it, under the checkout's lock, with the checkout's other
+ * adjustments (those requested or issued when it is added or asked again, those issued when it is
+ * issued), which a request does not carry; an adjustment of −120 000 ₫ is legal on a checkout of
+ * 100 000 ₫ once +50 000 ₫ has been issued.
+ *
+ * An adjustment carries one amount before tax and one of tax, with no tax code or rate (2123's columns):
+ * which rate it adjusts on a checkout of more than one is the Billing Actions' to settle.
  */
 final readonly class EInvoiceRequest
 {
@@ -64,9 +70,6 @@ final readonly class EInvoiceRequest
         if ($kind === EInvoiceKind::Adjustment) {
             if ($adjustNetVnd === null || $adjustVatVnd === null) {
                 throw new InvalidArgumentException('An adjustment carries its amount before tax and its tax (both 0 for information only).');
-            }
-            if ($adjustNetVnd < -$totals['net'] || $adjustVatVnd < -$totals['vat']) {
-                throw new InvalidArgumentException('An adjustment cannot take the checkout\'s amount before tax or its tax below zero.');
             }
         } elseif ($adjustNetVnd !== null || $adjustVatVnd !== null) {
             throw new InvalidArgumentException("This {$kind->value} invoice bills the checkout's totals and carries no adjustment amounts.");

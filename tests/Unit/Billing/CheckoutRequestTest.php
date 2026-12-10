@@ -50,7 +50,8 @@ it('takes a line whose net is unit × quantity − discount, never below zero', 
     expect(crLine(['quantity' => 3, 'unitPriceVnd' => 50_000, 'discountVnd' => 20_000, 'netVnd' => 130_000])->netVnd)->toBe(130_000)
         ->and(crLine(['unitPriceVnd' => 10_000, 'discountVnd' => 10_000, 'netVnd' => 0])->netVnd)->toBe(0)    // an upgrade's full credit
         ->and(crLine(['taxCode' => TaxCode::Exempt, 'vatRateBp' => 0])->taxCode)->toBe(TaxCode::Exempt)
-        ->and(crLine(['vatRateBp' => 2000])->vatRateBp)->toBe(2000);
+        ->and(crLine(['vatRateBp' => 2000])->vatRateBp)->toBe(2000)
+        ->and(crLine(['quantity' => 2_147_483_647, 'unitPriceVnd' => 1, 'netVnd' => 2_147_483_647])->quantity)->toBe(2_147_483_647);    // the integer column's largest
 });
 
 it('refuses a line the database refuses', function (array $with, string $message): void {
@@ -69,6 +70,9 @@ it('refuses a line the database refuses', function (array $with, string $message
     'text longer than its column' => [['label' => str_repeat('à', 201)], 'longer than 200'],
     'blank item code' => [['itemCode' => ''], 'cannot be blank'],
     'unit × quantity too large' => [['quantity' => 2, 'unitPriceVnd' => intdiv(PHP_INT_MAX, 2) + 1, 'netVnd' => 0], 'too large'],
+    'quantity above the integer column' => [['quantity' => 2_147_483_648, 'unitPriceVnd' => 0, 'netVnd' => 0], 'at most 2 147 483 647'],
+    'a line break in the text' => [['label' => "Dịch vụ\ntháng"], 'control character'],
+    'a NUL in the item code' => [['itemCode' => "test.service\u{0000}"], 'control character'],
 ]);
 
 it('refuses a tax line whose tax is not VatMath\'s', function (): void {

@@ -12,56 +12,90 @@ use InvalidArgumentException;
  * 2121), and, frozen on each invoice, its buyer_snapshot (migration 2123) under the same keys. Only what
  * an invoice requires (spec §2.2 e, §13.3).
  *
- * The constructor refuses what those tables refuse: a blank name or invoice e-mail, a company without a
- * tax code and an address, a tax code that is not 10 digits, 10-3 (a branch) or 12 digits, and text
- * longer than its column.
+ * Built from a billing_accounts row (when a payment is applied) or from a stored snapshot (when the
+ * invoice is issued), it puts the text in one spelling instead of refusing it: each run of control
+ * characters (a line break, a tab) becomes one space, spaces at either end go, and a blank tax code or
+ * address becomes null. It then refuses only what an invoice cannot be made out to, the rules of the
+ * buyer_snapshot CHECK (2123), the looser of the two tables, so no stored account and no stored snapshot
+ * fails to load: a blank name or invoice e-mail, a company without a tax code and an address, and buyer
+ * data that toSnapshot() would write in more than the 4 096 bytes the column keeps. The shape of a tax code
+ * and the column lengths of billing_accounts are that table's CHECKs and its writer's; a snapshot is
+ * written only from toSnapshot().
  */
 final readonly class BillingCustomer
 {
-    /** The tax code (mã số thuế) shapes billing_accounts accepts. */
-    private const string TAX_CODE = '/\A(?:[0-9]{10}(?:-[0-9]{3})?|[0-9]{12})\z/';
+    /** The most octet_length(buyer_snapshot::text) the einvoices CHECK keeps. */
+    private const int SNAPSHOT_BYTES = 4096;
+
+    /** json_encode's form of a snapshot that is jsonb's text form but for the ": " and ", " jsonb puts between entries. */
+    private const int JSON = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_LINE_TERMINATORS | JSON_THROW_ON_ERROR;
+
+    public string $tenantUlid;
+
+    public BuyerKind $buyerKind;
+
+    public string $buyerName;
+
+    public ?string $taxCode;
+
+    public ?string $address;
+
+    public string $invoiceEmail;
 
     public function __construct(
-        public string $tenantUlid,
-        public BuyerKind $buyerKind,
-        public string $buyerName,
-        public ?string $taxCode,
-        public ?string $address,
-        public string $invoiceEmail,
+        string $tenantUlid,
+        BuyerKind $buyerKind,
+        string $buyerName,
+        ?string $taxCode,
+        ?string $address,
+        string $invoiceEmail,
     ) {
         Checks::text($tenantUlid, 'The customer reference', 64);
-        Checks::text($buyerName, 'The buyer name', 255);
-        Checks::text($invoiceEmail, 'The invoice e-mail', 254);
-        if ($taxCode !== null && preg_match(self::TAX_CODE, $taxCode) !== 1) {
-            throw new InvalidArgumentException('A tax code is 10 digits, 10 digits-3 digits for a branch, or 12 digits.');
-        }
-        if ($address !== null) {
-            Checks::text($address, 'The address', 400);
-        }
-        if ($buyerKind === BuyerKind::Company && ($taxCode === null || $address === null)) {
+        $this->tenantUlid = $tenantUlid;
+        $this->buyerKind = $buyerKind;
+        $this->buyerName = self::tidy($buyerName, 'The buyer name') ?? '';
+        $this->taxCode = self::tidy($taxCode, 'The tax code');
+        $this->address = self::tidy($address, 'The address');
+        $this->invoiceEmail = self::tidy($invoiceEmail, 'The invoice e-mail') ?? '';
+
+        Checks::text($this->buyerName, 'The buyer name', self::SNAPSHOT_BYTES);
+        Checks::text($this->invoiceEmail, 'The invoice e-mail', self::SNAPSHOT_BYTES);
+        if ($buyerKind === BuyerKind::Company && ($this->taxCode === null || $this->address === null)) {
             throw new InvalidArgumentException('A company buyer has a tax code and an address.');
+        }
+
+        $snapshot = $this->toSnapshot();
+        $bytes = strlen(json_encode($snapshot, self::JSON)) + 2 * count($snapshot) - 1;
+        if ($bytes > self::SNAPSHOT_BYTES) {
+            throw new InvalidArgumentException("The buyer data takes {$bytes} bytes, more than the 4096 an invoice keeps.");
         }
     }
 
     /**
-     * The buyer data an invoice keeps (einvoices.buyer_snapshot), under the keys of billing_accounts.
+     * The buyer data an invoice keeps (einvoices.buyer_snapshot), under the keys of billing_accounts; a
+     * tax code or address the buyer does not have is left out.
      *
-     * @return array{buyer_kind: string, buyer_name: string, tax_code: string|null, address: string|null, invoice_email: string}
+     * @return array{buyer_kind: string, buyer_name: string, tax_code?: string, address?: string, invoice_email: string}
      */
     public function toSnapshot(): array
     {
-        return [
-            'buyer_kind' => $this->buyerKind->value,
-            'buyer_name' => $this->buyerName,
-            'tax_code' => $this->taxCode,
-            'address' => $this->address,
-            'invoice_email' => $this->invoiceEmail,
-        ];
+        $snapshot = ['buyer_kind' => $this->buyerKind->value, 'buyer_name' => $this->buyerName];
+        if ($this->taxCode !== null) {
+            $snapshot['tax_code'] = $this->taxCode;
+        }
+        if ($this->address !== null) {
+            $snapshot['address'] = $this->address;
+        }
+        $snapshot['invoice_email'] = $this->invoiceEmail;
+
+        return $snapshot;
     }
 
     /**
-     * The buyer an invoice was made out to, from its snapshot (toSnapshot's keys; a missing tax code or
-     * address is null) and the customer's ulid, which the snapshot does not hold.
+     * The buyer an invoice was made out to, from its snapshot and the customer's ulid, which the snapshot
+     * does not hold. A tax code or address that is missing, null or not text (the CHECK lets a person's be
+     * anything) is null; other keys are ignored. Every snapshot the CHECK keeps loads, put in one spelling
+     * as the constructor does, and none grows by it: it fits the 4 096 bytes it came in.
      *
      * @param  array<array-key, mixed>  $snapshot
      */
@@ -72,12 +106,14 @@ final readonly class BillingCustomer
             throw new InvalidArgumentException('The buyer snapshot has no buyer kind (person or company).');
         }
 
+        $optional = fn (string $key): ?string => is_string($snapshot[$key] ?? null) ? $snapshot[$key] : null;
+
         return new self(
             $tenantUlid,
             $kind,
             self::snapshotText($snapshot, 'buyer_name') ?? '',
-            self::snapshotText($snapshot, 'tax_code'),
-            self::snapshotText($snapshot, 'address'),
+            $optional('tax_code'),
+            $optional('address'),
             self::snapshotText($snapshot, 'invoice_email') ?? '',
         );
     }
@@ -91,5 +127,19 @@ final readonly class BillingCustomer
         }
 
         return $value;
+    }
+
+    /** $value in one spelling: each run of control characters one space, no space at either end; blank is null. */
+    private static function tidy(?string $value, string $what): ?string
+    {
+        if ($value === null) {
+            return null;
+        }
+        $value = preg_replace(['/\p{Cc}+/u', '/\A[\s\p{Z}]+|[\s\p{Z}]+\z/u'], [' ', ''], $value);
+        if ($value === null) {
+            throw new InvalidArgumentException("{$what} is not UTF-8 text.");
+        }
+
+        return $value === '' ? null : $value;
     }
 }

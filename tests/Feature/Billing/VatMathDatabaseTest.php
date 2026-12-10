@@ -3,7 +3,10 @@
 use App\Modules\Shared\Billing\BillingCustomer;
 use App\Modules\Shared\Billing\BuyerKind;
 use App\Modules\Shared\Billing\CheckoutLine;
+use App\Modules\Shared\Billing\EInvoiceKind;
+use App\Modules\Shared\Billing\EInvoiceRequest;
 use App\Modules\Shared\Billing\VatMath;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\Fixtures\BillingMoney;
@@ -12,8 +15,10 @@ use Tests\Fixtures\BillingMoney;
  * The app's billing values and the database agree (billing-pricing-spec §13.1, §13.3): each bill of the
  * shared dataset (tests/Fixtures/BillingMoney.php), totalled by VatMath, is written as a checkout with its
  * lines and passes the database's own totals guard at commit (migration 2122), and one VND more tax does
- * not; a buyer as BillingCustomer keeps it is a buyer an invoice can be made out to (migration 2123), and
- * one it refuses the table refuses too.
+ * not; a buyer as BillingCustomer keeps it is a buyer an invoice can be made out to (migration 2123), one
+ * it refuses the table refuses too, every snapshot the table keeps loads into one, and its 4 096-byte limit
+ * is the table's to the byte; an adjustment the table takes, counting the checkout's other adjustments, an
+ * EInvoiceRequest carries.
  */
 
 beforeEach(function (): void {
@@ -112,4 +117,79 @@ it('keeps a buyer an invoice can be made out to, and the table refuses what Bill
         expect(fn () => BillingCustomer::fromSnapshot('T1', $snapshot))->toThrow(InvalidArgumentException::class)
             ->and(vmFailure($invoice($snapshot, 'adjustment', $original, 0, 0)))->toBe('23514');
     }
+});
+
+/**
+ * A paid checkout of 100 000 ₫ + 10 % with its original invoice issued.
+ *
+ * @return array{0: int, 1: int} [checkout id, original id]
+ */
+function vmPaidAndIssued(): array
+{
+    $id = vmOpen([BillingMoney::line()], 100_000, 10_000);
+    DB::table('billing_checkouts')->where('id', $id)->update([
+        'status' => 'paid', 'gateway_ref' => 'FT0001', 'received_vnd' => 110_000, 'paid_at' => now(), 'applied_at' => now(),
+    ]);
+    $original = (int) DB::table('einvoices')->insertGetId([
+        'ulid' => (string) Str::ulid(), 'checkout_id' => $id, 'kind' => 'original', 'provider' => 'bkav', 'status' => 'requested',
+        'buyer_snapshot' => json_encode(BillingMoney::customer()->toSnapshot(), JSON_THROW_ON_ERROR),
+    ]);
+    DB::table('einvoices')->where('id', $original)->update(['status' => 'issued', 'series' => 'C26TAB', 'number' => 1, 'issued_at' => now()]);
+
+    return [$id, $original];
+}
+
+/**
+ * Adds, as the app, an adjustment of $original by ($net, $vat) carrying $snapshot; the SQLSTATE it fails
+ * with, or null.
+ *
+ * @param  array<array-key, mixed>|null  $snapshot
+ */
+function vmAdjust(int $checkout, int $original, int $net, int $vat, ?array $snapshot = null): ?string
+{
+    return vmFailure(fn () => DB::table('einvoices')->insert([
+        'ulid' => (string) Str::ulid(), 'checkout_id' => $checkout, 'kind' => 'adjustment', 'replaces_id' => $original, 'provider' => 'bkav',
+        'status' => 'requested', 'adjust_net_vnd' => $net, 'adjust_vat_vnd' => $vat,
+        'buyer_snapshot' => json_encode($snapshot ?? BillingMoney::customer()->toSnapshot(), JSON_THROW_ON_ERROR),
+    ]));
+}
+
+it('takes an adjustment below the checkout\'s own totals once others raised them, as the request does', function (): void {
+    [$checkout, $original] = vmPaidAndIssued();
+
+    expect(vmAdjust($checkout, $original, 50_000, 5_000))->toBeNull();
+    DB::table('einvoices')->where('kind', 'adjustment')->update(['status' => 'issued', 'series' => 'C26TAB', 'number' => 2, 'issued_at' => now()]);
+
+    // 100 000 + 50 000 − 120 000 = 30 000 ≥ 0: the request carries what the table takes; the table alone refuses one VND more
+    $request = new EInvoiceRequest(
+        (string) Str::ulid(), 'AB12CD34', EInvoiceKind::Adjustment, 'C26TAB', 1, BillingMoney::customer(), [BillingMoney::line()],
+        VatMath::vatLines([BillingMoney::line()]), 110_000, CarbonImmutable::now(), -120_000, -12_000,
+    );
+    expect(vmAdjust($checkout, $original, (int) $request->adjustNetVnd, (int) $request->adjustVatVnd))->toBeNull()
+        ->and(vmAdjust($checkout, $original, -30_001, 0))->toBe('23514');
+});
+
+it('loads every buyer snapshot the table keeps, and holds its 4 096 bytes to the byte', function (): void {
+    [$checkout, $original] = vmPaidAndIssued();
+
+    $kept = [
+        ['buyer_kind' => 'company', 'buyer_name' => 'A', 'tax_code' => '0101234567 ', 'address' => 'x', 'invoice_email' => 'a@b'],
+        ['buyer_kind' => 'company', 'buyer_name' => str_repeat('ơ', 300), 'tax_code' => 'MST?', 'address' => "Phố\u{0001}Huế", 'invoice_email' => 'a@b'],
+        ['buyer_kind' => 'person', 'buyer_name' => "An\nBình", 'tax_code' => 123, 'address' => '', 'invoice_email' => 'a@b', 'note' => [1]],
+        ['buyer_kind' => 'person', 'buyer_name' => 'An', 'invoice_email' => 'a@b'],
+    ];
+    foreach ($kept as $snapshot) {
+        expect(vmAdjust($checkout, $original, 0, 0, $snapshot))->toBeNull()
+            ->and(vmAdjust($checkout, $original, 0, 0, BillingCustomer::fromSnapshot('T1', $snapshot)->toSnapshot()))->toBeNull();
+    }
+
+    // escaped and multi-byte characters in the name, then 'A' up to exactly 4 096 bytes of jsonb text
+    $fill = fn (int $bytes): BillingCustomer => new BillingCustomer('T1', BuyerKind::Person, '"\\/ơ'."\u{2028}".'x'.str_repeat('A', $bytes), null, null, 'a@b');
+    $base = (int) DB::scalar('select octet_length(?::jsonb::text)', [json_encode($fill(0)->toSnapshot(), JSON_THROW_ON_ERROR)]);
+    $fits = $fill(4096 - $base);
+
+    expect(DB::scalar('select octet_length(?::jsonb::text)', [json_encode($fits->toSnapshot(), JSON_THROW_ON_ERROR)]))->toBe(4096)
+        ->and(vmAdjust($checkout, $original, 0, 0, $fits->toSnapshot()))->toBeNull()
+        ->and(fn () => $fill(4096 - $base + 1))->toThrow(InvalidArgumentException::class, 'more than the 4096')
+        ->and(vmAdjust($checkout, $original, 0, 0, [...$fits->toSnapshot(), 'buyer_name' => $fits->buyerName.'A']))->toBe('23514');
 });

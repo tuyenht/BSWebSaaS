@@ -41,6 +41,15 @@ it('asks for an original, a replacement or an adjustment of an issued invoice', 
         ->and(dtoInvoiceRequest(EInvoiceKind::Adjustment, ['adjustNetVnd' => 50_000, 'adjustVatVnd' => 5_000])->adjustNetVnd)->toBe(50_000);
 });
 
+it('leaves how far an adjustment goes down to the database, which counts the checkout\'s other adjustments', function (): void {
+    // checkout 100 000 + 10 000; +50 000 / +5 000 issued; then −120 000 / −12 000 leaves 30 000 / 3 000 (2123 accepts it:
+    // tests/Feature/Billing/VatMathDatabaseTest.php), so the request carries it to the issuer
+    $down = dtoInvoiceRequest(EInvoiceKind::Adjustment, ['adjustNetVnd' => -120_000, 'adjustVatVnd' => -12_000]);
+
+    expect([$down->adjustNetVnd, $down->adjustVatVnd])->toBe([-120_000, -12_000])
+        ->and(dtoInvoiceRequest(EInvoiceKind::Adjustment, ['adjustNetVnd' => 0, 'adjustVatVnd' => -10_001])->adjustVatVnd)->toBe(-10_001);
+});
+
 it('refuses an invoice the table refuses', function (EInvoiceKind $kind, array $with, string $message): void {
     expect(fn () => dtoInvoiceRequest($kind, $with))->toThrow(InvalidArgumentException::class, $message);
 })->with([
@@ -54,8 +63,6 @@ it('refuses an invoice the table refuses', function (EInvoiceKind $kind, array $
     'an adjustment without amounts' => [EInvoiceKind::Adjustment, ['adjustNetVnd' => null], 'carries its amount'],
     'an original with adjustment amounts' => [EInvoiceKind::Original, ['adjustNetVnd' => 0, 'adjustVatVnd' => 0], 'carries no adjustment amounts'],
     'a replacement with one adjustment amount' => [EInvoiceKind::Replacement, ['adjustVatVnd' => 5], 'carries no adjustment amounts'],
-    'an adjustment below the net' => [EInvoiceKind::Adjustment, ['adjustNetVnd' => -100_001, 'adjustVatVnd' => 0], 'below zero'],
-    'an adjustment below the tax' => [EInvoiceKind::Adjustment, ['adjustNetVnd' => 0, 'adjustVatVnd' => -10_001], 'below zero'],
     'an amount that is not the lines\'' => [EInvoiceKind::Original, ['amountVnd' => 110_001], 'is not that of the lines'],
     'no line' => [EInvoiceKind::Original, ['lines' => [], 'vat' => []], 'at least one line'],
     'tax lines that are not VatMath\'s' => [EInvoiceKind::Original, ['vat' => []], 'not the tax of the lines'],
@@ -71,8 +78,8 @@ it('keeps the buyer under the keys of billing_accounts, and reads it back', func
         'buyer_kind' => 'company', 'buyer_name' => 'Công ty TNHH An Bình', 'tax_code' => '0101234567',
         'address' => '12 Lê Lợi, Hà Nội', 'invoice_email' => 'ketoan@example.test',
     ])
-        ->and($person->toSnapshot())->toBe([
-            'buyer_kind' => 'person', 'buyer_name' => 'Nguyễn Văn An', 'tax_code' => null, 'address' => null, 'invoice_email' => 'an@example.test',
+        ->and($person->toSnapshot())->toBe([    // no tax code or address: left out
+            'buyer_kind' => 'person', 'buyer_name' => 'Nguyễn Văn An', 'invoice_email' => 'an@example.test',
         ])
         ->and(BillingCustomer::fromSnapshot($company->tenantUlid, $company->toSnapshot()))->toEqual($company)
         ->and(BillingCustomer::fromSnapshot($person->tenantUlid, ['buyer_kind' => 'person', 'buyer_name' => 'Nguyễn Văn An', 'invoice_email' => 'an@example.test']))
@@ -86,16 +93,35 @@ it('refuses a buyer an invoice cannot be made out to', function (array $snapshot
 })->with([
     'a company without a tax code' => [['tax_code' => null], 'tax code and an address'],
     'a company without an address' => [['address' => null], 'tax code and an address'],
+    'a company with a blank address' => [['address' => "\u{00A0} "], 'tax code and an address'],
+    'a company with a tax code that is not text' => [['tax_code' => 101234567], 'tax code and an address'],
     'a blank name' => [['buyer_name' => ' '], 'cannot be blank'],
+    'a name of control characters only' => [['buyer_name' => "\u{0001}\u{0001}"], 'cannot be blank'],
     'a blank e-mail' => [['invoice_email' => ''], 'cannot be blank'],
-    'a blank address' => [['address' => "\u{00A0}"], 'cannot be blank'],
-    'a tax code of 9 digits' => [['tax_code' => '010123456'], '10 digits'],
-    'a branch tax code' => [['tax_code' => '0101234567-00'], '10 digits'],
-    'a name longer than its column' => [['buyer_name' => str_repeat('ơ', 256)], 'longer than 255'],
-    'an e-mail longer than its column' => [['invoice_email' => str_repeat('a', 243).'@example.test'], 'longer than 254'],
+    'more than an invoice keeps' => [['address' => str_repeat('ơ', 2000)], 'more than the 4096'],
     'no kind' => [['buyer_kind' => 'shop'], 'no buyer kind'],
     'a name that is not text' => [['buyer_name' => 42], 'not text'],
 ]);
+
+it('puts the buyer in one spelling, and refuses no account or snapshot an invoice can be made out to', function (): void {
+    // a person's blank address (billing_accounts keeps '') is none, not a refusal: the payment is still applied
+    $person = new BillingCustomer('T1', BuyerKind::Person, ' Nguyễn Văn An ', '', '', "an@example.test\u{00A0}");
+    $company = new BillingCustomer('T1', BuyerKind::Company, "Công ty\tAn Bình", ' 0101234567 ', "12 Lê Lợi\r\nHà Nội\u{0000}", 'kt@example.test');
+
+    expect([$person->buyerName, $person->taxCode, $person->address, $person->invoiceEmail])->toBe(['Nguyễn Văn An', null, null, 'an@example.test'])
+        ->and([$company->buyerName, $company->taxCode, $company->address])->toBe(['Công ty An Bình', '0101234567', '12 Lê Lợi Hà Nội'])
+        ->and(BillingCustomer::fromSnapshot('T1', $company->toSnapshot()))->toEqual($company);
+
+    // snapshots the 2123 CHECK keeps (any tax code text, any length within 4 KB, a person's tax code of any JSON type, other keys)
+    $kept = [
+        ['buyer_kind' => 'company', 'buyer_name' => 'A', 'tax_code' => 'MST 0101234567 ', 'address' => 'x', 'invoice_email' => 'a@b'],
+        ['buyer_kind' => 'person', 'buyer_name' => str_repeat('ơ', 300), 'tax_code' => 123, 'address' => ['x'], 'invoice_email' => 'a@b', 'note' => 1],
+        ['buyer_kind' => 'person', 'buyer_name' => "An\u{0001}", 'tax_code' => ' ', 'invoice_email' => "a@b\n"],
+    ];
+    expect(BillingCustomer::fromSnapshot('T1', $kept[0])->taxCode)->toBe('MST 0101234567')
+        ->and(BillingCustomer::fromSnapshot('T1', $kept[1])->toSnapshot())->toBe(['buyer_kind' => 'person', 'buyer_name' => str_repeat('ơ', 300), 'invoice_email' => 'a@b'])
+        ->and(BillingCustomer::fromSnapshot('T1', $kept[2])->toSnapshot())->toBe(['buyer_kind' => 'person', 'buyer_name' => 'An', 'invoice_email' => 'a@b']);
+});
 
 it('takes a branch and a 12-digit tax code', function (): void {
     $branch = new BillingCustomer('T1', BuyerKind::Company, 'Chi nhánh', '0101234567-001', 'Đà Nẵng', 'cn@example.test');
@@ -132,4 +158,14 @@ it('refuses an answer the table refuses', function (EInvoiceStatus $status, arra
     'a lookup link over http' => [EInvoiceStatus::Requested, ['lookupUrl' => 'http://tracuu.example.test/x'], 'https'],
     'an error code on a requested answer' => [EInvoiceStatus::Requested, ['errorCode' => 'X'], 'Only a failed answer'],
     'a blank error code' => [EInvoiceStatus::Failed, ['errorCode' => ' '], 'cannot be blank'],
+    'an error code with a line break' => [EInvoiceStatus::Failed, ['errorCode' => "MST\nINVALID"], 'control character'],
+    'a lookup link with a NUL' => [EInvoiceStatus::Requested, ['lookupUrl' => "https://tracuu.example.test/\u{0000}"], 'https'],
+    'issued more than 5 minutes ahead' => [EInvoiceStatus::Issued, ['series' => 'C26TAB', 'number' => 42, 'issuedAt' => CarbonImmutable::now()->addMinutes(6)], '5 minutes ahead'],
+    'issued in the wrong time zone' => [EInvoiceStatus::Issued, ['series' => 'C26TAB', 'number' => 42, 'issuedAt' => CarbonImmutable::now()->addHours(7)], '5 minutes ahead'],
 ]);
+
+it('takes an issue time up to 5 minutes ahead, for a provider\'s clock that runs fast', function (): void {
+    $at = CarbonImmutable::now()->addMinutes(4);
+
+    expect(new EInvoiceResult(EInvoiceStatus::Issued, null, 'C26TAB', 42, issuedAt: $at)->issuedAt)->toBe($at);
+});

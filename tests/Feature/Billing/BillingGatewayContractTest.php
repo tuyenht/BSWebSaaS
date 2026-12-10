@@ -102,6 +102,28 @@ it('refuses to open a checkout again with other money', function (): void {
         ->and($gateway->opened())->toHaveCount(1)->toHaveKey($request->checkoutUlid);
 });
 
+it('tells two order codes apart that only compare equal as numbers', function (): void {
+    $gateway = new FakeBillingGateway;
+    $request = BillingMoney::checkoutRequest(code: '0001E3');    // '0001E3' == '001000' in PHP: both read as 1000
+    $gateway->openCheckout($request);
+
+    expect(fn () => $gateway->openCheckout(BillingMoney::checkoutRequest($request->checkoutUlid, code: '001000')))
+        ->toThrow(LogicException::class, 'never priced again');
+});
+
+it('never opens a cancelled checkout again', function (): void {
+    $gateway = new FakeBillingGateway;
+    $request = BillingMoney::checkoutRequest();
+    $gateway->openCheckout($request);
+    $gateway->cancelCheckout($request->checkoutUlid);
+    $neverSeen = BillingMoney::checkoutRequest();
+    $gateway->cancelCheckout($neverSeen->checkoutUlid);
+
+    expect(fn () => $gateway->openCheckout($request))->toThrow(LogicException::class, 'never opened again')
+        ->and(fn () => $gateway->openCheckout($neverSeen))->toThrow(LogicException::class, 'never opened again')
+        ->and($gateway->opened())->toHaveCount(1);
+});
+
 it('fails the next call once when told the gateway cannot be reached', function (): void {
     $gateway = FakeBillingGateway::install();
     $request = BillingMoney::checkoutRequest();
@@ -118,6 +140,12 @@ it('fails the next call once when told the gateway cannot be reached', function 
     $gateway->cancelCheckout($request->checkoutUlid);
     $gateway->cancelCheckout($request->checkoutUlid);
     expect($gateway->cancelled())->toBe([$request->checkoutUlid]);
+
+    $customer = BillingMoney::customer();
+    $gateway->failNext(new GatewayUnavailable('timeout'));
+    expect(fn () => $gateway->ensureCustomer($customer))->toThrow(GatewayUnavailable::class)
+        ->and($gateway->customers)->toBe([])
+        ->and($gateway->ensureCustomer($customer))->toBe('fake-'.$customer->tenantUlid);
 });
 
 it('opens a checkout of 0 VND with no transfer to make', function (): void {

@@ -14,7 +14,7 @@ use LogicException;
  * An e-invoice issuer for tests: answers Requested, like phase 1's manual issuer, unless issueNext()
  * scripted the next answer (Issued or Failed, like an API issuer). Idempotent per invoice ulid: a
  * Requested or Issued answer is given again for the same ulid, and the same ulid asked again for other
- * money is refused (LogicException); a Failed answer is not kept, so the invoice can be asked again.
+ * money is refused (LogicException, compared strictly); a Failed answer is not kept, so the invoice can be asked again.
  * Every request is recorded. Bind it with install() (or app()->instance()).
  */
 final class FakeEInvoiceIssuer implements EInvoiceIssuer
@@ -49,7 +49,7 @@ final class FakeEInvoiceIssuer implements EInvoiceIssuer
 
         $known = $this->answered[$request->einvoiceUlid] ?? null;
         if ($known !== null) {
-            if (self::money($known['request']) != self::money($request)) {
+            if (self::money($known['request']) !== self::money($request)) {
                 throw new LogicException("Invoice {$request->einvoiceUlid} was asked again for other money.");
             }
 
@@ -78,12 +78,12 @@ final class FakeEInvoiceIssuer implements EInvoiceIssuer
         return $this->requests;
     }
 
-    /** @return array<string, mixed> what the invoice bills, and what it is */
+    /** @return array<string, mixed> what the invoice bills, and what it is, compared with === */
     private static function money(EInvoiceRequest $request): array
     {
         return [
             'checkout' => $request->checkoutCode, 'kind' => $request->kind, 'replaces' => [$request->replacesSeries, $request->replacesNumber],
-            'lines' => $request->lines, 'vat' => $request->vat, 'amount' => $request->amountVnd,
+            'lines' => array_map(get_object_vars(...), $request->lines), 'vat' => array_map(get_object_vars(...), $request->vat), 'amount' => $request->amountVnd,
             'adjust' => [$request->adjustNetVnd, $request->adjustVatVnd],
         ];
     }

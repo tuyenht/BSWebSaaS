@@ -17,8 +17,10 @@ use LogicException;
  * A payment gateway for tests: keeps what it is asked in memory and answers like the real ones. As `self`
  * (the default) it answers a transfer to make (no reference, no pay link); as `whmcs` a reference and a
  * pay link. A checkout opened again gets the same session, and one opened again with other money is
- * refused (LogicException): it proves a caller never prices an open checkout twice. failNext() makes the
- * next open or cancel throw GatewayUnavailable. Bind it with install() (or app()->instance()).
+ * refused (LogicException, compared strictly): it proves a caller never prices an open checkout twice. A
+ * checkout once cancelled is never opened again (LogicException): a gateway takes no money for it.
+ * failNext() makes the next ensureCustomer, open or cancel throw GatewayUnavailable. Bind it with install()
+ * (or app()->instance()).
  */
 final class FakeBillingGateway implements BillingGateway
 {
@@ -60,6 +62,8 @@ final class FakeBillingGateway implements BillingGateway
     #[\Override]
     public function ensureCustomer(BillingCustomer $customer): string
     {
+        $this->failIfAsked();
+
         $this->customers[$customer->tenantUlid] = $customer;
 
         return 'fake-'.$customer->tenantUlid;
@@ -70,9 +74,13 @@ final class FakeBillingGateway implements BillingGateway
     {
         $this->failIfAsked();
 
+        if (in_array($request->checkoutUlid, $this->cancelled, true)) {
+            throw new LogicException("Checkout {$request->checkoutUlid} was cancelled: a cancelled checkout is never opened again.");
+        }
+
         $known = $this->opened[$request->checkoutUlid] ?? null;
         if ($known !== null) {
-            if (self::money($known) != self::money($request)) {
+            if (self::money($known) !== self::money($request)) {
                 throw new LogicException("Checkout {$request->checkoutUlid} was opened again with other money: an open checkout is never priced again.");
             }
 
@@ -101,7 +109,7 @@ final class FakeBillingGateway implements BillingGateway
         }
     }
 
-    /** The next openCheckout or cancelCheckout throws $failure (once). */
+    /** The next ensureCustomer, openCheckout or cancelCheckout throws $failure (once). */
     public function failNext(GatewayUnavailable $failure): self
     {
         $this->failure = $failure;
@@ -130,11 +138,11 @@ final class FakeBillingGateway implements BillingGateway
         }
     }
 
-    /** @return array<string, mixed> what the customer is asked to pay, and for what */
+    /** @return array<string, mixed> what the customer is asked to pay, and for what, compared with === */
     private static function money(CheckoutRequest $request): array
     {
         return [
-            'code' => $request->code, 'lines' => $request->lines, 'vat' => $request->vat,
+            'code' => $request->code, 'lines' => array_map(get_object_vars(...), $request->lines), 'vat' => array_map(get_object_vars(...), $request->vat),
             'net' => $request->netVnd, 'tax' => $request->vatVnd, 'amount' => $request->amountVnd,
         ];
     }

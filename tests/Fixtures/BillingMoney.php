@@ -55,6 +55,16 @@ final class BillingMoney
                 'net' => 8_988_887, 'vat' => 745_803,
             ],
             'fully discounted' => ['lines' => [[100_000, 1, 100_000, 'vat', 1000]], 'net' => 0, 'vat' => 0],
+            // the edges: a large amount at the highest rate, odd rates, and a .5 at each rate that has one
+            // (8 % and 20 % have none: net × 800 or × 2000 never ends in 5000)
+            '20 %, near 9 × 10¹²: …998.2 → …998' => [
+                'lines' => [[999_999_999_999, 9, 0, 'vat', 2000]], 'net' => 8_999_999_999_991, 'vat' => 1_799_999_999_998,
+            ],
+            '5 %, half rounds up: 0.5 → 1' => ['lines' => [[10, 1, 0, 'vat', 500]], 'net' => 10, 'vat' => 1],
+            '5.25 %, half rounds up: 10.5 → 11' => ['lines' => [[200, 1, 0, 'vat', 525]], 'net' => 200, 'vat' => 11],
+            '0.01 %, half rounds up: 0.5 → 1' => ['lines' => [[5_000, 1, 0, 'vat', 1]], 'net' => 5_000, 'vat' => 1],
+            '19.99 %, half rounds up: 999.5 → 1000' => ['lines' => [[5_000, 1, 0, 'vat', 1999]], 'net' => 5_000, 'vat' => 1_000],
+            'the largest quantity the column holds' => ['lines' => [[1, 2_147_483_647, 0, 'none', 0]], 'net' => 2_147_483_647, 'vat' => 0],
         ];
     }
 
@@ -107,14 +117,15 @@ final class BillingMoney
      *
      * @param  list<CheckoutLine>|null  $lines
      */
-    public static function invoiceRequest(?string $ulid = null, EInvoiceKind $kind = EInvoiceKind::Original, ?array $lines = null): EInvoiceRequest
-    {
+    public static function invoiceRequest(
+        ?string $ulid = null, EInvoiceKind $kind = EInvoiceKind::Original, ?array $lines = null, string $code = 'AB12CD34',
+    ): EInvoiceRequest {
         $lines ??= [self::line()];
         $original = $kind === EInvoiceKind::Original;
         $adjustment = $kind === EInvoiceKind::Adjustment;
 
         return new EInvoiceRequest(
-            $ulid ?? (string) Str::ulid(), 'AB12CD34', $kind, $original ? null : 'C26TAB', $original ? null : 42,
+            $ulid ?? (string) Str::ulid(), $code, $kind, $original ? null : 'C26TAB', $original ? null : 42,
             self::customer(), $lines, VatMath::vatLines($lines), VatMath::totals($lines)['amount'],
             CarbonImmutable::parse('2026-12-11 09:30:00', 'UTC'), $adjustment ? 0 : null, $adjustment ? 0 : null,
         );

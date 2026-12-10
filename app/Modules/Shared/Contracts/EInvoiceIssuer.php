@@ -22,6 +22,10 @@ interface EInvoiceIssuer
      * Issues the invoice, idempotent by its ulid: once an answer is Requested or Issued, the same ulid
      * gets that answer back. A Failed answer is not final: the same invoice may be asked again (a failed
      * invoice moves back to requested on the same row).
+     *
+     * There is no passing failure: an issuer that cannot tell whether the provider issued the invoice
+     * (an API call that timed out) first looks it up at the provider by its ulid and answers Issued if it
+     * was, never issuing it a second time: a legal invoice cannot be taken back.
      */
     public function issue(EInvoiceRequest $request): EInvoiceResult;
 }

@@ -7,8 +7,12 @@ namespace App\Modules\Shared\Billing;
 use InvalidArgumentException;
 
 /**
- * The checks the billing values share, each the same rule the database holds on the column the value is
- * written to (migrations 2121–2123), so a value that passes here is never refused there for its shape.
+ * The checks the billing values share: the shape the database holds on the column a value is written to
+ * (migrations 2121–2123: its CHECK, type and length), so a value that passes here is not refused there for
+ * its own shape. A few checks are stricter than the column and fail closed (a ulid's shape, a length in
+ * bytes where the column counts characters, a no-break space counted as blank). Rules across rows are the
+ * database's alone (a number or order code already taken, the adjustments of a checkout), and so is the
+ * issue time against the database's clock at the moment it is written.
  * A failed check throws InvalidArgumentException: a caller that builds a wrong value has a bug.
  *
  * @internal for the classes of this namespace
@@ -24,6 +28,9 @@ final class Checks
     /** Printable ASCII, no space of any kind: one spelling per value (references, lookup codes, series). */
     private const string PRINTABLE_ASCII = '/\A[!-~]+\z/';
 
+    /** The largest value of an `integer` column (a line's quantity). */
+    public const int INT4_MAX = 2_147_483_647;
+
     /** Money in whole VND, never below zero (D5). */
     public static function money(int $vnd, string $what): void
     {
@@ -32,11 +39,17 @@ final class Checks
         }
     }
 
-    /** Text with at least one character that is not a space, of at most $max characters. */
+    /**
+     * Text with at least one character that is not a space, no control character (PostgreSQL stores no
+     * NUL, and jsonb writes each other one as six bytes), of at most $max characters.
+     */
     public static function text(string $value, string $what, int $max): void
     {
         if (preg_match('/[^\s\p{Z}]/u', $value) !== 1) {
             throw new InvalidArgumentException("{$what} cannot be blank.");
+        }
+        if (preg_match('/\p{Cc}/u', $value) === 1) {
+            throw new InvalidArgumentException("{$what} cannot hold a control character (a line break, a tab, NUL).");
         }
         if (mb_strlen($value) > $max) {
             throw new InvalidArgumentException("{$what} is longer than {$max} characters.");
@@ -68,11 +81,11 @@ final class Checks
         }
     }
 
-    /** A link the customer or staff follow: https only, at most $max characters. */
+    /** A link the customer or staff follow: https only, no control character, at most $max characters. */
     public static function https(string $value, string $what, int $max): void
     {
-        if (! str_starts_with($value, 'https://') || strlen($value) > $max) {
-            throw new InvalidArgumentException("{$what} must be an https link of at most {$max} characters.");
+        if (! str_starts_with($value, 'https://') || strlen($value) > $max || preg_match('/\A\P{Cc}*\z/u', $value) !== 1) {
+            throw new InvalidArgumentException("{$what} must be an https link of at most {$max} characters, with no control character.");
         }
     }
 

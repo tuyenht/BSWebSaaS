@@ -15,11 +15,17 @@ use InvalidArgumentException;
  * row. Corrections of what staff typed are made on our row too, never by the issuer.
  *
  * The constructor refuses what the table refuses: an issued answer without series, number or issue time,
- * an issue time on an answer that is not issued, and a reference, series, number, lookup code or link of
- * the wrong shape; and an error code on an answer that has not failed.
+ * an issue time more than 5 minutes ahead of now (2123's guard, for a provider's clock that runs fast: an
+ * issue time read in the wrong time zone is refused here, before it reaches the row), an issue time on an
+ * answer that is not issued, and a reference, series, number, lookup code or link of the wrong shape; and
+ * an error code on an answer that has not failed. The table has no column for the error code: the Billing
+ * Actions keep it in a log (the Audit log or the app log, PR 5 chooses) when they mark the row failed.
  */
 final readonly class EInvoiceResult
 {
+    /** How far ahead of the database's clock an issue time may be (2123's billing_einvoice_guard). */
+    private const int ISSUED_AHEAD_MINUTES = 5;
+
     public function __construct(
         public EInvoiceStatus $status,
         public ?string $providerRef = null,
@@ -32,6 +38,11 @@ final readonly class EInvoiceResult
     ) {
         if ($status === EInvoiceStatus::Issued && ($series === null || $number === null || $issuedAt === null)) {
             throw new InvalidArgumentException('An issued invoice has its series, number and issue time.');
+        }
+        if ($issuedAt !== null && $issuedAt->greaterThan(CarbonImmutable::now()->addMinutes(self::ISSUED_AHEAD_MINUTES))) {
+            throw new InvalidArgumentException(
+                "An issue time is at most 5 minutes ahead of now, got {$issuedAt->toIso8601String()}: is the provider's time read in the wrong time zone?"
+            );
         }
         if ($status !== EInvoiceStatus::Issued && $issuedAt !== null) {
             throw new InvalidArgumentException("A {$status->value} invoice has no issue time.");
