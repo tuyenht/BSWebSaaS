@@ -235,8 +235,10 @@ it('stores the bytes it checked, never what the upload address holds a moment la
     // a second PUT on the still open address, right after the bytes were read for the check
     $fake = Storage::disk('r2');
     $driver = Mockery::mock(Filesystem::class, [$fake->getAdapter()])->makePartial();
-    $driver->shouldReceive('read')->andReturnUsing(function (string $path) use ($fake, $tempKey): string {
-        $read = $fake->getDriver()->read($path);
+    $driver->shouldReceive('readStream')->andReturnUsing(function (string $path) use ($fake, $tempKey) {
+        $read = fopen('php://memory', 'r+b');
+        fwrite($read, $fake->getDriver()->read($path));
+        rewind($read);
         if ($path === $tempKey) {
             $fake->getDriver()->write($tempKey, str_repeat('x', 4096), []);
         }

@@ -63,9 +63,14 @@ final readonly class StagedUpload
             throw new MediaRejectedException('too_large');
         }
 
-        // 3) Now safe to read the object (≤ cap) — sniff + hash come from the same bytes. The address
-        // is still open, so what is read is measured again: a second PUT after the HEAD may be larger.
-        $contents = (string) $disk->get($tempKey);
+        // 3) Now read the object — sniff + hash come from the same bytes. The address is still open, so
+        // a second PUT after the HEAD may be larger: read one byte past the cap at most, then measure.
+        $stream = $disk->readStream($tempKey);
+        if (! is_resource($stream)) {
+            throw new MediaRejectedException('upload_missing');
+        }
+        $contents = (string) stream_get_contents($stream, UploadMedia::MAX_KB * 1024 + 1);
+        fclose($stream);
         if (strlen($contents) > UploadMedia::MAX_KB * 1024) {
             $disk->delete($tempKey);
             throw new MediaRejectedException('too_large');
