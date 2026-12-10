@@ -63,8 +63,18 @@ final readonly class StagedUpload
             throw new MediaRejectedException('too_large');
         }
 
-        // 3) Now safe to read the object (≤ cap) — sniff + hash come from the same bytes.
-        $contents = (string) $disk->get($tempKey);
+        // 3) Now read the object — sniff + hash come from the same bytes. The address is still open, so
+        // a second PUT after the HEAD may be larger: read one byte past the cap at most, then measure.
+        $stream = $disk->readStream($tempKey);
+        if (! is_resource($stream)) {
+            throw new MediaRejectedException('upload_missing');
+        }
+        $contents = (string) stream_get_contents($stream, UploadMedia::MAX_KB * 1024 + 1);
+        fclose($stream);
+        if (strlen($contents) > UploadMedia::MAX_KB * 1024) {
+            $disk->delete($tempKey);
+            throw new MediaRejectedException('too_large');
+        }
 
         // 4) Real MIME from magic bytes — NEVER trust the client header/extension.
         $mime = (string) new finfo(FILEINFO_MIME_TYPE)->buffer($contents);
@@ -99,13 +109,18 @@ final readonly class StagedUpload
         return $info === false ? [null, null] : [$info[0], $info[1]];
     }
 
-    /** Copies the file inside the storage to $key, with the server's own headers (MediaKey::copyAs). */
-    public function copyTo(string $key): bool
+    /**
+     * Writes the checked bytes to $key with the server's own headers (MediaKey::objectOptions), as the
+     * direct upload does. Never a copy of the temp object: its presigned address stays open for a
+     * while, and a second PUT after the check would put bytes nobody sniffed, sized or hashed under
+     * the row. False when the storage refuses, like the disk's own put() on this ('throw' => false) disk.
+     */
+    public function storeAt(string $key): bool
     {
-        return MediaKey::copyAs($this->disk, $this->tempKey, $key, $this->mime);
+        return $this->disk->put($key, $this->contents, MediaKey::objectOptions($this->mime));
     }
 
-    /** Deletes the temp object: the file was copied, or is not wanted. */
+    /** Deletes the temp object: the file was stored, or is not wanted. */
     public function drop(): void
     {
         $this->disk->delete($this->tempKey);
