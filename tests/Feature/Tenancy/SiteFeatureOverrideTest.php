@@ -28,7 +28,7 @@ beforeEach(function (): void {
     truncateRbac();
     seedTenancy();   // tenant 1 owns sites 1 (a.test) + 2 (b.test)
     DB::connection('pgsql_admin')->statement('truncate users, audit_logs restart identity cascade');
-    DB::connection('pgsql_admin')->statement('delete from plans');
+    deleteAllPlans();
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
     Cache::flush();
@@ -56,7 +56,7 @@ it('sets an override, replaces it, and clearing it hands the website back to its
     $plan = Plan::query()->create(['key' => 'pro', 'name' => 'Pro']);
     PlanFeature::query()->create(['plan_id' => $plan->id, 'feature_key' => 'locales.max', 'value' => 2]);
     DB::table('tenants')->where('id', 1)->update(['plan_id' => $plan->id]);
-    $override = fn (bool|int|null $value) => app(Tenancy::class)->enter(1, fn () => app(OverrideSiteFeature::class)->handle('locales.max', $value));
+    $override = fn (bool|int|null $value) => app(Tenancy::class)->enter(1, fn () => app(OverrideSiteFeature::class)->handle('locales.max', $value, null, $value === null ? null : 'Khách cần thêm ngôn ngữ'));
 
     $override(5);
     expect(sfState(1, 'locales.max'))->toBe([5, 5]);
@@ -72,14 +72,14 @@ it('sets an override, replaces it, and clearing it hands the website back to its
 });
 
 it('keeps an override on its own website', function (): void {
-    app(Tenancy::class)->enter(1, fn () => app(OverrideSiteFeature::class)->handle('rbac.custom_roles', true));
+    app(Tenancy::class)->enter(1, fn () => app(OverrideSiteFeature::class)->handle('rbac.custom_roles', true, null, 'Khách thử nhóm quyền riêng'));
 
     expect(sfState(1, 'rbac.custom_roles'))->toBe([true, true])
         ->and(sfState(2, 'rbac.custom_roles'))->toBe([false, null]);
 });
 
 it('refuses a feature that does not exist, a value of the wrong kind, and a customer-wide feature', function (string $key, bool|int $value, string $reason): void {
-    $attempt = fn () => app(Tenancy::class)->enter(1, fn () => app(OverrideSiteFeature::class)->handle($key, $value));
+    $attempt = fn () => app(Tenancy::class)->enter(1, fn () => app(OverrideSiteFeature::class)->handle($key, $value, null, 'Thử'));
 
     expect($attempt)->toThrow(fn (FeatureChangeRejectedException $e) => expect($e->reason)->toBe($reason));
     expect(app(Tenancy::class)->enter(1, fn (): int => SiteFeature::query()->count()))->toBe(0);
@@ -88,15 +88,29 @@ it('refuses a feature that does not exist, a value of the wrong kind, and a cust
     'a number for a switch' => ['rbac.custom_roles', 3, 'wrong_kind'],
     'a switch for a limit' => ['locales.max', true, 'wrong_kind'],
     'a negative limit' => ['locales.max', -1, 'wrong_kind'],
+    // a limit is at most 9 digits, as a plan takes it: a wider one overflows what it counts in
+    'a limit wider than 9 digits' => ['media.storage_mb', 1_000_000_000, 'wrong_kind'],
     // How many websites a customer may have is the customer's, not one website's.
     'customer-wide feature' => ['sites.max', 5, 'customer_wide'],
 ]);
+
+it('puts a website’s own value back only while it has none, and says whether it did', function (): void {
+    $staff = sfStaff('super_admin');
+    $site = Site::query()->findOrFail(1);
+
+    expect(app(SiteFeatures::class)->restore($staff, $site, 'locales.max', 4, ['reason' => 'Khách cần thêm ngôn ngữ', 'by' => $staff->ulid, 'at' => '2026-12-01T03:00:00+00:00']))->toBeTrue()
+        ->and(sfState(1, 'locales.max'))->toBe([4, 4]);
+
+    expect(app(SiteFeatures::class)->restore($staff, $site, 'locales.max', 7, ['reason' => null, 'by' => null, 'at' => '2026-12-01T03:00:00+00:00']))->toBeFalse()
+        ->and(sfState(1, 'locales.max'))->toBe([4, 4])
+        ->and(AuditLog::query()->where('site_id', 1)->count())->toBe(1);
+});
 
 it('lets platform staff who manage websites set and clear an override, and names them in the trail', function (): void {
     $staff = sfStaff('super_admin');
     $site = Site::query()->findOrFail(1);
 
-    app(SiteFeatures::class)->override($staff, $site, 'locales.max', 4);
+    app(SiteFeatures::class)->override($staff, $site, 'locales.max', 4, 'Khách cần thêm ngôn ngữ');
     expect(sfState(1, 'locales.max'))->toBe([4, 4]);
 
     app(SiteFeatures::class)->clear($staff, $site, 'locales.max');
@@ -122,7 +136,7 @@ it('asks for the permission to grant features — managing websites is not enoug
     expect(fn () => app(SiteFeatures::class)->override($grant('platform.sites.manage'), $site, 'locales.max', 4))->toThrow(AuthorizationException::class);
     expect(sfState(1, 'locales.max'))->toBe([1, null]);
 
-    app(SiteFeatures::class)->override($grant('platform.entitlements.manage'), $site, 'locales.max', 4);
+    app(SiteFeatures::class)->override($grant('platform.entitlements.manage'), $site, 'locales.max', 4, 'Khách cần thêm ngôn ngữ');
     expect(sfState(1, 'locales.max'))->toBe([4, 4]);
 });
 
@@ -161,6 +175,7 @@ it('refuses a console change it cannot make, in words the operator can act on', 
     'unknown feature' => [['host' => 'a.test', 'feature' => 'nope.nope', 'value' => 'on'], 'unknown_feature'],
     'customer-wide feature' => [['host' => 'a.test', 'feature' => 'sites.max', 'value' => '5'], 'customer_wide'],
     'a number for a switch' => [['host' => 'a.test', 'feature' => 'rbac.custom_roles', 'value' => '3'], 'wrong_kind'],
+    'a limit wider than 9 digits' => [['host' => 'a.test', 'feature' => 'media.storage_mb', 'value' => '99999999999999999999'], 'wrong_kind'],
     'not a value' => [['host' => 'a.test', 'feature' => 'locales.max', 'value' => 'many'], 'is not a value'],
     'neither a value nor --clear' => [['host' => 'a.test', 'feature' => 'locales.max'], 'one of the two'],
     'both a value and --clear' => [['host' => 'a.test', 'feature' => 'locales.max', 'value' => '2', '--clear' => true], 'one of the two'],

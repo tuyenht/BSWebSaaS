@@ -4,7 +4,7 @@ argument-hint: [vấn đề cần audit]
 ---
 Audit kỹ vấn đề dưới đây theo Council Protocol (CLAUDE.md §10.2) và checklist Diamond++ (§10.3).
 
-Đây là việc COUNCIL — propose-first, KHÔNG tự thực thi, DỪNG chờ tôi xác nhận.
+Đây là việc COUNCIL — propose-first: ghi đề xuất + 1 khuyến nghị vào issue của việc, rồi làm luôn theo khuyến nghị (owner 09/12: không chờ). Giữ nguyên tầng merge, bí mật, lệnh deploy prod.
 - Neo MỖI phát hiện vào bằng chứng thật (file:dòng / lệnh / grep đã chạy); không neo được → ghi "chưa xác minh", không tính defect.
 - Mỗi vai trò chuyên gia liên quan nêu 1 phương án + trade-off.
 - Tranh biện điểm xung đột → 1 khuyến nghị duy nhất.

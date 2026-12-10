@@ -28,7 +28,7 @@ beforeEach(function (): void {
     DB::connection('pgsql_admin')->statement('truncate audit_logs restart identity cascade');
     DB::connection('pgsql_admin')->statement('truncate tenant_history restart identity cascade');
     DB::connection('pgsql_admin')->table('tenants')->update(['plan_id' => null]);
-    DB::connection('pgsql_admin')->statement('delete from plans');
+    deleteAllPlans();
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
     app(PlatformAccess::class)->forgetMemo();
@@ -407,4 +407,32 @@ it('opens a plan in the editor on a fixed query budget, whatever the number of p
 
     expect($count())->toBe($few)
         ->and($few)->toBeLessThanOrEqual(7); // measured at 7 when the budget was set
+});
+
+it('says in plain words why its sales catalog refuses a plan going on sale or a table edited by hand', function (): void {
+    $staff = peStaff('billing');
+    $soon = pePlan('Sắp mở', false);
+    // the plan's sales item is «Sắp có»: the plan cannot go on sale yet
+    DB::connection('pgsql_admin')->table('billing_items')->where('plan_id', $soon->id)->update(['is_coming_soon' => true]);
+
+    Livewire::actingAs($staff)->test(Edit::class, ['key' => $soon->key])
+        ->set('sold', true)
+        ->call('save')
+        ->assertNoRedirect()
+        ->assertSet('error', 'plan_not_ready')
+        ->assertSee(__('admin.plans_err_plan_not_ready'));
+    expect($soon->fresh()->is_active)->toBeFalse();
+
+    // a plan composed in the sales catalog takes its table from it
+    $composed = pePlan('Theo danh mục', true, ['sites.max' => 2]);
+    $item = DB::table('billing_items')->where('plan_id', $composed->id)->value('id');
+    DB::connection('pgsql_admin')->table('billing_item_grants')->insert(['item_id' => $item, 'feature_key' => 'sites.max', 'value' => '2']);
+
+    Livewire::actingAs($staff)->test(Edit::class, ['key' => $composed->key])
+        ->set('features.sites__max', '3')
+        ->call('save')
+        ->assertNoRedirect()
+        ->assertSet('error', 'plan_composed')
+        ->assertSee(__('admin.plans_err_plan_composed'));
+    expect($composed->fresh()->features()->pluck('value', 'feature_key')->all())->toBe(['sites.max' => 2]);
 });

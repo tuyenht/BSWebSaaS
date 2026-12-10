@@ -87,6 +87,11 @@ Schedule::command('cms:reconcile-category-public-counts')->dailyAt('20:30')->tim
 // purges (00:00 UTC), between the category re-counts.
 Schedule::command('counters:reconcile')->dailyAt('20:20')->timezone('UTC')->withoutOverlapping();
 
+// Recount the customers on every plan of the sales catalog («Khách đang dùng», billing_item_counters)
+// and correct a drifted one (logged per drift). 20:25 UTC is 03:25 in Vietnam, beside the other
+// re-counts.
+Schedule::command('billing:reconcile-counters')->dailyAt('20:25')->timezone('UTC')->withoutOverlapping();
+
 // Check the search words of the 500 products each site edited last, and of the next 10,000 by id after
 // where the last night stopped (so every product is checked in turn), against their names and SKU, and
 // write again the ones that differ (one warning per site that had any: a write path missed them).
@@ -126,6 +131,10 @@ Schedule::command('contact:flush-clicks')->everyFiveMinutes()->withoutOverlappin
 
 // Retention: contact button tallies are kept 90 days (contact_click_daily).
 Schedule::command('contact:prune-clicks')->daily()->withoutOverlapping();
+
+// Retention: visitors' consent records are kept 36 months, then removed with the banner texts no
+// record points at any more (consent_records, consent_notices).
+Schedule::command('consent:prune')->dailyAt('03:45')->timezone('UTC')->withoutOverlapping();
 
 // Retention: in-app notifications are kept 90 days (site_notifications).
 Schedule::command('notifications:prune')->daily()->withoutOverlapping();

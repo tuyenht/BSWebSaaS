@@ -454,6 +454,20 @@ it('shows the site, its plan and how many sections have a flow', function (): vo
         ->assertSee('role="switch"', false);
 });
 
+it('names the plan the website carries when its customer is on another', function (): void {
+    $operator = wfOperator();
+    $pro = Plan::query()->create(['key' => 'pro', 'name' => 'Chuyên nghiệp', 'is_active' => true, 'sort_order' => 2]);
+    $own = Plan::query()->create(['key' => 'own', 'name' => 'Gói riêng', 'is_active' => true, 'sort_order' => 3]);
+    DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->update(['plan_id' => $pro->id]);
+    DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['plan_id' => $own->id]);
+
+    wfIn(fn () => wfSection('posts', 'Tin tức', 'tin-tuc'));
+
+    wfPage($operator)
+        ->assertSee(__('admin.wf.plan_line', ['plan' => 'Gói riêng']))
+        ->assertDontSee(__('admin.wf.plan_line', ['plan' => 'Chuyên nghiệp']));
+});
+
 it('points a locked flow at the plan that opens it, from real plan rows', function (): void {
     $operator = wfOperator();
 

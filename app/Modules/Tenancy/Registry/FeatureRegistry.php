@@ -10,8 +10,10 @@ use Throwable;
  * The code-defined catalog of plan features (design.md §15.2), the peer of ModuleCatalog for the
  * finer-grained grants a plan carries. A feature is a capability or a limit; feature_key is the
  * stable handle plan_features/site_features store, and `default` is what a site with no plan and
- * no override gets. A boolean feature defaults off (fail-closed); a limit defaults to the level a
- * customer with no plan is given (1 website, 500 MB, 1 language, 1 domain, 10 people per website).
+ * no override gets: the level a customer with no plan is given. A switch a plan sells defaults off
+ * (fail-closed); one every website has always had defaults on (`permalinks.custom`, `seo.indexable`); a
+ * limit defaults to 1 website, 500 MB, 1 language, 1 domain, 10 people per website, or to the widest limit
+ * where websites have never had a cap (the trial's limits).
  *
  * Adding a capability = adding a row here; no schema change. Nothing enforces a feature until the
  * code that owns it reads Entitlement::featureValue() — this registry only says a feature EXISTS
@@ -19,14 +21,28 @@ use Throwable;
  */
 final class FeatureRegistry
 {
+    /** The widest limit a feature takes: 9 digits, as a plan takes it. */
+    public const int LIMIT_MAX = 999_999_999;
+
+    /** The plan switch under which a plan's AI quotas add per website instead of once per customer. */
+    public const string AI_PER_WEBSITE = 'ai.quota_per_website';
+
     /**
      * `scope` says whose the feature is: `site` — one website holds it, so a single website can be
      * given its own value; `tenant` — it belongs to the customer across all their websites, so only
      * the plan sets it. `plans` false marks a feature no plan carries: it keeps its default (a switch
      * off, a limit at its default) until a super_admin sets it for one website (SiteFeatures), and a
-     * plan grant for it is never stored or read.
+     * plan grant for it is never stored or read. `pooled` marks a limit of the whole customer that its
+     * websites add up (Entitlement reads one sum over the customer's websites, never one plan) and names
+     * the plan switch that says a plan adds its value per website rather than once. `internal` marks a
+     * value of a plan that only the sales catalog writes (Billing, through SetPlanFeatures with
+     * `internal`): no screen, preview or report lists it (listed(), onPlans()), a hand-written plan table
+     * keeps what is stored for it, and no website holds its own. `restricts` marks a switch whose «on» is
+     * the restriction (the trial's read-only mode and footer line): turning it on is what takes from the
+     * customer, turning it off gives back, so every comparison of more or less reads it the other way
+     * (PlanComposition::lost(), the plan-change preview, restricts()).
      *
-     * @return array<string, array{name: string, kind: 'boolean'|'limit', default: bool|int, scope: 'site'|'tenant', plans?: false}>
+     * @return array<string, array{name: string, kind: 'boolean'|'limit', default: bool|int, scope: 'site'|'tenant', plans?: false, pooled?: string, internal?: true, restricts?: true}>
      */
     public static function all(): array
     {
@@ -64,36 +80,132 @@ final class FeatureRegistry
             // (config mail.quota.abuse_multiplier); security mails and contact-form notices are never
             // held, and mail through the website's own outbox is counted, never limited (MailQuotaGate).
             'mail.platform_daily' => ['name' => 'Số thư qua hộp thư chung mỗi ngày', 'kind' => 'limit', 'default' => 30, 'scope' => 'site'],
-            // AI words per calendar month (Asia/Ho_Chi_Minh) of the plan the customer bought, one pool
-            // shared by all its websites (ai_usage_monthly; owner 07/12/2026: «quota per purchased
-            // plan»), so only the plan sets it — no website override. «Dịch sang N ngôn ngữ» counts the
-            // source words it sends (Admin\Support\Ai\AiWordQuota) and refuses a translation that would
-            // take the pool past it, charging nothing. The default is config bs-ai.words_monthly (20,000).
-            'ai.words_monthly' => ['name' => 'Số từ AI mỗi tháng', 'kind' => 'limit', 'default' => self::aiWordsDefault(), 'scope' => 'tenant'],
+            // AI words per calendar month (Asia/Ho_Chi_Minh), one pool shared by all the customer's
+            // websites (ai_usage_monthly). A plan's value is what one purchased plan brings (owner
+            // 07/12/2026: «quota per purchased plan»), so the customer's pool adds up its active websites
+            // (Entitlement: a plan with AI_PER_WEBSITE on adds per website, any other plan once) — no
+            // website override. «Dịch sang N ngôn ngữ» counts the source words it sends
+            // (Admin\Support\Ai\AiWordQuota) and refuses a translation that would take the pool past
+            // it, charging nothing. The default is config bs-ai.words_monthly (20,000).
+            'ai.words_monthly' => ['name' => 'Số từ AI mỗi tháng', 'kind' => 'limit', 'default' => self::aiWordsDefault(), 'scope' => 'tenant', 'pooled' => self::AI_PER_WEBSITE],
+            // Whether a plan's AI quotas count once per active website on it (on) or once per customer
+            // however many websites carry it (off: a plan from before the sales catalog, the trial).
+            // Written by the catalog when it builds a plan (Billing PlanComposition: on, but off for the
+            // free trial); never a website's own value; off by default, the behaviour before the pool.
+            self::AI_PER_WEBSITE => ['name' => 'Hạn mức AI tính theo từng website', 'kind' => 'boolean', 'default' => false, 'scope' => 'tenant', 'internal' => true],
             // Whether the website's «Chuyển hướng» may send a visitor to another website (an https
             // address). Off: the screen does not offer it and the storefront ignores such rows.
             'redirects.external' => ['name' => 'Chuyển hướng sang website khác', 'kind' => 'boolean', 'default' => false, 'scope' => 'site', 'plans' => false],
             // Whether the website may choose how its pages, posts and products get their addresses
             // («Đường dẫn»). Gates only CHANGING the format: what a website stored keeps serving off.
             'permalinks.custom' => ['name' => 'Tự chọn kiểu đường dẫn', 'kind' => 'boolean', 'default' => true, 'scope' => 'site'],
+            // Whether the website's tracking may also run from the server: a server copy of page views
+            // and clicks, the tools' health and test events, the CRM webhook and offline conversions. A
+            // form's lead is sent from the server either way (the page after a form post prints no tags).
+            // Off by default; a plan or a super_admin turns it on, so it can be free or sold on top.
+            'tracking.server_side' => ['name' => 'Theo dõi gửi từ máy chủ', 'kind' => 'boolean', 'default' => false, 'scope' => 'site'],
+            // AI image generations per calendar month, pooled over the customer's websites as the AI words
+            // are. Nothing generates or charges an image yet, so 0 by default takes nothing from anyone; a
+            // plan built from the sales catalog carries its included images (PlanComposition).
+            'ai.images_monthly' => ['name' => 'Số ảnh AI mỗi tháng', 'kind' => 'limit', 'default' => 0, 'scope' => 'tenant', 'pooled' => self::AI_PER_WEBSITE],
+            // The features below are sold through the sales catalog (billing-catalog.json) and, all but
+            // forms.attachments, declared only: no code reads them yet. Customers from before
+            // them keep what they used freely (billing:keep-existing-features writes it for their plans
+            // and for websites with no plan) before any code starts checking one.
+            // Pages of its own a website may have (the one-page site: 1; the multi-page site: 30).
+            'site.pages_max' => ['name' => 'Số trang riêng tối đa', 'kind' => 'limit', 'default' => 1, 'scope' => 'site'],
+            // The content sections a website may run.
+            'sections.news' => ['name' => 'Mục Tin tức', 'kind' => 'boolean', 'default' => false, 'scope' => 'site'],
+            'sections.services' => ['name' => 'Mục Dịch vụ', 'kind' => 'boolean', 'default' => false, 'scope' => 'site'],
+            'sections.projects' => ['name' => 'Mục Dự án, công trình', 'kind' => 'boolean', 'default' => false, 'scope' => 'site'],
+            'sections.jobs' => ['name' => 'Mục Tuyển dụng', 'kind' => 'boolean', 'default' => false, 'scope' => 'site'],
+            'sections.documents' => ['name' => 'Mục Thư viện tài liệu', 'kind' => 'boolean', 'default' => false, 'scope' => 'site'],
+            // The products module and the contact forms with their inbox, as sold (the modules' own keys in
+            // ModuleCatalog still decide what the admin shows).
+            'module.catalog' => ['name' => 'Sản phẩm', 'kind' => 'boolean', 'default' => false, 'scope' => 'site'],
+            'module.contacts' => ['name' => 'Biểu mẫu và hộp thư khách', 'kind' => 'boolean', 'default' => false, 'scope' => 'site'],
+            // The floating contact buttons and support bar.
+            'contact.floating' => ['name' => 'Nút liên hệ nổi', 'kind' => 'boolean', 'default' => false, 'scope' => 'site'],
+            // The tracking and marketing tool integrations («Tích hợp & theo dõi»).
+            'tracking.integrations' => ['name' => 'Tích hợp và theo dõi', 'kind' => 'boolean', 'default' => false, 'scope' => 'site'],
+            // Whether a form's file field may take drawings and pictures (the `cad` and `img` kinds). Off, no
+            // new such field is added in «Biểu mẫu» (FormFieldTypes::addableFileKinds, read whatever the switch
+            // says), and while config('forms.attachments_by_plan') is on, as shipped (FormFieldTypes::fileKinds;
+            // off, every website's fields take them, as before the key), one is neither drawn nor collected on
+            // the website; one already there is kept as it is. CVs are not
+            // under it: the platform's own setting decides them. A website that used the kinds before the
+            // key existed, or with no plan when the switch was turned on, keeps them as its own value
+            // (billing:keep-existing-features --in-use); one on a plan has the plan's answer.
+            'forms.attachments' => ['name' => 'Nhận yêu cầu báo giá kèm tệp', 'kind' => 'boolean', 'default' => false, 'scope' => 'site'],
+            // What the free trial («Dùng thử») holds back, declared only: no code reads them yet. Only the trial
+            // grants them, so each default is what every other website has today — found by search engines, no
+            // cap on pages, posts, products or form submissions, no platform ad, no trial notice, nothing
+            // read-only — and a plan or website that holds none of them keeps that answer with nothing written.
+            // Whether search engines may find the website. Off: every page says noindex and there is no
+            // sitemap (to be read with the website's own «Cho Google tìm thấy website», which stays as it is).
+            'seo.indexable' => ['name' => 'Cho công cụ tìm kiếm tìm thấy website', 'kind' => 'boolean', 'default' => true, 'scope' => 'site'],
+            // Pages and posts a website may hold, its products, and the form submissions it takes in a month.
+            'trial.entries_max' => ['name' => 'Số trang và bài viết tối đa', 'kind' => 'limit', 'default' => self::LIMIT_MAX, 'scope' => 'site'],
+            'trial.products_max' => ['name' => 'Số sản phẩm tối đa', 'kind' => 'limit', 'default' => self::LIMIT_MAX, 'scope' => 'site'],
+            'trial.form_submissions_monthly' => ['name' => 'Số lượt gửi biểu mẫu mỗi tháng', 'kind' => 'limit', 'default' => self::LIMIT_MAX, 'scope' => 'site'],
+            // Days from the website's creation before the platform's ad block shows on it; the widest limit means
+            // never, so a smaller value is less for the customer, as with every limit. Its reader must take
+            // LIMIT_MAX as «never», not add it to created_at as days (999.999.999 days overflows a date).
+            'trial.ads_after_days' => ['name' => 'Hiện quảng cáo nền tảng sau số ngày', 'kind' => 'limit', 'default' => self::LIMIT_MAX, 'scope' => 'site'],
+            // The trial's line in the website's footer, and its advanced settings shown but not saved.
+            // Both restrict when on (`restricts`): on is less for the customer, off is what every other website has.
+            'trial.footer_notice' => ['name' => 'Dòng báo dùng thử ở chân trang', 'kind' => 'boolean', 'default' => false, 'scope' => 'site', 'restricts' => true],
+            'trial.readonly' => ['name' => 'Phần nâng cao chỉ xem, không lưu', 'kind' => 'boolean', 'default' => false, 'scope' => 'site', 'restricts' => true],
         ];
     }
 
     /**
-     * The features a plan may carry: every one but those only a website's own value sets (a
-     * super_admin's switch or limit for that one website). What the plan screens list, edit and compare.
+     * The features screens, previews and reports list: every one but the internal ones (see all()).
      *
-     * @return array<string, array{name: string, kind: 'boolean'|'limit', default: bool|int, scope: 'site'|'tenant', plans?: false}>
+     * @return array<string, array{name: string, kind: 'boolean'|'limit', default: bool|int, scope: 'site'|'tenant', plans?: false, pooled?: string, internal?: true, restricts?: true}>
+     */
+    public static function listed(): array
+    {
+        return array_filter(self::all(), static fn (array $feature): bool => ($feature['internal'] ?? false) !== true);
+    }
+
+    /**
+     * The features a plan may carry that staff set: every listed one but those only a website's own
+     * value sets (a super_admin's switch or limit for that one website). What the plan screens list,
+     * edit and compare. An internal value a plan carries is not among them (see all()).
+     *
+     * @return array<string, array{name: string, kind: 'boolean'|'limit', default: bool|int, scope: 'site'|'tenant', plans?: false, pooled?: string, internal?: true, restricts?: true}>
      */
     public static function onPlans(): array
     {
-        return array_filter(self::all(), static fn (array $feature): bool => ($feature['plans'] ?? true) !== false);
+        return array_filter(self::listed(), static fn (array $feature): bool => ($feature['plans'] ?? true) !== false);
     }
 
     /** Whether $key is a feature no plan carries: only a website's own value (set by a super_admin) changes it. */
     public static function siteOnly(string $key): bool
     {
-        return self::has($key) && ! array_key_exists($key, self::onPlans());
+        return self::has($key) && (self::all()[$key]['plans'] ?? true) === false;
+    }
+
+    /** Whether $key is a plan value only the sales catalog writes and no screen lists (see all(): `internal`). */
+    public static function internal(string $key): bool
+    {
+        return (self::all()[$key]['internal'] ?? false) === true;
+    }
+
+    /** Whether $key is a switch whose «on» takes from the customer (see all(): `restricts`), so off is the more generous value. */
+    public static function restricts(string $key): bool
+    {
+        return (self::all()[$key]['restricts'] ?? false) === true;
+    }
+
+    /**
+     * The plan switch of a limit the customer's websites add up (see all(): `pooled`), or null when $key
+     * is not such a limit.
+     */
+    public static function pooled(string $key): ?string
+    {
+        return self::all()[$key]['pooled'] ?? null;
     }
 
     public static function has(string $key): bool
@@ -103,7 +215,7 @@ final class FeatureRegistry
 
     /**
      * Why $value cannot be stored for $key, or null when it can: the feature must exist, a switch
-     * takes true/false, a limit a whole number of 0 or more.
+     * takes true/false, a limit a whole number from 0 to LIMIT_MAX (9 digits).
      *
      * @return 'unknown_feature'|'wrong_kind'|null
      */
@@ -115,7 +227,9 @@ final class FeatureRegistry
             return 'unknown_feature';
         }
 
-        $ofKind = $feature['kind'] === 'limit' ? is_int($value) && $value >= 0 : is_bool($value);
+        // a limit is a whole number of at most 9 digits, as a plan takes it: a wider one overflows what
+        // it counts in (megabytes as bytes)
+        $ofKind = $feature['kind'] === 'limit' ? is_int($value) && $value >= 0 && $value <= self::LIMIT_MAX : is_bool($value);
 
         return $ofKind ? null : 'wrong_kind';
     }
@@ -130,6 +244,22 @@ final class FeatureRegistry
         }
 
         return is_numeric($value) && (int) $value >= 0 ? (int) $value : 20_000;
+    }
+
+    /**
+     * A stored value (plan_features / site_features `value`, decoded) read as the kind $key declares: a
+     * limit is a number or a numeric string, read as PHP reads it (through a double unless it is a whole
+     * number), held within 0…LIMIT_MAX and cut to a whole number, anything else 0; a switch is its truth
+     * value. An unknown key reads as a switch. Entitlement and the screens that show a stored value read
+     * it through this, so the two never differ.
+     */
+    public static function read(mixed $value, string $key): bool|int
+    {
+        if ((self::all()[$key]['kind'] ?? 'boolean') === 'limit') {
+            return is_numeric($value) ? (int) max(0, min(self::LIMIT_MAX, $value + 0)) : 0;
+        }
+
+        return (bool) $value;
     }
 
     /** The fail-closed default for a feature, or false for an unknown key. */

@@ -17,6 +17,7 @@ use App\Modules\Tenancy\Models\Plan;
 use App\Modules\Tenancy\Models\PlanFeature;
 use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\Tenant;
+use App\Modules\Tenancy\Registry\FeatureRegistry;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 
@@ -33,7 +34,8 @@ use Illuminate\Support\Facades\DB;
  *   platform:plan --invitation=on                   websites see features outside their plan as locked, with a way
  *                                                   to see the plans (off, the default: hidden or a neutral lock)
  *
- * Every change goes through the same actions as the console screen will, and is audited.
+ * Every change goes through the same actions as the console screen will, and is audited. A plan value
+ * only the sales catalog writes (FeatureRegistry::internal()) is neither listed nor taken here.
  */
 final class PlatformPlanCommand extends Command
 {
@@ -63,7 +65,7 @@ final class PlatformPlanCommand extends Command
                 'reason_required' => 'reason_required — add --reason="…" (up to 500 characters): it is the only record of why the customer changed plan.',
                 'plan_not_sold' => 'plan_not_sold — this plan is no longer sold; use --sell first, or pick another plan.',
                 'unknown_feature' => 'unknown_feature — no feature has that key; run site:feature with a host to list them.',
-                default => 'wrong_kind — a switch takes on or off, a limit takes a whole number of 0 or more.',
+                default => 'wrong_kind — a switch takes on or off, a limit takes a whole number from 0 to 999999999.',
             });
 
             return self::FAILURE;
@@ -130,6 +132,13 @@ final class PlatformPlanCommand extends Command
 
         if (($raw === null) === ! $clear) {
             $this->error('Give a value (on, off or a whole number), or --clear — one of the two.');
+
+            return self::FAILURE;
+        }
+
+        // set by the sales catalog alone when it builds a plan: refused before anything is read or audited
+        if (FeatureRegistry::internal($feature)) {
+            $this->error("internal_feature — '{$feature}' is set by the sales catalog when it builds a plan; it cannot be set or cleared here.");
 
             return self::FAILURE;
         }
@@ -226,7 +235,9 @@ final class PlatformPlanCommand extends Command
     {
         $customers = DB::table('tenants')->whereNotNull('plan_id')->whereNull('deleted_at')
             ->selectRaw('plan_id, count(*) as customers')->groupBy('plan_id')->pluck('customers', 'plan_id');
-        $grants = PlanFeature::query()->orderBy('feature_key')->get()->groupBy('plan_id');
+        // a value only the sales catalog writes is never listed (FeatureRegistry::internal())
+        $grants = PlanFeature::query()->orderBy('feature_key')->get()
+            ->reject(fn (PlanFeature $row): bool => FeatureRegistry::internal($row->feature_key))->groupBy('plan_id');
         $show = fn (mixed $v): string => is_bool($v) ? ($v ? 'on' : 'off') : (is_int($v) ? (string) $v : '—');
 
         $this->line('Upgrade invitation: '.(app(UpgradeInvitation::class)->isOn() ? 'on' : 'off'));

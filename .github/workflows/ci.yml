@@ -212,7 +212,7 @@ jobs:
       # One red shard must not hide the others.
       fail-fast: false
       matrix:
-        shard: ['1/6', '2/6', '3/6', '4/6', '5/6', '6/6', arch]
+        shard: ['1/7', '2/7', '3/7', '4/7', '5/7', '6/7', '7/7', arch]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
 
@@ -292,12 +292,13 @@ jobs:
       - name: Migrate (PostgreSQL + extensions + restricted app role)
         run: php artisan migrate --database=pgsql_admin --force
 
-      # The suite is split into six shards that run side by side, each on its own database, and the
+      # The suite is split into seven shards that run side by side, each on its own database, and the
       # Arch suite runs as a job of its own. Pest splits the test classes by the times recorded in
       # tests/.pest/shards.json (rebuilt from green CI runs by scripts/ci-shard-timings.py); split
       # by count, one shard ran 13 of its 20 minutes and timed out on slow runners (20/11/2026:
       # 1180 s against 720 s for the same tests). Measured: about 9 minutes a shard, 14 on a slow
-      # runner. Classes newer than the file are dealt out in turn (Pest prints a WARN). One
+      # runner; on 08/12/2026 the class times summed to 75 minutes (12.5 a shard over six, past the
+      # 12-minute mark), so a seventh shard was added. Classes newer than the file are dealt out in turn (Pest prints a WARN). One
       # process used to run every suite and reached the job's 30-minute limit. Most of the memory is the Arch suite's: its
       # rules parse the whole code base and keep it (measured 15/11/2026: 861M peak for its 210
       # tests alone, ModuleBoundariesTest about 450M of it, ArchTest about 250M), and it always
@@ -689,7 +690,7 @@ jobs:
       # every block (the sf-anchored switch), so axe checks the colours readers get.
       - name: axe accessibility scan
         run: >-
-          pnpm exec axe "https://${CWV_HOST}/#noi-dung" "https://${CWV_HOST}/lien-he#noi-dung" "https://${CWV_HOST}/tin-tuc#noi-dung" "https://${CWV_HOST}/do-kiem#noi-dung" "https://${CWV_HOST}/ban-tin#noi-dung" "https://${CWV_HOST}/khanh-thanh-xuong-moi#noi-dung" "https://${CWV_HOST}/do-kiem-gioi-thieu#noi-dung" "https://${CWV_HOST}/do-kiem-noi-dung#noi-dung" "https://${CWV_HOST}/do-kiem-thuong-mai#noi-dung"
+          pnpm exec axe "https://${CWV_HOST}/#noi-dung" "https://${CWV_HOST}/lien-he#noi-dung" "https://${CWV_HOST}/tin-tuc#noi-dung" "https://${CWV_HOST}/do-kiem#noi-dung" "https://${CWV_HOST}/ban-tin#noi-dung" "https://${CWV_HOST}/khanh-thanh-xuong-moi#noi-dung" "https://${CWV_HOST}/do-kiem-gioi-thieu#noi-dung" "https://${CWV_HOST}/do-kiem-noi-dung#noi-dung" "https://${CWV_HOST}/do-kiem-thuong-mai#noi-dung" "https://${CWV_HOST}/dao-tao-may-5-truc#noi-dung" "https://${CWV_HOST}/do-ga-kiem-tap-lo#noi-dung"
           --tags wcag2a,wcag2aa
           --chrome-path="${{ steps.chrome.outputs.chrome-path }}"
           --chromedriver-path="${{ steps.chrome.outputs.chromedriver-path }}"
@@ -715,7 +716,7 @@ jobs:
         run: >-
           node scripts/storefront/tap-check.mjs --chrome="${{ steps.chrome.outputs.chrome-path }}" --widths=320,390 --expect-arrows=/do-kiem
           --ignore-certificate-errors
-          "https://${CWV_HOST}/" "https://${CWV_HOST}/lien-he" "https://${CWV_HOST}/tin-tuc" "https://${CWV_HOST}/do-kiem" "https://${CWV_HOST}/ban-tin" "https://${CWV_HOST}/khanh-thanh-xuong-moi" "https://${CWV_HOST}/do-kiem-gioi-thieu" "https://${CWV_HOST}/do-kiem-noi-dung" "https://${CWV_HOST}/do-kiem-thuong-mai"
+          "https://${CWV_HOST}/" "https://${CWV_HOST}/lien-he" "https://${CWV_HOST}/tin-tuc" "https://${CWV_HOST}/do-kiem" "https://${CWV_HOST}/ban-tin" "https://${CWV_HOST}/khanh-thanh-xuong-moi" "https://${CWV_HOST}/do-kiem-gioi-thieu" "https://${CWV_HOST}/do-kiem-noi-dung" "https://${CWV_HOST}/do-kiem-thuong-mai" "https://${CWV_HOST}/dao-tao-may-5-truc" "https://${CWV_HOST}/do-ga-kiem-tap-lo"
 
       # Admin a11y: render the admin screens as a seeded owner (no login, no 2FA, no real env —
       # tests/Tools/RenderAdminPreviewTest.php) and gate them on STRUCTURAL WCAG 2A/2AA with axe in

@@ -135,6 +135,21 @@ describe('on a page', function (): void {
             ->and($page)->not->toContain('<iframe');
     });
 
+    it('hands a video set to play on its own to the script in view, loading nothing from the host at first paint', function (): void {
+        $page = richPage('/video-tu-phat', fn (): array => [richBlock(
+            '<div class="video-embed video-embed--4x3"><iframe src="https://www.youtube-nocookie.com/embed/SxwkhMy4Ywo?rel=0&amp;autoplay=1&amp;mute=1&amp;loop=1&amp;playlist=SxwkhMy4Ywo"></iframe></div>',
+        )]);
+        $prose = proseOf($page);
+
+        expect($page)->toContain('<script type="module" src="/resources/js/sf-video.js"></script>')
+            ->and($prose)->toContain('class="sf-video sf-video--blank sf-video--4x3"')
+            ->and($prose)->toContain('data-autoplay="https://www.youtube-nocookie.com/embed/SxwkhMy4Ywo?rel=0&amp;autoplay=1&amp;mute=1&amp;loop=1&amp;playlist=SxwkhMy4Ywo"')
+            ->and($page)->not->toContain('<iframe')
+            // no element of the page loads from the video host: its address only waits in data attributes and the fallback link
+            ->and(preg_match('~\s(?:src|srcset|poster)="[^"]*(?:youtube|vimeo|ytimg)~', $page))->toBe(0)
+            ->and(preg_match('~<link\b[^>]*(?:youtube|vimeo|ytimg)~', $page))->toBe(0);
+    });
+
     it('keeps printing every other block\'s text escaped', function (): void {
         $page = richPage('/thuong', fn (): array => [
             ['type' => 'richtext', 'props' => ['heading' => '<b>Tiêu đề</b>']],
@@ -219,6 +234,10 @@ describe('the renderer', function (): void {
         'plain text' => ['Chào', true],
         'sanitized article' => ['<h2>T</h2><p style="text-align:center">a &amp; b</p><figure><img data-media-id="7" data-size="sm" alt="&quot;x&quot;" /><figcaption>c</figcaption></figure>', true],
         'video wrapper' => ['<div class="video-embed"><iframe src="https://www.youtube.com/embed/SxwkhMy4Ywo" allowfullscreen="allowfullscreen"></iframe></div>', true],
+        'video wrapper 4:3' => ['<div class="video-embed video-embed--4x3"><iframe src="https://www.youtube.com/embed/SxwkhMy4Ywo"></iframe></div>', true],
+        'video wrapper 1:1' => ['<div class="video-embed video-embed--1x1"><iframe src="https://player.vimeo.com/video/123456789"></iframe></div>', true],
+        'video wrapper with another class' => ['<div class="video-embed sf-hero"><iframe src="https://www.youtube.com/embed/SxwkhMy4Ywo"></iframe></div>', false],
+        'video wrapper with a doubled space' => ['<div class="video-embed  video-embed--4x3"><iframe src="https://www.youtube.com/embed/SxwkhMy4Ywo"></iframe></div>', false],
         'script' => ['<p>a</p><script>alert(1)</script>', false],
         'event handler' => ['<p onclick="x()">a</p>', false],
         'unquoted attribute' => ['<p title=x>a</p>', false],

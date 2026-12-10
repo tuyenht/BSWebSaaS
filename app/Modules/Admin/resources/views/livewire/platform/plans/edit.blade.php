@@ -144,7 +144,8 @@
                     <ul class="m-0 flex list-none flex-col gap-2.5 p-4">
                         @foreach ($effective as $key => $v)
                             @php
-                                $on = is_bool($v) ? $v : $v > 0;
+                                // a switch whose «on» is the restriction (read-only mode) gives the customer more when off
+                                $on = is_bool($v) ? $v !== FeatureRegistry::restricts($key) : $v > 0;
                                 $isDefault = ($features[Edit::field($key)] ?? '') === '';
                                 $note = trim((! $on ? ($invitation ? __('admin.plans_preview_locked_offer') : __('admin.plans_preview_locked')) : '').' '.($isDefault ? __('admin.plans_preview_default') : ''));
                             @endphp

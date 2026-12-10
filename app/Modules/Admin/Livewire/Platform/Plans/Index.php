@@ -29,7 +29,8 @@ use Livewire\Component;
 /**
  * "Gói & tính năng" (design 30), the platform console's plan list: the upgrade invitation switch,
  * the plans in the order customers see them (search, sold / not sold, a page of 10, 20 or 50),
- * each plan's sale switch, ⋯ Nhân bản / Chuyển lên / Chuyển xuống, and below, for platform admins,
+ * each plan's sale switch, ⋯ Nhân bản / Chuyển lên / Chuyển xuống (or drag a plan by its ⠿ handle while nothing
+ * filters the list), and below, for platform admins,
  * the website types (read only, #loai-website).
  *
  * Every write goes through PlatformPlans, which checks `platform.billing.manage` and leaves the
@@ -158,19 +159,29 @@ final class Index extends Component
 
         $keys = $this->order();
         $at = array_search($plan->key, $keys, true);
-        $to = is_int($at) ? $at + $step : -1;
-        if (! is_int($at) || $to < 0 || $to >= count($keys)) {
+        if (is_int($at)) {
+            $this->place($actor, $plan, $keys, $at, $at + $step);
+        }
+    }
+
+    /**
+     * A plan dragged by its ⠿ handle and dropped at $position, its place among the rows of this page (wire:sort).
+     * The list only sorts while nothing filters it, so a page's rows are the plans in order from (page - 1) × per;
+     * a drop sent while filtering, or that lands nowhere, changes nothing.
+     */
+    public function sortPlan(string $key, int $position): void
+    {
+        $actor = $this->operator();
+        $plan = $this->plan($key);
+        $this->clean();
+        if (trim($this->search) !== '' || $this->filter !== 'all' || $position < 0 || $position >= $this->per) {
             return;
         }
 
-        $order = $keys;
-        array_splice($order, $at, 1);
-        array_splice($order, $to, 0, [$plan->key]);
-
-        if ($this->reorder($actor, $order)) {
-            $this->recount();
-            $text = __($step < 0 ? 'admin.plans_toast_moved_up' : 'admin.plans_toast_moved_down', ['name' => $plan->name, 'pos' => $to + 1]);
-            $this->say(Cast::string($text), ['kind' => 'order', 'keys' => $keys]);
+        $keys = $this->order();
+        $at = array_search($plan->key, $keys, true);
+        if (is_int($at)) {
+            $this->place($actor, $plan, $keys, $at, ($this->page - 1) * $this->per + $position);
         }
     }
 
@@ -345,6 +356,28 @@ final class Index extends Component
         return Cast::strings(Plan::query()->orderBy('sort_order')->orderBy('id')->pluck('key')->all());
     }
 
+    /**
+     * Move the plan from place $at to place $to of $keys (every plan key, first to last), with a toast and "Hoàn tác".
+     *
+     * @param  list<string>  $keys
+     */
+    private function place(User $actor, Plan $plan, array $keys, int $at, int $to): void
+    {
+        if ($to === $at || $to < 0 || $to >= count($keys)) {
+            return;
+        }
+
+        $order = $keys;
+        array_splice($order, $at, 1);
+        array_splice($order, $to, 0, [$plan->key]);
+
+        if ($this->reorder($actor, $order)) {
+            $this->recount();
+            $text = __($to < $at ? 'admin.plans_toast_moved_up' : 'admin.plans_toast_moved_down', ['name' => $plan->name, 'pos' => $to + 1]);
+            $this->say(Cast::string($text), ['kind' => 'order', 'keys' => $keys]);
+        }
+    }
+
     /** @param  list<string>  $keys */
     private function reorder(User $actor, array $keys, bool $quiet = false): bool
     {
@@ -414,8 +447,13 @@ final class Index extends Component
             return true;
         } catch (AuthorizationException) {
             abort(403);
-        } catch (PlanChangeRejectedException|FeatureChangeRejectedException) {
-            $this->say(Cast::string(__($refused)), null, 'error');
+        } catch (PlanChangeRejectedException|FeatureChangeRejectedException $e) {
+            // what the plan's sales catalog refuses has its own words; any other refusal is the caller's
+            $text = match ($e->reason) {
+                'plan_not_ready', 'plan_composed' => 'admin.plans_err_'.$e->reason,
+                default => $refused,
+            };
+            $this->say(Cast::string(__($text)), null, 'error');
 
             return false;
         }

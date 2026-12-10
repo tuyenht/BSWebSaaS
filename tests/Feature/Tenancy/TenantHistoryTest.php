@@ -27,7 +27,7 @@ beforeEach(function (): void {
     seedTenancy();   // tenant 1 owns sites 1 (a.test) + 2 (b.test)
     $admin = DB::connection('pgsql_admin');
     $admin->statement('truncate tenant_history, users, audit_logs restart identity cascade');
-    $admin->statement('delete from plans');
+    deleteAllPlans();
     $admin->statement("delete from platform_settings where group_name = 'plans'");
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();

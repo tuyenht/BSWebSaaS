@@ -17,7 +17,7 @@ use Illuminate\Support\Facades\DB;
 beforeEach(function (): void {
     seedTenancy(); // tenant 1 owns sites 1 (a.test) and 2 (b.test)
     DB::connection('pgsql_admin')->statement('truncate audit_logs restart identity');
-    DB::connection('pgsql_admin')->statement('delete from plans');
+    deleteAllPlans();
     Cache::flush();
 });
 
@@ -107,5 +107,25 @@ it('refuses before writing anything when one of the four plans is missing', func
     $this->artisan('platform:ai-words')->expectsOutputToContain('chuyen-nghiep')->assertFailed();
 
     expect(pawWords())->toBe(['mien-phi' => null, 'co-ban' => null, 'doanh-nghiep' => null])
+        ->and(AuditLog::query()->count())->toBe(0);
+});
+
+it('never stops half-way: a plan its rules refuse is named with the others, and nothing is changed', function (): void {
+    pawPlan('Miễn phí', ['ai.words_monthly' => 1]);
+    $basic = pawPlan('Cơ bản', ['ai.words_monthly' => 20000, 'users.max' => 10]);
+    pawPlan('Chuyên nghiệp');
+    pawPlan('Doanh nghiệp');
+    // Cơ bản is composed in the sales catalog (a grant of its own item): its AI comes from its catalog item
+    $item = DB::table('billing_items')->where('plan_id', $basic->id)->value('id');
+    DB::connection('pgsql_admin')->table('billing_item_grants')->insert(['item_id' => $item, 'feature_key' => 'users.max', 'value' => '10']);
+    $before = pawWords();
+
+    $this->artisan('platform:ai-words')
+        ->expectsOutputToContain('co-ban: refused (plan_composed)')
+        ->expectsOutputToContain('Nothing changed.')
+        ->assertFailed();
+
+    expect(pawWords())->toBe($before)
+        ->and(pawGrants('co-ban'))->toBe(['ai.words_monthly' => 20000, 'users.max' => 10])
         ->and(AuditLog::query()->count())->toBe(0);
 });

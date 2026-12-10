@@ -167,7 +167,7 @@ it('previews a file’s good rows and each skipped one with why, writes nothing,
 
 it('takes another website’s https address only while the website may, auditing it on import and not on preview', function (): void {
     $admin = blockLibraryUser(1, 'admin');
-    rimpIn(fn () => app(OverrideSiteFeature::class)->handle(RedirectRules::EXTERNAL_FEATURE, true));
+    rimpIn(fn () => app(OverrideSiteFeature::class)->handle(RedirectRules::EXTERNAL_FEATURE, true, null, 'Thử chuyển hướng ra ngoài'));
     $csv = "vi,/ra-ngoai,https://partner.example/x,301\nvi,/khong-an-toan,http://partner.example/y,301\n";
 
     rimpIn(function () use ($admin, $csv): void {
@@ -521,7 +521,7 @@ it('deletes the temporary uploads stored over a day ago, every hour', function (
 
 it('writes a file’s rows with no savepoint for each, still auditing each redirect to another website', function (): void {
     $admin = blockLibraryUser(1, 'admin');
-    rimpIn(fn () => app(OverrideSiteFeature::class)->handle(RedirectRules::EXTERNAL_FEATURE, true));
+    rimpIn(fn () => app(OverrideSiteFeature::class)->handle(RedirectRules::EXTERNAL_FEATURE, true, null, 'Thử chuyển hướng ra ngoài'));
     $lines = [
         ...array_map(fn (int $i): string => "vi,/noi-{$i},/dich-{$i},301", range(1, 80)),
         ...array_map(fn (int $i): string => "vi,/ngoai-{$i},https://partner.example/{$i},302", range(1, 20)),

@@ -143,6 +143,11 @@ final class ScreenGuide
             'faq' => 3,
             'list' => ['types'],
         ],
+        'pricing' => [
+            'perms' => [['platform.billing.manage', 'p1']],
+            'steps' => ['packs' => 'tabs', 'prices' => 'tabs', 'addons' => 'tabs'],
+            'faq' => 2,
+        ],
     ];
 
     /**

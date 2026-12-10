@@ -113,13 +113,13 @@ it('holds a product against a save from before the command reads its description
         ->and(DB::connection('pgsql_admin')->table('mediables')->where('collection', 'description')->count())->toBe(1)
         ->and(pduLockedOut(fn ($admin) => $admin->select('select sku from products where id = ? for no key update', [$this->product->id])))->toBeFalse();
 })->with([
-    'the descriptions are read' => '/^select product_id, description from product_translations/',
+    'the descriptions are read' => '/^select product_id, locale, description from product_translations/',
     'the rows are written' => '/^insert into mediables/',
 ]);
 
 it('holds no product in a dry run', function (): void {
     $held = null;
-    pduDuring('/^select product_id, description from product_translations/', function () use (&$held): void {
+    pduDuring('/^select product_id, locale, description from product_translations/', function () use (&$held): void {
         $held = pduLockedOut(fn ($admin) => $admin->select('select sku from products where id = ? for no key update', [$this->product->id]));
     });
 

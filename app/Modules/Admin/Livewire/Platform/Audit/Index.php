@@ -438,8 +438,8 @@ final class Index extends Component
         if ($needle !== '') {
             $like = VietnameseFold::like($needle);
             $codes = $catalog->codesMatching($needle);
-            // plan features are stored by key and shown by name: search the name
-            $features = array_keys(array_filter(FeatureRegistry::all(), fn (array $f): bool => str_contains(VietnameseFold::text($f['name']), $needle)));
+            // plan features are stored by key and shown by name: search the name (of those staff may see)
+            $features = array_keys(array_filter(FeatureRegistry::listed(), fn (array $f): bool => str_contains(VietnameseFold::text($f['name']), $needle)));
             // every matching person and website, as subqueries: a common name ("nguyễn") may match many;
             // trigram indexes on these exact expressions serve them (2039_01_01_000100), so keep them as written
             $users = fn () => User::query()->select('id')

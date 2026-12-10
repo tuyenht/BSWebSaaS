@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Storefront\Http\Middleware;
 
+use App\Modules\Storefront\Support\PageCsp;
 use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -22,8 +23,10 @@ use Symfony\Component\HttpFoundation\Response;
  * them, only the body and the content headers go.
  *
  * Runs inside the route, after the page is rendered, so the hash covers the body the visitor gets,
- * plus the Link header (Early Hints): the edge revalidates its copy with this tag and, on a 304,
- * keeps the headers it stored, so a change to the hints alone must change the tag too.
+ * plus the Link header (Early Hints) and the Content-Security-Policy headers the page will be sent
+ * with (PageCsp; the security headers middleware sets them later, outside the route): the edge
+ * revalidates its copy with this tag and, on a 304, keeps the headers it stored, so a change to the
+ * hints or the policy alone must change the tag too.
  */
 final class ConditionalGet
 {
@@ -49,7 +52,7 @@ final class ConditionalGet
             return $response; // streamed or file responses have no body in hand
         }
 
-        $response->setEtag(hash('xxh128', $content."\0".$response->headers->get('Link', '')), true);
+        $response->setEtag(hash('xxh128', $content."\0".$response->headers->get('Link', '')."\0".app(PageCsp::class)->fingerprint(200)), true);
         $response->isNotModified($request);
 
         return $response;

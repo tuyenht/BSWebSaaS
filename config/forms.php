@@ -21,6 +21,18 @@ return [
     // field already set to it is neither shown on the website nor collected. CVs are held back by
     // default: a recruiting site must delete the CV of anyone it does not hire (personal data
     // protection law 91/2025, art. 25), and that shorter keeping period is not built yet. Adding
-    // `cv` here (`cad,cv,img`) turns them on.
+    // `cv` here (`cad,cv,img`) turns them on. Drawings and pictures (`cad`, `img`) also need the
+    // website's plan to take them (`forms.attachments`) once attachments_by_plan is on; CVs depend
+    // on this setting alone.
     'file_kinds' => array_values(array_filter(array_map('trim', explode(',', (string) env('FORMS_FILE_KINDS', 'cad,img'))))),
+    // Whether drawings and pictures follow the website's plan (`forms.attachments`): on, a website's
+    // existing drawing or picture field is drawn and collected only while its plan (or a value of its own)
+    // takes them; otherwise it is hidden and not collected, never deleted, and the lead is kept. Adding a
+    // new such field in «Biểu mẫu» asks the plan whatever this says (FormFieldTypes::addableFileKinds).
+    // A code setting, not the environment. Off, every website's fields take the kinds above, as before the
+    // key existed. The release turning it on runs `billing:keep-existing-features --in-use
+    // --key=forms.attachments` before the reload (ONEOFFS_PRE) and again after it: a website with no plan
+    // that added such fields under its kept value gets a value of its own no plan bought later takes away;
+    // a website on a plan gets nothing from it, so what it added through its plan stays the plan's.
+    'attachments_by_plan' => true,
 ];

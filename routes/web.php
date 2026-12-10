@@ -53,6 +53,7 @@ use App\Modules\Admin\Livewire\Platform\Audit\Index as AuditIndex;
 use App\Modules\Admin\Livewire\Platform\Notifications as PlatformNotifications;
 use App\Modules\Admin\Livewire\Platform\Plans\Edit as PlanEdit;
 use App\Modules\Admin\Livewire\Platform\Plans\Index as PlansIndex;
+use App\Modules\Admin\Livewire\Platform\Pricing\Index as PricingIndex;
 use App\Modules\Admin\Livewire\Platform\Sites\Detail as SiteDetail;
 use App\Modules\Admin\Livewire\Platform\Sites\Index as SiteIndex;
 use App\Modules\Admin\Livewire\Platform\Support\Index as SupportSessionsIndex;
@@ -81,7 +82,9 @@ use App\Modules\Media\Http\Controllers\MediaUploadController;
 use App\Modules\Storefront\Http\Controllers\FormSubmissionController;
 use App\Modules\Storefront\Http\Controllers\MaintenancePreviewController;
 use App\Modules\Storefront\Http\Controllers\ProductPreviewController;
+use App\Modules\Storefront\Http\Controllers\RecordConsent;
 use App\Modules\Storefront\Http\Controllers\RecordContactClick;
+use App\Modules\Storefront\Http\Controllers\RecordCspReport;
 use App\Modules\Storefront\Http\Controllers\RecordEntryView;
 use App\Modules\Storefront\Http\Controllers\SearchController;
 use App\Modules\Storefront\Http\Controllers\SearchSuggestController;
@@ -225,6 +228,10 @@ Route::domain((string) config('tenancy.platform_host'))
         Route::get('/plans', PlansIndex::class)->name('platform.plans.index');
         Route::get('/plans/new', PlanEdit::class)->name('platform.plans.create');
         Route::get('/plans/{key}', PlanEdit::class)->where('key', '[A-Za-z0-9_-]{1,64}')->name('platform.plans.edit');
+        // «Giá & bán hàng»: the sales catalog's prices, plans built from features, AI packs, services and their
+        // names per language; seeing it needs platform.billing.manage or platform.tenants.view (read only),
+        // changing it platform.billing.manage (checked by the component on every request, actions included).
+        Route::get('/pricing', PricingIndex::class)->name('platform.pricing.index');
 
         Route::get('/settings/email', EmailSettings::class)->defaults('scope', 'platform')->name('platform.settings.email');
         // The platform's shared Google/Facebook sign-in apps (super_admin only, checked by the component on every request).
@@ -548,6 +555,24 @@ Route::post('/_click', RecordContactClick::class)
     ->withoutMiddleware([StartSession::class, ShareErrorsFromSession::class, PreventRequestForgery::class])
     ->middleware([SetCurrentSite::class, 'site.active'])
     ->name('storefront.contact-clicks.record');
+
+// ── Storefront consent choices — POST /_consent, sent by the website's own script when a visitor
+//    chooses on the consent banner, changes or withdraws a choice. Public like the taps: no session,
+//    no cookie, no CSRF token; the website is the host's; per-address limits, body capped, the
+//    choice must answer the website's current notice; no address is stored. ──
+Route::post(RecordConsent::PATH, RecordConsent::class)
+    ->withoutMiddleware([StartSession::class, ShareErrorsFromSession::class, PreventRequestForgery::class])
+    ->middleware([SetCurrentSite::class, 'site.active'])
+    ->name('storefront.consent.record');
+
+// ── Storefront policy reports — POST /_csp-report, sent by the visitor's browser when the page's
+//    Content-Security-Policy-Report-Only (the tracking tags' exact hosts, Storefront\Support\PageCsp)
+//    would have blocked something. Public like the taps: no session, no cookie, no CSRF token; per-IP
+//    rate limit, body capped; logged as one compact line, never stored. ──
+Route::post(RecordCspReport::PATH, RecordCspReport::class)
+    ->withoutMiddleware([StartSession::class, ShareErrorsFromSession::class, PreventRequestForgery::class])
+    ->middleware([SetCurrentSite::class, 'site.active'])
+    ->name('storefront.csp-reports.record');
 
 // ── Public pages (sitemap, robots, the storefront) — no session for a visitor who brings no
 //    session cookie, so the edge may keep the page (StorefrontSession, EdgeCacheHeaders); the web

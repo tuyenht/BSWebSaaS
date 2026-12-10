@@ -8,6 +8,7 @@ use App\Modules\Shared\Contracts\EdgeCache;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Shared\Support\EdgeCachePause;
 use App\Modules\Storefront\Console\FlushContactClicks;
+use App\Modules\Storefront\Console\PruneConsentRecords;
 use App\Modules\Storefront\Console\PruneContactClicks;
 use App\Modules\Storefront\Console\PurgeEdgeCache;
 use App\Modules\Storefront\Console\RebuildSiteSearchWords;
@@ -18,6 +19,9 @@ use App\Modules\Storefront\EdgeCache\PageEndTime;
 use App\Modules\Storefront\EdgeCache\PurgeOnPublicChange;
 use App\Modules\Storefront\Support\DrawerProducts;
 use App\Modules\Storefront\Support\SiteEmbedCode;
+use App\Modules\Storefront\Tracking\GoogleTag;
+use App\Modules\Storefront\Tracking\Webhook\HostResolver;
+use App\Modules\Storefront\Tracking\Webhook\SystemHostResolver;
 use App\Modules\Tenancy\Events\DomainNeedsAttention;
 use App\Modules\Tenancy\Events\PlanGrantsChanged;
 use App\Modules\Tenancy\Events\PublicSiteChanged;
@@ -52,14 +56,18 @@ final class StorefrontServiceProvider extends ServiceProvider
         $this->app->scoped(DrawerProducts::class);
         // Per request: whether this response printed the site's embed code (its CSP follows it).
         $this->app->scoped(SiteEmbedCode::class);
+        // Per request: whether this response printed the website's Google tags (its CSP follows them).
+        $this->app->scoped(GoogleTag::class);
         // Per request: the end time of the item the page shows, which caps how long the edge keeps it.
         $this->app->scoped(PageEndTime::class);
+        // The webhook sender's lookup: stateless, the system resolver (tests swap in a fixed answer).
+        $this->app->bind(HostResolver::class, SystemHostResolver::class);
     }
 
     public function boot(): void
     {
         if ($this->app->runningInConsole()) {
-            $this->commands([FlushContactClicks::class, PruneContactClicks::class, PurgeEdgeCache::class, RebuildSiteSearchWords::class]);
+            $this->commands([FlushContactClicks::class, PruneConsentRecords::class, PruneContactClicks::class, PurgeEdgeCache::class, RebuildSiteSearchWords::class]);
         }
 
         // app(), not $this->app: under Octane each request runs in a clone of the booted app.

@@ -36,7 +36,7 @@ use Tests\Fixtures\FakeDns;
 
 beforeEach(function (): void {
     seedTenancy(); // tenant 1 owns sites 1 (a.test) and 2 (b.test)
-    DB::connection('pgsql_admin')->statement('delete from plans');
+    deleteAllPlans();
     Cache::flush();
     Notification::fake();
     edgeCacheRecorder();
@@ -154,6 +154,32 @@ it('purges every website on a plan whose grants change, 30 host names a call, an
 
     // the customer domains sit outside the zone; site 3's customer is on no plan
     expect(Bus::dispatched(PurgeEdgeHosts::class)->map(fn (PurgeEdgeHosts $job): array => $job->hosts)->all())->toBe([['a.test', 'b.test']]);
+});
+
+it('purges a website carrying the plan whose grants change, and one whose customer is on it', function (): void {
+    $plan = app(SavePlan::class)->handle(null, 'Gói Cơ bản', true);
+    $other = app(SavePlan::class)->handle(null, 'Gói Khác', true);
+    $admin = DB::connection('pgsql_admin');
+    // website A carries the plan while its customer is on another; website B carries none yet
+    $admin->table('tenants')->where('id', 1)->update(['plan_id' => $other->id]);
+    $admin->table('sites')->where('id', 1)->update(['plan_id' => $plan->id]);
+    // a customer on the plan whose website carries none yet
+    $admin->table('tenants')->insert(['ulid' => 'TENANT0000000000000000002', 'name' => 'T2', 'settings' => '{}', 'plan_id' => $plan->id, 'created_at' => now(), 'updated_at' => now()]);
+    $admin->table('sites')->insert(['ulid' => 'SITEC000000000000000000001', 'tenant_id' => 2, 'name' => 'C', 'status' => 'active', 'created_at' => now(), 'updated_at' => now()]);
+    $admin->table('domains')->insert(['site_id' => 3, 'hostname' => 'c.test', 'kind' => 'subdomain', 'is_primary' => true, 'verified_at' => now(), 'created_at' => now(), 'updated_at' => now()]);
+    // trashed websites, one carrying the plan and one whose customer is on it: neither is purged
+    $admin->table('sites')->insert([
+        ['ulid' => 'SITED000000000000000000001', 'tenant_id' => 1, 'name' => 'D', 'status' => 'active', 'plan_id' => $plan->id, 'deleted_at' => now(), 'created_at' => now(), 'updated_at' => now()],
+        ['ulid' => 'SITEE000000000000000000001', 'tenant_id' => 2, 'name' => 'E', 'status' => 'active', 'plan_id' => null, 'deleted_at' => now(), 'created_at' => now(), 'updated_at' => now()],
+    ]);
+    $admin->table('domains')->insert([
+        ['site_id' => 4, 'hostname' => 'd.test', 'kind' => 'subdomain', 'is_primary' => true, 'verified_at' => now(), 'created_at' => now(), 'updated_at' => now()],
+        ['site_id' => 5, 'hostname' => 'e.test', 'kind' => 'subdomain', 'is_primary' => true, 'verified_at' => now(), 'created_at' => now(), 'updated_at' => now()],
+    ]);
+
+    (new PurgePlanEdgeCache($plan->id))->handle(app(SiteDirectory::class));
+
+    expect(Bus::dispatched(PurgeEdgeHosts::class)->map(fn (PurgeEdgeHosts $job): array => $job->hosts)->all())->toBe([['a.test', 'c.test']]);
 });
 
 it('purges a new website once it opens', function (): void {

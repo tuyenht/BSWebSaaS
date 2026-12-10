@@ -23,10 +23,14 @@ use Illuminate\Console\Command;
  *   site:feature av1.baoson.net custom_domains.max 3     give this website its own limit
  *   site:feature av1.baoson.net custom_domains.max --clear   take its own value away: the plan decides again
  *
- * The change goes through OverrideSiteFeature — the single write path — and is audited.
+ * The change goes through OverrideSiteFeature — the single write path — and is audited. A value set here
+ * is kept with CONSOLE_REASON and no person (`site:locale --limit` does the same).
  */
 final class SiteFeatureCommand extends Command
 {
+    /** The reason kept with a value an operator command sets (shown beside it on the console's «Tính năng» tab). */
+    public const string CONSOLE_REASON = OverrideSiteFeature::CONSOLE_REASON;
+
     #[\Override]
     protected $signature = 'site:feature
         {host : Primary hostname of the site}
@@ -67,12 +71,12 @@ final class SiteFeatureCommand extends Command
         return $tenancy->enter($resolved->siteId, function () use ($resolved, $key, $value): int {
             if ($key !== null) {
                 try {
-                    $was = app(OverrideSiteFeature::class)->handle($key, $value);
+                    $was = app(OverrideSiteFeature::class)->handle($key, $value, null, $value === null ? null : self::CONSOLE_REASON);
                 } catch (FeatureChangeRejectedException $e) {
                     $this->error(match ($e->reason) {
                         'unknown_feature' => "unknown_feature — no feature is called '{$key}'; run the command with only the host to list them.",
                         'customer_wide' => 'customer_wide — this feature belongs to the customer across all their websites; set it on their plan.',
-                        default => 'wrong_kind — a switch takes on or off, a limit takes a whole number of 0 or more.',
+                        default => 'wrong_kind — a switch takes on or off, a limit takes a whole number from 0 to 999999999.',
                     });
 
                     return self::FAILURE;
@@ -108,7 +112,7 @@ final class SiteFeatureCommand extends Command
         $show = fn (mixed $v): string => is_bool($v) ? ($v ? 'on' : 'off') : (is_int($v) ? (string) $v : '—');
 
         $rows = [];
-        foreach (FeatureRegistry::all() as $key => $feature) {
+        foreach (FeatureRegistry::listed() as $key => $feature) {
             $rows[] = [$key, $show($entitlement->featureValue($key)), $show($own->get($key)), $feature['scope'] === 'site' ? '' : 'customer-wide'];
         }
 

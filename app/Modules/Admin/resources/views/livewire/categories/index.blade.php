@@ -16,7 +16,7 @@
 <div class="@container">
 @if ($state !== 'data')
     <div class="mx-auto flex w-full max-w-[1400px] flex-col gap-4">
-        <x-bs-admin::screen-head :title="$label !== '' ? __('categories.title', ['section' => $label]) : $u('crumb')"
+        <x-bs-admin::screen-head :title="$label !== '' ? __('categories.title', ['section' => $label, 'lower' => mb_strtolower($label)]) : $u('crumb')"
             :crumb="$label !== '' ? [['label' => $label, 'url' => $listUrl], ['label' => $u('crumb')]] : [['label' => $u('crumb')]]" :guide="false" />
         <x-bs-admin::card>
             <div class="mx-auto flex max-w-xl flex-col items-center gap-3 py-8 text-center">
@@ -85,10 +85,10 @@
     @endphp
     <div x-ignore wire:ignore.self data-bs-lazy="bsCategories" x-data="bsCategories(@js($config))" x-on:category-cover-picked.window="coverPicked($event.detail)"
         class="mx-auto flex w-full max-w-[1400px] flex-col gap-4">
-        <x-bs-admin::screen-head :title="__('categories.title', ['section' => $label])"
+        <x-bs-admin::screen-head :title="__('categories.title', ['section' => $label, 'lower' => $lowerLabel])"
             :crumb="[['label' => $label, 'url' => $listUrl], ['label' => $u('crumb')]]"
             :desc="$products ? $u('desc_products') : $u('desc_posts', ['section' => $lowerLabel])"
-            :guide="\App\Modules\Admin\Support\Guide\ScreenGuide::print($products ? 'catalog_cats' : 'cats', __('categories.title', ['section' => $label]), fill: ['list' => $support || $limitNames === null ? '' : implode(', ', $limitNames)])">
+            :guide="\App\Modules\Admin\Support\Guide\ScreenGuide::print($products ? 'catalog_cats' : 'cats', __('categories.title', ['section' => $label, 'lower' => $lowerLabel]), fill: ['list' => $support || $limitNames === null ? '' : implode(', ', $limitNames)])">
             <x-bs-admin::button class="shrink-0" x-on:click="openAdd(null)" aria-disabled="{{ $off }}" :title="$offWhy" data-guide="add"
                 :label="$u('add')" :short="__('admin.list.add_short')">
                 <x-bs-admin::icon name="ri-add" class="size-4" />
@@ -141,10 +141,15 @@
                 <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-small text-text-muted @max-[56.24rem]:order-last" role="note" @if (! $support && $limitNames !== null) data-guide="scope" @endif>
                     <x-bs-admin::icon name="ri-shield-user" class="size-4 shrink-0" />
                     <x-bs-admin::badge soft pill color="primary">{{ $role }}</x-bs-admin::badge>
-                    <x-bs-admin::button size="sm" variant="ghost" color="primary" x-on:click="roleOpen = !roleOpen" x-bind:aria-expanded="roleOpen.toString()">
+                    {{-- board 10: from 900px the note is open (its words, then the roles that only pick
+                         categories at the far end); narrower, «Chi tiết quyền» opens it --}}
+                    <x-bs-admin::button size="sm" variant="ghost" color="primary" class="@min-[56.25rem]:hidden" x-on:click="roleOpen = !roleOpen" x-bind:aria-expanded="roleOpen.toString()">
                         <span x-text="roleOpen ? {{ $j($u('role_less')) }} : {{ $j($u('role_more')) }}">{{ $u('role_more') }}</span>
                     </x-bs-admin::button>
-                    <span x-show="roleOpen" class="min-w-0 basis-full [overflow-wrap:anywhere]">{{ $roleText }}</span>
+                    <span x-bind:class="{ '@max-[56.24rem]:hidden': ! roleOpen }" class="min-w-0 basis-full [overflow-wrap:anywhere] @min-[56.25rem]:grow @min-[56.25rem]:basis-[16.25rem]" data-cm-role-text>{{ $roleText }}</span>
+                    @if ($pickOnly !== [])
+                        <span x-bind:class="{ '@max-[56.24rem]:hidden': ! roleOpen }" class="min-w-0 text-caption [overflow-wrap:anywhere]" data-cm-role-sum>{{ $u($products ? 'role_sum_products' : 'role_sum_posts', ['roles' => implode(', ', $pickOnly)]) }}</span>
+                    @endif
                 </div>
             @endif
 
@@ -153,8 +158,13 @@
                     {{-- tools --}}
                     <div class="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
                         <span class="text-small font-semibold text-text-strong whitespace-nowrap @max-[56.24rem]:hidden" x-text="fill({{ $j($u('total')) }}, { n: counts.total })">{{ $u('total', ['n' => $total]) }}</span>
-                        <div class="min-w-48 flex-[1_1_16rem]">
-                            <x-bs-admin::search :label="$u('search_label')" :placeholder="$u('search_ph', ['n' => $total])" x-model="q" data-cm-q data-guide="search" />
+                        {{-- below 900px the field, «Lọc» and «Thu gọn» share one row (board 10, K69): the field
+                             may narrow to 6rem, and its hint shortens to what fits («Tìm chuyên mục», «Tìm»). The hint is an
+                             Alpine binding, not a write to the input, so a Livewire re-render does not put the long one back. --}}
+                        <div class="min-w-48 flex-[1_1_16rem] @max-[56.24rem]:min-w-24 @max-[56.24rem]:basis-24" data-cm-qbox
+                            x-data="{ hints: @js([$u('search_ph', ['n' => $total]), $u('search_ph_mid'), $u('search_ph_short')]), ph: @js($u('search_ph', ['n' => $total])) }"
+                            x-init="const i = $el.querySelector('input'), c = document.createElement('canvas').getContext('2d'), fit = () => { const s = getComputedStyle(i); c.font = s.fontWeight + ' ' + s.fontSize + ' ' + s.fontFamily; ph = hints.find((h) => c.measureText(h).width <= i.clientWidth - 2) ?? hints[2] }; new ResizeObserver(fit).observe(i); fit()">
+                            <x-bs-admin::search :label="$u('search_label')" :placeholder="$u('search_ph', ['n' => $total])" x-model="q" x-bind:placeholder="ph" data-cm-q data-guide="search" />
                         </div>
                         <x-bs-admin::button size="sm" variant="outline" color="secondary" x-on:click="toggleChips()" data-guide="chips" x-bind:aria-expanded="(fOpen || chip !== 'all').toString()">
                             <x-bs-admin::icon name="ri-filter-3" class="size-4" /> <span x-text="fOpen || chip !== 'all' ? {{ $j($u('chips_off')) }} : {{ $j($u('chips')) }}">{{ $u('chips') }}</span>
@@ -175,7 +185,7 @@
                             </x-slot:trigger>
                             <div class="w-[min(22rem,calc(100vw-2rem))] px-3 py-2"><x-bs-admin::tree.keys open /></div>
                         </x-bs-admin::dropdown>
-                        <x-bs-admin::button size="sm" variant="ghost" color="primary" x-show="!filtering && nested" x-on:click="foldAll()">
+                        <x-bs-admin::button size="sm" variant="ghost" color="primary" framed-narrow x-show="!filtering && nested" x-on:click="foldAll()" data-cm-fold>
                             <span x-show="folded"><x-bs-admin::icon name="ri-expand-up-down" class="size-4" /></span>
                             <span x-show="!folded"><x-bs-admin::icon name="ri-collapse-vertical" class="size-4" /></span>
                             <span class="@max-[56.24rem]:hidden" x-text="folded ? {{ $j($u('open_all')) }} : {{ $j($u('close_all')) }}">{{ $u('close_all') }}</span>

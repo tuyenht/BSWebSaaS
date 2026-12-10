@@ -26,14 +26,14 @@ before the dump.
 
 | Kind | Classes | What the engine does |
 |---|---|---|
-| auto | code, view, text, assets, config, routes, queue, composer, env-doc, public, tooling | always: `composer install`, `pnpm install --frozen-lockfile` + build (every build that served within `ASSET_KEEP_DAYS`, default 2, keeps its CSS/JS beside the new build, so a page drawn before the reload still finds them; see Kept build files), `view:clear`, `optimize --except=views`, `octane:reload`, `view:clear` again, restart horizon + scheduler, `view:clear` + `view:cache` once the new workers serve (no compiled view crosses a reload: Blaze-compiled admin components only run on the code that compiled them), then `storefront:purge-edge --all` queues the purge of every site's pages at the Cloudflare edge (skipped when the code has no such command; a failure only warns) |
+| auto | code, view, text, assets, config, routes, queue, composer, env-doc, public, tooling | always: `composer install`, `pnpm install --frozen-lockfile` + build (every build that served within `ASSET_KEEP_DAYS`, default 2, keeps its CSS/JS beside the new build, so a page drawn before the reload still finds them; see Kept build files), stop the scheduler (its every-minute run boots from the caches rebuilt next; a stop in between starts it again), `view:clear`, `optimize --except=views`, `octane:reload`, `view:clear` again, restart horizon + scheduler (which starts the scheduler again), `view:clear` + `view:cache` once the new workers serve (no compiled view crosses a reload: Blaze-compiled admin components only run on the code that compiled them), then `storefront:purge-edge --all` queues the purge of every site's pages at the Cloudflare edge (skipped when the code has no such command; a failure only warns) |
 | declare (must be listed in `DECLARED`) | migration | stage each file from TARGET (blob checked) and run it alone while the old code serves; PgBouncer `restart -t 2` after every attempt of a flagged file; retry a lock timeout 3 times; schema delta before/after (new indexes valid, new FKs validated); every page of step 0 (`PAGES` plus `release_pages`) answers as before on the old code; removed or changed snapshot lines must equal `SCHEMA_REMOVED_OK` exactly (lines as the snapshot prints them: `col\|table\|column\|type\|null`, `idx\|table\|index\|valid`, `con\|table\|name\|type\|validated`; a column type keeps its spaces, e.g. `timestamp(0) with time zone`) |
 | | schedule | `schedule:list` before and after: the added and removed jobs must equal `SCHEDULE_ADDED` / `SCHEDULE_REMOVED` |
 | | sanitizer | `cms:resanitize-bodies --dry-run`; it writes only with `RESANITIZE=apply`, then runs `media:reconcile-content-usage` |
 | | permission | `rbac:sync` after the reload, then `octane:reload` once more (each worker keeps the permission list it first loads) |
 | | composer-lock, npm, data, content-pack, ops-script | listed for review; content packs are reported only, never loaded |
 | | worker (`deploy/media-worker/`) | listed for review only: the media Worker on Cloudflare is deployed apart (`docs/runbooks/media-worker-deploy.md`), never by this engine |
-| stop | migration-edit (edited or deleted migration), server (docker, deploy/ other than deploy/media-worker/, compose, Dockerfile, octane, artisan, any `public/*.php`, `.phtml`, `.phar` or `.htaccess`), unknown (also a name with a tab or newline) | stop |
+| stop | migration-edit (edited or deleted migration; an edited one passes only when `MIG_EDIT_OK` pins its exact bytes, see below), server (docker, deploy/ other than deploy/media-worker/, compose, Dockerfile, octane, artisan, any `public/*.php`, `.phtml`, `.phar` or `.htaccess`), unknown (also a name with a tab or newline) | stop |
 
 Paths are read with `-z` and `core.quotePath=false`, so a Vietnamese file name keeps its class.
 
@@ -45,6 +45,18 @@ PgBouncer restart), and `concurrent` (read on the whole file: any mention of `wi
 that is not a plain `extends Migration`, a trait used in it, or a hand-written `COMMIT`/`BEGIN`/`END`/`ROLLBACK`). `deploy.sh flags <git dir> <commit>`
 prints the flags of every migration. A `raw` or `nonadd` file needs a reviewed reason in `MIG_OK`; every `concurrent`
 file needs one in `MIG_NOTX_OK` (why it does not change a column and then run a long step).
+
+An edited migration (prod already ran it) stops unless the release pins it in `MIG_EDIT_OK`, keyed like `MIG_OK`
+(the file name without `.php`): `declare -gA MIG_EDIT_OK=([<name>]="<sha256> · <reason>")`, where `<sha256>` is
+`git show <TARGET>:database/migrations/<name>.php | sha256sum` (64 lowercase hex characters) and the reason is not
+empty. The edit passes only when the file's bytes at TARGET hash to exactly that value; a wrong sha (the stop names
+the pinned and the actual one), an unlisted edit, an empty reason, a value not in that form, a deleted file and a
+key that names no edited file of the range all stop. The plan and the run log (step 1) print each accepted edit's
+reason and its full `git diff OLD TARGET`. An accepted edit only lifts the stop: it is not a new migration, never
+goes in `MIGRATIONS`, and is never staged or run again. **Prefer a new migration.** `MIG_EDIT_OK` is only for a
+file that already shipped whose edit does not change what `up()` does (`down()`, comments, message text); check
+that in the printed diff before signing the release.
+
 `PGB_SKIP` may only narrow the restart, with a reason; step 4 snapshots the columns around every file run
 without a restart and stops (restarting PgBouncer) when a `col|` line changed. New `env('X')` names in config, and new keys in `.env.example`, are
 compared with the key names of prod `.env` (values are never read). A missing key stops unless it is listed
@@ -95,7 +107,8 @@ stub `docker`/`gh`/`pnpm` under `tests/stub`, and the container prefix `fake_dep
 launcher it then runs: every class, the plan guard, the hash checks, a full run, a lock-timeout retry, a
 failed migration, resumes, an invalid index, an unknown path, an undeclared schedule, a missing env key, the
 CI, dump and lock guards, the profile guards, the migration flag shapes, the exact removal list, a refused
-`PGB_SKIP`, a page that breaks on the old code in step 4, a removal line whose column type holds spaces, the
+`PGB_SKIP`, an edited migration pinned in `MIG_EDIT_OK` (the right sha passes, prints its reason and diff and is
+never run again; a wrong sha, an unlisted edit, an empty reason, a deleted file or a new migration pinned stop), a page that breaks on the old code in step 4, a removal line whose column type holds spaces, the
 build markers, an engine commit off `origin/main`, an owner line whose launcher cannot be read, the release
 guard on a first run and on a resume from step 2, the pre-reload one-off (its place between `optimize` and
 `octane:reload`, its own mark on a resume at 7, none in rollback), the kept build files (a rollback keeps

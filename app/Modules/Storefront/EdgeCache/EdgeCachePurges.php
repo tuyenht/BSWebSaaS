@@ -23,7 +23,7 @@ final class EdgeCachePurges
 {
     /**
      * Tables whose rows reach a public page (content, catalogue, menus, settings, theme, addresses,
-     * the block library a page places, the words the search suggestions match). Every tenant table
+     * the block library a page places, the words the search suggestions match, the tracking tags). Every tenant table
      * is here or in NOT_SHOWN (a test holds it).
      */
     public const array TABLES = [
@@ -31,7 +31,7 @@ final class EdgeCachePurges
         'content_section_categories', 'content_sections', 'entries', 'entry_search_words', 'entry_taxonomies', 'entry_translations', 'form_fields', 'forms',
         'media', 'mediables', 'menu_assignments', 'menu_item_translations', 'menu_items', 'menus',
         'product_images', 'product_site_words', 'product_taxonomies', 'product_translations', 'products', 'redirects', 'routes',
-        'site_features', 'site_locales', 'site_modules', 'site_profile_translations', 'site_profiles',
+        'site_features', 'site_integrations', 'site_locales', 'site_modules', 'site_profile_translations', 'site_profiles',
         'site_settings', 'taxonomies', 'taxonomy_search_words', 'taxonomy_translations',
     ];
 
@@ -42,15 +42,20 @@ final class EdgeCachePurges
         'ai_usage_events', 'ai_usage_holds', 'ai_word_usage',
         // where a library block is placed: written with the page that places it, read by the admin
         'block_usages',
+        // visitors' consent choices and the banner texts they answered: written by visitors and the
+        // banner settings, read as proof; the banner a page prints carries no stored choice
+        'consent_notices', 'consent_records',
         // the contact-button click tally: written by visitors, read by the admin's statistics
         'contact_click_daily',
         // which pages show which form: written with the page that shows it, read by the admin
         'form_placements',
         // unpublished drafts and past versions: publishing one writes entries / entry_translations
         'entry_drafts', 'entry_revisions',
-        // what visitors sent through a form, its words for the inbox search and the files sent with
-        // it: the admin's inbox
-        'form_submission_files', 'form_submissions', 'lead_search_terms',
+        // a product language's draft waiting for «Đăng»: publishing it writes product_translations
+        'product_translation_drafts',
+        // what visitors sent through a form, its words for the inbox search, the files sent with it
+        // and where it came from: the admin's inbox
+        'form_submission_files', 'form_submissions', 'lead_attributions', 'lead_search_terms',
         // admin members: invitations, their roles, the categories a member may edit
         'invitation_category_scopes', 'invitation_roles', 'invitations', 'member_category_scopes',
         // the website's mail log, its day counts and its mail templates: the admin's email settings

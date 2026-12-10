@@ -1,4 +1,4 @@
-// The content editor's «Dịch sang N ngôn ngữ» run (editor.blade.php's x-data) and which languages it marks
+// The editors' «Dịch sang N ngôn ngữ» run (partials/ai-lang-bar.blade.php's x-data) and which languages it marks
 // «Đang dịch…» on the language bar (board 07, KM.busy): `aiPending` holds the languages whose part is queued or
 // running, and drops each when its part is done, failed or cancelled. The REAL x-data literal is read from the
 // Blade view and run against a fake $wire. `node --test tests/js/admin-ai-translate-pending.test.mjs`.
@@ -6,8 +6,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
-const view = readFileSync(new URL('../../app/Modules/Admin/resources/views/livewire/entries/editor.blade.php', import.meta.url), 'utf8');
-const start = view.indexOf('x-data="{\n                     aiBusy');
+const view = readFileSync(new URL('../../app/Modules/Admin/resources/views/partials/ai-lang-bar.blade.php', import.meta.url), 'utf8');
+const start = view.indexOf('x-data="{\n         aiBusy');
 const end = view.indexOf('}" @endif>', start);
 assert.ok(start > 0 && end > start, 'the run\'s x-data literal is in the editor view');
 const literal = view.slice(start + 'x-data="'.length, end + 1).replace(/\{\{\s*Js::from\([\s\S]*?\)\s*\}\},\n/, '{{BAR}},\n');

@@ -29,7 +29,9 @@ use InvalidArgumentException;
  * browser use to send a lead, so it never changes afterwards.
  *
  * A file field keeps its kind in options.accept and its most files in validation.max_files; a kind
- * held back by config('forms.file_kinds') is refused unless the field already had it.
+ * the website may not newly give a field (FormFieldTypes::addableFileKinds: the platform's
+ * config('forms.file_kinds'), the plan's forms.attachments whatever config('forms.attachments_by_plan')
+ * says) is refused unless the field already had it.
  *
  * @phpstan-import-type Draft from FormDraft
  * @phpstan-import-type DraftField from FormDraft
@@ -211,10 +213,10 @@ final readonly class SaveForm
                 unset($options['choices']);
             }
             if ($draft['type'] === FormFieldTypes::FILE) {
-                // a kind the platform holds back (forms.file_kinds) may stay on a field that has it,
-                // never be newly picked
+                // a kind the website may not take (held back by the platform or not in its plan) may stay
+                // on a field that has it, never be newly picked: the plan is asked even with the switch off
                 $kept = $field->exists && $field->type === FormFieldTypes::FILE && FormFieldTypes::fileKind($field) === $draft['accept'];
-                if (! $kept && ! in_array($draft['accept'], FormFieldTypes::fileKinds(), true)) {
+                if (! $kept && ! in_array($draft['accept'], FormFieldTypes::addableFileKinds(), true)) {
                     throw new InvalidArgumentException('That kind of file is not taken.');
                 }
                 $options['accept'] = $draft['accept'];

@@ -28,12 +28,15 @@ it('gives every foreign key an index that its parent-delete lookup can use', fun
             'entries.assigned_to', 'entries.author_id', 'entry_drafts.assigned_to',
             'entry_drafts.created_by', 'entry_drafts.updated_by', 'entry_revisions.created_by',
             'invitations.accepted_user_id', 'invitations.invited_by', 'media.deleted_by', 'site_notifications.user_id',
-            'site_profiles.updated_by', 'site_settings.updated_by',
+            'site_features.set_by', 'site_profiles.updated_by', 'site_settings.updated_by',
             'tenant_history.actor_user_id', 'tenant_users.user_id', 'workflow_log.actor_id',
             'workflow_log.assigned_to',
             // who made an AI platform row (a staff account; the audit log holds the same)
             'ai_eval_runs.approved_by', 'ai_eval_runs.run_by', 'ai_fx_rates.created_by',
             'ai_model_prices.created_by', 'ai_plan_economics.created_by', 'ai_providers.second_org_ack_by',
+            // who set or cancelled a catalog price, cost or discount, or approved a catalog text (staff)
+            'billing_discount_rules.cancelled_by', 'billing_discount_rules.created_by', 'billing_item_costs.created_by',
+            'billing_item_prices.cancelled_by', 'billing_item_prices.created_by', 'billing_item_translations.approved_by',
         ],
         // Soft-deleted only.
         'sites' => ['form_fields.site_id', 'form_submission_files.site_id', 'mediables.site_id', 'site_profile_translations.site_id'],

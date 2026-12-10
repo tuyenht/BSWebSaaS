@@ -194,16 +194,19 @@
                                 'cursor-not-allowed opacity-75' => $readOnly && ! $sel,
                             ])>
                                 <input type="radio" name="pl-{{ $k }}" value="{{ $o['style'] }}" wire:model.live="draft.{{ $k }}.pattern" class="sr-only" @checked($sel) @disabled($readOnly)>
-                                <span class="flex flex-wrap items-center gap-1.5">
+                                {{-- the circle stays on the name's line; a name too long for the card wraps beside it --}}
+                                <span class="flex min-w-0 items-center gap-1.5">
                                     @if ($sel)
                                         <x-bs-admin::icon name="ri-checkbox-circle-fill" :class="$cardIcon.' text-primary-text'" />
                                     @else
                                         <x-bs-admin::icon name="ri-checkbox-blank-circle" :class="$cardIcon.' text-text-muted'" />
                                     @endif
-                                    <span class="text-[calc(0.875rem+var(--user-text-boost))] font-semibold text-text-strong">{{ __('admin.pl.style_'.$o['style']) }}</span>
-                                    @if ($o['style'] === 'flat')
-                                        <x-bs-admin::badge color="success" soft>{{ __('admin.pl.rec') }}</x-bs-admin::badge>
-                                    @endif
+                                    <span class="flex min-w-0 flex-wrap items-center gap-1.5">
+                                        <span class="min-w-0 text-[calc(0.875rem+var(--user-text-boost))] font-semibold text-text-strong">{{ __('admin.pl.style_'.$o['style']) }}</span>
+                                        @if ($o['style'] === 'flat')
+                                            <x-bs-admin::badge color="success" soft>{{ __('admin.pl.rec') }}</x-bs-admin::badge>
+                                        @endif
+                                    </span>
                                 </span>
                                 <span class="font-mono text-[calc(0.78125rem+var(--user-text-boost))] leading-normal text-text-strong [overflow-wrap:anywhere]" dir="ltr">{{ $host }}{{ $o['example'] }}</span>
                                 <span class="text-[calc(0.78125rem+var(--user-text-boost))] leading-normal text-text-muted">{{ __('admin.pl.when_'.$o['style']) }}</span>

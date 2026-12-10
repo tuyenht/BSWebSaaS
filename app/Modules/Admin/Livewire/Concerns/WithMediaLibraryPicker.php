@@ -30,7 +30,9 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\On;
@@ -136,22 +138,37 @@ trait WithMediaLibraryPicker
         $this->addGalleryImage($media->id);
     }
 
-    /** Video-embed dialog (rich editor): paste a youtube/vimeo URL + optional autoplay. */
+    /**
+     * Video-embed dialog (rich editor): paste a youtube/vimeo URL, then the player options — play on
+     * its own (muted), play again from the start, show the player's bar — and the frame shape.
+     */
     public bool $showVideoDialog = false;
 
     public string $videoUrl = '';
 
     public bool $videoAutoplay = false;
 
+    public bool $videoLoop = false;
+
+    public bool $videoControls = true;
+
+    /** One of VideoEmbed::RATIOS' keys. */
+    public string $videoRatio = '16/9';
+
+    /** The dialog's fields, whose errors it clears (never the host form's). */
+    private const array VIDEO_FIELDS = ['videoUrl', 'videoAutoplay', 'videoLoop', 'videoControls', 'videoRatio'];
+
     public function openVideoDialog(): void
     {
         abort_unless(Gate::allows('media.view'), 403);
-        $this->reset('videoUrl', 'videoAutoplay');
+        $this->reset('videoUrl', 'videoAutoplay', 'videoLoop', 'videoControls', 'videoRatio');
+        $this->resetErrorBag(self::VIDEO_FIELDS);
         $this->showVideoDialog = true;
     }
 
     public function closeVideoDialog(): void
     {
+        $this->resetErrorBag(self::VIDEO_FIELDS);
         $this->showVideoDialog = false;
     }
 
@@ -159,16 +176,37 @@ trait WithMediaLibraryPicker
     public function insertVideo(): void
     {
         abort_unless(Gate::allows('media.view'), 403);
+        // the switches and the frame shape come from the browser: only the offered values are taken
+        // (checked here rather than with validate(), which would clear the host form's own errors)
+        $options = Validator::make(
+            ['videoRatio' => $this->videoRatio, 'videoAutoplay' => $this->videoAutoplay, 'videoLoop' => $this->videoLoop, 'videoControls' => $this->videoControls],
+            [
+                'videoRatio' => ['required', 'string', Rule::in(array_keys(VideoEmbed::RATIOS))],
+                'videoAutoplay' => ['boolean'],
+                'videoLoop' => ['boolean'],
+                'videoControls' => ['boolean'],
+            ],
+        );
+        if ($options->fails()) {
+            foreach ($options->errors()->messages() as $field => $messages) {
+                $this->addError($field, $messages[0]);
+            }
 
-        $html = VideoEmbed::html($this->videoUrl, $this->videoAutoplay);
+            return;
+        }
+
+        $html = VideoEmbed::html($this->videoUrl, $this->videoAutoplay, $this->videoLoop, $this->videoControls, $this->videoRatio);
         if ($html === null) {
-            $this->addError('videoUrl', __('catalog.video_invalid'));
+            // A full web address the embedder cannot play names what it can play; anything else is not an address yet.
+            $isAddress = preg_match('~^https?://~i', trim($this->videoUrl)) === 1;
+            $this->addError('videoUrl', __($isAddress ? 'catalog.video_unsupported' : 'catalog.video_invalid'));
 
             return;
         }
 
         $this->dispatch('admin-editor-insert-html', html: $html);
-        $this->reset('videoUrl', 'videoAutoplay');
+        $this->reset('videoUrl', 'videoAutoplay', 'videoLoop', 'videoControls', 'videoRatio');
+        $this->resetErrorBag(self::VIDEO_FIELDS);
         $this->showVideoDialog = false;
     }
 

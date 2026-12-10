@@ -157,6 +157,11 @@ trait EditsPendingChange
                 $this->focusKeyword = Cast::string($text['focus_keyword']);
             }
         }
+        // «Ảnh chia sẻ» is every language's, held in the default language's text (Editor::shareToStore)
+        $shareText = $change->content['locales'][app(SiteLocale::class)->default()] ?? null;
+        if (is_array($shareText) && array_key_exists('og_image_id', $shareText)) {
+            $this->loadShare($shareText['og_image_id']);
+        }
         $shared = $change->content['shared'] ?? [];
         // the cover: the file its cover_media_id names (read only when it names one; none when it
         // names no live file)
@@ -237,6 +242,8 @@ trait EditsPendingChange
             'seo_description' => $this->seoDescription !== '' ? $this->seoDescription : null,
             'focus_keyword' => $this->focusKeyword !== '' ? $this->focusKeyword : null,
         ];
+        // «Ảnh chia sẻ», from the website's default language only and only when the form changed it (Editor::shareToStore)
+        $text += $this->shareWrite;
         // the cover over the one the change holds (else the website's), as the direct save writes it: by its row
         $held = $change !== null ? ($change->content['shared'] ?? []) : [];
         $cover = $this->coverToStore(
@@ -299,6 +306,10 @@ trait EditsPendingChange
             if (Cast::string($live->getAttribute($field)) !== Cast::string($text[$field] ?? null)) {
                 return false;
             }
+        }
+        // the share picture only when this save writes it (the form changed it)
+        if (array_key_exists('og_image_id', $text) && MediaRefs::id($live->getAttribute('og_image_id')) !== MediaRefs::id($text['og_image_id'])) {
+            return false;
         }
 
         // block ids an older body gains on opening (BlockIds) are not what visitors see

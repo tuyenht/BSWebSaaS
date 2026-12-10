@@ -38,7 +38,7 @@ beforeEach(function (): void {
          site_locales, site_modules, site_features, content_sections, domains, sites, tenants,
          tenant_history, tenant_users, users, audit_logs restart identity cascade'
     );
-    $admin->statement('delete from plans');
+    deleteAllPlans();
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
     Cache::flush();
@@ -195,9 +195,9 @@ it('records a website given its own value, and handed back to its plan, naming w
     $staff = chkStaff();
     $site = Site::query()->findOrFail(1);
 
-    app(SiteFeatures::class)->override($staff, $site, 'locales.max', 5);
-    app(SiteFeatures::class)->override($staff, $site, 'locales.max', 5);   // the same value: nothing changes
-    app(SiteFeatures::class)->override($staff, $site, 'rbac.custom_roles', true);
+    app(SiteFeatures::class)->override($staff, $site, 'locales.max', 5, 'Khách cần 5 ngôn ngữ');
+    app(SiteFeatures::class)->override($staff, $site, 'locales.max', 5, 'Khách cần 5 ngôn ngữ');   // the same value: nothing changes
+    app(SiteFeatures::class)->override($staff, $site, 'rbac.custom_roles', true, 'Khách thử nhóm quyền riêng');
     app(SiteFeatures::class)->clear($staff, $site, 'locales.max');
     app(SiteFeatures::class)->clear($staff, $site, 'locales.max');   // nothing left to clear
 
@@ -212,7 +212,7 @@ it('records a website given its own value, and handed back to its plan, naming w
 it('records an override made from the console with no person behind it', function (): void {
     seedTenancy();
 
-    app(Tenancy::class)->enter(2, fn () => app(OverrideSiteFeature::class)->handle('media.storage_mb', 2000));
+    app(Tenancy::class)->enter(2, fn () => app(OverrideSiteFeature::class)->handle('media.storage_mb', 2000, null, 'Khách cần thêm chỗ lưu'));
 
     expect(chkRows())->toBe([['tenant_id' => 1, 'kind' => 'feature_overridden', 'to_plan_id' => null, 'actor_user_id' => null,
         'meta' => ['feature' => 'media.storage_mb', 'site' => 'SITEB000000000000000000001', 'site_name' => 'B', 'value' => 2000]]]);

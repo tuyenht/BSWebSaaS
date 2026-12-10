@@ -4,6 +4,7 @@
     use App\Modules\Forms\Support\LeadAnswers;
     use App\Modules\Forms\Support\LeadTrash;
     use App\Modules\Shared\Support\Cast;
+    use Illuminate\Support\HtmlString;
     use Illuminate\Support\Js;
     use Illuminate\Support\Number;
 
@@ -133,6 +134,11 @@
     $allOn = $rowUlids !== [] && array_diff($rowUlids, array_keys($picked)) === [];
     $allState = $allOn ? true : (array_intersect($rowUlids, array_keys($picked)) !== [] ? 'mixed' : false);
     $selectCall = 'toggleSelect('.Js::from($rowUlids).')';
+    // «Chọn tất cả» beside the search; «Chọn tất cả 15 liên hệ đang hiện» once it has a row of its own
+    // (from 940 of the screen, board 16 .kl-sall then .kl-selall). Its name always says how many.
+    $pickAllName = __('leads.select_all_aria', ['n' => $num(count($rowUlids))]);
+    $pickAllWords = new HtmlString('<span class="@min-[58.75rem]/kl:hidden">'.e(__('leads.select_all')).'</span>'
+        .'<span class="hidden @min-[58.75rem]/kl:inline">'.e($pickAllName).'</span>');
     $bulk = [];
     $bulkSkip = null;
     if ($canManage && $pickedN > 0) {
@@ -257,6 +263,23 @@
                     <li>{{ __('leads.empty_step_1') }}</li>
                     <li>{{ __('leads.empty_step_2') }}</li>
                 </ol>
+                {{-- «Xem trang Liên hệ» while a page visitors open shows the contact form; «Đặt biểu mẫu vào
+                     trang khác» (the «Biểu mẫu» screen) for whoever may change forms (board 16) --}}
+                @php $toForms = auth()->user()?->can('forms.manage') ?? false; @endphp
+                @if ($contactPage !== null || $toForms)
+                    <div class="flex flex-wrap gap-2" data-empty-actions>
+                        @if ($contactPage !== null)
+                            <x-bs-admin::button color="primary" :href="$contactPage" :navigate="false" target="_blank" rel="noopener">
+                                <x-bs-admin::icon name="ri-external-link" class="size-4" /> {{ __('leads.empty_view_page') }}<span class="sr-only">{{ __('leads.new_tab') }}</span>
+                            </x-bs-admin::button>
+                        @endif
+                        @if ($toForms)
+                            <x-bs-admin::button variant="outline" color="secondary" :href="route('admin.form-builder.index')">
+                                <x-bs-admin::icon name="ri-survey" class="size-4" /> {{ __('leads.empty_place_form') }}
+                            </x-bs-admin::button>
+                        @endif
+                    </div>
+                @endif
             </div>
         </x-bs-admin::card>
     @else
@@ -275,7 +298,7 @@
                      «Chọn tất cả» drops under them (board 16 .kl-tools then .kl-selall) --}}
                 @if ($canManage && $rowUlids !== [] && ! $inTrash)
                     <div class="min-w-0 @min-[58.75rem]/kl:order-last @min-[58.75rem]/kl:basis-full" data-lead-pick-all>
-                        <x-bs-admin::list.check :checked="$allState" :label="__('leads.select_all')" :aria-label="__('leads.select_all_aria', ['n' => $num(count($rowUlids))])" visible wire:click="{{ $selectCall }}" />
+                        <x-bs-admin::list.check :checked="$allState" :label="$pickAllWords" :aria-label="$pickAllName" visible wire:click="{{ $selectCall }}" />
                     </div>
                 @endif
                 {{-- From 940 (the screen's own width) the list is the narrow column beside the lead: its filters

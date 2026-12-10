@@ -24,6 +24,7 @@ use App\Modules\Admin\Http\Middleware\RestrictAdminAddress;
 use App\Modules\Admin\Http\Middleware\TrackSignedInDevice;
 use App\Modules\Admin\Listeners\RecordTenantMail;
 use App\Modules\Admin\Listeners\ReserveMailQuota;
+use App\Modules\Admin\Listeners\SendLeadAcknowledgement;
 use App\Modules\Admin\Listeners\SetTenantReplyTo;
 use App\Modules\Admin\Listeners\TellSiteAboutDomain;
 use App\Modules\Admin\Livewire\Account;
@@ -54,6 +55,7 @@ use App\Modules\Admin\Livewire\Platform\Audit\CleanupDialog as PlatformAuditClea
 use App\Modules\Admin\Livewire\Platform\Audit\Index as PlatformAuditIndex;
 use App\Modules\Admin\Livewire\Platform\Plans\Edit as PlatformPlansEdit;
 use App\Modules\Admin\Livewire\Platform\Plans\Index as PlatformPlansIndex;
+use App\Modules\Admin\Livewire\Platform\Pricing\Index as PlatformPricingIndex;
 use App\Modules\Admin\Livewire\Platform\Sites\Detail as PlatformSitesDetail;
 use App\Modules\Admin\Livewire\Platform\Sites\Index as PlatformSitesIndex;
 use App\Modules\Admin\Livewire\Platform\Support\Index as PlatformSupportIndex;
@@ -71,11 +73,14 @@ use App\Modules\Admin\Navigation\PlatformNav;
 use App\Modules\Admin\Support\AdminAddressLimit;
 use App\Modules\Admin\Support\AdminPlane;
 use App\Modules\Admin\Support\Ai\AiQuotaBook;
+use App\Modules\Admin\Support\Ai\CatalogPriceFloor;
 use App\Modules\Admin\Support\Builder\CategoryPicker;
+use App\Modules\Admin\Support\CompactListHtml;
 use App\Modules\Admin\Support\Mail\MailLogWriter;
 use App\Modules\Admin\Support\Mail\MailSendContext;
 use App\Modules\Admin\Support\Mail\MailTemplateMail;
 use App\Modules\Admin\Support\Mail\MailTemplates;
+use App\Modules\Admin\Support\SecretCipherBox;
 use App\Modules\Admin\Support\Settings\BranchList;
 use App\Modules\Admin\Support\Settings\FloatingContactInput;
 use App\Modules\Admin\Support\Settings\HeadingDecorInput;
@@ -83,10 +88,13 @@ use App\Modules\Admin\Support\TenantMailer;
 use App\Modules\Admin\Theme\AdminBrandColor;
 use App\Modules\Admin\Theme\AdminChromeResolver;
 use App\Modules\Cms\Support\BlockMediaUsage;
+use App\Modules\Forms\Events\LeadReceived;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Support\RoleLabel;
 use App\Modules\Shared\Contracts\AiUsageBook;
 use App\Modules\Shared\Contracts\MailFailureRecorder;
+use App\Modules\Shared\Contracts\PriceFloor;
+use App\Modules\Shared\Contracts\SecretBox;
 use App\Modules\Shared\Contracts\TenantMailConfigurator;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
@@ -114,6 +122,8 @@ use Livewire\Livewire;
 use Symfony\Component\Mailer\Transport\Smtp\Auth\XOAuth2Authenticator;
 use Symfony\Component\Mailer\Transport\Smtp\EsmtpTransport;
 
+use function Livewire\on;
+
 /**
  * Tenant admin shell (Livewire). Registers the admin view namespace + Livewire
  * components, supplies the dynamic nav to the layout, and re-homes Livewire's AJAX
@@ -135,6 +145,8 @@ final class AdminServiceProvider extends ServiceProvider
         // Feature modules (Forms' lead notice) send tenant mail through the Shared contract; the
         // settings, secrets and OAuth transport behind it stay here.
         $this->app->bind(TenantMailConfigurator::class, TenantMailer::class);
+        // Storefront's tracking keeps its tokens through the Shared contract; the key stays here.
+        $this->app->bind(SecretBox::class, SecretCipherBox::class);
 
         // Per request (Octane-safe): where the website's admin may be opened from, read once.
         $this->app->scoped(AdminAddressLimit::class);
@@ -150,6 +162,8 @@ final class AdminServiceProvider extends ServiceProvider
         // Shared\Ai\AiGateway holds, settles and releases AI units through Shared; the pooled
         // ledger behind it (ai_usage_monthly / ai_usage_holds) stays here.
         $this->app->bind(AiUsageBook::class, AiQuotaBook::class);
+        // Billing's SchedulePrice refuses a price under the floor; the costs behind it are read here.
+        $this->app->bind(PriceFloor::class, CatalogPriceFloor::class);
     }
 
     public function boot(): void
@@ -242,6 +256,10 @@ final class AdminServiceProvider extends ServiceProvider
         Livewire::component('admin.catalog.editor', CatalogEditor::class);
         Livewire::component('admin.catalog-settings', CatalogSettings::class);
         Livewire::component('admin.entries.index', EntriesIndex::class);
+        // the posts and pages list is sent again on every click: the same page in fewer bytes
+        on('render', static fn (object $component): ?\Closure => $component instanceof EntriesIndex
+            ? static fn (string $html): string => CompactListHtml::apply($html)
+            : null);
         Livewire::component('admin.entries.editor', Editor::class);
         Livewire::component('admin.entries.review-changes', ReviewChanges::class);
         Livewire::component('admin.users.index', UsersIndex::class);
@@ -261,6 +279,7 @@ final class AdminServiceProvider extends ServiceProvider
         Livewire::component('admin.platform.support.start-dialog', PlatformSupportStartDialog::class);
         Livewire::component('admin.platform.plans.index', PlatformPlansIndex::class);
         Livewire::component('admin.platform.plans.edit', PlatformPlansEdit::class);
+        Livewire::component('admin.platform.pricing.index', PlatformPricingIndex::class);
 
         // Password-reset mail is NOT the framework default notification: ForgotPassword dispatches
         // the queued ResetPasswordLinkNotification with a request-built URL (plane + host resolve
@@ -322,6 +341,8 @@ final class AdminServiceProvider extends ServiceProvider
 
         // A website's own domain needs its managers (design.md §28): bell + mail.
         Event::listen(DomainNeedsAttention::class, TellSiteAboutDomain::class);
+        // A visitor's form reached the website: their «Xác nhận đã nhận liên hệ» mail (template `contact`).
+        Event::listen(LeadReceived::class, SendLeadAcknowledgement::class);
 
         // When each session signed in: an ended session the index may have forgotten is told apart by it.
         Event::listen(SignedIn::class, TrackSignedInDevice::signedIn(...));

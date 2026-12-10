@@ -33,7 +33,7 @@ beforeEach(function (): void {
     truncateRbac();
     seedTenancy();   // tenant 1 owns sites 1 (a.test) + 2 (b.test), each with Vietnamese as its default
     DB::connection('pgsql_admin')->statement('truncate users, audit_logs restart identity cascade');
-    DB::connection('pgsql_admin')->statement('delete from plans');
+    deleteAllPlans();
     $this->artisan('rbac:sync')->assertSuccessful();
     app(TeamContext::class)->forget();
     Cache::flush();
@@ -196,7 +196,7 @@ it('lets only a super_admin set the bought languages for a website', function ()
         ->and(fn () => app(SiteFeatures::class)->override(lxStaff('billing'), $site, 'locales.extra', 2))->toThrow(AuthorizationException::class)
         ->and(lxLimit())->toBe(1);
 
-    app(SiteFeatures::class)->override(lxStaff('super_admin'), $site, 'locales.extra', 2);
+    app(SiteFeatures::class)->override(lxStaff('super_admin'), $site, 'locales.extra', 2, 'Khách mua thêm 2 ngôn ngữ');
     expect(lxLimit())->toBe(3);
 });
 
