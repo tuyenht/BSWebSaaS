@@ -4,8 +4,9 @@
 # Runs after 6fe0e652-ea5d75f3.sh (release 32): step 0 stops unless prod is at ea5d75f3.
 # Range (the rest is the release 32 file):
 #   fix(tracking): a Tawk.to id must be a 24-hex property id and a short widget id (#1445) — no migration; a stored
-#     id of the old, looser shape is counted below (note only: the admin then shows the tool as not connected until
-#     the id is entered again; the storefront still prints the stored id as before)
+#     id of the old, looser shape is counted below (note only). The admin then loads that field empty: the tool shows
+#     as not connected and, while it is switched on, saving «Tích hợp & Theo dõi» stops on that field's own message
+#     until the id is entered again or the tool is switched off. No storefront code prints a Tawk id (before or after)
 #   fix(admin): a table's hidden column name stays inside the table's scroll frame (#1446) — CSS/Blade only
 #   feat(catalog): «Dịch bằng AI» for products, saved as a per-language draft until «Đăng» (#1441) — migration 2118
 #     (new table product_translation_drafts); also: no AI words are charged for an empty or invisible-only answer,
@@ -19,6 +20,8 @@
 # Rollback: code only. The old code (ea5d75f3):
 #   - never names product_translation_drafts: the table stays; a draft not yet published is not shown and its
 #     words are not lost (they come back with a redeploy); nothing on the website ever read it.
+#   - a picture placed only in a draft: the old code's "in use" rebuild (on a save of that product) does not read
+#     drafts, so the media library may show it as unused and let it be deleted before the redeploy.
 #   - the lead download goes back to comma CSV; a Tawk.to id saved under the new rule also fits the old one.
 # shellcheck shell=bash disable=SC2034
 OLD=ea5d75f3331ad8d004951494d66fcd6baae4f2dd
@@ -33,7 +36,7 @@ MIGRATIONS=(2118_01_01_000000_create_product_translation_drafts)
 # 2118 takes a brief SHARE ROW EXCLUSIVE lock on sites and products for its two FKs; lock_timeout 5s ends the wait
 # behind a long transaction, and the migration is one transaction, so the deploy step can simply be run again.
 declare -gA MIG_OK=(
-    [2118_01_01_000000_create_product_translation_drafts]="raw statements: SET LOCAL lock_timeout 5s; CREATE TABLE with its unique key, one (site_id, product_id) index on the new empty table, RLS ENABLE + FORCE + site isolation policy, GRANT to app_user; no data change"
+    [2118_01_01_000000_create_product_translation_drafts]="raw statements: SET LOCAL lock_timeout 5s; CREATE TABLE with its unique key, one (site_id, product_id) index on the new empty table, RLS ENABLE + FORCE + DROP POLICY IF EXISTS / CREATE POLICY (site isolation), GRANT to app_user; no data change"
 )
 declare -gA MIG_NOTX_OK=()
 declare -gA PGB_SKIP=()
@@ -51,10 +54,11 @@ ONEOFFS=()
 # read-only checks (q); CI runs every *_SQL of a release file on a migrated PostgreSQL (DeployEngineSqlTest)
 # Tawk.to ids saved before #1445 that the stricter rule refuses (any website, any state)
 TAWK_OLD_SHAPE_SQL="select count(*) from site_integrations where provider = 'tawk' and public_id is not null and public_id !~* '^[a-f0-9]{24}/[a-z0-9]{1,32}\$'"
+TAWK_OLD_SHAPE_ON_SQL="select count(*) from site_integrations where provider = 'tawk' and enabled and public_id is not null and public_id !~* '^[a-f0-9]{24}/[a-z0-9]{1,32}\$'"
 DRAFT_TABLE_RLS_SQL="select count(*) from pg_class where relname = 'product_translation_drafts' and relrowsecurity and relforcerowsecurity"
 
 release_before() { # read-only, before any migration (old code serving)
-    note "Tawk.to id lưu theo dạng cũ (quản trị sẽ báo chưa kết nối tới khi nhập lại): $(q "$TAWK_OLD_SHAPE_SQL")"
+    note "Tawk.to id lưu theo dạng cũ (quản trị hiện ô trống, báo chưa kết nối): $(q "$TAWK_OLD_SHAPE_SQL"); trong đó đang bật (lưu trang Tích hợp sẽ dừng ở ô này tới khi nhập lại): $(q "$TAWK_OLD_SHAPE_ON_SQL")"
 }
 
 release_smoke() {
