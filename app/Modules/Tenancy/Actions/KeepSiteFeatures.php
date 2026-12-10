@@ -27,11 +27,14 @@ use Throwable;
  *  - fill(): inside the website's context, gives it each value it holds none of yet. The customer row is
  *    share-locked first (a plan change holds it first too), then «no plan» is read again, then the
  *    website's keys are locked in key order. A value already stored is kept whatever it is.
- *  - keepInUse(): the same for a website that already uses what a key now gates (the caller has read
- *    that it does), whatever plan it is on, marked IN_USE_REASON: clear() never takes such a value away,
- *    so a plan bought later cannot take back what the website was using; staff may clear it by hand.
- *    A value fill() gave it earlier (its latest row REASON) is made such a value too, by one more
- *    IN_USE_REASON row (OverrideSiteFeature::adopt).
+ *  - keepInUse(): the same for a website with no plan that already uses what a key now gates (the caller
+ *    has read that it does), marked IN_USE_REASON: clear() never takes such a value away, so a plan
+ *    bought later cannot take back what the website was using; staff may clear it by hand. A value
+ *    fill() gave it earlier (its latest row REASON) is made such a value too, by one more IN_USE_REASON
+ *    row (OverrideSiteFeature::adopt). A website on a plan gets nothing: what it uses through its plan
+ *    stays the plan's, so a move to a plan without the key takes it away. «No plan» is read as fill()
+ *    reads it, under the customer's share lock, so a plan change at the same time either comes first
+ *    (nothing written) or finds the value written (a value clear() leaves).
  *  - clear(): called by a plan change in its own transaction, the customer row already locked for
  *    update. Takes away each value of the customer's websites (trashed ones too) whose latest history
  *    row is a kept one (isKept) and that still holds the value that row gave, so the plan decides
@@ -81,28 +84,27 @@ final readonly class KeepSiteFeatures
      */
     public function fill(array $kept, bool $dry): int
     {
-        if (! $dry) {
-            // the customer first, as a plan change takes it; the next statement then reads the plan it committed
-            DB::select('select id from tenants where id = (select tenant_id from sites where id = ?) for share', [$this->current->id()]);
-            $planless = DB::table('sites as s')->join('tenants as t', 't.id', '=', 's.tenant_id')
-                ->where('s.id', $this->current->id())->whereNull('s.plan_id')->whereNull('t.plan_id')->exists();
-            if (! $planless) {
-                return 0;
-            }
+        if (! $dry && ! $this->planless(false)) {
+            return 0;
         }
 
         return $this->give($kept, $dry, self::REASON)[0];
     }
 
     /**
-     * Inside the website's context: how many of $kept it holds no value of, or holds only as fill() gave
-     * it (its latest history row REASON), each written unless $dry as a value the website keeps whatever
-     * plan it is on (IN_USE_REASON). The caller has read that the website uses what these keys gate.
+     * Inside the website's context, for a website with no plan (none when it has one): how many of $kept
+     * it holds no value of, or holds only as fill() gave it (its latest history row REASON), each written
+     * unless $dry as a value the website keeps whatever plan it is put on later (IN_USE_REASON). The
+     * caller has read that the website uses what these keys gate.
      *
      * @param  array<string, bool|int>  $kept  feature key → the value it keeps
      */
     public function keepInUse(array $kept, bool $dry): int
     {
+        if (! $this->planless($dry)) {
+            return 0;
+        }
+
         [$given, $held] = $this->give($kept, $dry, self::IN_USE_REASON);
         foreach ($held as $key) {
             // a value kept only while the customer had no plan: from now on the website's own
@@ -112,6 +114,21 @@ final readonly class KeepSiteFeatures
         }
 
         return $given;
+    }
+
+    /**
+     * Whether the current website has no plan, neither its own nor its customer's. Unless $dry, the customer
+     * row is share-locked first, as a plan change takes it, so the read sees the plan that change committed
+     * and no change commits until this transaction ends.
+     */
+    private function planless(bool $dry): bool
+    {
+        if (! $dry) {
+            DB::select('select id from tenants where id = (select tenant_id from sites where id = ?) for share', [$this->current->id()]);
+        }
+
+        return DB::table('sites as s')->join('tenants as t', 't.id', '=', 's.tenant_id')
+            ->where('s.id', $this->current->id())->whereNull('s.plan_id')->whereNull('t.plan_id')->exists();
     }
 
     /**

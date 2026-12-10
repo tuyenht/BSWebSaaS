@@ -16,7 +16,7 @@ use Illuminate\Support\Facades\DB;
  * draws, validates or keeps a file field follows it; FormFieldTypes::addableFileKinds() asks it always,
  * so a new drawing or picture field is added in «Biểu mẫu» only while the plan takes them.
  *
- * enforced() is config('forms.attachments_by_plan'): off, the plan is not asked for drawing and collecting,
+ * enforced() is config('forms.attachments_by_plan'), on as shipped: off, the plan is not asked for drawing and collecting,
  * and every website's existing fields take what the platform takes, as before the key existed.
  *
  * A SCOPED binding: the answer is read once per website for one request or job (a lead's request asks

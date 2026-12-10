@@ -33,9 +33,9 @@ use Livewire\Livewire;
  * `forms.attachments` decides whether a website's forms take drawings and pictures (the `cad` and `img`
  * kinds of «Tệp đính kèm»); CVs stay the platform's own setting. Off, such a field is neither offered in
  * «Biểu mẫu» nor drawn or kept on the website, a field already there is kept as it is, and the lead is
- * always kept. The plans decide drawing and collecting only once config('forms.attachments_by_plan') is on
- * (shipped off: every website's fields then take what the platform takes, as before the key existed);
- * adding a new such field asks the plan either way. These tests switch it on unless they say otherwise.
+ * always kept. The plans decide drawing and collecting while config('forms.attachments_by_plan') is on, as
+ * shipped (off, every website's fields take what the platform takes, as before the key existed); adding a
+ * new such field asks the plan either way. These tests switch it on unless they say otherwise.
  */
 
 beforeEach(function (): void {
@@ -246,8 +246,17 @@ it('offers no drawings or pictures in «Biểu mẫu» while the plan does not t
     });
 });
 
-it('ships with the plans not deciding yet: a website\'s fields are drawn and kept as the platform takes them, while a new one asks the plan', function (): void {
-    expect((require base_path('config/forms.php'))['attachments_by_plan'])->toBeFalse();
+it('ships with the plans deciding: a drawing field the plan does not take is hidden, its file not kept, the field and the lead kept', function (): void {
+    expect((require base_path('config/forms.php'))['attachments_by_plan'])->toBeTrue();
+    config(['forms.attachments_by_plan' => (require base_path('config/forms.php'))['attachments_by_plan']]);
+    fapComposedPlan(['users.max' => 10]); // a plan the catalog composed, without «Nhận yêu cầu báo giá kèm tệp»
+    fapForm('cad');
+
+    expect(fapSend(fapStep()))->toBe([['name'], 0, 1])
+        ->and(app(Tenancy::class)->enter(1, fn () => FormField::query()->where('key', 'drawing')->value('options')))->toBe(['accept' => 'cad']);
+});
+
+it('with the switch off, draws and keeps a website\'s fields as the platform takes them, while a new one asks the plan', function (): void {
     config(['forms.attachments_by_plan' => false]);
     $manager = fapManager();
     fapComposedPlan(['users.max' => 10]); // a plan the catalog composed, without «Nhận yêu cầu báo giá kèm tệp»
