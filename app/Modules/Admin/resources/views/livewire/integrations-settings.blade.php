@@ -25,7 +25,7 @@
         'ga4' => ['ri-google-fill', '#e37400'], 'clarity' => ['ri-cursor-fill', 'var(--color-primary-text)'],
         'meta' => ['ri-meta-fill', '#0866ff'], 'gads' => ['ri-google-fill', '#4285f4'], 'tiktok' => ['ri-tiktok-fill', 'var(--color-text-strong)'],
         'zalo' => ['ri-chat-3-fill', '#0068ff'], 'zalo_oa' => ['ri-chat-3-fill', '#0068ff'], 'messenger' => ['ri-messenger-fill', '#0866ff'],
-        'tawk' => ['ri-customer-service-2-fill', '#03a84e'], 'gtm' => ['ri-code-box', '#4285f4'], 'pinterest' => ['ri-pinterest-fill', '#e60023'],
+        'tawk' => ['ri-customer-service-2-fill', '#03a84e'], 'gtm' => ['ri-code-box', '#4285f4'], 'webhook' => ['ri-webhook', 'var(--color-warning-text)'], 'pinterest' => ['ri-pinterest-fill', '#e60023'],
         'linkedin' => ['ri-linkedin-box-fill', '#0a66c2'], 'x_ads' => ['ri-twitter-x-fill', 'var(--color-text-strong)'], 'snapchat' => ['ri-snapchat-fill', '#c9a800'],
         'reddit' => ['ri-reddit-fill', '#ff4500'],
     ];
@@ -53,13 +53,15 @@
     $choice = 'inline-flex min-h-control cursor-pointer items-center gap-1.5 rounded-md border border-border-strong bg-surface px-3 text-caption font-semibold text-text-muted transition-colors hover:border-primary-text has-[:checked]:border-primary-text/40 has-[:checked]:bg-primary-soft has-[:checked]:text-primary-text has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-primary-text';
     $infoBtn = 'hit-area inline-flex items-center justify-center rounded text-text-muted hover:text-primary-text';
     $guideLink = 'hit-area inline-flex items-center gap-1.5 rounded text-caption font-semibold text-primary-text underline underline-offset-2';
+    // the board's «Gửi sự kiện thử»: the strong rule as its edge, the card fill, accent ink, a faint accent on hover
+    $testBtn = 'hit-area inline-flex min-h-control-row items-center gap-1.5 rounded-[5px] border border-border-strong bg-surface px-3 py-1 text-caption font-semibold text-primary-text transition-colors hover:bg-primary-soft disabled:opacity-60';
     $strategyIcons = ['facade' => 'ri-cursor', 'idle' => 'ri-time', 'now' => 'ri-flashlight'];
     $sampleRates = TrackingProviders::SAMPLE_RATES;
 @endphp
 <x-bs-admin::settings-shell active="integrations" :unsaved="$changes" :invalid="count($errors->keys())" first-error="int-first-error">
     <x-slot:more><x-bs-admin::settings-restore-more :name="__('admin.int.title')" /></x-slot:more>
     <div class="@container/int flex flex-col gap-4"
-         x-data="{ open: null }"
+         x-data="{ open: null, info: null, guide: null }"
          x-on:int-first-error.window="$nextTick(() => {
              const el = $el.querySelector('[aria-invalid=true]');
              if (! el) return;
@@ -96,18 +98,18 @@
                 </div>
 
                 {{-- tracked events --}}
-                <div class="{{ $card }} px-4.5 py-4" x-data="{ info: false }">
+                <div class="{{ $card }} px-4.5 py-4" x-data="{ me: 'ev' }">
                     <div class="mb-3 flex flex-wrap items-center justify-between gap-2.5">
                         <div class="flex items-center gap-2">
                             <x-bs-admin::icon name="ri-flashlight" class="{{ $glyph }} text-primary-text" />
                             <h2 class="text-[calc(0.84375rem+var(--user-text-boost))] font-semibold text-text-strong">{{ __('admin.int.events_title') }}</h2>
-                            <button type="button" class="{{ $infoBtn }}" x-on:click="info = ! info" x-bind:aria-expanded="info.toString()" title="{{ __('admin.int.info_title') }}" aria-label="{{ __('admin.int.events_aria') }}">
+                            <button type="button" class="{{ $infoBtn }}" x-on:click="info = info === me ? null : me" x-bind:aria-expanded="(info === me).toString()" title="{{ __('admin.int.info_title') }}" aria-label="{{ __('admin.int.events_aria') }}">
                                 <x-bs-admin::icon name="ri-information" class="{{ $glyph }}" />
                             </button>
                         </div>
                         <span class="text-caption text-text-muted">{{ __('admin.int.events_note') }}</span>
                     </div>
-                    <div x-show="info" x-cloak class="{{ $callout }} mb-3">{{ __('admin.int.events_about') }}</div>
+                    <div x-show="info === me" x-cloak class="{{ $callout }} mb-3">{{ __('admin.int.events_about') }}</div>
                     <ul class="flex flex-wrap gap-2">
                         @foreach ($events as $event => $icon)
                             <li class="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface-muted px-3 py-1.5 text-caption text-text">
@@ -122,7 +124,7 @@
                     @php
                         $keys = $group === 'verify' ? array_keys($providers) : array_keys(array_filter(TrackingProviders::all(), fn (array $t): bool => $t['group'] === $group));
                         $onCount = count(array_filter($keys, fn (string $k): bool => (bool) ($on[$k] ?? false)));
-                        $needCount = count(array_filter($keys, fn (string $k): bool => ($on[$k] ?? false) && trim((string) ($group === 'verify' ? ($tokens[$k] ?? '') : ($ids[$k] ?? ''))) === ''));
+                        $needCount = count(array_filter($keys, fn (string $k): bool => $group === 'verify' ? ($on[$k] ?? false) && trim((string) ($tokens[$k] ?? '')) === '' : $tools[$k]['needsInput']));
                         if ($group === 'advanced' && $serverSide) {
                             $onCount++;
                         }
@@ -173,7 +175,7 @@
                                             $fieldLabel = __('admin.int.p.'.$key.'.field');
                                             $state = $isOn ? __('admin.int.off') : __('admin.int.on');
                                         @endphp
-                                        <div class="rounded-md border border-border bg-surface px-3.5 py-3" x-data="{ info: false, guide: false }" wire:key="int-{{ $key }}">
+                                        <div class="rounded-md border border-border bg-surface px-3.5 py-3" x-data="{ me: 'v-{{ $key }}' }" wire:key="int-{{ $key }}">
                                             <div class="flex items-start gap-3">
                                                 <span class="inline-flex size-[2.375rem] shrink-0 items-center justify-center rounded-lg bg-surface-muted" style="color: {{ $p['color'] }}">
                                                     <x-bs-admin::icon :name="$p['icon']" class="size-[min(1.5rem,calc(1.25rem+var(--user-text-boost)))]" />
@@ -181,7 +183,7 @@
                                                 <div class="min-w-0 flex-1">
                                                     <div class="flex flex-wrap items-center gap-2">
                                                         <h3 class="text-[calc(0.84375rem+var(--user-text-boost))] font-semibold text-text-strong">{{ $name }}</h3>
-                                                        <button type="button" class="{{ $infoBtn }}" x-on:click="info = ! info" x-bind:aria-expanded="info.toString()"
+                                                        <button type="button" class="{{ $infoBtn }}" x-on:click="info = info === me ? null : me" x-bind:aria-expanded="(info === me).toString()"
                                                                 title="{{ __('admin.int.info_btn') }}" aria-label="{{ __('admin.int.info_aria', ['name' => $name]) }}">
                                                             <x-bs-admin::icon name="ri-information" class="{{ $glyph }}" />
                                                         </button>
@@ -191,7 +193,7 @@
                                                         <span class="{{ $badge }} bg-surface-muted text-text-muted" title="{{ __('admin.int.meta_title') }}"><x-bs-admin::icon name="ri-code-line" class="{{ $small }}" />{{ __('admin.int.meta_badge') }}</span>
                                                     </div>
                                                     <p class="mt-0.5 text-caption leading-normal break-words text-text-muted">{{ __('admin.int.p.'.$key.'.note') }}</p>
-                                                    <div x-show="info" x-cloak class="{{ $callout }} mt-2">
+                                                    <div x-show="info === me" x-cloak class="{{ $callout }} mt-2">
                                                         {{ __('admin.int.p.'.$key.'.about') }}
                                                         <a href="{{ $p['learn'] }}" target="_blank" rel="noopener" class="ml-1.5 inline-flex items-center gap-1 font-semibold text-primary-text">{{ __('admin.int.learn') }}<x-bs-admin::icon name="ri-external-link" class="{{ $small }}" /></a>
                                                     </div>
@@ -211,11 +213,11 @@
                                                         @if ($connected)
                                                             <span class="{{ $badge }} bg-success-soft text-success-text"><x-bs-admin::icon name="ri-checkbox-circle" class="{{ $small }}" />{{ __('admin.int.valid') }}</span>
                                                         @endif
-                                                        <button type="button" class="{{ $guideLink }} no-underline" x-on:click="guide = ! guide" x-bind:aria-expanded="guide.toString()">
-                                                            <x-bs-admin::icon name="ri-questionnaire-line" class="{{ $small }}" />{{ __('admin.int.how') }}
+                                                        <button type="button" class="{{ $guideLink }} no-underline" x-on:click="guide = guide === me ? null : me" x-bind:aria-expanded="(guide === me).toString()">
+                                                            <x-bs-admin::icon name="ri-questionnaire-line" class="{{ $small }}" />{{ __('admin.int.how_field', ['field' => mb_strtolower($fieldLabel)]) }}
                                                         </button>
                                                     </div>
-                                                    <div x-show="guide" x-cloak class="rounded-md border border-border bg-surface-muted px-3 py-2.5">
+                                                    <div x-show="guide === me" x-cloak class="rounded-md border border-border bg-surface-muted px-3 py-2.5">
                                                         <ol class="m-0 flex list-decimal flex-col gap-1.5 pl-5 text-caption leading-relaxed text-text">
                                                             @foreach ([1, 2, 3] as $step)
                                                                 <li>{{ __('admin.int.p.'.$key.'.step'.$step) }}</li>
@@ -240,11 +242,13 @@
                                         </div>
                                     @endforeach
                                 @else
-                                    @foreach ($keys as $key)
+                                    {{-- the board's order in «Nâng cao»: tag manager, the server row, then the webhook --}}
+                                    @foreach (array_diff($keys, [TrackingProviders::WEBHOOK]) as $key)
                                         @include('admin::livewire.integrations.tool-row', ['key' => $key, 't' => $tools[$key], 'def' => TrackingProviders::get($key)])
                                     @endforeach
                                     @if ($group === 'advanced')
                                         @include('admin::livewire.integrations.server-row')
+                                        @include('admin::livewire.integrations.tool-row', ['key' => TrackingProviders::WEBHOOK, 't' => $tools[TrackingProviders::WEBHOOK], 'def' => TrackingProviders::get(TrackingProviders::WEBHOOK)])
                                     @endif
                                 @endif
                             </div>
@@ -261,15 +265,15 @@
             {{-- summary column: under the tools on a narrow frame, beside them (sticky) from 820px --}}
             <aside class="flex min-w-0 flex-col gap-3.5 @min-[51.25rem]/int:sticky @min-[51.25rem]/int:top-[calc(var(--topbar-height)+1rem)] @min-[51.25rem]/int:max-h-[calc(100dvh-var(--topbar-height)-6.5rem)] @min-[51.25rem]/int:w-[19.375rem] @min-[51.25rem]/int:shrink-0 @min-[51.25rem]/int:overflow-y-auto @min-[51.25rem]/int:overscroll-contain @min-[51.25rem]/int:pr-0.5">
                 {{-- consent --}}
-                <div class="{{ $card }} p-4" x-data="{ info: false }">
+                <div class="{{ $card }} p-4" x-data="{ me: 'cons' }">
                     <div class="mb-3 flex items-center gap-1.5">
                         <x-bs-admin::icon name="ri-shield-check" class="{{ $glyph }} text-primary-text" />
                         <h2 class="text-[calc(0.8125rem+var(--user-text-boost))] font-bold text-text-strong">{{ __('admin.int.consent_title') }}</h2>
-                        <button type="button" class="{{ $infoBtn }}" x-on:click="info = ! info" x-bind:aria-expanded="info.toString()" title="{{ __('admin.int.info_title') }}" aria-label="{{ __('admin.int.consent_aria') }}">
+                        <button type="button" class="{{ $infoBtn }}" x-on:click="info = info === me ? null : me" x-bind:aria-expanded="(info === me).toString()" title="{{ __('admin.int.info_title') }}" aria-label="{{ __('admin.int.consent_aria') }}">
                             <x-bs-admin::icon name="ri-information" class="{{ $glyph }}" />
                         </button>
                     </div>
-                    <div x-show="info" x-cloak class="{{ $callout }} mb-2.5">{{ __('admin.int.consent_about') }}</div>
+                    <div x-show="info === me" x-cloak class="{{ $callout }} mb-2.5">{{ __('admin.int.consent_about') }}</div>
                     <fieldset class="flex flex-col gap-2">
                         <legend class="sr-only">{{ __('admin.int.consent_group') }}</legend>
                         @foreach (IntegrationsSettings::CONSENT_MODES as $mode)
@@ -304,12 +308,12 @@
                     $barTone = $kb <= 20 ? 'bg-success' : ($kb <= 30 ? 'bg-warning' : 'bg-danger');
                     $kbTone = $kb <= 20 ? 'text-success-text' : ($kb <= 30 ? 'text-warning-text' : 'text-danger-text');
                 @endphp
-                <div class="{{ $card }} p-4" x-data="{ info: false }">
+                <div class="{{ $card }} p-4" x-data="{ me: 'cwv' }">
                     <div class="mb-3 flex items-center justify-between gap-2">
                         <div class="flex items-center gap-1.5">
                             <x-bs-admin::icon name="ri-speed-up" class="{{ $glyph }} text-primary-text" />
                             <h2 class="text-[calc(0.8125rem+var(--user-text-boost))] font-bold text-text-strong">{{ __('admin.int.cwv_title') }}</h2>
-                            <button type="button" class="{{ $infoBtn }}" x-on:click="info = ! info" x-bind:aria-expanded="info.toString()" title="{{ __('admin.int.info_title') }}" aria-label="{{ __('admin.int.cwv_aria') }}">
+                            <button type="button" class="{{ $infoBtn }}" x-on:click="info = info === me ? null : me" x-bind:aria-expanded="(info === me).toString()" title="{{ __('admin.int.info_title') }}" aria-label="{{ __('admin.int.cwv_aria') }}">
                                 <x-bs-admin::icon name="ri-information" class="{{ $glyph }}" />
                             </button>
                         </div>
@@ -318,7 +322,7 @@
                     <div class="h-2 overflow-hidden rounded-full bg-border" aria-hidden="true">
                         <div class="h-full rounded-full transition-[width] {{ $barTone }}" style="width: {{ min(100, (int) round($kb / 30 * 100)) }}%"></div>
                     </div>
-                    <div x-show="info" x-cloak class="{{ $callout }} mt-2.5">{{ __('admin.int.cwv_about') }}</div>
+                    <div x-show="info === me" x-cloak class="{{ $callout }} mt-2.5">{{ __('admin.int.cwv_about') }}</div>
                     <p class="mt-2 text-caption leading-normal text-text-muted">{{ $serverSide ? __('admin.int.cwv_note_server') : __('admin.int.cwv_note_browser') }}</p>
                     @if ($board['hint'] !== null)
                         <div class="{{ $dangerBox }} mt-2">
@@ -336,13 +340,13 @@
                         <x-bs-admin::icon name="ri-arrow-down-s" class="{{ $glyph }} transition-transform group-open/adv:rotate-180" />
                     </summary>
                     <div class="flex flex-col gap-3.5 px-4 pt-3 pb-4">
-                        <div x-data="{ info: false }">
+                        <div x-data="{ me: 'srv-card' }">
                             <div class="flex items-start justify-between gap-2.5">
                                 <div class="min-w-0">
                                     <div class="flex items-center gap-1.5">
                                         <x-bs-admin::icon name="ri-server" class="{{ $glyph }} text-success-text" />
                                         <h3 class="text-[calc(0.8125rem+var(--user-text-boost))] font-bold text-text-strong">{{ __('admin.int.server_title') }}</h3>
-                                        <button type="button" class="{{ $infoBtn }}" x-on:click="info = ! info" x-bind:aria-expanded="info.toString()" title="{{ __('admin.int.info_title') }}" aria-label="{{ __('admin.int.server_aria') }}">
+                                        <button type="button" class="{{ $infoBtn }}" x-on:click="info = info === me ? null : me" x-bind:aria-expanded="(info === me).toString()" title="{{ __('admin.int.info_title') }}" aria-label="{{ __('admin.int.server_aria') }}">
                                             <x-bs-admin::icon name="ri-information" class="{{ $glyph }}" />
                                         </button>
                                     </div>
@@ -351,7 +355,7 @@
                                 <button type="button" class="switch hit-area" role="switch" aria-checked="{{ $serverSide ? 'true' : 'false' }}" wire:click="toggleServerSide"
                                         aria-label="{{ __('admin.int.server_title') }}" title="{{ __('admin.int.server_title') }}"></button>
                             </div>
-                            <div x-show="info" x-cloak class="{{ $callout }} mt-2.5">{{ __('admin.int.server_about') }}</div>
+                            <div x-show="info === me" x-cloak class="{{ $callout }} mt-2.5">{{ __('admin.int.server_about') }}</div>
                         </div>
 
                         @php
@@ -387,15 +391,15 @@
                             </div>
                         @endif
 
-                        <div x-data="{ info: false }">
+                        <div x-data="{ me: 'csp' }">
                             <div class="mb-1 flex items-center gap-1.5">
                                 <x-bs-admin::icon name="ri-shield-keyhole" class="{{ $glyph }} text-primary-text" />
                                 <h3 class="text-[calc(0.8125rem+var(--user-text-boost))] font-bold text-text-strong">{{ __('admin.int.csp_title') }}</h3>
-                                <button type="button" class="{{ $infoBtn }}" x-on:click="info = ! info" x-bind:aria-expanded="info.toString()" title="{{ __('admin.int.info_title') }}" aria-label="{{ __('admin.int.csp_aria') }}">
+                                <button type="button" class="{{ $infoBtn }}" x-on:click="info = info === me ? null : me" x-bind:aria-expanded="(info === me).toString()" title="{{ __('admin.int.info_title') }}" aria-label="{{ __('admin.int.csp_aria') }}">
                                     <x-bs-admin::icon name="ri-information" class="{{ $glyph }}" />
                                 </button>
                             </div>
-                            <div x-show="info" x-cloak class="{{ $callout }} mb-2.5">{{ __('admin.int.csp_about') }}</div>
+                            <div x-show="info === me" x-cloak class="{{ $callout }} mb-2.5">{{ __('admin.int.csp_about') }}</div>
                             <p class="mb-2.5 text-caption leading-normal text-text-muted">{{ __('admin.int.csp_desc') }}</p>
                             <ul class="flex flex-wrap gap-1.5">
                                 <li class="inline-flex items-center gap-1 rounded-md border border-success-text/25 bg-success-soft px-2.5 py-1 font-mono text-caption text-success-text"><x-bs-admin::icon name="ri-check" class="{{ $small }}" />'self'</li>
@@ -409,6 +413,7 @@
                         </div>
 
                         <p class="text-caption leading-normal text-text-muted"><b class="text-text">{{ __('admin.int.rls_term') }}</b> {{ __('admin.int.rls_desc') }}</p>
+                        <p class="text-caption leading-normal text-text-muted"><b class="text-text">{{ __('admin.int.webhook_term') }}</b> {{ __('admin.int.webhook_desc') }}</p>
                     </div>
                 </details>
 

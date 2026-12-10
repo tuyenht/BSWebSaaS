@@ -5,14 +5,12 @@ declare(strict_types=1);
 namespace App\Modules\Storefront\Tracking\Leads;
 
 use App\Modules\Storefront\Tracking\SiteIntegrations;
-use App\Modules\Storefront\Tracking\TrackingProviders;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Theme\Theming\StorefrontSettings;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
@@ -27,9 +25,11 @@ use Throwable;
  *  - A tool takes the lead when it is switched on, has an id TrackingProviders accepts and its token;
  *    a token only the server copy uses (TrackingProviders::SERVER_SIDE_SECRETS) also needs the
  *    website's `server_side` switch and its plan's `tracking.server_side`.
- *  - Once per tool and lead: a 48-hour key (`tracking:lead:{site}:{provider}:{event id}`) is taken
- *    with an atomic add (SET NX in Valkey) before the send and dropped when the send fails, so a
- *    retry sends what failed and nothing twice.
+ *  - Once per tool and lead, at least once: a short lock (the job's timeout) is held on the tool and
+ *    lead while sending, so two workers never send it together; the 48-hour key
+ *    (`tracking:lead:{site}:{provider}:{event id}`) is written only after the tool took the lead. A
+ *    retry sends what failed, and a worker killed mid-send leaves no key, so the retry sends again;
+ *    the platforms drop the repeat by its event id.
  *  - One tool's failure never stops the others. The job then fails, is retried with growing pauses,
  *    and after the last try lands in failed_jobs. Logs and the failure name the tool, the HTTP status
  *    and the platform's error code — never the token, the hashes or the platform's reply.
@@ -70,12 +70,25 @@ final class SendLeadConversion implements ShouldQueue
         $failed = [];
         foreach ($targets as $provider => $tool) {
             $key = self::dedupeKey($this->lead->siteId, $provider, $this->lead->eventId);
-            if (! Cache::add($key, 1, now()->addHours(self::DEDUPE_HOURS))) {
+            $lock = Cache::lock(SendLeadWebhook::lockKey($key), $this->timeout);
+            if (! $lock->get()) {
+                // another worker is sending this lead to this tool right now: not done yet, so the job
+                // fails for this tool and its retry finds the mark, or sends if that worker never wrote it
+                $failed[] = $provider;
+
                 continue;
             }
-            if (! $this->send($provider, $tool['public_id'], $tool['token'])) {
-                Cache::forget($key);
-                $failed[] = $provider;
+            try {
+                if (Cache::has($key)) {
+                    continue;    // already taken
+                }
+                if ($this->send($provider, $tool['public_id'], $tool['token'])) {
+                    Cache::put($key, 1, now()->addHours(self::DEDUPE_HOURS));
+                } else {
+                    $failed[] = $provider;
+                }
+            } finally {
+                $lock->release();
             }
         }
 
@@ -105,22 +118,10 @@ final class SendLeadConversion implements ShouldQueue
             return [];
         }
 
-        $serverSide = null;
-        $targets = [];
-        foreach ($integrations->serverCredentials($candidates) as $provider => $tool) {
-            if ($tool['token'] === null || ! TrackingProviders::accepts($provider, $tool['public_id'])) {
-                continue;
-            }
-            if (in_array($provider, TrackingProviders::SERVER_SIDE_SECRETS, true)) {
-                $serverSide ??= ($config['server_side'] ?? false) === true && $entitlement->featureEnabled('tracking.server_side');
-                if (! $serverSide) {
-                    continue;
-                }
-            }
-            $targets[$provider] = ['public_id' => $tool['public_id'], 'token' => $tool['token']];
-        }
-
-        return $targets;
+        return $integrations->usableCredentials(
+            $candidates,
+            fn (): bool => ($config['server_side'] ?? false) === true && $entitlement->featureEnabled(SiteIntegrations::FEATURE_SERVER_SIDE),
+        );
     }
 
     /** Sends the lead to one tool; false when it did not take it (logged without the token or the hashes). */
@@ -129,10 +130,7 @@ final class SendLeadConversion implements ShouldQueue
         try {
             // built inside the try: a request that cannot be built is a failed send, so its key is released
             $request = LeadDestinations::request($provider, $this->lead, $publicId, $token);
-            $response = Http::timeout(5)
-                ->connectTimeout(3)
-                ->withOptions(['allow_redirects' => false])
-                ->acceptJson()
+            $response = LeadDestinations::client()
                 ->withHeaders($request['headers'])
                 ->withQueryParameters($request['query'])
                 ->post($request['url'], $request['json']);
@@ -149,7 +147,7 @@ final class SendLeadConversion implements ShouldQueue
             return false;
         }
 
-        // every way out but a taken lead returns false, so the caller always releases the once-only mark
+        // every way out but a taken lead returns false, so the caller writes the once-only key only for a taken lead
         Log::warning('A tracking tool did not take a lead.', [
             'site_id' => $this->lead->siteId, 'provider' => $provider, 'status' => $response->status(),
             'code' => $code, 'attempt' => $this->attempts(),

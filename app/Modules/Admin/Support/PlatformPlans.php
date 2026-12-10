@@ -16,7 +16,7 @@ use App\Modules\Tenancy\Actions\SetPlanFeatures;
 use App\Modules\Tenancy\Exceptions\FeatureChangeRejectedException;
 use App\Modules\Tenancy\Exceptions\PlanChangeRejectedException;
 use App\Modules\Tenancy\Models\Plan;
-use App\Modules\Tenancy\Models\PlanFeature;
+use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\Tenant;
 use App\Modules\Tenancy\Models\TenantHistory;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -104,8 +104,9 @@ final readonly class PlatformPlans
         $copy = DB::transaction(function () use ($plan, $name): Plan {
             $copy = app(SavePlan::class)->handle(null, $name, false);
 
+            // what staff set: an internal value is the catalog's, never copied (the copy is set by hand)
             /** @var array<string, bool|int> $grants */
-            $grants = PlanFeature::query()->where('plan_id', $plan->id)->pluck('value', 'feature_key')->all();
+            $grants = PlanCatalog::grantsOf($plan);
             app(SetPlanFeatures::class)->handle($copy, $grants);
 
             return $copy;
@@ -119,7 +120,7 @@ final readonly class PlatformPlans
     /**
      * Take back a plan nobody has had: the "Hoàn tác" right after "Thêm gói" or "Nhân bản". Plans
      * are never deleted otherwise (a plan no longer wanted stops being sold), so this refuses a plan
-     * that is or was on sale, one a customer is on (a removed customer included), and one the
+     * that is or was on sale, one a customer or a website is on (removed ones included), and one the
      * customers' plan history names. It also refuses a plan whose name or feature table is no longer
      * as the add or copy left it ($asLeft: name, features), so an edit made meanwhile is never
      * thrown away. The plan row stays locked from the check to the delete, so nobody can be put on
@@ -143,6 +144,7 @@ final readonly class PlatformPlans
             $used = $locked->is_active
                 || (Cast::arr($locked->meta)['sold_once'] ?? false) === true
                 || Tenant::withTrashed()->where('plan_id', $locked->id)->exists()
+                || Site::withTrashed()->where('plan_id', $locked->id)->exists()
                 || TenantHistory::query()->where('from_plan_id', $locked->id)->exists()
                 || TenantHistory::query()->where('to_plan_id', $locked->id)->exists();
             if ($used) {

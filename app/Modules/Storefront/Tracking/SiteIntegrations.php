@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Modules\Storefront\Tracking;
 
 use App\Modules\Shared\Contracts\SecretBox;
+use App\Modules\Storefront\Tracking\Webhook\WebhookAddress;
+use Closure;
 use Illuminate\Support\Facades\Gate;
 use InvalidArgumentException;
 
@@ -13,6 +15,17 @@ use InvalidArgumentException;
  * in context). Writes require settings.manage, like every site-wide settings tab, and accept only
  * what the page can send: a known tool, an id that fits it, a strategy/scope/share the tool offers.
  * A token is stored encrypted and is read back only through secret(), on the server.
+ *
+ * The webhook («Gửi khách liên hệ sang phần mềm khác») is saved and read apart (saveWebhook(),
+ * webhook()): its address works like a password, so it never goes in public_id. Its secret_enc holds
+ * one encrypted JSON value, {"url": the address, "key": the signing key} — one ciphertext, so the
+ * address and its key can never be half-written or come from two different saves; secret_last4 holds
+ * the last four characters of the address's host (the table wants a value whenever secret_enc is set;
+ * the page reads none of it, it only says an address is saved, and the host is the one part of the
+ * address the logs carry too), never any of the key. The key is made here, 32 random bytes as 64
+ * hexadecimal characters, with every new address saved, so a receiver the website stopped sending to
+ * cannot sign for the next one; it is kept while the address stays the same (the field left empty,
+ * the switch flipped, the same address saved again).
  */
 final readonly class SiteIntegrations
 {
@@ -23,6 +36,9 @@ final readonly class SiteIntegrations
     public const int TOKEN_MIN = 16;
 
     public const int TOKEN_MAX = 2048;
+
+    /** The plan feature a token only the server copy uses needs (with the website's `server_side` switch). */
+    public const string FEATURE_SERVER_SIDE = 'tracking.server_side';
 
     public function __construct(private SecretBox $box) {}
 
@@ -54,6 +70,9 @@ final readonly class SiteIntegrations
         abort_unless(Gate::allows('settings.manage'), 403);
 
         $tool = TrackingProviders::get($provider) ?? throw new InvalidArgumentException("Unknown tracking tool [{$provider}].");
+        if ($provider === TrackingProviders::WEBHOOK) {
+            throw new InvalidArgumentException('The webhook is saved with saveWebhook().');
+        }
         $publicId = $publicId === null ? null : trim($publicId);
         if ($publicId === '') {
             $publicId = null;
@@ -147,6 +166,100 @@ final readonly class SiteIntegrations
         }
 
         return $tools;
+    }
+
+    /**
+     * The tools among $providers whose token can be used from the server now: switched on, with an id
+     * TrackingProviders accepts and a token that can still be read; a token only the server copy uses
+     * (TrackingProviders::SERVER_SIDE_SECRETS) also needs $serverSide — the website's `server_side`
+     * switch and its plan's FEATURE_SERVER_SIDE — asked only when such a tool is among them. The one
+     * rule for a lead (Leads\SendLeadConversion) and for «Gửi sự kiện thử» (TestEvent).
+     *
+     * @param  list<string>  $providers
+     * @param  Closure(): bool  $serverSide
+     * @return array<string, array{public_id: string, token: string}>
+     */
+    public function usableCredentials(array $providers, Closure $serverSide): array
+    {
+        $allowed = null;
+        $usable = [];
+        foreach ($this->serverCredentials($providers) as $provider => $tool) {
+            if ($tool['token'] === null || ! TrackingProviders::accepts($provider, $tool['public_id'])) {
+                continue;
+            }
+            if (in_array($provider, TrackingProviders::SERVER_SIDE_SECRETS, true)) {
+                $allowed ??= $serverSide();
+                if (! $allowed) {
+                    continue;
+                }
+            }
+            $usable[$provider] = ['public_id' => $tool['public_id'], 'token' => $tool['token']];
+        }
+
+        return $usable;
+    }
+
+    /**
+     * Saves the webhook: switched on or off, and $url, when given, as its new address (null keeps the
+     * stored one). Switching it on needs an address, given or stored. A new signing key is made with
+     * every address that differs from the stored one; the same address keeps its key.
+     */
+    public function saveWebhook(bool $enabled, #[\SensitiveParameter] ?string $url = null): SiteIntegration
+    {
+        abort_unless(Gate::allows('settings.manage'), 403);
+
+        $url = $url === null ? null : trim($url);
+        if ($url !== null && WebhookAddress::problem($url) !== null) {
+            throw new InvalidArgumentException('The webhook address is not one that may be saved.');
+        }
+
+        $row = SiteIntegration::query()->firstOrNew(['provider' => TrackingProviders::WEBHOOK]);
+        $stored = is_string($row->secret_enc) ? $this->openWebhook($row->secret_enc) : null;
+        $url ??= $stored['url'] ?? null;
+        if ($enabled && $url === null) {
+            throw new InvalidArgumentException('The webhook cannot be switched on without its address.');
+        }
+        $row->enabled = $enabled;
+        $row->public_id = null;
+        $row->load_strategy = $row->tag_scope = null;
+        $row->sample_rate = null;
+        if ($url !== null) {
+            $key = $stored !== null && $stored['url'] === $url ? $stored['key'] : bin2hex(random_bytes(32));
+            $row->secret_enc = $this->box->encrypt(json_encode(['url' => $url, 'key' => $key], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+            $row->secret_last4 = substr(WebhookAddress::host($url), -4);
+        }
+        $row->save();
+
+        return $row;
+    }
+
+    /**
+     * The website's webhook as stored (one query): whether it is switched on, its address and its
+     * signing key; null when none is stored, or what is stored can no longer be decrypted or no longer
+     * meets the address rules. For the server only (the lead sender, «Gửi sự kiện thử», and the page's
+     * «saved» state): neither value may reach a page, a log, a cache or a queued job.
+     *
+     * @return array{enabled: bool, url: string, key: string}|null
+     */
+    public function webhook(): ?array
+    {
+        $row = SiteIntegration::query()->select(['id', 'enabled', 'secret_enc'])->where('provider', TrackingProviders::WEBHOOK)->first();
+        $stored = $row instanceof SiteIntegration && is_string($row->secret_enc) ? $this->openWebhook($row->secret_enc) : null;
+
+        return $stored === null ? null : ['enabled' => $row->enabled === true] + $stored;
+    }
+
+    /** @return array{url: string, key: string}|null */
+    private function openWebhook(string $payload): ?array
+    {
+        $plain = $this->box->decrypt($payload);
+        $value = $plain === '' ? null : json_decode($plain, true);
+        if (! is_array($value) || ! is_string($value['url'] ?? null) || ! is_string($value['key'] ?? null)
+            || WebhookAddress::problem($value['url']) !== null || preg_match('/\A[0-9a-f]{64}\z/', $value['key']) !== 1) {
+            return null;
+        }
+
+        return ['url' => $value['url'], 'key' => $value['key']];
     }
 
     /** The tool's plain token, or null when none is stored (or it can no longer be decrypted). */

@@ -176,3 +176,17 @@ it('keeps heading alignment in a product description too', function (): void {
 
     expect($clean)->toContain('<h3 style="text-align:center;">')->not->toContain('position');
 });
+
+it('keeps the video wrapper\'s frame-shape classes and drops every other class', function (string $dirty, string $kept): void {
+    expect(cmsClean($dirty))->toBe($kept);
+})->with([
+    '4:3' => ['<div class="video-embed video-embed--4x3"><iframe src="https://www.youtube-nocookie.com/embed/SxwkhMy4Ywo?rel=0&amp;loop=1&amp;playlist=SxwkhMy4Ywo"></iframe></div>',
+        '<div class="video-embed video-embed--4x3"><iframe src="https://www.youtube-nocookie.com/embed/SxwkhMy4Ywo?rel=0&amp;loop=1&amp;playlist=SxwkhMy4Ywo"></iframe></div>'],
+    '1:1' => ['<div class="video-embed video-embed--1x1"><iframe src="https://player.vimeo.com/video/123456789?controls=0"></iframe></div>',
+        '<div class="video-embed video-embed--1x1"><iframe src="https://player.vimeo.com/video/123456789?controls=0"></iframe></div>'],
+    'another class beside them' => ['<div class="video-embed video-embed--4x3 sf-hero video-embed--21x9"><iframe src="https://www.youtube.com/embed/SxwkhMy4Ywo"></iframe></div>',
+        '<div class="video-embed video-embed--4x3"><iframe src="https://www.youtube.com/embed/SxwkhMy4Ywo"></iframe></div>'],
+    'a modifier on another element' => ['<p class="video-embed--4x3">x</p>', '<p>x</p>'],
+    'attributes the wrapper does not take' => ['<div class="video-embed" style="position:fixed" data-x="1" onclick="x()"><iframe src="https://www.youtube.com/embed/SxwkhMy4Ywo" onload="x()" data-autoplay="1"></iframe></div>',
+        '<div class="video-embed"><iframe src="https://www.youtube.com/embed/SxwkhMy4Ywo"></iframe></div>'],
+]);

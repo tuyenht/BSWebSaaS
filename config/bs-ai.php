@@ -59,8 +59,9 @@ return [
         'platform' => (int) env('AI_TRANSLATE_PLATFORM', 2),
     ],
 
-    // AI words a subscription's websites may use together per calendar month (Asia/Ho_Chi_Minh) when
-    // its plan names no number (FeatureRegistry `ai.words_monthly`, customer-wide: no website override).
+    // AI words one plan brings a month (Asia/Ho_Chi_Minh) when it names no number, and a customer with
+    // no plan has (FeatureRegistry `ai.words_monthly`, pooled over the customer's websites: no website
+    // override).
     // Source words sent are counted, pooled per customer (ai_usage_monthly).
     'words_monthly' => (int) env('AI_WORDS_MONTHLY', 20000),
 

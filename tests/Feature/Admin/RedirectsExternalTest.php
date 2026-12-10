@@ -50,7 +50,7 @@ afterEach(function (): void {
 
 function rxSwitch(int $site, ?bool $on): void
 {
-    app(Tenancy::class)->enter($site, fn () => app(OverrideSiteFeature::class)->handle(RedirectRules::EXTERNAL_FEATURE, $on));
+    app(Tenancy::class)->enter($site, fn () => app(OverrideSiteFeature::class)->handle(RedirectRules::EXTERNAL_FEATURE, $on, null, 'Thử chuyển hướng ra ngoài'));
 }
 
 function rxIn(Closure $step, int $site = 1): mixed
@@ -124,7 +124,7 @@ it('is off for every website until a super_admin turns it on, and no plan can ca
     expect(fn () => app(SiteFeatures::class)->override($staff, $site, RedirectRules::EXTERNAL_FEATURE, true))->toThrow(AuthorizationException::class)
         ->and(rxIn(fn (): bool => app(RedirectRules::class)->externalOn()))->toBeFalse();
 
-    app(SiteFeatures::class)->override(rxSuperAdmin(), $site, RedirectRules::EXTERNAL_FEATURE, true);
+    app(SiteFeatures::class)->override(rxSuperAdmin(), $site, RedirectRules::EXTERNAL_FEATURE, true, 'Khách cần chuyển hướng ra ngoài');
     expect(rxIn(fn (): bool => app(RedirectRules::class)->externalOn()))->toBeTrue()
         ->and(rxIn(fn (): bool => app(RedirectRules::class)->externalOn(), 2))->toBeFalse();
 });

@@ -123,11 +123,14 @@ function seedTenancy(): void
 
 /**
  * Removes every plan with the sales items made for it (a plan's item holds the plan, RESTRICT): the
- * items' prices, texts, grants and components go with them. Written on the privileged connection.
+ * items' prices, texts, grants and components go with them. Websites come off their plan first
+ * (sites.plan_id holds the plan, RESTRICT), as customers do (tenants.plan_id, SET NULL). Written on
+ * the privileged connection.
  */
 function deleteAllPlans(): void
 {
     $admin = DB::connection('pgsql_admin');
+    $admin->statement('update sites set plan_id = null where plan_id is not null');
     $admin->statement('truncate billing_items restart identity cascade');
     $admin->statement('delete from plans');
 }
@@ -158,6 +161,8 @@ function aiWordsPlan(int $words, int $tenant = 1): void
     ]);
     $admin->table('plan_features')->insert(['plan_id' => $plan, 'feature_key' => 'ai.words_monthly', 'value' => (string) $words]);
     $admin->table('tenants')->where('id', $tenant)->update(['plan_id' => $plan]);
+    // every website of the customer carries its plan, as ChangeCustomerPlan keeps it
+    $admin->table('sites')->where('tenant_id', $tenant)->update(['plan_id' => $plan]);
 }
 
 /** The permanent code of a site, the first folder of its media keys (read on the privileged connection). */
@@ -244,6 +249,20 @@ function enableCatalog(int $siteId = 1): void
     DB::connection('pgsql_admin')->table('site_modules')->insertOrIgnore([
         ['site_id' => $siteId, 'module_key' => 'catalog', 'enabled' => true, 'created_at' => now(), 'updated_at' => now()],
     ]);
+}
+
+/**
+ * Gives website $siteId `forms.attachments` as its own value (written on the privileged connection), so
+ * its forms may take drawings and pictures once config('forms.attachments_by_plan') is on: the switch
+ * defaults to off for a website with no plan, as seedTenancy's websites are.
+ */
+function enableFormAttachments(int $siteId = 1): void
+{
+    DB::connection('pgsql_admin')->table('site_features')->upsert(
+        [['site_id' => $siteId, 'feature_key' => 'forms.attachments', 'value' => 'true', 'created_at' => now(), 'updated_at' => now()]],
+        ['site_id', 'feature_key'],
+        ['value', 'updated_at'],
+    );
 }
 
 /*

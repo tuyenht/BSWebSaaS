@@ -108,16 +108,45 @@ final class FormFieldTypes
     }
 
     /**
-     * The kinds a file field may take on this platform, in the board's order: LeadFileKinds::KINDS
-     * less any that config('forms.file_kinds') leaves out.
+     * The kinds a file field the website already has is drawn and collected with, in the board's order:
+     * LeadFileKinds::KINDS less any that config('forms.file_kinds') leaves out, and, once the plans decide
+     * them (FormAttachments::enforced), less the drawings and pictures (FormAttachments::GATED) while the
+     * website's plan does not take them (`forms.attachments`). A CV is the platform's setting alone.
      *
      * @return list<string>
      */
     public static function fileKinds(): array
     {
-        $on = Cast::strings(config('forms.file_kinds'));
+        return self::kindsAskingPlan(FormAttachments::enforced());
+    }
 
-        return array_values(array_filter(array_keys(LeadFileKinds::KINDS), fn (string $kind): bool => in_array($kind, $on, true)));
+    /**
+     * The kinds «Biểu mẫu» may newly give a file field (a field added, a starting point's field, a field
+     * changed to a kind it never had): as fileKinds(), but the plan is asked whatever
+     * config('forms.attachments_by_plan') says, so no website gains a drawing or picture field its plan
+     * does not take while the switch is off. A field keeps a kind it already has (SaveForm, FormEditor).
+     *
+     * @return list<string>
+     */
+    public static function addableFileKinds(): array
+    {
+        return self::kindsAskingPlan(true);
+    }
+
+    /**
+     * The platform's kinds, less the GATED ones while $askPlan and the website's plan does not take them.
+     *
+     * @return list<string>
+     */
+    private static function kindsAskingPlan(bool $askPlan): array
+    {
+        $on = Cast::strings(config('forms.file_kinds'));
+        $kinds = array_values(array_filter(array_keys(LeadFileKinds::KINDS), fn (string $kind): bool => in_array($kind, $on, true)));
+        if (! $askPlan || array_intersect($kinds, FormAttachments::GATED) === [] || app(FormAttachments::class)->allowed()) {
+            return $kinds;
+        }
+
+        return array_values(array_diff($kinds, FormAttachments::GATED));
     }
 
     /** The kind a file field takes (LeadFileKinds::KINDS); one it does not name reads as the default. */

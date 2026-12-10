@@ -2,6 +2,7 @@
 
 use App\Modules\Admin\Livewire\Platform\Plans\Index;
 use App\Modules\Admin\Support\Plans\PlanCatalog;
+use App\Modules\Admin\Support\Plans\PlanFeatureText;
 use App\Modules\Admin\Support\PlatformPlans;
 use App\Modules\Admin\Support\UpgradeInvitation;
 use App\Modules\Audit\Models\AuditLog;
@@ -12,8 +13,10 @@ use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Exceptions\PlanChangeRejectedException;
 use App\Modules\Tenancy\Models\Plan;
 use App\Modules\Tenancy\Models\Tenant;
+use App\Modules\Tenancy\Registry\FeatureRegistry;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -75,6 +78,24 @@ it('sends a guest to the platform login and refuses a website member', function 
     $member = User::factory()->create();
     app(Tenancy::class)->enter(1, fn () => grantRole($member, 'admin', ['users.manage', 'entries.view']));
     $this->actingAs($member)->get("http://{$host}/plans")->assertForbidden();
+});
+
+it('leaves the free trial\'s restrictions off every plan card\'s short line until they have words of their own', function (): void {
+    $trialKeys = ['seo.indexable', 'trial.entries_max', 'trial.products_max', 'trial.form_submissions_monthly', 'trial.ads_after_days', 'trial.footer_notice', 'trial.readonly'];
+    // a plan granting the trial's values, and one granting none of them (each at its default: indexable, 999.999.999, off)
+    plPlan('Dùng thử', true, ['workflow.editorial' => true, 'seo.indexable' => false, 'trial.entries_max' => 30, 'trial.products_max' => 30,
+        'trial.form_submissions_monthly' => 50, 'trial.ads_after_days' => 15, 'trial.footer_notice' => true, 'trial.readonly' => true]);
+    plPlan('Cơ bản', true, ['sites.max' => 2]);
+
+    $page = Livewire::actingAs(plStaff('billing'))->test(Index::class)
+        ->assertSee('Duyệt nhiều cấp · 1 website')
+        ->assertSee('2 website')
+        ->assertDontSee('999.999.999');
+    foreach ($trialKeys as $key) {
+        $page->assertDontSee(FeatureRegistry::all()[$key]['name']);
+        expect(PlanFeatureText::short($key, FeatureRegistry::default($key)))->toBeNull()
+            ->and(PlanFeatureText::short($key, is_bool(FeatureRegistry::default($key)) ? ! FeatureRegistry::default($key) : 15))->toBeNull();
+    }
 });
 
 it('tells a support operator their group cannot open the page, and refuses every action', function (): void {
@@ -402,6 +423,34 @@ it('never discards a plan that is or was on sale, that a customer (a removed one
         ->assertSet('toastTone', 'error');
     expect(Plan::query()->whereKey($copy->id)->exists())->toBeTrue()
         ->and(plAudits('tenancy.plan.discarded'))->toBe(0);
+});
+
+it('never discards a plan a website is on (a removed one too), and the database refuses deleting it any other way', function (): void {
+    $staff = plStaff('billing');
+    $admin = DB::connection('pgsql_admin');
+    $live = plPlan('Website đang dùng', false);
+    $trashed = plPlan('Website đã xóa dùng', false);
+    // only the websites carry these plans here (their customer is on none), to show the website check alone
+    $admin->table('sites')->where('id', 1)->update(['plan_id' => $live->id]);
+    $admin->table('sites')->where('id', 2)->update(['plan_id' => $trashed->id, 'deleted_at' => now()]);
+
+    foreach ([$live, $trashed] as $plan) {
+        expect(fn () => app(PlatformPlans::class)->discardCopy($staff, $plan->fresh(), ['name' => $plan->name, 'features' => PlanCatalog::grantsOf($plan)]))
+            ->toThrow(PlanChangeRejectedException::class, 'plan_in_use');
+    }
+    expect(Plan::query()->whereKey([$live->id, $trashed->id])->count())->toBe(2)
+        ->and(plAudits('tenancy.plan.discarded'))->toBe(0);
+
+    // past the app, the key refuses the delete (RESTRICT, 23503) rather than strip the website of its plan
+    $admin->table('billing_items')->whereIn('plan_id', [$live->id, $trashed->id])->delete();
+    $code = null;
+    try {
+        $admin->transaction(fn () => $admin->table('plans')->where('id', $live->id)->delete());
+    } catch (QueryException $e) {
+        $code = $e->getCode();
+    }
+    expect($code)->toBe('23503')
+        ->and($admin->table('sites')->where('id', 1)->value('plan_id'))->toBe($live->id);
 });
 
 it('keeps a copy someone renamed or gave other features to before Hoàn tác', function (): void {

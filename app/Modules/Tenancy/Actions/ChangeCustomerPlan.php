@@ -16,10 +16,15 @@ use Illuminate\Support\Facades\DB;
 /**
  * Put a customer on a plan, or on none (design.md §15.2). The plan belongs to the customer, so
  * every website of theirs follows; a website's own feature values (`site_features`) stay as they
- * are and keep winning over the plan.
+ * are and keep winning over the plan. One exception: a customer with no plan put on one loses the
+ * values its websites were given only to keep what they used before a feature key existed
+ * (KeepSiteFeatures::clear, same transaction, one history row each), so the plan bought decides.
  *
  * A plan that is no longer sold cannot be given to a customer who is not already on it. What the
  * customer's websites already have above the new plan's limits stays; only adding more is blocked.
+ *
+ * Each website of the customer (trashed ones too) keeps a copy of the plan in `sites.plan_id`,
+ * written here in the same transaction as the customer's; Entitlement reads a website's features from it.
  *
  * A real change leaves a `plan_changed` row in the customer's history (tenant_history) in the same
  * transaction, so the plan and its history never disagree; staying on the same plan changes
@@ -56,6 +61,9 @@ final readonly class ChangeCustomerPlan
             }
 
             Tenant::query()->withTrashed()->whereKey($customer->id)->update(['plan_id' => $to]);
+            // every website of the customer, trashed ones too, carries its plan: same transaction, so
+            // the two never disagree (the websites' own updated_at is left as it was)
+            Site::query()->withTrashed()->where('tenant_id', $customer->id)->toBase()->update(['plan_id' => $to]);
 
             TenantHistory::query()->create([
                 'tenant_id' => $customer->id,
@@ -65,6 +73,11 @@ final readonly class ChangeCustomerPlan
                 'reason' => $reason,
                 'actor_user_id' => $actorUserId,
             ]);
+
+            // the values kept while the customer had no plan give way to the plan now bought
+            if ($was === null) {
+                app(KeepSiteFeatures::class)->clear($customer->id, $actorUserId);
+            }
 
             // what the customer's websites may show follows the plan
             foreach (Site::query()->where('tenant_id', $customer->id)->orderBy('id')->pluck('id') as $siteId) {

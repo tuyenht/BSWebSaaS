@@ -13,6 +13,7 @@ use App\Modules\Storefront\Tracking\Leads\LeadConversions;
 use App\Modules\Storefront\Tracking\Leads\LeadDestinations;
 use App\Modules\Storefront\Tracking\Leads\LeadHashes;
 use App\Modules\Storefront\Tracking\Leads\SendLeadConversion;
+use App\Modules\Storefront\Tracking\Leads\SendLeadWebhook;
 use App\Modules\Storefront\Tracking\SiteIntegration;
 use App\Modules\Storefront\Tracking\TrackingProviders;
 use App\Modules\Tenancy\Context\ResolvedHost;
@@ -206,10 +207,14 @@ it('queues nothing when nothing could be sent, and adds no query to the form pos
         return $queries;
     };
     $none = $count('');
-    Queue::assertNothingPushed();
+    Queue::assertNotPushed(SendLeadConversion::class);
+    // the webhook's handover is queued exactly once per real lead (it decides for itself whether to
+    // send): the warm-up's lead and this one's
+    Queue::assertPushed(SendLeadWebhook::class, 2);
     $all = $count('bs_consent=v1.111; '.LCV_GA.'; '.LCV_ADS);
 
     Queue::assertPushed(SendLeadConversion::class, 1);
+    Queue::assertPushed(SendLeadWebhook::class, 3);
     expect($all)->toBe($none);
 });
 
@@ -323,7 +328,8 @@ it('queues the conversion only once the lead’s transaction commits, and never 
 
 it('keeps the visitor’s lead and confirmation when the queue cannot take the conversion', function (): void {
     $bus = Mockery::mock(Dispatcher::class);
-    $bus->shouldReceive('dispatch')->once()->andThrow(new RuntimeException('queue unreachable'));
+    // the webhook's handover and the conversion: each push fails on its own
+    $bus->shouldReceive('dispatch')->twice()->andThrow(new RuntimeException('queue unreachable'));
     app()->bind(LeadConversions::class, fn () => new LeadConversions($bus));
 
     test()->withHeaders(['Cookie' => 'bs_consent=v1.111; '.LCV_GA, 'User-Agent' => LCV_UA])
@@ -606,7 +612,7 @@ it('retries with growing pauses on the tracking queue before the job fails for g
     expect($job->tries)->toBeGreaterThan(1)
         ->and($job->backoff())->toBe([10, 60, 300, 900])
         ->and($job->queue)->toBe('tracking')
-        ->and(config('horizon.defaults.supervisor-1.queue'))->toContain('tracking');
+        ->and(config('horizon.defaults.supervisor-tracking.queue'))->toBe(['tracking']);
 });
 
 // ── Each website's own ──────────────────────────────────────────────────────────────────────────
@@ -628,4 +634,48 @@ it('reads only the lead’s own website’s tools and tokens', function (): void
     $sent = collect(Http::recorded())->map(fn (array $pair): string => $pair[0]->url().$pair[0]->body().json_encode($pair[0]->headers()))->implode("\n");
     expect($sent)->toContain(LCV_TOKENS['meta'])->toContain(LCV_TOKENS['tiktok'])->toContain(LCV_TOKENS['ga4'])
         ->not->toContain('site-b-');
+});
+
+it('writes a tool\'s once-only key only after the tool took the lead, holding a send lock meanwhile, so a worker killed mid-send leaves the lead to its retry', function (): void {
+    Queue::fake();
+    lcvTools();
+    $during = [];
+    Http::fake(function (HttpRequest $request) use (&$during) {
+        if (parse_url($request->url(), PHP_URL_HOST) === 'graph.facebook.com') {
+            $job = lcvQueued()[0];
+            $key = SendLeadConversion::dedupeKey(1, 'meta', $job->lead->eventId);
+            $during = [
+                'marked' => Cache::has($key),
+                'locked' => ! Cache::lock(SendLeadWebhook::lockKey($key), 5)->get(),
+            ];
+
+            return Http::response(['events_received' => 1]);
+        }
+
+        return Http::response(['code' => 0, 'message' => 'OK'], str_contains($request->url(), 'google') ? 204 : 200);
+    });
+
+    lcvPost('bs_consent=v1.111; '.LCV_GA.'; '.LCV_ADS);
+    lcvRun();
+
+    $eventId = lcvQueued()[0]->lead->eventId;
+    expect($during)->toBe(['marked' => false, 'locked' => true])
+        ->and(Cache::has(SendLeadConversion::dedupeKey(1, 'meta', $eventId)))->toBeTrue()
+        ->and(Cache::lock(SendLeadWebhook::lockKey(SendLeadConversion::dedupeKey(1, 'meta', $eventId)), 5)->get())->toBeTrue();
+});
+
+it('leaves a tool to the retry while another worker holds its send lock for the same lead, and sends the others', function (): void {
+    Queue::fake();
+    lcvTools();
+    lcvFakeTools();
+
+    lcvPost('bs_consent=v1.111; '.LCV_GA.'; '.LCV_ADS);
+    $job = lcvQueued()[0];
+    $eventId = $job->lead->eventId;
+    Cache::lock(SendLeadWebhook::lockKey(SendLeadConversion::dedupeKey(1, 'meta', $eventId)), 30)->get();
+
+    expect(fn () => app()->call([$job, 'handle']))->toThrow(LeadConversionNotSent::class, 'A lead was not taken by: meta.');
+    expect(lcvHit())->toBe(['ga4', 'tiktok'])
+        ->and(Cache::has(SendLeadConversion::dedupeKey(1, 'meta', $eventId)))->toBeFalse()
+        ->and(Cache::has(SendLeadConversion::dedupeKey(1, 'ga4', $eventId)))->toBeTrue();
 });

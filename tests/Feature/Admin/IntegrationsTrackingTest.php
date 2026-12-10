@@ -488,5 +488,5 @@ it('draws the board’s groups, summary column and law references', function ():
         ->assertSee('Google Analytics 4')->assertSee('Reddit Pixel')->assertSee('Đo lường nâng cao (máy chủ)')
         ->assertSee('Xin phép (Consent)')->assertSee('Tác động tốc độ')->assertSee('Đảm bảo bảo mật')
         ->assertSee('Luật 91/2025/QH15')->assertSee('356/2025/NĐ-CP')
-        ->assertDontSee('Nghị định 13')->assertDontSee('CNAME')->assertDontSee('Webhook')->assertDontSee('Gửi sự kiện thử');
+        ->assertDontSee('Nghị định 13')->assertDontSee('CNAME')->assertDontSee('Gửi sự kiện thử');
 });

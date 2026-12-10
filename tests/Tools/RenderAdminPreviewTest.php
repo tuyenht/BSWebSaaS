@@ -36,6 +36,7 @@ use App\Modules\Admin\Livewire\Media\Library;
 use App\Modules\Admin\Livewire\NotificationBell;
 use App\Modules\Admin\Livewire\Platform\Audit\CleanupDialog;
 use App\Modules\Admin\Livewire\Platform\Pricing\Index as PricingIndex;
+use App\Modules\Admin\Livewire\Platform\Sites\Features as SiteFeaturesTab;
 use App\Modules\Admin\Livewire\Platform\Support\StartDialog;
 use App\Modules\Admin\Livewire\Roles\Index as RolesIndex;
 use App\Modules\Admin\Livewire\SeoSettings;
@@ -97,6 +98,7 @@ use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Http\SafeHttp;
 use App\Modules\Storefront\Models\ContactClickDaily;
+use App\Modules\Storefront\Tracking\SiteIntegration;
 use App\Modules\Tenancy\Context\PermalinkConfig;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\Entitlement;
@@ -419,6 +421,8 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
 
         return $form;
     });
+    enableFormAttachments(1); // a plan that takes drawings and pictures: the editor offers every kind
+    app()->forgetScopedInstances(); // the next pages read the website's plan again
     foreach (['form-builder' => '/admin/form-builder', 'form-builder-edit' => '/admin/form-builder/'.$quote->ulid.'/edit', 'form-builder-new' => '/admin/form-builder/create/consult'] as $name => $path) {
         $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.$path)->assertOk()->getContent();
         file_put_contents($dir.'/'.$name.'.html', $html);
@@ -564,13 +568,37 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         file_put_contents($dir.'/'.$name.'.html', $page->saveHtml());
     }
 
-    // «Website nền tảng»: the list, one website's overview and its «Tên miền» tab (the console's domain screen inside it)
+    // «Website nền tảng»: the list, one website's overview, its «Tên miền» tab (the console's domain screen inside it)
+    // and its «Tính năng» tab
     $siteUlid = trim((string) DB::connection('pgsql_admin')->table('sites')->where('id', 1)->value('ulid'));
-    foreach (['sites' => '/sites', 'site-detail' => '/sites/'.$siteUlid, 'site-domains' => '/sites/'.$siteUlid.'?tab=ten-mien'] as $name => $path) {
+    foreach (['sites' => '/sites', 'site-detail' => '/sites/'.$siteUlid, 'site-domains' => '/sites/'.$siteUlid.'?tab=ten-mien', 'site-features' => '/sites/'.$siteUlid.'?tab=tinh-nang'] as $name => $path) {
         $this->flushSession();
         $html = $this->actingAs($top)->get($platform.$path)->assertOk()->getContent();
         file_put_contents($dir.'/'.$name.'.html', str_replace($platform, 'http://'.ADMIN_PREVIEW_HOST, $html));
     }
+    // «Ghi đè “…”» open on a limit after a save with a lower value and no reason: the warning that what is
+    // there stays, and the reason's error, put in place of the tab on its page (it opens from the browser)
+    $this->flushSession();
+    $override = Livewire::actingAs($top)->test(SiteFeaturesTab::class, ['ulid' => $siteUlid])
+        ->call('edit', 'locales.max')->set('value', '1')->call('save')->assertSet('tried', true);
+    $snapshot = (fn () => $this->lastState->getSnapshot())->call($override);
+    $root = (string) preg_replace('/^<div wire:id="([^"]+)"/', '<div wire:snapshot="'.e(is_string($snapshot) ? $snapshot : (string) json_encode($snapshot)).'" wire:effects="[]" wire:id="$1"', $override->html(), 1);
+    expect($root)->toContain('wire:snapshot=');
+    $featuresPage = (string) file_get_contents($dir.'/site-features.html');
+    expect(preg_match('/<div (?:wire:key="[^"]*" )?wire:snapshot="[^"]*platform\.sites\.features/', $featuresPage, $found, PREG_OFFSET_CAPTURE))->toBe(1);
+    $from = $found[0][1];
+    preg_match_all('~<div\b|</div>~', $featuresPage, $tags, PREG_OFFSET_CAPTURE, $from);
+    $depth = 0;
+    $to = null;
+    foreach ($tags[0] as [$tag, $at]) {
+        $depth += $tag === '</div>' ? -1 : 1;
+        if ($depth === 0) {
+            $to = $at + 6;
+            break;
+        }
+    }
+    expect($to)->not->toBeNull();
+    file_put_contents($dir.'/site-features-edit.html', substr($featuresPage, 0, $from).$root.substr($featuresPage, (int) $to));
     // «Đăng nhập dưới tên khách hàng» open on the list (it opens from the browser, never from a URL): ready,
     // back from the website with what went wrong, and locked while the website is paused
     $sitesHtml = (string) file_get_contents($dir.'/sites.html');
@@ -873,9 +901,14 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
         'bing' => ['on' => true, 'token' => ''],
         'facebook' => ['on' => false, 'token' => ''],
     ]]));
+    // and Google Analytics 4 connected, so its «Gửi sự kiện thử» is drawn
+    app(Tenancy::class)->enter(1, function (): void {
+        SiteIntegration::query()->updateOrCreate(['provider' => 'ga4'], ['enabled' => true, 'public_id' => 'G-8XY2AVML7Q', 'load_strategy' => 'idle']);
+        SiteSetting::query()->updateOrCreate(['group_name' => 'tracking', 'key' => 'config'], ['value' => ['consent_mode' => 'mode', 'server_side' => false, 'consent_off_at' => null]]);
+    });
     $this->flushSession();
     $html = $this->actingAs($owner)->get('http://'.ADMIN_PREVIEW_HOST.'/admin/settings/integrations')->assertOk()->getContent();
-    expect($html)->toContain('Xác minh &amp; Công cụ', 'wire:model.live.blur="tokens.google"');
+    expect($html)->toContain('Xác minh &amp; Công cụ', 'wire:model.live.blur="tokens.google"', 'wire:click="sendTest(\'ga4\')"');
     file_put_contents($dir.'/integrations.html', $html);
 
     // "Bảo mật & Nâng cao": maintenance on with words in both languages and a reopen time ahead, as
@@ -2137,5 +2170,5 @@ it('renders the admin screens to HTML for screenshotting', function (): void {
     expect(file_get_contents($dir.'/lead-trashed-toast.html'))->toContain(e(__('leads.toast_trashed')), 'undoLast')
         ->and(file_get_contents($dir.'/leads-trash.html'))->toContain('Lê Văn Tùng', e(__('leads.trash_days_left', ['n' => LeadTrash::daysLeft(now()->subDays(12), now())])))
         ->and(file_get_contents($dir.'/lead-trash-detail.html'))->toContain('data-state="in-trash"', 'restoreLead(');
-    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 206);
+    expect(glob($dir.'/*.html'))->toHaveCount(count(ADMIN_PREVIEW_SCREENS) + 208);
 });

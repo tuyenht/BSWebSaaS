@@ -6,7 +6,7 @@
     $state = $serverSide ? __('admin.int.off') : __('admin.int.on');
 @endphp
 <div @class(['rounded-lg border px-3.5 py-3', 'border-primary-text/25 bg-surface-muted' => $serverSide, 'border-border bg-surface' => ! $serverSide])
-     x-data="{ info: false }" wire:key="int-tool-server">
+     x-data="{ me: 't-server' }" wire:key="int-tool-server">
     <div class="flex items-start gap-3">
         <span class="inline-flex size-[2.375rem] shrink-0 items-center justify-center rounded-lg bg-success-soft text-success-text">
             <x-bs-admin::icon name="ri-server" class="size-[min(1.5rem,calc(1.25rem+var(--user-text-boost)))]" />
@@ -14,7 +14,7 @@
         <div class="min-w-0 flex-1">
             <div class="flex flex-wrap items-center gap-2">
                 <h3 class="text-[calc(0.84375rem+var(--user-text-boost))] font-semibold text-text-strong">{{ $name }}</h3>
-                <button type="button" class="{{ $infoBtn }}" x-on:click="info = ! info" x-bind:aria-expanded="info.toString()"
+                <button type="button" class="{{ $infoBtn }}" x-on:click="info = info === me ? null : me" x-bind:aria-expanded="(info === me).toString()"
                         title="{{ __('admin.int.info_btn') }}" aria-label="{{ __('admin.int.info_aria', ['name' => $name]) }}">
                     <x-bs-admin::icon name="ri-information" class="{{ $glyph }}" />
                 </button>
@@ -25,7 +25,7 @@
                 <span class="{{ $badge }} bg-warning-soft text-warning-text" title="{{ __('admin.int.consent_badge_title') }}"><x-bs-admin::icon name="ri-shield-user" class="{{ $small }}" />{{ __('admin.int.consent_badge') }}</span>
             </div>
             <p class="mt-0.5 text-caption leading-normal break-words text-text-muted">{{ __('admin.int.t.sgtm.note') }}</p>
-            <div x-show="info" x-cloak class="{{ $callout }} mt-2">
+            <div x-show="info === me" x-cloak class="{{ $callout }} mt-2">
                 {{ __('admin.int.t.sgtm.about') }}
                 <a href="https://developers.google.com/tag-platform/tag-manager/server-side" target="_blank" rel="noopener" class="ml-1.5 inline-flex items-center gap-1 font-semibold text-primary-text">{{ __('admin.int.learn') }}<x-bs-admin::icon name="ri-external-link" class="{{ $small }}" /></a>
             </div>

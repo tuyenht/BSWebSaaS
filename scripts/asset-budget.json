@@ -2,7 +2,7 @@
   "entries": {
     "resources/css/app.css": {
       "js": 0,
-      "css": 59719
+      "css": 60030
     },
     "resources/css/admin-account.css": {
       "js": 0,
@@ -157,7 +157,7 @@
       "css": 0
     },
     "resources/js/sf-video.js": {
-      "js": 478,
+      "js": 676,
       "css": 0
     },
     "resources/js/sf-view.js": {

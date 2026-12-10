@@ -28,6 +28,9 @@
     // beside its label. Null = this form has no keyword field (products, categories, the settings).
     'keywordModel' => null,
     'keywordNote' => null,
+    // «Ảnh chia sẻ» on the Google preview (designs 07 and 05, posts and pages): the picture a shared link
+    // shows, its words and buttons (Editor::shareCard). Null = this form has none (products, the settings).
+    'share' => null,
 ])
 @php
     use App\Modules\Admin\Support\SeoFields;
@@ -167,7 +170,7 @@
                 @error($descriptionModel) <p id="{{ $id }}-description-e" class="{{ $error }}" x-init="open = true">{{ $message }}</p> @enderror
             </div>
 
-            <x-bs-admin::seo-preview :address="$address['base']" :locale="$locale" />
+            <x-bs-admin::seo-preview :address="$address['base']" :locale="$locale" :share="$share" />
         </div>
     </section>
     @endif

@@ -26,7 +26,9 @@ use Illuminate\Support\Facades\DB;
  *  4. the plan item's included AI (`ai_words_monthly`, `ai_images_monthly`) becomes `ai.words_monthly`
  *     and `ai.images_monthly`;
  *  5. a grant written on the plan item itself is the plan's fixed value and wins over all of the above
- *     (the trial's 300 MB and 2 accounts).
+ *     (the trial's 300 MB and 2 accounts);
+ *  6. its AI quotas add per website (FeatureRegistry::AI_PER_WEBSITE on), except the free trial's, which
+ *     count once per customer however many trial websites it has (off). Set last: no grant changes it.
  *
  * A plan item is «composed» once it has a component or a grant of its own; the plans that existed
  * before the catalog have neither and keep the table staff set by hand. Every key must be one a plan
@@ -92,7 +94,8 @@ final class PlanComposition
             $grants['locales.max'] = (is_int($base) ? $base : 1) + $extra;
         }
 
-        $item = DB::table('billing_items')->where('id', $planItemId)->first(['ai_words_monthly', 'ai_images_monthly']);
+        $item = DB::table('billing_items as i')->leftJoin('plans as p', 'p.id', '=', 'i.plan_id')
+            ->where('i.id', $planItemId)->first(['i.ai_words_monthly', 'i.ai_images_monthly', 'p.is_free']);
         if ($item !== null && $item->ai_words_monthly !== null) {
             $grants['ai.words_monthly'] = Cast::int($item->ai_words_monthly);
         }
@@ -112,7 +115,8 @@ final class PlanComposition
         $unknown = [];
         $wrong = [];
         foreach ($grants as $key => $value) {
-            $refusal = FeatureRegistry::siteOnly($key) ? 'unknown_feature' : FeatureRegistry::refusal($key, $value);
+            // an internal value is the catalog's own (set below), never a grant
+            $refusal = FeatureRegistry::siteOnly($key) || FeatureRegistry::internal($key) ? 'unknown_feature' : FeatureRegistry::refusal($key, $value);
             if ($refusal === 'unknown_feature') {
                 $unknown[] = $key;
             } elseif ($refusal !== null) {
@@ -125,6 +129,9 @@ final class PlanComposition
         if ($wrong !== []) {
             throw new CatalogChangeRejected('wrong_kind', ['keys' => $wrong]);
         }
+
+        // the trial counts once per customer, every other plan of the catalog once per website
+        $grants[FeatureRegistry::AI_PER_WEBSITE] = ! (bool) ($item->is_free ?? false);
 
         ksort($grants);
 
@@ -211,7 +218,7 @@ final class PlanComposition
         }
 
         foreach ($writes as $planId => $table) {
-            app(SetPlanFeatures::class)->handle($planId, $table);
+            app(SetPlanFeatures::class)->handle($planId, $table, internal: true);
         }
 
         return count($writes);
@@ -219,7 +226,8 @@ final class PlanComposition
 
     /**
      * The keys whose value customers would get lower from $after than from $before: a limit made smaller,
-     * a switch turned off, or a value of another kind. Every key of either table is compared, and a key a
+     * a switch turned off — or turned on, for a switch whose «on» is the restriction
+     * (FeatureRegistry::restricts(): the trial's read-only mode and footer line) — or a value of another kind. Every key of either table is compared, and a key a
      * table leaves out is what a customer then gets, the registry's default (FeatureRegistry::default, the
      * value Entitlement falls back to): a plan without `ai.words_monthly` gives 20 000 words, so setting
      * 5 000 lowers it, and a component granting `users.max` 2 lowers the default of 10.
@@ -235,7 +243,7 @@ final class PlanComposition
             $was = $before[$key] ?? FeatureRegistry::default($key);
             $now = $after[$key] ?? FeatureRegistry::default($key);
             $kept = match (true) {
-                is_bool($was) => is_bool($now) && ($now || ! $was),
+                is_bool($was) => is_bool($now) && (FeatureRegistry::restricts($key) ? ($was || ! $now) : ($now || ! $was)),
                 default => is_int($now) && $now >= $was,
             };
             if (! $kept) {

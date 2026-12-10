@@ -60,8 +60,9 @@ final class SiteLocaleCommand extends Command
 
             return self::FAILURE;
         }
-        if ($limit !== null && (! ctype_digit($limit) || (int) $limit < 1)) {
-            $this->error('--limit must be a whole number of at least 1 (the default language counts).');
+        // at most 9 digits, as a plan takes a limit
+        if ($limit !== null && (preg_match('/^\d{1,9}$/', $limit) !== 1 || (int) $limit < 1)) {
+            $this->error('--limit must be a whole number from 1 to 999999999 (the default language counts).');
 
             return self::FAILURE;
         }
@@ -90,7 +91,7 @@ final class SiteLocaleCommand extends Command
 
     private function grantLimit(int $siteId, int $limit): void
     {
-        app(OverrideSiteFeature::class)->handle('locales.max', $limit);
+        app(OverrideSiteFeature::class)->handle('locales.max', $limit, null, SiteFeatureCommand::CONSOLE_REASON);
 
         Audit::record('provisioning.site.feature_overridden', [
             'site_id' => $siteId,

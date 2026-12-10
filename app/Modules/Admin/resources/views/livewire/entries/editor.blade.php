@@ -431,8 +431,10 @@
                     @endif
                 </section>
 
+                {{-- «Ảnh chia sẻ» rides the Google card (designs 07 and 05): one picture for every language, changed in the
+                     website's default language only (Editor::shareRefused says where). --}}
                 <x-bs-admin::seo-fields excerpt="excerpt" part="card" :kind="$type" :address="$address" :locale="$locale" :multi-locale="$multiLocale" id="entry-seo"
-                                       keyword-model="focusKeyword" :keyword-note="__('entries.ed.keyword_note')" />
+                                       keyword-model="focusKeyword" :keyword-note="__('entries.ed.keyword_note')" :share="$share" />
             </div>
 
             {{-- A page's «Thuộc tính trang» and a post's «Thuộc tính bài» wait behind «Thêm tùy chọn» (design 07), open or

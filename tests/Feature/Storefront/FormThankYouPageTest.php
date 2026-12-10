@@ -4,12 +4,14 @@ use App\Modules\Cms\Models\Entry;
 use App\Modules\Cms\Models\SiteRoute;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormSubmission;
+use App\Modules\Storefront\Tracking\Leads\SendLeadWebhook;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Models\SiteLocale;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Testing\TestResponse;
 
 /*
@@ -145,9 +147,13 @@ it('sends to a form with a thank-you page within its query budget', function ():
     tyRedirectTo(tyPage(1, ['vi' => 'cam-on']));
     tySend()->assertStatus(303); // warm the per-site reads that outlive a request
     app()->forgetScopedInstances();
+    // the lead's handover to the website's webhook runs on a queue worker; the tests' sync queue would
+    // run it inside the count, so it is held here: queuing it adds no query to the post
+    Queue::fake([SendLeadWebhook::class]);
 
     $count = countQueries(fn () => tySend(['name' => 'Khách 2'])->assertStatus(303));
 
     // the lead's search words are one more statement (LeadSearchTerms::write)
     expect($count)->toBe(10);
+    Queue::assertPushed(SendLeadWebhook::class, 1);
 });
