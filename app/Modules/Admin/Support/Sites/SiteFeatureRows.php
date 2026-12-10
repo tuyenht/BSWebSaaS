@@ -38,9 +38,12 @@ use Illuminate\Support\Facades\DB;
  * media library's stored size, the content types with approval switched on, and the roles the website
  * made itself. Any other feature has no usage figure (null).
  *
- * `sites`, `domains`, `plans` and `plan_features` are platform-wide (D6); the website's own values,
- * languages, media counters, content types and workflows live in tenant tables (RLS), read in one
- * statement inside the website's own tenant context, plus the media counters' one.
+ * A website's own value comes with its note: the reason it was given, who gave it (their name; null for
+ * the platform itself or an account that is gone) and when (the row's updated_at), read with the values.
+ *
+ * `sites`, `domains`, `plans`, `plan_features` and `users` are platform-wide (D6); the website's own
+ * values, languages, media counters, content types and workflows live in tenant tables (RLS), read in
+ * one statement inside the website's own tenant context, plus the media counters' one.
  */
 final readonly class SiteFeatureRows
 {
@@ -49,7 +52,7 @@ final readonly class SiteFeatureRows
     public function __construct(private Tenancy $tenancy, private PlanChangePreview $plans) {}
 
     /**
-     * @return list<array{key: string, name: string, kind: 'boolean'|'limit', wide: bool, siteOnly: bool, plan: bool|int, own: bool|int|null, value: bool|int, used: int|null, over: bool, extra: int}>
+     * @return list<array{key: string, name: string, kind: 'boolean'|'limit', wide: bool, siteOnly: bool, plan: bool|int, own: bool|int|null, note: array{reason: string|null, set_by: int|null, by: string|null, at: string}|null, value: bool|int, used: int|null, over: bool, extra: int}>
      */
     public function rows(Site $site, ?int $planId, ?int $customerPlanId): array
     {
@@ -65,6 +68,9 @@ final readonly class SiteFeatureRows
         [$read, $bytes] = $this->tenancy->enter($siteId, function () use ($siteId, $pooled): array {
             $query = DB::query()
                 ->selectSub(SiteFeature::query()->selectRaw("coalesce(json_object_agg(feature_key, value), '{}'::json)"), 'own')
+                ->selectSub(SiteFeature::query()->leftJoin('users as u', 'u.id', '=', 'site_features.set_by')->selectRaw(
+                    "coalesce(json_object_agg(site_features.feature_key, json_build_object('reason', site_features.reason, 'set_by', site_features.set_by, 'by', u.name, 'at', site_features.updated_at)), '{}'::json)"
+                ), 'notes')
                 ->selectSub(SiteLocale::query()->where('enabled', true)->selectRaw('count(*)'), 'locales')
                 ->selectSub($this->approvalTypes(), 'workflows')
                 ->selectSub(Role::query()->where('site_id', $siteId)->where('is_system', false)->selectRaw('count(*)'), 'roles');
@@ -84,6 +90,8 @@ final readonly class SiteFeatureRows
 
         $own = json_decode(Cast::string($read->own ?? null, '{}'), true);
         $own = is_array($own) ? $own : [];
+        $notes = json_decode(Cast::string($read->notes ?? null, '{}'), true);
+        $notes = is_array($notes) ? $notes : [];
         $hosts = $site->domains()->where('kind', 'custom')->pluck('hostname')->all();
 
         $used = [
@@ -110,6 +118,7 @@ final readonly class SiteFeatureRows
                 default => ($wide ? $customerValues : $planValues)[$key] ?? $feature['default'],
             };
             $mine = ! $wide && array_key_exists($key, $own) ? FeatureRegistry::read($own[$key], $key) : null;
+            $note = $mine !== null && is_array($notes[$key] ?? null) ? self::note($notes[$key]) : null;
             $value = $mine ?? $plan;
             $n = $used[$key] ?? null;
             $limit = $key === 'locales.max' ? Entitlement::localeLimitOf((int) $value, $extra) : (int) $value;
@@ -117,13 +126,31 @@ final readonly class SiteFeatureRows
 
             $rows[] = [
                 'key' => $key, 'name' => PlanFeatureText::name($key), 'kind' => $feature['kind'], 'wide' => $wide, 'siteOnly' => $siteOnly,
-                'plan' => $plan, 'own' => $mine, 'value' => $value, 'used' => $n, 'over' => $over,
+                'plan' => $plan, 'own' => $mine, 'note' => $note, 'value' => $value, 'used' => $n, 'over' => $over,
                 // the languages bought on top of this row's limit (the language row only)
                 'extra' => $key === 'locales.max' ? $extra : 0,
             ];
         }
 
         return $rows;
+    }
+
+    /**
+     * A website's own value's note as read from the database.
+     *
+     * @param  array<mixed>  $raw
+     * @return array{reason: string|null, set_by: int|null, by: string|null, at: string}
+     */
+    private static function note(array $raw): array
+    {
+        $reason = is_string($raw['reason'] ?? null) && trim($raw['reason']) !== '' ? $raw['reason'] : null;
+
+        return [
+            'reason' => $reason,
+            'set_by' => is_int($raw['set_by'] ?? null) ? $raw['set_by'] : null,
+            'by' => is_string($raw['by'] ?? null) ? $raw['by'] : null,
+            'at' => Cast::string($raw['at'] ?? null),
+        ];
     }
 
     /**

@@ -7,9 +7,11 @@ use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Tenancy\Actions\OverrideSiteFeature;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Models\SiteFeature;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -219,7 +221,7 @@ it('hands a feature back to the plan, and «Hoàn tác» puts the website’s ow
         ->assertSee(__('admin.psites.feat_plan_line', ['plan' => '2']))
         ->call('clear', 'locales.max')
         ->assertSet('toast', __('admin.psites.feat_cleared', ['name' => $name, 'plan' => '2']))
-        ->assertSet('undo', ['key' => 'locales.max', 'value' => 4]);
+        ->assertSet('undo.key', 'locales.max')->assertSet('undo.value', 4)->assertSet('undo.was.reason', null);
 
     expect(sftState('locales.max'))->toBe([2, null])
         ->and(AuditLog::query()->where('site_id', 1)->pluck('action')->all())->toBe(['tenancy.site.feature_override_cleared']);
@@ -238,7 +240,7 @@ it('keeps a value set after «Bỏ ghi đè» when «Hoàn tác» comes late', f
 
     $tab = Livewire::actingAs(sftStaff('super_admin'))->test(Features::class, ['ulid' => $this->ulid])
         ->call('clear', 'rbac.custom_roles')
-        ->assertSet('undo', ['key' => 'rbac.custom_roles', 'value' => true]);
+        ->assertSet('undo.key', 'rbac.custom_roles')->assertSet('undo.value', true);
 
     // another member gives the website a new value meanwhile: «Tắt», the same as its plan
     app(Tenancy::class)->enter(1, fn () => SiteFeature::query()->create(['feature_key' => 'rbac.custom_roles', 'value' => false]));
@@ -387,4 +389,51 @@ it('reads the tab in the same number of queries however much the website and its
 
     expect($queries())->toBe($few)
         ->and($few)->toBeLessThanOrEqual(16); // 16 measured
+});
+
+it('shows beside a website\'s own value why it was given, who gave it and the day, as board 04 does', function (): void {
+    $staff = sftStaff('super_admin');
+    $staff->forceFill(['name' => 'Trần Thu Hà'])->save();
+    $admin = DB::connection('pgsql_admin');
+    Livewire::actingAs($staff)->test(Features::class, ['ulid' => $this->ulid])
+        ->call('edit', 'locales.max')->set('value', '5')->set('reason', 'Khách cần thêm tiếng Hàn cho hội chợ')->call('save')
+        ->assertSet('open', false);
+    // a value the platform wrote itself, and one written before reasons were kept
+    app(Tenancy::class)->enter(1, function (): void {
+        app(OverrideSiteFeature::class)->handle('rbac.custom_roles', true, null, 'Giữ quyền đang dùng');
+        SiteFeature::query()->create(['feature_key' => 'users.max', 'value' => 20]);
+    });
+    $admin->table('site_features')->where('site_id', 1)->update(['updated_at' => '2026-10-02 03:00:00+00']);
+
+    // the plan line and the note are one line of text (Livewire marks the note's block in the HTML)
+    $page = $this->actingAs($staff)->get(sftHost().'/sites/'.$this->ulid.'?tab=tinh-nang')->assertOk()
+        ->assertSeeText(__('admin.psites.feat_plan_line', ['plan' => '2']).' · '.__('admin.psites.feat_own_reason', ['reason' => 'Khách cần thêm tiếng Hàn cho hội chợ', 'by' => 'Trần Thu Hà', 'at' => '02/10/2026']))
+        ->assertSeeText('Lý do: Giữ quyền đang dùng (Hệ thống, 02/10/2026)');
+    // the row with no reason shows its plan line alone: two reasons on the page, not three
+    expect(substr_count((string) $page->getContent(), 'Lý do: '))->toBe(2);
+});
+
+it('keeps at most 500 characters of the reason typed, as the dialog shows it', function (): void {
+    Livewire::actingAs(sftStaff('super_admin'))->test(Features::class, ['ulid' => $this->ulid])
+        ->call('edit', 'locales.max')->set('value', '4')->set('reason', str_repeat('ê', 600))->call('save')
+        ->assertSet('open', false);
+
+    $reason = app(Tenancy::class)->enter(1, fn (): ?string => SiteFeature::query()->firstWhere('feature_key', 'locales.max')?->reason);
+    expect(mb_strlen((string) $reason))->toBe(Features::REASON_MAX)
+        ->and(AuditLog::query()->sole()->meta['reason'])->toBe($reason);
+});
+
+it('puts a value back with its reason, who and when through «Hoàn tác»', function (): void {
+    $setter = sftStaff('super_admin');
+    app(Tenancy::class)->enter(1, fn () => app(OverrideSiteFeature::class)->handle('locales.max', 4, $setter->id, 'Khách cần thêm ngôn ngữ'));
+    DB::connection('pgsql_admin')->table('site_features')->where('site_id', 1)->update(['updated_at' => '2026-10-02 03:00:00+00']);
+
+    Livewire::actingAs(sftStaff('super_admin'))->test(Features::class, ['ulid' => $this->ulid])
+        ->call('clear', 'locales.max')
+        ->assertSet('undo.was.reason', 'Khách cần thêm ngôn ngữ')->assertSet('undo.was.set_by', $setter->id)
+        ->call('undoClear')->assertSet('undo', null);
+
+    $row = DB::connection('pgsql_admin')->table('site_features')->where('site_id', 1)->sole();
+    expect([$row->reason, (int) $row->set_by, CarbonImmutable::parse($row->updated_at)->utc()->format('Y-m-d H:i')])
+        ->toBe(['Khách cần thêm ngôn ngữ', $setter->id, '2026-10-02 03:00']);
 });

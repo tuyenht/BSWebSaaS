@@ -3,8 +3,10 @@
     use App\Modules\Admin\Support\Customers\PlanChangePreview;
     use App\Modules\Admin\Support\Plans\PlanFeatureText;
     use App\Modules\Admin\Support\Sites\SiteFeatureRows;
+    use App\Modules\Tenancy\Context\SiteTime;
     use App\Modules\Tenancy\Entitlement\Entitlement;
     use App\Modules\Tenancy\Registry\FeatureRegistry;
+    use Carbon\CarbonImmutable;
     use Illuminate\Support\Js;
 
     $why = 'm-0 flex items-start gap-1.5 text-small text-text-muted';
@@ -17,6 +19,21 @@
     $editUsed = $editing === null ? null : SiteFeatureRows::usedText($editing);
     $valueBad = $tried && $editing !== null && $typed === null;
     $reasonMissing = $tried && trim($reason) === '';
+    // a refusal from the write path, in the dialog's own words where it has them
+    $failureText = match ($failure) {
+        '' => null,
+        'wrong_kind', 'customer_wide' => __('admin.psites.feat_err_'.$failure),
+        'reason_required' => __('admin.psites.feat_dlg_reason_error'),
+        'reason_too_long' => __('entries.wf_note_too_long', ['max' => Features::REASON_MAX]),
+        default => __('admin.psites.feat_err_unknown_feature'),
+    };
+    // a website's own value: why, who («Hệ thống» for the platform itself or an account that is gone) and the day
+    $siteTime = app(SiteTime::class);
+    $noteText = fn (array $note): string => __('admin.psites.feat_own_reason', [
+        'reason' => $note['reason'],
+        'by' => $note['by'] ?? __('admin.customers_history_system'),
+        'at' => $note['at'] === '' ? '—' : ($siteTime->forDisplay(CarbonImmutable::parse($note['at']))?->locale(app()->getLocale())->isoFormat('L') ?? '—'),
+    ]);
     // lower than what holds now: the warning that nothing already there goes, and the softer save label. A switch
     // whose «on» is the restriction (read-only mode) is never lower when turned off; turned on it has no words of
     // its own yet («Tắt …» would say the opposite), so it shows neither
@@ -69,7 +86,7 @@
                         @endif
                     </div>
                     @if ($mine)
-                        <div class="mt-1 {{ $sub }}">{{ __('admin.psites.feat_plan_line', ['plan' => PlanChangePreview::format($row['key'], $row['plan'])]) }}</div>
+                        <div class="mt-1 {{ $sub }}">{{ __('admin.psites.feat_plan_line', ['plan' => PlanChangePreview::format($row['key'], $row['plan'])]) }}@if (($row['note']['reason'] ?? null) !== null) · {{ $noteText($row['note']) }}@endif</div>
                     @endif
                 </div>
                 <div class="flex min-w-0 max-w-full flex-none flex-wrap items-center justify-end gap-2">
@@ -113,8 +130,8 @@
             : __('admin.psites.feat_dlg_sub_nouse', ['site' => $site->name, 'plan' => PlanChangePreview::format($editing['key'], $editing['plan'])])) : null"
         :close-label="__('admin.psites.feat_dlg_close')">
         @if ($editing !== null)
-            @if ($failure !== '')
-                <x-bs-admin::alert color="danger" icon="ri-close-circle">{{ __('admin.psites.feat_err_'.(in_array($failure, ['unknown_feature', 'wrong_kind', 'customer_wide'], true) ? $failure : 'unknown_feature')) }}</x-bs-admin::alert>
+            @if ($failureText !== null)
+                <x-bs-admin::alert color="danger" icon="ri-close-circle">{{ $failureText }}</x-bs-admin::alert>
             @endif
 
             {{-- opening puts focus on the value (the modal moves focus in first) --}}

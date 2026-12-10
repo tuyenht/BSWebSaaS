@@ -21,7 +21,12 @@ use Illuminate\Support\Facades\DB;
  *  - the feature exists in the FeatureRegistry;
  *  - a switch takes true/false, a limit takes a whole number from 0 to 999,999,999;
  *  - the feature is one a single website can hold: a customer-wide one (how many websites they may
- *    have) is set by the plan only.
+ *    have) is set by the plan only;
+ *  - a value comes with a reason (at most REASON_MAX characters), kept on the row with who wrote it
+ *    (`set_by`, null for the platform itself) and shown beside the value; the row's updated_at says
+ *    when. Writing the value the website already holds refreshes the reason and who. «Hoàn tác» puts a
+ *    row just taken away back as it was ($putBack), with no reason rule: a row written before reasons
+ *    were kept has none.
  *
  * An override only changes what the website may do NEXT: whatever it already has above a lowered
  * limit stays (the code that owns each feature checks it when something is added).
@@ -38,14 +43,18 @@ use Illuminate\Support\Facades\DB;
  */
 final readonly class OverrideSiteFeature
 {
+    /** The longest reason a website's own value keeps, in characters (site_features.reason varchar(500)). */
+    public const int REASON_MAX = 500;
+
     /**
-     * @param  int|null  $actorUserId  who made the change, for the customer's history; null from the console
-     * @param  string|null  $reason  why, for the customer's history row (a release step names its rule); null: none
+     * @param  int|null  $actorUserId  who made the change, for the customer's history and the row; null from the console or a release step
+     * @param  string|null  $reason  why, for the row and the customer's history row (a release step names its rule); a value needs one, a clear may have none
+     * @param  array{reason: string|null, set_by: int|null, at: string}|null  $putBack  «Hoàn tác»: the row a clear just took away, its reason, who and when put back as they were
      * @return bool|int|null the override this replaced or removed; null when there was none
      *
-     * @throws FeatureChangeRejectedException unknown_feature · wrong_kind · customer_wide
+     * @throws FeatureChangeRejectedException unknown_feature · wrong_kind · customer_wide · reason_required · reason_too_long
      */
-    public function handle(string $key, bool|int|null $value, ?int $actorUserId = null, ?string $reason = null): bool|int|null
+    public function handle(string $key, bool|int|null $value, ?int $actorUserId = null, ?string $reason = null, ?array $putBack = null): bool|int|null
     {
         $feature = FeatureRegistry::all()[$key] ?? null;
 
@@ -60,6 +69,16 @@ final readonly class OverrideSiteFeature
             throw new FeatureChangeRejectedException('wrong_kind');
         }
 
+        $reason = trim($reason ?? '');
+        $reason = $reason === '' ? null : $reason;
+        if ($reason !== null && mb_strlen($reason) > self::REASON_MAX) {
+            throw new FeatureChangeRejectedException('reason_too_long');
+        }
+        $putBack = $value === null ? null : $putBack;
+        if ($value !== null && $reason === null && $putBack === null) {
+            throw new FeatureChangeRejectedException('reason_required');
+        }
+
         self::lock($key);
 
         // BelongsToSite scopes both the read and the write to the current website.
@@ -70,6 +89,13 @@ final readonly class OverrideSiteFeature
         // a clear is a no-op only when there is no row at all: a stored value of an unexpected
         // shape still goes when cleared
         if ($value === null ? $row === null : $was === $value) {
+            if ($row !== null && $putBack === null) {
+                // the same value written again: its reason and who are the latest writer's
+                $row->fill(['reason' => $reason, 'set_by' => $actorUserId]);
+                if ($row->isDirty()) {
+                    $row->save();
+                }
+            }
             if ($value !== null && $actorUserId !== null && $this->lastKept($key)) {
                 $this->recordHistory($key, $value, $actorUserId, $reason);
             }
@@ -80,7 +106,9 @@ final readonly class OverrideSiteFeature
         if ($value === null) {
             $row->delete();
         } else {
-            SiteFeature::query()->updateOrCreate(['feature_key' => $key], ['value' => $value]);
+            SiteFeature::query()->updateOrCreate(['feature_key' => $key], ['value' => $value] + ($putBack === null
+                ? ['reason' => $reason, 'set_by' => $actorUserId]
+                : ['reason' => $putBack['reason'], 'set_by' => $putBack['set_by'], 'updated_at' => $putBack['at']]));
         }
 
         $this->recordHistory($key, $value, $actorUserId, $reason);
@@ -91,8 +119,8 @@ final readonly class OverrideSiteFeature
     /**
      * Make a value a release step kept for the current website (its latest history row for $key is
      * KeepSiteFeatures::REASON) the website's own, the value unchanged: one history row with $reason and
-     * no actor, so a plan bought later leaves it (KeepSiteFeatures::clear reads only the latest row).
-     * Whether the website held such a value; $dry only reads.
+     * no actor, so a plan bought later leaves it (KeepSiteFeatures::clear reads only the latest row), and
+     * $reason on the row, written by the platform. Whether the website held such a value; $dry only reads.
      */
     public function adopt(string $key, string $reason, bool $dry = false): bool
     {
@@ -100,11 +128,13 @@ final readonly class OverrideSiteFeature
             self::lock($key);
         }
         // BelongsToSite scopes the read to the current website.
-        $stored = SiteFeature::query()->firstWhere('feature_key', $key)?->getAttribute('value');
-        if ((! is_bool($stored) && ! is_int($stored)) || ! $this->lastKept($key)) {
+        $row = SiteFeature::query()->firstWhere('feature_key', $key);
+        $stored = $row?->getAttribute('value');
+        if ($row === null || (! is_bool($stored) && ! is_int($stored)) || ! $this->lastKept($key)) {
             return false;
         }
         if (! $dry) {
+            $row->fill(['reason' => $reason, 'set_by' => null])->save();
             $this->recordHistory($key, $stored, null, $reason);
         }
 

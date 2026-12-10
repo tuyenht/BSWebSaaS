@@ -9872,6 +9872,7 @@
     "admin.psites.feat_used": "Đang dùng: :used",
     "admin.psites.feat_over": "Vượt mức — chỉ chặn thêm mới",
     "admin.psites.feat_plan_line": "Theo gói: :plan",
+    "admin.psites.feat_own_reason": "Lý do: :reason (:by, :at)",
     "admin.psites.feat_edit": "Sửa",
     "admin.psites.feat_edit_aria": "Sửa “:name”",
     "admin.psites.feat_clear": "Bỏ ghi đè — theo gói",

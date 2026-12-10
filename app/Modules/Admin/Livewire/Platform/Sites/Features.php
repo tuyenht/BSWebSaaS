@@ -13,6 +13,7 @@ use App\Modules\Admin\Support\Sites\SiteFeatureRows;
 use App\Modules\Admin\Support\Sites\SitePermissions;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Actions\OverrideSiteFeature;
 use App\Modules\Tenancy\Exceptions\FeatureChangeRejectedException;
 use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Registry\FeatureRegistry;
@@ -24,22 +25,23 @@ use Livewire\Component;
 
 /**
  * A website's «Tính năng» tab (design 04): every feature with where its value comes from (its
- * plan, or the website's own value), what the website already uses of it, and the value
- * that holds; «Sửa» gives the website its own value with a reason, «Bỏ ghi đè — theo gói» hands it
- * back to the plan (with «Hoàn tác»). A feature that belongs to the whole customer is changed by the
- * plan only, on the customer's page.
+ * plan, or the website's own value with its reason, who and when), what the website already uses of
+ * it, and the value that holds; «Sửa» gives the website its own value with a reason, «Bỏ ghi đè — theo
+ * gói» hands it back to the plan (with «Hoàn tác», which puts the value back with its reason, who and
+ * when). A feature that belongs to the whole customer is changed by the plan only, on the customer's
+ * page.
  *
  * Seeing the tab is seeing websites (`platform.sites.view`, re-checked in boot(): livewire/update
  * skips the route middleware). Every change re-checks SitePermissions::canOverrideFeatures and goes
- * through SiteFeatures (which checks again, writes through OverrideSiteFeature with the customer's
- * history row, then the audit entry carrying the reason). A refused value comes back as the board's
- * plain sentence inside the dialog, which keeps what was typed.
+ * through SiteFeatures (which checks again, writes through OverrideSiteFeature with the reason on the
+ * row and the customer's history row, then the audit entry carrying the reason). A refused value comes
+ * back as the board's plain sentence inside the dialog, which keeps what was typed.
  */
 final class Features extends Component
 {
     use ConsoleOnly;
 
-    public const int REASON_MAX = 500;
+    public const int REASON_MAX = OverrideSiteFeature::REASON_MAX;
 
     #[Locked]
     public string $siteUlid = '';
@@ -70,9 +72,10 @@ final class Features extends Component
     public int $toastSeq = 0;
 
     /**
-     * The website's own value «Hoàn tác» puts back after «Bỏ ghi đè»; null = nothing to undo.
+     * The website's own value «Hoàn tác» puts back after «Bỏ ghi đè», with its reason, who and when;
+     * null = nothing to undo.
      *
-     * @var array{key: string, value: bool|int}|null
+     * @var array{key: string, value: bool|int, was: array{reason: string|null, set_by: int|null, at: string}}|null
      */
     #[Locked]
     public ?array $undo = null;
@@ -83,7 +86,7 @@ final class Features extends Component
     /**
      * The feature rows read once per request; a change empties it, so the page shows what was written.
      *
-     * @var list<array{key: string, name: string, kind: 'boolean'|'limit', wide: bool, siteOnly: bool, plan: bool|int, own: bool|int|null, value: bool|int, used: int|null, over: bool, extra: int}>|null
+     * @var list<array{key: string, name: string, kind: 'boolean'|'limit', wide: bool, siteOnly: bool, plan: bool|int, own: bool|int|null, note: array{reason: string|null, set_by: int|null, by: string|null, at: string}|null, value: bool|int, used: int|null, over: bool, extra: int}>|null
      */
     private ?array $rowsRead = null;
 
@@ -180,7 +183,10 @@ final class Features extends Component
         }
 
         $this->flash(__('admin.psites.feat_cleared', ['name' => $row['name'], 'plan' => PlanChangePreview::format($key, $row['plan'])]));
-        $this->undo = $was === null ? null : ['key' => $key, 'value' => $was];
+        $note = $row['note'] ?? null;
+        $this->undo = $was === null ? null : ['key' => $key, 'value' => $was, 'was' => [
+            'reason' => $note['reason'] ?? null, 'set_by' => $note['set_by'] ?? null, 'at' => $note['at'] ?? now()->toIso8601String(),
+        ]];
         // the pressed button goes with the website's own value: focus stays on the same line, on «Sửa»
         $this->js('document.querySelector('.json_encode('[data-sf-edit="'.$key.'"]').')?.focus()');
     }
@@ -196,7 +202,7 @@ final class Features extends Component
         $this->undo = null;
         // only while the website still follows its plan (checked where it is written): a value set since then stays
         try {
-            app(SiteFeatures::class)->restore($this->member(), $this->site(), $undo['key'], $undo['value']);
+            app(SiteFeatures::class)->restore($this->member(), $this->site(), $undo['key'], $undo['value'], $undo['was']);
             $this->rowsRead = null;
         } catch (AuthorizationException) {
             abort(403);
@@ -276,7 +282,7 @@ final class Features extends Component
     }
 
     /**
-     * @return array{key: string, name: string, kind: 'boolean'|'limit', wide: bool, siteOnly: bool, plan: bool|int, own: bool|int|null, value: bool|int, used: int|null, over: bool, extra: int}|null
+     * @return array{key: string, name: string, kind: 'boolean'|'limit', wide: bool, siteOnly: bool, plan: bool|int, own: bool|int|null, note: array{reason: string|null, set_by: int|null, by: string|null, at: string}|null, value: bool|int, used: int|null, over: bool, extra: int}|null
      */
     private function row(string $key): ?array
     {
@@ -293,7 +299,7 @@ final class Features extends Component
     }
 
     /**
-     * @return list<array{key: string, name: string, kind: 'boolean'|'limit', wide: bool, siteOnly: bool, plan: bool|int, own: bool|int|null, value: bool|int, used: int|null, over: bool, extra: int}>
+     * @return list<array{key: string, name: string, kind: 'boolean'|'limit', wide: bool, siteOnly: bool, plan: bool|int, own: bool|int|null, note: array{reason: string|null, set_by: int|null, by: string|null, at: string}|null, value: bool|int, used: int|null, over: bool, extra: int}>
      */
     private function rows(): array
     {

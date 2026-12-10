@@ -196,7 +196,7 @@ it('lets only a super_admin set the bought languages for a website', function ()
         ->and(fn () => app(SiteFeatures::class)->override(lxStaff('billing'), $site, 'locales.extra', 2))->toThrow(AuthorizationException::class)
         ->and(lxLimit())->toBe(1);
 
-    app(SiteFeatures::class)->override(lxStaff('super_admin'), $site, 'locales.extra', 2);
+    app(SiteFeatures::class)->override(lxStaff('super_admin'), $site, 'locales.extra', 2, 'Khách mua thêm 2 ngôn ngữ');
     expect(lxLimit())->toBe(3);
 });
 

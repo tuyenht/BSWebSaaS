@@ -12,6 +12,10 @@ use Illuminate\Database\Eloquent\Model;
  * @property int $site_id
  * @property string $feature_key
  * @property mixed $value boolean grant or a numeric limit (jsonb)
+ * @property string|null $reason why the website has it (at most 500 characters); null on a row written before
+ *                               reasons were kept, or put back as such by «Hoàn tác»
+ * @property int|null $set_by the account that wrote it; null: the platform itself (a release step, an operator
+ *                            command) or an account that is gone
  */
 class SiteFeature extends Model
 {

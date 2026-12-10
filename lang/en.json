@@ -9872,6 +9872,7 @@
     "admin.psites.feat_used": "In use: :used",
     "admin.psites.feat_over": "Over the limit — only new ones are blocked",
     "admin.psites.feat_plan_line": "Plan gives: :plan",
+    "admin.psites.feat_own_reason": "Reason: :reason (:by, :at)",
     "admin.psites.feat_edit": "Edit",
     "admin.psites.feat_edit_aria": "Edit “:name”",
     "admin.psites.feat_clear": "Remove override — use the plan",

@@ -9872,6 +9872,7 @@
     "admin.psites.feat_used": "使用中: :used",
     "admin.psites.feat_over": "上限超過 — 新規追加のみ止めます",
     "admin.psites.feat_plan_line": "プランでは: :plan",
+    "admin.psites.feat_own_reason": "理由: :reason（:by、:at）",
     "admin.psites.feat_edit": "編集",
     "admin.psites.feat_edit_aria": "「:name」を編集",
     "admin.psites.feat_clear": "上書きを解除 — プランどおり",

@@ -56,7 +56,7 @@ it('sets an override, replaces it, and clearing it hands the website back to its
     $plan = Plan::query()->create(['key' => 'pro', 'name' => 'Pro']);
     PlanFeature::query()->create(['plan_id' => $plan->id, 'feature_key' => 'locales.max', 'value' => 2]);
     DB::table('tenants')->where('id', 1)->update(['plan_id' => $plan->id]);
-    $override = fn (bool|int|null $value) => app(Tenancy::class)->enter(1, fn () => app(OverrideSiteFeature::class)->handle('locales.max', $value));
+    $override = fn (bool|int|null $value) => app(Tenancy::class)->enter(1, fn () => app(OverrideSiteFeature::class)->handle('locales.max', $value, null, $value === null ? null : 'Khách cần thêm ngôn ngữ'));
 
     $override(5);
     expect(sfState(1, 'locales.max'))->toBe([5, 5]);
@@ -72,14 +72,14 @@ it('sets an override, replaces it, and clearing it hands the website back to its
 });
 
 it('keeps an override on its own website', function (): void {
-    app(Tenancy::class)->enter(1, fn () => app(OverrideSiteFeature::class)->handle('rbac.custom_roles', true));
+    app(Tenancy::class)->enter(1, fn () => app(OverrideSiteFeature::class)->handle('rbac.custom_roles', true, null, 'Khách thử nhóm quyền riêng'));
 
     expect(sfState(1, 'rbac.custom_roles'))->toBe([true, true])
         ->and(sfState(2, 'rbac.custom_roles'))->toBe([false, null]);
 });
 
 it('refuses a feature that does not exist, a value of the wrong kind, and a customer-wide feature', function (string $key, bool|int $value, string $reason): void {
-    $attempt = fn () => app(Tenancy::class)->enter(1, fn () => app(OverrideSiteFeature::class)->handle($key, $value));
+    $attempt = fn () => app(Tenancy::class)->enter(1, fn () => app(OverrideSiteFeature::class)->handle($key, $value, null, 'Thử'));
 
     expect($attempt)->toThrow(fn (FeatureChangeRejectedException $e) => expect($e->reason)->toBe($reason));
     expect(app(Tenancy::class)->enter(1, fn (): int => SiteFeature::query()->count()))->toBe(0);
@@ -98,10 +98,10 @@ it('puts a website’s own value back only while it has none, and says whether i
     $staff = sfStaff('super_admin');
     $site = Site::query()->findOrFail(1);
 
-    expect(app(SiteFeatures::class)->restore($staff, $site, 'locales.max', 4))->toBeTrue()
+    expect(app(SiteFeatures::class)->restore($staff, $site, 'locales.max', 4, ['reason' => 'Khách cần thêm ngôn ngữ', 'set_by' => $staff->id, 'at' => '2026-12-01T03:00:00+00:00']))->toBeTrue()
         ->and(sfState(1, 'locales.max'))->toBe([4, 4]);
 
-    expect(app(SiteFeatures::class)->restore($staff, $site, 'locales.max', 7))->toBeFalse()
+    expect(app(SiteFeatures::class)->restore($staff, $site, 'locales.max', 7, ['reason' => null, 'set_by' => null, 'at' => '2026-12-01T03:00:00+00:00']))->toBeFalse()
         ->and(sfState(1, 'locales.max'))->toBe([4, 4])
         ->and(AuditLog::query()->where('site_id', 1)->count())->toBe(1);
 });
@@ -110,7 +110,7 @@ it('lets platform staff who manage websites set and clear an override, and names
     $staff = sfStaff('super_admin');
     $site = Site::query()->findOrFail(1);
 
-    app(SiteFeatures::class)->override($staff, $site, 'locales.max', 4);
+    app(SiteFeatures::class)->override($staff, $site, 'locales.max', 4, 'Khách cần thêm ngôn ngữ');
     expect(sfState(1, 'locales.max'))->toBe([4, 4]);
 
     app(SiteFeatures::class)->clear($staff, $site, 'locales.max');
@@ -136,7 +136,7 @@ it('asks for the permission to grant features — managing websites is not enoug
     expect(fn () => app(SiteFeatures::class)->override($grant('platform.sites.manage'), $site, 'locales.max', 4))->toThrow(AuthorizationException::class);
     expect(sfState(1, 'locales.max'))->toBe([1, null]);
 
-    app(SiteFeatures::class)->override($grant('platform.entitlements.manage'), $site, 'locales.max', 4);
+    app(SiteFeatures::class)->override($grant('platform.entitlements.manage'), $site, 'locales.max', 4, 'Khách cần thêm ngôn ngữ');
     expect(sfState(1, 'locales.max'))->toBe([4, 4]);
 });
 

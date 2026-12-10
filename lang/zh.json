@@ -9872,6 +9872,7 @@
     "admin.psites.feat_used": "正在使用：:used",
     "admin.psites.feat_over": "超出上限 — 仅阻止新增",
     "admin.psites.feat_plan_line": "套餐规定：:plan",
+    "admin.psites.feat_own_reason": "原因：:reason（:by，:at）",
     "admin.psites.feat_edit": "修改",
     "admin.psites.feat_edit_aria": "修改“:name”",
     "admin.psites.feat_clear": "取消覆盖 — 按套餐",

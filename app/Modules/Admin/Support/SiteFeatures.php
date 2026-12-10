@@ -25,8 +25,9 @@ use Illuminate\Auth\Access\AuthorizationException;
  *
  * The rules of the change itself live in OverrideSiteFeature, which also writes the customer's
  * history row naming this person; a refused change throws its FeatureChangeRejectedException and
- * leaves no trail. The reason the person gives (the console's «Lý do ghi đè») goes into the audit
- * entry only: no table keeps it beside the value.
+ * leaves no trail. The reason the person gives (the console's «Lý do ghi đè») is kept on the value's
+ * row with who gave it (shown beside the value while it lasts), on the customer's history row and in
+ * the audit entry.
  */
 final readonly class SiteFeatures
 {
@@ -39,7 +40,7 @@ final readonly class SiteFeatures
      * @return bool|int|null the website's own value this replaced; null when it had none
      *
      * @throws AuthorizationException
-     * @throws FeatureChangeRejectedException unknown_feature · wrong_kind · customer_wide
+     * @throws FeatureChangeRejectedException unknown_feature · wrong_kind · customer_wide · reason_required · reason_too_long
      */
     public function override(User $actor, Site $site, string $key, bool|int $value, string $reason = ''): bool|int|null
     {
@@ -62,14 +63,20 @@ final readonly class SiteFeatures
     /**
      * «Hoàn tác» after «Bỏ ghi đè»: gives the website its own value back only while it still has none,
      * checked in the same transaction as the write, so a value another member set since then stays.
+     * The row comes back with the reason, who and when it had ($was: as the tab read it before the clear).
      * Whether the value went back.
+     *
+     * @param  array{reason: string|null, set_by: int|null, at: string}  $was
      */
-    public function restore(User $actor, Site $site, string $key, bool|int $value): bool
+    public function restore(User $actor, Site $site, string $key, bool|int $value, array $was): bool
     {
-        return $this->change($actor, $site, $key, $value, 'tenancy.site.feature_overridden', '', onlyIfNone: true) === true;
+        return $this->change($actor, $site, $key, $value, 'tenancy.site.feature_overridden', '', $was) === true;
     }
 
-    private function change(User $actor, Site $site, string $key, bool|int|null $value, string $action, string $reason = '', bool $onlyIfNone = false): bool|int|null
+    /**
+     * @param  array{reason: string|null, set_by: int|null, at: string}|null  $putBack  «Hoàn tác»: only while the website holds no value
+     */
+    private function change(User $actor, Site $site, string $key, bool|int|null $value, string $action, string $reason = '', ?array $putBack = null): bool|int|null
     {
         if (! $this->platform->isSuperAdmin($actor) && ! $this->platform->can($actor, 'platform.entitlements.manage')) {
             throw new AuthorizationException;
@@ -83,7 +90,9 @@ final readonly class SiteFeatures
 
         $reason = trim($reason);
 
-        return $this->tenancy->enter($siteId, function () use ($actor, $siteId, $key, $value, $action, $reason, $onlyIfNone): bool|int|null {
+        $onlyIfNone = $putBack !== null;
+
+        return $this->tenancy->enter($siteId, function () use ($actor, $siteId, $key, $value, $action, $reason, $putBack, $onlyIfNone): bool|int|null {
             // one change of this website's feature at a time, so «Hoàn tác» never lands on a value
             // another member is writing (a row lock cannot hold a row that is not there yet)
             OverrideSiteFeature::lock($key);
@@ -94,7 +103,7 @@ final readonly class SiteFeatures
             // What the website had before the change — its override, or what its plan gave it.
             $was = app(Entitlement::class)->featureValue($key);
 
-            $own = app(OverrideSiteFeature::class)->handle($key, $value, Cast::int($actor->getKey()));
+            $own = app(OverrideSiteFeature::class)->handle($key, $value, Cast::int($actor->getKey()), $reason === '' ? null : $reason, $putBack);
 
             Audit::record($action, [
                 'site_id' => $siteId,

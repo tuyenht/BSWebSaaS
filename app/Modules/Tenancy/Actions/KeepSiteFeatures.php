@@ -19,8 +19,8 @@ use Throwable;
  * The values a website with no plan is given so it keeps what it used before a feature key existed (a
  * release step names the keys and their values), and their removal once its customer is put on a plan.
  * Each value is a website's own value (OverrideSiteFeature, the single write path to `site_features`),
- * marked by REASON in the customer's history row; that row is how a kept value is told apart from one
- * staff set by hand.
+ * marked by REASON in the customer's history row (and kept on the value's row as its reason, with no
+ * person); the history row is how a kept value is told apart from one staff set by hand.
  *
  *  - fill(): inside the website's context, gives it each value it holds none of yet. The customer row is
  *    share-locked first (a plan change holds it first too), then «no plan» is read again, then the

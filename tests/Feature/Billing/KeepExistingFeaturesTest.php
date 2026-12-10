@@ -403,9 +403,9 @@ it('lets the plan decide once a customer with no plan is put on one, keeping eac
     // after the release, staff set two more of website a's values by hand (one turned off, then on again),
     // and someone changed one of website b's stored values without going through the override (no history row)
     app(Tenancy::class)->enter($a, function (): void {
-        app(OverrideSiteFeature::class)->handle('site.pages_max', 3);
-        app(OverrideSiteFeature::class)->handle('contact.floating', false);
-        app(OverrideSiteFeature::class)->handle('contact.floating', true);
+        app(OverrideSiteFeature::class)->handle('site.pages_max', 3, null, 'Thử');
+        app(OverrideSiteFeature::class)->handle('contact.floating', false, null, 'Thử');
+        app(OverrideSiteFeature::class)->handle('contact.floating', true, null, 'Thử');
     });
     $admin->table('site_features')->where('site_id', $b)->where('feature_key', 'sections.jobs')->update(['value' => 'false']);
     $staff = User::factory()->create();
@@ -499,14 +499,14 @@ it('leaves a kept value staff then grant again by hand when the plan is bought, 
 
     app(Tenancy::class)->enter($site, function () use ($staff): void {
         $override = app(OverrideSiteFeature::class);
-        $override->handle('module.catalog', true, $staff);   // staff grant the kept value by hand: recorded, theirs now
-        $override->handle('module.catalog', true, $staff);   // again: their own row is the latest, nothing more
-        $override->handle('sections.jobs', true);            // the console (no one named): nothing recorded, still kept
+        $override->handle('module.catalog', true, $staff, 'Khách mua thêm Sản phẩm');   // staff grant the kept value by hand: recorded, theirs now
+        $override->handle('module.catalog', true, $staff, 'Khách mua thêm Sản phẩm');   // again: their own row is the latest, nothing more
+        $override->handle('sections.jobs', true, null, 'Thử');                         // the console (no one named): nothing recorded, still kept
     });
     $byStaff = $rows()->where('actor_user_id', $staff)->get(['reason', 'meta']);
     expect($rows()->count())->toBe(4)
         ->and($byStaff)->toHaveCount(1)
-        ->and($byStaff[0]->reason)->toBeNull()
+        ->and($byStaff[0]->reason)->toBe('Khách mua thêm Sản phẩm')
         ->and(json_decode((string) $byStaff[0]->meta, true))->toMatchArray(['feature' => 'module.catalog', 'value' => true]);
 
     app(ChangeCustomerPlan::class)->handle(Tenant::query()->findOrFail($customer), Plan::query()->findOrFail($plan), 'Khách mua gói', $staff);
