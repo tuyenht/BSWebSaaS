@@ -3,14 +3,14 @@
 #     bash scripts/deploy/deploy.sh plan scripts/deploy/releases/6fe0e652-ea5d75f3.sh
 # Runs after 24423d1f-32b25c71.sh (release 30) and 32b25c71-6fe0e652.sh (release 31): step 0 stops unless prod is at
 # 6fe0e652.
-# Range (the rest is docs, CI and the release 31 file):
+# Range (the rest is docs, CI, the release 31 file and the engine's MIG_EDIT_OK, #1440):
 #   feat(admin): «Gửi sự kiện thử» checks a tracking tool's tag and connection (#1415) — no migration
 #   feat(tracking): each new lead goes to the website's own webhook, signed and SSRF-guarded (#1431) · fix(tracking):
 #     one webhook test waiting per website, a busy lead send waits out the lock (#1438) — Horizon: queue `tracking`
 #     moves to its own supervisor-tracking (timeout 40 s, 2 processes in production); no migration, no env key
 #   feat(editor): video options in «Chèn video» (#1425) — sanitizer keeps the frame-shape classes (dry run only)
 #   feat(tenancy): a website's features read from the plan it carries, sites.plan_id (#1430) — the PRE one-off below;
-#     also edits 2115_01_01_000000 (down() and comments only, after release 31's TARGET): see «Open» below
+#     also edits 2115_01_01_000000 (down() lock order, a lock-wait property, docblock, error text; up() unchanged): MIG_EDIT_OK below
 #   feat(tenancy): a customer's AI words pooled over its active websites (#1433) — read by rederive_plans
 #   feat(tenancy): the catalog's plan keys declared (#1434) · feat(forms): drawings and pictures follow the plan's
 #     attachments switch, switch shipped OFF (#1435) · feat(tenancy): the trial plan's keys (#1436) — the two one-offs
@@ -104,8 +104,8 @@ KEPT_BEFORE_2117_SQL="select count(*) from tenant_history where kind = 'feature_
 COMPOSED_HOLDERS_SQL="select (select count(*) from tenants t where exists (select 1 from billing_items i where i.plan_id = t.plan_id and i.kind = 'plan' and (exists (select 1 from billing_plan_items c where c.plan_item_id = i.id) or exists (select 1 from billing_item_grants g where g.item_id = i.id)))) + (select count(*) from sites s where exists (select 1 from billing_items i where i.plan_id = s.plan_id and i.kind = 'plan' and (exists (select 1 from billing_plan_items c where c.plan_item_id = i.id) or exists (select 1 from billing_item_grants g where g.item_id = i.id))))"
 KEPT_MISSING_SQL="select count(*) from plans p cross join unnest(array['sections.news','sections.services','sections.projects','sections.jobs','sections.documents','module.catalog','module.contacts','contact.floating','tracking.integrations','site.pages_max','forms.attachments']) k where not exists (select 1 from billing_items i where i.plan_id = p.id and i.kind = 'plan' and (exists (select 1 from billing_plan_items c where c.plan_item_id = i.id) or exists (select 1 from billing_item_grants g where g.item_id = i.id))) and not exists (select 1 from plan_features f where f.plan_id = p.id and f.feature_key = k)"
 # websites using a drawing/picture field (FormAttachments::inUse: a file field whose kind is not cv) that hold no
-# forms.attachments value, or hold only a planless kept one (latest history row = KeepSiteFeatures::REASON)
-ATTACH_USERS_MISSING_SQL="select count(*) from sites s where exists (select 1 from form_fields f where f.site_id = s.id and f.type = 'file' and coalesce(f.options->>'accept', '') <> 'cv') and (not exists (select 1 from site_features sf where sf.site_id = s.id and sf.feature_key = 'forms.attachments') or coalesce((select h.reason from tenant_history h where h.tenant_id = s.tenant_id and h.kind = 'feature_overridden' and h.meta->>'site' = s.ulid and h.meta->>'feature' = 'forms.attachments' order by h.id desc limit 1), '') = 'Giữ quyền đang dùng khi thêm khóa tính năng mới')"
+# forms.attachments value, or hold only a planless kept one (latest history row = KeepSiteFeatures::REASON, no actor)
+ATTACH_USERS_MISSING_SQL="select count(*) from sites s where exists (select 1 from form_fields f where f.site_id = s.id and f.type = 'file' and coalesce(f.options->>'accept', '') <> 'cv') and (not exists (select 1 from site_features sf where sf.site_id = s.id and sf.feature_key = 'forms.attachments') or (select h.reason = 'Giữ quyền đang dùng khi thêm khóa tính năng mới' and h.actor_user_id is null from tenant_history h where h.tenant_id = s.tenant_id and h.kind = 'feature_overridden' and h.meta->>'site' = s.ulid and h.meta->>'feature' = 'forms.attachments' order by h.id desc limit 1) is true)"
 # every customer and website on plan.free, removed ones and customers whose websites are all trashed included
 # (rederive only sees a customer with a live website)
 TRIAL_HOLDERS_SQL="select (select count(*) from tenants t join billing_items i on i.plan_id = t.plan_id where i.code = 'plan.free') + (select count(*) from sites s join billing_items i on i.plan_id = s.plan_id where i.code = 'plan.free')"
