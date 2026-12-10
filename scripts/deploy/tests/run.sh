@@ -139,6 +139,15 @@ Schedule::command('x:new')->daily();"; git -C "$SRC" add -A && gitc -m sched; SC
 branch t-env; w config/app.php "<?php return ['name' => env('APP_NAME', 'x'), 'k' => env('NEW_KEY', 'd')];"; git -C "$SRC" add -A && gitc -m env; ENVK=$(git -C "$SRC" rev-parse HEAD)
 branch t-worker; w deploy/media-worker/src/index.js "export default {};"; git -C "$SRC" add -A && gitc -m worker; WORKER=$(git -C "$SRC" rev-parse HEAD)
 branch t-perm; w app/Modules/Rbac/Registry/PermissionRegistry.php '<?php // a new permission'; git -C "$SRC" add -A && gitc -m perm; PERM=$(git -C "$SRC" rev-parse HEAD)
+# a migration prod already ran, edited after it shipped (its down() and docblock), beside a new one
+branch t-edit; w database/migrations/0001_01_01_000000_base.php "<?php /** down() hardened */ Schema::create('sites', fn (\$t) => \$t->id());"
+w database/migrations/2400_01_01_000000_new.php "<?php
+return new class extends Migration {
+    public function up(): void { Schema::create('fresh', fn (\$t) => \$t->id()); }
+};"
+git -C "$SRC" add -A && gitc -m edit; EDIT=$(git -C "$SRC" rev-parse HEAD)
+EDIT_SHA=$(git -C "$SRC" show "$EDIT:database/migrations/0001_01_01_000000_base.php" | sha256sum | cut -d' ' -f1)
+branch t-editdel; git -C "$SRC" rm -q database/migrations/0002_01_01_000000_more.php; gitc -m editdel; EDITDEL=$(git -C "$SRC" rev-parse HEAD)
 # outside a transaction: a column change and a CONCURRENTLY index in one file
 branch t-colconc; w database/migrations/2300_01_01_000000_add_col_and_idx.php "<?php
 return new class extends Migration {
@@ -736,6 +745,38 @@ fresh "$ENVK"; launch
 ok '[ "$RC" = 1 ] && says "thiếu khóa mới: NEW_KEY"' "a new env key missing on prod stops"
 fresh "$ENVK"; release 'ENV_DEFAULT_OK=(NEW_KEY)'; launch
 ok '[ "$RC" = 0 ]' "the same key allowed to default passes"
+
+echo "== an edited migration passes only with its exact bytes at TARGET pinned in MIG_EDIT_OK"
+plan_out() { OUT=$S/plan-$RANDOM.txt; ( export PATH="$STUB:$PATH" FAKE; bash "$SRC/scripts/deploy/deploy.sh" plan "$REL" ) > "$OUT" 2>&1; RC=$?; }
+ED_REL=('DECLARED=(migration)' 'MIGRATIONS=(2400_01_01_000000_new)')
+PIN="declare -gA MIG_EDIT_OK=([0001_01_01_000000_base]=\"$EDIT_SHA · down() hardened, up() unchanged\")"
+ZERO=$(printf '%064d' 0)
+fresh "$EDIT"; release "${ED_REL[@]}" "$PIN"; plan_out
+ok '[ "$RC" = 0 ] && says "migration sửa 0001_01_01_000000_base (đã chạy trên prod, không chạy lại)" && says "lý do: down() hardened, up() unchanged" && says "| +<?php /** down() hardened */"' "plan: an edit pinned with the right sha passes and prints its reason and its diff"
+ok 'says "OK   migration mới (theo thứ tự tên) = 2400_01_01_000000_new" && says "migration 2400_01_01_000000_new: [table]"' "plan: the new migration is checked as before; the accepted edit is not counted as a new one"
+release "${ED_REL[@]}" "${PIN/$EDIT_SHA/$ZERO}"; plan_out
+ok '[ "$RC" = 1 ] && says "DỪNG  migration-edit" && says "MIG_EDIT_OK ghi sha256 $ZERO, tệp ở ${EDIT:0:8} có sha256 $EDIT_SHA"' "a wrong sha stops and names the expected and the actual sha"
+release "${ED_REL[@]}"; plan_out
+ok '[ "$RC" = 1 ] && says "0001_01_01_000000_base.php  ← không có trong MIG_EDIT_OK"' "an unlisted edit stops"
+release "${ED_REL[@]}" "declare -gA MIG_EDIT_OK=([0001_01_01_000000_base]=\"$EDIT_SHA ·  \")"; plan_out
+ok '[ "$RC" = 1 ] && says "thiếu lý do"' "an empty reason stops"
+release "${ED_REL[@]}" "declare -gA MIG_EDIT_OK=([0001_01_01_000000_base]=\"$EDIT_SHA\")"; plan_out
+ok '[ "$RC" = 1 ] && says "không theo dạng"' "a value without its \"· reason\" part stops"
+release 'DECLARED=(migration)' 'MIGRATIONS=()' "$PIN"; plan_out
+ok '[ "$RC" = 1 ] && says "migration mới (theo thứ tự tên): được '"'"'2400_01_01_000000_new'"'"'"' "a pinned edit does not stand in for the new migration: it still needs its MIGRATIONS line"
+NEW_SHA=$(git -C "$SRC" show "$EDIT:database/migrations/2400_01_01_000000_new.php" | sha256sum | cut -d' ' -f1)
+release "${ED_REL[@]}" "declare -gA MIG_EDIT_OK=([0001_01_01_000000_base]=\"$EDIT_SHA · r\" [2400_01_01_000000_new]=\"$NEW_SHA · r\")"; plan_out
+ok '[ "$RC" = 1 ] && says "MIG_EDIT_OK nêu migration không bị sửa trong bản này: 2400_01_01_000000_new"' "a new migration pinned in MIG_EDIT_OK stops (edits only)"
+fresh "$EDITDEL"; release "declare -gA MIG_EDIT_OK=([0002_01_01_000000_more]=\"$EDIT_SHA · gone\")"; plan_out
+ok '[ "$RC" = 1 ] && says "trạng thái D"' "a deleted migration stops even when pinned"
+fresh "$EDIT"; release "${ED_REL[@]}" "$PIN"; launch
+ok '[ "$RC" = 0 ] && says "===== XONG" && head_is "$EDIT"' "a run with a pinned edit ends XONG (rc $RC)"
+[ "$RC" = 0 ] || tail -15 "$OUT"
+ok '[ "$(calls "MIGRATED 2400_01_01_000000_new")" = 1 ] && [ "$(calls "MIGRATED 0001_01_01_000000_base")" = 0 ] && [ "$(calls "MIGRATED")" = 1 ] && says "OK   migration chờ trên prod = tệp mới của bản này = 2400_01_01_000000_new"' "the run stages and migrates the new file only: the pinned edit is never run again"
+LOGF=$(ls "$RUNS"/*-run-*.log | head -1)
+ok 'grep -qF "lý do: down() hardened, up() unchanged" "$LOGF" && grep -qF "| +<?php /** down() hardened */" "$LOGF"' "the run log records the reason and the diff"
+fresh "$EDIT"; release "${ED_REL[@]}" "${PIN/$EDIT_SHA/$ZERO}"; launch
+ok '[ "$RC" = 1 ] && says "DỪNG (bước 1)" && says "có sha256 $EDIT_SHA" && head_is "$OLD" && [ "$(calls "pg_dump")" = 0 ]' "a wrong sha stops the run in step 1, before any dump or write"
 
 echo "== step 0 guards"
 fresh "$FULL"; echo '[{"event":"pull_request","status":"completed","conclusion":"success"}]' > "$FAKE/ci.json"; launch
