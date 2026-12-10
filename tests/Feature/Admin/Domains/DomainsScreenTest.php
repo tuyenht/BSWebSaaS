@@ -551,6 +551,18 @@ it('sends a help request to the support mailbox, notes it in the trail, and hold
     expect(dsTrail())->toBe(['tenancy.domain.help_requested', 'tenancy.domain.help_requested', 'tenancy.domain.help_requested']);
 });
 
+it('never lets a typed website or member name become a link or an image in the help mail', function (): void {
+    app()->setLocale('vi');
+    $mail = (new DomainHelpRequestNotification('[Bấm vào đây](https://lua-dao.test)', 'tencongty.vn', '![x](https://lua-dao.test/p.png)', 'lan@khach.test', []))
+        ->toMail(new AnonymousNotifiable);
+    $html = (string) $mail->render();
+
+    expect($html)->not->toContain('href="https://lua-dao.test')
+        ->and($html)->not->toContain('src="https://lua-dao.test')
+        ->and($html)->toContain('[Bấm vào đây](https://lua-dao.test)')
+        ->and($mail->subject)->toBe('Nhờ trỏ giúp tên miền tencongty.vn (website [Bấm vào đây](https://lua-dao.test))');
+});
+
 it('tells the site a name was taken until the member says they understood', function (): void {
     $owner = dsMember(1, 'owner');
     $notice = dsIn(1, fn () => SiteNotification::query()->create([
