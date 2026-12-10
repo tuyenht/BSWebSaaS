@@ -8,7 +8,7 @@ use App\Modules\Shared\Ai\TranslationContext;
 
 /**
  * One item an editor fills a language version of with AI, part by part (AiTranslationRun): a post or
- * page (Entries\EntryAiTranslation), a product (Catalog\ProductAiTranslation). It says what its saved
+ * page (Entries\EntryAiItem), a product (Catalog\ProductAiItem). It says what its saved
  * source version sends, how full each stored version is, and how a version is written; the run does
  * the rest (the plan, the size limits, the pause and busy guards, holding and charging the words, the
  * short fields, the report and the «AI vừa dịch — chưa kiểm» mark) the same way for every kind.

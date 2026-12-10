@@ -40,7 +40,7 @@ it('calls the catalog write actions only from the products list, the product edi
     expect($callers)->toBe([
         'app/Modules/Admin/Livewire/Catalog/Editor.php',
         'app/Modules/Admin/Livewire/Catalog/Index.php',
-        'app/Modules/Admin/Support/Catalog/ProductAiItem.php',      // the AI's version: made only by the editor, after its gate
+        'app/Modules/Admin/Support/Catalog/ProductAiItem.php',      // the AI's draft: made only by the editor, after its gate
         'app/Modules/Catalog/Console/PurgeTrashedProducts.php',     // nobody signed in: nobody to limit
     ]);
 });
@@ -57,7 +57,7 @@ it('touches products in the admin only in the known places', function (): void {
         'app/Modules/Admin/Livewire/Catalog/Editor.php',            // writes: asks the policy about the product
         'app/Modules/Admin/Livewire/Catalog/Index.php',             // writes: through products() / the list query
         'app/Modules/Admin/Navigation/AdminNav.php',               // asks the policy whether the reader may add a product, reads no rows
-        'app/Modules/Admin/Support/Catalog/ProductAiItem.php',     // writes the AI's version of the product the editor checked (update)
+        'app/Modules/Admin/Support/Catalog/ProductAiItem.php',     // writes the AI's draft of the product the editor checked (update)
         'app/Modules/Admin/Support/Catalog/ProductLangStates.php', // reads the editor's own product's versions (the bar), writes nothing
         'app/Modules/Admin/Support/Catalog/ProductListQuery.php',  // reads the list, narrowed by `within`
         'app/Modules/Admin/Support/MediaUsageLocator.php',         // reads names only

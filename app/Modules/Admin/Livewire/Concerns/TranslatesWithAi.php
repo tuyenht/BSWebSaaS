@@ -73,7 +73,7 @@ trait TranslatesWithAi
 
     /**
      * The run before any part is sent: the languages still empty among $codes, the words one sends, and
-     * how many to send at once (EntryAiTranslation::plan). Charges nothing.
+     * how many to send at once (AiTranslationRun::plan). Charges nothing.
      *
      * @return Plan
      */

@@ -19,6 +19,7 @@ use App\Modules\Catalog\Actions\RenameProduct;
 use App\Modules\Catalog\Exceptions\ProductEditRefused;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Models\ProductTranslation;
+use App\Modules\Catalog\Models\ProductTranslationDraft;
 use App\Modules\Catalog\Support\CatalogMode;
 use App\Modules\Catalog\Support\ProductGallery;
 use App\Modules\Catalog\Support\ProductPrice;
@@ -105,6 +106,13 @@ use Livewire\Component;
  * version, charged to the month's AI words exactly as the post editor's (Support\Catalog\ProductAiItem,
  * Support\Ai\AiTranslationRun), behind the same gate as a save (the catalog module, update on the
  * stored product); while the plan gives no AI words the bar shows the board's «Dịch — đang khóa».
+ *
+ * What AI writes is a DRAFT of that language (ProductTranslationDraft), never on the website. Opening
+ * that language opens the draft, marked «Bản nháp» in the "Đăng" card; «Lưu nháp» saves it keeping it a
+ * draft, and «Đăng» (publishDraft) copies it into the version visitors see in one transaction: the
+ * link's lock and its check in this language (a link taken leaves the draft as it was and says so on
+ * the field), the version, the address in this language while the product is published, then the draft
+ * deleted. A language the website no longer uses keeps its draft and cannot publish it.
  */
 #[Layout('admin::layouts.app')]
 final class Editor extends Component
@@ -291,6 +299,10 @@ final class Editor extends Component
     #[Locked]
     public string $status = 'draft';
 
+    /** The open language's version is a draft waiting for «Đăng» (ProductTranslationDraft), not the one visitors see. */
+    #[Locked]
+    public bool $langDraft = false;
+
     /**
      * Ordered gallery (product_images): index = position, index 0 = the primary image.
      * Held in component state like the entries block list, so create and edit share one
@@ -383,6 +395,9 @@ final class Editor extends Component
 
     /** The stored product this request's checks were asked about (authorizeEdit), read once per request. */
     private ?Product $checked = null;
+
+    /** Set for the length of «Đăng» on a language's draft (publishDraft): the save writes the visible version. */
+    private bool $publishingDraft = false;
 
     public function mount(?string $ulid = null, ?string $locale = null): void
     {
@@ -1091,6 +1106,42 @@ final class Editor extends Component
         $this->saveAs('draft');
     }
 
+    /**
+     * «Đăng» on a language's draft (another language than the default): what the form holds becomes the
+     * version visitors see, in one transaction (persistTranslation), and the draft is deleted. A field to
+     * fix, a link taken in this language or an address another page holds stops it: nothing is written
+     * and the draft stays. A language the website no longer uses keeps its draft and is refused here.
+     */
+    public function publishDraft(): void
+    {
+        $this->onTheForm();
+        $this->authorizeEdit();
+        abort_unless($this->langDraft && $this->translating(), 404);
+        if (! in_array($this->locale, app(SiteLocale::class)->enabled(), true)) {
+            $this->dispatch('bs-toast',
+                text: Cast::string(__('catalog.ed.draft_lang_off', ['lang' => LangBar::name($this->locale)])),
+                icon: Blade::render('<x-bs-admin::icon name="ri-error-warning" class="size-4" />'),
+                stay: true,
+                close: Cast::string(__('admin.close')),
+            );
+
+            return;
+        }
+        $this->publishingDraft = true;
+        try {
+            $saved = $this->commit(quiet: false);
+        } catch (ValidationException $e) {
+            $this->sayWhatToFix($e->validator->errors());
+
+            throw $e;
+        } finally {
+            $this->publishingDraft = false;
+        }
+        if (! $saved) {
+            $this->sayWhatToFix($this->shownErrors());
+        }
+    }
+
     private function saveAs(string $status): void
     {
         $this->onTheForm();
@@ -1709,10 +1760,15 @@ final class Editor extends Component
         $this->status = $product->status;
         $this->publishedAt = self::iso($product->published_at);
 
-        $translation = $product->translationFor($this->locale);
+        // another language with a draft waiting for «Đăng» opens the draft (what AI wrote, or a save there since)
+        $draft = $this->translating()
+            ? ProductTranslationDraft::query()->where('product_id', $product->id)->where('locale', $this->locale)->first()
+            : null;
+        $this->langDraft = $draft instanceof ProductTranslationDraft;
+        $translation = $draft ?? $product->translationFor($this->locale);
         $this->name = $this->slug = $this->description = $this->seoTitle = $this->seoDescription = '';
         $stored = '';
-        if ($translation instanceof ProductTranslation) {
+        if ($translation instanceof ProductTranslation || $translation instanceof ProductTranslationDraft) {
             $this->name = $translation->name;
             $this->slug = $translation->slug;
             $this->description = $translation->description ?? '';
@@ -1739,7 +1795,7 @@ final class Editor extends Component
         $this->videos = ProductVideos::clean($product->meta['videos'] ?? []);
         $this->videoError = '';
         $this->saved = $this->tracked();
-        // a language with no version yet has no page on the website
+        // a language with no version yet, or only a draft, has no page on the website
         $this->liveUrl = $this->status === 'published' && $translation instanceof ProductTranslation ? $this->address['base'].$this->slug : null;
     }
 
@@ -1868,7 +1924,11 @@ final class Editor extends Component
         $this->savedAt = self::iso($now);
         $this->publishedAt = self::iso($product->published_at);
         $this->fill($typed);
-        $this->liveUrl = $this->status === 'published' ? $this->address['base'].$this->slug : null;
+        if ($this->publishingDraft) {
+            // the draft is the version visitors see now (deleted by persistTranslation)
+            $this->langDraft = false;
+        }
+        $this->liveUrl = $this->status === 'published' && ! $this->langDraft ? $this->address['base'].$this->slug : null;
         if (! $this->keepsStoredSummary()) {
             $this->summaryStored = null;
             $this->summaryShown = '';
@@ -1889,6 +1949,10 @@ final class Editor extends Component
         if (! $quiet) {
             $time = app(SiteTime::class)->forDisplay($now)?->format('H:i') ?? '';
             $this->dispatch('bs-toast', text: match (true) {
+                // a language's draft: published, or saved keeping it a draft
+                $this->publishingDraft && $this->status === 'published' => __('catalog.ed.toast_lang_published', ['lang' => LangBar::name($this->locale), 'url' => $this->liveUrl]),
+                $this->publishingDraft => __('catalog.ed.toast_lang_published_hidden', ['lang' => LangBar::name($this->locale)]),
+                $this->langDraft => __('catalog.ed.toast_draft', ['time' => $time]),
                 $this->statusChangedElsewhere => __('catalog.ed.toast_status_elsewhere', ['status' => __('catalog.ed.chip_'.$this->status)]),
                 $this->status === 'published' && ! $wasLive => __('catalog.ed.toast_published', ['url' => $this->liveUrl]),
                 $this->status === 'published' => __('catalog.ed.toast_updated'),
@@ -1915,6 +1979,10 @@ final class Editor extends Component
         $live = $this->status === 'published';
         if (! $this->canEdit) {
             return ['secondary' => null, 'primary' => null, 'primaryAction' => 'publish', 'primaryIcon' => 'ri-global'];
+        }
+        if ($this->translating() && $this->langDraft) {
+            // a language's draft (what AI wrote): saved keeping it a draft, or published with «Đăng»
+            return ['secondary' => (string) __('catalog.ed.save_draft'), 'primary' => (string) __('catalog.ed.publish'), 'primaryAction' => 'publishDraft', 'primaryIcon' => 'ri-global'];
         }
         if ($this->translating()) {
             // another language's version: one button that saves it, the product's status kept (it is shared)
@@ -1991,7 +2059,12 @@ final class Editor extends Component
             $this->status === 'draft' => __('catalog.ed.leave_draft'),
             default => __('catalog.ed.leave_other'),
         };
-        $action = $this->status === 'published' ? __('catalog.ed.update') : ($this->status === 'archived' ? __('catalog.ed.save_plain') : __('catalog.ed.save_draft'));
+        $action = match (true) {
+            $this->langDraft => __('catalog.ed.save_draft'),
+            $this->status === 'published' => __('catalog.ed.update'),
+            $this->status === 'archived' => __('catalog.ed.save_plain'),
+            default => __('catalog.ed.save_draft'),
+        };
 
         return ['body' => $body, 'save' => __('catalog.ed.leave_save', ['action' => $action])];
     }
@@ -2024,11 +2097,13 @@ final class Editor extends Component
         }
 
         return [
-            'status' => $this->status,
-            'chip' => __('catalog.ed.chip_'.$this->status),
+            'status' => $this->langDraft ? 'draft' : $this->status,
+            'chip' => __('catalog.ed.chip_'.($this->langDraft ? 'draft' : $this->status)),
             'published' => $published !== null ? __('catalog.ed.pub_first', ['date' => $published]) : __('catalog.ed.pub_never'),
             'updated' => $updated ?? __('catalog.ed.sv_never'),
             'seen' => match (true) {
+                // the open language's draft: the card's pill and line are this version's, as a post's language is (board 07)
+                $this->langDraft => __('catalog.ed.seen_lang_draft', ['lang' => LangBar::name($this->locale)]),
                 $this->status === 'published' && $end !== null && ! $endPast => __('catalog.ed.seen_until', ['seen' => $seen, 'time' => $endShown]),
                 $this->status === 'archived' && $endPast => __('catalog.ed.seen_expired', ['time' => $endShown]),
                 default => $seen,
@@ -2384,7 +2459,8 @@ final class Editor extends Component
      * default), under the row lock persist() took: its words only, created by its first save. The
      * product's own fields (pictures, price, stock, sale, SKU, labels, categories, status) are never
      * written here, whatever the request holds: they show what is stored. A published product's address
-     * in this language is written with it.
+     * in this language is written with it. A language's draft is saved as a draft (no visible version,
+     * no address) until «Đăng», which writes the version and its address and deletes the draft.
      *
      * @throws ValidationException|RouteConflictException
      */
@@ -2404,19 +2480,27 @@ final class Editor extends Component
         ProductSearchWords::lock($product->site_id, $product->id);
 
         $summary = $this->keepsStoredSummary() ? $this->summaryStored : $this->summary;
-        $product->translations()->updateOrCreate(
-            ['locale' => $this->locale],
-            [
-                'name' => $this->name,
-                'slug' => $this->slug,
-                'description' => $this->description !== '' ? $this->description : null,
-                'summary' => $summary !== '' ? $summary : null,
-                'seo_title' => $this->seoTitle !== '' ? $this->seoTitle : null,
-                'seo_description' => $this->seoDescription !== '' ? $this->seoDescription : null,
-            ],
-        );
+        $words = [
+            'name' => $this->name,
+            'slug' => $this->slug,
+            'description' => $this->description !== '' ? $this->description : null,
+            'summary' => $summary !== '' ? $summary : null,
+            'seo_title' => $this->seoTitle !== '' ? $this->seoTitle : null,
+            'seo_description' => $this->seoDescription !== '' ? $this->seoDescription : null,
+        ];
+        if ($this->langDraft && ! $this->publishingDraft) {
+            // a language's draft stays a draft until «Đăng»: no visible version, no address
+            ProductTranslationDraft::query()->updateOrCreate(['product_id' => $product->id, 'locale' => $this->locale], $words);
+
+            return $product;
+        }
+        // «Đăng» on a draft: the link was locked and checked free in this language above (persist, validate)
+        $product->translations()->updateOrCreate(['locale' => $this->locale], $words);
         if ($product->status === self::PRODUCT_LIVE) {
             app(RouteSync::class)->syncProduct($product->id, $product->primaryCategory(), $this->locale, $this->slug);
+        }
+        if ($this->publishingDraft) {
+            ProductTranslationDraft::query()->where('product_id', $product->id)->where('locale', $this->locale)->delete();
         }
 
         return $product;

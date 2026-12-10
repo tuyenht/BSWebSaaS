@@ -52,7 +52,7 @@
 <div class="catalog-editor @container" data-catalog-editor>
     <x-bs-admin::editor-frame :title="$frame['title']" :crumbs="$frame['crumbs']" :description="$frame['description']" :guide="$frame['guide']"
                               :back-url="route('admin.catalog.index')" :back-label="__('catalog.ed.back_title')"
-                              :note="$note" :save-config="$saveConfig" :actions="$actions" target="save,publish,unpublish,toDraft"
+                              :note="$note" :save-config="$saveConfig" :actions="$actions" target="save,publish,publishDraft,unpublish,toDraft"
                               :preview="$frame['preview']" :preview-bar="false" :trash="$frame['trash']" :trash-hint="$frame['trash'] !== null ? __('catalog.menu_trash_hint') : null"
                               :name="$name !== '' ? $name : $frame['title']">
         {{-- the ⋮'s status moves (the board's): a published product can be taken off the website or put back
@@ -60,10 +60,10 @@
         @if ($editShared && $ulid !== null && in_array($status, ['published', 'archived'], true))
             <x-slot:menu>
                 @if ($status === 'published')
-                    <x-bs-admin::list.menu-item icon="ri-archive" wire:click="unpublish" wire:loading.attr="disabled" wire:target="save,publish,unpublish,toDraft">{{ __('catalog.ed.menu_unpublish') }}</x-bs-admin::list.menu-item>
+                    <x-bs-admin::list.menu-item icon="ri-archive" wire:click="unpublish" wire:loading.attr="disabled" wire:target="save,publish,publishDraft,unpublish,toDraft">{{ __('catalog.ed.menu_unpublish') }}</x-bs-admin::list.menu-item>
                     <span class="list-mwhy">{{ __('catalog.ed.menu_unpublish_hint') }}</span>
                 @endif
-                <x-bs-admin::list.menu-item icon="ri-draft" wire:click="toDraft" wire:loading.attr="disabled" wire:target="save,publish,unpublish,toDraft">{{ __('catalog.ed.menu_to_draft') }}</x-bs-admin::list.menu-item>
+                <x-bs-admin::list.menu-item icon="ri-draft" wire:click="toDraft" wire:loading.attr="disabled" wire:target="save,publish,publishDraft,unpublish,toDraft">{{ __('catalog.ed.menu_to_draft') }}</x-bs-admin::list.menu-item>
                 <span class="list-mwhy">{{ __($status === 'published' ? 'catalog.ed.menu_to_draft_hint_live' : 'catalog.ed.menu_to_draft_hint_archived') }}</span>
             </x-slot:menu>
         @endif
