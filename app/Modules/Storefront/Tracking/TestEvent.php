@@ -75,6 +75,9 @@ final readonly class TestEvent
     /** The lock key of each slot, followed by its number. */
     public const string WEBHOOK_SLOT_KEY = 'tracking-test:webhook:slot:';
 
+    /** The lock a website holds while one of its webhook tests waits, followed by its site id: one at a time. */
+    public const string WEBHOOK_SITE_KEY = 'tracking-test:webhook:site:';
+
     /**
      * How long a slot is held at most, also when the request is killed before it frees it: longer than a
      * test's worst case, the lookup's 20 s (SystemHostResolver) plus the POST's 5 s
@@ -128,8 +131,9 @@ final readonly class TestEvent
      * The send runs inside the admin's request, its lookup included: the system resolver's bound
      * (SystemHostResolver, about 10 s, 20 s for a host with no IPv4 answer) plus the 5 s POST, about
      * 25 s at worst for a receiver with a slow nameserver. IntegrationsSettings::TESTS_PER_MINUTE
-     * (5 a minute per website) limits how often a website can make the server wait like that, and
-     * at most WEBHOOK_SLOTS tests wait at once across the platform: when every slot is taken, nothing
+     * (5 a minute per website) limits how often a website can make the server wait like that; a
+     * website has one test waiting at a time, so it never holds more than one of the WEBHOOK_SLOTS
+     * that may wait at once across the platform. When its own test or every slot is taken, nothing
      * is sent and the member is asked to try again in a few minutes.
      *
      * @return array{outcome: TestEventOutcome, codes: list<string>}
@@ -146,16 +150,26 @@ final readonly class TestEvent
         $siteId = app(CurrentSite::class)->id();
         $body = LeadWebhookPayload::test((string) Str::ulid(), now(), (string) app(SiteResolver::class)->primaryHostFor($siteId));
 
-        $slot = self::webhookSlot();
-        if ($slot === null) {
-            Log::info('A webhook test waited: every test slot was taken.', ['site_id' => $siteId]);
+        $own = Cache::lock(self::WEBHOOK_SITE_KEY.$siteId, self::WEBHOOK_SLOT_SECONDS);
+        if (! $own->get()) {
+            Log::info('A webhook test waited: another test of this website was still waiting.', ['site_id' => $siteId]);
 
             return self::result(TestEventOutcome::Unreachable);
         }
         try {
-            $delivery = $this->webhooks->send($hook['url'], $hook['key'], $body, (string) Str::uuid());
+            $slot = self::webhookSlot();
+            if ($slot === null) {
+                Log::info('A webhook test waited: every test slot was taken.', ['site_id' => $siteId]);
+
+                return self::result(TestEventOutcome::Unreachable);
+            }
+            try {
+                $delivery = $this->webhooks->send($hook['url'], $hook['key'], $body, (string) Str::uuid());
+            } finally {
+                $slot->release();
+            }
         } finally {
-            $slot->release();
+            $own->release();
         }
         if ($delivery->outcome !== WebhookOutcome::Delivered) {
             Log::info('A webhook test was not taken.', ['site_id' => $siteId] + $delivery->logContext());

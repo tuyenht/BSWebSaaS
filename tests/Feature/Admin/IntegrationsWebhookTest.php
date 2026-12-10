@@ -45,6 +45,14 @@ beforeEach(function (): void {
     iwhResolve([IWH_IP]);
 });
 
+/** Whether nobody holds the lock $key, leaving it free afterwards. */
+function iwhFree(string $key): bool
+{
+    $lock = Cache::lock($key, 1);
+
+    return $lock->get() && $lock->release();
+}
+
 function iwhResolve(array $answers): void
 {
     app()->instance(HostResolver::class, new class($answers) implements HostResolver
@@ -342,6 +350,48 @@ it('lets at most two webhook tests wait on a receiver at once across the platfor
     Http::assertSentCount(1);
     $held[0]->release();
     expect(Cache::lock(TestEvent::WEBHOOK_SLOT_KEY.'0', 1)->get())->toBeTrue()
+        ->and(Cache::lock(TestEvent::WEBHOOK_SLOT_KEY.'1', 1)->get())->toBeTrue();
+});
+
+it('lets a website keep only one webhook test waiting, so it never holds both platform slots', function (): void {
+    iwhSave();
+    iwhServer();
+    Http::fake(['*' => Http::response('', 200)]);
+    $own = Cache::lock(TestEvent::WEBHOOK_SITE_KEY.'1', 30);
+    expect($own->get())->toBeTrue();
+
+    // a test of this website is still waiting (another tab, another member): nothing is sent
+    expect(iwhPage(fn (Testable $page) => [$page->call('sendTest', 'webhook')->get('toast'), $page->get('toastTone')]))
+        ->toBe(['Chưa gửi được tới địa chỉ nhận dữ liệu (không trả lời kịp hoặc đang lỗi). Hãy thử lại sau ít phút.', 'error']);
+    Http::assertNothingSent();
+    expect(iwhFree(TestEvent::WEBHOOK_SLOT_KEY.'0'))->toBeTrue()
+        ->and(iwhFree(TestEvent::WEBHOOK_SLOT_KEY.'1'))->toBeTrue();
+
+    // once it has ended, the next test sends and gives the website's turn back
+    $own->release();
+    expect(iwhPage(fn (Testable $page) => $page->call('sendTest', 'webhook')->get('toast')))
+        ->toBe('Đã gửi một khách liên hệ mẫu (đánh dấu là gửi thử) tới địa chỉ nhận dữ liệu, và địa chỉ đó đã nhận. Hãy mở Zapier, Make hoặc phần mềm của bạn để xem.');
+    Http::assertSentCount(1);
+    expect(Cache::lock(TestEvent::WEBHOOK_SITE_KEY.'1', 1)->get())->toBeTrue();
+});
+
+it('gives back the website turn and the platform slot when a webhook test breaks off', function (): void {
+    iwhSave();
+    iwhServer();
+    Http::fake(['*' => Http::response('', 200)]);
+    app()->instance(HostResolver::class, new class implements HostResolver
+    {
+        public function resolve(string $host): array
+        {
+            throw new RuntimeException('the lookup broke off');
+        }
+    });
+
+    expect(fn () => iwhPage(fn (Testable $page) => $page->call('sendTest', 'webhook')))->toThrow(RuntimeException::class);
+
+    Http::assertNothingSent();
+    expect(Cache::lock(TestEvent::WEBHOOK_SITE_KEY.'1', 1)->get())->toBeTrue()
+        ->and(Cache::lock(TestEvent::WEBHOOK_SLOT_KEY.'0', 1)->get())->toBeTrue()
         ->and(Cache::lock(TestEvent::WEBHOOK_SLOT_KEY.'1', 1)->get())->toBeTrue();
 });
 
