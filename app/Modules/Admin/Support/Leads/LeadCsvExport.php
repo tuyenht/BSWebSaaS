@@ -16,8 +16,10 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Collection as BaseCollection;
 
 /**
- * «Tải danh sách về máy»: the leads of a filter (status group, search, forms, time) as a CSV that
- * Excel opens with its Vietnamese intact (UTF-8 with a byte-order mark), one row per lead: its code,
+ * «Tải danh sách về máy»: the leads of a filter (status group, search, forms, time) as a text file that
+ * Excel opens in separate columns whatever the Windows regional format is (tab-separated, UTF-16LE
+ * with a byte-order mark: Excel splits such a file on tabs, where a comma file collapses into one
+ * column when the list separator is not a comma, as in Vietnamese), one row per lead: its code,
  * name, email, phone, form, page, the time it was sent (in the site's zone), its status and the rest
  * of its answers. Never a database id, nor the visitor's IP or browser.
  *
@@ -90,7 +92,7 @@ final readonly class LeadCsvExport
         [$forms, $list, $zone, $dayFormat, $ids, $default] = $read;
         $byId = $forms->keyBy('id');
 
-        fwrite($out, "\xEF\xBB\xBF");
+        fwrite($out, "\xFF\xFE"); // UTF-16LE byte-order mark; every byte after it is UTF-16LE (see put())
         $this->put($out, array_map(fn (string $key): string => Cast::string(__('leads.csv_'.$key)), ['ref', 'name', 'email', 'phone', 'form', 'page', 'sent', 'status', 'answers']));
 
         $written = 0;
@@ -208,11 +210,24 @@ final readonly class LeadCsvExport
     }
 
     /**
+     * One line: tab-separated and ending in CR LF (as Excel writes its own Unicode text), a cell with a
+     * tab, quote or line break quoted, then converted from UTF-8 to UTF-16LE (the row is built in
+     * memory first, so the response stream needs no filter).
+     *
      * @param  resource  $out
      * @param  list<string>  $cells
      */
     private function put($out, array $cells): void
     {
-        fputcsv($out, array_map(self::cell(...), $cells), ',', '"', '');
+        $buffer = fopen('php://memory', 'w+b');
+        if ($buffer === false) {
+            throw new \RuntimeException('Cannot open the memory buffer for a lead line.');
+        }
+        fputcsv($buffer, array_map(self::cell(...), $cells), "\t", '"', '', "\r\n");
+        rewind($buffer);
+        $line = (string) stream_get_contents($buffer);
+        fclose($buffer);
+
+        fwrite($out, mb_convert_encoding($line, 'UTF-16LE', 'UTF-8'));
     }
 }
