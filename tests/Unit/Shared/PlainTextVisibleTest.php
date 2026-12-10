@@ -18,3 +18,14 @@ it('counts only text a person can see', function (string $value, bool $visible):
     'punctuation' => ['—', true],
     'invalid UTF-8' => ["\xC3\x28", false],
 ]);
+
+it('counts only text a person can see in formatted text', function (string $html, bool $visible): void {
+    expect(PlainText::htmlHasVisible($html))->toBe($visible);
+})->with([
+    'an empty paragraph' => ['<p></p>', false],
+    'a no-break space entity' => ['<p>&nbsp;</p>', false],
+    'a zero-width space entity' => ['<p>&#8203;</p>', false],
+    'a byte-order mark' => ["<p>\u{FEFF}</p>", false],
+    'a word in bold' => ['<p><strong>Khoan</strong></p>', true],
+    'an escaped sign' => ['<p>&lt;50mm</p>', true],
+]);

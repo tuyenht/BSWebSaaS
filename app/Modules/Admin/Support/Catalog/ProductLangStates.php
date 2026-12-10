@@ -34,13 +34,16 @@ final class ProductLangStates
 {
     public const int FIELDS = 6;
 
+    /** Spaces and the invisible characters a field can hold (zero-width, joiners, direction marks, BOM, soft hyphen), as PlainText::hasVisible() reads them. */
+    private const string INVISIBLE = '\\s|[\\u00a0\\u00ad\\u200b-\\u200f\\u2028-\\u202f\\u205f-\\u2064\\u3000\\ufeff]';
+
     /** How many of the six are filled: each plain field holds a character other than a space; the description a word or a medium. */
-    private const string FILLED = "(regexp_replace(coalesce(name, ''), '\\s|\\u00a0', '', 'g') <> '')::int"
-        ." + (regexp_replace(coalesce(slug, ''), '\\s|\\u00a0', '', 'g') <> '')::int"
-        ." + (regexp_replace(coalesce(summary, ''), '\\s|\\u00a0', '', 'g') <> '')::int"
-        ." + (regexp_replace(coalesce(seo_title, ''), '\\s|\\u00a0', '', 'g') <> '')::int"
-        ." + (regexp_replace(coalesce(seo_description, ''), '\\s|\\u00a0', '', 'g') <> '')::int"
-        ." + (regexp_replace(coalesce(description, ''), '<[^>]*>|&nbsp;|\\s|\\u00a0', '', 'g') <> ''"
+    private const string FILLED = "(regexp_replace(coalesce(name, ''), '".self::INVISIBLE."', '', 'g') <> '')::int"
+        ." + (regexp_replace(coalesce(slug, ''), '".self::INVISIBLE."', '', 'g') <> '')::int"
+        ." + (regexp_replace(coalesce(summary, ''), '".self::INVISIBLE."', '', 'g') <> '')::int"
+        ." + (regexp_replace(coalesce(seo_title, ''), '".self::INVISIBLE."', '', 'g') <> '')::int"
+        ." + (regexp_replace(coalesce(seo_description, ''), '".self::INVISIBLE."', '', 'g') <> '')::int"
+        ." + (regexp_replace(coalesce(description, ''), '<[^>]*>|&nbsp;|&#8203;|".self::INVISIBLE."', '', 'g') <> ''"
         ." or coalesce(description, '') ~* '<(img|video|iframe)')::int";
 
     /**

@@ -831,6 +831,32 @@ it('charges nothing for a description the AI answered with nothing left once cle
     });
 });
 
+it('charges nothing for a description the AI answered with an invisible character only', function (): void {
+    paitOn();
+    // the short fields come back translated; the description comes back as a zero-width space in a paragraph
+    TextTranslationAgent::fake(fn (string $prompt): array => [
+        'translations' => array_map(fn (string $text): string => str_starts_with($text, '<') ? '<p>&#8203;</p>' : 'EN: '.$text, json_decode($prompt, true)),
+    ]);
+    $member = paitMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        paitLanguages('en');
+        $product = paitProduct();
+
+        $result = paitReturned(paitOpen($member, $product)->call('aiTranslate', 'en'));
+        $fields = AiWordQuota::words(array_slice(paitSent(), 0, 4));
+        expect($result['ok'])->toBeTrue()
+            ->and($result['words'])->toBe($fields)
+            ->and($result['lines'])->toBe(['Bản Tiếng Anh: dịch 4 đoạn chữ', __('entries.ai.r_left', ['count' => 1, 'lang' => 'Tiếng Việt'])])
+            // only the four short fields are paid for, never the description
+            ->and(paitUsed())->toBe($fields)
+            ->and($fields)->toBeLessThan(AiWordQuota::words(paitSent()))
+            // the description stays as the source has it, in Vietnamese, like any text that did not come back
+            ->and(paitDraft($product, 'en')?->description)->toBe('<p>Mũi khoan <strong>bền</strong></p>')
+            ->and(paitDraft($product, 'en')?->name)->toBe('EN: Mũi khoan hợp kim');
+    });
+});
+
 it('charges nothing for a short field the AI answered with invisible spaces only', function (): void {
     paitOn();
     // the name comes back as a no-break space and a zero-width space: nothing a person can see

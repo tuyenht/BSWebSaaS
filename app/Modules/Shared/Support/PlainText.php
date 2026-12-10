@@ -46,6 +46,12 @@ final class PlainText
         return preg_match('/[^\s\p{Z}\p{C}]/u', $value) === 1;
     }
 
+    /** Whether formatted text shows a word once its tags are removed and its entities (`&#8203;`) read as characters. */
+    public static function htmlHasVisible(string $html): bool
+    {
+        return self::hasVisible(html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+    }
+
     /** Whether the text holds an HTML tag or comment (`<b>`, `</i>`, `<!-- -->`); a bare `<` or `>` is not one. */
     public static function hasMarkup(string $value): bool
     {

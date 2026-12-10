@@ -16,6 +16,7 @@ use App\Modules\Catalog\Support\ProductSearchWords;
 use App\Modules\Shared\Ai\TranslationContext;
 use App\Modules\Shared\Ai\TranslationRole;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlainText;
 use App\Modules\Shared\Support\RichTextSanitizer;
 use App\Modules\Tenancy\Context\SiteIdentity;
 
@@ -205,7 +206,7 @@ final readonly class ProductAiItem implements AiTranslatable
     /** A description with no word and no picture, video or embed (ProductLangStates counts it as empty). */
     private static function blank(string $html): bool
     {
-        return trim((string) preg_replace('/<[^>]*>|&nbsp;|\s|\x{00a0}/u', '', $html)) === ''
+        return ! PlainText::htmlHasVisible($html)
             && preg_match('/<(img|video|iframe)/i', $html) !== 1;
     }
 

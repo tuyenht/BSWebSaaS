@@ -506,7 +506,7 @@ final readonly class BlockLayoutTranslation
             return false;
         }
 
-        return preg_replace('/[\s\x{00A0}\x{200B}]+/u', '', html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML5)) === '';
+        return ! PlainText::htmlHasVisible($html);
     }
 
     private static function freshId(): string
