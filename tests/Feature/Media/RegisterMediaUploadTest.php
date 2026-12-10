@@ -11,7 +11,7 @@ use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Storage;
 use League\Flysystem\Filesystem;
-use League\Flysystem\UnableToCopyFile;
+use League\Flysystem\UnableToWriteFile;
 
 /*
  * RegisterMediaUpload (DAM P1) — the REAL gate of the presigned direct-to-R2 flow. After the browser
@@ -38,7 +38,7 @@ function stageUpload(int $site, string $tempKey, string $contents): void
     Cache::put(PresignMediaUpload::ownershipKey($tempKey), $site, now()->addMinutes(5));
 }
 
-it('finalizes a valid upload: copies temp→content-hash key + stamps the site', function (): void {
+it('finalizes a valid upload: stores the bytes at the content-hash key + stamps the site', function (): void {
     $tempKey = '_incoming/a/01abc.png';
     stageUpload(1, $tempKey, pngContent());
 
@@ -152,14 +152,14 @@ it('throws when the temp key has no ownership record (expired/forged)', function
         ->toThrow(MediaRejectedException::class, 'upload_session_invalid');
 });
 
-it('writes NO row when the storage copy fails (orphan guard)', function (): void {
+it('writes NO row when storing the file fails (orphan guard)', function (): void {
     $fake = Storage::fake('r2');
     $tempKey = '_incoming/a/01fail.png';
     stageUpload(1, $tempKey, pngContent());
 
-    // A failed copy used to persist a row whose object never existed (a broken thumb in the picker).
+    // A failed write used to persist a row whose object never existed (a broken thumb in the picker).
     $driver = Mockery::mock(Filesystem::class, [$fake->getAdapter()])->makePartial();
-    $driver->shouldReceive('copy')->once()->andThrow(UnableToCopyFile::fromLocationTo($tempKey, 'a/library/fail.png'));
+    $driver->shouldReceive('write')->once()->andThrow(UnableToWriteFile::atLocation('a/library/fail.png'));
     Storage::set('r2', new FilesystemAdapter($driver, $fake->getAdapter(), ['throw' => false]));
 
     expect(fn () => app(Tenancy::class)->enter(1, fn () => app(RegisterMediaUpload::class)->handle($tempKey, 'fail.png')))
@@ -212,20 +212,62 @@ it('stores the master with headers from the sniffed type, never the ones the upl
     $tempKey = '_incoming/a/01html.png';
     stageUpload(1, $tempKey, pngContent());
 
-    // Record what the final copy asks the storage driver for, then let the real copy run.
+    // Record what the final write asks the storage driver for, then let the real write run.
     $seen = [];
     $driver = Mockery::mock(Filesystem::class, [$fake->getAdapter()])->makePartial();
-    $driver->shouldReceive('copy')->andReturnUsing(function (string $from, string $to, array $config = []) use (&$seen, $fake): void {
+    $driver->shouldReceive('write')->andReturnUsing(function (string $to, string $contents, array $config = []) use (&$seen, $fake): void {
         $seen[] = $config;
-        $fake->getDriver()->copy($from, $to, $config);
+        $fake->getDriver()->write($to, $contents, $config);
     });
     Storage::set('r2', new FilesystemAdapter($driver, $fake->getAdapter(), ['throw' => false]));
 
     $media = app(Tenancy::class)->enter(1, fn () => app(RegisterMediaUpload::class)->handle($tempKey, 'trang.png'));
 
     expect($seen)->toHaveCount(1)
-        ->and($seen[0])->toMatchArray(['MetadataDirective' => 'REPLACE', 'ContentType' => 'image/png'])
+        ->and($seen[0])->toMatchArray(['ContentType' => 'image/png'])
         ->and($media->storage_key)->toEndWith('.png');
+});
+
+it('stores the bytes it checked, never what the upload address holds a moment later', function (): void {
+    $tempKey = '_incoming/a/01swap.png';
+    stageUpload(1, $tempKey, pngContent());
+
+    // a second PUT on the still open address, right after the bytes were read for the check
+    $fake = Storage::disk('r2');
+    $driver = Mockery::mock(Filesystem::class, [$fake->getAdapter()])->makePartial();
+    $driver->shouldReceive('readStream')->andReturnUsing(function (string $path) use ($fake, $tempKey) {
+        $read = fopen('php://memory', 'r+b');
+        fwrite($read, $fake->getDriver()->read($path));
+        rewind($read);
+        if ($path === $tempKey) {
+            $fake->getDriver()->write($tempKey, str_repeat('x', 4096), []);
+        }
+
+        return $read;
+    });
+    Storage::set('r2', new FilesystemAdapter($driver, $fake->getAdapter(), ['throw' => false]));
+
+    $media = app(Tenancy::class)->enter(1, fn () => app(RegisterMediaUpload::class)->handle($tempKey, 'doi.png'));
+
+    expect(Storage::disk('r2')->get($media->storage_key))->toBe(pngContent())
+        ->and($media->size)->toBe(strlen(pngContent()))
+        ->and($media->hash)->toBe(hash('sha256', pngContent()));
+});
+
+it('measures the bytes it read, not only the size the address gave a moment before', function (): void {
+    $tempKey = '_incoming/a/01grow.png';
+    stageUpload(1, $tempKey, pngContent().str_repeat("\0", UploadMedia::MAX_KB * 1024));
+
+    // the HEAD saw a small file; a second PUT made it larger before the read
+    $fake = Storage::disk('r2');
+    $driver = Mockery::mock(Filesystem::class, [$fake->getAdapter()])->makePartial();
+    $driver->shouldReceive('fileSize')->andReturn(strlen(pngContent()));
+    Storage::set('r2', new FilesystemAdapter($driver, $fake->getAdapter(), ['throw' => false]));
+
+    expect(fn () => app(Tenancy::class)->enter(1, fn () => app(RegisterMediaUpload::class)->handle($tempKey, 'lon.png')))
+        ->toThrow(MediaRejectedException::class, 'too_large');
+    Storage::disk('r2')->assertMissing($tempKey);
+    expect(app(Tenancy::class)->enter(1, fn () => Media::query()->count()))->toBe(0);
 });
 
 it('marks a stored pdf as a download', function (): void {
