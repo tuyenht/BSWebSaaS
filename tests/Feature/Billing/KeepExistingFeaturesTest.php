@@ -5,8 +5,12 @@ use App\Modules\Admin\Support\Sites\SiteFeatureRows;
 use App\Modules\Billing\Console\KeepExistingFeatures;
 use App\Modules\Billing\Exceptions\CatalogChangeRejected;
 use App\Modules\Billing\Support\PlanComposition;
+use App\Modules\Forms\Components\FormComponent;
 use App\Modules\Forms\Models\Form;
+use App\Modules\Forms\Models\FormField;
+use App\Modules\Forms\Models\FormSubmission;
 use App\Modules\Forms\Models\FormSubmissionFile;
+use App\Modules\Forms\Support\FormFieldTypes;
 use App\Modules\Identity\Models\User;
 use App\Modules\Storefront\EdgeCache\PurgePlanEdgeCache;
 use App\Modules\Tenancy\Actions\AddPlanFeatures;
@@ -572,7 +576,7 @@ function kfSendFile(string $host, int $site, UploadedFile $file): int
     return app(Tenancy::class)->enter($site, fn (): int => FormSubmissionFile::query()->where('status', FormSubmissionFile::STORED)->count());
 }
 
-it('keeps drawings and pictures for every website whose forms take them, whatever its plan, and no plan bought later takes them back', function (): void {
+it('keeps drawings and pictures for every website with no plan whose forms take them, no plan bought later taking them back, and leaves a website on a plan to it', function (): void {
     $admin = DB::connection('pgsql_admin');
     Notification::fake();
     Storage::fake('leads');
@@ -596,46 +600,53 @@ it('keeps drawings and pictures for every website whose forms take them, whateve
     kfDomain($planlessUsing, 'd.test');
     kfQuoteForm($planlessUsing, '');                 // a field naming no kind: a drawing
     $planlessIdle = kfSite($none, null);
-    $trashedUsing = kfSite(kfCustomer($composed), $composed, trashed: true);
-    kfQuoteForm($trashedUsing, 'img');
+    $trashedPlanless = kfSite($none, null, trashed: true);
+    kfQuoteForm($trashedPlanless, 'img');
+    $trashedOnPlan = kfSite(kfCustomer($composed), $composed, trashed: true);
+    kfQuoteForm($trashedOnPlan, 'img');
 
     // the code checks the key before the release step has run: nobody's file box is drawn
     expect(kfSendFile('a.test', 1, $step()))->toBe(0);
 
-    // the websites using the kinds (1, the old plan's, the planless one, the trashed one) one value each;
-    // the old plan the 11 kept keys; the planless websites 10 (the key given already) + 11
-    expect(kfCount('billing:keep-existing-features', ['--dry-run' => true, '--in-use' => true]))->toBe('36')
-        // the key alone: the four websites, the old plan, the planless website using none
-        ->and(kfCount('billing:keep-existing-features', ['--dry-run' => true, '--in-use' => true, '--key' => ['forms.attachments']]))->toBe('6');
+    // the planless websites using the kinds (the live one, the trashed one) one value each; the old plan the
+    // 11 kept keys; the planless websites 10 each (the key given already) + 11; the websites on a plan nothing
+    expect(kfCount('billing:keep-existing-features', ['--dry-run' => true, '--in-use' => true]))->toBe('44')
+        // the key alone: the two websites, the old plan, the planless website using none
+        ->and(kfCount('billing:keep-existing-features', ['--dry-run' => true, '--in-use' => true, '--key' => ['forms.attachments']]))->toBe('4');
     [$code, $lines] = kfRun('billing:keep-existing-features', ['--in-use' => true]);
     expect($code)->toBe(0)
-        ->and($lines)->toBe(['Added 11 value(s) to 1 plan(s) from before the catalog and 21 value(s) to 2 website(s) with no plan; 4 website(s) keep the file kinds their forms use.', '36'])
+        ->and($lines)->toBe(['Added 11 value(s) to 1 plan(s) from before the catalog and 31 value(s) to 3 website(s) with no plan; 2 website(s) keep the file kinds their forms use.', '44'])
         ->and(kfCount('billing:keep-existing-features', ['--dry-run' => true, '--in-use' => true]))->toBe('0')
         ->and(kfCount('billing:keep-existing-features', ['--in-use' => true]))->toBe('0')
         ->and(kfCount('billing:keep-existing-features'))->toBe('0');
 
-    expect(kfSendFile('a.test', 1, $step()))->toBe(1)
-        ->and(kfSendFile('c.test', $onOld, $png()))->toBe(1)
+    // website 1's plan does not take drawings: hidden, not collected, the field and the lead kept
+    expect(kfSendFile('a.test', 1, $step()))->toBe(0)
+        ->and(app(Tenancy::class)->enter(1, fn () => FormSubmission::query()->count()))->toBe(2)
+        ->and(app(Tenancy::class)->enter(1, fn () => FormField::query()->where('key', 'drawing')->value('options')))->toBe(['accept' => 'cad'])
+        ->and(kfSendFile('c.test', $onOld, $png()))->toBe(1)       // the old plan takes them (the plan pass)
         ->and(kfSendFile('d.test', $planlessUsing, $step()))->toBe(1)
-        ->and(kfOwn(1))->toBe(['forms.attachments' => true])
-        ->and(kfOwn(2))->toBe([])                     // on a composed plan, using none: the catalog's answer
-        ->and(kfOwn($onOld))->toBe(['forms.attachments' => true])
-        ->and(kfOwn($trashedUsing))->toBe(['forms.attachments' => true])
+        ->and(kfOwn(1))->toBe([])                     // on a plan: the plan's answer, whatever the website uses
+        ->and(kfOwn(2))->toBe([])
+        ->and(kfOwn($onOld))->toBe([])
+        ->and(kfOwn($trashedOnPlan))->toBe([])
+        ->and(kfOwn($trashedPlanless)['forms.attachments'])->toBeTrue()
         ->and(PlanComposition::stored($old)['forms.attachments'])->toBeTrue()
         ->and(PlanComposition::stored($composed))->not->toHaveKey('forms.attachments');
     $reasons = $admin->table('tenant_history')->where('kind', 'feature_overridden')->whereRaw("meta->>'feature' = 'forms.attachments'")
         ->pluck('reason')->countBy()->all();
-    expect($reasons)->toBe([KeepSiteFeatures::IN_USE_REASON => 4, KeepSiteFeatures::REASON => 1]);
+    expect($reasons)->toBe([KeepSiteFeatures::IN_USE_REASON => 2, KeepSiteFeatures::REASON => 1]);
 
     // the customer with no plan buys the composed one: the website using drawings keeps them, the other
     // website's kept value goes, the plan decides
     app(ChangeCustomerPlan::class)->handle(Tenant::query()->findOrFail($none), Plan::query()->findOrFail($composed), 'Khách mua gói');
     expect(kfOwn($planlessUsing))->toBe(['forms.attachments' => true])
         ->and(kfOwn($planlessIdle))->not->toHaveKey('forms.attachments')
+        ->and(kfOwn($trashedPlanless))->toBe(['forms.attachments' => true])
         ->and(kfSendFile('d.test', $planlessUsing, $step()))->toBe(2);
 });
 
-it('gives a lasting value for the file kinds only when the run names --in-use', function (): void {
+it('gives a lasting value for the file kinds only when the run names --in-use, and only to a website with no plan', function (): void {
     $admin = DB::connection('pgsql_admin');
     // a plan the catalog composed without the key: customer 1 and its websites on it, website 1 takes drawings
     $composed = kfPlan('composed', ['users.max' => 10], ownItemGrants: ['users.max' => 10]);
@@ -665,11 +676,11 @@ it('gives a lasting value for the file kinds only when the run names --in-use', 
     expect($code)->toBe(1)->and($lines[0])->toStartWith('--in-use keeps forms.attachments')
         ->and($lasting())->toBe(0);
 
-    // with it: website 1, and the website with no plan, whose kept value becomes its own
-    expect(kfCount('billing:keep-existing-features', ['--dry-run' => true, '--in-use' => true]))->toBe('2')
-        ->and(kfCount('billing:keep-existing-features', ['--in-use' => true]))->toBe('2')
-        ->and(kfOwn(1))->toBe(['forms.attachments' => true])
-        ->and($lasting())->toBe(2)
+    // with it: the website with no plan, whose kept value becomes its own; website 1, on a plan, nothing
+    expect(kfCount('billing:keep-existing-features', ['--dry-run' => true, '--in-use' => true]))->toBe('1')
+        ->and(kfCount('billing:keep-existing-features', ['--in-use' => true]))->toBe('1')
+        ->and(kfOwn(1))->toBe([])
+        ->and($lasting())->toBe(1)
         ->and(kfCount('billing:keep-existing-features', ['--dry-run' => true, '--in-use' => true]))->toBe('0');
 });
 
@@ -703,4 +714,114 @@ it('keeps the file kinds of a website with no plan that added a drawing field af
     app(ChangeCustomerPlan::class)->handle(Tenant::query()->findOrFail($customer), Plan::query()->findOrFail($composed), 'Khách mua gói');
     expect(kfOwn($site))->toBe(['forms.attachments' => true])
         ->and(kfSendFile('d.test', $site, UploadedFile::fake()->createWithContent('banh-rang.step', "ISO-10303-21;\nHEADER;\n".str_repeat('x', 64))))->toBe(1);
+});
+
+it('leaves a website that added drawings through its plan to that plan: no lasting value, a move to a plan without the key hides the field without deleting it, and a plan with it shows it again', function (string $from): void {
+    $admin = DB::connection('pgsql_admin');
+    Notification::fake();
+    Storage::fake('leads');
+    config(['services.turnstile.secret_key' => '', 'services.turnstile.site_key' => '', 'forms.file_kinds' => ['cad', 'img'], 'forms.attachments_by_plan' => true]);
+    $step = fn (): UploadedFile => UploadedFile::fake()->createWithContent('banh-rang.step', "ISO-10303-21;\nHEADER;\n".str_repeat('x', 64));
+    $granting = match ($from) {
+        'a plan from before the catalog' => kfPlan('old', []),     // the plan pass gives it the key
+        'a composed plan granting the key' => kfPlan('shop', ['forms.attachments' => true, 'users.max' => 10], ownItemGrants: ['forms.attachments' => true]),
+        'the trial' => kfPlan('free', ['forms.attachments' => true, 'users.max' => 2], ownItemGrants: ['forms.attachments' => true]),
+    };
+    $biz = kfPlan('biz', ['users.max' => 10], ownItemGrants: ['users.max' => 10]);   // without the key, as biz and lpk
+    $ind = kfPlan('ind', ['forms.attachments' => true, 'users.max' => 10], ownItemGrants: ['forms.attachments' => true]);
+    $customer = Tenant::query()->findOrFail(1);
+    app(ChangeCustomerPlan::class)->handle($customer, Plan::query()->findOrFail($granting), 'Khách mua gói');
+    kfRun('billing:keep-existing-features', ['--key' => ['forms.attachments']]);   // the release adding the key
+
+    // the plan takes drawings: the website adds a field of that kind while the switch was off
+    app()->forgetScopedInstances();
+    expect(app(Tenancy::class)->enter(1, fn (): array => FormFieldTypes::addableFileKinds()))->toBe(['cad', 'img']);
+    kfQuoteForm(1, 'cad');
+
+    // the release turning the switch on: before the reload and after it, nothing lasting for a website on a plan
+    foreach ([1, 2] as $run) {
+        expect(kfCount('billing:keep-existing-features', ['--dry-run' => true, '--in-use' => true, '--key' => ['forms.attachments']]))->toBe('0');
+        [$code, $lines] = kfRun('billing:keep-existing-features', ['--in-use' => true, '--key' => ['forms.attachments']]);
+        expect($code)->toBe(0)->and($lines)->toBe(['Added 0 value(s) to 0 plan(s) from before the catalog and 0 value(s) to 0 website(s) with no plan; 0 website(s) keep the file kinds their forms use.', '0']);
+    }
+    expect(kfOwn(1))->toBe([])
+        ->and($admin->table('tenant_history')->where('reason', KeepSiteFeatures::IN_USE_REASON)->count())->toBe(0)
+        ->and(kfSendFile('a.test', 1, $step()))->toBe(1);
+
+    // a move to a plan without the key: staff see it go, the field is hidden and its files not kept, the
+    // field and every lead stay, and a later run still gives nothing
+    $preview = app(PlanChangePreview::class)->values([$granting, $biz]);
+    expect($preview[$granting]['forms.attachments'])->toBeTrue()
+        ->and($preview[$biz]['forms.attachments'])->toBeFalse();
+    app(ChangeCustomerPlan::class)->handle($customer, Plan::query()->findOrFail($biz), 'Khách đổi gói');
+    expect(kfSendFile('a.test', 1, $step()))->toBe(1);
+    app()->forgetScopedInstances();
+    app(Tenancy::class)->enter(1, function (): void {
+        expect(array_column(app(FormComponent::class)->data(['form_key' => 'quote'])['fields'], 'key'))->toBe(['name'])
+            ->and(FormField::query()->where('key', 'drawing')->value('options'))->toBe(['accept' => 'cad'])
+            ->and(FormSubmission::query()->count())->toBe(2);
+    });
+    expect(kfCount('billing:keep-existing-features', ['--dry-run' => true, '--in-use' => true, '--key' => ['forms.attachments']]))->toBe('0')
+        ->and(kfOwn(1))->toBe([]);
+
+    // a plan that takes them again: the same field is drawn and collected
+    app(ChangeCustomerPlan::class)->handle($customer, Plan::query()->findOrFail($ind), 'Khách đổi gói');
+    expect(kfSendFile('a.test', 1, $step()))->toBe(2);
+})->with(['a plan from before the catalog', 'a composed plan granting the key', 'the trial']);
+
+it('gives no lasting value to a website on a plan, its own or its customer\'s, read again inside the website\'s run', function (): void {
+    $admin = DB::connection('pgsql_admin');
+    $plan = kfPlan('composed', ['users.max' => 10], ownItemGrants: ['users.max' => 10]);
+    kfQuoteForm(1, 'cad');
+    $keep = fn (bool $dry): int => app(Tenancy::class)->enter(1, fn (): int => app(KeepSiteFeatures::class)->keepInUse(['forms.attachments' => true], $dry));
+
+    // the customer is put on a plan after the run listed the website as one with none
+    $admin->table('tenants')->where('id', 1)->update(['plan_id' => $plan]);
+    expect($keep(true))->toBe(0)->and($keep(false))->toBe(0)->and(kfOwn(1))->toBe([]);
+    // the website carries a plan of its own
+    $admin->table('tenants')->where('id', 1)->update(['plan_id' => null]);
+    $admin->table('sites')->where('id', 1)->update(['plan_id' => $plan]);
+    expect($keep(true))->toBe(0)->and($keep(false))->toBe(0)->and(kfOwn(1))->toBe([]);
+    // no plan at all: kept, once
+    $admin->table('sites')->where('id', 1)->update(['plan_id' => null]);
+    expect($keep(true))->toBe(1)->and($keep(false))->toBe(1)->and($keep(false))->toBe(0)
+        ->and(kfOwn(1))->toBe(['forms.attachments' => true]);
+});
+
+it('counts in the release gate exactly the websites whose drawing or picture fields the switch hides', function (): void {
+    // the release turning the switch on stops unless this is 0 before it migrates and after each keep run
+    $atRisk = "select count(*) from sites s join tenants t on t.id = s.tenant_id where exists (select 1 from form_fields f where f.site_id = s.id and f.type = 'file' and coalesce(f.options->>'accept', '') <> 'cv') and coalesce((select sf.value from site_features sf where sf.site_id = s.id and sf.feature_key = 'forms.attachments'), (select pf.value from plan_features pf where pf.plan_id = coalesce(s.plan_id, t.plan_id) and pf.feature_key = 'forms.attachments')) is distinct from 'true'::jsonb";
+    $admin = DB::connection('pgsql_admin');
+    config(['forms.file_kinds' => ['cad', 'cv', 'img'], 'forms.attachments_by_plan' => true]);
+    $without = kfPlan('biz', ['users.max' => 10], ownItemGrants: ['users.max' => 10]);
+    $with = kfPlan('ind', ['forms.attachments' => true], ownItemGrants: ['forms.attachments' => true]);
+    $none = kfCustomer(null);
+
+    $sites = [
+        'on a plan without the key' => [kfSite(kfCustomer($without), $without), 'cad', true],
+        'on a plan with the key' => [kfSite(kfCustomer($with), $with), 'img', false],
+        'no plan, kept value' => [kfSite($none, null), 'cad', false],
+        'no plan, no value yet' => [kfSite(kfCustomer(null), null), '', true],
+        'on a plan without the key, lasting value' => [kfSite(kfCustomer($without), $without), 'cad', false],
+        'staff turned it off on a plan with it' => [kfSite(kfCustomer($with), $with), 'img', true],
+        'CVs only' => [kfSite(kfCustomer($without), $without), 'cv', false],
+        'no file field' => [kfSite(kfCustomer($without), $without), null, false],
+    ];
+    foreach ($sites as [$site, $kind]) {
+        kfQuoteForm($site, $kind);
+    }
+    app(Tenancy::class)->enter($sites['no plan, kept value'][0], fn (): int => app(KeepSiteFeatures::class)->fill(['forms.attachments' => true], false));
+    app(Tenancy::class)->enter($sites['on a plan without the key, lasting value'][0], fn () => app(OverrideSiteFeature::class)->handle('forms.attachments', true, null, KeepSiteFeatures::IN_USE_REASON));
+    $admin->table('site_features')->insert(['site_id' => $sites['staff turned it off on a plan with it'][0], 'feature_key' => 'forms.attachments', 'value' => 'false', 'created_at' => now(), 'updated_at' => now()]);
+    // a trashed website reads its plan again once restored: counted as the restore would read it
+    $trashed = kfSite(kfCustomer($with), $with, trashed: true);
+    kfQuoteForm($trashed, 'cad');
+
+    $hidden = [];
+    foreach ($sites as $case => [$site, $kind]) {
+        app()->forgetScopedInstances();
+        $hidden[$case] = $kind !== null && $kind !== 'cv' && ! in_array($kind === '' ? 'cad' : $kind, app(Tenancy::class)->enter($site, fn (): array => FormFieldTypes::fileKinds()), true);
+    }
+    expect($hidden)->toBe(array_map(fn (array $row): bool => $row[2], $sites))
+        ->and((int) $admin->scalar($atRisk))->toBe(count(array_filter($hidden)))->toBe(3);
 });
