@@ -1,5 +1,6 @@
 <?php
 
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\File;
 
 /*
@@ -18,6 +19,14 @@ use Illuminate\Support\Facades\File;
  * table's name (`DB::table('subscriptions')`, `Rule::exists(...)`, `$table = ...`, optionally
  * `public.`-qualified or with an alias), (b) the name after FROM, JOIN, UPDATE, INTO, TABLE, REFERENCES
  * or TRUNCATE in SQL text (a comma list after FROM included), (c) an `exists:` / `unique:` rule.
+ * Two more ways in are closed: an Eloquent model outside Billing whose table is one of these (by its
+ * $table or by its class name alone: a model `Subscription` reads `subscriptions`), and a Billing
+ * constant or enum case holding a table's name used outside Billing (`BillingTables::SUBSCRIPTIONS`).
+ *
+ * What this scan cannot see (each would be a deliberate way round it, for a reviewer to stop): a name
+ * built at run time (`'subscr'.'iptions'`, a variable, sprintf, a config value), files other than PHP
+ * and Blade (JavaScript, .sql files), database/factories and database/migrations, a model that sets its
+ * table at run time (setTable) and SQL that is not inside a string token.
  *
  * The list grows with the tables of this series: billing_checkouts, billing_checkout_lines and
  * einvoices join it when their migrations do (a check below fails until they are listed).
@@ -118,6 +127,95 @@ function moneyTableScanFiles(): array
     return $files;
 }
 
+/**
+ * "Class: table" for every concrete Eloquent model under app/ outside Billing whose table is a money
+ * table. A file is loaded only when it declares the class its path names (so a file of functions is
+ * never included twice).
+ *
+ * @return list<string>
+ */
+function moneyTableModels(): array
+{
+    $billing = app_path('Modules/Billing').DIRECTORY_SEPARATOR;
+    $hits = [];
+    foreach (File::allFiles(app_path()) as $file) {
+        $path = $file->getPathname();
+        if ($file->getExtension() !== 'php' || str_ends_with($path, '.blade.php') || str_starts_with($path, $billing)) {
+            continue;
+        }
+        $name = $file->getFilenameWithoutExtension();
+        if (preg_match('/^\s*(?:(?:final|abstract|readonly)\s+)*class\s+'.preg_quote($name, '/').'\b/m', $file->getContents()) !== 1) {
+            continue;
+        }
+        $class = 'App\\'.str_replace('/', '\\', substr($file->getRelativePathname(), 0, -4));
+        if (! class_exists($class) || ! is_subclass_of($class, Model::class)) {
+            continue;
+        }
+        $reflection = new ReflectionClass($class);
+        if ($reflection->isAbstract()) {
+            continue;
+        }
+        $table = $reflection->newInstanceWithoutConstructor()->getTable();
+        if (in_array(preg_replace('/^public\./', '', $table), moneyTables(), true)) {
+            $hits[] = $class.': '.$table;
+        }
+    }
+
+    return $hits;
+}
+
+/**
+ * The Billing constants and enum cases that hold a money table's name, as `Class::NAME` (the short
+ * class name: how code outside the module writes it after a `use`).
+ *
+ * @return list<string>
+ */
+function moneyTableConstants(): array
+{
+    $found = [];
+    foreach (File::allFiles(app_path('Modules/Billing')) as $file) {
+        if ($file->getExtension() !== 'php' || str_ends_with($file->getFilename(), '.blade.php')) {
+            continue;
+        }
+        $class = 'App\\'.str_replace('/', '\\', substr(str_replace(app_path().'/', '', $file->getPathname()), 0, -4));
+        if (! class_exists($class) && ! enum_exists($class) && ! interface_exists($class) && ! trait_exists($class)) {
+            continue;
+        }
+        foreach ((new ReflectionClass($class))->getConstants() as $const => $value) {
+            $value = $value instanceof BackedEnum ? $value->value : $value;
+            if (is_string($value) && in_array(preg_replace('/^public\./', '', $value), moneyTables(), true)) {
+                $found[] = class_basename($class).'::'.$const;
+            }
+        }
+    }
+
+    return $found;
+}
+
+/**
+ * The constants of $constants that PHP code $source uses, comments left out.
+ *
+ * @param  list<string>  $constants
+ * @return list<string>
+ */
+function moneyTableConstantsUsedIn(string $source, array $constants): array
+{
+    $code = '';
+    foreach (token_get_all($source) as $token) {
+        if (! is_array($token)) {
+            $code .= $token;
+        } elseif (! in_array($token[0], [T_COMMENT, T_DOC_COMMENT, T_CONSTANT_ENCAPSED_STRING, T_ENCAPSED_AND_WHITESPACE, T_INLINE_HTML], true)) {
+            $code .= $token[1];
+        }
+    }
+
+    return array_values(array_filter($constants, static function (string $constant) use ($code): bool {
+        [$class, $name] = explode('::', $constant);
+
+        return preg_match('/(?<![A-Za-z0-9_])'.preg_quote($class, '/').'\s*::\s*'.preg_quote($name, '/').'(?![A-Za-z0-9_])/', $code) === 1;
+    }));
+}
+
 it('lists tables that a migration creates', function (): void {
     expect(array_values(array_diff(moneyTables(), moneyTablesMigrationsCreate())))->toBe([]);
 });
@@ -175,6 +273,33 @@ it('never names a money table outside the Billing module', function (): void {
     expect(count(array_filter($files, static fn (bool $blade): bool => ! $blade)))->toBeGreaterThan(500)
         ->and(count(array_filter($files)))->toBeGreaterThan(300)
         ->and($hits)->toBe([]);
+});
+
+it('has no model outside the Billing module on a money table', function (): void {
+    expect(moneyTableModels())->toBe([]);
+});
+
+it('catches a Billing constant that names a money table, used in code', function (): void {
+    $constants = ['BillingTables::SUBSCRIPTIONS'];
+
+    expect(moneyTableConstantsUsedIn("<?php\nDB::table(BillingTables::SUBSCRIPTIONS)->get();", $constants))->toBe($constants)
+        ->and(moneyTableConstantsUsedIn("<?php\n\$t = \\App\\Modules\\Billing\\Support\\BillingTables :: SUBSCRIPTIONS;", $constants))->toBe($constants)
+        ->and(moneyTableConstantsUsedIn("<?php\n// BillingTables::SUBSCRIPTIONS\n\$x = 'BillingTables::SUBSCRIPTIONS';", $constants))->toBe([])
+        ->and(moneyTableConstantsUsedIn("<?php\n\$x = BillingTables::SUBSCRIPTIONS_COUNT;", $constants))->toBe([]);
+});
+
+it('never uses a Billing constant that names a money table outside the Billing module', function (): void {
+    $constants = moneyTableConstants();
+    $hits = [];
+    if ($constants !== []) {
+        foreach (moneyTableScanFiles() as $path => $blade) {
+            foreach (moneyTableConstantsUsedIn(File::get($path), $constants) as $constant) {
+                $hits[] = str_replace(base_path().'/', '', $path).': '.$constant;
+            }
+        }
+    }
+
+    expect($hits)->toBe([]);
 });
 
 arch('Billing models are used by the Billing module only')
