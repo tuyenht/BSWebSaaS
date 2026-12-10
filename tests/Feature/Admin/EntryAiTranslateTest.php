@@ -194,6 +194,28 @@ it('translates written text through the sanitizer and stores it without a source
     });
 });
 
+it('charges nothing for written text the AI answered with nothing left once sanitized, keeping it in the source language', function (): void {
+    aitOn();
+    TextTranslationAgent::fake(fn (string $prompt): array => [
+        'translations' => array_map(fn (string $text): string => str_starts_with($text, '<') ? '<p>&nbsp;</p>' : 'EN: '.$text, json_decode($prompt, true)),
+    ]);
+    $member = aitMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        aitLanguages('en');
+        $post = aitPost($member);
+
+        $result = aitReturned(aitOpen($member, $post)->call('aiTranslate', 'en'));
+        expect($result['ok'])->toBeTrue()
+            ->and($result['lines'])->toBe(['Bản Tiếng Anh: dịch 1 đoạn chữ', __('entries.ai.r_left', ['count' => 1, 'lang' => 'Tiếng Việt'])])
+            // only the title is paid for
+            ->and($result['words'])->toBe(AiWordQuota::words(['Tin mới']))
+            ->and(aitUsed())->toBe(AiWordQuota::words(['Tin mới']))
+            ->and(aitVersion($post, 'en')->title)->toBe('EN: Tin mới')
+            ->and(aitVersion($post, 'en')->body['blocks'][0]['props']['html'])->toBe('<p>Xin chào <strong>bạn</strong></p>');
+    });
+});
+
 it('opens the version it filled again, marked «AI vừa dịch — chưa kiểm» with its report, until it is saved', function (): void {
     aitOn();
     aitFake();
@@ -764,5 +786,20 @@ it('refuses, calling nothing, a page that sends more characters than one call ma
         expect(aitReturned($c)['message'])->toBe(__('entries.ai.err_size', ['max' => '480']))
             ->and(aitUsed())->toBe(0);
         TextTranslationAgent::assertNeverPrompted();
+    });
+});
+
+it('writes a post\'s short fields on one line, as before, a line break in the source included', function (): void {
+    aitOn();
+    aitFake();
+    $member = aitMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        aitLanguages('en');
+        $page = aitPage($member);
+        EntryTranslation::query()->where('entry_id', $page->id)->where('locale', 'vi')->update(['excerpt' => "Một đoạn tóm tắt\n  dòng hai"]);
+
+        expect(aitReturned(aitOpen($member, $page)->call('aiTranslate', 'en'))['ok'])->toBeTrue()
+            ->and(aitVersion($page, 'en')?->excerpt)->toBe('EN: Một đoạn tóm tắt dòng hai');
     });
 });

@@ -610,7 +610,7 @@ it('leaves the language bar without busy bindings on a screen that never runs th
 });
 
 it('clears the busy state when a part is done, failed or cancelled (the run\'s script, exercised by tests/js/admin-ai-translate-pending.test.mjs)', function (): void {
-    $view = (string) file_get_contents(base_path('app/Modules/Admin/resources/views/livewire/entries/editor.blade.php'));
+    $view = (string) file_get_contents(base_path('app/Modules/Admin/resources/views/partials/ai-lang-bar.blade.php'));
 
     expect($view)->toContain('this.aiPending = [...plan.codes]')
         ->and($view)->toContain('.finally(() => this.aiDrop([code]))')

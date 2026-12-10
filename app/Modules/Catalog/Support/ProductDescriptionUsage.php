@@ -18,7 +18,8 @@ use Illuminate\Support\Facades\Log;
  * Written by the model events of ProductTranslation, so by every road that saves a
  * description (the product editor, the content pack, the promotion of old posts), in the transaction of
  * that save, and always from the descriptions of every language: saving one language never drops a
- * picture another one shows. The product row is locked first (ProductSearchWords::lock, the lock the
+ * picture another one shows. A language's draft waiting for «Đăng» (ProductTranslationDraft, whose
+ * events write them too) counts like a visible version: a picture placed only in a draft is in use. The product row is locked first (ProductSearchWords::lock, the lock the
  * save already holds), and the descriptions are read by a statement of their own after it, so two saves
  * of one product write one after the other. The descriptions themselves are only read.
  *
@@ -85,8 +86,11 @@ final class ProductDescriptionUsage
     {
         $ids = '{'.implode(',', $productIds).'}';
         $texts = [];
-        $described = DB::select('select product_id, description from product_translations where site_id = ? and product_id = any (?::bigint[]) and description ilike ? order by product_id, locale',
-            [$siteId, $ids, '%<img%']);
+        // the visible versions and the drafts waiting for «Đăng» alike
+        $described = DB::select('select product_id, locale, description from product_translations where site_id = ? and product_id = any (?::bigint[]) and description ilike ?'
+            .' union all select product_id, locale, description from product_translation_drafts where site_id = ? and product_id = any (?::bigint[]) and description ilike ?'
+            .' order by product_id, locale',
+            [$siteId, $ids, '%<img%', $siteId, $ids, '%<img%']);
         foreach ($described as $row) {
             $row = (array) $row;
             $texts[Cast::int($row['product_id'] ?? 0)][] = Cast::string($row['description'] ?? '');

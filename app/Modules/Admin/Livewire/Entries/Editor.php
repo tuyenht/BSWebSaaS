@@ -14,6 +14,7 @@ use App\Modules\Admin\Livewire\Concerns\StartsPageFromTemplate;
 use App\Modules\Admin\Livewire\Concerns\TranslatesPageCode;
 use App\Modules\Admin\Livewire\Concerns\TranslatesWithAi;
 use App\Modules\Admin\Livewire\Concerns\WithMediaLibraryPicker;
+use App\Modules\Admin\Support\Ai\AiTranslatable;
 use App\Modules\Admin\Support\Builder\ClientLayout;
 use App\Modules\Admin\Support\Categories\CategorySections;
 use App\Modules\Admin\Support\Entries\EntryAiTranslation;
@@ -296,6 +297,9 @@ final class Editor extends Component
 
     /** The cover's library row read in this request (the open reads it, the card draws it): one read. */
     private ?Media $coverRow = null;
+
+    /** The stored entry «Dịch bằng AI» fills, read once per request (aiItem). */
+    private ?Entry $aiEntry = null;
 
     /** Nobody else changed the stored cover since this form read it: set by persist(), read by the held save too. */
     private bool $coverStoredSame = true;
@@ -1487,7 +1491,7 @@ final class Editor extends Component
             static fn (string $code): string => route('admin.entries.edit', ['ulid' => $entry->ulid] + ($code !== $default ? ['locale' => $code] : [])),
             array_keys($this->aiMarks),
         );
-        $this->aiBar = $this->readAiBar($entry, $this->langBar);
+        $this->aiBar = $this->readAiBar(fn (): bool => $this->user()->can('update', $entry), $this->langBar);
     }
 
     /**
@@ -5456,6 +5460,45 @@ final class Editor extends Component
     private function resolveOrFail(string $ulid): Entry
     {
         return Entry::query()->where('ulid', $ulid)->firstOrFail();
+    }
+
+    /** «Dịch bằng AI» (TranslatesWithAi): the save path's gate. */
+    private function aiAuthorize(): void
+    {
+        $this->authorizeEditing();
+    }
+
+    /** «Dịch bằng AI»: the stored entry, read once per request. */
+    private function aiItem(): AiTranslatable
+    {
+        $this->aiEntry ??= $this->resolveOrFail(Cast::string($this->ulid));
+
+        return app(EntryAiTranslation::class)->item($this->aiEntry);
+    }
+
+    /** «Dịch bằng AI»: the blocks are counted apart from the fields the browser tracks. */
+    private function aiUnsaved(): bool
+    {
+        $this->blocksChanged = $this->blocksHash() !== ($this->saved['blocks'] ?? '') ? 1 : 0;
+
+        return $this->changeCount() > 0;
+    }
+
+    private function aiEditUrl(string $code): string
+    {
+        return route('admin.entries.edit', ['ulid' => $this->ulid, 'locale' => $code]);
+    }
+
+    private function aiRefreshBar(): void
+    {
+        $this->aiEntry ??= $this->resolveOrFail(Cast::string($this->ulid));
+        $this->readLangBar($this->aiEntry);
+    }
+
+    /** Posts and pages draw no plan lock: a plan with no AI words shows «Hết từ AI» (board 07). */
+    private function aiLockable(): bool
+    {
+        return false;
     }
 
     private function user(): User

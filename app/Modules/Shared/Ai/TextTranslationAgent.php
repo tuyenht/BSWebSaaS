@@ -79,7 +79,11 @@ final class TextTranslationAgent implements Agent, HasStructuredOutput
         if ($context === null) {
             return '';
         }
-        $page = $context->kind === 'post' ? 'post' : 'page';
+        $page = match ($context->kind) {
+            'post' => 'post',
+            'product' => 'product',
+            default => 'page',
+        };
         $lines = [];
         $site = 'The strings come from one '.$page.' of a website';
         if ($context->brand !== null && trim($context->brand) !== '') {

@@ -51,6 +51,8 @@ final class EdgeCachePurges
         'form_placements',
         // unpublished drafts and past versions: publishing one writes entries / entry_translations
         'entry_drafts', 'entry_revisions',
+        // a product language's draft waiting for «Đăng»: publishing it writes product_translations
+        'product_translation_drafts',
         // what visitors sent through a form, its words for the inbox search and the files sent with
         // it: the admin's inbox
         'form_submission_files', 'form_submissions', 'lead_search_terms',

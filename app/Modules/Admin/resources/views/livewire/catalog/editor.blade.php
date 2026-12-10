@@ -52,7 +52,7 @@
 <div class="catalog-editor @container" data-catalog-editor>
     <x-bs-admin::editor-frame :title="$frame['title']" :crumbs="$frame['crumbs']" :description="$frame['description']" :guide="$frame['guide']"
                               :back-url="route('admin.catalog.index')" :back-label="__('catalog.ed.back_title')"
-                              :note="$note" :save-config="$saveConfig" :actions="$actions" target="save,publish,unpublish,toDraft"
+                              :note="$note" :save-config="$saveConfig" :actions="$actions" target="save,publish,publishDraft,unpublish,toDraft"
                               :preview="$frame['preview']" :preview-bar="false" :trash="$frame['trash']" :trash-hint="$frame['trash'] !== null ? __('catalog.menu_trash_hint') : null"
                               :name="$name !== '' ? $name : $frame['title']">
         {{-- the ⋮'s status moves (the board's): a published product can be taken off the website or put back
@@ -60,10 +60,10 @@
         @if ($editShared && $ulid !== null && in_array($status, ['published', 'archived'], true))
             <x-slot:menu>
                 @if ($status === 'published')
-                    <x-bs-admin::list.menu-item icon="ri-archive" wire:click="unpublish" wire:loading.attr="disabled" wire:target="save,publish,unpublish,toDraft">{{ __('catalog.ed.menu_unpublish') }}</x-bs-admin::list.menu-item>
+                    <x-bs-admin::list.menu-item icon="ri-archive" wire:click="unpublish" wire:loading.attr="disabled" wire:target="save,publish,publishDraft,unpublish,toDraft">{{ __('catalog.ed.menu_unpublish') }}</x-bs-admin::list.menu-item>
                     <span class="list-mwhy">{{ __('catalog.ed.menu_unpublish_hint') }}</span>
                 @endif
-                <x-bs-admin::list.menu-item icon="ri-draft" wire:click="toDraft" wire:loading.attr="disabled" wire:target="save,publish,unpublish,toDraft">{{ __('catalog.ed.menu_to_draft') }}</x-bs-admin::list.menu-item>
+                <x-bs-admin::list.menu-item icon="ri-draft" wire:click="toDraft" wire:loading.attr="disabled" wire:target="save,publish,publishDraft,unpublish,toDraft">{{ __('catalog.ed.menu_to_draft') }}</x-bs-admin::list.menu-item>
                 <span class="list-mwhy">{{ __($status === 'published' ? 'catalog.ed.menu_to_draft_hint_live' : 'catalog.ed.menu_to_draft_hint_archived') }}</span>
             </x-slot:menu>
         @endif
@@ -74,9 +74,9 @@
             </div>
         @endunless
         @if (count($langBar) > 1)
-            {{-- The language bar (board 09): the version open and the state of every other; another version opens
-                 in this editor with its own link, through the unsaved-changes question, its name field focused. --}}
-            <x-bs-admin::lang-bar :langs="$langBar" :manage="$langManage" focus="catalog-name" />
+            {{-- The language bar (board 09) with «Dịch sang N ngôn ngữ» / «Dịch bản X», or «Dịch — đang khóa» while
+                 the plan gives no AI words; a version opens with its name field focused. --}}
+            @include('admin::partials.ai-lang-bar', ['focus' => 'catalog-name', 'planOn' => $mayOpenSettings, 'glyph' => 'size-[1.15em] shrink-0'])
         @endif
         <div class="grid min-w-0 items-start gap-4 @min-[64rem]:grid-cols-3"
              x-data="{ more: false, init() { try { this.more = JSON.parse(localStorage.getItem('bs-editor') || '{}').more === true } catch (e) {} }, setMore(on) { this.more = on; try { const o = JSON.parse(localStorage.getItem('bs-editor') || '{}') || {}; o.more = on; localStorage.setItem('bs-editor', JSON.stringify(o)) } catch (e) {} } }">
