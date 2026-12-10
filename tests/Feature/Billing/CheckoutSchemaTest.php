@@ -752,11 +752,21 @@ it('pins the guards to the system catalog', function (): void {
 
 it('rolls back and builds again', function (): void {
     $migration = require database_path('migrations/2122_01_01_000000_create_billing_checkouts.php');
-    $run = function (string $method) use ($migration): void {
+    // the invoices hold checkouts: they go first and come back last
+    $invoices = require database_path('migrations/2123_01_01_000000_create_einvoices.php');
+    $run = function (string $method) use ($migration, $invoices): void {
         $default = DB::getDefaultConnection();
         DB::setDefaultConnection('pgsql_admin');
         try {
-            DB::transaction(fn () => $migration->{$method}());
+            DB::transaction(function () use ($method, $migration, $invoices): void {
+                if ($method === 'down') {
+                    $invoices->down();
+                    $migration->down();
+                } else {
+                    $migration->up();
+                    $invoices->up();
+                }
+            });
         } finally {
             DB::setDefaultConnection($default);
         }
@@ -778,6 +788,7 @@ it('rolls back and builds again', function (): void {
     DB::setDefaultConnection('pgsql_admin');
     $admin->beginTransaction();
     try {
+        $invoices->down();
         $migration->down();
         $timeout = $admin->scalar("select current_setting('lock_timeout')");
     } finally {
