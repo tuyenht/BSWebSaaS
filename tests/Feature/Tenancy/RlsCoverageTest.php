@@ -9,26 +9,42 @@ use Illuminate\Support\Facades\DB;
  * table is covered automatically — a forgotten RLS on a new tenant table fails CI here.
  */
 
-it('enforces RLS + FORCE on every table that has a site_id column', function (): void {
-    $unprotected = DB::select(<<<'SQL'
+/*
+ * GLOBAL tables that legitimately carry a site_id column but are NOT RLS-protected
+ * (documented exceptions, design.md §17 D6). One list for both checks below, so they cannot drift:
+ *   • domains — the host resolver reads it BEFORE any tenant context exists.
+ *   • roles / model_has_roles / model_has_permissions — RBAC authz metadata
+ *     resolved during auth (outside any tenant tx), scoped IN-APP by the
+ *     spatie team key (= site_id); platform rows use sentinel site_id 0.
+ *   • audit_logs — append-only platform trail; best-effort writes may have
+ *     no tenant context, operators need cross-site visibility. Its monthly
+ *     tables (partitions of it) are the same table.
+ *   • reserved_site_codes — the platform's list of names no website code may be;
+ *     site_id only records which website owned an old media folder, read by the
+ *     media key trigger; the application role may only read it.
+ *   • subscriptions — what a customer pays for (signed by the owner 08/12/2026 16:11, the audit_logs
+ *     pattern, billing-pricing-spec §12.7 c): written by Billing on the platform host with no website
+ *     context, site_id NULL for an account's AI pack. Only the Billing module names the table
+ *     (tests/Arch/BillingMoneyTablesChokepointTest.php); the website-side reader filters site_id
+ *     itself; no endpoint takes its bigint id.
+ */
+const RLS_EXEMPT_SITE_ID_TABLES = [
+    'domains', 'roles', 'model_has_roles', 'model_has_permissions', 'audit_logs', 'reserved_site_codes',
+    'subscriptions',
+];
+
+/** The tables with a site_id column, outside the exceptions, that match $condition (SQL on pg_class c). */
+function siteIdTablesWhere(string $condition): array
+{
+    $exempt = implode(', ', array_fill(0, count(RLS_EXEMPT_SITE_ID_TABLES), '?'));
+
+    return array_map(fn ($r) => $r->relname, DB::select(<<<SQL
         select c.relname
         from pg_class c
         join pg_namespace n on n.oid = c.relnamespace
         where n.nspname = 'public'
           and c.relkind = 'r'
-          -- GLOBAL tables that legitimately carry a site_id column but are NOT
-          -- RLS-protected (documented exceptions):
-          --   • domains — the host resolver reads it BEFORE any tenant context exists.
-          --   • roles / model_has_roles / model_has_permissions — RBAC authz metadata
-          --     resolved during auth (outside any tenant tx), scoped IN-APP by the
-          --     spatie team key (= site_id); platform rows use sentinel site_id 0.
-          --   • audit_logs — append-only platform trail; best-effort writes may have
-          --     no tenant context, operators need cross-site visibility. Its monthly
-          --     tables (partitions of it) are the same table.
-          --   • reserved_site_codes — the platform's list of names no website code may be;
-          --     site_id only records which website owned an old media folder, read by the
-          --     media key trigger; the application role may only read it.
-          and c.relname not in ('domains', 'roles', 'model_has_roles', 'model_has_permissions', 'audit_logs', 'reserved_site_codes')
+          and c.relname not in ({$exempt})
           and not exists (select 1 from pg_inherits i where i.inhrelid = c.oid and i.inhparent = to_regclass('public.audit_logs'))
           and exists (
             select 1 from information_schema.columns col
@@ -36,43 +52,25 @@ it('enforces RLS + FORCE on every table that has a site_id column', function ():
               and col.table_name = c.relname
               and col.column_name = 'site_id'
           )
-          and (c.relrowsecurity = false or c.relforcerowsecurity = false)
+          and ({$condition})
         order by c.relname
-    SQL);
+    SQL, RLS_EXEMPT_SITE_ID_TABLES));
+}
 
-    expect(array_map(fn ($r) => $r->relname, $unprotected))->toBe([]);
+it('enforces RLS + FORCE on every table that has a site_id column', function (): void {
+    expect(siteIdTablesWhere('c.relrowsecurity = false or c.relforcerowsecurity = false'))->toBe([]);
 });
 
 it('has at least one isolation policy on every tenant table', function (): void {
-    $withoutPolicy = DB::select(<<<'SQL'
-        select c.relname
-        from pg_class c
-        join pg_namespace n on n.oid = c.relnamespace
-        where n.nspname = 'public'
-          and c.relkind = 'r'
-          -- GLOBAL tables that legitimately carry a site_id column but are NOT
-          -- RLS-protected (documented exceptions):
-          --   • domains — the host resolver reads it BEFORE any tenant context exists.
-          --   • roles / model_has_roles / model_has_permissions — RBAC authz metadata
-          --     resolved during auth (outside any tenant tx), scoped IN-APP by the
-          --     spatie team key (= site_id); platform rows use sentinel site_id 0.
-          --   • audit_logs — append-only platform trail; best-effort writes may have
-          --     no tenant context, operators need cross-site visibility. Its monthly
-          --     tables (partitions of it) are the same table.
-          --   • reserved_site_codes — the platform's list of names no website code may be;
-          --     site_id only records which website owned an old media folder, read by the
-          --     media key trigger; the application role may only read it.
-          and c.relname not in ('domains', 'roles', 'model_has_roles', 'model_has_permissions', 'audit_logs', 'reserved_site_codes')
-          and not exists (select 1 from pg_inherits i where i.inhrelid = c.oid and i.inhparent = to_regclass('public.audit_logs'))
-          and exists (
-            select 1 from information_schema.columns col
-            where col.table_schema = 'public'
-              and col.table_name = c.relname
-              and col.column_name = 'site_id'
-          )
-          and not exists (select 1 from pg_policy p where p.polrelid = c.oid)
-        order by c.relname
-    SQL);
+    expect(siteIdTablesWhere('not exists (select 1 from pg_policy p where p.polrelid = c.oid)'))->toBe([]);
+});
 
-    expect(array_map(fn ($r) => $r->relname, $withoutPolicy))->toBe([]);
+it('still sees the tables it checks, and each exception exists', function (): void {
+    $tables = DB::table('pg_tables')->where('schemaname', 'public')->whereIn('tablename', RLS_EXEMPT_SITE_ID_TABLES)->pluck('tablename')->all();
+    sort($tables);
+    $listed = RLS_EXEMPT_SITE_ID_TABLES;
+    sort($listed);
+
+    expect(siteIdTablesWhere('true'))->toContain('entries', 'media')
+        ->and($tables)->toBe($listed);
 });
