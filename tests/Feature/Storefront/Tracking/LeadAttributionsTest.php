@@ -41,6 +41,9 @@ beforeEach(function (): void {
 });
 
 /** Posts the contact form of $host from the page $referer (none when null), as a visitor's browser would. */
+/** The headers of a visitor who granted ads consent. */
+const LAT_ADS = ['Cookie' => 'bs_consent=v1.010'];
+
 function latPost(?string $referer, array $headers = [], string $host = 'a.test', array $extra = []): void
 {
     test()->withHeaders(array_filter([
@@ -68,7 +71,7 @@ function latLead(int $siteId = 1): FormSubmission
 
 it('keeps the click ids and campaign of the page the lead was sent from, with its event id', function (): void {
     latPost('http://a.test/san-pham/do-ga?utm_source=google&utm_medium=cpc&utm_campaign=Khuy%E1%BA%BFn%20m%C3%A3i&utm_term=%C4%91%E1%BB%93+g%C3%A1&utm_content=banner-1'
-        .'&gclid='.LAT_GCLID.'&fbclid='.LAT_FBCLID.'&ttclid='.LAT_TTCLID.'&email=khach%40example.test&q=b%C3%AD+m%E1%BA%ADt#form');
+        .'&gclid='.LAT_GCLID.'&fbclid='.LAT_FBCLID.'&ttclid='.LAT_TTCLID.'&email=khach%40example.test&q=b%C3%AD+m%E1%BA%ADt#form', LAT_ADS);
 
     $lead = latLead();
     $rows = latRows();
@@ -78,7 +81,7 @@ it('keeps the click ids and campaign of the page the lead was sent from, with it
         ->and($row->form_submission_id)->toBe($lead->id)
         ->and([$row->gclid, $row->fbclid, $row->ttclid])->toBe([LAT_GCLID, LAT_FBCLID, LAT_TTCLID])
         ->and($row->first_touch)->toBeNull()
-        ->and($row->consent_ads)->toBeFalse()
+        ->and($row->consent_ads)->toBeTrue()
         ->and($row->event_id)->toBe(LeadConversions::eventId($lead->ulid))
         ->and($row->created_at)->not->toBeNull();
     // exactly these keys: no host, no other query key, no fragment
@@ -90,7 +93,7 @@ it('keeps the click ids and campaign of the page the lead was sent from, with it
 });
 
 it('keeps a lead with only a click id, or only a campaign tag', function (string $query, ?string $gclid, array $touch): void {
-    latPost('https://a.test/lien-he?'.$query);
+    latPost('https://a.test/lien-he?'.$query, LAT_ADS);
 
     $row = latRows()[0] ?? null;
     expect($row)->not->toBeNull()
@@ -120,6 +123,21 @@ it('keeps no row when the page is not the website’s own or has no source', fun
     'a Referer over 8 KB' => ['http://a.test/lien-he?utm_source=google&pad='.str_repeat('a', 8200)],
 ]);
 
+it('keeps no ad click id without the visitor’s ads consent, and no row when a click id was all there was', function (array $headers): void {
+    latPost('http://a.test/lp?utm_source=google&gclid='.LAT_GCLID.'&fbclid='.LAT_FBCLID.'&ttclid='.LAT_TTCLID, $headers);
+    latPost('http://a.test/lp?gclid='.LAT_GCLID, $headers);
+
+    $rows = latRows();
+    expect($rows)->toHaveCount(1)
+        ->and([$rows[0]->gclid, $rows[0]->fbclid, $rows[0]->ttclid])->toBe([null, null, null])
+        ->and($rows[0]->consent_ads)->toBeFalse()
+        ->and($rows[0]->last_touch)->toEqualCanonicalizing(['utm_source' => 'google', 'path' => '/lp']);
+})->with([
+    'no consent cookie' => [[]],
+    'analytics only' => [['Cookie' => 'bs_consent=v1.100']],
+    'granted, but the browser sends GPC' => [['Cookie' => 'bs_consent=v1.111', 'Sec-GPC' => '1']],
+]);
+
 it('keeps no row for spam, even from a page with a source', function (): void {
     latPost('http://a.test/?utm_source=google&gclid='.LAT_GCLID, extra: ['company_website' => 'bot.example']);
 
@@ -128,7 +146,7 @@ it('keeps no row for spam, even from a page with a source', function (): void {
 });
 
 it('leaves out a click id of any other shape', function (string $param): void {
-    latPost('http://a.test/?utm_source=google&'.$param);
+    latPost('http://a.test/?utm_source=google&'.$param, LAT_ADS);
 
     $row = latRows()[0];
     expect([$row->gclid, $row->fbclid, $row->ttclid])->toBe([null, null, null])
@@ -159,7 +177,7 @@ it('cleans and bounds each campaign tag and the path', function (string $query, 
 ]);
 
 it('keeps the visitor’s ads consent as the lead’s conversion reads it', function (string $cookies, array $headers, bool $ads): void {
-    latPost('http://a.test/?gclid='.LAT_GCLID, ['Cookie' => $cookies, ...$headers]);
+    latPost('http://a.test/?utm_source=google&gclid='.LAT_GCLID, ['Cookie' => $cookies, ...$headers]);
 
     expect(latRows()[0]->consent_ads)->toBe($ads);
 })->with([
@@ -213,7 +231,7 @@ it('keeps the visitor’s lead when the write fails before it reaches the databa
         }
     });
 
-    test()->withHeaders(['Referer' => 'http://a.test/?gclid='.LAT_GCLID])
+    test()->withHeaders(['Referer' => 'http://a.test/?utm_source=google&gclid='.LAT_GCLID])
         ->post('http://a.test/forms/contact', ['name' => 'Khách', 'email' => 'khach@example.test', 'message' => 'Báo giá'])
         ->assertRedirect()->assertSessionHas('form_success');
 

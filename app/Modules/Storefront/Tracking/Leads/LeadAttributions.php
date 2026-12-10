@@ -21,7 +21,8 @@ use Throwable;
  *  - Only the five utm keys and the page's path are kept (last_touch); no host, no other query key
  *    (a query may carry what a visitor typed elsewhere), no fragment. Each value is UTF-8, without
  *    control characters, at most 255 characters; the path at most 512, else left out.
- *  - A click id is kept only in the shape its column allows, else left out.
+ *  - A click id is kept only in the shape its column allows, else left out, and only when the visitor
+ *    had granted ads consent: without it the id could never go to its platform, so it is not kept.
  *  - Neither a click id nor a utm key → no row.
  *  - first_touch stays empty: keeping the visit's first campaign needs a cookie, which needs the
  *    visitor's consent first.
@@ -49,6 +50,11 @@ final readonly class LeadAttributions
     {
         try {
             $source = self::source($page);
+            if ($source !== null && ! $adsConsent) {
+                $source['click_ids'] = array_fill_keys(self::CLICK_IDS, null);
+                // with the click ids gone, a page without a campaign tag has no source left (its path alone is none)
+                $source = array_intersect_key($source['last_touch'], array_flip(self::UTM_KEYS)) === [] ? null : $source;
+            }
             // never outside the request's site transaction: with no transaction there is no site in the database's context
             if ($source === null || DB::transactionLevel() === 0) {
                 return;

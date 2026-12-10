@@ -15,13 +15,14 @@ use Illuminate\Support\Facades\DB;
  *    form_submission_files: form_submissions has no (site_id, id) key, and adding one to that big
  *    table is a decision of its own; the writer takes the lead under the site's RLS and the policy
  *    below refuses a row of another site.
- *  - site_id CASCADE (D4). Websites are soft-deleted, never deleted for good, so no index leads with
- *    it (ForeignKeyIndexCoverageTest lists it with the other children of sites). No site_id-led index
- *    yet: nothing reads a website's attributions by click id or by time today. The click ids are real
- *    columns (not jsonb) so that the screen or export that will filter on them gets its
- *    (site_id, <id>) index when its query exists.
+ *  - site_id CASCADE (D4), with the website's index (site_id, created_at): a website's sources by
+ *    time, newest first, the shape of the lead list and of a later export, and the site's own key.
+ *    The click ids are real columns (not jsonb) so that a screen or upload that filters on one gets
+ *    its (site_id, <id>) index when that query exists.
  *  - gclid / fbclid / ttclid: an ad platform's click id, 1–255 characters of letters, digits, `_`,
- *    `-` and `.`; anything else is never stored (the writer drops it, the CHECK refuses it).
+ *    `-` and `.`; anything else is never stored (the writer drops it, the CHECK refuses it). Kept
+ *    only when the visitor had granted ads consent: an ad identifier with no consent could never be
+ *    sent to its platform, so it is not kept at all (data minimisation).
  *  - last_touch: the campaign of the page the form was sent from, a jsonb object of the present utm_*
  *    keys and the page's path; first_touch: the visit's first campaign, NULL until the consent banner
  *    lets a cookie keep it. Each an object of at most 8 KB as text.
@@ -29,7 +30,8 @@ use Illuminate\Support\Facades\DB;
  *    as the lead's conversion), so that a later upload to an ad platform knows what it may send.
  *  - event_id: the lead's event id (LeadConversions::eventId), the one its conversion was sent with.
  *  - created_at timestamptz (D11), set by the database. No ulid: a row is addressed by its lead.
- *  - RLS + FORCE, fail closed, like every website table; app_user gets the four table rights.
+ *  - RLS + FORCE, fail closed, like every website table. app_user may read, insert and delete; a row
+ *    is never changed, so it has no UPDATE (all rights revoked first: default privileges give them).
  *
  * A new, empty table: its index is built with it (CONCURRENTLY is for existing tables). Adding the
  * foreign keys takes a brief SHARE ROW EXCLUSIVE lock on sites and form_submissions; lock_timeout
@@ -63,6 +65,7 @@ return new class extends Migration
                 CONSTRAINT lead_attributions_last_touch_check CHECK (last_touch IS NULL OR (jsonb_typeof(last_touch) = 'object' AND octet_length(last_touch::text) <= 8192))
             )
             SQL);
+        DB::statement('CREATE INDEX IF NOT EXISTS lead_attributions_site_created_idx ON lead_attributions (site_id, created_at)');
         DB::statement('ALTER TABLE lead_attributions ENABLE ROW LEVEL SECURITY');
         DB::statement('ALTER TABLE lead_attributions FORCE ROW LEVEL SECURITY');
         DB::statement('DROP POLICY IF EXISTS lead_attributions_site_isolation ON lead_attributions');
@@ -72,11 +75,12 @@ return new class extends Migration
                 USING      (site_id = NULLIF(current_setting('app.current_site_id', true), '')::bigint)
                 WITH CHECK (site_id = NULLIF(current_setting('app.current_site_id', true), '')::bigint)
             SQL);
-        // the default privileges of the migrating role give these too; said here so the table never depends on them
+        // the default privileges of the migrating role give every right: take them back, then grant what is used
         DB::statement(<<<'SQL'
             DO $$ BEGIN
                 IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_user') THEN
-                    GRANT SELECT, INSERT, UPDATE, DELETE ON lead_attributions TO app_user;
+                    REVOKE ALL ON lead_attributions FROM app_user;
+                    GRANT SELECT, INSERT, DELETE ON lead_attributions TO app_user;
                 END IF;
             END $$
             SQL);

@@ -58,7 +58,7 @@ it('has the shape it was designed with, and rolls back and forward twice on a re
         expect($shape['exists'])->toBeTrue()
             ->and($shape['rls'])->toBe(['true:true'])
             ->and($shape['policies'])->toBe(['lead_attributions_site_isolation:PERMISSIVE:ALL'])
-            ->and($shape['grants'])->toBe(['DELETE', 'INSERT', 'SELECT', 'UPDATE'])
+            ->and($shape['grants'])->toBe(['DELETE', 'INSERT', 'SELECT'])
             ->and($shape['constraints'])->toBe([
                 'lead_attributions_fbclid_check:c', 'lead_attributions_first_touch_check:c',
                 'lead_attributions_form_submission_id_fkey:f', 'lead_attributions_form_submission_unique:u',
@@ -69,10 +69,11 @@ it('has the shape it was designed with, and rolls back and forward twice on a re
                 'FOREIGN KEY (form_submission_id) REFERENCES form_submissions(id) ON DELETE CASCADE',
                 'FOREIGN KEY (site_id) REFERENCES sites(id) ON DELETE CASCADE',
             ])
-            // the unique key on the lead is the only index: the lead's lookup and the one a deleted lead's cascade runs
+            // the unique key on the lead (its lookup, and the one a deleted lead's cascade runs) and the website's index
             ->and($shape['indexes'])->toBe([
                 'CREATE UNIQUE INDEX lead_attributions_form_submission_unique ON public.lead_attributions USING btree (form_submission_id)',
                 'CREATE UNIQUE INDEX lead_attributions_pkey ON public.lead_attributions USING btree (id)',
+                'CREATE INDEX lead_attributions_site_created_idx ON public.lead_attributions USING btree (site_id, created_at)',
             ])
             ->and($shape['columns'])->toBe([
                 'id:bigint:NO:', 'site_id:bigint:NO:', 'form_submission_id:bigint:NO:',
@@ -130,9 +131,10 @@ it('keeps each website’s rows to itself, shows none outside a website, and ref
     // site B writing a row of site A's lead, or naming site A: the policy refuses both
     expect(fn () => $tenancy->enter(2, fn () => DB::table('lead_attributions')->insert(['site_id' => 1, 'form_submission_id' => $secondA, 'event_id' => LAM_EVENT])))
         ->toThrow(QueryException::class, 'row-level security');
-    // and cannot change or remove site A's row: it does not see it
-    expect($tenancy->enter(2, fn () => DB::table('lead_attributions')->where('site_id', 1)->update(['gclid' => 'changed'])))->toBe(0)
-        ->and($tenancy->enter(2, fn () => DB::table('lead_attributions')->where('site_id', 1)->delete()))->toBe(0)
+    // cannot remove site A's row (it does not see it), and no website may change a row at all
+    expect($tenancy->enter(2, fn () => DB::table('lead_attributions')->where('site_id', 1)->delete()))->toBe(0)
+        ->and(fn () => $tenancy->enter(1, fn () => DB::table('lead_attributions')->update(['gclid' => 'changed'])))
+        ->toThrow(QueryException::class, 'permission denied')
         ->and(DB::connection('pgsql_admin')->table('lead_attributions')->where('site_id', 1)->value('gclid'))->toBe('gclid-a');
 });
 

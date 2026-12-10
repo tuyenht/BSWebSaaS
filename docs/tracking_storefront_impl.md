@@ -65,7 +65,7 @@ Endpoint collector + queue fan‑out · lưu/mã hoá token · event_id dedup ·
 - **event_id** cho mọi sự kiện để dedup client↔server.
 
 **Site lead‑gen (brochure):**
-- Lưu click‑id + utm + event_id + đồng ý quảng cáo lúc gửi vào bảng riêng `lead_attributions` (một dòng mỗi khách liên hệ, RLS theo `site_id`; spec Q12). Hiện lấy `last_touch` từ trang có form (Referer cùng tên miền); `first_touch` chờ cookie sau thông báo đồng ý.
+- Lưu click‑id + utm + event_id + đồng ý quảng cáo lúc gửi vào bảng riêng `lead_attributions` (tối đa một dòng mỗi khách liên hệ, RLS theo `site_id`; mã click chỉ giữ khi khách đã đồng ý quảng cáo). Hiện lấy `last_touch` từ trang có form (Referer cùng tên miền); `first_touch` chờ cookie sau thông báo đồng ý.
 - **Offline Conversion Upload:** chuyển đổi thật xảy ra offline (gọi/chốt deal) → đẩy ngược lên Meta CAPI offline /
   Google Offline Conversions / TikTok bằng click‑id đã lưu. Cấu hình **trạng thái lead nào = chuyển đổi** (vd "đã chốt").
 
