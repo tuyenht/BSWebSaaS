@@ -20,6 +20,7 @@
         'facebook' => ['icon' => 'ri-meta-fill', 'color' => '#0866ff', 'open' => 'https://business.facebook.com/settings/owned-domains', 'create' => '',
             'learn' => 'https://www.facebook.com/business/help/286768115176155'],
     ];
+    $platform = (string) config('admin.brand.name');
     // per tool: the board's brand mark and its colour
     $marks = [
         'ga4' => ['ri-google-fill', '#e37400'], 'clarity' => ['ri-cursor-fill', 'var(--color-primary-text)'],
@@ -255,6 +256,22 @@
                         </div>
                     </section>
                 @endforeach
+
+                {{-- «Nhờ cài giúp»: the support team sets tracking up (a mail to the platform's support mailbox) --}}
+                <div class="flex flex-wrap items-center justify-between gap-3.5 rounded-md border border-success-base/22 bg-[linear-gradient(120deg,color-mix(in_srgb,var(--color-success-base)_13%,transparent),var(--color-surface-hover))] px-4.5 py-3.75">
+                    <div class="flex min-w-0 items-center gap-3">
+                        <span class="inline-flex size-9.5 shrink-0 items-center justify-center rounded-[0.5625rem] bg-surface shadow-sm">
+                            <x-bs-admin::icon name="ri-customer-service-2" class="size-[min(1.5rem,calc(1.25rem+var(--user-text-boost)))] text-success-text" />
+                        </span>
+                        <div class="min-w-0">
+                            <h2 class="text-[calc(0.84375rem+var(--user-text-boost))] font-bold text-text-strong">{{ __('admin.int.help_title') }}</h2>
+                            <p class="mt-0.5 text-caption leading-normal text-text-muted">{{ __('admin.int.help_body', ['platform' => $platform]) }}</p>
+                        </div>
+                    </div>
+                    <x-bs-admin::button color="success" class="shrink-0 gap-1.75 font-semibold" wire:click="requestHelp" wire:loading.attr="disabled" wire:target="requestHelp">
+                        <x-bs-admin::icon name="ri-service" class="size-[min(1.5rem,calc(0.9375rem+var(--user-text-boost)))] shrink-0" />{{ __('admin.int.help_button') }}
+                    </x-bs-admin::button>
+                </div>
 
                 <p class="px-0.5 text-caption leading-relaxed text-text-muted">
                     <x-bs-admin::icon name="ri-lock" class="inline size-[min(1.5rem,calc(0.875rem+var(--user-text-boost)))] align-[-0.125em] text-success-text" />

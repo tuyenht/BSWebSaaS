@@ -271,7 +271,7 @@ it('never holds a security mail past the ceiling', function (): void {
 it('holds only the ordinary kinds', function (string $kind, bool $holdable): void {
     expect(MailKinds::holdable($kind))->toBe($holdable);
 })->with([
-    ['invitation', true], ['domain_notice', true], ['domain_help', true],
+    ['invitation', true], ['domain_notice', true], ['domain_help', true], ['tracking_help', true],
     ['lead', false], ['password_reset', false], ['email_otp', false], ['email_change_code', false],
     ['email_changed', false], ['support_sign_in', false], ['owner_recovered', false],
     ['two_factor_disabled', false], ['email_verification', false], ['other', false],

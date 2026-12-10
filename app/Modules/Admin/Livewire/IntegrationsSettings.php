@@ -6,8 +6,11 @@ namespace App\Modules\Admin\Livewire;
 
 use App\Modules\Admin\Livewire\Concerns\RestoresSettingsSection;
 use App\Modules\Admin\Livewire\Concerns\TracksSavedState;
+use App\Modules\Admin\Notifications\TrackingHelpRequestNotification;
 use App\Modules\Admin\Support\SettingsRepository;
 use App\Modules\Audit\Facades\Audit;
+use App\Modules\Identity\Support\SupportSession;
+use App\Modules\Shared\Support\Cast;
 use App\Modules\Storefront\Tracking\SiteIntegration;
 use App\Modules\Storefront\Tracking\SiteIntegrations;
 use App\Modules\Storefront\Tracking\TestEvent;
@@ -15,11 +18,14 @@ use App\Modules\Storefront\Tracking\TestEventOutcome;
 use App\Modules\Storefront\Tracking\TrackingProviders;
 use App\Modules\Storefront\Tracking\Webhook\WebhookAddress;
 use App\Modules\Tenancy\Context\CurrentSite;
+use App\Modules\Tenancy\Context\SiteResolver;
 use App\Modules\Tenancy\Entitlement\Entitlement;
+use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\SiteSetting;
 use App\Modules\Theme\Chrome\SiteVerification;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\View\View;
 use InvalidArgumentException;
@@ -299,6 +305,38 @@ final class IntegrationsSettings extends Component
     }
 
     /** A code was typed or pasted: reduce a pasted tag to its code, then check it. */
+    /**
+     * «Nhờ cài giúp»: ask the platform's support team to set up tracking for this website. A mail to
+     * the support mailbox (blank = the platform's sender address) on the platform's own mail account,
+     * naming the website and the member who asked, never an id or key, and a line in the website's
+     * trail. Never on someone's behalf (support staff signed in cannot send it), and a few requests an
+     * hour per website, as the domain screen's «Nhờ hỗ trợ trỏ giúp».
+     */
+    #[Authorize('settings.manage')]
+    public function requestHelp(): void
+    {
+        app(SupportSession::class)->forbid();
+        $siteId = app(CurrentSite::class)->id();
+        $limit = Cast::int(config('support.help_requests_per_hour'), 3);
+        if (! RateLimiter::attempt('tracking-help:'.$siteId, $limit, fn (): bool => true, 3600)) {
+            $this->notify(__('admin.int.help_wait'), 'error');
+
+            return;
+        }
+
+        $member = auth()->user();
+        $mailbox = Cast::string(config('support.mailbox')) ?: Cast::string(config('mail.from.address'));
+        Notification::route('mail', $mailbox)->notify(new TrackingHelpRequestNotification(
+            Cast::string(Site::query()->whereKey($siteId)->value('name')),
+            app(SiteResolver::class)->primaryHostFor($siteId) ?? '',
+            Cast::string($member?->name),
+            Cast::string($member?->email),
+        ));
+        Audit::record('settings.integrations.help_requested');
+
+        $this->notify(__('admin.int.help_sent', ['platform' => Cast::string(config('admin.brand.name'))]));
+    }
+
     public function updatedTokens(mixed $value, ?string $provider = null): void
     {
         if ($provider === null) {
