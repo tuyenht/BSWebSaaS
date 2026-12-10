@@ -301,6 +301,8 @@ it('rolls back and builds again', function (): void {
     $tables = fn (): int => (int) DB::connection('pgsql_admin')->scalar("select count(*) from pg_tables where schemaname = 'public' and tablename like 'billing\\_%'");
 
     try {
+        // the subscriptions hold catalog items and prices: they go first and come back last
+        $run('2121_01_01_000000_create_billing_accounts_and_subscriptions', 'down');
         $run('2114_01_01_000000_lock_billing_item_discount_group_once_priced', 'down');
         $run('2110_01_01_000100_add_billing_items_for_existing_plans', 'down');
         $run('2110_01_01_000000_create_billing_catalog_tables', 'down');
@@ -310,8 +312,9 @@ it('rolls back and builds again', function (): void {
         $run('2110_01_01_000000_create_billing_catalog_tables', 'up');
         $run('2110_01_01_000100_add_billing_items_for_existing_plans', 'up');
         $run('2114_01_01_000000_lock_billing_item_discount_group_once_priced', 'up');
+        $run('2121_01_01_000000_create_billing_accounts_and_subscriptions', 'up');
     }
 
-    expect($tables())->toBe(9)
+    expect($tables())->toBe(10)                                                                      // the nine catalog tables and billing_accounts
         ->and(bcFailure(fn () => DB::update('update billing_item_prices set price_vnd = 1')))->toBe('42501');
 });
