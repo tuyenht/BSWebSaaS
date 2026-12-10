@@ -36,6 +36,16 @@ final class PlainText
         return trim(self::replace('/\s+/u', ' ', $value));
     }
 
+    /**
+     * Whether the text shows anything: a letter, digit, mark or symbol. Spaces of every kind (a
+     * no-break space included), line breaks and invisible format characters (a zero-width space) do
+     * not count. trim() sees only ASCII spaces, so it would let a no-break space pass as text.
+     */
+    public static function hasVisible(string $value): bool
+    {
+        return preg_match('/[^\s\p{Z}\p{C}]/u', $value) === 1;
+    }
+
     /** Whether the text holds an HTML tag or comment (`<b>`, `</i>`, `<!-- -->`); a bare `<` or `>` is not one. */
     public static function hasMarkup(string $value): bool
     {

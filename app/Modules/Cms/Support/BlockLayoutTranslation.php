@@ -7,6 +7,7 @@ namespace App\Modules\Cms\Support;
 use App\Modules\Cms\Models\TaxonomyTranslation;
 use App\Modules\Shared\Contracts\TextTranslator;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlainText;
 use App\Modules\Shared\Support\RichTextSanitizer;
 use App\Modules\Theme\Components\ButtonLink;
 use App\Modules\Theme\Components\ComponentRegistry;
@@ -255,7 +256,7 @@ final readonly class BlockLayoutTranslation
             }
         }
 
-        return trim($translation) !== '' ? $translation : null;
+        return PlainText::hasVisible($translation) ? $translation : null;
     }
 
     /**

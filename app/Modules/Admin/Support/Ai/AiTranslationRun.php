@@ -281,7 +281,7 @@ final readonly class AiTranslationRun
         $byText = [];
         foreach ($texts as $i => $text) {
             $answer = $answers[$i] ?? null;
-            if (is_string($answer) && trim($answer) !== '') {
+            if (is_string($answer) && PlainText::hasVisible($answer)) {
                 $byText[$text] = $answer;
             }
         }

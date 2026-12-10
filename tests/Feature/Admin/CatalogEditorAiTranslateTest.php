@@ -831,6 +831,28 @@ it('charges nothing for a description the AI answered with nothing left once cle
     });
 });
 
+it('charges nothing for a short field the AI answered with invisible spaces only', function (): void {
+    paitOn();
+    // the name comes back as a no-break space and a zero-width space: nothing a person can see
+    TextTranslationAgent::fake(fn (string $prompt): array => [
+        'translations' => array_map(fn (string $text): string => $text === 'Mũi khoan hợp kim' ? "\u{00A0}\u{200B}" : 'EN: '.$text, json_decode($prompt, true)),
+    ]);
+    $member = paitMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        paitLanguages('en');
+        $product = paitProduct();
+
+        $result = paitReturned(paitOpen($member, $product)->call('aiTranslate', 'en'));
+        $paid = AiWordQuota::words(array_values(array_filter(paitSent(), fn (string $text): bool => $text !== 'Mũi khoan hợp kim')));
+        expect($result['ok'])->toBeTrue()
+            ->and(paitUsed())->toBe($paid)
+            ->and($paid)->toBeLessThan(AiWordQuota::words(paitSent()))
+            // the name keeps the source wording instead of an invisible one
+            ->and(paitDraft($product, 'en')?->name)->toBe('Mũi khoan hợp kim');
+    });
+});
+
 it('writes no draft and charges nothing when every answer has nothing left once cleaned up', function (): void {
     paitOn();
     TextTranslationAgent::fake(fn (string $prompt): array => [
