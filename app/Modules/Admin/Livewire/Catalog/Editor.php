@@ -2,7 +2,10 @@
 
 namespace App\Modules\Admin\Livewire\Catalog;
 
+use App\Modules\Admin\Livewire\Concerns\TranslatesWithAi;
 use App\Modules\Admin\Livewire\Concerns\WithMediaLibraryPicker;
+use App\Modules\Admin\Support\Ai\AiTranslatable;
+use App\Modules\Admin\Support\Catalog\ProductAiItem;
 use App\Modules\Admin\Support\Catalog\ProductLangStates;
 use App\Modules\Admin\Support\CategoryTree;
 use App\Modules\Admin\Support\Guide\EditorGuide;
@@ -96,11 +99,18 @@ use Livewire\Component;
  * resolves, composed by the site's permalink preset): created on first publish, moved with a 301
  * from the old path when the slug or primary category changes. A path another page or category
  * already owns undoes the whole save and says so on the slug field.
+ *
+ * On a site in several languages the language bar carries «Dịch sang N ngôn ngữ» / «Dịch bản X»
+ * (board 09, Concerns\TranslatesWithAi): an empty version filled by AI from the saved default-language
+ * version, charged to the month's AI words exactly as the post editor's (Support\Catalog\ProductAiItem,
+ * Support\Ai\AiTranslationRun), behind the same gate as a save (the catalog module, update on the
+ * stored product); while the plan gives no AI words the bar shows the board's «Dịch — đang khóa».
  */
 #[Layout('admin::layouts.app')]
 final class Editor extends Component
 {
     use AuthorizesRequests;
+    use TranslatesWithAi;
     use WithMediaLibraryPicker {
         insertPicked as private insertLibraryPicked;
         openImagePicker as private openLibraryPicker;
@@ -429,7 +439,7 @@ final class Editor extends Component
                 $product->setRelation('taxonomies', $product->taxonomies()->wherePivot('position', '<', Product::FACET_POSITION_BASE)->get());
                 $this->authorize('view', $product);
                 $this->load($product);
-                $this->readLangBar();
+                $this->readLangBar($product);
 
                 return $product;
             });
@@ -566,7 +576,7 @@ final class Editor extends Component
         $this->checked = null;
         $this->canEdit = Gate::allows('update', $back);
         $this->mayTrash = $this->canEdit && $this->mayDelete($back);
-        $this->readLangBar();
+        $this->readLangBar($back);
         if ($asDraft) {
             $this->dispatch('bs-toast', text: Cast::string(__('catalog.ed.toast_restored')));
         }
@@ -744,16 +754,20 @@ final class Editor extends Component
      * each version's state from one read of its stored rows (ProductLangStates), each opening this
      * editor in its language (the default language without `?locale=`).
      */
-    private function readLangBar(): void
+    private function readLangBar(?Product $product = null): void
     {
         if (! $this->multiLocale || $this->ulid === null || $this->productId === null) {
             $this->langBar = [];
+            $this->aiBar = [];
+            $this->aiMarks = [];
 
             return;
         }
         $languages = app(SiteLocale::class);
         $default = $languages->default();
         $ulid = $this->ulid;
+        // the versions «Dịch sang N ngôn ngữ» made that nobody saved since («AI vừa dịch — chưa kiểm»)
+        $this->aiMarks = ProductAiItem::marks($ulid, array_values(array_diff($languages->enabled(), [$default])));
         $this->langBar = LangBar::items(
             ProductLangStates::read($this->productId, $this->status === self::PRODUCT_LIVE),
             $languages->enabled(),
@@ -762,7 +776,10 @@ final class Editor extends Component
             $this->locale,
             ProductLangStates::FIELDS,
             static fn (string $code): string => route('admin.catalog.edit', ['ulid' => $ulid] + ($code !== $default ? ['locale' => $code] : [])),
+            array_keys($this->aiMarks),
         );
+        // the AI button for who may change the stored product (asked only while AI is on)
+        $this->aiBar = $this->readAiBar(fn (): bool => Gate::allows('update', $product ?? ($this->checked ??= $this->resolveOrFail($ulid))), $this->langBar);
     }
 
     private function entitled(): bool
@@ -1857,8 +1874,10 @@ final class Editor extends Component
             $this->summaryShown = '';
         }
         $this->saved = $this->tracked();
+        // saved from the editor: a version AI made is no longer «AI vừa dịch — chưa kiểm»
+        ProductAiItem::forget($product->ulid, $this->locale);
         // what this save stored moves this language's state on the bar, and the others' when it is the source
-        $this->readLangBar();
+        $this->readLangBar($product);
 
         if ($wasNew) {
             $this->mayTrash = $this->mayDelete($product);
@@ -2690,6 +2709,40 @@ final class Editor extends Component
         $fail(($this->categoryShown['id'] ?? null) === $id
             ? __('catalog.ed.category_gone', ['name' => $this->categoryShown['name']])
             : __('catalog.category_invalid'));
+    }
+
+    /** «Dịch bằng AI» (TranslatesWithAi): the gate of a save, on the form only. */
+    private function aiAuthorize(): void
+    {
+        $this->onTheForm();
+        $this->authorizeEdit();
+    }
+
+    /** «Dịch bằng AI»: the stored product, read once per request (the gate reads it first). */
+    private function aiItem(): AiTranslatable
+    {
+        return new ProductAiItem($this->checked ??= $this->resolveOrFail(Cast::string($this->ulid)));
+    }
+
+    private function aiUnsaved(): bool
+    {
+        return $this->changeCount() > 0;
+    }
+
+    private function aiEditUrl(string $code): string
+    {
+        return route('admin.catalog.edit', ['ulid' => $this->ulid, 'locale' => $code]);
+    }
+
+    private function aiRefreshBar(): void
+    {
+        $this->readLangBar($this->checked ??= $this->resolveOrFail(Cast::string($this->ulid)));
+    }
+
+    /** Board 09 draws «Dịch — đang khóa» while the plan gives no AI words. */
+    private function aiLockable(): bool
+    {
+        return true;
     }
 
     private function resolveOrFail(string $ulid): Product

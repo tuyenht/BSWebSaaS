@@ -4,21 +4,22 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Livewire\Concerns;
 
+use App\Modules\Admin\Support\Ai\AiTranslatable;
+use App\Modules\Admin\Support\Ai\AiTranslationRun;
 use App\Modules\Admin\Support\Ai\AiWordQuota;
-use App\Modules\Admin\Support\Entries\EntryAiTranslation;
 use App\Modules\Admin\Support\LangBar;
-use App\Modules\Cms\Models\Entry;
 use App\Modules\Shared\Ai\AiGateway;
 use App\Modules\Shared\Ai\AiTask;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\SiteLocale;
+use Closure;
 use Livewire\Attributes\Json;
 use Livewire\Attributes\Locked;
 use Throwable;
 
 /**
- * «Dịch sang N ngôn ngữ» and «Dịch bản X» on the content editor's language bar (board 07), with the
- * month's AI words beside them («Còn N từ AI»).
+ * «Dịch sang N ngôn ngữ» and «Dịch bản X» on an editor's language bar (board 07 for posts and pages,
+ * board 09 for products), with the month's AI words beside them («Còn N từ AI»).
  *
  * On the source version (the site's default language) the button names every EMPTY version; on an
  * empty version it names that one. The browser first asks aiTranslatePlan() for the whole run (the
@@ -28,10 +29,10 @@ use Throwable;
  *  - several languages: aiTranslatePart() for up to `parts` languages at once (a JSON action: it runs
  *    beside the others and changes nothing of the component), and after each finished one
  *    aiTranslateShow() reads the bar again, so a version shows up as soon as it exists. «Hủy» sends no
- *    further part: what finished stays, and only what finished is charged (EntryAiTranslation);
+ *    further part: what finished stays, and only what finished is charged (Ai\AiTranslationRun);
  *  - one language: aiTranslate(), which also reads the bar again, or opens the version again when it
  *    was the one open.
- * A version made this way is a draft («AI vừa dịch — chưa kiểm», EntryAiTranslation).
+ * A version made this way is marked «AI vừa dịch — chưa kiểm» until it is saved (Ai\AiTranslationRun).
  *
  * Synchronous on purpose, not a queued job: one language is one AI call of at most
  * bs-ai.translate.budget seconds, under Octane's 30 s request limit, and the member sees each version
@@ -40,14 +41,17 @@ use Throwable;
  * bs-ai.translate.concurrent parts of one website and bs-ai.translate.platform across the platform
  * run at once (Shared\Ai\AiGateway): a busy moment is refused in plain words.
  *
- * Every endpoint asks authorizeEditing() first (EntryPolicy update of this entry), takes languages only
- * among the site's enabled ones other than its default, and refuses while the form holds unsaved
- * changes (AI translates the SAVED source). Without the provider's key the button is drawn disabled
- * with the reason and the endpoints refuse. Used by the content editor only (Entries\Editor), whose
- * properties and private methods it reads.
+ * Every endpoint asks aiAuthorize() first (the editor's own gate: EntryPolicy / ProductPolicy update of
+ * the stored item, the module's entitlement for products), takes languages only among the site's enabled
+ * ones other than its default, and refuses while the form holds unsaved changes (AI translates the
+ * SAVED source). Without the provider's key the button is drawn disabled with the reason and the
+ * endpoints refuse. An editor that draws the plan's lock (aiLockable(): the product editor, board 09)
+ * shows «Dịch — đang khóa» while its plan gives no AI words, and its endpoints refuse then too. Used by
+ * the content editor (Entries\Editor) and the product editor (Catalog\Editor), whose properties
+ * (`ulid`, `locale`, `multiLocale`) and hooks below it reads.
  *
- * @phpstan-import-type Result from EntryAiTranslation
- * @phpstan-import-type Plan from EntryAiTranslation
+ * @phpstan-import-type Result from AiTranslationRun
+ * @phpstan-import-type Plan from AiTranslationRun
  */
 trait TranslatesWithAi
 {
@@ -60,7 +64,7 @@ trait TranslatesWithAi
     public array $aiBar = [];
 
     /**
-     * The «AI vừa dịch» marks of this entry's versions, by language (EntryAiTranslation::marks).
+     * The «AI vừa dịch» marks of this item's versions, by language (AiTranslationRun::marks).
      *
      * @var array<string, array{from: string, lines: list<string>}>
      */
@@ -76,7 +80,7 @@ trait TranslatesWithAi
     #[Json]
     public function aiTranslatePlan(mixed $codes): array
     {
-        $this->authorizeEditing();
+        $this->aiAuthorize();
         $codes = is_array($codes) ? array_values(array_unique(array_filter($codes, is_string(...)))) : [];
         $why = $codes === [] ? 'entries.ai.err_language' : null;
         foreach ($codes as $code) {
@@ -86,7 +90,7 @@ trait TranslatesWithAi
             return ['ok' => false, 'tone' => 'error', 'message' => Cast::string(__($why)), 'codes' => [], 'words' => 0, 'parts' => 0];
         }
 
-        return app(EntryAiTranslation::class)->plan($this->resolveOrFail(Cast::string($this->ulid)), app(SiteLocale::class)->default(), $codes);
+        return app(AiTranslationRun::class)->plan($this->aiItem(), app(SiteLocale::class)->default(), $codes);
     }
 
     /**
@@ -99,13 +103,13 @@ trait TranslatesWithAi
     #[Json]
     public function aiTranslatePart(mixed $code): array
     {
-        $this->authorizeEditing();
+        $this->aiAuthorize();
         $why = $this->aiRefusal($code);
         if ($why !== null || ! is_string($code)) {
             return self::aiRefused(Cast::string(__($why ?? 'entries.ai.err_language')));
         }
         try {
-            return app(EntryAiTranslation::class)->run($this->resolveOrFail(Cast::string($this->ulid)), app(SiteLocale::class)->default(), $code);
+            return app(AiTranslationRun::class)->run($this->aiItem(), app(SiteLocale::class)->default(), $code);
         } catch (Throwable $e) {
             report($e);
 
@@ -116,17 +120,16 @@ trait TranslatesWithAi
     /** A part of the run finished: the bar is read again, or the version open is opened again when it was $code. */
     public function aiTranslateShow(mixed $code): void
     {
-        $this->authorizeEditing();
+        $this->aiAuthorize();
         if ($this->ulid === null) {
             return;
         }
-        $entry = $this->resolveOrFail($this->ulid);
         if (is_string($code) && $code === $this->locale && $code !== app(SiteLocale::class)->default()) {
-            $this->redirect(route('admin.entries.edit', ['ulid' => $entry->ulid, 'locale' => $code]), navigate: true);
+            $this->redirect($this->aiEditUrl($code), navigate: true);
 
             return;
         }
-        $this->readLangBar($entry);
+        $this->aiRefreshBar();
     }
 
     /**
@@ -136,7 +139,7 @@ trait TranslatesWithAi
      */
     public function aiTranslate(mixed $code): array
     {
-        $this->authorizeEditing();
+        $this->aiAuthorize();
         $why = $this->aiRefusal($code);
         if ($why !== null || ! is_string($code)) {
             $message = Cast::string(__($why ?? 'entries.ai.err_language'));
@@ -145,8 +148,7 @@ trait TranslatesWithAi
             return self::aiRefused($message);
         }
 
-        $entry = $this->resolveOrFail(Cast::string($this->ulid));
-        $result = app(EntryAiTranslation::class)->run($entry, app(SiteLocale::class)->default(), $code);
+        $result = app(AiTranslationRun::class)->run($this->aiItem(), app(SiteLocale::class)->default(), $code);
         if (! $result['ok']) {
             $this->dispatch('bs-toast', text: $result['message'], icon: 'error', stay: true);
 
@@ -156,17 +158,18 @@ trait TranslatesWithAi
         $this->dispatch('bs-toast', text: $result['message']);
         if ($code === $this->locale) {
             // the version open was the empty one: it opens again with what was just written
-            $this->redirect(route('admin.entries.edit', ['ulid' => $entry->ulid, 'locale' => $code]), navigate: true);
+            $this->redirect($this->aiEditUrl($code), navigate: true);
         } else {
-            $this->readLangBar($entry);
+            $this->aiRefreshBar();
         }
 
         return $result;
     }
 
     /**
-     * Why $code cannot be translated into now (a lang key), or null: an entry saved, a site in several
-     * languages, $code one of its enabled ones other than the default, AI on, and no unsaved change.
+     * Why $code cannot be translated into now (a lang key), or null: an item saved, a site in several
+     * languages, $code one of its enabled ones other than the default, AI on, the plan giving AI words
+     * where the editor draws its lock, and no unsaved change.
      */
     private function aiRefusal(mixed $code): ?string
     {
@@ -178,9 +181,11 @@ trait TranslatesWithAi
         if (! AiGateway::enabled(AiTask::Translate)) {
             return 'entries.ai.off';
         }
-        $this->blocksChanged = $this->blocksHash() !== ($this->saved['blocks'] ?? '') ? 1 : 0;
+        if ($this->aiLockable() && app(AiWordQuota::class)->state()['limit'] <= 0) {
+            return 'catalog.ai.locked';
+        }
 
-        return $this->changeCount() > 0 ? 'entries.ai.err_unsaved' : null;
+        return $this->aiUnsaved() ? 'entries.ai.err_unsaved' : null;
     }
 
     /** @return Result */
@@ -191,17 +196,20 @@ trait TranslatesWithAi
 
     /**
      * The button as the bar draws it: its words, the versions it fills, why it is off, and the month's
-     * AI words (one query, only while AI is on). Empty for a member who may not edit this entry.
+     * AI words (one query, only while AI is on). Empty for a member who may not edit this item
+     * ($mayEdit, asked only while AI is on). Where the editor draws the plan's lock (aiLockable()) and
+     * the plan gives no AI words, `locked` (board 09 «Dịch — đang khóa»), with no quota.
      *
+     * @param  Closure(): bool  $mayEdit
      * @param  list<array{code: string, label: string, kind: string, done: int, total: int, href: string, current: bool, source: bool, public: bool, live: bool}>  $items
-     * @return array{label?: string, targets?: list<string>, names?: array<string, string>, why?: string|null, tip?: string, quota?: string|null, quotaTip?: string|null, low?: bool, busy?: string, privacy?: string, many?: bool, job?: array<string, string>}
+     * @return array{label?: string, targets?: list<string>, names?: array<string, string>, why?: string|null, tip?: string, quota?: string|null, quotaTip?: string|null, low?: bool, busy?: string, privacy?: string, many?: bool, job?: array<string, string>, locked?: bool}
      */
-    private function readAiBar(Entry $entry, array $items): array
+    private function readAiBar(Closure $mayEdit, array $items): array
     {
         // AI off: the button is drawn disabled with the reason, at no cost (no query); on, it is drawn
-        // only for a member who may edit this entry, with the month's words read beside it
+        // only for a member who may edit this item, with the month's words read beside it
         $on = AiGateway::enabled(AiTask::Translate);
-        if ($items === [] || ($on && ! $this->user()->can('update', $entry))) {
+        if ($items === [] || ($on && ! $mayEdit())) {
             return [];
         }
         $current = null;
@@ -235,10 +243,17 @@ trait TranslatesWithAi
         $quota = null;
         $quotaTip = null;
         $low = false;
+        $locked = false;
+        $state = null;
         if (! $on) {
             $why = Cast::string(__('entries.ai.off'));
         } else {
             $state = app(AiWordQuota::class)->state();
+            $locked = $this->aiLockable() && $state['limit'] <= 0;
+        }
+        if ($locked) {
+            $why = Cast::string(__('catalog.ai.lock_tip'));
+        } elseif ($state !== null) {
             $quota = Cast::string(__($state['left'] > 0 ? 'entries.ai.quota' : 'entries.ai.quota_out', ['left' => number_format($state['left'], 0, ',', '.')]));
             $quotaTip = Cast::string(__('entries.ai.quota_tip', [
                 'limit' => number_format($state['limit'], 0, ',', '.'),
@@ -259,7 +274,7 @@ trait TranslatesWithAi
             'targets' => $targets,
             'names' => $names,
             'why' => $why,
-            'tip' => Cast::string(__('entries.ai.tip', ['source' => LangBar::name(app(SiteLocale::class)->default())])),
+            'tip' => Cast::string(__($this->aiLockable() ? 'catalog.ai.tip' : 'entries.ai.tip', ['source' => LangBar::name(app(SiteLocale::class)->default())])),
             'quota' => $quota,
             'quotaTip' => $quotaTip,
             'low' => $low,
@@ -280,6 +295,25 @@ trait TranslatesWithAi
                 'doneMany' => 'entries.ai.done_many',
                 'failed' => 'entries.ai.err_failed',
             ]),
+            'locked' => $locked,
         ];
     }
+
+    /** The editor's gate of a change to the stored item (403 / 404 otherwise). */
+    abstract private function aiAuthorize(): void;
+
+    /** The stored item the editor shows, as the AI run fills it. */
+    abstract private function aiItem(): AiTranslatable;
+
+    /** Whether the form holds changes not saved yet. */
+    abstract private function aiUnsaved(): bool;
+
+    /** The editor's address of the item's version in $code. */
+    abstract private function aiEditUrl(string $code): string;
+
+    /** Read the language bar (and the AI button) again after a version was written. */
+    abstract private function aiRefreshBar(): void;
+
+    /** Whether the editor draws the plan's lock while its plan gives no AI words (board 09). */
+    abstract private function aiLockable(): bool;
 }
