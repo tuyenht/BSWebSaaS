@@ -27,10 +27,13 @@ use Illuminate\Support\Facades\DB;
  *     context, site_id NULL for an account's AI pack. Only the Billing module names the table
  *     (tests/Arch/BillingMoneyTablesChokepointTest.php); the website-side reader filters site_id
  *     itself; no endpoint takes its bigint id.
+ *   • billing_checkouts — each collection of money (the same signed exception and compensations as
+ *     subscriptions): written by Billing on the platform host, site_id NULL for an account's top-up;
+ *     endpoints take its ulid or order code, never its bigint id.
  */
 const RLS_EXEMPT_SITE_ID_TABLES = [
     'domains', 'roles', 'model_has_roles', 'model_has_permissions', 'audit_logs', 'reserved_site_codes',
-    'subscriptions',
+    'subscriptions', 'billing_checkouts',
 ];
 
 /** The tables with a site_id column, outside the exceptions, that match $condition (SQL on pg_class c). */

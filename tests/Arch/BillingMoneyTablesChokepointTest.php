@@ -5,12 +5,12 @@ use Illuminate\Support\Facades\File;
 
 /*
  * What customers pay for is kept by the Billing module alone (billing-pricing-spec §12.7 c, §8 item 11;
- * issue #1312). `subscriptions` carries a site_id with NO row-level security, an exception the owner
- * signed 08/12/2026 16:11 on the audit_logs pattern: the database does not stop one website's code from
- * reading another's rows. This scan is part of what makes up for it, and lands with the exception: no
- * file outside app/Modules/Billing names one of these tables — not in raw SQL, not in a query builder
- * call, not in a validation rule, not in a model. Other modules ask Billing (its reader filters site_id
- * itself); Tenancy gets what Billing decides through its own tables (plan_features).
+ * issue #1312). `subscriptions` and `billing_checkouts` carry a site_id with NO row-level security, an
+ * exception the owner signed 08/12/2026 16:11 on the audit_logs pattern: the database does not stop one
+ * website's code from reading another's rows. This scan is part of what makes up for it, and lands with
+ * the exception: no file outside app/Modules/Billing names one of these tables — not in raw SQL, not in
+ * a query builder call, not in a validation rule, not in a model. Other modules ask Billing (its reader
+ * filters site_id itself); Tenancy gets what Billing decides through its own tables (plan_features).
  *
  * Read: every PHP file and Blade view under app/ outside the Billing module, routes/, database/seeders/,
  * config/, resources/views/ and themes/. Migrations and tests may name the tables. Only code counts, not
@@ -28,14 +28,14 @@ use Illuminate\Support\Facades\File;
  * and Blade (JavaScript, .sql files), database/factories and database/migrations, a model that sets its
  * table at run time (setTable) and SQL that is not inside a string token.
  *
- * The list grows with the tables of this series: billing_checkouts, billing_checkout_lines and
- * einvoices join it when their migrations do (a check below fails until they are listed).
+ * The list grows with the tables of this series: einvoices joins it when its migration does (a check
+ * below fails until it is listed).
  */
 
 /** @return list<string> the tables only the Billing module may name */
 function moneyTables(): array
 {
-    return ['billing_accounts', 'subscriptions', 'subscription_items'];
+    return ['billing_accounts', 'subscriptions', 'subscription_items', 'billing_checkouts', 'billing_checkout_lines'];
 }
 
 /** @return list<string> every table the migrations create */
