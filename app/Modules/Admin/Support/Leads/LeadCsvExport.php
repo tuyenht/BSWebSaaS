@@ -81,6 +81,9 @@ final readonly class LeadCsvExport
      */
     public function write(int $siteId, array $filter, string $locale, $out, int &$written = 0): bool
     {
+        // UTF-16LE byte-order mark, before anything can fail: the «unfinished» line that ends a failed
+        // file is UTF-16LE too (see put())
+        fwrite($out, "\xFF\xFE");
         $tab = in_array($filter['tab'], LeadListQuery::TABS, true) ? $filter['tab'] : 'all';
         /** @var array{0: Collection<int, Form>, 1: LeadListQuery, 2: string, 3: string, 4: list<int>|null, 5: string} $read */
         $read = $this->tenancy->enter($siteId, function () use ($filter, $tab): array {
@@ -92,7 +95,6 @@ final readonly class LeadCsvExport
         [$forms, $list, $zone, $dayFormat, $ids, $default] = $read;
         $byId = $forms->keyBy('id');
 
-        fwrite($out, "\xFF\xFE"); // UTF-16LE byte-order mark; every byte after it is UTF-16LE (see put())
         $this->put($out, array_map(fn (string $key): string => Cast::string(__('leads.csv_'.$key)), ['ref', 'name', 'email', 'phone', 'form', 'page', 'sent', 'status', 'answers']));
 
         $written = 0;

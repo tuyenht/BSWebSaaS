@@ -11,7 +11,7 @@ Nguồn: `PRICING.TRACE` trong canvas `project/ai-quota.js` (artifact b61448fc�
 | Tìm kiếm trong website | mọi gói | ✅ đã chạy | c-ket-qua-tim-kiem | Storefront SiteSearch + entry_search_words | — |  |
 | Email thông báo | mọi gói | ✅ đã chạy | c-email-settings | Admin EmailSettings, EmailDnsStatus | mail.platform_daily |  |
 | Bảo mật & sao lưu | mọi gói | ✅ đã chạy | 31-bao-mat-nang-cao, 29-nhat-ky | HTTPS tự cấp (Caddy on_demand_tls + /caddy/ask); 2 lớp, đăng nhập an toàn; nhật ký; sao lưu CSDL mỗi ngày 03:15, giữ 7 ngày + 4 tuần | — |  |
-| Tự xuất dữ liệu khi cần | mọi gói | 🟡 một phần | — | Chỉ có tải danh sách khách liên hệ (CSV) | — | Xuất Excel danh mục + ZIP nội dung, ảnh. Tệp CSV có thể dồn vào một cột khi mở bằng Excel vi-VN (#1394, chưa kiểm trên Excel thật) |
+| Tự xuất dữ liệu khi cần | mọi gói | 🟡 một phần | — | Chỉ có tải danh sách khách liên hệ (CSV) | — | Xuất Excel danh mục + ZIP nội dung, ảnh. Tệp tải về là văn bản Unicode của Excel (UTF-16, phân tách bằng tab), mở thành cột trên mọi vùng (#1394, #1444; chưa thử trên Excel thật) |
 | Tin tức | 99.000 ₫ | ✅ đã chạy | 05-quan-ly-bai-viet, 06-trinh-soan-noi-dung | Mục posts (content_sections) + chuyên mục + mẫu | sections.news (đề xuất) |  |
 | Dịch vụ | 49.000 ₫ | ✅ đã chạy | 05-quan-ly-bai-viet | Mục services (gói nội dung) | sections.services (đề xuất) |  |
 | Dự án · công trình | 49.000 ₫ | ✅ đã chạy | 05-quan-ly-bai-viet | Mục projects (gói nội dung) | sections.projects (đề xuất) |  |
