@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace App\Modules\Catalog\Models;
 
+use App\Modules\Catalog\Support\ProductDescriptionUsage;
+use App\Modules\Media\Support\MediaAddresses;
+use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Concerns\BelongsToSite;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -36,6 +39,35 @@ final class ProductTranslationDraft extends Model
 
     #[\Override]
     protected $guarded = ['id', 'site_id'];
+
+    /**
+     * A draft's description counts toward the library's "in use" rows like the visible version's
+     * (ProductDescriptionUsage reads both): a picture placed only in a draft is not unused, so it never
+     * goes to the Trash before «Đăng» shows it. A save or delete that may change which pictures it shows
+     * makes the product's rows again, in the same transaction.
+     */
+    #[\Override]
+    protected static function booted(): void
+    {
+        self::created(static function (self $row): void {
+            if (MediaAddresses::mayShowPictures($row->description)) {
+                ProductDescriptionUsage::sync($row->site_id, $row->product_id);
+            }
+        });
+        self::updated(static function (self $row): void {
+            // a row read without its description may have shown pictures before
+            if ($row->wasChanged('description')
+                && (! array_key_exists('description', $row->getRawOriginal()) || MediaAddresses::mayShowPictures(Cast::stringOrNull($row->getOriginal('description'))) || MediaAddresses::mayShowPictures($row->description))) {
+                ProductDescriptionUsage::sync($row->site_id, $row->product_id);
+            }
+        });
+        self::deleted(static function (self $row): void {
+            // a row read without its description may have shown pictures
+            if (! array_key_exists('description', $row->getAttributes()) || MediaAddresses::mayShowPictures($row->description)) {
+                ProductDescriptionUsage::sync($row->site_id, $row->product_id);
+            }
+        });
+    }
 
     /**
      * @return BelongsTo<Product, $this>

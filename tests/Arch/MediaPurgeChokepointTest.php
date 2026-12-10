@@ -34,7 +34,7 @@ const MEDIA_LIFECYCLE_CHOKEPOINTS = [
 const MEDIA_LIFECYCLE_OTHER_MODELS = [
     'app/Modules/Admin/Livewire/Catalog/Editor.php' => [
         'bringBack: $product->restore' => 'a product', 'trash: $live->delete' => 'a product draft’s live copy',
-        'persistTranslation: ProductTranslationDraft->delete' => 'a language’s draft once published',
+        'persistTranslation: $draft->delete' => 'a language’s draft once published (through the model: its pictures’ in-use rows made again)',
     ],
     'app/Modules/Admin/Livewire/Catalog/Index.php' => [
         'trash: $product->delete' => 'a product', 'restore: $product->restore' => 'a product',

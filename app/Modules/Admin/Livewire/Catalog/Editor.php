@@ -5,6 +5,7 @@ namespace App\Modules\Admin\Livewire\Catalog;
 use App\Modules\Admin\Livewire\Concerns\TranslatesWithAi;
 use App\Modules\Admin\Livewire\Concerns\WithMediaLibraryPicker;
 use App\Modules\Admin\Support\Ai\AiTranslatable;
+use App\Modules\Admin\Support\Catalog\LangDraftChanged;
 use App\Modules\Admin\Support\Catalog\ProductAiItem;
 use App\Modules\Admin\Support\Catalog\ProductLangStates;
 use App\Modules\Admin\Support\CategoryTree;
@@ -302,6 +303,13 @@ final class Editor extends Component
     /** The open language's version is a draft waiting for «Đăng» (ProductTranslationDraft), not the one visitors see. */
     #[Locked]
     public bool $langDraft = false;
+
+    /**
+     * A save found this language's draft changed in another tab since the form opened (LangDraftChanged):
+     * the draft no longer saves itself, so the refusal is said once; the buttons ask again on each press.
+     */
+    #[Locked]
+    public bool $langStale = false;
 
     /**
      * Ordered gallery (product_images): index = position, index 0 = the primary image.
@@ -1209,7 +1217,7 @@ final class Editor extends Component
             return; // a timer left over from the form (the product just went to the Trash): nothing to save
         }
         $this->authorizeEdit();
-        if ($this->status !== 'draft' || $this->changeCount() === 0) {
+        if ($this->status !== 'draft' || $this->langStale || $this->changeCount() === 0) {
             return;
         }
 
@@ -1765,6 +1773,7 @@ final class Editor extends Component
             ? ProductTranslationDraft::query()->where('product_id', $product->id)->where('locale', $this->locale)->first()
             : null;
         $this->langDraft = $draft instanceof ProductTranslationDraft;
+        $this->langStale = false;
         $translation = $draft ?? $product->translationFor($this->locale);
         $this->name = $this->slug = $this->description = $this->seoTitle = $this->seoDescription = '';
         $stored = '';
@@ -1870,7 +1879,7 @@ final class Editor extends Component
 
         try {
             $product = DB::transaction(fn (): ?Product => $this->persist($quiet));
-        } catch (ExpiredContentException|RouteConflictException|UniqueConstraintViolationException|ValidationException $e) {
+        } catch (ExpiredContentException|LangDraftChanged|RouteConflictException|UniqueConstraintViolationException|ValidationException $e) {
             if ($wasNew) {
                 // Rolled back: the form is still a create form.
                 $this->ulid = null;
@@ -1880,10 +1889,23 @@ final class Editor extends Component
             if ($slugWasBlank) {
                 $this->slug = '';
             }
+            if ($e instanceof LangDraftChanged) {
+                // nothing written: the member reloads to see what the other tab left (said once by autosave)
+                $this->langStale = true;
+                $this->dispatch('bs-toast',
+                    text: $e->getMessage(),
+                    icon: Blade::render('<x-bs-admin::icon name="ri-error-warning" class="size-4" />'),
+                    stay: true,
+                    close: Cast::string(__('admin.close')),
+                );
+            }
             if ($quiet) {
                 $this->fill($typed);
 
                 throw $e instanceof ValidationException ? $e : ValidationException::withMessages([]);
+            }
+            if ($e instanceof LangDraftChanged) {
+                return false;
             }
             $this->saveFailed = true;
             if ($e instanceof ValidationException) {
@@ -2462,10 +2484,20 @@ final class Editor extends Component
      * in this language is written with it. A language's draft is saved as a draft (no visible version,
      * no address) until «Đăng», which writes the version and its address and deletes the draft.
      *
-     * @throws ValidationException|RouteConflictException
+     * Whether the language has a draft is read again first, under the product row lock persist() took
+     * (the lock AI takes before it writes a draft): when it is not what the form opened with, another tab
+     * published the draft or AI wrote one meanwhile, and nothing is written (LangDraftChanged). So a save
+     * never leaves a draft beside a newer visible version, and «Đăng» never writes over a version another
+     * tab published.
+     *
+     * @throws ValidationException|RouteConflictException|LangDraftChanged
      */
     private function persistTranslation(Product $product, bool $filled): Product
     {
+        $draft = ProductTranslationDraft::query()->where('product_id', $product->id)->where('locale', $this->locale)->first(['id', 'site_id', 'product_id', 'description']);
+        if (($draft !== null) !== $this->langDraft) {
+            throw new LangDraftChanged(Cast::string(__('catalog.ed.lang_changed', ['lang' => LangBar::name($this->locale)])));
+        }
         try {
             $this->validate(array_intersect_key($this->rules(), array_flip(['name', 'slug', 'description', 'summary', 'seoTitle', 'seoDescription'])));
         } catch (ValidationException $e) {
@@ -2499,8 +2531,9 @@ final class Editor extends Component
         if ($product->status === self::PRODUCT_LIVE) {
             app(RouteSync::class)->syncProduct($product->id, $product->primaryCategory(), $this->locale, $this->slug);
         }
-        if ($this->publishingDraft) {
-            ProductTranslationDraft::query()->where('product_id', $product->id)->where('locale', $this->locale)->delete();
+        if ($this->publishingDraft && $draft !== null) {
+            // through the model: its pictures' "in use" rows are made again (ProductDescriptionUsage)
+            $draft->delete();
         }
 
         return $product;

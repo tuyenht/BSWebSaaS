@@ -48,6 +48,11 @@ final readonly class EntryAiItem implements AiTranslatable
         return self::FIELDS;
     }
 
+    public function lines(): array
+    {
+        return [];
+    }
+
     public function saved(string $from): ?array
     {
         $source = EntryTranslation::query()->where('entry_id', $this->entry->id)->where('locale', $from)

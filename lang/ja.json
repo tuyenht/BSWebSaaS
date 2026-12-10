@@ -10477,6 +10477,7 @@
     "catalog.ed.toast_lang_published": ":lang 版を公開しました — :url で今すぐ表示されます。",
     "catalog.ed.toast_lang_published_hidden": ":lang 版を公開しました。商品はまだ下書きのため、訪問者には表示されません。準備ができたら元の版で商品を公開してください。",
     "catalog.ed.draft_lang_off": "サイトで :lang がオフのため公開できません。下書きは保存されたままです。「言語」でこの言語をオンに戻してから「公開」を押してください。",
+    "catalog.ed.lang_changed": ":lang 版が別の場所で変更されました（公開、または AI による翻訳）。このページの内容は保存されていません。ページを再読み込みして最新の版を表示してから続けてください。",
     "entries.ai.r_left": ":count個のテキストは翻訳できませんでした。「:lang」のままです。",
     "entries.ai.job_unit_many": "完了 :done/:total 言語 · 約:words AI語",
     "entries.ai.job_unit_one": "約:words AI語",

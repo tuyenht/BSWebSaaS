@@ -63,6 +63,12 @@ final readonly class ProductAiItem implements AiTranslatable
         return ['name' => RenameProduct::MAX, 'summary' => 255, 'seo_title' => 255, 'seo_description' => 255];
     }
 
+    public function lines(): array
+    {
+        // the short description keeps its lines, as the editor stores new text (plain, line breaks kept)
+        return ['summary'];
+    }
+
     public function saved(string $from): ?array
     {
         $source = ProductTranslation::query()->where('product_id', $this->product->id)->where('locale', $from)

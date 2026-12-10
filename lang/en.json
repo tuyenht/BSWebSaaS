@@ -10477,6 +10477,7 @@
     "catalog.ed.toast_lang_published": "The :lang version is published — visitors can see it now at :url.",
     "catalog.ed.toast_lang_published_hidden": "The :lang version is published. The product is still a draft, so visitors do not see it yet — publish the product in the main version when ready.",
     "catalog.ed.draft_lang_off": "The website has :lang turned off, so it cannot be published — the draft is kept. Turn this language back on under Languages, then press «Publish».",
+    "catalog.ed.lang_changed": "The :lang version was just changed elsewhere (published, or translated by AI). Nothing from this page was saved — reload the page to see the latest version, then continue.",
     "entries.ai.r_left": ":count texts could not be translated — they are still in :lang.",
     "entries.ai.job_unit_many": "Done :done/:total languages · ~:words AI words",
     "entries.ai.job_unit_one": "~:words AI words",

@@ -30,6 +30,14 @@ interface AiTranslatable
     public function fields(): array;
 
     /**
+     * The short fields that keep their line breaks (a text written on several lines, as the editor
+     * stores it); every other one is written on one line.
+     *
+     * @return list<string>
+     */
+    public function lines(): array;
+
+    /**
      * The saved version in $from: its short fields that hold text (by stored name), its body and the
      * body's texts (segments, each with its own id); null when there is nothing to send (no version, or
      * its main field empty).

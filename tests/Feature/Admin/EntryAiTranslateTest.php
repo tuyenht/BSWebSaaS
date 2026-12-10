@@ -766,3 +766,18 @@ it('refuses, calling nothing, a page that sends more characters than one call ma
         TextTranslationAgent::assertNeverPrompted();
     });
 });
+
+it('writes a post\'s short fields on one line, as before, a line break in the source included', function (): void {
+    aitOn();
+    aitFake();
+    $member = aitMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        aitLanguages('en');
+        $page = aitPage($member);
+        EntryTranslation::query()->where('entry_id', $page->id)->where('locale', 'vi')->update(['excerpt' => "Một đoạn tóm tắt\n  dòng hai"]);
+
+        expect(aitReturned(aitOpen($member, $page)->call('aiTranslate', 'en'))['ok'])->toBeTrue()
+            ->and(aitVersion($page, 'en')?->excerpt)->toBe('EN: Một đoạn tóm tắt dòng hai');
+    });
+});

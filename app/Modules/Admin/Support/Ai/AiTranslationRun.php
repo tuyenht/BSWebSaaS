@@ -9,6 +9,7 @@ use App\Modules\Shared\Ai\AiGateway;
 use App\Modules\Shared\Ai\AiSlot;
 use App\Modules\Shared\Ai\AiTask;
 use App\Modules\Shared\Support\Cast;
+use App\Modules\Shared\Support\PlainText;
 use App\Modules\Tenancy\Context\CurrentSite;
 use Closure;
 use Illuminate\Support\Facades\Cache;
@@ -335,6 +336,7 @@ final readonly class AiTranslationRun
         $fieldsDone = 0;
         $cut = 0;
         $max = 0;
+        $multiline = $item->lines();
         foreach ($item->fields() as $field => $chars) {
             $value = $fields[$field] ?? null;
             if ($value === null) {
@@ -344,7 +346,9 @@ final readonly class AiTranslationRun
             }
             $done = $byText[$value] ?? null;
             $fieldsDone += $done !== null ? 1 : 0;
-            $whole = trim((string) preg_replace('/\s*\n\s*/u', ' ', $done ?? $value));
+            $whole = in_array($field, $multiline, true)
+                ? PlainText::lines($done ?? $value)
+                : trim((string) preg_replace('/\s*\n\s*/u', ' ', $done ?? $value));
             $values[$field] = self::fit($whole, $chars);
             if ($values[$field] !== $whole) {
                 $cut++;

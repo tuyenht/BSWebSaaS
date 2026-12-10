@@ -10477,6 +10477,7 @@
     "catalog.ed.toast_lang_published": ":lang版本已发布 — 访客现在可在 :url 看到。",
     "catalog.ed.toast_lang_published_hidden": ":lang版本已发布。商品仍是草稿，访客暂时看不到 — 准备好后请在原始版本中发布商品。",
     "catalog.ed.draft_lang_off": "网站已关闭:lang，因此无法发布 — 草稿仍会保留。请在“语言”中重新开启该语言，然后点击“发布”。",
+    "catalog.ed.lang_changed": ":lang版本刚在其他地方被更改（已发布或由 AI 翻译）。本页内容尚未保存 — 请重新加载页面查看最新版本后再继续。",
     "entries.ai.r_left": "有 :count 段文字未能翻译 — 仍为:lang原文。",
     "entries.ai.job_unit_many": "已完成 :done/:total 种语言 · 约 :words 个 AI 字词",
     "entries.ai.job_unit_one": "约 :words 个 AI 字词",
