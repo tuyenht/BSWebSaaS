@@ -281,9 +281,12 @@ it('leaves a lead in the Trash out of the CSV file', function (): void {
 
         return $url;
     });
-    $csv = $this->actingAs($manager)->get('http://a.test'.$url)->assertOk()->streamedContent();
+    $file = $this->actingAs($manager)->get('http://a.test'.$url)->assertOk()->streamedContent();
+    // Excel's own Unicode text: UTF-16LE after a byte-order mark
+    $text = mb_convert_encoding(substr($file, 2), 'UTF-8', 'UTF-16LE');
 
-    expect($csv)->toContain('Nguyễn Thị Hoa')->not->toContain('Khách đã bỏ', '0911 000 111');
+    expect(substr($file, 0, 2))->toBe("\xFF\xFE")
+        ->and($text)->toContain('Nguyễn Thị Hoa')->not->toContain('Khách đã bỏ', '0911 000 111');
 });
 
 it('lets a member who only reads leads see the Trash, and refuses each of its writes', function (): void {
