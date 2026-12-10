@@ -9,7 +9,7 @@
 # checks its blob hash and the release file's sha256 (both written in the line), then runs the copy:
 #   run <release copy> <engine blob> <release sha256> <commit> [step | dump | rollback]
 # Steps (the order of the clean run of 05/11, 58 s): 0 checks · 1 delta · 2 dump · 3 read-only checks ·
-# 4 migrate (old code still serves) · 5 code + composer · 6 build · 7 caches, pre-reload one-offs, reload,
+# 4 migrate (old code still serves) · 5 code + composer · 6 build · 7 scheduler stopped, caches, pre-reload one-offs, reload,
 # rbac:sync + a second reload, one-off commands · 8 smoke. Rollback moves the code only (migrations must be expand-only; a non-additive
 # one needs review).
 # Every changed path must belong to a known class (scripts/deploy/README.md); an unknown path, a server
@@ -47,12 +47,17 @@ load_profile() {
 }
 
 # ---------------------------------------------------------------- output, stops, traps
-MODE= CUR=- MIXED= LATE= RESUME= SCHEMA= MIGRATING= TICK= LOG= SELF= STATE= TS=
+MODE= CUR=- MIXED= LATE= RESUME= SCHEMA= MIGRATING= TICK= LOG= SELF= STATE= TS= SCHED_DOWN=
 die() { # to stderr, so a stop inside "$(…)" shows; the main shell prints the full stop once
     if [ "${BASH_SUBSHELL:-0}" -gt 0 ]; then printf '!!!!! %s\n' "$*" >&2; exit 1; fi
     trap '' INT TERM HUP; trap - ERR
     tick_stop
     printf '\n!!!!! DỪNG (bước %s): %s\n' "$CUR" "$*" >&2
+    # the reload stopped the scheduler: start it again, so a resume finds every container running
+    if [ -n "$SCHED_DOWN" ]; then
+        docker start "${PREFIX}scheduler" >/dev/null 2>&1 || printf '!!!!! Lịch chạy nền (%sscheduler) đang dừng và chưa bật lại được: nhắn AI.\n' "$PREFIX" >&2
+        SCHED_DOWN=
+    fi
     if [ "$MODE" = run ]; then
         printf '!!!!! Chưa làm các bước sau. Nhắn AI: "xem log %s"\n' "$LOG" >&2
         [ -z "$LATE" ] || printf '!!!!! Bản mới đã nằm trên đĩa từ bước 5 và lịch chạy nền đã dùng nó: chạy "rollback" NGAY (dòng tmux, thêm "rollback" ở cuối), rồi nhắn AI.\n' >&2
@@ -702,6 +707,12 @@ reload() { # reload [pre]: "pre" (step 7 only, never the rollback) runs ONEOFFS_
     local k
     date -u +%FT%TZ > "$STATE/t7"
     stat -c %s "$PROD/storage/logs/laravel.log" > "$STATE/log-from" 2>/dev/null || echo 0 > "$STATE/log-from"   # never stops a rollback
+    # The scheduler starts a fresh artisan process every minute, which boots from the cache files cleared and
+    # rewritten below: one started in between found the route cache gone (release 33). It stays stopped until
+    # the restart after octane:reload (die starts it on a stop in between). A task it was running is cut off
+    # here instead of at that restart, so no run is lost that the restart would not have cut anyway.
+    SCHED_DOWN=1
+    docker stop "${PREFIX}scheduler" >/dev/null
     # No compiled view crosses the reload. The admin components compile (Blaze) into calls only the code that
     # compiled them has, and a file compiled after its source counts as fresh to either version: old workers would
     # load files the new code cached, and after a rollback the old code would load files the outgoing workers
@@ -715,6 +726,7 @@ reload() { # reload [pre]: "pre" (step 7 only, never the rollback) runs ONEOFFS_
     art octane:reload
     art view:clear
     docker restart "${PREFIX}horizon" "${PREFIX}scheduler"
+    SCHED_DOWN=
     if restart_needed; then pgb_drop; fi
     wait_up
     art view:clear
@@ -889,7 +901,7 @@ mode_plan() { # git only, on the dev repo; prod is never touched (docker/gh/ssh/
         note "4 migrate từng tệp (code cũ vẫn phục vụ; tệp không khởi động lại PgBouncer không được đổi cột), rồi so cấu trúc bảng (bớt/đổi = đúng SCHEMA_REMOVED_OK), mọi trang của bước 0 như trước trên code cũ"
     else note "3–4 không có migration (chỉ kiểm không còn chờ)"; fi
     note "5 đổi code + composer install · 6 pnpm install + build ($(wc -w <<< "$VITE") input), rồi đặt lại cạnh bản mới tệp CSS/JS của mọi bản build đã phục vụ trong $ASSET_KEEP_DAYS ngày (trang lưu ở Cloudflare hay tab đang mở vẫn đủ giao diện); build lỗi thì trả lại tệp và manifest đang phục vụ rồi dừng"
-    note "7 view:clear, optimize (trừ view),${ONEOFFS_PRE[*]:+ một lần trước khi nạp lại (code mới, worker cũ còn phục vụ): ${ONEOFFS_PRE[*]},} octane:reload, view:clear, khởi động lại horizon + scheduler$(restart_needed_plan && echo ', PgBouncer'), view:clear + view:cache, xếp việc xoá trang lưu ở Cloudflare$(case " $CLASSES " in *" permission "*) echo ', rbac:sync rồi octane:reload lần nữa' ;; esac)$(case " $CLASSES " in *" sanitizer "*) echo ", resanitize ${RESANITIZE}" ;; esac)${ONEOFFS[*]:+, một lần: ${ONEOFFS[*]}}"
+    note "7 dừng lịch chạy nền, view:clear, optimize (trừ view),${ONEOFFS_PRE[*]:+ một lần trước khi nạp lại (code mới, worker cũ còn phục vụ): ${ONEOFFS_PRE[*]},} octane:reload, view:clear, khởi động lại horizon + scheduler$(restart_needed_plan && echo ', PgBouncer'), view:clear + view:cache, xếp việc xoá trang lưu ở Cloudflare$(case " $CLASSES " in *" permission "*) echo ', rbac:sync rồi octane:reload lần nữa' ;; esac)$(case " $CLASSES " in *" sanitizer "*) echo ", resanitize ${RESANITIZE}" ;; esac)${ONEOFFS[*]:+, một lần: ${ONEOFFS[*]}}"
     note "8 kiểm sau: trang như trước, CSS mới, lịch chạy (+${SCHEDULE_ADDED[*]:-} −${SCHEDULE_REMOVED[*]:-}), mật khẩu superuser, cached plan"
     echo "Dòng anh chạy (giữ nguyên; muốn chạy tiếp từ một bước thì thêm số bước trước dấu ;):"
     local envp=; [ "$dev" = /opt/bswebsaas/dev ] || envp="DEPLOY_DEV_REPO=$dev "
@@ -924,7 +936,9 @@ mode_run() {
     MODE=run
     exec > >(trap '' INT TERM HUP; exec tee -a "$LOG") 2>&1
     TEE=$!
-    trap 'tick_stop; exec >&- 2>&-; wait "$TEE"' EXIT
+    # an exit that skips die (an unset variable, a kill of a step) must not leave the scheduler stopped: a
+    # stopped container stays down even across a reboot (restart: unless-stopped)
+    trap 'if [ -n "$SCHED_DOWN" ]; then docker start "${PREFIX}scheduler" >/dev/null 2>&1 || true; fi; tick_stop; exec >&- 2>&-; wait "$TEE"' EXIT
     trap 'die "lệnh ở dòng $LINENO lỗi (mã $?)"' ERR
     trap 'die "bị ngắt bằng Ctrl-C (INT)"' INT
     trap 'die "bị dừng từ bên ngoài (TERM)"' TERM
