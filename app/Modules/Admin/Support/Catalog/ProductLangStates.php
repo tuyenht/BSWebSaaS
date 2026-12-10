@@ -23,8 +23,12 @@ use Illuminate\Database\Eloquent\Builder;
  * website is the product's status, which the screen knows already.
  *
  * A language with a draft waiting for «Đăng» (ProductTranslationDraft) is read from its draft, the
- * one the editor opens there: its fields, its last save, and never on the website. A second query,
- * as small as the first.
+ * one the editor opens there: its fields and its last save. Whether the language is on the website
+ * stays its visible version's, as a post's with a change waiting: a draft never hides a version
+ * visitors see (one written before it by another road, which «Đăng» would replace). The website's
+ * default language is always its visible version, as the editor opens it there: a draft of a language
+ * that became the default stays as it is, untouched, and opens again once the language is no longer
+ * the default. A second query, as small as the first.
  */
 final class ProductLangStates
 {
@@ -42,12 +46,15 @@ final class ProductLangStates
     /**
      * @return array<string, array{done: int, mark: CarbonImmutable|null, live: bool}>
      */
-    public static function read(int $productId, bool $live): array
+    public static function read(int $productId, bool $live, string $default): array
     {
         $states = [];
-        foreach ([[self::rows(ProductTranslation::query(), $productId, 'coalesce(content_changed_at, updated_at)'), $live], [self::drafts($productId), false]] as [$rows, $shown]) {
-            foreach ($rows as $locale => [$done, $mark]) {
-                $states[$locale] = ['done' => $done, 'mark' => $mark, 'live' => $shown];
+        foreach (self::rows(ProductTranslation::query(), $productId, 'coalesce(content_changed_at, updated_at)') as $locale => [$done, $mark]) {
+            $states[$locale] = ['done' => $done, 'mark' => $mark, 'live' => $live];
+        }
+        foreach (self::drafts($productId) as $locale => [$done, $mark]) {
+            if ($locale !== $default) {
+                $states[$locale] = ['done' => $done, 'mark' => $mark, 'live' => $live && isset($states[$locale])];
             }
         }
 

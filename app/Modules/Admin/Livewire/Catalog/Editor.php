@@ -792,7 +792,7 @@ final class Editor extends Component
         // the versions «Dịch sang N ngôn ngữ» made that nobody saved since («AI vừa dịch — chưa kiểm»)
         $this->aiMarks = ProductAiItem::marks($ulid, array_values(array_diff($languages->enabled(), [$default])));
         $this->langBar = LangBar::items(
-            ProductLangStates::read($this->productId, $this->status === self::PRODUCT_LIVE),
+            ProductLangStates::read($this->productId, $this->status === self::PRODUCT_LIVE, $default),
             $languages->enabled(),
             $default,
             $languages->public(),

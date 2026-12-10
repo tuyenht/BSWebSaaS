@@ -87,6 +87,11 @@ final readonly class EntryAiItem implements AiTranslatable
         return $this->context->for($this->entry, $from, $to, $fields, $texts);
     }
 
+    public function writable(array $segment, string $answer): bool
+    {
+        return $this->layout->written($segment['type'], $answer) !== null;
+    }
+
     public function lock(): void
     {
         Entry::query()->whereKey($this->entry->id)->lockForUpdate()->value('id');

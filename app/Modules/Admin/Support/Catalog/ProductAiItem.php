@@ -115,6 +115,11 @@ final readonly class ProductAiItem implements AiTranslatable
         return new TranslationContext(kind: 'product', brand: $brand, targetBrand: $own !== $brand ? $own : null, roles: $roles);
     }
 
+    public function writable(array $segment, string $answer): bool
+    {
+        return $segment['id'] !== self::DESCRIPTION || self::cleaned($answer) !== null;
+    }
+
     public function lock(): void
     {
         ProductSearchWords::lock($this->product->site_id, $this->product->id);
@@ -124,10 +129,12 @@ final readonly class ProductAiItem implements AiTranslatable
     {
         $source = $saved['segments'] === [] ? null : $saved['segments'][0]['text'];
         $answer = $byId[self::DESCRIPTION] ?? null;
-        $description = $answer !== null ? app(RichTextSanitizer::class)->full($answer) : '';
-        $translated = $description !== '' && ! self::blank($description);
-        if (! $translated) {
-            // not translated (or nothing left once sanitized): the source's description, as it is stored
+        $description = $answer !== null ? self::cleaned($answer) : null;
+        $translated = $description !== null;
+        if ($description === null) {
+            // not translated (an answer with nothing left once sanitized never reaches here: the run
+            // took it as one that did not come back, uncharged): the source's description, as stored,
+            // counted as a text left in the source language
             $description = $source ?? '';
         }
         $name = RenameProduct::tidy(Cast::string($values['name'] ?? null));
@@ -185,6 +192,14 @@ final readonly class ProductAiItem implements AiTranslatable
     private static function markKeyOf(int $siteId, string $ulid, string $locale): string
     {
         return "product-ai-translated:v1:{$siteId}:{$ulid}:{$locale}";
+    }
+
+    /** The description as the editor's own save keeps it; null when nothing is left of it. */
+    private static function cleaned(string $html): ?string
+    {
+        $html = app(RichTextSanitizer::class)->full($html);
+
+        return $html !== '' && ! self::blank($html) ? $html : null;
     }
 
     /** A description with no word and no picture, video or embed (ProductLangStates counts it as empty). */

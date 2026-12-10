@@ -279,14 +279,21 @@ final readonly class AiTranslationRun
             $answers = [];
         }
         $byText = [];
-        $answered = [];
         foreach ($texts as $i => $text) {
             $answer = $answers[$i] ?? null;
             if (is_string($answer) && trim($answer) !== '') {
                 $byText[$text] = $answer;
-                $answered[] = $text;
             }
         }
+        // a body text whose answer the item cannot write (nothing left once cleaned up) did not come
+        // back: never written, never charged
+        foreach ($saved['segments'] as $segment) {
+            $answer = $byText[$segment['text']] ?? null;
+            if ($answer !== null && ! $item->writable($segment, $answer)) {
+                unset($byText[$segment['text']]);
+            }
+        }
+        $answered = array_values(array_filter($texts, static fn (string $text): bool => isset($byText[$text])));
         if ($byText === []) {
             $this->ai->failed(AiTask::Translate, $slot->siteId);
             $this->record($slot, 'failed', 'no_answer');

@@ -67,6 +67,15 @@ interface AiTranslatable
      */
     public function context(string $from, string $to, array $fields, array $texts): TranslationContext;
 
+    /**
+     * Whether the answer to one of the body's texts can be written: one with nothing left once the
+     * item's own clean-up has run (formatted text of tags alone) cannot. Such an answer counts as one
+     * that never came back: the text stays in the source language and its words are not charged.
+     *
+     * @param  Segment  $segment
+     */
+    public function writable(array $segment, string $answer): bool;
+
     /** Lock the item's row, as every writer of it does, before its version is checked and written. */
     public function lock(): void;
 

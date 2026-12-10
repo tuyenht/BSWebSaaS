@@ -11,6 +11,7 @@ use App\Modules\Cms\Support\CategoryScopes;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Shared\Ai\TextTranslationAgent;
+use App\Modules\Tenancy\Actions\ChangeDefaultSiteLocale;
 use App\Modules\Tenancy\Context\SiteLocale as SiteLanguages;
 use App\Modules\Tenancy\Context\Tenancy;
 use App\Modules\Tenancy\Entitlement\Entitlement;
@@ -779,5 +780,188 @@ it('keeps the line breaks of a product\'s short description in the AI draft', fu
             ->and(paitDraft($product, 'en')?->summary)->toBe("EN: Khoan thép nhanh\nDùng cho mọi máy tiện")
             // the one-line fields stay on one line
             ->and(paitDraft($product, 'en')?->name)->toBe('EN: Mũi khoan hợp kim');
+    });
+});
+
+it('writes no draft and charges nothing for a product when the AI fails', function (): void {
+    paitOn();
+    TextTranslationAgent::fake(fn (): array => throw new RuntimeException('provider down'));
+    config(['bs-ai.translate.timeout' => 1, 'bs-ai.translate.budget' => 5]);
+    $member = paitMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        paitLanguages('en');
+        $product = paitProduct('published');
+
+        $c = paitOpen($member, $product)->call('aiTranslate', 'en');
+        expect(paitReturned($c)['ok'])->toBeFalse()
+            ->and(paitReturned($c)['message'])->toBe(__('entries.ai.err_failed'))
+            ->and(paitDraft($product, 'en'))->toBeNull()
+            ->and(paitVersion($product, 'en'))->toBeNull()
+            ->and(paitRoutes($product, 'en'))->toBe(0)
+            ->and(paitUsed())->toBe(0);
+        // tried once more within the time budget, then given up
+        TextTranslationAgent::assertPromptedTimes(2);
+    });
+});
+
+it('charges nothing for a description the AI answered with nothing left once cleaned up, as if it never came back', function (): void {
+    paitOn();
+    // the short fields come back translated; the description comes back as an empty paragraph
+    TextTranslationAgent::fake(fn (string $prompt): array => [
+        'translations' => array_map(fn (string $text): string => str_starts_with($text, '<') ? '<p>&nbsp;</p>' : 'EN: '.$text, json_decode($prompt, true)),
+    ]);
+    $member = paitMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        paitLanguages('en');
+        $product = paitProduct();
+
+        $result = paitReturned(paitOpen($member, $product)->call('aiTranslate', 'en'));
+        $fields = AiWordQuota::words(array_slice(paitSent(), 0, 4));
+        expect($result['ok'])->toBeTrue()
+            ->and($result['words'])->toBe($fields)
+            ->and($result['lines'])->toBe(['Bản Tiếng Anh: dịch 4 đoạn chữ', __('entries.ai.r_left', ['count' => 1, 'lang' => 'Tiếng Việt'])])
+            // only the four short fields are paid for, never the description
+            ->and(paitUsed())->toBe($fields)
+            ->and($fields)->toBeLessThan(AiWordQuota::words(paitSent()))
+            // the description stays as the source has it, in Vietnamese, like any text that did not come back
+            ->and(paitDraft($product, 'en')?->description)->toBe('<p>Mũi khoan <strong>bền</strong></p>')
+            ->and(paitDraft($product, 'en')?->name)->toBe('EN: Mũi khoan hợp kim');
+    });
+});
+
+it('writes no draft and charges nothing when every answer has nothing left once cleaned up', function (): void {
+    paitOn();
+    TextTranslationAgent::fake(fn (string $prompt): array => [
+        'translations' => array_map(fn (string $text): string => str_starts_with($text, '<') ? '<p>&nbsp;</p>' : ' ', json_decode($prompt, true)),
+    ]);
+    $member = paitMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        paitLanguages('en');
+        $product = paitProduct();
+
+        $result = paitReturned(paitOpen($member, $product)->call('aiTranslate', 'en'));
+        expect($result['ok'])->toBeFalse()
+            ->and($result['message'])->toBe(__('entries.ai.err_failed'))
+            ->and(paitDraft($product, 'en'))->toBeNull()
+            ->and(paitUsed())->toBe(0);
+    });
+});
+
+it('never charges a product twice: a second tab is refused as busy before it pays, a second click as already done', function (): void {
+    paitOn();
+    paitFake();
+    $member = paitMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        paitLanguages('en');
+        $product = paitProduct('published');
+
+        // another tab is translating this product into English
+        $running = Cache::lock('ai-translate:job:1:product:'.$product->id.':en', 60);
+        expect($running->get())->toBeTrue();
+        try {
+            expect(paitReturned(paitOpen($member, $product)->call('aiTranslate', 'en'))['message'])->toBe(__('entries.ai.err_busy'))
+                ->and(paitReturned(paitOpen($member, $product)->call('aiTranslatePart', 'en'))['message'])->toBe(__('entries.ai.err_busy'));
+            TextTranslationAgent::assertNeverPrompted();
+            expect(paitUsed())->toBe(0)->and(paitDraft($product, 'en'))->toBeNull();
+        } finally {
+            $running->release();
+        }
+
+        // the same button pressed twice: the second finds the draft the first wrote and pays nothing
+        $c = paitOpen($member, $product);
+        expect(paitReturned($c->call('aiTranslate', 'en'))['ok'])->toBeTrue();
+        $again = $c->call('aiTranslate', 'en');
+        expect(paitReturned($again)['ok'])->toBeFalse()
+            ->and(paitReturned($again)['message'])->toBe(__('entries.ai.err_filled', ['lang' => 'Tiếng Anh']))
+            ->and(paitUsed())->toBe(AiWordQuota::words(paitSent()))
+            ->and(ProductTranslationDraft::query()->where('product_id', $product->id)->count())->toBe(1);
+        TextTranslationAgent::assertPromptedTimes(1);
+    });
+});
+
+it('lets the last save win when a tab that opened a language empty saves after another tab published its AI draft', function (): void {
+    paitOn();
+    paitFake();
+    $member = paitMember();
+
+    app(Tenancy::class)->enter(1, function () use ($member): void {
+        paitLanguages('en');
+        $product = paitProduct('published');
+
+        // tab A opens English while it is empty; AI writes its draft; tab B publishes the draft with «Đăng»
+        $tabA = paitOpen($member, $product, 'en');
+        expect($tabA->get('langDraft'))->toBeFalse()
+            ->and(paitReturned(paitOpen($member, $product)->call('aiTranslate', 'en'))['ok'])->toBeTrue();
+        paitOpen($member, $product, 'en')->call('publishDraft')->assertHasNoErrors();
+        expect(paitVersion($product, 'en')?->name)->toBe('EN: Mũi khoan hợp kim')
+            ->and(paitDraft($product, 'en'))->toBeNull();
+
+        // tab A then saves: it opened with no draft and finds none, so its save goes through and replaces
+        // the version tab B published (the editor's last-writer-wins between two tabs on one version)
+        $tabA->set('name', 'Written in tab A')->set('slug', 'written-in-tab-a')->call('save')->assertHasNoErrors()
+            ->assertNotDispatched('bs-toast', paitStaleToast());
+        expect(paitVersion($product, 'en')?->name)->toBe('Written in tab A')
+            ->and(paitVersion($product, 'en')?->slug)->toBe('written-in-tab-a')
+            ->and(SiteRoute::query()->where('product_id', $product->id)->where('locale', 'en')->value('path'))->toBe('/written-in-tab-a')
+            ->and(paitDraft($product, 'en'))->toBeNull();
+    });
+});
+
+it('keeps a draft of a language that became the default untouched, reading that language from its visible version, and never hides a visible version behind a draft', function (): void {
+    $member = paitMember();
+
+    $product = app(Tenancy::class)->enter(1, function () use ($member): Product {
+        paitLanguages('en');
+        $product = paitProduct('published');
+        // a visible English version written by another road (two of the six fields), then an AI draft of it
+        ProductTranslation::query()->create(['product_id' => $product->id, 'locale' => 'en', 'name' => 'Visible drill bit', 'slug' => 'visible-drill-bit']);
+        paitMakeDraft($product, 'en');
+
+        // the language opens on its draft, and the bar still says visitors see a version of it
+        $c = paitOpen($member, $product, 'en');
+        $bar = collect($c->get('langBar'))->firstWhere('code', 'en');
+        expect($c->get('langDraft'))->toBeTrue()
+            ->and($c->get('name'))->toBe('Alloy drill bit')
+            ->and($bar['live'])->toBeTrue()
+            ->and($bar['done'])->toBe(6);
+
+        // English becomes the website's default: it opens on its visible version, and the bar reads that
+        app(ChangeDefaultSiteLocale::class)->handle('en');
+
+        return $product;
+    });
+
+    app(Tenancy::class)->enter(1, function () use ($member, $product): void {
+        $c = paitOpen($member, $product, 'en');
+        $bar = collect($c->get('langBar'))->firstWhere('code', 'en');
+        expect($c->get('langDraft'))->toBeFalse()
+            ->and($c->get('name'))->toBe('Visible drill bit')
+            ->and($bar['source'])->toBeTrue()
+            ->and($bar['live'])->toBeTrue()
+            ->and($bar['done'])->toBe(2);
+        // a save there writes the visible version and leaves the draft exactly as it was
+        $c->set('name', 'Visible drill bit, edited')->call('save')->assertHasNoErrors();
+        expect(paitVersion($product, 'en')?->name)->toBe('Visible drill bit, edited')
+            ->and(paitDraft($product, 'en')?->name)->toBe('Alloy drill bit')
+            ->and(paitDraft($product, 'en')?->description)->toBe('<p>Durable bit</p>');
+
+        app(ChangeDefaultSiteLocale::class)->handle('vi');
+    });
+
+    // no longer the default: the draft opens again, beside the visible version visitors still see, and
+    // only «Đăng» replaces that version
+    app(Tenancy::class)->enter(1, function () use ($member, $product): void {
+        $c = paitOpen($member, $product, 'en');
+        expect($c->get('langDraft'))->toBeTrue()
+            ->and($c->get('name'))->toBe('Alloy drill bit')
+            ->and(collect($c->get('langBar'))->firstWhere('code', 'en')['live'])->toBeTrue()
+            ->and(paitVersion($product, 'en')?->name)->toBe('Visible drill bit, edited');
+        $c->call('publishDraft')->assertHasNoErrors();
+        expect(paitVersion($product, 'en')?->name)->toBe('Alloy drill bit')
+            ->and(paitDraft($product, 'en'))->toBeNull();
     });
 });

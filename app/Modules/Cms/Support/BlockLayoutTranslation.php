@@ -243,6 +243,22 @@ final readonly class BlockLayoutTranslation
     }
 
     /**
+     * A segment's translation as it is written: formatted text through the editor's sanitizer; null
+     * when nothing is left of it (blank, or tags alone once sanitized), so the text stays as it is.
+     */
+    public function written(string $type, string $translation): ?string
+    {
+        if ($type === 'html') {
+            $translation = $this->sanitizer->cms($translation);
+            if (self::blankHtml($translation)) {
+                return null;
+            }
+        }
+
+        return trim($translation) !== '' ? $translation : null;
+    }
+
+    /**
      * The text leaf callback both roads share: the translation of the leaf's segment when there is a
      * usable one (counted in $translated), else the text as it is (counted in $left).
      *
@@ -255,11 +271,8 @@ final readonly class BlockLayoutTranslation
         return function (string $text, string $id, string $type) use ($byId, &$known, &$translated, &$left): string {
             $known[$id] = true;
             $done = $byId[$id] ?? null;
-            if (is_string($done) && $type === 'html') {
-                $done = $this->sanitizer->cms($done);
-                $done = self::blankHtml($done) ? null : $done;
-            }
-            if (! is_string($done) || trim($done) === '') {
+            $done = is_string($done) ? $this->written($type, $done) : null;
+            if ($done === null) {
                 $left++;
 
                 return $text;
