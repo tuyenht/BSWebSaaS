@@ -28,14 +28,14 @@ use Illuminate\Support\Facades\File;
  * and Blade (JavaScript, .sql files), database/factories and database/migrations, a model that sets its
  * table at run time (setTable) and SQL that is not inside a string token.
  *
- * The list grows with the tables of this series: einvoices joins it when its migration does (a check
- * below fails until it is listed).
+ * The list holds the six tables of this series (a check below fails when a migration creates another
+ * table of the series that is not listed).
  */
 
 /** @return list<string> the tables only the Billing module may name */
 function moneyTables(): array
 {
-    return ['billing_accounts', 'subscriptions', 'subscription_items', 'billing_checkouts', 'billing_checkout_lines'];
+    return ['billing_accounts', 'subscriptions', 'subscription_items', 'billing_checkouts', 'billing_checkout_lines', 'einvoices'];
 }
 
 /** @return list<string> every table the migrations create */
