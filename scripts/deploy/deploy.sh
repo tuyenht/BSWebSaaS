@@ -13,7 +13,8 @@
 # rbac:sync + a second reload, one-off commands · 8 smoke. Rollback moves the code only (migrations must be expand-only; a non-additive
 # one needs review).
 # Every changed path must belong to a known class (scripts/deploy/README.md); an unknown path, a server
-# file, or an edited or deleted migration stops. Classes that need a human look (migrations, schedule,
+# file, a deleted migration, or an edited one whose exact bytes the release does not pin (MIG_EDIT_OK) stops.
+# Classes that need a human look (migrations, schedule,
 # dependencies, permissions, sanitizer, content packs, backup scripts) must be declared in the release file.
 # The first run records OLD, TARGET, the engine blob and the release sha256; a resume or rollback reads only
 # that record and refuses a different engine or release. Every step checks its own result and stops on the
@@ -226,6 +227,21 @@ mig_flags() { # mig_flags <git dir> <commit> <name> → space list of: raw nonad
     esac
     echo "${f# }"
 }
+# an edited migration prod already ran: MIG_EDIT_OK[name]="<sha256 of the file at TARGET> · <reason>"
+MIG_EDIT_RE='^([0-9a-f]{64})[[:space:]]+·[[:space:]]*(.*)$'
+mig_edit_check() { # mig_edit_check <git dir> <status> <name>: 0 when MIG_EDIT_OK pins the file's exact bytes at
+    # TARGET with a reason; else prints why not and returns 1. Called as an if condition (set -e is off in here):
+    # every failure is checked by hand
+    local v=${MIG_EDIT_OK[$3]:-} want have
+    [ "$2" = M ] || { echo "trạng thái $2 (bị xóa hoặc đổi kiểu): MIG_EDIT_OK chỉ nhận một tệp được sửa"; return 1; }
+    [ -n "$v" ] || { echo "không có trong MIG_EDIT_OK"; return 1; }
+    [[ "$v" =~ $MIG_EDIT_RE ]] || { echo "MIG_EDIT_OK[$3] không theo dạng \"<sha256: 64 ký tự 0-9a-f> · <lý do>\""; return 1; }
+    want=${BASH_REMATCH[1]}
+    [[ "${BASH_REMATCH[2]}" =~ [^[:space:]] ]] || { echo "MIG_EDIT_OK[$3] thiếu lý do sau dấu ·"; return 1; }
+    have=$(git -C "$1" cat-file blob "$TARGET:database/migrations/$3.php" | sha256sum) || { echo "không đọc được tệp ở ${TARGET:0:8}"; return 1; }
+    have=${have%% *}
+    [ "$have" = "$want" ] || { echo "MIG_EDIT_OK ghi sha256 $want, tệp ở ${TARGET:0:8} có sha256 $have"; return 1; }
+}
 env_names() { # env_names <git dir> <commit>: env('X') names in config/bootstrap + keys of .env.example
     { git -C "$1" grep -ohE "env\(['\"][A-Z][A-Z0-9_]*" "$2" -- config bootstrap 2>/dev/null | sed -E "s/^env\(['\"]//"
       git -C "$1" show "$2:.env.example" 2>/dev/null | sed -nE 's/^#?[[:space:]]*([A-Z][A-Z0-9_]*)=.*/\1/p'; } | sort -u
@@ -240,17 +256,28 @@ sched_names() { # the jobs a schedule:list output names (artisan commands and jo
 # analyse <git dir>: everything the plan and step 1 decide from git alone. Sets CLASSES, ADDED_MIGS, FLAGS[],
 # NEW_ENV; dies on a stop class, an undeclared or stale declaration, a migration list mismatch or an unreviewed
 # raw/non-additive migration.
-declare -A FLAGS=()
+declare -A FLAGS=() EDITS=()
 analyse() {
-    local g=$1 rows c k m n x detected want
+    local g=$1 rows c k m n x s p why detected want
     git -C "$g" cat-file -e "$TARGET^{commit}" 2>/dev/null || die "chưa thấy commit đích $TARGET"
     git -C "$g" merge-base --is-ancestor "$OLD" "$TARGET" || die "đích không nối tiếp thẳng từ $OLD"
     rows=$(classify "$g" "$OLD" "$TARGET")
     [ -n "$rows" ] || die "không có thay đổi nào giữa $OLD và $TARGET"
     echo "Thay đổi theo nhóm ($(printf '%s\n' "$rows" | wc -l) tệp):"
-    printf '%s\n' "$rows" | cut -f1 | sort | uniq -c | while read -r n c; do printf '     %-14s %5s tệp  (%s)\n' "$c" "$n" "$(kind_of "$c")"; done
-    x=$(printf '%s\n' "$rows" | awk -F'\t' '$1=="unknown"||$1=="server"||$1=="migration-edit"')
-    if [ -n "$x" ]; then printf '%s\n' "$x" | sed 's/^/     DỪNG  /'; die "có tệp thuộc nhóm phải dừng (lạ, cấu hình máy chủ, hoặc migration bị sửa/xóa)"; fi
+    printf '%s\n' "$rows" | cut -f1 | sort | uniq -c | while read -r n c; do
+        k=$(kind_of "$c"); [ "$c" != migration-edit ] || k="$k, trừ tệp sửa khớp MIG_EDIT_OK"
+        printf '     %-14s %5s tệp  (%s)\n' "$c" "$n" "$k"
+    done
+    x=$(printf '%s\n' "$rows" | awk -F'\t' '$1=="unknown"||$1=="server"')
+    # an edited migration (prod already ran it) passes only when MIG_EDIT_OK pins its bytes at TARGET; it stays out of
+    # MIGRATIONS: never staged, never run again
+    EDITS=()
+    while IFS=$'\t' read -r c s p; do
+        [ -n "$p" ] || continue
+        m=${p#database/migrations/}; m=${m%.php}
+        if why=$(mig_edit_check "$g" "$s" "$m"); then EDITS[$m]=1; else x="$x${x:+$'\n'}$c"$'\t'"$s"$'\t'"$p  ← $why"; fi
+    done <<< "$(printf '%s\n' "$rows" | awk -F'\t' '$1=="migration-edit"')"
+    if [ -n "$x" ]; then printf '%s\n' "$x" | sed 's/^/     DỪNG  /'; die "có tệp thuộc nhóm phải dừng (lạ, cấu hình máy chủ, hoặc migration bị sửa/xóa; một migration đã chạy trên prod mà bị sửa chỉ qua được khi MIG_EDIT_OK ghi đúng sha256 của tệp ở đích và lý do)"; fi
     CLASSES=$(printf '%s\n' "$rows" | cut -f1 | sort -u | tr '\n' ' ')
     detected=$(for c in $CLASSES; do [ "$(kind_of "$c")" != declare ] || echo "$c"; done | sort -u | joinw)
     want=$(printf '%s\n' "${DECLARED[@]}" | sort -u | joinw)
@@ -277,6 +304,15 @@ analyse() {
     for m in "${!MIG_OK[@]}" "${!MIG_NOTX_OK[@]}" "${!PGB_SKIP[@]}"; do
         grep -qxF "$m" <<< "$(printf '%s\n' "${MIGRATIONS[@]}")" || die "tệp khai báo nêu migration không có trong bản này: $m"
     done
+    for m in "${!MIG_EDIT_OK[@]}"; do   # every edit left in the range already passed above: a key beyond them is stale
+        [ -n "${EDITS[$m]:-}" ] || die "MIG_EDIT_OK nêu migration không bị sửa trong bản này: $m"
+    done
+    while IFS= read -r m; do   # each accepted edit: its reason and the whole change, in the plan and in the run log
+        [ -n "$m" ] || continue
+        [[ "${MIG_EDIT_OK[$m]}" =~ $MIG_EDIT_RE ]]
+        note "migration sửa $m (đã chạy trên prod, không chạy lại): sha256 ở ${TARGET:0:8} khớp MIG_EDIT_OK; lý do: ${BASH_REMATCH[2]}"
+        git -C "$g" -c core.quotePath=false diff --no-ext-diff --no-color "$OLD" "$TARGET" -- "database/migrations/$m.php" | sed 's/^/       | /'
+    done <<< "$(printf '%s\n' "${!EDITS[@]}" | LC_ALL=C sort)"
     NEW_ENV=$(comm -13 <(env_names "$g" "$OLD") <(env_names "$g" "$TARGET") | joinw)
     note "khóa .env mới mà code đọc: ${NEW_ENV:-không có}"
     x=$(git -C "$g" diff --name-only "$OLD" "$TARGET" -- routes/console.php)
@@ -818,7 +854,7 @@ rollback() { # CODE only: the schema stays (expand-only migrations; step 4 prove
 load_release() { # data + one-off functions only; arrays default to empty
     DECLARED=() MIGRATIONS=() SCHEDULE_ADDED=() SCHEDULE_REMOVED=() ENV_DEFAULT_OK=() ONEOFFS=() ONEOFFS_PRE=() PAGES=(/ /admin/login)
     SCHEMA_REMOVED_OK=() BUILD_DYNAMIC=() BUILD_MARKERS=()
-    declare -gA MIG_OK=() MIG_NOTX_OK=() PGB_SKIP=()
+    declare -gA MIG_OK=() MIG_NOTX_OK=() PGB_SKIP=() MIG_EDIT_OK=()
     RESANITIZE=dry-run HOST= OLD= TARGET=
     # shellcheck disable=SC1090
     . "$1"
