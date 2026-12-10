@@ -91,7 +91,7 @@ final class SiteLocaleCommand extends Command
 
     private function grantLimit(int $siteId, int $limit): void
     {
-        app(OverrideSiteFeature::class)->handle('locales.max', $limit);
+        app(OverrideSiteFeature::class)->handle('locales.max', $limit, null, SiteFeatureCommand::CONSOLE_REASON);
 
         Audit::record('provisioning.site.feature_overridden', [
             'site_id' => $siteId,

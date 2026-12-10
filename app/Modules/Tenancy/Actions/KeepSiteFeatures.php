@@ -19,8 +19,10 @@ use Throwable;
  * The values a website with no plan is given so it keeps what it used before a feature key existed (a
  * release step names the keys and their values), and their removal once its customer is put on a plan.
  * Each value is a website's own value (OverrideSiteFeature, the single write path to `site_features`),
- * marked by REASON in the customer's history row; that row is how a kept value is told apart from one
- * staff set by hand.
+ * marked by REASON in the customer's history row with no person (isKept; the value's row keeps REASON as
+ * its reason, with no person); the history row is how a kept value is told apart from one staff set by
+ * hand. Staff can type any reason, REASON's words included, but their rows always name them, so only a
+ * row with no person counts.
  *
  *  - fill(): inside the website's context, gives it each value it holds none of yet. The customer row is
  *    share-locked first (a plan change holds it first too), then «no plan» is read again, then the
@@ -32,7 +34,7 @@ use Throwable;
  *    IN_USE_REASON row (OverrideSiteFeature::adopt).
  *  - clear(): called by a plan change in its own transaction, the customer row already locked for
  *    update. Takes away each value of the customer's websites (trashed ones too) whose latest history
- *    row is a kept one (REASON) and that still holds the value that row gave, so the plan decides
+ *    row is a kept one (isKept) and that still holds the value that row gave, so the plan decides
  *    again; one history row each (CLEARED_REASON). Any other value stays: one staff set by hand, one
  *    set after the kept one (staff setting the kept value again by hand included: OverrideSiteFeature
  *    records it), or one changed some other way. A key the FeatureRegistry no longer holds as a
@@ -41,9 +43,9 @@ use Throwable;
 final readonly class KeepSiteFeatures
 {
     /**
-     * The customer's history row says why the website got its own value. It is also the mark clear() and
-     * OverrideSiteFeature read in the rows already stored: changing this text disables the clear for every
-     * value kept before the change.
+     * The customer's history row says why the website got its own value. With no person on the row, it is
+     * also the mark clear() and OverrideSiteFeature read in the rows already stored (isKept): changing
+     * this text disables the clear for every value kept before the change.
      */
     public const string REASON = 'Giữ quyền đang dùng khi thêm khóa tính năng mới';
 
@@ -52,9 +54,18 @@ final readonly class KeepSiteFeatures
 
     /**
      * The customer's history row says why a website that used what a new key gates keeps it (keepInUse()).
-     * Nothing reads this text back.
+     * Only the console reads this text back, to show it in the reader's language.
      */
     public const string IN_USE_REASON = 'Giữ tính năng website đang dùng khi thêm khóa tính năng mới';
+
+    /**
+     * Whether a customer's history row is a value a release step kept: REASON, written by the platform
+     * itself. A row naming a person is theirs whatever reason they typed.
+     */
+    public static function isKept(TenantHistory $row): bool
+    {
+        return $row->actor_user_id === null && $row->reason === self::REASON;
+    }
 
     public function __construct(
         private OverrideSiteFeature $override,
@@ -151,7 +162,7 @@ final readonly class KeepSiteFeatures
             ->lazyById(500, 'id') as $row) {
             $meta = $row->meta ?? [];
             if (isset($meta['site'], $meta['feature'])) {
-                $last[$meta['site']][$meta['feature']] = $row->reason === self::REASON ? ($meta['value'] ?? null) : null;
+                $last[$meta['site']][$meta['feature']] = self::isKept($row) ? ($meta['value'] ?? null) : null;
             }
         }
 
