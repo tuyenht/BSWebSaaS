@@ -69,7 +69,8 @@ sched_up() { # start the scheduler the reload stopped, once (die, or an exit tha
     [ -n "$SCHED_DOWN" ] || return 0
     SCHED_DOWN=
     docker start "${PREFIX}scheduler" >/dev/null 2>&1 \
-        || printf '!!!!! Lịch chạy nền (%sscheduler) đang dừng và chưa bật lại được: việc hẹn giờ không chạy. Nhắn AI ngay.\n' "$PREFIX" >&2
+        || printf '!!!!! Lịch chạy nền (%sscheduler) đang dừng và chưa bật lại được: việc hẹn giờ không chạy. Nhắn AI ngay.\n' "$PREFIX" >&2 \
+        || true   # never a failure of its own: inside the EXIT trap it would cut the log's last lines
 }
 schema_stop() { # a stop while a flagged migration may have committed part of its change: drop the stale plans first
     local i c=

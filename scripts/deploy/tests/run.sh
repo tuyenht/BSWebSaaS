@@ -590,7 +590,6 @@ fresh "$FULL"; touch "$FAKE/exit-in-pre" "$FAKE/fail-start"; launch
 ok '[ "$RC" = 3 ] && says "Lịch chạy nền (fake_deploy_scheduler) đang dừng và chưa bật lại được"' "a failed start on that exit is said in the log"
 fresh "$FULL"; touch "$FAKE/fail-reload-once" "$FAKE/fail-start"; launch
 ok '[ "$RC" = 1 ] && says "DỪNG (bước 7)" && says "chưa bật lại được" && [ "$(calls "docker start fake_deploy_scheduler")" = 1 ]' "a failed start after a stop through die is said, and not tried twice"
-rm -f "$FAKE/exit-in-pre" "$FAKE/fail-start"
 
 echo "== release guard before every step, a resume included"
 fresh "$FULL"; touch "$FAKE/past-deadline"; launch
