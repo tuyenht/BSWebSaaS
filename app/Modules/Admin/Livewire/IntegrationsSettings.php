@@ -101,7 +101,7 @@ final class IntegrationsSettings extends Component
         'zalo' => ['1234567890123', 'https://business.zalo.me', 'https://business.zalo.me/', 'https://business.zalo.me/'],
         'zalo_oa' => ['1234567890', 'https://oa.zalo.me', 'https://oa.zalo.me/', 'https://oa.zalo.me/'],
         'messenger' => ['100000000000000', 'https://developers.facebook.com/docs/messenger-platform/discovery/facebook-chat-plugin', 'https://business.facebook.com/settings/pages', ''],
-        'tawk' => ['xxxxxxxx/1abcde', 'https://help.tawk.to', 'https://dashboard.tawk.to/', 'https://www.tawk.to/'],
+        'tawk' => ['xxxxxxxxxxxxxxxxxxxxxxxx/1abcde', 'https://help.tawk.to', 'https://dashboard.tawk.to/', 'https://www.tawk.to/'],
         'gtm' => ['GTM-XXXXXXX', 'https://support.google.com/tagmanager/answer/6103696', 'https://tagmanager.google.com/', 'https://tagmanager.google.com/'],
         'webhook' => ['https://hooks.zapier.com/…', 'https://zapier.com/apps/webhook/integrations', '', 'https://zapier.com/apps/webhook/integrations'],
         'pinterest' => ['2612345678901', 'https://help.pinterest.com/en/business/article/install-the-pinterest-tag', 'https://ads.pinterest.com/', 'https://ads.pinterest.com/'],

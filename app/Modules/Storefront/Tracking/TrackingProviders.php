@@ -164,7 +164,7 @@ final class TrackingProviders
             'tiktok' => self::firstMatch('/ttq\.load\(\s*[\'"](C[A-Z0-9]{10,})[\'"]/', $text, 1)
                 ?? self::firstMatch('/\bC[A-Z0-9]{10,}\b/', $text),
             'zalo', 'zalo_oa', 'messenger' => preg_match('/\D/', $text) === 1 ? self::firstMatch('/\d{6,}/', $text) : null,
-            'tawk' => self::firstMatch('/[a-f0-9]{24}\/[A-Za-z0-9]{1,32}/i', $text),
+            'tawk' => self::firstMatch('/(?<![a-f0-9])[a-f0-9]{24}\/[A-Za-z0-9]{1,32}(?![A-Za-z0-9_-])/i', $text),
             // the board's extractor: the first web address in a pasted sentence
             'webhook' => self::firstMatch('/https?:\/\/[^\s"\'<>]+/i', $text),
             default => null,
