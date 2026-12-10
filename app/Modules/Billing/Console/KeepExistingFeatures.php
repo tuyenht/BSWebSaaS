@@ -37,16 +37,18 @@ use Illuminate\Support\Facades\DB;
  *    which marks it in the customer's history; a plan change later takes such values away again, so the
  *    plan bought decides). One short transaction per website in its own tenant context, websites read in
  *    batches of 1,000 ids.
- *  - with `--in-use` only, before both, for `forms.attachments`: every website, trashed ones too, whose forms
- *    have a file field of the kinds it gates (drawings, pictures; FormAttachments::inUse) gets the key on as
- *    its own value whatever plan it is on (KeepSiteFeatures::keepInUse; a value the website pass gave it
- *    earlier included), a value no plan change takes away: what a website uses keeps working. Such a value
- *    is for the websites using the kinds when a release that names the flag runs (the one adding the key
- *    and the one turning the switch on); a run without it never gives one, so a website that adds such a
- *    field through its plan afterwards keeps the plan's answer. One short transaction per website in its own tenant context, batches of 1,000 ids. The website
- *    pass then leaves the key out for those websites, so none is counted twice. The release turning the switch
- *    on must fence this pass so a website whose plan granted the key, and that added a field while the switch
- *    was off, does not get a lasting value it would keep after a downgrade.
+ *  - with `--in-use` only, before both, for `forms.attachments`: every website with no plan (neither its own
+ *    nor its customer's), trashed ones too, whose forms have a file field of the kinds it gates (drawings,
+ *    pictures; FormAttachments::inUse) gets the key on as its own value (KeepSiteFeatures::keepInUse, which
+ *    reads «no plan» again under the customer's lock; a value the website pass gave it earlier included), a
+ *    value no plan change takes away: what a website with no plan uses keeps working once its customer buys
+ *    one. A website on a plan gets nothing from it, whatever its plan grants: a field it added through its
+ *    plan stays the plan's to decide, so a move to a plan without the key hides the field (never deleted)
+ *    and no downgrade keeps drawings for free. The release adding the key (whose own run, before the plans
+ *    decided, gave every website then using the kinds such a value, whatever its plan) and the one turning
+ *    the switch on name the flag; a run without it never gives one. One short transaction per website in
+ *    its own tenant context, batches of 1,000 ids. The website pass then leaves the key out for those
+ *    websites, so none is counted twice.
  *
  * A value already stored, on a plan or a website, is kept whatever it is (staff may have set it), so a
  * second run writes nothing. `--dry-run` writes nothing and ends with one line: the number of values a real
@@ -87,7 +89,7 @@ final class KeepExistingFeatures extends Command
     protected $signature = 'billing:keep-existing-features
         {--dry-run : Count what would be written and write nothing}
         {--key=* : Only these keys (default: every kept key)}
-        {--in-use : Also give the websites whose forms take drawings or pictures a value of their own no plan takes away}';
+        {--in-use : Also give the websites with no plan whose forms take drawings or pictures a value of their own no plan takes away}';
 
     #[\Override]
     protected $description = 'Give plans from before the catalog and websites with no plan the new feature keys they used freely (safe to re-run)';
@@ -197,9 +199,9 @@ final class KeepExistingFeatures extends Command
     }
 
     /**
-     * Count (dry) or give `forms.attachments` to every website (trashed ones too) whose forms use a kind it
-     * gates and that holds no value of it yet, or holds only the one the website pass gave it, batch by
-     * batch. The ids of those websites, as keys.
+     * Count (dry) or give `forms.attachments` to every website with no plan (trashed ones too) whose forms
+     * use a kind it gates and that holds no value of it yet, or holds only the one the website pass gave it,
+     * batch by batch. The ids of those websites, as keys.
      *
      * @return array<int, true>
      */
@@ -208,8 +210,7 @@ final class KeepExistingFeatures extends Command
         $given = [];
         $after = 0;
         do {
-            $ids = array_map(static fn (mixed $id): int => Cast::int($id), DB::table('sites')->where('id', '>', $after)
-                ->orderBy('id')->limit(self::BATCH)->pluck('id')->all());
+            $ids = $this->planlessAfter($after);
 
             foreach ($ids as $siteId) {
                 $n = Cast::int($tenancy->enter($siteId, static fn (): int => FormAttachments::inUse()
@@ -239,9 +240,7 @@ final class KeepExistingFeatures extends Command
         $sites = 0;
         $after = 0;
         do {
-            $ids = array_map(static fn (mixed $id): int => Cast::int($id), DB::table('sites as s')->join('tenants as t', 't.id', '=', 's.tenant_id')
-                ->whereNull('s.plan_id')->whereNull('t.plan_id')->where('s.id', '>', $after)
-                ->orderBy('s.id')->limit(self::BATCH)->pluck('s.id')->all());
+            $ids = $this->planlessAfter($after);
 
             foreach ($ids as $siteId) {
                 $keys = isset($using[$siteId]) ? array_diff_key($kept, [FormAttachments::FEATURE => true]) : $kept;
@@ -253,6 +252,19 @@ final class KeepExistingFeatures extends Command
         } while (count($ids) === self::BATCH);
 
         return [$values, $sites];
+    }
+
+    /**
+     * The next batch of ids of the websites with no plan (neither their own nor their customer's), trashed
+     * ones too, after website $after.
+     *
+     * @return list<int>
+     */
+    private function planlessAfter(int $after): array
+    {
+        return array_values(array_map(static fn (mixed $id): int => Cast::int($id), DB::table('sites as s')->join('tenants as t', 't.id', '=', 's.tenant_id')
+            ->whereNull('s.plan_id')->whereNull('t.plan_id')->where('s.id', '>', $after)
+            ->orderBy('s.id')->limit(self::BATCH)->pluck('s.id')->all()));
     }
 
     /**
