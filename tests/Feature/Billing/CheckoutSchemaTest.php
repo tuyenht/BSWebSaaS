@@ -609,7 +609,8 @@ it('keeps the queue of money to handle by hand once written', function (): void 
     coUpdate($cancelled, ['status' => 'cancelled', 'attention' => 'paid_cancelled'])();
     $silent = coOpen($c)();
     $anonymous = coOpen($c)();
-    coUpdate($anonymous, ['status' => 'cancelled', 'attention' => 'paid_cancelled', 'attention_resolved_at' => now()])();
+    coUpdate($anonymous, ['status' => 'cancelled', 'attention' => 'paid_cancelled'])();
+    coUpdate($anonymous, ['attention_resolved_at' => now()])();
 
     expect(DB::scalar('select current_user'))->toBe('app_user')
         ->and(coMessage(coUpdate($silent, coPaid(received: 120_000, ref: 'FT0009'))))->toContain('billing_checkouts_attention_check') // overpaid, not queued
@@ -628,6 +629,29 @@ it('keeps the queue of money to handle by hand once written', function (): void 
     DB::connection('pgsql_admin')->table('users')->where('id', $staff)->delete();                   // the foreign key's SET NULL
     expect((array) DB::table('billing_checkouts')->where('id', $cancelled)->first(['attention', 'attention_resolved_by']))
         ->toBe(['attention' => 'paid_cancelled', 'attention_resolved_by' => null]);
+});
+
+it('puts money to handle by hand in the queue unresolved, before anyone can resolve it', function (): void {
+    $staff = coUser('Kế toán');
+    $c = coCatalog();
+    $over = coOpen($c)();
+    $cancelled = coOpen($c)();
+    $resolved = now();
+
+    expect(DB::scalar('select current_user'))->toBe('app_user')
+        // an over-payment applied and resolved in the same update never shows in the queue
+        ->and(coMessage(coUpdate($over, [...coPaid(received: 120_000), 'attention' => 'overpaid', 'attention_resolved_at' => $resolved])))
+        ->toContain('is resolved only once it is in the queue')
+        ->and(coMessage(coUpdate($over, [...coPaid(received: 120_000), 'attention' => 'overpaid', 'attention_resolved_at' => $resolved, 'attention_resolved_by' => $staff])))
+        ->toContain('is resolved only once it is in the queue')
+        ->and(coMessage(coUpdate($cancelled, ['status' => 'cancelled', 'attention' => 'paid_cancelled', 'attention_resolved_at' => $resolved])))
+        ->toContain('is resolved only once it is in the queue')
+        ->and(coMessage(coUpdate($cancelled, ['status' => 'cancelled', 'attention' => 'paid_cancelled', 'attention_resolved_at' => $resolved], admin: true)))
+        ->toContain('is resolved only once it is in the queue')                                      // any writer
+        ->and(DB::table('billing_checkouts')->whereIn('id', [$over, $cancelled])->pluck('status')->all())->toBe(['open', 'open'])
+        // in the queue first, then resolved: the two steps the app takes
+        ->and(coApply($over, 'FT0001', 120_000))->toBe(1)
+        ->and(coFailure(coUpdate($over, ['attention_resolved_at' => $resolved, 'attention_resolved_by' => $staff])))->toBeNull();
 });
 
 it('takes only a printable ASCII reference and a deadline after the checkout opens', function (): void {

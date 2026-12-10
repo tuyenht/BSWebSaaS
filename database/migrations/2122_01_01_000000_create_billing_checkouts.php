@@ -29,8 +29,9 @@ use Illuminate\Support\Facades\DB;
  *    top-up or a one-off service). The staff queue of money to handle by hand (paid more than due; paid
  *    to a cancelled checkout) is `attention` with when and by whom it was resolved: «overpaid» only on,
  *    and always on, a paid checkout that received more than due, «paid_cancelled» only on a cancelled
- *    one; once set, the attention and its resolution time never change or clear, and its resolver is
- *    written with that time and cleared only once that account is gone.
+ *    one; a checkout enters the queue unresolved (it is resolved in a later update, never in the one
+ *    that sets the attention); once set, the attention and its resolution time never change or clear,
+ *    and its resolver is written with that time and cleared only once that account is gone.
  *    It has site_id but NO row-level security: the exception the owner signed 08/12/2026 16:11 (the
  *    audit_logs pattern, spec §12.7 c), as for subscriptions. Only the Billing module names this table
  *    (tests/Arch/BillingMoneyTablesChokepointTest.php); the website-side reader filters site_id itself.
@@ -81,24 +82,34 @@ use Illuminate\Support\Facades\DB;
  *  - lock the subscription FOR UPDATE before opening, paying, expiring or cancelling a checkout of it
  *    (subscription first, then checkout, in every Action: ConfirmPayment against a cancellation or a
  *    renewal otherwise deadlocks, 40P01; the checkout guard takes the subscription FOR SHARE);
- *  - open the checkout and add all its lines in one transaction, then run SET CONSTRAINTS
- *    billing_checkouts_totals_guard, billing_checkout_lines_totals_guard IMMEDIATE before any side
- *    effect (a gateway call, a mail): the totals are otherwise checked only at the outermost COMMIT;
+ *  - open the checkout and add all its lines in one transaction, the lines in ascending item_id (or
+ *    lock their items FOR KEY SHARE in id order first): each line locks its item (its foreign key and
+ *    the line guard), and Catalog::lockItemIds takes items in id order, so another order deadlocks, 40P01;
+ *  - run SET CONSTRAINTS billing_checkouts_totals_guard, billing_checkout_lines_totals_guard IMMEDIATE
+ *    before the Action returns (the totals are otherwise checked only at the outermost COMMIT, which
+ *    may be a caller's), then commit before any gateway call or mail: the open transaction holds the
+ *    subscription, the checkout and its prices, and nothing outside the database runs while it does;
+ *  - name a scheduled price (not yet in force) only on an early renewal; every other line names the
+ *    price in force;
  *  - apply a payment only by the conditional update (spec §2.2 e, §13.2):
  *    UPDATE … SET status = 'paid', gateway_ref = ?, received_vnd = ?, paid_at = …, applied_at = …,
  *    attention = CASE WHEN ? > amount_vnd THEN 'overpaid' END WHERE id = ? AND status IN ('open',
- *    'expired') AND applied_at IS NULL; 0 rows = already applied (read the row again) or cancelled (the
- *    queue), never an error; a second or late transfer for a checkout already paid or cancelled goes to
- *    the Audit log and the staff queue, never onto another checkout;
+ *    'expired') AND applied_at IS NULL; 0 rows = already applied (read the row again) or cancelled
+ *    (mark it paid_cancelled: the queue), never an error; ConfirmPayment first re-checks the subscription
+ *    (locked, above) and, when it has ended, applies nothing: it refuses the payment or queues it so;
+ *  - a second or late transfer for a checkout already paid or cancelled goes to the Audit log and to a
+ *    durable record of payment events built in PR 5, never onto another checkout: a checkout's
+ *    attention is set once and cannot hold a second transfer;
  *  - a checkout of 0 ₫ is paid with its own code as the reference (a paid checkout has one), or refused;
  *  - phase 1 refuses gateway 'whmcs' in the Action (the CHECK admits it for phase 2): the reference is
  *    unique per gateway, so one bank transfer could otherwise pay a 'self' and a 'whmcs' checkout;
  *  - normalize the bank reference before writing it (a CHECK refuses one that is not), and turn the
  *    refusals (23505 on the reference, 23514 on an under-payment) into plain reasons for staff;
- *  - cancelling a subscription cancels its open (and expired) checkout in the same transaction;
+ *  - ending a subscription (cancelling it or letting it expire) cancels its open and expired checkouts
+ *    in the same transaction;
  *  - recognise the refusal to cancel a price a checkout holds by its message ("is held by a checkout"),
- *    and expire or cancel abandoned checkouts: an open or expired one keeps its prices from being
- *    cancelled;
+ *    and cancel abandoned checkouts: only a cancelled checkout lets go of its prices (an expired one
+ *    still holds them, since a late transfer can still pay it);
  *  - lock a checkout FOR UPDATE before adding a line to one that already exists (the line guard takes
  *    it FOR SHARE; two transactions that each share-lock it and then update it deadlock, 40P01).
  *
@@ -106,8 +117,9 @@ use Illuminate\Support\Facades\DB;
  * writer, only under an open checkout, a live price of its item with that price's tax); the held-price
  * guard widened to checkouts; an ended subscription gets no checkout; expiry only after the deadline,
  * and a deadline after creation; received amount and payment time only on a paid checkout; attention
- * matched to the status, required on an overpaid checkout and set once, a resolver only with a
- * resolution time; a printable ASCII reference; the expiry index without its constant status column.
+ * matched to the status, required on an overpaid checkout, set once and resolved only in a later
+ * update, a resolver only with a resolution time; a printable ASCII reference; the expiry index
+ * without its constant status column.
  *
  * Keys and indexes: the customer, website, subscription, checkout, item and price foreign keys are each
  * served by an index led by the column (items are hard-deleted when a plan copy is undone; RESTRICT then
@@ -301,9 +313,15 @@ return new class extends Migration
                     OR (OLD.pay_url IS NOT NULL AND NEW.pay_url IS DISTINCT FROM OLD.pay_url) THEN
                     RAISE EXCEPTION 'billing: checkout % keeps its reference, amount received, times and pay link once set', OLD.id USING ERRCODE = 'check_violation';
                 END IF;
-                -- the queue of money to handle by hand is a record: what needs handling and when it was
-                -- handled are set once; who handled it is set with that time, and cleared only once that
-                -- account is gone (the foreign key's SET NULL)
+                -- the queue of money to handle by hand is a record: a checkout enters it unresolved (its
+                -- resolution is written only in a later update, once the attention is there); what needs
+                -- handling and when it was handled are set once; who handled it is set with that time, and
+                -- cleared only once that account is gone (the foreign key's SET NULL: never on a checkout
+                -- without attention, whose resolver the CHECK keeps NULL)
+                IF OLD.attention IS NULL AND (NEW.attention_resolved_at IS DISTINCT FROM OLD.attention_resolved_at
+                    OR NEW.attention_resolved_by IS DISTINCT FROM OLD.attention_resolved_by) THEN
+                    RAISE EXCEPTION 'billing: checkout % is resolved only once it is in the queue', OLD.id USING ERRCODE = 'check_violation';
+                END IF;
                 IF (OLD.attention IS NOT NULL AND NEW.attention IS DISTINCT FROM OLD.attention)
                     OR (OLD.attention_resolved_at IS NOT NULL AND NEW.attention_resolved_at IS DISTINCT FROM OLD.attention_resolved_at) THEN
                     RAISE EXCEPTION 'billing: checkout % keeps its attention and when it was resolved once set', OLD.id USING ERRCODE = 'check_violation';
