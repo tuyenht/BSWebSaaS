@@ -4,8 +4,8 @@
 # Runs after 6fe0e652-ea5d75f3.sh (release 32): step 0 stops unless prod is at ea5d75f3.
 # Range (the rest is the release 32 file):
 #   fix(tracking): a Tawk.to id must be a 24-hex property id and a short widget id (#1445) — no migration; a stored
-#     id of the old, looser shape is counted below (note only). The admin then loads that field empty: the tool shows
-#     as not connected and, while it is switched on, saving «Tích hợp & Theo dõi» stops on that field's own message
+#     id of the old, looser shape is counted below (note only). The admin still shows that old id, marked not
+#     connected and, while the tool is switched on, saving «Tích hợp & Theo dõi» stops on that field's own message
 #     until the id is entered again or the tool is switched off. No storefront code prints a Tawk id (before or after)
 #   fix(admin): a table's hidden column name stays inside the table's scroll frame (#1446) — CSS/Blade only
 #   feat(catalog): «Dịch bằng AI» for products, saved as a per-language draft until «Đăng» (#1441) — migration 2118
@@ -58,7 +58,7 @@ TAWK_OLD_SHAPE_ON_SQL="select count(*) from site_integrations where provider = '
 DRAFT_TABLE_RLS_SQL="select count(*) from pg_class where relname = 'product_translation_drafts' and relrowsecurity and relforcerowsecurity"
 
 release_before() { # read-only, before any migration (old code serving)
-    note "Tawk.to id lưu theo dạng cũ (quản trị hiện ô trống, báo chưa kết nối): $(q "$TAWK_OLD_SHAPE_SQL"); trong đó đang bật (lưu trang Tích hợp sẽ dừng ở ô này tới khi nhập lại): $(q "$TAWK_OLD_SHAPE_ON_SQL")"
+    note "Tawk.to id lưu theo dạng cũ (quản trị hiện id cũ, báo chưa kết nối): $(q "$TAWK_OLD_SHAPE_SQL"); trong đó đang bật (lưu trang Tích hợp sẽ dừng ở ô này tới khi nhập lại): $(q "$TAWK_OLD_SHAPE_ON_SQL")"
 }
 
 release_smoke() {
