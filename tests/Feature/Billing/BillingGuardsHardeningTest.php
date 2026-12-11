@@ -353,12 +353,22 @@ it('pins the replaced guards to the system catalog and runs them as the caller',
 
 it('rolls back to the guards 2121 and 2122 wrote, and builds again', function (): void {
     $migration = require database_path('migrations/2124_01_01_000000_harden_billing_guards.php');
+    // the attention items replace the checkout guard again: they go first and come back last
+    $attention = require database_path('migrations/2125_01_01_000000_create_billing_attention_items.php');
     $admin = DB::connection('pgsql_admin');
-    $run = function (string $method) use ($migration): void {
+    $run = function (string $method) use ($migration, $attention): void {
         $default = DB::getDefaultConnection();
         DB::setDefaultConnection('pgsql_admin');
         try {
-            DB::transaction(fn () => $migration->{$method}());
+            DB::transaction(function () use ($method, $migration, $attention): void {
+                if ($method === 'down') {
+                    $attention->down();
+                    $migration->down();
+                } else {
+                    $migration->up();
+                    $attention->up();
+                }
+            });
         } finally {
             DB::setDefaultConnection($default);
         }

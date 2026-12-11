@@ -7,10 +7,12 @@ use Illuminate\Support\Str;
  * The staff queue of payments to handle by hand (billing-pricing-spec §2.2 e, §13.2; COUNCIL item 3 on
  * issue #1312): money that came in and was not applied (a second transfer, a transfer for a cancelled
  * checkout, one that cannot pay its checkout), and paid checkouts whose buyer data cannot make an
- * invoice. The database itself records one transfer once and never one that already pays a checkout;
- * records missing buyer data only for a paid checkout with no original invoice; keeps what an item
- * records; resolves it once, naming who, at its own time, in a way that matches what became of the
- * money or the invoice. app_user writes only the resolution and can never delete. The table has no
+ * invoice. The database itself records one transfer once (unless dismissed as a mistake), through its
+ * checkout's gateway, and never one that already pays a checkout; lets a payment use a recorded transfer
+ * only while it is unresolved, for a checkout of its customer and its amount; records missing buyer data
+ * only for a paid checkout with no original invoice; keeps what an item records; resolves it once,
+ * naming who, at its own time, in a way that matches what became of the money or the invoice, and leaves
+ * no transfer without a resolution. app_user writes only the resolution and can never delete. The table has no
  * site_id: platform-wide (D6), and only the Billing module names it
  * (tests/Arch/BillingMoneyTablesChokepointTest.php).
  */
@@ -62,20 +64,21 @@ function atnTenant(): int
 
 /**
  * A checkout of customer $tenant (website A for the first one, none for another) for a one-off service,
- * 100 000 ₫ + 10 % tax, opened as the app and left in $status: paid (by a bank transfer of the amount due,
- * reference $ref or a random one), open, expired (its deadline passed) or cancelled.
+ * 100 000 ₫ + 10 % tax, paid through $gateway, opened as the app and left in $status: paid (by a bank
+ * transfer of the amount due, reference $ref or a random one), open, expired (its deadline passed) or
+ * cancelled; one that is not paid carries $ref, when given, as a gateway sets it before payment.
  */
-function atnCheckout(string $status = 'paid', ?string $ref = null, int $tenant = 1): int
+function atnCheckout(string $status = 'paid', ?string $ref = null, int $tenant = 1, string $gateway = 'self'): int
 {
     $item = (int) DB::table('billing_items')->insertGetId([
         'code' => 'atn.'.Str::lower(Str::random(10)), 'kind' => 'service', 'recurrence' => 'once', 'scope' => 'site',
     ]);
     $past = $status === 'expired';
-    $id = DB::transaction(function () use ($item, $past, $tenant): int {
+    $id = DB::transaction(function () use ($item, $past, $tenant, $gateway): int {
         $id = (int) DB::table('billing_checkouts')->insertGetId([
             'ulid' => (string) Str::ulid(), 'code' => Str::upper(Str::random(10)), 'tenant_id' => $tenant, 'site_id' => $tenant === 1 ? 1 : null,
             'purpose' => 'service', 'net_vnd' => 100_000, 'vat_vnd' => 10_000, 'amount_vnd' => 110_000, 'pricing_version' => 1, 'status' => 'open',
-            'gateway' => 'self',
+            'gateway' => $gateway,
             // created_at is always the opening transaction's start (2124): an expired one gets a deadline 1 ms on
             'expires_at' => $past ? DB::raw("now() + interval '1 millisecond'") : now()->addDays(3),
         ]);
@@ -86,6 +89,9 @@ function atnCheckout(string $status = 'paid', ?string $ref = null, int $tenant =
 
         return $id;
     });
+    if ($ref !== null && $status !== 'paid') {
+        DB::table('billing_checkouts')->where('id', $id)->update(['gateway_ref' => $ref]);
+    }
     for ($i = 0; $past && $i < 100 && ! DB::scalar('select expires_at < clock_timestamp() from billing_checkouts where id = ?', [$id]); $i++) {
         usleep(2_000);
     }
@@ -105,6 +111,23 @@ function atnCheckout(string $status = 'paid', ?string $ref = null, int $tenant =
 function atnRef(): string
 {
     return 'FT'.Str::upper(Str::random(12));
+}
+
+/** Pays checkout $checkout (open or expired) with $ref and $received ₫, as the app, by the conditional update. */
+function atnPay(int $checkout, string $ref, int $received = 110_000): Closure
+{
+    return fn (): int => DB::update(<<<'SQL'
+        update billing_checkouts
+        set status = 'paid', gateway_ref = ?, received_vnd = ?, paid_at = now(), applied_at = now(),
+            attention = case when ? > amount_vnd then 'overpaid' end
+        where id = ? and status in ('open', 'expired') and applied_at is null
+        SQL, [$ref, $received, $received, $checkout]);
+}
+
+/** @return array<string, mixed> a resolution by $staff */
+function atnResolve(string $resolution, int $staff): array
+{
+    return ['resolution' => $resolution, 'resolved_by' => $staff, 'resolution_note' => $resolution === 'dismissed' ? 'Nhập nhầm' : null];
 }
 
 /**
@@ -196,11 +219,21 @@ it('records a transfer for a checkout in any state, never one whose reference al
         ->and(atnFailure(atnRecord($paid)))->toBeNull()                                   // a second transfer
         ->and(atnMessage(atnRecord($paid, ['bank_ref' => $ref])))->toContain('already pays a checkout')       // the payment itself, again
         ->and(atnMessage(atnRecord($paid, ['bank_ref' => $otherRef])))->toContain('already pays a checkout')  // another checkout's money
-        ->and(atnFailure(atnRecord($other, ['bank_ref' => $ref, 'gateway' => 'whmcs'])))->toBeNull()         // another gateway's reference
-        ->and(DB::table('billing_attention_items')->count())->toBe(5);
+        ->and(atnMessage(atnRecord($other, ['bank_ref' => $ref])))->toContain('already pays a checkout')
+        ->and(DB::table('billing_attention_items')->count())->toBe(4);
 });
 
-it('records one transfer once, whatever became of it', function (): void {
+it('records a transfer only through its checkout\'s gateway', function (): void {
+    $paid = atnCheckout('paid', $ref = atnRef());
+    $whmcs = atnCheckout('cancelled', gateway: 'whmcs');
+
+    expect(atnMessage(atnRecord($paid, ['bank_ref' => $ref, 'gateway' => 'whmcs'])))                         // the payment again, under the other gateway
+        ->toContain("transfer {$ref} came through whmcs, checkout {$paid} takes payment through self")
+        ->and(atnFailure(atnRecord($whmcs)))->toBe('23514')
+        ->and(atnFailure(atnRecord($whmcs, ['gateway' => 'whmcs'])))->toBeNull();
+});
+
+it('records one transfer once, whatever became of it, unless it was dismissed as recorded by mistake', function (): void {
     $staff = atnUser('Kế toán');
     $ref = atnRef();
     $first = atnRecord(atnCheckout('cancelled'), ['bank_ref' => $ref])();
@@ -211,6 +244,14 @@ it('records one transfer once, whatever became of it', function (): void {
 
     expect(atnFailure(atnRecord(atnCheckout('cancelled'), ['bank_ref' => $ref])))->toBe('23505')
         ->and(atnMessage(atnRecord(atnCheckout('cancelled'), ['bank_ref' => $ref])))->toContain('billing_attention_items_transfer_unique');
+
+    // recorded on the wrong checkout and dismissed: the transfer is then recorded on the right one, once
+    $wrong = atnRecord(atnCheckout('cancelled'), ['bank_ref' => $other = atnRef(), 'received_vnd' => 5_000])();
+    atnUpdate($wrong, atnResolve('dismissed', $staff))();
+
+    expect(atnFailure(atnRecord(atnCheckout('cancelled'), ['bank_ref' => $other])))->toBeNull()
+        ->and(atnFailure(atnRecord(atnCheckout('cancelled'), ['bank_ref' => $other])))->toBe('23505')
+        ->and(DB::table('billing_attention_items')->where('bank_ref', $other)->count())->toBe(2);
 });
 
 it('records missing buyer data only for a paid checkout with no original invoice, one open item per checkout', function (): void {
@@ -307,28 +348,135 @@ it('resolves a transfer as refunded, moved or dismissed with a note, and missing
         ->and(atnFailure(atnUpdate($details, ['resolution' => 'fixed', 'resolved_by' => $staff])))->toBeNull();
 });
 
-it('moves a transfer only once its reference pays a checkout of the same customer, and then never refunds or dismisses it', function (): void {
+it('moves a transfer only once its reference pays a checkout of the same customer for its amount, and then never refunds or dismisses it', function (): void {
     $staff = atnUser('Kế toán');
-    $ref = atnRef();
-    $item = atnRecord(atnCheckout('cancelled'), ['bank_ref' => $ref])();
-    $moved = fn (): Closure => atnUpdate($item, ['resolution' => 'moved', 'resolved_by' => $staff]);
+    $item = atnRecord(atnCheckout('cancelled'), ['bank_ref' => $ref = atnRef(), 'received_vnd' => 110_000])();
+    $twin = atnRecord(atnCheckout('cancelled'), ['bank_ref' => $twinRef = atnRef(), 'received_vnd' => 110_000])();
 
-    expect(atnMessage($moved()))->toContain('has not been moved');                                             // it pays nothing yet
+    expect(atnMessage(atnUpdate($item, atnResolve('moved', $staff))))->toContain('has not been moved');      // it pays nothing yet
 
-    atnCheckout('paid', $ref, atnTenant());                                                                    // another customer's checkout
-    expect(atnMessage($moved()))->toContain('has not been moved');
-
-    DB::connection('pgsql_admin')->statement('truncate billing_checkouts, billing_discount_groups, billing_items restart identity cascade');
-    $item = atnRecord(atnCheckout('cancelled'), ['bank_ref' => $ref])();
-    $twin = atnRecord(atnCheckout('cancelled'), ['bank_ref' => $twinRef = atnRef()])();
-    $target = atnCheckout('paid', $ref);                                                                       // paid with this transfer
+    $target = atnCheckout('paid', $ref);                                                                       // paid with this transfer, its amount
     atnCheckout('paid', $twinRef);
 
     expect(atnMessage(atnUpdate($item, ['resolution' => 'refunded', 'resolved_by' => $staff])))->toContain('it was moved, not refunded')
-        ->and(atnMessage(atnUpdate($twin, ['resolution' => 'dismissed', 'resolved_by' => $staff, 'resolution_note' => 'Nhầm'])))
-        ->toContain('it was moved, not dismissed')
+        ->and(atnMessage(atnUpdate($twin, atnResolve('dismissed', $staff))))->toContain('it was moved, not dismissed')
         ->and(atnFailure(atnUpdate($item, ['resolution' => 'moved', 'resolved_by' => $staff, 'resolution_note' => 'Sang đơn mới'])))->toBeNull()
         ->and((int) DB::table('billing_checkouts')->where('gateway', 'self')->where('gateway_ref', $ref)->value('id'))->toBe($target);
+});
+
+it('lets a payment use a recorded transfer only while unresolved, for a checkout of its customer and its amount', function (): void {
+    $staff = atnUser('Kế toán');
+    $source = atnCheckout('cancelled');
+    $item = atnRecord($source, ['bank_ref' => $ref = atnRef(), 'received_vnd' => 110_000])();
+    $stranger = atnTenant();
+    $target = atnCheckout('open');
+
+    expect(atnMessage(atnPay(atnCheckout('open', tenant: $stranger), $ref)))                                   // another customer
+        ->toContain("transfer {$ref} waits as money of checkout {$source}")
+        ->and(atnMessage(atnPay($target, $ref, 120_000)))->toContain('waits as money of checkout')             // another amount
+        ->and(atnMessage(atnPay(atnCheckout('expired'), $ref, 115_000)))->toContain('waits as money of checkout');
+
+    DB::transaction(function () use ($target, $ref, $item, $staff): void {                                    // the move: pay, then resolve
+        atnPay($target, $ref)();
+        atnUpdate($item, atnResolve('moved', $staff))();
+    });
+
+    expect(DB::table('billing_attention_items')->where('id', $item)->value('resolution'))->toBe('moved')
+        ->and(DB::table('billing_checkouts')->where('id', $target)->value('status'))->toBe('paid');
+
+    // a reference carried by another customer's checkout before payment: paying it with that reference is refused
+    $carried = atnRecord(atnCheckout('cancelled'), ['bank_ref' => $other = atnRef(), 'received_vnd' => 110_000])();
+    expect(atnMessage(atnPay(atnCheckout('open', $other, $stranger), $other)))->toContain('waits as money of checkout')
+        ->and(atnFailure(atnUpdate($carried, atnResolve('refunded', $staff))))->toBeNull();
+});
+
+it('never lets a refunded transfer pay a checkout, and frees the reference of a dismissed one', function (): void {
+    $staff = atnUser('Kế toán');
+    $refunded = atnRecord(atnCheckout('cancelled'), ['bank_ref' => $ref = atnRef(), 'received_vnd' => 110_000])();
+    atnUpdate($refunded, atnResolve('refunded', $staff))();
+    $dismissed = atnRecord(atnCheckout('cancelled'), ['bank_ref' => $mistake = atnRef(), 'received_vnd' => 110_000])();
+    atnUpdate($dismissed, atnResolve('dismissed', $staff))();
+    $open = atnCheckout('open');
+
+    expect(atnMessage(atnPay($open, $ref)))->toContain("transfer {$ref} was refunded, it pays no checkout")    // never counted twice
+        ->and(atnFailure(atnPay(atnCheckout('open', tenant: atnTenant()), $mistake)))->toBeNull();              // recorded by mistake: free
+});
+
+it('refuses up front each state that would leave a transfer with no resolution', function (): void {
+    $staff = atnUser('Kế toán');
+    $stranger = atnTenant();
+
+    // one customer's money paying another customer's checkout: refused, so the item is still refunded
+    $item = atnRecord(atnCheckout('cancelled'), ['bank_ref' => $ref = atnRef(), 'received_vnd' => 110_000])();
+    expect(atnFailure(atnPay(atnCheckout('open', tenant: $stranger), $ref)))->toBe('23514')
+        ->and(atnFailure(atnUpdate($item, atnResolve('refunded', $staff))))->toBeNull();
+
+    // the same with a payment of another amount: refused, so the item is still dismissed
+    $item = atnRecord(atnCheckout('cancelled'), ['bank_ref' => $ref = atnRef(), 'received_vnd' => 50_000])();
+    expect(atnFailure(atnPay(atnCheckout('open'), $ref, 110_000)))->toBe('23514')
+        ->and(atnFailure(atnUpdate($item, atnResolve('dismissed', $staff))))->toBeNull();
+
+    // a reference a cancelled checkout carries but was never paid by: recorded, then refunded
+    atnCheckout('cancelled', $held = atnRef());
+    $item = atnRecord(atnCheckout('cancelled'), ['bank_ref' => $held])();
+    expect(atnFailure(atnUpdate($item, atnResolve('refunded', $staff))))->toBeNull()
+        ->and(DB::table('billing_attention_items')->whereNull('resolved_at')->count())->toBe(0);
+});
+
+it('leaves no transfer without a resolution, whatever the state of its checkout', function (string $status): void {
+    $staff = atnUser('Kế toán');
+    $checkout = atnCheckout($status);
+    $refunded = atnRecord($checkout)();
+    $dismissed = atnRecord($checkout)();
+    $moved = atnRecord($checkout, ['bank_ref' => $ref = atnRef(), 'received_vnd' => 110_000])();
+
+    expect(atnFailure(atnUpdate($refunded, atnResolve('refunded', $staff))))->toBeNull()
+        ->and(atnFailure(atnUpdate($dismissed, atnResolve('dismissed', $staff))))->toBeNull()
+        ->and(atnFailure(atnPay(atnCheckout('open'), $ref)))->toBeNull()
+        ->and(atnFailure(atnUpdate($moved, atnResolve('moved', $staff))))->toBeNull();
+})->with(['open', 'expired', 'paid', 'cancelled']);
+
+it('counts a reference as paying a checkout only once that checkout is paid', function (string $status): void {
+    $staff = atnUser('Kế toán');
+    $carrier = atnCheckout($status, $ref = atnRef());
+    $record = atnRecord(atnCheckout('cancelled'), ['bank_ref' => $ref, 'received_vnd' => 110_000]);
+
+    if ($status === 'paid') {
+        expect(atnMessage($record))->toContain('already pays a checkout');                                    // that checkout's own money
+
+        return;
+    }
+
+    $item = $record();
+    expect(atnMessage(atnUpdate($item, atnResolve('moved', $staff))))->toContain('has not been moved');      // carried, paying nothing
+
+    if ($status === 'cancelled') {                                                                            // never paid now: refunded
+        expect(atnFailure(atnUpdate($item, atnResolve('refunded', $staff))))->toBeNull();
+
+        return;
+    }
+
+    expect(atnFailure(atnPay($carrier, $ref)))->toBeNull()                                                   // paid now, with the reference it carried
+        ->and(atnMessage(atnUpdate($item, atnResolve('refunded', $staff))))->toContain('it was moved, not refunded')
+        ->and(atnFailure(atnUpdate($item, atnResolve('moved', $staff))))->toBeNull();
+})->with(['open', 'expired', 'paid', 'cancelled']);
+
+it('records money for a cancelled checkout as its attention and a transfer item, resolved together', function (): void {
+    $staff = atnUser('Kế toán');
+    $cancelled = atnCheckout('cancelled');
+    $item = DB::transaction(function () use ($cancelled): int {
+        DB::table('billing_checkouts')->where('id', $cancelled)->update(['attention' => 'paid_cancelled']);
+
+        return atnRecord($cancelled, ['received_vnd' => 110_000])();
+    });
+    DB::transaction(function () use ($cancelled, $item, $staff): void {
+        atnUpdate($item, atnResolve('refunded', $staff))();
+        DB::table('billing_checkouts')->where('id', $cancelled)->update(['attention_resolved_at' => now(), 'attention_resolved_by' => $staff]);
+    });
+
+    $checkout = DB::table('billing_checkouts')->where('id', $cancelled)->first(['status', 'attention', 'attention_resolved_by']);
+    expect(DB::table('billing_attention_items')->where('id', $item)->value('resolution'))->toBe('refunded')
+        ->and([$checkout?->status, $checkout?->attention, (int) $checkout?->attention_resolved_by])->toBe(['cancelled', 'paid_cancelled', $staff]);
 });
 
 it('fixes missing buyer data only once the original invoice is requested, in the same transaction or after', function (): void {
@@ -423,7 +571,7 @@ it('lists the items to handle, oldest first, in index order', function (): void 
             'billing_attention_items_one_open_buyer_details' => "CREATE UNIQUE INDEX billing_attention_items_one_open_buyer_details ON public.billing_attention_items USING btree (checkout_id) WHERE (((kind)::text = 'buyer_details'::text) AND (resolved_at IS NULL))",
             'billing_attention_items_pkey' => 'CREATE UNIQUE INDEX billing_attention_items_pkey ON public.billing_attention_items USING btree (id)',
             'billing_attention_items_queue_index' => 'CREATE INDEX billing_attention_items_queue_index ON public.billing_attention_items USING btree (created_at, id) WHERE (resolved_at IS NULL)',
-            'billing_attention_items_transfer_unique' => "CREATE UNIQUE INDEX billing_attention_items_transfer_unique ON public.billing_attention_items USING btree (gateway, bank_ref) WHERE ((kind)::text = 'transfer'::text)",
+            'billing_attention_items_transfer_unique' => "CREATE UNIQUE INDEX billing_attention_items_transfer_unique ON public.billing_attention_items USING btree (gateway, bank_ref) WHERE (((kind)::text = 'transfer'::text) AND ((resolution)::text IS DISTINCT FROM 'dismissed'::text))",
             'billing_attention_items_ulid_unique' => 'CREATE UNIQUE INDEX billing_attention_items_ulid_unique ON public.billing_attention_items USING btree (ulid)',
         ]);
 });
@@ -500,6 +648,11 @@ it('rolls back and builds again', function (): void {
         (int) $admin->scalar("select count(*) from pg_tables where schemaname = 'public' and tablename = 'billing_attention_items'"),
         (int) $admin->scalar("select count(*) from pg_proc where proname = 'billing_attention_item_guard'"),
     ];
+    $checkoutGuard = fn (): string => (string) $admin->scalar("select prosrc from pg_proc where proname = 'billing_checkout_guard'");
+    // the checkout guard as 2124 wrote it, as Postgres keeps it (the heredoc's 12-space indent removed)
+    $source = (string) file_get_contents(database_path('migrations/2124_01_01_000000_harden_billing_guards.php'));
+    expect(preg_match('/CREATE OR REPLACE FUNCTION public\.billing_checkout_guard\(\) RETURNS trigger\n\s+LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS \$fn\$(.*?)\$fn\$;/s', $source, $m))->toBe(1);
+    $body2124 = (string) preg_replace('/^ {12}/m', '', $m[1]);
 
     // up() and down() each wait at most 5 s for their locks (the foreign keys take billing_checkouts and
     // users): read inside a transaction, which is then rolled back
@@ -520,13 +673,17 @@ it('rolls back and builds again', function (): void {
 
     try {
         $run('down');
-        expect($objects())->toBe([0, 0]);
+        expect($objects())->toBe([0, 0])
+            ->and($checkoutGuard())->toBe($body2124);                                                      // 2124's guard, word for word
     } finally {
         $run('up');
     }
 
     $paid = atnCheckout('paid', $ref = atnRef());
+    atnRecord(atnCheckout('cancelled'), ['bank_ref' => $moving = atnRef()])();
     expect($objects())->toBe([1, 1])
+        ->and($checkoutGuard())->not->toBe($body2124)
+        ->and(atnMessage(atnPay(atnCheckout('open'), $moving)))->toContain('waits as money of checkout')            // the checkout guard reads the items again
         ->and(atnMessage(atnRecord($paid, ['bank_ref' => $ref])))->toContain('already pays a checkout')       // the guard is back
         ->and(atnFailure(atnRecord($paid)))->toBeNull()
         ->and(atnFailure(fn () => DB::table('billing_attention_items')->delete()))->toBe('42501');             // and the grants
