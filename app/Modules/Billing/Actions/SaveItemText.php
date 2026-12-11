@@ -11,6 +11,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
+use stdClass;
 
 /**
  * Write an item's name, «Phù hợp với» and benefits in one language (billing_item_translations,
@@ -45,7 +46,7 @@ final readonly class SaveItemText
      * @param  array<string, mixed>  $text  name, fit, benefits (list of lines); each optional on an existing text
      *
      * @throws AuthorizationException
-     * @throws CatalogChangeRejected item_not_found · invalid · name_required · name_too_long · fit_too_long · benefits_count
+     * @throws CatalogChangeRejected item_not_found · composition_plan · invalid · name_required · name_too_long · fit_too_long · benefits_count
      */
     public function handle(User $actor, string $code, string $locale, array $text): void
     {
@@ -60,7 +61,7 @@ final readonly class SaveItemText
      * Approving one already approved changes nothing.
      *
      * @throws AuthorizationException
-     * @throws CatalogChangeRejected item_not_found · invalid (no text in that language, or the source) · benefits_count
+     * @throws CatalogChangeRejected item_not_found · composition_plan · invalid (no text in that language, or the source) · benefits_count
      */
     public function approve(User $actor, string $code, string $locale): void
     {
@@ -68,7 +69,7 @@ final readonly class SaveItemText
 
         DB::transaction(function () use ($actor, $code, $locale): void {
             $locale = mb_strtolower($locale);
-            $item = Catalog::lockItem($code);
+            $item = self::lockText($code);
             $stored = DB::table('billing_item_translations')->where('item_id', Cast::int($item->id))->where('locale', $locale)
                 ->first(['id', 'status', DB::raw('cardinality(benefits) as lines')]);
             if ($stored === null || $stored->status === 'source') {
@@ -103,7 +104,7 @@ final readonly class SaveItemText
             throw new CatalogChangeRejected('invalid', ['field' => 'locale']);
         }
 
-        $item = Catalog::lockItem($code);
+        $item = self::lockText($code);
         $itemId = Cast::int($item->id);
         $short = in_array($item->kind, ['plan', 'feature'], true);
         $stored = DB::table('billing_item_translations')->where('item_id', $itemId)->where('locale', $locale)
@@ -196,5 +197,21 @@ final readonly class SaveItemText
     private static function pgArray(array $values): string
     {
         return '{'.implode(',', array_map(static fn (string $v): string => '"'.str_replace(['\\', '"'], ['\\\\', '\\"'], $v).'"', $values)).'}';
+    }
+
+    /**
+     * The item whose texts are written, locked. The custom plan's names come from the catalog data file
+     * (CustomPlan), in every language at once, so they are not edited or approved one by one here.
+     *
+     * @throws CatalogChangeRejected item_not_found · composition_plan
+     */
+    private static function lockText(string $code): stdClass
+    {
+        $item = Catalog::lockItem($code);
+        if ((bool) $item->is_composition) {
+            throw new CatalogChangeRejected('composition_plan', ['code' => $item->code]);
+        }
+
+        return $item;
     }
 }

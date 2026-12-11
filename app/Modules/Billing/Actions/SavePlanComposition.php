@@ -36,6 +36,9 @@ use Illuminate\Support\Facades\DB;
  *    component_coming_soon, naming the components;
  *  - a component is a feature item (not a service level, not a plan) that is not already in every plan
  *    (`is_included_everywhere`: those are granted to all plans anyway, §12.6), 1–20 of it;
+ *  - a composition holds exactly one website base: one unit of one feature whose composition_role is
+ *    `base` («Nền website · chọn một»), as a custom plan's quote requires (QuoteSiteComposition), so a
+ *    plan and the same features picked one by one are the same website — one_base, naming the plan;
  *  - every key the composition grants must be one a plan may carry: a key the FeatureRegistry does not
  *    know yet refuses the whole save (unknown_feature, naming the keys), so nothing is half-written.
  *
@@ -60,7 +63,7 @@ final readonly class SavePlanComposition
      * @return array<string, bool|int> the plan's table as written
      *
      * @throws AuthorizationException
-     * @throws CatalogChangeRejected item_not_found · not_a_plan · plan_has_customers · plan_customers_lose_features · not_a_feature · component_coming_soon · invalid · unknown_feature · wrong_kind
+     * @throws CatalogChangeRejected item_not_found · not_a_plan · composition_plan · plan_has_customers · plan_customers_lose_features · not_a_feature · one_base · component_coming_soon · invalid · unknown_feature · wrong_kind
      */
     public function handle(User $actor, string $planCode, array $components): array
     {
@@ -80,12 +83,16 @@ final readonly class SavePlanComposition
 
         return DB::transaction(function () use ($actor, $planCode, $components): array {
             // kind and plan never change: read unlocked, to lock the plan row before its item
-            $peek = DB::table('billing_items')->where('code', $planCode)->first(['kind', 'plan_id']);
+            $peek = DB::table('billing_items')->where('code', $planCode)->first(['kind', 'plan_id', 'is_composition']);
             if ($peek === null) {
                 throw new CatalogChangeRejected('item_not_found', ['code' => $planCode]);
             }
             if ($peek->kind !== 'plan') {
                 throw new CatalogChangeRejected('not_a_plan', ['code' => $planCode]);
+            }
+            // the custom plan is made of what each customer picks, never of a fixed list
+            if ((bool) $peek->is_composition) {
+                throw new CatalogChangeRejected('composition_plan', ['code' => $planCode]);
             }
             Catalog::lockPlans([Cast::int($peek->plan_id)]);
             $onSale = (bool) DB::table('plans')->where('id', $peek->plan_id)->value('is_active');
@@ -105,9 +112,9 @@ final readonly class SavePlanComposition
 
             $features = [];
             if ($components !== []) {
-                /** @var list<object{id: int|string, code: string, kind: string, parent_item_id: int|string|null, is_included_everywhere: bool, is_coming_soon: bool}> $found */
+                /** @var list<object{id: int|string, code: string, kind: string, parent_item_id: int|string|null, is_included_everywhere: bool, is_coming_soon: bool, composition_role: string}> $found */
                 $found = DB::table('billing_items')->whereIn('code', array_keys($components))->orderBy('id')->sharedLock()
-                    ->get(['id', 'code', 'kind', 'parent_item_id', 'is_included_everywhere', 'is_coming_soon'])->all();
+                    ->get(['id', 'code', 'kind', 'parent_item_id', 'is_included_everywhere', 'is_coming_soon', 'composition_role'])->all();
                 foreach ($found as $row) {
                     $features[mb_strtolower($row->code)] = $row;
                 }
@@ -115,6 +122,7 @@ final readonly class SavePlanComposition
 
             $rows = [];
             $soon = [];
+            $bases = 0;
             foreach ($components as $code => $qty) {
                 $feature = $features[mb_strtolower($code)] ?? null;
                 if ($feature === null || $feature->kind !== 'feature' || $feature->parent_item_id !== null || $feature->is_included_everywhere) {
@@ -123,7 +131,11 @@ final readonly class SavePlanComposition
                 if ($onSale && $feature->is_coming_soon) {
                     $soon[] = $feature->code;
                 }
+                $bases += $feature->composition_role === 'base' ? $qty : 0;
                 $rows[] = ['plan_item_id' => $planItemId, 'feature_item_id' => Cast::int($feature->id), 'qty' => $qty];
+            }
+            if ($components !== [] && $bases !== 1) {
+                throw new CatalogChangeRejected('one_base', ['plan' => $plan->code]);
             }
             if ($soon !== []) {
                 sort($soon);

@@ -135,11 +135,18 @@ final readonly class ScheduleDiscountRule
         }
     }
 
-    /** Whether anyone is on an item of the group now (Catalog::withCustomers: the counters and the live check). */
+    /**
+     * Whether anyone is on an item of the group now (Catalog::withCustomers: the counters and the live check).
+     *
+     * Features are left out: a feature's group steps are read only when a custom plan is quoted, for a new
+     * sale or a change (QuoteSiteComposition: the commitment steps, the task-count step, the step of the
+     * tasks added). A custom plan that runs keeps the amount its set holds and is renewed from that set,
+     * never from today's steps, so a step change reaches no one who holds the feature and needs no notice.
+     */
     public static function hasCustomers(string $groupKey): bool
     {
         $items = array_values(array_map(static fn (mixed $id): int => Cast::int($id),
-            DB::table('billing_items')->where('discount_group', $groupKey)->orderBy('id')->pluck('id')->all()));
+            DB::table('billing_items')->where('discount_group', $groupKey)->where('kind', '<>', 'feature')->orderBy('id')->pluck('id')->all()));
 
         return Catalog::withCustomers($items) !== [];
     }

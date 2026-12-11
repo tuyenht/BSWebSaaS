@@ -96,6 +96,10 @@ final readonly class SchedulePrice
             return DB::transaction(function () use ($actor, $code, $vnd, $yearly, $taxCode, $rate, $applyTo, $given): array {
                 $item = Catalog::lockItem($code);
                 $itemId = Cast::int($item->id);
+                // the custom plan costs the sum of its features (the database refuses a price on it too)
+                if ((bool) $item->is_composition) {
+                    throw new CatalogChangeRejected('composition_plan', ['code' => $item->code]);
+                }
                 $now = Catalog::now();
                 $from = self::from($given, $now);
 

@@ -7,6 +7,7 @@ namespace App\Modules\Billing\Console;
 use App\Modules\Audit\Facades\Audit;
 use App\Modules\Billing\Support\AiCosting;
 use App\Modules\Billing\Support\CatalogSettings;
+use App\Modules\Billing\Support\CustomPlan;
 use App\Modules\Shared\Support\Cast;
 use Illuminate\Console\Command;
 use Illuminate\Database\Query\Builder;
@@ -21,13 +22,16 @@ use RuntimeException;
  *  - composition_role: set to the file's value (`base` or `task`) on each feature the file names that
  *    is still `other`, the column's default; a feature with another role is left as it is (staff's), and
  *    an item the file does not name is left alone;
- *  - the AI costing setting: added with the file's values only when none is set.
+ *  - the AI costing setting: added with the file's values only when none is set;
+ *  - the custom plan (CustomPlan: the item that stands for every custom plan, and its plans row, both off
+ *    sale): added from the file's `composition_plan` only when the catalog has none; a plan already using
+ *    its key or code stops the run (staff's plan is never taken over).
  *
  * Runs again without effect. --preview prints how many rows it would change and changes nothing; after
  * an apply, the preview prints 0. A change is written in one transaction with one line of the Audit log
  * (named `console`) and a raise of the catalog version, so a quote read across it reads again. Locks, in
  * this order: the AI costing's advisory lock, the features to change (id order), the setting's row, the
- * catalog version.
+ * catalog version, then the custom plan's new rows.
  */
 final class FillCatalogDefaults extends Command
 {
@@ -35,21 +39,23 @@ final class FillCatalogDefaults extends Command
     protected $signature = 'billing:fill-catalog-defaults {--preview : Print how many rows would change, and change nothing}';
 
     #[\Override]
-    protected $description = 'Fill the catalog values custom-plan quotes need (feature roles, AI costing) where they are missing';
+    protected $description = 'Fill the catalog values custom plans need (feature roles, AI costing, the custom plan) where they are missing';
 
     public function handle(): int
     {
-        [$roles, $costing] = self::fromFile();
+        [$roles, $costing, $custom] = self::fromFile();
 
         if ($this->option('preview') === true) {
             $items = $this->itemsToSet($roles)->count();
             $setting = self::settingStored() ? 0 : 1;
-            $this->line('Rows to change: '.($items + $setting)." (feature roles to set: {$items}; AI costing to add: {$setting})");
+            $plan = CustomPlan::exists() ? 0 : 1;
+            $this->line('Rows to change: '.($items + $setting + $plan)
+                ." (feature roles to set: {$items}; AI costing to add: {$setting}; custom plan to add: {$plan})");
 
             return self::SUCCESS;
         }
 
-        $result = DB::transaction(function () use ($roles, $costing): array {
+        $result = DB::transaction(function () use ($roles, $costing, $custom): array {
             DB::select('select pg_advisory_xact_lock(hashtextextended(?, 0))', [AiCosting::LOCK]);
             $set = [];
             foreach ($this->itemsToSet($roles)->orderBy('id')->lockForUpdate()->get(['id', 'code']) as $row) {
@@ -60,25 +66,29 @@ final class FillCatalogDefaults extends Command
                 $set[$code] = $role;
             }
             $added = $costing->addIfMissing();
-            if ($set === [] && ! $added) {
-                return [[], false];
+            $planAdded = $custom->addIfMissing();
+            if ($set === [] && ! $added && ! $planAdded) {
+                return [[], false, false];
             }
 
             Audit::recordOrFail('billing.catalog_defaults.filled', [
                 'site_id' => null,
                 'actor_label' => 'console',
-                'meta' => ['composition_role' => $set === [] ? null : $set, 'ai_costing_added' => $added ? $costing->toArray() : null],
+                'meta' => [
+                    'composition_role' => $set === [] ? null : $set, 'ai_costing_added' => $added ? $costing->toArray() : null,
+                    'custom_plan_added' => $planAdded ? $custom->code : null,
+                ],
             ]);
             CatalogSettings::bumpVersion();
 
-            return [$set, $added];
+            return [$set, $added, $planAdded];
         });
 
-        [$set, $added] = $result;
-        $this->line('Changed: '.(count($set) + ($added ? 1 : 0))
+        [$set, $added, $planAdded] = $result;
+        $this->line('Changed: '.(count($set) + ($added ? 1 : 0) + ($planAdded ? 1 : 0))
             .' (feature roles set: '.count($set).($set === [] ? '' : ' — '.implode(', ', array_map(
                 static fn (string $code, string $role): string => "{$code} {$role}", array_keys($set), $set)))
-            .'; AI costing added: '.($added ? 1 : 0).')');
+            .'; AI costing added: '.($added ? 1 : 0).'; custom plan added: '.($planAdded ? 1 : 0).')');
 
         return self::SUCCESS;
     }
@@ -101,7 +111,7 @@ final class FillCatalogDefaults extends Command
         return DB::table('platform_settings')->where('group_name', CatalogSettings::GROUP)->where('key', AiCosting::KEY)->exists();
     }
 
-    /** @return array{0: array<string, 'base'|'task'>, 1: AiCosting} */
+    /** @return array{0: array<string, 'base'|'task'>, 1: AiCosting, 2: CustomPlan} */
     private static function fromFile(): array
     {
         $raw = file_get_contents(database_path('seeders/data/billing-catalog.json'));
@@ -121,6 +131,6 @@ final class FillCatalogDefaults extends Command
             }
         }
 
-        return [$roles, AiCosting::fromArray($data['ai_costing'])];
+        return [$roles, AiCosting::fromArray($data['ai_costing']), CustomPlan::fromArray($data['composition_plan'] ?? null)];
     }
 }

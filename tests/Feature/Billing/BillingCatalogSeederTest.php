@@ -113,8 +113,8 @@ it('seeds the plans, features, AI packs and services of the canvas, before tax',
     $this->seed(BillingCatalogSeeder::class);
 
     expect(bcsCounts())->toBe([
-        'billing_items' => 70, 'billing_item_grants' => 41, 'billing_plan_items' => 28, 'billing_item_prices' => 62, 'billing_item_costs' => 29,
-        'billing_item_translations' => 128, 'billing_item_counters' => 70, 'billing_discount_groups' => 2, 'billing_discount_rules' => 8, 'plans' => 5,
+        'billing_items' => 71, 'billing_item_grants' => 41, 'billing_plan_items' => 28, 'billing_item_prices' => 62, 'billing_item_costs' => 29,
+        'billing_item_translations' => 132, 'billing_item_counters' => 71, 'billing_discount_groups' => 2, 'billing_discount_rules' => 8, 'plans' => 6,
     ])
         ->and(DB::table('billing_item_prices')->where(fn ($q) => $q->where('tax_code', '<>', 'vat')->orWhere('vat_rate_bp', '<>', 1000)->orWhere('effective_from', '>', now()))->count())->toBe(0);
 
@@ -125,8 +125,18 @@ it('seeds the plans, features, AI packs and services of the canvas, before tax',
         ->and(DB::table('billing_item_prices')->where('item_id', bcsItem('plan.lpk')->id)->value('yearly_months'))->toBe(10)
         ->and(DB::table('billing_item_prices')->where('item_id', bcsItem('plan.free')->id)->value('yearly_months'))->toBeNull()
         ->and(DB::table('plans')->orderBy('sort_order')->get(['key', 'is_active', 'is_free'])->map(fn ($p): array => [$p->key, $p->is_active, $p->is_free])->all())
-        ->toBe([['free', false, true], ['lpk', false, false], ['biz', false, false], ['ind', false, false], ['shop', false, false]])
+        ->toBe([['free', false, true], ['lpk', false, false], ['biz', false, false], ['ind', false, false], ['shop', false, false], ['custom', false, false]])
         ->and(DB::table('billing_items')->where('kind', 'plan')->where('is_sold', true)->count())->toBe(0);
+
+    // the custom plan: the one item flagged, with no price, components, grants or AI of its own
+    $custom = bcsItem('plan.custom');
+    expect(DB::table('billing_items')->where('is_composition', true)->pluck('code')->all())->toBe(['plan.custom'])
+        ->and([$custom->plan_id, $custom->is_sold, $custom->ai_words_monthly, $custom->ai_images_monthly, bcsPrice('plan.custom')])
+        ->toBe([DB::table('plans')->where('key', 'custom')->value('id'), false, null, null, null])
+        ->and(DB::table('billing_plan_items')->where('plan_item_id', $custom->id)->count())->toBe(0)
+        ->and(DB::table('billing_item_grants')->where('item_id', $custom->id)->count())->toBe(0)
+        ->and(DB::table('plan_features')->where('plan_id', $custom->plan_id)->count())->toBe(0)
+        ->and(DB::table('billing_item_translations')->where('item_id', $custom->id)->orderBy('locale')->pluck('status', 'locale')->all())->toBe(['en' => 'approved', 'ja' => 'approved', 'vi' => 'source', 'zh' => 'approved']);
 
     $shop = bcsItem('plan.shop');
     $ind = bcsItem('plan.ind');
@@ -183,7 +193,7 @@ it('leaves a plan that exists alone, and runs again without changing what staff 
     expect([$item->plan_id, $item->is_sold, $item->ai_words_monthly, $item->ai_images_monthly, bcsPrice('plan.biz')])->toBe([$biz, true, 60_000, null, null])
         ->and(DB::table('billing_plan_items')->where('plan_item_id', $item->id)->count())->toBe(0)
         ->and(DB::table('billing_item_translations')->where('item_id', $item->id)->pluck('name', 'locale')->all())->toBe(['vi' => 'Doanh nghiệp (cũ)'])
-        ->and($counts['plans'])->toBe(5);
+        ->and($counts['plans'])->toBe(6);
 
     $news = bcsItem('feature.news');
     DB::table('billing_item_translations')->where('item_id', $news->id)->where('locale', 'vi')->update(['name' => 'Tin tức & sự kiện']);
@@ -197,4 +207,13 @@ it('leaves a plan that exists alone, and runs again without changing what staff 
         ->and(DB::table('billing_item_translations')->where('item_id', $news->id)->where('locale', 'vi')->value('name'))->toBe('Tin tức & sự kiện')
         ->and(bcsItem('feature.news')->is_sold)->toBeFalse()
         ->and(bcsPrice('plan.biz'))->toBeNull();
+});
+
+it('never takes over a plan staff made with the custom plan\'s key', function (): void {
+    $admin = DB::connection('pgsql_admin');
+    $admin->table('plans')->insert(['key' => 'custom', 'name' => 'Gói riêng', 'created_at' => now(), 'updated_at' => now()]);
+
+    expect(fn () => (new BillingCatalogSeeder)->run())->toThrow(RuntimeException::class, 'is taken by another plan')
+        ->and(DB::table('billing_items')->where('is_composition', true)->count())->toBe(0)
+        ->and(DB::table('plans')->where('key', 'custom')->value('name'))->toBe('Gói riêng');
 });

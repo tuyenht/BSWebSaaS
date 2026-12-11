@@ -190,6 +190,11 @@ final readonly class SaveItem
 
         DB::transaction(function () use ($actor, $code, $data): void {
             $item = self::lockForChange($code, $data);
+            // the custom plan stays off sale, without grants or AI of its own: what a customer holds is in
+            // the set of features their subscription holds
+            if ((bool) $item->is_composition) {
+                throw new CatalogChangeRejected('composition_plan', ['code' => $item->code]);
+            }
 
             foreach (self::IDENTITY as $column) {
                 if (! array_key_exists($column, $data)) {

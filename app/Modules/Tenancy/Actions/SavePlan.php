@@ -37,8 +37,12 @@ final readonly class SavePlan
     /** The longest key, the suffix of a taken one included (`/plans/{key}` takes no more). */
     public const int KEY_MAX = 64;
 
-    /** Words the console's plan addresses use after `/plans/`: a plan named so would be unreachable. */
-    public const array RESERVED_KEYS = ['new'];
+    /**
+     * Keys a staff plan never takes: `new`, a word the console's plan addresses use after `/plans/` (a plan
+     * named so would be unreachable), and `custom`, the plan row of the custom plan, which the sales
+     * catalog makes itself (its seeder and billing:fill-catalog-defaults) and finds by that key.
+     */
+    public const array RESERVED_KEYS = ['new', 'custom'];
 
     /** "-" and four letters, added to a key already taken. */
     private const int SUFFIX = 5;

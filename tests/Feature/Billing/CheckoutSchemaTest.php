@@ -819,6 +819,7 @@ it('rolls back and builds again', function (): void {
     DB::setDefaultConnection('pgsql_admin');
     $admin->beginTransaction();
     try {
+        customPlanSetsDown();
         $attention->down();
         $hardening->down();
         $invoices->down();
@@ -831,11 +832,13 @@ it('rolls back and builds again', function (): void {
     expect($timeout)->toBe('5s');
 
     try {
+        customPlanSetsDown();                                                                         // the custom plan's sets hold checkouts
         $run('down');
         expect($objects())->toBe([0, 0])
             ->and($heldGuard())->toBe($body2121);                                            // 2121's guard, word for word
     } finally {
         $run('up');
+        customPlanSetsUp();
     }
 
     $c = coCatalog();

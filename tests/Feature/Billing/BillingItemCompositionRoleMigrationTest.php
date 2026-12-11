@@ -131,13 +131,19 @@ it('rolls back to the guard 2114 wrote, without the column, and builds again', f
     }
 
     try {
+        customPlanSetsDown();                                                                         // they replace this guard again
         tfRun('down');
         $down = [$body(), $column()];
-    } finally {
         tfRun('up');
+        $up = [$body(), $column()];
+    } finally {
+        if (! isset($up)) {
+            tfRun('up');
+        }
+        customPlanSetsUp();
     }
 
     expect($timeouts)->toBe(['5s', '5s'])
         ->and($down)->toBe([tfWritten('2114_01_01_000000_lock_billing_item_discount_group_once_priced.php'), 0])
-        ->and([$body(), $column()])->toBe([tfWritten('2126_01_01_000000_add_composition_role_to_billing_items.php'), 1]);
+        ->and($up)->toBe([tfWritten('2126_01_01_000000_add_composition_role_to_billing_items.php'), 1]);
 });

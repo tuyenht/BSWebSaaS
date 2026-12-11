@@ -275,47 +275,19 @@ it('moves status only forward, and an ended subscription is final', function ():
         ->and(ssFailure(ssUpdate($other, ['next_item_id' => $c['plan2']])))->toBe('23514');
 });
 
-it('keeps a subscription\'s items to website features under a running plan', function (): void {
+it('keeps no item outside a set of features: a line names its set and its price', function (): void {
     $c = ssCatalog();
     $plan = ssSubscription($c, ['status' => 'active', ...ssPeriod()])();
-    $service = ssSubscription($c, ssOf($c, 'service'))();
-    $ended = ssSubscription($c, ['site_id' => $c['site_b'], 'status' => 'cancelled', ...ssPeriod()])();
-    $item = fn (int $sub, int $feature, int $qty = 1): Closure => fn () => DB::table('subscription_items')->insertGetId([
-        'subscription_id' => $sub, 'feature_item_id' => $feature, 'qty' => $qty,
-    ]);
 
-    expect(ssFailure($item($plan, $c['feature'], 20)))->toBeNull()
-        ->and(ssFailure($item($plan, $c['feature'])))->toBe('23505')                                 // one row per feature
-        ->and(ssFailure($item($plan, $c['feature2'], 0)))->toBe('23514')
-        ->and(ssFailure($item($plan, $c['feature2'], 21)))->toBe('23514')
-        ->and(ssFailure($item($plan, $c['service'])))->toBe('23514')                                 // not a feature
-        ->and(ssFailure($item($plan, $c['account_feature'])))->toBe('23514')                         // not a website's
-        ->and(ssFailure($item($plan, $c['once_feature'])))->toBe('23514')                            // not a monthly one
-        ->and(ssFailure($item($service, $c['feature2'])))->toBe('23514')                             // the parent is not a plan
-        ->and(ssFailure($item($ended, $c['feature2'])))->toBe('23514')                               // the plan has ended
-        ->and(ssFailure(fn () => DB::table('subscription_items')->where('subscription_id', $plan)->update(['qty' => 3, 'updated_at' => now()])))->toBeNull();
-
-    // an item stays under its subscription and its feature, for every writer
-    $other = ssSubscription($c, ['site_id' => $c['site_b'], 'item_id' => $c['plan2'], 'price_id' => $c['plan2_price'], 'status' => 'active', ...ssPeriod()])();
-    $move = fn (array $values): Closure => fn () => DB::connection('pgsql_admin')->table('subscription_items')->where('subscription_id', $plan)->update($values);
-    expect(ssFailure($move(['subscription_id' => $other])))->toBe('23514')
-        ->and(ssFailure($move(['feature_item_id' => $c['feature2']])))->toBe('23514');
-
-    ssUpdate($plan, ['status' => 'cancelled'])();
-    expect(ssFailure($move(['subscription_id' => $other])))->toBe('23514')                          // nor leaves an ended plan
-        ->and(DB::table('subscription_items')->where('subscription_id', $other)->count())->toBe(0)
-        ->and(ssFailure(fn () => DB::table('subscription_items')->where('subscription_id', $plan)->update(['qty' => 4])))->toBe('23514')
-        ->and(ssFailure(fn () => DB::table('subscription_items')->where('subscription_id', $plan)->delete()))->toBe('23514') // an ended plan keeps its items
-        ->and(DB::table('subscription_items')->where('subscription_id', $plan)->count())->toBe(1);
-
-    DB::connection('pgsql_admin')->table('subscriptions')->where('id', $plan)->delete();                  // they go with it
-    expect(DB::table('subscription_items')->where('subscription_id', $plan)->count())->toBe(0);
+    // what a line holds, at which price and under which subscription: SubscriptionItemSetsSchemaTest. The line
+    // guard refuses a line of no set before the NOT NULL columns are checked
+    expect(ssFailure(fn () => DB::table('subscription_items')->insert(['subscription_id' => $plan, 'feature_item_id' => $c['feature'], 'qty' => 1])))->toBe('23514')
+        ->and(DB::table('subscription_items')->count())->toBe(0);
 });
 
-it('keeps an item, a website and a customer while a subscription holds them, and removes items with their subscription', function (): void {
+it('keeps an item, a website and a customer while a subscription holds them', function (): void {
     $c = ssCatalog();
     $plan = ssSubscription($c, ['next_item_id' => $c['plan2']])();
-    DB::table('subscription_items')->insert(['subscription_id' => $plan, 'feature_item_id' => $c['feature2'], 'qty' => 2]);
     $admin = DB::connection('pgsql_admin');
 
     $actions = collect($admin->select(<<<'SQL'
@@ -331,36 +303,34 @@ it('keeps an item, a website and a customer while a subscription holds them, and
     expect($actions)->toBe([                                                                        // r = RESTRICT, c = CASCADE
         'billing_accounts.tenant_id -> tenants' => 'r',
         'subscription_items.feature_item_id -> billing_items' => 'r',
+        'subscription_items.price_id -> billing_item_prices' => 'r',
+        'subscription_items.set_id -> subscription_item_sets' => 'c',
         'subscription_items.subscription_id -> subscriptions' => 'c',
         'subscriptions.item_id -> billing_items' => 'r',
         'subscriptions.next_item_id -> billing_items' => 'r',
         'subscriptions.price_id -> billing_item_prices' => 'r',
         'subscriptions.site_id -> sites' => 'r',
         'subscriptions.tenant_id -> tenants' => 'r',
-    ])
-        ->and(ssFailure(fn () => $admin->table('billing_items')->where('id', $c['feature2'])->delete()))->toBe('23503'); // no price holds it: the subscription item does
+    ]);
 
     $admin->table('subscriptions')->where('id', $plan)->delete();
-    expect(DB::table('subscription_items')->count())->toBe(0);
+    expect(DB::table('subscriptions')->count())->toBe(0);
 });
 
 it('is readable with no website context: no row-level security on these tables', function (): void {
     $c = ssCatalog();
     $plan = ssSubscription($c, ['status' => 'active', ...ssPeriod()])();
     ssSubscription($c, ssOf($c, 'ai_pack'))();
-    DB::table('subscription_items')->insert(['subscription_id' => $plan, 'feature_item_id' => $c['feature'], 'qty' => 1]);
 
     expect(DB::scalar("select coalesce(current_setting('app.current_site_id', true), '')"))->toBe('')
         ->and(DB::scalar('select current_user'))->toBe('app_user')
         ->and(DB::table('subscriptions')->count())->toBe(2)
-        ->and(DB::table('subscription_items')->count())->toBe(1)
         ->and(DB::table('pg_class')->whereIn('relname', ['billing_accounts', 'subscriptions', 'subscription_items'])->where('relrowsecurity', true)->count())->toBe(0);
 });
 
-it('lets the app add and change, never delete, subscriptions and accounts', function (): void {
+it('lets the app add and change, never delete, subscriptions and accounts, and never change or delete a line', function (): void {
     $c = ssCatalog();
     $plan = ssSubscription($c)();
-    DB::table('subscription_items')->insert(['subscription_id' => $plan, 'feature_item_id' => $c['feature'], 'qty' => 1]);
     $account = (int) DB::table('billing_accounts')->insertGetId([
         'tenant_id' => $c['tenant'], 'gateway' => 'self', 'gateway_client_ref' => 'TENANT0000000000000000001',
         'buyer_kind' => 'person', 'buyer_name' => 'Nguyễn Văn A', 'invoice_email' => 'a@example.test',
@@ -381,7 +351,8 @@ it('lets the app add and change, never delete, subscriptions and accounts', func
         ->and(ssFailure(fn () => $accounts()->update(['gateway_client_ref' => 'X'])))->toBe('42501')
         ->and(ssFailure(fn () => $accounts()->update(['buyer_kind' => 'company', 'buyer_name' => 'Công ty B', 'tax_code' => '0101234567', 'address' => 'Hà Nội', 'invoice_email' => 'b@example.test', 'updated_at' => now()])))->toBeNull()
         ->and(ssFailure(fn () => DB::table('subscription_items')->update(['subscription_id' => $plan, 'feature_item_id' => $c['feature2']])))->toBe('42501')
-        ->and(ssFailure(fn () => DB::table('subscription_items')->where('subscription_id', $plan)->delete()))->toBeNull()
+        ->and(ssFailure(fn () => DB::table('subscription_items')->update(['updated_at' => now()])))->toBe('42501')        // a line is never changed
+        ->and(ssFailure(fn () => DB::table('subscription_items')->where('subscription_id', $plan)->delete()))->toBe('42501') // and goes only with its set
         ->and(DB::table('subscriptions')->count())->toBe(1);
 });
 
@@ -482,7 +453,6 @@ it('bills by the year only on a price that has a yearly figure', function (): vo
 it('locks the price and the subscription a write relies on', function (): void {
     $c = ssCatalog();
     $soon = (int) DB::table('billing_item_prices')->insertGetId(['item_id' => $c['plan2'], 'effective_from' => now()->addDays(3), 'price_vnd' => 120_000]);
-    $plan = ssSubscription($c)();
     $admin = DB::connection('pgsql_admin');
     $blocked = function (Closure $first, Closure $second) use ($admin): ?string {
         DB::beginTransaction();
@@ -504,12 +474,7 @@ it('locks the price and the subscription a write relies on', function (): void {
     expect($blocked(
         ssSubscription($c, ['site_id' => $c['site_b'], 'item_id' => $c['plan2'], 'price_id' => $soon]),
         fn () => $admin->table('billing_item_prices')->where('id', $soon)->update(['cancelled_at' => now()]),
-    ))->toBe('55P03')
-        // an item added to a plan not yet committed: ending the plan waits for it
-        ->and($blocked(
-            fn () => DB::table('subscription_items')->insert(['subscription_id' => $plan, 'feature_item_id' => $c['feature'], 'qty' => 1]),
-            fn () => $admin->table('subscriptions')->where('id', $plan)->update(['status' => 'cancelled']),
-        ))->toBe('55P03')
+    ))->toBe('55P03')                                                                   // a set written under a plan: SubscriptionItemSetsSchemaTest
         ->and(ssFailure(fn () => $admin->table('billing_item_prices')->where('id', $soon)->update(['cancelled_at' => now()])))->toBeNull();
 });
 
@@ -605,6 +570,7 @@ it('rolls back and builds again', function (): void {
     DB::setDefaultConnection('pgsql_admin');
     $admin->beginTransaction();
     try {
+        customPlanSetsDown();
         $attention->down();
         $hardening->down();
         $invoices->down();
@@ -618,10 +584,12 @@ it('rolls back and builds again', function (): void {
     expect($timeout)->toBe('5s');
 
     try {
+        customPlanSetsDown();                                                                         // the custom plan's sets hold subscriptions
         $run('down');
         expect($objects())->toBe([0, 0, 0]);
     } finally {
         $run('up');
+        customPlanSetsUp();
     }
 
     $c = ssCatalog();

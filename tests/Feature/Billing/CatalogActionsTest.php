@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Admin\Support\PlatformPlans;
+use App\Modules\Admin\Support\Pricing\PricingBoard;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Billing\Actions\CancelDiscountRule;
 use App\Modules\Billing\Actions\CancelScheduledPrice;
@@ -13,7 +14,9 @@ use App\Modules\Billing\Actions\SchedulePrice;
 use App\Modules\Billing\Exceptions\CatalogChangeRejected;
 use App\Modules\Billing\Support\Catalog;
 use App\Modules\Billing\Support\CatalogSettings;
+use App\Modules\Billing\Support\CustomPlan;
 use App\Modules\Billing\Support\PlanComposition;
+use App\Modules\Billing\Support\SiteCatalog;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
@@ -26,6 +29,7 @@ use App\Modules\Tenancy\Exceptions\PlanChangeRejectedException;
 use App\Modules\Tenancy\Models\Plan;
 use App\Modules\Tenancy\Registry\FeatureRegistry;
 use Carbon\CarbonImmutable;
+use Database\Seeders\BillingCatalogSeeder;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -91,6 +95,20 @@ function bkRefusal(Closure $run): ?string
 function bkFeature(User $staff, string $code, array $grants = [], array $more = []): string
 {
     return app(SaveItem::class)->create($staff, ['code' => $code, 'kind' => 'feature', 'text' => ['name' => 'Tính năng '.$code], 'grants' => $grants, ...$more]);
+}
+
+/**
+ * A website base (composition_role `base`, «Nền website · chọn một»): a composition holds exactly one.
+ * Set as install data, as the catalog's seeder and one-off set it.
+ *
+ * @param  array<string, bool|int>  $grants
+ */
+function bkBase(User $staff, string $code = 'feature.base', array $grants = []): string
+{
+    $base = bkFeature($staff, $code, $grants);
+    DB::connection('pgsql_admin')->table('billing_items')->where('code', $base)->update(['composition_role' => 'base']);
+
+    return $base;
 }
 
 /** A plan made the console's way (SavePlan), not on sale; returns its sales item's code. */
@@ -376,11 +394,14 @@ it('refuses a price under the floor, monthly and as the yearly price per month, 
     // price counted per month must stay above it too
     $users = bkFeature($staff, 'feature.users', ['users.max' => 2]);
     $track = bkFeature($staff, 'feature.track', ['tracking.server_side' => true], ['is_included_everywhere' => true]);
+    $base = bkBase($staff);                                                                      // no cost: counts 0
     $plan = bkPlan('Cơ bản');
+    bkPriceInForce($base, 0);
+    bkPriceInForce($users, 100_000);
     bkCostInForce($users, 10_000);
     bkCostInForce($track, 3_000);
     bkCostInForce($plan, 20_000);
-    app(SavePlanComposition::class)->handle($staff, $plan, [$users => 3]);
+    app(SavePlanComposition::class)->handle($staff, $plan, [$base => 1, $users => 3]);
     expect(app(PriceFloor::class)->floorFor($plan, CarbonImmutable::now()))->toBe(30_000 + 3_000 + 30_000)
         ->and(bkRefusal(fn () => app(SchedulePrice::class)->handle($staff, $plan, ['price_vnd' => 70_000, 'yearly_months' => 10])))->toBe('below_floor')
         ->and(bkRefusal(fn () => app(SchedulePrice::class)->handle($staff, $plan, ['price_vnd' => 76_000, 'yearly_months' => 10])))->toBeNull();
@@ -439,7 +460,7 @@ it('asks notice for a plan rise when a live website is on the plan, even before 
 
 it('prices a plan of several features below buying them one by one, with a warning outside 10–35%', function (): void {
     $staff = bkStaff();
-    $a = bkFeature($staff, 'feature.a', ['users.max' => 1]);
+    $a = bkBase($staff, 'feature.a', ['users.max' => 1]);
     $b = bkFeature($staff, 'feature.b', ['custom_domains.max' => 1]);
     $plan = bkPlan('Cơ bản');
     app(SavePlanComposition::class)->handle($staff, $plan, [$a => 1, $b => 2]);
@@ -463,7 +484,7 @@ it('derives a plan\'s features from its components, the features in every plan, 
     $staff = bkStaff();
     $users = bkFeature($staff, 'feature.users', ['users.max' => 2, 'workflow.editorial' => true, 'media.storage_mb' => 1000]);
     $lang = bkFeature($staff, 'feature.lang', ['locales.extra' => 1]);
-    $seo = bkFeature($staff, 'feature.seo');                                                     // sold as a line, grants nothing
+    $seo = bkBase($staff, 'feature.seo');                                                        // the website base, grants nothing
     bkFeature($staff, 'feature.track', ['tracking.server_side' => true], ['is_included_everywhere' => true]);
     $plan = bkPlan('Doanh nghiệp');
     // the plan item's included AI words and images become the plan's two AI limits
@@ -478,7 +499,7 @@ it('derives a plan\'s features from its components, the features in every plan, 
         ->and(AuditLog::query()->where('action', 'billing.plan.composition_saved')->value('meta'))->toMatchArray(['plan' => $plan, 'features' => $expected]);
 
     // a component dropped from the list is no longer part of the plan
-    expect(app(SavePlanComposition::class)->handle($staff, $plan, [$users => 1]))
+    expect(app(SavePlanComposition::class)->handle($staff, $plan, [$seo => 1, $users => 1]))
         ->toBe(['ai.images_monthly' => 8, 'ai.quota_per_website' => true, 'ai.words_monthly' => 5000, 'media.storage_mb' => 300, 'tracking.server_side' => true, 'users.max' => 2, 'workflow.editorial' => true]);
 
     // a change to what a component grants reaches every plan made of it, in the same save
@@ -495,7 +516,7 @@ it('derives a plan\'s features from its components, the features in every plan, 
 
 it('makes a plan built from the catalog count its AI per website, and the free trial once per customer', function (): void {
     $staff = bkStaff();
-    $users = bkFeature($staff, 'feature.users', ['users.max' => 2]);
+    $users = bkBase($staff, 'feature.users', ['users.max' => 2]);
     $biz = bkPlan('Doanh nghiệp');
     $trial = bkPlan('Dùng thử');
     DB::connection('pgsql_admin')->table('plans')->where('id', bkPlanOf($trial)->id)->update(['is_free' => true]);
@@ -517,7 +538,7 @@ it('makes a plan built from the catalog count its AI per website, and the free t
 
 it('refuses a composition that grants a key the registry does not know yet, writing nothing', function (): void {
     $staff = bkStaff();
-    $users = bkFeature($staff, 'feature.users', ['users.max' => 2]);
+    $users = bkBase($staff, 'feature.users', ['users.max' => 2]);
     $blog = bkFeature($staff, 'feature.blog', ['sections.blog' => true]);
     $plan = bkPlan('Cơ bản');
     app(SavePlanComposition::class)->handle($staff, $plan, [$users => 1]);
@@ -562,7 +583,7 @@ it('keeps a plan\'s sales item in step with the plan: made with it, on sale and 
 
 it('puts a composed plan on sale only once its features are what its components derive', function (): void {
     $staff = bkStaff();
-    $users = bkFeature($staff, 'feature.users', ['users.max' => 2]);
+    $users = bkBase($staff, 'feature.users', ['users.max' => 2]);
     $orders = bkFeature($staff, 'feature.orders', ['users.max' => 1], ['is_coming_soon' => true]);
     $code = bkPlan('Cơ bản');
     $planItem = bkItemId($code);
@@ -629,17 +650,19 @@ it('saves a composition in the same number of queries whatever its number of com
     foreach (['users.max' => 1, 'sites.max' => 1, 'media.storage_mb' => 100, 'custom_domains.max' => 1, 'mail.platform_daily' => 10, 'workflow.editorial' => true] as $key => $value) {
         $codes[] = bkFeature($staff, 'feature.'.str_replace(['.', '_'], '', $key), [$key => $value]);
     }
+    $base = bkBase($staff);
     $plan = bkPlan('Cơ bản');
     app(SavePlanComposition::class)->handle($staff, $plan, []);
 
-    $one = countQueries(fn () => app(SavePlanComposition::class)->handle($staff, $plan, [$codes[0] => 1]));
-    $six = countQueries(fn () => app(SavePlanComposition::class)->handle($staff, $plan, array_fill_keys($codes, 1)));
+    $one = countQueries(fn () => app(SavePlanComposition::class)->handle($staff, $plan, [$base => 1, $codes[0] => 1]));
+    $six = countQueries(fn () => app(SavePlanComposition::class)->handle($staff, $plan, [$base => 1, ...array_fill_keys($codes, 1)]));
 
     // six keys and the plan's AI per-website switch
     expect(DB::table('plan_features')->where('plan_id', bkPlanOf($plan)->id)->count())->toBe(7)
         ->and($six)->toBe($one)->and($six)->toBeLessThanOrEqual(30);
 
     // so does a plan price checked against its components' retail prices
+    bkPriceInForce($base, 0);
     foreach ($codes as $code) {
         bkPriceInForce($code, 10_000);
     }
@@ -648,7 +671,7 @@ it('saves a composition in the same number of queries whatever its number of com
 
 it('re-derives the plans made of a feature in the same number of queries whatever the number of keys it grants', function (): void {
     $staff = bkStaff();
-    $f = bkFeature($staff, 'feature.f', ['users.max' => 1]);
+    $f = bkBase($staff, 'feature.f', ['users.max' => 1]);
     foreach (['Một', 'Hai', 'Ba'] as $name) {
         app(SavePlanComposition::class)->handle($staff, bkPlan($name), [$f => 1]);
     }
@@ -776,7 +799,7 @@ it('lets a larger discount start today: a step older than the renewal step in fo
 
 it('never leaves a plan customers are on without its composition', function (): void {
     $staff = bkStaff();
-    $users = bkFeature($staff, 'feature.users', ['users.max' => 2]);
+    $users = bkBase($staff, 'feature.users', ['users.max' => 2]);
     $plan = bkPlan('Cơ bản');
     app(SavePlanComposition::class)->handle($staff, $plan, [$users => 1]);
     bkCustomers($plan, 1);
@@ -839,8 +862,9 @@ it('composes a plan customers are on again when it keeps or raises what they hav
     $staff = bkStaff();
     $users = bkFeature($staff, 'feature.users', ['users.max' => 2]);
     $domains = bkFeature($staff, 'feature.domains', ['custom_domains.max' => 2]);                // above the default of 1
+    $base = bkBase($staff);
     $plan = bkPlan('Cơ bản');
-    app(SavePlanComposition::class)->handle($staff, $plan, [$users => 1]);
+    app(SavePlanComposition::class)->handle($staff, $plan, [$base => 1, $users => 1]);
     bkCustomers($plan, 4);
     $table = fn (): array => DB::table('plan_features')->where('plan_id', bkPlanOf($plan)->id)->orderBy('feature_key')->pluck('value', 'feature_key')->all();
     $lines = fn (): array => DB::table('billing_plan_items as pi')->join('billing_items as f', 'f.id', '=', 'pi.feature_item_id')
@@ -856,17 +880,17 @@ it('composes a plan customers are on again when it keeps or raises what they hav
     };
 
     // the same components again, then one more and a larger quantity: nothing they have shrinks
-    expect(bkRefusal(fn () => app(SavePlanComposition::class)->handle($staff, $plan, [$users => 1])))->toBeNull()
-        ->and(bkRefusal(fn () => app(SavePlanComposition::class)->handle($staff, $plan, [$users => 2, $domains => 1])))->toBeNull()
+    expect(bkRefusal(fn () => app(SavePlanComposition::class)->handle($staff, $plan, [$base => 1, $users => 1])))->toBeNull()
+        ->and(bkRefusal(fn () => app(SavePlanComposition::class)->handle($staff, $plan, [$base => 1, $users => 2, $domains => 1])))->toBeNull()
         ->and($table())->toBe(['ai.quota_per_website' => 'true', 'custom_domains.max' => '2', 'users.max' => '4']);
 
     $trail = AuditLog::query()->count();
-    expect($refusal(fn () => app(SavePlanComposition::class)->handle($staff, $plan, [$users => 2])))
+    expect($refusal(fn () => app(SavePlanComposition::class)->handle($staff, $plan, [$base => 1, $users => 2])))
         ->toBe(['plan_customers_lose_features', ['plans' => [$plan], 'keys' => ['custom_domains.max']]])
-        ->and($refusal(fn () => app(SavePlanComposition::class)->handle($staff, $plan, [$users => 1, $domains => 1])))
+        ->and($refusal(fn () => app(SavePlanComposition::class)->handle($staff, $plan, [$base => 1, $users => 1, $domains => 1])))
         ->toBe(['plan_customers_lose_features', ['plans' => [$plan], 'keys' => ['users.max']]])
         ->and($table())->toBe(['ai.quota_per_website' => 'true', 'custom_domains.max' => '2', 'users.max' => '4'])
-        ->and($lines())->toBe(['feature.domains' => 1, 'feature.users' => 2])
+        ->and($lines())->toBe(['feature.base' => 1, 'feature.domains' => 1, 'feature.users' => 2])
         ->and(AuditLog::query()->count())->toBe($trail);
 });
 
@@ -874,11 +898,12 @@ it('never takes a key away from, or lowers one of, a composed plan customers are
     $staff = bkStaff();
     $users = bkFeature($staff, 'feature.users', ['users.max' => 2, 'workflow.editorial' => true]);
     $track = bkFeature($staff, 'feature.track', ['tracking.server_side' => true], ['is_included_everywhere' => true]);
+    $base = bkBase($staff);
     $plan = bkPlan('Cơ bản');
-    app(SavePlanComposition::class)->handle($staff, $plan, [$users => 1]);
+    app(SavePlanComposition::class)->handle($staff, $plan, [$base => 1, $users => 1]);
     app(SaveItem::class)->update($staff, $plan, ['ai_words_monthly' => 5000]);
     $empty = bkPlan('Trống');                                                                    // composed, nobody on it
-    app(SavePlanComposition::class)->handle($staff, $empty, [$users => 2]);
+    app(SavePlanComposition::class)->handle($staff, $empty, [$base => 1, $users => 2]);
     bkCustomers($plan, 4);
     $table = fn (string $code): array => DB::table('plan_features')->where('plan_id', bkPlanOf($code)->id)->orderBy('feature_key')->pluck('value', 'feature_key')->all();
     $before = $table($plan);
@@ -935,7 +960,7 @@ it('never derives a plan the catalog did not compose: it keeps its hand-set tabl
 
 it('keeps «Sắp có» off every plan on sale', function (): void {
     $staff = bkStaff();
-    $users = bkFeature($staff, 'feature.users', ['users.max' => 2]);
+    $users = bkBase($staff, 'feature.users', ['users.max' => 2]);
     $orders = bkFeature($staff, 'feature.orders', ['sites.max' => 1], ['is_coming_soon' => true]);
     $plan = bkPlan('Cơ bản');
     app(SavePlanComposition::class)->handle($staff, $plan, [$users => 1]);
@@ -962,7 +987,7 @@ it('keeps «Sắp có» off every plan on sale', function (): void {
 
 it('keeps a «Sắp có» feature in every plan out of the plans\' tables until it is ready', function (): void {
     $staff = bkStaff();
-    $users = bkFeature($staff, 'feature.users', ['users.max' => 2]);
+    $users = bkBase($staff, 'feature.users', ['users.max' => 2]);
     $track = bkFeature($staff, 'feature.track', ['tracking.server_side' => true], ['is_included_everywhere' => true, 'is_coming_soon' => true]);
     $plan = bkPlan('Cơ bản');
     app(SavePlanComposition::class)->handle($staff, $plan, [$users => 1]);
@@ -1002,18 +1027,21 @@ it('keeps a «Sắp có» feature in every plan out of the plans\' tables until 
 
 it('flags a plan discount outside 10–35% without overflowing on the largest plan', function (): void {
     $staff = bkStaff();
-    // the largest plan the Actions take: 60 lines × 20 at the highest price, a retail sum of 1.2 × 10^15
+    // the largest plan the Actions take: 60 lines at the highest price, its base × 1 and 59 × 20, a retail
+    // sum of about 1.2 × 10^15
     $admin = DB::connection('pgsql_admin');
     $codes = array_map(fn (int $n): string => "feature.big{$n}", range(1, SavePlanComposition::MAX_COMPONENTS));
-    $admin->table('billing_items')->insert(array_map(fn (string $code): array => ['code' => $code, 'kind' => 'feature', 'recurrence' => 'monthly', 'scope' => 'site'], $codes));
+    $admin->table('billing_items')->insert(array_map(fn (string $code): array => [
+        'code' => $code, 'kind' => 'feature', 'recurrence' => 'monthly', 'scope' => 'site', 'composition_role' => $code === $codes[0] ? 'base' : 'other',
+    ], $codes));
     $admin->table('billing_item_prices')->insert(array_map(fn (string $code): array => ['item_id' => bkItemId($code), 'effective_from' => now()->subHour(), 'price_vnd' => SchedulePrice::MAX_PRICE], $codes));
     $big = bkPlan('Lớn');
-    app(SavePlanComposition::class)->handle($staff, $big, array_fill_keys($codes, 20));
+    app(SavePlanComposition::class)->handle($staff, $big, [...array_fill_keys($codes, 20), $codes[0] => 1]);
 
     expect(app(SchedulePrice::class)->handle($staff, $big, ['price_vnd' => SchedulePrice::MAX_PRICE])['warnings'])->toBe(['discount_outside_range']);
 
     // exactly 35% off is in range; 64% off is not
-    $a = bkFeature($staff, 'feature.a', ['users.max' => 1]);
+    $a = bkBase($staff, 'feature.a', ['users.max' => 1]);
     $b = bkFeature($staff, 'feature.b', ['sites.max' => 1]);
     bkPriceInForce($a, 50_000);
     bkPriceInForce($b, 50_000);
@@ -1049,7 +1077,7 @@ it('starts a price saved without a date at the database\'s instant, so two saves
 
 it('counts a key a composed plan leaves out as the registry\'s default, so a value under it lowers what customers have', function (): void {
     $staff = bkStaff();
-    $seo = bkFeature($staff, 'feature.seo', ['workflow.editorial' => true]);
+    $seo = bkBase($staff, 'feature.seo', ['workflow.editorial' => true]);
     $plan = bkPlan('Cơ bản');
     app(SavePlanComposition::class)->handle($staff, $plan, [$seo => 1]);
     bkCustomers($plan, 3);
@@ -1218,13 +1246,13 @@ it('writes the start of a price, a cost and a discount step to the trail to the 
 
 it('raises the catalog version on every write that can move a quote, and on none that changes nothing', function (): void {
     $staff = bkStaff();
-    $feature = bkFeature($staff, 'feature.cv');
+    $feature = bkBase($staff, 'feature.cv');
     $plan = bkPlan('Gói thử giá');
     $start = CatalogSettings::version();                                                // a new item has no price or cost: it moves no quote
 
     $writes = [
         'a cost' => fn () => app(RecordItemCost::class)->handle($staff, $feature, 5_000),
-        'a plan composition' => fn () => app(SavePlanComposition::class)->handle($staff, $plan, [$feature => 2]),
+        'a plan composition' => fn () => app(SavePlanComposition::class)->handle($staff, $plan, [$feature => 1]),
         'an item change' => fn () => app(SaveItem::class)->update($staff, $plan, ['ai_words_monthly' => 3_000]),
         'a plan put on sale' => fn () => app(SavePlan::class)->handle(bkPlanOf($plan), 'Gói thử giá', true),
         'a plan taken off sale' => fn () => app(SavePlan::class)->handle(bkPlanOf($plan), 'Gói thử giá', false),
@@ -1242,4 +1270,82 @@ it('raises the catalog version on every write that can move a quote, and on none
     expect($raised)->toBe(array_fill_keys(array_keys($writes), 1))
         ->and($after)->toBe($start + 5)
         ->and(CatalogSettings::version())->toBe($after);
+});
+
+it('keeps the custom plan off sale, with no price, components or grants of its own, and out of the catalog lists', function (): void {
+    $staff = bkStaff();
+    expect(CustomPlan::fromArray(BillingCatalogSeeder::data()['composition_plan'])->addIfMissing())->toBeTrue()
+        ->and(CustomPlan::fromArray(BillingCatalogSeeder::data()['composition_plan'])->addIfMissing())->toBeFalse();     // once
+    $users = bkFeature($staff, 'feature.users', ['users.max' => 2]);
+    $plan = bkPlanOf('plan.custom');
+
+    expect(bkRefusal(fn () => app(SchedulePrice::class)->handle($staff, 'plan.custom', ['price_vnd' => 100_000])))->toBe('composition_plan')
+        ->and(bkRefusal(fn () => app(SavePlanComposition::class)->handle($staff, 'plan.custom', [$users => 1])))->toBe('composition_plan')
+        ->and(bkRefusal(fn () => app(SaveItem::class)->update($staff, 'plan.custom', ['is_recommended' => true])))->toBe('composition_plan')
+        ->and(bkRefusal(fn () => app(RecordItemCost::class)->handle($staff, 'plan.custom', 10_000)))->toBe('composition_plan')
+        ->and(bkRefusal(fn () => app(SaveItemText::class)->handle($staff, 'plan.custom', 'vi', ['name' => 'Gói riêng'])))->toBe('composition_plan')
+        ->and(bkRefusal(fn () => app(SaveItemText::class)->handle($staff, 'plan.custom', 'en', ['name' => 'Own plan'])))->toBe('composition_plan')
+        ->and(bkRefusal(fn () => app(SaveItemText::class)->approve($staff, 'plan.custom', 'ja')))->toBe('composition_plan')
+        ->and(DB::table('billing_item_costs')->where('item_id', bkItemId('plan.custom'))->count())->toBe(0)
+        // named in the four languages of the admin, from the catalog data file
+        ->and(DB::table('billing_item_translations')->where('item_id', bkItemId('plan.custom'))->orderBy('locale')->pluck('name', 'locale')->all())
+        ->toBe(['en' => 'Custom plan', 'ja' => 'カスタムプラン', 'vi' => 'Gói tùy chỉnh', 'zh' => '自定义套餐'])
+        ->and(fn () => app(PlatformPlans::class)->update($staff, $plan, $plan->name, true))->toThrow(PlanChangeRejectedException::class, 'plan_not_ready')
+        ->and(fn () => app(PlatformPlans::class)->setFeatures($staff, $plan->fresh(), ['users.max' => 5]))->toThrow(FeatureChangeRejectedException::class, 'plan_composed')
+        ->and(fn () => app(PlatformPlans::class)->discardCopy($staff, $plan->fresh(), ['name' => $plan->name, 'features' => []]))->toThrow(PlanChangeRejectedException::class, 'plan_in_use')
+        ->and(DB::table('billing_item_prices')->where('item_id', bkItemId('plan.custom'))->count())->toBe(0)
+        ->and(DB::table('plan_features')->where('plan_id', $plan->id)->count())->toBe(0)
+        ->and(bkPlanOf('plan.custom')->is_active)->toBeFalse()
+        ->and(array_keys(SiteCatalog::at(CarbonImmutable::now())->plans))->not->toContain('plan.custom')
+        ->and(array_keys(app(PricingBoard::class)->read()))->not->toContain('plan.custom')
+        ->and(array_keys(app(PricingBoard::class)->read()))->toContain($users);
+
+    // renaming it keeps it what it is; a staff plan named so gets a key of its own
+    app(PlatformPlans::class)->update($staff, $plan->fresh(), 'Gói theo nhu cầu', false);
+    $named = app(PlatformPlans::class)->create($staff, 'Custom', false);
+    expect(bkPlanOf('plan.custom')->name)->toBe('Gói theo nhu cầu')
+        ->and($named->key)->toStartWith('custom-')
+        ->and(DB::table('billing_items')->where('plan_id', $named->id)->value('is_composition'))->toBeFalse();
+});
+
+it('asks no notice for a discount step that only features are in: a running custom plan keeps the amount it holds', function (): void {
+    $staff = bkStaff();
+    DB::table('billing_discount_groups')->insert(['key' => 'custom_pack']);
+    $news = bkFeature($staff, 'feature.news', [], ['discount_group' => 'custom_pack']);
+    DB::connection('pgsql_admin')->table('billing_discount_rules')->insert(['group_key' => 'custom_pack', 'basis' => 'quantity', 'min_value' => 3, 'discount_bp' => 800, 'effective_from' => now()->subDay()]);
+    bkCustomers($news, 4);
+    $rule = app(ScheduleDiscountRule::class);
+
+    expect(ScheduleDiscountRule::hasCustomers('custom_pack'))->toBeFalse()
+        ->and(bkRefusal(fn () => $rule->handle($staff, 'custom_pack', 'quantity', 3, 500)))->toBeNull();          // a smaller step, today
+
+    $post = app(SaveItem::class)->create($staff, ['code' => 'service.post', 'kind' => 'service', 'discount_group' => 'custom_pack', 'text' => ['name' => 'Đăng bài']]);
+    bkCustomers($post, 1);
+    expect(ScheduleDiscountRule::hasCustomers('custom_pack'))->toBeTrue()
+        ->and(bkRefusal(fn () => $rule->handle($staff, 'custom_pack', 'quantity', 3, 300, now()->addDays(3))))->toBe('notice');
+});
+
+it('composes a plan of exactly one website base, as a custom plan holds', function (): void {
+    $staff = bkStaff();
+    $lp = bkBase($staff, 'feature.lp');
+    $intro = bkBase($staff, 'feature.intro');
+    $users = bkFeature($staff, 'feature.users', ['users.max' => 2]);
+    $plan = bkPlan('Gói một nền');
+    $refused = function (array $components) use ($staff, $plan): ?array {
+        try {
+            app(SavePlanComposition::class)->handle($staff, $plan, $components);
+        } catch (CatalogChangeRejected $e) {
+            return [$e->reason, $e->details];
+        }
+
+        return null;
+    };
+
+    expect($refused([$users => 1]))->toBe(['one_base', ['plan' => $plan]])                          // none
+        ->and($refused([$lp => 1, $intro => 1, $users => 1]))->toBe(['one_base', ['plan' => $plan]])  // two
+        ->and($refused([$lp => 2]))->toBe(['one_base', ['plan' => $plan]])                           // two of one
+        ->and(DB::table('billing_plan_items')->count())->toBe(0)
+        ->and($refused([$lp => 1, $users => 3]))->toBeNull()
+        ->and(DB::table('billing_plan_items')->where('plan_item_id', bkItemId($plan))->orderBy('feature_item_id')->pluck('qty')->all())->toBe([1, 3])
+        ->and($refused([]))->toBeNull();                                                               // taken apart: no base to hold
 });
