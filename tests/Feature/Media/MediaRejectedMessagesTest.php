@@ -53,9 +53,21 @@ it('still leaves the line when no website is in context', function (): void {
 it('builds every storage refusal through the helper that logs it', function (): void {
     // The media disk swallows its failures, so a refusal built by hand would reach the person and
     // nobody else: the operator would have no line to look for after a deploy.
+    // Any spelling of the class (imported, fully qualified, self inside the class) and a named argument.
+    $byHand = '/new\s+(?:\\\\?(?:\w+\\\\)*MediaRejectedException|self|static)\(\s*(?:reason\s*:\s*)?[\'"]storage_failed/';
+    foreach ([
+        "new MediaRejectedException('storage_failed')",
+        'new \\App\\Modules\\Media\\Exceptions\\MediaRejectedException("storage_failed")',
+        "new MediaRejectedException(reason: 'storage_failed')",
+        "new self('storage_failed')",
+    ] as $spelling) {
+        expect(preg_match($byHand, $spelling))->toBe(1, $spelling);
+    }
+
     $bare = [];
+    $helper = app_path('Modules/Media/Exceptions/MediaRejectedException.php');
     foreach (Finder::create()->files()->in(app_path())->name('*.php') as $file) {
-        if (preg_match('/new\s+MediaRejectedException\(\s*[\'"]storage_failed/', $file->getContents()) === 1) {
+        if ($file->getRealPath() !== $helper && preg_match($byHand, $file->getContents()) === 1) {
             $bare[] = $file->getRelativePathname();
         }
     }

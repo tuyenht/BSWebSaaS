@@ -211,6 +211,27 @@ it('self-heals a master whose object went missing when the same bytes are re-upl
     Storage::disk('r2')->assertMissing('_incoming/a/01heal2.png');
 });
 
+it('logs the heal step when the missing object cannot be put back', function (): void {
+    $fake = Storage::fake('r2');
+    $key = app(Tenancy::class)->enter(1, function (): string {
+        stageUpload(1, '_incoming/a/01heal3.png', pngContent());
+        $first = app(RegisterMediaUpload::class)->handle('_incoming/a/01heal3.png', 'heal.png');
+        Storage::disk('r2')->delete($first->storage_key); // the row stays, its object vanishes
+        stageUpload(1, '_incoming/a/01heal4.png', pngContent());
+
+        return $first->storage_key;
+    });
+    $driver = Mockery::mock(Filesystem::class, [$fake->getAdapter()])->makePartial();
+    $driver->shouldReceive('write')->once()->andThrow(UnableToWriteFile::atLocation($key));
+    Storage::set('r2', new FilesystemAdapter($driver, $fake->getAdapter(), ['throw' => false]));
+    Log::spy();
+
+    expect(fn () => app(Tenancy::class)->enter(1, fn () => app(RegisterMediaUpload::class)->handle('_incoming/a/01heal4.png', 'heal-again.png')))
+        ->toThrow(MediaRejectedException::class, 'storage_failed');
+
+    Log::shouldHaveReceived('warning')->with('Media storage did not keep a file', ['step' => 'register_heal', 'site_id' => 1, 'disk' => 'r2'])->once();
+});
+
 it('stores the master with headers from the sniffed type, never the ones the uploader set', function (): void {
     $fake = Storage::fake('r2');
     $tempKey = '_incoming/a/01html.png';
