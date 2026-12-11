@@ -10831,5 +10831,18 @@
     "billing.account.refusal.gateway_unavailable": "請求書情報を保存できませんでした。決済システムが応答しませんでした。何も変更されていません。数分後にもう一度お試しください。",
     "billing.account.refusal.customer_not_found": "この顧客が見つかりません。削除された可能性があります。ページを再読み込みしてください。",
     "billing.account.refusal.gateway_conflict": "請求書情報を保存できませんでした。決済システムが別の顧客の顧客コードを返しました。何も保存されていません。技術担当者に確認を依頼してください。",
-    "billing.account.refusal.invalid": "請求書情報に無効な値があるため保存されませんでした。名前、税コード、住所、メールアドレスを確認してください。"
+    "billing.account.refusal.invalid": "請求書情報に無効な値があるため保存されませんでした。名前、税コード、住所、メールアドレスを確認してください。",
+    "billing.quote.refusal.ai_costing_missing": "カスタムプランの価格をまだ計算できません。AI の費用設定がされていません。サポートにご連絡のうえ、しばらくしてからもう一度お試しください。",
+    "billing.quote.refusal.empty": "まだ何も選択されていません。少なくとも 1 つ選択してください。",
+    "billing.quote.refusal.unknown_item": "選択した項目の中に、料金表にないものがあります。ページを再読み込みして、選び直してください。",
+    "billing.quote.refusal.not_on_sale": "選択した項目の中に、現在販売していないものがあります。その項目を外して、もう一度お試しください。",
+    "billing.quote.refusal.included_everywhere": "この機能はすべてのプランに含まれているため、個別には購入しません。",
+    "billing.quote.refusal.not_priced": "選択した項目の中に、まだ価格のないものがあります。その項目を外すか、お見積もりをご依頼ください。",
+    "billing.quote.refusal.invalid": "選択した数量または期間は使用できません。確認して、もう一度お試しください。",
+    "billing.quote.refusal.yearly_not_offered": "この選択では年払いはご利用いただけません。月払いを選択してください。",
+    "billing.quote.refusal.free_plan": "無料プランは購入不要です。新しいウェブサイトはすべてこのプランから始まります。",
+    "billing.quote.refusal.below_minimum": "このサービスは 1 回につき :min 件以上からのご注文です。項目を追加してください。",
+    "billing.quote.refusal.below_floor": "この組み合わせはオンライン価格では販売できません。お見積もりをご依頼いただくか、既存のプランをお選びください。",
+    "billing.quote.refusal.catalog_changing": "料金表を更新中です。少し時間をおいてから、もう一度お試しください。",
+    "billing.quote.refusal.too_large": "このご注文はオンラインで受け付けるには大きすぎます。お問い合わせください。"
 }
