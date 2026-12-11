@@ -60,7 +60,7 @@ final readonly class SavePlanComposition
      * @return array<string, bool|int> the plan's table as written
      *
      * @throws AuthorizationException
-     * @throws CatalogChangeRejected item_not_found · not_a_plan · plan_has_customers · plan_customers_lose_features · not_a_feature · component_coming_soon · invalid · unknown_feature · wrong_kind
+     * @throws CatalogChangeRejected item_not_found · not_a_plan · composition_plan · plan_has_customers · plan_customers_lose_features · not_a_feature · component_coming_soon · invalid · unknown_feature · wrong_kind
      */
     public function handle(User $actor, string $planCode, array $components): array
     {
@@ -80,12 +80,16 @@ final readonly class SavePlanComposition
 
         return DB::transaction(function () use ($actor, $planCode, $components): array {
             // kind and plan never change: read unlocked, to lock the plan row before its item
-            $peek = DB::table('billing_items')->where('code', $planCode)->first(['kind', 'plan_id']);
+            $peek = DB::table('billing_items')->where('code', $planCode)->first(['kind', 'plan_id', 'is_composition']);
             if ($peek === null) {
                 throw new CatalogChangeRejected('item_not_found', ['code' => $planCode]);
             }
             if ($peek->kind !== 'plan') {
                 throw new CatalogChangeRejected('not_a_plan', ['code' => $planCode]);
+            }
+            // the custom plan is made of what each customer picks, never of a fixed list
+            if ((bool) $peek->is_composition) {
+                throw new CatalogChangeRejected('composition_plan', ['code' => $planCode]);
             }
             Catalog::lockPlans([Cast::int($peek->plan_id)]);
             $onSale = (bool) DB::table('plans')->where('id', $peek->plan_id)->value('is_active');

@@ -43,6 +43,7 @@ final readonly class SiteCatalog
         $items = DB::table('billing_items as i')
             ->leftJoin('plans as p', 'p.id', '=', 'i.plan_id')
             ->whereIn('i.kind', ['feature', 'plan'])
+            ->where('i.is_composition', false)
             ->orderBy('i.id')
             ->get(['i.id', 'i.code', 'i.kind', 'i.is_sold', 'i.is_coming_soon', 'i.is_included_everywhere', 'i.composition_role',
                 'i.ai_words_monthly', 'i.ai_images_monthly', 'p.is_active', 'p.is_free']);

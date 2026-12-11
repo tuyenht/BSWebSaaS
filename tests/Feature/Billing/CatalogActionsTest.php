@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Admin\Support\PlatformPlans;
+use App\Modules\Admin\Support\Pricing\PricingBoard;
 use App\Modules\Audit\Models\AuditLog;
 use App\Modules\Billing\Actions\CancelDiscountRule;
 use App\Modules\Billing\Actions\CancelScheduledPrice;
@@ -13,7 +14,9 @@ use App\Modules\Billing\Actions\SchedulePrice;
 use App\Modules\Billing\Exceptions\CatalogChangeRejected;
 use App\Modules\Billing\Support\Catalog;
 use App\Modules\Billing\Support\CatalogSettings;
+use App\Modules\Billing\Support\CustomPlan;
 use App\Modules\Billing\Support\PlanComposition;
+use App\Modules\Billing\Support\SiteCatalog;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
@@ -26,6 +29,7 @@ use App\Modules\Tenancy\Exceptions\PlanChangeRejectedException;
 use App\Modules\Tenancy\Models\Plan;
 use App\Modules\Tenancy\Registry\FeatureRegistry;
 use Carbon\CarbonImmutable;
+use Database\Seeders\BillingCatalogSeeder;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -1242,4 +1246,49 @@ it('raises the catalog version on every write that can move a quote, and on none
     expect($raised)->toBe(array_fill_keys(array_keys($writes), 1))
         ->and($after)->toBe($start + 5)
         ->and(CatalogSettings::version())->toBe($after);
+});
+
+it('keeps the custom plan off sale, with no price, components or grants of its own, and out of the catalog lists', function (): void {
+    $staff = bkStaff();
+    expect(CustomPlan::fromArray(BillingCatalogSeeder::data()['composition_plan'])->addIfMissing())->toBeTrue()
+        ->and(CustomPlan::fromArray(BillingCatalogSeeder::data()['composition_plan'])->addIfMissing())->toBeFalse();     // once
+    $users = bkFeature($staff, 'feature.users', ['users.max' => 2]);
+    $plan = bkPlanOf('plan.custom');
+
+    expect(bkRefusal(fn () => app(SchedulePrice::class)->handle($staff, 'plan.custom', ['price_vnd' => 100_000])))->toBe('composition_plan')
+        ->and(bkRefusal(fn () => app(SavePlanComposition::class)->handle($staff, 'plan.custom', [$users => 1])))->toBe('composition_plan')
+        ->and(bkRefusal(fn () => app(SaveItem::class)->update($staff, 'plan.custom', ['is_recommended' => true])))->toBe('composition_plan')
+        ->and(fn () => app(PlatformPlans::class)->update($staff, $plan, $plan->name, true))->toThrow(PlanChangeRejectedException::class, 'plan_not_ready')
+        ->and(fn () => app(PlatformPlans::class)->setFeatures($staff, $plan->fresh(), ['users.max' => 5]))->toThrow(FeatureChangeRejectedException::class, 'plan_composed')
+        ->and(fn () => app(PlatformPlans::class)->discardCopy($staff, $plan->fresh(), ['name' => $plan->name, 'features' => []]))->toThrow(PlanChangeRejectedException::class, 'plan_in_use')
+        ->and(DB::table('billing_item_prices')->where('item_id', bkItemId('plan.custom'))->count())->toBe(0)
+        ->and(DB::table('plan_features')->where('plan_id', $plan->id)->count())->toBe(0)
+        ->and(bkPlanOf('plan.custom')->is_active)->toBeFalse()
+        ->and(array_keys(SiteCatalog::at(CarbonImmutable::now())->plans))->not->toContain('plan.custom')
+        ->and(array_keys(app(PricingBoard::class)->read()))->not->toContain('plan.custom')
+        ->and(array_keys(app(PricingBoard::class)->read()))->toContain($users);
+
+    // renaming it keeps it what it is; a staff plan named so gets a key of its own
+    app(PlatformPlans::class)->update($staff, $plan->fresh(), 'Gói theo nhu cầu', false);
+    $named = app(PlatformPlans::class)->create($staff, 'Custom', false);
+    expect(bkPlanOf('plan.custom')->name)->toBe('Gói theo nhu cầu')
+        ->and($named->key)->toStartWith('custom-')
+        ->and(DB::table('billing_items')->where('plan_id', $named->id)->value('is_composition'))->toBeFalse();
+});
+
+it('asks no notice for a discount step that only features are in: a running custom plan keeps the amount it holds', function (): void {
+    $staff = bkStaff();
+    DB::table('billing_discount_groups')->insert(['key' => 'custom_pack']);
+    $news = bkFeature($staff, 'feature.news', [], ['discount_group' => 'custom_pack']);
+    DB::connection('pgsql_admin')->table('billing_discount_rules')->insert(['group_key' => 'custom_pack', 'basis' => 'quantity', 'min_value' => 3, 'discount_bp' => 800, 'effective_from' => now()->subDay()]);
+    bkCustomers($news, 4);
+    $rule = app(ScheduleDiscountRule::class);
+
+    expect(ScheduleDiscountRule::hasCustomers('custom_pack'))->toBeFalse()
+        ->and(bkRefusal(fn () => $rule->handle($staff, 'custom_pack', 'quantity', 3, 500)))->toBeNull();          // a smaller step, today
+
+    $post = app(SaveItem::class)->create($staff, ['code' => 'service.post', 'kind' => 'service', 'discount_group' => 'custom_pack', 'text' => ['name' => 'Đăng bài']]);
+    bkCustomers($post, 1);
+    expect(ScheduleDiscountRule::hasCustomers('custom_pack'))->toBeTrue()
+        ->and(bkRefusal(fn () => $rule->handle($staff, 'custom_pack', 'quantity', 3, 300, now()->addDays(3))))->toBe('notice');
 });

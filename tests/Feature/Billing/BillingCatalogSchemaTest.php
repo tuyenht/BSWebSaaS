@@ -301,9 +301,10 @@ it('rolls back and builds again', function (): void {
     $tables = fn (): int => (int) DB::connection('pgsql_admin')->scalar("select count(*) from pg_tables where schemaname = 'public' and tablename like 'billing\\_%'");
 
     try {
-        // the composition role and the clock-read item guard change catalog tables, the attention items, invoices,
+        // the custom plan's sets, the composition role and the clock-read item guard change catalog tables, the attention items, invoices,
         // checkouts and subscriptions hold catalog items and prices, and 2124 hardens their guards: they go
         // first and come back last
+        customPlanSetsDown();
         $run('2126_01_01_000000_add_composition_role_to_billing_items', 'down');
         $run('2125_01_01_000000_create_billing_attention_items', 'down');
         $run('2124_01_01_000000_harden_billing_guards', 'down');
@@ -325,6 +326,7 @@ it('rolls back and builds again', function (): void {
         $run('2124_01_01_000000_harden_billing_guards', 'up');
         $run('2125_01_01_000000_create_billing_attention_items', 'up');
         $run('2126_01_01_000000_add_composition_role_to_billing_items', 'up');
+        customPlanSetsUp();
     }
 
     expect($tables())->toBe(13)                                                                      // the nine catalog tables, billing_accounts, the two checkout tables and the attention items

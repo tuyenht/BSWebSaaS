@@ -918,6 +918,20 @@
    }
   }
  ],
+ "composition_plan_rule": "the one catalog item that stands for every custom plan (billing_items.is_composition): a plan item with no price, no components, no grants and no AI of its own, off sale, and a plans row with this key, off sale, with no plan_features; what a custom website holds and pays is the set of features its subscription holds. Made by the seeder and by billing:fill-catalog-defaults when missing; its key is one SavePlan never gives a staff plan",
+ "composition_plan": {
+  "code": "plan.custom",
+  "key": "custom",
+  "sort": 90,
+  "text": {
+   "vi": {
+    "name": "Gói tùy chỉnh"
+   },
+   "en": {
+    "name": "Custom plan"
+   }
+  }
+ },
  "ai_packs": [
   {
    "code": "ai.words.ws",

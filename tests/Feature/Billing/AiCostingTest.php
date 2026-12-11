@@ -136,7 +136,7 @@ it('fills the feature roles and the setting on an install seeded before them, on
     DB::table('platform_settings')->where('group_name', 'billing')->where('key', 'ai_costing')->delete();
     $version = CatalogSettings::version();
 
-    $this->artisan('billing:fill-catalog-defaults', ['--preview' => true])->expectsOutputToContain('Rows to change: 16 (feature roles to set: 15; AI costing to add: 1)')->assertSuccessful();
+    $this->artisan('billing:fill-catalog-defaults', ['--preview' => true])->expectsOutputToContain('Rows to change: 16 (feature roles to set: 15; AI costing to add: 1; custom plan to add: 0)')->assertSuccessful();
     expect(acRoles())->toBe(['feature.news' => 'base', 'feature.usr' => 'task'])->and(AiCosting::current())->toBeNull();
 
     $this->artisan('billing:fill-catalog-defaults')->expectsOutputToContain('Changed: 16')->assertSuccessful();
@@ -159,9 +159,26 @@ it('keeps a setting staff set when it fills the roles', function (): void {
         ->update(['value' => json_encode([...AC_CANVAS, 'image_vnd' => 3_000])]);
     DB::table('billing_items')->where('code', 'feature.news')->update(['composition_role' => 'other']);
 
-    $this->artisan('billing:fill-catalog-defaults', ['--preview' => true])->expectsOutputToContain('Rows to change: 1 (feature roles to set: 1; AI costing to add: 0)')->assertSuccessful();
+    $this->artisan('billing:fill-catalog-defaults', ['--preview' => true])->expectsOutputToContain('Rows to change: 1 (feature roles to set: 1; AI costing to add: 0; custom plan to add: 0)')->assertSuccessful();
     $this->artisan('billing:fill-catalog-defaults')->assertSuccessful();
 
     expect(AiCosting::current()?->imageVnd)->toBe(3_000)
         ->and(DB::table('billing_items')->where('code', 'feature.news')->value('composition_role'))->toBe('task');
+});
+
+it('adds the custom plan on an install seeded before it, once, keeping it off sale', function (): void {
+    $admin = DB::connection('pgsql_admin');
+    $admin->table('billing_items')->where('code', 'plan.custom')->delete();
+    $admin->table('plans')->where('key', 'custom')->delete();
+
+    $this->artisan('billing:fill-catalog-defaults', ['--preview' => true])->expectsOutputToContain('Rows to change: 1 (feature roles to set: 0; AI costing to add: 0; custom plan to add: 1)')->assertSuccessful();
+    expect($admin->table('billing_items')->where('is_composition', true)->count())->toBe(0);
+
+    $this->artisan('billing:fill-catalog-defaults')->expectsOutputToContain('custom plan added: 1')->assertSuccessful();
+    $this->artisan('billing:fill-catalog-defaults', ['--preview' => true])->expectsOutputToContain('Rows to change: 0')->assertSuccessful();
+
+    $item = $admin->table('billing_items as i')->join('plans as p', 'p.id', '=', 'i.plan_id')->where('i.is_composition', true)
+        ->get(['i.code', 'i.kind', 'i.is_sold', 'p.key', 'p.is_active', 'p.is_free'])->map(fn (object $row): array => (array) $row)->all();
+    expect($item)->toBe([['code' => 'plan.custom', 'kind' => 'plan', 'is_sold' => false, 'key' => 'custom', 'is_active' => false, 'is_free' => false]])
+        ->and(json_decode((string) acAudit('billing.catalog_defaults.filled')[0]->meta, true)['custom_plan_added'])->toBe('plan.custom');
 });

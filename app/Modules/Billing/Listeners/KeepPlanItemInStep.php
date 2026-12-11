@@ -29,7 +29,10 @@ use Illuminate\Support\Facades\DB;
  *    is «Sắp có», and, for a composed plan, only once its plan_features are exactly what its components
  *    derive (SavePlanComposition) — otherwise its customers would get the registry's defaults;
  *  - a composed plan's plan_features are never edited by hand: a write that leaves them different from
- *    the derivation is refused (§12.1 «Không sửa plan_features của gói tay»).
+ *    the derivation is refused (§12.1 «Không sửa plan_features của gói tay»);
+ *  - the custom plan (the item flagged is_composition) never goes on sale as a plan and grants nothing of
+ *    its own: what a custom website holds comes from the features its subscription holds, so a write
+ *    that leaves its plan_features non-empty is refused.
  */
 final class KeepPlanItemInStep
 {
@@ -39,7 +42,7 @@ final class KeepPlanItemInStep
     /** @throws PlanChangeRejectedException plan_not_ready */
     public function saved(PlanSaved $event): void
     {
-        $item = DB::table('billing_items')->where('plan_id', $event->planId)->lockForUpdate()->first(['id', 'is_sold', 'is_coming_soon']);
+        $item = DB::table('billing_items')->where('plan_id', $event->planId)->lockForUpdate()->first(['id', 'is_sold', 'is_coming_soon', 'is_composition']);
 
         if ($item === null) {
             $id = Cast::int(DB::table('billing_items')->insertGetId([
@@ -58,6 +61,9 @@ final class KeepPlanItemInStep
             $comingSoon = (bool) $item->is_coming_soon;
         }
 
+        if ($event->isActive && $item !== null && (bool) $item->is_composition) {
+            throw new PlanChangeRejectedException('plan_not_ready');
+        }
         if ($event->isActive && ! $wasSold && ! $this->mayGoOnSale($id, $event->planId, $comingSoon)) {
             throw new PlanChangeRejectedException('plan_not_ready');
         }
@@ -85,12 +91,19 @@ final class KeepPlanItemInStep
     /** @throws FeatureChangeRejectedException plan_composed */
     public function grantsSaved(PlanGrantsSaved $event): void
     {
-        $itemId = DB::table('billing_items')->where('plan_id', $event->planId)->value('id');
-        if ($itemId === null) {
+        $item = DB::table('billing_items')->where('plan_id', $event->planId)->first(['id', 'is_composition']);
+        if ($item === null) {
+            return;
+        }
+        if ((bool) $item->is_composition) {
+            if (DB::table('plan_features')->where('plan_id', $event->planId)->exists()) {
+                throw new FeatureChangeRejectedException('plan_composed');
+            }
+
             return;
         }
 
-        $itemId = Cast::int($itemId);
+        $itemId = Cast::int($item->id);
         if (PlanComposition::isComposed($itemId) && ! PlanComposition::inStep($itemId, $event->planId)) {
             throw new FeatureChangeRejectedException('plan_composed');
         }

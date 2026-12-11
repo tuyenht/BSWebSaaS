@@ -28,7 +28,8 @@ use Illuminate\Support\Facades\DB;
  * which a plan bought later takes away until `--in-use` makes it the website's own.
  *
  *  - every plan the catalog did not compose (its sales item has no component and no grant of its own, or
- *    it has no item: the plans from before the catalog), customers on it or not, gets each key it does not
+ *    it has no item: the plans from before the catalog; never the custom plan, whose table stays empty:
+ *    a custom website's features are its own), customers on it or not, gets each key it does not
  *    hold yet (AddPlanFeatures). One short transaction per plan, the plan row locked first (the catalog's
  *    order), its «not composed» checked again under that lock. A plan the catalog composed is never
  *    touched: its table is what its components derive.
@@ -82,7 +83,8 @@ final class KeepExistingFeatures extends Command
     private const string NOT_COMPOSED = 'not exists (
             select 1 from billing_items b
             where b.plan_id = p.id and b.kind = \'plan\'
-              and (exists (select 1 from billing_plan_items pi where pi.plan_item_id = b.id)
+              and (b.is_composition
+                or exists (select 1 from billing_plan_items pi where pi.plan_item_id = b.id)
                 or exists (select 1 from billing_item_grants g where g.item_id = b.id)))';
 
     #[\Override]

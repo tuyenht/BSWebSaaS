@@ -65,6 +65,8 @@ final readonly class PricingBoard
         $rows = DB::table('billing_items as i')
             ->leftJoin('plans as p', 'p.id', '=', 'i.plan_id')
             ->leftJoin('billing_item_counters as c', 'c.item_id', '=', 'i.id')
+            // the custom plan has no price, grants or AI of its own to show or edit here
+            ->where('i.is_composition', false)
             ->orderByRaw("case i.kind when 'plan' then 0 when 'feature' then 1 when 'ai_pack' then 2 else 3 end")
             ->orderBy('i.sort_order')->orderBy('i.id')
             ->limit(self::MAX_ITEMS)

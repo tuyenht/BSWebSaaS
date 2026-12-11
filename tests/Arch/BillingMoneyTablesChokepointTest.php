@@ -28,7 +28,7 @@ use Illuminate\Support\Facades\File;
  * and Blade (JavaScript, .sql files), database/factories and database/migrations, a model that sets its
  * table at run time (setTable) and SQL that is not inside a string token.
  *
- * The list holds the seven tables of this series (a check below fails when a migration creates another
+ * The list holds the eight tables of this series (a check below fails when a migration creates another
  * table of the series that is not listed).
  */
 
@@ -37,7 +37,7 @@ function moneyTables(): array
 {
     return [
         'billing_accounts', 'subscriptions', 'subscription_items', 'billing_checkouts', 'billing_checkout_lines', 'einvoices',
-        'billing_attention_items',
+        'billing_attention_items', 'subscription_item_sets',
     ];
 }
 

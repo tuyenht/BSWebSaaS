@@ -407,6 +407,7 @@ it('rolls back to the guards 2121 and 2122 wrote, and builds again', function ()
     expect($timeouts)->toBe(['5s', '5s']);
 
     try {
+        customPlanSetsDown();                                                                         // they replace the subscription guard again
         $run('down');
         $down = [$bodies(), $checks(), $column()];
         // a row the CHECKs refuse, written while they are gone: up() validates them and stops on it
@@ -418,6 +419,7 @@ it('rolls back to the guards 2121 and 2122 wrote, and builds again', function ()
     } finally {
         $admin->table('billing_accounts')->delete();
         $run('up');
+        customPlanSetsUp();
     }
 
     expect($down)->toBe([$earlier, [], 0])                                             // word for word, no CHECK and no opened_xact left
