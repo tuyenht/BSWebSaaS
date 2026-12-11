@@ -190,6 +190,7 @@ Cách trình bày cho khách (owner 08/12/2026): khách không chọn theo tên 
 - Miễn phí một phần: **trả năm thuê website thì miễn phí khởi tạo**; tiền từng mục tính đủ. Khách cũ của Bảo Sơn và kích cầu: mã khuyến mại (#1487), có trần ngân sách.
 - **Kho tin cũ lớn** (owner duyệt ngoại lệ): khách chọn bài còn giá trị để tối ưu; bài còn lại chuyển nguyên trạng vào mục lưu trữ, có 301, 10.000 ₫/bài.
 - Ví dụ: An Vinh 27 trang, 22 bài, 10 sản phẩm = 7,28 tr + khởi tạo; SGC Việt + Nhật ~152 mục ~16,8 tr + khởi tạo (báo giá SGC 2026 viết mới ~420k/trang 3 ngôn ngữ); CPE ước 230 mục Việt + Anh ~17,6 tr + khởi tạo.
+- **Khách cũ đã làm website với Bảo Sơn (owner duyệt 11/12/2026 22:52):** miễn phí khởi tạo kể cả trả theo tháng + giảm 20% tiền nội dung (tính sau giảm theo số lượng; ví dụ SGC ~16,8 tr còn ~13,5 tr), hạn 30/06/2027. Chạy bằng chương trình khuyến mại chỉ áp cho danh sách tài khoản (#1487); không in trên bảng giá công khai; trước khi có bộ khuyến mại, nhân viên áp tay và ghi lý do.
 
 ## 5. Thứ tự triển khai
 
