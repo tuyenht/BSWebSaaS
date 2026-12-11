@@ -85,7 +85,7 @@ final readonly class ReplaceMedia
             ObjectClaims::claim($key); // until the row is committed, nobody deletes what is stored there
             if (! $upload->storeAt($key)) {
                 DropFreedObjects::later($this->current->id(), MediaKey::disk(), [$key]); // storage may have stored it all the same
-                throw new MediaRejectedException('storage_failed');
+                throw MediaRejectedException::storageFailed('replace');
             }
         } finally {
             $upload->drop();

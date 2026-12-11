@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace App\Modules\Media\Exceptions;
 
+use App\Modules\Media\Support\MediaKey;
+use App\Modules\Tenancy\Context\CurrentSite;
 use DomainException;
+use Illuminate\Support\Facades\Log;
 
 /**
  * A file or a link refused for a reason the person adding it can act on, shown to them in their own
@@ -35,6 +38,24 @@ final class MediaRejectedException extends DomainException
     public function __construct(public readonly string $reason, private readonly array $replace = [])
     {
         parent::__construct($reason);
+    }
+
+    /**
+     * Storage did not keep a file. The person is asked to try again, and the operator gets one line in the
+     * app log: the media disk neither throws nor reports its failures (config/filesystems.php), and every
+     * caller turns this exception into a message for the person only. The line names the website and the
+     * step, never the object's address or the file.
+     */
+    public static function storageFailed(string $step): self
+    {
+        $current = app(CurrentSite::class);
+        Log::warning('Media storage did not keep a file', [
+            'step' => $step,
+            'site_id' => $current->hasId() ? $current->id() : null,
+            'disk' => MediaKey::disk(),
+        ]);
+
+        return new self('storage_failed');
     }
 
     /** The sentence to show, in the current locale. */

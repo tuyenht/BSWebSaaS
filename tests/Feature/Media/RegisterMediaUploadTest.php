@@ -9,6 +9,7 @@ use App\Modules\Media\Support\MediaKey;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use League\Flysystem\Filesystem;
 use League\Flysystem\UnableToWriteFile;
@@ -162,9 +163,12 @@ it('writes NO row when storing the file fails (orphan guard)', function (): void
     $driver->shouldReceive('write')->once()->andThrow(UnableToWriteFile::atLocation('a/library/fail.png'));
     Storage::set('r2', new FilesystemAdapter($driver, $fake->getAdapter(), ['throw' => false]));
 
+    Log::spy();
+
     expect(fn () => app(Tenancy::class)->enter(1, fn () => app(RegisterMediaUpload::class)->handle($tempKey, 'fail.png')))
         ->toThrow(MediaRejectedException::class, 'storage_failed');
 
+    Log::shouldHaveReceived('warning')->with('Media storage did not keep a file', ['step' => 'register', 'site_id' => 1, 'disk' => 'r2'])->once();
     $fake->assertExists($tempKey); // the temp object must survive for a retry
     expect(app(Tenancy::class)->enter(1, fn () => Media::query()->count()))->toBe(0);
 });
