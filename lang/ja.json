@@ -10836,7 +10836,7 @@
     "billing.refusal.reference_waiting": "この振込は注文 :code で処理待ちです。同じお客様の別の注文で、受領額と同額の場合にのみ移せます。それ以外は注文 :code で処理してください。",
     "billing.refusal.reference_settled": "この振込は注文 :code ですでに処理されています（返金済み、または別の注文へ移動済み）。取引番号をご確認ください。",
     "billing.refusal.reference_dismissed": "この振込は以前誤って記録され、取り消されています。この番号を再び使うには、理由をメモに記入してください。",
-    "billing.refusal.not_payable_here": "更新、アップグレード、追加購入の注文の入金は、まだここでは記録できません。技術チームにご連絡ください。",
+    "billing.refusal.not_payable_here": "更新の注文の入金は、まだここでは記録できません。技術チームにご連絡ください。",
     "billing.refusal.bought_foreign": "プランを適用できませんでした。このウェブサイトの追加購入言語数が以前手入力されています。技術チームにその分を「プレゼント言語」へ移してもらってから、もう一度お試しください。注文はまだ未払いのままです。",
     "billing.refusal.not_applied": "この入金は記録されませんでした。プランの適用中にエラーが起きたため、何も変更されていません。もう一度お試しください。それでも失敗する場合は技術チームにご連絡ください。",
     "billing.refusal.paid_through_gateway": "この注文は外部の決済システムで支払われ、そのシステムが入金を自動で記録します。ここで確認する必要はありません。",
@@ -10887,5 +10887,10 @@
     "billing.quote.refusal.below_minimum": "このサービスは 1 回につき :min 件以上からのご注文です。項目を追加してください。",
     "billing.quote.refusal.below_floor": "この組み合わせはオンライン価格では販売できません。お見積もりをご依頼いただくか、既存のプランをお選びください。",
     "billing.quote.refusal.catalog_changing": "料金表を更新中です。少し時間をおいてから、もう一度お試しください。",
-    "billing.quote.refusal.too_large": "このご注文はオンラインで受け付けるには大きすぎます。お問い合わせください。"
+    "billing.quote.refusal.too_large": "このご注文はオンラインで受け付けるには大きすぎます。お問い合わせください。",
+    "billing.refusal.plan_not_running": "このウェブサイトには、変更できる支払い済み期間中のプランがありません。プランを購入するか、先に更新料金をお支払いください。",
+    "billing.refusal.not_an_upgrade": "選んだプランは現在のプランより高くないか、カスタムプランの一部を外す内容です。下位プランへの変更や機能の削除は次の期間から適用されます。",
+    "billing.refusal.two_tax_rates": "この2つのプランは税率が異なるため、差額を自動で計算できません。サポートにプラン変更をご依頼ください。",
+    "billing.refusal.plan_changed": "注文の作成中に現在のプランが変更されました。もう一度お試しください。",
+    "billing.change.line": ":plan へアップグレード（期間の残り :left/:total 日）"
 }

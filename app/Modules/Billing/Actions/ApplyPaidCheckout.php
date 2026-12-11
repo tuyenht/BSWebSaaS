@@ -29,10 +29,16 @@ use stdClass;
  *    and given what the plan's set in force gives it (SiteComposition, inside the website's tenancy that
  *    the transaction was opened as). Pending and active both count in the item counters, so nothing moves
  *    there;
+ *  - upgrade, addon: a plan change paid mid-period (ChangeSitePlan). The subscription moves to the item and
+ *    price of the checkout's line now, its period unchanged; the set staged on the checkout comes into
+ *    force (the custom plan), the set in force it replaces is retired, and a change waiting for the next
+ *    period (a downgrade, its next set, a cycle change) is dropped: the plan paid for now is what renews.
+ *    The website is put on the new plan (SetSitePlan) and given what it gives (SiteComposition). The
+ *    caller checks first that the subscription is still what the checkout was priced from
+ *    (changeStillFits());
  *  - service: an order of services changes no subscription;
- *  - renew, upgrade, addon: refused (not_payable_here), nothing written. No order of these kinds can be
- *    opened yet: the step that opens them decides how their payment is applied (a renewal paid early
- *    extends the running period; an upgrade or add-on moves its set in force), with their checkout's shape.
+ *  - renew: refused (not_payable_here), nothing written. No renewal order can be opened yet: the step that
+ *    opens them decides how their payment is applied (a renewal paid early extends the running period).
  *
  * Then the original invoice is requested in the same transaction (an `einvoices` row, `requested`), made out
  * to the customer's invoice details as they are at this moment (BillingCustomer::toSnapshot()). When those
@@ -49,6 +55,9 @@ final readonly class ApplyPaidCheckout
     /** Why the website's plan changed, in the customer's history. */
     public const string PLAN_REASON = 'Khách thanh toán gói website';
 
+    /** Why the website's plan changed when a plan change is paid, in the customer's history. */
+    public const string CHANGE_REASON = 'Khách nâng gói website';
+
     public function __construct(
         private SetSitePlan $plans,
         private SiteComposition $composition,
@@ -57,7 +66,7 @@ final readonly class ApplyPaidCheckout
 
     /**
      * @param  stdClass  $checkout  id, ulid, code, tenant_id, site_id, purpose, gateway (paid by this transaction)
-     * @param  stdClass|null  $subscription  id, site_id, item_id, kind, cycle, status (locked)
+     * @param  stdClass|null  $subscription  id, site_id, item_id, price_id, kind, cycle, status (locked)
      * @return array{invoice: bool, email: string|null, kept: list<string>}
      *
      * @throws CheckoutRefused not_payable_here
@@ -68,6 +77,10 @@ final readonly class ApplyPaidCheckout
         switch ($checkout->purpose) {
             case 'new':
                 $kept = $this->start($locks, $checkout, $subscription ?? throw new LogicException('A new plan is paid with its subscription.'));
+                break;
+            case 'upgrade':
+            case 'addon':
+                $kept = $this->change($locks, $actor, $checkout, $subscription ?? throw new LogicException('A plan change is paid with its subscription.'));
                 break;
             case 'service':
                 break;
@@ -114,6 +127,102 @@ final readonly class ApplyPaidCheckout
         $running->status = 'active';
 
         return $this->composition->applyInTenancy($locks, $running)['kept'];
+    }
+
+    /**
+     * Whether the running subscription $subscriptionId is still what plan change checkout $checkoutId was
+     * priced from: active, on the item, price, cycle and set in force the checkout names, in the period it
+     * was priced for, which has not ended. Under the subscription's and the checkout's locks; otherwise the
+     * money is recorded for staff, never applied to a plan that moved.
+     */
+    public static function changeStillFits(int $checkoutId, int $subscriptionId): bool
+    {
+        return DB::selectOne(<<<'SQL'
+            select 1 as fits
+            from subscriptions s join billing_checkouts c on c.subscription_id = s.id
+            where s.id = ? and c.id = ? and c.purpose in ('upgrade', 'addon') and c.composition->>'kind' = 'change'
+                and s.status = 'active' and s.cycle = c.cycle
+                and s.item_id = (c.composition->'from'->>'item')::bigint
+                and s.price_id is not distinct from (c.composition->'from'->>'price')::bigint
+                and s.current_period_end = (c.composition->'period'->>'end')::timestamptz
+                and s.current_period_end > now()
+                and (c.composition->'from'->>'set')::bigint is not distinct from
+                    (select st.id from subscription_item_sets st where st.subscription_id = s.id and st.state = 'current')
+            SQL, [$subscriptionId, $checkoutId]) instanceof stdClass;
+    }
+
+    /**
+     * A plan change paid: the subscription on the line's item and price, the staged set in force, what
+     * waited for the next period dropped, the website on the new plan.
+     *
+     * @return list<string> the keys a value given by hand kept
+     */
+    private function change(BillingLocks $locks, User $actor, stdClass $checkout, stdClass $subscription): array
+    {
+        if ($subscription->kind !== 'plan' || $subscription->status !== 'active' || $subscription->site_id === null
+            || Cast::int($subscription->site_id) !== Cast::int($checkout->site_id)) {
+            throw new LogicException('A plan change moves an active plan subscription of the checkout\'s website.');
+        }
+        $subscriptionId = Cast::int($subscription->id);
+        $siteId = Cast::int($subscription->site_id);
+        $checkoutId = Cast::int($checkout->id);
+        $lines = DB::select('select item_id, price_id from billing_checkout_lines where checkout_id = ?', [$checkoutId]);
+        $line = $lines[0] ?? null;
+        if (count($lines) !== 1 || ! $line instanceof stdClass) {
+            throw new LogicException('A plan change is billed on one line, the plan it moves to.');
+        }
+        $itemId = Cast::int($line->item_id);
+        $priceId = $line->price_id === null ? null : Cast::int($line->price_id);
+        $waiting = DB::selectOne('select next_item_id, next_cycle from subscriptions where id = ?', [$subscriptionId]);
+
+        $locks->counted($subscriptionId);
+        $locks->sets();
+        // what was to hold the next period gives way to what is paid for now, then the set in force to the
+        // staged one (none moving to a ready plan)
+        $retired = array_values(array_map(
+            static fn (mixed $row): array => ['set' => Cast::int(is_object($row) ? ($row->id ?? null) : null), 'was' => Cast::string(is_object($row) ? ($row->state ?? null) : null)],
+            DB::select("select id, state from subscription_item_sets where subscription_id = ? and state in ('next', 'current') order by id", [$subscriptionId]),
+        ));
+        DB::update(
+            "update subscription_item_sets set state = 'retired', updated_at = now() where subscription_id = ? and state in ('next', 'current')",
+            [$subscriptionId],
+        );
+        $promoted = DB::update(<<<'SQL'
+            update subscription_item_sets set state = 'current', current_from = now(), updated_at = now()
+            where subscription_id = ? and checkout_id = ? and state = 'staged'
+            SQL, [$subscriptionId, $checkoutId]);
+        if ($promoted !== ($priceId === null ? 1 : 0)) {
+            throw new LogicException('A change to the custom plan brings its staged set into force; a change to a ready plan has none.');
+        }
+        $moved = DB::update(<<<'SQL'
+            update subscriptions set item_id = ?, price_id = ?, next_item_id = null, next_cycle = null, updated_at = now()
+            where id = ? and status = 'active'
+            SQL, [$itemId, $priceId, $subscriptionId]);
+        if ($moved !== 1) {
+            throw new LogicException('An active plan held for update is moved by this update.');
+        }
+        $planId = DB::table('billing_items')->where('id', $itemId)->value('plan_id');
+        if (! is_numeric($planId)) {
+            throw new LogicException('A plan subscription\'s item names the plan it puts the website on.');
+        }
+
+        $locks->site($siteId);
+        $this->plans->handle($siteId, (int) $planId, self::CHANGE_REASON);
+        $running = clone $subscription;
+        $running->item_id = $itemId;
+        $running->price_id = $priceId;
+        $kept = $this->composition->applyInTenancy($locks, $running)['kept'];
+
+        Catalog::audit($actor, 'billing.subscription.changed', [
+            'checkout' => Cast::string($checkout->ulid), 'code' => Cast::string($checkout->code), 'purpose' => Cast::string($checkout->purpose),
+            'subscription' => Cast::string($subscription->ulid), 'from_item' => Cast::int($subscription->item_id), 'to_item' => $itemId,
+            'to_price' => $priceId, 'sets_retired' => $retired,
+            'dropped_next' => $waiting instanceof stdClass && ($waiting->next_item_id !== null || $waiting->next_cycle !== null)
+                ? ['item' => $waiting->next_item_id === null ? null : Cast::int($waiting->next_item_id), 'cycle' => $waiting->next_cycle]
+                : null,
+        ]);
+
+        return $kept;
     }
 
     /**

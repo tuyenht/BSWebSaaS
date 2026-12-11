@@ -39,7 +39,7 @@ use Throwable;
  *
  * One transaction, opened as the checkout's website's tenancy when it has a website (Tenancy::enter is the
  * outermost transaction, so a statement that fails anywhere rolls back everything, the payment with it),
- * locks in BillingLocks' order: the plan's item, the subscription, the checkout (and, in id order with it, the
+ * locks in BillingLocks' order: the plan's item (with a plan change's, the item it moves to), the subscription, the checkout (and, in id order with it, the
  * checkout a transfer waiting with this reference sits on: the move may settle that one's attention), the
  * reference lock, the transfer items with that reference. Then, under those locks:
  *  - the reference already on a checkout: this one (paid) → «đã áp dụng», nothing new; another →
@@ -50,7 +50,9 @@ use Throwable;
  *    and the cancelled checkout it waited on has its «paid_cancelled» settled when it was its last open
  *    transfer: AttentionQueue), refused otherwise (reference_waiting); one only dismissed (recorded by
  *    mistake) → a staff note is needed to use the reference again (reference_dismissed);
- *  - the checkout open or expired: its subscription ended → the money waits for staff (a transfer item);
+ *  - the checkout open or expired: its subscription ended, or a plan change's subscription is no longer
+ *    what it was priced from (another plan, price, set in force or period, or the period over) → the
+ *    money waits for staff (a transfer item);
  *    less than the amount due → refused (underpaid); else the conditional update marks it paid (overpaid
  *    when more came in) and ApplyPaidCheckout applies what it pays for and requests the original invoice;
  *  - the checkout paid with another transfer, or cancelled (its «paid_cancelled» set the first time): the
@@ -157,7 +159,7 @@ final readonly class ConfirmPayment
         // the checkout a transfer with this reference waits on, read before the transaction so that it is
         // locked in the checkout stage; work() refuses to move a transfer from any other
         $row = DB::selectOne(<<<'SQL'
-            select c.id, c.site_id, c.subscription_id, c.gateway, c.amount_vnd, s.item_id,
+            select c.id, c.site_id, c.subscription_id, c.gateway, c.amount_vnd, c.purpose, s.item_id,
                 (select i.checkout_id from billing_attention_items i
                  where i.kind = 'transfer' and i.gateway = c.gateway and i.bank_ref = ? and i.resolved_at is null
                  order by i.id limit 1) as source_id
@@ -233,14 +235,22 @@ final readonly class ConfirmPayment
      */
     private function work(BillingLocks $locks, User $actor, string $checkoutUlid, stdClass $row, int $receivedVnd, string $reference, ?string $note, ?string $moving): array
     {
+        $locked = [];
         if ($row->item_id !== null) {
-            // the plan's item before its subscription: the subscription's guard takes it when the plan starts
-            $locks->items([Cast::int($row->item_id)]);
+            // the plan's item before its subscription: the subscription's guard takes it when the plan starts;
+            // a plan change's line names the item it moves to, taken by the guard when it moves (a checkout's
+            // lines never change, so the read before the transaction stands)
+            $moveTo = in_array($row->purpose, ['upgrade', 'addon'], true)
+                ? array_values(array_map(static fn (mixed $id): int => Cast::int($id), DB::table('billing_checkout_lines')->where('checkout_id', Cast::int($row->id))->pluck('item_id')->all()))
+                : [];
+            $locked = [Cast::int($row->item_id), ...$moveTo];
+            $locks->items($locked);
         }
         $subscription = $row->subscription_id === null ? null : $locks->subscription(Cast::int($row->subscription_id));
-        // the item locked was read before the transaction: the subscription, read again under its lock, still
-        // names it, or nothing is written and staff click again
-        if ($subscription !== null && ($row->item_id === null || Cast::int($subscription->item_id) !== Cast::int($row->item_id))) {
+        // the items locked were read before the transaction: the subscription, read again under its lock, still
+        // names one of them (a plan change paid meanwhile moved it to the other), or nothing is written and
+        // staff click again
+        if ($subscription !== null && ! in_array(Cast::int($subscription->item_id), $locked, true)) {
             throw new CheckoutRefused(CheckoutRefused::NOT_APPLIED);
         }
         // this checkout and the one a transfer with this reference waits on (its attention may be settled by
@@ -287,12 +297,16 @@ final readonly class ConfirmPayment
 
         $payable = in_array($checkout->status, ['open', 'expired'], true);
         $ended = $subscription !== null && ! in_array($subscription->status, ['pending', 'active', 'past_due'], true);
-        if (! $payable || $ended) {
+        // a plan change priced from a plan, a period or a set the subscription no longer holds
+        $moved = ! $ended && $payable && $subscription !== null && in_array($checkout->purpose, ['upgrade', 'addon'], true)
+            && ! ApplyPaidCheckout::changeStillFits(Cast::int($checkout->id), Cast::int($subscription->id));
+        if (! $payable || $ended || $moved) {
             if ($move !== null) {
                 throw new CheckoutRefused(CheckoutRefused::REFERENCE_WAITING, null, ['code' => $move['code']]);
             }
+            $why = ! $payable ? Cast::string($checkout->status) : ($ended ? 'ended' : 'changed');
 
-            return ['outcome' => $this->record($actor, $checkout, $receivedVnd, $reference, $note, $ended && $payable ? 'ended' : Cast::string($checkout->status)), 'email' => null];
+            return ['outcome' => $this->record($actor, $checkout, $receivedVnd, $reference, $note, $why), 'email' => null];
         }
         if ($receivedVnd < Cast::int($checkout->amount_vnd)) {
             throw new CheckoutRefused(CheckoutRefused::UNDERPAID);
@@ -391,7 +405,8 @@ final readonly class ConfirmPayment
 
     /**
      * Money that cannot pay this checkout, recorded for staff: a transfer item with its amount and reference,
-     * and on a cancelled checkout its «paid_cancelled» (the first time). $why: paid, cancelled or ended.
+     * and on a cancelled checkout its «paid_cancelled» (the first time). $why: paid, cancelled, ended, or
+     * changed (a plan change whose subscription moved since it was priced).
      */
     private function record(User $actor, stdClass $checkout, int $receivedVnd, string $reference, ?string $note, string $why): ConfirmedPayment
     {
