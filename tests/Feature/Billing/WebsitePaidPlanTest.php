@@ -1,6 +1,9 @@
 <?php
 
 use App\Modules\Billing\Actions\OpenCheckout;
+use App\Modules\Billing\Actions\SchedulePrice;
+use App\Modules\Billing\Exceptions\CatalogChangeRejected;
+use App\Modules\Billing\Support\Catalog;
 use App\Modules\Billing\Support\CatalogSettings;
 use App\Modules\Billing\Support\SiteComposition;
 use App\Modules\Billing\Support\TransferAccount;
@@ -76,16 +79,17 @@ function wppPlan(string $key): Plan
     return Plan::query()->where('key', $key)->firstOrFail();
 }
 
-/** Website $site's plan subscription on $code, active, written as a paid one will be; its id. */
-function wppPaying(int $site, string $code = 'plan.biz'): int
+/** Website $site's plan subscription on $code, active (written as a paid one will be) or pending; its id. */
+function wppPaying(int $site, string $code = 'plan.biz', string $status = 'active'): int
 {
     $item = (int) DB::table('billing_items')->where('code', $code)->value('id');
+    $running = $status !== 'pending';
 
     return (int) DB::table('subscriptions')->insertGetId([
         'ulid' => (string) Str::ulid(), 'tenant_id' => 1, 'site_id' => $site, 'item_id' => $item, 'kind' => 'plan', 'quantity' => 1, 'cycle' => 'monthly',
         'price_id' => (int) DB::table('billing_item_prices')->where('item_id', $item)->whereRaw('effective_from <= clock_timestamp()')
             ->orderByDesc('effective_from')->value('id'),
-        'status' => 'active', 'current_period_start' => now()->subDays(3), 'current_period_end' => now()->addDays(27),
+        'status' => $status, 'current_period_start' => $running ? now()->subDays(3) : null, 'current_period_end' => $running ? now()->addDays(27) : null,
     ]);
 }
 
@@ -170,6 +174,60 @@ it('leaves a website paying for its own plan on it when staff change the custome
         ->and(DB::table('sites')->orderBy('id')->pluck('plan_id')->all())->toBe([$biz->id, $biz->id]);
 });
 
+it('counts a website on the plan it pays for under a customer on another, and one waiting to pay, and a rise asks notice', function (): void {
+    $lpk = wppPlan('lpk');
+    $biz = wppPlan('biz');
+    app(ChangeCustomerPlan::class)->handle(Tenant::query()->findOrFail(1), $lpk, 'Ký hợp đồng');
+    $item = fn (string $code): object => DB::table('billing_items')->where('code', $code)->firstOrFail();
+    $ids = fn (string ...$codes): array => array_map(fn (string $code): int => (int) $item($code)->id, $codes);
+    $staff = wppStaff();
+
+    expect(Catalog::withCustomers($ids('plan.lpk', 'plan.biz', 'plan.ind')))->toBe($ids('plan.lpk'));
+
+    // B pays for Doanh nghiệp of its own while its customer stays on Landing page; A waits to pay for ind
+    wppPaying(2);
+    app(SetSitePlan::class)->handle(2, $biz->id, 'Website B trả gói Doanh nghiệp');
+    wppPaying(1, 'plan.ind', 'pending');
+
+    expect(DB::table('tenants')->value('plan_id'))->toBe($lpk->id)
+        ->and(Catalog::withCustomers($ids('plan.lpk', 'plan.biz', 'plan.ind')))->toBe($ids('plan.lpk', 'plan.biz', 'plan.ind'));
+
+    $this->artisan('billing:reconcile-counters')->assertSuccessful();
+    expect(DB::table('billing_item_counters as c')->join('billing_items as b', 'b.id', '=', 'c.item_id')
+        ->whereIn('b.code', ['plan.lpk', 'plan.biz', 'plan.ind'])->orderBy('b.code')->pluck('c.active_count', 'b.code')->all())
+        ->toBe(['plan.biz' => 1, 'plan.ind' => 1, 'plan.lpk' => 1]);   // A on lpk and waiting for ind, B on biz (once, paying for it)
+
+    // a renewal rise of the plan B pays for reaches B: it needs the notice
+    $reason = null;
+    try {
+        app(SchedulePrice::class)->handle($staff, 'plan.biz', ['price_vnd' => 349_000]);
+    } catch (CatalogChangeRejected $e) {
+        $reason = $e->reason;
+    }
+    expect($reason)->toBe('notice');
+});
+
+it('never counts a website paying for its own plan as drift, nor moves it with --resync', function (): void {
+    $lpk = wppPlan('lpk');
+    $biz = wppPlan('biz');
+    app(ChangeCustomerPlan::class)->handle(Tenant::query()->findOrFail(1), $lpk, 'Ký hợp đồng');
+    wppPaying(2);
+    app(SetSitePlan::class)->handle(2, $biz->id, 'Website B trả gói Doanh nghiệp');
+    // A was left on a plan that is not its customer's, and pays for none: that one is drift
+    DB::connection('pgsql_admin')->table('sites')->where('id', 1)->update(['plan_id' => $biz->id]);
+
+    $this->artisan('tenancy:backfill-site-plans')
+        ->expectsOutput('Filled 0 website(s); already set 2; no plan 0; drift 1.')
+        ->assertFailed();
+    $this->artisan('tenancy:backfill-site-plans', ['--resync' => true, '--dry-run' => true])->expectsOutput('1')->assertSuccessful();
+    $this->artisan('tenancy:backfill-site-plans', ['--resync' => true])
+        ->expectsOutput("Resynced 1 website(s) to their customer's plan; drift 0.")
+        ->assertSuccessful();
+
+    expect(DB::table('sites')->orderBy('id')->pluck('plan_id')->all())->toBe([$lpk->id, $biz->id]);
+    $this->artisan('tenancy:backfill-site-plans')->expectsOutput('Filled 0 website(s); already set 2; no plan 0; drift 0.')->assertSuccessful();
+});
+
 it('writes what a running custom plan gives its website, the languages bought on top added to the plan\'s', function (): void {
     $biz = wppPlan('biz');
     app(ChangeCustomerPlan::class)->handle(Tenant::query()->findOrFail(1), $biz, 'Ký hợp đồng');
@@ -202,7 +260,7 @@ it('writes what a running custom plan gives its website, the languages bought on
         ->and(TenantHistory::query()->count())->toBe($rows);
 });
 
-it('keeps a value staff gave by hand, takes over one kept while the customer had no plan, and takes its own away when the plan stops', function (): void {
+it('keeps a value staff gave by hand, a language given on top included, takes over one kept while the customer had no plan, and takes its own away when the plan stops', function (): void {
     $staff = wppStaff();
     app(Tenancy::class)->enter(1, function () use ($staff): void {
         app(OverrideSiteFeature::class)->handle('media.storage_mb', 100, (int) $staff->getKey(), 'Giới hạn theo hợp đồng riêng');
@@ -214,19 +272,22 @@ it('keeps a value staff gave by hand, takes over one kept while the customer had
     $done = app(SiteComposition::class)->run($subscription);
 
     $own = wppOwn(1);
-    expect($done['kept'])->toBe(['media.storage_mb'])
+    $gift = [3, 'Tặng ba ngôn ngữ', (int) $staff->getKey()];
+    expect($done['kept'])->toBe(['locales.extra', 'media.storage_mb'])
         ->and($own['media.storage_mb'])->toBe([100, 'Giới hạn theo hợp đồng riêng', (int) $staff->getKey()])
         // the same value, now the plan's
         ->and($own['sections.news'])->toBe([true, SiteComposition::REASON, null])
-        // what was paid for on top replaces a hand-given one
-        ->and($own['locales.extra'])->toBe([1, SiteComposition::REASON, null]);
+        // a paid write never changes a hand-given value, one bought on top included: the gift of three stays
+        ->and($own['locales.extra'])->toBe($gift);
 
     DB::table('subscriptions')->where('id', $subscription)->update(['status' => 'cancelled']);
     $gone = app(SiteComposition::class)->run($subscription);
 
     expect($gone['written'])->toBe([])
-        ->and($gone['cleared'])->toContain('locales.extra', 'sections.news', 'site.pages_max')
-        ->and(wppOwn(1))->toBe(['media.storage_mb' => [100, 'Giới hạn theo hợp đồng riêng', (int) $staff->getKey()]]);
+        ->and($gone['cleared'])->toContain('sections.news', 'site.pages_max')
+        ->and($gone['cleared'])->not->toContain('locales.extra')
+        // nor clears it once the plan stops
+        ->and(wppOwn(1))->toBe(['locales.extra' => $gift, 'media.storage_mb' => [100, 'Giới hạn theo hợp đồng riêng', (int) $staff->getKey()]]);
 });
 
 it('writes nothing for a custom plan still waiting for its first payment', function (): void {

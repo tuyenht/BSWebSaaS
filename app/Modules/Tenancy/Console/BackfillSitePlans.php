@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Tenancy\Console;
 
+use App\Modules\Shared\Contracts\SitePlanHolder;
 use App\Modules\Shared\Support\Cast;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
@@ -31,6 +32,10 @@ use Illuminate\Support\Facades\DB;
  * same batches. For a website left behind while plan changes did not write websites (a rollback to
  * code from before the column, then a redeploy). Each batch takes the same share lock as a fill. A
  * second run changes 0. With `--dry-run` it only counts, ending with that number.
+ *
+ * A website paying for a plan of its own (Shared\Contracts\SitePlanHolder) carries that plan, not its
+ * customer's: it is never drift, and --resync never moves it. Its batch reads it after the customers'
+ * share lock, as a payment putting the plan on a website waits for the customer row (SetSitePlan).
  */
 final class BackfillSitePlans extends Command
 {
@@ -118,8 +123,9 @@ final class BackfillSitePlans extends Command
 
                 return DB::update(
                     'update sites s set plan_id = t.plan_id from tenants t
-                     where t.id = s.tenant_id and s.plan_id is distinct from t.plan_id and s.id between ? and ?',
-                    [$from, $to],
+                     where t.id = s.tenant_id and s.plan_id is distinct from t.plan_id and s.id between ? and ?
+                       and s.id <> all(?::bigint[])',
+                    [$from, $to, self::pgArray(self::paidBetween($from, $to))],
                 );
             });
         }
@@ -179,24 +185,45 @@ final class BackfillSitePlans extends Command
 
     /**
      * Every website (trashed ones too): with a plan of its own, with none (and neither has its
-     * customer), and whose plan is not its customer's.
+     * customer), and whose plan is not its customer's (a website paying for a plan of its own is not),
+     * counted batch by batch.
      *
      * @return array{set: int, none: int, drift: int}
      */
     private function counts(): array
     {
-        $row = DB::selectOne(
-            'select count(*) filter (where s.plan_id is not null) as with_plan,
-                    count(*) filter (where s.plan_id is null and t.plan_id is null) as without_plan,
-                    count(*) filter (where s.plan_id is distinct from t.plan_id) as drift
-             from sites s join tenants t on t.id = s.tenant_id',
-        );
-        $fields = is_object($row) ? get_object_vars($row) : [];
+        $counts = ['set' => 0, 'none' => 0, 'drift' => 0];
+        foreach ($this->batches() as [$from, $to]) {
+            $row = DB::selectOne(
+                'select count(*) filter (where s.plan_id is not null) as with_plan,
+                        count(*) filter (where s.plan_id is null and t.plan_id is null) as without_plan,
+                        count(*) filter (where s.plan_id is distinct from t.plan_id and s.id <> all(?::bigint[])) as drift
+                 from sites s join tenants t on t.id = s.tenant_id
+                 where s.id between ? and ?',
+                [self::pgArray(self::paidBetween($from, $to)), $from, $to],
+            );
+            $fields = is_object($row) ? get_object_vars($row) : [];
+            $counts['set'] += Cast::int($fields['with_plan'] ?? 0);
+            $counts['none'] += Cast::int($fields['without_plan'] ?? 0);
+            $counts['drift'] += Cast::int($fields['drift'] ?? 0);
+        }
 
-        return [
-            'set' => Cast::int($fields['with_plan'] ?? 0),
-            'none' => Cast::int($fields['without_plan'] ?? 0),
-            'drift' => Cast::int($fields['drift'] ?? 0),
-        ];
+        return $counts;
+    }
+
+    /**
+     * The websites with an id from $from to $to paying for a plan of their own (none while no module tells).
+     *
+     * @return list<int>
+     */
+    private static function paidBetween(int $from, int $to): array
+    {
+        return app()->bound(SitePlanHolder::class) ? app(SitePlanHolder::class)->paidSiteIdsBetween($from, $to) : [];
+    }
+
+    /** @param list<int> $ids a Postgres array literal of them, bound as one parameter */
+    private static function pgArray(array $ids): string
+    {
+        return '{'.implode(',', array_map(static fn (int $id): string => (string) $id, $ids)).'}';
     }
 }

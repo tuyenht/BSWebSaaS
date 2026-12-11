@@ -21,4 +21,12 @@ interface SitePlanHolder
      * @return list<int>
      */
     public function paidSiteIds(int $customerId): array;
+
+    /**
+     * The ids of the websites, whoever their customer, with an id from $fromSiteId to $toSiteId paying for a
+     * plan now, ascending; one query (a range of the subscriptions' website index).
+     *
+     * @return list<int>
+     */
+    public function paidSiteIdsBetween(int $fromSiteId, int $toSiteId): array;
 }

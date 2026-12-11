@@ -14,9 +14,15 @@ use Illuminate\Support\Facades\DB;
  *  - each feature it holds in a set of its custom plan that is not retired (staged and next ones
  *    included: whoever a price rise of the feature may reach is counted), and on the custom plan item
  *    itself (`plan.custom`) while it holds such a set;
- *  - the service item of a service subscription.
- * A ready plan is counted from its customers instead (the live websites of live customers on it,
- * billing:reconcile-counters), never here.
+ *  - the service item of a service subscription;
+ *  - the ready plan of a plan subscription, while its website is live, of a live customer, and does not
+ *    carry that plan already.
+ * A live website of a live customer is on the ready plan it carries too (`sites.plan_id`, else its
+ * customer's, as Entitlement reads it; carriedPlanSitesSql()): a ready plan's count is those websites plus
+ * the subscriptions above, so each website is counted once, whatever its customer is on. What a website
+ * carries is not written here (a plan change, SetSitePlan putting a paid plan on it, or taking it back):
+ * that part moves only when billing:reconcile-counters recounts it nightly. While a paid plan is put on
+ * the website, its subscription stops counting as the website starts carrying it, so the count stays.
  *
  * A writer names each subscription it is about to change (BillingLocks::counted(), under the
  * subscription's FOR UPDATE, before the change) and, once its sets and lines are written, the counters
@@ -28,14 +34,14 @@ use Illuminate\Support\Facades\DB;
 final class ItemCounters
 {
     /** How many times heldSql(true) binds its subscription ids. */
-    public const int FILTERS = 3;
+    public const int FILTERS = 4;
 
     /** The subscription statuses that hold what they bought. */
     public const string RUNNING = "('pending', 'active', 'past_due')";
 
     /**
      * The SQL of what running subscriptions hold: one row (subscription_id, item_id) per subscription and
-     * item it counts on, every subscription, or when $only those in a bigint[] bound three times (FILTERS).
+     * item it counts on, every subscription, or when $only those in a bigint[] bound FILTERS times.
      */
     public static function heldSql(bool $only): string
     {
@@ -58,6 +64,30 @@ final class ItemCounters
             select s.id, s.item_id
             from subscriptions s
             where s.kind = 'service' and s.status in {$running} {$filter}
+            union
+            select s.id, s.item_id
+            from subscriptions s
+            join billing_items b on b.id = s.item_id
+            join sites w on w.id = s.site_id
+            join tenants t on t.id = w.tenant_id
+            where s.kind = 'plan' and s.status in {$running} {$filter}
+                and b.kind = 'plan' and not b.is_composition and w.deleted_at is null and t.deleted_at is null
+                and b.plan_id is distinct from coalesce(w.plan_id, t.plan_id)
+            SQL;
+    }
+
+    /**
+     * The SQL of the live websites of live customers carrying a ready plan: one row (item_id) per website,
+     * on the plan item of the plan it carries (its own, else its customer's). No bindings.
+     */
+    public static function carriedPlanSitesSql(): string
+    {
+        return <<<'SQL'
+            select b.id as item_id
+            from sites w
+            join tenants t on t.id = w.tenant_id
+            join billing_items b on b.plan_id = coalesce(w.plan_id, t.plan_id)
+            where b.kind = 'plan' and not b.is_composition and w.deleted_at is null and t.deleted_at is null
             SQL;
     }
 

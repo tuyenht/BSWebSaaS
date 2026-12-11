@@ -438,8 +438,8 @@ final readonly class OpenCheckout
                 returning id
                 SQL, [(string) Str::ulid(), $site['tenant'], $site['id'], $itemId, $cycle, $priceId, $commitment]);
             $created = Cast::int(is_object($id) ? ($id->id ?? null) : null);
-            // holds nothing yet: the set written next is counted when the work returns
-            $locks->counted($created);
+            // held nothing before: its ready plan, or the set written next, is counted when the work returns
+            $locks->counted($created, created: true);
 
             return ['purpose' => 'new', 'subscription' => $created, 'cycle' => $cycle, 'replaced' => []];
         }

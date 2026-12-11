@@ -13,10 +13,10 @@ use App\Modules\Tenancy\Models\SiteFeature;
  * OverrideSiteFeature (the one write path, one history row per real change):
  *  - a value of `$values` is written where the website holds no value, holds one under `$reason`, or holds
  *    one a release step kept while its customer had no plan (KeepSiteFeatures::REASON: a plan the customer
- *    pays for decides, as KeepSiteFeatures::clear does; the same value is taken over unchanged), and a value
- *    bought on top (`*.extra`) is written whoever gave the one there, as it is what was paid for;
+ *    pays for decides, as KeepSiteFeatures::clear does; the same value is taken over unchanged);
  *  - a value given by hand (staff, an operator command) or kept because the website used it
- *    (KeepSiteFeatures::IN_USE_REASON) stays, and its key is returned as `kept` when it differs;
+ *    (KeepSiteFeatures::IN_USE_REASON) stays, and its key is returned as `kept` when it differs: a paid
+ *    write never changes or clears it, a value bought on top (`*.extra`) included;
  *  - a value held under `$reason` that `$values` no longer has is taken away, so the plan decides again.
  *
  * Every key involved is locked first, in key order (OverrideSiteFeature::lock: the customer row, then the
@@ -61,7 +61,7 @@ final readonly class SyncSiteFeatures
             }
             $value = $values[$key];
             $stored = $row?->getAttribute('value');
-            if ($row !== null && ! $ours && ! $keptForNoPlan && ! str_ends_with($key, '.extra')) {
+            if ($row !== null && ! $ours && ! $keptForNoPlan) {
                 if ($stored !== $value) {
                     $kept[] = $key;
                 }

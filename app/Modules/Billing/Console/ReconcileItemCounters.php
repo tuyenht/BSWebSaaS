@@ -16,10 +16,12 @@ use Illuminate\Support\Facades\Log;
  * each (item, old → new). Scheduled nightly; safe to re-run: only rows that differ are written, so a second
  * run reports 0.
  *
- *  - A ready plan: the live websites of live customers on it, counted as when the counters were first filled.
- *  - A feature, a service and the custom plan item: the subscriptions still running that hold them, counted
- *    as the writers count them (ItemCounters::heldSql: once per feature in a set not retired, the custom
- *    plan item with it, the service of a service subscription).
+ *  - A ready plan: the live websites of live customers carrying it (ItemCounters::carriedPlanSitesSql: their
+ *    own plan, else their customer's), and the running plan subscriptions on it of the others.
+ *  - A feature, a service and the custom plan item: the subscriptions still running that hold them.
+ * Subscriptions are counted as the writers count them (ItemCounters::heldSql: once per feature in a set not
+ * retired, the custom plan item with it, the service of a service subscription, the ready plan of a plan
+ * subscription whose website does not carry it), so each website is counted once on a ready plan.
  * AI packs have no source yet and are left as they are. A counter row missing for a counted item is created.
  *
  * The counter rows are locked FOR UPDATE in item id order before anything is counted, and nothing else is
@@ -49,17 +51,14 @@ final class ReconcileItemCounters extends Command
             /** @var list<object{id: int|string, code: string, stored: int|string|null, counted: int|string}> $rows */
             $rows = DB::select(
                 'with live as (
-                    select t.plan_id, count(*)::int as n
-                    from sites s join tenants t on t.id = s.tenant_id
-                    where t.deleted_at is null and s.deleted_at is null and t.plan_id is not null
-                    group by t.plan_id
+                    select r.item_id, count(*)::int as n from ('.ItemCounters::carriedPlanSitesSql().') r group by r.item_id
                 ), held as (
                     select h.item_id, count(*)::int as n from ('.ItemCounters::heldSql(false).") h group by h.item_id
                 ), counted as (
                     select b.id, b.code::text as code,
-                        case when b.kind = 'plan' and not b.is_composition then coalesce(l.n, 0) else coalesce(h.n, 0) end as n
+                        coalesce(l.n, 0) + coalesce(h.n, 0) as n
                     from billing_items b
-                    left join live l on l.plan_id = b.plan_id
+                    left join live l on l.item_id = b.id
                     left join held h on h.item_id = b.id
                     where b.kind in ('plan', 'feature', 'service')
                 )

@@ -326,6 +326,30 @@ it('raises a price under the floor to the floor when that still keeps a 60 % mar
         ->and($quote->composition['discount_bp'])->toBe(5_000);
 });
 
+it('records no commitment whose discount the floor took away', function (): void {
+    // the floor catalog above, with a commitment step: 12 months take 3 % more off, which the floor raises away
+    DB::connection('pgsql_admin')->table('plans')->update(['is_active' => false]);
+    foreach (DB::table('billing_items')->where('kind', 'feature')->pluck('code') as $code) {
+        qsCostNow($code, 0);
+    }
+    qsPriceNow('feature.lp', 20_000, 'new_only');
+    qsPriceNow('feature.news', 10_000, 'new_only');
+    qsStep('task_count', 1, 5_000);
+    qsStep('commitment_months', 12, 300);
+    AiCosting::fromArray(['word_micro_vnd' => 1, 'image_vnd' => 1_000, 'fee_multiplier_bp' => 10_000, 'base_words' => 0,
+        'words_per_task' => 0, 'base_images' => 7, 'images_per_task' => 0])->save('console');
+    $features = ['feature.lp' => 1, 'feature.news' => 1];
+    $catalog = SiteCatalog::at(CarbonImmutable::now());
+
+    // the commitment's step is reached (53 %), and the floor raises both prices to the same 19 000
+    expect(app(QuoteSiteComposition::class)->price($catalog, $features, 12))->toMatchArray(['price' => 19_000, 'tier_bp' => 5_300, 'floor_raised' => true])
+        ->and(app(QuoteSiteComposition::class)->price($catalog, $features))->toMatchArray(['price' => 19_000, 'tier_bp' => 5_000, 'floor_raised' => true]);
+
+    $quote = app(QuoteSiteComposition::class)->composition($features, 12);
+    expect($quote->composition['commitment_months'])->toBeNull()
+        ->and($quote->totals['net'])->toBe(19_000);
+});
+
 it('shows at checkout a price saved after the customer\'s quote, with a newer catalog version', function (): void {
     $features = ['feature.intro' => 1, 'feature.news' => 1, 'feature.svc' => 1];
     $first = app(QuoteSiteComposition::class)->composition($features);

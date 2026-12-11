@@ -1062,7 +1062,7 @@ it('counts each feature of a custom plan and the custom plan once per subscripti
     ocCountersInStep();
 });
 
-it('moves the counters when a pending custom plan is pointed at other features, then at a ready plan', function (): void {
+it('moves the counters when a pending custom plan is pointed at other features, then at a ready plan, and back when that is cancelled', function (): void {
     $staff = ocStaff();
     // website 1 waits on an expired custom plan holding feature.intro, written by hand: the nightly count takes it in
     ocExpiredCustom();
@@ -1078,9 +1078,15 @@ it('moves the counters when a pending custom plan is pointed at other features, 
     expect(ocCounters(OC_COUNTED))->toBe(array_fill_keys(OC_COUNTED, 0));
     ocExpiredCustom();
     $this->artisan('billing:reconcile-counters')->assertSuccessful();
-    app(OpenCheckout::class)->plan($staff, 'SITEA000000000000000000001', 'plan.biz', 'monthly', OC_RETURN);
+    $ready = app(OpenCheckout::class)->plan($staff, 'SITEA000000000000000000001', 'plan.biz', 'monthly', OC_RETURN);
 
-    expect(ocCounters(OC_COUNTED))->toBe(array_fill_keys(OC_COUNTED, 0));
+    // the ready plan the website waits to pay for counts it, its customer being on none
+    expect(ocCounters(OC_COUNTED))->toBe(array_fill_keys(OC_COUNTED, 0))
+        ->and(ocCounters(['plan.biz']))->toBe(['plan.biz' => 1]);
+    ocCountersInStep();
+
+    app(CancelCheckout::class)->handle($staff, $ready->ulid);
+    expect(ocCounters(['plan.biz']))->toBe(['plan.biz' => 0]);
     ocCountersInStep();
 });
 

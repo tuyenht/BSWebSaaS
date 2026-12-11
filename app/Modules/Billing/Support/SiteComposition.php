@@ -30,10 +30,10 @@ use Throwable;
  * bought for one website) stays such a value, so it adds to what the website's plan gives
  * (Entitlement::localeLimit) and never replaces it.
  *
- * Whose values it writes (SyncSiteFeatures): its own (REASON, no person), a value a release step kept while
- * the customer had no plan, and every `*.extra` value (what the customer paid for on top). A value staff or
- * an operator command gave the website by hand, or one kept because the website used it, stays: the result
- * names those keys (`kept`). A value it wrote that the set no longer gives (or every one of them, once the
+ * Whose values it writes (SyncSiteFeatures): its own (REASON, no person) and a value a release step kept
+ * while the customer had no plan. A value staff or an operator command gave the website by hand, or one
+ * kept because the website used it, stays, a `*.extra` one included (it is never changed or cleared by what
+ * is paid; whether the two add up is not decided yet): the result names those keys (`kept`). A value it wrote that the set no longer gives (or every one of them, once the
  * subscription stops running) is taken away, so the website's plan decides again.
  *
  * Locks: the subscription FOR UPDATE before anything of it is read (run(), or the caller of apply()), the

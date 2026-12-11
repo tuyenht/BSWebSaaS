@@ -233,16 +233,17 @@ final class BillingLocks
 
     /**
      * Names the subscription $subscriptionId, locked FOR UPDATE by this transaction, as about to change what
-     * it holds: what it holds now is read once, the first time, so a second call changes nothing. Before
-     * counters().
+     * it holds: what it holds now is read once, the first time, so a second call changes nothing. $created:
+     * this transaction has just written it, so it held nothing before (a ready plan's subscription holds its
+     * plan from the start). Before counters().
      */
-    public function counted(int $subscriptionId): void
+    public function counted(int $subscriptionId, bool $created = false): void
     {
         if ($this->stage >= self::STAGES['counters']) {
             throw new LogicException('A subscription is named before its counters are moved.');
         }
         if (! array_key_exists($subscriptionId, $this->before)) {
-            $this->before[$subscriptionId] = ItemCounters::held([$subscriptionId]);
+            $this->before[$subscriptionId] = $created ? [] : ItemCounters::held([$subscriptionId]);
         }
     }
 
