@@ -8771,8 +8771,6 @@
     "media.lib.search_label": "按文件名或图片描述搜索",
     "media.lib.search_hint": "按文件名搜索",
     "media.lib.search_clear": "清除搜索词",
-    "media.lib.f_status": "状态",
-    "media.lib.f_live": "现有文件",
     "media.lib.f_kind": "文件类型",
     "media.lib.f_format": "格式",
     "media.lib.f_use": "使用情况",

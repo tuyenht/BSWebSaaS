@@ -234,6 +234,10 @@
       "js": 2764,
       "css": 0
     },
+    "resources/js/admin-media-folders.js": {
+      "js": 1198,
+      "css": 0
+    },
     "resources/js/admin-menus.js": {
       "js": 35825,
       "css": 0
