@@ -18,7 +18,12 @@
 #   (the billing room's note; release_check runs at step 3, before this one-off).
 # Rollback: the mover has no reverse. On the old code (f6dc695e) readers ignore locales.gift, so a moved website
 #   counts max + extra only (a language already on stays on; switching one more on past that is refused) until
-#   the roll-forward; nothing is deleted. After a roll-forward run the mover again (safe to re-run).
+#   the roll-forward. No limit is lost for good: a moved value lives on under locales.gift (where a website
+#   already held a gift, the extra row is folded into it and its reason, who and when stay in the history row).
+#   While the old code is back, staff must not enter «Ngôn ngữ mua thêm» for a gifted website: a re-run after the
+#   roll-forward would add that figure to the gift a second time. After a roll-forward the mover must run again:
+#   the engine's mark $STATE/oneoff-move_gift_languages survives a rollback (same OLD-TARGET name), so step 7
+#   would skip it and step 8's smoke stops on a count above 0; remove that mark (owner step) and resume at 7.
 # shellcheck shell=bash disable=SC2034
 OLD=f6dc695e0fc6787c50436111560bbdb063854245
 TARGET=e6fa2e1c47f5fd04383e3bc13dcb4e80259e5651
@@ -63,5 +68,5 @@ release_smoke() {
 }
 
 release_rollback() { # data the old code (f6dc695e) cannot read
-    echo "     Code cũ không đọc khoá locales.gift: website đã được chuyển chỉ tính locales.max + locales.extra (ngôn ngữ đang bật vẫn bật; bật thêm quá mức đó bị từ chối) cho tới khi lên lại bản này. Không xoá gì. Lên lại rồi thì chạy lại billing:move-gift-languages (chạy lại an toàn)."
+    echo "     Code cũ không đọc khoá locales.gift: website đã được chuyển chỉ tính locales.max + locales.extra (ngôn ngữ đang bật vẫn bật; bật thêm quá mức đó bị từ chối) cho tới khi lên lại bản này. Trong lúc chạy code cũ, đừng nhập «Ngôn ngữ mua thêm» cho website đã được tặng (lên lại sẽ cộng hai lần). Lên lại rồi: xoá dấu oneoff-move_gift_languages trong thư mục chạy của bản này (anh làm) và chạy tiếp từ bước 7 để lệnh chuyển chạy lại."
 }
