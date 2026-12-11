@@ -23,3 +23,12 @@ Khi phần chạy phía trình duyệt + gửi máy chủ hoạt động trên m
 Chờ owner quyết: phần nâng cao (gửi từ máy chủ, tên miền theo dõi riêng, webhook CRM) miễn phí hay bán thêm ~99.000 ₫/tháng — làm khóa tính năng riêng tracking.server_side để bật/tắt được cả hai cách.
 ```
 
+## Việc 2. Chuyển nhà bằng MCP + AI (owner 11/12/2026)
+
+- **Issue:** #1484 (báo cáo bằng comment vào đây)
+- **Điều kiện bắt đầu:** ngay. Phần tracking còn lại đang chờ owner thiết kế (#1387), nên việc này làm song song; không sửa cùng tệp với PR tracking đang mở.
+- **Xong khi:** như mục «Xong khi» của #1484.
+
+```
+Làm issue #1484 theo đúng thứ tự trong issue. Nguồn: product-direction §4 (owner duyệt 11/12/2026 mục 3, 5, 6) và dòng «Chuyển nhà bằng AI» ở đầu tệp đó. Bước 1 (lõi nhập) và 2 (MCP) là COUNCIL §2: comment đề xuất + 1 khuyến nghị vào #1484 rồi làm luôn; PR tầng owner, review Opus + Fable 5.2. Lõi chỉ tạo bản nháp, qua Policy + RLS + quy trình duyệt, chống trùng, nhật ký; token MCP gắn một website, quyền tối thiểu, thu hồi được. Thí điểm SGC rồi CPE chỉ trên website chạy thử, không đụng website thật của khách và không đụng prod (bước cần server: issue server-task, CLAUDE.md §8 bước 8). Không thiết kế màn hình; giao diện website khách mức 2–3 không phải việc của phòng.
+```

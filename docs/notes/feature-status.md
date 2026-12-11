@@ -25,7 +25,7 @@ Nguồn: `PRICING.TRACE` trong canvas `project/ai-quota.js` (artifact b61448fc�
 | Mã giảm giá | 39.000 ₫ | ⬜ chưa có mã | — | Chưa có | orders.coupons (đề xuất) |  |
 | Duyệt bài nhiều cấp | 399.000 ₫ | ✅ đã chạy | 17-hop-duyet, 18-quy-trinh-duyet, 19-duyet-xuat-ban | Workflow engine, Admin WorkflowSettings | workflow.editorial |  |
 | Nhóm quyền tùy chỉnh | 499.000 ₫ | ✅ đã chạy | c-nhom-quyen, 22-thanh-vien | Admin Roles; phạm vi chuyên mục theo thành viên | rbac.custom_roles, rbac.category_scopes |  |
-| Thêm ngôn ngữ | 199.000 ₫ | ✅ đã chạy | — | Admin LanguageSettings; AI dịch | locales.extra | AI dịch mới có cho bài viết và trang; sản phẩm chưa có (#1391) |
+| Thêm ngôn ngữ | 199.000 ₫ (từ ngôn ngữ thứ hai 149.000 ₫; dịch lần đầu 50.000 chữ, owner 11/12) | ✅ đã chạy | — | Admin LanguageSettings; AI dịch | locales.extra | AI dịch mới có cho bài viết và trang; sản phẩm chưa có (#1391) |
 | Thêm 10 trang riêng | 29.000 ₫ | 🟡 một phần | — | Chưa có khóa đếm trang | site.pages_max (đề xuất) | Giới hạn 30 trang riêng chưa được chặn trong mã |
 | Thêm tên miền riêng | 29.000 ₫ | ✅ đã chạy | 21-ten-mien | Admin Settings/Domains | custom_domains.max |  |
 | Thêm dung lượng lưu trữ | 19.000 ₫ | 🟡 một phần | 12-thu-vien-anh-tep | Hạn mức tính trên tệp | media.storage_mb | Tính cả nội dung: issue #1383 |
@@ -33,6 +33,8 @@ Nguồn: `PRICING.TRACE` trong canvas `project/ai-quota.js` (artifact b61448fc�
 | AI kèm gói | mọi gói | ✅ đã chạy | c-dieu-phoi-ai, c-han-ngach-ai-va-mua-them | Hạn mức từ AI theo tháng | ai.words_monthly |  |
 
 ## Dịch vụ thêm đang «sắp có»
+
+- **Chuyển website cũ** (từ 3.990.000 ₫, một lần): mở bán khi lõi nhập + MCP xong thí điểm SGC, CPE (`docs/handoff/TT2.md` việc 2). Trước đó chỉ nhận theo báo giá làm tay.
 
 - **Cài đo chuyển đổi và quảng cáo bám đuổi** (990.000 ₫, một lần): mở bán khi «Tích hợp & theo dõi» chạy đủ.
 

@@ -17,3 +17,12 @@ Phân loại: lược đồ đã được duyệt — làm theo đúng spec. Ch�
 Thứ tự đúng bảng §13.6 (PR 1 danh mục → PR 2 Action + port «Giá & bán hàng» → PR 3 sites.plan_id + Entitlement + khóa mới, trong đó site.pages_max chặn khi tạo trang riêng, bài viết và sản phẩm không tính → PR 4–6 thanh toán, AI → PR 7 trang /bang-gia → PR 8 contract). Cột «Review» của §13.6 ghi PR nào cần duyệt Opus + Fable: làm đúng như vậy.
 ```
 
+## Việc 2. Giá bậc ngôn ngữ và 50.000 chữ dịch (owner 11/12/2026)
+
+- **Issue:** #1312 (báo cáo bằng comment vào đây)
+- **Điều kiện bắt đầu:** ngay, nhưng theo luật việc 1: không mở PR mới khi PR trước của #1312 chưa merge. Làm trong PR kế tiếp có đụng báo giá hoặc seeder, hoặc một PR nhỏ riêng ngay sau.
+- **Xong khi:** báo giá máy chủ cho kết quả trùng canvas `PRICING.quote` ở các cấu hình có 0, 1, 2, 3 ngôn ngữ thêm (test); khóa grant dịch lần đầu 50.000 chữ; PR merge theo luật §8 bước 9.
+
+```
+Đọc docs/notes/billing-pricing-spec.md §13.11 và product-direction §4 (owner duyệt 11/12/2026 17:20). locales.extra: đơn vị đầu 199.000 ₫, từ đơn vị thứ hai 149.000 ₫/tháng (canvas project/ai-quota.js bản 1796984631-7d8a: priceNext + PRICING.featPrice). Cách lưu: dùng lại billing_discount_rules nếu biểu diễn được mà không đổi nghĩa luật giảm giá; phải thêm cột vào billing_item_prices thì comment COUNCIL vào #1312 rồi làm theo khuyến nghị. Test: giá gói tùy chỉnh và đơn mua thêm ngôn ngữ (thứ 1, 2, 3) trùng canvas; giá sàn không đổi. Dịch vụ «Chuyển website cũ» (3,99 / 6,99 / 14,99 tr / báo giá; đang sắp có) và mô tả mới của «Thiết kế giao diện riêng», «Tuyển dụng», «Thư viện tài liệu»: seeder lấy lại từ canvas khi tới bước dịch vụ.
+```
