@@ -10826,6 +10826,7 @@
     "billing.refusal.checkout_not_found": "This order cannot be found. Please reload the page.",
     "billing.refusal.reference_taken": "This bank transfer has already paid another order. Please check the transfer reference.",
     "billing.refusal.underpaid": "The amount received is less than the amount due, so the order is not marked as paid.",
+    "billing.refusal.custom_plan_missing": "Custom plans cannot be ordered yet: they are not set up. Please choose a ready-made plan, or tell support and try again later.",
     "admin.members.perm.billing.manage": "Pay for the website",
     "admin.roles.cl.billing.manage": "Manage",
     "admin.roles.cd.billing.manage": "See the website’s orders and e-invoices and pay for it.",

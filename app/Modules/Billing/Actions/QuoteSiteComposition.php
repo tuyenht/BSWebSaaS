@@ -26,7 +26,8 @@ use App\Modules\Shared\Billing\TaxCode;
  *  - the number of tasks n is the quantity of the features whose composition_role is `task`; the
  *    custom_pack group's steps give the discount for n (task_count), for the commitment when one is
  *    asked (commitment_months: a commitment is one the group offers a step for) and its cap;
- *  - a composition that is exactly an open plan's components is that plan, at the plan's price;
+ *  - a composition that is exactly an open plan's components is that plan, at the plan's price, with no
+ *    commitment (the snapshot records none: the plan's price takes no commitment step);
  *  - otherwise the best price is the lowest of the retail total less the discount for n, and, for each
  *    open plan whose components it holds, that plan's price plus the features left over less the discount
  *    for their own tasks; each rounded DOWN to a number ending in 9 000 ₫; the snapshot records the
@@ -99,7 +100,8 @@ final class QuoteSiteComposition
         $snapshot = QuoteCatalog::bounded([
             'kind' => 'custom',
             'features' => $want,
-            'commitment_months' => $commitmentMonths === 0 ? null : $commitmentMonths,
+            // a ready plan's price takes no commitment step: the composition that is exactly one binds nobody
+            'commitment_months' => $commitmentMonths === 0 || $price['exact'] !== null ? null : $commitmentMonths,
             'cycle' => $cycle,
             'tasks' => $price['tasks'],
             'discount_bp' => $price['tier_bp'],

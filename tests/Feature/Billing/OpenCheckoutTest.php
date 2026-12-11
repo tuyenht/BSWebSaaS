@@ -7,8 +7,10 @@ use App\Modules\Billing\Actions\SchedulePrice;
 use App\Modules\Billing\Exceptions\CatalogChangeRejected;
 use App\Modules\Billing\Exceptions\CheckoutRefused;
 use App\Modules\Billing\Exceptions\QuoteRefused;
+use App\Modules\Billing\Support\BillingLocks;
 use App\Modules\Billing\Support\BillingRefusal;
 use App\Modules\Billing\Support\CatalogSettings;
+use App\Modules\Billing\Support\CheckoutCancellation;
 use App\Modules\Billing\Support\CheckoutSwitch;
 use App\Modules\Billing\Support\OpenedCheckout;
 use App\Modules\Billing\Support\TransferAccount;
@@ -848,6 +850,11 @@ it('tells the buyer the next scheduled price of each item bought, read in one qu
 
     expect(array_column($plan->pendingPrices, 'price_vnd', 'code'))->toBe(['plan.biz' => 319_000])
         ->and(DB::table('billing_checkouts')->where('ulid', $plan->ulid)->value('composition'))->toBeNull();
+
+    // what each buyer was told is kept with the opening's Audit line, the ready plan's included
+    $told = DB::table('audit_logs')->where('action', 'billing.checkout.opened')->orderBy('id')->pluck('meta')
+        ->map(fn ($meta): array => array_column(json_decode((string) $meta, true)['pending'], 'price_vnd', 'code'))->all();
+    expect($told)->toBe([['feature.news' => 109_000], ['plan.biz' => 319_000]]);
 });
 
 it('retires the custom plan\'s set with its subscription when its checkout is cancelled or withdrawn', function (): void {
@@ -943,4 +950,75 @@ it('refuses a custom plan to who may not pay, and in a support session, writing 
     expect(fn () => ocCustom($owner))->toThrow(AuthorizationException::class, __('admin.support.locked'))
         ->and(ocCounts()['checkouts'])->toBe(0)
         ->and(DB::table('subscription_item_sets')->count())->toBe(0);
+});
+
+it('records no commitment for a composition that is exactly a ready plan, as its subscription holds none', function (): void {
+    DB::connection('pgsql_admin')->table('billing_discount_rules')->insert([
+        'group_key' => 'custom_pack', 'basis' => 'commitment_months', 'min_value' => 12, 'discount_bp' => 300,
+        'effective_from' => DB::raw("clock_timestamp() - interval '1 minute'"),
+    ]);
+    $opened = ocCustom(features: ['feature.lp' => 1], commitment: 12);
+    $snapshot = json_decode((string) DB::table('billing_checkouts')->where('ulid', $opened->ulid)->value('composition'), true);
+
+    // the ready plan's price, which takes no commitment step: nobody is bound for a discount never given
+    expect([$snapshot['priced_as'], $snapshot['commitment_months'], $snapshot['discount_bp']])->toBe(['plan.lpk', null, 0])
+        ->and(DB::table('subscriptions')->value('commitment_months'))->toBeNull()
+        ->and((int) DB::table('billing_checkouts')->where('ulid', $opened->ulid)->value('net_vnd'))->toBe(129_000);
+});
+
+it('refuses as the catalog changing a custom plan priced, under the locks, through a ready plan it did not lock', function (): void {
+    $admin = DB::connection('pgsql_admin');
+    $admin->table('plans')->where('key', 'biz')->update(['is_active' => false]);
+    CatalogSettings::bumpVersion();
+    $features = ['feature.intro' => 1, 'feature.news' => 1, 'feature.svc' => 1, 'feature.proj' => 1, 'feature.jobs' => 1];
+    // «biz» goes on sale once the features are locked: the second price runs through it (329 000, not 419 000)
+    $done = false;
+    DB::listen(function ($q) use (&$done, $admin): void {
+        if (! $done && str_contains($q->sql, 'from billing_items where id in') && str_contains($q->sql, 'FOR KEY SHARE')) {
+            $done = true;
+            $admin->table('plans')->where('key', 'biz')->update(['is_active' => true]);
+        }
+    });
+
+    expect(ocRefusal(fn () => ocCustom(features: $features)))->toBe(QuoteRefused::CATALOG_CHANGING)
+        ->and($done)->toBeTrue()
+        ->and(ocCounts()['checkouts'])->toBe(0)
+        ->and(DB::table('subscription_item_sets')->count())->toBe(0);
+});
+
+it('refuses a custom plan in plain words while the catalog holds none, and still opens a composition that is a ready plan', function (): void {
+    $admin = DB::connection('pgsql_admin');
+    $admin->table('billing_items')->where('code', 'plan.custom')->delete();
+    $admin->table('plans')->where('key', 'custom')->delete();
+
+    expect(ocRefusal(fn () => ocCustom()))->toBe(CheckoutRefused::CUSTOM_PLAN_MISSING)
+        ->and(ocCounts()['checkouts'])->toBe(0)
+        ->and(ocRefusal(fn () => ocCustom(features: ['feature.lp' => 1])))->toBeNull();
+});
+
+it('checks the sets inside a cancellation, after its last write and before its commit', function (): void {
+    $staff = ocStaff();
+    $opened = ocCustom($staff);
+    $sql = [];
+    DB::listen(function ($q) use (&$sql): void {
+        $sql[] = $q->sql;
+    });
+
+    app(CancelCheckout::class)->handle($staff, $opened->ulid);
+
+    $immediate = array_search('SET CONSTRAINTS ALL IMMEDIATE', $sql, true);
+    $lastSetWrite = max(array_keys(array_filter($sql, fn (string $q): bool => str_starts_with($q, 'update subscription_item_sets'))));
+    expect($immediate)->toBeInt()->toBeGreaterThan($lastSetWrite)
+        ->and(DB::table('subscription_item_sets')->pluck('state')->all())->toBe(['retired']);
+});
+
+it('enters the sets stage when it cancels a checkout, so nothing is locked after a cancellation', function (): void {
+    $staff = ocStaff();
+    $opened = ocCustom($staff);
+
+    expect(fn () => BillingLocks::run(function (BillingLocks $locks) use ($staff, $opened): void {
+        CheckoutCancellation::cancel($locks, $staff, $locks->checkout($opened->ulid) ?? throw new LogicException, null, 'billing.checkout.cancelled');
+        $locks->checkout($opened->ulid);
+    }))->toThrow(LogicException::class, 'checkout came too late')
+        ->and(DB::table('billing_checkouts')->where('ulid', $opened->ulid)->value('status'))->toBe('open');
 });

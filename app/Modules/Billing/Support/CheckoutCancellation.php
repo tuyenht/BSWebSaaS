@@ -32,7 +32,8 @@ use stdClass;
 final class CheckoutCancellation
 {
     /**
-     * In its own transaction.
+     * In its own transaction; the sets are checked before it ends (SET CONSTRAINTS ALL IMMEDIATE), so a set
+     * the cancellation leaves wrong fails inside this call, never at the commit.
      *
      * @return array{ulid: string, cancelled: bool} false when it was cancelled already (nothing written)
      *
@@ -49,20 +50,23 @@ final class CheckoutCancellation
                 return ['ulid' => $checkoutUlid, 'cancelled' => false];
             }
 
-            self::cancel($actor, $checkout, $subscription, $auditAction);
+            self::cancel($locks, $actor, $checkout, $subscription, $auditAction);
+            // the sets checked now, not at the commit: a set the cancellation leaves wrong fails inside this call
+            DB::statement('SET CONSTRAINTS ALL IMMEDIATE');
 
             return ['ulid' => $checkoutUlid, 'cancelled' => true];
         });
     }
 
     /**
-     * Inside a BillingLocks transaction that holds the checkout's subscription (when it has one: $subscription)
-     * and the checkout ($checkout: id, ulid, code, purpose, status, amount_vnd) FOR UPDATE. $subscription null
-     * keeps the subscription as it is (a new checkout of it is being opened).
+     * Inside a BillingLocks transaction ($locks) that holds the checkout's subscription (when it has one:
+     * $subscription) and the checkout ($checkout: id, ulid, code, purpose, status, amount_vnd) FOR UPDATE; it
+     * enters the sets stage before it retires a set, so nothing is locked after it. $subscription null keeps
+     * the subscription as it is (a new checkout of it is being opened).
      *
      * @throws CheckoutRefused not_cancellable (neither open nor expired)
      */
-    public static function cancel(User $actor, stdClass $checkout, ?stdClass $subscription, string $auditAction): void
+    public static function cancel(BillingLocks $locks, User $actor, stdClass $checkout, ?stdClass $subscription, string $auditAction): void
     {
         if ($checkout->status !== 'open' && $checkout->status !== 'expired') {
             throw new CheckoutRefused(CheckoutRefused::NOT_CANCELLABLE);
@@ -70,6 +74,7 @@ final class CheckoutCancellation
         $checkoutId = Cast::int($checkout->id);
         DB::update("update billing_checkouts set status = 'cancelled', updated_at = now() where id = ?", [$checkoutId]);
         // what the checkout was to pay for never takes effect (the set guard stamps when and by whom)
+        $locks->sets();
         $retired = DB::update(
             "update subscription_item_sets set state = 'retired', updated_at = now() where checkout_id = ? and state = 'staged'",
             [$checkoutId],

@@ -10826,6 +10826,7 @@
     "billing.refusal.checkout_not_found": "この注文が見つかりません。ページを再読み込みしてください。",
     "billing.refusal.reference_taken": "この振込はすでに別の注文の支払いに使われています。振込の参照番号をご確認ください。",
     "billing.refusal.underpaid": "受け取った金額が請求額より少ないため、注文は支払い済みになっていません。",
+    "billing.refusal.custom_plan_missing": "カスタムプランはまだご注文いただけません。設定がされていません。既製のプランをお選びいただくか、サポートにご連絡のうえ、しばらくしてからもう一度お試しください。",
     "admin.members.perm.billing.manage": "ウェブサイトの支払い",
     "admin.roles.cl.billing.manage": "管理",
     "admin.roles.cd.billing.manage": "ウェブサイトの注文と電子請求書を確認し、支払います。",

@@ -38,7 +38,6 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use LogicException;
 use Random\Randomizer;
-use RuntimeException;
 use stdClass;
 use Throwable;
 
@@ -59,9 +58,9 @@ use Throwable;
  * opened by the renewal run, not here.
  *
  * The prices scheduled for the items bought (one later row per item, not cancelled) are read under the
- * item locks in one query, returned with the checkout and recorded in its snapshot when it has one: a
- * buyer between a price's save and its start is told the new price and its date at checkout
- * (billing-pricing-spec §5).
+ * item locks in one query, returned with the checkout, recorded in its snapshot when it has one and in the
+ * Audit line of every opening: a buyer between a price's save and its start is told the new price and its
+ * date at checkout (billing-pricing-spec §5).
  *
  * One transaction (BillingLocks, READ COMMITTED): the items are locked first (FOR KEY SHARE, ascending id,
  * so no price of theirs is scheduled or cancelled meanwhile), then priced under that lock (the quote:
@@ -139,13 +138,14 @@ final readonly class OpenCheckout
      *
      * It is priced once before the transaction, which tells the items to lock (the features, the custom
      * plan, and the ready plan it is exactly or is priced through), then again under those locks; a catalog
-     * change between the two that makes it another ready plan is refused as the catalog changing, to be
-     * tried again.
+     * change between the two that makes it another ready plan, or prices it through a ready plan not
+     * locked, is refused as the catalog changing, to be tried again. Refused as custom_plan_missing while
+     * the catalog holds no custom plan and the composition is no ready plan.
      *
      * @param  array<array-key, mixed>  $features
      *
      * @throws AuthorizationException
-     * @throws CheckoutRefused
+     * @throws CheckoutRefused custom_plan_missing, and those of every checkout
      * @throws QuoteRefused
      */
     public function composition(User $actor, string $siteUlid, array $features, ?int $commitmentMonths, string $cycle, string $returnUrl, string $locale = 'vi'): OpenedCheckout
@@ -155,7 +155,7 @@ final readonly class OpenCheckout
         $exact = self::exactPlan($first);
         $custom = CustomPlan::item();
         if ($exact === null && $custom === null) {
-            throw new RuntimeException('The catalog has no custom plan yet: run billing:fill-catalog-defaults.');
+            throw new CheckoutRefused(CheckoutRefused::CUSTOM_PLAN_MISSING);
         }
         // an item code always has a dot, so it is never an integer key (services())
         $codes = array_values(array_filter(array_keys($features), is_string(...)));
@@ -177,6 +177,11 @@ final readonly class OpenCheckout
                         throw new QuoteRefused(QuoteRefused::CATALOG_CHANGING);
                     }
                 }
+                // the plan it is priced through gave the price, so its price row must be held still too
+                $via = $quote->composition['priced_as'] ?? null;
+                if (is_string($via) && ! in_array(Cast::int(DB::table('billing_items')->where('code', $via)->value('id')), $locked, true)) {
+                    throw new QuoteRefused(QuoteRefused::CATALOG_CHANGING);
+                }
 
                 return $quote;
             },
@@ -186,8 +191,8 @@ final readonly class OpenCheckout
 
                     return [...self::holdPending($locks, $actor, $site, $line->itemId, $line->priceId, $cycle, null), 'set' => null];
                 }
-                // priced as that plan before the lock, as features now: the custom plan was not looked for
-                $customId = $custom !== null ? Cast::int($custom->id) : throw new QuoteRefused(QuoteRefused::CATALOG_CHANGING);
+                // priced as that plan before the lock, as features now: the catalog holds no custom plan to sell
+                $customId = $custom !== null ? Cast::int($custom->id) : throw new CheckoutRefused(CheckoutRefused::CUSTOM_PLAN_MISSING);
                 $snapshot = $quote->composition ?? throw new LogicException('A custom plan quote has its snapshot.');
                 $commitment = $snapshot['commitment_months'] ?? null;
                 $ai = is_array($snapshot['ai'] ?? null) ? $snapshot['ai'] : [];
@@ -376,9 +381,10 @@ final readonly class OpenCheckout
         $request = new CheckoutRequest($ulid, $code, $clientRef, $checkoutLines, $quote->vat, $quote->totals['net'],
             $quote->totals['vat'], $quote->totals['amount'], $expiresAt, $returnUrl, $locale);
 
+        // the scheduled prices the buyer was told, kept for every checkout (a ready plan's has no snapshot)
         Catalog::audit($actor, 'billing.checkout.opened', [
             'checkout' => $ulid, 'code' => $code, 'purpose' => $holds['purpose'], 'amount_vnd' => $quote->totals['amount'],
-            'pricing_version' => $quote->pricingVersion,
+            'pricing_version' => $quote->pricingVersion, 'pending' => $pending,
         ]);
 
         return [new OpenedCheckout($ulid, $code, $quote->totals['amount'], $expiresAt, null, $pending), $request];
@@ -447,7 +453,7 @@ final readonly class OpenCheckout
         // expired, never paid, and still payable by a late transfer: cancelled before this one opens
         $replaced = [];
         foreach ($waiting as $checkout) {
-            CheckoutCancellation::cancel($actor, $checkout, null, 'billing.checkout.replaced');
+            CheckoutCancellation::cancel($locks, $actor, $checkout, null, 'billing.checkout.replaced');
             $replaced[] = Cast::string($checkout->ulid);
         }
         // nothing paid yet: the pending subscription follows what this checkout sells, and the custom plan

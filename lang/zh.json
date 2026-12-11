@@ -10826,6 +10826,7 @@
     "billing.refusal.checkout_not_found": "找不到此订单。请刷新页面。",
     "billing.refusal.reference_taken": "这笔转账已用于支付另一笔订单。请核对转账参考号。",
     "billing.refusal.underpaid": "收到的金额少于应付金额，因此订单未标记为已付款。",
+    "billing.refusal.custom_plan_missing": "暂时无法订购自定义套餐：尚未设置。请选择现成的套餐，或联系客服后稍后再试。",
     "admin.members.perm.billing.manage": "为网站付款",
     "admin.roles.cl.billing.manage": "管理",
     "admin.roles.cd.billing.manage": "查看网站的订单和电子发票并为其付款。",

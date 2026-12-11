@@ -10826,6 +10826,7 @@
     "billing.refusal.checkout_not_found": "Không tìm thấy đơn này. Vui lòng tải lại trang.",
     "billing.refusal.reference_taken": "Giao dịch chuyển khoản này đã dùng để trả một đơn khác. Vui lòng kiểm tra lại mã giao dịch.",
     "billing.refusal.underpaid": "Số tiền nhận được ít hơn số phải trả, nên đơn chưa được ghi là đã thanh toán.",
+    "billing.refusal.custom_plan_missing": "Chưa đặt được gói tùy chỉnh: gói này chưa được cài. Vui lòng chọn một gói có sẵn, hoặc báo bộ phận hỗ trợ rồi thử lại sau.",
     "admin.members.perm.billing.manage": "Thanh toán",
     "admin.roles.cl.billing.manage": "Quản lý",
     "admin.roles.cd.billing.manage": "Xem đơn hàng, hoá đơn điện tử và trả tiền cho website.",
