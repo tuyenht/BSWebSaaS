@@ -12,12 +12,12 @@
 #   feat(billing): pay by bank transfer (VietQR) and request e-invoices by hand (#1471) — no migration
 #   Every billing PR: Opus 5.5 + Fable 5.2 PASS on its last round (release note from the TT room, 11/12).
 # What changes:
-#   - Media library uploads and «Thay tệp»: the worker now writes the final object from the bytes it checked (a PUT
+#   - Media uploads (the library, «Thay tệp», the picker and add-by-URL): the worker now writes the final object from the bytes it checked (a PUT
 #     of at most 10 MB) instead of copying inside R2, so each upload sends a little more from the app to R2. A body
 #     over the limit is refused with the existing «too_large».
 #   - New empty tables billing_checkouts, billing_checkout_lines, einvoices and billing_attention_items, with their
-#     guard functions and triggers. billing_accounts gains three not-blank CHECKs (the table is empty on prod;
-#     release_check proves it before migrating).
+#     guard functions and triggers. billing_accounts gains three not-blank CHECKs (release_check proves before
+#     migrating that no row would break them).
 #   - Guard function bodies replaced: billing_held_price_guard (trigger on billing_item_prices) and
 #     billing_subscription_guard (both from release 35).
 #   - Nothing reaches customers: no screen and no code path opens a checkout yet, so VietQR and e-invoices cannot
@@ -26,17 +26,21 @@
 #     .env key, Horizon or permission change.
 # Locks (each migration is one transaction with lock_timeout 5 s; on a lock timeout the engine tries a file 3
 #   times in all, 20 s apart; after the third, or after a deadlock, that file applies nothing: re-run step 4):
-#   - 2122: brief SHARE ROW EXCLUSIVE on tenants, sites, subscriptions, users, billing_items and
-#     billing_item_prices (writers wait, nothing is scanned).
+#   - 2122: SHARE ROW EXCLUSIVE on tenants, sites, subscriptions, users, billing_items and billing_item_prices,
+#     taken one after another and held to commit (nothing is scanned). lock_timeout bounds each wait, so a
+#     writer of tenants may wait for the later locks too: a few seconds at worst, up to 3 tries.
 #   - 2123: on users and billing_checkouts. 2125: on users and billing_checkouts.
 #   - 2124: ACCESS EXCLUSIVE on billing_accounts while its three CHECKs are validated (an empty table).
-# PgBouncer: new tables and a new column, so no PGB_SKIP; PgBouncer restarts after the migrations.
+# PgBouncer: new tables and a new column, so no PGB_SKIP; PgBouncer restarts after each of the four files.
 # Smoke for #1465 is manual, after the deploy: on av1, upload one small image to the media library; it appears with
 #   its preview; then delete that test image for good. Never replace a real file on prod.
-# Watch after the deploy: the prod app log file for MediaRejectedException storage_failed (a failing R2 PUT).
+# A failing R2 PUT is not logged (the r2 disk does not report, and the refusal goes back to the uploader as a
+#   422), so the manual upload above is the only check of #1465.
 # Rollback: code only.
 #   - The old code (0aa94fa5) never names the four new tables or the new column; they stay, empty.
-#   - The old code never writes billing_accounts or subscriptions, so the new CHECKs and guard bodies never stop it.
+#   - The old code never writes billing_accounts or subscriptions, so the new CHECKs never stop it. It does fire
+#     the replaced billing_held_price_guard when it cancels a scheduled price (cancelled_at), and that guard only
+#     reads subscriptions, checkouts and checkout lines, all empty, so it never refuses.
 #   - A schema rollback (down() 2125 → 2122) restores every replaced guard body verbatim; it is safe only while
 #     the new tables are empty, which holds until a later release opens checkouts.
 # shellcheck shell=bash disable=SC2034
@@ -74,7 +78,7 @@ ACCOUNT_CHECKS_SQL="select count(*) from pg_constraint where conrelid = 'public.
 OPENED_XACT_SQL="select count(*) from pg_attribute where attrelid = 'public.billing_checkouts'::regclass and attname = 'opened_xact' and atttypid = 'xid8'::regtype"
 CHECKOUT_GUARD_SQL="select count(*) from pg_proc where proname = 'billing_checkout_guard' and prosrc like '%billing_reference:%'"
 SUBSCRIPTION_GUARD_SQL="select count(*) from pg_proc where proname = 'billing_subscription_guard' and prosrc like '%clock_timestamp()%'"
-CHECKOUT_DELETE_GRANTS_SQL="select count(*) from information_schema.role_table_grants where grantee = 'app_user' and privilege_type = 'DELETE' and table_name in ('billing_checkouts', 'billing_checkout_lines', 'einvoices', 'billing_attention_items')"
+CHECKOUT_DELETE_GRANTS_SQL="select count(*) from (values ('public.billing_checkouts'), ('public.billing_checkout_lines'), ('public.einvoices'), ('public.billing_attention_items')) t(n) where has_table_privilege('app_user', t.n, 'DELETE')"
 CHECKOUT_ROWS_SQL="select (select count(*) from billing_checkouts) + (select count(*) from einvoices) + (select count(*) from billing_attention_items)"
 
 release_check() { # read-only, step 3 (after the dump, before migrate): 2124 validates three CHECKs on billing_accounts
@@ -99,5 +103,5 @@ release_smoke() {
 }
 
 release_rollback() { # data the old code (0aa94fa5) cannot read
-    echo "     Code cũ không đọc 4 bảng thanh toán mới và cột opened_xact: chúng ở lại, đang trống. Code cũ không ghi tài khoản thanh toán hay gói thuê bao, nên ràng buộc và hàm chặn mới không chặn nó."
+    echo "     Code cũ không đọc 4 bảng thanh toán mới và cột opened_xact: chúng ở lại, đang trống. Code cũ không ghi tài khoản thanh toán hay gói thuê bao; khi huỷ giá hẹn giờ nó chạy hàm chặn giá mới, nhưng hàm này chỉ đọc các bảng đang trống nên không chặn."
 }
