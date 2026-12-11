@@ -1,0 +1,95 @@
+# Release file: prod d44c341a → 7e2b3cf7 (main on 12/12). Data and one-off commands only; the engine
+# (scripts/deploy/deploy.sh) does every generic step. Review this file and the printed plan:
+#     bash scripts/deploy/deploy.sh plan scripts/deploy/releases/d44c341a-7e2b3cf7.sh
+# Runs after ea6b7c48-d44c341a.sh (step 0 stops unless prod is at d44c341a).
+# Range (release 40; the rest is docs, tests and the release 39 file):
+#   feat(billing): price a feature or service by tier, an extra language 199 000 then 149 000 (#1491) — migration 2130
+#   Opus 5.5 + Fable 5.2 PASS on the last round (release note in the PR body).
+# What changes:
+#   - Migration 2130 adds only: billing_item_prices.created_xact and its BEFORE INSERT trigger, the new table
+#     billing_item_price_tiers (its guard trigger, grants SELECT, INSERT to app_user), and tier_saving_vnd
+#     (NOT NULL DEFAULT 0, constant default, no rewrite) with a CHECK on subscription_items and
+#     billing_checkout_lines. Nothing is dropped or changed, so SCHEMA_REMOVED_OK stays empty (the engine's catalog
+#     snapshot before and after 2130 on a scratch DB loses no line).
+#   - One-off billing:fill-price-tiers (after the reload) adds feature.lang's price row from now (199 000 ₫, from the
+#     second language 149 000 ₫), its tier, its cost row (14 000 ₫) and the grant ai.translation_first_words = 50 000.
+#     The billing room's note: the preview must be exactly 4; any other count stops the run before writing.
+#   - Seen by platform staff on the Pricing board: tiered prices and a new refusal when a price is set below a tier.
+#     Customers cannot buy yet (checkouts are opened by nothing), so no price notice is needed.
+# Locks: 2130 runs in one transaction, lock_timeout 5 s, LOCK TABLE billing_item_prices, billing_checkout_lines,
+#   subscription_items ACCESS EXCLUSIVE in that order, held to commit (small or empty tables). Readers and writers
+#   of those tables queue behind it; each wait can last up to 5 s. On a lock timeout the engine tries 3 times in
+#   all, 20 s apart.
+# PgBouncer: new columns, so no PGB_SKIP; PgBouncer restarts after the file.
+# Rollback: code only. The old code (d44c341a) never reads the new columns or table; the new price row for
+#   feature.lang stays and the old code reads its 199 000 ₫ without the tier. A schema rollback (migrate:rollback of
+#   2130) refuses once any line carries a tier saving.
+# shellcheck shell=bash disable=SC2034
+OLD=d44c341a886f06a5eabf4938f15de88bf05241d0
+TARGET=7e2b3cf7f69489b8d0c9a017fbcfc811477d8229
+HOST=av1.baoson.net
+PAGES=(/ /gioi-thieu /nha-xuong-may-moc /chung-chi-thanh-tuu /san-pham /jig-kiem-tap-lo-vf7 /du-an /tin-tuc /khanh-thanh-nha-may-so-3 /doi-tac /lien-he /cam-on /chinh-sach-bao-mat /nang-luc /ho-so-nang-luc /thiet-ke-lap-trinh /tuyen-dung /admin/login)
+
+# Classes that need a human look and are in this range (the engine stops if this differs from what it finds).
+DECLARED=(migration)
+
+MIGRATIONS=(2130_01_01_000000_create_billing_item_price_tiers)
+declare -gA MIG_OK=(
+    [2130_01_01_000000_create_billing_item_price_tiers]="LOCK TABLE on three billing tables in a fixed order, column adds with constant defaults, a new table, guard triggers and grants; one transaction, lock_timeout 5 s; reviewed in #1491 (Opus 5.5, Fable 5.2)"
+)
+declare -gA MIG_NOTX_OK=()
+declare -gA PGB_SKIP=()
+SCHEDULE_ADDED=()
+SCHEDULE_REMOVED=()
+ENV_DEFAULT_OK=()
+SCHEMA_REMOVED_OK=()
+BUILD_DYNAMIC=()
+BUILD_MARKERS=()
+ONEOFFS_PRE=()
+ONEOFFS=(price_tiers)
+
+# read-only checks (q); CI runs every *_SQL of a release file on a migrated PostgreSQL (DeployEngineSqlTest)
+TIERS_TABLE_SQL="select count(*) from pg_class where oid = to_regclass('public.billing_item_price_tiers')"
+NEW_COLUMNS_SQL="select count(*) from pg_attribute where not attisdropped and ((attrelid = 'public.billing_item_prices'::regclass and attname = 'created_xact') or (attrelid = 'public.subscription_items'::regclass and attname = 'tier_saving_vnd') or (attrelid = 'public.billing_checkout_lines'::regclass and attname = 'tier_saving_vnd'))"
+NEW_TRIGGERS_SQL="select count(*) from pg_trigger where tgname in ('billing_item_prices_xact', 'billing_item_price_tiers_guard')"
+SAVING_CHECKS_SQL="select count(*) from pg_constraint where contype = 'c' and convalidated and conname in ('subscription_items_tier_saving_check', 'billing_checkout_lines_tier_saving_check')"
+TIERS_DELETE_GRANT_SQL="select count(*) where has_table_privilege('app_user', 'public.billing_item_price_tiers', 'DELETE') or has_table_privilege('app_user', 'public.billing_item_price_tiers', 'UPDATE')"
+LANG_TIER_SQL="select count(*) from billing_item_price_tiers t join billing_item_prices p on p.id = t.price_id join billing_items i on i.id = p.item_id where i.code = 'feature.lang'"
+LANG_GRANT_SQL="select count(*) from billing_item_grants g join billing_items i on i.id = g.item_id where i.code = 'feature.lang' and g.feature_key = 'ai.translation_first_words'"
+
+oneoff_price_tiers() {
+    local out n
+    case "$1" in
+        preview) out=$(art billing:fill-price-tiers --preview 2>&1) || die "billing:fill-price-tiers --preview thất bại: $(tail -2 <<< "$out")"
+            n=$(grep -oE 'Rows to change: [0-9]+' <<< "$out" | grep -oE '[0-9]+$') || die "billing:fill-price-tiers --preview không in «Rows to change»: $(tail -2 <<< "$out")"
+            [ "$n" = 0 ] || sed 's/^/     /' <<< "$out" >&2
+            echo "$n" ;;
+        apply)
+            expect "billing:fill-price-tiers xem trước đúng 4 dòng (phòng TT: số khác thì dừng)" "$2" "4"
+            out=$(art billing:fill-price-tiers 2>&1) || die "billing:fill-price-tiers thất bại: $(tail -2 <<< "$out")"
+            echo "     $(grep -E '^Changed' <<< "$out")"
+            expect "billing:fill-price-tiers đã đổi đúng số xem trước" "$(grep -oE 'Changed: [0-9]+' <<< "$out" | grep -oE '[0-9]+$')" "$2" ;;
+        verify)
+            expect "giá ngôn ngữ thêm có bậc" "$(q "$LANG_TIER_SQL")" "1"
+            expect "ngôn ngữ thêm có quyền dịch lần đầu" "$(q "$LANG_GRANT_SQL")" "1" ;;
+    esac
+}
+
+release_smoke() {
+    local n
+    n=$(curl -s -o /dev/null -w '%{http_code}' "https://${HOST}/admin/login" || true)
+    expect "trang đăng nhập quản trị av1 trả lời" "${n}" "200"
+    n=$(curl -s -o /dev/null -w '%{http_code}' "https://${HOST}/admin/content" || true)
+    expect "màn nội dung trả lời khách bằng chuyển sang đăng nhập" "${n}" "302"
+    expect "bảng billing_item_price_tiers có mặt" "$(q "$TIERS_TABLE_SQL")" "1"
+    expect "đủ 3 cột mới" "$(q "$NEW_COLUMNS_SQL")" "3"
+    expect "đủ 2 trigger mới" "$(q "$NEW_TRIGGERS_SQL")" "2"
+    expect "đủ 2 ràng buộc tiền tiết kiệm, đã kiểm" "$(q "$SAVING_CHECKS_SQL")" "2"
+    expect "app_user không sửa hay xoá được bậc giá" "$(q "$TIERS_DELETE_GRANT_SQL")" "0"
+    expect "giá ngôn ngữ thêm có bậc" "$(q "$LANG_TIER_SQL")" "1"
+    expect "billing:fill-price-tiers không còn gì để thêm" "$(oneoff_price_tiers preview)" "0"
+}
+
+release_rollback() { # data the old code (d44c341a) cannot read
+    echo "     Code cũ không đọc bảng billing_item_price_tiers và các cột mới: chúng ở lại. Giá ngôn ngữ thêm mới thêm (199.000 ₫) code cũ đọc như giá một mức."
+}
