@@ -41,6 +41,8 @@ it('gives every foreign key an index that its parent-delete lookup can use', fun
             'billing_checkouts.attention_resolved_by', 'billing_checkouts.created_by',
             // who marked an e-invoice issued, and who corrected what was typed (staff)
             'einvoices.corrected_by', 'einvoices.issued_by',
+            // who recorded and who resolved a payment to handle by hand (staff)
+            'billing_attention_items.created_by', 'billing_attention_items.resolved_by',
         ],
         // Soft-deleted only.
         'sites' => ['form_fields.site_id', 'form_submission_files.site_id', 'mediables.site_id', 'site_profile_translations.site_id'],

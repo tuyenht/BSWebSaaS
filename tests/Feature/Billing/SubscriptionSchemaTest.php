@@ -563,17 +563,19 @@ it('pins the guards to the system catalog', function (): void {
 
 it('rolls back and builds again', function (): void {
     $migration = require database_path('migrations/2121_01_01_000000_create_billing_accounts_and_subscriptions.php');
-    // the checkouts (and their invoices) hold subscriptions, and 2124 replaces the subscription guard and
+    // the checkouts (and their invoices and attention items) hold subscriptions, and 2124 replaces the subscription guard and
     // adds CHECKs to billing_accounts: they go first and come back last
     $checkouts = require database_path('migrations/2122_01_01_000000_create_billing_checkouts.php');
     $invoices = require database_path('migrations/2123_01_01_000000_create_einvoices.php');
     $hardening = require database_path('migrations/2124_01_01_000000_harden_billing_guards.php');
-    $run = function (string $method) use ($migration, $checkouts, $invoices, $hardening): void {
+    $attention = require database_path('migrations/2125_01_01_000000_create_billing_attention_items.php');
+    $run = function (string $method) use ($migration, $checkouts, $invoices, $hardening, $attention): void {
         $default = DB::getDefaultConnection();
         DB::setDefaultConnection('pgsql_admin');
         try {
-            DB::transaction(function () use ($method, $migration, $checkouts, $invoices, $hardening): void {
+            DB::transaction(function () use ($method, $migration, $checkouts, $invoices, $hardening, $attention): void {
                 if ($method === 'down') {
+                    $attention->down();
                     $hardening->down();
                     $invoices->down();
                     $checkouts->down();
@@ -583,6 +585,7 @@ it('rolls back and builds again', function (): void {
                     $checkouts->up();
                     $invoices->up();
                     $hardening->up();
+                    $attention->up();
                 }
             });
         } finally {
@@ -602,6 +605,7 @@ it('rolls back and builds again', function (): void {
     DB::setDefaultConnection('pgsql_admin');
     $admin->beginTransaction();
     try {
+        $attention->down();
         $hardening->down();
         $invoices->down();
         $checkouts->down();

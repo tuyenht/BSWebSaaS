@@ -258,6 +258,7 @@ Cột: `item_id` PK FK, `active_count` int CHECK ≥ 0, `updated_at`.
 | `gateway`, `gateway_ref` NULL | giai đoạn 1: mã giao dịch ngân hàng đã chuẩn hóa (§13.2); giai đoạn 2: mã của cổng |
 | `pay_url` NULL, `expires_at`, `paid_at` NULL, `applied_at` NULL | |
 | `created_by` NULL, `created_at`, `updated_at` | |
+| `opened_xact` xid8 | giao dịch đã mở lần thu (migration 2124): trigger kiểm đặt lúc tạo lần thu (`pg_current_xact_id()`, cùng `created_at = now()`), rồi giữ nguyên; dòng của lần thu chỉ thêm được trong chính giao dịch đó. Khóa ngoại của dòng vẫn lấy FOR KEY SHARE trên lần thu; không có khóa dòng riêng cho từng dòng. |
 
 - UNIQUE `(gateway, gateway_ref)`.
 - Index `(tenant_id, created_at DESC, id DESC)`; `(status, expires_at) WHERE status='open'`.
