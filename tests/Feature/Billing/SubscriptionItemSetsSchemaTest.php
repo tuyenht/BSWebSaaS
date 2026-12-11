@@ -750,6 +750,7 @@ it('rolls back to the guards 2121, 2122, 2124 and 2126 wrote, file by file or 21
     $sets = $file('2127_01_01_000000_create_subscription_item_sets');
     $indexes = $file('2128_01_01_000000_index_subscription_items_by_set');
     $unique = $file('2129_01_01_000000_make_subscription_items_unique_per_set');
+    $tiers = $file('2130_01_01_000000_create_billing_item_price_tiers');
     $run = function (object $migration, string $method): void {
         $default = DB::getDefaultConnection();
         DB::setDefaultConnection('pgsql_admin');
@@ -781,6 +782,7 @@ it('rolls back to the guards 2121, 2122, 2124 and 2126 wrote, file by file or 21
         customPlanSetsUp();
     }
     try {
+        $run($tiers, 'down');
         $run($unique, 'down');
         $run($indexes, 'down');
         $run($sets, 'down');
@@ -798,6 +800,7 @@ it('rolls back to the guards 2121, 2122, 2124 and 2126 wrote, file by file or 21
     } finally {
         $run($indexes, 'up');
         $run($unique, 'up');
+        $run($tiers, 'up');
     }
 
     expect($timeout)->toBe('5s')

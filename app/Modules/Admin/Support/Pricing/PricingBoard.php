@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Admin\Support\Pricing;
 
+use App\Modules\Billing\Support\PriceTiers;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Support\Cast;
@@ -23,7 +24,7 @@ use Illuminate\Support\Facades\DB;
  * @phpstan-type Item array{id: int, code: string, kind: string, plan_key: ?string, plan_sold: bool, free: bool, parent: ?int,
  *     units: ?int, book: ?string, recurrence: string, valid_months: ?int, ai_words: ?int, ai_images: ?int, sold: bool, soon: bool,
  *     quote: bool, recommended: bool, everywhere: bool, customers: int, texts: array<string, array{name: string, fit: ?string, benefits: list<string>, status: string}>,
- *     price: ?int, yearly: ?int, vat_bp: int, pending: ?array{price: int, yearly: ?int, from: string, apply_to: string}, cost: ?int,
+ *     price: ?int, tiers: list<array{from: int, vnd: int|null}>, yearly: ?int, vat_bp: int, pending: ?array{price: int, yearly: ?int, from: string, apply_to: string}, cost: ?int,
  *     components: array<string, int>, floor: ?int}
  */
 final readonly class PricingBoard
@@ -91,10 +92,13 @@ final readonly class PricingBoard
             ];
         }
 
+        // with its tiers ([[from unit, unit price], …] ascending, as PriceTiers reads them) in the same query
         $inForce = self::byItem(DB::select(
-            'select distinct on (item_id) item_id, price_vnd, yearly_months, vat_rate_bp from billing_item_prices
-             where item_id = any(?::bigint[]) and cancelled_at is null and effective_from <= clock_timestamp()
-             order by item_id, effective_from desc, id desc', [$list]));
+            'select p.*, (select coalesce(json_agg(json_build_array(t.from_unit, t.unit_price_vnd) order by t.from_unit), \'[]\')
+                from billing_item_price_tiers t where t.price_id = p.id)::text as tiers_json
+             from (select distinct on (item_id) id, item_id, price_vnd, yearly_months, vat_rate_bp from billing_item_prices
+                where item_id = any(?::bigint[]) and cancelled_at is null and effective_from <= clock_timestamp()
+                order by item_id, effective_from desc, id desc) p', [$list]));
         $pending = self::byItem(DB::select(
             'select distinct on (item_id) item_id, price_vnd, yearly_months, effective_from, apply_to from billing_item_prices
              where item_id = any(?::bigint[]) and cancelled_at is null and effective_from > clock_timestamp()
@@ -143,6 +147,7 @@ final readonly class PricingBoard
                 'customers' => Cast::int($row->active_count),
                 'texts' => $texts[$id] ?? [],
                 'price' => $price === null ? null : Cast::int($price['price_vnd']),
+                'tiers' => $price === null ? [] : self::tiers(Cast::string($price['tiers_json'])),
                 'yearly' => $price === null || $price['yearly_months'] === null ? null : Cast::int($price['yearly_months']),
                 'vat_bp' => $price === null ? 1000 : Cast::int($price['vat_rate_bp']),
                 'pending' => $next === null ? null : [
@@ -215,11 +220,12 @@ final readonly class PricingBoard
     }
 
     /**
-     * Σ the retail prices of a plan's components × qty (board «Cộng giá lẻ»); features in every plan
-     * are free and do not count.
+     * Σ the retail prices of a plan's components for their qty (board «Cộng giá lẻ»), each its price
+     * row's tiered amount (PriceTiers), as SchedulePrice checks a plan's price; features in every plan are
+     * free and do not count.
      *
      * @param  array<string, int>  $components
-     * @param  array<string, array<string, mixed>>  $items
+     * @param  array<string, Item>  $items
      * @return array{0: int, 1: int} the sum and how many components count
      */
     public static function retail(array $components, array $items): array
@@ -232,7 +238,8 @@ final readonly class PricingBoard
                 continue;
             }
             $n++;
-            $sum += Cast::int($f['price']) * $qty;
+            // a feature's tiers never quote by hand (the database refuses it), so the amount is a number
+            $sum += PriceTiers::amount($f['price'] ?? 0, $f['tiers'], $qty) ?? 0;
         }
 
         return [$sum, $n];
@@ -306,6 +313,23 @@ final readonly class PricingBoard
     private static function aiMarkup(?int $cost): ?int
     {
         return $cost === null ? null : intdiv($cost * self::AI_MARKUP_NUM + self::AI_MARKUP_DEN - 1, self::AI_MARKUP_DEN);
+    }
+
+    /**
+     * The tiers of a price row as the query above reads them.
+     *
+     * @return list<array{from: int, vnd: int|null}>
+     */
+    private static function tiers(string $json): array
+    {
+        $tiers = [];
+        $decoded = json_decode($json, true, 4, JSON_THROW_ON_ERROR);
+        foreach (is_array($decoded) ? $decoded : [] as $tier) {
+            $t = is_array($tier) ? array_values($tier) : [];
+            $tiers[] = ['from' => Cast::int($t[0] ?? null), 'vnd' => ($t[1] ?? null) === null ? null : Cast::int($t[1])];
+        }
+
+        return $tiers;
     }
 
     /**

@@ -1548,6 +1548,8 @@ final class Index extends Component
             'component_coming_soon' => __('admin.pricing_err_comp_soon', ['list' => $names($d['codes'] ?? [])]),
             'one_base' => __('billing.quote.refusal.one_base'),
             'composition_plan' => __('admin.pricing_err_composition_plan'),
+            // a price saved alone keeps its tiers: one below a tier asks for the tiers again
+            'below_tier' => __('admin.pricing_err_below_tier', ['from' => Cast::int($d['from'] ?? 2), 'tier' => self::money(Cast::int($d['tier_vnd'] ?? 0))]),
             'price_held_by_subscription' => __('admin.pricing_err_held_subscription'),
             'price_held_by_checkout' => __('admin.pricing_err_held_checkout'),
             default => __('admin.pricing_err_other'),

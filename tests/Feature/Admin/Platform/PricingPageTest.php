@@ -1060,3 +1060,17 @@ it('says in plain words that the custom plan takes no price, cost, features or t
         ->not->toBe(__('admin.pricing_err_other'))
         ->not->toBe('admin.pricing_err_composition_plan');
 });
+
+it('says in the board\'s words that a feature price saved alone is below a tier it keeps, writing nothing', function (): void {
+    $staff = prStaff();
+    $c = prCatalog($staff);
+    app(SchedulePrice::class)->handle($staff, $c['feature'], ['price_vnd' => 50000, 'tiers' => [[2, 40000]]]);
+    usleep(1_000_000 - (int) now()->format('u') + 20_000);
+
+    Livewire::actingAs($staff)->test(Index::class)
+        ->set('featPrice.'.Index::k($c['feature']), '30000')
+        ->call('save')
+        ->assertSet('toast', __('admin.pricing_err_below_tier', ['from' => 2, 'tier' => Index::money(40000)]))
+        ->assertSet('toastTone', 'error');
+    expect(prPrices($c['feature']))->toBe([50000, 50000]);
+});

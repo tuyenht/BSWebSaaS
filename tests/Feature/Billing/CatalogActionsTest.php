@@ -16,6 +16,7 @@ use App\Modules\Billing\Support\Catalog;
 use App\Modules\Billing\Support\CatalogSettings;
 use App\Modules\Billing\Support\CustomPlan;
 use App\Modules\Billing\Support\PlanComposition;
+use App\Modules\Billing\Support\PriceTiers;
 use App\Modules\Billing\Support\SiteCatalog;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
@@ -1348,4 +1349,164 @@ it('composes a plan of exactly one website base, as a custom plan holds', functi
         ->and($refused([$lp => 1, $users => 3]))->toBeNull()
         ->and(DB::table('billing_plan_items')->where('plan_item_id', bkItemId($plan))->orderBy('feature_item_id')->pluck('qty')->all())->toBe([1, 3])
         ->and($refused([]))->toBeNull();                                                               // taken apart: no base to hold
+});
+
+/** @return list<array{from: int, vnd: int|null}> the tiers of $code's price in force */
+function bkTiersInForce(string $code): array
+{
+    $id = (int) Catalog::priceInForce(bkItemId($code))?->id;
+
+    return PriceTiers::of([$id])[$id] ?? [];
+}
+
+it('schedules a price with its tiers, keeps them through a price-only change, and drops them only when told', function (): void {
+    $staff = bkStaff();
+    $code = bkFeature($staff, 'feature.lang');
+    bkPriceInForce($code, 199_000);
+    $schedule = fn (array $price): Closure => fn () => app(SchedulePrice::class)->handle($staff, $code, $price);
+
+    expect(bkRefusal($schedule(['price_vnd' => 199_000, 'tiers' => [[2, 149_000]]])))->toBeNull()
+        ->and(bkTiersInForce($code))->toBe([['from' => 2, 'vnd' => 149_000]])
+        ->and(AuditLog::query()->where('action', 'billing.price.scheduled')->latest('id')->value('meta'))->toMatchArray(['tiers' => [[2, 149_000]]]);
+
+    bkNextSecond();
+    expect(bkRefusal($schedule(['price_vnd' => 189_000])))->toBeNull()
+        ->and([Catalog::priceInForce(bkItemId($code))?->price_vnd, bkTiersInForce($code)])->toBe([189_000, [['from' => 2, 'vnd' => 149_000]]]);
+
+    bkNextSecond();
+    expect(bkRefusal($schedule(['price_vnd' => 189_000, 'tiers' => []])))->toBeNull()
+        ->and(bkTiersInForce($code))->toBe([]);
+
+    // what no price can have: from the first unit, out of order, a quote on a feature, dearer than the unit, nine tiers
+    foreach ([[[1, 1_000]], [[3, 1_000], [2, 1_000]], [[2, null]], [[2, 190_000]], array_map(fn (int $n): array => [$n, 1_000], range(2, 10)), [[2, -1]], [[2, '1000']], 'x'] as $tiers) {
+        expect(bkRefusal($schedule(['price_vnd' => 189_000, 'tiers' => $tiers])))->toBe('invalid');
+    }
+    $plan = bkPlan('Gói bậc');
+    expect(bkRefusal(fn () => app(SchedulePrice::class)->handle($staff, $plan, ['price_vnd' => 300_000, 'tiers' => [[2, 200_000]]])))->toBe('invalid');
+});
+
+it('holds every tier to the floor, and asks notice for a rise of any unit, a tier alone included', function (): void {
+    $staff = bkStaff();
+    $code = bkFeature($staff, 'feature.lang');
+    bkPriceInForce($code, 199_000);
+    app(RecordItemCost::class)->handle($staff, $code, 14_000);
+    $schedule = fn (array $price): Closure => fn () => app(SchedulePrice::class)->handle($staff, $code, $price);
+
+    // the floor formula is unchanged (the cost, 14 000), and the cheapest tier is held to it
+    expect(app(PriceFloor::class)->floorFor($code, CarbonImmutable::now()))->toBe(14_000)
+        ->and(bkRefusal($schedule(['price_vnd' => 199_000, 'tiers' => [[2, 13_999]]])))->toBe('below_floor')
+        ->and(bkRefusal($schedule(['price_vnd' => 199_000, 'tiers' => [[2, 149_000]]])))->toBeNull();             // a cut from the second unit: today
+
+    bkCustomers($code, 3);
+    bkNextSecond();
+    expect(bkRefusal($schedule(['price_vnd' => 199_000, 'tiers' => [[2, 169_000]]])))->toBe('notice')          // the next units rise
+        ->and(bkRefusal($schedule(['price_vnd' => 199_000, 'tiers' => []])))->toBe('notice')                   // dropping the tiers is a rise too
+        ->and(bkRefusal($schedule(['price_vnd' => 199_000, 'tiers' => [[2, 149_000], [3, 159_000]]])))->toBe('notice')
+        ->and(bkRefusal($schedule(['price_vnd' => 199_000, 'tiers' => [[2, 169_000]], 'effective_from' => now()->addDays(15)->addMinute()])))->toBeNull()
+        ->and(DB::table('billing_item_prices')->whereNull('cancelled_at')->latest('id')->value('notice_days'))->toBe(15);
+    app(CancelScheduledPrice::class)->handle($staff, $code);
+
+    expect(bkRefusal($schedule(['price_vnd' => 199_000, 'tiers' => [[2, 129_000]]])))->toBeNull()              // a cut of the next units: today
+        ->and(DB::table('billing_item_prices')->whereNull('cancelled_at')->latest('id')->value('notice_days'))->toBeNull();
+});
+
+it('checks a plan\'s price against its components\' tiered amounts', function (): void {
+    $staff = bkStaff();
+    $base = bkBase($staff);
+    $lang = bkFeature($staff, 'feature.lang', ['locales.extra' => 1]);
+    bkPriceInForce($base, 100_000);
+    app(SchedulePrice::class)->handle($staff, $lang, ['price_vnd' => 199_000, 'tiers' => [[2, 149_000]]]);
+    $plan = bkPlan('Gói ba tiếng');
+    app(SavePlanComposition::class)->handle($staff, $plan, [$base => 1, $lang => 3]);
+    $refused = function (int $vnd) use ($staff, $plan): ?array {
+        try {
+            app(SchedulePrice::class)->handle($staff, $plan, ['price_vnd' => $vnd]);
+        } catch (CatalogChangeRejected $e) {
+            return [$e->reason, $e->details];
+        }
+
+        return null;
+    };
+
+    // components: 100 000 + 199 000 + 2 × 149 000 = 597 000, not 100 000 + 3 × 199 000 = 697 000
+    expect($refused(600_000))->toBe(['not_below_retail', ['retail_vnd' => 597_000]])
+        ->and($refused(500_000))->toBeNull()
+        // the board's «Cộng giá lẻ» says what the check says
+        ->and(PricingBoard::retail([$base => 1, $lang => 3], app(PricingBoard::class)->read()))->toBe([597_000, 2]);
+});
+
+/** @return list<array{from: int, vnd: int|null}> the tiers of $code's price in force for the customers of $applyTo */
+function bkTiersFor(string $code, string $applyTo): array
+{
+    $id = (int) Catalog::priceInForce(bkItemId($code), $applyTo)?->id;
+
+    return PriceTiers::of([$id])[$id] ?? [];
+}
+
+it('keeps, through a price-only change, the tiers of the row it replaces for its customers', function (): void {
+    $staff = bkStaff();
+    $code = bkFeature($staff, 'feature.lang');
+    bkPriceInForce($code, 199_000);
+    $schedule = fn (array $price): Closure => fn () => app(SchedulePrice::class)->handle($staff, $code, $price);
+
+    // a renewal row with its tiers, then an offer to new buyers with tiers of its own, in force after it
+    expect(bkRefusal($schedule(['price_vnd' => 199_000, 'tiers' => [[2, 149_000]]])))->toBeNull();
+    bkNextSecond();
+    expect(bkRefusal($schedule(['price_vnd' => 199_000, 'apply_to' => 'new_only', 'tiers' => [[2, 99_000]]])))->toBeNull();
+    bkNextSecond();
+
+    // the renewal price alone keeps the renewal tiers, never the offer's
+    expect(bkRefusal($schedule(['price_vnd' => 189_000])))->toBeNull()
+        ->and(bkTiersFor($code, 'renewal'))->toBe([['from' => 2, 'vnd' => 149_000]]);
+    bkNextSecond();
+    // an offer's price alone keeps the tiers of the row a new buyer pays now (the renewal 189 000 one,
+    // which replaced the offer), never the superseded offer's
+    expect(bkRefusal($schedule(['price_vnd' => 179_000, 'apply_to' => 'new_only'])))->toBeNull()
+        ->and(bkTiersFor($code, 'new_only'))->toBe([['from' => 2, 'vnd' => 149_000]]);
+
+    // a first offer to new buyers keeps the tiers they have from the renewal row
+    $other = bkFeature($staff, 'feature.lang2');
+    bkPriceInForce($other, 199_000);
+    expect(bkRefusal(fn () => app(SchedulePrice::class)->handle($staff, $other, ['price_vnd' => 199_000, 'tiers' => [[2, 149_000]]])))->toBeNull();
+    bkNextSecond();
+    expect(bkRefusal(fn () => app(SchedulePrice::class)->handle($staff, $other, ['price_vnd' => 169_000, 'apply_to' => 'new_only'])))->toBeNull()
+        ->and(bkTiersFor($other, 'new_only'))->toBe([['from' => 2, 'vnd' => 149_000]]);
+});
+
+it('quotes a new buyer the tiered amount after an offer that changes the price alone', function (): void {
+    $staff = bkStaff();
+    $code = bkFeature($staff, 'feature.lang');
+    bkPriceInForce($code, 199_000);
+    app(SchedulePrice::class)->handle($staff, $code, ['price_vnd' => 199_000, 'tiers' => [[2, 149_000]]]);
+    bkNextSecond();
+    app(SchedulePrice::class)->handle($staff, $code, ['price_vnd' => 189_000, 'apply_to' => 'new_only']);
+    bkNextSecond();
+
+    // what a new buyer of two languages is quoted (SiteCatalog → QuoteCatalog::prices, as a quote reads it)
+    $price = SiteCatalog::at(CarbonImmutable::now())->features['feature.lang']['price'] ?? null;
+    expect($price)->not->toBeNull()
+        ->and([$price['vnd'] ?? null, $price['tiers'] ?? null])->toBe([189_000, [['from' => 2, 'vnd' => 149_000]]])
+        ->and(PriceTiers::amount($price['vnd'] ?? 0, $price['tiers'] ?? [], 2))->toBe(338_000);                // 189 000 + 149 000, not 2 × 189 000
+});
+
+it('says in its own words that a price saved alone is below a tier it keeps, writing nothing', function (): void {
+    $staff = bkStaff();
+    $code = bkFeature($staff, 'feature.lang');
+    bkPriceInForce($code, 199_000);
+    app(SchedulePrice::class)->handle($staff, $code, ['price_vnd' => 199_000, 'tiers' => [[2, 149_000]]]);
+    bkNextSecond();
+    $rows = DB::table('billing_item_prices')->count();
+
+    try {
+        app(SchedulePrice::class)->handle($staff, $code, ['price_vnd' => 139_000]);
+        $refusal = null;
+    } catch (CatalogChangeRejected $e) {
+        $refusal = [$e->reason, $e->details];
+    }
+
+    expect($refusal)->toBe(['below_tier', ['from' => 2, 'tier_vnd' => 149_000]])
+        ->and(DB::table('billing_item_prices')->count())->toBe($rows)
+        // the same price with tiers set again goes through; tiers given that do not fit stay `invalid`
+        ->and(bkRefusal(fn () => app(SchedulePrice::class)->handle($staff, $code, ['price_vnd' => 139_000, 'tiers' => [[2, 149_000]]])))->toBe('invalid')
+        ->and(bkRefusal(fn () => app(SchedulePrice::class)->handle($staff, $code, ['price_vnd' => 139_000, 'tiers' => [[2, 129_000]]])))->toBeNull();
 });

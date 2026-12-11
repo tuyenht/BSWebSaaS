@@ -277,13 +277,15 @@ it('leaves a feature of the whole customer to the plan on the customer’s page'
 it('lets a member who may grant features change them, but leaves a switch no plan carries to a super admin', function (): void {
     $granter = sftGranted('platform.sites.view', 'platform.entitlements.manage');
 
-    // no lock line; only the features no plan carries (a switch, the languages bought) have their buttons locked
+    // no lock line; only the features no plan carries (a switch, the languages bought and their first translation's words) have their buttons locked
     $html = Livewire::actingAs($granter)->test(Features::class, ['ulid' => $this->ulid])->assertDontSeeHtml('id="sf-lock"')->html();
     preg_match('/<[^>]*data-sf-edit="redirects\.external"[^>]*>/', $html, $locked);
     preg_match('/<[^>]*data-sf-edit="locales\.extra"[^>]*>/', $html, $lockedExtra);
-    expect(substr_count($html, 'aria-disabled="true"'))->toBe(2)
+    preg_match('/<[^>]*data-sf-edit="ai\.translation_first_words"[^>]*>/', $html, $lockedWords);
+    expect(substr_count($html, 'aria-disabled="true"'))->toBe(3)
         ->and($locked[0] ?? '')->toContain('aria-disabled="true"')
-        ->and($lockedExtra[0] ?? '')->toContain('aria-disabled="true"');
+        ->and($lockedExtra[0] ?? '')->toContain('aria-disabled="true"')
+        ->and($lockedWords[0] ?? '')->toContain('aria-disabled="true"');
     Livewire::actingAs($granter)->test(Features::class, ['ulid' => $this->ulid])->call('edit', 'locales.extra')->assertForbidden();
     Livewire::actingAs($granter)->test(Features::class, ['ulid' => $this->ulid])->call('edit', 'redirects.external')->assertForbidden();
     app(Tenancy::class)->enter(1, fn () => SiteFeature::query()->create(['feature_key' => 'redirects.external', 'value' => true]));

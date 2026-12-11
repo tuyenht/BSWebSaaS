@@ -21,11 +21,13 @@ use stdClass;
  *
  *  - On the custom plan, the lines of the set the next period holds: the next set when a downgrade waits
  *    (next_item_id is the custom plan), else the set in force. Each line keeps its price row, unit price,
- *    discount and tax, unless a newer row of its feature meant for renewals (apply_to `renewal`, after the
- *    held row by (effective_from, id), not cancelled) is in force at current_period_end: then its unit
- *    price and tax are that row's and its discount is kept, capped at the new amount. A rise only ever
- *    comes through such a row, which went through SchedulePrice's notice rule; it adds (new − held) ×
- *    quantity, nothing else. The set's AI allowance comes with it.
+ *    discount (with the part its row's tiers take off, tier_saving_vnd) and tax, unless a newer row of its
+ *    feature meant for renewals (apply_to `renewal`, after the held row by (effective_from, id), not
+ *    cancelled) is in force at current_period_end: then its unit price, tiers and tax are that row's, the
+ *    tiers' part is worked out again from them (PriceTiers), and the rest of the discount is kept, capped
+ *    at the new tiered amount. A rise only ever comes through such a row, which went through
+ *    SchedulePrice's notice rule; it adds the new row's tiered amount for the quantity less the held
+ *    row's, nothing else. The set's AI allowance comes with it.
  *  - On a ready plan staying on it: its held price row, or a newer `renewal` row in force at
  *    current_period_end. Moving to another ready plan at the next period (next_item_id): that plan's
  *    price in force at current_period_end, as the renewal run switches price_id to it. Yearly: the
@@ -107,7 +109,7 @@ final readonly class HeldPeriod
         $setId = Cast::int($set->id);
 
         $rows = DB::select(<<<'SQL'
-            select l.feature_item_id, i.code, l.qty, l.price_id, l.unit_price_vnd, l.discount_vnd, l.tax_code, l.vat_rate_bp,
+            select l.feature_item_id, i.code, l.qty, l.price_id, l.unit_price_vnd, l.discount_vnd, l.tier_saving_vnd, l.tax_code, l.vat_rate_bp,
                    r.id as renewal_id, r.price_vnd as renewal_vnd, r.tax_code as renewal_tax, r.vat_rate_bp as renewal_rate
             from subscription_items l
             join billing_items i on i.id = l.feature_item_id
@@ -133,6 +135,8 @@ final readonly class HeldPeriod
             $codes[Cast::int($row->feature_item_id)] = Cast::string($row->code);
         }
         $labels = QuoteCatalog::labels($codes, $locale);
+        $tiers = PriceTiers::of(array_values(array_map(static fn (stdClass $row): int => Cast::int($row->renewal_id),
+            array_filter($rows, static fn (stdClass $row): bool => $row->renewal_id !== null))));
 
         $lines = [];
         $repriced = [];
@@ -140,11 +144,15 @@ final readonly class HeldPeriod
             $feature = Cast::int($row->feature_item_id);
             $qty = Cast::int($row->qty);
             $discount = Cast::int($row->discount_vnd);
+            $saving = Cast::int($row->tier_saving_vnd);
             if ($row->renewal_id !== null) {
                 $repriced[] = $feature;
                 $priceId = Cast::int($row->renewal_id);
                 $unit = Cast::int($row->renewal_vnd);
-                $discount = min($discount, $unit * $qty);
+                $tiered = PriceTiers::amount($unit, $tiers[$priceId] ?? [], $qty)
+                    ?? throw new LogicException("Price {$priceId} is quoted by hand at {$qty} units.");
+                $discount = min($discount - $saving, $tiered) + $unit * $qty - $tiered;
+                $saving = $unit * $qty - $tiered;
                 $tax = Cast::string($row->renewal_tax);
                 $rate = Cast::int($row->renewal_rate);
             } else {
@@ -157,6 +165,7 @@ final readonly class HeldPeriod
                 new CheckoutLine($codes[$feature], $labels[$feature], $qty, $unit, $discount, $unit * $qty - $discount, TaxCode::from($tax), $rate),
                 $feature,
                 $priceId,
+                $saving,
             );
         }
 
