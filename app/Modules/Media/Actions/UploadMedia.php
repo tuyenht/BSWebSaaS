@@ -95,7 +95,7 @@ final readonly class UploadMedia
             }
             $disk = Storage::disk(MediaKey::disk());
             if (! $disk->exists($existing->storage_key) && ! $disk->put($existing->storage_key, $contents, MediaKey::objectOptions($mime))) {
-                throw new MediaRejectedException('storage_failed');
+                throw MediaRejectedException::storageFailed('upload_heal');
             }
             if ($existing->trashed()) {
                 $this->trash->restore(new Collection([$existing]));
@@ -115,7 +115,7 @@ final readonly class UploadMedia
         // Laravel's filesystem does NOT throw by default — put() returns false on failure. Guard it,
         // or a failed write would still create a media row pointing at a missing object (broken image).
         if (! Storage::disk(MediaKey::disk())->put($key, $contents, MediaKey::objectOptions($mime))) {
-            throw new MediaRejectedException('storage_failed');
+            throw MediaRejectedException::storageFailed('upload');
         }
 
         [$width, $height] = $this->dimensions((string) $file->getRealPath(), $mime);

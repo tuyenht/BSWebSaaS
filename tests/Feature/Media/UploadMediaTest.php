@@ -5,6 +5,7 @@ use App\Modules\Media\Exceptions\MediaRejectedException;
 use App\Modules\Media\Models\Media;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 
 /*
@@ -93,10 +94,13 @@ it('throws on an R2 write failure (no orphan media row)', function (): void {
     // that into a friendly error BEFORE inserting, or a master would point at a missing object.
     Storage::shouldReceive('disk')->with('r2')->andReturnSelf();
     Storage::shouldReceive('put')->once()->andReturn(false);
+    Log::spy();
 
     expect(fn () => app(Tenancy::class)->enter(1, fn () => app(UploadMedia::class)->handle(
         UploadedFile::fake()->createWithContent('a.png', pngBytes()),
     )))->toThrow(MediaRejectedException::class, 'storage_failed');
+
+    Log::shouldHaveReceived('warning')->with('Media storage did not keep a file', ['step' => 'upload', 'site_id' => 1, 'disk' => 'r2'])->once();
 
     expect(app(Tenancy::class)->enter(1, fn () => Media::query()->count()))->toBe(0);
 });

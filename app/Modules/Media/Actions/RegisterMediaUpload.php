@@ -75,7 +75,7 @@ final readonly class RegisterMediaUpload
                 throw new MediaRejectedException('in_trash');
             }
             if (! $disk->exists($existing->storage_key) && ! $upload->storeAt($existing->storage_key)) {
-                throw new MediaRejectedException('storage_failed');
+                throw MediaRejectedException::storageFailed('register_heal');
             }
             $upload->drop();
             if ($existing->trashed()) {
@@ -93,7 +93,7 @@ final readonly class RegisterMediaUpload
         // put() returns bool on this disk ('throw' => false) — unchecked failure would persist
         // a row whose object never existed: an unrenderable orphan the picker shows as broken.
         if (! $upload->storeAt($finalKey)) {
-            throw new MediaRejectedException('storage_failed');
+            throw MediaRejectedException::storageFailed('register');
         }
         $upload->drop();
 
