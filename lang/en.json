@@ -10793,6 +10793,7 @@
     "admin.pricing_err_held_subscription": "This scheduled price cannot be cancelled: a customer's subscription is already set to renew at it.",
     "admin.pricing_err_held_checkout": "This scheduled price cannot be cancelled: an order waiting for payment (or already paid) uses it. Cancel that order first, then try again.",
     "admin.pricing_err_composition_plan": "The custom plan is priced from the features the customer chooses, so it has no price, cost, features or text of its own to change here. Change the prices of its features in the Feature prices tab.",
+    "admin.pricing_err_gift_key": "Not saved: «:feature» is what staff give one website for free, set only on that website's page, so no sales item or plan can grant it. Remove it from what this item grants.",
     "admin.pricing_err_below_tier": "The new price is below the price from unit :from (:tier); set the price tiers again.",
     "admin.pricing_err_conflict": "Not saved: someone else changed :list after you opened the page. What you typed is still here; press “Discard changes” to see the new version, then type it again.",
     "admin.pricing_err_busy": "Not saved: someone else saved at the same moment. What you typed is still here; just save again.",

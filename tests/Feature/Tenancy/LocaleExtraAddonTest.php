@@ -91,7 +91,7 @@ function lxStaff(string $role): User
 }
 
 it('is a site-only limit, 0 by default, that no plan carries', function (): void {
-    expect(FeatureRegistry::all()['locales.extra'])->toBe(['name' => 'Ngôn ngữ mua thêm', 'kind' => 'limit', 'default' => 0, 'scope' => 'site', 'plans' => false, 'bought' => true])
+    expect(FeatureRegistry::all()['locales.extra'])->toBe(['name' => 'Ngôn ngữ mua thêm', 'kind' => 'limit', 'default' => 0, 'scope' => 'site', 'plans' => false, 'bought' => true, 'gift' => 'locales.gift'])
         ->and(FeatureRegistry::all()['locales.gift'])->toBe(['name' => 'Ngôn ngữ tặng thêm', 'kind' => 'limit', 'default' => 0, 'scope' => 'site', 'plans' => false])
         ->and(FeatureRegistry::onPlans())->not->toHaveKey('locales.extra')
         ->and(FeatureRegistry::onPlans())->not->toHaveKey('locales.gift')
@@ -99,7 +99,12 @@ it('is a site-only limit, 0 by default, that no plan carries', function (): void
         ->and(FeatureRegistry::siteOnly('locales.gift'))->toBeTrue()
         ->and(FeatureRegistry::bought('locales.extra'))->toBeTrue()
         ->and(FeatureRegistry::bought('locales.gift'))->toBeFalse()
-        ->and(FeatureRegistry::boughtKeys())->toBe(['locales.extra']);
+        ->and(FeatureRegistry::boughtKeys())->toBe(['locales.extra'])
+        ->and(FeatureRegistry::gift('locales.extra'))->toBe('locales.gift')
+        ->and(FeatureRegistry::gift('locales.max'))->toBeNull()
+        ->and(FeatureRegistry::isGift('locales.gift'))->toBeTrue()
+        ->and(FeatureRegistry::isGift('locales.extra'))->toBeFalse()
+        ->and(FeatureRegistry::isGift('locales.max'))->toBeFalse();
 
     // a plan cannot be given it, and a stray plan row adds nothing
     $plan = lxPlan('pro', 2);

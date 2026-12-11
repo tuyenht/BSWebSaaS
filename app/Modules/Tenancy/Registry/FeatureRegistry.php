@@ -44,9 +44,11 @@ final class FeatureRegistry
      * holds only what the customer pays for (`*.extra`): the platform writes it from the paid plan
      * (SyncSiteFeatures, through OverrideSiteFeature::platformWrite), a person or an operator command never
      * does (OverrideSiteFeature refuses them, bought_only), and what staff give for free is a key of its own
-     * (`*.gift`) that adds to it. Every bought key is born with its gift key.
+     * (`*.gift`) that adds to it. Every bought key is born with its gift key and names it (`gift`); a gift
+     * key is set by staff alone, never by a plan or the sales catalog (SaveItem refuses it, gift_key;
+     * SiteComposition leaves it).
      *
-     * @return array<string, array{name: string, kind: 'boolean'|'limit', default: bool|int, scope: 'site'|'tenant', plans?: false, pooled?: string, internal?: true, restricts?: true, bought?: true}>
+     * @return array<string, array{name: string, kind: 'boolean'|'limit', default: bool|int, scope: 'site'|'tenant', plans?: false, pooled?: string, internal?: true, restricts?: true, bought?: true, gift?: string}>
      */
     public static function all(): array
     {
@@ -66,7 +68,7 @@ final class FeatureRegistry
             // website). Added to locales.max, never replacing it, so the website keeps them whatever plan
             // its customer moves to (Entitlement::localeLimit). Only what the customer pays for (`bought`):
             // written by the platform alone (SyncSiteFeatures); no plan grants it, no person sets it.
-            'locales.extra' => ['name' => 'Ngôn ngữ mua thêm', 'kind' => 'limit', 'default' => 0, 'scope' => 'site', 'plans' => false, 'bought' => true],
+            'locales.extra' => ['name' => 'Ngôn ngữ mua thêm', 'kind' => 'limit', 'default' => 0, 'scope' => 'site', 'plans' => false, 'bought' => true, 'gift' => 'locales.gift'],
             // Languages staff give one website for free, on top of locales.max and of the ones bought: the
             // three add up (Entitlement::localeLimitOf), so a gift stays when the paid plan stops and never
             // lowers what the customer pays. Set by a super_admin only; no plan grants it.
@@ -177,7 +179,7 @@ final class FeatureRegistry
     /**
      * The features screens, previews and reports list: every one but the internal ones (see all()).
      *
-     * @return array<string, array{name: string, kind: 'boolean'|'limit', default: bool|int, scope: 'site'|'tenant', plans?: false, pooled?: string, internal?: true, restricts?: true, bought?: true}>
+     * @return array<string, array{name: string, kind: 'boolean'|'limit', default: bool|int, scope: 'site'|'tenant', plans?: false, pooled?: string, internal?: true, restricts?: true, bought?: true, gift?: string}>
      */
     public static function listed(): array
     {
@@ -189,7 +191,7 @@ final class FeatureRegistry
      * value sets (a super_admin's switch or limit for that one website). What the plan screens list,
      * edit and compare. An internal value a plan carries is not among them (see all()).
      *
-     * @return array<string, array{name: string, kind: 'boolean'|'limit', default: bool|int, scope: 'site'|'tenant', plans?: false, pooled?: string, internal?: true, restricts?: true, bought?: true}>
+     * @return array<string, array{name: string, kind: 'boolean'|'limit', default: bool|int, scope: 'site'|'tenant', plans?: false, pooled?: string, internal?: true, restricts?: true, bought?: true, gift?: string}>
      */
     public static function onPlans(): array
     {
@@ -216,6 +218,24 @@ final class FeatureRegistry
     public static function boughtKeys(): array
     {
         return array_keys(array_filter(self::all(), static fn (array $feature): bool => ($feature['bought'] ?? false) === true));
+    }
+
+    /** The key of what staff give for free beside the bought key $key (see all(): `gift`); null when $key is not bought. */
+    public static function gift(string $key): ?string
+    {
+        return self::all()[$key]['gift'] ?? null;
+    }
+
+    /** Whether $key is a bought key's gift key (see all(): `gift`): staff set it by hand, no plan or sales item grants it. */
+    public static function isGift(string $key): bool
+    {
+        foreach (self::all() as $feature) {
+            if (($feature['gift'] ?? null) === $key) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** Whether $key is a plan value only the sales catalog writes and no screen lists (see all(): `internal`). */

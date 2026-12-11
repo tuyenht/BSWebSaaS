@@ -362,6 +362,27 @@ it('stops before writing anything when a language bought holds a value the paid 
         ->and(wppLocaleLimit(1))->toBe($planLanguages + 4);
 });
 
+it('never writes a gift key a sales item grants, so the languages staff gave and the ones bought both stay', function (): void {
+    $staff = wppStaff();
+    $planLanguages = wppLocaleLimit(1);
+    app(Tenancy::class)->enter(1, fn () => app(OverrideSiteFeature::class)->handle('locales.gift', 3, (int) $staff->getKey(), 'Tặng ba ngôn ngữ'));
+    // a grant of the gift key stored before the catalog refused one (SaveItem: gift_key)
+    DB::table('billing_item_grants')->insert([
+        'item_id' => (int) DB::table('billing_items')->where('code', 'feature.lang')->value('id'), 'feature_key' => 'locales.gift', 'value' => '1',
+    ]);
+    $subscription = wppCustomRunning(['feature.intro' => 1, 'feature.news' => 1, 'feature.lang' => 1]);
+
+    expect(SiteComposition::values($subscription))->toHaveKey('locales.extra')->not->toHaveKey('locales.gift');
+
+    $done = app(SiteComposition::class)->run($subscription);
+
+    expect($done['kept'])->toBe([])
+        ->and($done['written'])->toContain('locales.extra')->not->toContain('locales.gift')
+        ->and(wppOwn(1)['locales.gift'])->toBe([3, 'Tặng ba ngôn ngữ', (int) $staff->getKey()])
+        ->and(wppOwn(1)['locales.extra'])->toBe([1, SiteComposition::REASON, null])
+        ->and(wppLocaleLimit(1))->toBe($planLanguages + 4);
+});
+
 it('writes nothing for a custom plan still waiting for its first payment', function (): void {
     app(OpenCheckout::class)->composition(wppStaff(), 'SITEA000000000000000000001', ['feature.intro' => 1, 'feature.news' => 1], null, 'monthly', 'https://a.test/admin/thanh-toan');
 

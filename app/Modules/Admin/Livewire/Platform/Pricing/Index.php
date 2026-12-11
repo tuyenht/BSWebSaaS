@@ -6,6 +6,7 @@ namespace App\Modules\Admin\Livewire\Platform\Pricing;
 
 use App\Modules\Admin\Livewire\Concerns\ConsoleOnly;
 use App\Modules\Admin\Support\Plans\PlanAccess;
+use App\Modules\Admin\Support\Plans\PlanFeatureText;
 use App\Modules\Admin\Support\PlatformPlans;
 use App\Modules\Admin\Support\Pricing\MoneyInput;
 use App\Modules\Admin\Support\Pricing\PricingBoard;
@@ -1552,6 +1553,7 @@ final class Index extends Component
             'below_tier' => __('admin.pricing_err_below_tier', ['from' => Cast::int($d['from'] ?? 2), 'tier' => self::money(Cast::int($d['tier_vnd'] ?? 0))]),
             'price_held_by_subscription' => __('admin.pricing_err_held_subscription'),
             'price_held_by_checkout' => __('admin.pricing_err_held_checkout'),
+            'gift_key' => __('admin.pricing_err_gift_key', ['feature' => PlanFeatureText::name(Cast::string($d['key'] ?? ''))]),
             default => __('admin.pricing_err_other'),
         };
 

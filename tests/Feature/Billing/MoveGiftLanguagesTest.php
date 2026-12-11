@@ -53,16 +53,23 @@ function mglRow(int $site, string $key, int $value, ?string $reason, ?int $by): 
     });
 }
 
-it('is born with its gift key: every key that holds only what is paid has one', function (): void {
+it('is born with its gift key: every key that holds only what is paid names one, and moves only there', function (): void {
     foreach (FeatureRegistry::boughtKeys() as $key) {
-        $gift = preg_replace('/\.extra$/', '.gift', $key);
+        $gift = (string) FeatureRegistry::gift($key);
         expect($key)->toEndWith('.extra')
+            ->and($gift)->toBe(preg_replace('/\.extra$/', '.gift', $key))
+            ->and(FeatureRegistry::isGift($gift))->toBeTrue()
             ->and(FeatureRegistry::has((string) $gift))->toBeTrue()
             ->and(FeatureRegistry::bought((string) $gift))->toBeFalse()
             ->and(FeatureRegistry::siteOnly((string) $gift))->toBeTrue()
             ->and(FeatureRegistry::all()[$gift]['kind'])->toBe(FeatureRegistry::all()[$key]['kind']);
     }
     expect(FeatureRegistry::boughtKeys())->not->toBe([]);
+
+    // a hand value of a bought key moves to its own gift key, never to another limit of the website
+    expect(fn () => app(Tenancy::class)->enter(1, fn (): bool => app(OverrideSiteFeature::class)
+        ->moveHandValue('locales.extra', 'locales.max', SiteComposition::REASON, MoveGiftLanguages::REASON, true)))
+        ->toThrow(LogicException::class, 'its own gift key');
 });
 
 it('moves the languages staff gave by hand to the gift key, keeps the paid ones, and moves nothing twice', function (): void {

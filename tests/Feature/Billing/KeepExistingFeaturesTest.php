@@ -5,6 +5,7 @@ use App\Modules\Admin\Support\Sites\SiteFeatureRows;
 use App\Modules\Billing\Console\KeepExistingFeatures;
 use App\Modules\Billing\Exceptions\CatalogChangeRejected;
 use App\Modules\Billing\Support\PlanComposition;
+use App\Modules\Billing\Support\SiteComposition;
 use App\Modules\Forms\Components\FormComponent;
 use App\Modules\Forms\Models\Form;
 use App\Modules\Forms\Models\FormField;
@@ -543,6 +544,26 @@ it('skips a kept key no longer one website\'s own, and gives a caller inside ano
     });
 
     expect(kfOwn($site))->toBe(['retired.switch' => true, 'sites.max' => 5]);
+});
+
+it('leaves a bought key a release step once kept: only the paid plan writes or clears it', function (): void {
+    $admin = DB::connection('pgsql_admin');
+    $plan = kfPlan('bought', ['sections.news' => true], item: false);
+    $customer = kfCustomer(null);
+    $site = kfSite($customer, null);
+    $ulid = (string) $admin->table('sites')->where('id', $site)->value('ulid');
+    // a kept value of the bought key in the customer's history, and the same value the paid plan wrote since
+    $admin->table('site_features')->insert([
+        'site_id' => $site, 'feature_key' => 'locales.extra', 'value' => '1', 'reason' => SiteComposition::REASON, 'created_at' => now(), 'updated_at' => now(),
+    ]);
+    $admin->table('tenant_history')->insert([
+        'tenant_id' => $customer, 'kind' => 'feature_overridden', 'reason' => KeepSiteFeatures::REASON,
+        'meta' => json_encode(['site' => $ulid, 'site_name' => 'KF', 'feature' => 'locales.extra', 'value' => 1]),
+    ]);
+
+    app(ChangeCustomerPlan::class)->handle(Tenant::query()->findOrFail($customer), Plan::query()->findOrFail($plan), 'Khách mua gói');
+
+    expect(kfOwn($site))->toBe(['locales.extra' => 1]);
 });
 
 /** Gives website $site the address $host (its default language Vietnamese), so a visitor can reach it. */

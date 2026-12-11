@@ -99,9 +99,9 @@ final readonly class OverrideSiteFeature
     public function moveHandValue(string $from, string $to, string $platformReason, string $reason, bool $dry = false): bool
     {
         $all = FeatureRegistry::all();
-        if (! FeatureRegistry::bought($from) || FeatureRegistry::bought($to) || ($all[$from]['kind'] ?? null) !== 'limit'
+        if (! FeatureRegistry::bought($from) || FeatureRegistry::gift($from) !== $to || ($all[$from]['kind'] ?? null) !== 'limit'
             || ($all[$to]['kind'] ?? null) !== 'limit' || $all[$to]['scope'] !== 'site') {
-            throw new LogicException('A hand value moves only from a bought limit to a website limit of its own.');
+            throw new LogicException('A hand value moves only from a bought limit to its own gift key.');
         }
         if (! $dry) {
             // in key order, as every writer of several keys takes them

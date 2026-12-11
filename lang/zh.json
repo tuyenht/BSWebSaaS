@@ -10793,6 +10793,7 @@
     "admin.pricing_err_held_subscription": "无法取消此预定价格：已有客户的订阅将按此价格续费。",
     "admin.pricing_err_held_checkout": "无法取消此预定价格：有待付款（或已付款）的订单正在使用该价格。请先取消该订单，然后重试。",
     "admin.pricing_err_composition_plan": "自定义套餐按客户所选功能计价，因此没有可在此修改的自身价格、成本、功能或文字。请在“功能价格”标签页中修改各功能的价格。",
+    "admin.pricing_err_gift_key": "未保存：「:feature」是工作人员免费赠送给单个网站的内容，只能在该网站的页面上设置，任何销售项目或套餐都无法授予。请将其从此项目授予的内容中移除。",
     "admin.pricing_err_below_tier": "新价格低于从第 :from 个单位起的价格（:tier）。请重新设置阶梯价格。",
     "admin.pricing_err_conflict": "未保存：在你打开页面后，其他人修改了 :list。你输入的内容仍在；请点“放弃更改”查看新版本，然后重新输入。",
     "admin.pricing_err_busy": "未保存：有人同时进行了保存。你输入的内容仍在，再次保存即可。",

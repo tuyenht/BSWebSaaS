@@ -35,7 +35,8 @@ use Throwable;
  * kept because the website used it, stays: the result names those keys (`kept`). A bought key (`*.extra`)
  * holds only what is paid: a value of it written any other way fails the whole run (FeatureChangeRejectedException
  * bought_foreign, nothing written; billing:move-gift-languages moves such a value to its gift key). A gift
- * key is never written here, so a gift stays when the plan stops. A value it wrote that the set no longer
+ * key is never written here (values() leaves it, as SaveItem refuses to grant it), so a gift stays when
+ * the plan stops. A value it wrote that the set no longer
  * gives (or every one of them, once the subscription stops running) is taken away, so the website's plan
  * decides again.
  *
@@ -132,8 +133,10 @@ final readonly class SiteComposition
         foreach ($rows as $row) {
             $key = Cast::string($row->feature_key);
             $feature = FeatureRegistry::all()[$key] ?? null;
-            // only what one website holds: a key gone from the registry, a customer's or the catalog's own is left
-            if ($feature === null || $feature['scope'] !== 'site' || FeatureRegistry::internal($key) || FeatureRegistry::pooled($key) !== null) {
+            // only what one website holds: a key gone from the registry, a customer's or the catalog's own is left,
+            // and so is a gift key, which staff alone set (a grant of it from before SaveItem refused one)
+            if ($feature === null || $feature['scope'] !== 'site' || FeatureRegistry::internal($key) || FeatureRegistry::pooled($key) !== null
+                || FeatureRegistry::isGift($key)) {
                 continue;
             }
             $value = json_decode(Cast::string($row->value), false, 4, JSON_THROW_ON_ERROR);

@@ -29,7 +29,8 @@ use DomainException;
  * same transaction: never a schedule waiting, which is schedule_pending) ·
  * price_held_by_subscription, price_held_by_checkout (a scheduled price a subscription or a checkout holds
  * is not cancelled: `code`) ·
- * below_tier (a feature's new price, saved without tiers, is below a tier it would keep: `from`, `tier_vnd`).
+ * below_tier (a feature's new price, saved without tiers, is below a tier it would keep: `from`, `tier_vnd`) ·
+ * gift_key (a grant of what staff give one website for free beside what it bought: `key`).
  */
 final class CatalogChangeRejected extends DomainException
 {

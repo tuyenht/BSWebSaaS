@@ -218,6 +218,21 @@ it('creates an item with its source text, a counter at 0 and no price, and keeps
         ->and(DB::table('billing_items')->where('id', $id)->value('is_sold'))->toBeTrue();
 });
 
+it('never lets a sales item grant what staff give one website for free, new or changed', function (): void {
+    $staff = bkStaff();
+    $code = bkFeature($staff, 'feature.lang_more', ['locales.extra' => 1]);
+
+    // a paid plan would write the gift key over what staff gave, and the languages bought would be lost
+    expect(bkRefusal(fn () => bkFeature($staff, 'feature.lang_gift', ['locales.gift' => 1])))->toBe('gift_key')
+        ->and(DB::table('billing_items')->where('code', 'feature.lang_gift')->exists())->toBeFalse()
+        ->and(bkRefusal(fn () => app(SaveItem::class)->update($staff, $code, ['grants' => ['locales.extra' => 1, 'locales.gift' => 2]])))->toBe('gift_key')
+        ->and(DB::table('billing_item_grants')->where('item_id', bkItemId($code))->pluck('value', 'feature_key')->all())->toBe(['locales.extra' => '1']);
+
+    // the refusal names the key, for the words the pricing screen shows
+    expect(fn () => app(SaveItem::class)->update($staff, $code, ['grants' => ['locales.gift' => 2]]))
+        ->toThrow(fn (CatalogChangeRejected $e) => expect($e->details)->toBe(['key' => 'locales.gift']));
+});
+
 it('creates AI packs and service levels to their shape only', function (): void {
     $staff = bkStaff();
     $pack = ['kind' => 'ai_pack', 'book' => 'words', 'units' => 20_000, 'recurrence' => 'once', 'valid_months' => 12, 'text' => ['name' => '20.000 từ AI']];

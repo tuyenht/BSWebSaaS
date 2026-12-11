@@ -10793,6 +10793,7 @@
     "admin.pricing_err_held_subscription": "Không hủy được lịch giá này: đã có thuê bao của khách giữ giá này để gia hạn.",
     "admin.pricing_err_held_checkout": "Không hủy được lịch giá này: có đơn đang chờ thanh toán (hoặc đã trả) dùng giá này. Hãy hủy đơn đó trước rồi thử lại.",
     "admin.pricing_err_composition_plan": "Gói tùy chỉnh tính giá theo các tính năng khách chọn, nên không có giá, giá vốn, tính năng hay nội dung riêng để sửa ở đây. Hãy sửa giá từng tính năng ở tab Giá tính năng.",
+    "admin.pricing_err_gift_key": "Chưa lưu: «:feature» là phần nhân viên tặng miễn phí cho từng website và chỉ đặt ở trang của website đó, nên không mục bán hay gói nào cấp được. Hãy bỏ nó khỏi những gì mục này cấp.",
     "admin.pricing_err_below_tier": "Giá mới thấp hơn giá từ đơn vị thứ :from (:tier); hãy đặt lại bậc giá.",
     "admin.pricing_err_conflict": "Chưa lưu: người khác vừa đổi :list sau khi trang này mở. Những gì đã nhập vẫn còn; bấm «Bỏ thay đổi» để xem bản mới rồi nhập lại.",
     "admin.pricing_err_busy": "Chưa lưu: có người vừa lưu cùng lúc. Những gì đã nhập vẫn còn; bấm lưu lại là được.",
