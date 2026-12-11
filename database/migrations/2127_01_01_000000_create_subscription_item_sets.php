@@ -25,6 +25,9 @@ use Illuminate\Support\Facades\DB;
  *    staged, a downgrade is born next and a renewal current. The database marks the transaction that
  *    retires a set (retired_xact, retired_at), as it marks the one that writes it: a renewal replaces
  *    only the set in force or the next set, retired in its own transaction, and holds every feature of it.
+ *    It waits while a next set is still waiting, and names the set due to hold the period it opens: among
+ *    the sets its transaction retired (an upgrade never paid aside), the one that was next if there is
+ *    one, else the one that came into force last.
  *  - subscription_items (2121's table, widened): each row is a line of one set, with the price row it is
  *    held at, the unit price, the discount, the net amount and the tax, as a checkout line keeps them
  *    (2122). A line is added only in the transaction that wrote its set, is never changed and is removed
@@ -62,8 +65,10 @@ use Illuminate\Support\Facades\DB;
  * EXCLUSIVE (the column), billing_item_prices SHARE ROW EXCLUSIVE (the new trigger), subscriptions ACCESS
  * EXCLUSIVE (DROP NOT NULL, the commit-time trigger), billing_checkouts SHARE ROW EXCLUSIVE (the commit-time
  * trigger and the new table's foreign key), subscription_items ACCESS EXCLUSIVE (the columns), then the new
- * table. Taken at the top by LOCK TABLE, so the order holds whatever the statements below do. Every lock
- * is held to commit. Replacing a function takes no table lock.
+ * table. Taken at the top by LOCK TABLE, so the order holds whatever the statements below do. down() then
+ * takes tenants, plan_features, ai_plan_economics and ai_task_routes SHARE ROW EXCLUSIVE, in that order,
+ * before it checks that none of them names the custom plan: none can name it between the check and the
+ * delete of its plans row, which would empty or remove that row silently. Every lock is held to commit. Replacing a function takes no table lock.
  *
  * The NOT NULL columns added to subscription_items fail on any row: production has none (nothing deployed
  * writes the table), and the release_check proves it before migrating. The new table's indexes are built
@@ -75,8 +80,9 @@ use Illuminate\Support\Facades\DB;
  * down() puts back, word for word, the bodies 2121 (the line guard), 2122 (the held-price guard), 2124 (the
  * subscription guard) and 2126 (the identity guard) wrote, and the 2121 grants; it drops the new triggers,
  * functions, columns and table, and sets subscriptions.price_id NOT NULL again. It removes the custom plan
- * (its item, names, counter and plans row), so up() and the one-off add it again; it stops instead when a
- * customer, a website, an AI setting or a feature table names that plan. It fails once a subscription on
+ * (its item, names, counter and plans row). up() inserts nothing: only CustomPlan::addIfMissing adds it,
+ * run by the seeder and by billing:fill-catalog-defaults. down() stops instead when a customer, a website,
+ * an AI setting or a feature table names that plan. It fails once a subscription on
  * the custom plan exists, so it is for a release that wrote none. It deletes a plans row after locking
  * billing_items, the reverse of the catalog writers' order: a writer holding the custom plan's plans row
  * then makes it fail on its lock_timeout or a deadlock, and it is run again.
@@ -308,6 +314,8 @@ return new class extends Migration
                 replaced_from timestamptz;
                 replaced_xact xid8;
                 replaced_at timestamptz;
+                waiting_set bigint;
+                due_set bigint;
             BEGIN
                 IF TG_OP = 'DELETE' THEN
                     IF EXISTS (SELECT 1 FROM public.subscriptions s WHERE s.id = OLD.subscription_id) THEN
@@ -419,6 +427,29 @@ return new class extends Migration
                     IF NEW.reason = 'renewal' AND (replaced_state <> 'retired' OR replaced_xact <> pg_current_xact_id() OR replaced_at <> now()
                         OR (replaced_reason = 'upgrade' AND replaced_from IS NULL)) THEN
                         RAISE EXCEPTION 'billing: a renewal replaces the set in force or the next set, retired in its own transaction, not set %', NEW.replaces_set_id
+                            USING ERRCODE = 'check_violation';
+                    END IF;
+                END IF;
+                -- and it takes over from the one due to hold the period it opens: a downgrade still
+                -- waiting is retired and named first; then, among the sets this transaction retired (an
+                -- upgrade never paid aside), the one that was next if there is one, else the one that
+                -- came into force last (a paid upgrade over the set it replaced). Naming an earlier one
+                -- would bill again what a downgrade removed, or drop what an upgrade added.
+                IF NEW.reason = 'renewal' THEN
+                    SELECT n.id INTO waiting_set FROM public.subscription_item_sets n
+                    WHERE n.subscription_id = NEW.subscription_id AND n.state = 'next';
+                    IF FOUND THEN
+                        RAISE EXCEPTION 'billing: a renewal of subscription % waits until its next set % is retired and named', NEW.subscription_id, waiting_set
+                            USING ERRCODE = 'check_violation';
+                    END IF;
+                    SELECT r.id INTO due_set FROM public.subscription_item_sets r
+                    WHERE r.subscription_id = NEW.subscription_id AND r.state = 'retired'
+                        AND r.retired_xact = pg_current_xact_id() AND r.retired_at = now()
+                        AND NOT (r.reason = 'upgrade' AND r.current_from IS NULL)
+                    ORDER BY (r.current_from IS NULL) DESC, r.current_from DESC NULLS LAST, r.id DESC
+                    LIMIT 1;
+                    IF due_set IS DISTINCT FROM NEW.replaces_set_id THEN
+                        RAISE EXCEPTION 'billing: a renewal replaces set %, the one due to hold the period it opens, not set %', due_set, NEW.replaces_set_id
                             USING ERRCODE = 'check_violation';
                     END IF;
                 END IF;
@@ -722,6 +753,11 @@ return new class extends Migration
             LOCK TABLE public.subscriptions IN ACCESS EXCLUSIVE MODE;
             LOCK TABLE public.billing_checkouts IN SHARE ROW EXCLUSIVE MODE;
             LOCK TABLE public.subscription_items IN ACCESS EXCLUSIVE MODE;
+            -- what the custom plan's check below reads: nothing names that plan between the check and the delete
+            LOCK TABLE public.tenants IN SHARE ROW EXCLUSIVE MODE;
+            LOCK TABLE public.plan_features IN SHARE ROW EXCLUSIVE MODE;
+            LOCK TABLE public.ai_plan_economics IN SHARE ROW EXCLUSIVE MODE;
+            LOCK TABLE public.ai_task_routes IN SHARE ROW EXCLUSIVE MODE;
 
             DROP TRIGGER IF EXISTS billing_checkouts_sets_complete ON public.billing_checkouts;
             DROP TRIGGER IF EXISTS subscriptions_sets_complete ON public.subscriptions;
@@ -919,7 +955,7 @@ return new class extends Migration
             ALTER TABLE public.subscriptions ALTER COLUMN price_id SET NOT NULL;
 
             -- the custom plan goes with the flag that makes it one: left behind, it would be a plain plan
-            -- holding the key and code the next up() and its one-off add it under. Its names and counter go
+            -- holding the key and code addIfMissing (the seeder, the one-off) adds it under. Its names and counter go
             -- with it (CASCADE); anything else that names it stops the rollback: a website (RESTRICT), or a
             -- customer or AI setting that would be emptied or removed silently (checked here)
             DO $do$
