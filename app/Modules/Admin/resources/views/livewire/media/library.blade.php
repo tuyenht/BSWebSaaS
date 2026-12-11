@@ -27,19 +27,18 @@
     $kindLabels = ['img' => __('media.lib.kind_img'), 'pdf' => __('media.lib.kind_pdf')];
     $useLabels = ['used' => __('media.lib.use_used'), 'unused' => __('media.lib.use_unused')];
     $sections = [];
-    if ($canDelete) {
-        $sections[] = ['key' => 'status', 'label' => __('media.lib.f_status'), 'model' => 'status', 'value' => $status, 'reset' => 'clearStatus',
-            'options' => [['value' => 'live', 'label' => __('media.lib.f_live'), 'count' => $counts['all']], ['value' => 'trash', 'label' => __('media.lib.trash'), 'count' => $counts['trash']]]];
-    }
-    // «Thư mục» (board 12): while the folder column is hidden, the folders are chosen here, with «Quản lý thư mục»
+    // «Thư mục» (board 12): while the folder column is hidden, the folders are chosen here, with «Quản lý thư mục»;
+    // the Trash is a place, not a filter: its last choice, for those who may delete
     $folderOptions = [['value' => '', 'label' => __('media.lib.all'), 'count' => $counts['all']]];
     foreach ($folders as $f) {
         $folderOptions[] = ['value' => (string) $f->slug, 'label' => $f->name, 'count' => $treeN[$f->id] ?? 0, 'depth' => $f->parent_id !== null ? 1 : 0];
     }
     $folderOptions[] = ['value' => '-', 'label' => __('media.lib.unfiled'), 'count' => $counts['unfiled']];
+    if ($canDelete) {
+        $folderOptions[] = ['value' => '~trash', 'label' => __('media.lib.trash'), 'count' => $counts['trash']];
+    }
     $sections[] = ['key' => 'folder', 'label' => __('media.lib.folders'), 'model' => 'folderPick', 'value' => $folderPick, 'default' => '',
         'class' => '@min-[48rem]/tv:hidden', 'options' => $folderOptions]
-        + ($trash ? ['on' => false, 'summary' => '', 'suffix' => ''] : [])
         + ($canFolders ? ['action' => ['label' => __('media.lib.manage_folders'), 'icon' => 'ri-folder-settings', 'call' => 'openFolderSheet']] : []);
     $sections[] = ['key' => 'kinds', 'label' => __('media.lib.f_kind'), 'model' => 'kinds', 'multiple' => true, 'value' => $kinds, 'reset' => 'clearKinds',
         'options' => array_map(fn (string $k): array => ['value' => $k, 'label' => $kindLabels[$k]] + (isset($groupCounts['kinds'][$k]) ? ['count' => $groupCounts['kinds'][$k]] : []), Dir::KINDS)];
@@ -109,7 +108,7 @@
     };
     $chipInk = ['ok' => 'text-success-text', 'warn' => 'text-warning-text', 'danger' => 'text-danger-text', 'neutral' => 'text-text'];
     $chipFill = ['ok' => 'bg-success/12', 'warn' => 'bg-warning/20', 'danger' => 'bg-danger/12', 'neutral' => 'bg-surface-hover'];
-    $listTargets = 'search,kinds,formats,uses,by,when,from,to,folderPick,status,sort,per,older,newer,setFolder,setSort,clearFilters,clearSearch,removeCondition,clearKinds,clearFormats,clearUses,clearStatus,clearBy,clearWhen';
+    $listTargets = 'search,kinds,formats,uses,by,when,from,to,folderPick,sort,per,older,newer,setFolder,openTrash,setSort,clearFilters,clearSearch,removeCondition,clearKinds,clearFormats,clearUses,clearBy,clearWhen';
     $folderBtn = 'flex min-h-control w-full items-center gap-2 rounded-md px-2.5 text-start text-body text-text hover:bg-surface-muted aria-[current=true]:bg-primary/12 aria-[current=true]:font-semibold aria-[current=true]:text-primary-text any-pointer-coarse:min-h-hit';
 @endphp
 {{-- Files dragged onto the page (board 12): while they are over it, «Thả tệp vào đây» covers the screen; dropped, the
@@ -242,11 +241,19 @@
              sidebar counts), and from there the column and the files are one surface split by a line. --}}
         <div class="@container/tv">
         <div class="flex min-w-0 items-start gap-4 @min-[48rem]/tv:gap-0 @min-[48rem]/tv:rounded-md @min-[48rem]/tv:border @min-[48rem]/tv:border-border @min-[48rem]/tv:bg-surface @min-[48rem]/tv:shadow-card">
-            {{-- Folder column (screen from 48rem) --}}
-            {{-- shut: the top-level folders whose sub-folders are folded away (opening a folder unfolds it) --}}
-            <nav class="sticky top-4 hidden w-[16.5rem] shrink-0 flex-col gap-0.5 rounded-md border border-border bg-surface p-2 shadow-card @min-[48rem]/tv:flex @min-[48rem]/tv:rounded-none @min-[48rem]/tv:border-0 @min-[48rem]/tv:bg-transparent @min-[48rem]/tv:px-2 @min-[48rem]/tv:py-3 @min-[48rem]/tv:shadow-none @min-[93.75rem]/tv:w-72" aria-label="{{ __('media.lib.folders') }}"
-                 x-data="{ shut: {} }" x-on:media-folder-open.window="shut[$event.detail.slug] = false">
-                <div class="flex items-center gap-2 px-2.5 pt-1 pb-2 text-small font-semibold text-text-muted"><x-bs-admin::icon name="ri-folder-3" class="size-4" /><span>{{ __('media.lib.folders') }}</span></div>
+            {{-- Folder column (screen from 48rem). shut = the top-level folders whose sub-folders are folded away (opening a
+                 folder unfolds it). The column runs the surface's full height; its inner block stays in view while the page
+                 scrolls, no taller than the room to the foot of the view (fcMax), and sticks only once measured to fit
+                 (data-stk). fcMax and stk are measured by the lazy part 'bsMediaFolders' (resources/js/admin-media-folders.js),
+                 whose root is the empty first child: the folders never wait for it. The folder list scrolls inside the block
+                 when long, so «Thư mục mới», «Thùng rác» and the storage block stay in view; a folder's ⋯ menu is placed
+                 against the block (the scrolling list would cut it) and closes when the list scrolls. --}}
+            <nav class="group/fc relative hidden w-[16.5rem] shrink-0 flex-col self-stretch rounded-md border border-border bg-surface p-2 shadow-card @min-[48rem]/tv:flex @min-[48rem]/tv:rounded-none @min-[48rem]/tv:border-0 @min-[48rem]/tv:bg-transparent @min-[48rem]/tv:px-2 @min-[48rem]/tv:py-3 @min-[48rem]/tv:shadow-none @min-[93.75rem]/tv:w-72" aria-label="{{ __('media.lib.folders') }}"
+                 data-fc x-data="{ shut: {}, fcMax: null, stk: '0' }" x-bind:data-stk="stk" x-on:media-folder-open.window="shut[$event.detail.slug] = false">
+                <span hidden x-ignore wire:ignore.self data-bs-lazy="bsMediaFolders" x-data="bsMediaFolders"></span>
+                <div data-fc-in class="static top-[calc(var(--topbar-height)+var(--support-bar-h,0px)+1rem)] -mx-1.5 flex max-h-[var(--fc-max,none)] min-h-0 flex-col gap-0.5 px-1.5 group-data-[stk=1]/fc:sticky" x-bind:style="fcMax === null ? {} : { '--fc-max': fcMax + 'px' }">
+                <div class="flex shrink-0 items-center gap-2 px-2.5 pt-1 pb-2 text-small font-semibold text-text-muted"><x-bs-admin::icon name="ri-folder-3" class="size-4" /><span>{{ __('media.lib.folders') }}</span></div>
+                <div data-fc-list class="-mx-1.5 -my-1 flex min-h-[calc(var(--spacing-control)*3)] flex-auto flex-col gap-0.5 overflow-y-auto overscroll-contain px-1.5 py-1 any-pointer-coarse:min-h-[calc(var(--spacing-hit)*3)] [&_.list-more]:static">
                 <button type="button" class="{{ $folderBtn }}" aria-current="{{ ! $trash && $folder === '' ? 'true' : 'false' }}" wire:click="setFolder('')">
                     <x-bs-admin::icon name="ri-stack" class="size-4 shrink-0" /><span class="min-w-0 flex-1 truncate">{{ __('media.lib.all') }}</span><span class="text-small text-text-muted">{{ $num($counts['all']) }}</span>
                 </button>
@@ -291,6 +298,7 @@
                 <button type="button" class="{{ $folderBtn }}" aria-current="{{ ! $trash && $folder === '-' ? 'true' : 'false' }}" wire:click="setFolder('-')">
                     <x-bs-admin::icon name="ri-inbox" class="size-4 shrink-0" /><span class="min-w-0 flex-1 truncate">{{ __('media.lib.unfiled') }}</span><span class="text-small text-text-muted">{{ $num($counts['unfiled']) }}</span>
                 </button>
+                </div>
                 @if ($canFolders)
                     <div class="my-1.5 border-t border-border"></div>
                     @if ($newFolderOpen)
@@ -298,12 +306,23 @@
                     @else
                         <x-bs-admin::button size="sm" variant="ghost" color="secondary" class="justify-start" wire:click="openNewFolder"><x-bs-admin::icon name="ri-add" class="size-4" />{{ __('media.lib.new_folder') }}</x-bs-admin::button>
                     @endif
-                @elseif ($folders->isEmpty())
-                    <p class="m-0 px-2.5 py-1 text-small text-text-muted">{{ __('media.lib.no_folders') }}</p>
+                @endif
+                {{-- «Thùng rác»: its own place at the foot of the column, under a line, for those who may delete --}}
+                @if ($canDelete)
+                    <div class="mt-1.5 shrink-0 border-t border-border pt-2">
+                        <button type="button" class="{{ $folderBtn }}" aria-current="{{ $trash ? 'true' : 'false' }}" wire:click="openTrash">
+                            <x-bs-admin::icon name="ri-delete-bin" class="size-4 shrink-0" /><span class="min-w-0 flex-1 truncate">{{ __('media.lib.trash') }}</span><span class="text-small text-text-muted">{{ $num($counts['trash']) }}</span>
+                        </button>
+                    </div>
                 @endif
                 @if ($storage !== null && $storage['level'] === 'ok' && ! $uploadOpen)
                     @include('admin::livewire.media.library-storage', ['part' => 'side'])
                 @endif
+                {{-- no folders, and no right to make one: the hint closes the column, under the storage block --}}
+                @if (! $canFolders && $folders->isEmpty())
+                    <p class="mx-1 mt-2.5 mb-0 shrink-0 text-small leading-normal text-text-muted">{{ __('media.lib.no_folders') }}</p>
+                @endif
+                </div>
             </nav>
 
             <section class="flex min-w-0 flex-1 flex-col self-stretch rounded-md border border-border bg-surface shadow-card @min-[48rem]/tv:rounded-none @min-[48rem]/tv:border-y-0 @min-[48rem]/tv:border-e-0 @min-[48rem]/tv:bg-transparent @min-[48rem]/tv:shadow-none" aria-label="{{ $placeName }}">
@@ -348,7 +367,7 @@
                             </div>
                         @endif
                         <x-bs-admin::filter-panel opens="sheet" class="ms-auto shrink-0 flex-nowrap min-[900px]:ms-0 min-[900px]:shrink min-[900px]:flex-wrap min-[900px]:gap-3" :sections="$sections" :label="__('admin.list.filter')"
-                            :active="$conditions + ($trash ? 1 : 0)" tally="tally" :active-narrow="$conditions + ($trash ? 1 : 0) + ($folderChip ? 1 : 0)"
+                            :active="$conditions" tally="tally" :active-narrow="$conditions + ($trash || $folderChip ? 1 : 0)"
                             :split-at="['wide' => '@max-[47.99rem]/tv:hidden', 'narrow' => '@min-[48rem]/tv:hidden']"
                             :results="__('media.lib.f_see', ['n' => $num($totals['n'])])" clear="clearFilters" />
                         <x-bs-admin::sort-menu data-guide="sort" class="min-[900px]:hidden" :options="$sortOptions" :active="$sort" :lit="$sort !== 'new'" set="setSort" />

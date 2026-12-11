@@ -8769,8 +8769,6 @@
     "media.lib.search_label": "ファイル名または画像の説明で検索",
     "media.lib.search_hint": "ファイル名で検索",
     "media.lib.search_clear": "検索語を消去",
-    "media.lib.f_status": "状態",
-    "media.lib.f_live": "現在のファイル",
     "media.lib.f_kind": "ファイルの種類",
     "media.lib.f_format": "形式",
     "media.lib.f_use": "使用状況",

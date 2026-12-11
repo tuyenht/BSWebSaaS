@@ -8769,8 +8769,6 @@
     "media.lib.search_label": "Search by file name or image description",
     "media.lib.search_hint": "Search by file name",
     "media.lib.search_clear": "Clear the search",
-    "media.lib.f_status": "Status",
-    "media.lib.f_live": "Current files",
     "media.lib.f_kind": "File type",
     "media.lib.f_format": "Format",
     "media.lib.f_use": "Usage",
