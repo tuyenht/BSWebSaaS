@@ -46,10 +46,6 @@ import './admin-click-guard.js';
 // The «Chọn ảnh» picker: its frame shows the moment an opener is clicked, and no picker click is sent twice.
 import './admin-picker-wait.js';
 
-// The media library's folder column: folded sub-folders, the list scrolling inside a block that stays in view
-// (Alpine.data 'bsMediaFolders').
-import './admin-media-folders.js';
-
 // Where a toast stands while a dialog is open, so it never covers the dialog's buttons (window.bsToastSpot).
 import './admin-toast-spot.js';
 

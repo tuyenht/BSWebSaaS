@@ -24,10 +24,16 @@ const box = (el, top, height, extra = {}) => {
 window.innerHeight = 800;
 
 function column(html = '') {
-    doc.body.innerHTML = `<div id="surface"><nav id="nav"><div data-fc-in id="in" style="top:16px"><div data-fc-list id="list">${html}</div></div></nav></div>`;
+    doc.body.innerHTML = `<div id="surface"><nav id="nav" data-fc><span id="part" hidden></span><div data-fc-in id="in" style="top:16px"><div data-fc-list id="list">${html}</div></div></nav></div>`;
+    const nav = doc.getElementById('nav');
+    // drawn (jsdom draws nothing, so offsetParent is null unless a scene says otherwise)
+    Object.defineProperty(nav, 'offsetParent', { configurable: true, value: doc.body });
 
-    return { nav: doc.getElementById('nav'), block: doc.getElementById('in'), list: doc.getElementById('list') };
+    return { nav, part: doc.getElementById('part'), block: doc.getElementById('in'), list: doc.getElementById('list') };
 }
+
+// the part as Alpine runs it: `this` also reaches the column's own x-data (fcMax, stk)
+const startPart = (root) => Object.assign({ fcMax: null, stk: '0', $root: root }, mediaFolders());
 
 test('the view is the window when no box around the column scrolls', () => {
     const { nav } = column();
@@ -68,10 +74,9 @@ test('a menu goes below its button, else above it, else as low as it fits', () =
 });
 
 test('the part keeps fcMax and stk from its measure, and does not stick before it', () => {
-    const { nav, block } = column();
+    const { part: root, block } = column();
     box(block, 120, 400);
-    const part = mediaFolders();
-    part.$root = nav;
+    const part = startPart(root);
     assert.equal(part.stk, '0');
     assert.equal(part.fcMax, null);
     part.measure();
@@ -89,9 +94,97 @@ test('scrolling the list closes an open ⋯ menu, without moving the focus', () 
             close(back) { state[el.id].open = false; state[el.id].closed = back; },
         }),
     };
-    const part = mediaFolders();
-    part.$root = nav;
+    const part = startPart(nav.querySelector('#part'));
     part.closeMenu();
     assert.deepEqual(state, { m1: { open: false, closed: false }, m2: { open: false, closed: null } });
+    delete window.Alpine;
+});
+
+test('while the column is not drawn (phones), measure reads nothing and follows no scroll', () => {
+    const { nav, part: root, block } = column();
+    Object.defineProperty(nav, 'offsetParent', { configurable: true, value: null });
+    let read = 0;
+    block.getBoundingClientRect = () => {
+        read += 1;
+
+        return { top: 0, bottom: 0, left: 0, right: 0, height: 0, width: 0 };
+    };
+    const added = [];
+    const add = window.addEventListener;
+    window.addEventListener = (type, fn, opts) => {
+        added.push(type);
+        add.call(window, type, fn, opts);
+    };
+    const part = startPart(root);
+    part.measure();
+    window.addEventListener = add;
+    assert.equal(read, 0);
+    assert.equal(part.fcMax, null);
+    assert.equal(part.stk, '0');
+    assert.deepEqual(added, []);
+});
+
+test('destroy lets go of the resize and scroll listeners and the ResizeObserver', () => {
+    const { nav, part: root, block, list } = column('<div class="list-more" id="m1"></div>');
+    box(block, 120, 400);
+    const live = new Map();
+    const track = (target, name) => {
+        const add = target.addEventListener;
+        const remove = target.removeEventListener;
+        target.addEventListener = (type, fn, opts) => {
+            live.set(`${name}:${type}`, fn);
+            add.call(target, type, fn, opts);
+        };
+        target.removeEventListener = (type, fn, opts) => {
+            if (live.get(`${name}:${type}`) === fn) {
+                live.delete(`${name}:${type}`);
+            }
+            remove.call(target, type, fn, opts);
+        };
+
+        return () => {
+            target.addEventListener = add;
+            target.removeEventListener = remove;
+        };
+    };
+    const untrack = [track(window, 'window'), track(nav, 'column')];
+    const observers = [];
+    window.ResizeObserver = class {
+        constructor(fn) {
+            this.fn = fn;
+            this.seen = [];
+            this.off = false;
+            observers.push(this);
+        }
+
+        observe(el) {
+            this.seen.push(el);
+        }
+
+        disconnect() {
+            this.off = true;
+        }
+    };
+    let closed = 0;
+    window.Alpine = { $data: () => ({ open: true, close: () => { closed += 1; } }) };
+
+    const part = startPart(root);
+    part.init();
+    part.measure(); // the column is drawn: it now follows the window's scroll
+    assert.deepEqual([...live.keys()].sort(), ['column:click', 'column:scroll', 'window:resize', 'window:scroll']);
+    assert.equal(observers.length, 1);
+    assert.deepEqual(observers[0].seen, [nav]);
+    // the list's scroll reaches the part through the column
+    list.dispatchEvent(new window.Event('scroll'));
+    assert.equal(closed, 1);
+
+    part.destroy();
+    assert.deepEqual([...live.keys()], []);
+    assert.equal(observers[0].off, true);
+    list.dispatchEvent(new window.Event('scroll'));
+    assert.equal(closed, 1);
+
+    untrack.forEach((undo) => undo());
+    delete window.ResizeObserver;
     delete window.Alpine;
 });

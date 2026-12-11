@@ -32,6 +32,7 @@ const PARTS = {
     bsNotifications: () => import('./admin-notifications.js'),
     bsMediaDrawer: () => import('./admin-media-drawer.js'),
     bsMediaReplace: () => import('./admin-media-drawer.js'),
+    bsMediaFolders: () => import('./admin-media-folders.js'),
     bsSocialKeys: () => import('./admin-social.js'),
     bsEmailSig: () => import('./admin-email-signature.js'),
     bsEmailTpl: () => import('./admin-email-template.js'),

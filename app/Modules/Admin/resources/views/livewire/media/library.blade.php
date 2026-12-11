@@ -241,18 +241,19 @@
              sidebar counts), and from there the column and the files are one surface split by a line. --}}
         <div class="@container/tv">
         <div class="flex min-w-0 items-start gap-4 @min-[48rem]/tv:gap-0 @min-[48rem]/tv:rounded-md @min-[48rem]/tv:border @min-[48rem]/tv:border-border @min-[48rem]/tv:bg-surface @min-[48rem]/tv:shadow-card">
-            {{-- Folder column (screen from 48rem), Alpine 'bsMediaFolders' (resources/js/admin-media-folders.js): shut = the
-                 top-level folders whose sub-folders are folded away (opening a folder unfolds it). The column runs the
-                 surface's full height; its inner block stays in view while the page scrolls, no taller than the room to the
-                 foot of the view (fcMax, measured), and sticks only once measured to fit (data-stk). The folder list scrolls
-                 inside it when long, so «Thư mục mới», «Thùng rác» and the storage block stay in view; a folder's ⋯ menu is
-                 placed against the block (the scrolling list would cut it) and closes when the list scrolls. --}}
+            {{-- Folder column (screen from 48rem). shut = the top-level folders whose sub-folders are folded away (opening a
+                 folder unfolds it). The column runs the surface's full height; its inner block stays in view while the page
+                 scrolls, no taller than the room to the foot of the view (fcMax), and sticks only once measured to fit
+                 (data-stk). fcMax and stk are measured by the lazy part 'bsMediaFolders' (resources/js/admin-media-folders.js),
+                 whose root is the empty first child: the folders never wait for it. The folder list scrolls inside the block
+                 when long, so «Thư mục mới», «Thùng rác» and the storage block stay in view; a folder's ⋯ menu is placed
+                 against the block (the scrolling list would cut it) and closes when the list scrolls. --}}
             <nav class="group/fc relative hidden w-[16.5rem] shrink-0 flex-col self-stretch rounded-md border border-border bg-surface p-2 shadow-card @min-[48rem]/tv:flex @min-[48rem]/tv:rounded-none @min-[48rem]/tv:border-0 @min-[48rem]/tv:bg-transparent @min-[48rem]/tv:px-2 @min-[48rem]/tv:py-3 @min-[48rem]/tv:shadow-none @min-[93.75rem]/tv:w-72" aria-label="{{ __('media.lib.folders') }}"
-                 x-data="bsMediaFolders" x-bind:data-stk="stk" x-on:media-folder-open.window="shut[$event.detail.slug] = false">
+                 data-fc x-data="{ shut: {}, fcMax: null, stk: '0' }" x-bind:data-stk="stk" x-on:media-folder-open.window="shut[$event.detail.slug] = false">
+                <span hidden x-ignore wire:ignore.self data-bs-lazy="bsMediaFolders" x-data="bsMediaFolders"></span>
                 <div data-fc-in class="static top-[calc(var(--topbar-height)+var(--support-bar-h,0px)+1rem)] -mx-1.5 flex max-h-[var(--fc-max,none)] min-h-0 flex-col gap-0.5 px-1.5 group-data-[stk=1]/fc:sticky" x-bind:style="fcMax === null ? {} : { '--fc-max': fcMax + 'px' }">
                 <div class="flex shrink-0 items-center gap-2 px-2.5 pt-1 pb-2 text-small font-semibold text-text-muted"><x-bs-admin::icon name="ri-folder-3" class="size-4" /><span>{{ __('media.lib.folders') }}</span></div>
-                <div data-fc-list class="-mx-1.5 -my-1 flex min-h-[calc(var(--spacing-control)*3)] flex-auto flex-col gap-0.5 overflow-y-auto overscroll-contain px-1.5 py-1 [&_.list-more]:static"
-                     x-on:scroll.passive="closeMenu()" x-on:click="placeMenu($event)">
+                <div data-fc-list class="-mx-1.5 -my-1 flex min-h-[calc(var(--spacing-control)*3)] flex-auto flex-col gap-0.5 overflow-y-auto overscroll-contain px-1.5 py-1 any-pointer-coarse:min-h-[calc(var(--spacing-hit)*3)] [&_.list-more]:static">
                 <button type="button" class="{{ $folderBtn }}" aria-current="{{ ! $trash && $folder === '' ? 'true' : 'false' }}" wire:click="setFolder('')">
                     <x-bs-admin::icon name="ri-stack" class="size-4 shrink-0" /><span class="min-w-0 flex-1 truncate">{{ __('media.lib.all') }}</span><span class="text-small text-text-muted">{{ $num($counts['all']) }}</span>
                 </button>
