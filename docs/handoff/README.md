@@ -26,7 +26,7 @@ Mỗi phòng chỉ gõ một lệnh; gõ lại sau mỗi lần owner merge hoặ
 
 | Phòng | Lệnh | Việc (theo thứ tự) |
 |---|---|---|
-| BSWebSaaS-TT | `/bs:phong TT` | #1312 danh mục & bảng giá thật → giá bậc ngôn ngữ 199k/149k + 50.000 chữ dịch (owner 11/12) |
+| BSWebSaaS-TT | `/bs:phong TT` | #1312 danh mục & bảng giá thật → đơn giá theo bậc (ngôn ngữ 199k/149k, phí chuyển theo mục) + 50.000 chữ dịch → #1487 khuyến mại |
 | BSWebSaaS-TT2 | `/bs:phong TT2` | #1387 tích hợp & theo dõi (phần còn lại chờ owner thiết kế) → #1484 chuyển nhà bằng MCP + AI, thí điểm SGC, CPE |
 | BSWebSaaS-TT3 | `/bs:phong TT3` | #1388 nghiệm thu An Vinh (xong, không chờ #1323) → #1393 email qua hàng đợi → thư xác nhận khách → #1394 Excel → #1391 dịch AI sản phẩm → #1392 ảnh 768 → form ứng tuyển → #1381 Văn bản → #1383 dung lượng |
 | BSWebSaaS-Design | `/bs:phong Design` | #1321 (1.22 xong) → dọn 17 PR cũ chờ merge → 3 mục #1321 cho An Vinh → đối chiếu màn Giá & bán hàng (TT port) → đối chiếu màn Tích hợp (TT2 port, #1402) |
