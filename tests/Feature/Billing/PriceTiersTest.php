@@ -3,7 +3,9 @@
 use App\Modules\Billing\Support\HeldPeriod;
 use App\Modules\Billing\Support\PlanComposition;
 use App\Modules\Billing\Support\PriceTiers;
+use App\Modules\Billing\Support\QuoteCatalog;
 use App\Modules\Tenancy\Registry\FeatureRegistry;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -366,15 +368,43 @@ it('takes a checkout line\'s tier saving only at its price row\'s unit and tiers
         ->and(ptFailure($open(['unit_price_vnd' => 149_000, 'quantity' => 2, 'discount_vnd' => 0, 'tier_saving_vnd' => 0])))->toBeNull();
 });
 
-it('reads the tiers of the price row in force only, never of a cancelled one', function (): void {
+it('prices a sale at the tiers of the price row in force only, never of a cancelled one', function (): void {
     $lang = ptItem();
-    ptPrice($lang, 199_000);
+    $plain = ptPrice($lang, 199_000);
     $cancelled = ptPrice($lang, 199_000, [[2, 99_000]], '1 day');
     DB::table('billing_item_prices')->where('id', $cancelled)->update(['cancelled_at' => now()]);
+    $tiered = ptPrice($lang, 199_000, [[2, 149_000]], '2 days');
 
-    $row = DB::table('billing_item_prices')->where('item_id', $lang)->whereNull('cancelled_at')->orderByDesc('effective_from')->value('id');
-    expect(PriceTiers::of([(int) $row]))->toBe([])
-        ->and(ptPhpAmounts((int) $row, [3]))->toBe([3 => 597_000]);
+    // what a new buyer is quoted from (QuoteCatalog, as the custom plan and an order read it), at three instants
+    $at = fn (string $when): array => array_intersect_key(QuoteCatalog::prices([$lang], CarbonImmutable::parse($when))[$lang] ?? [], ['id' => 0, 'tiers' => 0]);
+    $amount = fn (string $when): ?int => PriceTiers::amount(199_000, $at($when)['tiers'], 3);
+
+    expect($at('+1 hour'))->toBe(['id' => $plain, 'tiers' => []])
+        ->and($at('+1 day +1 hour'))->toBe(['id' => $plain, 'tiers' => []])                       // the cancelled row's tiers never apply
+        ->and($amount('+1 day +1 hour'))->toBe(597_000)
+        ->and($at('+2 days +1 hour'))->toBe(['id' => $tiered, 'tiers' => [['from' => 2, 'vnd' => 149_000]]])
+        ->and($amount('+2 days +1 hour'))->toBe(497_000);
+});
+
+it('refuses to roll back while a line was sold at a tier', function (): void {
+    $lang = ptItem();
+    ptHeld([$lang]);                                                                              // a line with 100 000 off by its tiers
+
+    // down() run as the migrator inside a transaction then rolled back: what it says of the line
+    $admin = DB::connection('pgsql_admin');
+    $migration = require database_path('migrations/2130_01_01_000000_create_billing_item_price_tiers.php');
+    $default = DB::getDefaultConnection();
+    DB::setDefaultConnection('pgsql_admin');
+    $admin->beginTransaction();
+    try {
+        $refused = ptMessage(fn () => $migration->down());
+    } finally {
+        $admin->rollBack();
+        DB::setDefaultConnection($default);
+    }
+
+    expect($refused)->toContain('a line was sold at a tier, the tiers are not rolled back')
+        ->and(DB::table('subscription_items')->where('feature_item_id', $lang)->value('tier_saving_vnd'))->toBe(100_000);
 });
 
 it('declares the words of a bought language\'s first translation for one website, never on a plan', function (): void {

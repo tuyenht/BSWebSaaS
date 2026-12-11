@@ -33,8 +33,9 @@ use Illuminate\Support\Facades\DB;
  *  - tiers (PriceTiers, billing-pricing-spec §13.11–13.12): the unit price from a unit on, written with the
  *    row in its transaction, only on a feature or a service; ascending from unit 2, at most 8; a tier
  *    quoted by hand (no price) only on a service and only last; a feature's tier never above the row's
- *    price. Left out, the row keeps the tiers of the price in force, so a change of the price alone never
- *    drops them; an empty list drops them;
+ *    price. Left out, the row keeps the tiers of the price in force for the same customers (apply_to), so a
+ *    change of the price alone never drops them, and refuses a feature's price below one of them
+ *    (below_tier); an empty list drops them;
  *  - a service with price levels has no price of its own («Từ» is its cheapest level, §13.10 item 2);
  *  - «Trả trước 12 tháng chỉ tính» (yearly_months, 9–12) only on a plan (§2.2 a);
  *  - never below the floor (Shared\Contracts\PriceFloor), monthly or per purchase, and the yearly
@@ -124,8 +125,7 @@ final readonly class SchedulePrice
                 if (Catalog::pendingPrice($itemId) !== null) {
                     throw new CatalogChangeRejected('schedule_pending', ['code' => $item->code]);
                 }
-                $inForce = Catalog::priceInForce($itemId);
-                $tiers = $asked ?? ($inForce === null ? [] : PriceTiers::of([Cast::int($inForce->id)])[Cast::int($inForce->id)] ?? []);
+                $tiers = $asked ?? self::keptTiers($itemId, $applyTo, Cast::string($item->kind), $vnd);
                 self::tiersFit($tiers, Cast::string($item->kind), $vnd);
 
                 $floor = $this->floor->floorFor(Cast::string($item->code), $from);
@@ -269,6 +269,33 @@ final readonly class SchedulePrice
             }
             $tiers[] = ['from' => $from, 'vnd' => $vnd];
             $last = $from;
+        }
+
+        return $tiers;
+    }
+
+    /**
+     * The tiers a price saved without any keeps: those of the row in force for the same customers (apply_to),
+     * so a price for renewals never takes the tiers of an offer to new buyers, nor the reverse; none when no
+     * such row is in force. A feature's new price below one of them is refused in words of its own: the
+     * tiers have to be set again with it.
+     *
+     * @return list<array{from: int, vnd: int|null}>
+     *
+     * @throws CatalogChangeRejected below_tier (`from`, `tier_vnd`: the first tier above the new price)
+     */
+    private static function keptTiers(int $itemId, string $applyTo, string $kind, int $vnd): array
+    {
+        $row = Catalog::priceInForce($itemId, $applyTo);
+        if ($row === null) {
+            return [];
+        }
+        $id = Cast::int($row->id);
+        $tiers = PriceTiers::of([$id])[$id] ?? [];
+        foreach ($tiers as $tier) {
+            if ($kind === 'feature' && $tier['vnd'] !== null && $tier['vnd'] > $vnd) {
+                throw new CatalogChangeRejected('below_tier', ['from' => $tier['from'], 'tier_vnd' => $tier['vnd']]);
+            }
         }
 
         return $tiers;

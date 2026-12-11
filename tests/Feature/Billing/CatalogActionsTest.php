@@ -1430,5 +1430,66 @@ it('checks a plan\'s price against its components\' tiered amounts', function ()
 
     // components: 100 000 + 199 000 + 2 × 149 000 = 597 000, not 100 000 + 3 × 199 000 = 697 000
     expect($refused(600_000))->toBe(['not_below_retail', ['retail_vnd' => 597_000]])
-        ->and($refused(500_000))->toBeNull();
+        ->and($refused(500_000))->toBeNull()
+        // the board's «Cộng giá lẻ» says what the check says
+        ->and(PricingBoard::retail([$base => 1, $lang => 3], app(PricingBoard::class)->read()))->toBe([597_000, 2]);
+});
+
+/** @return list<array{from: int, vnd: int|null}> the tiers of $code's price in force for the customers of $applyTo */
+function bkTiersFor(string $code, string $applyTo): array
+{
+    $id = (int) Catalog::priceInForce(bkItemId($code), $applyTo)?->id;
+
+    return PriceTiers::of([$id])[$id] ?? [];
+}
+
+it('keeps, through a price-only change, the tiers of the row for the same customers, and none when there is no such row', function (): void {
+    $staff = bkStaff();
+    $code = bkFeature($staff, 'feature.lang');
+    bkPriceInForce($code, 199_000);
+    $schedule = fn (array $price): Closure => fn () => app(SchedulePrice::class)->handle($staff, $code, $price);
+
+    // a renewal row with its tiers, then an offer to new buyers with tiers of its own, in force after it
+    expect(bkRefusal($schedule(['price_vnd' => 199_000, 'tiers' => [[2, 149_000]]])))->toBeNull();
+    bkNextSecond();
+    expect(bkRefusal($schedule(['price_vnd' => 199_000, 'apply_to' => 'new_only', 'tiers' => [[2, 99_000]]])))->toBeNull();
+    bkNextSecond();
+
+    // the renewal price alone keeps the renewal tiers, never the offer's
+    expect(bkRefusal($schedule(['price_vnd' => 189_000])))->toBeNull()
+        ->and(bkTiersFor($code, 'renewal'))->toBe([['from' => 2, 'vnd' => 149_000]]);
+    bkNextSecond();
+    // the offer's price alone keeps the offer's
+    expect(bkRefusal($schedule(['price_vnd' => 179_000, 'apply_to' => 'new_only'])))->toBeNull()
+        ->and(bkTiersFor($code, 'new_only'))->toBe([['from' => 2, 'vnd' => 99_000]]);
+
+    // a first offer to new buyers has no row of its own to keep tiers from
+    $other = bkFeature($staff, 'feature.lang2');
+    bkPriceInForce($other, 199_000);
+    expect(bkRefusal(fn () => app(SchedulePrice::class)->handle($staff, $other, ['price_vnd' => 199_000, 'tiers' => [[2, 149_000]]])))->toBeNull();
+    bkNextSecond();
+    expect(bkRefusal(fn () => app(SchedulePrice::class)->handle($staff, $other, ['price_vnd' => 169_000, 'apply_to' => 'new_only'])))->toBeNull()
+        ->and(bkTiersFor($other, 'new_only'))->toBe([]);
+});
+
+it('says in its own words that a price saved alone is below a tier it keeps, writing nothing', function (): void {
+    $staff = bkStaff();
+    $code = bkFeature($staff, 'feature.lang');
+    bkPriceInForce($code, 199_000);
+    app(SchedulePrice::class)->handle($staff, $code, ['price_vnd' => 199_000, 'tiers' => [[2, 149_000]]]);
+    bkNextSecond();
+    $rows = DB::table('billing_item_prices')->count();
+
+    try {
+        app(SchedulePrice::class)->handle($staff, $code, ['price_vnd' => 139_000]);
+        $refusal = null;
+    } catch (CatalogChangeRejected $e) {
+        $refusal = [$e->reason, $e->details];
+    }
+
+    expect($refusal)->toBe(['below_tier', ['from' => 2, 'tier_vnd' => 149_000]])
+        ->and(DB::table('billing_item_prices')->count())->toBe($rows)
+        // the same price with tiers set again goes through; tiers given that do not fit stay `invalid`
+        ->and(bkRefusal(fn () => app(SchedulePrice::class)->handle($staff, $code, ['price_vnd' => 139_000, 'tiers' => [[2, 149_000]]])))->toBe('invalid')
+        ->and(bkRefusal(fn () => app(SchedulePrice::class)->handle($staff, $code, ['price_vnd' => 139_000, 'tiers' => [[2, 129_000]]])))->toBeNull();
 });

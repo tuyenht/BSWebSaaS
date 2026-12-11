@@ -484,6 +484,23 @@ it('takes a commitment\'s step off the tiered retail, with the tiers\' saving ou
         ->and($lang($with))->toBe([[199_000, 3, 100_000]]);
 });
 
+it('records no commitment that lowers nothing, the tiers\' saving notwithstanding', function (): void {
+    // 1 basis point more off for 12 months: 676 000 less the step for 3 tasks, rounded down to 9 000, is the same price
+    $features = ['feature.intro' => 1, 'feature.news' => 1, 'feature.lang' => 2];               // 229 000 + 99 000 + 348 000 = 676 000
+    qsStep('commitment_months', 12, 1);
+    $catalog = SiteCatalog::at(CarbonImmutable::now());
+    $without = app(QuoteSiteComposition::class)->price($catalog, $features);
+    $with = app(QuoteSiteComposition::class)->price($catalog, $features, 12);
+    $quote = app(QuoteSiteComposition::class)->composition($features, 12);
+    $lang = array_values(array_filter($quote->lines, fn ($l): bool => $l->line->itemCode === 'feature.lang'))[0];
+
+    expect([$with['retail'], $with['tier_bp']])->toBe([676_000, $without['tier_bp'] + 1])
+        ->and($with['price'])->toBe($without['price'])
+        ->and($quote->composition['commitment_months'])->toBeNull()
+        ->and($quote->totals['net'])->toBe($without['price'])
+        ->and([$lang->line->quantity, $lang->tierSavingVnd])->toBe([2, 50_000]);
+});
+
 it('does not take an order for a service priced by tier yet', function (): void {
     $write = (int) DB::table('billing_items')->where('code', 'service.write')->value('id');
     $before = app(QuoteOrder::class)->handle(['service.write' => 1])->totals['net'];
