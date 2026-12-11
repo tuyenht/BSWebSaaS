@@ -34,7 +34,7 @@ Nguồn: `PRICING.TRACE` trong canvas `project/ai-quota.js` (artifact b61448fc�
 
 ## Dịch vụ thêm đang «sắp có»
 
-- **Chuyển website cũ** (phí khởi tạo 990.000 ₫ gồm 100 mục, rồi 3.000 / 2.000 ₫ mỗi mục; trả trước 12 tháng thuê website thì miễn phí khởi tạo và 200 mục đầu; owner 11/12 20:09): mở bán khi lõi nhập + MCP xong thí điểm SGC, CPE (`docs/handoff/TT2.md` việc 2). Trước đó chỉ nhận theo báo giá làm tay.
+- **Chuyển và tối ưu website cũ** (khởi tạo 1.990.000 ₫, trả năm miễn; trang 150k, bài 120k, sản phẩm 140k, bản ngôn ngữ thêm 60–140k; owner 11/12 22:46): mở bán khi lõi nhập + MCP (công cụ nội bộ của Bảo Sơn) xong thí điểm SGC, CPE (`docs/handoff/TT2.md` việc 2). Trước đó nhận theo báo giá riêng.
 
 - **Cài đo chuyển đổi và quảng cáo bám đuổi** (990.000 ₫, một lần): mở bán khi «Tích hợp & theo dõi» chạy đủ.
 
