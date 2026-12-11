@@ -28,14 +28,16 @@
 #   times in all, 20 s apart; after the third, or after a deadlock, that file applies nothing: re-run step 4):
 #   - 2122: SHARE ROW EXCLUSIVE on tenants, sites, subscriptions, users, billing_items and billing_item_prices,
 #     taken one after another and held to commit (nothing is scanned). lock_timeout bounds each wait, so a
-#     writer of tenants may wait for the later locks too: a few seconds at worst, up to 3 tries.
+#     writer of tenants may wait for the five later locks too: usually short, at worst about 25 s per try, up to
+#     3 tries.
 #   - 2123: on users and billing_checkouts. 2125: on users and billing_checkouts.
 #   - 2124: ACCESS EXCLUSIVE on billing_accounts while its three CHECKs are validated (an empty table).
 # PgBouncer: new tables and a new column, so no PGB_SKIP; PgBouncer restarts after each of the four files.
 # Smoke for #1465 is manual, after the deploy: on av1, upload one small image to the media library; it appears with
 #   its preview; then delete that test image for good. Never replace a real file on prod.
-# A failing R2 PUT is not logged (the r2 disk does not report, and the refusal goes back to the uploader as a
-#   422), so the manual upload above is the only check of #1465.
+# A failing R2 PUT is not logged (the r2 disk does not report; the refusal goes back to the uploader: a 422 for a
+#   device upload, a field error for «Thay tệp» and add-by-URL), so the manual upload above is the only check of
+#   #1465.
 # Rollback: code only.
 #   - The old code (0aa94fa5) never names the four new tables or the new column; they stay, empty.
 #   - The old code never writes billing_accounts or subscriptions, so the new CHECKs never stop it. It does fire
