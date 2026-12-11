@@ -70,7 +70,7 @@ function cpReset(): void
     $admin->table('platform_settings')->where('group_name', 'billing')->delete();
 }
 
-function cpStaff(): User
+function cfpStaff(): User
 {
     $user = User::factory()->withAuthenticatorApp()->create();
     app(PlatformAccess::class)->onPlatform(fn () => $user->assignRole('billing'));
@@ -80,7 +80,7 @@ function cpStaff(): User
 }
 
 /** Website $site's ready plan biz, opened by staff and waiting for payment. */
-function cpPlan(User $staff, string $site = 'SITEA000000000000000000001'): OpenedCheckout
+function cfpPlan(User $staff, string $site = 'SITEA000000000000000000001'): OpenedCheckout
 {
     return app(OpenCheckout::class)->plan($staff, $site, 'plan.biz', 'monthly', CP_RETURN);
 }
@@ -174,7 +174,7 @@ function cpPlanId(string $key): int
 }
 
 it('refuses anyone without the right to manage billing, and changes nothing', function (): void {
-    $opened = cpPlan(cpStaff());
+    $opened = cfpPlan(cfpStaff());
     $member = User::factory()->create();
 
     expect(fn () => cpConfirm($member, $opened, $opened->amountVnd, 'FT26345B'))->toThrow(AuthorizationException::class)
@@ -185,8 +185,8 @@ it('refuses anyone without the right to manage billing, and changes nothing', fu
 it('starts a ready plan paid for: the checkout paid with the reference in one spelling, the plan running a month, the website on it, the invoice requested, the customer told', function (): void {
     Event::fake([CheckoutPaid::class]);
     Notification::fake();
-    $staff = cpStaff();
-    $opened = cpPlan($staff);
+    $staff = cfpStaff();
+    $opened = cfpPlan($staff);
 
     $done = cpConfirm($staff, $opened, $opened->amountVnd, " ft 263\u{00A0}45b\u{200B} ");
 
@@ -213,7 +213,7 @@ it('starts a ready plan paid for: the checkout paid with the reference in one sp
 });
 
 it('writes what a custom plan gives its website in the transaction that marks it paid, the website on the custom plan', function (): void {
-    $staff = cpStaff();
+    $staff = cfpStaff();
     $opened = app(OpenCheckout::class)->composition($staff, 'SITEA000000000000000000001', ['feature.intro' => 1, 'feature.lang' => 1], null, 'monthly', CP_RETURN);
 
     $done = cpConfirm($staff, $opened, $opened->amountVnd, 'FT26345C');
@@ -228,7 +228,7 @@ it('writes what a custom plan gives its website in the transaction that marks it
 });
 
 it('reports a value given by hand that hides what the plan gives, in the Audit staff list, never silently', function (): void {
-    $staff = cpStaff();
+    $staff = cfpStaff();
     app(Tenancy::class)->enter(1, fn () => SiteFeature::query()->create([
         'feature_key' => 'site.pages_max', 'value' => 999, 'reason' => 'Ưu đãi riêng', 'set_by' => (int) $staff->getKey(),
     ]));
@@ -242,8 +242,8 @@ it('reports a value given by hand that hides what the plan gives, in the Audit s
 });
 
 it('marks a payment of more than is due as overpaid, and refuses less, leaving the checkout unpaid', function (): void {
-    $staff = cpStaff();
-    $opened = cpPlan($staff);
+    $staff = cfpStaff();
+    $opened = cfpPlan($staff);
 
     $refused = cpRefusal(fn () => cpConfirm($staff, $opened, $opened->amountVnd - 1, 'FT26345E'));
     expect($refused?->reason)->toBe(CheckoutRefused::UNDERPAID)
@@ -256,8 +256,8 @@ it('marks a payment of more than is due as overpaid, and refuses less, leaving t
 
 it('answers the same transfer confirmed again as applied already, and records another transfer for a paid checkout for staff', function (): void {
     Notification::fake();
-    $staff = cpStaff();
-    $opened = cpPlan($staff);
+    $staff = cfpStaff();
+    $opened = cfpPlan($staff);
     cpConfirm($staff, $opened, $opened->amountVnd, 'FT26345F');
 
     $again = cpConfirm($staff, $opened, $opened->amountVnd, 'ft 26345 f');
@@ -277,9 +277,9 @@ it('answers the same transfer confirmed again as applied already, and records an
 });
 
 it('refuses a transfer that already paid another order, whatever its spacing or case, naming that order', function (): void {
-    $staff = cpStaff();
-    $first = cpPlan($staff);
-    $second = cpPlan($staff, 'SITEB000000000000000000001');
+    $staff = cfpStaff();
+    $first = cfpPlan($staff);
+    $second = cfpPlan($staff, 'SITEB000000000000000000001');
     cpConfirm($staff, $first, $first->amountVnd, 'FT26345G');
 
     $refused = cpRefusal(fn () => cpConfirm($staff, $second, $second->amountVnd, ' Ft 26345 g'));
@@ -291,8 +291,8 @@ it('refuses a transfer that already paid another order, whatever its spacing or 
 });
 
 it('records money for a cancelled order for staff: «paid_cancelled» once, one transfer item per transfer', function (): void {
-    $staff = cpStaff();
-    $opened = cpPlan($staff);
+    $staff = cfpStaff();
+    $opened = cfpPlan($staff);
     app(CancelCheckout::class)->handle($staff, $opened->ulid);
 
     expect(cpConfirm($staff, $opened, $opened->amountVnd, 'FT1')->result)->toBe(ConfirmedPayment::RECORDED)
@@ -310,12 +310,12 @@ it('records money for a cancelled order for staff: «paid_cancelled» once, one 
 });
 
 it('moves a transfer waiting on another order of the same customer to an order it pays in full, and refuses one it cannot', function (): void {
-    $staff = cpStaff();
-    $old = cpPlan($staff);
+    $staff = cfpStaff();
+    $old = cfpPlan($staff);
     app(CancelCheckout::class)->handle($staff, $old->ulid);
     cpConfirm($staff, $old, $old->amountVnd, 'FTMOVE');
     cpConfirm($staff, $old, $old->amountVnd + 1, 'FTMORE');
-    $new = cpPlan($staff);
+    $new = cfpPlan($staff);
 
     // the amount the transfer brought is what the new order must record: not another one
     $refused = cpRefusal(fn () => cpConfirm($staff, $new, $new->amountVnd, 'FTMORE'));
@@ -333,14 +333,14 @@ it('moves a transfer waiting on another order of the same customer to an order i
 });
 
 it('needs a note to use again a transfer once dismissed, and refuses one refunded', function (): void {
-    $staff = cpStaff();
-    $old = cpPlan($staff);
+    $staff = cfpStaff();
+    $old = cfpPlan($staff);
     app(CancelCheckout::class)->handle($staff, $old->ulid);
     cpConfirm($staff, $old, 5_000, 'FTDROP');
     cpConfirm($staff, $old, 6_000, 'FTBACK');
     DB::table('billing_attention_items')->where('bank_ref', 'FTDROP')->update(['resolution' => 'dismissed', 'resolved_by' => $staff->id, 'resolution_note' => 'Ghi nhầm đơn']);
     DB::table('billing_attention_items')->where('bank_ref', 'FTBACK')->update(['resolution' => 'refunded', 'resolved_by' => $staff->id]);
-    $new = cpPlan($staff);
+    $new = cfpPlan($staff);
 
     expect(cpRefusal(fn () => cpConfirm($staff, $new, $new->amountVnd, 'FTBACK'))?->reason)->toBe(CheckoutRefused::REFERENCE_SETTLED)
         ->and(cpRefusal(fn () => cpConfirm($staff, $new, $new->amountVnd, 'FTDROP'))?->reason)->toBe(CheckoutRefused::REFERENCE_DISMISSED)
@@ -352,8 +352,8 @@ it('needs a note to use again a transfer once dismissed, and refuses one refunde
 
 it('still applies the payment when the invoice details cannot be read into an invoice: no invoice, a buyer_details item for staff', function (): void {
     Event::fake([CheckoutPaid::class]);
-    $staff = cpStaff();
-    $opened = cpPlan($staff);
+    $staff = cfpStaff();
+    $opened = cfpPlan($staff);
     DB::connection('pgsql_admin')->table('billing_accounts')->update(['buyer_name' => "\u{0001}"]);
 
     $done = cpConfirm($staff, $opened, $opened->amountVnd, 'FT26345H');
@@ -369,8 +369,8 @@ it('still applies the payment when the invoice details cannot be read into an in
 });
 
 it('applies nothing for a plan whose subscription has ended: the money waits for staff', function (): void {
-    $staff = cpStaff();
-    $opened = cpPlan($staff);
+    $staff = cfpStaff();
+    $opened = cfpPlan($staff);
     DB::connection('pgsql_admin')->table('subscriptions')->update(['status' => 'cancelled']);
 
     $done = cpConfirm($staff, $opened, $opened->amountVnd, 'FT26345I');
@@ -384,7 +384,7 @@ it('applies nothing for a plan whose subscription has ended: the money waits for
 
 it('rolls the whole payment back when what the plan gives cannot be written, and says why in plain words', function (): void {
     Notification::fake();
-    $staff = cpStaff();
+    $staff = cfpStaff();
     // a language written to the bought key by hand before it held only what is paid
     app(Tenancy::class)->enter(1, fn () => SiteFeature::query()->create([
         'feature_key' => 'locales.extra', 'value' => 2, 'reason' => 'Tặng', 'set_by' => (int) $staff->getKey(),
@@ -405,7 +405,7 @@ it('rolls the whole payment back when what the plan gives cannot be written, and
 });
 
 it('applies an order of services: paid and invoiced, no subscription changed', function (): void {
-    $staff = cpStaff();
+    $staff = cfpStaff();
     $opened = app(OpenCheckout::class)->services($staff, 'SITEA000000000000000000001', ['service.write' => 1], null, CP_RETURN);
 
     expect(cpConfirm($staff, $opened, $opened->amountVnd, 'FT26345K')->result)->toBe(ConfirmedPayment::APPLIED)
@@ -416,8 +416,8 @@ it('applies an order of services: paid and invoiced, no subscription changed', f
 });
 
 it('refuses what cannot be a transfer before anything is read: a reference not plain ASCII, an amount of nothing, an unknown order', function (string $ref, int $vnd, string $reason): void {
-    $staff = cpStaff();
-    $opened = cpPlan($staff);
+    $staff = cfpStaff();
+    $opened = cfpPlan($staff);
 
     expect(cpRefusal(fn () => cpConfirm($staff, $opened, $vnd, $ref))?->reason)->toBe($reason)
         ->and(cpCheckout($opened)->status)->toBe('open');
@@ -430,8 +430,8 @@ it('refuses what cannot be a transfer before anything is read: a reference not p
 ]);
 
 it('refuses an unknown order, and one paid through a gateway that records its payments itself', function (): void {
-    $staff = cpStaff();
-    $opened = cpPlan($staff);
+    $staff = cfpStaff();
+    $opened = cfpPlan($staff);
     $item = (int) DB::table('billing_items')->insertGetId(['code' => 'cp.whmcs', 'kind' => 'service', 'recurrence' => 'once', 'scope' => 'site']);
     $ulid = (string) Str::ulid();
     DB::transaction(function () use ($item, $ulid): void {
@@ -451,7 +451,7 @@ it('refuses an unknown order, and one paid through a gateway that records its pa
 });
 
 it('pays an order that expired unpaid with a late transfer: paid, the plan running, the website on it', function (): void {
-    $staff = cpStaff();
+    $staff = cfpStaff();
     $ulid = cpCheckoutOf(cpSubscription('pending'), 'new', "now() + interval '1 millisecond'");
     for ($i = 0; $i < 100 && ! DB::scalar('select expires_at < clock_timestamp() from billing_checkouts where ulid = ?', [$ulid]); $i++) {
         usleep(2_000);
@@ -470,8 +470,8 @@ it('pays an order that expired unpaid with a late transfer: paid, the plan runni
 });
 
 it('refuses, writing nothing, when the plan of the subscription changed between the first read and its lock; the next click applies the plan it names', function (): void {
-    $staff = cpStaff();
-    $opened = cpPlan($staff);
+    $staff = cfpStaff();
+    $opened = cfpPlan($staff);
     $moved = false;
     // the first read is made outside the transaction: another writer moves the subscription to lpk right after it
     DB::listen(function ($query) use (&$moved): void {
@@ -499,8 +499,8 @@ it('answers staff that the payment is applied, and still tells the customer and 
     Notification::fake();
     Exceptions::fake();
     edgeCacheRecorder(); // the website's pages are purged through the queue once its plan changes
-    $staff = cpStaff();
-    $opened = cpPlan($staff);
+    $staff = cfpStaff();
+    $opened = cfpPlan($staff);
     config(['queue.default' => 'down']); // a connection that cannot be reached: every dispatch throws
 
     $done = cpConfirm($staff, $opened, $opened->amountVnd, 'FT26345N');
@@ -516,7 +516,7 @@ it('answers staff that the payment is applied, and still tells the customer and 
 });
 
 it('refuses an order it cannot apply here (a renewal), in plain words, writing nothing', function (): void {
-    $staff = cpStaff();
+    $staff = cfpStaff();
     $subscription = cpSubscription('active');
     $ulid = cpCheckoutOf($subscription, 'renew');
     $period = DB::table('subscriptions')->where('id', $subscription)->value('current_period_end');
