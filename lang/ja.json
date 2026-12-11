@@ -10866,7 +10866,7 @@
     "billing.invoice.refusal.lookup_code_invalid": "照会コードが正しくありません。アクセントなしの英字、数字、記号のみ、空白なし、40文字以内です。Bkav からもう一度コピーしてください。",
     "billing.invoice.refusal.lookup_url_invalid": "照会リンクは https:// で始まり、空白を含まないものです（500文字以内）。Bkav からもう一度コピーしてください。",
     "billing.invoice.refusal.issued_in_future": "発行日時が現在より後になっています。日付と、Bkav に表示されるベトナム時間かどうかを確認してください。",
-    "billing.invoice.refusal.issued_before_paid": "発行日時がこの注文の支払いより前になっています。日付と、Bkav に表示されるベトナム時間かどうかを確認してください。",
+    "billing.invoice.refusal.issued_before_order": "発行日時がこの注文の作成より前になっています。日付と、Bkav に表示されるベトナム時間かどうかを確認してください。",
     "billing.invoice.refusal.number_taken": "この記号と番号は別の請求書に記録済みです。Bkav で確認してください。",
     "billing.invoice.refusal.already_corrected": "この請求書はすでに1回訂正されているため、これ以上訂正できません。まだ誤りがある場合は、差し替えまたは修正の請求書を依頼してください。",
     "billing.invoice.refusal.nothing_to_correct": "変更はありません。入力した値は請求書の現在の値と同じです。",

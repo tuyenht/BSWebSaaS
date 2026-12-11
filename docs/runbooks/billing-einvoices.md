@@ -6,13 +6,29 @@ Admin runbook for the staff invoice queue (`einvoices`, migration 2123; spec `do
 
 1. **Requested.** When staff confirm a payment (`ConfirmPayment`), the original invoice is requested in the same transaction, with the buyer's invoice details as they are at that moment. If the customer's details cannot be read into an invoice, the payment still stands, no invoice is requested, and a `buyer_details` item waits in the attention queue. Staff correct the details (`SaveBillingAccount`), then request the original, which also resolves the item (`RequestOriginalAfterAccountFix`, in the follow-up PR).
 2. **Asked of the issuer.** After the commit, `IssueEInvoiceJob` asks the bound issuer. Phase 1's `ManualBkavIssuer` always answers «requested», so nothing changes: the invoice waits in the staff queue (`InvoiceQueue`: requested first, then failed, oldest first). The `billing:issue-invoices` sweep (every 15 minutes) asks again for every original still requested, so an after-commit step that was lost never leaves an invoice behind. With phase 1's by-hand issuer the sweep asks nothing (it would only hear «requested» again); it starts asking once an API issuer is bound.
-3. **Issued by hand.** Staff issue the invoice on Bkav eHoadon, check what Bkav shows, then record it (`RecordInvoiceIssued`): series (upper case, spaces dropped, no format check until ND 254/2026 is read), number, the issue time Bkav shows (at most 5 minutes ahead of now, and not before the minute the order was paid: a time outside that is usually a time-zone slip or the wrong day, and the issue time can never be changed once saved), and the lookup code and link if Bkav gave them. The customer is e-mailed the invoice after the save.
+3. **Issued by hand.** Staff issue the invoice on Bkav eHoadon, check what Bkav shows, then record it (`RecordInvoiceIssued`): series (upper case, spaces dropped, no format check until ND 254/2026 is read), number, the issue time Bkav shows (at most 5 minutes ahead of now, and not before the minute the order was opened: a time outside that is usually a time-zone slip or the wrong day, and the issue time can never be changed once saved), and the lookup code and link if Bkav gave them. The customer is e-mailed the invoice after the save.
 4. **Lookup details later** (follow-up PR). A lookup code or link left out at step 3 is filled in once (`FillInvoiceLookup`). This is not a correction. The customer is e-mailed again.
 5. **One correction** (follow-up PR). A typing mistake in the series, number, lookup code or link of an issued invoice is corrected once (`CorrectIssuedInvoice`). The database records the old values, who corrected them and when. A second correction is refused. The customer is e-mailed the corrected details.
 6. **Buyer** (follow-up PR). The buyer on an invoice can be put right while it is requested or failed (`CorrectInvoiceBuyer`). Once it is issued, the buyer is frozen: a wrong legal invoice is corrected on Bkav by a replacement or an adjustment invoice (next step of the billing work).
 7. **Failed.** A phase-2 API issuer may answer «failed». The invoice shows as failed, with the error code in the Audit log (`billing.invoice.failed`) and the app log. Staff ask again (`RetryInvoice`, one or a batch). The same row goes back to requested; a checkout never gets a second original.
 
 Every typing, filling, correction, retry and request writes one Audit line naming the person (`billing.invoice.*`). Lines the issuer writes name `system`.
+
+## Order of the steps: confirm the payment, then issue on Bkav
+
+The normal order is: confirm the payment in the app (`ConfirmPayment`), which requests the invoice, then issue it on Bkav and record it (step 3).
+
+If staff issued on Bkav first, before confirming the payment in the app: confirm the payment, then record the invoice with the real issue time Bkav shows. The app accepts it. The issue time only has to be no earlier than the minute the order was opened, not the minute the payment was confirmed, so a real time is never refused because the confirmation came later. Never type a later time to get past a refusal: the issue time is frozen once saved.
+
+## Before switching from the by-hand issuer to an API issuer
+
+The by-hand issuer (`ManualBkavIssuer`) leaves every original `requested` until staff record it. Once an API issuer is bound, the first `billing:issue-invoices` sweep asks the issuer to issue every original still `requested`. An original that staff already issued by hand on Bkav but never recorded in the app would be issued a second time: a second legal invoice for the same order.
+
+Before the switch:
+
+1. Record (step 3) every original already issued by hand on Bkav.
+2. Check the queue (`InvoiceQueue::page`, or the first query under Checks): every `requested` original left must be one that was not issued on Bkav. None may be an invoice issued outside the app.
+3. Only then bind the API issuer.
 
 ## Two invoices typed with each other's numbers
 

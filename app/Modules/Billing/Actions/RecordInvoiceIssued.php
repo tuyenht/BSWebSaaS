@@ -26,9 +26,10 @@ use Illuminate\Auth\Access\AuthorizationException;
  * time more than 5 minutes ahead is refused (a time read in the wrong zone). Under the checkout's and the
  * invoice's locks (InvoiceLocks) the invoice must be requested or failed: an issued one is refused
  * (already_issued), its number is never typed again; and an issue time before the minute the order was
- * paid is refused (issued_before_paid: the wrong zone or day, which the frozen issue time would keep). A series and number already on another invoice is
- * number_taken. One Audit line names the person with what they typed, the lookup code and link included;
- * after the commit the customer is e-mailed the invoice.
+ * opened is refused (issued_before_order: the wrong zone or day, which the frozen issue time would keep;
+ * not the payment time, which staff may confirm after issuing on Bkav). A series and number already on
+ * another invoice is number_taken. One Audit line names the person with what they typed, the lookup code
+ * and link included; after the commit the customer is e-mailed the invoice.
  */
 final readonly class RecordInvoiceIssued
 {
@@ -52,7 +53,7 @@ final readonly class RecordInvoiceIssued
             if ($invoice->status === 'issued') {
                 throw new InvoiceRefused(InvoiceRefused::ALREADY_ISSUED);
             }
-            InvoiceDesk::notBeforePaid(Cast::int($invoice->checkout_id), $at);
+            InvoiceDesk::notBeforeOrder(Cast::int($invoice->checkout_id), $at);
             $locks->issue($invoice, $result, $actor);
             InvoiceDesk::audit($actor, 'billing.invoice.issued', [
                 'invoice' => $invoiceUlid, 'code' => InvoiceDesk::code(Cast::int($invoice->checkout_id)), 'series' => $result->series,
