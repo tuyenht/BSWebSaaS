@@ -7,9 +7,10 @@
 # What changes: two actions for staff (ResolveAttention, ResolveAttentionItem) and AttentionQueue, which settle
 #   money left waiting after a payment; ConfirmPayment uses AttentionQueue too; seven refusal texts in four
 #   languages. Nothing reaches them yet: ResolveAttention and ResolveAttentionItem have no caller outside tests,
-#   ConfirmPayment still has none (release 43), there is no staff screen, and checkouts stay closed (no
-#   billing.checkout_enabled setting on prod). No migration, no permission, no config, no env, no schedule, no
-#   PgBouncer step, no one-off.
+#   ConfirmPayment's only caller is ResolveAttentionItem, there is no staff screen, and OpenCheckout still has no
+#   caller, so no checkout opens (step 0 and the smoke also check that the billing.checkout_enabled setting, which
+#   gates customers only, is absent). No migration, no permission, no config, no env, no schedule, no PgBouncer
+#   step, no one-off.
 # Rollback: the old code (0421580e) lacks these actions; nothing on prod can call them, so no data needs undoing.
 # shellcheck shell=bash disable=SC2034
 OLD=0421580edf0ec3588d299b05b7b600b5d6207ed3
