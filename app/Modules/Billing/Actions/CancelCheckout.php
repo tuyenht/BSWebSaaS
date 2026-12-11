@@ -8,6 +8,7 @@ use App\Modules\Billing\Exceptions\CheckoutRefused;
 use App\Modules\Billing\Support\BillingAccess;
 use App\Modules\Billing\Support\CheckoutCancellation;
 use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Shared\Billing\GatewayUnavailable;
 use App\Modules\Shared\Contracts\BillingGateway;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -22,19 +23,22 @@ use Illuminate\Support\Facades\DB;
  * leaves the cancellation as it is (the checkout can no longer be paid here) and is told again next time.
  *
  * A checkout already cancelled is left as it is (cancelled: false); a paid one is refused (not_cancellable).
+ * Cancelling the checkout of a website's first plan cancels that pending plan too (CheckoutCancellation).
+ * Never in a support session: staff signed in as a customer do not change the customer's orders.
  */
 final readonly class CancelCheckout
 {
-    public function __construct(private BillingAccess $access, private BillingGateway $gateway) {}
+    public function __construct(private BillingAccess $access, private BillingGateway $gateway, private SupportSession $support) {}
 
     /**
      * @return bool whether this call cancelled it
      *
-     * @throws AuthorizationException without platform.billing.manage
+     * @throws AuthorizationException without platform.billing.manage, or in a support session
      * @throws CheckoutRefused checkout_not_found · not_cancellable
      */
     public function handle(User $actor, string $checkoutUlid): bool
     {
+        $this->support->forbid();
         $this->access->authorize($actor);
 
         if (! DB::table('billing_checkouts')->where('ulid', $checkoutUlid)->exists()) {

@@ -9,19 +9,15 @@ use App\Modules\Billing\Exceptions\QuoteRefused;
 use App\Modules\Billing\Support\BillingRefusal;
 use App\Modules\Billing\Support\CatalogSettings;
 use App\Modules\Billing\Support\CheckoutSwitch;
-use App\Modules\Billing\Support\Quote;
-use App\Modules\Billing\Support\QuoteLine;
 use App\Modules\Billing\Support\TransferAccount;
 use App\Modules\Identity\Models\User;
 use App\Modules\Identity\Support\SupportSession;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Shared\Billing\BillingCustomer;
-use App\Modules\Shared\Billing\CheckoutLine;
 use App\Modules\Shared\Billing\CheckoutRequest;
 use App\Modules\Shared\Billing\CheckoutSession;
 use App\Modules\Shared\Billing\GatewayUnavailable;
-use App\Modules\Shared\Billing\TaxCode;
 use App\Modules\Shared\Contracts\BillingGateway;
 use Carbon\CarbonImmutable;
 use Database\Seeders\BillingCatalogSeeder;
@@ -29,13 +25,14 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Random\Engine\Mt19937;
 use Random\Randomizer;
 
 /*
  * Opening a checkout (OpenCheckout) and cancelling one (CancelCheckout): a ready plan for a website
- * (a pending subscription with it), an order of services, a renewal paid early on a scheduled price. One
+ * (a pending subscription with it) and an order of services. One
  * transaction that locks the items, prices them under that lock, locks or creates the subscription and
  * writes the checkout with all its lines; the gateway after the commit. Every refusal is a plain reason
  * and leaves nothing behind. Run on the starting catalog the seeder copies from the canvas, with the plans
@@ -130,13 +127,79 @@ function ocRunning(string $code = 'plan.biz', int $site = 1): string
     return $ulid;
 }
 
-/** A renewal of plan.biz priced on price $priceId at $vnd a month (what the renewal run would hand over). */
-function ocRenewalQuote(int $priceId, int $vnd): Quote
+/** The id of plan.biz's price in force. */
+function ocPriceNow(string $code = 'plan.biz'): int
 {
-    return new Quote(
-        [new QuoteLine(new CheckoutLine('plan.biz', 'Website doanh nghiệp, tổ chức', 1, $vnd, 0, $vnd, TaxCode::Vat, 1000), ocItem('plan.biz'), $priceId)],
-        CatalogSettings::version(), CarbonImmutable::now(), null,
-    );
+    return (int) DB::table('billing_item_prices')->where('item_id', ocItem($code))->whereRaw('effective_from <= clock_timestamp()')
+        ->orderByDesc('effective_from')->value('id');
+}
+
+/**
+ * A checkout of subscription $subscriptionId written by hand (purpose $purpose, one plan.biz line on price
+ * $priceId at $vnd a month, VAT 10 %), open until $expires (an SQL expression); its reference.
+ */
+function ocCheckoutOf(int $subscriptionId, string $purpose, int $priceId, int $vnd, string $expires = "now() + interval '7 days'"): string
+{
+    $ulid = (string) Str::ulid();
+    DB::transaction(function () use ($ulid, $subscriptionId, $purpose, $priceId, $vnd, $expires): void {
+        $vat = intdiv($vnd * 1000 + 5_000, 10_000);
+        $id = DB::table('billing_checkouts')->insertGetId([
+            'ulid' => $ulid, 'code' => 'HAND'.Str::upper(Str::random(8)), 'tenant_id' => 1, 'site_id' => 1, 'subscription_id' => $subscriptionId,
+            'purpose' => $purpose, 'cycle' => 'monthly', 'net_vnd' => $vnd, 'vat_vnd' => $vat, 'amount_vnd' => $vnd + $vat, 'pricing_version' => 1,
+            'status' => 'open', 'gateway' => 'self', 'expires_at' => DB::raw($expires),
+        ]);
+        DB::table('billing_checkout_lines')->insert([
+            'checkout_id' => $id, 'item_id' => ocItem('plan.biz'), 'price_id' => $priceId, 'label' => 'Website doanh nghiệp, tổ chức', 'quantity' => 1,
+            'unit_price_vnd' => $vnd, 'net_vnd' => $vnd, 'tax_code' => 'vat', 'vat_rate_bp' => 1000,
+        ]);
+    });
+
+    return $ulid;
+}
+
+/** Website 1's pending plan.biz subscription with one checkout of it that expired unpaid: [subscription id, checkout reference]. */
+function ocExpiredFirstPlan(): array
+{
+    $subscription = (int) DB::table('subscriptions')->insertGetId([
+        'ulid' => (string) Str::ulid(), 'tenant_id' => 1, 'site_id' => 1, 'item_id' => ocItem('plan.biz'), 'kind' => 'plan', 'quantity' => 1,
+        'cycle' => 'monthly', 'price_id' => ocPriceNow(), 'status' => 'pending',
+    ]);
+    // created_at is the opening transaction's start (2124): a deadline 1 ms on, then wait for it to pass
+    $ulid = ocCheckoutOf($subscription, 'new', ocPriceNow(), 299_000, "now() + interval '1 millisecond'");
+    for ($i = 0; $i < 100 && ! DB::scalar('select expires_at < clock_timestamp() from billing_checkouts where ulid = ?', [$ulid]); $i++) {
+        usleep(2_000);
+    }
+    DB::table('billing_checkouts')->where('ulid', $ulid)->update(['status' => 'expired']);
+
+    return [$subscription, $ulid];
+}
+
+/** Marks the checkout $ulid paid by a transfer of $vnd; the database's refusal, or null when it took it. */
+function ocPay(string $ulid, int $vnd, string $ref = 'FT26345B', bool $applied = true): ?QueryException
+{
+    try {
+        DB::table('billing_checkouts')->where('ulid', $ulid)->update([
+            'status' => 'paid', 'gateway_ref' => $ref, 'received_vnd' => $vnd, 'paid_at' => now(), 'applied_at' => $applied ? now() : null,
+        ]);
+    } catch (QueryException $e) {
+        return $e;
+    }
+
+    return null;
+}
+
+/** Signs $member in on a session in which support staff act as them. */
+function ocSupportSession(User $member): void
+{
+    $session = app('session')->driver();
+    request()->setLaravelSession($session);
+    auth()->login($member);
+    app(SupportSession::class)->start(User::factory()->create(), $member, 1, 'Hỗ trợ kiểm tra thanh toán', now()->addMinutes(30));
+    app()->rebinding('request', function ($app, Request $request) use ($session): void {
+        if (! $request->hasSession()) {
+            $request->setLaravelSession($session);
+        }
+    });
 }
 
 /** @return array{checkouts: int, subscriptions: int, lines: int, open: int} */
@@ -148,10 +211,13 @@ function ocCounts(): array
     ];
 }
 
-/** A gateway that answers as $answer says (a session, or the exception thrown), keyed $key; it keeps what it was asked. */
-function ocGateway(string $key = 'self', ?Throwable $answer = null): BillingGateway
+/**
+ * A gateway that answers as $answer says (a session, or the exception thrown), keyed $key, after running
+ * $then with the request when given; it keeps what it was asked.
+ */
+function ocGateway(string $key = 'self', ?Throwable $answer = null, ?Closure $then = null): BillingGateway
 {
-    $gateway = new class($key, $answer) implements BillingGateway
+    $gateway = new class($key, $answer, $then) implements BillingGateway
     {
         /** @var list<CheckoutRequest> */
         public array $opened = [];
@@ -159,7 +225,7 @@ function ocGateway(string $key = 'self', ?Throwable $answer = null): BillingGate
         /** @var list<string> */
         public array $cancelled = [];
 
-        public function __construct(private string $gatewayKey, private ?Throwable $answer) {}
+        public function __construct(private string $gatewayKey, private ?Throwable $answer, private ?Closure $then) {}
 
         public function key(): string
         {
@@ -174,6 +240,9 @@ function ocGateway(string $key = 'self', ?Throwable $answer = null): BillingGate
         public function openCheckout(CheckoutRequest $request): CheckoutSession
         {
             $this->opened[] = $request;
+            if ($this->then !== null) {
+                ($this->then)($request);
+            }
             if ($this->answer !== null) {
                 throw $this->answer;
             }
@@ -283,24 +352,67 @@ it('refuses before writing anything an amount a VietQR transfer cannot carry, a 
         ->and(ocCounts())->toBe(['checkouts' => 1, 'subscriptions' => 0, 'lines' => 1, 'open' => 1]);   // the 9 000 order only
 });
 
-it('opens one checkout per subscription at a time, and reuses the pending subscription once staff cancel it', function (): void {
+it('opens one checkout per subscription at a time; cancelling it cancels the pending plan it was buying, and the next one starts afresh', function (): void {
     $staff = ocStaff();
     $first = app(OpenCheckout::class)->plan($staff, 'SITEA000000000000000000001', 'plan.biz', 'monthly', OC_RETURN);
+    $firstPlan = DB::table('subscriptions')->sole();
 
     expect(ocRefusal(fn () => app(OpenCheckout::class)->plan($staff, 'SITEA000000000000000000001', 'plan.ind', 'yearly', OC_RETURN)))
         ->toBe(CheckoutRefused::OPEN_EXISTS);
 
     expect(app(CancelCheckout::class)->handle($staff, $first->ulid))->toBeTrue()
-        ->and(app(CancelCheckout::class)->handle($staff, $first->ulid))->toBeFalse();               // cancelled already: nothing written
+        ->and(app(CancelCheckout::class)->handle($staff, $first->ulid))->toBeFalse()                // cancelled already: nothing written
+        ->and(DB::table('subscriptions')->where('id', $firstPlan->id)->value('status'))->toBe('cancelled');
 
     $second = app(OpenCheckout::class)->plan($staff, 'SITEA000000000000000000001', 'plan.ind', 'yearly', OC_RETURN);
-    $subscription = DB::table('subscriptions')->sole();
+    $subscription = DB::table('subscriptions')->where('status', 'pending')->sole();
 
     expect(DB::table('billing_checkouts')->where('ulid', $second->ulid)->value('subscription_id'))->toBe($subscription->id)
+        ->and($subscription->id)->not->toBe($firstPlan->id)
         ->and([$subscription->status, (int) $subscription->item_id, $subscription->cycle])->toBe(['pending', ocItem('plan.ind'), 'yearly'])
         ->and($second->amountVnd)->toBe((int) DB::table('billing_checkouts')->where('ulid', $second->ulid)->value('amount_vnd'))
         ->and(DB::table('billing_checkouts')->where('ulid', $first->ulid)->value('status'))->toBe('cancelled')
-        ->and(DB::table('audit_logs')->where('action', 'billing.checkout.cancelled')->count())->toBe(1);
+        ->and(DB::table('audit_logs')->where('action', 'billing.checkout.cancelled')->value('meta'))->toContain('"subscription_cancelled": true');
+});
+
+it('cancels an expired, unpaid checkout of the pending plan before opening the next one, so a late transfer can no longer pay it', function (): void {
+    $staff = ocStaff();
+    $gateway = ocGateway();
+    [$subscription, $late] = ocExpiredFirstPlan();
+
+    $opened = app(OpenCheckout::class)->plan($staff, 'SITEA000000000000000000001', 'plan.ind', 'yearly', OC_RETURN);
+    $plan = DB::table('subscriptions')->sole();
+
+    expect(DB::table('billing_checkouts')->where('ulid', $late)->value('status'))->toBe('cancelled')
+        ->and([(int) $plan->id, $plan->status, (int) $plan->item_id, $plan->cycle])->toBe([$subscription, 'pending', ocItem('plan.ind'), 'yearly'])
+        ->and((int) DB::table('billing_checkouts')->where('ulid', $opened->ulid)->value('subscription_id'))->toBe($subscription)
+        ->and($gateway->cancelled)->toBe([$late])
+        ->and(DB::table('audit_logs')->where('action', 'billing.checkout.replaced')->count())->toBe(1)
+        ->and(ocCounts()['open'])->toBe(1);
+
+    $refused = ocPay($late, 328_900);
+    expect($refused?->errorInfo[0])->toBe('23514')
+        ->and($refused?->getMessage())->toContain('cannot move from cancelled to paid')
+        ->and(DB::table('billing_checkouts')->where('ulid', $late)->value('status'))->toBe('cancelled');
+});
+
+it('refuses in plain words when the subscription gets another open checkout at the moment its own is written', function (): void {
+    $staff = ocStaff();
+    [$subscription] = ocExpiredFirstPlan();
+    $fired = false;
+    DB::connection()->beforeExecuting(function (string $query) use (&$fired, $subscription): void {
+        if ($fired || ! str_starts_with(ltrim($query), 'insert into billing_checkouts (ulid, code, tenant_id')) {
+            return;
+        }
+        $fired = true;
+        ocCheckoutOf($subscription, 'new', ocPriceNow(), 299_000);                                // in the same transaction: the key fails at once
+    });
+
+    expect(ocRefusal(fn () => app(OpenCheckout::class)->plan($staff, 'SITEA000000000000000000001', 'plan.biz', 'monthly', OC_RETURN)))
+        ->toBe(CheckoutRefused::OPEN_EXISTS)
+        ->and($fired)->toBeTrue()
+        ->and(ocCounts()['open'])->toBe(0)
+        ->and(DB::table('billing_checkouts')->where('status', 'expired')->count())->toBe(1);       // all rolled back
 });
 
 it('refuses a new plan for a website that pays for one already: that is a plan change', function (): void {
@@ -337,8 +449,6 @@ it('refuses who may not pay: a member without billing.manage, a member of anothe
         ->and($plan($nobody))->toThrow(AuthorizationException::class)
         ->and(fn () => app(OpenCheckout::class)->services($nobody, 'SITEA000000000000000000001', ['service.write' => 1], null, OC_RETURN))
         ->toThrow(AuthorizationException::class)
-        ->and(fn () => app(OpenCheckout::class)->renewal($owner, ocRunning(), ocRenewalQuote(1, 299_000), OC_RETURN))
-        ->toThrow(AuthorizationException::class)
         ->and(ocCounts()['checkouts'])->toBe(0);
 
     $opened = app(OpenCheckout::class)->services($owner, 'SITEA000000000000000000001', ['service.write' => 1], null, OC_RETURN);
@@ -346,22 +456,40 @@ it('refuses who may not pay: a member without billing.manage, a member of anothe
         ->and(DB::table('billing_checkouts')->where('ulid', $opened->ulid)->value('status'))->toBe('open');
 });
 
+it('tells only staff that a website is not in use, and opens nothing for a customer in the trash', function (): void {
+    DB::table('platform_settings')->insert(['group_name' => 'billing', 'key' => CheckoutSwitch::KEY, 'value' => 'true', 'created_at' => now(), 'updated_at' => now()]);
+    $staff = ocStaff();
+    $owner = blockLibraryUser(1, 'owner');
+    $unknown = (string) Str::ulid();
+
+    expect(fn () => app(OpenCheckout::class)->plan($owner, $unknown, 'plan.biz', 'monthly', OC_RETURN))->toThrow(AuthorizationException::class)
+        ->and(ocRefusal(fn () => app(OpenCheckout::class)->plan($staff, $unknown, 'plan.biz', 'monthly', OC_RETURN)))->toBe(CheckoutRefused::SITE_NOT_FOUND);
+
+    DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->update(['deleted_at' => now()]);
+    expect(ocRefusal(fn () => app(OpenCheckout::class)->plan($staff, 'SITEA000000000000000000001', 'plan.biz', 'monthly', OC_RETURN)))
+        ->toBe(CheckoutRefused::SITE_NOT_FOUND)
+        ->and(fn () => app(OpenCheckout::class)->services($owner, 'SITEA000000000000000000001', ['service.write' => 1], null, OC_RETURN))
+        ->toThrow(AuthorizationException::class)
+        ->and(ocCounts())->toBe(['checkouts' => 0, 'subscriptions' => 0, 'lines' => 0, 'open' => 0]);
+});
+
 it('never opens a checkout while support staff are signed in as the customer', function (): void {
     DB::table('platform_settings')->insert(['group_name' => 'billing', 'key' => CheckoutSwitch::KEY, 'value' => 'true', 'created_at' => now(), 'updated_at' => now()]);
     $owner = blockLibraryUser(1, 'owner');
-    $session = app('session')->driver();
-    request()->setLaravelSession($session);
-    auth()->login($owner);
-    app(SupportSession::class)->start(User::factory()->create(), $owner, 1, 'Hỗ trợ kiểm tra thanh toán', now()->addMinutes(30));
-    app()->rebinding('request', function ($app, Request $request) use ($session): void {
-        if (! $request->hasSession()) {
-            $request->setLaravelSession($session);
-        }
-    });
+    ocSupportSession($owner);
 
     expect(fn () => app(OpenCheckout::class)->plan($owner, 'SITEA000000000000000000001', 'plan.biz', 'monthly', OC_RETURN))
         ->toThrow(AuthorizationException::class, __('admin.support.locked'))
         ->and(ocCounts()['checkouts'])->toBe(0);
+});
+
+it('never cancels a checkout in a support session, even for a member who is staff too', function (): void {
+    $staff = ocStaff();
+    $opened = app(OpenCheckout::class)->services($staff, 'SITEA000000000000000000001', ['service.write' => 1], null, OC_RETURN);
+    ocSupportSession($staff);
+
+    expect(fn () => app(CancelCheckout::class)->handle($staff, $opened->ulid))->toThrow(AuthorizationException::class, __('admin.support.locked'))
+        ->and(DB::table('billing_checkouts')->where('ulid', $opened->ulid)->value('status'))->toBe('open');
 });
 
 it('keeps the checkout open with its lines when the gateway does not answer after the commit', function (): void {
@@ -381,11 +509,40 @@ it('cancels the checkout it just opened when the gateway refuses it, and says wh
         ->toBe(CheckoutRefused::TRANSFER_ACCOUNT_MISSING)
         ->and($gateway->opened)->toHaveCount(1)
         ->and(ocCounts()['open'])->toBe(0)
-        ->and(DB::table('billing_checkouts')->value('status'))->toBe('cancelled');
+        ->and(DB::table('billing_checkouts')->value('status'))->toBe('cancelled')
+        ->and(DB::table('subscriptions')->value('status'))->toBe('cancelled');
 
     ocGateway();
     app(OpenCheckout::class)->plan($staff, 'SITEA000000000000000000001', 'plan.biz', 'monthly', OC_RETURN);
     expect(ocCounts()['open'])->toBe(1);
+});
+
+it('withdraws the checkout it just opened when the gateway fails in any other way, and throws that failure as it came', function (): void {
+    $gateway = ocGateway('self', new RuntimeException('the gateway broke'));
+
+    expect(fn () => app(OpenCheckout::class)->plan(ocStaff(), 'SITEA000000000000000000001', 'plan.biz', 'monthly', OC_RETURN))
+        ->toThrow(RuntimeException::class, 'the gateway broke')
+        ->and(ocCounts()['open'])->toBe(0)
+        ->and(DB::table('billing_checkouts')->value('status'))->toBe('cancelled')
+        ->and(DB::table('subscriptions')->value('status'))->toBe('cancelled')
+        ->and($gateway->cancelled)->toBe([(string) DB::table('billing_checkouts')->value('ulid')])
+        ->and(DB::table('audit_logs')->where('action', 'billing.checkout.withdrawn')->count())->toBe(1);
+});
+
+it('still says why the gateway refused when the checkout cannot be withdrawn, and logs its order code for staff', function (): void {
+    Log::spy();
+    $code = null;
+    // a transfer paid the checkout before the gateway's refusal came back: a paid checkout is never cancelled
+    ocGateway('self', new CheckoutRefused(CheckoutRefused::TRANSFER_ACCOUNT_MISSING), function (CheckoutRequest $request) use (&$code): void {
+        $code = $request->code;
+        expect(ocPay($request->checkoutUlid, $request->amountVnd))->toBeNull();
+    });
+
+    expect(ocRefusal(fn () => app(OpenCheckout::class)->services(ocStaff(), 'SITEA000000000000000000001', ['service.write' => 1], null, OC_RETURN)))
+        ->toBe(CheckoutRefused::TRANSFER_ACCOUNT_MISSING)
+        ->and(DB::table('billing_checkouts')->value('status'))->toBe('paid');
+    Log::shouldHaveReceived('error')->once()->withArgs(fn (string $message, array $context): bool => $context['code'] === $code
+        && str_contains($context['error'], CheckoutRefused::NOT_CANCELLABLE));
 });
 
 it('checks the totals against the lines inside the Action, so a wrong line fails there and nothing is kept', function (): void {
@@ -435,25 +592,11 @@ it('draws another order code when the one drawn is taken', function (): void {
         ->and($next)->not->toBe($taken);
 });
 
-it('lets only an early renewal name a scheduled price, with the cycle of its subscription', function (): void {
-    $staff = ocStaff();
-    $subscription = ocRunning();
-    $scheduled = ocPrice('plan.biz', 349_000, 20);
-    $opened = app(OpenCheckout::class)->renewal($staff, $subscription, ocRenewalQuote($scheduled, 349_000), OC_RETURN);
-
-    $checkout = DB::table('billing_checkouts')->where('ulid', $opened->ulid)->first();
-    expect([$checkout->purpose, $checkout->cycle, (int) DB::table('billing_checkout_lines')->value('price_id')])->toBe(['renew', 'monthly', $scheduled])
-        ->and($opened->amountVnd)->toBe(383_900)
-        ->and(ocRefusal(fn () => app(OpenCheckout::class)->renewal($staff, $subscription, ocRenewalQuote($scheduled, 349_000), OC_RETURN)))
-        ->toBe(CheckoutRefused::OPEN_EXISTS)
-        ->and(ocRefusal(fn () => app(OpenCheckout::class)->renewal($staff, (string) Str::ulid(), ocRenewalQuote($scheduled, 349_000), OC_RETURN)))
-        ->toBe(CheckoutRefused::SUBSCRIPTION_NOT_RUNNING);
-});
-
 it('says in plain words why a scheduled price a checkout or a subscription holds is not cancelled, and cancels it once released', function (): void {
     $staff = ocStaff();
     $scheduled = ocPrice('plan.biz', 349_000, 20);
-    $opened = app(OpenCheckout::class)->renewal($staff, ocRunning(), ocRenewalQuote($scheduled, 349_000), OC_RETURN);
+    // a renewal paid early on the scheduled price, as the renewal run writes it
+    $held = ocCheckoutOf((int) DB::table('subscriptions')->where('ulid', ocRunning())->value('id'), 'renew', $scheduled, 349_000);
     $cancelPrice = function () use ($staff): ?string {
         try {
             app(CancelScheduledPrice::class)->handle($staff, 'plan.biz');
@@ -467,9 +610,10 @@ it('says in plain words why a scheduled price a checkout or a subscription holds
     expect($cancelPrice())->toBe(BillingRefusal::HELD_BY_CHECKOUT)
         ->and(__('admin.pricing_err_held_checkout'))->not->toBe('admin.pricing_err_held_checkout');
 
-    app(CancelCheckout::class)->handle($staff, $opened->ulid);
+    app(CancelCheckout::class)->handle($staff, $held);
     expect($cancelPrice())->toBeNull()
-        ->and(DB::table('billing_item_prices')->where('id', $scheduled)->value('cancelled_at'))->not->toBeNull();
+        ->and(DB::table('billing_item_prices')->where('id', $scheduled)->value('cancelled_at'))->not->toBeNull()
+        ->and(DB::table('subscriptions')->value('status'))->toBe('active');                       // a renewal's cancel leaves its plan running
 
     // a pending subscription may wait on a scheduled price too
     $again = ocPrice('plan.biz', 359_000, 25);
@@ -495,19 +639,11 @@ it('turns a payment the database refuses into a plain reason: less than due, or 
     $staff = ocStaff();
     $one = app(OpenCheckout::class)->services($staff, 'SITEA000000000000000000001', ['service.write' => 1], null, OC_RETURN);
     $two = app(OpenCheckout::class)->services($staff, 'SITEB000000000000000000001', ['service.write' => 1], null, OC_RETURN);
-    $pay = fn (string $ulid, int $vnd): ?string => (function () use ($ulid, $vnd): ?string {
-        try {
-            DB::table('billing_checkouts')->where('ulid', $ulid)->update([
-                'status' => 'paid', 'gateway_ref' => 'FT26345B', 'received_vnd' => $vnd, 'paid_at' => now(), 'applied_at' => now(),
-            ]);
-        } catch (QueryException $e) {
-            return BillingRefusal::checkout($e)?->reason;
-        }
-
-        return null;
-    })();
+    $pay = fn (string $ulid, int $vnd, bool $applied = true): ?string => ($e = ocPay($ulid, $vnd, applied: $applied)) === null ? null
+        : BillingRefusal::payment($e, $vnd, (int) DB::table('billing_checkouts')->where('ulid', $ulid)->value('amount_vnd'))?->reason ?? 'raw';
 
     expect($pay($one->ulid, $one->amountVnd - 1))->toBe(CheckoutRefused::UNDERPAID)
+        ->and($pay($one->ulid, $one->amountVnd, applied: false))->toBe('raw')                     // the same CHECK, another fault: never "underpaid"
         ->and($pay($one->ulid, $one->amountVnd))->toBeNull()
         ->and($pay($two->ulid, $two->amountVnd))->toBe(CheckoutRefused::REFERENCE_TAKEN)
         ->and((new CheckoutRefused(CheckoutRefused::UNDERPAID))->text())->not->toBe('billing.refusal.underpaid');

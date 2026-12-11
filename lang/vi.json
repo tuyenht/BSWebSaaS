@@ -10821,7 +10821,6 @@
     "billing.refusal.site_not_found": "Không tìm thấy website này. Có thể website đã bị xóa; vui lòng tải lại trang.",
     "billing.refusal.open_exists": "Đã có một đơn cho việc này đang chờ thanh toán. Hãy trả đơn đó, hoặc nhờ bộ phận hỗ trợ hủy đơn trước khi mở đơn mới.",
     "billing.refusal.already_subscribed": "Website này đang trả tiền cho một gói. Muốn đổi gói, hãy dùng chức năng đổi gói.",
-    "billing.refusal.subscription_not_running": "Thuê bao này đã kết thúc hoặc chưa bắt đầu, nên không gia hạn được.",
     "billing.refusal.not_cancellable": "Đơn này đã được thanh toán, nên không hủy được.",
     "billing.refusal.checkout_not_found": "Không tìm thấy đơn này. Vui lòng tải lại trang.",
     "billing.refusal.reference_taken": "Giao dịch chuyển khoản này đã dùng để trả một đơn khác. Vui lòng kiểm tra lại mã giao dịch.",

@@ -10821,7 +10821,6 @@
     "billing.refusal.site_not_found": "このウェブサイトが見つかりません。削除された可能性があります。ページを再読み込みしてください。",
     "billing.refusal.open_exists": "この内容の注文がすでに支払い待ちです。その注文をお支払いいただくか、新しい注文を作成する前にサポートに取り消しを依頼してください。",
     "billing.refusal.already_subscribed": "このウェブサイトはすでにプランを契約しています。プランを変更する場合は、プラン変更をご利用ください。",
-    "billing.refusal.subscription_not_running": "この契約は終了しているか、まだ開始していないため、更新できません。",
     "billing.refusal.not_cancellable": "この注文は支払い済みのため、取り消せません。",
     "billing.refusal.checkout_not_found": "この注文が見つかりません。ページを再読み込みしてください。",
     "billing.refusal.reference_taken": "この振込はすでに別の注文の支払いに使われています。振込の参照番号をご確認ください。",

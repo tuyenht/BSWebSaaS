@@ -20,9 +20,9 @@ use Throwable;
  * `billing.checkout_enabled` is off) · account_missing (the customer has no invoice details at the gateway
  * yet) · site_not_found · open_exists (a checkout for that subscription or website is waiting for payment
  * already, or was opened at the same moment: staff cancel it first) · already_subscribed (the website pays
- * for a plan already: changing it is a plan change) · subscription_not_running · not_cancellable (the
- * checkout is paid already) · checkout_not_found · reference_taken (that transfer already paid another checkout) ·
- * underpaid (less was received than is due).
+ * for a plan already: changing it is a plan change) · not_cancellable (the checkout is paid already) ·
+ * checkout_not_found · reference_taken (that transfer already paid another checkout) · underpaid (less
+ * was received than is due).
  */
 final class CheckoutRefused extends RuntimeException
 {
@@ -43,8 +43,6 @@ final class CheckoutRefused extends RuntimeException
     public const string OPEN_EXISTS = 'open_exists';
 
     public const string ALREADY_SUBSCRIBED = 'already_subscribed';
-
-    public const string SUBSCRIPTION_NOT_RUNNING = 'subscription_not_running';
 
     public const string NOT_CANCELLABLE = 'not_cancellable';
 

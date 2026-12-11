@@ -10821,7 +10821,6 @@
     "billing.refusal.site_not_found": "This website cannot be found. It may have been removed; please reload the page.",
     "billing.refusal.open_exists": "An order for this is already waiting for payment. Pay that order, or ask support to cancel it before opening a new one.",
     "billing.refusal.already_subscribed": "This website already pays for a plan. To switch plans, use the plan change instead.",
-    "billing.refusal.subscription_not_running": "This subscription has ended or has not started yet, so it cannot be renewed.",
     "billing.refusal.not_cancellable": "This order has been paid, so it cannot be cancelled.",
     "billing.refusal.checkout_not_found": "This order cannot be found. Please reload the page.",
     "billing.refusal.reference_taken": "This bank transfer has already paid another order. Please check the transfer reference.",

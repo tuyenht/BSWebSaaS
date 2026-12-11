@@ -10821,7 +10821,6 @@
     "billing.refusal.site_not_found": "找不到此网站，可能已被删除；请刷新页面。",
     "billing.refusal.open_exists": "此项已有一笔订单在等待付款。请支付该订单，或在创建新订单前请客服取消它。",
     "billing.refusal.already_subscribed": "此网站已在付费使用某个套餐。如需更换套餐，请使用更换套餐功能。",
-    "billing.refusal.subscription_not_running": "此订阅已结束或尚未开始，无法续费。",
     "billing.refusal.not_cancellable": "此订单已付款，无法取消。",
     "billing.refusal.checkout_not_found": "找不到此订单。请刷新页面。",
     "billing.refusal.reference_taken": "这笔转账已用于支付另一笔订单。请核对转账参考号。",

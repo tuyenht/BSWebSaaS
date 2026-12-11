@@ -24,9 +24,18 @@ use PgSql\Connection;
  *   does not block), does not see that subscription, inserts its own, waits on the one-plan-per-website
  *   key until the other commits, and is refused in plain words (open_exists) — never a deadlock, never a
  *   raw 23505.
- * - An early renewal holding a scheduled price while staff cancel that price: the renewal's lines hold
- *   the item and the price; the cancel waits on the item lock until the renewal commits, then the
- *   held-price guard refuses it with its reason. Once staff cancel the checkout, the price cancel passes.
+ * - The same when the other session wrote an ACTIVE plan for the website: the website pays for a plan
+ *   now, so the refusal says so (already_subscribed), not that a checkout waits.
+ * - Two checkouts for a website whose pending plan exists: the other session holds that subscription FOR
+ *   UPDATE and writes its checkout; ours waits on the subscription, then sees the checkout and is refused
+ *   (open_exists).
+ * - Staff cancelling a scheduled price while a checkout is opened: the cancel holds the item FOR UPDATE;
+ *   ours waits on the item lock, then prices at the price in force (the cancelled one is never named),
+ *   with no raw error.
+ * - A renewal paid early (written by hand, as the renewal run will) holding a scheduled price while staff
+ *   cancel that price: the renewal's lines hold the item and the price; the cancel waits on the item lock
+ *   until the renewal commits, then the held-price guard refuses it with its reason. Once staff cancel the
+ *   checkout, the price cancel passes.
  *
  * The other session commits only once Postgres shows ours waiting on it (pg_locks), and ours starts only
  * once the other's insert is done (an advisory mark taken after it), so no sleep decides the order. Each
@@ -182,6 +191,99 @@ it('refuses in plain words a second checkout for a website whose plan another se
         ->and($refusal)->toBe(CheckoutRefused::OPEN_EXISTS)
         ->and(DB::table('subscriptions')->pluck('ulid')->all())->toBe([$subUlid])
         ->and(DB::table('billing_checkouts')->count())->toBe(1);
+});
+
+it('refuses in plain words a plan for a website another session has just made pay for one', function (): void {
+    $staff = corStaff();
+    $item = (int) DB::table('billing_items')->where('code', 'plan.biz')->value('id');
+    $price = (int) DB::table('billing_item_prices')->where('item_id', $item)->whereRaw('effective_from <= clock_timestamp()')->orderByDesc('effective_from')->value('id');
+    $subUlid = (string) Str::ulid();
+    $rival = corSession();
+
+    try {
+        corRivalWrites($rival, <<<SQL
+            INSERT INTO subscriptions (ulid, tenant_id, site_id, item_id, kind, quantity, cycle, price_id, status, current_period_start, current_period_end)
+            VALUES ('{$subUlid}', 1, 1, {$item}, 'plan', 1, 'monthly', {$price}, 'active', now() - interval '1 day', now() + interval '29 days')
+            SQL);
+
+        $refusal = null;
+        try {
+            app(OpenCheckout::class)->plan($staff, 'SITEA000000000000000000001', 'plan.biz', 'monthly', 'https://a.test/admin/thanh-toan');
+        } catch (CheckoutRefused $e) {
+            $refusal = $e->reason;
+        }
+        $errors = corRivalErrors($rival);
+    } finally {
+        pg_close($rival);
+    }
+
+    expect($errors)->toBe([])
+        ->and($refusal)->toBe(CheckoutRefused::ALREADY_SUBSCRIBED)
+        ->and(DB::table('subscriptions')->pluck('ulid')->all())->toBe([$subUlid])
+        ->and(DB::table('billing_checkouts')->count())->toBe(0);
+});
+
+it('refuses in plain words a second checkout for a pending plan another session is opening one for', function (): void {
+    $staff = corStaff();
+    $item = (int) DB::table('billing_items')->where('code', 'plan.biz')->value('id');
+    $price = (int) DB::table('billing_item_prices')->where('item_id', $item)->whereRaw('effective_from <= clock_timestamp()')->orderByDesc('effective_from')->value('id');
+    $subUlid = (string) Str::ulid();
+    DB::table('subscriptions')->insert([
+        'ulid' => $subUlid, 'tenant_id' => 1, 'site_id' => 1, 'item_id' => $item, 'kind' => 'plan', 'quantity' => 1, 'cycle' => 'monthly',
+        'price_id' => $price, 'status' => 'pending',
+    ]);
+    $rival = corSession();
+
+    try {
+        // the opener's order: the item (KEY SHARE), the subscription (FOR UPDATE), then the checkout
+        corRivalWrites($rival, <<<SQL
+            SELECT id FROM billing_items WHERE id = {$item} FOR KEY SHARE;
+            SELECT id FROM subscriptions WHERE ulid = '{$subUlid}' FOR UPDATE;
+            SQL.corCheckoutSql($subUlid, 'new', $item, $price, 299_000));
+
+        $refusal = null;
+        try {
+            app(OpenCheckout::class)->plan($staff, 'SITEA000000000000000000001', 'plan.biz', 'monthly', 'https://a.test/admin/thanh-toan');
+        } catch (CheckoutRefused $e) {
+            $refusal = $e->reason;
+        }
+        $errors = corRivalErrors($rival);
+    } finally {
+        pg_close($rival);
+    }
+
+    expect($errors)->toBe([])
+        ->and($refusal)->toBe(CheckoutRefused::OPEN_EXISTS)
+        ->and(DB::table('subscriptions')->pluck('ulid')->all())->toBe([$subUlid])
+        ->and(DB::table('billing_checkouts')->count())->toBe(1);
+});
+
+it('opens a checkout at the price in force once staff have cancelled a scheduled price of the item at that moment', function (): void {
+    $staff = corStaff();
+    $item = (int) DB::table('billing_items')->where('code', 'plan.biz')->value('id');
+    $now = (int) DB::table('billing_item_prices')->where('item_id', $item)->whereRaw('effective_from <= clock_timestamp()')->orderByDesc('effective_from')->value('id');
+    $scheduled = (int) DB::connection('pgsql_admin')->table('billing_item_prices')->insertGetId([
+        'item_id' => $item, 'effective_from' => DB::raw("clock_timestamp() + interval '20 days'"), 'price_vnd' => 349_000, 'yearly_months' => 10, 'apply_to' => 'renewal',
+    ]);
+    $rival = corSession();
+
+    try {
+        // CancelScheduledPrice's order: the item FOR UPDATE, then its price
+        corRivalWrites($rival, <<<SQL
+            SELECT id FROM billing_items WHERE id = {$item} FOR UPDATE;
+            UPDATE billing_item_prices SET cancelled_at = now() WHERE id = {$scheduled}
+            SQL);
+
+        $opened = app(OpenCheckout::class)->plan($staff, 'SITEA000000000000000000001', 'plan.biz', 'monthly', 'https://a.test/admin/thanh-toan');
+        $errors = corRivalErrors($rival);
+    } finally {
+        pg_close($rival);
+    }
+
+    expect($errors)->toBe([])
+        ->and(DB::table('billing_item_prices')->where('id', $scheduled)->value('cancelled_at'))->not->toBeNull()
+        ->and((int) DB::table('billing_checkout_lines')->sole()->price_id)->toBe($now)
+        ->and($opened->amountVnd)->toBe(328_900);
 });
 
 it('refuses to cancel a scheduled price an early renewal is holding at that moment, then cancels it once the checkout is cancelled', function (): void {

@@ -6,6 +6,7 @@ namespace App\Modules\Billing\Support;
 
 use App\Modules\Billing\Exceptions\CheckoutRefused;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
 use PDOException;
 use Throwable;
 
@@ -14,11 +15,15 @@ use Throwable;
  * through the exception's text()), instead of a raw error. Only PostgreSQL's first line is read for the
  * constraint's name or a guard's message, never the key values or the SQL after it.
  *
- *  - 23505 on billing_checkouts_one_open_per_subscription or subscriptions_one_plan_per_site: another
- *    checkout for the same subscription or website was opened at the same moment (open_exists).
- *  - 23505 on billing_checkouts_gateway_ref_unique: the transfer's reference already paid another checkout
- *    (reference_taken).
- *  - 23514 on billing_checkouts_paid_check: the amount received is less than the amount due (underpaid).
+ *  - Opening (checkout()): 23505 on billing_checkouts_one_open_per_subscription: another checkout for the
+ *    same subscription was opened at the same moment (open_exists). 23505 on subscriptions_one_plan_per_site:
+ *    another plan for the website was written at the same moment; the row that won is read again, so a
+ *    website that now pays for a plan hears already_subscribed and one whose plan waits for its checkout
+ *    hears open_exists.
+ *  - Paying (payment()): 23505 on billing_checkouts_gateway_ref_unique: the transfer's reference already
+ *    paid another checkout (reference_taken). 23514 on billing_checkouts_paid_check only when the amount
+ *    received is less than the amount due (underpaid): that CHECK also fails a paid row without its times
+ *    or reference, a fault that stays a raw error so it is reported, never shown as a short payment.
  *  - The held-price guard's two messages («is held by a running subscription», «is held by a checkout»):
  *    a scheduled price a subscription or a checkout holds is not cancelled. Matched by the message, never
  *    by 23514 alone, which every other CHECK raises too.
@@ -73,13 +78,34 @@ final class BillingRefusal
         };
     }
 
-    /** The checkout refusal a database error stands for, or null when it is none of those above. */
-    public static function checkout(Throwable $e): ?CheckoutRefused
+    /**
+     * The refusal a database error of opening a checkout for website $siteId stands for, or null when it is
+     * none of those above. Called after the failed transaction rolled back: the plan subscription that won
+     * the website's key is committed by then and read here.
+     */
+    public static function checkout(Throwable $e, int $siteId): ?CheckoutRefused
     {
         $reason = match ([self::sqlState($e), self::constraint($e)]) {
-            ['23505', 'billing_checkouts_one_open_per_subscription'], ['23505', 'subscriptions_one_plan_per_site'] => CheckoutRefused::OPEN_EXISTS,
+            ['23505', 'billing_checkouts_one_open_per_subscription'] => CheckoutRefused::OPEN_EXISTS,
+            ['23505', 'subscriptions_one_plan_per_site'] => in_array(DB::scalar(<<<'SQL'
+                select status from subscriptions
+                where site_id = ? and kind = 'plan' and status in ('pending', 'active', 'past_due')
+                SQL, [$siteId]), ['active', 'past_due'], true) ? CheckoutRefused::ALREADY_SUBSCRIBED : CheckoutRefused::OPEN_EXISTS,
+            default => null,
+        };
+
+        return $reason === null ? null : new CheckoutRefused($reason, $e);
+    }
+
+    /**
+     * The refusal a database error of marking a checkout paid stands for ($receivedVnd received against
+     * $amountVnd due), or null when it is none of those above.
+     */
+    public static function payment(Throwable $e, int $receivedVnd, int $amountVnd): ?CheckoutRefused
+    {
+        $reason = match ([self::sqlState($e), self::constraint($e)]) {
             ['23505', 'billing_checkouts_gateway_ref_unique'] => CheckoutRefused::REFERENCE_TAKEN,
-            ['23514', 'billing_checkouts_paid_check'] => CheckoutRefused::UNDERPAID,
+            ['23514', 'billing_checkouts_paid_check'] => $receivedVnd < $amountVnd ? CheckoutRefused::UNDERPAID : null,
             default => null,
         };
 

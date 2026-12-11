@@ -171,17 +171,24 @@ final class BillingLocks
         return $row instanceof stdClass ? $row : null;
     }
 
-    /** The open checkout of a subscription, locked FOR UPDATE; null when there is none. */
-    public function openCheckoutOf(int $subscriptionId): ?stdClass
+    /**
+     * The checkouts of a subscription still waiting for payment, locked FOR UPDATE in id order: the open
+     * one, and every expired one (unpaid by its status, and still payable: a late transfer may pay it until
+     * it is cancelled).
+     *
+     * @return list<stdClass>
+     */
+    public function waitingCheckoutsOf(int $subscriptionId): array
     {
         $this->enter('checkout');
-        $row = DB::selectOne(<<<'SQL'
-            select id, ulid, code, status from billing_checkouts
-            where subscription_id = ? and status = 'open'
+        $rows = DB::select(<<<'SQL'
+            select id, ulid, code, purpose, status, amount_vnd from billing_checkouts
+            where subscription_id = ? and status in ('open', 'expired')
+            order by id
             for update
             SQL, [$subscriptionId]);
 
-        return $row instanceof stdClass ? $row : null;
+        return array_values(array_filter($rows, static fn (mixed $row): bool => $row instanceof stdClass));
     }
 
     /**

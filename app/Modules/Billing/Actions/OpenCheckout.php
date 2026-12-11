@@ -8,6 +8,7 @@ use App\Modules\Billing\Exceptions\CheckoutRefused;
 use App\Modules\Billing\Exceptions\QuoteRefused;
 use App\Modules\Billing\Gateways\VietQrPayload;
 use App\Modules\Billing\Support\BillingAccess;
+use App\Modules\Billing\Support\BillingAccounts;
 use App\Modules\Billing\Support\BillingLocks;
 use App\Modules\Billing\Support\BillingRefusal;
 use App\Modules\Billing\Support\Catalog;
@@ -31,10 +32,12 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use LogicException;
 use Random\Randomizer;
 use stdClass;
+use Throwable;
 
 /**
  * Opens a checkout: what a website's customer is asked to pay, by bank transfer with its order code
@@ -44,25 +47,29 @@ use stdClass;
  * owner do not pay or order in the customer's name.
  *
  * What is bought: a ready plan for the website (purpose `new`: the plan subscription is created `pending`,
- * or the pending one is pointed at this plan; free plans are never sold, so never get a subscription), an
- * order of services (purpose `service`: no subscription), or, for staff and the renewal run, a renewal of
- * a running subscription priced elsewhere (purpose `renew`: the only checkout whose lines may name a price
- * scheduled but not yet in force: a renewal paid early).
+ * or the pending one is pointed at this plan; free plans are never sold, so never get a subscription), or
+ * an order of services (purpose `service`: no subscription). Both are priced here from the catalog, at the
+ * prices in force. Renewals are priced and opened by the renewal run, not here.
  *
  * One transaction (BillingLocks, READ COMMITTED): the items are locked first (FOR KEY SHARE, ascending id,
  * so no price of theirs is scheduled or cancelled meanwhile), then priced under that lock (the quote:
  * every price in force at that instant, the catalog version recorded as pricing_version), then the
- * subscription FOR UPDATE, then the checkout and ALL its lines (ascending item id) are inserted. Before the
- * insert it refuses, leaving nothing behind: a gateway this app does not open checkouts at (whmcs), a 0 ₫
- * total, no bank account to receive the money, an amount VietQR cannot carry (over 13 digits), a customer
- * with no invoice details at the gateway, a website that pays for a plan already, and a checkout already
- * waiting for the subscription (one at a time: staff cancel it first). The totals are checked against the
- * lines before the transaction ends (SET CONSTRAINTS … IMMEDIATE), so a wrong line fails here.
+ * subscription FOR UPDATE with its checkouts still waiting for payment, then the checkout and ALL its
+ * lines (ascending item id) are inserted. Before the insert it refuses, leaving nothing behind: a gateway
+ * this app does not open checkouts at (whmcs), a 0 ₫ total, no bank account to receive the money, an
+ * amount VietQR cannot carry (over 13 digits), a customer with no invoice details at the gateway, a website
+ * that pays for a plan already, and an open checkout of the subscription (one at a time: staff cancel it
+ * first). An expired checkout of the subscription is still payable by a late transfer, so it is cancelled
+ * in the same transaction (its prices released; the gateway told after the commit), never left payable
+ * beside the new one. The totals are checked against the lines before the transaction ends (SET
+ * CONSTRAINTS … IMMEDIATE), so a wrong line fails here.
  *
  * The gateway is asked after the commit, never inside the transaction. When it does not answer
- * (GatewayUnavailable) the checkout stays open with its lines and the result has no session; when it
- * refuses (CheckoutRefused) the checkout just opened is cancelled again, so no refusal leaves an open
- * checkout blocking the next attempt, and the refusal is thrown in plain words.
+ * (GatewayUnavailable) the checkout stays open with its lines and the result has no session. When it
+ * refuses (CheckoutRefused) or fails in any other way, the checkout just opened is withdrawn (cancelled,
+ * with the pending plan it alone was buying), so nothing blocks the next attempt, and the refusal or error
+ * is thrown as it came; a withdrawal that fails too is logged with the order code, and the gateway's
+ * answer is still what the caller gets.
  *
  * Called outside any database transaction: a website request runs inside its tenancy's transaction, so the
  * customer's screen calls this after leaving it (the authorization enters the website's tenancy itself).
@@ -82,6 +89,7 @@ final readonly class OpenCheckout
 
     public function __construct(
         private BillingAccess $access,
+        private BillingAccounts $accounts,
         private BillingGateway $gateway,
         private SupportSession $support,
         private Tenancy $tenancy,
@@ -99,11 +107,10 @@ final readonly class OpenCheckout
      */
     public function plan(User $actor, string $siteUlid, string $planCode, string $cycle, string $returnUrl, string $locale = 'vi'): OpenedCheckout
     {
-        $site = $this->site($siteUlid);
-        $this->authorize($actor, $site['id']);
+        $site = $this->authorizedSite($actor, $siteUlid);
 
         return $this->open($actor, $site, [$planCode], fn (): Quote => $this->plans->plan($planCode, $cycle, $locale),
-            function (BillingLocks $locks, Quote $quote) use ($site, $cycle): array {
+            static function (BillingLocks $locks, Quote $quote) use ($actor, $site, $cycle): array {
                 $line = $quote->lines[0] ?? throw new LogicException('A plan quote has its plan line.');
                 $subscription = $locks->sitePlanSubscription($site['id']);
                 if ($subscription === null) {
@@ -113,15 +120,24 @@ final readonly class OpenCheckout
                         returning id
                         SQL, [(string) Str::ulid(), $site['tenant'], $site['id'], $line->itemId, $cycle, $line->priceId]);
 
-                    return ['purpose' => 'new', 'subscription' => Cast::int(is_object($id) ? ($id->id ?? null) : null), 'cycle' => $cycle];
+                    return ['purpose' => 'new', 'subscription' => Cast::int(is_object($id) ? ($id->id ?? null) : null), 'cycle' => $cycle, 'replaced' => []];
                 }
 
                 if ($subscription->status !== 'pending') {
                     throw new CheckoutRefused(CheckoutRefused::ALREADY_SUBSCRIBED);
                 }
                 $subscriptionId = Cast::int($subscription->id);
-                if ($locks->openCheckoutOf($subscriptionId) !== null) {
-                    throw new CheckoutRefused(CheckoutRefused::OPEN_EXISTS);
+                $waiting = $locks->waitingCheckoutsOf($subscriptionId);
+                foreach ($waiting as $checkout) {
+                    if ($checkout->status === 'open') {
+                        throw new CheckoutRefused(CheckoutRefused::OPEN_EXISTS);
+                    }
+                }
+                // expired, never paid, and still payable by a late transfer: cancelled before this one opens
+                $replaced = [];
+                foreach ($waiting as $checkout) {
+                    CheckoutCancellation::cancel($actor, $checkout, null, 'billing.checkout.replaced');
+                    $replaced[] = Cast::string($checkout->ulid);
                 }
                 // nothing paid yet: the pending subscription follows what this checkout sells
                 DB::update(
@@ -129,7 +145,7 @@ final readonly class OpenCheckout
                     [$line->itemId, $line->priceId, $cycle, $subscriptionId],
                 );
 
-                return ['purpose' => 'new', 'subscription' => $subscriptionId, 'cycle' => $cycle];
+                return ['purpose' => 'new', 'subscription' => $subscriptionId, 'cycle' => $cycle, 'replaced' => $replaced];
             }, $returnUrl, $locale);
     }
 
@@ -145,67 +161,31 @@ final readonly class OpenCheckout
      */
     public function services(User $actor, string $siteUlid, array $items, ?int $commitmentMonths, string $returnUrl, string $locale = 'vi'): OpenedCheckout
     {
-        $site = $this->site($siteUlid);
-        $this->authorize($actor, $site['id']);
+        $site = $this->authorizedSite($actor, $siteUlid);
+        // an item code always has a dot (`service.write`: SaveItem, the seeder and the plan listener make no
+        // other), so it is never an integer key; an integer key names no item and the quote refuses it
         $codes = array_values(array_filter(array_keys($items), is_string(...)));
 
         return $this->open($actor, $site, $codes, fn (): Quote => $this->orders->handle($items, $commitmentMonths, $locale),
-            static fn (): array => ['purpose' => 'service', 'subscription' => null, 'cycle' => null], $returnUrl, $locale);
-    }
-
-    /**
-     * A renewal of the running subscription $subscriptionUlid, priced from what it holds by the renewal
-     * run ($quote): staff only. Its lines may name a price scheduled but not yet in force (paid early). The
-     * cycle and the commitment are the subscription's, never the caller's.
-     *
-     * @throws AuthorizationException
-     * @throws CheckoutRefused
-     */
-    public function renewal(User $actor, string $subscriptionUlid, Quote $quote, string $returnUrl, string $locale = 'vi'): OpenedCheckout
-    {
-        $this->support->forbid();
-        $this->access->authorize($actor);
-        $siteId = DB::table('subscriptions')->where('ulid', $subscriptionUlid)->value('site_id');
-        $site = is_numeric($siteId) ? $this->siteById((int) $siteId) : throw new CheckoutRefused(CheckoutRefused::SUBSCRIPTION_NOT_RUNNING);
-
-        return $this->open($actor, $site, null, static fn (): Quote => $quote,
-            static function (BillingLocks $locks) use ($subscriptionUlid, $site): array {
-                $subscription = $locks->subscription($subscriptionUlid);
-                if ($subscription === null || Cast::int($subscription->site_id) !== $site['id']
-                    || ! in_array($subscription->status, ['active', 'past_due'], true)) {
-                    throw new CheckoutRefused(CheckoutRefused::SUBSCRIPTION_NOT_RUNNING);
-                }
-                $subscriptionId = Cast::int($subscription->id);
-                if ($locks->openCheckoutOf($subscriptionId) !== null) {
-                    throw new CheckoutRefused(CheckoutRefused::OPEN_EXISTS);
-                }
-
-                return ['purpose' => 'renew', 'subscription' => $subscriptionId, 'cycle' => Cast::string($subscription->cycle)];
-            }, $returnUrl, $locale);
+            static fn (): array => ['purpose' => 'service', 'subscription' => null, 'cycle' => null, 'replaced' => []], $returnUrl, $locale);
     }
 
     /**
      * @param  array{id: int, tenant: int}  $site
-     * @param  list<string>|null  $codes  the item codes to lock before pricing; null: the quote's own items
+     * @param  list<string>  $codes  the item codes to lock before pricing
      * @param  Closure(): Quote  $price  priced under the item locks
-     * @param  Closure(BillingLocks, Quote): array{purpose: string, subscription: int|null, cycle: string|null}  $subscribe
+     * @param  Closure(BillingLocks, Quote): array{purpose: string, subscription: int|null, cycle: string|null, replaced: list<string>}  $subscribe
      */
-    private function open(User $actor, array $site, ?array $codes, Closure $price, Closure $subscribe, string $returnUrl, string $locale): OpenedCheckout
+    private function open(User $actor, array $site, array $codes, Closure $price, Closure $subscribe, string $returnUrl, string $locale): OpenedCheckout
     {
         if ($this->gateway->key() === 'whmcs') {
             throw new CheckoutRefused(CheckoutRefused::GATEWAY_NOT_SUPPORTED);
         }
 
         try {
-            [$opened, $request] = BillingLocks::run(function (BillingLocks $locks) use ($actor, $site, $codes, $price, $subscribe, $returnUrl, $locale): array {
-                if ($codes !== null) {
-                    $locked = $locks->itemsByCode($codes);
-                    $quote = $price();
-                } else {
-                    $quote = $price();
-                    $locked = array_values(array_unique(array_map(static fn (QuoteLine $l): int => $l->itemId, $quote->lines)));
-                    $locks->items($locked);
-                }
+            [$opened, $request, $replaced] = BillingLocks::run(function (BillingLocks $locks) use ($actor, $site, $codes, $price, $subscribe, $returnUrl, $locale): array {
+                $locked = $locks->itemsByCode($codes);
+                $quote = $price();
                 $lines = $quote->lines;
                 usort($lines, static fn (QuoteLine $a, QuoteLine $b): int => $a->itemId <=> $b->itemId);
                 foreach ($lines as $line) {
@@ -217,25 +197,55 @@ final readonly class OpenCheckout
                 $clientRef = $this->checkBeforeInsert($site, $quote);
                 $holds = $subscribe($locks, $quote);
 
-                return $this->insert($actor, $site, $quote, $lines, $holds, $clientRef, $returnUrl, $locale);
+                return [...$this->insert($actor, $site, $quote, $lines, $holds, $clientRef, $returnUrl, $locale), $holds['replaced']];
             });
         } catch (QueryException $e) {
-            throw BillingRefusal::checkout($e) ?? $e;
+            throw BillingRefusal::checkout($e, $site['id']) ?? $e;
+        }
+
+        foreach ($replaced as $ulid) {
+            $this->tellCancelled($ulid);
         }
 
         try {
             $session = $this->gateway->openCheckout($request);
-        } catch (CheckoutRefused $e) { // @phpstan-ignore catch.neverThrown (SelfGateway refuses with it; the Shared contract cannot name a Billing exception)
-            // the gateway's own refusal: the checkout just opened would block the next attempt, so it goes
-            CheckoutCancellation::run($actor, $opened->ulid, 'billing.checkout.withdrawn');
-
-            throw $e;
         } catch (GatewayUnavailable $e) {
             report($e);
             $session = null;
+        } catch (Throwable $e) {
+            // a refusal (CheckoutRefused, from SelfGateway) or any other failure: the checkout just opened
+            // would block the next attempt, so it goes, and the caller hears the gateway's answer
+            $this->withdraw($actor, $opened);
+
+            throw $e;
         }
 
         return new OpenedCheckout($opened->ulid, $opened->code, $opened->amountVnd, $opened->expiresAt, $session);
+    }
+
+    /** Cancels the checkout the gateway did not take; a failure here is logged, never thrown over the gateway's answer. */
+    private function withdraw(User $actor, OpenedCheckout $opened): void
+    {
+        try {
+            CheckoutCancellation::run($actor, $opened->ulid, 'billing.checkout.withdrawn');
+        } catch (Throwable $failure) {
+            Log::error('billing: a checkout the gateway did not take could not be withdrawn; staff must cancel it', [
+                'checkout' => $opened->ulid, 'code' => $opened->code, 'error' => $failure::class.': '.Str::before($failure->getMessage(), "\n"),
+            ]);
+
+            return;
+        }
+        $this->tellCancelled($opened->ulid);
+    }
+
+    /** Tells the gateway a checkout is cancelled; the cancellation in the database stands whatever it answers. */
+    private function tellCancelled(string $checkoutUlid): void
+    {
+        try {
+            $this->gateway->cancelCheckout($checkoutUlid);
+        } catch (Throwable $e) {
+            report($e);
+        }
     }
 
     /**
@@ -259,13 +269,7 @@ final readonly class OpenCheckout
             }
         }
 
-        // read only: SaveBillingAccount is the one writer of billing_accounts
-        $clientRef = DB::scalar(
-            'select gateway_client_ref from billing_accounts where tenant_id = ? and gateway = ?',
-            [$site['tenant'], $this->gateway->key()],
-        );
-
-        return is_string($clientRef) ? $clientRef : throw new CheckoutRefused(CheckoutRefused::ACCOUNT_MISSING);
+        return $this->accounts->clientRef($site['tenant']) ?? throw new CheckoutRefused(CheckoutRefused::ACCOUNT_MISSING);
     }
 
     /**
@@ -274,7 +278,7 @@ final readonly class OpenCheckout
      *
      * @param  array{id: int, tenant: int}  $site
      * @param  list<QuoteLine>  $lines  ascending item id
-     * @param  array{purpose: string, subscription: int|null, cycle: string|null}  $holds
+     * @param  array{purpose: string, subscription: int|null, cycle: string|null, replaced: list<string>}  $holds
      * @return array{0: OpenedCheckout, 1: CheckoutRequest}
      */
     private function insert(User $actor, array $site, Quote $quote, array $lines, array $holds, string $clientRef, string $returnUrl, string $locale): array
@@ -325,35 +329,44 @@ final readonly class OpenCheckout
     }
 
     /**
-     * Staff with `platform.billing.manage` pass; anyone else must hold `billing.manage` on the website, asked
-     * inside its tenancy (the permission team is then the website), and the platform switch must be on.
+     * The website $siteUlid and its customer, once $actor may open a checkout for it. Never in a support
+     * session. Staff with `platform.billing.manage` pass, and are told when no such website is in use (gone,
+     * in the trash, or its customer in the trash). Anyone else must hold `billing.manage` on the website,
+     * asked inside its tenancy (the permission team is then the website), and the platform switch must be
+     * on; to them a website that is not in use is refused like one they may not pay for, so a reference
+     * tells them nothing.
+     *
+     * @return array{id: int, tenant: int}
+     *
+     * @throws AuthorizationException
+     * @throws CheckoutRefused site_not_found (staff) · checkout_off
      */
-    private function authorize(User $actor, int $siteId): void
+    private function authorizedSite(User $actor, string $siteUlid): array
     {
         $this->support->forbid();
-        if ($this->access->allows($actor)) {
-            return;
+        $staff = $this->access->allows($actor);
+
+        $row = DB::table('sites as s')
+            ->join('tenants as t', 't.id', '=', 's.tenant_id')
+            ->where('s.ulid', $siteUlid)
+            ->whereNull('s.deleted_at')
+            ->whereNull('t.deleted_at')
+            ->first(['s.id', 's.tenant_id']);
+        if (! $row instanceof stdClass) {
+            throw $staff ? new CheckoutRefused(CheckoutRefused::SITE_NOT_FOUND) : new AuthorizationException;
         }
-        if (! $this->tenancy->enter($siteId, static fn (): bool => Gate::forUser($actor)->allows('pay', CustomerBilling::class))) {
+        $site = ['id' => Cast::int($row->id), 'tenant' => Cast::int($row->tenant_id)];
+        if ($staff) {
+            return $site;
+        }
+
+        if (! $this->tenancy->enter($site['id'], static fn (): bool => Gate::forUser($actor)->allows('pay', CustomerBilling::class))) {
             throw new AuthorizationException;
         }
         if (! CheckoutSwitch::enabled()) {
             throw new CheckoutRefused(CheckoutRefused::CHECKOUT_OFF);
         }
-    }
 
-    /** @return array{id: int, tenant: int} the website and its customer */
-    private function site(string $siteUlid): array
-    {
-        $row = DB::table('sites')->where('ulid', $siteUlid)->whereNull('deleted_at')->first(['id', 'tenant_id']);
-
-        return $row instanceof stdClass ? ['id' => Cast::int($row->id), 'tenant' => Cast::int($row->tenant_id)]
-            : throw new CheckoutRefused(CheckoutRefused::SITE_NOT_FOUND);
-    }
-
-    /** @return array{id: int, tenant: int} */
-    private function siteById(int $siteId): array
-    {
-        return ['id' => $siteId, 'tenant' => Cast::int(DB::table('sites')->where('id', $siteId)->value('tenant_id'))];
+        return $site;
     }
 }
