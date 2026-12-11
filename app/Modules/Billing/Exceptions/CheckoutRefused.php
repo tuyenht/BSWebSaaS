@@ -34,6 +34,13 @@ use Throwable;
  * gift first) · not_applied (the payment could not be applied and nothing was written: try again) ·
  * paid_through_gateway (a checkout of a gateway that records its payments itself: nothing to confirm).
  *
+ * Staff resolving what waits for them (ResolveAttention, ResolveAttentionItem): item_not_found ·
+ * already_resolved (someone resolved it already: nothing changed) · note_required (dismissing a transfer
+ * says why) · not_a_transfer (missing invoice details are put right by requesting the invoice, not here) ·
+ * move_same_order (a transfer moves to another order, not the one it waits on) · nothing_to_resolve (the
+ * order has nothing waiting for staff) · transfers_waiting (the money for a cancelled order is settled
+ * transfer by transfer: some still wait).
+ *
  * A reason may name an order code (:code); params() holds it for text().
  */
 final class CheckoutRefused extends RuntimeException
@@ -85,6 +92,20 @@ final class CheckoutRefused extends RuntimeException
     public const string NOT_APPLIED = 'not_applied';
 
     public const string PAID_THROUGH_GATEWAY = 'paid_through_gateway';
+
+    public const string ITEM_NOT_FOUND = 'item_not_found';
+
+    public const string ALREADY_RESOLVED = 'already_resolved';
+
+    public const string NOTE_REQUIRED = 'note_required';
+
+    public const string NOT_A_TRANSFER = 'not_a_transfer';
+
+    public const string MOVE_SAME_ORDER = 'move_same_order';
+
+    public const string NOTHING_TO_RESOLVE = 'nothing_to_resolve';
+
+    public const string TRANSFERS_WAITING = 'transfers_waiting';
 
     /**
      * @param  array<string, string>  $params  what the reason's text names (:code, an order code)
