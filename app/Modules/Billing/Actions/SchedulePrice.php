@@ -33,7 +33,8 @@ use Illuminate\Support\Facades\DB;
  *  - tiers (PriceTiers, billing-pricing-spec §13.11–13.12): the unit price from a unit on, written with the
  *    row in its transaction, only on a feature or a service; ascending from unit 2, at most 8; a tier
  *    quoted by hand (no price) only on a service and only last; a feature's tier never above the row's
- *    price. Left out, the row keeps the tiers of the price in force for the same customers (apply_to), so a
+ *    price. Left out, the row keeps the tiers of the row it replaces for its customers (a renewal price: the
+ *    renewal row in force; an offer to new buyers: the row a new buyer pays now, of any apply_to), so a
  *    change of the price alone never drops them, and refuses a feature's price below one of them
  *    (below_tier); an empty list drops them;
  *  - a service with price levels has no price of its own («Từ» is its cheapest level, §13.10 item 2);
@@ -275,10 +276,12 @@ final readonly class SchedulePrice
     }
 
     /**
-     * The tiers a price saved without any keeps: those of the row in force for the same customers (apply_to),
-     * so a price for renewals never takes the tiers of an offer to new buyers, nor the reverse; none when no
-     * such row is in force. A feature's new price below one of them is refused in words of its own: the
-     * tiers have to be set again with it.
+     * The tiers a price saved without any keeps: those of the row it replaces for its customers. A renewal
+     * price keeps the renewal row's in force, never an offer's to new buyers; an offer to new buyers keeps
+     * those of the row a new buyer pays now (QuoteCatalog::prices: the newest in force, of any apply_to), so a
+     * price-only offer never drops the tiers a new buyer has, nor revives those of an offer since replaced;
+     * none when no such row is in force. A feature's new price below one of them is refused in words of its
+     * own: the tiers have to be set again with it.
      *
      * @return list<array{from: int, vnd: int|null}>
      *
@@ -286,7 +289,7 @@ final readonly class SchedulePrice
      */
     private static function keptTiers(int $itemId, string $applyTo, string $kind, int $vnd): array
     {
-        $row = Catalog::priceInForce($itemId, $applyTo);
+        $row = Catalog::priceInForce($itemId, $applyTo === 'renewal' ? 'renewal' : null);
         if ($row === null) {
             return [];
         }

@@ -1443,7 +1443,7 @@ function bkTiersFor(string $code, string $applyTo): array
     return PriceTiers::of([$id])[$id] ?? [];
 }
 
-it('keeps, through a price-only change, the tiers of the row for the same customers, and none when there is no such row', function (): void {
+it('keeps, through a price-only change, the tiers of the row it replaces for its customers', function (): void {
     $staff = bkStaff();
     $code = bkFeature($staff, 'feature.lang');
     bkPriceInForce($code, 199_000);
@@ -1459,17 +1459,34 @@ it('keeps, through a price-only change, the tiers of the row for the same custom
     expect(bkRefusal($schedule(['price_vnd' => 189_000])))->toBeNull()
         ->and(bkTiersFor($code, 'renewal'))->toBe([['from' => 2, 'vnd' => 149_000]]);
     bkNextSecond();
-    // the offer's price alone keeps the offer's
+    // an offer's price alone keeps the tiers of the row a new buyer pays now (the renewal 189 000 one,
+    // which replaced the offer), never the superseded offer's
     expect(bkRefusal($schedule(['price_vnd' => 179_000, 'apply_to' => 'new_only'])))->toBeNull()
-        ->and(bkTiersFor($code, 'new_only'))->toBe([['from' => 2, 'vnd' => 99_000]]);
+        ->and(bkTiersFor($code, 'new_only'))->toBe([['from' => 2, 'vnd' => 149_000]]);
 
-    // a first offer to new buyers has no row of its own to keep tiers from
+    // a first offer to new buyers keeps the tiers they have from the renewal row
     $other = bkFeature($staff, 'feature.lang2');
     bkPriceInForce($other, 199_000);
     expect(bkRefusal(fn () => app(SchedulePrice::class)->handle($staff, $other, ['price_vnd' => 199_000, 'tiers' => [[2, 149_000]]])))->toBeNull();
     bkNextSecond();
     expect(bkRefusal(fn () => app(SchedulePrice::class)->handle($staff, $other, ['price_vnd' => 169_000, 'apply_to' => 'new_only'])))->toBeNull()
-        ->and(bkTiersFor($other, 'new_only'))->toBe([]);
+        ->and(bkTiersFor($other, 'new_only'))->toBe([['from' => 2, 'vnd' => 149_000]]);
+});
+
+it('quotes a new buyer the tiered amount after an offer that changes the price alone', function (): void {
+    $staff = bkStaff();
+    $code = bkFeature($staff, 'feature.lang');
+    bkPriceInForce($code, 199_000);
+    app(SchedulePrice::class)->handle($staff, $code, ['price_vnd' => 199_000, 'tiers' => [[2, 149_000]]]);
+    bkNextSecond();
+    app(SchedulePrice::class)->handle($staff, $code, ['price_vnd' => 189_000, 'apply_to' => 'new_only']);
+    bkNextSecond();
+
+    // what a new buyer of two languages is quoted (SiteCatalog → QuoteCatalog::prices, as a quote reads it)
+    $price = SiteCatalog::at(CarbonImmutable::now())->features['feature.lang']['price'] ?? null;
+    expect($price)->not->toBeNull()
+        ->and([$price['vnd'] ?? null, $price['tiers'] ?? null])->toBe([189_000, [['from' => 2, 'vnd' => 149_000]]])
+        ->and(PriceTiers::amount($price['vnd'] ?? 0, $price['tiers'] ?? [], 2))->toBe(338_000);                // 189 000 + 149 000, not 2 × 189 000
 });
 
 it('says in its own words that a price saved alone is below a tier it keeps, writing nothing', function (): void {
