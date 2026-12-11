@@ -54,8 +54,9 @@ use Throwable;
  * plan, with no price of its own, and holds a set in force whose lines are the checkout's lines; a
  * composition that is exactly a ready plan open for sale is that plan's checkout), or an order of services
  * (purpose `service`: no subscription). All are priced here from the catalog, at the prices in force.
- * Pointing a pending subscription at something else retires the set it held. Renewals are priced and
- * opened by the renewal run, not here.
+ * Pointing a pending subscription at something else retires the set it held. The counters of what the
+ * subscription holds (ItemCounters: each feature of its set and the custom plan item) move in the same
+ * transaction, once the set is written. Renewals are priced and opened by the renewal run, not here.
  *
  * The prices scheduled for the items bought (one later row per item, not cancelled) are read under the
  * item locks in one query, returned with the checkout, recorded in its snapshot when it has one and in the
@@ -436,14 +437,19 @@ final readonly class OpenCheckout
                 values (?, ?, ?, ?, 'plan', 1, ?, ?, 'pending', ?)
                 returning id
                 SQL, [(string) Str::ulid(), $site['tenant'], $site['id'], $itemId, $cycle, $priceId, $commitment]);
+            $created = Cast::int(is_object($id) ? ($id->id ?? null) : null);
+            // holds nothing yet: the set written next is counted when the work returns
+            $locks->counted($created);
 
-            return ['purpose' => 'new', 'subscription' => Cast::int(is_object($id) ? ($id->id ?? null) : null), 'cycle' => $cycle, 'replaced' => []];
+            return ['purpose' => 'new', 'subscription' => $created, 'cycle' => $cycle, 'replaced' => []];
         }
 
         if ($subscription->status !== 'pending') {
             throw new CheckoutRefused(CheckoutRefused::ALREADY_SUBSCRIBED);
         }
         $subscriptionId = Cast::int($subscription->id);
+        // what it holds now, before its expired checkouts and its set go
+        $locks->counted($subscriptionId);
         $waiting = $locks->waitingCheckoutsOf($subscriptionId);
         foreach ($waiting as $checkout) {
             if ($checkout->status === 'open') {

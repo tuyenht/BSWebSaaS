@@ -13,6 +13,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
 use App\Modules\Rbac\Support\PlatformAccess;
 use Database\Seeders\BillingCatalogSeeder;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use PgSql\Connection;
@@ -40,9 +41,10 @@ use PgSql\Connection;
  * - Two custom plans for one website: the other session has written the website's pending custom plan,
  *   its checkout and the set of features it holds, and not committed yet; ours is refused in plain words
  *   (open_exists), leaving one checkout and one set.
- * - Staff raising the price of a feature while a custom plan that holds it is opened: the opener's set line
- *   holds the feature (FOR KEY SHARE); the rise waits on the item lock until the opener commits, then sees
- *   the new holder and asks for notice, though no counter counts it yet.
+ * - Staff raising the price of a feature while a custom plan that holds it is opened (OpenCheckout itself):
+ *   the opener holds the feature FOR KEY SHARE and moves its counter last; the rise (the feature FOR
+ *   UPDATE, then its counter, as SchedulePrice reads them) waits on the item lock until the opener
+ *   commits, then reads the new count, and SchedulePrice asks for notice.
  *
  * The other session commits only once Postgres shows ours waiting on it (pg_locks), and ours starts only
  * once the other's insert is done (an advisory mark taken after it), so no sleep decides the order. Each
@@ -222,27 +224,69 @@ it('refuses in plain words a second custom plan for a website another session is
         ->and(DB::table('subscription_items')->count())->toBe(1);
 });
 
-it('asks notice for a rise of a feature a custom plan being opened at that moment holds, once that plan commits', function (): void {
+it('has a price rise of a feature wait for a custom plan being opened that holds it, then read its count', function (): void {
     $staff = corStaff();
+    $intro = (int) DB::table('billing_items')->where('code', 'feature.intro')->value('id');
     $rival = corSession();
+    $sent = false;
+
+    // once OpenCheckout moves the counters (its last write), the other session does what SchedulePrice does
+    // (the feature FOR UPDATE, then its counter) and ours commits only once Postgres shows it waiting on us
+    DB::listen(function (QueryExecuted $query) use (&$sent, $rival, $intro): void {
+        if ($sent || ! str_starts_with(ltrim($query->sql), 'update billing_item_counters')) {
+            return;
+        }
+        $sent = true;
+        expect(pg_send_query($rival, <<<SQL
+            BEGIN;
+            SET LOCAL lock_timeout = '20s';
+            SELECT id FROM billing_items WHERE id = {$intro} FOR UPDATE;
+            SELECT active_count FROM billing_item_counters WHERE item_id = {$intro};
+            COMMIT
+            SQL))->toBeTrue();
+        // through PgBouncer the other session's server process is not known here: any session waiting on ours is it
+        DB::statement(<<<'SQL'
+            DO $$
+            BEGIN
+                FOR i IN 1..2000 LOOP
+                    IF EXISTS (SELECT 1 FROM pg_locks l WHERE NOT l.granted AND pg_backend_pid() = ANY (pg_blocking_pids(l.pid))) THEN
+                        RETURN;
+                    END IF;
+                    PERFORM pg_sleep(0.01);
+                END LOOP;
+                RAISE EXCEPTION 'the rise never waited on the opening';
+            END $$
+            SQL);
+    });
 
     try {
-        corRivalWrites($rival, corCustomSql((string) Str::ulid()));
+        app(OpenCheckout::class)->composition($staff, 'SITEA000000000000000000001', ['feature.intro' => 1, 'feature.news' => 1, 'feature.svc' => 1],
+            null, 'monthly', 'https://a.test/admin/thanh-toan');
 
-        $refusal = null;
-        try {
-            app(SchedulePrice::class)->handle($staff, 'feature.intro', ['price_vnd' => 249_000]);
-        } catch (CatalogChangeRejected $e) {
-            $refusal = $e->reason;
+        $read = [];
+        $errors = [];
+        while (($r = pg_get_result($rival)) !== false) {
+            if (pg_result_status($r) === PGSQL_FATAL_ERROR) {
+                $errors[] = (string) pg_result_error($r);
+            } elseif (pg_num_fields($r) === 1 && pg_field_name($r, 0) === 'active_count') {
+                $read[] = (int) pg_fetch_result($r, 0, 0);
+            }
         }
-        $errors = corRivalErrors($rival);
     } finally {
         pg_close($rival);
     }
 
-    expect($errors)->toBe([])
+    $refusal = null;
+    try {
+        app(SchedulePrice::class)->handle($staff, 'feature.intro', ['price_vnd' => 249_000]);
+    } catch (CatalogChangeRejected $e) {
+        $refusal = $e->reason;
+    }
+
+    expect($sent)->toBeTrue()
+        ->and($errors)->toBe([])
+        ->and($read)->toBe([1])
         ->and($refusal)->toBe('notice')
-        ->and(DB::table('subscription_items')->count())->toBe(1)
         ->and(DB::table('billing_item_prices')->where('price_vnd', 249_000)->count())->toBe(0);
 });
 

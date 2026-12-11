@@ -28,6 +28,8 @@ use App\Modules\Shared\Billing\TaxCode;
  *    asked (commitment_months: a commitment is one the group offers a step for) and its cap;
  *  - a composition that is exactly an open plan's components is that plan, at the plan's price, with no
  *    commitment (the snapshot records none: the plan's price takes no commitment step);
+ *  - a commitment is recorded only when it lowers the price: one whose discount the floor or the cap took
+ *    away binds nobody, so the snapshot records none (and the subscription opened from it none);
  *  - otherwise the best price is the lowest of the retail total less the discount for n, and, for each
  *    open plan whose components it holds, that plan's price plus the features left over less the discount
  *    for their own tasks; each rounded DOWN to a number ending in 9 000 ₫; the snapshot records the
@@ -97,11 +99,15 @@ final class QuoteSiteComposition
             throw new QuoteRefused(QuoteRefused::YEARLY_NOT_OFFERED);
         }
 
+        // a ready plan's price takes no commitment step: the composition that is exactly one binds nobody; nor
+        // does a commitment that lowers nothing (the floor or the cap took its discount away)
+        $binds = $commitmentMonths !== null && $commitmentMonths !== 0 && $price['exact'] === null
+            && $price['price'] < $this->price($catalog, $features, null)['price'];
+
         $snapshot = QuoteCatalog::bounded([
             'kind' => 'custom',
             'features' => $want,
-            // a ready plan's price takes no commitment step: the composition that is exactly one binds nobody
-            'commitment_months' => $commitmentMonths === 0 || $price['exact'] !== null ? null : $commitmentMonths,
+            'commitment_months' => $binds ? $commitmentMonths : null,
             'cycle' => $cycle,
             'tasks' => $price['tasks'],
             'discount_bp' => $price['tier_bp'],

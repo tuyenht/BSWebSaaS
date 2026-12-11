@@ -22,7 +22,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
  * @property string $name
  * @property string $status
  * @property int|null $site_type_id
- * @property int|null $plan_id a copy of its customer's plan (tenants.plan_id), kept by ChangeCustomerPlan and ProvisionSite; never mass assigned (RefusesMassAssignedPlan); Entitlement reads a website's features from it (NULL: its customer's)
+ * @property int|null $plan_id a copy of its customer's plan (tenants.plan_id), kept by ChangeCustomerPlan and ProvisionSite, or the plan the website pays for itself (SetSitePlan); never mass assigned (RefusesMassAssignedPlan); Entitlement reads a website's features from it (NULL: its customer's)
  */
 final class Site extends Model
 {

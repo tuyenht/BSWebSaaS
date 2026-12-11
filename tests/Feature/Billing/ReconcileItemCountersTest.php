@@ -5,8 +5,9 @@ use Illuminate\Support\Facades\DB;
 
 /*
  * billing:reconcile-counters recounts «Khách đang dùng» of every plan's sales item from the live
- * websites of live customers on the plan, corrects what drifted (a missing counter row included) and
- * reports it; a second run finds nothing. Other items' counters are left alone: nothing counts them yet.
+ * websites of live customers on the plan, and of every feature from the running subscriptions holding it
+ * (none here: tests/Feature/Billing/ItemCountersTest.php counts custom plans), corrects what drifted (a
+ * missing counter row included) and reports it; a second run finds nothing.
  */
 
 beforeEach(function (): void {
@@ -20,7 +21,7 @@ afterEach(function (): void {
     deleteAllPlans();
 });
 
-it('recounts every plan\'s customers, corrects the drift once and leaves other items alone', function (): void {
+it('recounts every plan\'s customers and a feature nobody holds, and corrects the drift once', function (): void {
     $admin = DB::connection('pgsql_admin');
     $basic = app(SavePlan::class)->handle(null, 'Cơ bản', true);
     $pro = app(SavePlan::class)->handle(null, 'Chuyên nghiệp', true);
@@ -39,19 +40,20 @@ it('recounts every plan\'s customers, corrects the drift once and leaves other i
     $this->artisan('billing:reconcile-counters', ['--dry-run' => true])
         ->expectsOutputToContain("plan.{$basic->key}: missing → 2")
         ->expectsOutputToContain("plan.{$pro->key}: 4 → 0")
-        ->expectsOutputToContain('2 plan counter(s) drifted (dry run: nothing corrected).')
+        ->expectsOutputToContain('feature.news: 7 → 0')
+        ->expectsOutputToContain('3 item counter(s) drifted (dry run: nothing corrected).')
         ->assertSuccessful();
     expect(DB::table('billing_item_counters')->where('item_id', $proItem)->value('active_count'))->toBe(4);
 
-    $this->artisan('billing:reconcile-counters')->expectsOutputToContain('Corrected 2 plan counter(s).')->assertSuccessful();
+    $this->artisan('billing:reconcile-counters')->expectsOutputToContain('Corrected 3 item counter(s).')->assertSuccessful();
     expect(DB::table('billing_item_counters')->orderBy('item_id')->pluck('active_count', 'item_id')->all())
-        ->toBe([$basicItem => 2, $proItem => 0, $feature => 7]);
+        ->toBe([$basicItem => 2, $proItem => 0, $feature => 0]);
 
-    $this->artisan('billing:reconcile-counters')->expectsOutputToContain('Corrected 0 plan counter(s).')->assertSuccessful();
+    $this->artisan('billing:reconcile-counters')->expectsOutputToContain('Corrected 0 item counter(s).')->assertSuccessful();
 
     // a customer that is gone is no longer counted
     $admin->table('tenants')->where('id', 1)->update(['deleted_at' => now()]);
-    $this->artisan('billing:reconcile-counters')->expectsOutputToContain('Corrected 1 plan counter(s).')->assertSuccessful();
+    $this->artisan('billing:reconcile-counters')->expectsOutputToContain('Corrected 1 item counter(s).')->assertSuccessful();
     expect(DB::table('billing_item_counters')->where('item_id', $basicItem)->value('active_count'))->toBe(0);
     $admin->table('tenants')->where('id', 1)->update(['deleted_at' => null]);
 });

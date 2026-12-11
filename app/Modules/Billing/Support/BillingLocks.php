@@ -17,7 +17,9 @@ use Throwable;
  *
  *   items (ascending id, FOR KEY SHARE or FOR UPDATE) → subscription FOR UPDATE → checkout FOR UPDATE →
  *   the bank reference (pg_advisory_xact_lock on 'billing_reference:' || gateway || ':' || reference, one
- *   per transaction) → the custom plan's sets and their lines (written) → invoice.
+ *   per transaction) → the custom plan's sets and their lines (written) → the item counters (ascending
+ *   item id, FOR UPDATE) → the website's plan and feature values (the customer row, then each feature's
+ *   lock: SetSitePlan, OverrideSiteFeature) → invoice.
  *
  * The catalog's writers lock an item and then its prices (CancelScheduledPrice), and the database guards
  * of a subscription or checkout line lock the item and then the price too: items first keeps all of them
@@ -25,6 +27,12 @@ use Throwable;
  * locked (nobody else locks them; their guards take the subscription FOR SHARE, the feature FOR KEY SHARE
  * and the price FOR SHARE, in this order). A stage taken after a later one is a programming error
  * (LogicException).
+ *
+ * The counters (ItemCounters): a writer names each subscription it is about to change (counted(), once the
+ * subscription is locked, before the change); counters() then moves the counters by what those
+ * subscriptions hold after the change less what they held before. run() calls counters() when the work
+ * returns, so no change of what a subscription holds commits without its counters; a writer with a later
+ * stage to take calls it first.
  *
  * run() opens the transaction itself (never inside another one: the gateway is called after it commits),
  * checks it is READ COMMITTED (the guards re-read rows other transactions committed after a lock; at
@@ -37,9 +45,13 @@ final class BillingLocks
     /** How many times run() tries a closure PostgreSQL failed on a deadlock. */
     public const int ATTEMPTS = 3;
 
-    private const array STAGES = ['items' => 1, 'subscription' => 2, 'checkout' => 3, 'reference' => 4, 'sets' => 5, 'invoice' => 6];
+    private const array STAGES = ['items' => 1, 'subscription' => 2, 'checkout' => 3, 'reference' => 4, 'sets' => 5,
+        'counters' => 6, 'site' => 7, 'invoice' => 8];
 
     private int $stage = 0;
+
+    /** @var array<int, array<int, int>> subscription id => what it held when named (item id => 1) */
+    private array $before = [];
 
     private int $lastItem = 0;
 
@@ -61,8 +73,11 @@ final class BillingLocks
             try {
                 return DB::transaction(static function () use ($work): mixed {
                     self::assertReadCommitted();
+                    $locks = new self;
+                    $result = $work($locks);
+                    $locks->counters();
 
-                    return $work(new self);
+                    return $result;
                 });
             } catch (Throwable $e) {
                 if ($attempt >= $attempts || ! BillingRefusal::deadlock($e)) {
@@ -216,11 +231,59 @@ final class BillingLocks
         $this->enter('sets');
     }
 
+    /**
+     * Names the subscription $subscriptionId, locked FOR UPDATE by this transaction, as about to change what
+     * it holds: what it holds now is read once, the first time, so a second call changes nothing. Before
+     * counters().
+     */
+    public function counted(int $subscriptionId): void
+    {
+        if ($this->stage >= self::STAGES['counters']) {
+            throw new LogicException('A subscription is named before its counters are moved.');
+        }
+        if (! array_key_exists($subscriptionId, $this->before)) {
+            $this->before[$subscriptionId] = ItemCounters::held([$subscriptionId]);
+        }
+    }
+
+    /**
+     * Moves the counters of what the subscriptions named since the last call hold now, against what they
+     * held when named, in one pass (ItemCounters::apply, ascending item id). Nothing to move takes no lock.
+     */
+    public function counters(): void
+    {
+        if ($this->before === []) {
+            return;
+        }
+        $this->enter('counters');
+        $delta = [];
+        foreach ($this->before as $held) {
+            foreach ($held as $itemId => $n) {
+                $delta[$itemId] = ($delta[$itemId] ?? 0) - $n;
+            }
+        }
+        foreach (ItemCounters::held(array_keys($this->before)) as $itemId => $n) {
+            $delta[$itemId] = ($delta[$itemId] ?? 0) + $n;
+        }
+        $this->before = [];
+        ItemCounters::apply($delta);
+    }
+
+    /**
+     * Marks that a website's plan or feature values are written from here (SetSitePlan, OverrideSiteFeature
+     * through SiteComposition): the counters are moved first, and no billing row is locked after them.
+     */
+    public function site(): void
+    {
+        $this->counters();
+        $this->enter('site');
+    }
+
     private function enter(string $stage): void
     {
         $order = self::STAGES[$stage];
         if ($order < $this->stage) {
-            throw new LogicException("Billing locks are taken items → subscription → checkout → reference → sets → invoice: {$stage} came too late.");
+            throw new LogicException("Billing locks are taken items → subscription → checkout → reference → sets → counters → site → invoice: {$stage} came too late.");
         }
         $this->stage = $order;
     }

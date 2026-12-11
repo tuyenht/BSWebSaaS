@@ -1,0 +1,24 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Shared\Contracts;
+
+/**
+ * Which websites of a customer pay for a plan of their own now: a plan subscription active or past due
+ * (one waiting for its first payment does not count). Such a website carries the plan it pays for in
+ * `sites.plan_id`, written by Tenancy\Actions\SetSitePlan, and a staff change of the customer's plan
+ * (Tenancy\Actions\ChangeCustomerPlan) leaves it there.
+ *
+ * In Shared\Contracts because the subscriptions belong to Billing, which depends on Tenancy: Tenancy asks
+ * through this seam and never names a Billing table.
+ */
+interface SitePlanHolder
+{
+    /**
+     * The ids of the customer's websites paying for a plan now, ascending; one query.
+     *
+     * @return list<int>
+     */
+    public function paidSiteIds(int $customerId): array;
+}

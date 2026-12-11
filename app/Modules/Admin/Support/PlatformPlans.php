@@ -191,16 +191,19 @@ final readonly class PlatformPlans
             throw new PlanChangeRejectedException('reason_required');
         }
 
-        $was = app(ChangeCustomerPlan::class)->handle($customer, $plan, $reason, Cast::int($actor->getKey()));
+        $change = app(ChangeCustomerPlan::class)->handle($customer, $plan, $reason, Cast::int($actor->getKey()));
+        $was = $change->was;
         if ($was === $plan?->id) {
             return;
         }
 
+        // the websites paying for a plan of their own kept it: the trail names them
         $this->audit($actor, 'tenancy.customer.plan_changed', array_filter([
             'customer' => $customer->ulid,
             'from' => $was === null ? null : Plan::query()->whereKey($was)->value('key'),
             'to' => $plan?->key,
             'reason' => $reason,
+            'kept_sites' => $change->keptSites === [] ? null : $change->keptSites,
         ], fn (mixed $v): bool => $v !== null));
     }
 

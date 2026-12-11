@@ -127,7 +127,7 @@ it('reads the plan the customer is on now, not the one a stale copy remembers', 
     $stale = Tenant::query()->findOrFail(1);   // plan_id null
     app(ChangeCustomerPlan::class)->handle(Tenant::query()->findOrFail(1), $basic, 'Ký hợp đồng');
 
-    $was = app(ChangeCustomerPlan::class)->handle($stale, $pro, 'Nâng gói');
+    $was = app(ChangeCustomerPlan::class)->handle($stale, $pro, 'Nâng gói')->was;
 
     expect($was)->toBe($basic->id)
         ->and(TenantHistory::query()->orderByDesc('id')->firstOrFail()->from_plan_id)->toBe($basic->id)

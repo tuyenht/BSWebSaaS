@@ -1,0 +1,237 @@
+<?php
+
+use App\Modules\Billing\Actions\OpenCheckout;
+use App\Modules\Billing\Support\CatalogSettings;
+use App\Modules\Billing\Support\SiteComposition;
+use App\Modules\Billing\Support\TransferAccount;
+use App\Modules\Identity\Models\User;
+use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Tenancy\Actions\ChangeCustomerPlan;
+use App\Modules\Tenancy\Actions\KeepSiteFeatures;
+use App\Modules\Tenancy\Actions\OverrideSiteFeature;
+use App\Modules\Tenancy\Actions\SetSitePlan;
+use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Entitlement\Entitlement;
+use App\Modules\Tenancy\Events\PublicSiteChanged;
+use App\Modules\Tenancy\Models\Plan;
+use App\Modules\Tenancy\Models\Tenant;
+use App\Modules\Tenancy\Models\TenantHistory;
+use Database\Seeders\BillingCatalogSeeder;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Str;
+
+/*
+ * A website paying for a plan of its own: SetSitePlan puts the plan on the website (one history row naming
+ * it, the storefront told), a staff change of the customer's plan leaves such a website on the plan it
+ * pays for (ChangeCustomerPlan through SitePlanHolder, a subscription active or past due), and what a
+ * custom plan's set in force gives one website is written as its own feature values (SiteComposition),
+ * the languages bought on top added to what the plan gives. Run with the tenant assertion strict, on the
+ * starting catalog with the plans lpk and biz open.
+ */
+
+beforeEach(function (): void {
+    config(['tenancy.assert' => 'strict']);
+    wppReset();
+    $this->artisan('rbac:sync')->assertSuccessful();
+    app(TeamContext::class)->forget();
+    app(PlatformAccess::class)->forgetMemo();
+    (new BillingCatalogSeeder)->run();
+    DB::connection('pgsql_admin')->table('plans')->whereIn('key', ['lpk', 'biz'])->update(['is_active' => true]);
+    CatalogSettings::bumpVersion();
+    TransferAccount::tidy('970436', '0123456789', 'Công ty TNHH Bảo Sơn')->save();
+    DB::table('billing_accounts')->insert([
+        'tenant_id' => 1, 'gateway' => 'self', 'gateway_client_ref' => 'TENANT0000000000000000001', 'buyer_kind' => 'person',
+        'buyer_name' => 'Nguyễn Văn An', 'invoice_email' => 'an@anvinh.test',
+    ]);
+});
+
+afterEach(function (): void {
+    wppReset();
+});
+
+function wppReset(): void
+{
+    truncateRbac();
+    seedTenancy();
+    DB::connection('pgsql_admin')->statement('truncate tenant_history restart identity cascade');
+    deleteAllPlans();
+    $admin = DB::connection('pgsql_admin');
+    $admin->statement('truncate billing_discount_groups, audit_logs restart identity cascade');
+    $admin->table('platform_settings')->where('group_name', 'billing')->delete();
+}
+
+function wppStaff(): User
+{
+    $user = User::factory()->withAuthenticatorApp()->create();
+    app(PlatformAccess::class)->onPlatform(fn () => $user->assignRole('billing'));
+    app(PlatformAccess::class)->forgetMemo();
+
+    return $user->fresh() ?? $user;
+}
+
+function wppPlan(string $key): Plan
+{
+    return Plan::query()->where('key', $key)->firstOrFail();
+}
+
+/** Website $site's plan subscription on $code, active, written as a paid one will be; its id. */
+function wppPaying(int $site, string $code = 'plan.biz'): int
+{
+    $item = (int) DB::table('billing_items')->where('code', $code)->value('id');
+
+    return (int) DB::table('subscriptions')->insertGetId([
+        'ulid' => (string) Str::ulid(), 'tenant_id' => 1, 'site_id' => $site, 'item_id' => $item, 'kind' => 'plan', 'quantity' => 1, 'cycle' => 'monthly',
+        'price_id' => (int) DB::table('billing_item_prices')->where('item_id', $item)->whereRaw('effective_from <= clock_timestamp()')
+            ->orderByDesc('effective_from')->value('id'),
+        'status' => 'active', 'current_period_start' => now()->subDays(3), 'current_period_end' => now()->addDays(27),
+    ]);
+}
+
+/** Website A's custom plan of $features, opened, its checkout paid and the subscription running; its id. */
+function wppCustomRunning(array $features): int
+{
+    $opened = app(OpenCheckout::class)->composition(wppStaff(), 'SITEA000000000000000000001', $features, null, 'monthly', 'https://a.test/admin/thanh-toan');
+    DB::table('billing_checkouts')->where('ulid', $opened->ulid)->update([
+        'status' => 'paid', 'gateway_ref' => 'FT26345B', 'received_vnd' => $opened->amountVnd, 'paid_at' => now(), 'applied_at' => now(),
+    ]);
+    $id = (int) DB::table('subscriptions')->where('site_id', 1)->value('id');
+    DB::table('subscriptions')->where('id', $id)->update(['status' => 'active', 'current_period_start' => now(), 'current_period_end' => now()->addMonth()]);
+
+    return $id;
+}
+
+/** @return array<string, array{0: bool|int, 1: string|null, 2: int|null}> website $site's own values: key => [value, reason, set_by] */
+function wppOwn(int $site): array
+{
+    return app(Tenancy::class)->enter($site, fn (): array => DB::table('site_features')->orderBy('feature_key')->get(['feature_key', 'value', 'reason', 'set_by'])
+        ->mapWithKeys(fn (object $r): array => [$r->feature_key => [json_decode((string) $r->value), $r->reason, $r->set_by === null ? null : (int) $r->set_by]])->all());
+}
+
+function wppLocaleLimit(int $site): int
+{
+    app()->forgetScopedInstances();
+
+    return app(Tenancy::class)->enter($site, fn (): int => app(Entitlement::class)->localeLimit());
+}
+
+it('puts a plan on one website: one history row naming it, the storefront told, nothing when it is on it already', function (): void {
+    Event::fake([PublicSiteChanged::class]);
+    $biz = wppPlan('biz');
+
+    $was = app(SetSitePlan::class)->handle(2, $biz->id, 'Website B trả gói Doanh nghiệp');
+
+    $row = TenantHistory::query()->sole();
+    expect($was)->toBeNull()
+        ->and(DB::table('sites')->orderBy('id')->pluck('plan_id')->all())->toBe([null, $biz->id])
+        ->and(DB::table('tenants')->value('plan_id'))->toBeNull()
+        ->and([$row->tenant_id, $row->kind, $row->from_plan_id, $row->to_plan_id, $row->reason, $row->actor_user_id, $row->meta])
+        ->toBe([1, TenantHistory::KIND_PLAN_CHANGED, null, $biz->id, 'Website B trả gói Doanh nghiệp', null, ['site' => 'SITEB000000000000000000001', 'site_name' => 'B']]);
+    Event::assertDispatchedTimes(PublicSiteChanged::class, 1);
+    Event::assertDispatched(PublicSiteChanged::class, fn (PublicSiteChanged $e): bool => $e->siteId === 2);
+
+    expect(app(SetSitePlan::class)->handle(2, $biz->id, 'Bấm lại'))->toBe($biz->id)
+        ->and(TenantHistory::query()->count())->toBe(1);
+    Event::assertDispatchedTimes(PublicSiteChanged::class, 1);
+
+    // the paid plan ends: back on the customer's plan (none), one more row
+    expect(app(SetSitePlan::class)->backToCustomer(2, 'Hết hạn gói website B'))->toBe($biz->id)
+        ->and(DB::table('sites')->where('id', 2)->value('plan_id'))->toBeNull()
+        ->and(TenantHistory::query()->orderByDesc('id')->firstOrFail()->to_plan_id)->toBeNull();
+    Event::assertDispatchedTimes(PublicSiteChanged::class, 2);
+});
+
+it('leaves a website paying for its own plan on it when staff change the customer\'s plan, and says so', function (): void {
+    Event::fake([PublicSiteChanged::class]);
+    $biz = wppPlan('biz');
+    $lpk = wppPlan('lpk');
+    wppPaying(2);
+    app(SetSitePlan::class)->handle(2, $biz->id, 'Website B trả gói Doanh nghiệp');
+
+    $change = app(ChangeCustomerPlan::class)->handle(Tenant::query()->findOrFail(1), $lpk, 'Ký hợp đồng');
+
+    expect($change->was)->toBeNull()
+        ->and($change->keptSites)->toBe(['SITEB000000000000000000001'])
+        ->and(DB::table('tenants')->value('plan_id'))->toBe($lpk->id)
+        ->and(DB::table('sites')->orderBy('id')->pluck('plan_id')->all())->toBe([$lpk->id, $biz->id]);
+    // the website kept on its plan shows the same: only A is told
+    expect(collect(Event::dispatched(PublicSiteChanged::class))->map(fn (array $e): int => $e[0]->siteId)->all())->toBe([2, 1]);
+
+    // a plan waiting for its first payment does not count: once B's is cancelled and a new one waits, B follows
+    DB::table('subscriptions')->update(['status' => 'cancelled']);
+    DB::table('subscriptions')->insert([
+        'ulid' => (string) Str::ulid(), 'tenant_id' => 1, 'site_id' => 2, 'item_id' => (int) DB::table('billing_items')->where('code', 'plan.biz')->value('id'),
+        'kind' => 'plan', 'quantity' => 1, 'cycle' => 'monthly', 'status' => 'pending',
+        'price_id' => (int) DB::table('subscriptions')->value('price_id'),
+    ]);
+    $back = app(ChangeCustomerPlan::class)->handle(Tenant::query()->findOrFail(1), $biz, 'Nâng gói');
+    expect($back->was)->toBe($lpk->id)->and($back->keptSites)->toBe([])
+        ->and(DB::table('sites')->orderBy('id')->pluck('plan_id')->all())->toBe([$biz->id, $biz->id]);
+});
+
+it('writes what a running custom plan gives its website, the languages bought on top added to the plan\'s', function (): void {
+    $biz = wppPlan('biz');
+    app(ChangeCustomerPlan::class)->handle(Tenant::query()->findOrFail(1), $biz, 'Ký hợp đồng');
+    $planLanguages = wppLocaleLimit(1);
+    $subscription = wppCustomRunning(['feature.intro' => 1, 'feature.news' => 1, 'feature.lang' => 1]);
+
+    $done = app(SiteComposition::class)->run($subscription);
+
+    $own = wppOwn(1);
+    expect($done['cleared'])->toBe([])->and($done['kept'])->toBe([])
+        ->and($own)->toMatchArray([
+            'locales.extra' => [1, SiteComposition::REASON, null],
+            'site.pages_max' => [30, SiteComposition::REASON, null],
+            'media.storage_mb' => [5000, SiteComposition::REASON, null],
+            'users.max' => [10, SiteComposition::REASON, null],
+            'sections.news' => [true, SiteComposition::REASON, null],
+            'module.contacts' => [true, SiteComposition::REASON, null],   // included in every plan
+        ])
+        // the plan's languages stay the plan's: the one bought is added, never a replacement
+        ->and($own)->not->toHaveKey('locales.max')
+        ->and(wppLocaleLimit(1))->toBe($planLanguages + 1)
+        // nothing customer-wide or the catalog's own is ever a website's
+        ->and(array_intersect(array_keys($own), ['ai.words_monthly', 'ai.images_monthly', 'sites.max', 'ai.quota_per_website']))->toBe([])
+        ->and(wppOwn(2))->toBe([])
+        ->and(TenantHistory::query()->where('kind', TenantHistory::KIND_FEATURE_OVERRIDDEN)->count())->toBe(count($done['written']));
+
+    // applied again: nothing changes, nothing recorded
+    $rows = TenantHistory::query()->count();
+    expect(app(SiteComposition::class)->run($subscription))->toBe(['written' => [], 'cleared' => [], 'kept' => []])
+        ->and(TenantHistory::query()->count())->toBe($rows);
+});
+
+it('keeps a value staff gave by hand, takes over one kept while the customer had no plan, and takes its own away when the plan stops', function (): void {
+    $staff = wppStaff();
+    app(Tenancy::class)->enter(1, function () use ($staff): void {
+        app(OverrideSiteFeature::class)->handle('media.storage_mb', 100, (int) $staff->getKey(), 'Giới hạn theo hợp đồng riêng');
+        app(OverrideSiteFeature::class)->handle('sections.news', true, null, KeepSiteFeatures::REASON);
+        app(OverrideSiteFeature::class)->handle('locales.extra', 3, (int) $staff->getKey(), 'Tặng ba ngôn ngữ');
+    });
+    $subscription = wppCustomRunning(['feature.intro' => 1, 'feature.news' => 1, 'feature.lang' => 1]);
+
+    $done = app(SiteComposition::class)->run($subscription);
+
+    $own = wppOwn(1);
+    expect($done['kept'])->toBe(['media.storage_mb'])
+        ->and($own['media.storage_mb'])->toBe([100, 'Giới hạn theo hợp đồng riêng', (int) $staff->getKey()])
+        // the same value, now the plan's
+        ->and($own['sections.news'])->toBe([true, SiteComposition::REASON, null])
+        // what was paid for on top replaces a hand-given one
+        ->and($own['locales.extra'])->toBe([1, SiteComposition::REASON, null]);
+
+    DB::table('subscriptions')->where('id', $subscription)->update(['status' => 'cancelled']);
+    $gone = app(SiteComposition::class)->run($subscription);
+
+    expect($gone['written'])->toBe([])
+        ->and($gone['cleared'])->toContain('locales.extra', 'sections.news', 'site.pages_max')
+        ->and(wppOwn(1))->toBe(['media.storage_mb' => [100, 'Giới hạn theo hợp đồng riêng', (int) $staff->getKey()]]);
+});
+
+it('writes nothing for a custom plan still waiting for its first payment', function (): void {
+    app(OpenCheckout::class)->composition(wppStaff(), 'SITEA000000000000000000001', ['feature.intro' => 1, 'feature.news' => 1], null, 'monthly', 'https://a.test/admin/thanh-toan');
+
+    expect(app(SiteComposition::class)->run((int) DB::table('subscriptions')->value('id')))->toBe(['written' => [], 'cleared' => [], 'kept' => []])
+        ->and(wppOwn(1))->toBe([]);
+});

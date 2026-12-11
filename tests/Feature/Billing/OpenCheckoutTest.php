@@ -917,7 +917,7 @@ it('retires an upgrade waiting on its checkout when that checkout is cancelled, 
         ->and(DB::table('billing_checkouts')->where('ulid', $ulid)->value('status'))->toBe('cancelled');
 });
 
-it('asks notice for a rise of a feature a custom plan holds before any nightly count, and none once that plan is cancelled', function (): void {
+it('asks notice for a rise of a feature a custom plan holds, counted when it opens, and none once that plan is cancelled', function (): void {
     $staff = ocStaff();
     $opened = ocCustom($staff);
     $rise = fn (): ?string => (function () use ($staff): ?string {
@@ -930,12 +930,13 @@ it('asks notice for a rise of a feature a custom plan holds before any nightly c
         return null;
     })();
 
-    expect(DB::table('billing_item_counters')->where('item_id', ocItem('feature.intro'))->value('active_count'))->toBe(0)
+    expect(DB::table('billing_item_counters')->where('item_id', ocItem('feature.intro'))->value('active_count'))->toBe(1)
         ->and($rise())->toBe('notice');
 
     app(CancelCheckout::class)->handle($staff, $opened->ulid);
 
-    expect($rise())->toBeNull();
+    expect(DB::table('billing_item_counters')->where('item_id', ocItem('feature.intro'))->value('active_count'))->toBe(0)
+        ->and($rise())->toBeNull();
 });
 
 it('refuses a custom plan to who may not pay, and in a support session, writing nothing', function (): void {
@@ -1021,4 +1022,111 @@ it('enters the sets stage when it cancels a checkout, so nothing is locked after
         $locks->checkout($opened->ulid);
     }))->toThrow(LogicException::class, 'checkout came too late')
         ->and(DB::table('billing_checkouts')->where('ulid', $opened->ulid)->value('status'))->toBe('open');
+});
+
+/*
+ * «Khách đang dùng» of what a custom plan holds (billing_item_counters): each feature of its set and the
+ * custom plan item, once per subscription still running, moved in the transaction that changes the set.
+ */
+
+/** @return array<string, int> code => its counter, for $codes */
+function ocCounters(array $codes): array
+{
+    $counts = [];
+    foreach ($codes as $code) {
+        $counts[$code] = (int) DB::table('billing_item_counters')->where('item_id', ocItem($code))->value('active_count');
+    }
+
+    return $counts;
+}
+
+/** Every counter is what billing:reconcile-counters counts: nothing drifted. */
+function ocCountersInStep(): void
+{
+    test()->artisan('billing:reconcile-counters', ['--dry-run' => true])
+        ->expectsOutputToContain('0 item counter(s) drifted (dry run: nothing corrected).')->assertSuccessful();
+}
+
+const OC_COUNTED = ['feature.intro', 'feature.news', 'feature.svc', 'feature.lp', 'plan.custom'];
+
+it('counts each feature of a custom plan and the custom plan once per subscription, as it opens', function (): void {
+    $staff = ocStaff();
+    ocCountersInStep();
+
+    ocCustom($staff);
+    expect(ocCounters(OC_COUNTED))->toBe(['feature.intro' => 1, 'feature.news' => 1, 'feature.svc' => 1, 'feature.lp' => 0, 'plan.custom' => 1]);
+    ocCountersInStep();
+
+    app(OpenCheckout::class)->composition($staff, 'SITEB000000000000000000001', OC_CUSTOM, null, 'monthly', OC_RETURN);
+    expect(ocCounters(OC_COUNTED))->toBe(['feature.intro' => 2, 'feature.news' => 2, 'feature.svc' => 2, 'feature.lp' => 0, 'plan.custom' => 2]);
+    ocCountersInStep();
+});
+
+it('moves the counters when a pending custom plan is pointed at other features, then at a ready plan', function (): void {
+    $staff = ocStaff();
+    // website 1 waits on an expired custom plan holding feature.intro, written by hand: the nightly count takes it in
+    ocExpiredCustom();
+    $this->artisan('billing:reconcile-counters')->assertSuccessful();
+    expect(ocCounters(OC_COUNTED))->toBe(['feature.intro' => 1, 'feature.news' => 0, 'feature.svc' => 0, 'feature.lp' => 0, 'plan.custom' => 1]);
+
+    $opened = ocCustom($staff, ['feature.lp' => 1, 'feature.news' => 1]);
+    expect(ocCounters(OC_COUNTED))->toBe(['feature.intro' => 0, 'feature.news' => 1, 'feature.svc' => 0, 'feature.lp' => 1, 'plan.custom' => 1]);
+    ocCountersInStep();
+
+    // that checkout is cancelled too (the pending plan with it), and the next is a ready plan
+    app(CancelCheckout::class)->handle($staff, $opened->ulid);
+    expect(ocCounters(OC_COUNTED))->toBe(array_fill_keys(OC_COUNTED, 0));
+    ocExpiredCustom();
+    $this->artisan('billing:reconcile-counters')->assertSuccessful();
+    app(OpenCheckout::class)->plan($staff, 'SITEA000000000000000000001', 'plan.biz', 'monthly', OC_RETURN);
+
+    expect(ocCounters(OC_COUNTED))->toBe(array_fill_keys(OC_COUNTED, 0));
+    ocCountersInStep();
+});
+
+it('takes a custom plan the gateway did not take off the counters with it', function (): void {
+    ocGateway('self', new CheckoutRefused(CheckoutRefused::TRANSFER_ACCOUNT_MISSING));
+
+    expect(ocRefusal(fn () => ocCustom()))->toBe(CheckoutRefused::TRANSFER_ACCOUNT_MISSING)
+        ->and(DB::table('billing_checkouts')->value('status'))->toBe('cancelled')
+        ->and(ocCounters(OC_COUNTED))->toBe(array_fill_keys(OC_COUNTED, 0));
+    ocCountersInStep();
+});
+
+it('recounts what running custom plans hold and corrects a drifted counter, a missing one included', function (): void {
+    ocCustom();
+    DB::table('billing_item_counters')->where('item_id', ocItem('feature.intro'))->update(['active_count' => 5]);
+    DB::table('billing_item_counters')->where('item_id', ocItem('plan.custom'))->delete();
+
+    $this->artisan('billing:reconcile-counters', ['--dry-run' => true])
+        ->expectsOutputToContain('feature.intro: 5 → 1')
+        ->expectsOutputToContain('plan.custom: missing → 1')
+        ->expectsOutputToContain('2 item counter(s) drifted (dry run: nothing corrected).')
+        ->assertSuccessful();
+    $this->artisan('billing:reconcile-counters')->expectsOutputToContain('Corrected 2 item counter(s).')->assertSuccessful();
+
+    expect(ocCounters(OC_COUNTED))->toBe(['feature.intro' => 1, 'feature.news' => 1, 'feature.svc' => 1, 'feature.lp' => 0, 'plan.custom' => 1]);
+    ocCountersInStep();
+
+    // a cancelled plan holds nothing, whatever its sets say
+    DB::table('billing_checkouts')->update(['status' => 'cancelled']);
+    DB::connection('pgsql_admin')->table('subscriptions')->update(['status' => 'cancelled']);
+    $this->artisan('billing:reconcile-counters')->expectsOutputToContain('Corrected 4 item counter(s).')->assertSuccessful();
+    expect(ocCounters(OC_COUNTED))->toBe(array_fill_keys(OC_COUNTED, 0));
+});
+
+it('records no commitment its discount never reached: the cap took it away', function (): void {
+    $admin = DB::connection('pgsql_admin');
+    $admin->table('billing_discount_rules')->insert([
+        ['group_key' => 'custom_pack', 'basis' => 'commitment_months', 'min_value' => 12, 'discount_bp' => 300,
+            'effective_from' => DB::raw("clock_timestamp() - interval '1 minute'")],
+        // two tasks give 5 % already: a 5 % cap leaves the commitment nothing to add
+        ['group_key' => 'custom_pack', 'basis' => 'cap', 'min_value' => 0, 'discount_bp' => 500,
+            'effective_from' => DB::raw("clock_timestamp() - interval '1 minute'")],
+    ]);
+    $opened = ocCustom(commitment: 12);
+
+    expect(DB::table('subscriptions')->value('commitment_months'))->toBeNull()
+        ->and(json_decode((string) DB::table('billing_checkouts')->where('ulid', $opened->ulid)->value('composition'), true)['commitment_months'])->toBeNull()
+        ->and((int) DB::table('billing_checkouts')->where('ulid', $opened->ulid)->value('net_vnd'))->toBe(349_000);
 });
