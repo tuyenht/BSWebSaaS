@@ -28,9 +28,13 @@ use Illuminate\Support\Str;
 /*
  * A website's running plan changed in the middle of its period and paid now (ChangeSitePlan), and the
  * payment applied (ConfirmPayment → ApplyPaidCheckout): one bill line, the new plan for the days left less
- * what is left of the old one, rounded down, VAT at the plan's rate; nothing of the plan changes until it
- * is paid; then the subscription, the custom plan's sets and the website move in the transaction that
- * marks it paid, dropping whatever waited for the next period. Run with the tenant assertion strict, on
+ * what is left of the old one, rounded half up, VAT at the plan's rate, the days counted from the
+ * checkout's expiry (3 days after it opens) to the period's end, rounded down; nothing of the plan changes
+ * until it is paid, and a payment after the expiry is recorded for staff, never applied; then the
+ * subscription, the custom plan's sets and the website move in the transaction that marks it paid,
+ * dropping whatever waited for the next period. An add-on keeps what the set in force holds at its price
+ * rows and amounts and prices only what it adds. A period's ends are written an hour past whole days, so the
+ * days counted from the expiry do not depend on the moments between the statements. Run with the tenant assertion strict, on
  * the starting catalog with lpk, biz and ind open, a bank account and the customer's invoice details.
  */
 
@@ -162,19 +166,21 @@ function chgSets(int $id): array
 
 it('bills a move up mid-period as the new plan for the days left less what is left of the old one, and changes nothing before it is paid', function (): void {
     $staff = chgStaff();
-    $sub = chgRunning('plan.biz', 'monthly', "now() - interval '15 days'", "now() + interval '15 days'");
+    $sub = chgRunning('plan.biz', 'monthly', "now() - interval '15 days' + interval '1 hour'", "now() + interval '15 days' + interval '1 hour'");
     $before = chgSub($sub);
 
     $opened = app(ChangeSitePlan::class)->plan($staff, CHG_SITE, 'plan.ind', CHG_RETURN);
 
+    // payable for 3 days, so 12 of the 15 days left are billed: (499 000 − 299 000) × 12 / 30
     $checkout = chgCheckout($opened);
     expect($checkout)->toMatchArray([
-        'purpose' => 'upgrade', 'cycle' => 'monthly', 'status' => 'open', 'net' => 100_000, 'vat' => 10_000, 'amount' => 110_000,
-        'line' => ['item' => chgItem('plan.ind'), 'price' => chgPrice('plan.ind'), 'unit' => 249_500, 'credit' => 149_500, 'net' => 100_000, 'rate' => 1000],
+        'purpose' => 'upgrade', 'cycle' => 'monthly', 'status' => 'open', 'net' => 80_000, 'vat' => 8_000, 'amount' => 88_000,
+        'line' => ['item' => chgItem('plan.ind'), 'price' => chgPrice('plan.ind'), 'unit' => 199_600, 'credit' => 119_600, 'net' => 80_000, 'rate' => 1000],
     ])
-        ->and($opened->amountVnd)->toBe(110_000)
-        ->and($checkout['label'])->toContain('15/30')
-        ->and($checkout['snapshot'])->toMatchArray(['kind' => 'change', 'days' => ['left' => 15, 'total' => 30], 'credit_vnd' => 149_500, 'cycle' => 'monthly'])
+        ->and($opened->amountVnd)->toBe(88_000)
+        ->and($checkout['label'])->toContain('12/30')
+        ->and($checkout['snapshot'])->toMatchArray(['kind' => 'change', 'days' => ['left' => 12, 'total' => 30], 'credit_vnd' => 119_600, 'cycle' => 'monthly'])
+        ->and((bool) DB::scalar("select expires_at = created_at + interval '3 days' and expires_at = (composition->>'expires_at')::timestamptz from billing_checkouts where ulid = ?", [$opened->ulid]))->toBeTrue()
         ->and($checkout['snapshot']['from'])->toMatchArray(['item' => chgItem('plan.biz'), 'price' => chgPrice('plan.biz'), 'set' => null, 'net_vnd' => 299_000])
         ->and($checkout['snapshot']['to'])->toMatchArray(['item' => chgItem('plan.ind'), 'net_vnd' => 499_000])
         ->and(chgSub($sub))->toBe($before)
@@ -203,31 +209,40 @@ it('moves the subscription and the website to the plan paid for, keeping the per
 
 it('prices a yearly plan on its yearly figures, by the days of the year left', function (): void {
     $staff = chgStaff();
-    chgRunning('plan.biz', 'yearly', "now() - interval '100 days'", "now() + interval '265 days'");
+    chgRunning('plan.biz', 'yearly', "now() - interval '100 days' + interval '1 hour'", "now() + interval '265 days' + interval '1 hour'");
 
     $checkout = chgCheckout(app(ChangeSitePlan::class)->plan($staff, CHG_SITE, 'plan.ind', CHG_RETURN));
 
-    // (4 990 000 − 2 990 000) × 265 / 365, rounded down; VAT 10 % rounded half up
+    // (4 990 000 − 2 990 000) × 262 / 365 = 1 435 616.44, rounded half up; VAT 10 % rounded half up
     expect($checkout)->toMatchArray([
-        'cycle' => 'yearly', 'net' => 1_452_054, 'vat' => 145_205, 'amount' => 1_597_259,
-        'line' => ['item' => chgItem('plan.ind'), 'price' => chgPrice('plan.ind'), 'unit' => 3_622_876, 'credit' => 2_170_822, 'net' => 1_452_054, 'rate' => 1000],
-    ])->and($checkout['snapshot']['days'])->toBe(['left' => 265, 'total' => 365]);
+        'cycle' => 'yearly', 'net' => 1_435_616, 'vat' => 143_562, 'amount' => 1_579_178,
+        'line' => ['item' => chgItem('plan.ind'), 'price' => chgPrice('plan.ind'), 'unit' => 3_581_863, 'credit' => 2_146_247, 'net' => 1_435_616, 'rate' => 1000],
+    ])->and($checkout['snapshot']['days'])->toBe(['left' => 262, 'total' => 365]);
 });
 
-it('charges the last day of the period as one day', function (): void {
+it('bills the one whole day left after the time to pay, and refuses a change with none left, in plain words', function (): void {
     $staff = chgStaff();
-    chgRunning('plan.biz', 'monthly', "now() - interval '30 days' + interval '1 hour'", "now() + interval '1 hour'");
+    $sub = chgRunning('plan.biz', 'monthly', "now() - interval '26 days' + interval '1 hour'", "now() + interval '4 days' + interval '1 hour'");
 
-    $checkout = chgCheckout(app(ChangeSitePlan::class)->plan($staff, CHG_SITE, 'plan.ind', CHG_RETURN));
+    $checkout = chgCheckout($opened = app(ChangeSitePlan::class)->plan($staff, CHG_SITE, 'plan.ind', CHG_RETURN));
+    app(CancelCheckout::class)->handle($staff, $opened->ulid);
+    DB::table('subscriptions')->where('id', $sub)->update([
+        'current_period_start' => DB::raw("now() - interval '27 days'"), 'current_period_end' => DB::raw("now() + interval '3 days' + interval '23 hours'"),
+    ]);
+    $late = chgRefusal(fn () => app(ChangeSitePlan::class)->plan($staff, CHG_SITE, 'plan.ind', CHG_RETURN));
 
-    expect($checkout)->toMatchArray(['net' => 6_666, 'vat' => 667, 'amount' => 7_333])
-        ->and($checkout['line'])->toMatchArray(['unit' => 16_633, 'credit' => 9_967, 'net' => 6_666])
-        ->and($checkout['snapshot']['days'])->toBe(['left' => 1, 'total' => 30]);
+    // 200 000 / 30 = 6 666.67 and 499 000 / 30 = 16 633.33, each rounded half up
+    expect($checkout)->toMatchArray(['net' => 6_667, 'vat' => 667, 'amount' => 7_334])
+        ->and($checkout['line'])->toMatchArray(['unit' => 16_633, 'credit' => 9_966, 'net' => 6_667])
+        ->and($checkout['snapshot']['days'])->toBe(['left' => 1, 'total' => 30])
+        ->and($late?->reason)->toBe(CheckoutRefused::PERIOD_ENDING)
+        ->and($late?->text())->toBe(__('billing.refusal.period_ending'))
+        ->and(DB::table('billing_checkouts')->pluck('status')->all())->toBe(['cancelled']);
 });
 
 it('holds a move to the custom plan as a set waiting on the checkout, in force and given to the website once paid', function (): void {
     $staff = chgStaff();
-    $sub = chgRunning('plan.biz', 'monthly', "now() - interval '10 days'", "now() + interval '20 days'");
+    $sub = chgRunning('plan.biz', 'monthly', "now() - interval '10 days' + interval '1 hour'", "now() + interval '20 days' + interval '1 hour'");
     $features = ['feature.intro' => 1, 'feature.news' => 1, 'feature.svc' => 1, 'feature.proj' => 1, 'feature.lang' => 1];
     $quote = app(QuoteSiteComposition::class)->composition($features);
 
@@ -238,7 +253,7 @@ it('holds a move to the custom plan as a set waiting on the checkout, in force a
     $held = DB::table('subscription_items')->where('set_id', $staged->id)->orderBy('feature_item_id')->get(['feature_item_id', 'net_vnd'])
         ->map(fn (object $r): array => [(int) $r->feature_item_id, (int) $r->net_vnd])->all();
     $quoted = collect($quote->lines)->sortBy('itemId')->map(fn ($l): array => [$l->itemId, $l->line->netVnd])->values()->all();
-    expect($checkout)->toMatchArray(['purpose' => 'upgrade', 'net' => intdiv(($quote->totals['net'] - 299_000) * 20, 30)])
+    expect($checkout)->toMatchArray(['purpose' => 'upgrade', 'net' => intdiv(2 * ($quote->totals['net'] - 299_000) * 17 + 30, 60)])
         ->and($checkout['line'])->toMatchArray(['item' => chgItem('plan.custom'), 'price' => null])
         ->and([$staged->state, $staged->reason])->toBe(['staged', 'upgrade'])
         ->and($held)->toBe($quoted)
@@ -263,8 +278,10 @@ it('adds to a custom plan as an add-on, and refuses one that takes a feature awa
     $checkout = chgCheckout($opened);
     expect($dropped?->reason)->toBe(CheckoutRefused::NOT_AN_UPGRADE)
         ->and($checkout['purpose'])->toBe('addon')
-        ->and($checkout['snapshot']['days']['left'])->toBe($checkout['snapshot']['days']['total'])
-        ->and($checkout['line']['net'])->toBe($checkout['snapshot']['to']['net_vnd'] - $checkout['snapshot']['from']['net_vnd'])
+        // bought a moment ago: the whole period less the 3 days to pay and the part of a day gone by
+        ->and($checkout['snapshot']['days']['left'])->toBe($checkout['snapshot']['days']['total'] - 4)
+        ->and($checkout['snapshot']['to']['net_vnd'] - $checkout['snapshot']['from']['net_vnd'])->toBe(80_000)
+        ->and($checkout['line']['net'])->toBe(intdiv(2 * 80_000 * $checkout['snapshot']['days']['left'] + $checkout['snapshot']['days']['total'], 2 * $checkout['snapshot']['days']['total']))
         ->and(chgSets($sub))->toBe(['current', 'staged']);
 
     expect(chgPay($staff, $opened, 'FT5I0003')->result)->toBe(ConfirmedPayment::APPLIED)
@@ -419,4 +436,226 @@ it('retires the set a move to the custom plan waits as when its checkout is canc
 
     expect(chgSets($sub))->toBe(['retired'])
         ->and(chgSub($sub))->toMatchArray(['item' => chgItem('plan.biz'), 'status' => 'active']);
+});
+
+/**
+ * Plan change $opened cancelled and written again by hand, as it was (its snapshot edited by $edit), open
+ * until $expires (an SQL expression): a checkout whose expiry or snapshot no opener writes. Its id and ulid.
+ *
+ * @return array{id: int, ulid: string}
+ */
+function chgClone(User $staff, OpenedCheckout $opened, string $expires = "now() + interval '3 days'", ?Closure $edit = null): array
+{
+    $c = DB::table('billing_checkouts')->where('ulid', $opened->ulid)->first();
+    $line = (array) DB::table('billing_checkout_lines')->where('checkout_id', $c->id)->sole();
+    app(CancelCheckout::class)->handle($staff, $opened->ulid);
+    $snapshot = json_decode((string) $c->composition, true);
+    $ulid = (string) Str::ulid();
+    $id = DB::transaction(function () use ($c, $line, $snapshot, $edit, $expires, $ulid): int {
+        $id = (int) DB::table('billing_checkouts')->insertGetId([
+            'ulid' => $ulid, 'code' => 'HAND'.Str::upper(Str::random(8)), 'tenant_id' => $c->tenant_id, 'site_id' => $c->site_id,
+            'subscription_id' => $c->subscription_id, 'purpose' => $c->purpose, 'cycle' => $c->cycle, 'net_vnd' => $c->net_vnd, 'vat_vnd' => $c->vat_vnd,
+            'amount_vnd' => $c->amount_vnd, 'pricing_version' => $c->pricing_version, 'gateway' => $c->gateway, 'status' => 'open',
+            'composition' => json_encode($edit === null ? $snapshot : $edit($snapshot), JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
+            'expires_at' => DB::raw($expires), 'created_by' => $c->created_by,
+        ]);
+        DB::table('billing_checkout_lines')->insert([...array_intersect_key($line, array_flip([
+            'item_id', 'price_id', 'label', 'quantity', 'unit_price_vnd', 'discount_vnd', 'tier_saving_vnd', 'net_vnd', 'tax_code', 'vat_rate_bp',
+        ])), 'checkout_id' => $id]);
+
+        return $id;
+    });
+
+    return ['id' => $id, 'ulid' => $ulid];
+}
+
+it('applies a change paid in its time to pay at the amount quoted, and records one paid after it for staff, applying nothing', function (): void {
+    $staff = chgStaff();
+    $sub = chgRunning('plan.biz', 'monthly', "now() - interval '5 days' + interval '1 hour'", "now() + interval '25 days' + interval '1 hour'");
+    $opened = app(ChangeSitePlan::class)->plan($staff, CHG_SITE, 'plan.ind', CHG_RETURN);
+    $late = chgClone($staff, $opened, "now() + interval '1 millisecond'");
+    usleep(20_000);
+
+    $done = app(ConfirmPayment::class)->handle($staff, $late['ulid'], $opened->amountVnd, 'FT5ILATE');
+
+    expect($done->result)->toBe(ConfirmedPayment::RECORDED)
+        ->and(DB::table('billing_checkouts')->where('id', $late['id'])->value('status'))->toBe('open')
+        ->and(chgSub($sub)['item'])->toBe(chgItem('plan.biz'))
+        ->and(DB::table('billing_attention_items')->where('kind', 'transfer')->value('bank_ref'))->toBe('FT5ILATE')
+        ->and(json_decode(DB::table('audit_logs')->where('action', 'billing.checkout.transfer_recorded')->value('meta'), true)['why'])->toBe('changed');
+
+    // the late one, its time to pay over though nothing marked it expired, gives way to a new change
+    $again = app(ChangeSitePlan::class)->plan($staff, CHG_SITE, 'plan.ind', CHG_RETURN);
+    $paid = chgPay($staff, $again, 'FT5IINTIME');
+
+    expect($paid->result)->toBe(ConfirmedPayment::APPLIED)
+        ->and(DB::table('billing_checkouts')->where('id', $late['id'])->value('status'))->toBe('cancelled')
+        ->and((int) DB::table('billing_checkouts')->where('ulid', $again->ulid)->value('received_vnd'))->toBe(chgCheckout($again)['amount'])
+        ->and(chgCheckout($again)['net'])->toBe(chgCheckout($opened)['net'])
+        ->and(chgSub($sub)['item'])->toBe(chgItem('plan.ind'));
+});
+
+it('tells a change that still fits its subscription from one that does not, by each thing it was priced from', function (string $case): void {
+    $staff = chgStaff();
+    $sub = chgRunning('plan.biz', 'monthly', "now() - interval '5 days' + interval '1 hour'", "now() + interval '25 days' + interval '1 hour'");
+    $opened = app(ChangeSitePlan::class)->plan($staff, CHG_SITE, 'plan.ind', CHG_RETURN);
+    $id = (int) DB::table('billing_checkouts')->where('ulid', $opened->ulid)->value('id');
+    $fitsBefore = ApplyPaidCheckout::changeStillFits($id, $sub);
+
+    switch ($case) {
+        case 'item':
+            // a ready plan's item moves with its price row: the checkout names another item instead
+            $id = chgClone($staff, $opened, "now() + interval '3 days'", fn (array $s): array => ['from' => ['item' => chgItem('plan.lpk')] + $s['from']] + $s)['id'];
+            break;
+        case 'cycle':
+            DB::table('subscriptions')->where('id', $sub)->update(['cycle' => 'yearly']);
+            break;
+        case 'period end':
+            DB::table('subscriptions')->where('id', $sub)->update(['current_period_end' => DB::raw("current_period_end + interval '1 day'")]);
+            break;
+        case 'period over':
+            // the period the checkout names has ended, the checkout's own time to pay not yet
+            DB::table('subscriptions')->where('id', $sub)->update([
+                'current_period_start' => DB::raw("now() - interval '30 days' - interval '1 hour'"), 'current_period_end' => DB::raw("now() - interval '1 hour'"),
+            ]);
+            $end = (string) DB::table('subscriptions')->where('id', $sub)->value(DB::raw('current_period_end::text'));
+            $id = chgClone($staff, $opened, "now() + interval '1 day'", fn (array $s): array => ['period' => ['start' => $s['period']['start'], 'end' => $end]] + $s)['id'];
+            break;
+        case 'set in force':
+            $id = chgClone($staff, $opened, "now() + interval '3 days'", fn (array $s): array => ['from' => ['set' => 1] + $s['from']] + $s)['id'];
+            break;
+        case 'price':
+            DB::connection('pgsql_admin')->table('billing_item_prices')->insert([
+                'item_id' => chgItem('plan.biz'), 'effective_from' => DB::raw('now()'), 'price_vnd' => 319_000, 'yearly_months' => 10, 'tax_code' => 'vat', 'vat_rate_bp' => 1000,
+            ]);
+            DB::table('subscriptions')->where('id', $sub)->update(['price_id' => chgPrice('plan.biz')]);
+            break;
+        case 'time to pay':
+            $id = chgClone($staff, $opened, "now() + interval '1 millisecond'")['id'];
+            usleep(20_000);
+            break;
+    }
+
+    expect($fitsBefore)->toBeTrue()
+        ->and(ApplyPaidCheckout::changeStillFits($id, $sub))->toBeFalse();
+})->with(['item', 'cycle', 'period end', 'period over', 'set in force', 'price', 'time to pay']);
+
+it('refuses a change whose running plan moved between the first read and its lock', function (): void {
+    $staff = chgStaff();
+    $sub = chgRunning('plan.biz', 'monthly', "now() - interval '5 days' + interval '1 hour'", "now() + interval '25 days' + interval '1 hour'");
+    $moved = false;
+    // the plan moves inside the change's transaction, once its items are locked and before the
+    // subscription is read again
+    DB::listen(function ($query) use ($sub, &$moved): void {
+        if (! $moved && str_contains($query->sql, 'from billing_items where id in') && str_contains($query->sql, 'FOR KEY SHARE')) {
+            $moved = true;
+            DB::table('subscriptions')->where('id', $sub)->update(['item_id' => chgItem('plan.ind'), 'price_id' => chgPrice('plan.ind')]);
+        }
+    });
+
+    $refused = chgRefusal(fn () => app(ChangeSitePlan::class)->plan($staff, CHG_SITE, 'plan.ind', CHG_RETURN));
+
+    expect($moved)->toBeTrue()
+        ->and($refused?->reason)->toBe(CheckoutRefused::PLAN_CHANGED)
+        ->and($refused?->text())->toBe(__('billing.refusal.plan_changed'))
+        ->and(chgSub($sub)['item'])->toBe(chgItem('plan.biz'))
+        ->and(DB::table('billing_checkouts')->count())->toBe(0);
+});
+
+it('refuses an add-on whose set in force changed between the first read and its lock', function (): void {
+    $staff = chgStaff();
+    $sub = chgBuyCustom($staff, ['feature.intro' => 1, 'feature.lang' => 1]);
+    $first = (int) DB::table('subscription_item_sets')->where('subscription_id', $sub)->where('state', 'current')->value('id');
+    $moved = false;
+    // staff put the same features in force again (a set by hand), inside the change's transaction once its
+    // items are locked and before the subscription is read again
+    DB::listen(function ($query) use ($sub, $first, &$moved): void {
+        if (! $moved && str_contains($query->sql, 'from billing_items where id in') && str_contains($query->sql, 'FOR KEY SHARE')) {
+            $moved = true;
+            DB::table('subscription_item_sets')->where('id', $first)->update(['state' => 'retired']);
+            $set = DB::table('subscription_item_sets')->insertGetId([
+                'subscription_id' => $sub, 'state' => 'current', 'reason' => 'manual', 'ai_words' => 0, 'ai_images' => 0, 'current_from' => DB::raw('now()'),
+            ]);
+            DB::statement(<<<'SQL'
+                insert into subscription_items (subscription_id, set_id, feature_item_id, qty, price_id, unit_price_vnd, discount_vnd, tier_saving_vnd, net_vnd, tax_code, vat_rate_bp)
+                select subscription_id, ?, feature_item_id, qty, price_id, unit_price_vnd, discount_vnd, tier_saving_vnd, net_vnd, tax_code, vat_rate_bp
+                from subscription_items where set_id = ?
+                SQL, [$set, $first]);
+        }
+    });
+
+    $refused = chgRefusal(fn () => app(ChangeSitePlan::class)->composition($staff, CHG_SITE, ['feature.intro' => 1, 'feature.lang' => 1, 'feature.news' => 1], CHG_RETURN));
+
+    expect($moved)->toBeTrue()
+        ->and($refused?->reason)->toBe(CheckoutRefused::PLAN_CHANGED)
+        ->and(chgSets($sub))->toBe(['current'])
+        ->and(DB::table('billing_checkouts')->where('purpose', 'addon')->count())->toBe(0);
+});
+
+it('keeps the held features at their price rows and amounts when a price rises, and bills only what an add-on adds', function (): void {
+    $staff = chgStaff();
+    $sub = chgBuyCustom($staff, ['feature.intro' => 1, 'feature.lang' => 1]);
+    $heldSet = (int) DB::table('subscription_item_sets')->where('subscription_id', $sub)->where('state', 'current')->value('id');
+    $heldLines = DB::table('subscription_items')->where('set_id', $heldSet)->orderBy('feature_item_id')
+        ->get(['feature_item_id', 'price_id', 'qty', 'unit_price_vnd', 'discount_vnd', 'tier_saving_vnd', 'net_vnd'])->map(fn ($r): array => (array) $r)->all();
+    DB::connection('pgsql_admin')->table('billing_item_prices')->insert([
+        'item_id' => chgItem('feature.lang'), 'effective_from' => DB::raw('now()'), 'price_vnd' => 249_000, 'tax_code' => 'vat', 'vat_rate_bp' => 1000,
+    ]);
+    CatalogSettings::bumpVersion();
+
+    $opened = app(ChangeSitePlan::class)->composition($staff, CHG_SITE, ['feature.intro' => 1, 'feature.lang' => 1, 'feature.news' => 1], CHG_RETURN);
+
+    // today's quotes: intro + lang at 249 000 + news, two tasks at 5 %, 539 000; intro + lang, 469 000. The
+    // add-on adds 70 000 a month; the rise is not billed (539 000 − the 419 000 held would add 120 000)
+    $checkout = chgCheckout($opened);
+    $days = $checkout['snapshot']['days'];
+    $staged = (int) DB::table('subscription_item_sets')->where('subscription_id', $sub)->where('state', 'staged')->value('id');
+    $stagedLines = DB::table('subscription_items')->where('set_id', $staged)->orderBy('feature_item_id')
+        ->get(['feature_item_id', 'price_id', 'qty', 'unit_price_vnd', 'discount_vnd', 'tier_saving_vnd', 'net_vnd'])->map(fn ($r): array => (array) $r)->all();
+    $news = collect($stagedLines)->firstWhere('feature_item_id', chgItem('feature.news'));
+    expect($checkout['snapshot']['added'])->toBe(['vnd' => 70_000, 'quoted_vnd' => 539_000, 'held_quoted_vnd' => 469_000])
+        ->and($checkout['snapshot']['to']['net_vnd'])->toBe(419_000 + 70_000)
+        ->and($checkout['line']['net'])->toBe(intdiv(2 * 70_000 * $days['left'] + $days['total'], 2 * $days['total']))
+        ->and(array_values(array_filter($stagedLines, fn (array $l): bool => $l['feature_item_id'] !== chgItem('feature.news'))))->toBe($heldLines)
+        ->and(collect($heldLines)->firstWhere('feature_item_id', chgItem('feature.lang'))['price_id'])->not->toBe(chgPrice('feature.lang'))
+        ->and($news)->toMatchArray(['price_id' => chgPrice('feature.news'), 'qty' => 1, 'unit_price_vnd' => 99_000, 'net_vnd' => 70_000]);
+
+    expect(chgPay($staff, $opened, 'FT5IRISE')->result)->toBe(ConfirmedPayment::APPLIED)
+        ->and(chgSets($sub))->toBe(['retired', 'current']);
+});
+
+it('adds more of a held feature on its own line and price row, and refuses an add-on that adds nothing', function (): void {
+    $staff = chgStaff();
+    $sub = chgBuyCustom($staff, ['feature.intro' => 1, 'feature.lang' => 1]);
+    $held = DB::table('subscription_items')->where('subscription_id', $sub)->where('feature_item_id', chgItem('feature.lang'))->sole();
+
+    $same = chgRefusal(fn () => app(ChangeSitePlan::class)->composition($staff, CHG_SITE, ['feature.intro' => 1, 'feature.lang' => 1], CHG_RETURN));
+    $opened = app(ChangeSitePlan::class)->composition($staff, CHG_SITE, ['feature.intro' => 1, 'feature.lang' => 2], CHG_RETURN);
+
+    // a second language from the tier at 149 000: intro + 2 languages, two tasks at 5 %, 539 000, less the
+    // 419 000 held today, adds 120 000 to the language line
+    $staged = (int) DB::table('subscription_item_sets')->where('subscription_id', $sub)->where('state', 'staged')->value('id');
+    $lang = DB::table('subscription_items')->where('set_id', $staged)->where('feature_item_id', chgItem('feature.lang'))->sole();
+    expect($same?->reason)->toBe(CheckoutRefused::NOTHING_ADDED)
+        ->and($same?->text())->toBe(__('billing.refusal.nothing_added'))
+        ->and(chgCheckout($opened)['snapshot']['added']['vnd'])->toBe(120_000)
+        ->and([(int) $lang->price_id, (int) $lang->qty, (int) $lang->unit_price_vnd, (int) $lang->tier_saving_vnd, (int) $lang->net_vnd])
+        ->toBe([(int) $held->price_id, 2, 199_000, 50_000, (int) $held->net_vnd + 120_000]);
+});
+
+it('retires the custom plan set and clears its commitment when a move to a ready plan is paid', function (): void {
+    $staff = chgStaff();
+    $sub = chgBuyCustom($staff, ['feature.intro' => 1, 'feature.lang' => 1]);
+    DB::table('subscriptions')->where('id', $sub)->update(['commitment_months' => 12, 'commitment_ends_at' => DB::raw("now() + interval '12 months'")]);
+    $opened = app(ChangeSitePlan::class)->plan($staff, CHG_SITE, 'plan.ind', CHG_RETURN);
+
+    expect(chgPay($staff, $opened, 'FT5IREADY')->result)->toBe(ConfirmedPayment::APPLIED);
+
+    $s = DB::table('subscriptions')->where('id', $sub)->first(['item_id', 'price_id', 'commitment_months', 'commitment_ends_at']);
+    $meta = json_decode(DB::table('audit_logs')->where('action', 'billing.subscription.changed')->value('meta'), true);
+    expect(chgSets($sub))->toBe(['retired'])
+        ->and(DB::table('subscription_item_sets')->where('subscription_id', $sub)->where('state', 'current')->exists())->toBeFalse()
+        ->and([(int) $s->item_id, (int) $s->price_id, $s->commitment_months, $s->commitment_ends_at])->toBe([chgItem('plan.ind'), chgPrice('plan.ind'), null, null])
+        ->and($meta['commitment_dropped'])->toBe(12)
+        ->and($meta['sets_retired'][0]['was'])->toBe('current');
 });

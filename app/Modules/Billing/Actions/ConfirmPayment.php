@@ -51,8 +51,9 @@ use Throwable;
  *    transfer: AttentionQueue), refused otherwise (reference_waiting); one only dismissed (recorded by
  *    mistake) → a staff note is needed to use the reference again (reference_dismissed);
  *  - the checkout open or expired: its subscription ended, or a plan change's subscription is no longer
- *    what it was priced from (another plan, price, set in force or period, or the period over) → the
- *    money waits for staff (a transfer item);
+ *    what it was priced from (another plan, price, set in force or period, or the period over), or the
+ *    change's time to pay is over (its expires_at passed, whatever its status says: its days were counted
+ *    from then) → the money waits for staff (a transfer item);
  *    less than the amount due → refused (underpaid); else the conditional update marks it paid (overpaid
  *    when more came in) and ApplyPaidCheckout applies what it pays for and requests the original invoice;
  *  - the checkout paid with another transfer, or cancelled (its «paid_cancelled» set the first time): the
@@ -297,7 +298,8 @@ final readonly class ConfirmPayment
 
         $payable = in_array($checkout->status, ['open', 'expired'], true);
         $ended = $subscription !== null && ! in_array($subscription->status, ['pending', 'active', 'past_due'], true);
-        // a plan change priced from a plan, a period or a set the subscription no longer holds
+        // a plan change priced from a plan, a period or a set the subscription no longer holds, or paid after
+        // the time its days were counted from
         $moved = ! $ended && $payable && $subscription !== null && in_array($checkout->purpose, ['upgrade', 'addon'], true)
             && ! ApplyPaidCheckout::changeStillFits(Cast::int($checkout->id), Cast::int($subscription->id));
         if (! $payable || $ended || $moved) {
@@ -406,7 +408,7 @@ final readonly class ConfirmPayment
     /**
      * Money that cannot pay this checkout, recorded for staff: a transfer item with its amount and reference,
      * and on a cancelled checkout its «paid_cancelled» (the first time). $why: paid, cancelled, ended, or
-     * changed (a plan change whose subscription moved since it was priced).
+     * changed (a plan change whose subscription moved since it was priced, or paid after its expiry).
      */
     private function record(User $actor, stdClass $checkout, int $receivedVnd, string $reference, ?string $note, string $why): ConfirmedPayment
     {

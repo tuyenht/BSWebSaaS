@@ -10892,5 +10892,7 @@
     "billing.refusal.not_an_upgrade": "選んだプランは現在のプランより高くないか、カスタムプランの一部を外す内容です。下位プランへの変更や機能の削除は次の期間から適用されます。",
     "billing.refusal.two_tax_rates": "この2つのプランは税率が異なるため、差額を自動で計算できません。サポートにプラン変更をご依頼ください。",
     "billing.refusal.plan_changed": "注文の作成中に現在のプランが変更されました。もう一度お試しください。",
+    "billing.refusal.nothing_added": "新しいカスタムプランには、現在のプランに追加される機能がありません。機能を追加するか、数量を増やしてください。",
+    "billing.refusal.period_ending": "現在の期間がまもなく終了するため、残りの日数分の差額を計算できません。次の期間が始まってからプランを変更してください。",
     "billing.change.line": ":plan へアップグレード（期間の残り :left/:total 日）"
 }

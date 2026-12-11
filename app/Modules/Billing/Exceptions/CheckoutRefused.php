@@ -37,8 +37,10 @@ use Throwable;
  * A plan change paid now (ChangeSitePlan): plan_not_running (the website has no plan in its paid period to
  * change: buy one, or pay the renewal first) · not_an_upgrade (the plan asked for costs no more than the one
  * running, or an add-on takes away something the custom plan holds: that change waits for the next
- * period) · two_tax_rates (the two plans are taxed at different rates: staff change it by hand) ·
- * plan_changed (the running plan changed while the order was being made: try again).
+ * period) · nothing_added (a custom plan asked for that adds nothing to the one running) · two_tax_rates
+ * (the two plans are taxed at different rates: staff change it by hand) · plan_changed (the running plan
+ * changed while the order was being made: try again) · period_ending (not one whole day of the period is
+ * left once the order's time to pay is over: change the plan in the next period).
  *
  * Staff resolving what waits for them (ResolveAttention, ResolveAttentionItem): item_not_found ·
  * already_resolved (someone resolved it already: nothing changed) · note_required (dismissing a transfer
@@ -120,6 +122,10 @@ final class CheckoutRefused extends RuntimeException
     public const string TWO_TAX_RATES = 'two_tax_rates';
 
     public const string PLAN_CHANGED = 'plan_changed';
+
+    public const string NOTHING_ADDED = 'nothing_added';
+
+    public const string PERIOD_ENDING = 'period_ending';
 
     /**
      * @param  array<string, string>  $params  what the reason's text names (:code, an order code)

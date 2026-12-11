@@ -10892,5 +10892,7 @@
     "billing.refusal.not_an_upgrade": "所选套餐不比当前套餐贵，或会去掉自选套餐中的部分功能。降级或去掉功能将从下一个周期起生效。",
     "billing.refusal.two_tax_rates": "这两个套餐的税率不同，无法自动计算差价。请联系客服帮您更改套餐。",
     "billing.refusal.plan_changed": "创建订单期间当前套餐发生了变化。请重试。",
+    "billing.refusal.nothing_added": "新的自定义套餐与当前套餐相比没有增加任何功能。请添加功能或增加数量。",
+    "billing.refusal.period_ending": "当前周期即将结束，无法计算剩余天数的差额。请在下一个周期开始后再更换套餐。",
     "billing.change.line": "升级到 :plan（本周期剩余 :left/:total 天）"
 }

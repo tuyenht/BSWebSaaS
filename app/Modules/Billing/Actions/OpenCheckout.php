@@ -214,9 +214,10 @@ final readonly class OpenCheckout
      * the gateway, the one transaction and what follows the commit as for every checkout. $plan is given the
      * website once the actor may pay for it, and answers the item codes to lock, how to price under those
      * locks, and the change: the subscription locked and checked, the bill (the holds' `bill`, priced
-     * from the quote and what the subscription holds) and the set the change waits as.
+     * from the quote and what the subscription holds), the set the change waits as, and when the checkout
+     * expires (the holds' `expires_at`: the moment its days were counted from, never later than OPEN_DAYS).
      *
-     * @param  Closure(array{id: int, tenant: int}): array{0: list<string>, 1: Closure(list<int>): Quote, 2: Closure(BillingLocks, Quote): array{purpose: string, subscription: int|null, cycle: string|null, replaced: list<string>, set: array{words: int, images: int, staged?: list<QuoteLine>}|null, bill?: Quote}}  $plan
+     * @param  Closure(array{id: int, tenant: int}): array{0: list<string>, 1: Closure(list<int>): Quote, 2: Closure(BillingLocks, Quote): array{purpose: string, subscription: int|null, cycle: string|null, replaced: list<string>, set: array{words: int, images: int, staged?: list<QuoteLine>}|null, bill?: Quote, expires_at?: string}}  $plan
      *
      * @throws AuthorizationException
      * @throws CheckoutRefused
@@ -258,7 +259,7 @@ final readonly class OpenCheckout
      * @param  array{id: int, tenant: int}  $site
      * @param  list<string>  $codes  the item codes to lock before pricing
      * @param  Closure(list<int>): Quote  $price  priced under the item locks (given the ids locked)
-     * @param  Closure(BillingLocks, Quote): array{purpose: string, subscription: int|null, cycle: string|null, replaced: list<string>, set: array{words: int, images: int, staged?: list<QuoteLine>}|null, bill?: Quote}  $subscribe
+     * @param  Closure(BillingLocks, Quote): array{purpose: string, subscription: int|null, cycle: string|null, replaced: list<string>, set: array{words: int, images: int, staged?: list<QuoteLine>}|null, bill?: Quote, expires_at?: string}  $subscribe
      */
     private function open(User $actor, array $site, array $codes, Closure $price, Closure $subscribe, string $returnUrl, string $locale): OpenedCheckout
     {
@@ -372,7 +373,7 @@ final readonly class OpenCheckout
      * @param  array{id: int, tenant: int}  $site
      * @param  list<QuoteLine>  $lines  ascending item id
      * @param  list<array{code: string, price_vnd: int, yearly_months: int|null, apply_to: string, effective_from: string}>  $pending
-     * @param  array{purpose: string, subscription: int|null, cycle: string|null, replaced: list<string>, set: array{words: int, images: int, staged?: list<QuoteLine>}|null, bill?: Quote}  $holds
+     * @param  array{purpose: string, subscription: int|null, cycle: string|null, replaced: list<string>, set: array{words: int, images: int, staged?: list<QuoteLine>}|null, bill?: Quote, expires_at?: string}  $holds
      * @return array{0: OpenedCheckout, 1: CheckoutRequest}
      */
     private function insert(BillingLocks $locks, User $actor, array $site, Quote $quote, array $lines, array $pending, array $holds, string $clientRef, string $returnUrl, string $locale): array
@@ -389,11 +390,11 @@ final readonly class OpenCheckout
                 $row = DB::transaction(fn (): mixed => DB::selectOne(<<<'SQL'
                     insert into billing_checkouts (ulid, code, tenant_id, site_id, subscription_id, purpose, cycle, net_vnd, vat_vnd,
                         amount_vnd, pricing_version, composition, status, gateway, expires_at, created_by)
-                    values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, 'open', ?, now() + make_interval(days => ?), ?)
+                    values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, 'open', ?, coalesce(?::timestamptz, now() + make_interval(days => ?)), ?)
                     returning id, expires_at
                     SQL, [$ulid, $code, $site['tenant'], $site['id'], $holds['subscription'], $holds['purpose'], $holds['cycle'],
                     $quote->totals['net'], $quote->totals['vat'], $quote->totals['amount'], $quote->pricingVersion, $composition,
-                    $this->gateway->key(), self::OPEN_DAYS, Cast::int($actor->getKey())]));
+                    $this->gateway->key(), $holds['expires_at'] ?? null, self::OPEN_DAYS, Cast::int($actor->getKey())]));
                 break;
             } catch (QueryException $e) {
                 if ($attempt >= self::CODE_ATTEMPTS || BillingRefusal::constraint($e) !== 'billing_checkouts_code_unique') {

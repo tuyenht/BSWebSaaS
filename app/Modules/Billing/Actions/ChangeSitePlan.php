@@ -10,6 +10,7 @@ use App\Modules\Billing\Support\BillingLocks;
 use App\Modules\Billing\Support\CheckoutCancellation;
 use App\Modules\Billing\Support\CustomPlan;
 use App\Modules\Billing\Support\OpenedCheckout;
+use App\Modules\Billing\Support\PriceTiers;
 use App\Modules\Billing\Support\Proration;
 use App\Modules\Billing\Support\Quote;
 use App\Modules\Billing\Support\QuoteCatalog;
@@ -33,8 +34,11 @@ use stdClass;
  *
  * The bill is one line, before tax: the new plan for the days left of the period, less what is left of the
  * plan it replaces (the credit, in the line's discount), so the line's net is the difference of the two
- * plans' amounts for one period times the days left over the period's days, rounded down (Proration). The
- * tax is the new plan's, on that net. Both plans must be taxed at one rate (two_tax_rates otherwise: a
+ * plans' amounts for one period times the days left over the period's days, rounded half up (Proration).
+ * The days left are counted from the checkout's expiry, PAY_DAYS after it opens (sooner when the period
+ * ends sooner), to the period's end, whole days rounded down: a payment made in time never pays for a day
+ * the old plan ran, and one made later is not applied (ConfirmPayment records it for staff). The tax is
+ * the new plan's, on that net. Both plans must be taxed at one rate (two_tax_rates otherwise: a
  * change across rates is for staff). The running cycle stays: a yearly ready plan moves to another ready
  * plan's yearly figure; a custom plan is paid monthly only (yearly_not_offered from the quote).
  *
@@ -44,10 +48,19 @@ use stdClass;
  * composition waits as a set `staged` on this checkout (its lines are the quote's, one per feature at its
  * price row) and comes into force when the checkout is paid; cancelling the checkout retires it.
  *
- * Refused: a website whose plan is not active in a paid period (plan_not_running), a change that costs no
- * more, or an add-on that drops or lowers a feature (not_an_upgrade: a smaller plan waits for the next
- * period), an open checkout of the subscription (open_exists; an expired one is cancelled as replaced),
- * and the running plan changing between the first read and its lock (plan_changed).
+ * An add-on (the custom plan given more) never reprices what the set in force holds: its features keep
+ * their price rows and amounts, and only what is added is priced today, as today's quote of the new
+ * composition less today's quote of the one held (so a price rise on a held feature is not billed before
+ * the period it may apply to), never more than the added units' tiered amounts. The staged set is the set
+ * in force with that added: a held feature keeps its line (a larger quantity adds its share to the line's
+ * net, at the line's price row), a new one is at today's price row.
+ *
+ * Refused: a website whose plan is not active in a paid period (plan_not_running), not one whole day of
+ * the period left after the time to pay (period_ending), a change that costs no more, or an add-on that
+ * drops or lowers a feature (not_an_upgrade: a smaller plan waits for the next period), an add-on that adds
+ * nothing (nothing_added), an open checkout of the subscription (open_exists; one expired, by its status or
+ * its expiry time, is cancelled as replaced), and the running plan or its set in force changing between
+ * the first read and its lock (plan_changed).
  *
  * The items are locked before the subscription, ascending (the plan asked for, its features, the custom
  * plan, the plan it is priced through, and the running plan's item), as the subscription's guard locks the
@@ -55,6 +68,9 @@ use stdClass;
  */
 final readonly class ChangeSitePlan
 {
+    /** How long a plan change can be paid, in days: its days left are counted from the end of that time. */
+    public const int PAY_DAYS = 3;
+
     public function __construct(
         private OpenCheckout $checkouts,
         private QuoteSiteComposition $plans,
@@ -73,7 +89,7 @@ final readonly class ChangeSitePlan
             $running = self::running($site['id']);
             $quote = fn (): Quote => $this->plans->plan($planCode, $running['cycle'], $locale);
 
-            return [[$planCode, $running['code']], $quote, self::change($actor, $site, $running, $locale)];
+            return [[$planCode, $running['code']], $quote, self::change($actor, $site, $running, $locale, null)];
         }, $returnUrl, $locale);
     }
 
@@ -107,8 +123,31 @@ final readonly class ChangeSitePlan
             if (is_string($pricedAs)) {
                 $codes[] = $pricedAs;
             }
+            // an add-on prices today what the set in force holds too: its features and the plan it is priced
+            // through are locked with the rest
+            /** @var list<int> $locked the item ids locked, once they are */
+            $locked = [];
+            $heldToday = null;
+            if ($running['set'] !== null && OpenCheckout::exactPlan($first) === null) {
+                $held = self::setFeatures($running['set']);
+                $quoteHeld = fn (): Quote => $this->plans->composition($held, $running['commitment'], $running['cycle'], $locale);
+                array_push($codes, ...array_keys($held));
+                $heldAs = $quoteHeld()->composition['priced_as'] ?? null;
+                if (is_string($heldAs)) {
+                    $codes[] = $heldAs;
+                }
+                $heldToday = static function () use (&$locked, $quoteHeld): Quote {
+                    return OpenCheckout::pricedUnder($quoteHeld(), $locked);
+                };
+            }
+            $price = static function (array $ids) use (&$locked, $quote): Quote {
+                /** @var list<int> $ids */
+                $locked = $ids;
 
-            return [$codes, fn (array $locked): Quote => OpenCheckout::pricedUnder($quote(), $locked), self::change($actor, $site, $running, $locale)];
+                return OpenCheckout::pricedUnder($quote(), $ids);
+            };
+
+            return [$codes, $price, self::change($actor, $site, $running, $locale, $heldToday)];
         }, $returnUrl, $locale);
     }
 
@@ -116,14 +155,15 @@ final readonly class ChangeSitePlan
      * The website's running plan, read before the transaction to tell what to lock and price; read again
      * under the lock (change()).
      *
-     * @return array{id: int, item: int, code: string, cycle: string, commitment: int|null}
+     * @return array{id: int, item: int, code: string, cycle: string, commitment: int|null, set: int|null}
      *
      * @throws CheckoutRefused plan_not_running
      */
     private static function running(int $siteId): array
     {
         $row = DB::selectOne(<<<'SQL'
-            select s.id, s.item_id, i.code, s.cycle, s.commitment_months, s.status
+            select s.id, s.item_id, i.code, s.cycle, s.commitment_months, s.status,
+                (select st.id from subscription_item_sets st where st.subscription_id = s.id and st.state = 'current') as set_id
             from subscriptions s join billing_items i on i.id = s.item_id
             where s.site_id = ? and s.kind = 'plan' and s.status in ('pending', 'active', 'past_due')
             SQL, [$siteId]);
@@ -132,20 +172,39 @@ final readonly class ChangeSitePlan
         }
 
         return ['id' => Cast::int($row->id), 'item' => Cast::int($row->item_id), 'code' => Cast::string($row->code), 'cycle' => Cast::string($row->cycle),
-            'commitment' => $row->commitment_months === null ? null : Cast::int($row->commitment_months)];
+            'commitment' => $row->commitment_months === null ? null : Cast::int($row->commitment_months),
+            'set' => $row->set_id === null ? null : Cast::int($row->set_id)];
+    }
+
+    /**
+     * What set $setId holds: feature item code → quantity.
+     *
+     * @return array<string, int>
+     */
+    private static function setFeatures(int $setId): array
+    {
+        $features = [];
+        foreach (DB::select('select i.code, l.qty from subscription_items l join billing_items i on i.id = l.feature_item_id where l.set_id = ?', [$setId]) as $row) {
+            $r = (array) $row;
+            $features[mb_strtolower(Cast::string($r['code']))] = Cast::int($r['qty']);
+        }
+
+        return $features;
     }
 
     /**
      * The change, under the item locks and the subscription's: the subscription read again, its waiting
-     * checkouts, what it holds, the bill and the set the change waits as.
+     * checkouts, what it holds, the bill, the set the change waits as and when its checkout expires.
+     * $heldToday prices today, under the same locks, what the set in force holds (an add-on only).
      *
      * @param  array{id: int, tenant: int}  $site
-     * @param  array{id: int, item: int, code: string, cycle: string, commitment: int|null}  $running
-     * @return Closure(BillingLocks, Quote): array{purpose: string, subscription: int, cycle: string, replaced: list<string>, set: array{words: int, images: int, staged: list<QuoteLine>}|null, bill: Quote}
+     * @param  array{id: int, item: int, code: string, cycle: string, commitment: int|null, set: int|null}  $running
+     * @param  (Closure(): Quote)|null  $heldToday
+     * @return Closure(BillingLocks, Quote): array{purpose: string, subscription: int, cycle: string, replaced: list<string>, set: array{words: int, images: int, staged: list<QuoteLine>}|null, bill: Quote, expires_at: string}
      */
-    private static function change(User $actor, array $site, array $running, string $locale): Closure
+    private static function change(User $actor, array $site, array $running, string $locale, ?Closure $heldToday): Closure
     {
-        return static function (BillingLocks $locks, Quote $quote) use ($actor, $site, $running, $locale): array {
+        return static function (BillingLocks $locks, Quote $quote) use ($actor, $site, $running, $locale, $heldToday): array {
             $sub = $locks->sitePlanSubscription($site['id']);
             if ($sub === null || $sub->status !== 'active') {
                 throw new CheckoutRefused(CheckoutRefused::PLAN_NOT_RUNNING);
@@ -155,42 +214,52 @@ final readonly class ChangeSitePlan
                 throw new CheckoutRefused(CheckoutRefused::PLAN_CHANGED);
             }
             $subscriptionId = $running['id'];
+            // the checkout can be paid until expires_at (PAY_DAYS, never past the usual time to pay nor the
+            // period's end); the days are those from then to the period's end
             $period = DB::selectOne(<<<'SQL'
-                select current_period_start::text as period_start, current_period_end::text as period_end,
-                    floor(extract(epoch from current_period_end - now()))::bigint as seconds_left,
-                    round(extract(epoch from current_period_end - current_period_start))::bigint as seconds
-                from subscriptions where id = ?
-                SQL, [$subscriptionId]);
-            $days = $period instanceof stdClass ? Proration::days(Cast::int($period->seconds_left), Cast::int($period->seconds)) : null;
-            if (! $period instanceof stdClass || $days === null) {
+                select p.period_start::text as period_start, p.period_end::text as period_end, p.expires_at::text as expires_at,
+                    floor(extract(epoch from p.period_end - p.expires_at))::bigint as seconds_left,
+                    round(extract(epoch from p.period_end - p.period_start))::bigint as seconds,
+                    (p.period_end > now())::int as running
+                from (
+                    select current_period_start as period_start, current_period_end as period_end,
+                        least(now() + make_interval(days => ?), now() + make_interval(days => ?), current_period_end) as expires_at
+                    from subscriptions where id = ?
+                ) p
+                SQL, [OpenCheckout::OPEN_DAYS, self::PAY_DAYS, $subscriptionId]);
+            if (! $period instanceof stdClass || Cast::int($period->running) !== 1) {
                 // its period is over: the renewal comes first
                 throw new CheckoutRefused(CheckoutRefused::PLAN_NOT_RUNNING);
             }
+            $days = Proration::days(Cast::int($period->seconds_left), Cast::int($period->seconds))
+                ?? throw new CheckoutRefused(CheckoutRefused::PERIOD_ENDING);
 
             $held = self::held($sub);
+            // the set in force read before the transaction is still the one in force
+            if ($held['set'] !== $running['set']) {
+                throw new CheckoutRefused(CheckoutRefused::PLAN_CHANGED);
+            }
             // a composition that is no ready plan; a ready plan's quote has no snapshot
             $custom = $quote->composition !== null && OpenCheckout::exactPlan($quote) === null;
             $target = $custom ? (CustomPlan::item() ?? throw new CheckoutRefused(CheckoutRefused::CUSTOM_PLAN_MISSING)) : null;
             $targetId = $target !== null ? Cast::int($target->id) : $quote->lines[0]->itemId;
             $targetCode = $target !== null ? Cast::string($target->code) : $quote->lines[0]->line->itemCode;
             $purpose = $custom && $held['set'] !== null ? 'addon' : 'upgrade';
-            if ($purpose === 'addon') {
-                foreach ($held['features'] as $itemId => $qty) {
-                    $wanted = 0;
-                    foreach ($quote->lines as $line) {
-                        $wanted += $line->itemId === $itemId ? $line->line->quantity : 0;
-                    }
-                    if ($wanted < $qty) {
-                        throw new CheckoutRefused(CheckoutRefused::NOT_AN_UPGRADE);
-                    }
-                }
-            }
             $newNet = $quote->totals['net'];
+            $staged = $quote->lines;
+            $added = null;
+            if ($purpose === 'addon') {
+                // priced first as a ready plan, now as a composition: the catalog moved meanwhile
+                $heldQuote = ($heldToday ?? throw new QuoteRefused(QuoteRefused::CATALOG_CHANGING))();
+                $added = self::addOn($held, $quote, $heldQuote);
+                $newNet = $held['net'] + $added['vnd'];
+                $staged = $added['lines'];
+            }
             if ($newNet <= $held['net'] || ($targetId === $running['item'] && ! $custom)) {
                 throw new CheckoutRefused(CheckoutRefused::NOT_AN_UPGRADE);
             }
             $taxes = $held['taxes'];
-            foreach ($quote->lines as $line) {
+            foreach ($custom ? $staged : $quote->lines as $line) {
                 $taxes[$line->line->taxCode->value.':'.$line->line->vatRateBp] = [$line->line->taxCode, $line->line->vatRateBp];
             }
             if (count($taxes) !== 1) {
@@ -198,11 +267,16 @@ final readonly class ChangeSitePlan
             }
             [$tax, $rate] = array_values($taxes)[0];
 
-            // one open checkout per subscription; an expired one could still be paid late, so it goes first
+            // one open checkout per subscription; an expired one (by its status, or its time to pay over) could
+            // still be paid late, so it goes first
             $locks->counted($subscriptionId);
             $replaced = [];
-            foreach ($locks->waitingCheckoutsOf($subscriptionId) as $checkout) {
-                if ($checkout->status === 'open') {
+            $waiting = $locks->waitingCheckoutsOf($subscriptionId);
+            $live = $waiting === [] ? [] : array_map(static fn (mixed $id): int => Cast::int($id), DB::table('billing_checkouts')
+                ->whereIn('id', array_map(static fn (stdClass $c): int => Cast::int($c->id), $waiting))
+                ->where('status', 'open')->whereRaw('expires_at > now()')->pluck('id')->all());
+            foreach ($waiting as $checkout) {
+                if (in_array(Cast::int($checkout->id), $live, true)) {
                     throw new CheckoutRefused(CheckoutRefused::OPEN_EXISTS);
                 }
                 CheckoutCancellation::cancel($locks, $actor, $checkout, null, 'billing.checkout.replaced');
@@ -223,8 +297,10 @@ final readonly class ChangeSitePlan
                 'from' => ['item' => $running['item'], 'code' => $running['code'], 'price' => $sub->price_id === null ? null : Cast::int($sub->price_id),
                     'set' => $held['set'], 'net_vnd' => $held['net']],
                 'to' => ['item' => $targetId, 'code' => $targetCode, 'price' => $line->priceId, 'net_vnd' => $newNet],
+                'added' => $added === null ? null : ['vnd' => $added['vnd'], 'quoted_vnd' => $added['quoted'], 'held_quoted_vnd' => $added['held_quoted']],
                 'cycle' => $running['cycle'],
                 'period' => ['start' => Cast::string($period->period_start), 'end' => Cast::string($period->period_end)],
+                'expires_at' => Cast::string($period->expires_at),
                 'days' => $days,
                 'credit_vnd' => $money['credit'],
                 'quote' => $quote->composition,
@@ -233,20 +309,114 @@ final readonly class ChangeSitePlan
             $set = null;
             if ($custom) {
                 $ai = is_array($quote->composition['ai'] ?? null) ? $quote->composition['ai'] : [];
-                $staged = $quote->lines;
                 usort($staged, static fn (QuoteLine $a, QuoteLine $b): int => $a->itemId <=> $b->itemId);
                 $set = ['words' => Cast::int($ai['words'] ?? null), 'images' => Cast::int($ai['images'] ?? null), 'staged' => $staged];
             }
 
-            return ['purpose' => $purpose, 'subscription' => $subscriptionId, 'cycle' => $running['cycle'], 'replaced' => $replaced, 'set' => $set, 'bill' => $bill];
+            return ['purpose' => $purpose, 'subscription' => $subscriptionId, 'cycle' => $running['cycle'], 'replaced' => $replaced, 'set' => $set,
+                'bill' => $bill, 'expires_at' => Cast::string($period->expires_at)];
         };
     }
 
     /**
-     * What the running subscription $sub holds, for one period: its amount before tax, the taxes of its
-     * lines, and on the custom plan the set in force and its features (item id → quantity).
+     * An add-on to the set in force $held, asked as the composition $quote (today's quote of it) and priced
+     * against $heldQuote (today's quote of what $held holds): the added amount, a period's worth before tax,
+     * and the staged set's lines. Every held feature keeps its line, its price row and its amount; what is
+     * added (a new feature, or more of a held one) costs today's quote of the new composition less today's
+     * of the one held, never more than the added units' tiered amounts (a new feature's at today's price
+     * row, more of a held one's at the line's own row), shared over them in proportion to those amounts
+     * (whole VND, the rest one each to the largest remainders, the earlier item on a tie).
      *
-     * @return array{net: int, taxes: array<string, array{0: TaxCode, 1: int}>, set: int|null, features: array<int, int>}
+     * @param  array{net: int, set: int|null, lines: array<int, stdClass>}  $held
+     * @return array{vnd: int, quoted: int, held_quoted: int, lines: list<QuoteLine>}
+     *
+     * @throws CheckoutRefused not_an_upgrade (a feature dropped or lowered, or nothing more to pay) · nothing_added
+     */
+    private static function addOn(array $held, Quote $quote, Quote $heldQuote): array
+    {
+        /** @var array<int, QuoteLine> $today */
+        $today = [];
+        foreach ($quote->lines as $line) {
+            $today[$line->itemId] = $line;
+        }
+        ksort($today);
+        foreach ($held['lines'] as $itemId => $row) {
+            if (($today[$itemId]->line->quantity ?? 0) < Cast::int($row->qty)) {
+                throw new CheckoutRefused(CheckoutRefused::NOT_AN_UPGRADE);
+            }
+        }
+
+        $tiers = PriceTiers::of(array_values(array_map(static fn (stdClass $row): int => Cast::int($row->price_id), $held['lines'])));
+        $tiered = static fn (stdClass $row, int $qty): int => PriceTiers::amount(Cast::int($row->unit_price_vnd), $tiers[Cast::int($row->price_id)] ?? [], $qty)
+            ?? throw new LogicException('A feature\'s price is never quoted by hand.');
+        // what each addition is worth at its price row's tiers: the room its line has for it
+        $room = [];
+        foreach ($today as $itemId => $line) {
+            $row = $held['lines'][$itemId] ?? null;
+            $qty = $line->line->quantity;
+            if ($row === null) {
+                $room[$itemId] = $line->line->unitPriceVnd * $qty - $line->tierSavingVnd;
+            } elseif ($qty > Cast::int($row->qty)) {
+                $room[$itemId] = $tiered($row, $qty) - $tiered($row, Cast::int($row->qty));
+            }
+        }
+        if ($room === []) {
+            throw new CheckoutRefused(CheckoutRefused::NOTHING_ADDED);
+        }
+        $roomTotal = array_sum($room);
+        $added = min($quote->totals['net'] - $heldQuote->totals['net'], $roomTotal);
+        if ($added <= 0) {
+            throw new CheckoutRefused(CheckoutRefused::NOT_AN_UPGRADE);
+        }
+
+        $shares = [];
+        $remainders = [];
+        foreach ($room as $itemId => $amount) {
+            $shares[$itemId] = intdiv($added * $amount, $roomTotal);
+            $remainders[$itemId] = ($added * $amount) % $roomTotal;
+        }
+        $order = array_keys($remainders);
+        usort($order, static fn (int $a, int $b): int => [$remainders[$b], $a] <=> [$remainders[$a], $b]);
+        foreach (array_slice($order, 0, $added - array_sum($shares)) as $itemId) {
+            $shares[$itemId]++;
+        }
+
+        $lines = [];
+        foreach ($today as $itemId => $line) {
+            $row = $held['lines'][$itemId] ?? null;
+            $qty = $line->line->quantity;
+            if ($row === null) {
+                $unit = $line->line->unitPriceVnd;
+                $net = $shares[$itemId];
+                $lines[] = new QuoteLine(
+                    new CheckoutLine($line->line->itemCode, $line->line->label, $qty, $unit, $unit * $qty - $net, $net, $line->line->taxCode, $line->line->vatRateBp),
+                    $itemId,
+                    $line->priceId ?? throw new LogicException('A feature line holds its price row.'),
+                    $line->tierSavingVnd,
+                );
+
+                continue;
+            }
+            $unit = Cast::int($row->unit_price_vnd);
+            $more = $qty > Cast::int($row->qty);
+            $net = Cast::int($row->net_vnd) + ($shares[$itemId] ?? 0);
+            $lines[] = new QuoteLine(
+                new CheckoutLine($line->line->itemCode, $line->line->label, $qty, $unit, $unit * $qty - $net, $net,
+                    TaxCode::from(Cast::string($row->tax_code)), Cast::int($row->vat_rate_bp)),
+                $itemId,
+                Cast::int($row->price_id),
+                $more ? $unit * $qty - $tiered($row, $qty) : Cast::int($row->tier_saving_vnd),
+            );
+        }
+
+        return ['vnd' => $added, 'quoted' => $quote->totals['net'], 'held_quoted' => $heldQuote->totals['net'], 'lines' => $lines];
+    }
+
+    /**
+     * What the running subscription $sub holds, for one period: its amount before tax, the taxes of its
+     * lines, and on the custom plan the set in force and its lines (feature item id → line).
+     *
+     * @return array{net: int, taxes: array<string, array{0: TaxCode, 1: int}>, set: int|null, lines: array<int, stdClass>}
      */
     private static function held(stdClass $sub): array
     {
@@ -261,7 +431,7 @@ final readonly class ChangeSitePlan
             }
             $tax = TaxCode::from(Cast::string($price->tax_code));
 
-            return ['net' => $net, 'taxes' => [$tax->value.':'.Cast::int($price->vat_rate_bp) => [$tax, Cast::int($price->vat_rate_bp)]], 'set' => null, 'features' => []];
+            return ['net' => $net, 'taxes' => [$tax->value.':'.Cast::int($price->vat_rate_bp) => [$tax, Cast::int($price->vat_rate_bp)]], 'set' => null, 'lines' => []];
         }
 
         $set = DB::table('subscription_item_sets')->where('subscription_id', Cast::int($sub->id))->where('state', 'current')->value('id');
@@ -270,14 +440,15 @@ final readonly class ChangeSitePlan
         }
         $net = 0;
         $taxes = [];
-        $features = [];
-        foreach (DB::table('subscription_items')->where('set_id', (int) $set)->get(['feature_item_id', 'qty', 'net_vnd', 'tax_code', 'vat_rate_bp']) as $row) {
+        $lines = [];
+        foreach (DB::table('subscription_items')->where('set_id', (int) $set)
+            ->get(['feature_item_id', 'qty', 'price_id', 'unit_price_vnd', 'discount_vnd', 'tier_saving_vnd', 'net_vnd', 'tax_code', 'vat_rate_bp']) as $row) {
             $net += Cast::int($row->net_vnd);
             $tax = TaxCode::from(Cast::string($row->tax_code));
             $taxes[$tax->value.':'.Cast::int($row->vat_rate_bp)] = [$tax, Cast::int($row->vat_rate_bp)];
-            $features[Cast::int($row->feature_item_id)] = Cast::int($row->qty);
+            $lines[Cast::int($row->feature_item_id)] = $row;
         }
 
-        return ['net' => $net, 'taxes' => $taxes, 'set' => (int) $set, 'features' => $features];
+        return ['net' => $net, 'taxes' => $taxes, 'set' => (int) $set, 'lines' => $lines];
     }
 }

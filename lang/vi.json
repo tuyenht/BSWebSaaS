@@ -10892,5 +10892,7 @@
     "billing.refusal.not_an_upgrade": "Gói chọn không đắt hơn gói đang dùng, hoặc bỏ bớt một phần của gói tự chọn. Việc hạ gói hay bỏ bớt sẽ áp dụng từ kỳ sau.",
     "billing.refusal.two_tax_rates": "Hai gói này chịu hai mức thuế khác nhau nên không tính chênh lệch tự động được. Vui lòng nhờ bộ phận hỗ trợ đổi gói giúp.",
     "billing.refusal.plan_changed": "Gói đang dùng vừa thay đổi trong lúc tạo đơn. Vui lòng bấm lại.",
+    "billing.refusal.nothing_added": "Gói tự chọn mới không thêm tính năng nào so với gói đang dùng. Hãy chọn thêm tính năng hoặc tăng số lượng.",
+    "billing.refusal.period_ending": "Kỳ hiện tại sắp hết nên không tính được phần chênh cho số ngày còn lại. Vui lòng đổi gói khi kỳ sau đã bắt đầu.",
     "billing.change.line": "Nâng lên :plan (:left/:total ngày còn lại của kỳ)"
 }
