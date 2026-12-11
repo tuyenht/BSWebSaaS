@@ -175,13 +175,14 @@ final class Catalog
     }
 
     /**
-     * Whether anyone is on the item now, for the notice rule: its counter, for a plan also a live website
-     * of a live customer on it, and for a feature also a line of a custom plan's set not retired under a
-     * plan subscription still running (pending, active or past due; a set staged or next included) — each
-     * one indexed EXISTS. The counter is corrected only nightly (billing:reconcile-counters) until the
-     * plan changes write it, and a price rise must never skip its notice because a customer joined since.
-     * A writer of a set line holds the feature FOR KEY SHARE until it commits, and the notice rule reads
-     * this under the item's FOR UPDATE (SchedulePrice), so it waits for that writer and then sees its line.
+     * Whether anyone is on the item now, for the notice rule: its counter, and for a ready plan also a live
+     * website of a live customer on it, as ItemCounters counts one (the plan it carries, its own else its
+     * customer's, or a plan subscription of it still running; each an indexed EXISTS: a
+     * ready plan's counter is corrected only nightly, billing:reconcile-counters, as the plan changes do not
+     * write it, and a price rise must never skip its notice because a customer joined since). A feature, a service and the custom plan item
+     * are counted in the transaction that changes what a subscription holds (ItemCounters), which holds the
+     * item FOR KEY SHARE until it commits; the notice rule reads this under the item's FOR UPDATE
+     * (SchedulePrice), so it waits for that writer and then reads its count.
      */
     public static function hasCustomers(stdClass $item): bool
     {
@@ -204,15 +205,19 @@ final class Catalog
             ->leftJoin('billing_item_counters as c', 'c.item_id', '=', 'b.id')
             ->whereIn('b.id', $itemIds)
             ->where(fn (Builder $q): Builder => $q->where('c.active_count', '>', 0)
-                ->orWhere(fn (Builder $plan): Builder => $plan->where('b.kind', 'plan')->whereExists(fn (Builder $e): Builder => $e
-                    ->from('sites as s')->join('tenants as t', 't.id', '=', 's.tenant_id')
-                    ->whereColumn('t.plan_id', 'b.plan_id')->whereNull('t.deleted_at')->whereNull('s.deleted_at')))
-                ->orWhere(fn (Builder $feature): Builder => $feature->where('b.kind', 'feature')->whereExists(fn (Builder $e): Builder => $e
-                    ->from('subscription_items as l')
-                    ->join('subscription_item_sets as st', 'st.id', '=', 'l.set_id')
-                    ->join('subscriptions as sub', 'sub.id', '=', 'st.subscription_id')
-                    ->whereColumn('l.feature_item_id', 'b.id')->where('st.state', '<>', 'retired')
-                    ->whereIn('sub.status', ['pending', 'active', 'past_due']))))
+                ->orWhere(fn (Builder $plan): Builder => $plan->where('b.kind', 'plan')->where('b.is_composition', false)
+                    ->where(fn (Builder $on): Builder => $on
+                        // a website carrying the plan as its own (sites_plan_id_index)…
+                        ->whereExists(fn (Builder $e): Builder => $e->from('sites as s')->join('tenants as t', 't.id', '=', 's.tenant_id')
+                            ->whereColumn('s.plan_id', 'b.plan_id')->whereNull('t.deleted_at')->whereNull('s.deleted_at'))
+                        // …or carrying none, its customer on it (tenants_plan_id_index)…
+                        ->orWhereExists(fn (Builder $e): Builder => $e->from('tenants as t')->join('sites as s', 's.tenant_id', '=', 't.id')
+                            ->whereColumn('t.plan_id', 'b.plan_id')->whereNull('s.plan_id')->whereNull('t.deleted_at')->whereNull('s.deleted_at'))
+                        // …or with a plan subscription on it still running (subscriptions_item_index)
+                        ->orWhereExists(fn (Builder $e): Builder => $e->from('subscriptions as sub')
+                            ->join('sites as s', 's.id', '=', 'sub.site_id')->join('tenants as t', 't.id', '=', 's.tenant_id')
+                            ->whereColumn('sub.item_id', 'b.id')->where('sub.kind', 'plan')->whereIn('sub.status', ['pending', 'active', 'past_due'])
+                            ->whereNull('t.deleted_at')->whereNull('s.deleted_at')))))
             ->orderBy('b.id')->pluck('b.id')->all()));
     }
 

@@ -195,7 +195,8 @@ final class PlatformPlanCommand extends Command
             return self::FAILURE;
         }
 
-        $was = app(ChangeCustomerPlan::class)->handle($customer, $plan, $reason);
+        $change = app(ChangeCustomerPlan::class)->handle($customer, $plan, $reason);
+        $was = $change->was;
         if ($was === $plan->id) {
             return $this->done();
         }
@@ -205,7 +206,11 @@ final class PlatformPlanCommand extends Command
             'from' => $was === null ? null : Plan::query()->whereKey($was)->value('key'),
             'to' => $plan->key,
             'reason' => $reason,
+            'kept_sites' => $change->keptSites === [] ? null : $change->keptSites,
         ], fn (mixed $v): bool => $v !== null));
+        if ($change->keptSites !== []) {
+            $this->line(count($change->keptSites).' website(s) keep the plan they pay for: '.implode(', ', $change->keptSites));
+        }
 
         return $this->done();
     }

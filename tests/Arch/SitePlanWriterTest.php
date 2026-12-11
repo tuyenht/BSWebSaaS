@@ -4,8 +4,10 @@ use Illuminate\Support\Facades\File;
 
 /*
  * A website carries a copy of its customer's plan (sites.plan_id next to tenants.plan_id), and the two
- * must never disagree. They do not as long as only these write either column: ChangeCustomerPlan (the
- * customer's plan and, in the same transaction, every website's), ProvisionSite (a new website gets its
+ * must never disagree but for a website paying for a plan of its own. They do not as long as only these
+ * write either column: ChangeCustomerPlan (the customer's plan and, in the same transaction, every
+ * website's but those paying for their own), SetSitePlan (one website's paid plan, or back to its
+ * customer's, under the customer's lock), ProvisionSite (a new website gets its
  * customer's plan, read under the customer's lock) and `tenancy:backfill-site-plans` (fills the empty
  * ones from the customer's). `sites` and `tenants` are platform-wide tables with no row security, so
  * nothing in the database stops another writer: this scan does, next to the models refusing plan_id
@@ -29,6 +31,7 @@ use Illuminate\Support\Facades\File;
 const SITE_PLAN_WRITERS = [
     'app/Modules/Provisioning/Actions/ProvisionSite.php' => 1,
     'app/Modules/Tenancy/Actions/ChangeCustomerPlan.php' => 3,
+    'app/Modules/Tenancy/Actions/SetSitePlan.php' => 1,
     'app/Modules/Tenancy/Console/BackfillSitePlans.php' => 2,
 ];
 

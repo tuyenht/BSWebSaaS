@@ -15,8 +15,10 @@ use App\Modules\Billing\Issuers\ManualBkavIssuer;
 use App\Modules\Billing\Listeners\KeepPlanItemInStep;
 use App\Modules\Billing\Policies\CustomerBillingPolicy;
 use App\Modules\Billing\Support\CustomerBilling;
+use App\Modules\Billing\Support\PaidSitePlans;
 use App\Modules\Shared\Contracts\BillingGateway;
 use App\Modules\Shared\Contracts\EInvoiceIssuer;
+use App\Modules\Shared\Contracts\SitePlanHolder;
 use App\Modules\Tenancy\Events\PlanGrantsSaved;
 use App\Modules\Tenancy\Events\PlanSaved;
 use App\Modules\Tenancy\Events\PlansReordered;
@@ -28,8 +30,8 @@ use Illuminate\Support\ServiceProvider;
  * The sales catalog (billing-pricing-spec): keeps each plan's sales item in step with the plan, inside
  * the plan's own transaction, and registers the nightly recount of the catalog's customer counters and the
  * release commands that keep existing customers' features and re-derive the composed plans. Binds phase 1's
- * payment gateway (bank transfer / VietQR, confirmed by staff) and e-invoice issuer (Bkav, by hand); both
- * hold no state. Registers the staff commands that set the account receiving the transfers and the AI
+ * payment gateway (bank transfer / VietQR, confirmed by staff) and e-invoice issuer (Bkav, by hand), and
+ * answers Tenancy which websites pay for a plan of their own (SitePlanHolder); all hold no state. Registers the staff commands that set the account receiving the transfers and the AI
  * costing of custom plans, and the release one-off that fills the catalog values custom-plan quotes need.
  * A website's own read of what it pays (CustomerBilling) goes through CustomerBillingPolicy.
  */
@@ -39,6 +41,7 @@ final class BillingServiceProvider extends ServiceProvider
     public array $bindings = [
         BillingGateway::class => SelfGateway::class,
         EInvoiceIssuer::class => ManualBkavIssuer::class,
+        SitePlanHolder::class => PaidSitePlans::class,
     ];
 
     public function boot(): void

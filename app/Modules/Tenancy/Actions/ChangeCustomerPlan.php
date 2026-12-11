@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Tenancy\Actions;
 
+use App\Modules\Shared\Contracts\SitePlanHolder;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Events\PublicSiteChanged;
 use App\Modules\Tenancy\Exceptions\PlanChangeRejectedException;
@@ -11,6 +12,7 @@ use App\Modules\Tenancy\Models\Plan;
 use App\Modules\Tenancy\Models\Site;
 use App\Modules\Tenancy\Models\Tenant;
 use App\Modules\Tenancy\Models\TenantHistory;
+use App\Modules\Tenancy\Support\CustomerPlanChange;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -25,6 +27,9 @@ use Illuminate\Support\Facades\DB;
  *
  * Each website of the customer (trashed ones too) keeps a copy of the plan in `sites.plan_id`,
  * written here in the same transaction as the customer's; Entitlement reads a website's features from it.
+ * A website that pays for a plan of its own (SitePlanHolder: a plan subscription active or past due) keeps
+ * the plan it pays for: a staff change of the customer's plan never overwrites it, and the result names
+ * it. Its plan is SetSitePlan's to write.
  *
  * A real change leaves a `plan_changed` row in the customer's history (tenant_history) in the same
  * transaction, so the plan and its history never disagree; staying on the same plan changes
@@ -32,7 +37,7 @@ use Illuminate\Support\Facades\DB;
  * at once each record the plan the other left.
  *
  * Who may change a customer's plan, and checking the reason (at most 500 characters), are the
- * caller's; so is the audit entry, which the caller skips when the returned plan is the one
+ * caller's; so is the audit entry, which the caller skips when the plan it was on is the one
  * asked for (nothing changed, nothing to record).
  */
 final readonly class ChangeCustomerPlan
@@ -40,15 +45,15 @@ final readonly class ChangeCustomerPlan
     /**
      * @param  string  $reason  why, as staff gave it; the history row keeps it
      * @param  int|null  $actorUserId  who made the change; null from the console
-     * @return int|null the id of the plan the customer was on
+     * @return CustomerPlanChange the plan the customer was on, and the websites left on the plan they pay for
      *
      * @throws PlanChangeRejectedException plan_not_sold
      */
-    public function handle(Tenant $customer, ?Plan $plan, string $reason, ?int $actorUserId = null): ?int
+    public function handle(Tenant $customer, ?Plan $plan, string $reason, ?int $actorUserId = null): CustomerPlanChange
     {
         $to = $plan?->id;
 
-        $was = DB::transaction(function () use ($customer, $plan, $to, $reason, $actorUserId): ?int {
+        $change = DB::transaction(function () use ($customer, $plan, $to, $reason, $actorUserId): CustomerPlanChange {
             $locked = Tenant::query()->withTrashed()->whereKey($customer->id)->lockForUpdate()->firstOrFail(['id', 'plan_id']);
             $was = $locked->plan_id;
 
@@ -57,13 +62,17 @@ final readonly class ChangeCustomerPlan
             }
 
             if ($to === $was) {
-                return $was;
+                return new CustomerPlanChange($was);
             }
+
+            // read under the customer's lock: a payment putting a plan on a website waits for it (SetSitePlan)
+            $paid = app()->bound(SitePlanHolder::class) ? app(SitePlanHolder::class)->paidSiteIds($customer->id) : [];
 
             Tenant::query()->withTrashed()->whereKey($customer->id)->update(['plan_id' => $to]);
             // every website of the customer, trashed ones too, carries its plan: same transaction, so
-            // the two never disagree (the websites' own updated_at is left as it was)
-            Site::query()->withTrashed()->where('tenant_id', $customer->id)->toBase()->update(['plan_id' => $to]);
+            // the two never disagree (the websites' own updated_at is left as it was); a website paying
+            // for a plan of its own keeps it
+            Site::query()->withTrashed()->where('tenant_id', $customer->id)->whereNotIn('id', $paid)->toBase()->update(['plan_id' => $to]);
 
             TenantHistory::query()->create([
                 'tenant_id' => $customer->id,
@@ -79,16 +88,19 @@ final readonly class ChangeCustomerPlan
                 app(KeepSiteFeatures::class)->clear($customer->id, $actorUserId);
             }
 
-            // what the customer's websites may show follows the plan
-            foreach (Site::query()->where('tenant_id', $customer->id)->orderBy('id')->pluck('id') as $siteId) {
+            // what the customer's websites may show follows the plan; a website kept on its paid plan shows the same
+            foreach (Site::query()->where('tenant_id', $customer->id)->whereNotIn('id', $paid)->orderBy('id')->pluck('id') as $siteId) {
                 event(new PublicSiteChanged(Cast::int($siteId)));
             }
 
-            return $was;
+            $kept = $paid === [] ? [] : array_values(array_map(static fn (mixed $ulid): string => Cast::string($ulid),
+                Site::query()->withTrashed()->whereIn('id', $paid)->orderBy('id')->pluck('ulid')->all()));
+
+            return new CustomerPlanChange($was, $kept);
         });
 
         $customer->forceFill(['plan_id' => $to])->syncOriginalAttribute('plan_id');
 
-        return $was;
+        return $change;
     }
 }

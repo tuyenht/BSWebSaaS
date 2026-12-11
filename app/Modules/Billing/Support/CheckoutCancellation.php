@@ -28,6 +28,9 @@ use stdClass;
  * A custom plan's upgrade or add-on waits on its checkout as a staged set: cancelling that checkout retires
  * the set in the same transaction, so it never takes effect and holds nobody on its features (the database
  * refuses, at commit, a staged set whose checkout can no longer be paid).
+ *
+ * What the subscription stops holding leaves its counters in the same transaction (ItemCounters, moved
+ * when the BillingLocks work returns).
  */
 final class CheckoutCancellation
 {
@@ -62,7 +65,8 @@ final class CheckoutCancellation
      * Inside a BillingLocks transaction ($locks) that holds the checkout's subscription (when it has one:
      * $subscription) and the checkout ($checkout: id, ulid, code, purpose, status, amount_vnd) FOR UPDATE; it
      * enters the sets stage before it retires a set, so nothing is locked after it. $subscription null keeps
-     * the subscription as it is (a new checkout of it is being opened).
+     * the subscription as it is (a new checkout of it is being opened); the caller has then named that
+     * subscription for its counters (BillingLocks::counted()) before this.
      *
      * @throws CheckoutRefused not_cancellable (neither open nor expired)
      */
@@ -70,6 +74,9 @@ final class CheckoutCancellation
     {
         if ($checkout->status !== 'open' && $checkout->status !== 'expired') {
             throw new CheckoutRefused(CheckoutRefused::NOT_CANCELLABLE);
+        }
+        if ($subscription !== null) {
+            $locks->counted(Cast::int($subscription->id));
         }
         $checkoutId = Cast::int($checkout->id);
         DB::update("update billing_checkouts set status = 'cancelled', updated_at = now() where id = ?", [$checkoutId]);

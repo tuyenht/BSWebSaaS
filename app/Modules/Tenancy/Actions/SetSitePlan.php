@@ -1,0 +1,88 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Tenancy\Actions;
+
+use App\Modules\Shared\Support\Cast;
+use App\Modules\Tenancy\Events\PublicSiteChanged;
+use App\Modules\Tenancy\Models\Site;
+use App\Modules\Tenancy\Models\Tenant;
+use App\Modules\Tenancy\Models\TenantHistory;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * Put one website on a plan of its own: the plan it pays for (design.md §15.2), written into the website's
+ * copy, `sites.plan_id`, which Entitlement reads its features from. The caller is the sales side (Billing,
+ * when a website's paid plan starts or changes); a staff change of the customer's plan leaves such a
+ * website where it is (ChangeCustomerPlan, through SitePlanHolder). backToCustomer() puts the website back
+ * on its customer's plan when the plan it paid for ends.
+ *
+ * The customer row is share-locked first, then the website row for update: a change of the customer's plan
+ * holds the customer for update, so the two run one after the other and whichever commits last writes the
+ * website's plan last. A real change leaves one `plan_changed` row in the customer's history, naming the
+ * website as it is now (ulid and name), in the same transaction, and tells the storefront the website's
+ * public pages may show something else (PublicSiteChanged, after the commit; never for a website in the
+ * trash). Staying on the same plan changes nothing and records nothing.
+ *
+ * Who may do it, and the reason (at most 500 characters: tenant_history.reason), are the caller's. Runs
+ * in the caller's transaction when there is one (its own otherwise); it reads no Billing table.
+ */
+final readonly class SetSitePlan
+{
+    /**
+     * @param  string  $reason  why, for the customer's history row
+     * @param  int|null  $actorUserId  who; null when the platform does it (a payment applied)
+     * @return int|null the plan the website carried before
+     */
+    public function handle(int $siteId, int $planId, string $reason, ?int $actorUserId = null): ?int
+    {
+        return DB::transaction(fn (): ?int => $this->write($siteId, static fn (Tenant $customer): int => $planId, $reason, $actorUserId));
+    }
+
+    /**
+     * Put the website back on its customer's plan (read under the customer's lock), as every website of a
+     * customer that pays for no plan of its own is.
+     *
+     * @return int|null the plan the website carried before
+     */
+    public function backToCustomer(int $siteId, string $reason, ?int $actorUserId = null): ?int
+    {
+        return DB::transaction(fn (): ?int => $this->write($siteId, static fn (Tenant $customer): ?int => $customer->plan_id, $reason, $actorUserId));
+    }
+
+    /**
+     * @param  \Closure(Tenant): ?int  $plan  the plan to put the website on, given its customer as locked
+     */
+    private function write(int $siteId, \Closure $plan, string $reason, ?int $actorUserId): ?int
+    {
+        $tenantId = Cast::int(Site::query()->withTrashed()->whereKey($siteId)->value('tenant_id'));
+        // the customer before the website, as a change of the customer's plan takes them
+        $customer = Tenant::query()->withTrashed()->whereKey($tenantId)->sharedLock()->firstOrFail(['id', 'plan_id']);
+        $site = Site::query()->withTrashed()->whereKey($siteId)->where('tenant_id', $tenantId)->lockForUpdate()
+            ->firstOrFail(['id', 'ulid', 'name', 'tenant_id', 'plan_id', 'deleted_at']);
+
+        $was = $site->plan_id;
+        $to = $plan($customer);
+        if ($to === $was) {
+            return $was;
+        }
+
+        Site::query()->withTrashed()->whereKey($siteId)->toBase()->update(['plan_id' => $to]);
+        TenantHistory::query()->create([
+            'tenant_id' => $tenantId,
+            'kind' => TenantHistory::KIND_PLAN_CHANGED,
+            'from_plan_id' => $was,
+            'to_plan_id' => $to,
+            'reason' => $reason,
+            'actor_user_id' => $actorUserId,
+            'meta' => ['site' => $site->ulid, 'site_name' => $site->name],
+        ]);
+
+        if ($site->deleted_at === null) {
+            event(new PublicSiteChanged($siteId));
+        }
+
+        return $was;
+    }
+}
