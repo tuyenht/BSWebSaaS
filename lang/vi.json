@@ -10830,5 +10830,6 @@
     "billing.account.email_shape": "Email chưa đúng dạng ten@tenmien.vn (không dấu, không khoảng trắng). Hãy kiểm tra lại.",
     "billing.account.refusal.gateway_unavailable": "Chưa lưu được thông tin xuất hoá đơn: hệ thống thanh toán chưa trả lời. Chưa có gì thay đổi; hãy thử lại sau ít phút.",
     "billing.account.refusal.customer_not_found": "Không tìm thấy khách hàng này. Có thể khách hàng đã bị xoá; hãy tải lại trang.",
+    "billing.account.refusal.gateway_conflict": "Chưa lưu được thông tin xuất hoá đơn: hệ thống thanh toán trả về mã khách hàng đang thuộc về một khách hàng khác. Chưa có gì được lưu; hãy báo bộ phận kỹ thuật kiểm tra.",
     "billing.account.refusal.invalid": "Thông tin xuất hoá đơn có giá trị không hợp lệ nên chưa được lưu. Hãy kiểm tra lại tên, mã số thuế, địa chỉ và email."
 }

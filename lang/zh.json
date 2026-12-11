@@ -10830,5 +10830,6 @@
     "billing.account.email_shape": "电子邮箱格式不是 name@domain.com(不含重音符号和空格)。请检查。",
     "billing.account.refusal.gateway_unavailable": "无法保存开票信息:支付系统没有响应。没有任何更改;请几分钟后再试。",
     "billing.account.refusal.customer_not_found": "找不到该客户。可能已被删除;请重新加载页面。",
+    "billing.account.refusal.gateway_conflict": "无法保存开票信息:支付系统返回的客户编号属于另一位客户。没有保存任何内容;请联系技术人员检查。",
     "billing.account.refusal.invalid": "开票信息中有无效的值,因此未保存。请检查名称、税号、地址和电子邮箱。"
 }

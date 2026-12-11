@@ -10830,5 +10830,6 @@
     "billing.account.email_shape": "The e-mail address is not in the form name@domain.com (no accents, no spaces). Please check it.",
     "billing.account.refusal.gateway_unavailable": "The invoice details could not be saved: the payment system did not answer. Nothing was changed; please try again in a few minutes.",
     "billing.account.refusal.customer_not_found": "This customer cannot be found. It may have been removed; please reload the page.",
+    "billing.account.refusal.gateway_conflict": "The invoice details could not be saved: the payment system answered with a customer reference that belongs to another customer. Nothing was saved; please ask the technical team to check it.",
     "billing.account.refusal.invalid": "The invoice details hold a value that is not valid, so they were not saved. Please check the name, tax code, address and e-mail."
 }

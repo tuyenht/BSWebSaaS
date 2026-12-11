@@ -12,13 +12,17 @@ use RuntimeException;
  * Nothing was written. The message IS the reason key; text() is the reason in the current language.
  *
  * Reasons: gateway_unavailable (the payment gateway did not answer: try again later) · customer_not_found
- * (no customer has that reference) · invalid (the database refused a value the checks let through).
+ * (no customer has that reference, or it is in the trash) · gateway_conflict (the gateway answered a client
+ * reference another customer's account already holds: someone must look at the gateway) · invalid (the
+ * database refused a value the checks let through).
  */
 final class BillingAccountRefused extends RuntimeException
 {
     public const string GATEWAY_UNAVAILABLE = 'gateway_unavailable';
 
     public const string CUSTOMER_NOT_FOUND = 'customer_not_found';
+
+    public const string GATEWAY_CONFLICT = 'gateway_conflict';
 
     public const string INVALID = 'invalid';
 

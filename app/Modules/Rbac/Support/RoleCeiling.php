@@ -8,6 +8,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Tenancy\Entitlement\Entitlement;
 use App\Modules\Tenancy\Registry\ModuleCatalog;
+use Spatie\Permission\Exceptions\PermissionDoesNotExist;
 
 /**
  * The two ceilings a custom role lives under (design.md §15.3, owner's model 06/07):
@@ -59,9 +60,13 @@ final readonly class RoleCeiling
             return $siteCeiling;
         }
 
-        return array_values(array_filter(
-            $siteCeiling,
-            fn (string $permission): bool => $actor->hasPermissionTo($permission),
-        ));
+        return array_values(array_filter($siteCeiling, static function (string $permission) use ($actor): bool {
+            try {
+                return $actor->hasPermissionTo($permission);
+            } catch (PermissionDoesNotExist) {
+                // a permission in the code but not yet in the catalog (until rbac:sync runs): nobody holds it
+                return false;
+            }
+        }));
     }
 }

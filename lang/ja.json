@@ -10830,5 +10830,6 @@
     "billing.account.email_shape": "メールアドレスがname@domain.comの形式ではありません(アクセント記号や空白なし)。確認してください。",
     "billing.account.refusal.gateway_unavailable": "請求書情報を保存できませんでした。決済システムが応答しませんでした。何も変更されていません。数分後にもう一度お試しください。",
     "billing.account.refusal.customer_not_found": "この顧客が見つかりません。削除された可能性があります。ページを再読み込みしてください。",
+    "billing.account.refusal.gateway_conflict": "請求書情報を保存できませんでした。決済システムが別の顧客の顧客コードを返しました。何も保存されていません。技術担当者に確認を依頼してください。",
     "billing.account.refusal.invalid": "請求書情報に無効な値があるため保存されませんでした。名前、税コード、住所、メールアドレスを確認してください。"
 }

@@ -42,7 +42,11 @@ use LogicException;
  *     is loaded under a row lock and the buyer fields that differ are changed. Who the account belongs
  *     to, the gateway and its client reference never change. One Audit line names who saved and which
  *     fields changed (never their values: the buyer's personal data stays out of the log). A value the
- *     database still refuses (23514) is a plain refusal, never a raw error.
+ *     database still refuses (23514) is a plain refusal, never a raw error; so is a client reference the
+ *     gateway answered that another customer's account already holds (23505 on
+ *     billing_accounts_client_ref_unique): nothing is saved, and staff are told to have it checked.
+ *
+ * A customer moved to the trash (tenants.deleted_at) is not found: its details are not changed any more.
  */
 final readonly class SaveBillingAccount
 {
@@ -72,7 +76,7 @@ final readonly class SaveBillingAccount
      *
      * @throws AuthorizationException without platform.billing.manage
      * @throws ValidationException a field refused, with its reason
-     * @throws BillingAccountRefused customer_not_found · gateway_unavailable · invalid
+     * @throws BillingAccountRefused customer_not_found · gateway_unavailable · gateway_conflict · invalid
      */
     public function handle(User $actor, string $tenantUlid, array $input): array
     {
@@ -82,7 +86,7 @@ final readonly class SaveBillingAccount
             throw new LogicException('Saving a billing account asks the payment gateway: call it outside any database transaction.');
         }
 
-        $tenantId = DB::table('tenants')->where('ulid', $tenantUlid)->value('id');
+        $tenantId = DB::table('tenants')->where('ulid', $tenantUlid)->whereNull('deleted_at')->value('id');
         if (! is_numeric($tenantId)) {
             throw new BillingAccountRefused(BillingAccountRefused::CUSTOMER_NOT_FOUND);
         }
@@ -100,6 +104,9 @@ final readonly class SaveBillingAccount
         } catch (QueryException $e) {
             if (($e->errorInfo[0] ?? null) === '23514') {
                 throw new BillingAccountRefused(BillingAccountRefused::INVALID, $e);
+            }
+            if (($e->errorInfo[0] ?? null) === '23505' && self::violated($e) === 'billing_accounts_client_ref_unique') {
+                throw new BillingAccountRefused(BillingAccountRefused::GATEWAY_CONFLICT, $e);
             }
 
             throw $e;
@@ -247,6 +254,15 @@ final readonly class SaveBillingAccount
         $value = preg_replace(['/\p{Cc}+/u', '/\A[\s\p{Z}]+|[\s\p{Z}]+\z/u'], [' ', ''], $value);
 
         return $value === null || $value === '' ? null : $value;
+    }
+
+    /**
+     * The unique constraint a 23505 names. Only the name in PostgreSQL's first line is read, never the key
+     * values or the SQL after it, which carry the buyer's details.
+     */
+    private static function violated(QueryException $e): ?string
+    {
+        return preg_match('/unique constraint "([^"]+)"/', $e->getPrevious()?->getMessage() ?? $e->getMessage(), $m) === 1 ? $m[1] : null;
     }
 
     private static function visible(string $value): bool

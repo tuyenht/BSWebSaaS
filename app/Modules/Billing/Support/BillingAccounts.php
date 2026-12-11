@@ -22,7 +22,8 @@ final readonly class BillingAccounts
     public function __construct(private BillingAccess $access, private BillingGateway $gateway) {}
 
     /**
-     * The customer's account at this gateway; null when it has none (or no customer has that ulid).
+     * The customer's account at this gateway; null when it has none (or no customer has that ulid, or the
+     * customer is in the trash).
      *
      * @return array{buyer_kind: string, buyer_name: string, tax_code: string|null, address: string|null, invoice_email: string, updated_at: CarbonImmutable}|null
      *
@@ -35,6 +36,7 @@ final readonly class BillingAccounts
         $row = DB::table('billing_accounts as a')
             ->join('tenants as t', 't.id', '=', 'a.tenant_id')
             ->where('t.ulid', $tenantUlid)
+            ->whereNull('t.deleted_at')
             ->where('a.gateway', $this->gateway->key())
             ->first(['a.buyer_kind', 'a.buyer_name', 'a.tax_code', 'a.address', DB::raw('a.invoice_email::text as invoice_email'), 'a.updated_at']);
         if ($row === null) {

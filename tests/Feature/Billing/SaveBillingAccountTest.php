@@ -160,10 +160,11 @@ it('lets a person go without a tax code or an address, and refuses an address no
         ->and(baccStored())->toMatchArray(['buyer_kind' => 'person', 'tax_code' => null, 'address' => null]);
 });
 
-it('loads the account a save that ran at the same moment added, and changes it in place', function (): void {
+it('loads an account another save committed after the gateway answered, and changes it in place', function (): void {
     $staff = baccStaff();
-    // the gateway answers while another save commits the customer's account first: our insert then
-    // meets (tenant_id, gateway) taken — the 23505 a plain insert would raise
+    // another save commits the customer's account while ours asks the gateway: our insert then meets
+    // (tenant_id, gateway) taken. The race with that row still uncommitted is
+    // tests/Concurrency/BillingAccountSaveRaceTest.php.
     app()->instance(BillingGateway::class, new class implements BillingGateway
     {
         public function key(): string
@@ -198,6 +199,66 @@ it('loads the account a save that ran at the same moment added, and changes it i
         ->and(DB::table('billing_accounts')->count())->toBe(1)
         // who it belongs to and the gateway's reference never change
         ->and(baccStored())->toMatchArray(['gateway_client_ref' => 'won-the-race', 'buyer_kind' => 'company', 'buyer_name' => 'Công ty TNHH An Vinh']);
+});
+
+it('refuses, in plain words, a client reference the gateway answered that another customer already holds', function (): void {
+    $staff = baccStaff();
+    $admin = DB::connection('pgsql_admin');
+    $admin->table('tenants')->insert(['ulid' => 'TENANT0000000000000000002', 'name' => 'T2', 'settings' => '{}', 'created_at' => now(), 'updated_at' => now()]);
+    $admin->table('billing_accounts')->insert([
+        'tenant_id' => 2, 'gateway' => 'self', 'gateway_client_ref' => 'taken-ref', 'buyer_kind' => 'person',
+        'buyer_name' => 'Trần Thị Bình', 'invoice_email' => 'binh@example.test',
+    ]);
+    // a gateway that answers customer 1 with customer 2's reference
+    app()->instance(BillingGateway::class, new class implements BillingGateway
+    {
+        public function key(): string
+        {
+            return 'self';
+        }
+
+        public function ensureCustomer(BillingCustomer $customer): string
+        {
+            return 'taken-ref';
+        }
+
+        public function openCheckout(CheckoutRequest $request): CheckoutSession
+        {
+            throw new LogicException('not used');
+        }
+
+        public function cancelCheckout(string $checkoutUlid): void
+        {
+            throw new LogicException('not used');
+        }
+    });
+
+    $refusal = null;
+    try {
+        app(SaveBillingAccount::class)->handle($staff, 'TENANT0000000000000000001', baccInput());
+    } catch (BillingAccountRefused $e) {
+        $refusal = $e;
+    }
+
+    expect($refusal?->reason)->toBe(BillingAccountRefused::GATEWAY_CONFLICT)
+        ->and($refusal?->text())->toBe(__('billing.account.refusal.gateway_conflict'))
+        ->and(DB::table('billing_accounts')->where('tenant_id', 1)->exists())->toBeFalse()
+        ->and(AuditLog::query()->count())->toBe(0);
+});
+
+it('does not find, change or show the account of a customer in the trash', function (): void {
+    $staff = baccStaff();
+    app(SaveBillingAccount::class)->handle($staff, 'TENANT0000000000000000001', baccInput());
+    DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->update(['deleted_at' => now()]);
+
+    try {
+        expect(fn () => app(SaveBillingAccount::class)->handle($staff, 'TENANT0000000000000000001', baccInput(['buyer_name' => 'Công ty Khác'])))
+            ->toThrow(fn (BillingAccountRefused $e) => expect($e->reason)->toBe(BillingAccountRefused::CUSTOMER_NOT_FOUND))
+            ->and(baccStored())->toMatchArray(['buyer_name' => 'Công ty TNHH An Vinh'])
+            ->and(app(BillingAccounts::class)->find($staff, 'TENANT0000000000000000001'))->toBeNull();
+    } finally {
+        DB::connection('pgsql_admin')->table('tenants')->where('id', 1)->update(['deleted_at' => null]);
+    }
 });
 
 it('writes nothing when the gateway does not answer, and says to try again later', function (): void {

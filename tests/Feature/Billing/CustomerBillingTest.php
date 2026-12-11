@@ -3,6 +3,7 @@
 use App\Modules\Billing\Support\CustomerBilling;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Rbac\Registry\PermissionRegistry;
 use App\Modules\Rbac\Support\PlatformAccess;
 use App\Modules\Tenancy\Context\Tenancy;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -187,4 +188,34 @@ it('opens only to billing.manage on the current website', function (): void {
         expect(cbillAs($owner, 1, $read))->not->toBeNull()
             ->and(cbillAs($accountant, 1, $read))->not->toBeNull();
     }
+});
+
+it('asks the current website afresh, whatever one user instance read on another website before', function (): void {
+    $order1 = cbillOrder(1, 1);
+    cbillOrder(2, 3);
+    // one person: the owner of website 1, an editor (no billing.manage) on website 3
+    $user = blockLibraryUser(1, 'owner');
+    app(Tenancy::class)->enter(3, fn () => grantRole($user, 'editor', PermissionRegistry::tenantRoleTemplates('corporate')['editor']['permissions']));
+    app(TeamContext::class)->forget();
+    $user = $user->fresh() ?? $user;
+    $orders = fn (CustomerBilling $b) => array_column($b->orders($user)['rows'], 'ulid');
+
+    // the SAME instance throughout (no fresh()): an earlier check on website 1 loaded its roles there ...
+    expect(app(Tenancy::class)->enter(1, fn () => $user->hasPermissionTo('billing.manage') ? $orders(app(CustomerBilling::class)) : null))->toBe([$order1['ulid']])
+        ->and($user->relationLoaded('roles'))->toBeTrue()
+        // ... and website 3, which has its own order, still says no
+        ->and(fn () => app(Tenancy::class)->enter(3, fn () => $orders(app(CustomerBilling::class))))->toThrow(AuthorizationException::class)
+        // the other way round: what website 3 loaded does not stick to website 1
+        ->and(app(Tenancy::class)->enter(3, fn () => $user->unsetRelation('roles')->hasPermissionTo('billing.manage')))->toBeFalse()
+        ->and(app(Tenancy::class)->enter(1, fn () => $orders(app(CustomerBilling::class))))->toBe([$order1['ulid']]);
+
+    // a team forced elsewhere (the platform's) is not the current website: no read
+    expect(fn () => app(Tenancy::class)->enter(1, function () use ($orders) {
+        app(TeamContext::class)->force(PermissionRegistry::PLATFORM_TEAM_ID);
+        try {
+            return $orders(app(CustomerBilling::class));
+        } finally {
+            app(TeamContext::class)->forget();
+        }
+    }))->toThrow(AuthorizationException::class);
 });
