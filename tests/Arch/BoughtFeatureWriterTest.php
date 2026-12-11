@@ -72,6 +72,63 @@ it('lets only the paid plan write a bought key, and only the release one-off mov
         ->and($found)->toBe(BOUGHT_FEATURE_WRITERS);
 });
 
+/*
+ * What a website's paid plan gives it reaches its feature values through one path: SiteComposition is the
+ * only code that names SyncSiteFeatures (the platform's write under SiteComposition::REASON), and the only
+ * payment that applies a plan inside the website's tenancy is ApplyPaidCheckout (applyInTenancy()).
+ */
+const PAID_PLAN_WRITERS = [
+    'SyncSiteFeatures' => ['app/Modules/Billing/Support/SiteComposition.php' => 2, 'app/Modules/Tenancy/Actions/SyncSiteFeatures.php' => 1],
+    'applyInTenancy' => ['app/Modules/Billing/Actions/ApplyPaidCheckout.php' => 1],
+];
+
+/**
+ * The lines of a PHP source that name the class $class in code (an import, a type, `::class`, `new`, a
+ * declaration), comments left out.
+ *
+ * @return list<int>
+ */
+function paidPlanClassNames(string $code, string $class): array
+{
+    $hits = [];
+    foreach (PhpToken::tokenize($code) as $token) {
+        if ($token->is([T_STRING, T_NAME_QUALIFIED, T_NAME_FULLY_QUALIFIED])
+            && strtolower(substr(strrchr('\\'.$token->text, '\\') ?: '', 1)) === strtolower($class)) {
+            $hits[] = $token->line;
+        }
+    }
+
+    return $hits;
+}
+
+it('lets a paid plan reach a website\'s feature values through SiteComposition alone, applied in the website\'s tenancy by a payment', function (): void {
+    $found = [];
+    foreach ([app_path(), database_path('seeders'), base_path('routes')] as $root) {
+        foreach (File::allFiles($root) as $file) {
+            if ($file->getExtension() !== 'php') {
+                continue;
+            }
+            $code = File::get($file->getPathname());
+            $path = str_replace(base_path().'/', '', $file->getPathname());
+            $classes = count(paidPlanClassNames($code, 'SyncSiteFeatures'));
+            if ($classes > 0) {
+                $found['SyncSiteFeatures'][$path] = $classes;
+            }
+            $calls = count(boughtWriterCalls($code, 'applyInTenancy'));
+            if ($calls > 0) {
+                $found['applyInTenancy'][$path] = $calls;
+            }
+        }
+    }
+    ksort($found);
+    foreach ($found as &$files) {
+        ksort($files);
+    }
+
+    expect($found)->toBe(PAID_PLAN_WRITERS)
+        ->and(paidPlanClassNames("<?php\nuse A\\B\\SyncSiteFeatures;\n// SyncSiteFeatures\n\$x = app(\\A\\SyncSiteFeatures::class);", 'SyncSiteFeatures'))->toBe([2, 4]);
+});
+
 it('catches each way of calling a writer', function (string $source): void {
     expect(boughtWriterCalls("<?php\n".$source, 'platformWrite'))->not->toBe([]);
 })->with([

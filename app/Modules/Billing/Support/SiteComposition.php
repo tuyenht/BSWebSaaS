@@ -40,9 +40,11 @@ use Throwable;
  * gives (or every one of them, once the subscription stops running) is taken away, so the website's plan
  * decides again.
  *
- * Locks: the subscription FOR UPDATE before anything of it is read (run(), or the caller of apply()), the
- * counters moved first (BillingLocks::site()), then, inside the website's tenancy, the customer row and
- * each feature's lock in key order (SyncSiteFeatures).
+ * Locks: the subscription FOR UPDATE before anything of it is read (run(), or the caller of apply() or
+ * applyInTenancy()), the counters moved first (BillingLocks::site()), then, inside the website's tenancy, the
+ * customer row and each feature's lock in key order (SyncSiteFeatures). apply() enters the tenancy inside the
+ * caller's transaction; a payment (ConfirmPayment) opens its transaction as the tenancy and calls
+ * applyInTenancy().
  */
 final readonly class SiteComposition
 {
@@ -78,12 +80,7 @@ final readonly class SiteComposition
      */
     public function apply(BillingLocks $locks, stdClass $subscription): array
     {
-        if ($subscription->kind !== 'plan' || $subscription->site_id === null) {
-            throw new LogicException('Only a website\'s plan subscription gives it feature values.');
-        }
-        $siteId = Cast::int($subscription->site_id);
-        $values = in_array($subscription->status, ['active', 'past_due'], true) ? self::values(Cast::int($subscription->id)) : [];
-        $locks->site();
+        [$siteId, $values] = $this->prepare($locks, $subscription);
 
         $before = $this->current->hasId() ? $this->current->id() : null;
         $setting = Cast::string(DB::scalar("select coalesce(current_setting('app.current_site_id', true), '')"));
@@ -101,6 +98,40 @@ final readonly class SiteComposition
         $this->leave($setting, $before);
 
         return $result;
+    }
+
+    /**
+     * As apply(), inside a BillingLocks transaction opened as the website's own tenancy (Tenancy::enter is the
+     * outermost transaction: BillingLocks::run with that opener), so nothing is entered a second time and a
+     * failure anywhere rolls back the whole transaction, the payment with it.
+     *
+     * @return array{written: list<string>, cleared: list<string>, kept: list<string>}
+     */
+    public function applyInTenancy(BillingLocks $locks, stdClass $subscription): array
+    {
+        [$siteId, $values] = $this->prepare($locks, $subscription);
+        if (! $this->current->hasId() || $this->current->id() !== $siteId) {
+            throw new LogicException('The website\'s plan is applied inside the tenancy of that website.');
+        }
+
+        return $this->sync->handle($values, self::REASON);
+    }
+
+    /**
+     * The website and what the set in force gives it, once the website's stage is entered.
+     *
+     * @return array{int, array<string, bool|int>}
+     */
+    private function prepare(BillingLocks $locks, stdClass $subscription): array
+    {
+        if ($subscription->kind !== 'plan' || $subscription->site_id === null) {
+            throw new LogicException('Only a website\'s plan subscription gives it feature values.');
+        }
+        $siteId = Cast::int($subscription->site_id);
+        $values = in_array($subscription->status, ['active', 'past_due'], true) ? self::values(Cast::int($subscription->id)) : [];
+        $locks->site($siteId);
+
+        return [$siteId, $values];
     }
 
     /**

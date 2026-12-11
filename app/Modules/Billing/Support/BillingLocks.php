@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Billing\Support;
 
+use App\Modules\Billing\Exceptions\BillingRolledBack;
 use App\Modules\Shared\Support\Cast;
 use Closure;
 use Illuminate\Support\Facades\DB;
@@ -38,7 +39,16 @@ use Throwable;
  * checks it is READ COMMITTED (the guards re-read rows other transactions committed after a lock; at
  * REPEATABLE READ they would not see them), and runs the whole closure again when PostgreSQL broke a
  * deadlock by failing it (40P01), a few times, after a short random pause. Each run gets a fresh instance:
- * no lock state outlives its transaction (Octane workers keep no request state).
+ * no lock state outlives its transaction (Octane workers keep no request state). A writer that changes a
+ * website's own rows opens the transaction as that website's tenancy (Tenancy::enter, the outermost
+ * transaction: a statement that fails anywhere in it rolls back everything). Tenancy::enter rolls back
+ * quietly and returns the work's result when a failed statement was caught and swallowed inside it, so
+ * run() counts the work done only once the transaction has committed (BillingRolledBack otherwise). Once it
+ * has committed the work is done, whatever fails after the commit (a listener of an after-commit event, the
+ * queue down): that failure is reported and run() returns the work's result.
+ *
+ * The websites' stage takes one website after another in ascending id (site()), as the customer's plan
+ * change and the resync of websites' plans take them.
  */
 final class BillingLocks
 {
@@ -55,45 +65,119 @@ final class BillingLocks
 
     private int $lastItem = 0;
 
+    private int $lastSite = 0;
+
     private function __construct() {}
 
     /**
      * @template T
      *
      * @param  Closure(self): T  $work
-     * @return T
+     * @param  (Closure(Closure(): T): T)|null  $open  opens the outermost transaction and runs the body in it
+     *                                                 (DB::transaction when null; Tenancy::enter for a website's own rows)
+     * @return T the work's result, once its transaction has committed (BillingRolledBack when the transaction
+     *           ended without committing, though nothing was thrown)
      */
-    public static function run(Closure $work, int $attempts = self::ATTEMPTS): mixed
+    public static function run(Closure $work, int $attempts = self::ATTEMPTS, ?Closure $open = null): mixed
     {
         if (DB::transactionLevel() > 0) {
             throw new LogicException('A billing write opens its own transaction: call it outside any database transaction.');
         }
+        $open ??= static function (Closure $body): mixed {
+            /** @var Closure(): mixed $body */
+            return DB::transaction($body);
+        };
 
         for ($attempt = 1; ; $attempt++) {
+            $committed = false;
+            $finished = false;
+            $transaction = null;
+            $result = null;
             try {
-                return DB::transaction(static function () use ($work): mixed {
-                    self::assertReadCommitted();
+                $result = $open(static function () use ($work, &$committed, &$finished, &$transaction, &$result): mixed {
+                    if (DB::transactionLevel() !== 1) {
+                        throw new LogicException('A billing write runs in the one transaction its opener opened.');
+                    }
+                    // the first of the transaction's own after-commit work: what is registered later and fails
+                    // cannot hide the commit
+                    DB::afterCommit(static function () use (&$committed): void {
+                        $committed = true;
+                    });
+                    $transaction = self::begin();
                     $locks = new self;
                     $result = $work($locks);
                     $locks->counters();
+                    $finished = true;
 
                     return $result;
                 });
             } catch (Throwable $e) {
+                if ($finished && ($committed || self::committed($transaction))) {
+                    // the transaction committed and work hung on its commit failed (a listener, the queue down):
+                    // the writes stand, so the work is done; the failure is reported, never shown as the result
+                    report($e);
+
+                    return $result;
+                }
                 if ($attempt >= $attempts || ! BillingRefusal::deadlock($e)) {
                     throw $e;
                 }
                 usleep(random_int(5_000, 20_000) * $attempt);
+
+                continue;
             }
+            if (! $committed) {
+                throw new BillingRolledBack;
+            }
+
+            return $result;
         }
     }
 
     /** Refuses a transaction that is not READ COMMITTED. */
     public static function assertReadCommitted(): void
     {
-        $isolation = Cast::string(DB::scalar("select current_setting('transaction_isolation')"));
+        self::readCommitted(Cast::string(DB::scalar("select current_setting('transaction_isolation')")));
+    }
+
+    /**
+     * The start of run()'s transaction, in one round trip: READ COMMITTED asserted, and the transaction's id
+     * (taken now), by which committed() asks PostgreSQL whether it committed.
+     */
+    private static function begin(): string
+    {
+        $row = DB::selectOne("select current_setting('transaction_isolation') as isolation, pg_current_xact_id()::text as xact");
+        if (! $row instanceof stdClass) {
+            throw new LogicException('PostgreSQL answers what a transaction is.');
+        }
+        self::readCommitted(Cast::string($row->isolation));
+
+        return Cast::string($row->xact);
+    }
+
+    private static function readCommitted(string $isolation): void
+    {
         if ($isolation !== 'read committed') {
             throw new LogicException("Billing writes run at READ COMMITTED, not {$isolation}.");
+        }
+    }
+
+    /**
+     * Whether the transaction $transaction committed, as PostgreSQL knows it: for a failure thrown after the
+     * work returned, by the commit or by what runs after it (a savepoint's after-commit work runs before the
+     * transaction's own, so the flag alone can miss a commit). False when it cannot be told.
+     */
+    private static function committed(?string $transaction): bool
+    {
+        if ($transaction === null) {
+            return false;
+        }
+        try {
+            return DB::scalar('select pg_xact_status(?::xid8)', [$transaction]) === 'committed';
+        } catch (Throwable $e) {
+            report($e);
+
+            return false;
         }
     }
 
@@ -271,13 +355,28 @@ final class BillingLocks
     }
 
     /**
-     * Marks that a website's plan or feature values are written from here (SetSitePlan, OverrideSiteFeature
-     * through SiteComposition): the counters are moved first, and no billing row is locked after them.
+     * Marks that website $siteId's plan or feature values are written from here (SetSitePlan, OverrideSiteFeature
+     * through SiteComposition): the counters are moved first, and no billing row is locked after them. Several
+     * websites are taken in ascending id (the same website again is fine).
      */
-    public function site(): void
+    public function site(int $siteId): void
     {
+        if ($siteId < $this->lastSite) {
+            throw new LogicException('Websites are taken in ascending id order.');
+        }
         $this->counters();
         $this->enter('site');
+        $this->lastSite = $siteId;
+    }
+
+    /**
+     * Marks that a checkout's invoice (or what stands in for it while the buyer's details cannot be read) is
+     * written from here, the last stage: the counters are moved first.
+     */
+    public function invoice(): void
+    {
+        $this->counters();
+        $this->enter('invoice');
     }
 
     private function enter(string $stage): void
