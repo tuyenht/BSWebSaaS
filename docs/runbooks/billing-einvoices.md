@@ -27,7 +27,7 @@ The by-hand issuer (`ManualBkavIssuer`) leaves every original `requested` until 
 Before the switch:
 
 1. Record (step 3) every original already issued by hand on Bkav.
-2. Check the queue (`InvoiceQueue::page`, or the first query under Checks): every `requested` original left must be one that was not issued on Bkav. None may be an invoice issued outside the app.
+2. List every `requested` original (`InvoiceQueue::page`, or on the database `select e.ulid, c.code, e.created_at from einvoices e join billing_checkouts c on c.id = e.checkout_id where e.kind = 'original' and e.status = 'requested' order by e.created_at, e.id`) and look up each order code on Bkav. Every one left must be an invoice not yet issued on Bkav. None may be an invoice issued outside the app.
 3. Only then bind the API issuer.
 
 ## Two invoices typed with each other's numbers
