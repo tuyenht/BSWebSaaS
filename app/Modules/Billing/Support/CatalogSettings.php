@@ -30,6 +30,15 @@ final class CatalogSettings
         return is_int($days) && $days >= 0 && $days <= 365 ? $days : self::DEFAULT_NOTICE_DAYS;
     }
 
+    /** The catalog version now (0 before the first write of a price or discount rule). */
+    public static function version(): int
+    {
+        return Cast::int(DB::scalar(
+            "select coalesce((value ->> 'version')::bigint, 0) from platform_settings where group_name = ? and key = 'catalog_version'",
+            [self::GROUP],
+        ));
+    }
+
     /**
      * Raise the catalog version by one inside the caller's transaction; returns the new version. Its row
      * stays locked until the transaction ends and every catalog writer takes it, so it is the LAST row a

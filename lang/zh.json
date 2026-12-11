@@ -10831,5 +10831,19 @@
     "billing.account.refusal.gateway_unavailable": "无法保存开票信息:支付系统没有响应。没有任何更改;请几分钟后再试。",
     "billing.account.refusal.customer_not_found": "找不到该客户。可能已被删除;请重新加载页面。",
     "billing.account.refusal.gateway_conflict": "无法保存开票信息:支付系统返回的客户编号属于另一位客户。没有保存任何内容;请联系技术人员检查。",
-    "billing.account.refusal.invalid": "开票信息中有无效的值,因此未保存。请检查名称、税号、地址和电子邮箱。"
+    "billing.account.refusal.invalid": "开票信息中有无效的值,因此未保存。请检查名称、税号、地址和电子邮箱。",
+    "billing.quote.refusal.ai_costing_missing": "暂时无法计算自定义套餐的价格：尚未设置 AI 成本。请联系客服后稍后再试。",
+    "billing.quote.refusal.empty": "尚未选择任何项目。请至少选择一项。",
+    "billing.quote.refusal.one_base": "每个网站套餐必须且只能包含一个网站基础：单页网站或多页网站。请选择其中一个，且只选一个。",
+    "billing.quote.refusal.unknown_item": "所选项目中有一项已不在价目表中。请刷新页面后重新选择。",
+    "billing.quote.refusal.not_on_sale": "所选项目中有一项目前未出售。请移除该项后重试。",
+    "billing.quote.refusal.included_everywhere": "此功能已包含在所有套餐中，无需单独购买。",
+    "billing.quote.refusal.not_priced": "所选项目中有一项尚未定价。请移除该项，或联系我们获取报价。",
+    "billing.quote.refusal.invalid": "所选的数量或期限不可用。请检查后重试。",
+    "billing.quote.refusal.yearly_not_offered": "此选择不提供按年付款。请选择按月付款。",
+    "billing.quote.refusal.free_plan": "免费套餐无需购买：每个新网站都从此套餐开始。",
+    "billing.quote.refusal.below_minimum": "此服务每次至少订购 :min 项。请添加更多项目。",
+    "billing.quote.refusal.below_floor": "此组合无法以在线价格出售。请联系我们获取报价，或选择现成套餐。",
+    "billing.quote.refusal.catalog_changing": "价目表正在更新。请稍后再试。",
+    "billing.quote.refusal.too_large": "此订单过大，无法在线下单。请联系我们。"
 }

@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace App\Modules\Billing\Providers;
 
+use App\Modules\Billing\Console\FillCatalogDefaults;
 use App\Modules\Billing\Console\KeepExistingFeatures;
 use App\Modules\Billing\Console\ReconcileItemCounters;
 use App\Modules\Billing\Console\RederivePlans;
+use App\Modules\Billing\Console\SetAiCosting;
 use App\Modules\Billing\Console\SetTransferAccount;
 use App\Modules\Billing\Gateways\SelfGateway;
 use App\Modules\Billing\Issuers\ManualBkavIssuer;
@@ -26,9 +28,10 @@ use Illuminate\Support\ServiceProvider;
  * The sales catalog (billing-pricing-spec): keeps each plan's sales item in step with the plan, inside
  * the plan's own transaction, and registers the nightly recount of the catalog's customer counters and the
  * release commands that keep existing customers' features and re-derive the composed plans. Binds phase 1's
- * payment gateway (bank transfer / VietQR, confirmed by staff) and e-invoice issuer (Bkav, by hand), and
- * the staff command that sets the account receiving the transfers. Both hold no state. A website's own
- * read of what it pays (CustomerBilling) goes through CustomerBillingPolicy.
+ * payment gateway (bank transfer / VietQR, confirmed by staff) and e-invoice issuer (Bkav, by hand); both
+ * hold no state. Registers the staff commands that set the account receiving the transfers and the AI
+ * costing of custom plans, and the release one-off that fills the catalog values custom-plan quotes need.
+ * A website's own read of what it pays (CustomerBilling) goes through CustomerBillingPolicy.
  */
 final class BillingServiceProvider extends ServiceProvider
 {
@@ -46,7 +49,8 @@ final class BillingServiceProvider extends ServiceProvider
         Gate::policy(CustomerBilling::class, CustomerBillingPolicy::class);
 
         if ($this->app->runningInConsole()) {
-            $this->commands([ReconcileItemCounters::class, KeepExistingFeatures::class, RederivePlans::class, SetTransferAccount::class]);
+            $this->commands([ReconcileItemCounters::class, KeepExistingFeatures::class, RederivePlans::class, SetTransferAccount::class,
+                SetAiCosting::class, FillCatalogDefaults::class]);
         }
     }
 }

@@ -10831,5 +10831,19 @@
     "billing.account.refusal.gateway_unavailable": "Chưa lưu được thông tin xuất hoá đơn: hệ thống thanh toán chưa trả lời. Chưa có gì thay đổi; hãy thử lại sau ít phút.",
     "billing.account.refusal.customer_not_found": "Không tìm thấy khách hàng này. Có thể khách hàng đã bị xoá; hãy tải lại trang.",
     "billing.account.refusal.gateway_conflict": "Chưa lưu được thông tin xuất hoá đơn: hệ thống thanh toán trả về mã khách hàng đang thuộc về một khách hàng khác. Chưa có gì được lưu; hãy báo bộ phận kỹ thuật kiểm tra.",
-    "billing.account.refusal.invalid": "Thông tin xuất hoá đơn có giá trị không hợp lệ nên chưa được lưu. Hãy kiểm tra lại tên, mã số thuế, địa chỉ và email."
+    "billing.account.refusal.invalid": "Thông tin xuất hoá đơn có giá trị không hợp lệ nên chưa được lưu. Hãy kiểm tra lại tên, mã số thuế, địa chỉ và email.",
+    "billing.quote.refusal.ai_costing_missing": "Chưa tính được giá gói tùy chỉnh: chưa cài chi phí AI. Vui lòng báo bộ phận hỗ trợ rồi thử lại sau.",
+    "billing.quote.refusal.empty": "Chưa chọn mục nào. Vui lòng chọn ít nhất một mục.",
+    "billing.quote.refusal.one_base": "Mỗi gói website có đúng một nền website: website một trang hoặc website nhiều trang. Vui lòng chọn một, và chỉ một.",
+    "billing.quote.refusal.unknown_item": "Có mục đã chọn không còn trong bảng giá. Vui lòng tải lại trang rồi chọn lại.",
+    "billing.quote.refusal.not_on_sale": "Có mục đã chọn hiện chưa bán. Vui lòng bỏ mục đó rồi thử lại.",
+    "billing.quote.refusal.included_everywhere": "Tiện ích này đã có sẵn trong mọi gói nên không mua riêng.",
+    "billing.quote.refusal.not_priced": "Có mục đã chọn chưa có giá. Vui lòng bỏ mục đó hoặc liên hệ để được báo giá.",
+    "billing.quote.refusal.invalid": "Số lượng hoặc thời hạn đã chọn không hợp lệ. Vui lòng kiểm tra lại rồi thử lại.",
+    "billing.quote.refusal.yearly_not_offered": "Lựa chọn này không có hình thức trả theo năm. Vui lòng chọn trả theo tháng.",
+    "billing.quote.refusal.free_plan": "Gói miễn phí không cần mua: website mới nào cũng bắt đầu bằng gói này.",
+    "billing.quote.refusal.below_minimum": "Dịch vụ này đặt tối thiểu :min mục mỗi lần. Vui lòng chọn thêm.",
+    "billing.quote.refusal.below_floor": "Không bán được lựa chọn này với giá trực tuyến. Vui lòng liên hệ để được báo giá, hoặc chọn một gói có sẵn.",
+    "billing.quote.refusal.catalog_changing": "Bảng giá đang được cập nhật. Vui lòng thử lại sau giây lát.",
+    "billing.quote.refusal.too_large": "Đơn này quá lớn để đặt trực tuyến. Vui lòng liên hệ với chúng tôi."
 }

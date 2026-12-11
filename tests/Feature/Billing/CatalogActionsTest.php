@@ -12,6 +12,7 @@ use App\Modules\Billing\Actions\ScheduleDiscountRule;
 use App\Modules\Billing\Actions\SchedulePrice;
 use App\Modules\Billing\Exceptions\CatalogChangeRejected;
 use App\Modules\Billing\Support\Catalog;
+use App\Modules\Billing\Support\CatalogSettings;
 use App\Modules\Billing\Support\PlanComposition;
 use App\Modules\Identity\Models\User;
 use App\Modules\Rbac\Context\TeamContext;
@@ -1213,4 +1214,32 @@ it('writes the start of a price, a cost and a discount step to the trail to the 
         expect($logged)->toMatch('/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{6}\+00:00$/')
             ->and(substr($logged, 0, 26))->toBe($stored);
     }
+});
+
+it('raises the catalog version on every write that can move a quote, and on none that changes nothing', function (): void {
+    $staff = bkStaff();
+    $feature = bkFeature($staff, 'feature.cv');
+    $plan = bkPlan('Gói thử giá');
+    $start = CatalogSettings::version();                                                // a new item has no price or cost: it moves no quote
+
+    $writes = [
+        'a cost' => fn () => app(RecordItemCost::class)->handle($staff, $feature, 5_000),
+        'a plan composition' => fn () => app(SavePlanComposition::class)->handle($staff, $plan, [$feature => 2]),
+        'an item change' => fn () => app(SaveItem::class)->update($staff, $plan, ['ai_words_monthly' => 3_000]),
+        'a plan put on sale' => fn () => app(SavePlan::class)->handle(bkPlanOf($plan), 'Gói thử giá', true),
+        'a plan taken off sale' => fn () => app(SavePlan::class)->handle(bkPlanOf($plan), 'Gói thử giá', false),
+    ];
+    $raised = [];
+    foreach ($writes as $name => $write) {
+        $before = CatalogSettings::version();
+        $write();
+        $raised[$name] = CatalogSettings::version() - $before;
+    }
+    $after = CatalogSettings::version();
+    app(SaveItem::class)->update($staff, $plan, ['ai_words_monthly' => 3_000]);               // the same value: nothing written
+    app(SavePlan::class)->handle(bkPlanOf($plan), 'Gói thử giá (đổi tên)', false);           // a new name only
+
+    expect($raised)->toBe(array_fill_keys(array_keys($writes), 1))
+        ->and($after)->toBe($start + 5)
+        ->and(CatalogSettings::version())->toBe($after);
 });

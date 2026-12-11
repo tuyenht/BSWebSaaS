@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Billing\Listeners;
 
+use App\Modules\Billing\Support\CatalogSettings;
 use App\Modules\Billing\Support\PlanComposition;
 use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Events\PlanGrantsSaved;
@@ -22,7 +23,8 @@ use Illuminate\Support\Facades\DB;
  *    the catalog arrived: code `plan.<key>`, monthly, per website, its name as the Vietnamese source
  *    text, a customer counter at 0. No price: it cannot be bought until staff set one;
  *  - «Đang bán» of a plan has one source, plans.is_active: the item's is_sold follows it, and so does its
- *    place in the list (sort_order);
+ *    place in the list (sort_order); a plan that opens or closes moves the quotes of custom plans that
+ *    hold it, so it raises the catalog version, the last row it locks;
  *  - a plan goes on sale only when its catalog allows it: not while the plan or one of its components
  *    is «Sắp có», and, for a composed plan, only once its plan_features are exactly what its components
  *    derive (SavePlanComposition) — otherwise its customers would get the registry's defaults;
@@ -61,6 +63,9 @@ final class KeepPlanItemInStep
         }
 
         DB::table('billing_items')->where('id', $id)->update(['is_sold' => $event->isActive, 'sort_order' => $event->sortOrder, 'updated_at' => now()]);
+        if ($item !== null && $wasSold !== $event->isActive) {
+            CatalogSettings::bumpVersion();
+        }
     }
 
     public function reordered(PlansReordered $event): void

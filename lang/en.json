@@ -10831,5 +10831,19 @@
     "billing.account.refusal.gateway_unavailable": "The invoice details could not be saved: the payment system did not answer. Nothing was changed; please try again in a few minutes.",
     "billing.account.refusal.customer_not_found": "This customer cannot be found. It may have been removed; please reload the page.",
     "billing.account.refusal.gateway_conflict": "The invoice details could not be saved: the payment system answered with a customer reference that belongs to another customer. Nothing was saved; please ask the technical team to check it.",
-    "billing.account.refusal.invalid": "The invoice details hold a value that is not valid, so they were not saved. Please check the name, tax code, address and e-mail."
+    "billing.account.refusal.invalid": "The invoice details hold a value that is not valid, so they were not saved. Please check the name, tax code, address and e-mail.",
+    "billing.quote.refusal.ai_costing_missing": "Custom plans cannot be priced yet: the AI cost settings are not set up. Please tell support, then try again later.",
+    "billing.quote.refusal.empty": "Nothing has been chosen yet. Please choose at least one item.",
+    "billing.quote.refusal.one_base": "A website plan holds exactly one website base: a one-page or a multi-page website. Please choose one of them, and only one.",
+    "billing.quote.refusal.unknown_item": "One of the chosen items is no longer in the price list. Please reload the page and choose again.",
+    "billing.quote.refusal.not_on_sale": "One of the chosen items is not on sale at the moment. Please remove it and try again.",
+    "billing.quote.refusal.included_everywhere": "This feature is already included in every plan, so it is not bought separately.",
+    "billing.quote.refusal.not_priced": "One of the chosen items has no price yet. Please remove it, or contact us for a quote.",
+    "billing.quote.refusal.invalid": "The chosen quantity or period is not allowed. Please check the numbers and try again.",
+    "billing.quote.refusal.yearly_not_offered": "Paying by the year is not offered for this choice. Please choose monthly payment.",
+    "billing.quote.refusal.free_plan": "The free plan is not bought: every new website starts on it.",
+    "billing.quote.refusal.below_minimum": "This service is ordered at least :min items at a time. Please add more items.",
+    "billing.quote.refusal.below_floor": "This combination cannot be sold at an online price. Please contact us for a quote, or choose a ready plan.",
+    "billing.quote.refusal.catalog_changing": "The price list is being updated right now. Please try again in a moment.",
+    "billing.quote.refusal.too_large": "This order is too large to place online. Please contact us."
 }
