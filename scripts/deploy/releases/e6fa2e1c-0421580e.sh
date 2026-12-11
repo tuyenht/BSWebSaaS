@@ -7,9 +7,11 @@
 #   Fable 5.2 passed (release note in the PR body).
 # What changes: an action that records a confirmed bank transfer and applies the paid order's plan, its event,
 #   a queued «payment received» mail and the locks around it. Nothing reaches it yet: there is no staff screen,
-#   no route and no command, and checkouts stay closed (no billing.checkout_enabled setting on prod). BillingLocks
-#   and SiteComposition gain entry points for it; their existing callers (OpenCheckout, CheckoutCancellation,
-#   ItemCounters, billing:move-gift-languages) were in the PR's review. No
+#   no route and no command, and checkouts stay closed (no billing.checkout_enabled setting on prod).
+#   BillingLocks::run changes for every caller: it throws BillingRolledBack when nothing committed and reports,
+#   without rethrowing, a failure after the commit. Its other callers (OpenCheckout, CancelCheckout through
+#   CheckoutCancellation, SiteComposition through ApplyPaidCheckout) have no caller outside tests either;
+#   billing:move-gift-languages only reads the SiteComposition::REASON constant. No
 #   migration, no config, no env, no schedule, no PgBouncer step, no one-off.
 # Step 0 (release_before; a release without migrations skips release_check): no locales.extra row may be held by
 #   anything but the paid plan (set_by null, reason = SiteComposition::REASON). The first-plan payment refuses a
