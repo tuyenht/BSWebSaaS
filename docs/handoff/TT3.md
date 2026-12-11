@@ -52,6 +52,7 @@ Làm issue #1394: kiểm trước, sửa sau. Nếu dồn cột: chọn cách í
 - **Xong khi:** PR merge (owner tier: hạn mức AI); dùng chung TranslatesWithAi và trừ hạn mức như bài viết; test hết hạn mức.
 
 ```
+Lưu ý 11/12/2026: trên main, Catalog Editor đã dùng TranslatesWithAi (bản nháp theo ngôn ngữ, ProductTranslationDraft) nhưng #1391 còn mở và feature-status vẫn ghi «sản phẩm chưa có». Kiểm trước: đủ chưa (trừ hạn mức, hết hạn mức, đăng lên) — đủ thì cập nhật feature-status, comment bằng chứng và đóng #1391; thiếu thì làm phần thiếu.
 Làm issue #1391: dùng lại TranslatesWithAi / TextTranslator (không gọi thẳng nhà cung cấp), trừ ai.words_monthly như bài viết; giao diện nút theo đúng bảng canvas 09-san-pham-trinh-sua (port 1:1; nếu bảng thiếu trạng thái thì ghi vào issue).
 ```
 
