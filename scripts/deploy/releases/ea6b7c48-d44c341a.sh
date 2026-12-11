@@ -9,21 +9,22 @@
 #   custom-plan checkouts whose item counters only #1486 moves (release note of #1486).
 # What changes:
 #   - No migration, no schedule change, no .env key. Lang keys added (four languages).
-#   - Custom-plan checkouts can be opened by code; checkouts stay behind the platform switch
-#     billing.checkout_enabled, which release_check proves absent (off). No route or screen opens one.
-#   - A website paying for a plan of its own keeps it when staff change the customer's plan (none pays yet).
+#   - Custom-plan checkouts can be opened by code, but no route, screen or job calls OpenCheckout. For customers
+#     it is also behind the platform switch billing.checkout_enabled (staff pass before it, OpenCheckout.php:544-546);
+#     release_before (step 0) proves the switch absent (off).
+#   - A website paying for a plan of its own keeps it when staff change the customer's plan.
 #   - Item counters follow new counting rules (ItemCounters, billing:reconcile-counters, Catalog::withCustomers).
 #   - Seen by platform staff only: a plain refusal when editing the custom plan on the Pricing board. Customers
 #     see nothing new.
-# One-off after the reload: billing:reconcile-counters. Preview = its --dry-run count (expected 0: no paid website,
-#   no custom-plan set, no running plan subscription on prod). A non-zero preview is applied by the real run,
+# One-off after the reload: billing:reconcile-counters. Preview = its --dry-run count (0 on a scratch DB; step 0
+#   prints prod's subscription count, which the preview depends on). A non-zero preview is applied by the real run,
 #   which logs each corrected item; with 0 the real run has nothing to correct (ReconcileItemCounters returns
 #   before any write). The command already runs nightly at 20:25 UTC (routes/console.php:93, unchanged).
 # Locks: the real run (only when the preview is not 0) takes billing_item_counters rows FOR UPDATE in item_id order
 #   for its one transaction (ReconcileItemCounters.php:46-48); the dry run takes none.
 # PgBouncer: no restart (no migration).
 # Rollback: code only. The old code (ea6b7c48) reads the same schema; its own nightly billing:reconcile-counters
-#   recounts the item counters by its rules.
+#   recounts the plan items' counters by its rules.
 # shellcheck shell=bash disable=SC2034
 OLD=ea6b7c48de5b9b9dd691fb586e7285e7d04827a0
 TARGET=d44c341a886f06a5eabf4938f15de88bf05241d0
@@ -50,6 +51,7 @@ ONEOFFS=(reconcile_counters)
 CHECKOUT_SWITCH_SQL="select count(*) from platform_settings where group_name = 'billing' and key = 'checkout_enabled'"
 CUSTOM_PLAN_SQL="select count(*) from billing_items i join plans p on p.id = i.plan_id where i.is_composition and i.code = 'plan.custom' and p.key = 'custom' and not i.is_sold and not p.is_active"
 SUBSCRIPTION_ITEMS_SQL="select count(*) from subscription_items"
+SUBSCRIPTIONS_SQL="select count(*) from subscriptions"
 
 oneoff_reconcile_counters() {
     local out n
@@ -65,8 +67,10 @@ oneoff_reconcile_counters() {
     esac
 }
 
-release_check() { # read-only, step 3: custom-plan checkouts must stay closed to customers
+release_before() { # read-only, step 0 (a release without migrations skips release_check): checkouts stay closed to customers
     expect "công tắc mở đơn thanh toán chưa có (đang tắt)" "$(q "$CHECKOUT_SWITCH_SQL")" "0"
+    expect "gói tuỳ chỉnh có mặt, không bán, không bật (bản 38)" "$(q "$CUSTOM_PLAN_SQL")" "1"
+    echo "     số subscriptions trên prod (lệnh đối soát đếm từ đây): $(q "$SUBSCRIPTIONS_SQL")"
 }
 
 release_smoke() {
