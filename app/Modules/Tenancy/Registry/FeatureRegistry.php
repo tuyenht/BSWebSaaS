@@ -40,9 +40,13 @@ final class FeatureRegistry
      * keeps what is stored for it, and no website holds its own. `restricts` marks a switch whose «on» is
      * the restriction (the trial's read-only mode and footer line): turning it on is what takes from the
      * customer, turning it off gives back, so every comparison of more or less reads it the other way
-     * (PlanComposition::lost(), the plan-change preview, restricts()).
+     * (PlanComposition::lost(), the plan-change preview, restricts()). `bought` marks a website's value that
+     * holds only what the customer pays for (`*.extra`): the platform writes it from the paid plan
+     * (SyncSiteFeatures, through OverrideSiteFeature::platformWrite), a person or an operator command never
+     * does (OverrideSiteFeature refuses them, bought_only), and what staff give for free is a key of its own
+     * (`*.gift`) that adds to it. Every bought key is born with its gift key.
      *
-     * @return array<string, array{name: string, kind: 'boolean'|'limit', default: bool|int, scope: 'site'|'tenant', plans?: false, pooled?: string, internal?: true, restricts?: true}>
+     * @return array<string, array{name: string, kind: 'boolean'|'limit', default: bool|int, scope: 'site'|'tenant', plans?: false, pooled?: string, internal?: true, restricts?: true, bought?: true}>
      */
     public static function all(): array
     {
@@ -60,8 +64,13 @@ final class FeatureRegistry
             'locales.max' => ['name' => 'Số ngôn ngữ tối đa', 'kind' => 'limit', 'default' => 1, 'scope' => 'site'],
             // Languages bought for one website on top of what locales.max gives it (an add-on sold per
             // website). Added to locales.max, never replacing it, so the website keeps them whatever plan
-            // its customer moves to (Entitlement::localeLimit). Set by a super_admin only; no plan grants it.
-            'locales.extra' => ['name' => 'Ngôn ngữ mua thêm', 'kind' => 'limit', 'default' => 0, 'scope' => 'site', 'plans' => false],
+            // its customer moves to (Entitlement::localeLimit). Only what the customer pays for (`bought`):
+            // written by the platform alone (SyncSiteFeatures); no plan grants it, no person sets it.
+            'locales.extra' => ['name' => 'Ngôn ngữ mua thêm', 'kind' => 'limit', 'default' => 0, 'scope' => 'site', 'plans' => false, 'bought' => true],
+            // Languages staff give one website for free, on top of locales.max and of the ones bought: the
+            // three add up (Entitlement::localeLimitOf), so a gift stays when the paid plan stops and never
+            // lowers what the customer pays. Set by a super_admin only; no plan grants it.
+            'locales.gift' => ['name' => 'Ngôn ngữ tặng thêm', 'kind' => 'limit', 'default' => 0, 'scope' => 'site', 'plans' => false],
             // Customer-owned domains a site may attach. A root domain and its `www` count as one.
             'custom_domains.max' => ['name' => 'Số tên miền riêng tối đa', 'kind' => 'limit', 'default' => 1, 'scope' => 'site'],
             // Whether the site may create its own roles (fork a system role or start blank). The
@@ -168,7 +177,7 @@ final class FeatureRegistry
     /**
      * The features screens, previews and reports list: every one but the internal ones (see all()).
      *
-     * @return array<string, array{name: string, kind: 'boolean'|'limit', default: bool|int, scope: 'site'|'tenant', plans?: false, pooled?: string, internal?: true, restricts?: true}>
+     * @return array<string, array{name: string, kind: 'boolean'|'limit', default: bool|int, scope: 'site'|'tenant', plans?: false, pooled?: string, internal?: true, restricts?: true, bought?: true}>
      */
     public static function listed(): array
     {
@@ -180,7 +189,7 @@ final class FeatureRegistry
      * value sets (a super_admin's switch or limit for that one website). What the plan screens list,
      * edit and compare. An internal value a plan carries is not among them (see all()).
      *
-     * @return array<string, array{name: string, kind: 'boolean'|'limit', default: bool|int, scope: 'site'|'tenant', plans?: false, pooled?: string, internal?: true, restricts?: true}>
+     * @return array<string, array{name: string, kind: 'boolean'|'limit', default: bool|int, scope: 'site'|'tenant', plans?: false, pooled?: string, internal?: true, restricts?: true, bought?: true}>
      */
     public static function onPlans(): array
     {
@@ -191,6 +200,22 @@ final class FeatureRegistry
     public static function siteOnly(string $key): bool
     {
         return self::has($key) && (self::all()[$key]['plans'] ?? true) === false;
+    }
+
+    /** Whether $key holds only what the customer pays for (see all(): `bought`): no person or operator command writes it. */
+    public static function bought(string $key): bool
+    {
+        return (self::all()[$key]['bought'] ?? false) === true;
+    }
+
+    /**
+     * The keys that hold only what the customer pays for (see all(): `bought`), in registry order.
+     *
+     * @return list<string>
+     */
+    public static function boughtKeys(): array
+    {
+        return array_keys(array_filter(self::all(), static fn (array $feature): bool => ($feature['bought'] ?? false) === true));
     }
 
     /** Whether $key is a plan value only the sales catalog writes and no screen lists (see all(): `internal`). */

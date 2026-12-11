@@ -38,8 +38,11 @@ final class Entitlement
     /** Content languages a site may have switched on, its default included (plan or own value). */
     public const string LOCALES_MAX = 'locales.max';
 
-    /** Languages bought for one website, added on top of LOCALES_MAX. */
+    /** Languages bought for one website, added on top of LOCALES_MAX (only what the customer pays for). */
     public const string LOCALES_EXTRA = 'locales.extra';
+
+    /** Languages staff give one website for free, added on top of LOCALES_MAX and LOCALES_EXTRA. */
+    public const string LOCALES_GIFT = 'locales.gift';
 
     /** @var array<int, list<string>> entitledModuleKeys() per site id, for this request only */
     private array $moduleKeys = [];
@@ -142,38 +145,46 @@ final class Entitlement
     /**
      * How many content languages the current site may have switched on, its default included: what
      * `locales.max` gives it (its own value, else its plan's) plus the languages bought for it alone
-     * (`locales.extra`). The bought ones add to the plan, never replace it, so they stay when the
-     * customer changes plan. Same queries as featureValue('locales.max'): both own values in one read.
-     * No site context → the registry defaults.
+     * (`locales.extra`) plus the ones staff gave it (`locales.gift`). Both add to the plan, never replace
+     * it, so they stay when the customer changes plan, and the gift stays when the paid plan stops. Same
+     * queries as featureValue('locales.max'): the three own values in one read. No site context → the
+     * registry defaults.
      */
     public function localeLimit(): int
     {
         $current = app(CurrentSite::class);
 
         if (! $current->hasId()) {
-            return self::localeLimitOf((int) FeatureRegistry::default(self::LOCALES_MAX), (int) FeatureRegistry::default(self::LOCALES_EXTRA));
+            return self::localeLimitOf(
+                (int) FeatureRegistry::default(self::LOCALES_MAX),
+                (int) FeatureRegistry::default(self::LOCALES_EXTRA),
+                (int) FeatureRegistry::default(self::LOCALES_GIFT),
+            );
         }
 
         // BelongsToSite scopes the read to the current site.
-        $own = SiteFeature::query()->whereIn('feature_key', [self::LOCALES_MAX, self::LOCALES_EXTRA])->get(['feature_key', 'value'])->keyBy('feature_key');
+        $own = SiteFeature::query()->whereIn('feature_key', [self::LOCALES_MAX, self::LOCALES_EXTRA, self::LOCALES_GIFT])
+            ->get(['feature_key', 'value'])->keyBy('feature_key');
 
         $max = $own->has(self::LOCALES_MAX)
             ? $this->coerce($own->get(self::LOCALES_MAX)?->value, self::LOCALES_MAX)
             : $this->planValue($this->planIdOf($current->id(), self::LOCALES_MAX), self::LOCALES_MAX);
-        $extra = $own->has(self::LOCALES_EXTRA)
-            ? $this->coerce($own->get(self::LOCALES_EXTRA)?->value, self::LOCALES_EXTRA)
-            : FeatureRegistry::default(self::LOCALES_EXTRA);
+        $added = [];
+        foreach ([self::LOCALES_EXTRA, self::LOCALES_GIFT] as $key) {
+            $added[$key] = (int) ($own->has($key) ? $this->coerce($own->get($key)?->value, $key) : FeatureRegistry::default($key));
+        }
 
-        return self::localeLimitOf((int) $max, (int) $extra);
+        return self::localeLimitOf((int) $max, $added[self::LOCALES_EXTRA], $added[self::LOCALES_GIFT]);
     }
 
     /**
-     * The language limit from its two parts: at least the default language, plus the bought ones
-     * (never fewer than none). For a reader that already holds both values (a plan-change preview).
+     * The language limit from its three parts: at least the default language, plus the bought ones, plus
+     * the ones given (never fewer than none of either). The one sum every reader of the limit uses
+     * (localeLimit(), the plan-change preview, the «Tính năng» tab), so none can leave a part out.
      */
-    public static function localeLimitOf(int $max, int $extra): int
+    public static function localeLimitOf(int $max, int $extra, int $gift): int
     {
-        return max(1, $max) + max(0, $extra);
+        return max(1, $max) + max(0, $extra) + max(0, $gift);
     }
 
     /**

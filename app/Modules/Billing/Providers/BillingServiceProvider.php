@@ -7,6 +7,7 @@ namespace App\Modules\Billing\Providers;
 use App\Modules\Billing\Console\FillCatalogDefaults;
 use App\Modules\Billing\Console\FillPriceTiers;
 use App\Modules\Billing\Console\KeepExistingFeatures;
+use App\Modules\Billing\Console\MoveGiftLanguages;
 use App\Modules\Billing\Console\ReconcileItemCounters;
 use App\Modules\Billing\Console\RederivePlans;
 use App\Modules\Billing\Console\SetAiCosting;
@@ -54,7 +55,7 @@ final class BillingServiceProvider extends ServiceProvider
 
         if ($this->app->runningInConsole()) {
             $this->commands([ReconcileItemCounters::class, KeepExistingFeatures::class, RederivePlans::class, SetTransferAccount::class,
-                SetAiCosting::class, FillCatalogDefaults::class, FillPriceTiers::class]);
+                SetAiCosting::class, FillCatalogDefaults::class, FillPriceTiers::class, MoveGiftLanguages::class]);
         }
     }
 }

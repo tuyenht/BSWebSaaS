@@ -27,14 +27,17 @@ use Throwable;
  * Only what one website holds is written (FeatureRegistry scope `site`): a customer-wide or pooled value
  * (how many websites, the AI words and images) is the customer's plan's or the set's AI allowance's, and a
  * value only the catalog writes is never a website's own. A value bought on top (`*.extra`: the languages
- * bought for one website) stays such a value, so it adds to what the website's plan gives
- * (Entitlement::localeLimit) and never replaces it.
+ * bought for one website) stays such a value, so it adds to what the website's plan gives and to what staff
+ * gave for free (`*.gift`; Entitlement::localeLimitOf) and never replaces either.
  *
  * Whose values it writes (SyncSiteFeatures): its own (REASON, no person) and a value a release step kept
  * while the customer had no plan. A value staff or an operator command gave the website by hand, or one
- * kept because the website used it, stays, a `*.extra` one included (it is never changed or cleared by what
- * is paid; whether the two add up is not decided yet): the result names those keys (`kept`). A value it wrote that the set no longer gives (or every one of them, once the
- * subscription stops running) is taken away, so the website's plan decides again.
+ * kept because the website used it, stays: the result names those keys (`kept`). A bought key (`*.extra`)
+ * holds only what is paid: a value of it written any other way fails the whole run (FeatureChangeRejectedException
+ * bought_foreign, nothing written; billing:move-gift-languages moves such a value to its gift key). A gift
+ * key is never written here, so a gift stays when the plan stops. A value it wrote that the set no longer
+ * gives (or every one of them, once the subscription stops running) is taken away, so the website's plan
+ * decides again.
  *
  * Locks: the subscription FOR UPDATE before anything of it is read (run(), or the caller of apply()), the
  * counters moved first (BillingLocks::site()), then, inside the website's tenancy, the customer row and

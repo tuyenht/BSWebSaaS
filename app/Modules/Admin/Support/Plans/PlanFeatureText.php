@@ -22,6 +22,7 @@ final class PlanFeatureText
         'media.storage_mb' => 'media',
         'locales.max' => 'locales',
         'locales.extra' => 'locales_extra',
+        'locales.gift' => 'locales_gift',
         'custom_domains.max' => 'domains',
         'rbac.custom_roles' => 'roles',
         'rbac.category_scopes' => 'scopes',

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Tenancy\Actions;
 
+use App\Modules\Shared\Support\Cast;
 use App\Modules\Tenancy\Context\CurrentSite;
 use App\Modules\Tenancy\Exceptions\FeatureChangeRejectedException;
 use App\Modules\Tenancy\Models\Site;
@@ -11,6 +12,7 @@ use App\Modules\Tenancy\Models\SiteFeature;
 use App\Modules\Tenancy\Models\TenantHistory;
 use App\Modules\Tenancy\Registry\FeatureRegistry;
 use Illuminate\Support\Facades\DB;
+use LogicException;
 
 /**
  * Give the current website its own value for one feature, over whatever its plan grants (the plan
@@ -22,6 +24,11 @@ use Illuminate\Support\Facades\DB;
  *  - a switch takes true/false, a limit takes a whole number from 0 to 999,999,999;
  *  - the feature is one a single website can hold: a customer-wide one (how many websites they may
  *    have) is set by the plan only;
+ *  - the feature is not one that holds only what the customer pays for (FeatureRegistry::bought, the
+ *    `*.extra` keys): staff and operator commands are refused (bought_only), and give such a thing for free
+ *    through its own gift key (`*.gift`), which adds to it. The platform writes a bought key from the paid
+ *    plan through platformWrite() alone (SyncSiteFeatures; an arch test keeps it so), and moveHandValue()
+ *    moves a value someone wrote there by hand to its gift key (the release one-off);
  *  - a value comes with a reason (at most REASON_MAX characters), kept on the row with who wrote it
  *    (`set_by`, null for the platform itself) and shown beside the value; the row's updated_at says
  *    when. Staff writing the value the website already holds refresh the reason and who (their audit
@@ -60,9 +67,82 @@ final readonly class OverrideSiteFeature
      * @param  array{reason: string|null, set_by: int|null, at: string}|null  $putBack  «Hoàn tác»: the row a clear just took away, its reason, who and when put back as they were
      * @return bool|int|null the override this replaced or removed; null when there was none
      *
-     * @throws FeatureChangeRejectedException unknown_feature · wrong_kind · customer_wide · reason_required · reason_too_long
+     * @throws FeatureChangeRejectedException unknown_feature · wrong_kind · customer_wide · bought_only · reason_required · reason_too_long
      */
     public function handle(string $key, bool|int|null $value, ?int $actorUserId = null, ?string $reason = null, ?array $putBack = null): bool|int|null
+    {
+        return $this->write($key, $value, $actorUserId, $reason, $putBack, false);
+    }
+
+    /**
+     * The platform's own write of the current website's value for $key under $reason, with no person: what
+     * handle() does with no actor, a bought key (FeatureRegistry::bought) included. Only SyncSiteFeatures
+     * calls it (tests/Arch/BoughtFeatureWriterTest), so a bought key holds only what the paid plan gives.
+     *
+     * @return bool|int|null the override this replaced or removed; null when there was none
+     *
+     * @throws FeatureChangeRejectedException unknown_feature · wrong_kind · customer_wide · reason_required · reason_too_long
+     */
+    public function platformWrite(string $key, bool|int|null $value, string $reason): bool|int|null
+    {
+        return $this->write($key, $value, null, $reason, null, true);
+    }
+
+    /**
+     * Move the current website's value of the bought key $from to its gift key $to when anyone but the
+     * platform under $platformReason wrote it (a person, an operator command, a release step): the value it
+     * gave was a gift. The row keeps its value, reason, who and when, under $to; where the website already
+     * holds a value of $to, the two add up there (at most LIMIT_MAX) and the $from row goes. One history row
+     * (no person, $reason) names $to and what it holds now. Whether there was such a value; $dry only reads.
+     * The release one-off (Billing's billing:move-gift-languages) is its only caller.
+     */
+    public function moveHandValue(string $from, string $to, string $platformReason, string $reason, bool $dry = false): bool
+    {
+        $all = FeatureRegistry::all();
+        if (! FeatureRegistry::bought($from) || FeatureRegistry::bought($to) || ($all[$from]['kind'] ?? null) !== 'limit'
+            || ($all[$to]['kind'] ?? null) !== 'limit' || $all[$to]['scope'] !== 'site') {
+            throw new LogicException('A hand value moves only from a bought limit to a website limit of its own.');
+        }
+        if (! $dry) {
+            // in key order, as every writer of several keys takes them
+            $keys = [$from, $to];
+            sort($keys);
+            foreach ($keys as $key) {
+                self::lock($key);
+            }
+        }
+
+        // BelongsToSite scopes the read and the writes to the current website.
+        $rows = SiteFeature::query()->whereIn('feature_key', [$from, $to])->get()->keyBy('feature_key');
+        $row = $rows->get($from);
+        if ($row === null || ($row->getAttribute('set_by') === null && $row->getAttribute('reason') === $platformReason)) {
+            return false;
+        }
+        if ($dry) {
+            return true;
+        }
+
+        $value = Cast::int(FeatureRegistry::read($row->getAttribute('value'), $from));
+        $held = $rows->get($to);
+        if ($held === null) {
+            // the same row under its new key: value, reason, who and when unchanged
+            SiteFeature::query()->whereKey($row->getKey())->toBase()->update(['feature_key' => $to]);
+        } else {
+            $value = min(FeatureRegistry::LIMIT_MAX, Cast::int(FeatureRegistry::read($held->getAttribute('value'), $to)) + $value);
+            $held->fill(['value' => $value])->save();
+            $row->delete();
+        }
+        $this->recordHistory($to, $value, null, $reason);
+
+        return true;
+    }
+
+    /**
+     * @param  array{reason: string|null, set_by: int|null, at: string}|null  $putBack
+     *
+     * @throws FeatureChangeRejectedException
+     */
+    private function write(string $key, bool|int|null $value, ?int $actorUserId, ?string $reason, ?array $putBack, bool $platform): bool|int|null
     {
         $feature = FeatureRegistry::all()[$key] ?? null;
 
@@ -71,6 +151,10 @@ final readonly class OverrideSiteFeature
         }
         if ($feature['scope'] !== 'site') {
             throw new FeatureChangeRejectedException('customer_wide');
+        }
+        // what the customer pays for is the paid plan's alone: a gift goes to its own key
+        if (! $platform && FeatureRegistry::bought($key)) {
+            throw new FeatureChangeRejectedException('bought_only');
         }
 
         if ($value !== null && FeatureRegistry::refusal($key, $value) !== null) {
@@ -141,6 +225,10 @@ final readonly class OverrideSiteFeature
      */
     public function adopt(string $key, string $reason, bool $dry = false): bool
     {
+        // a bought key is never a value a release step kept: what it holds is the paid plan's
+        if (FeatureRegistry::bought($key)) {
+            throw new FeatureChangeRejectedException('bought_only');
+        }
         if (! $dry) {
             self::lock($key);
         }

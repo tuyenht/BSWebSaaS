@@ -60,7 +60,7 @@ final class Features extends Component
     /** A save was tried: the fields that are not right say so. */
     public bool $tried = false;
 
-    /** Why the last save was refused: '' · unknown_feature · wrong_kind · customer_wide. */
+    /** Why the last save was refused: '' · unknown_feature · wrong_kind · customer_wide · bought_only. */
     #[Locked]
     public string $failure = '';
 
@@ -86,7 +86,7 @@ final class Features extends Component
     /**
      * The feature rows read once per request; a change empties it, so the page shows what was written.
      *
-     * @var list<array{key: string, name: string, kind: 'boolean'|'limit', wide: bool, siteOnly: bool, plan: bool|int, own: bool|int|null, note: array{reason: string|null, by: string|null, at: string}|null, value: bool|int, used: int|null, over: bool, extra: int}>|null
+     * @var list<array{key: string, name: string, kind: 'boolean'|'limit', wide: bool, siteOnly: bool, plan: bool|int, own: bool|int|null, note: array{reason: string|null, by: string|null, at: string}|null, value: bool|int, used: int|null, over: bool, extra: int, gift: int}>|null
      */
     private ?array $rowsRead = null;
 
@@ -279,7 +279,7 @@ final class Features extends Component
     }
 
     /**
-     * @return array{key: string, name: string, kind: 'boolean'|'limit', wide: bool, siteOnly: bool, plan: bool|int, own: bool|int|null, note: array{reason: string|null, by: string|null, at: string}|null, value: bool|int, used: int|null, over: bool, extra: int}|null
+     * @return array{key: string, name: string, kind: 'boolean'|'limit', wide: bool, siteOnly: bool, plan: bool|int, own: bool|int|null, note: array{reason: string|null, by: string|null, at: string}|null, value: bool|int, used: int|null, over: bool, extra: int, gift: int}|null
      */
     private function row(string $key): ?array
     {
@@ -296,7 +296,7 @@ final class Features extends Component
     }
 
     /**
-     * @return list<array{key: string, name: string, kind: 'boolean'|'limit', wide: bool, siteOnly: bool, plan: bool|int, own: bool|int|null, note: array{reason: string|null, by: string|null, at: string}|null, value: bool|int, used: int|null, over: bool, extra: int}>
+     * @return list<array{key: string, name: string, kind: 'boolean'|'limit', wide: bool, siteOnly: bool, plan: bool|int, own: bool|int|null, note: array{reason: string|null, by: string|null, at: string}|null, value: bool|int, used: int|null, over: bool, extra: int, gift: int}>
      */
     private function rows(): array
     {

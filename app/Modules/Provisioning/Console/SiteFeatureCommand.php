@@ -22,6 +22,8 @@ use Illuminate\Console\Command;
  *   site:feature av1.baoson.net rbac.custom_roles on     switch a feature on for this website (off to deny it)
  *   site:feature av1.baoson.net custom_domains.max 3     give this website its own limit
  *   site:feature av1.baoson.net custom_domains.max --clear   take its own value away: the plan decides again
+ *   site:feature av1.baoson.net locales.gift 1           give this website one language for free (locales.extra,
+ *                                                        what it bought, is refused: only the paid plan writes it)
  *
  * The change goes through OverrideSiteFeature — the single write path — and is audited. A value set here
  * is kept with CONSOLE_REASON and no person (`site:locale --limit` does the same).
@@ -76,6 +78,7 @@ final class SiteFeatureCommand extends Command
                     $this->error(match ($e->reason) {
                         'unknown_feature' => "unknown_feature — no feature is called '{$key}'; run the command with only the host to list them.",
                         'customer_wide' => 'customer_wide — this feature belongs to the customer across all their websites; set it on their plan.',
+                        'bought_only' => "bought_only — '{$key}' holds only what the customer pays for and is never set by hand; to give some for free, set its gift key instead (e.g. locales.gift).",
                         default => 'wrong_kind — a switch takes on or off, a limit takes a whole number from 0 to 999999999.',
                     });
 

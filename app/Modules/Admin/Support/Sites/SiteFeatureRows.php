@@ -54,7 +54,7 @@ final readonly class SiteFeatureRows
     public function __construct(private Tenancy $tenancy, private PlanChangePreview $plans) {}
 
     /**
-     * @return list<array{key: string, name: string, kind: 'boolean'|'limit', wide: bool, siteOnly: bool, plan: bool|int, own: bool|int|null, note: array{reason: string|null, by: string|null, at: string}|null, value: bool|int, used: int|null, over: bool, extra: int}>
+     * @return list<array{key: string, name: string, kind: 'boolean'|'limit', wide: bool, siteOnly: bool, plan: bool|int, own: bool|int|null, note: array{reason: string|null, by: string|null, at: string}|null, value: bool|int, used: int|null, over: bool, extra: int, gift: int}>
      */
     public function rows(Site $site, ?int $planId, ?int $customerPlanId): array
     {
@@ -105,9 +105,12 @@ final readonly class SiteFeatureRows
             'rbac.custom_roles' => Cast::int($read->roles ?? null),
         ];
 
-        // Languages bought for this website add to the language limit (Entitlement::localeLimit), so
-        // its usage is over only past both together.
-        $extra = array_key_exists('locales.extra', $own) ? (int) FeatureRegistry::read($own['locales.extra'], 'locales.extra') : (int) FeatureRegistry::default('locales.extra');
+        // Languages bought for this website and the ones given to it add to the language limit
+        // (Entitlement::localeLimit), so its usage is over only past the three together.
+        [$extra, $gift] = array_map(
+            static fn (string $key): int => (int) (array_key_exists($key, $own) ? FeatureRegistry::read($own[$key], $key) : FeatureRegistry::default($key)),
+            [Entitlement::LOCALES_EXTRA, Entitlement::LOCALES_GIFT],
+        );
 
         $rows = [];
         foreach (FeatureRegistry::listed() as $key => $feature) {
@@ -123,14 +126,15 @@ final readonly class SiteFeatureRows
             $note = $mine !== null && is_array($notes[$key] ?? null) ? self::note($notes[$key]) : null;
             $value = $mine ?? $plan;
             $n = $used[$key] ?? null;
-            $limit = $key === 'locales.max' ? Entitlement::localeLimitOf((int) $value, $extra) : (int) $value;
+            $limit = $key === 'locales.max' ? Entitlement::localeLimitOf((int) $value, $extra, $gift) : (int) $value;
             $over = $n !== null && ($feature['kind'] === 'limit' ? $n > $limit : ($value === false && $n > 0));
 
             $rows[] = [
                 'key' => $key, 'name' => PlanFeatureText::name($key), 'kind' => $feature['kind'], 'wide' => $wide, 'siteOnly' => $siteOnly,
                 'plan' => $plan, 'own' => $mine, 'note' => $note, 'value' => $value, 'used' => $n, 'over' => $over,
-                // the languages bought on top of this row's limit (the language row only)
+                // the languages bought and given on top of this row's limit (the language row only)
                 'extra' => $key === 'locales.max' ? $extra : 0,
+                'gift' => $key === 'locales.max' ? $gift : 0,
             ];
         }
 

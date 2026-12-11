@@ -277,14 +277,16 @@ it('leaves a feature of the whole customer to the plan on the customer’s page'
 it('lets a member who may grant features change them, but leaves a switch no plan carries to a super admin', function (): void {
     $granter = sftGranted('platform.sites.view', 'platform.entitlements.manage');
 
-    // no lock line; only the features no plan carries (a switch, the languages bought and their first translation's words) have their buttons locked
+    // no lock line; only the features no plan carries (a switch, the languages bought and given, and their first translation's words) have their buttons locked
     $html = Livewire::actingAs($granter)->test(Features::class, ['ulid' => $this->ulid])->assertDontSeeHtml('id="sf-lock"')->html();
     preg_match('/<[^>]*data-sf-edit="redirects\.external"[^>]*>/', $html, $locked);
     preg_match('/<[^>]*data-sf-edit="locales\.extra"[^>]*>/', $html, $lockedExtra);
+    preg_match('/<[^>]*data-sf-edit="locales\.gift"[^>]*>/', $html, $lockedGift);
     preg_match('/<[^>]*data-sf-edit="ai\.translation_first_words"[^>]*>/', $html, $lockedWords);
-    expect(substr_count($html, 'aria-disabled="true"'))->toBe(3)
+    expect(substr_count($html, 'aria-disabled="true"'))->toBe(4)
         ->and($locked[0] ?? '')->toContain('aria-disabled="true"')
         ->and($lockedExtra[0] ?? '')->toContain('aria-disabled="true"')
+        ->and($lockedGift[0] ?? '')->toContain('aria-disabled="true"')
         ->and($lockedWords[0] ?? '')->toContain('aria-disabled="true"');
     Livewire::actingAs($granter)->test(Features::class, ['ulid' => $this->ulid])->call('edit', 'locales.extra')->assertForbidden();
     Livewire::actingAs($granter)->test(Features::class, ['ulid' => $this->ulid])->call('edit', 'redirects.external')->assertForbidden();
@@ -300,7 +302,7 @@ it('lets a member who may grant features change them, but leaves a switch no pla
         ->and(sftState('redirects.external'))->toBe([false, null]);
 });
 
-it('counts the languages bought for the website before it says the language limit is passed', function (): void {
+it('counts the languages given to the website before it says the language limit is passed', function (): void {
     $staff = sftStaff('super_admin');
     // three languages on a plan that gives two
     DB::connection('pgsql_admin')->table('site_locales')->insert([
@@ -311,13 +313,30 @@ it('counts the languages bought for the website before it says the language limi
     $before = $over();   // the language limit, and whatever else the seeded website passes
     expect($before)->toBeGreaterThan(0);
 
-    // one language bought: 2 + 1 covers the three
+    // one language given: 2 + 1 covers the three
+    Livewire::actingAs($staff)->test(Features::class, ['ulid' => $this->ulid])
+        ->call('edit', 'locales.gift')->set('value', '1')->set('reason', 'Tặng tiếng Nhật')->call('save')
+        ->assertSet('open', false)
+        ->assertSee(PlanFeatureText::name('locales.gift'));
+    expect(sftState('locales.gift'))->toBe([1, 1])
+        ->and($over())->toBe($before - 1);
+});
+
+it('refuses a hand value for the languages bought: only what the customer pays for sets them', function (): void {
+    $staff = sftStaff('super_admin');
+
     Livewire::actingAs($staff)->test(Features::class, ['ulid' => $this->ulid])
         ->call('edit', 'locales.extra')->set('value', '1')->set('reason', 'Khách mua thêm tiếng Nhật')->call('save')
-        ->assertSet('open', false)
-        ->assertSee(PlanFeatureText::name('locales.extra'));
+        ->assertSet('open', true)
+        ->assertSet('failure', 'bought_only')
+        ->assertSee(__('admin.psites.feat_err_bought_only'));
+
+    // nor taken away by hand: a value the paid plan wrote stays
+    app(Tenancy::class)->enter(1, fn () => SiteFeature::query()->create(['feature_key' => 'locales.extra', 'value' => 1, 'reason' => 'Gói website khách đã mua']));
+    Livewire::actingAs($staff)->test(Features::class, ['ulid' => $this->ulid])->call('clear', 'locales.extra');
+
     expect(sftState('locales.extra'))->toBe([1, 1])
-        ->and($over())->toBe($before - 1);
+        ->and(AuditLog::query()->count())->toBe(0);
 });
 
 it('counts the languages bought when the dialog says whether a lower language limit keeps what is there', function (): void {
@@ -341,6 +360,13 @@ it('counts the languages bought when the dialog says whether a lower language li
     // 1 + 1 bought is below the three: the limit named is the sum
     Livewire::actingAs($staff)->test(Features::class, ['ulid' => $this->ulid])->call('edit', 'locales.max')->set('value', '1')
         ->assertSee(__('admin.psites.feat_low_used_keep_limit', ['used' => $used, 'n' => '2']), false);
+
+    // one language given as well: 1 + 1 bought + 1 given holds the three again
+    app(Tenancy::class)->enter(1, fn () => SiteFeature::query()->create(['feature_key' => 'locales.gift', 'value' => 1]));
+    Livewire::actingAs($staff)->test(Features::class, ['ulid' => $this->ulid])->call('edit', 'locales.max')->set('value', '1')
+        ->assertSee(__('admin.psites.feat_low_used', ['used' => $used]), false)
+        ->assertDontSee(__('admin.psites.feat_low_used_keep_limit', ['used' => $used, 'n' => '2']), false)
+        ->assertDontSee(__('admin.psites.feat_low_used_keep_limit', ['used' => $used, 'n' => '3']), false);
 });
 
 it('reads a website\'s features from the plan it carries, and the whole customer\'s from the customer\'s plan', function (): void {
