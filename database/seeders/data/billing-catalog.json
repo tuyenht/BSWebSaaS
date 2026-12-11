@@ -1,16 +1,16 @@
 {
  "canvas": {
   "artifact": "b61448fc-653a-4911-9029-f9b5d165d8fd",
-  "version": "1796749679-852e",
+  "version": "1796994947-3ed2",
   "file": "project/ai-quota.js",
-  "sha256": "92c524a78a16f91f56d302144e17ec1d3d9326973771dba9d4956887d6d5a5a5"
+  "sha256": "200f43de76c53eda0c48b98aeb89a6fb8ded5054c6bd4d789a47adaaeff9d461"
  },
  "tax": {
   "tax_code": "vat",
   "vat_rate_bp": 1000
  },
  "ai_costing": {
-  "canvas_lines": "project/ai-quota.js:325 AI_W = 1.06, AI_I = 2115, AI_FEE = 1.1 (worst-case cost per word and per image, 06/12/2026, plus 10 %); :358 aiCost = round((words × AI_W + images × AI_I) × AI_FEE); :390 a custom plan's AI = 5 000 words + 1 000 per task, 5 images + 1 per task",
+  "canvas_lines": "project/ai-quota.js:325 AI_W = 1.06, AI_I = 2115, AI_FEE = 1.1 (worst-case cost per word and per image, 06/12/2026, plus 10 %); :358 aiCost = round((words × AI_W + images × AI_I) × AI_FEE); :391 a custom plan's AI = 5 000 words + 1 000 per task, 5 images + 1 per task",
   "word_micro_vnd": 1060000,
   "image_vnd": 2115,
   "fee_multiplier_bp": 11000,
@@ -19,7 +19,8 @@
   "base_images": 5,
   "images_per_task": 1
  },
- "composition_role_rule": "project/ai-quota.js:184-185 PR_GROUPS: the group 'base' is «Nền website · chọn một», and :195-196 lp and intro are in it, so they are 'base' (a custom plan holds exactly one); :373 units(): a picked feature counts as a task unless its group is the website base, or a capacity add-on (group scale) other than an extra language, so those are 'task'; the rest (capacity add-ons, features included in every plan, which are never picked) are 'other'",
+ "lang_rule": "project/ai-quota.js:219 lang: price 199000, priceNext 149000 (from the second extra language), cost 14000 (9 000 infrastructure + about 5 000 a month for the first translation's 50 000 words, its note), note «Kèm dịch AI lần đầu tới 50.000 chữ» (ai.translation_first_words: 50000, declared only); :362 featPrice(f, n) = price + (n − 1) × priceNext",
+ "composition_role_rule": "project/ai-quota.js:184-185 PR_GROUPS: the group 'base' is «Nền website · chọn một», and :195-196 lp and intro are in it, so they are 'base' (a custom plan holds exactly one); :374 units(): a picked feature counts as a task unless its group is the website base, or a capacity add-on (group scale) other than an extra language, so those are 'task'; the rest (capacity add-ons, features included in every plan, which are never picked) are 'other'",
  "discount_groups": [
   {
    "key": "content_updates",
@@ -550,11 +551,18 @@
    "code": "feature.lang",
    "sort": 240,
    "price": 199000,
-   "cost": 9000,
+   "price_tiers": [
+    [
+     2,
+     149000
+    ]
+   ],
+   "cost": 14000,
    "soon": false,
    "included": false,
    "composition_role": "task",
    "grants": {
+    "ai.translation_first_words": 50000,
     "locales.extra": 1
    },
    "text": {

@@ -12,10 +12,10 @@ use Illuminate\Support\Facades\DB;
  * The part of the catalog a website's plan is priced from, as it stands at one instant: every feature
  * (on sale or not, its part in a custom plan, its price and marginal cost in force), every plan with its
  * components and the AI it includes, the summed cost of the features every plan includes, the custom
- * plan's discount steps and the AI costing. A few dozen rows, read in six queries whatever is quoted.
+ * plan's discount steps and the AI costing. A few dozen rows, read in seven queries whatever is quoted.
  * For a new sale or a plan change only: a renewal prices from what the subscription holds.
  *
- * @phpstan-type PriceRow array{id: int, vnd: int, yearly_months: int|null, tax_code: string, vat_rate_bp: int}
+ * @phpstan-type PriceRow array{id: int, vnd: int, yearly_months: int|null, tax_code: string, vat_rate_bp: int, tiers: list<array{from: int, vnd: int|null}>}
  * @phpstan-type Feature array{id: int, code: string, on_sale: bool, included: bool, role: 'base'|'task'|'other', price: PriceRow|null, cost: int}
  * @phpstan-type Plan array{id: int, code: string, on_sale: bool, free: bool, price: PriceRow|null, words: int, images: int, components: array<string, int>}
  */

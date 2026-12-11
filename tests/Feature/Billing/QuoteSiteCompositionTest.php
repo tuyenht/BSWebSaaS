@@ -434,3 +434,63 @@ it('prices 4 000 random compositions within retail, ending in 9 000, over the fl
         ->and(array_diff(array_keys($outcomes), ['custom', 'ready plan']))->toBe([])          // none refused
         ->and($minMargin)->toBeGreaterThanOrEqual(0.6);
 });
+
+it('prices extra languages as the canvas does: 199 000 for the first, 149 000 from the second, on every path', function (): void {
+    // the canvas's PRICING.quote (ai-quota.js:362-397) for 0 to 3 extra languages
+    $canvas = [
+        'intro' => [['feature.intro' => 1], [229_000, 419_000, 539_000, 659_000]],
+        'lp' => [['feature.lp' => 1], [129_000, 319_000, 449_000, 569_000]],
+        'biz' => [['feature.intro' => 1, 'feature.news' => 1, 'feature.svc' => 1, 'feature.proj' => 1], [299_000, 489_000, 629_000, 749_000]],
+        'ind' => [['feature.intro' => 1, 'feature.news' => 1, 'feature.svc' => 1, 'feature.proj' => 1, 'feature.prod' => 1, 'feature.docs' => 1, 'feature.rfq' => 1], [499_000, 689_000, 809_000, 939_000]],
+        'intro+news' => [['feature.intro' => 1, 'feature.news' => 1], [319_000, 499_000, 619_000, 759_000]],
+    ];
+    $action = app(QuoteSiteComposition::class);
+    $catalog = SiteCatalog::at(CarbonImmutable::now());
+
+    $prices = [];
+    $lines = [];
+    foreach ($canvas as $name => [$features, $expected]) {
+        foreach ([0, 1, 2, 3] as $n) {
+            $with = $n === 0 ? $features : [...$features, 'feature.lang' => $n];
+            $prices[$name][] = $action->price($catalog, $with)['price'];
+            $quote = $action->composition($with);
+            $lang = array_values(array_filter($quote->lines, fn ($l): bool => $l->line->itemCode === 'feature.lang'))[0] ?? null;
+            $lines[$name][] = [
+                array_sum(array_map(fn ($l): int => $l->line->netVnd, $quote->lines)) === $quote->totals['net'] && $quote->totals['net'] === $prices[$name][$n],
+                array_filter($quote->lines, fn ($l): bool => $l->line->discountVnd < $l->tierSavingVnd || $l->line->netVnd < 0) === [],
+                $lang === null ? null : [$lang->line->unitPriceVnd, $lang->tierSavingVnd],
+            ];
+        }
+    }
+
+    expect($prices)->toBe(array_map(fn (array $c): array => $c[1], $canvas))
+        // the lines add up to the price, each line's discount holds its tier saving: 50 000 a language after the first
+        ->and($lines)->toBe(array_map(fn (): array => [
+            [true, true, null], [true, true, [199_000, 0]], [true, true, [199_000, 50_000]], [true, true, [199_000, 100_000]],
+        ], $canvas));
+});
+
+it('takes a commitment\'s step off the tiered retail, with the tiers\' saving outside the steps', function (): void {
+    $features = ['feature.intro' => 1, 'feature.news' => 1, 'feature.lang' => 3];               // 229 000 + 99 000 + 497 000 = 825 000, 4 tasks
+    qsStep('commitment_months', 12, 300);
+    $lang = fn (Quote $q): array => array_values(array_map(fn ($l): array => [$l->line->unitPriceVnd, $l->line->quantity, $l->tierSavingVnd],
+        array_filter($q->lines, fn ($l): bool => $l->line->itemCode === 'feature.lang')));
+    $without = app(QuoteSiteComposition::class)->composition($features);
+    $with = app(QuoteSiteComposition::class)->composition($features, 12);
+
+    expect([$without->totals['net'], $without->composition['commitment_months'], $without->composition['discount_bp']])->toBe([759_000, null, 800])   // 8 % → 759 000
+        ->and([$with->totals['net'], $with->composition['commitment_months'], $with->composition['discount_bp']])->toBe([729_000, 12, 1_100])           // 11 % → 734 250 → 729 000
+        ->and($lang($without))->toBe([[199_000, 3, 100_000]])
+        ->and($lang($with))->toBe([[199_000, 3, 100_000]]);
+});
+
+it('does not take an order for a service priced by tier yet', function (): void {
+    $write = (int) DB::table('billing_items')->where('code', 'service.write')->value('id');
+    $before = app(QuoteOrder::class)->handle(['service.write' => 1])->totals['net'];
+    DB::transaction(function () use ($write, $before): void {
+        $id = (int) DB::table('billing_item_prices')->insertGetId(['item_id' => $write, 'effective_from' => DB::raw('now()'), 'price_vnd' => $before]);
+        DB::table('billing_item_price_tiers')->insert(['price_id' => $id, 'from_unit' => 2, 'unit_price_vnd' => intdiv($before, 2)]);
+    });
+
+    expect(qsRefusal(fn () => app(QuoteOrder::class)->handle(['service.write' => 1])))->toBe([QuoteRefused::NOT_ON_SALE, ['items' => ['service.write']]]);
+});

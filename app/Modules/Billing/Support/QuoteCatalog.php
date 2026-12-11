@@ -48,10 +48,11 @@ final class QuoteCatalog
 
     /**
      * The price row of each item a new buyer pays at $at: the newest not cancelled with effective_from ≤
-     * $at, whichever customers it reaches (apply_to `renewal` or `new_only`).
+     * $at, whichever customers it reaches (apply_to `renewal` or `new_only`), with its tiers (PriceTiers;
+     * none for most rows), read in one more query.
      *
      * @param  list<int>  $itemIds
-     * @return array<int, array{id: int, vnd: int, yearly_months: int|null, tax_code: string, vat_rate_bp: int}>
+     * @return array<int, array{id: int, vnd: int, yearly_months: int|null, tax_code: string, vat_rate_bp: int, tiers: list<array{from: int, vnd: int|null}>}>
      */
     public static function prices(array $itemIds, DateTimeInterface $at): array
     {
@@ -76,8 +77,14 @@ final class QuoteCatalog
                 'yearly_months' => $r['yearly_months'] === null ? null : Cast::int($r['yearly_months']),
                 'tax_code' => Cast::string($r['tax_code']),
                 'vat_rate_bp' => Cast::int($r['vat_rate_bp']),
+                'tiers' => [],
             ];
         }
+        $tiers = PriceTiers::of(array_values(array_map(static fn (array $price): int => $price['id'], $prices)));
+        foreach ($prices as &$price) {
+            $price['tiers'] = $tiers[$price['id']] ?? [];
+        }
+        unset($price);
 
         return $prices;
     }

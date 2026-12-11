@@ -136,31 +136,36 @@ function deleteAllPlans(): void
 }
 
 /**
- * Takes back the custom plan's sets (2127, 2128, 2129), for a test that rolls back an earlier billing
- * migration whose tables they hold or whose guards they replace; customPlanSetsUp() builds them again,
- * after that test's own up(). 2127's down() alone undoes all three (2128's indexes and 2129's constraint
- * go with the columns they cover), so this also runs inside a transaction the test opened. Run as the
- * migrator runs them: on the privileged connection.
+ * Takes back the custom plan's sets (2127, 2128, 2129) and the price tiers (2130), for a test that rolls
+ * back an earlier billing migration whose tables they hold or whose guards they replace;
+ * customPlanSetsUp() builds them again, after that test's own up(). 2130's down(), then 2127's, undo all
+ * four (2128's indexes and 2129's constraint go with the columns they cover), so this also runs inside a
+ * transaction the test opened. Run as the migrator runs them: on the privileged connection.
  */
 function customPlanSetsDown(): void
 {
+    $tiers = require database_path('migrations/2130_01_01_000000_create_billing_item_price_tiers.php');
     $migration = require database_path('migrations/2127_01_01_000000_create_subscription_item_sets.php');
     $default = DB::getDefaultConnection();
     DB::setDefaultConnection('pgsql_admin');
     try {
-        DB::transactionLevel() > 0 ? $migration->down() : DB::transaction(fn () => $migration->down());
+        $down = function () use ($tiers, $migration): void {
+            $tiers->down();
+            $migration->down();
+        };
+        DB::transactionLevel() > 0 ? $down() : DB::transaction($down);
     } finally {
         DB::setDefaultConnection($default);
     }
 }
 
-/** Builds the custom plan's sets again (customPlanSetsDown), each file as the migrator runs it: 2128 outside a transaction. */
+/** Builds the custom plan's sets and the price tiers again (customPlanSetsDown), each file as the migrator runs it: 2128 outside a transaction. */
 function customPlanSetsUp(): void
 {
     $default = DB::getDefaultConnection();
     DB::setDefaultConnection('pgsql_admin');
     try {
-        foreach (['2127_01_01_000000_create_subscription_item_sets', '2128_01_01_000000_index_subscription_items_by_set', '2129_01_01_000000_make_subscription_items_unique_per_set'] as $file) {
+        foreach (['2127_01_01_000000_create_subscription_item_sets', '2128_01_01_000000_index_subscription_items_by_set', '2129_01_01_000000_make_subscription_items_unique_per_set', '2130_01_01_000000_create_billing_item_price_tiers'] as $file) {
             $migration = require database_path("migrations/{$file}.php");
             $migration->withinTransaction ? DB::transaction(fn () => $migration->up()) : $migration->up();
         }

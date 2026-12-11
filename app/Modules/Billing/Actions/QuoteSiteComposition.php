@@ -6,6 +6,7 @@ namespace App\Modules\Billing\Actions;
 
 use App\Modules\Billing\Exceptions\QuoteRefused;
 use App\Modules\Billing\Support\Catalog;
+use App\Modules\Billing\Support\PriceTiers;
 use App\Modules\Billing\Support\Quote;
 use App\Modules\Billing\Support\QuoteCatalog;
 use App\Modules\Billing\Support\QuoteLine;
@@ -20,7 +21,9 @@ use App\Modules\Shared\Billing\TaxCode;
  *
  * A ready plan (plan()) is its price in force, monthly, or yearly at yearly_months × the monthly price.
  *
- * A custom plan (composition(): features × quantity) follows the canvas's PRICING.quote (ai-quota.js:370-394):
+ * A custom plan (composition(): features × quantity) follows the canvas's PRICING.quote (ai-quota.js:362-397):
+ *  - a feature's retail amount for a quantity is its price row's tiered amount (PriceTiers; the canvas's
+ *    featPrice): 3 extra languages at 199 000 ₫ with a tier from the 2nd at 149 000 ₫ are 497 000 ₫;
  *  - it holds exactly one website base, one unit of one feature whose composition_role is `base` (the
  *    canvas's «Nền website · chọn một»); none, two or two of one are refused;
  *  - the number of tasks n is the quantity of the features whose composition_role is `task`; the
@@ -31,8 +34,9 @@ use App\Modules\Shared\Billing\TaxCode;
  *  - a commitment is recorded only when it lowers the price: one whose discount the floor or the cap took
  *    away binds nobody, so the snapshot records none (and the subscription opened from it none);
  *  - otherwise the best price is the lowest of the retail total less the discount for n, and, for each
- *    open plan whose components it holds, that plan's price plus the features left over less the discount
- *    for their own tasks; each rounded DOWN to a number ending in 9 000 ₫; the snapshot records the
+ *    open plan whose components it holds, that plan's price plus the features left over (their tiered
+ *    amount counted from their first unit again) less the discount for their own tasks; each rounded
+ *    DOWN to a number ending in 9 000 ₫; the snapshot records the
  *    discount step of the path that gave it (0 through a plan whose extras reach no step), and
  *    floor_raised when the floor below raised that price;
  *  - the AI it includes is the larger of 5 000 words + 1 000 per task and 5 images + 1 per task (the
@@ -42,8 +46,10 @@ use App\Modules\Shared\Billing\TaxCode;
  *    the best price raised to that floor, never above the retail total rounded down;
  *  - refused when that price is still under the floor (§12.2), or its gross margin is under 60 %: cost =
  *    the features' marginal cost + the AI's cost (fees included, without the × 1.5).
- * The bill has one line per feature at its retail price, the discount shared out over the lines in
- * proportion to their amounts (largest remainder), so the lines add up to the price exactly.
+ * The bill has one line per feature at its price row's unit price × quantity; each line's discount is what
+ * its tiers take off (its tier saving) plus its share of the rest (the tiered retail total less the price),
+ * shared out over the lines in proportion to their tiered amounts (largest remainder), so the lines add
+ * up to the price exactly.
  *
  * Every price, discount step and cost is the one a new buyer gets at one instant, now (clock_timestamp()).
  * A catalog write landing while it reads makes it read again (QuoteCatalog::consistent()).
@@ -150,7 +156,7 @@ final class QuoteSiteComposition
             if ($price === null) {
                 throw new QuoteRefused(QuoteRefused::NOT_PRICED, ['items' => [$feature['code']]]);
             }
-            $retail += $price['vnd'] * $qty;
+            $retail += self::amount($feature, $qty);
             $cost += $feature['cost'] * $qty;
             $tasks += $feature['role'] === 'task' ? $qty : 0;
             $bases += $feature['role'] === 'base' ? $qty : 0;
@@ -193,7 +199,7 @@ final class QuoteSiteComposition
             foreach ($want as $code => $qty) {
                 $extra = $qty - ($plan['components'][$code] ?? 0);
                 $feature = $catalog->features[$code];
-                $extraRetail += ($feature['price']['vnd'] ?? 0) * $extra;
+                $extraRetail += self::amount($feature, $extra);
                 $extraTasks += $feature['role'] === 'task' ? $extra : 0;
             }
             $extraTier = $catalog->steps->discountBp(SiteCatalog::GROUP, $reached($extraTasks));
@@ -227,7 +233,7 @@ final class QuoteSiteComposition
 
     /**
      * The largest number ending in 9 000 ₫ that is at most $numerator / $denominator, and 9 000 ₫ below that
-     * (canvas end9, ai-quota.js:371).
+     * (canvas end9, ai-quota.js:372).
      */
     public static function end9(int $numerator, int $denominator): int
     {
@@ -269,9 +275,26 @@ final class QuoteSiteComposition
     }
 
     /**
+     * What $qty units of $feature cost at its price row's tiers (0 with no price row: refused before
+     * anything is sold at it); refused when the quantity reaches a tier quoted by hand (only a service has
+     * one: the database refuses it on a feature).
+     *
+     * @param  array{code: string, price: array{vnd: int, tiers: list<array{from: int, vnd: int|null}>}|null}  $feature
+     */
+    private static function amount(array $feature, int $qty): int
+    {
+        if ($feature['price'] === null) {
+            return 0;
+        }
+
+        return PriceTiers::amount($feature['price']['vnd'], $feature['price']['tiers'], $qty)
+            ?? throw new QuoteRefused(QuoteRefused::NOT_ON_SALE, ['items' => [$feature['code']]]);
+    }
+
+    /**
      * The feature of $code, refused when it cannot be bought.
      *
-     * @return array{id: int, code: string, on_sale: bool, included: bool, role: 'base'|'task'|'other', price: array{id: int, vnd: int, yearly_months: int|null, tax_code: string, vat_rate_bp: int}|null, cost: int}
+     * @return array{id: int, code: string, on_sale: bool, included: bool, role: 'base'|'task'|'other', price: array{id: int, vnd: int, yearly_months: int|null, tax_code: string, vat_rate_bp: int, tiers: list<array{from: int, vnd: int|null}>}|null, cost: int}
      */
     private static function feature(SiteCatalog $catalog, string $code): array
     {
@@ -314,7 +337,7 @@ final class QuoteSiteComposition
         }
     }
 
-    /** @param  array{id: int, code: string, price: array{id: int, vnd: int, yearly_months: int|null, tax_code: string, vat_rate_bp: int}|null}  $plan */
+    /** @param  array{id: int, code: string, price: array{id: int, vnd: int, yearly_months: int|null, tax_code: string, vat_rate_bp: int, tiers: list<array{from: int, vnd: int|null}>}|null}  $plan */
     private function planLine(array $plan, string $cycle, string $locale): QuoteLine
     {
         $price = $plan['price'] ?? throw new QuoteRefused(QuoteRefused::NOT_PRICED, ['items' => [$plan['code']]]);
@@ -333,10 +356,11 @@ final class QuoteSiteComposition
     }
 
     /**
-     * One line per feature, in item id order, the discount (retail − $price) shared over the lines in
-     * proportion to their amounts: each line its whole share rounded down, the VND left over one each to
-     * the lines with the largest remainders (the earlier line on a tie). No line's discount passes its
-     * amount, and the lines add up to $price.
+     * One line per feature, in item id order, at its price row's unit price × quantity. Its discount is its
+     * tier saving (unit × quantity less the tiered amount) plus its share of the rest, the tiered retail
+     * total less $price, shared over the lines in proportion to their tiered amounts: each line its whole
+     * share rounded down, the VND left over one each to the lines with the largest remainders (the earlier
+     * line on a tie). No line's discount passes its amount, and the lines add up to $price.
      *
      * @param  array<string, int>  $want
      * @return list<QuoteLine>
@@ -351,8 +375,10 @@ final class QuoteSiteComposition
         ksort($rows);
 
         $retail = 0;
-        foreach ($rows as [$feature, $qty]) {
-            $retail += ($feature['price']['vnd'] ?? 0) * $qty;
+        $tiered = [];
+        foreach ($rows as $id => [$feature, $qty]) {
+            $tiered[$id] = self::amount($feature, $qty);
+            $retail += $tiered[$id];
         }
         $discount = $retail - $price;
 
@@ -360,7 +386,7 @@ final class QuoteSiteComposition
         $remainders = [];
         $given = 0;
         foreach ($rows as $id => [$feature, $qty]) {
-            $amount = ($feature['price']['vnd'] ?? 0) * $qty;
+            $amount = $tiered[$id];
             $shares[$id] = intdiv($discount * $amount, $retail);
             $remainders[$id] = ($discount * $amount) % $retail;
             $given += $shares[$id];
@@ -376,11 +402,13 @@ final class QuoteSiteComposition
         foreach ($rows as $id => [$feature, $qty]) {
             $priceRow = $feature['price'] ?? throw new QuoteRefused(QuoteRefused::NOT_PRICED, ['items' => [$feature['code']]]);
             $amount = $priceRow['vnd'] * $qty;
+            $saving = $amount - $tiered[$id];
             $lines[] = new QuoteLine(
-                new CheckoutLine($feature['code'], $labels[$id], $qty, $priceRow['vnd'], $shares[$id], $amount - $shares[$id],
+                new CheckoutLine($feature['code'], $labels[$id], $qty, $priceRow['vnd'], $saving + $shares[$id], $tiered[$id] - $shares[$id],
                     TaxCode::from($priceRow['tax_code']), $priceRow['vat_rate_bp']),
                 $id,
                 $priceRow['id'],
+                $saving,
             );
         }
 
