@@ -34,8 +34,13 @@ use Illuminate\Support\Facades\DB;
  * second run changes 0. With `--dry-run` it only counts, ending with that number.
  *
  * A website paying for a plan of its own (Shared\Contracts\SitePlanHolder) carries that plan, not its
- * customer's: it is never drift, and --resync never moves it. Its batch reads it after the customers'
- * share lock, as a payment putting the plan on a website waits for the customer row (SetSitePlan).
+ * customer's: it is never drift, and --resync never moves it. A payment putting the plan on a website
+ * (SetSitePlan) only share-locks the customer, so the customers' lock alone does not order the two: a
+ * resync batch also locks its websites, in id order after the customers (the order SetSitePlan takes
+ * them in), and only then reads which of them pay. A payment already holding a website commits first
+ * (the batch then reads it as paying and leaves it); one that comes later waits for the batch, then
+ * writes its plan last. FOR NO KEY UPDATE still waits for SetSitePlan's FOR UPDATE, but not for content
+ * being added under a website (a foreign key check's FOR KEY SHARE).
  */
 final class BackfillSitePlans extends Command
 {
@@ -120,6 +125,8 @@ final class BackfillSitePlans extends Command
         foreach ($this->batches() as [$from, $to]) {
             $resynced += DB::transaction(static function () use ($from, $to): int {
                 self::lockCustomers($from, $to);
+                // the websites too, before reading which pay: a payment holding one (SetSitePlan) commits first
+                DB::select('select id from sites where id between ? and ? order by id for no key update', [$from, $to]);
 
                 return DB::update(
                     'update sites s set plan_id = t.plan_id from tenants t
