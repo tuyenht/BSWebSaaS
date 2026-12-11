@@ -21,7 +21,7 @@ use Illuminate\Support\Facades\DB;
  * checks no permission (the Action that opens the checkout does both).
  *
  * Each item is a service on sale with a price in force (a quote-only level is asked for by contact, not
- * bought). The items of one discount group are counted together: their summed quantity is the `quantity`
+ * bought), and a price with no tiers (a service priced by tier is not ordered here yet). The items of one discount group are counted together: their summed quantity is the `quantity`
  * reached, the commitment in months the `commitment_months` reached; the group's steps give its discount
  * (DiscountSteps: highest step per basis, bases added, the cap bounding the sum), and fewer items than the
  * group's minimum order are refused. A commitment (0 or null: none) is one a group of the order offers a
@@ -108,6 +108,11 @@ final class QuoteOrder
             }
             if ($price['vnd'] > self::MAX_UNIT_VND) {
                 throw new QuoteRefused(QuoteRefused::TOO_LARGE);
+            }
+            // a service priced by tier is not ordered here yet: how its bands are billed (one line per band)
+            // comes with the first service that has them
+            if ($price['tiers'] !== []) {
+                throw new QuoteRefused(QuoteRefused::NOT_ON_SALE, ['items' => [$label]]);
             }
             if ($row['discount_group'] !== null) {
                 $group = mb_strtolower(Cast::string($row['discount_group']));

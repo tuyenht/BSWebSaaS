@@ -93,6 +93,12 @@ final class FeatureRegistry
             // Written by the catalog when it builds a plan (Billing PlanComposition: on, but off for the
             // free trial); never a website's own value; off by default, the behaviour before the pool.
             self::AI_PER_WEBSITE => ['name' => 'Hạn mức AI tính theo từng website', 'kind' => 'boolean', 'default' => false, 'scope' => 'tenant', 'internal' => true],
+            // AI words of the first translation of the website into a language bought for it (feature.lang
+            // grants 50 000 a language: the owner's decision of 11/12/2026, canvas ai-quota.js:219). Declared
+            // only: no code reads it yet, and a first translation still draws on ai.words_monthly
+            // (AiWordQuota) until the one-time allowance is built. Bought for one website, so no plan
+            // carries it (PlanComposition leaves it out, as it turns locales.extra into locales.max).
+            'ai.translation_first_words' => ['name' => 'Số chữ AI dịch lần đầu', 'kind' => 'limit', 'default' => 0, 'scope' => 'site', 'plans' => false],
             // Whether the website's «Chuyển hướng» may send a visitor to another website (an https
             // address). Off: the screen does not offer it and the storefront ignores such rows.
             'redirects.external' => ['name' => 'Chuyển hướng sang website khác', 'kind' => 'boolean', 'default' => false, 'scope' => 'site', 'plans' => false],

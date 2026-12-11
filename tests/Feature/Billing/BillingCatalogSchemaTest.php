@@ -329,6 +329,6 @@ it('rolls back and builds again', function (): void {
         customPlanSetsUp();
     }
 
-    expect($tables())->toBe(13)                                                                      // the nine catalog tables, billing_accounts, the two checkout tables and the attention items
+    expect($tables())->toBe(14)                                                                      // the nine catalog tables, the price tiers, billing_accounts, the two checkout tables and the attention items
         ->and(bcFailure(fn () => DB::update('update billing_item_prices set price_vnd = 1')))->toBe('42501');
 });

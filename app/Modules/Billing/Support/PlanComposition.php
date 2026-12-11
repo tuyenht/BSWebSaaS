@@ -22,7 +22,8 @@ use Illuminate\Support\Facades\DB;
  *     plan on sale (§12.6). Turning «Sắp có» on takes its keys out of every composed plan (refused for
  *     a plan customers are on, see rederive); turning it off gives them back;
  *  3. a bought language (`locales.extra`, a key no plan may carry) becomes the plan's `locales.max`:
- *     the registry's default (the website's own language) plus the languages it includes;
+ *     the registry's default (the website's own language) plus the languages it includes; its first
+ *     translation's words (`ai.translation_first_words`, bought for one website too) are left out;
  *  4. the plan item's included AI (`ai_words_monthly`, `ai_images_monthly`) becomes `ai.words_monthly`
  *     and `ai.images_monthly`;
  *  5. a grant written on the plan item itself is the plan's fixed value and wins over all of the above
@@ -84,6 +85,7 @@ final class PlanComposition
             }
         }
 
+        unset($grants['ai.translation_first_words']);
         if (array_key_exists('locales.extra', $grants)) {
             $extra = $grants['locales.extra'];
             unset($grants['locales.extra']);

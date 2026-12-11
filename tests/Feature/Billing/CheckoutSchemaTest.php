@@ -222,7 +222,7 @@ it('keeps a checkout\'s money in whole VND', function (): void {
         ->orderBy('table_name')->orderBy('column_name')->get(['table_name', 'column_name', 'data_type']);
 
     expect($money->map(fn ($r): string => "{$r->table_name}.{$r->column_name}")->all())->toBe([
-        'billing_checkout_lines.discount_vnd', 'billing_checkout_lines.net_vnd', 'billing_checkout_lines.unit_price_vnd',
+        'billing_checkout_lines.discount_vnd', 'billing_checkout_lines.net_vnd', 'billing_checkout_lines.tier_saving_vnd', 'billing_checkout_lines.unit_price_vnd',
         'billing_checkouts.amount_vnd', 'billing_checkouts.net_vnd', 'billing_checkouts.received_vnd', 'billing_checkouts.vat_vnd',
     ])
         ->and($money->where('data_type', '!=', 'bigint')->values()->all())->toBe([]);

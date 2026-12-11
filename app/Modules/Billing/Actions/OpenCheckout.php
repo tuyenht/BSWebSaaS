@@ -369,7 +369,8 @@ final readonly class OpenCheckout
         DB::table('billing_checkout_lines')->insert(array_map(static fn (QuoteLine $l): array => [
             'checkout_id' => $checkoutId, 'item_id' => $l->itemId, 'price_id' => $l->priceId, 'label' => $l->line->label,
             'quantity' => $l->line->quantity, 'unit_price_vnd' => $l->line->unitPriceVnd, 'discount_vnd' => $l->line->discountVnd,
-            'net_vnd' => $l->line->netVnd, 'tax_code' => $l->line->taxCode->value, 'vat_rate_bp' => $l->line->vatRateBp,
+            'tier_saving_vnd' => $l->tierSavingVnd, 'net_vnd' => $l->line->netVnd, 'tax_code' => $l->line->taxCode->value,
+            'vat_rate_bp' => $l->line->vatRateBp,
         ], $lines));
         if ($holds['set'] !== null && $holds['subscription'] !== null) {
             $this->holdSet($locks, $holds['subscription'], $checkoutId, $holds['set'], $lines);
@@ -393,8 +394,8 @@ final readonly class OpenCheckout
 
     /**
      * The custom plan's set in force for a new sale, paid by checkout $checkoutId, with the AI it includes
-     * and one line per feature at the checkout line's price row, unit price, discount and tax (the database
-     * checks each against its price row).
+     * and one line per feature at the checkout line's price row, unit price, discount (its tiers' part
+     * among it) and tax (the database checks each against its price row).
      *
      * @param  array{words: int, images: int}  $ai
      * @param  list<QuoteLine>  $lines  ascending item id
@@ -412,7 +413,8 @@ final readonly class OpenCheckout
         DB::table('subscription_items')->insert(array_map(static fn (QuoteLine $l): array => [
             'subscription_id' => $subscriptionId, 'set_id' => $setId, 'feature_item_id' => $l->itemId, 'qty' => $l->line->quantity,
             'price_id' => $l->priceId, 'unit_price_vnd' => $l->line->unitPriceVnd, 'discount_vnd' => $l->line->discountVnd,
-            'net_vnd' => $l->line->netVnd, 'tax_code' => $l->line->taxCode->value, 'vat_rate_bp' => $l->line->vatRateBp,
+            'tier_saving_vnd' => $l->tierSavingVnd, 'net_vnd' => $l->line->netVnd, 'tax_code' => $l->line->taxCode->value,
+            'vat_rate_bp' => $l->line->vatRateBp,
         ], $lines));
     }
 

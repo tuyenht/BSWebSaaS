@@ -1136,3 +1136,17 @@ it('records no commitment its discount never reached: the cap took it away', fun
         ->and(json_decode((string) DB::table('billing_checkouts')->where('ulid', $opened->ulid)->value('composition'), true)['commitment_months'])->toBeNull()
         ->and((int) DB::table('billing_checkouts')->where('ulid', $opened->ulid)->value('net_vnd'))->toBe(349_000);
 });
+
+it('records on the checkout line and the set line the part of the discount the tiers take off', function (): void {
+    $opened = ocCustom(null, [...OC_CUSTOM, 'feature.lang' => 3]);
+    $saving = fn (string $table, string $item): array => DB::table($table)->orderBy($item)->pluck('tier_saving_vnd', $item)->map(fn ($v): int => (int) $v)->all();
+    $lang = ocItem('feature.lang');
+
+    // three languages: 199 000 + 2 × 149 000, so 100 000 of the line's discount is the tiers'
+    $expected = [ocItem('feature.intro') => 0, ocItem('feature.news') => 0, ocItem('feature.svc') => 0, $lang => 100_000];
+    ksort($expected);
+    expect($saving('billing_checkout_lines', 'item_id'))->toBe($expected)
+        ->and($saving('subscription_items', 'feature_item_id'))->toBe($saving('billing_checkout_lines', 'item_id'))
+        ->and((int) DB::table('billing_checkout_lines')->where('item_id', $lang)->value('discount_vnd'))->toBeGreaterThanOrEqual(100_000)
+        ->and(ocSetLines((int) DB::table('subscription_item_sets')->value('id')))->toBe(ocCheckoutLines($opened->ulid));
+});

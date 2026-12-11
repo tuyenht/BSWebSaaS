@@ -59,8 +59,8 @@ it('copies the canvas\'s AI costing and feature roles, citing the canvas lines',
     $data = BillingCatalogSeeder::data();
 
     expect(array_intersect_key($data['ai_costing'], AC_CANVAS))->toBe(AC_CANVAS)
-        ->and($data['ai_costing']['canvas_lines'])->toContain('ai-quota.js:325')->toContain(':358')->toContain(':390')
-        ->and($data['composition_role_rule'])->toContain('ai-quota.js:184')->toContain(':373')
+        ->and($data['ai_costing']['canvas_lines'])->toContain('ai-quota.js:325')->toContain(':358')->toContain(':391')
+        ->and($data['composition_role_rule'])->toContain('ai-quota.js:184')->toContain(':374')
         ->and(AiCosting::current()?->toArray())->toBe(AC_CANVAS)
         ->and(acRoles())->toBe(AC_ROLES);
 });

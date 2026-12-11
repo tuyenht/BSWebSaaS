@@ -37,7 +37,7 @@ function bcsMigrate(string $method): void
 /** @return array<string, int> row count of each catalog table */
 function bcsCounts(): array
 {
-    $tables = ['billing_items', 'billing_item_grants', 'billing_plan_items', 'billing_item_prices', 'billing_item_costs',
+    $tables = ['billing_items', 'billing_item_grants', 'billing_plan_items', 'billing_item_prices', 'billing_item_price_tiers', 'billing_item_costs',
         'billing_item_translations', 'billing_item_counters', 'billing_discount_groups', 'billing_discount_rules', 'plans'];
 
     return array_combine($tables, array_map(fn (string $t): int => DB::connection('pgsql_admin')->table($t)->count(), $tables));
@@ -102,7 +102,7 @@ it('copies the canvas it names', function (): void {
     $data = BillingCatalogSeeder::data();
     $grantKeys = collect($data['features'])->flatMap(fn (array $f): array => array_keys($f['grants']))->merge(array_keys($data['trial_overrides']))->unique();
 
-    expect($data['canvas'])->toMatchArray(['version' => '1796749679-852e', 'file' => 'project/ai-quota.js', 'sha256' => '92c524a78a16f91f56d302144e17ec1d3d9326973771dba9d4956887d6d5a5a5'])
+    expect($data['canvas'])->toMatchArray(['version' => '1796994947-3ed2', 'file' => 'project/ai-quota.js', 'sha256' => '200f43de76c53eda0c48b98aeb89a6fb8ded5054c6bd4d789a47adaaeff9d461'])
         // keys the catalog grants that FeatureRegistry does not know yet: registered with the switches that use them
         ->and($grantKeys->reject(fn (string $k): bool => FeatureRegistry::has($k))->sort()->values()->all())->toBe([
             'contact.chat', 'forms.cv', 'module.orders', 'orders.coupons', 'sections.legal_documents',
@@ -113,7 +113,7 @@ it('seeds the plans, features, AI packs and services of the canvas, before tax',
     $this->seed(BillingCatalogSeeder::class);
 
     expect(bcsCounts())->toBe([
-        'billing_items' => 71, 'billing_item_grants' => 41, 'billing_plan_items' => 28, 'billing_item_prices' => 62, 'billing_item_costs' => 29,
+        'billing_items' => 71, 'billing_item_grants' => 42, 'billing_plan_items' => 28, 'billing_item_prices' => 62, 'billing_item_price_tiers' => 1, 'billing_item_costs' => 29,
         'billing_item_translations' => 132, 'billing_item_counters' => 71, 'billing_discount_groups' => 2, 'billing_discount_rules' => 8, 'plans' => 6,
     ])
         ->and(DB::table('billing_item_prices')->where(fn ($q) => $q->where('tax_code', '<>', 'vat')->orWhere('vat_rate_bp', '<>', 1000)->orWhere('effective_from', '>', now()))->count())->toBe(0);
@@ -178,6 +178,16 @@ it('seeds the plans, features, AI packs and services of the canvas, before tax',
     expect($lpkTexts->map(fn ($t): array => [$t->locale, $t->status])->all())->toBe([['en', 'approved'], ['vi', 'source']])
         ->and(DB::table('billing_item_translations')->where('locale', 'vi')->where('status', '<>', 'source')->count())->toBe(0)
         ->and(DB::table('billing_item_costs')->where('item_id', bcsItem('feature.news')->id)->value('cost_vnd'))->toBeInt();
+
+    // an extra language: 199 000 for the first, 149 000 from the second (canvas priceNext), a cost of 14 000
+    // with the 50 000 words of its first translation (declared only)
+    $lang = bcsItem('feature.lang');
+    $langPrice = DB::table('billing_item_prices')->where('item_id', $lang->id)->value('id');
+    expect(bcsPrice('feature.lang'))->toBe(199_000)
+        ->and(DB::table('billing_item_price_tiers')->where('price_id', $langPrice)->get(['from_unit', 'unit_price_vnd'])->map(fn ($t): array => [$t->from_unit, $t->unit_price_vnd])->all())->toBe([[2, 149_000]])
+        ->and(DB::table('billing_item_costs')->where('item_id', $lang->id)->value('cost_vnd'))->toBe(14_000)
+        ->and(DB::table('billing_item_grants')->where('item_id', $lang->id)->orderBy('feature_key')->pluck('value', 'feature_key')->map(fn (string $v): mixed => json_decode($v))->all())
+        ->toBe(['ai.translation_first_words' => 50_000, 'locales.extra' => 1]);
 });
 
 it('leaves a plan that exists alone, and runs again without changing what staff changed', function (): void {
