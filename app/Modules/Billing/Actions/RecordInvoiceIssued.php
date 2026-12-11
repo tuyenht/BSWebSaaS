@@ -1,0 +1,63 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Billing\Actions;
+
+use App\Modules\Billing\Exceptions\InvoiceRefused;
+use App\Modules\Billing\Support\BillingAccess;
+use App\Modules\Billing\Support\InvoiceDesk;
+use App\Modules\Billing\Support\InvoiceLocks;
+use App\Modules\Identity\Models\User;
+use App\Modules\Identity\Support\SupportSession;
+use App\Modules\Shared\Billing\EInvoiceResult;
+use App\Modules\Shared\Billing\EInvoiceStatus;
+use App\Modules\Shared\Support\Cast;
+use DateTimeInterface;
+use Illuminate\Auth\Access\AuthorizationException;
+
+/**
+ * Staff record an invoice they issued by hand on Bkav (phase 1, spec §13.3): its series, number and issue
+ * time as Bkav shows them, and its lookup code and link when Bkav gave them (either may be filled in later,
+ * once: FillInvoiceLookup). Staff check them against Bkav before saving: once issued they can be corrected
+ * only once (CorrectIssuedInvoice). Staff only (platform.billing.manage), never in a support session.
+ *
+ * What staff type is put in one spelling (InvoiceDesk) and refused with a plain reason otherwise; an issue
+ * time more than 5 minutes ahead is refused (a time read in the wrong zone). Under the checkout's and the
+ * invoice's locks (InvoiceLocks) the invoice must be requested or failed: an issued one is refused
+ * (already_issued), its number is never typed again. A series and number already on another invoice is
+ * number_taken. One Audit line names the person with what they typed, the lookup code and link included;
+ * after the commit the customer is e-mailed the invoice.
+ */
+final readonly class RecordInvoiceIssued
+{
+    public function __construct(private BillingAccess $access, private SupportSession $support) {}
+
+    /**
+     * @throws AuthorizationException without platform.billing.manage, or in a support session
+     * @throws InvoiceRefused
+     */
+    public function handle(User $actor, string $invoiceUlid, string $series, int|string $number, DateTimeInterface $issuedAt,
+        ?string $lookupCode = null, ?string $lookupUrl = null): void
+    {
+        $this->support->forbid();
+        $this->access->authorize($actor);
+        $result = new EInvoiceResult(EInvoiceStatus::Issued, null, InvoiceDesk::series($series), InvoiceDesk::number($number),
+            InvoiceDesk::lookupCode($lookupCode), InvoiceDesk::lookupUrl($lookupUrl), InvoiceDesk::issuedAt($issuedAt));
+
+        InvoiceLocks::run(static function (InvoiceLocks $locks) use ($actor, $invoiceUlid, $result): void {
+            $invoice = $locks->invoice($invoiceUlid) ?? throw new InvoiceRefused(InvoiceRefused::INVOICE_NOT_FOUND);
+            if ($invoice->status === 'issued') {
+                throw new InvoiceRefused(InvoiceRefused::ALREADY_ISSUED);
+            }
+            $locks->issue($invoice, $result, $actor);
+            InvoiceDesk::audit($actor, 'billing.invoice.issued', [
+                'invoice' => $invoiceUlid, 'code' => InvoiceDesk::code(Cast::int($invoice->checkout_id)), 'series' => $result->series,
+                'number' => $result->number, 'issued_at' => $result->issuedAt?->toIso8601String(), 'lookup_code' => $result->lookupCode,
+                'lookup_url' => $result->lookupUrl, 'by' => 'staff',
+            ]);
+        });
+
+        InvoiceDesk::mail($invoiceUlid);
+    }
+}
