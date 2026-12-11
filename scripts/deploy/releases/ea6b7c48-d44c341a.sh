@@ -17,7 +17,8 @@
 #   - Seen by platform staff only: a plain refusal when editing the custom plan on the Pricing board. Customers
 #     see nothing new.
 # One-off after the reload: billing:reconcile-counters. Preview = its --dry-run count (0 on a scratch DB; step 0
-#   prints prod's subscription count, which the preview depends on). A non-zero preview is applied by the real run,
+#   prints prod's subscription count, one of what the preview counts from, with each website's own plan and a
+#   missing counter row). A non-zero preview is applied by the real run,
 #   which logs each corrected item; with 0 the real run has nothing to correct (ReconcileItemCounters returns
 #   before any write). The command already runs nightly at 20:25 UTC (routes/console.php:93, unchanged).
 # Locks: the real run (only when the preview is not 0) takes billing_item_counters rows FOR UPDATE in item_id order
@@ -70,7 +71,9 @@ oneoff_reconcile_counters() {
 release_before() { # read-only, step 0 (a release without migrations skips release_check): checkouts stay closed to customers
     expect "công tắc mở đơn thanh toán chưa có (đang tắt)" "$(q "$CHECKOUT_SWITCH_SQL")" "0"
     expect "gói tuỳ chỉnh có mặt, không bán, không bật (bản 38)" "$(q "$CUSTOM_PLAN_SQL")" "1"
-    echo "     số subscriptions trên prod (lệnh đối soát đếm từ đây): $(q "$SUBSCRIPTIONS_SQL")"
+    local n
+    n=$(q "$SUBSCRIPTIONS_SQL")
+    echo "     số subscriptions trên prod (lệnh đối soát đếm cả từ đây): ${n}"
 }
 
 release_smoke() {
@@ -86,5 +89,5 @@ release_smoke() {
 }
 
 release_rollback() { # data the old code (ea6b7c48) cannot read
-    echo "     Không có dữ liệu mới: code cũ đọc cùng cấu trúc bảng. Bộ đếm mục được lệnh đối soát đêm của code cũ đếm lại theo cách cũ."
+    echo "     Không có dữ liệu mới: code cũ đọc cùng cấu trúc bảng. Bộ đếm của các gói được lệnh đối soát đêm của code cũ đếm lại theo cách cũ."
 }
