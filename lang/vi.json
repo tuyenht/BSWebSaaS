@@ -8769,8 +8769,6 @@
     "media.lib.search_label": "Tìm theo tên tệp hoặc mô tả ảnh",
     "media.lib.search_hint": "Tìm theo tên tệp",
     "media.lib.search_clear": "Xóa từ khóa tìm",
-    "media.lib.f_status": "Trạng thái",
-    "media.lib.f_live": "Tệp đang có",
     "media.lib.f_kind": "Loại tệp",
     "media.lib.f_format": "Định dạng",
     "media.lib.f_use": "Tình trạng",

@@ -335,12 +335,6 @@ final class Library extends Component
         $this->restart();
     }
 
-    public function clearStatus(): void
-    {
-        $this->status = 'live';
-        $this->restart();
-    }
-
     public function removeCondition(string $group, string $value): void
     {
         match ($group) {
