@@ -8,6 +8,7 @@ use App\Modules\Billing\Events\CheckoutPaid;
 use App\Modules\Billing\Exceptions\BillingRolledBack;
 use App\Modules\Billing\Exceptions\CheckoutRefused;
 use App\Modules\Billing\Notifications\PaymentReceived;
+use App\Modules\Billing\Support\AttentionQueue;
 use App\Modules\Billing\Support\BillingAccess;
 use App\Modules\Billing\Support\BillingLocks;
 use App\Modules\Billing\Support\BillingRefusal;
@@ -36,15 +37,17 @@ use Throwable;
  *
  * One transaction, opened as the checkout's website's tenancy when it has a website (Tenancy::enter is the
  * outermost transaction, so a statement that fails anywhere rolls back everything, the payment with it),
- * locks in BillingLocks' order: the plan's item, the subscription, the checkout, the reference lock, the
- * transfer items with that reference. Then, under those locks:
+ * locks in BillingLocks' order: the plan's item, the subscription, the checkout (and, in id order with it, the
+ * checkout a transfer waiting with this reference sits on: the move may settle that one's attention), the
+ * reference lock, the transfer items with that reference. Then, under those locks:
  *  - the reference already on a checkout: this one (paid) → «đã áp dụng», nothing new; another →
  *    refused (reference_used, naming its order code);
  *  - a transfer item with that reference refunded or moved → refused (reference_settled); one waiting for
  *    staff → on this checkout already, nothing new; else this payment is its move when this checkout is the
- *    same customer's, payable and the amounts match (the item is resolved `moved` in the same transaction),
- *    refused otherwise (reference_waiting); one only dismissed (recorded by mistake) → a staff note is needed
- *    to use the reference again (reference_dismissed);
+ *    same customer's, payable and the amounts match (the item is resolved `moved` in the same transaction,
+ *    and the cancelled checkout it waited on has its «paid_cancelled» settled when it was its last open
+ *    transfer: AttentionQueue), refused otherwise (reference_waiting); one only dismissed (recorded by
+ *    mistake) → a staff note is needed to use the reference again (reference_dismissed);
  *  - the checkout open or expired: its subscription ended → the money waits for staff (a transfer item);
  *    less than the amount due → refused (underpaid); else the conditional update marks it paid (overpaid
  *    when more came in) and ApplyPaidCheckout applies what it pays for and requests the original invoice;
@@ -93,13 +96,69 @@ final readonly class ConfirmPayment
             throw new CheckoutRefused(CheckoutRefused::AMOUNT_INVALID);
         }
         $reference = self::reference($bankRef) ?? throw new CheckoutRefused(CheckoutRefused::REFERENCE_INVALID);
+
+        return $this->confirm($actor, $checkoutUlid, $receivedVnd, $reference, self::note($note), null);
+    }
+
+    /**
+     * Staff move the transfer item $itemUlid, waiting for them, to checkout $checkoutUlid of the same customer:
+     * the payment of that checkout with the transfer's amount and reference (handle()'s move), which resolves
+     * the item `moved` in the same transaction. Refused when, under the locks, that item no longer waits
+     * (already_resolved), or waits on that checkout itself (move_same_order).
+     *
+     * @throws AuthorizationException without platform.billing.manage
+     * @throws CheckoutRefused item_not_found · not_a_transfer · paid_through_gateway · already_resolved · move_same_order · and those of handle()
+     */
+    public function move(User $actor, string $itemUlid, string $checkoutUlid, ?string $note = null): ConfirmedPayment
+    {
+        $this->access->authorize($actor);
         $note = self::note($note);
 
+        // whether it still waits is read under the locks (transferItem)
+        $item = DB::selectOne('select kind, gateway, received_vnd, bank_ref from billing_attention_items where ulid = ?', [$itemUlid]);
+        if (! $item instanceof stdClass) {
+            throw new CheckoutRefused(CheckoutRefused::ITEM_NOT_FOUND);
+        }
+        if ($item->kind !== 'transfer') {
+            throw new CheckoutRefused(CheckoutRefused::NOT_A_TRANSFER);
+        }
+        // money received through a gateway that records its payments itself pays only that gateway's orders,
+        // which are not confirmed here; a self order would not find this transfer with its reference
+        if ($item->gateway !== 'self') {
+            throw new CheckoutRefused(CheckoutRefused::PAID_THROUGH_GATEWAY);
+        }
+
+        return $this->confirm($actor, $checkoutUlid, Cast::int($item->received_vnd), Cast::string($item->bank_ref), $note, $itemUlid);
+    }
+
+    /** A staff note as kept: spaces folded, trimmed, null when empty; refused above 500 characters. */
+    public static function note(?string $note): ?string
+    {
+        $note = $note === null ? '' : trim(preg_replace('/\s+/u', ' ', $note) ?? '');
+        if (mb_strlen($note) > self::NOTE_MAX) {
+            throw new InvalidArgumentException('A note is at most '.self::NOTE_MAX.' characters.');
+        }
+
+        return $note === '' ? null : $note;
+    }
+
+    /**
+     * $moving: the transfer item this payment must be the move of (move()), or null.
+     *
+     * @throws CheckoutRefused
+     */
+    private function confirm(User $actor, string $checkoutUlid, int $receivedVnd, string $reference, ?string $note, ?string $moving): ConfirmedPayment
+    {
+        // the checkout a transfer with this reference waits on, read before the transaction so that it is
+        // locked in the checkout stage; work() refuses to move a transfer from any other
         $row = DB::selectOne(<<<'SQL'
-            select c.site_id, c.subscription_id, c.gateway, c.amount_vnd, s.item_id
+            select c.id, c.site_id, c.subscription_id, c.gateway, c.amount_vnd, s.item_id,
+                (select i.checkout_id from billing_attention_items i
+                 where i.kind = 'transfer' and i.gateway = c.gateway and i.bank_ref = ? and i.resolved_at is null
+                 order by i.id limit 1) as source_id
             from billing_checkouts c left join subscriptions s on s.id = c.subscription_id
             where c.ulid = ?
-            SQL, [$checkoutUlid]);
+            SQL, [$reference, $checkoutUlid]);
         if (! $row instanceof stdClass) {
             throw new CheckoutRefused(CheckoutRefused::CHECKOUT_NOT_FOUND);
         }
@@ -115,7 +174,7 @@ final readonly class ConfirmPayment
         try {
             /** @var array{outcome: ConfirmedPayment, email: string|null} $done */
             $done = BillingLocks::run(
-                fn (BillingLocks $locks): array => $this->work($locks, $actor, $checkoutUlid, $row, $receivedVnd, $reference, $note),
+                fn (BillingLocks $locks): array => $this->work($locks, $actor, $checkoutUlid, $row, $receivedVnd, $reference, $note, $moving),
                 open: $open,
             );
         } catch (BillingRolledBack $e) {
@@ -162,22 +221,12 @@ final readonly class ConfirmPayment
         return $reference !== '' && strlen($reference) <= self::REFERENCE_MAX && preg_match('/\A[!-~]+\z/', $reference) === 1 ? $reference : null;
     }
 
-    private static function note(?string $note): ?string
-    {
-        $note = $note === null ? '' : trim(preg_replace('/\s+/u', ' ', $note) ?? '');
-        if (mb_strlen($note) > self::NOTE_MAX) {
-            throw new InvalidArgumentException('A note is at most '.self::NOTE_MAX.' characters.');
-        }
-
-        return $note === '' ? null : $note;
-    }
-
     /**
      * Inside the transaction.
      *
      * @return array{outcome: ConfirmedPayment, email: string|null}
      */
-    private function work(BillingLocks $locks, User $actor, string $checkoutUlid, stdClass $row, int $receivedVnd, string $reference, ?string $note): array
+    private function work(BillingLocks $locks, User $actor, string $checkoutUlid, stdClass $row, int $receivedVnd, string $reference, ?string $note, ?string $moving): array
     {
         if ($row->item_id !== null) {
             // the plan's item before its subscription: the subscription's guard takes it when the plan starts
@@ -189,7 +238,17 @@ final readonly class ConfirmPayment
         if ($subscription !== null && ($row->item_id === null || Cast::int($subscription->item_id) !== Cast::int($row->item_id))) {
             throw new CheckoutRefused(CheckoutRefused::NOT_APPLIED);
         }
+        // this checkout and the one a transfer with this reference waits on (its attention may be settled by
+        // the move), in ascending id
+        $targetId = Cast::int($row->id);
+        $sourceId = $row->source_id === null ? null : Cast::int($row->source_id);
+        if ($sourceId !== null && $sourceId < $targetId) {
+            $locks->checkout($sourceId);
+        }
         $checkout = $locks->checkout($checkoutUlid) ?? throw new LogicException('The checkout to pay does not exist.');
+        if ($sourceId !== null && $sourceId > $targetId) {
+            $locks->checkout($sourceId);
+        }
         $locks->reference(Cast::string($checkout->gateway), $reference);
 
         $holder = DB::selectOne('select id, code, status from billing_checkouts where gateway = ? and gateway_ref = ?', [Cast::string($checkout->gateway), $reference]);
@@ -202,9 +261,18 @@ final readonly class ConfirmPayment
             }
         }
 
-        $move = $this->transferItem($checkout, $receivedVnd, $reference, $note);
+        $move = $this->transferItem($checkout, $receivedVnd, $reference, $note, $moving);
         if ($move === 'here') {
+            if ($moving !== null) {
+                throw new CheckoutRefused(CheckoutRefused::MOVE_SAME_ORDER);
+            }
+
             return ['outcome' => new ConfirmedPayment(ConfirmedPayment::ALREADY_RECORDED, $checkoutUlid, Cast::string($checkout->code)), 'email' => null];
+        }
+        // the transfer to move waits on a checkout not locked above (recorded after the first read): nothing is
+        // written, and the next click locks it
+        if ($move !== null && $move['checkout'] !== $sourceId) {
+            throw new CheckoutRefused(CheckoutRefused::NOT_APPLIED);
         }
 
         $payable = in_array($checkout->status, ['open', 'expired'], true);
@@ -230,7 +298,12 @@ final readonly class ConfirmPayment
             throw new LogicException('A checkout held for update and still payable is paid by this update.');
         }
         if ($move !== null) {
-            DB::update("update billing_attention_items set resolution = 'moved', resolved_by = ?, updated_at = now() where id = ?", [Cast::int($actor->getKey()), $move['id']]);
+            DB::update("update billing_attention_items set resolution = 'moved', resolved_by = ?, resolution_note = ?, updated_at = now() where id = ?", [Cast::int($actor->getKey()), $note, $move['id']]);
+            Catalog::audit($actor, 'billing.attention_item.resolved', [
+                'item' => $move['ulid'], 'code' => $move['code'], 'resolution' => 'moved', 'to' => Cast::string($checkout->code),
+                'received_vnd' => $receivedVnd, 'reference' => $reference, 'note' => $note,
+            ]);
+            AttentionQueue::settleCancelled($actor, $move['checkout'], $move['ulid']);
         }
 
         $applied = $this->apply->handle($locks, $actor, $checkout, $subscription);
@@ -255,18 +328,19 @@ final readonly class ConfirmPayment
 
     /**
      * The transfer items with $reference, locked after the reference lock: the one this payment would move
-     * (id, and its checkout's code), 'here' when the transfer waits on this checkout already, null when none
-     * waits. Refuses a reference refunded or moved, one waiting that this payment cannot move, and one only
-     * dismissed when no note says why it is used again.
+     * (id, reference, its checkout and that checkout's code), 'here' when the transfer waits on this checkout
+     * already, null when none waits. Refuses a reference refunded or moved, one waiting that this payment
+     * cannot move, and one only dismissed when no note says why it is used again. $moving (staff moving that
+     * item): refused when it no longer waits.
      *
-     * @return array{id: int, code: string}|'here'|null
+     * @return array{id: int, ulid: string, checkout: int, code: string}|'here'|null
      *
-     * @throws CheckoutRefused reference_settled · reference_waiting · reference_dismissed
+     * @throws CheckoutRefused already_resolved · reference_settled · reference_waiting · reference_dismissed
      */
-    private function transferItem(stdClass $checkout, int $receivedVnd, string $reference, ?string $note): array|string|null
+    private function transferItem(stdClass $checkout, int $receivedVnd, string $reference, ?string $note, ?string $moving): array|string|null
     {
         $items = DB::select(<<<'SQL'
-            select i.id, i.checkout_id, i.received_vnd, i.resolution, c.code, c.tenant_id
+            select i.id, i.ulid, i.checkout_id, i.received_vnd, i.resolution, c.code, c.tenant_id
             from billing_attention_items i join billing_checkouts c on c.id = i.checkout_id
             where i.kind = 'transfer' and i.gateway = ? and i.bank_ref = ?
             order by i.id
@@ -277,6 +351,9 @@ final readonly class ConfirmPayment
         foreach ($items as $item) {
             if (! $item instanceof stdClass) {
                 continue;
+            }
+            if ($moving !== null && $item->ulid === $moving && $item->resolution !== null) {
+                throw new CheckoutRefused(CheckoutRefused::ALREADY_RESOLVED);
             }
             if ($item->resolution === 'dismissed') {
                 $dismissed = true;
@@ -293,7 +370,7 @@ final readonly class ConfirmPayment
                 throw new CheckoutRefused(CheckoutRefused::REFERENCE_WAITING, null, ['code' => Cast::string($item->code)]);
             }
 
-            return ['id' => Cast::int($item->id), 'code' => Cast::string($item->code)];
+            return ['id' => Cast::int($item->id), 'ulid' => Cast::string($item->ulid), 'checkout' => Cast::int($item->checkout_id), 'code' => Cast::string($item->code)];
         }
         if ($dismissed && $note === null) {
             throw new CheckoutRefused(CheckoutRefused::REFERENCE_DISMISSED);
