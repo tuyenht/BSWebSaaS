@@ -32,8 +32,10 @@
 # Rollback: code only.
 #   - The old code (777ecc4f) never selects composition_role, and its inserts get the default 'other', which the
 #     CHECKs accept. The new guard body only changes which clock decides that a price is in force.
-#   - The two new permissions and their grants stay; the old code never checks them. The ai_costing setting
-#     stays; the old code never reads it.
+#   - The two new permission rows stay, and so do the owners' billing.manage grants. A rollback runs the old
+#     rbac:sync, which takes the new permissions off the system roles it syncs (both off super_admin, platform.billing.view
+#     off billing and support). The old code never checks either permission. The ai_costing setting stays; the old code never
+#     reads it.
 #   - A schema rollback (down() of 2126) drops the column with its CHECKs and puts back 2114's guard body verbatim.
 # shellcheck shell=bash disable=SC2034
 OLD=777ecc4fb24b224c9c03931af159196ebb7a8669
@@ -94,7 +96,7 @@ release_smoke() {
     expect "danh mục thanh toán không còn gì để điền mặc định" "$(oneoff_catalog_defaults preview)" "0"
     n=$(log_since | grep -c 'Media storage did not keep a file' || true)
     if [ "${n:-0}" = 0 ]; then echo "OK   nhật ký không có dòng «kho không giữ tệp» từ lúc nạp lại"
-    else echo "!!!!! Nhật ký có ${n} dòng «Media storage did not keep a file» từ lúc nạp lại: có ảnh khách tải lên không lưu được. Nhắn AI xem ngay."; fi
+    else echo "CẢNH BÁO: nhật ký có ${n} dòng «Media storage did not keep a file» từ lúc nạp lại: có ảnh khách tải lên không lưu được. Nhắn AI xem ngay."; fi
 }
 
 release_rollback() { # data the old code (777ecc4f) cannot read
