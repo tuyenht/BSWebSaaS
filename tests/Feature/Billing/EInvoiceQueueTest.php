@@ -1,8 +1,12 @@
 <?php
 
 use App\Modules\Billing\Actions\ConfirmPayment;
+use App\Modules\Billing\Actions\CorrectInvoiceBuyer;
+use App\Modules\Billing\Actions\CorrectIssuedInvoice;
+use App\Modules\Billing\Actions\FillInvoiceLookup;
 use App\Modules\Billing\Actions\OpenCheckout;
 use App\Modules\Billing\Actions\RecordInvoiceIssued;
+use App\Modules\Billing\Actions\RequestOriginalAfterAccountFix;
 use App\Modules\Billing\Actions\RetryInvoice;
 use App\Modules\Billing\Events\CheckoutPaid;
 use App\Modules\Billing\Exceptions\InvoiceRefused;
@@ -29,13 +33,16 @@ use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Validation\ValidationException;
 use Tests\Fixtures\FakeEInvoiceIssuer;
 
 /*
  * The e-invoice queue for original invoices: the issuer asked after a payment is applied and again by the
  * sweep for every original still requested, its answer written only to an invoice still requested; staff
- * recording by hand what they issued on Bkav (a number typed once) and asking again for failed invoices; and
- * the staff queue read by a keyset cursor. Every write names the person in the Audit log and the customer is e-mailed after the commit.
+ * recording by hand what they issued on Bkav (a number typed once), filling in a lookup code or link once,
+ * correcting once, asking again for failed invoices, putting the buyer right before issue, and requesting the
+ * original of a paid order once its customer's invoice details can be read; and the staff queue read by a
+ * keyset cursor. Every write names the person in the Audit log and the customer is e-mailed after the commit.
  * Run with the tenant assertion strict, on the starting catalog with the plan biz open, a bank account to
  * receive the money and the customer's invoice details.
  */
@@ -309,6 +316,118 @@ it('refuses to type a number again on an issued invoice, a number already on ano
     expect((new InvoiceRefused(InvoiceRefused::NUMBER_TAKEN))->text())->not->toBe('billing.invoice.refusal.number_taken');
 });
 
+it('fills in a lookup code and link left out once each, which is no correction', function (): void {
+    Notification::fake();
+    $staff = eiqStaff();
+    [$opened, $invoice] = eiqPaid($staff, 'FTEIQ10');
+    $fill = app(FillInvoiceLookup::class);
+
+    expect(eiqRefusal(fn () => $fill->handle($staff, $invoice, 'AB12', null)))->toBe(InvoiceRefused::NOT_ISSUED);
+    eiqRecord($staff, $invoice);
+
+    expect(eiqRefusal(fn () => $fill->handle($staff, $invoice, '  ', null)))->toBe(InvoiceRefused::NOTHING_TO_FILL);
+    $fill->handle($staff, $invoice, ' AB12 ', null);
+    $fill->handle($staff, $invoice, null, 'https://van.bkav.test/tra-cuu?ma=AB12');
+
+    expect(eiqRefusal(fn () => $fill->handle($staff, $invoice, 'CD34', null)))->toBe(InvoiceRefused::LOOKUP_GIVEN)
+        ->and(eiqRefusal(fn () => $fill->handle($staff, $invoice, null, 'https://van.bkav.test/khac')))->toBe(InvoiceRefused::LOOKUP_GIVEN)
+        ->and(eiqRow($invoice))->toMatchArray(['lookup_code' => 'AB12', 'lookup_url' => 'https://van.bkav.test/tra-cuu?ma=AB12', 'corrected' => false, 'corrected_by' => null])
+        ->and(eiqAudits('billing.invoice.lookup_filled'))->toEqual([
+            ['invoice' => $invoice, 'code' => $opened->code, 'lookup_code' => 'AB12', 'lookup_url' => null],
+            ['invoice' => $invoice, 'code' => $opened->code, 'lookup_code' => null, 'lookup_url' => 'https://van.bkav.test/tra-cuu?ma=AB12'],
+        ])
+        ->and(eiqActors('billing.invoice.lookup_filled'))->toBe([$staff->id, $staff->id]);
+    Notification::assertSentOnDemandTimes(InvoiceIssued::class, 3);
+
+    // the one correction is still there to use
+    app(CorrectIssuedInvoice::class)->handle($staff, $invoice, 'C26TAA', 102);
+    expect(eiqRow($invoice))->toMatchArray(['number' => 102, 'corrected' => true]);
+});
+
+it('corrects what staff typed for an issued invoice once, keeping the values it replaced and who corrected them', function (): void {
+    Notification::fake();
+    $staff = eiqStaff();
+    [$opened, $invoice] = eiqPaid($staff, 'FTEIQ11');
+    $correct = app(CorrectIssuedInvoice::class);
+
+    expect(eiqRefusal(fn () => $correct->handle($staff, $invoice, 'C26TAA', 102)))->toBe(InvoiceRefused::NOT_ISSUED);
+    eiqRecord($staff, $invoice, 'C26TAA', 101, 'AB12');
+    expect(eiqRefusal(fn () => $correct->handle($staff, $invoice, ' c26taa ', '0101', 'AB12')))->toBe(InvoiceRefused::NOTHING_TO_CORRECT);
+
+    $correct->handle($staff, $invoice, 'C26TAA', 110, 'AB21');
+
+    $row = eiqRow($invoice);
+    expect($row)->toMatchArray(['status' => 'issued', 'series' => 'C26TAA', 'number' => 110, 'lookup_code' => 'AB21', 'lookup_url' => null, 'corrected' => true, 'corrected_by' => $staff->id])
+        ->and($row['corrected_from'])->toMatchArray(['series' => 'C26TAA', 'number' => 101, 'lookup_code' => 'AB12'])
+        ->and(eiqAudits('billing.invoice.corrected'))->toEqual([[
+            'invoice' => $invoice, 'code' => $opened->code,
+            'from' => ['series' => 'C26TAA', 'number' => 101, 'lookup_code' => 'AB12', 'lookup_url' => null],
+            'to' => ['series' => 'C26TAA', 'number' => 110, 'lookup_code' => 'AB21', 'lookup_url' => null],
+        ]])
+        ->and(eiqActors('billing.invoice.corrected'))->toBe([$staff->id])
+        ->and(eiqRefusal(fn () => $correct->handle($staff, $invoice, 'C26TAA', 111)))->toBe(InvoiceRefused::ALREADY_CORRECTED)
+        ->and(eiqRow($invoice)['number'])->toBe(110);
+    Notification::assertSentOnDemandTimes(InvoiceIssued::class, 2);
+    Notification::assertSentOnDemand(InvoiceIssued::class, fn (InvoiceIssued $mail, array $channels, AnonymousNotifiable $to): bool => $mail->corrected
+        && [$mail->code, $mail->series, $mail->number, $mail->lookupCode] === [$opened->code, 'C26TAA', 110, 'AB21'] && $to->routes['mail'] === 'an@anvinh.test');
+});
+
+it('puts the buyer right on an invoice not issued yet, the Audit naming the fields and not their values, and freezes it once issued', function (): void {
+    Event::fake([CheckoutPaid::class]);
+    Notification::fake();
+    $staff = eiqStaff();
+    [$opened, $invoice] = eiqPaid($staff, 'FTEIQ12');
+    $fix = app(CorrectInvoiceBuyer::class);
+    $company = ['buyer_kind' => 'company', 'buyer_name' => '  Công ty TNHH An Vinh ', 'tax_code' => '0312345678', 'address' => 'Số 1 Lê Lợi, TP HCM', 'invoice_email' => 'ketoan@anvinh.test'];
+
+    expect(fn () => $fix->handle($staff, $invoice, [...$company, 'tax_code' => null]))->toThrow(ValidationException::class)
+        ->and($fix->handle($staff, $invoice, $company))->toBe(['buyer_kind', 'buyer_name', 'tax_code', 'address', 'invoice_email'])
+        ->and(eiqRow($invoice)['buyer'])->toEqual([
+            'buyer_kind' => 'company', 'buyer_name' => 'Công ty TNHH An Vinh', 'tax_code' => '0312345678', 'address' => 'Số 1 Lê Lợi, TP HCM', 'invoice_email' => 'ketoan@anvinh.test',
+        ])
+        ->and($fix->handle($staff, $invoice, $company))->toBe([])
+        ->and(eiqAudits('billing.invoice.buyer_corrected'))->toEqual([[
+            'invoice' => $invoice, 'code' => $opened->code, 'fields' => ['buyer_kind', 'buyer_name', 'tax_code', 'address', 'invoice_email'],
+        ]])
+        ->and(DB::table('billing_accounts')->value('buyer_name'))->toBe('Nguyễn Văn An');
+
+    // the issuer, not asked yet, is asked for the buyer as corrected, and the e-mail goes to the corrected address
+    $this->issuer->issueNext(new EInvoiceResult(EInvoiceStatus::Issued, null, 'C26TAA', 7, null, null, CarbonImmutable::now()->subMinute()));
+    $this->artisan('billing:issue-invoices')->assertSuccessful();
+    expect(array_slice($this->issuer->requests(), -1)[0]->buyer->buyerName)->toBe('Công ty TNHH An Vinh')
+        ->and(eiqRow($invoice)['status'])->toBe('issued')
+        ->and(eiqRefusal(fn () => $fix->handle($staff, $invoice, [...$company, 'buyer_name' => 'Công ty khác'])))->toBe(InvoiceRefused::BUYER_FROZEN)
+        ->and(eiqRow($invoice)['buyer']['buyer_name'])->toBe('Công ty TNHH An Vinh');
+    Notification::assertSentOnDemand(InvoiceIssued::class, fn (InvoiceIssued $mail, array $channels, AnonymousNotifiable $to): bool => $to->routes['mail'] === 'ketoan@anvinh.test');
+});
+
+it('requests the one original of a paid order once its customer\'s invoice details can be read, resolving the item waiting for staff in the same click', function (): void {
+    $staff = eiqStaff();
+    DB::connection('pgsql_admin')->table('billing_accounts')->update(['buyer_name' => "\u{0001}"]);
+    [$opened, $none] = eiqPaid($staff, 'FTEIQ13');
+    $request = app(RequestOriginalAfterAccountFix::class);
+    $item = DB::table('billing_attention_items')->where('kind', 'buyer_details')->sole();
+
+    expect($none)->toBeNull()
+        ->and(eiqRefusal(fn () => $request->handle($staff, $opened->ulid)))->toBe(InvoiceRefused::ACCOUNT_UNREADABLE)
+        ->and(DB::table('einvoices')->count())->toBe(0)
+        ->and(DB::table('billing_attention_items')->where('id', $item->id)->value('resolution'))->toBeNull();
+
+    DB::connection('pgsql_admin')->table('billing_accounts')->update(['buyer_name' => 'Nguyễn Văn Bình']);
+    $invoice = $request->handle($staff, $opened->ulid);
+
+    $resolved = DB::table('billing_attention_items')->where('id', $item->id)->first(['resolution', 'resolved_by', 'resolved_at']);
+    expect(DB::table('einvoices')->where('kind', 'original')->pluck('ulid')->all())->toBe([$invoice])
+        ->and(eiqRow($invoice))->toMatchArray(['status' => 'requested', 'buyer' => ['buyer_kind' => 'person', 'buyer_name' => 'Nguyễn Văn Bình', 'invoice_email' => 'an@anvinh.test']])
+        ->and([$resolved->resolution, (int) $resolved->resolved_by, $resolved->resolved_at !== null])->toBe(['fixed', $staff->id, true])
+        ->and(eiqAudits('billing.invoice.requested'))->toEqual([['invoice' => $invoice, 'code' => $opened->code, 'after' => 'account_fixed']])
+        ->and(eiqAudits('billing.attention_item.resolved'))->toEqual([['item' => $item->ulid, 'code' => $opened->code, 'resolution' => 'fixed', 'note' => null]])
+        ->and(eiqActors('billing.invoice.requested'))->toBe([$staff->id])
+        ->and(array_map(fn (EInvoiceRequest $r): string => $r->einvoiceUlid, $this->issuer->requests()))->toBe([$invoice])
+        ->and(eiqRefusal(fn () => $request->handle($staff, $opened->ulid)))->toBe(InvoiceRefused::NOTHING_WAITING)
+        ->and(DB::table('einvoices')->count())->toBe(1);
+});
+
 it('reads the staff queue requested first then failed, oldest first, a page at a time by a cursor that names no bigint id', function (): void {
     $staff = eiqStaff();
     $this->issuer->issueNext(new EInvoiceResult(EInvoiceStatus::Failed, errorCode: 'ERR_1'));
@@ -336,12 +455,16 @@ it('reads the staff queue requested first then failed, oldest first, a page at a
 
 it('refuses anyone without the right to manage billing, and anyone in a support session, changing nothing', function (): void {
     $staff = eiqStaff();
-    [, $invoice] = eiqPaid($staff, 'FTEIQ16');
+    [$opened, $invoice] = eiqPaid($staff, 'FTEIQ16');
     $member = User::factory()->create();
     $ago = CarbonImmutable::now()->subMinute();
     $writes = [
         fn (User $u) => app(RecordInvoiceIssued::class)->handle($u, $invoice, 'C26TAA', 101, $ago),
+        fn (User $u) => app(FillInvoiceLookup::class)->handle($u, $invoice, 'AB12', null),
+        fn (User $u) => app(CorrectIssuedInvoice::class)->handle($u, $invoice, 'C26TAA', 102),
         fn (User $u) => app(RetryInvoice::class)->handle($u, [$invoice]),
+        fn (User $u) => app(CorrectInvoiceBuyer::class)->handle($u, $invoice, ['buyer_kind' => 'person', 'buyer_name' => 'Khác', 'invoice_email' => 'khac@anvinh.test']),
+        fn (User $u) => app(RequestOriginalAfterAccountFix::class)->handle($u, $opened->ulid),
     ];
 
     foreach ($writes as $write) {

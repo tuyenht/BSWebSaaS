@@ -116,13 +116,14 @@ final readonly class SaveBillingAccount
     }
 
     /**
-     * The buyer as typed, checked field by field and then built by forEntry().
+     * The buyer as typed, checked field by field and then built by forEntry(): also how staff put the buyer
+     * of a requested or failed invoice right (CorrectInvoiceBuyer).
      *
      * @param  array<string, mixed>  $input
      *
      * @throws ValidationException
      */
-    private static function buyer(string $tenantUlid, array $input): BillingCustomer
+    public static function buyer(string $tenantUlid, array $input): BillingCustomer
     {
         $errors = [];
 
