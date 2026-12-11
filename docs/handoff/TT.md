@@ -34,6 +34,6 @@ Thứ tự đúng bảng §13.6 (PR 1 danh mục → PR 2 Action + port «Giá &
 - **Xong khi:** như mục «Xong khi» của #1487.
 
 ```
-Làm issue #1487. Bước 1 COUNCIL: comment đề xuất lược đồ + 1 khuyến nghị vào #1487 rồi làm luôn (bảng D6 mới, tiền → PR tầng owner, review Opus + Fable 5.2). Dựa trên billing_checkouts, billing_discount_rules, subscriptions.commitment_months đã có; không dùng bảng coupons của cửa hàng khách. Màn hình chưa có bảng thiết kế: ghi «⏸ chờ owner thiết kế», chỉ làm Action, Policy, quy tắc, test. Áp được ngay chương trình «khách cũ của Bảo Sơn: ưu đãi chuyển website cho khách cũ (mức do owner chốt khi tạo chương trình), tới 30/06/2027» bằng seeder hoặc lệnh có Audit.
+Làm issue #1487. Bước 1 COUNCIL: comment đề xuất lược đồ + 1 khuyến nghị vào #1487 rồi làm luôn (bảng D6 mới, tiền → PR tầng owner, review Opus + Fable 5.2). Dựa trên billing_checkouts, billing_discount_rules, subscriptions.commitment_months đã có; không dùng bảng coupons của cửa hàng khách. Màn hình chưa có bảng thiết kế: ghi «⏸ chờ owner thiết kế», chỉ làm Action, Policy, quy tắc, test. Áp được ngay chương trình «khách cũ của Bảo Sơn: ưu đãi khách cũ của Bảo Sơn cho «Chuyển và tối ưu website cũ»: miễn phí khởi tạo kể cả trả theo tháng + giảm 20% tiền nội dung (sau giảm theo số lượng), tới 30/06/2027 (owner 11/12 22:52)» bằng seeder hoặc lệnh có Audit.
 ```
 
