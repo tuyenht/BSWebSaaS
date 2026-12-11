@@ -7,6 +7,7 @@ namespace App\Modules\Billing\Actions;
 use App\Modules\Billing\Exceptions\CatalogChangeRejected;
 use App\Modules\Billing\Support\BillingAccess;
 use App\Modules\Billing\Support\Catalog;
+use App\Modules\Billing\Support\CatalogSettings;
 use App\Modules\Billing\Support\PlanComposition;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
@@ -53,7 +54,9 @@ use stdClass;
  *
  * Locks follow the catalog's one order (Catalog::lockPlans): the plan rows a change can reach first, then
  * the item, with the items whose «Gợi ý chọn» it clears, in id order. A new item needs its Vietnamese source text (SaveItemText rules), gets a
- * customer counter at 0 and no price: it is bought only once a price is scheduled (SchedulePrice).
+ * customer counter at 0 and no price: it is bought only once a price is scheduled (SchedulePrice). A change
+ * to an item raises the catalog version, the last row it locks (on sale, «Sắp có», in every plan, its
+ * discount group or a plan's AI each move a quote); a new item has no price or cost yet, so moves none.
  */
 final readonly class SaveItem
 {
@@ -207,6 +210,7 @@ final readonly class SaveItem
             }
 
             Catalog::audit($actor, 'billing.item.updated', ['item' => $item->code, 'set' => $changes]);
+            CatalogSettings::bumpVersion();
         });
     }
 

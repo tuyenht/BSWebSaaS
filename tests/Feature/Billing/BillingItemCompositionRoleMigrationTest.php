@@ -3,8 +3,9 @@
 use Illuminate\Support\Facades\DB;
 
 /*
- * Migration 2126: billing_items.counts_as_task (a feature counted as one task of a custom plan), and the
- * item guard reading «a price in force» from the database clock at the row, as the catalog decides it.
+ * Migration 2126: billing_items.composition_role (a feature's part in a custom plan: its website base, a
+ * task, or other), and the item guard reading «a price in force» from the database clock at the row, as
+ * the catalog decides it.
  */
 
 beforeEach(function (): void {
@@ -19,7 +20,7 @@ afterEach(function (): void {
 /** Runs 2126's $method on the privileged connection, in a transaction of its own. */
 function tfRun(string $method): void
 {
-    $migration = require database_path('migrations/2126_01_01_000000_add_counts_as_task_to_billing_items.php');
+    $migration = require database_path('migrations/2126_01_01_000000_add_composition_role_to_billing_items.php');
     $default = DB::getDefaultConnection();
     DB::setDefaultConnection('pgsql_admin');
     try {
@@ -52,16 +53,25 @@ function tfWritten(string $file): string
     return (string) preg_replace('/^ {12}/m', '', $m[1]);
 }
 
-it('gives every item a task flag, off unless set', function (): void {
+it('gives every item a composition role, `other` unless set, and a role of its own to features only', function (): void {
     $column = DB::connection('pgsql_admin')->selectOne(
-        "select data_type, is_nullable, column_default from information_schema.columns where table_name = 'billing_items' and column_name = 'counts_as_task'"
+        "select data_type, character_maximum_length, is_nullable, column_default from information_schema.columns where table_name = 'billing_items' and column_name = 'composition_role'"
     );
     $id = DB::table('billing_items')->insertGetId(['code' => 'feature.tf', 'kind' => 'feature', 'recurrence' => 'monthly', 'scope' => 'site']);
+    $service = DB::table('billing_items')->insertGetId(['code' => 'service.tf2', 'kind' => 'service', 'recurrence' => 'monthly', 'scope' => 'site']);
+    $set = fn (int $item, ?string $role): ?string => tfFailure(fn () => DB::table('billing_items')->where('id', $item)->update(['composition_role' => $role]));
 
-    expect((array) $column)->toBe(['data_type' => 'boolean', 'is_nullable' => 'NO', 'column_default' => 'false'])
-        ->and(DB::table('billing_items')->where('id', $id)->value('counts_as_task'))->toBeFalse()
-        ->and(tfFailure(fn () => DB::table('billing_items')->where('id', $id)->update(['counts_as_task' => true])))->toBeNull()
-        ->and(tfFailure(fn () => DB::table('billing_items')->where('id', $id)->update(['counts_as_task' => null])))->toBe('23502');
+    expect((array) $column)->toBe(['data_type' => 'character varying', 'character_maximum_length' => 16, 'is_nullable' => 'NO', 'column_default' => "'other'::character varying"])
+        ->and(DB::table('billing_items')->where('id', $id)->value('composition_role'))->toBe('other')
+        ->and($set($id, 'base'))->toBeNull()
+        ->and($set($id, 'task'))->toBeNull()
+        ->and($set($id, 'other'))->toBeNull()
+        ->and($set($id, 'Task'))->toBe('23514')
+        ->and($set($id, 'bonus'))->toBe('23514')
+        ->and($set($id, null))->toBe('23502')
+        ->and(DB::table('billing_items')->where('id', $service)->value('composition_role'))->toBe('other')
+        ->and($set($service, 'task'))->toBe('23514')                                    // a service is never part of a custom plan
+        ->and($set($service, 'base'))->toBe('23514');
 });
 
 it('keeps the discount group once a price came into force, in a transaction that began before it', function (): void {
@@ -102,10 +112,10 @@ it('pins the replaced guard to the system catalog and runs it as the caller', fu
 it('rolls back to the guard 2114 wrote, without the column, and builds again', function (): void {
     $admin = DB::connection('pgsql_admin');
     $body = fn (): string => (string) $admin->table('pg_proc')->where('proname', 'billing_item_identity_guard')->value('prosrc');
-    $column = fn (): int => (int) $admin->scalar("select count(*) from pg_attribute where attrelid = 'public.billing_items'::regclass and attname = 'counts_as_task' and not attisdropped");
+    $column = fn (): int => (int) $admin->scalar("select count(*) from pg_attribute where attrelid = 'public.billing_items'::regclass and attname = 'composition_role' and not attisdropped");
 
     // up() and down() each wait at most 5 s for their locks: read inside a transaction then rolled back
-    $migration = require database_path('migrations/2126_01_01_000000_add_counts_as_task_to_billing_items.php');
+    $migration = require database_path('migrations/2126_01_01_000000_add_composition_role_to_billing_items.php');
     $default = DB::getDefaultConnection();
     DB::setDefaultConnection('pgsql_admin');
     $admin->beginTransaction();
@@ -129,5 +139,5 @@ it('rolls back to the guard 2114 wrote, without the column, and builds again', f
 
     expect($timeouts)->toBe(['5s', '5s'])
         ->and($down)->toBe([tfWritten('2114_01_01_000000_lock_billing_item_discount_group_once_priced.php'), 0])
-        ->and([$body(), $column()])->toBe([tfWritten('2126_01_01_000000_add_counts_as_task_to_billing_items.php'), 1]);
+        ->and([$body(), $column()])->toBe([tfWritten('2126_01_01_000000_add_composition_role_to_billing_items.php'), 1]);
 });

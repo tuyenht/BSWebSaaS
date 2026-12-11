@@ -1,7 +1,9 @@
 <?php
 
+use App\Modules\Billing\Actions\QuoteOrder;
 use App\Modules\Billing\Actions\QuoteSiteComposition;
 use App\Modules\Billing\Exceptions\QuoteRefused;
+use App\Modules\Billing\Support\AiCosting;
 use App\Modules\Billing\Support\CatalogSettings;
 use App\Modules\Billing\Support\Quote;
 use App\Modules\Billing\Support\QuoteCatalog;
@@ -62,6 +64,15 @@ function qsPriceNow(string $code, int $vnd, string $applyTo = 'renewal'): void
     ]);
 }
 
+/** A discount step of the custom plans' group, in force from a minute ago. */
+function qsStep(string $basis, int $min, int $bp): void
+{
+    DB::connection('pgsql_admin')->table('billing_discount_rules')->insert([
+        'group_key' => 'custom_pack', 'basis' => $basis, 'min_value' => $min, 'discount_bp' => $bp,
+        'effective_from' => DB::raw("clock_timestamp() - interval '1 minute'"),
+    ]);
+}
+
 function qsCostNow(string $code, int $vnd): void
 {
     $item = (int) DB::table('billing_items')->where('code', $code)->value('id');
@@ -110,7 +121,6 @@ it('prices a custom plan at the retail total less its task discount, rounded dow
             'discount_bp' => 500,
             'priced_as' => null,
             'ai' => ['words' => 7_000, 'images' => 7],
-            'renewal' => false,
         ]);
 });
 
@@ -121,12 +131,24 @@ it('prices through an open plan the composition holds when that is cheaper, with
     // retail 465 000, 4 tasks → 8 % → 419 000; «biz» 299 000 + jobs 39 000 (1 task, no step) → 329 000
     expect($quote->totals['net'])->toBe(329_000)
         ->and($quote->composition['priced_as'])->toBe('plan.biz')
+        ->and($quote->composition['tasks'])->toBe(4)
+        ->and($quote->composition['discount_bp'])->toBe(0)                                  // the step of the path taken, not the retail path's 8 %
         ->and($quote->composition['ai'])->toBe(['words' => 10_000, 'images' => 10])         // biz's AI is more than 9 000 / 9
         ->and(count($quote->lines))->toBe(5);
 });
 
+it('records the step of the path taken when the extras over a plan reach one', function (): void {
+    // biz + news… already in it; jobs + docs + lang: 3 tasks over biz → 8 %, retail path 6 tasks → 12 %
+    $features = ['feature.intro' => 1, 'feature.news' => 1, 'feature.svc' => 1, 'feature.proj' => 1, 'feature.jobs' => 1, 'feature.docs' => 1, 'feature.lang' => 1];
+    $p = app(QuoteSiteComposition::class)->price(SiteCatalog::at(CarbonImmutable::now()), $features);
+
+    expect($p['via'])->toBe('plan.biz')
+        ->and($p['tasks'])->toBe(6)
+        ->and($p['tier_bp'])->toBe(800);
+});
+
 it('counts as tasks the features so marked, each extra language included, never the capacity add-ons', function (): void {
-    $catalog = SiteCatalog::at(CarbonImmutable::now(), false);
+    $catalog = SiteCatalog::at(CarbonImmutable::now());
     $action = app(QuoteSiteComposition::class);
 
     expect($action->price($catalog, ['feature.intro' => 1, 'feature.news' => 1, 'feature.lang' => 2]))->toMatchArray(['tasks' => 3, 'tier_bp' => 800])
@@ -172,10 +194,18 @@ it('refuses a composition that cannot be bought, in plain words', function (): v
         ->and($quote(['feature.intro' => '1']))->toBe([QuoteRefused::INVALID, ['items' => ['feature.intro']]])
         ->and($quote(['feature.intro' => 1, 'FEATURE.INTRO' => 1]))->toBe([QuoteRefused::INVALID, ['items' => ['FEATURE.INTRO']]])
         ->and($quote(['feature.intro' => 1], 37))->toBe([QuoteRefused::INVALID, ['field' => 'commitment_months']])
+        ->and($quote(['feature.intro' => 1, 'feature.news' => 1], 12))->toBe([QuoteRefused::INVALID, ['field' => 'commitment_months']])   // no commitment step offered
+        ->and($quote(['feature.intro' => 1, 'feature.news' => 1], -1))->toBe([QuoteRefused::INVALID, ['field' => 'commitment_months']])
+        ->and($quote(['feature.news' => 1]))->toBe([QuoteRefused::ONE_BASE, []])                                         // no website base
+        ->and($quote(['feature.news' => 1, 'feature.svc' => 1, 'feature.lang' => 2]))->toBe([QuoteRefused::ONE_BASE, []])
+        ->and($quote(['feature.lp' => 1, 'feature.intro' => 1]))->toBe([QuoteRefused::ONE_BASE, []])                      // two bases
+        ->and($quote(['feature.lp' => 1, 'feature.intro' => 1, 'feature.news' => 1]))->toBe([QuoteRefused::ONE_BASE, []])
+        ->and($quote(['feature.intro' => 2, 'feature.news' => 1]))->toBe([QuoteRefused::ONE_BASE, []])                    // two of one base
         ->and($quote(['feature.intro' => 1], null, 'weekly'))->toBe([QuoteRefused::INVALID, ['field' => 'cycle']])
         ->and($quote(['feature.intro' => 1, 'feature.news' => 1], null, 'yearly'))->toBe([QuoteRefused::YEARLY_NOT_OFFERED, []])
         ->and(qsLines(app(QuoteSiteComposition::class)->composition(['feature.lp' => 1], null, 'yearly')))->toBe([['plan.lpk', 1, 1_290_000, 0, 1_290_000]])
-        ->and(__('billing.quote.refusal.included_everywhere'))->not->toBe('billing.quote.refusal.included_everywhere');
+        ->and(__('billing.quote.refusal.included_everywhere'))->not->toBe('billing.quote.refusal.included_everywhere')
+        ->and((new QuoteRefused(QuoteRefused::ONE_BASE))->text())->toContain('one website base');
 });
 
 it('refuses a ready plan that is free, not open or not priced', function (): void {
@@ -208,7 +238,7 @@ it('refuses a price under the floor, and one over it with a gross margin under 6
     // but (170 000 + 20 955) / 319 000 = 60 % of cost: the margin is 40 %
     qsCostNow('feature.news', 150_000);
     $margin = qsRefusal(fn () => app(QuoteSiteComposition::class)->composition($features));
-    $catalog = SiteCatalog::at(CarbonImmutable::now(), false);
+    $catalog = SiteCatalog::at(CarbonImmutable::now());
     $figures = qsRefusal(fn () => app(QuoteSiteComposition::class)->price($catalog, $features));
 
     // costing 300 000: cost 320 000 + 1.5 × 20 955 → floor 359 000 is over the most it may cost (319 000)
@@ -229,16 +259,58 @@ it('refuses a price under the floor, and one over it with a gross margin under 6
         ->and(app(QuoteSiteComposition::class)->composition($features)->totals['net'])->toBe(319_000);
 });
 
-it('renews at the renewal price in force at the end of the period, never at a price for new buyers', function (): void {
+it('quotes a new sale or a plan change only: the prices of the day for a new buyer, and no renewal date to ask for', function (): void {
     $features = ['feature.intro' => 1, 'feature.news' => 1, 'feature.svc' => 1];
     $news = (int) DB::table('billing_items')->where('code', 'feature.news')->value('id');
     DB::table('billing_item_prices')->insert(['item_id' => $news, 'effective_from' => now()->addDays(10), 'price_vnd' => 119_000]);
     qsPriceNow('feature.svc', 29_000, 'new_only');
-    $quote = fn (?CarbonImmutable $renewalAt = null): array => qsLines(app(QuoteSiteComposition::class)->composition($features, null, 'monthly', 'vi', $renewalAt));
+    $parameters = fn (string $class, string $method): array => array_map(
+        fn (ReflectionParameter $p): string => $p->getName(), (new ReflectionMethod($class, $method))->getParameters());
 
-    expect(array_column($quote(), 2))->toBe([229_000, 99_000, 29_000])                   // a new buyer: today's prices, the new-only one included
-        ->and(array_column($quote(CarbonImmutable::now()->addDay()), 2))->toBe([229_000, 99_000, 49_000])
-        ->and(array_column($quote(CarbonImmutable::now()->addDays(11)), 2))->toBe([229_000, 119_000, 49_000]);
+    // a renewal prices from the rows the subscription holds (billing-pricing-spec §5), never from a quote
+    expect(array_column(qsLines(app(QuoteSiteComposition::class)->composition($features)), 2))->toBe([229_000, 99_000, 29_000])
+        ->and($parameters(QuoteSiteComposition::class, 'plan'))->toBe(['planCode', 'cycle', 'locale'])
+        ->and($parameters(QuoteSiteComposition::class, 'composition'))->toBe(['features', 'commitmentMonths', 'cycle', 'locale'])
+        ->and($parameters(QuoteOrder::class, 'handle'))->toBe(['items', 'commitmentMonths', 'locale'])
+        ->and(app(QuoteSiteComposition::class)->composition($features)->composition)->not->toHaveKey('renewal');
+});
+
+it('gives a commitment the step its group offers for it, and a basis the quote does not give nothing', function (): void {
+    $features = ['feature.intro' => 1, 'feature.news' => 1, 'feature.svc' => 1];               // 377 000, 2 tasks
+    qsStep('commitment_months', 12, 300);
+    qsStep('commitment_months', 0, 200);                                                    // a step from 0 months…
+    qsStep('quantity', 0, 400);                                                             // …and one on a basis no composition gives
+    $quote = fn (?int $months): array => [app(QuoteSiteComposition::class)->composition($features, $months)->totals['net'],
+        app(QuoteSiteComposition::class)->composition($features, $months)->composition['commitment_months']];
+
+    expect($quote(null))->toBe([349_000, null])                                             // 5 %: neither extra step applies
+        ->and($quote(0))->toBe([349_000, null])                                             // 0 months is no commitment
+        ->and($quote(12))->toBe([339_000, 12])                                              // 5 + 3 (the higher commitment step) = 8 % → 346 840 → 339 000
+        ->and(qsRefusal(fn () => app(QuoteSiteComposition::class)->composition($features, 6)))->toBe([QuoteRefused::INVALID, ['field' => 'commitment_months']]);
+});
+
+it('raises a price under the floor to the floor when that still keeps a 60 % margin', function (): void {
+    // a catalog built so the floor binds: no plan open, nothing costs the platform but 7 000 ₫ of AI, and
+    // one task takes 50 % off
+    DB::connection('pgsql_admin')->table('plans')->update(['is_active' => false]);
+    foreach (DB::table('billing_items')->where('kind', 'feature')->pluck('code') as $code) {
+        qsCostNow($code, 0);
+    }
+    qsPriceNow('feature.lp', 20_000, 'new_only');
+    qsPriceNow('feature.news', 10_000, 'new_only');
+    qsStep('task_count', 1, 5_000);
+    AiCosting::fromArray(['word_micro_vnd' => 1, 'image_vnd' => 1_000, 'fee_multiplier_bp' => 10_000, 'base_words' => 0,
+        'words_per_task' => 0, 'base_images' => 7, 'images_per_task' => 0])->save('console');
+    $features = ['feature.lp' => 1, 'feature.news' => 1];
+
+    // retail 30 000 less 50 % → 15 000 → 9 000; floor: AI 7 000 × 1.5 = 10 500 → 19 000, at most 29 000;
+    // margin (19 000 − 7 000) / 19 000 = 63 %
+    $p = app(QuoteSiteComposition::class)->price(SiteCatalog::at(CarbonImmutable::now()), $features);
+    $quote = app(QuoteSiteComposition::class)->composition($features);
+
+    expect($p)->toMatchArray(['price' => 19_000, 'retail' => 30_000, 'tier_bp' => 5_000, 'cost' => 0, 'ai_cost' => 7_000, 'floor' => 19_000])
+        ->and(qsLines($quote))->toBe([['feature.lp', 1, 20_000, 7_333, 12_667], ['feature.news', 1, 10_000, 3_667, 6_333]])
+        ->and($quote->totals['net'])->toBe(19_000);
 });
 
 it('shows at checkout a price saved after the customer\'s quote, with a newer catalog version', function (): void {
@@ -279,7 +351,7 @@ it('keeps the snapshot within what a checkout holds', function (): void {
 });
 
 it('prices 4 000 random compositions within retail, ending in 9 000, over the floor and the 60 % margin', function (): void {
-    $catalog = SiteCatalog::at(CarbonImmutable::now(), false);
+    $catalog = SiteCatalog::at(CarbonImmutable::now());
     $action = app(QuoteSiteComposition::class);
     $pages = ['feature.news', 'feature.svc', 'feature.proj', 'feature.prod', 'feature.jobs', 'feature.docs', 'feature.rfq', 'feature.flow', 'feature.roles'];
     $scale = ['feature.lang' => 3, 'feature.pg10' => 5, 'feature.dom' => 3, 'feature.gb' => 10, 'feature.usr' => 3];

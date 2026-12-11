@@ -10,12 +10,13 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * The part of the catalog a website's plan is priced from, as it stands at one instant: every feature
- * (on sale or not, whether it counts as a task, its price and marginal cost in force), every plan with its
+ * (on sale or not, its part in a custom plan, its price and marginal cost in force), every plan with its
  * components and the AI it includes, the summed cost of the features every plan includes, the custom
  * plan's discount steps and the AI costing. A few dozen rows, read in six queries whatever is quoted.
+ * For a new sale or a plan change only: a renewal prices from what the subscription holds.
  *
  * @phpstan-type PriceRow array{id: int, vnd: int, yearly_months: int|null, tax_code: string, vat_rate_bp: int}
- * @phpstan-type Feature array{id: int, code: string, on_sale: bool, included: bool, task: bool, price: PriceRow|null, cost: int}
+ * @phpstan-type Feature array{id: int, code: string, on_sale: bool, included: bool, role: 'base'|'task'|'other', price: PriceRow|null, cost: int}
  * @phpstan-type Plan array{id: int, code: string, on_sale: bool, free: bool, price: PriceRow|null, words: int, images: int, components: array<string, int>}
  */
 final readonly class SiteCatalog
@@ -34,24 +35,23 @@ final readonly class SiteCatalog
         public DiscountSteps $steps,
         public ?AiCosting $ai,
         public CarbonImmutable $at,
-        public bool $renewal,
     ) {}
 
-    /** The catalog in force at $at; a renewal reads only the price and discount rows for renewals. */
-    public static function at(CarbonImmutable $at, bool $renewal): self
+    /** The catalog in force at $at. */
+    public static function at(CarbonImmutable $at): self
     {
         $items = DB::table('billing_items as i')
             ->leftJoin('plans as p', 'p.id', '=', 'i.plan_id')
             ->whereIn('i.kind', ['feature', 'plan'])
             ->orderBy('i.id')
-            ->get(['i.id', 'i.code', 'i.kind', 'i.is_sold', 'i.is_coming_soon', 'i.is_included_everywhere', 'i.counts_as_task',
+            ->get(['i.id', 'i.code', 'i.kind', 'i.is_sold', 'i.is_coming_soon', 'i.is_included_everywhere', 'i.composition_role',
                 'i.ai_words_monthly', 'i.ai_images_monthly', 'p.is_active', 'p.is_free']);
 
         $ids = [];
         foreach ($items as $item) {
             $ids[] = Cast::int(((array) $item)['id']);
         }
-        $prices = QuoteCatalog::prices($ids, $at, $renewal);
+        $prices = QuoteCatalog::prices($ids, $at);
 
         $featureIds = [];
         $codes = [];
@@ -90,7 +90,7 @@ final readonly class SiteCatalog
                 $features[mb_strtolower($code)] = [
                     'id' => $id, 'code' => $code,
                     'on_sale' => Cast::bool($r['is_sold']) && ! Cast::bool($r['is_coming_soon']),
-                    'included' => $included, 'task' => Cast::bool($r['counts_as_task']),
+                    'included' => $included, 'role' => self::role($r['composition_role']),
                     'price' => $prices[$id] ?? null, 'cost' => $costs[$id] ?? 0,
                 ];
                 if ($included) {
@@ -110,6 +110,16 @@ final readonly class SiteCatalog
             ];
         }
 
-        return new self($features, $plans, $includedCost, DiscountSteps::at([self::GROUP], $at, $renewal), AiCosting::current(), $at, $renewal);
+        return new self($features, $plans, $includedCost, DiscountSteps::at([self::GROUP], $at), AiCosting::current(), $at);
+    }
+
+    /** @return 'base'|'task'|'other' */
+    private static function role(mixed $stored): string
+    {
+        return match ($stored) {
+            'base' => 'base',
+            'task' => 'task',
+            default => 'other',
+        };
     }
 }

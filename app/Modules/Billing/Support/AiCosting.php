@@ -13,9 +13,10 @@ use JsonException;
 
 /**
  * What the AI a custom plan includes costs the platform, and how much AI such a plan includes
- * (platform_settings, group `billing`, key `ai_costing`; billing-pricing-spec §12.2, §12.8, §13.4.8). Only
- * the price floor and the 60 % gross margin of a custom plan's quote read it: it never sets what a
- * customer pays. Integer values, copied from the owner's canvas (database/seeders/data/billing-catalog.json):
+ * (platform_settings, group `billing`, key `ai_costing`; billing-pricing-spec §12.2, §12.8, §13.4.8). A
+ * custom plan's quote reads it for its price floor (a price under the floor is raised to it), its 60 % gross
+ * margin and the AI it includes; a ready plan's price never depends on it. It has no history: a change
+ * reaches the next quote. Integer values, copied from the owner's canvas (database/seeders/data/billing-catalog.json):
  *
  *  - word_micro_vnd: worst-case cost of one AI word, in millionths of a VND (1.06 ₫ = 1 060 000);
  *  - image_vnd: worst-case cost of one generated image, in VND (2 115 ₫);
@@ -34,13 +35,15 @@ final readonly class AiCosting
     public const string LOCK = 'platform_settings:billing:ai_costing';
 
     /**
-     * Each value's name and its bounds. The bounds keep every product the cost works out within 64 bits.
+     * Each value's name and its bounds. The bounds keep every product the cost works out within 64 bits; a
+     * word or an image never costs nothing, and the fees never lower the cost (× 1.0 at least), so the floor
+     * and the margin always count the AI a plan includes.
      *
      * @var array<string, array{0: int, 1: int}>
      */
     public const array BOUNDS = [
-        'word_micro_vnd' => [0, 10_000_000],
-        'image_vnd' => [0, 1_000_000],
+        'word_micro_vnd' => [1, 10_000_000],
+        'image_vnd' => [1, 1_000_000],
         'fee_multiplier_bp' => [10_000, 30_000],
         'base_words' => [0, 1_000_000],
         'words_per_task' => [0, 1_000_000],

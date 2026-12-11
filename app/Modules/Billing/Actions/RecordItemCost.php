@@ -7,6 +7,7 @@ namespace App\Modules\Billing\Actions;
 use App\Modules\Billing\Exceptions\CatalogChangeRejected;
 use App\Modules\Billing\Support\BillingAccess;
 use App\Modules\Billing\Support\Catalog;
+use App\Modules\Billing\Support\CatalogSettings;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
 use Carbon\CarbonImmutable;
@@ -20,7 +21,8 @@ use Illuminate\Support\Facades\DB;
  * one-off. It is the price floor's input (PriceFloor). A cost is never edited or cancelled: a new row
  * from a later date replaces it. A date in the past would change the floor of prices already saved, so
  * it is refused (a minute of slack for the time the form took). "Now" is the database's clock read after
- * the item's lock (clock_timestamp(), Catalog::now) and stored to the microsecond, like a price's.
+ * the item's lock (clock_timestamp(), Catalog::now) and stored to the microsecond, like a price's. A cost
+ * moves a custom plan's floor and margin, so it raises the catalog version (the last row it locks).
  */
 final readonly class RecordItemCost
 {
@@ -61,6 +63,7 @@ final readonly class RecordItemCost
             Catalog::audit($actor, 'billing.cost.recorded', [
                 'item' => $item->code, 'cost_vnd' => $costVnd, 'effective_from' => Catalog::at($at),
             ]);
+            CatalogSettings::bumpVersion();
         });
     }
 }

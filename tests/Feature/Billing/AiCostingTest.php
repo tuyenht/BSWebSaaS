@@ -8,7 +8,8 @@ use Illuminate\Support\Facades\DB;
 /*
  * The AI costing of custom plans (platform setting billing/ai_costing): the canvas's values, set by the
  * seeder on a new install, changed by staff with billing:ai-costing (Audit), and the release one-off
- * billing:fill-catalog-defaults that fills it and the task flags on an install seeded before them.
+ * billing:fill-catalog-defaults that fills it and the features' composition roles on an install seeded
+ * before them.
  */
 
 beforeEach(function (): void {
@@ -36,10 +37,10 @@ function acAudit(string $action): array
     return DB::connection('pgsql_admin')->table('audit_logs')->where('action', $action)->orderBy('id')->get(['actor_label', 'meta'])->all();
 }
 
-/** @return list<string> the features that count as a task, by code */
-function acTaskCodes(): array
+/** @return array<string, string> code → composition role, for the items whose role is not `other` */
+function acRoles(): array
 {
-    return DB::table('billing_items')->where('counts_as_task', true)->orderBy('id')->pluck('code')->all();
+    return DB::table('billing_items')->where('composition_role', '!=', 'other')->orderBy('code')->pluck('composition_role', 'code')->all();
 }
 
 const AC_CANVAS = [
@@ -47,17 +48,21 @@ const AC_CANVAS = [
     'base_words' => 5_000, 'words_per_task' => 1_000, 'base_images' => 5, 'images_per_task' => 1,
 ];
 
-const AC_TASKS = ['feature.news', 'feature.svc', 'feature.proj', 'feature.prod', 'feature.jobs', 'feature.docs', 'feature.vb',
-    'feature.rfq', 'feature.chat', 'feature.cart', 'feature.promo', 'feature.flow', 'feature.roles', 'feature.lang'];
+const AC_ROLES = [
+    'feature.cart' => 'task', 'feature.chat' => 'task', 'feature.docs' => 'task', 'feature.flow' => 'task', 'feature.intro' => 'base',
+    'feature.jobs' => 'task', 'feature.lang' => 'task', 'feature.lp' => 'base', 'feature.news' => 'task', 'feature.prod' => 'task',
+    'feature.proj' => 'task', 'feature.promo' => 'task', 'feature.rfq' => 'task', 'feature.roles' => 'task', 'feature.svc' => 'task',
+    'feature.vb' => 'task',
+];
 
-it('copies the canvas\'s AI costing and task flags, citing the canvas lines', function (): void {
+it('copies the canvas\'s AI costing and feature roles, citing the canvas lines', function (): void {
     $data = BillingCatalogSeeder::data();
 
     expect(array_intersect_key($data['ai_costing'], AC_CANVAS))->toBe(AC_CANVAS)
         ->and($data['ai_costing']['canvas_lines'])->toContain('ai-quota.js:325')->toContain(':358')->toContain(':390')
-        ->and($data['counts_as_task_rule'])->toContain('ai-quota.js:373')
+        ->and($data['composition_role_rule'])->toContain('ai-quota.js:184')->toContain(':373')
         ->and(AiCosting::current()?->toArray())->toBe(AC_CANVAS)
-        ->and(acTaskCodes())->toBe(AC_TASKS);
+        ->and(acRoles())->toBe(AC_ROLES);
 });
 
 it('costs AI as the canvas does: round((words × 1.06 + images × 2 115) × 1.1)', function (): void {
@@ -70,7 +75,12 @@ it('costs AI as the canvas does: round((words × 1.06 + images × 2 115) × 1.1)
         ->and($costing->allowance(3))->toBe(['words' => 8_000, 'images' => 8])
         ->and(fn () => AiCosting::fromArray([...AC_CANVAS, 'fee_multiplier_bp' => 9_999]))->toThrow(InvalidArgumentException::class, 'fee_multiplier_bp')
         ->and(fn () => AiCosting::fromArray([...AC_CANVAS, 'image_vnd' => '2115']))->toThrow(InvalidArgumentException::class, 'image_vnd')
-        ->and(fn () => AiCosting::fromArray(array_diff_key(AC_CANVAS, ['base_words' => 0])))->toThrow(InvalidArgumentException::class, 'base_words');
+        ->and(fn () => AiCosting::fromArray(array_diff_key(AC_CANVAS, ['base_words' => 0])))->toThrow(InvalidArgumentException::class, 'base_words')
+        // a word or an image that costs nothing would take the AI out of the floor and the margin
+        ->and(fn () => AiCosting::fromArray([...AC_CANVAS, 'word_micro_vnd' => 0]))->toThrow(InvalidArgumentException::class, 'word_micro_vnd is a whole number from 1')
+        ->and(fn () => AiCosting::fromArray([...AC_CANVAS, 'image_vnd' => 0]))->toThrow(InvalidArgumentException::class, 'image_vnd is a whole number from 1')
+        ->and(fn () => AiCosting::fromArray([...AC_CANVAS, 'image_vnd' => -5]))->toThrow(InvalidArgumentException::class, 'image_vnd')
+        ->and(AiCosting::fromArray([...AC_CANVAS, 'word_micro_vnd' => 1, 'image_vnd' => 1, 'fee_multiplier_bp' => 10_000])->costVnd(5_000, 5))->toBe(5);
 });
 
 it('adds the setting only when none is set, and never replaces staff\'s', function (): void {
@@ -90,6 +100,10 @@ it('shows, refuses and saves the setting from the staff command, with its line o
     $this->artisan('billing:ai-costing', ['--image-vnd' => '2500'])->expectsOutputToContain('Give all seven options together')->assertFailed();
     $this->artisan('billing:ai-costing', [...$options, '--image-vnd' => '2.5'])->expectsOutputToContain('image_vnd is a whole number')->assertFailed();
     $this->artisan('billing:ai-costing', [...$options, '--fee-bp' => '40000'])->expectsOutputToContain('fee_multiplier_bp is a whole number from 10000 to 30000')->assertFailed();
+    $this->artisan('billing:ai-costing', [...$options, '--fee-bp' => '9999'])->expectsOutputToContain('fee_multiplier_bp is a whole number from 10000 to 30000')->assertFailed();
+    $this->artisan('billing:ai-costing', [...$options, '--word-micro-vnd' => '0'])->expectsOutputToContain('word_micro_vnd is a whole number from 1 to 10000000')->assertFailed();
+    $this->artisan('billing:ai-costing', [...$options, '--image-vnd' => '0'])->expectsOutputToContain('image_vnd is a whole number from 1 to 1000000')->assertFailed();
+    $this->artisan('billing:ai-costing', [...$options, '--image-vnd' => '-1'])->expectsOutputToContain('image_vnd is a whole number')->assertFailed();
     $this->artisan('billing:ai-costing', $options)->expectsConfirmation('Is every value above right? Save this AI costing', 'no')
         ->expectsOutputToContain('Nothing was changed')->assertFailed();
     expect(acAudit('billing.ai_costing.set'))->toBe([])->and(AiCosting::current()?->toArray())->toBe(AC_CANVAS);
@@ -114,41 +128,40 @@ it('warns when no setting is set', function (): void {
     $this->artisan('billing:ai-costing')->expectsOutputToContain('No AI costing is set')->assertSuccessful();
 });
 
-it('fills the task flags and the setting on an install seeded before them, once, and only turns flags on', function (): void {
-    // an install seeded before the column: every flag off, no setting; one flag staff turned on by hand
-    DB::table('billing_items')->update(['counts_as_task' => false]);
-    DB::table('billing_items')->where('code', 'feature.usr')->update(['counts_as_task' => true]);
+it('fills the feature roles and the setting on an install seeded before them, once, and only from the default', function (): void {
+    // an install seeded before the column: every role the default, no setting; two roles staff set by hand
+    DB::table('billing_items')->update(['composition_role' => 'other']);
+    DB::table('billing_items')->where('code', 'feature.usr')->update(['composition_role' => 'task']);
+    DB::table('billing_items')->where('code', 'feature.news')->update(['composition_role' => 'base']);
     DB::table('platform_settings')->where('group_name', 'billing')->where('key', 'ai_costing')->delete();
     $version = CatalogSettings::version();
 
-    $this->artisan('billing:fill-catalog-defaults', ['--preview' => true])->expectsOutputToContain('Rows to change: 15 (features to count as a task: 14; AI costing to add: 1)')->assertSuccessful();
-    expect(acTaskCodes())->toBe(['feature.usr'])->and(AiCosting::current())->toBeNull();
+    $this->artisan('billing:fill-catalog-defaults', ['--preview' => true])->expectsOutputToContain('Rows to change: 16 (feature roles to set: 15; AI costing to add: 1)')->assertSuccessful();
+    expect(acRoles())->toBe(['feature.news' => 'base', 'feature.usr' => 'task'])->and(AiCosting::current())->toBeNull();
 
-    $this->artisan('billing:fill-catalog-defaults')->expectsOutputToContain('Changed: 15')->assertSuccessful();
+    $this->artisan('billing:fill-catalog-defaults')->expectsOutputToContain('Changed: 16')->assertSuccessful();
     $this->artisan('billing:fill-catalog-defaults', ['--preview' => true])->expectsOutputToContain('Rows to change: 0')->assertSuccessful();
     $this->artisan('billing:fill-catalog-defaults')->expectsOutputToContain('Changed: 0')->assertSuccessful();
 
     $audit = acAudit('billing.catalog_defaults.filled');
-    $tasks = acTaskCodes();
-    sort($tasks);
-    $expected = [...AC_TASKS, 'feature.usr'];
-    sort($expected);
-    expect($tasks)->toBe($expected)                                                         // staff's flag is kept
+    $expected = [...AC_ROLES, 'feature.news' => 'base', 'feature.usr' => 'task'];                  // staff's roles are kept
+    ksort($expected);
+    expect(acRoles())->toBe($expected)
         ->and(AiCosting::current()?->toArray())->toBe(AC_CANVAS)
         ->and($audit)->toHaveCount(1)
         ->and($audit[0]->actor_label)->toBe('console')
-        ->and(json_decode((string) $audit[0]->meta, true)['counts_as_task'])->toHaveCount(14)
+        ->and(json_decode((string) $audit[0]->meta, true)['composition_role'])->toHaveCount(15)->toMatchArray(['feature.lp' => 'base', 'feature.lang' => 'task'])
         ->and(CatalogSettings::version())->toBe($version + 1);
 });
 
-it('keeps a setting staff set when it fills the flags', function (): void {
+it('keeps a setting staff set when it fills the roles', function (): void {
     DB::table('platform_settings')->where('group_name', 'billing')->where('key', 'ai_costing')
         ->update(['value' => json_encode([...AC_CANVAS, 'image_vnd' => 3_000])]);
-    DB::table('billing_items')->where('code', 'feature.news')->update(['counts_as_task' => false]);
+    DB::table('billing_items')->where('code', 'feature.news')->update(['composition_role' => 'other']);
 
-    $this->artisan('billing:fill-catalog-defaults', ['--preview' => true])->expectsOutputToContain('Rows to change: 1 (features to count as a task: 1; AI costing to add: 0)')->assertSuccessful();
+    $this->artisan('billing:fill-catalog-defaults', ['--preview' => true])->expectsOutputToContain('Rows to change: 1 (feature roles to set: 1; AI costing to add: 0)')->assertSuccessful();
     $this->artisan('billing:fill-catalog-defaults')->assertSuccessful();
 
     expect(AiCosting::current()?->imageVnd)->toBe(3_000)
-        ->and(DB::table('billing_items')->where('code', 'feature.news')->value('counts_as_task'))->toBeTrue();
+        ->and(DB::table('billing_items')->where('code', 'feature.news')->value('composition_role'))->toBe('task');
 });

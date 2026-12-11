@@ -47,13 +47,13 @@ final class QuoteCatalog
     }
 
     /**
-     * The price row of each item in force at $at: the newest not cancelled with effective_from ≤ $at, and
-     * for a renewal only a row that reaches customers already on the item (apply_to `renewal`).
+     * The price row of each item a new buyer pays at $at: the newest not cancelled with effective_from ≤
+     * $at, whichever customers it reaches (apply_to `renewal` or `new_only`).
      *
      * @param  list<int>  $itemIds
      * @return array<int, array{id: int, vnd: int, yearly_months: int|null, tax_code: string, vat_rate_bp: int}>
      */
-    public static function prices(array $itemIds, DateTimeInterface $at, bool $renewal): array
+    public static function prices(array $itemIds, DateTimeInterface $at): array
     {
         if ($itemIds === []) {
             return [];
@@ -62,7 +62,7 @@ final class QuoteCatalog
             'select distinct on (item_id) item_id, id, price_vnd, yearly_months, tax_code, vat_rate_bp
             from billing_item_prices
             where item_id in ('.implode(',', array_fill(0, count($itemIds), '?')).')
-              and cancelled_at is null and effective_from <= ?::timestamptz'.($renewal ? " and apply_to = 'renewal'" : '').'
+              and cancelled_at is null and effective_from <= ?::timestamptz
             order by item_id, effective_from desc, id desc',
             [...$itemIds, Catalog::at($at)],
         );

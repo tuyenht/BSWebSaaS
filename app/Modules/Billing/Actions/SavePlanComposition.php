@@ -7,6 +7,7 @@ namespace App\Modules\Billing\Actions;
 use App\Modules\Billing\Exceptions\CatalogChangeRejected;
 use App\Modules\Billing\Support\BillingAccess;
 use App\Modules\Billing\Support\Catalog;
+use App\Modules\Billing\Support\CatalogSettings;
 use App\Modules\Billing\Support\PlanComposition;
 use App\Modules\Identity\Models\User;
 use App\Modules\Shared\Support\Cast;
@@ -40,7 +41,8 @@ use Illuminate\Support\Facades\DB;
  *
  * Locks follow the catalog's one order (Catalog::lockPlans): the plan row, the plan's item, then the
  * component items in id order, shared, so a feature cannot become «Sắp có» or included in every plan
- * between the check and the write (it would then be counted twice).
+ * between the check and the write (it would then be counted twice). A saved composition moves the
+ * quotes of custom plans that hold the plan, so it raises the catalog version, the last row it locks.
  *
  * Putting the plan on sale stays with SavePlan (plans.is_active is the one source of «Đang bán», §2.2 a):
  * it refuses a composed plan whose table is not what this derives, so a plan the catalog made becomes
@@ -151,6 +153,7 @@ final readonly class SavePlanComposition
             Catalog::audit($actor, 'billing.plan.composition_saved', [
                 'plan' => $plan->code, 'from' => $before, 'to' => $components, 'features' => $table,
             ]);
+            CatalogSettings::bumpVersion();
 
             return $table;
         });

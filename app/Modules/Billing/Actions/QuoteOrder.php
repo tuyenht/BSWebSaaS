@@ -13,7 +13,6 @@ use App\Modules\Billing\Support\QuoteLine;
 use App\Modules\Shared\Billing\CheckoutLine;
 use App\Modules\Shared\Billing\TaxCode;
 use App\Modules\Shared\Support\Cast;
-use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -25,11 +24,12 @@ use Illuminate\Support\Facades\DB;
  * bought). The items of one discount group are counted together: their summed quantity is the `quantity`
  * reached, the commitment in months the `commitment_months` reached; the group's steps give its discount
  * (DiscountSteps: highest step per basis, bases added, the cap bounding the sum), and fewer items than the
- * group's minimum order are refused. Each line's discount is its amount × that discount, rounded half up.
- * An item in no group has no discount. Services carry no price floor.
+ * group's minimum order are refused. A commitment (0 or null: none) is one a group of the order offers a
+ * step for, else refused. Each line's discount is its amount × that discount, rounded half up. An item in
+ * no group has no discount. Services carry no price floor.
  *
- * Every price and step is the one in force at one instant: now (clock_timestamp()), or for a renewal the
- * end of the running period, reading only the rows meant for renewals.
+ * Every price and step is the one a new buyer gets at one instant, now (clock_timestamp()). For a new
+ * order only: a renewal prices from the rows the subscription holds (billing-pricing-spec §5).
  */
 final class QuoteOrder
 {
@@ -45,12 +45,13 @@ final class QuoteOrder
     /**
      * @param  array<array-key, mixed>  $items  service item code → quantity
      */
-    public function handle(array $items, ?int $commitmentMonths = null, string $locale = 'vi', ?CarbonImmutable $renewalAt = null): Quote
+    public function handle(array $items, ?int $commitmentMonths = null, string $locale = 'vi'): Quote
     {
         if ($items === []) {
             throw new QuoteRefused(QuoteRefused::EMPTY);
         }
-        if ($commitmentMonths !== null && ($commitmentMonths < 1 || $commitmentMonths > self::MAX_COMMITMENT_MONTHS)) {
+        $commitment = $commitmentMonths ?? 0;
+        if ($commitment < 0 || $commitment > self::MAX_COMMITMENT_MONTHS) {
             throw new QuoteRefused(QuoteRefused::INVALID, ['field' => 'commitment_months']);
         }
         $want = [];
@@ -63,9 +64,8 @@ final class QuoteOrder
         }
         ksort($want, SORT_STRING);
 
-        $at = $renewalAt ?? Catalog::now();
-        $renewal = $renewalAt !== null;
-        [[$rows, $prices, $groups, $steps], $version] = QuoteCatalog::consistent(function () use ($want, $at, $renewal): array {
+        $at = Catalog::now();
+        [[$rows, $prices, $groups, $steps], $version] = QuoteCatalog::consistent(function () use ($want, $at): array {
             $rows = DB::table('billing_items')
                 ->whereIn('code', array_keys($want)) // citext: case-insensitive, on its unique index
                 ->orderBy('id')
@@ -84,7 +84,7 @@ final class QuoteOrder
                 }
             }
 
-            return [$rows, QuoteCatalog::prices($ids, $at, $renewal), $groups, DiscountSteps::at($groupKeys, $at, $renewal)];
+            return [$rows, QuoteCatalog::prices($ids, $at), $groups, DiscountSteps::at($groupKeys, $at)];
         });
 
         $byCode = [];
@@ -115,13 +115,17 @@ final class QuoteOrder
             }
         }
 
+        if ($commitment !== 0 && ! in_array($commitment, $steps->commitments(array_keys($groupQty)), true)) {
+            throw new QuoteRefused(QuoteRefused::INVALID, ['field' => 'commitment_months']);
+        }
+
         $groupBp = [];
         foreach ($groupQty as $group => $qty) {
             $minimum = $groups[$group] ?? null;
             if ($minimum !== null && $qty < $minimum) {
                 throw new QuoteRefused(QuoteRefused::BELOW_MINIMUM, ['group' => $group, 'min' => $minimum]);
             }
-            $groupBp[$group] = $steps->discountBp($group, ['quantity' => $qty, 'commitment_months' => $commitmentMonths ?? 0]);
+            $groupBp[$group] = $steps->discountBp($group, $commitment === 0 ? ['quantity' => $qty] : ['quantity' => $qty, 'commitment_months' => $commitment]);
         }
 
         $labels = QuoteCatalog::labels(array_combine(
@@ -148,9 +152,8 @@ final class QuoteOrder
         $snapshot = QuoteCatalog::bounded([
             'kind' => 'order',
             'items' => $want,
-            'commitment_months' => $commitmentMonths,
+            'commitment_months' => $commitment === 0 ? null : $commitment,
             'discount_bp' => $groupBp === [] ? (object) [] : $groupBp,
-            'renewal' => $renewal,
         ]);
 
         return new Quote($lines, $version, $at, $snapshot);

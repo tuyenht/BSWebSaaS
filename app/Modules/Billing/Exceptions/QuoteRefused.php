@@ -21,6 +21,9 @@ final class QuoteRefused extends RuntimeException
     /** Nothing to quote. */
     public const string EMPTY = 'empty';
 
+    /** A custom plan without exactly one website base (one of one-page or multi-page). */
+    public const string ONE_BASE = 'one_base';
+
     /** A code that is not an item of the kind asked for. */
     public const string UNKNOWN_ITEM = 'unknown_item';
 
@@ -33,7 +36,7 @@ final class QuoteRefused extends RuntimeException
     /** An item with no price in force at the quoted time. */
     public const string NOT_PRICED = 'not_priced';
 
-    /** A quantity, cycle or commitment the item does not take. */
+    /** A quantity, cycle or commitment the item does not take (a commitment the catalog offers no step for). */
     public const string INVALID = 'invalid';
 
     /** A yearly payment for what is only sold monthly. */

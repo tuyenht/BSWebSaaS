@@ -12,7 +12,6 @@ use App\Modules\Billing\Support\QuoteLine;
 use App\Modules\Billing\Support\SiteCatalog;
 use App\Modules\Shared\Billing\CheckoutLine;
 use App\Modules\Shared\Billing\TaxCode;
-use Carbon\CarbonImmutable;
 
 /**
  * The price of a website's plan, worked out by the server from the catalog (billing-pricing-spec §12.8,
@@ -22,12 +21,16 @@ use Carbon\CarbonImmutable;
  * A ready plan (plan()) is its price in force, monthly, or yearly at yearly_months × the monthly price.
  *
  * A custom plan (composition(): features × quantity) follows the canvas's PRICING.quote (ai-quota.js:370-394):
- *  - the number of tasks n is the quantity of the features that count as a task (counts_as_task); the
- *    custom_pack group's steps give the discount for n (task_count), the commitment and its cap;
+ *  - it holds exactly one website base, one unit of one feature whose composition_role is `base` (the
+ *    canvas's «Nền website · chọn một»); none, two or two of one are refused;
+ *  - the number of tasks n is the quantity of the features whose composition_role is `task`; the
+ *    custom_pack group's steps give the discount for n (task_count), for the commitment when one is
+ *    asked (commitment_months: a commitment is one the group offers a step for) and its cap;
  *  - a composition that is exactly an open plan's components is that plan, at the plan's price;
  *  - otherwise the best price is the lowest of the retail total less the discount for n, and, for each
  *    open plan whose components it holds, that plan's price plus the features left over less the discount
- *    for their own tasks; each rounded DOWN to a number ending in 9 000 ₫;
+ *    for their own tasks; each rounded DOWN to a number ending in 9 000 ₫; the snapshot records the
+ *    discount step of the path that gave it (0 through a plan whose extras reach no step);
  *  - the AI it includes is the larger of 5 000 words + 1 000 per task and 5 images + 1 per task (the
  *    ai_costing setting) and the AI of each of those plans;
  *  - the floor is the features' marginal cost (those every plan includes too, as the plans' own floor
@@ -38,9 +41,11 @@ use Carbon\CarbonImmutable;
  * The bill has one line per feature at its retail price, the discount shared out over the lines in
  * proportion to their amounts (largest remainder), so the lines add up to the price exactly.
  *
- * Every price, discount step and cost is the one in force at one instant: now (clock_timestamp()), or for a
- * renewal the end of the running period, reading only the rows meant for renewals. A catalog write landing
- * while it reads makes it read again (QuoteCatalog::consistent()).
+ * Every price, discount step and cost is the one a new buyer gets at one instant, now (clock_timestamp()).
+ * A catalog write landing while it reads makes it read again (QuoteCatalog::consistent()).
+ *
+ * For a new sale or a plan change only. A renewal is not quoted here: it prices from the rows the
+ * subscription holds (billing-pricing-spec §5), which these new-sale rules would raise without notice.
  */
 final class QuoteSiteComposition
 {
@@ -56,10 +61,10 @@ final class QuoteSiteComposition
      */
     private const int MAX_RETAIL_VND = 3_000_000_000;
 
-    public function plan(string $planCode, string $cycle = 'monthly', string $locale = 'vi', ?CarbonImmutable $renewalAt = null): Quote
+    public function plan(string $planCode, string $cycle = 'monthly', string $locale = 'vi'): Quote
     {
         self::cycle($cycle);
-        [$catalog, $version] = QuoteCatalog::consistent(fn (): SiteCatalog => SiteCatalog::at($renewalAt ?? Catalog::now(), $renewalAt !== null));
+        [$catalog, $version] = QuoteCatalog::consistent(fn (): SiteCatalog => SiteCatalog::at(Catalog::now()));
 
         $plan = $catalog->plans[mb_strtolower($planCode)] ?? throw new QuoteRefused(QuoteRefused::UNKNOWN_ITEM, ['items' => [$planCode]]);
         if ($plan['free']) {
@@ -75,10 +80,10 @@ final class QuoteSiteComposition
     /**
      * @param  array<array-key, mixed>  $features  feature item code → quantity
      */
-    public function composition(array $features, ?int $commitmentMonths = null, string $cycle = 'monthly', string $locale = 'vi', ?CarbonImmutable $renewalAt = null): Quote
+    public function composition(array $features, ?int $commitmentMonths = null, string $cycle = 'monthly', string $locale = 'vi'): Quote
     {
         self::cycle($cycle);
-        [$catalog, $version] = QuoteCatalog::consistent(fn (): SiteCatalog => SiteCatalog::at($renewalAt ?? Catalog::now(), $renewalAt !== null));
+        [$catalog, $version] = QuoteCatalog::consistent(fn (): SiteCatalog => SiteCatalog::at(Catalog::now()));
         $price = $this->price($catalog, $features, $commitmentMonths);
         $want = self::wanted($features);
 
@@ -93,13 +98,12 @@ final class QuoteSiteComposition
         $snapshot = QuoteCatalog::bounded([
             'kind' => 'custom',
             'features' => $want,
-            'commitment_months' => $commitmentMonths,
+            'commitment_months' => $commitmentMonths === 0 ? null : $commitmentMonths,
             'cycle' => $cycle,
             'tasks' => $price['tasks'],
             'discount_bp' => $price['tier_bp'],
             'priced_as' => $price['exact'] ?? $price['via'],
             'ai' => ['words' => $price['words'], 'images' => $price['images']],
-            'renewal' => $catalog->renewal,
         ]);
 
         return new Quote($line !== null ? [$line] : $this->featureLines($catalog, $want, $price['price'], $locale), $version, $catalog->at, $snapshot);
@@ -107,7 +111,8 @@ final class QuoteSiteComposition
 
     /**
      * The price of a custom composition in $catalog, with what it was worked out from (cost figures
-     * included, for staff and tests: never shown to the customer nor recorded on the checkout).
+     * included, for staff and tests: never shown to the customer nor recorded on the checkout). tier_bp is
+     * the discount step of the path the price came through. A commitment of 0 or null is none.
      *
      * @param  array<array-key, mixed>  $features  feature item code → quantity
      * @return array{price: int, retail: int, tasks: int, tier_bp: int, exact: string|null, via: string|null, words: int, images: int, cost: int, ai_cost: int, floor: int}
@@ -117,13 +122,16 @@ final class QuoteSiteComposition
     public function price(SiteCatalog $catalog, array $features, ?int $commitmentMonths = null): array
     {
         $want = self::wanted($features);
-        if ($commitmentMonths !== null && ($commitmentMonths < 1 || $commitmentMonths > self::MAX_COMMITMENT_MONTHS)) {
+        $commitment = $commitmentMonths ?? 0;
+        if ($commitment !== 0 && ($commitment < 1 || $commitment > self::MAX_COMMITMENT_MONTHS
+            || ! in_array($commitment, $catalog->steps->commitments([SiteCatalog::GROUP]), true))) {
             throw new QuoteRefused(QuoteRefused::INVALID, ['field' => 'commitment_months']);
         }
 
         $retail = 0;
         $cost = $catalog->includedCostVnd;
         $tasks = 0;
+        $bases = 0;
         foreach ($want as $code => $qty) {
             $feature = self::feature($catalog, $code);
             $price = $feature['price'];
@@ -132,10 +140,14 @@ final class QuoteSiteComposition
             }
             $retail += $price['vnd'] * $qty;
             $cost += $feature['cost'] * $qty;
-            $tasks += $feature['task'] ? $qty : 0;
+            $tasks += $feature['role'] === 'task' ? $qty : 0;
+            $bases += $feature['role'] === 'base' ? $qty : 0;
             if ($retail > self::MAX_RETAIL_VND || $cost > self::MAX_RETAIL_VND) {
                 throw new QuoteRefused(QuoteRefused::TOO_LARGE);
             }
+        }
+        if ($bases !== 1) {
+            throw new QuoteRefused(QuoteRefused::ONE_BASE);
         }
 
         foreach ($catalog->plans as $plan) {
@@ -152,8 +164,8 @@ final class QuoteSiteComposition
             throw new QuoteRefused(QuoteRefused::BELOW_FLOOR, ['rule' => 'floor']);
         }
 
-        $commitment = $commitmentMonths ?? 0;
-        $tier = $catalog->steps->discountBp(SiteCatalog::GROUP, ['task_count' => $tasks, 'commitment_months' => $commitment]);
+        $reached = static fn (int $n): array => $commitment === 0 ? ['task_count' => $n] : ['task_count' => $n, 'commitment_months' => $commitment];
+        $tier = $catalog->steps->discountBp(SiteCatalog::GROUP, $reached($tasks));
         $best = self::end9($retail * (10_000 - $tier), 10_000);
         $via = null;
         ['words' => $words, 'images' => $images] = $ai->allowance($tasks);
@@ -170,13 +182,14 @@ final class QuoteSiteComposition
                 $extra = $qty - ($plan['components'][$code] ?? 0);
                 $feature = $catalog->features[$code];
                 $extraRetail += ($feature['price']['vnd'] ?? 0) * $extra;
-                $extraTasks += $feature['task'] ? $extra : 0;
+                $extraTasks += $feature['role'] === 'task' ? $extra : 0;
             }
-            $extraTier = $catalog->steps->discountBp(SiteCatalog::GROUP, ['task_count' => $extraTasks, 'commitment_months' => $commitment]);
+            $extraTier = $catalog->steps->discountBp(SiteCatalog::GROUP, $reached($extraTasks));
             $candidate = self::end9(($plan['price']['vnd'] ?? 0) * 10_000 + $extraRetail * (10_000 - $extraTier), 10_000);
             if ($candidate < $best) {
                 $best = $candidate;
                 $via = $plan['code'];
+                $tier = $extraTier;
             }
             $words = max($words, $plan['words']);
             $images = max($images, $plan['images']);
@@ -246,7 +259,7 @@ final class QuoteSiteComposition
     /**
      * The feature of $code, refused when it cannot be bought.
      *
-     * @return array{id: int, code: string, on_sale: bool, included: bool, task: bool, price: array{id: int, vnd: int, yearly_months: int|null, tax_code: string, vat_rate_bp: int}|null, cost: int}
+     * @return array{id: int, code: string, on_sale: bool, included: bool, role: 'base'|'task'|'other', price: array{id: int, vnd: int, yearly_months: int|null, tax_code: string, vat_rate_bp: int}|null, cost: int}
      */
     private static function feature(SiteCatalog $catalog, string $code): array
     {

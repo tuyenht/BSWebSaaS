@@ -10834,6 +10834,7 @@
     "billing.account.refusal.invalid": "开票信息中有无效的值,因此未保存。请检查名称、税号、地址和电子邮箱。",
     "billing.quote.refusal.ai_costing_missing": "暂时无法计算自定义套餐的价格：尚未设置 AI 成本。请联系客服后稍后再试。",
     "billing.quote.refusal.empty": "尚未选择任何项目。请至少选择一项。",
+    "billing.quote.refusal.one_base": "每个网站套餐必须且只能包含一个网站基础：单页网站或多页网站。请选择其中一个，且只选一个。",
     "billing.quote.refusal.unknown_item": "所选项目中有一项已不在价目表中。请刷新页面后重新选择。",
     "billing.quote.refusal.not_on_sale": "所选项目中有一项目前未出售。请移除该项后重试。",
     "billing.quote.refusal.included_everywhere": "此功能已包含在所有套餐中，无需单独购买。",

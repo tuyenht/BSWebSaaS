@@ -29,9 +29,9 @@ use RuntimeException;
  * It fills only what is missing, so it can run again and never overwrites what staff changed since:
  * an item, text or counter that exists is kept; a plan whose key exists is left alone with its item;
  * grants, prices, costs and components are added only to an item that has none; discount rules only to
- * a group that has none; the AI costing setting only when none is set. Whether a feature counts as a task
- * (counts_as_task) is written with a new item; billing:fill-catalog-defaults turns it on for an install
- * seeded before the column existed. The canvas plans it makes are not on sale until their plan_features are
+ * a group that has none; the AI costing setting only when none is set. The part a feature plays in a custom
+ * plan (composition_role: base, task or other) is written with a new item; billing:fill-catalog-defaults
+ * sets it on an install seeded before the column existed. The canvas plans it makes are not on sale until their plan_features are
  * derived from the catalog.
  *
  * It writes as the privileged role (`pgsql_admin`): the starting prices take effect from SINCE, and
@@ -60,7 +60,7 @@ final class BillingCatalogSeeder extends Seeder
                 $id = $this->item($feature['code'], [
                     'kind' => 'feature', 'recurrence' => 'monthly', 'scope' => 'site', 'sort_order' => $feature['sort'],
                     'is_sold' => ! $feature['soon'], 'is_coming_soon' => $feature['soon'], 'is_included_everywhere' => $feature['included'],
-                    'counts_as_task' => $feature['counts_as_task'],
+                    'composition_role' => $feature['composition_role'],
                 ], $feature['text']);
                 $this->grants($id, $feature['grants']);
                 $this->price($id, $feature['price'], null, $data['tax']);
@@ -131,7 +131,7 @@ final class BillingCatalogSeeder extends Seeder
      *     ai_costing: array<string, int|string>,
      *     discount_groups: list<array{key: string, min_order_qty: int|null, rules: list<array{0: string, 1: int, 2: int}>}>,
      *     trial_overrides: array<string, bool|int>,
-     *     features: list<array{code: string, sort: int, price: int, cost: int, soon: bool, included: bool, counts_as_task: bool, grants: array<string, bool|int>, text: array<string, array{name: string, fit?: string|null, benefits?: list<string>}>}>,
+     *     features: list<array{code: string, sort: int, price: int, cost: int, soon: bool, included: bool, composition_role: 'base'|'task'|'other', grants: array<string, bool|int>, text: array<string, array{name: string, fit?: string|null, benefits?: list<string>}>}>,
      *     plans: list<array{code: string, key: string, sort: int, price: int, yearly_months: int|null, free: bool, coming_soon: bool, sold: bool, recommended: bool, ai_words: int, ai_images: int, components: array<string, int>, text: array<string, array{name: string, fit?: string|null, benefits?: list<string>}>}>,
      *     ai_packs: list<array{code: string, book: string, units: int, recurrence: string, valid_months: int|null, price: int, recommended: bool, sort: int, text: array<string, array{name: string, fit?: string|null, benefits?: list<string>}>}>,
      *     services: list<array{code: string, group: string, sort: int, price: int|null, recurrence: string, soon: bool, quote_only: bool, discount_group: string|null, tiers: list<array{code: string, price: int|null, text: array<string, array{name: string, fit?: string|null, benefits?: list<string>}>}>, text: array<string, array{name: string, fit?: string|null, benefits?: list<string>}>}>
@@ -145,7 +145,7 @@ final class BillingCatalogSeeder extends Seeder
             throw new RuntimeException('billing-catalog.json is missing or malformed');
         }
 
-        /** @var array{canvas: array{artifact: string, version: string, file: string, sha256: string}, tax: array{tax_code: string, vat_rate_bp: int}, ai_costing: array<string, int|string>, discount_groups: list<array{key: string, min_order_qty: int|null, rules: list<array{0: string, 1: int, 2: int}>}>, trial_overrides: array<string, bool|int>, features: list<array{code: string, sort: int, price: int, cost: int, soon: bool, included: bool, counts_as_task: bool, grants: array<string, bool|int>, text: array<string, array{name: string, fit?: string|null, benefits?: list<string>}>}>, plans: list<array{code: string, key: string, sort: int, price: int, yearly_months: int|null, free: bool, coming_soon: bool, sold: bool, recommended: bool, ai_words: int, ai_images: int, components: array<string, int>, text: array<string, array{name: string, fit?: string|null, benefits?: list<string>}>}>, ai_packs: list<array{code: string, book: string, units: int, recurrence: string, valid_months: int|null, price: int, recommended: bool, sort: int, text: array<string, array{name: string, fit?: string|null, benefits?: list<string>}>}>, services: list<array{code: string, group: string, sort: int, price: int|null, recurrence: string, soon: bool, quote_only: bool, discount_group: string|null, tiers: list<array{code: string, price: int|null, text: array<string, array{name: string, fit?: string|null, benefits?: list<string>}>}>, text: array<string, array{name: string, fit?: string|null, benefits?: list<string>}>}>} $data */
+        /** @var array{canvas: array{artifact: string, version: string, file: string, sha256: string}, tax: array{tax_code: string, vat_rate_bp: int}, ai_costing: array<string, int|string>, discount_groups: list<array{key: string, min_order_qty: int|null, rules: list<array{0: string, 1: int, 2: int}>}>, trial_overrides: array<string, bool|int>, features: list<array{code: string, sort: int, price: int, cost: int, soon: bool, included: bool, composition_role: 'base'|'task'|'other', grants: array<string, bool|int>, text: array<string, array{name: string, fit?: string|null, benefits?: list<string>}>}>, plans: list<array{code: string, key: string, sort: int, price: int, yearly_months: int|null, free: bool, coming_soon: bool, sold: bool, recommended: bool, ai_words: int, ai_images: int, components: array<string, int>, text: array<string, array{name: string, fit?: string|null, benefits?: list<string>}>}>, ai_packs: list<array{code: string, book: string, units: int, recurrence: string, valid_months: int|null, price: int, recommended: bool, sort: int, text: array<string, array{name: string, fit?: string|null, benefits?: list<string>}>}>, services: list<array{code: string, group: string, sort: int, price: int|null, recurrence: string, soon: bool, quote_only: bool, discount_group: string|null, tiers: list<array{code: string, price: int|null, text: array<string, array{name: string, fit?: string|null, benefits?: list<string>}>}>, text: array<string, array{name: string, fit?: string|null, benefits?: list<string>}>}>} $data */
         return $data;
     }
 

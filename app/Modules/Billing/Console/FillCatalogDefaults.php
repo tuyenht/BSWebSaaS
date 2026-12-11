@@ -18,13 +18,16 @@ use RuntimeException;
  * what the quote needs from the catalog data file (database/seeders/data/billing-catalog.json), never
  * changing what staff set.
  *
- *  - counts_as_task: turned on for each feature the file marks as a task and that is still off; never
- *    turned off, and an item the file does not name is left alone;
+ *  - composition_role: set to the file's value (`base` or `task`) on each feature the file names that
+ *    is still `other`, the column's default; a feature with another role is left as it is (staff's), and
+ *    an item the file does not name is left alone;
  *  - the AI costing setting: added with the file's values only when none is set.
  *
  * Runs again without effect. --preview prints how many rows it would change and changes nothing; after
  * an apply, the preview prints 0. A change is written in one transaction with one line of the Audit log
- * (named `console`) and a raise of the catalog version, so a quote read across it reads again.
+ * (named `console`) and a raise of the catalog version, so a quote read across it reads again. Locks, in
+ * this order: the AI costing's advisory lock, the features to change (id order), the setting's row, the
+ * catalog version.
  */
 final class FillCatalogDefaults extends Command
 {
@@ -32,57 +35,64 @@ final class FillCatalogDefaults extends Command
     protected $signature = 'billing:fill-catalog-defaults {--preview : Print how many rows would change, and change nothing}';
 
     #[\Override]
-    protected $description = 'Fill the catalog values custom-plan quotes need (task flags, AI costing) where they are missing';
+    protected $description = 'Fill the catalog values custom-plan quotes need (feature roles, AI costing) where they are missing';
 
     public function handle(): int
     {
-        [$taskCodes, $costing] = self::fromFile();
+        [$roles, $costing] = self::fromFile();
 
         if ($this->option('preview') === true) {
-            $items = $this->itemsToTurnOn($taskCodes)->count();
+            $items = $this->itemsToSet($roles)->count();
             $setting = self::settingStored() ? 0 : 1;
-            $this->line('Rows to change: '.($items + $setting)." (features to count as a task: {$items}; AI costing to add: {$setting})");
+            $this->line('Rows to change: '.($items + $setting)." (feature roles to set: {$items}; AI costing to add: {$setting})");
 
             return self::SUCCESS;
         }
 
-        $result = DB::transaction(function () use ($taskCodes, $costing): array {
+        $result = DB::transaction(function () use ($roles, $costing): array {
             DB::select('select pg_advisory_xact_lock(hashtextextended(?, 0))', [AiCosting::LOCK]);
-            $codes = $this->itemsToTurnOn($taskCodes)->orderBy('id')->lockForUpdate()->pluck('code')->map(fn (mixed $c): string => Cast::string($c))->all();
-            if ($codes !== []) {
-                DB::table('billing_items')->whereIn('code', $codes)->where('counts_as_task', false)
-                    ->update(['counts_as_task' => true, 'updated_at' => now()]);
+            $set = [];
+            foreach ($this->itemsToSet($roles)->orderBy('id')->lockForUpdate()->get(['id', 'code']) as $row) {
+                $code = Cast::string($row->code);
+                $role = $roles[mb_strtolower($code)];
+                DB::table('billing_items')->where('id', $row->id)->where('composition_role', 'other')
+                    ->update(['composition_role' => $role, 'updated_at' => now()]);
+                $set[$code] = $role;
             }
             $added = $costing->addIfMissing();
-            if ($codes === [] && ! $added) {
+            if ($set === [] && ! $added) {
                 return [[], false];
             }
 
             Audit::recordOrFail('billing.catalog_defaults.filled', [
                 'site_id' => null,
                 'actor_label' => 'console',
-                'meta' => ['counts_as_task' => $codes, 'ai_costing_added' => $added ? $costing->toArray() : null],
+                'meta' => ['composition_role' => $set === [] ? null : $set, 'ai_costing_added' => $added ? $costing->toArray() : null],
             ]);
             CatalogSettings::bumpVersion();
 
-            return [$codes, $added];
+            return [$set, $added];
         });
 
-        [$codes, $added] = $result;
-        $this->line('Changed: '.(count($codes) + ($added ? 1 : 0))
-            .' (features to count as a task: '.count($codes).($codes === [] ? '' : ' — '.implode(', ', $codes))
+        [$set, $added] = $result;
+        $this->line('Changed: '.(count($set) + ($added ? 1 : 0))
+            .' (feature roles set: '.count($set).($set === [] ? '' : ' — '.implode(', ', array_map(
+                static fn (string $code, string $role): string => "{$code} {$role}", array_keys($set), $set)))
             .'; AI costing added: '.($added ? 1 : 0).')');
 
         return self::SUCCESS;
     }
 
     /**
-     * @param  list<string>  $taskCodes
+     * The features the file gives a role other than `other` that still have the default.
+     *
+     * @param  array<string, 'base'|'task'>  $roles  lower-case code → role
      * @return Builder
      */
-    private function itemsToTurnOn(array $taskCodes)
+    private function itemsToSet(array $roles)
     {
-        return DB::table('billing_items')->where('kind', 'feature')->whereIn('code', $taskCodes === [] ? [''] : $taskCodes)->where('counts_as_task', false);
+        return DB::table('billing_items')->where('kind', 'feature')->whereIn('code', $roles === [] ? [''] : array_keys($roles))
+            ->where('composition_role', 'other');
     }
 
     /** Whether a row is stored for the setting, readable or not (an unreadable one is staff's to fix). */
@@ -91,7 +101,7 @@ final class FillCatalogDefaults extends Command
         return DB::table('platform_settings')->where('group_name', CatalogSettings::GROUP)->where('key', AiCosting::KEY)->exists();
     }
 
-    /** @return array{0: list<string>, 1: AiCosting} */
+    /** @return array{0: array<string, 'base'|'task'>, 1: AiCosting} */
     private static function fromFile(): array
     {
         $raw = file_get_contents(database_path('seeders/data/billing-catalog.json'));
@@ -100,14 +110,17 @@ final class FillCatalogDefaults extends Command
             throw new RuntimeException('billing-catalog.json is missing or malformed');
         }
 
-        $codes = [];
+        $roles = [];
         foreach ($data['features'] as $feature) {
             $f = Cast::arr($feature);
-            if (($f['counts_as_task'] ?? false) === true) {
-                $codes[] = Cast::string($f['code']);
+            $role = $f['composition_role'] ?? null;
+            if ($role === 'base' || $role === 'task') {
+                $roles[mb_strtolower(Cast::string($f['code']))] = $role;
+            } elseif ($role !== 'other') {
+                throw new RuntimeException('billing-catalog.json gives '.Cast::string($f['code']).' no composition_role of base, task or other');
             }
         }
 
-        return [$codes, AiCosting::fromArray($data['ai_costing'])];
+        return [$roles, AiCosting::fromArray($data['ai_costing'])];
     }
 }

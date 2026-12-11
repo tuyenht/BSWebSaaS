@@ -3,7 +3,6 @@
 use App\Modules\Billing\Actions\QuoteOrder;
 use App\Modules\Billing\Exceptions\QuoteRefused;
 use App\Modules\Billing\Support\CatalogSettings;
-use Carbon\CarbonImmutable;
 use Database\Seeders\BillingCatalogSeeder;
 use Illuminate\Support\Facades\DB;
 
@@ -43,11 +42,11 @@ function qoRefusal(Closure $run): ?array
 }
 
 /** @return list<array{0: string, 1: int, 2: int, 3: int, 4: int}> code, quantity, unit, discount, net */
-function qoLines(array $items, ?int $months = null, ?CarbonImmutable $renewalAt = null): array
+function qoLines(array $items, ?int $months = null): array
 {
     return array_map(
         fn ($l): array => [$l->line->itemCode, $l->line->quantity, $l->line->unitPriceVnd, $l->line->discountVnd, $l->line->netVnd],
-        app(QuoteOrder::class)->handle($items, $months, 'vi', $renewalAt)->lines,
+        app(QuoteOrder::class)->handle($items, $months)->lines,
     );
 }
 
@@ -81,7 +80,6 @@ it('counts the items of one group together, and gives an item in no group no dis
             'items' => ['service.content.1' => 20, 'service.content.3' => 15, 'service.write' => 1],
             'commitment_months' => null,
             'discount_bp' => ['content_updates' => 1_000],
-            'renewal' => false,
         ])
         ->and($quote->pricingVersion)->toBe(CatalogSettings::version());
 });
@@ -98,11 +96,30 @@ it('lets the cap bound the bases added together', function (): void {
         ->and(qoLines(['service.content.1' => 35])[0][3])->toBe(924_000);                    // 12 %
 });
 
-it('renews with the steps meant for renewals, never a step for new buyers only', function (): void {
+it('gives a new buyer a step meant for new buyers only', function (): void {
     qoStep('quantity', 10, 1_500, 'new_only');
 
-    expect(qoLines(['service.content.1' => 12])[0][3])->toBe(396_000)                       // a new buyer: 15 %
-        ->and(qoLines(['service.content.1' => 12], null, CarbonImmutable::now()->addDay())[0][3])->toBe(132_000);   // a renewal: 5 %
+    expect(qoLines(['service.content.1' => 12])[0][3])->toBe(396_000);                      // 15 %
+});
+
+it('takes a commitment only when a group of the order offers a step for it, and 0 months as none', function (): void {
+    $order = fn (array $items, ?int $months): ?array => qoRefusal(fn () => app(QuoteOrder::class)->handle($items, $months));
+
+    expect(qoLines(['service.content.1' => 35], 0))->toBe(qoLines(['service.content.1' => 35]))
+        ->and(app(QuoteOrder::class)->handle(['service.content.1' => 35], 0)->composition['commitment_months'])->toBeNull()
+        ->and($order(['service.content.1' => 3], 6))->toBe([QuoteRefused::INVALID, ['field' => 'commitment_months']])        // the group offers 12 months only
+        ->and($order(['service.write' => 1], 12))->toBe([QuoteRefused::INVALID, ['field' => 'commitment_months']])          // in no group
+        ->and($order(['service.content.1' => 3], -1))->toBe([QuoteRefused::INVALID, ['field' => 'commitment_months']])
+        ->and($order(['service.content.1' => 3, 'service.write' => 1], 12))->toBeNull();
+});
+
+it('never applies a step on a basis the order does not give, even a step from 0', function (): void {
+    qoStep('commitment_months', 0, 300);                                                    // no commitment given
+    qoStep('task_count', 0, 400);                                                           // an order counts no tasks
+
+    expect(qoLines(['service.content.1' => 9])[0][3])->toBe(0)
+        ->and(qoLines(['service.content.1' => 10])[0][3])->toBe(110_000)                    // 5 %, the quantity step only
+        ->and(qoLines(['service.content.1' => 10], 12)[0][3])->toBe(220_000);               // 5 + 5 (12 months, the higher step)
 });
 
 it('refuses an order that cannot be bought, in plain words', function (): void {
@@ -117,6 +134,6 @@ it('refuses an order that cannot be bought, in plain words', function (): void {
         ->and($order(['service.build' => 1]))->toBe([QuoteRefused::NOT_PRICED, ['items' => ['service.build']]])         // «Từ»: its levels carry the prices
         ->and($order(['service.write' => 0]))->toBe([QuoteRefused::INVALID, ['items' => ['service.write']]])
         ->and($order(['service.write' => 10_001]))->toBe([QuoteRefused::INVALID, ['items' => ['service.write']]])
-        ->and($order(['service.write' => 1], 0))->toBe([QuoteRefused::INVALID, ['field' => 'commitment_months']])
+        ->and($order(['service.write' => 1], 37))->toBe([QuoteRefused::INVALID, ['field' => 'commitment_months']])
         ->and(__('billing.quote.refusal.below_minimum', ['min' => 3]))->toContain('3');
 });

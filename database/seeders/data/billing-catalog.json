@@ -19,7 +19,7 @@
   "base_images": 5,
   "images_per_task": 1
  },
- "counts_as_task_rule": "project/ai-quota.js:373 units(): a picked feature counts unless its group is the website base, or a capacity add-on (group scale) other than an extra language; features included in every plan are never picked, so they count as none",
+ "composition_role_rule": "project/ai-quota.js:184-185 PR_GROUPS: the group 'base' is «Nền website · chọn một», and :195-196 lp and intro are in it, so they are 'base' (a custom plan holds exactly one); :373 units(): a picked feature counts as a task unless its group is the website base, or a capacity add-on (group scale) other than an extra language, so those are 'task'; the rest (capacity add-ons, features included in every plan, which are never picked) are 'other'",
  "discount_groups": [
   {
    "key": "content_updates",
@@ -94,7 +94,7 @@
    "cost": 9000,
    "soon": false,
    "included": false,
-   "counts_as_task": false,
+   "composition_role": "base",
    "grants": {
     "site.pages_max": 1,
     "media.storage_mb": 1000,
@@ -116,7 +116,7 @@
    "cost": 14000,
    "soon": false,
    "included": false,
-   "counts_as_task": false,
+   "composition_role": "base",
    "grants": {
     "site.pages_max": 30,
     "media.storage_mb": 5000,
@@ -138,7 +138,7 @@
    "cost": 1000,
    "soon": false,
    "included": true,
-   "counts_as_task": false,
+   "composition_role": "other",
    "grants": {
     "contact.floating": true
    },
@@ -158,7 +158,7 @@
    "cost": 2000,
    "soon": false,
    "included": true,
-   "counts_as_task": false,
+   "composition_role": "other",
    "grants": {
     "module.contacts": true
    },
@@ -178,7 +178,7 @@
    "cost": 1000,
    "soon": false,
    "included": true,
-   "counts_as_task": false,
+   "composition_role": "other",
    "grants": {
     "tracking.integrations": true
    },
@@ -198,7 +198,7 @@
    "cost": 0,
    "soon": false,
    "included": true,
-   "counts_as_task": false,
+   "composition_role": "other",
    "grants": {},
    "text": {
     "vi": {
@@ -216,7 +216,7 @@
    "cost": 1000,
    "soon": false,
    "included": true,
-   "counts_as_task": false,
+   "composition_role": "other",
    "grants": {},
    "text": {
     "vi": {
@@ -234,7 +234,7 @@
    "cost": 1000,
    "soon": false,
    "included": true,
-   "counts_as_task": false,
+   "composition_role": "other",
    "grants": {
     "mail.platform_daily": 30
    },
@@ -254,7 +254,7 @@
    "cost": 0,
    "soon": false,
    "included": true,
-   "counts_as_task": false,
+   "composition_role": "other",
    "grants": {},
    "text": {
     "vi": {
@@ -272,7 +272,7 @@
    "cost": 0,
    "soon": false,
    "included": true,
-   "counts_as_task": false,
+   "composition_role": "other",
    "grants": {},
    "text": {
     "vi": {
@@ -290,7 +290,7 @@
    "cost": 3000,
    "soon": false,
    "included": false,
-   "counts_as_task": true,
+   "composition_role": "task",
    "grants": {
     "sections.news": true
    },
@@ -310,7 +310,7 @@
    "cost": 3000,
    "soon": false,
    "included": false,
-   "counts_as_task": true,
+   "composition_role": "task",
    "grants": {
     "sections.services": true
    },
@@ -330,7 +330,7 @@
    "cost": 3000,
    "soon": false,
    "included": false,
-   "counts_as_task": true,
+   "composition_role": "task",
    "grants": {
     "sections.projects": true
    },
@@ -350,7 +350,7 @@
    "cost": 6000,
    "soon": false,
    "included": false,
-   "counts_as_task": true,
+   "composition_role": "task",
    "grants": {
     "module.catalog": true,
     "media.storage_mb": 5000
@@ -371,7 +371,7 @@
    "cost": 2000,
    "soon": false,
    "included": false,
-   "counts_as_task": true,
+   "composition_role": "task",
    "grants": {
     "sections.jobs": true,
     "forms.cv": true
@@ -392,7 +392,7 @@
    "cost": 4000,
    "soon": false,
    "included": false,
-   "counts_as_task": true,
+   "composition_role": "task",
    "grants": {
     "sections.documents": true
    },
@@ -412,7 +412,7 @@
    "cost": 3000,
    "soon": true,
    "included": false,
-   "counts_as_task": true,
+   "composition_role": "task",
    "grants": {
     "sections.legal_documents": true
    },
@@ -432,7 +432,7 @@
    "cost": 4000,
    "soon": false,
    "included": false,
-   "counts_as_task": true,
+   "composition_role": "task",
    "grants": {
     "forms.attachments": true
    },
@@ -452,7 +452,7 @@
    "cost": 15000,
    "soon": true,
    "included": false,
-   "counts_as_task": true,
+   "composition_role": "task",
    "grants": {
     "contact.chat": true
    },
@@ -472,7 +472,7 @@
    "cost": 8000,
    "soon": true,
    "included": false,
-   "counts_as_task": true,
+   "composition_role": "task",
    "grants": {
     "module.orders": true
    },
@@ -492,7 +492,7 @@
    "cost": 1000,
    "soon": true,
    "included": false,
-   "counts_as_task": true,
+   "composition_role": "task",
    "grants": {
     "orders.coupons": true
    },
@@ -512,7 +512,7 @@
    "cost": 2000,
    "soon": false,
    "included": false,
-   "counts_as_task": true,
+   "composition_role": "task",
    "grants": {
     "workflow.editorial": true
    },
@@ -532,7 +532,7 @@
    "cost": 1000,
    "soon": false,
    "included": false,
-   "counts_as_task": true,
+   "composition_role": "task",
    "grants": {
     "rbac.custom_roles": true,
     "rbac.category_scopes": true
@@ -553,7 +553,7 @@
    "cost": 9000,
    "soon": false,
    "included": false,
-   "counts_as_task": true,
+   "composition_role": "task",
    "grants": {
     "locales.extra": 1
    },
@@ -573,7 +573,7 @@
    "cost": 1000,
    "soon": false,
    "included": false,
-   "counts_as_task": false,
+   "composition_role": "other",
    "grants": {
     "site.pages_max": 10
    },
@@ -593,7 +593,7 @@
    "cost": 2000,
    "soon": false,
    "included": false,
-   "counts_as_task": false,
+   "composition_role": "other",
    "grants": {
     "custom_domains.max": 1
    },
@@ -613,7 +613,7 @@
    "cost": 1000,
    "soon": false,
    "included": false,
-   "counts_as_task": false,
+   "composition_role": "other",
    "grants": {
     "media.storage_mb": 1000
    },
@@ -633,7 +633,7 @@
    "cost": 1000,
    "soon": false,
    "included": false,
-   "counts_as_task": false,
+   "composition_role": "other",
    "grants": {
     "users.max": 10
    },
@@ -653,7 +653,7 @@
    "cost": 0,
    "soon": false,
    "included": true,
-   "counts_as_task": false,
+   "composition_role": "other",
    "grants": {},
    "text": {
     "vi": {
