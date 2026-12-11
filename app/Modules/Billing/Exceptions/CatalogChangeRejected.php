@@ -23,7 +23,9 @@ use DomainException;
  * component_coming_soon (a «Sắp có» component for a plan on sale: `codes`) · in_plans_on_sale (a
  * component of a plan on sale cannot become «Sắp có»: `plans`) ·
  * same_moment (another row of the item or step starts at that very instant, written earlier in the
- * same transaction: never a schedule waiting, which is schedule_pending).
+ * same transaction: never a schedule waiting, which is schedule_pending) ·
+ * price_held_by_subscription, price_held_by_checkout (a scheduled price a subscription or a checkout holds
+ * is not cancelled: `code`).
  */
 final class CatalogChangeRejected extends DomainException
 {

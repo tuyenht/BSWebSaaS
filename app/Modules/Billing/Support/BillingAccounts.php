@@ -52,4 +52,21 @@ final readonly class BillingAccounts
             'updated_at' => CarbonImmutable::parse(Cast::string($row->updated_at)),
         ];
     }
+
+    /**
+     * The customer's client reference at this gateway, for a writer that has authorized its caller already
+     * (OpenCheckout sends it with a checkout); null when the customer has no account here or is in the
+     * trash. Never shown to anyone.
+     */
+    public function clientRef(int $tenantId): ?string
+    {
+        $ref = DB::table('billing_accounts as a')
+            ->join('tenants as t', 't.id', '=', 'a.tenant_id')
+            ->where('a.tenant_id', $tenantId)
+            ->whereNull('t.deleted_at')
+            ->where('a.gateway', $this->gateway->key())
+            ->value('a.gateway_client_ref');
+
+        return is_string($ref) ? $ref : null;
+    }
 }

@@ -39,4 +39,13 @@ final class CustomerBillingPolicy
         return $user->roles()->whereHas('permissions', $named)->exists()
             || $user->permissions()->where('name', self::PERMISSION)->exists();
     }
+
+    /**
+     * Opening a checkout for the current website: the same permission as reading what it pays. OpenCheckout
+     * asks it inside the website's tenancy, and refuses a support session and a closed platform switch itself.
+     */
+    public function pay(User $user): bool
+    {
+        return $this->view($user);
+    }
 }

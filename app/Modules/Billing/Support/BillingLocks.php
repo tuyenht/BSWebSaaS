@@ -1,0 +1,215 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Modules\Billing\Support;
+
+use App\Modules\Shared\Support\Cast;
+use Closure;
+use Illuminate\Support\Facades\DB;
+use LogicException;
+use stdClass;
+use Throwable;
+
+/**
+ * The one way a billing writer takes its locks and runs its transaction, so two writers never wait on
+ * each other in a circle:
+ *
+ *   items (ascending id, FOR KEY SHARE or FOR UPDATE) → subscription FOR UPDATE → checkout FOR UPDATE →
+ *   the bank reference (pg_advisory_xact_lock on 'billing_reference:' || gateway || ':' || reference, one
+ *   per transaction) → invoice.
+ *
+ * The catalog's writers lock an item and then its prices (CancelScheduledPrice), and the database guards
+ * of a subscription or checkout line lock the item and then the price too: items first keeps all of them
+ * in one order. A stage taken after a later one is a programming error (LogicException).
+ *
+ * run() opens the transaction itself (never inside another one: the gateway is called after it commits),
+ * checks it is READ COMMITTED (the guards re-read rows other transactions committed after a lock; at
+ * REPEATABLE READ they would not see them), and runs the whole closure again when PostgreSQL broke a
+ * deadlock by failing it (40P01), a few times, after a short random pause. Each run gets a fresh instance:
+ * no lock state outlives its transaction (Octane workers keep no request state).
+ */
+final class BillingLocks
+{
+    /** How many times run() tries a closure PostgreSQL failed on a deadlock. */
+    public const int ATTEMPTS = 3;
+
+    private const array STAGES = ['items' => 1, 'subscription' => 2, 'checkout' => 3, 'reference' => 4, 'invoice' => 5];
+
+    private int $stage = 0;
+
+    private int $lastItem = 0;
+
+    private function __construct() {}
+
+    /**
+     * @template T
+     *
+     * @param  Closure(self): T  $work
+     * @return T
+     */
+    public static function run(Closure $work, int $attempts = self::ATTEMPTS): mixed
+    {
+        if (DB::transactionLevel() > 0) {
+            throw new LogicException('A billing write opens its own transaction: call it outside any database transaction.');
+        }
+
+        for ($attempt = 1; ; $attempt++) {
+            try {
+                return DB::transaction(static function () use ($work): mixed {
+                    self::assertReadCommitted();
+
+                    return $work(new self);
+                });
+            } catch (Throwable $e) {
+                if ($attempt >= $attempts || ! BillingRefusal::deadlock($e)) {
+                    throw $e;
+                }
+                usleep(random_int(5_000, 20_000) * $attempt);
+            }
+        }
+    }
+
+    /** Refuses a transaction that is not READ COMMITTED. */
+    public static function assertReadCommitted(): void
+    {
+        $isolation = Cast::string(DB::scalar("select current_setting('transaction_isolation')"));
+        if ($isolation !== 'read committed') {
+            throw new LogicException("Billing writes run at READ COMMITTED, not {$isolation}.");
+        }
+    }
+
+    /**
+     * Locks the items $ids, in ascending id order: FOR KEY SHARE (their prices stay as they are: a price is
+     * scheduled or cancelled under the item's FOR UPDATE), or FOR UPDATE. A second call locks only ids above
+     * the first's.
+     *
+     * @param  list<int>  $ids
+     */
+    public function items(array $ids, bool $forUpdate = false): void
+    {
+        $ids = array_values(array_unique($ids));
+        sort($ids);
+        if ($ids === []) {
+            return;
+        }
+        $this->enter('items');
+        if ($ids[0] <= $this->lastItem) {
+            throw new LogicException('Items are locked in ascending id order, once each.');
+        }
+        $this->lastItem = $ids[count($ids) - 1];
+
+        $mode = $forUpdate ? 'FOR UPDATE' : 'FOR KEY SHARE';
+        $found = DB::select(
+            'select id from billing_items where id in ('.implode(',', array_fill(0, count($ids), '?')).") order by id {$mode}",
+            $ids,
+        );
+        if (count($found) !== count($ids)) {
+            throw new LogicException('An item to lock does not exist.');
+        }
+    }
+
+    /**
+     * Locks the items named $codes (compared without case), as items() does, before anything is read from
+     * them; a code no item has locks nothing (the quote that follows refuses it).
+     *
+     * @param  list<string>  $codes
+     * @return list<int> the ids locked, ascending
+     */
+    public function itemsByCode(array $codes, bool $forUpdate = false): array
+    {
+        if ($codes === []) {
+            return [];
+        }
+        $ids = array_values(array_map(
+            static fn (mixed $id): int => Cast::int($id),
+            DB::table('billing_items')->whereIn('code', $codes)->orderBy('id')->pluck('id')->all(), // citext
+        ));
+        $this->items($ids, $forUpdate);
+        sort($ids);
+
+        return $ids;
+    }
+
+    /** The website's plan subscription that has not ended, locked FOR UPDATE; null when it has none. */
+    public function sitePlanSubscription(int $siteId): ?stdClass
+    {
+        $this->enter('subscription');
+        $row = DB::selectOne(<<<'SQL'
+            select id, ulid, tenant_id, site_id, item_id, price_id, cycle, status, commitment_months
+            from subscriptions
+            where site_id = ? and kind = 'plan' and status in ('pending', 'active', 'past_due')
+            for update
+            SQL, [$siteId]);
+
+        return $row instanceof stdClass ? $row : null;
+    }
+
+    /** A subscription by its id or reference, locked FOR UPDATE; null when there is none. */
+    public function subscription(int|string $idOrUlid): ?stdClass
+    {
+        $this->enter('subscription');
+        $row = DB::selectOne(sprintf(<<<'SQL'
+            select id, ulid, tenant_id, site_id, item_id, kind, price_id, cycle, status, commitment_months
+            from subscriptions where %s = ?
+            for update
+            SQL, is_int($idOrUlid) ? 'id' : 'ulid'), [$idOrUlid]);
+
+        return $row instanceof stdClass ? $row : null;
+    }
+
+    /** A checkout by its id or reference, locked FOR UPDATE; null when there is none. */
+    public function checkout(int|string $idOrUlid): ?stdClass
+    {
+        $this->enter('checkout');
+        $row = DB::selectOne(sprintf(<<<'SQL'
+            select id, ulid, code, tenant_id, site_id, subscription_id, purpose, status, gateway, amount_vnd
+            from billing_checkouts where %s = ?
+            for update
+            SQL, is_int($idOrUlid) ? 'id' : 'ulid'), [$idOrUlid]);
+
+        return $row instanceof stdClass ? $row : null;
+    }
+
+    /**
+     * The checkouts of a subscription still waiting for payment, locked FOR UPDATE in id order: the open
+     * one, and every expired one (unpaid by its status, and still payable: a late transfer may pay it until
+     * it is cancelled).
+     *
+     * @return list<stdClass>
+     */
+    public function waitingCheckoutsOf(int $subscriptionId): array
+    {
+        $this->enter('checkout');
+        $rows = DB::select(<<<'SQL'
+            select id, ulid, code, purpose, status, amount_vnd from billing_checkouts
+            where subscription_id = ? and status in ('open', 'expired')
+            order by id
+            for update
+            SQL, [$subscriptionId]);
+
+        return array_values(array_filter($rows, static fn (mixed $row): bool => $row instanceof stdClass));
+    }
+
+    /**
+     * The bank reference lock the checkout and attention-item guards take too, so a payment and a transfer
+     * item with one reference run one after the other. One reference per transaction.
+     */
+    public function reference(string $gateway, string $reference): void
+    {
+        if ($this->stage >= self::STAGES['reference']) {
+            throw new LogicException('A billing write takes one bank reference per transaction.');
+        }
+        $this->enter('reference');
+        DB::select("select pg_advisory_xact_lock(hashtextextended('billing_reference:' || ? || ':' || ?, 0))", [$gateway, $reference]);
+    }
+
+    private function enter(string $stage): void
+    {
+        $order = self::STAGES[$stage];
+        if ($order < $this->stage) {
+            throw new LogicException("Billing locks are taken items → subscription → checkout → reference → invoice: {$stage} came too late.");
+        }
+        $this->stage = $order;
+    }
+}

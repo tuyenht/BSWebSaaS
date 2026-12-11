@@ -289,6 +289,14 @@ it('gives a commitment the step its group offers for it, and a basis the quote d
         ->and(qsRefusal(fn () => app(QuoteSiteComposition::class)->composition($features, 6)))->toBe([QuoteRefused::INVALID, ['field' => 'commitment_months']]);
 });
 
+it('no longer takes a commitment to a custom plan whose step in force now gives no discount', function (): void {
+    $features = ['feature.intro' => 1, 'feature.news' => 1, 'feature.svc' => 1];
+    qsStep('commitment_months', 12, 0);
+
+    expect(qsRefusal(fn () => app(QuoteSiteComposition::class)->composition($features, 12)))->toBe([QuoteRefused::INVALID, ['field' => 'commitment_months']])
+        ->and(app(QuoteSiteComposition::class)->composition($features, null)->totals['net'])->toBe(349_000);
+});
+
 it('raises a price under the floor to the floor when that still keeps a 60 % margin', function (): void {
     // a catalog built so the floor binds: no plan open, nothing costs the platform but 7 000 ₫ of AI, and
     // one task takes 50 % off

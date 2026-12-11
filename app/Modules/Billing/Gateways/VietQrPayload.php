@@ -39,7 +39,7 @@ final class VietQrPayload
     public const int PURPOSE_MAX = 25;
 
     /** The longest amount (ID 54): EMVCo Table 3.6. */
-    private const int AMOUNT_MAX = 13;
+    public const int AMOUNT_MAX = 13;
 
     /** The longest account number in the beneficiary template. */
     private const int ACCOUNT_MAX = 19;

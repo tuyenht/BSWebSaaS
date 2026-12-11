@@ -86,7 +86,8 @@ final readonly class DiscountSteps
 
     /**
      * The commitments, in months, $groups offer a step for (their `commitment_months` steps from 1 month
-     * on), in order: what a quote may be asked to commit to.
+     * on that give a discount), in order: what a quote may be asked to commit to. A step whose row in force
+     * gives 0 % offers nothing, so a commitment to it is no commitment the customer could be held to.
      *
      * @param  list<string>  $groups
      * @return list<int>
@@ -95,8 +96,8 @@ final readonly class DiscountSteps
     {
         $months = [];
         foreach ($groups as $group) {
-            foreach ($this->steps[mb_strtolower($group)]['commitment_months'] ?? [] as [$min]) {
-                if ($min >= 1) {
+            foreach ($this->steps[mb_strtolower($group)]['commitment_months'] ?? [] as [$min, $bp]) {
+                if ($min >= 1 && $bp > 0) {
                     $months[$min] = $min;
                 }
             }

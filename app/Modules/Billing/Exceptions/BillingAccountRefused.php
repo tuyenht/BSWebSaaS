@@ -35,4 +35,13 @@ final class BillingAccountRefused extends RuntimeException
     {
         return __('billing.account.refusal.'.$this->reason);
     }
+
+    /**
+     * The reason as the customer reads it on their own invoice-details form: a gateway conflict is the
+     * platform's to fix, so the customer is asked to contact support rather than «the technical team».
+     */
+    public function textForCustomer(): string
+    {
+        return $this->reason === self::GATEWAY_CONFLICT ? __('billing.account.refusal.gateway_conflict_customer') : $this->text();
+    }
 }

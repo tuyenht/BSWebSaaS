@@ -28,6 +28,12 @@ final readonly class BillingAccess
         }
     }
 
+    /** Whether $actor may change billing (platform.billing.manage), without throwing. */
+    public function allows(User $actor): bool
+    {
+        return $this->platform->isSuperAdmin($actor) || $this->platform->can($actor, 'platform.billing.manage');
+    }
+
     /** @throws AuthorizationException */
     public function authorizeView(User $actor): void
     {

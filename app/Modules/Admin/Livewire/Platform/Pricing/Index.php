@@ -1546,6 +1546,8 @@ final class Index extends Component
             'plan_has_customers' => __('admin.pricing_err_has_customers', ['plan' => $names([$d['plan'] ?? $this->writing])]),
             'plan_customers_lose_features' => __('admin.pricing_err_lose_features', ['list' => $names($d['plans'] ?? [$this->writing])]),
             'component_coming_soon' => __('admin.pricing_err_comp_soon', ['list' => $names($d['codes'] ?? [])]),
+            'price_held_by_subscription' => __('admin.pricing_err_held_subscription'),
+            'price_held_by_checkout' => __('admin.pricing_err_held_checkout'),
             default => __('admin.pricing_err_other'),
         };
 

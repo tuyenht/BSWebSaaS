@@ -242,6 +242,8 @@ it('refuses, in plain words, a client reference the gateway answered that anothe
 
     expect($refusal?->reason)->toBe(BillingAccountRefused::GATEWAY_CONFLICT)
         ->and($refusal?->text())->toBe(__('billing.account.refusal.gateway_conflict'))
+        ->and($refusal?->textForCustomer())->toBe(__('billing.account.refusal.gateway_conflict_customer'))
+        ->and(__('billing.account.refusal.gateway_conflict_customer'))->not->toBe('billing.account.refusal.gateway_conflict_customer')
         ->and(DB::table('billing_accounts')->where('tenant_id', 1)->exists())->toBeFalse()
         ->and(AuditLog::query()->count())->toBe(0);
 });
