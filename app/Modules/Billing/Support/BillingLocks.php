@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Billing\Support;
 
+use App\Modules\Billing\Exceptions\BillingRolledBack;
 use App\Modules\Shared\Support\Cast;
 use Closure;
 use Illuminate\Support\Facades\DB;
@@ -38,7 +39,14 @@ use Throwable;
  * checks it is READ COMMITTED (the guards re-read rows other transactions committed after a lock; at
  * REPEATABLE READ they would not see them), and runs the whole closure again when PostgreSQL broke a
  * deadlock by failing it (40P01), a few times, after a short random pause. Each run gets a fresh instance:
- * no lock state outlives its transaction (Octane workers keep no request state).
+ * no lock state outlives its transaction (Octane workers keep no request state). A writer that changes a
+ * website's own rows opens the transaction as that website's tenancy (Tenancy::enter, the outermost
+ * transaction: a statement that fails anywhere in it rolls back everything). Tenancy::enter rolls back
+ * quietly and returns the work's result when a failed statement was caught and swallowed inside it, so
+ * run() counts the work done only once the transaction has committed (BillingRolledBack otherwise).
+ *
+ * The websites' stage takes one website after another in ascending id (site()), as the customer's plan
+ * change and the resync of websites' plans take them.
  */
 final class BillingLocks
 {
@@ -55,27 +63,43 @@ final class BillingLocks
 
     private int $lastItem = 0;
 
+    private int $lastSite = 0;
+
     private function __construct() {}
 
     /**
      * @template T
      *
      * @param  Closure(self): T  $work
-     * @return T
+     * @param  (Closure(Closure(): T): T)|null  $open  opens the outermost transaction and runs the body in it
+     *                                                 (DB::transaction when null; Tenancy::enter for a website's own rows)
+     * @return T the work's result, once its transaction has committed (BillingRolledBack when the transaction
+     *           ended without committing, though nothing was thrown)
      */
-    public static function run(Closure $work, int $attempts = self::ATTEMPTS): mixed
+    public static function run(Closure $work, int $attempts = self::ATTEMPTS, ?Closure $open = null): mixed
     {
         if (DB::transactionLevel() > 0) {
             throw new LogicException('A billing write opens its own transaction: call it outside any database transaction.');
         }
+        $open ??= static function (Closure $body): mixed {
+            /** @var Closure(): mixed $body */
+            return DB::transaction($body);
+        };
 
         for ($attempt = 1; ; $attempt++) {
+            $committed = false;
             try {
-                return DB::transaction(static function () use ($work): mixed {
+                $result = $open(static function () use ($work, &$committed): mixed {
+                    if (DB::transactionLevel() !== 1) {
+                        throw new LogicException('A billing write runs in the one transaction its opener opened.');
+                    }
                     self::assertReadCommitted();
                     $locks = new self;
                     $result = $work($locks);
                     $locks->counters();
+                    DB::afterCommit(static function () use (&$committed): void {
+                        $committed = true;
+                    });
 
                     return $result;
                 });
@@ -84,7 +108,14 @@ final class BillingLocks
                     throw $e;
                 }
                 usleep(random_int(5_000, 20_000) * $attempt);
+
+                continue;
             }
+            if (! $committed) {
+                throw new BillingRolledBack;
+            }
+
+            return $result;
         }
     }
 
@@ -271,13 +302,28 @@ final class BillingLocks
     }
 
     /**
-     * Marks that a website's plan or feature values are written from here (SetSitePlan, OverrideSiteFeature
-     * through SiteComposition): the counters are moved first, and no billing row is locked after them.
+     * Marks that website $siteId's plan or feature values are written from here (SetSitePlan, OverrideSiteFeature
+     * through SiteComposition): the counters are moved first, and no billing row is locked after them. Several
+     * websites are taken in ascending id (the same website again is fine).
      */
-    public function site(): void
+    public function site(int $siteId): void
     {
+        if ($siteId < $this->lastSite) {
+            throw new LogicException('Websites are taken in ascending id order.');
+        }
         $this->counters();
         $this->enter('site');
+        $this->lastSite = $siteId;
+    }
+
+    /**
+     * Marks that a checkout's invoice (or what stands in for it while the buyer's details cannot be read) is
+     * written from here, the last stage: the counters are moved first.
+     */
+    public function invoice(): void
+    {
+        $this->counters();
+        $this->enter('invoice');
     }
 
     private function enter(string $stage): void

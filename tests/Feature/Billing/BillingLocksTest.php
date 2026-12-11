@@ -1,16 +1,19 @@
 <?php
 
+use App\Modules\Billing\Exceptions\BillingRolledBack;
 use App\Modules\Billing\Support\BillingLocks;
 use App\Modules\Billing\Support\BillingRefusal;
+use App\Modules\Tenancy\Context\Tenancy;
 use Database\Seeders\BillingCatalogSeeder;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 
 /*
- * The one way billing writes take their locks: a transaction of its own at READ COMMITTED, the locks in
- * one fixed order (items ascending → subscription → checkout → bank reference → the custom plan's sets →
- * invoice), one bank reference per transaction, and the whole transaction tried again when PostgreSQL
- * picks it as a deadlock victim.
+ * The one way billing writes take their locks: a transaction of its own at READ COMMITTED (opened as a
+ * website's tenancy when the write asks, and counted done only once it committed), the locks in one fixed
+ * order (items ascending → subscription → checkout → bank reference → the custom plan's sets → the
+ * websites ascending → invoice), one bank reference per transaction, and the whole transaction tried again
+ * when PostgreSQL picks it as a deadlock victim.
  */
 
 beforeEach(function (): void {
@@ -133,4 +136,45 @@ it('tries the whole transaction again when PostgreSQL picks it as a deadlock vic
         });
     })->toThrow(QueryException::class)
         ->and($tries)->toBe(1);                                                                 // any other error is not tried again
+});
+
+it('takes websites in ascending id order after the counters, and the invoice last', function (): void {
+    seedTenancy();
+
+    BillingLocks::run(function (BillingLocks $locks): void {
+        $locks->site(1);
+        $locks->site(2);
+        expect(fn () => $locks->site(1))->toThrow(LogicException::class, 'ascending');
+        $locks->invoice();
+        expect(fn () => $locks->site(2))->toThrow(LogicException::class, 'site');
+    });
+});
+
+it('opens its transaction as a website\'s tenancy when told to, and counts the work done only once it committed', function (): void {
+    seedTenancy();
+    $tenancy = app(Tenancy::class);
+    $open = fn (Closure $body): mixed => $tenancy->enter(1, $body);
+
+    $seen = BillingLocks::run(fn (): string => (string) DB::scalar("select current_setting('app.current_site_id')"), open: $open);
+    expect($seen)->toBe('1');
+
+    // a failed statement swallowed inside the work: the tenancy rolls the transaction back without a word
+    $runs = 0;
+    expect(function () use (&$runs, $open): void {
+        BillingLocks::run(function () use (&$runs): string {
+            $runs++;
+            DB::table('billing_items')->insert(['code' => 'bl.rolled', 'kind' => 'service', 'recurrence' => 'once', 'scope' => 'site']);
+            try {
+                DB::select('select 1/0');
+            } catch (QueryException) {
+            }
+
+            return 'done';
+        }, open: $open);
+    })->toThrow(BillingRolledBack::class)
+        ->and($runs)->toBe(1)
+        ->and(DB::table('billing_items')->where('code', 'bl.rolled')->exists())->toBeFalse();
+
+    expect(fn () => BillingLocks::run(fn (): null => null, open: fn (Closure $body): mixed => DB::transaction(fn () => DB::transaction($body))))
+        ->toThrow(LogicException::class, 'the one transaction its opener opened');
 });

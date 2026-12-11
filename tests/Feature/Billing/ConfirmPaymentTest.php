@@ -1,0 +1,401 @@
+<?php
+
+use App\Modules\Billing\Actions\CancelCheckout;
+use App\Modules\Billing\Actions\ConfirmPayment;
+use App\Modules\Billing\Actions\OpenCheckout;
+use App\Modules\Billing\Events\CheckoutPaid;
+use App\Modules\Billing\Exceptions\CheckoutRefused;
+use App\Modules\Billing\Notifications\PaymentReceived;
+use App\Modules\Billing\Support\CatalogSettings;
+use App\Modules\Billing\Support\ConfirmedPayment;
+use App\Modules\Billing\Support\OpenedCheckout;
+use App\Modules\Billing\Support\SiteComposition;
+use App\Modules\Billing\Support\TransferAccount;
+use App\Modules\Identity\Models\User;
+use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Tenancy\Context\Tenancy;
+use App\Modules\Tenancy\Models\SiteFeature;
+use App\Modules\Tenancy\Models\TenantHistory;
+use Database\Seeders\BillingCatalogSeeder;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Notifications\AnonymousNotifiable;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Str;
+
+/*
+ * Staff confirming a bank transfer for a checkout (ConfirmPayment), and what the payment applies
+ * (ApplyPaidCheckout): the checkout paid once, with the transfer's reference in one spelling; a website's
+ * first plan started, the website put on it and given what its custom plan gives, inside the website's
+ * tenancy, in the one transaction that marks it paid; the original invoice requested from the customer's
+ * invoice details at that moment; money that cannot pay the checkout recorded for staff; every refusal a
+ * plain reason that leaves the checkout unpaid. Run with the tenant assertion strict, on the starting
+ * catalog with the plans lpk and biz open, a bank account to receive the money and the customer's invoice
+ * details.
+ */
+
+const CP_RETURN = 'https://a.test/admin/thanh-toan';
+
+beforeEach(function (): void {
+    config(['tenancy.assert' => 'strict']);
+    cpReset();
+    $this->artisan('rbac:sync')->assertSuccessful();
+    app(TeamContext::class)->forget();
+    app(PlatformAccess::class)->forgetMemo();
+    (new BillingCatalogSeeder)->run();
+    DB::connection('pgsql_admin')->table('plans')->whereIn('key', ['lpk', 'biz'])->update(['is_active' => true]);
+    CatalogSettings::bumpVersion();
+    TransferAccount::tidy('970436', '0123456789', 'Công ty TNHH Bảo Sơn')->save();
+    DB::table('billing_accounts')->insert([
+        'tenant_id' => 1, 'gateway' => 'self', 'gateway_client_ref' => 'TENANT0000000000000000001', 'buyer_kind' => 'person',
+        'buyer_name' => 'Nguyễn Văn An', 'invoice_email' => 'an@anvinh.test',
+    ]);
+});
+
+afterEach(function (): void {
+    cpReset();
+});
+
+function cpReset(): void
+{
+    truncateRbac();
+    seedTenancy();
+    DB::connection('pgsql_admin')->statement('truncate tenant_history restart identity cascade');
+    deleteAllPlans();
+    $admin = DB::connection('pgsql_admin');
+    $admin->statement('truncate billing_discount_groups, audit_logs restart identity cascade');
+    $admin->table('platform_settings')->where('group_name', 'billing')->delete();
+}
+
+function cpStaff(): User
+{
+    $user = User::factory()->withAuthenticatorApp()->create();
+    app(PlatformAccess::class)->onPlatform(fn () => $user->assignRole('billing'));
+    app(PlatformAccess::class)->forgetMemo();
+
+    return $user->fresh() ?? $user;
+}
+
+/** Website $site's ready plan biz, opened by staff and waiting for payment. */
+function cpPlan(User $staff, string $site = 'SITEA000000000000000000001'): OpenedCheckout
+{
+    return app(OpenCheckout::class)->plan($staff, $site, 'plan.biz', 'monthly', CP_RETURN);
+}
+
+/** The reason $run is refused with, and what staff read; null when it goes through. */
+function cpRefusal(Closure $run): ?CheckoutRefused
+{
+    try {
+        $run();
+    } catch (CheckoutRefused $e) {
+        return $e;
+    }
+
+    return null;
+}
+
+function cpConfirm(User $staff, OpenedCheckout|string $checkout, int $vnd, string $ref, ?string $note = null): ConfirmedPayment
+{
+    return app(ConfirmPayment::class)->handle($staff, is_string($checkout) ? $checkout : $checkout->ulid, $vnd, $ref, $note);
+}
+
+/** @return object{status: string, gateway_ref: string|null, received_vnd: int|null, attention: string|null, applied: bool} */
+function cpCheckout(OpenedCheckout $opened): object
+{
+    $row = DB::table('billing_checkouts')->where('ulid', $opened->ulid)->first(['status', 'gateway_ref', 'received_vnd', 'attention', 'applied_at']);
+
+    return (object) ['status' => $row->status, 'gateway_ref' => $row->gateway_ref, 'received_vnd' => $row->received_vnd === null ? null : (int) $row->received_vnd,
+        'attention' => $row->attention, 'applied' => $row->applied_at !== null];
+}
+
+/** @return list<array{checkout: string, vnd: int, ref: string, resolution: string|null}> */
+function cpTransfers(): array
+{
+    return DB::table('billing_attention_items as i')->join('billing_checkouts as c', 'c.id', '=', 'i.checkout_id')->where('i.kind', 'transfer')->orderBy('i.id')
+        ->get(['c.code', 'i.received_vnd', 'i.bank_ref', 'i.resolution'])
+        ->map(fn (object $r): array => ['checkout' => $r->code, 'vnd' => (int) $r->received_vnd, 'ref' => $r->bank_ref, 'resolution' => $r->resolution])->all();
+}
+
+function cpPlanId(string $key): int
+{
+    return (int) DB::table('plans')->where('key', $key)->value('id');
+}
+
+it('refuses anyone without the right to manage billing, and changes nothing', function (): void {
+    $opened = cpPlan(cpStaff());
+    $member = User::factory()->create();
+
+    expect(fn () => cpConfirm($member, $opened, $opened->amountVnd, 'FT26345B'))->toThrow(AuthorizationException::class)
+        ->and(cpCheckout($opened)->status)->toBe('open')
+        ->and(DB::table('subscriptions')->value('status'))->toBe('pending');
+});
+
+it('starts a ready plan paid for: the checkout paid with the reference in one spelling, the plan running a month, the website on it, the invoice requested, the customer told', function (): void {
+    Event::fake([CheckoutPaid::class]);
+    Notification::fake();
+    $staff = cpStaff();
+    $opened = cpPlan($staff);
+
+    $done = cpConfirm($staff, $opened, $opened->amountVnd, " ft 263\u{00A0}45b\u{200B} ");
+
+    $subscription = DB::table('subscriptions')->first();
+    $invoice = DB::table('einvoices')->sole();
+    expect($done->result)->toBe(ConfirmedPayment::APPLIED)
+        ->and($done->invoiceRequested)->toBeTrue()
+        ->and(cpCheckout($opened))->toEqual((object) ['status' => 'paid', 'gateway_ref' => 'FT26345B', 'received_vnd' => $opened->amountVnd, 'attention' => null, 'applied' => true])
+        ->and($subscription->status)->toBe('active')
+        ->and((bool) DB::scalar("select current_period_end = current_period_start + interval '1 month' and current_period_start <= now() from subscriptions"))->toBeTrue()
+        ->and(DB::table('sites')->orderBy('id')->pluck('plan_id')->all())->toBe([cpPlanId('biz'), null])
+        ->and(TenantHistory::query()->where('kind', TenantHistory::KIND_PLAN_CHANGED)->count())->toBe(1)
+        ->and([$invoice->kind, $invoice->provider, $invoice->status])->toBe(['original', 'bkav', 'requested'])
+        ->and(json_decode($invoice->buyer_snapshot, true))->toBe(['buyer_kind' => 'person', 'buyer_name' => 'Nguyễn Văn An', 'invoice_email' => 'an@anvinh.test'])
+        ->and(DB::table('billing_attention_items')->count())->toBe(0)
+        ->and(DB::table('audit_logs')->where('action', 'billing.checkout.paid')->value('actor_id'))->toBe($staff->id);
+    Event::assertDispatchedTimes(CheckoutPaid::class, 1);
+    Event::assertDispatched(CheckoutPaid::class, fn (CheckoutPaid $e): bool => $e->checkoutUlid === $opened->ulid && $e->invoiceRequested);
+    Notification::assertSentOnDemand(PaymentReceived::class, function (PaymentReceived $mail, array $channels, AnonymousNotifiable $to) use ($opened): bool {
+        $text = implode(' ', $mail->toMail($to)->introLines);
+
+        return $to->routes['mail'] === 'an@anvinh.test' && str_contains($text, $opened->code) && str_contains($text, PaymentReceived::vnd($opened->amountVnd));
+    });
+});
+
+it('writes what a custom plan gives its website in the transaction that marks it paid, the website on the custom plan', function (): void {
+    $staff = cpStaff();
+    $opened = app(OpenCheckout::class)->composition($staff, 'SITEA000000000000000000001', ['feature.intro' => 1, 'feature.lang' => 1], null, 'monthly', CP_RETURN);
+
+    $done = cpConfirm($staff, $opened, $opened->amountVnd, 'FT26345C');
+
+    $own = app(Tenancy::class)->enter(1, fn (): array => SiteFeature::query()->pluck('reason', 'feature_key')->all());
+    expect($done->result)->toBe(ConfirmedPayment::APPLIED)
+        ->and($done->kept)->toBe([])
+        ->and($own)->toHaveKey('locales.extra')
+        ->and(array_unique(array_values($own)))->toBe([SiteComposition::REASON])
+        ->and(DB::table('sites')->where('id', 1)->value('plan_id'))->toBe(DB::table('billing_items')->where('is_composition', true)->value('plan_id'))
+        ->and(DB::table('subscription_item_sets')->pluck('state')->all())->toBe(['current']);
+});
+
+it('reports a value given by hand that hides what the plan gives, in the Audit staff list, never silently', function (): void {
+    $staff = cpStaff();
+    app(Tenancy::class)->enter(1, fn () => SiteFeature::query()->create([
+        'feature_key' => 'site.pages_max', 'value' => 999, 'reason' => 'Ưu đãi riêng', 'set_by' => (int) $staff->getKey(),
+    ]));
+    $opened = app(OpenCheckout::class)->composition($staff, 'SITEA000000000000000000001', ['feature.intro' => 1], null, 'monthly', CP_RETURN);
+
+    $done = cpConfirm($staff, $opened, $opened->amountVnd, 'FT26345D');
+
+    $kept = DB::table('audit_logs')->where('action', 'billing.site.values_kept')->sole();
+    expect($done->kept)->toBe(['site.pages_max'])
+        ->and(json_decode($kept->meta, true))->toMatchArray(['code' => $opened->code, 'keys' => ['site.pages_max']]);
+});
+
+it('marks a payment of more than is due as overpaid, and refuses less, leaving the checkout unpaid', function (): void {
+    $staff = cpStaff();
+    $opened = cpPlan($staff);
+
+    $refused = cpRefusal(fn () => cpConfirm($staff, $opened, $opened->amountVnd - 1, 'FT26345E'));
+    expect($refused?->reason)->toBe(CheckoutRefused::UNDERPAID)
+        ->and(cpCheckout($opened)->status)->toBe('open')
+        ->and(DB::table('subscriptions')->value('status'))->toBe('pending');
+
+    cpConfirm($staff, $opened, $opened->amountVnd + 50_000, 'FT26345E');
+    expect(cpCheckout($opened))->toEqual((object) ['status' => 'paid', 'gateway_ref' => 'FT26345E', 'received_vnd' => $opened->amountVnd + 50_000, 'attention' => 'overpaid', 'applied' => true]);
+});
+
+it('answers the same transfer confirmed again as applied already, and records another transfer for a paid checkout for staff', function (): void {
+    Notification::fake();
+    $staff = cpStaff();
+    $opened = cpPlan($staff);
+    cpConfirm($staff, $opened, $opened->amountVnd, 'FT26345F');
+
+    $again = cpConfirm($staff, $opened, $opened->amountVnd, 'ft 26345 f');
+    expect($again->result)->toBe(ConfirmedPayment::ALREADY_APPLIED)
+        ->and(DB::table('einvoices')->count())->toBe(1)
+        ->and(TenantHistory::query()->count())->toBe(1)
+        ->and(cpTransfers())->toBe([]);
+
+    $second = cpConfirm($staff, $opened, 20_000, 'FT99999');
+    expect($second->result)->toBe(ConfirmedPayment::RECORDED)
+        ->and(cpCheckout($opened)->gateway_ref)->toBe('FT26345F')
+        ->and(cpCheckout($opened)->received_vnd)->toBe($opened->amountVnd)
+        ->and(cpTransfers())->toBe([['checkout' => $opened->code, 'vnd' => 20_000, 'ref' => 'FT99999', 'resolution' => null]])
+        ->and(json_decode((string) DB::table('audit_logs')->where('action', 'billing.checkout.transfer_recorded')->value('meta'), true)['why'])->toBe('paid')
+        ->and(DB::table('einvoices')->count())->toBe(1);
+    Notification::assertSentOnDemandTimes(PaymentReceived::class, 1);
+});
+
+it('refuses a transfer that already paid another order, whatever its spacing or case, naming that order', function (): void {
+    $staff = cpStaff();
+    $first = cpPlan($staff);
+    $second = cpPlan($staff, 'SITEB000000000000000000001');
+    cpConfirm($staff, $first, $first->amountVnd, 'FT26345G');
+
+    $refused = cpRefusal(fn () => cpConfirm($staff, $second, $second->amountVnd, ' Ft 26345 g'));
+
+    expect($refused?->reason)->toBe(CheckoutRefused::REFERENCE_USED)
+        ->and($refused?->text())->toContain($first->code)
+        ->and(cpCheckout($second)->status)->toBe('open')
+        ->and(cpTransfers())->toBe([]);
+});
+
+it('records money for a cancelled order for staff: «paid_cancelled» once, one transfer item per transfer', function (): void {
+    $staff = cpStaff();
+    $opened = cpPlan($staff);
+    app(CancelCheckout::class)->handle($staff, $opened->ulid);
+
+    expect(cpConfirm($staff, $opened, $opened->amountVnd, 'FT1')->result)->toBe(ConfirmedPayment::RECORDED)
+        ->and(cpConfirm($staff, $opened, $opened->amountVnd, 'ft1')->result)->toBe(ConfirmedPayment::ALREADY_RECORDED)
+        ->and(cpConfirm($staff, $opened, 10_000, 'FT2')->result)->toBe(ConfirmedPayment::RECORDED);
+
+    expect(cpCheckout($opened))->toEqual((object) ['status' => 'cancelled', 'gateway_ref' => null, 'received_vnd' => null, 'attention' => 'paid_cancelled', 'applied' => false])
+        ->and(cpTransfers())->toBe([
+            ['checkout' => $opened->code, 'vnd' => $opened->amountVnd, 'ref' => 'FT1', 'resolution' => null],
+            ['checkout' => $opened->code, 'vnd' => 10_000, 'ref' => 'FT2', 'resolution' => null],
+        ])
+        ->and(DB::table('subscriptions')->value('status'))->toBe('cancelled')
+        ->and(DB::table('sites')->where('id', 1)->value('plan_id'))->toBeNull()
+        ->and(DB::table('audit_logs')->where('action', 'billing.checkout.transfer_recorded')->count())->toBe(2);
+});
+
+it('moves a transfer waiting on another order of the same customer to an order it pays in full, and refuses one it cannot', function (): void {
+    $staff = cpStaff();
+    $old = cpPlan($staff);
+    app(CancelCheckout::class)->handle($staff, $old->ulid);
+    cpConfirm($staff, $old, $old->amountVnd, 'FTMOVE');
+    cpConfirm($staff, $old, $old->amountVnd + 1, 'FTMORE');
+    $new = cpPlan($staff);
+
+    // the amount the transfer brought is what the new order must record: not another one
+    $refused = cpRefusal(fn () => cpConfirm($staff, $new, $new->amountVnd, 'FTMORE'));
+    expect($refused?->reason)->toBe(CheckoutRefused::REFERENCE_WAITING)
+        ->and($refused?->text())->toContain($old->code)
+        ->and(cpCheckout($new)->status)->toBe('open');
+
+    $done = cpConfirm($staff, $new, $new->amountVnd, 'FTMOVE');
+
+    expect($done->result)->toBe(ConfirmedPayment::APPLIED)
+        ->and(cpCheckout($new)->gateway_ref)->toBe('FTMOVE')
+        ->and(cpTransfers()[0])->toBe(['checkout' => $old->code, 'vnd' => $old->amountVnd, 'ref' => 'FTMOVE', 'resolution' => 'moved'])
+        ->and(DB::table('billing_attention_items')->where('bank_ref', 'FTMOVE')->value('resolved_by'))->toBe($staff->id)
+        ->and(json_decode((string) DB::table('audit_logs')->where('action', 'billing.checkout.paid')->value('meta'), true)['moved_from'])->toBe($old->code);
+});
+
+it('needs a note to use again a transfer once dismissed, and refuses one refunded', function (): void {
+    $staff = cpStaff();
+    $old = cpPlan($staff);
+    app(CancelCheckout::class)->handle($staff, $old->ulid);
+    cpConfirm($staff, $old, 5_000, 'FTDROP');
+    cpConfirm($staff, $old, 6_000, 'FTBACK');
+    DB::table('billing_attention_items')->where('bank_ref', 'FTDROP')->update(['resolution' => 'dismissed', 'resolved_by' => $staff->id, 'resolution_note' => 'Ghi nhầm đơn']);
+    DB::table('billing_attention_items')->where('bank_ref', 'FTBACK')->update(['resolution' => 'refunded', 'resolved_by' => $staff->id]);
+    $new = cpPlan($staff);
+
+    expect(cpRefusal(fn () => cpConfirm($staff, $new, $new->amountVnd, 'FTBACK'))?->reason)->toBe(CheckoutRefused::REFERENCE_SETTLED)
+        ->and(cpRefusal(fn () => cpConfirm($staff, $new, $new->amountVnd, 'FTDROP'))?->reason)->toBe(CheckoutRefused::REFERENCE_DISMISSED)
+        ->and(cpCheckout($new)->status)->toBe('open');
+
+    expect(cpConfirm($staff, $new, $new->amountVnd, 'FTDROP', '  Khách chuyển lại đúng mã  ')->result)->toBe(ConfirmedPayment::APPLIED)
+        ->and(json_decode((string) DB::table('audit_logs')->where('action', 'billing.checkout.paid')->value('meta'), true)['note'])->toBe('Khách chuyển lại đúng mã');
+});
+
+it('still applies the payment when the invoice details cannot be read into an invoice: no invoice, a buyer_details item for staff', function (): void {
+    Event::fake([CheckoutPaid::class]);
+    $staff = cpStaff();
+    $opened = cpPlan($staff);
+    DB::connection('pgsql_admin')->table('billing_accounts')->update(['buyer_name' => "\u{0001}"]);
+
+    $done = cpConfirm($staff, $opened, $opened->amountVnd, 'FT26345H');
+
+    expect($done->result)->toBe(ConfirmedPayment::APPLIED)
+        ->and($done->invoiceRequested)->toBeFalse()
+        ->and(cpCheckout($opened)->status)->toBe('paid')
+        ->and(DB::table('subscriptions')->value('status'))->toBe('active')
+        ->and(DB::table('einvoices')->count())->toBe(0)
+        ->and(DB::table('billing_attention_items')->where('kind', 'buyer_details')->value('created_by'))->toBe($staff->id)
+        ->and(DB::table('audit_logs')->where('action', 'billing.invoice.buyer_unreadable')->count())->toBe(1);
+    Event::assertDispatched(CheckoutPaid::class, fn (CheckoutPaid $e): bool => ! $e->invoiceRequested);
+});
+
+it('applies nothing for a plan whose subscription has ended: the money waits for staff', function (): void {
+    $staff = cpStaff();
+    $opened = cpPlan($staff);
+    DB::connection('pgsql_admin')->table('subscriptions')->update(['status' => 'cancelled']);
+
+    $done = cpConfirm($staff, $opened, $opened->amountVnd, 'FT26345I');
+
+    expect($done->result)->toBe(ConfirmedPayment::RECORDED)
+        ->and(cpCheckout($opened)->status)->toBe('open')
+        ->and(DB::table('sites')->where('id', 1)->value('plan_id'))->toBeNull()
+        ->and(cpTransfers())->toBe([['checkout' => $opened->code, 'vnd' => $opened->amountVnd, 'ref' => 'FT26345I', 'resolution' => null]])
+        ->and(json_decode((string) DB::table('audit_logs')->where('action', 'billing.checkout.transfer_recorded')->value('meta'), true)['why'])->toBe('ended');
+});
+
+it('rolls the whole payment back when what the plan gives cannot be written, and says why in plain words', function (): void {
+    Notification::fake();
+    $staff = cpStaff();
+    // a language written to the bought key by hand before it held only what is paid
+    app(Tenancy::class)->enter(1, fn () => SiteFeature::query()->create([
+        'feature_key' => 'locales.extra', 'value' => 2, 'reason' => 'Tặng', 'set_by' => (int) $staff->getKey(),
+    ]));
+    $opened = app(OpenCheckout::class)->composition($staff, 'SITEA000000000000000000001', ['feature.intro' => 1, 'feature.lang' => 1], null, 'monthly', CP_RETURN);
+
+    $refused = cpRefusal(fn () => cpConfirm($staff, $opened, $opened->amountVnd, 'FT26345J'));
+
+    expect($refused?->reason)->toBe(CheckoutRefused::BOUGHT_FOREIGN)
+        ->and($refused?->text())->toBe(__('billing.refusal.bought_foreign'))
+        ->and(cpCheckout($opened))->toEqual((object) ['status' => 'open', 'gateway_ref' => null, 'received_vnd' => null, 'attention' => null, 'applied' => false])
+        ->and(DB::table('subscriptions')->value('status'))->toBe('pending')
+        ->and(DB::table('sites')->where('id', 1)->value('plan_id'))->toBeNull()
+        ->and(DB::table('einvoices')->count())->toBe(0)
+        ->and(TenantHistory::query()->count())->toBe(0)
+        ->and(DB::table('audit_logs')->where('action', 'like', 'billing.checkout.%')->where('action', '<>', 'billing.checkout.opened')->count())->toBe(0);
+    Notification::assertNothingSent();
+});
+
+it('applies an order of services: paid and invoiced, no subscription changed', function (): void {
+    $staff = cpStaff();
+    $opened = app(OpenCheckout::class)->services($staff, 'SITEA000000000000000000001', ['service.write' => 1], null, CP_RETURN);
+
+    expect(cpConfirm($staff, $opened, $opened->amountVnd, 'FT26345K')->result)->toBe(ConfirmedPayment::APPLIED)
+        ->and(cpCheckout($opened)->status)->toBe('paid')
+        ->and(DB::table('subscriptions')->count())->toBe(0)
+        ->and(DB::table('einvoices')->count())->toBe(1)
+        ->and(DB::table('sites')->where('id', 1)->value('plan_id'))->toBeNull();
+});
+
+it('refuses what cannot be a transfer before anything is read: a reference not plain ASCII, an amount of nothing, an unknown order', function (string $ref, int $vnd, string $reason): void {
+    $staff = cpStaff();
+    $opened = cpPlan($staff);
+
+    expect(cpRefusal(fn () => cpConfirm($staff, $opened, $vnd, $ref))?->reason)->toBe($reason)
+        ->and(cpCheckout($opened)->status)->toBe('open');
+})->with([
+    'only spaces' => [" \u{00A0}\t", 100, CheckoutRefused::REFERENCE_INVALID],
+    'full-width letters' => ['ＦＴ１', 100, CheckoutRefused::REFERENCE_INVALID],
+    'too long' => [str_repeat('A', 81), 100, CheckoutRefused::REFERENCE_INVALID],
+    'nothing received' => ['FT1', 0, CheckoutRefused::AMOUNT_INVALID],
+    'more than a transfer carries' => ['FT1', 10_000_000_000_000, CheckoutRefused::AMOUNT_INVALID],
+]);
+
+it('refuses an unknown order, and one paid through a gateway that records its payments itself', function (): void {
+    $staff = cpStaff();
+    $opened = cpPlan($staff);
+    $item = (int) DB::table('billing_items')->insertGetId(['code' => 'cp.whmcs', 'kind' => 'service', 'recurrence' => 'once', 'scope' => 'site']);
+    $ulid = (string) Str::ulid();
+    DB::transaction(function () use ($item, $ulid): void {
+        $id = (int) DB::table('billing_checkouts')->insertGetId([
+            'ulid' => $ulid, 'code' => 'WHMCS00001', 'tenant_id' => 1, 'site_id' => 2, 'purpose' => 'service', 'net_vnd' => 100_000,
+            'vat_vnd' => 10_000, 'amount_vnd' => 110_000, 'pricing_version' => 1, 'status' => 'open', 'gateway' => 'whmcs', 'expires_at' => now()->addDays(3),
+        ]);
+        DB::table('billing_checkout_lines')->insert([
+            'checkout_id' => $id, 'item_id' => $item, 'label' => 'Dịch vụ', 'quantity' => 1, 'unit_price_vnd' => 100_000,
+            'net_vnd' => 100_000, 'tax_code' => 'vat', 'vat_rate_bp' => 1000,
+        ]);
+    });
+
+    expect(cpRefusal(fn () => cpConfirm($staff, (string) Str::ulid(), 100, 'FT1'))?->reason)->toBe(CheckoutRefused::CHECKOUT_NOT_FOUND)
+        ->and(cpRefusal(fn () => cpConfirm($staff, $ulid, 110_000, 'FT1'))?->reason)->toBe(CheckoutRefused::PAID_THROUGH_GATEWAY)
+        ->and(cpCheckout($opened)->status)->toBe('open');
+});
