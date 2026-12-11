@@ -776,15 +776,18 @@ it('pins the guards to the system catalog', function (): void {
 
 it('rolls back and builds again', function (): void {
     $migration = require database_path('migrations/2122_01_01_000000_create_billing_checkouts.php');
-    // the invoices hold checkouts, and 2124 replaces two of these guards: they go first and come back last
+    // the invoices and the attention items hold checkouts, and 2124 replaces two of these guards: they go
+    // first and come back last
     $invoices = require database_path('migrations/2123_01_01_000000_create_einvoices.php');
     $hardening = require database_path('migrations/2124_01_01_000000_harden_billing_guards.php');
-    $run = function (string $method) use ($migration, $invoices, $hardening): void {
+    $attention = require database_path('migrations/2125_01_01_000000_create_billing_attention_items.php');
+    $run = function (string $method) use ($migration, $invoices, $hardening, $attention): void {
         $default = DB::getDefaultConnection();
         DB::setDefaultConnection('pgsql_admin');
         try {
-            DB::transaction(function () use ($method, $migration, $invoices, $hardening): void {
+            DB::transaction(function () use ($method, $migration, $invoices, $hardening, $attention): void {
                 if ($method === 'down') {
+                    $attention->down();
                     $hardening->down();
                     $invoices->down();
                     $migration->down();
@@ -792,6 +795,7 @@ it('rolls back and builds again', function (): void {
                     $migration->up();
                     $invoices->up();
                     $hardening->up();
+                    $attention->up();
                 }
             });
         } finally {
@@ -815,6 +819,7 @@ it('rolls back and builds again', function (): void {
     DB::setDefaultConnection('pgsql_admin');
     $admin->beginTransaction();
     try {
+        $attention->down();
         $hardening->down();
         $invoices->down();
         $migration->down();

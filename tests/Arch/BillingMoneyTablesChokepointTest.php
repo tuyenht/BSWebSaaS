@@ -28,14 +28,17 @@ use Illuminate\Support\Facades\File;
  * and Blade (JavaScript, .sql files), database/factories and database/migrations, a model that sets its
  * table at run time (setTable) and SQL that is not inside a string token.
  *
- * The list holds the six tables of this series (a check below fails when a migration creates another
+ * The list holds the seven tables of this series (a check below fails when a migration creates another
  * table of the series that is not listed).
  */
 
 /** @return list<string> the tables only the Billing module may name */
 function moneyTables(): array
 {
-    return ['billing_accounts', 'subscriptions', 'subscription_items', 'billing_checkouts', 'billing_checkout_lines', 'einvoices'];
+    return [
+        'billing_accounts', 'subscriptions', 'subscription_items', 'billing_checkouts', 'billing_checkout_lines', 'einvoices',
+        'billing_attention_items',
+    ];
 }
 
 /** @return list<string> every table the migrations create */
@@ -223,7 +226,7 @@ it('lists tables that a migration creates', function (): void {
 it('lists every table of the money series that a migration creates', function (): void {
     $series = array_values(array_filter(
         moneyTablesMigrationsCreate(),
-        static fn (string $table): bool => preg_match('~^(?:billing_accounts|billing_checkouts?|billing_checkout_\w+|subscriptions?|subscription_\w+|einvoices?|einvoice_\w+)$~', $table) === 1,
+        static fn (string $table): bool => preg_match('~^(?:billing_accounts|billing_checkouts?|billing_checkout_\w+|billing_attention_\w+|subscriptions?|subscription_\w+|einvoices?|einvoice_\w+)$~', $table) === 1,
     ));
 
     expect(array_values(array_diff($series, moneyTables())))->toBe([]);
