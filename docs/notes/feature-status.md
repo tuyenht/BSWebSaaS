@@ -34,7 +34,7 @@ Nguồn: `PRICING.TRACE` trong canvas `project/ai-quota.js` (artifact b61448fc�
 
 ## Dịch vụ thêm đang «sắp có»
 
-- **Chuyển website cũ** (từ 3.990.000 ₫, một lần): mở bán khi lõi nhập + MCP xong thí điểm SGC, CPE (`docs/handoff/TT2.md` việc 2). Trước đó chỉ nhận theo báo giá làm tay.
+- **Chuyển website cũ** (phí khởi tạo 990.000 ₫ gồm 100 mục, rồi 3.000 / 2.000 ₫ mỗi mục; dùng website từ 12 tháng thì miễn phí khởi tạo và 200 mục đầu; owner 11/12 19:51): mở bán khi lõi nhập + MCP xong thí điểm SGC, CPE (`docs/handoff/TT2.md` việc 2). Trước đó chỉ nhận theo báo giá làm tay.
 
 - **Cài đo chuyển đổi và quảng cáo bám đuổi** (990.000 ₫, một lần): mở bán khi «Tích hợp & theo dõi» chạy đủ.
 

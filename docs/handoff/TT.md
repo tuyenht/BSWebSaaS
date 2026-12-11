@@ -24,5 +24,16 @@ Thứ tự đúng bảng §13.6 (PR 1 danh mục → PR 2 Action + port «Giá &
 - **Xong khi:** báo giá máy chủ cho kết quả trùng canvas `PRICING.quote` ở các cấu hình có 0, 1, 2, 3 ngôn ngữ thêm (test); khóa grant dịch lần đầu 50.000 chữ; PR merge theo luật §8 bước 9.
 
 ```
-Đọc docs/notes/billing-pricing-spec.md §13.11 và product-direction §4 (owner duyệt 11/12/2026 17:20). locales.extra: đơn vị đầu 199.000 ₫, từ đơn vị thứ hai 149.000 ₫/tháng (canvas project/ai-quota.js bản 1796984631-7d8a: priceNext + PRICING.featPrice). Cách lưu: dùng lại billing_discount_rules nếu biểu diễn được mà không đổi nghĩa luật giảm giá; phải thêm cột vào billing_item_prices thì comment COUNCIL vào #1312 rồi làm theo khuyến nghị. Test: giá gói tùy chỉnh và đơn mua thêm ngôn ngữ (thứ 1, 2, 3) trùng canvas; giá sàn không đổi. Dịch vụ «Chuyển website cũ» (3,99 / 6,99 / 14,99 tr / báo giá; đang sắp có) và mô tả mới của «Thiết kế giao diện riêng», «Tuyển dụng», «Thư viện tài liệu»: seeder lấy lại từ canvas khi tới bước dịch vụ.
+Đọc docs/notes/billing-pricing-spec.md §13.11 và product-direction §4 (owner duyệt 11/12/2026 17:20). locales.extra: đơn vị đầu 199.000 ₫, từ đơn vị thứ hai 149.000 ₫/tháng (canvas project/ai-quota.js bản 1796984631-7d8a: priceNext + PRICING.featPrice). Cách lưu: dùng lại billing_discount_rules nếu biểu diễn được mà không đổi nghĩa luật giảm giá; phải thêm cột vào billing_item_prices thì comment COUNCIL vào #1312 rồi làm theo khuyến nghị. Test: giá gói tùy chỉnh và đơn mua thêm ngôn ngữ (thứ 1, 2, 3) trùng canvas; giá sàn không đổi. Dịch vụ «Chuyển website cũ» (khởi tạo 990.000 ₫ gồm 100 mục, rồi 3.000 / 2.000 ₫ mỗi mục, miễn khởi tạo và 200 mục khi cam kết 12 tháng — spec §13.12, dùng chung cơ chế đơn giá theo bậc với ngôn ngữ; đang sắp có) và mô tả mới của «Thiết kế giao diện riêng», «Tuyển dụng», «Thư viện tài liệu»: seeder lấy lại từ canvas khi tới bước dịch vụ.
 ```
+
+## Việc 3. Chương trình và mã khuyến mại (owner 11/12/2026 19:51)
+
+- **Issue:** #1487 (báo cáo bằng comment vào đây)
+- **Điều kiện bắt đầu:** việc 2 đã xong (đơn giá theo bậc có trước, khuyến mại áp lên giá đó); vẫn theo luật một PR #1312 mở tại một thời điểm.
+- **Xong khi:** như mục «Xong khi» của #1487.
+
+```
+Làm issue #1487. Bước 1 COUNCIL: comment đề xuất lược đồ + 1 khuyến nghị vào #1487 rồi làm luôn (bảng D6 mới, tiền → PR tầng owner, review Opus + Fable 5.2). Dựa trên billing_checkouts, billing_discount_rules, subscriptions.commitment_months đã có; không dùng bảng coupons của cửa hàng khách. Màn hình chưa có bảng thiết kế: ghi «⏸ chờ owner thiết kế», chỉ làm Action, Policy, quy tắc, test. Áp được ngay chương trình «khách cũ của Bảo Sơn: miễn phí chuyển tới 500 mục khi duy trì 12 tháng, tới 30/06/2027» bằng seeder hoặc lệnh có Audit.
+```
+
