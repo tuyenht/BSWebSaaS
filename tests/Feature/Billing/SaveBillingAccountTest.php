@@ -1,0 +1,252 @@
+<?php
+
+use App\Modules\Audit\Models\AuditLog;
+use App\Modules\Billing\Actions\SaveBillingAccount;
+use App\Modules\Billing\Exceptions\BillingAccountRefused;
+use App\Modules\Billing\Support\BillingAccounts;
+use App\Modules\Identity\Models\User;
+use App\Modules\Rbac\Context\TeamContext;
+use App\Modules\Rbac\Support\PlatformAccess;
+use App\Modules\Shared\Billing\BillingCustomer;
+use App\Modules\Shared\Billing\CheckoutRequest;
+use App\Modules\Shared\Billing\CheckoutSession;
+use App\Modules\Shared\Billing\GatewayUnavailable;
+use App\Modules\Shared\Contracts\BillingGateway;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+use Tests\Fixtures\FakeBillingGateway;
+
+/*
+ * A customer's invoice details (SaveBillingAccount): checked field by field in plain words, built through
+ * BillingCustomer::forEntry() so only one spelling is stored, the gateway asked outside any transaction,
+ * then added — or, when the customer already has an account at this gateway (saved before, or by a save
+ * that won the race), loaded and changed in place. Platform staff with platform.billing.manage only.
+ */
+
+beforeEach(function (): void {
+    truncateRbac();
+    seedTenancy();
+    DB::connection('pgsql_admin')->statement('truncate audit_logs restart identity cascade');
+    $this->artisan('rbac:sync')->assertSuccessful();
+    app(TeamContext::class)->forget();
+    app(PlatformAccess::class)->forgetMemo();
+    $this->gateway = FakeBillingGateway::install();
+});
+
+function baccStaff(string $role = 'billing'): User
+{
+    $user = User::factory()->withAuthenticatorApp()->create();
+    app(PlatformAccess::class)->onPlatform(fn () => $user->assignRole($role));
+    app(PlatformAccess::class)->forgetMemo();
+
+    return $user->fresh() ?? $user;
+}
+
+/**
+ * @param  array<string, mixed>  $with
+ * @return array<string, mixed>
+ */
+function baccInput(array $with = []): array
+{
+    return [
+        'buyer_kind' => 'company', 'buyer_name' => 'Công ty TNHH An Vinh', 'tax_code' => '0101234567', 'address' => 'Số 1 Tràng Tiền, Hà Nội',
+        'invoice_email' => 'ketoan@anvinh.test', ...$with,
+    ];
+}
+
+/** @return array<string, mixed> the stored account of customer 1 */
+function baccStored(): array
+{
+    return (array) DB::table('billing_accounts')->where('tenant_id', 1)
+        ->first(['gateway', 'gateway_client_ref', 'buyer_kind', 'buyer_name', 'tax_code', 'address', DB::raw('invoice_email::text as invoice_email')]);
+}
+
+/**
+ * The field errors a save of $input raises.
+ *
+ * @param  array<string, mixed>  $input
+ * @return array<string, list<string>>
+ */
+function baccErrors(User $staff, array $input): array
+{
+    try {
+        app(SaveBillingAccount::class)->handle($staff, 'TENANT0000000000000000001', $input);
+    } catch (ValidationException $e) {
+        return $e->errors();
+    }
+
+    return [];
+}
+
+it('adds the account with the tidied buyer, then changes only what differs', function (): void {
+    $staff = baccStaff();
+
+    $first = app(SaveBillingAccount::class)->handle($staff, 'TENANT0000000000000000001', baccInput([
+        'buyer_name' => "  Công ty TNHH\tAn Vinh \u{00A0}", 'invoice_email' => ' ketoan@anvinh.test ',
+    ]));
+
+    expect($first)->toBe(['created' => true, 'changed' => ['buyer_kind', 'buyer_name', 'tax_code', 'address', 'invoice_email']])
+        ->and(baccStored())->toBe([
+            'gateway' => 'self', 'gateway_client_ref' => 'fake-TENANT0000000000000000001', 'buyer_kind' => 'company',
+            'buyer_name' => 'Công ty TNHH An Vinh', 'tax_code' => '0101234567', 'address' => 'Số 1 Tràng Tiền, Hà Nội',
+            'invoice_email' => 'ketoan@anvinh.test',
+        ])
+        ->and($this->gateway->customers['TENANT0000000000000000001']->buyerName)->toBe('Công ty TNHH An Vinh');
+
+    $again = app(SaveBillingAccount::class)->handle($staff, 'TENANT0000000000000000001', baccInput(['invoice_email' => 'hoadon@anvinh.test']));
+    $same = app(SaveBillingAccount::class)->handle($staff, 'TENANT0000000000000000001', baccInput(['invoice_email' => 'hoadon@anvinh.test']));
+
+    expect($again)->toBe(['created' => false, 'changed' => ['invoice_email']])
+        ->and($same)->toBe(['created' => false, 'changed' => []])
+        ->and(baccStored()['invoice_email'])->toBe('hoadon@anvinh.test')
+        ->and(DB::table('billing_accounts')->count())->toBe(1);
+
+    // one line per change, naming the fields, never the buyer's data
+    $trail = AuditLog::query()->orderBy('id')->get(['action', 'actor_label', 'meta']);
+    expect($trail->pluck('action')->all())->toBe(['billing.account.created', 'billing.account.updated'])
+        ->and($trail[1]->meta)->toEqual(['customer' => 'TENANT0000000000000000001', 'gateway' => 'self', 'fields' => ['invoice_email']])
+        ->and($trail[0]->actor_label)->toBe($staff->email)
+        ->and(json_encode($trail->pluck('meta')->all()))->not->toContain('An Vinh')->not->toContain('0101234567');
+});
+
+it('turns a company into a person and clears what a person need not give', function (): void {
+    $staff = baccStaff();
+    app(SaveBillingAccount::class)->handle($staff, 'TENANT0000000000000000001', baccInput());
+
+    $result = app(SaveBillingAccount::class)->handle($staff, 'TENANT0000000000000000001', [
+        'buyer_kind' => 'person', 'buyer_name' => 'Nguyễn Văn An', 'tax_code' => '', 'address' => '   ', 'invoice_email' => 'an@anvinh.test',
+    ]);
+
+    expect($result['changed'])->toBe(['buyer_kind', 'buyer_name', 'tax_code', 'address', 'invoice_email'])
+        ->and(baccStored())->toMatchArray(['buyer_kind' => 'person', 'tax_code' => null, 'address' => null]);
+});
+
+it('refuses each field in plain words', function (array $with, string $field, string $key): void {
+    expect(baccErrors(baccStaff(), baccInput($with)))->toBe([$field => [__($key, ['max' => match ($field) {
+        'buyer_name' => 255, 'address' => 400, default => 254,
+    }])]])
+        ->and(DB::table('billing_accounts')->count())->toBe(0)
+        ->and($this->gateway->customers)->toBe([]);
+})->with([
+    'no kind' => [['buyer_kind' => 'shop'], 'buyer_kind', 'billing.account.kind_required'],
+    'no name' => [['buyer_name' => ''], 'buyer_name', 'billing.account.name_required'],
+    'a name of spaces' => [['buyer_name' => " \u{00A0}\u{3000} "], 'buyer_name', 'billing.account.name_required'],
+    'a name of zero-width characters' => [['buyer_name' => "\u{200B}\u{200C}\u{200D}\u{FEFF}"], 'buyer_name', 'billing.account.name_required'],
+    'a name of a combining mark' => [['buyer_name' => "\u{0301}\u{2060}"], 'buyer_name', 'billing.account.name_required'],
+    'a name too long' => [['buyer_name' => str_repeat('ạ', 256)], 'buyer_name', 'billing.account.name_too_long'],
+    'a company without a tax code' => [['tax_code' => null], 'tax_code', 'billing.account.tax_code_required'],
+    'a tax code of 9 digits' => [['tax_code' => '010123456'], 'tax_code', 'billing.account.tax_code_shape'],
+    'a tax code with a space' => [['tax_code' => '0101 234567'], 'tax_code', 'billing.account.tax_code_shape'],
+    'a tax code of full-width digits' => [['tax_code' => '０１０１２３４５６７'], 'tax_code', 'billing.account.tax_code_shape'],
+    'a company without an address' => [['address' => "\u{200B}"], 'address', 'billing.account.address_required'],
+    'an address too long' => [['address' => str_repeat('a', 401)], 'address', 'billing.account.address_too_long'],
+    'no e-mail' => [['invoice_email' => ' '], 'invoice_email', 'billing.account.email_required'],
+    'an e-mail without a domain' => [['invoice_email' => 'ketoan@anvinh'], 'invoice_email', 'billing.account.email_shape'],
+    'an e-mail without @' => [['invoice_email' => 'ketoan.anvinh.test'], 'invoice_email', 'billing.account.email_shape'],
+    'an e-mail with a space' => [['invoice_email' => 'ke toan@anvinh.test'], 'invoice_email', 'billing.account.email_shape'],
+    'an e-mail with an accent' => [['invoice_email' => 'kếtoán@anvinh.test'], 'invoice_email', 'billing.account.email_shape'],
+    'an e-mail with a zero-width space' => [['invoice_email' => "ketoan\u{200B}@anvinh.test"], 'invoice_email', 'billing.account.email_shape'],
+    'two e-mails' => [['invoice_email' => 'a@anvinh.test,b@anvinh.test'], 'invoice_email', 'billing.account.email_shape'],
+    'an e-mail too long' => [['invoice_email' => str_repeat('a', 64).'@'.str_repeat('b', 63).'.'.str_repeat('c', 63).'.'.str_repeat('d', 63).'.test'], 'invoice_email', 'billing.account.email_too_long'],
+]);
+
+it('lets a person go without a tax code or an address, and refuses an address nobody can see', function (): void {
+    $staff = baccStaff();
+    $person = ['buyer_kind' => 'person', 'buyer_name' => 'Nguyễn Văn An', 'invoice_email' => 'an@anvinh.test'];
+
+    expect(baccErrors($staff, [...$person, 'address' => "\u{200B}\u{FEFF}"]))->toBe(['address' => [__('billing.account.address_invisible')]])
+        ->and(app(SaveBillingAccount::class)->handle($staff, 'TENANT0000000000000000001', $person)['created'])->toBeTrue()
+        ->and(baccStored())->toMatchArray(['buyer_kind' => 'person', 'tax_code' => null, 'address' => null]);
+});
+
+it('loads the account a save that ran at the same moment added, and changes it in place', function (): void {
+    $staff = baccStaff();
+    // the gateway answers while another save commits the customer's account first: our insert then
+    // meets (tenant_id, gateway) taken — the 23505 a plain insert would raise
+    app()->instance(BillingGateway::class, new class implements BillingGateway
+    {
+        public function key(): string
+        {
+            return 'self';
+        }
+
+        public function ensureCustomer(BillingCustomer $customer): string
+        {
+            DB::connection('pgsql_admin')->table('billing_accounts')->insert([
+                'tenant_id' => 1, 'gateway' => 'self', 'gateway_client_ref' => 'won-the-race', 'buyer_kind' => 'person',
+                'buyer_name' => 'Nguyễn Văn An', 'invoice_email' => 'an@anvinh.test',
+            ]);
+
+            return 'lost-the-race';
+        }
+
+        public function openCheckout(CheckoutRequest $request): CheckoutSession
+        {
+            throw new LogicException('not used');
+        }
+
+        public function cancelCheckout(string $checkoutUlid): void
+        {
+            throw new LogicException('not used');
+        }
+    });
+
+    $result = app(SaveBillingAccount::class)->handle($staff, 'TENANT0000000000000000001', baccInput(['invoice_email' => 'an@anvinh.test']));
+
+    expect($result)->toBe(['created' => false, 'changed' => ['buyer_kind', 'buyer_name', 'tax_code', 'address']])
+        ->and(DB::table('billing_accounts')->count())->toBe(1)
+        // who it belongs to and the gateway's reference never change
+        ->and(baccStored())->toMatchArray(['gateway_client_ref' => 'won-the-race', 'buyer_kind' => 'company', 'buyer_name' => 'Công ty TNHH An Vinh']);
+});
+
+it('writes nothing when the gateway does not answer, and says to try again later', function (): void {
+    $this->gateway->failNext(new GatewayUnavailable('timeout'));
+
+    $refusal = null;
+    try {
+        app(SaveBillingAccount::class)->handle(baccStaff(), 'TENANT0000000000000000001', baccInput());
+    } catch (BillingAccountRefused $e) {
+        $refusal = $e;
+    }
+
+    expect($refusal?->reason)->toBe(BillingAccountRefused::GATEWAY_UNAVAILABLE)
+        ->and($refusal?->text())->toBe(__('billing.account.refusal.gateway_unavailable'))
+        ->and(DB::table('billing_accounts')->count())->toBe(0)
+        ->and(AuditLog::query()->count())->toBe(0);
+});
+
+it('refuses an unknown customer, and a call inside a transaction before asking the gateway', function (): void {
+    $staff = baccStaff();
+
+    expect(fn () => app(SaveBillingAccount::class)->handle($staff, 'TENANT0000000000000000009', baccInput()))
+        ->toThrow(fn (BillingAccountRefused $e) => expect($e->reason)->toBe(BillingAccountRefused::CUSTOMER_NOT_FOUND))
+        ->and(fn () => DB::transaction(fn () => app(SaveBillingAccount::class)->handle($staff, 'TENANT0000000000000000001', baccInput())))
+        ->toThrow(LogicException::class)
+        ->and($this->gateway->customers)->toBe([])
+        ->and(DB::table('billing_accounts')->count())->toBe(0);
+});
+
+it('is for staff with platform.billing.manage only; support and billing staff may read the account', function (): void {
+    $billing = baccStaff();
+    $support = baccStaff('support');
+    $outsider = User::factory()->withAuthenticatorApp()->create();
+    $member = blockLibraryUser(1, 'owner'); // the website's owner is not platform staff
+
+    foreach ([$support, $outsider, $member] as $who) {
+        expect(fn () => app(SaveBillingAccount::class)->handle($who, 'TENANT0000000000000000001', baccInput()))->toThrow(AuthorizationException::class);
+    }
+    expect(DB::table('billing_accounts')->count())->toBe(0)
+        ->and($this->gateway->customers)->toBe([]);
+
+    app(SaveBillingAccount::class)->handle($billing, 'TENANT0000000000000000001', baccInput());
+
+    foreach ([$billing, $support] as $who) {
+        expect(app(BillingAccounts::class)->find($who, 'TENANT0000000000000000001'))
+            ->toMatchArray(['buyer_kind' => 'company', 'tax_code' => '0101234567', 'invoice_email' => 'ketoan@anvinh.test']);
+    }
+    foreach ([$outsider, $member] as $who) {
+        expect(fn () => app(BillingAccounts::class)->find($who, 'TENANT0000000000000000001'))->toThrow(AuthorizationException::class);
+    }
+    expect(app(BillingAccounts::class)->find($billing, 'TENANT0000000000000000009'))->toBeNull();
+});

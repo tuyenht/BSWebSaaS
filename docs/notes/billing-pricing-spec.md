@@ -322,10 +322,12 @@ Cột: `item_id` PK FK, `active_count` int CHECK ≥ 0, `updated_at`.
 | `billing_item_translations` | `SaveItemText`, `ApproveItemText`, `TranslateItemTexts` (job) | `platform.billing.manage` |
 | trang bảng giá (`platform_settings` nhóm `price_page`) | `SavePricePage` | `platform.billing.manage` |
 | `subscriptions`, `billing_checkouts`, `sites.plan_id`, bộ đếm | `OpenCheckout`, `ApplyPaidCheckout` (đường áp dụng duy nhất), `ChangeSitePlan`, `RenewDue` (lệnh) | khách: Policy của website + chủ tài khoản; nhân viên: `platform.billing.manage`; hệ thống: tác nhân hệ thống |
+| `billing_accounts` (thông tin người mua) | `SaveBillingAccount` (dựng người mua bằng `BillingCustomer::forEntry()`; arch test `BillingAccountWriterTest` giữ nó là đường ghi duy nhất) | `platform.billing.manage`; form của khách đến cùng màn hình của nó |
 | `billing_events` | `ReceiveGatewayEvent` | chữ ký của cổng |
 | `ai_credit_lots` | hàm `ai_credit_grant` (gọi từ `ApplyPaidCheckout`) và phần trừ trong `ai_usage_settle` | `ai_owner` |
 
-- Nhân viên hỗ trợ chỉ được xem (canvas G:259-262). Đề xuất thêm quyền `platform.billing.view` cho vai trò hỗ trợ và billing. Đây là thay đổi mô hình quyền, nên PR đó qua review Opus và Fable 5.2.
+- Nhân viên hỗ trợ chỉ được xem (canvas G:259-262): quyền `platform.billing.view` (vai trò `support` chỉ có quyền xem; vai trò `billing` có cả xem và `platform.billing.manage`), kiểm bằng `BillingAccess::authorizeView()`.
+- Phía website: quyền `billing.manage` («Thanh toán») để xem đơn, hóa đơn điện tử và trả tiền cho website. Mặc định chỉ chủ website có (mẫu `owner`); mẫu `admin` không có (`PermissionRegistry::ADMIN_EXCLUDED`); chủ giao được cho người khác trong «Nhóm quyền». Đọc qua `Billing\Support\CustomerBilling` (lọc `tenant_id` và `site_id` của website hiện tại, hóa đơn chỉ qua lần thu của nó) sau `CustomerBillingPolicy`. `rbac:sync` lúc triển khai thêm quyền cho các vai trò chủ website đã có, không cần migration.
 
 ### 2.4 Entitlement sau khi đổi
 - **Thứ tự đọc:** ghi đè của website (`site_features`) → gói của **website** (`sites.plan_id` → `plan_features`) → mặc định.

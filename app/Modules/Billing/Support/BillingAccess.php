@@ -9,9 +9,12 @@ use App\Modules\Rbac\Support\PlatformAccess;
 use Illuminate\Auth\Access\AuthorizationException;
 
 /**
- * Who may write the sales catalog (billing-pricing-spec §2.2, §2.3): platform staff holding
- * `platform.billing.manage`, or a super admin. The catalog is platform-wide (no site_id, no RLS), so
- * nothing in the database stops a write from the wrong hands: every catalog Action calls this first.
+ * Who may write the sales catalog and customers' billing (billing-pricing-spec §2.2, §2.3, §8 item 11):
+ * platform staff holding `platform.billing.manage`, or a super admin. Who may only read customers'
+ * orders, payments, billing accounts and e-invoices: staff holding `platform.billing.view` (the billing
+ * and support roles), or a super admin. These tables are platform-wide or carry a site_id with no RLS,
+ * so nothing in the database stops a read or a write from the wrong hands: every staff Action and
+ * reader calls one of these first.
  */
 final readonly class BillingAccess
 {
@@ -21,6 +24,14 @@ final readonly class BillingAccess
     public function authorize(User $actor): void
     {
         if (! $this->platform->isSuperAdmin($actor) && ! $this->platform->can($actor, 'platform.billing.manage')) {
+            throw new AuthorizationException;
+        }
+    }
+
+    /** @throws AuthorizationException */
+    public function authorizeView(User $actor): void
+    {
+        if (! $this->platform->isSuperAdmin($actor) && ! $this->platform->can($actor, 'platform.billing.view')) {
             throw new AuthorizationException;
         }
     }

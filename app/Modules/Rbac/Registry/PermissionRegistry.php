@@ -59,7 +59,20 @@ final class PermissionRegistry
         'roles.manage',
         'domains.view',
         'domains.manage',
+        // Paying for the website and reading its orders and e-invoices («Thanh toán»): the customer's
+        // money and the buyer's tax data, so only the website's owner holds it by default; the owner
+        // can give it to someone else (an accountant) in «Nhóm quyền». The website's admin does not
+        // take it with the rest (see ADMIN_EXCLUDED).
+        'billing.manage',
     ];
+
+    /**
+     * Tenant permissions the `admin` template leaves out of "every tenant permission": they stay with
+     * the owner unless the owner gives them away.
+     *
+     * @var list<string>
+     */
+    public const array ADMIN_EXCLUDED = ['billing.manage'];
 
     /** @var list<string> platform-scoped (Bảo Sơn operator) permissions */
     public const array PLATFORM_PERMISSIONS = [
@@ -73,6 +86,8 @@ final class PermissionRegistry
         'platform.site_types.manage',
         'platform.themes.manage',
         'platform.billing.manage',
+        // Reading customers' orders, payments, billing accounts and e-invoices without changing them.
+        'platform.billing.view',
         'platform.users.manage',
         'platform.audit.view',
     ];
@@ -168,9 +183,10 @@ final class PermissionRegistry
             'super_admin' => ['level' => 100, 'permissions' => '*'],
             'support' => ['level' => 50, 'permissions' => [
                 'platform.tenants.view', 'platform.sites.view', 'platform.audit.view', 'platform.sites.impersonate',
+                'platform.billing.view',
             ]],
             'billing' => ['level' => 40, 'permissions' => [
-                'platform.billing.manage', 'platform.tenants.view',
+                'platform.billing.manage', 'platform.billing.view', 'platform.tenants.view',
             ]],
         ];
     }
@@ -212,7 +228,7 @@ final class PermissionRegistry
     {
         return [
             'owner' => ['level' => 90, 'permissions' => '*'],
-            'admin' => ['level' => 70, 'permissions' => self::TENANT_PERMISSIONS],
+            'admin' => ['level' => 70, 'permissions' => array_values(array_diff(self::TENANT_PERMISSIONS, self::ADMIN_EXCLUDED))],
             'editor' => ['level' => 50, 'permissions' => [
                 'entries.view', 'entries.create', 'entries.edit.any', 'entries.delete.any',
                 'entries.submit', 'entries.review', 'entries.approve', 'entries.publish',
