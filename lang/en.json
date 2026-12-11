@@ -10866,6 +10866,7 @@
     "billing.invoice.refusal.lookup_code_invalid": "The lookup code is not valid: only unaccented letters, digits and signs, no spaces, at most 40 characters. Please copy it again from Bkav.",
     "billing.invoice.refusal.lookup_url_invalid": "The lookup link must start with https:// and contain no spaces (at most 500 characters). Please copy it again from Bkav.",
     "billing.invoice.refusal.issued_in_future": "The issue time is later than now. Please check the date, and that the time is Vietnam time as Bkav shows it.",
+    "billing.invoice.refusal.issued_before_paid": "The issue time is earlier than the payment of this order. Please check the date, and that the time is Vietnam time as Bkav shows it.",
     "billing.invoice.refusal.number_taken": "This series and number are already recorded on another invoice. Please check them on Bkav.",
     "billing.invoice.refusal.already_corrected": "This invoice has already been corrected once, so it cannot be corrected again. If it is still wrong, request a replacement or an adjustment invoice.",
     "billing.invoice.refusal.nothing_to_correct": "Nothing changed: the values typed are the ones the invoice already has.",

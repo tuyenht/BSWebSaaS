@@ -15,6 +15,7 @@ use Throwable;
  * correct it once, or request a replacement or an adjustment) · not_issued (filling in or correcting needs
  * an issued invoice) · series_invalid · number_invalid · lookup_code_invalid · lookup_url_invalid ·
  * issued_in_future (the issue time is more than 5 minutes ahead: read in the wrong time zone?) ·
+ * issued_before_paid (the issue time is before the minute the order was paid: the wrong zone or day?) ·
  * number_taken (that series and number are on another invoice already) · already_corrected (the one
  * correction was used) · nothing_to_correct · lookup_given (the lookup code or link is there already: a
  * change is the correction) · nothing_to_fill · not_failed (only a failed invoice is asked again) ·
@@ -40,6 +41,8 @@ final class InvoiceRefused extends RuntimeException
     public const string LOOKUP_URL_INVALID = 'lookup_url_invalid';
 
     public const string ISSUED_IN_FUTURE = 'issued_in_future';
+
+    public const string ISSUED_BEFORE_PAID = 'issued_before_paid';
 
     public const string NUMBER_TAKEN = 'number_taken';
 

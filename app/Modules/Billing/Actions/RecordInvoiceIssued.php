@@ -25,7 +25,8 @@ use Illuminate\Auth\Access\AuthorizationException;
  * What staff type is put in one spelling (InvoiceDesk) and refused with a plain reason otherwise; an issue
  * time more than 5 minutes ahead is refused (a time read in the wrong zone). Under the checkout's and the
  * invoice's locks (InvoiceLocks) the invoice must be requested or failed: an issued one is refused
- * (already_issued), its number is never typed again. A series and number already on another invoice is
+ * (already_issued), its number is never typed again; and an issue time before the minute the order was
+ * paid is refused (issued_before_paid: the wrong zone or day, which the frozen issue time would keep). A series and number already on another invoice is
  * number_taken. One Audit line names the person with what they typed, the lookup code and link included;
  * after the commit the customer is e-mailed the invoice.
  */
@@ -42,14 +43,16 @@ final readonly class RecordInvoiceIssued
     {
         $this->support->forbid();
         $this->access->authorize($actor);
+        $at = InvoiceDesk::issuedAt($issuedAt);
         $result = new EInvoiceResult(EInvoiceStatus::Issued, null, InvoiceDesk::series($series), InvoiceDesk::number($number),
-            InvoiceDesk::lookupCode($lookupCode), InvoiceDesk::lookupUrl($lookupUrl), InvoiceDesk::issuedAt($issuedAt));
+            InvoiceDesk::lookupCode($lookupCode), InvoiceDesk::lookupUrl($lookupUrl), $at);
 
-        InvoiceLocks::run(static function (InvoiceLocks $locks) use ($actor, $invoiceUlid, $result): void {
+        InvoiceLocks::run(static function (InvoiceLocks $locks) use ($actor, $invoiceUlid, $result, $at): void {
             $invoice = $locks->invoice($invoiceUlid) ?? throw new InvoiceRefused(InvoiceRefused::INVOICE_NOT_FOUND);
             if ($invoice->status === 'issued') {
                 throw new InvoiceRefused(InvoiceRefused::ALREADY_ISSUED);
             }
+            InvoiceDesk::notBeforePaid(Cast::int($invoice->checkout_id), $at);
             $locks->issue($invoice, $result, $actor);
             InvoiceDesk::audit($actor, 'billing.invoice.issued', [
                 'invoice' => $invoiceUlid, 'code' => InvoiceDesk::code(Cast::int($invoice->checkout_id)), 'series' => $result->series,

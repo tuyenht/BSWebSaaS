@@ -10866,6 +10866,7 @@
     "billing.invoice.refusal.lookup_code_invalid": "查询码不正确：只能包含不带声调的字母、数字和符号，不含空格，最多 40 个字符。请从 Bkav 重新复制。",
     "billing.invoice.refusal.lookup_url_invalid": "查询链接必须以 https:// 开头且不含空格（最多 500 个字符）。请从 Bkav 重新复制。",
     "billing.invoice.refusal.issued_in_future": "开具时间晚于当前时间。请检查日期，以及时间是否为 Bkav 显示的越南时间。",
+    "billing.invoice.refusal.issued_before_paid": "开具时间早于该订单的付款时间。请检查日期，以及时间是否为 Bkav 显示的越南时间。",
     "billing.invoice.refusal.number_taken": "该发票代码和号码已记录在另一张发票上。请在 Bkav 上核对。",
     "billing.invoice.refusal.already_corrected": "这张发票已更正过一次，不能再更正。如果仍有错误，请申请替换发票或调整发票。",
     "billing.invoice.refusal.nothing_to_correct": "没有任何更改：输入的信息与发票现有信息相同。",

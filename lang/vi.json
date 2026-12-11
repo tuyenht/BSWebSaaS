@@ -10866,6 +10866,7 @@
     "billing.invoice.refusal.lookup_code_invalid": "Mã tra cứu chưa đúng: chỉ gồm chữ không dấu, chữ số và ký hiệu, không có khoảng trắng, tối đa 40 ký tự. Vui lòng chép lại từ Bkav.",
     "billing.invoice.refusal.lookup_url_invalid": "Đường dẫn tra cứu phải bắt đầu bằng https:// và không có khoảng trắng (tối đa 500 ký tự). Vui lòng chép lại từ Bkav.",
     "billing.invoice.refusal.issued_in_future": "Thời điểm xuất hóa đơn muộn hơn hiện tại. Vui lòng kiểm tra ngày, và giờ theo giờ Việt Nam như Bkav hiển thị.",
+    "billing.invoice.refusal.issued_before_paid": "Thời điểm xuất hóa đơn sớm hơn lúc đơn này được thanh toán. Vui lòng kiểm tra ngày, và giờ theo giờ Việt Nam như Bkav hiển thị.",
     "billing.invoice.refusal.number_taken": "Ký hiệu và số này đã được ghi cho một hóa đơn khác. Vui lòng kiểm tra lại trên Bkav.",
     "billing.invoice.refusal.already_corrected": "Hóa đơn này đã được sửa một lần nên không sửa được nữa. Nếu vẫn sai, hãy yêu cầu hóa đơn thay thế hoặc điều chỉnh.",
     "billing.invoice.refusal.nothing_to_correct": "Không có gì thay đổi: thông tin vừa nhập giống thông tin hóa đơn đang có.",
