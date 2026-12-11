@@ -10836,7 +10836,7 @@
     "billing.refusal.reference_waiting": "This transfer is waiting to be handled on order :code. It can only be moved to another order of the same customer for exactly the amount received; otherwise, handle it on order :code.",
     "billing.refusal.reference_settled": "This transfer was already handled on order :code (refunded or moved to another order). Please check the transaction reference.",
     "billing.refusal.reference_dismissed": "This transfer was once recorded by mistake and dismissed. To use this reference again, please add a note saying why.",
-    "billing.refusal.not_payable_here": "Payments for renewals, upgrades and add-ons cannot be recorded here yet. Please tell the technical team.",
+    "billing.refusal.not_payable_here": "Payments for renewals cannot be recorded here yet. Please tell the technical team.",
     "billing.refusal.bought_foreign": "The plan could not be applied: this website's extra languages bought were once entered by hand. Please ask the technical team to move them to «Gift languages», then try again. The order is still unpaid.",
     "billing.refusal.not_applied": "This payment was not recorded: applying the plan failed, so nothing was changed. Please try again; if it still fails, tell the technical team.",
     "billing.refusal.paid_through_gateway": "This order is paid through the external billing system, which records the payment itself. There is nothing to confirm here.",
@@ -10912,5 +10912,12 @@
     "billing.quote.refusal.below_minimum": "This service is ordered at least :min items at a time. Please add more items.",
     "billing.quote.refusal.below_floor": "This combination cannot be sold at an online price. Please contact us for a quote, or choose a ready plan.",
     "billing.quote.refusal.catalog_changing": "The price list is being updated right now. Please try again in a moment.",
-    "billing.quote.refusal.too_large": "This order is too large to place online. Please contact us."
+    "billing.quote.refusal.too_large": "This order is too large to place online. Please contact us.",
+    "billing.refusal.plan_not_running": "This website has no plan running in a paid period to change. Buy a plan, or pay the renewal first.",
+    "billing.refusal.not_an_upgrade": "The plan you chose costs no more than the current one, or it removes part of your custom plan. Moving to a smaller plan or removing features takes effect from the next period.",
+    "billing.refusal.two_tax_rates": "These two plans are taxed at different rates, so the difference cannot be worked out automatically. Please ask support to change the plan for you.",
+    "billing.refusal.plan_changed": "The current plan changed while the order was being made. Please try again.",
+    "billing.refusal.nothing_added": "The new custom plan adds nothing to the current one. Please add a feature or raise a quantity.",
+    "billing.refusal.period_ending": "The current period is about to end, so the difference for the days left cannot be worked out. Please change the plan once the next period has started.",
+    "billing.change.line": "Upgrade to :plan (:left of :total days left in the period)"
 }

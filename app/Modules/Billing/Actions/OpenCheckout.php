@@ -170,22 +170,7 @@ final readonly class OpenCheckout
         }
 
         return $this->open($actor, $site, $codes,
-            function (array $locked) use ($features, $commitmentMonths, $cycle, $locale): Quote {
-                $quote = $this->plans->composition($features, $commitmentMonths, $cycle, $locale);
-                foreach ($quote->lines as $line) {
-                    if (! in_array($line->itemId, $locked, true)) {
-                        // it became another ready plan since it was first priced
-                        throw new QuoteRefused(QuoteRefused::CATALOG_CHANGING);
-                    }
-                }
-                // the plan it is priced through gave the price, so its price row must be held still too
-                $via = $quote->composition['priced_as'] ?? null;
-                if (is_string($via) && ! in_array(Cast::int(DB::table('billing_items')->where('code', $via)->value('id')), $locked, true)) {
-                    throw new QuoteRefused(QuoteRefused::CATALOG_CHANGING);
-                }
-
-                return $quote;
-            },
+            fn (array $locked): Quote => self::pricedUnder($this->plans->composition($features, $commitmentMonths, $cycle, $locale), $locked),
             static function (BillingLocks $locks, Quote $quote) use ($actor, $site, $cycle, $custom): array {
                 if (self::exactPlan($quote) !== null) {
                     $line = $quote->lines[0];
@@ -225,10 +210,56 @@ final readonly class OpenCheckout
     }
 
     /**
+     * A change of what the website's running plan holds, paid now (ChangeSitePlan alone calls it): who may,
+     * the gateway, the one transaction and what follows the commit as for every checkout. $plan is given the
+     * website once the actor may pay for it, and answers the item codes to lock, how to price under those
+     * locks, and the change: the subscription locked and checked, the bill (the holds' `bill`, priced
+     * from the quote and what the subscription holds), the set the change waits as, and when the checkout
+     * expires (the holds' `expires_at`: the moment its days were counted from, never later than OPEN_DAYS).
+     *
+     * @param  Closure(array{id: int, tenant: int}): array{0: list<string>, 1: Closure(list<int>): Quote, 2: Closure(BillingLocks, Quote): array{purpose: string, subscription: int|null, cycle: string|null, replaced: list<string>, set: array{words: int, images: int, staged?: list<QuoteLine>}|null, bill?: Quote, expires_at?: string}}  $plan
+     *
+     * @throws AuthorizationException
+     * @throws CheckoutRefused
+     * @throws QuoteRefused
+     */
+    public function change(User $actor, string $siteUlid, Closure $plan, string $returnUrl, string $locale = 'vi'): OpenedCheckout
+    {
+        $site = $this->authorizedSite($actor, $siteUlid);
+        [$codes, $price, $change] = $plan($site);
+
+        return $this->open($actor, $site, $codes, $price, $change, $returnUrl, $locale);
+    }
+
+    /**
+     * $quote, a custom composition priced again under the item locks $locked, once every item it prices
+     * (its lines, and the ready plan it is priced through, whose price row gave the price) is among them;
+     * refused as the catalog changing (to be tried again) when it became another ready plan meanwhile.
+     *
+     * @param  list<int>  $locked
+     *
+     * @throws QuoteRefused catalog_changing
+     */
+    public static function pricedUnder(Quote $quote, array $locked): Quote
+    {
+        foreach ($quote->lines as $line) {
+            if (! in_array($line->itemId, $locked, true)) {
+                throw new QuoteRefused(QuoteRefused::CATALOG_CHANGING);
+            }
+        }
+        $via = $quote->composition['priced_as'] ?? null;
+        if (is_string($via) && ! in_array(Cast::int(DB::table('billing_items')->where('code', $via)->value('id')), $locked, true)) {
+            throw new QuoteRefused(QuoteRefused::CATALOG_CHANGING);
+        }
+
+        return $quote;
+    }
+
+    /**
      * @param  array{id: int, tenant: int}  $site
      * @param  list<string>  $codes  the item codes to lock before pricing
      * @param  Closure(list<int>): Quote  $price  priced under the item locks (given the ids locked)
-     * @param  Closure(BillingLocks, Quote): array{purpose: string, subscription: int|null, cycle: string|null, replaced: list<string>, set: array{words: int, images: int}|null}  $subscribe
+     * @param  Closure(BillingLocks, Quote): array{purpose: string, subscription: int|null, cycle: string|null, replaced: list<string>, set: array{words: int, images: int, staged?: list<QuoteLine>}|null, bill?: Quote, expires_at?: string}  $subscribe
      */
     private function open(User $actor, array $site, array $codes, Closure $price, Closure $subscribe, string $returnUrl, string $locale): OpenedCheckout
     {
@@ -251,6 +282,14 @@ final readonly class OpenCheckout
                 $clientRef = $this->checkBeforeInsert($site, $quote);
                 $pending = self::pending($lines);
                 $holds = $subscribe($locks, $quote);
+                // a plan change bills what it costs for the rest of the period, not the quote of what it buys
+                $bill = $holds['bill'] ?? null;
+                if ($bill !== null) {
+                    $this->checkBeforeInsert($site, $bill);
+                    $quote = $bill;
+                    $lines = $bill->lines;
+                    usort($lines, static fn (QuoteLine $a, QuoteLine $b): int => $a->itemId <=> $b->itemId);
+                }
 
                 return [...$this->insert($locks, $actor, $site, $quote, $lines, $pending, $holds, $clientRef, $returnUrl, $locale), $holds['replaced']];
             });
@@ -334,7 +373,7 @@ final readonly class OpenCheckout
      * @param  array{id: int, tenant: int}  $site
      * @param  list<QuoteLine>  $lines  ascending item id
      * @param  list<array{code: string, price_vnd: int, yearly_months: int|null, apply_to: string, effective_from: string}>  $pending
-     * @param  array{purpose: string, subscription: int|null, cycle: string|null, replaced: list<string>, set: array{words: int, images: int}|null}  $holds
+     * @param  array{purpose: string, subscription: int|null, cycle: string|null, replaced: list<string>, set: array{words: int, images: int, staged?: list<QuoteLine>}|null, bill?: Quote, expires_at?: string}  $holds
      * @return array{0: OpenedCheckout, 1: CheckoutRequest}
      */
     private function insert(BillingLocks $locks, User $actor, array $site, Quote $quote, array $lines, array $pending, array $holds, string $clientRef, string $returnUrl, string $locale): array
@@ -351,11 +390,11 @@ final readonly class OpenCheckout
                 $row = DB::transaction(fn (): mixed => DB::selectOne(<<<'SQL'
                     insert into billing_checkouts (ulid, code, tenant_id, site_id, subscription_id, purpose, cycle, net_vnd, vat_vnd,
                         amount_vnd, pricing_version, composition, status, gateway, expires_at, created_by)
-                    values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, 'open', ?, now() + make_interval(days => ?), ?)
+                    values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, 'open', ?, coalesce(?::timestamptz, now() + make_interval(days => ?)), ?)
                     returning id, expires_at
                     SQL, [$ulid, $code, $site['tenant'], $site['id'], $holds['subscription'], $holds['purpose'], $holds['cycle'],
                     $quote->totals['net'], $quote->totals['vat'], $quote->totals['amount'], $quote->pricingVersion, $composition,
-                    $this->gateway->key(), self::OPEN_DAYS, Cast::int($actor->getKey())]));
+                    $this->gateway->key(), $holds['expires_at'] ?? null, self::OPEN_DAYS, Cast::int($actor->getKey())]));
                 break;
             } catch (QueryException $e) {
                 if ($attempt >= self::CODE_ATTEMPTS || BillingRefusal::constraint($e) !== 'billing_checkouts_code_unique') {
@@ -373,7 +412,8 @@ final readonly class OpenCheckout
             'vat_rate_bp' => $l->line->vatRateBp,
         ], $lines));
         if ($holds['set'] !== null && $holds['subscription'] !== null) {
-            $this->holdSet($locks, $holds['subscription'], $checkoutId, $holds['set'], $lines);
+            $staged = $holds['set']['staged'] ?? null;
+            $this->holdSet($locks, $holds['subscription'], $checkoutId, $holds['set'], $staged ?? $lines, $staged !== null);
         }
         // the totals against the lines, and a custom plan's sets, now, not at the commit: a wrong line fails
         // inside this Action
@@ -393,21 +433,22 @@ final readonly class OpenCheckout
     }
 
     /**
-     * The custom plan's set in force for a new sale, paid by checkout $checkoutId, with the AI it includes
-     * and one line per feature at the checkout line's price row, unit price, discount (its tiers' part
-     * among it) and tax (the database checks each against its price row).
+     * The custom plan's set paid by checkout $checkoutId: in force for a new sale, or staged for an upgrade
+     * or add-on ($staged: it takes effect once the checkout is paid, ApplyPaidCheckout), with the AI it
+     * includes and one line per feature at its price row, unit price, discount (its tiers' part among it)
+     * and tax (the database checks each against its price row).
      *
      * @param  array{words: int, images: int}  $ai
      * @param  list<QuoteLine>  $lines  ascending item id
      */
-    private function holdSet(BillingLocks $locks, int $subscriptionId, int $checkoutId, array $ai, array $lines): void
+    private function holdSet(BillingLocks $locks, int $subscriptionId, int $checkoutId, array $ai, array $lines, bool $staged = false): void
     {
         $locks->sets();
         $row = DB::selectOne(<<<'SQL'
             insert into subscription_item_sets (subscription_id, state, reason, checkout_id, ai_words, ai_images, current_from)
-            values (?, 'current', 'new', ?, ?, ?, now())
+            values (?, ?::varchar, ?, ?, ?, ?, case when ?::varchar = 'current' then now() end)
             returning id
-            SQL, [$subscriptionId, $checkoutId, $ai['words'], $ai['images']]);
+            SQL, [$subscriptionId, $state = $staged ? 'staged' : 'current', $staged ? 'upgrade' : 'new', $checkoutId, $ai['words'], $ai['images'], $state]);
         $setId = Cast::int(is_object($row) ? ($row->id ?? null) : null);
 
         DB::table('subscription_items')->insert(array_map(static fn (QuoteLine $l): array => [
@@ -507,7 +548,7 @@ final readonly class OpenCheckout
     }
 
     /** The ready plan's item id when the quote is exactly that plan (one line, the plan it was priced as), else null. */
-    private static function exactPlan(Quote $quote): ?int
+    public static function exactPlan(Quote $quote): ?int
     {
         $pricedAs = $quote->composition['priced_as'] ?? null;
         $line = $quote->lines[0] ?? null;
