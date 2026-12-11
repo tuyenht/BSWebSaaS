@@ -28,6 +28,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Features\SupportTesting\Testable;
@@ -756,7 +757,13 @@ describe('what is refused, with nothing changed', function (): void {
         // the new address cannot be written: a directory stands in its place
         Storage::disk('r2')->makeDirectory(siteCode(1).'/may-'.substr(hash('sha256', rplPng(2, 2)), 0, 4).'.png');
 
+        Log::spy();
+
         rplReplace(rplUser(), $media, $temp)->assertSet('toastTone', 'error')->assertSet('toast', __('media.err_storage_failed'));
+
+        Log::shouldHaveReceived('warning')->with('Media storage did not keep a file', Mockery::on(
+            fn (array $line): bool => $line['step'] === 'replace' && $line['site_id'] === 1,
+        ))->once();
 
         expect(rplRow($media))->toEqual($before)->and(rplTotal())->toBe($total)
             ->and(Storage::disk('r2')->get($media->storage_key))->toBe(rplPng(1, 1));

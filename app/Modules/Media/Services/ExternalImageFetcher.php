@@ -61,7 +61,7 @@ class ExternalImageFetcher
         // `_incoming/` stays the left-anchored prefix so one lifecycle rule expires abandons.
         $tempKey = MediaKey::STAGING_SEGMENT.'/'.Str::slug($siteName).'/url-'.Str::ulid().'.'.$ext;
         if (! Storage::disk(MediaKey::disk())->put($tempKey, $bytes)) {
-            throw new MediaRejectedException('storage_failed');
+            throw MediaRejectedException::storageFailed('fetch');
         }
         // Longer than presign's 5m: the admin reads the preview before deciding to insert.
         Cache::put(PresignMediaUpload::ownershipKey($tempKey), $this->current->id(), now()->addMinutes(30));
